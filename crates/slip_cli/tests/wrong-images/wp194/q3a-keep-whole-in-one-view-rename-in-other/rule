@@ -1,0 +1,3 @@
+relocate legacy => :: acme
+kept legacy::s()
+kept legacy::t()

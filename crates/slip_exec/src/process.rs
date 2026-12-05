@@ -17,7 +17,6 @@
 //! which are specific to Kiln's test runner.
 
 use std::io;
-use std::path::Path;
 use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -531,6 +530,7 @@ impl Table {
         let entries: Vec<Arc<Entry>> = {
             let mut st = self.lock();
             st.shutdown = true;
+            self.changed.notify_all();
             st.live.clone()
         };
         for e in &entries {
@@ -694,18 +694,6 @@ pub fn output_retry_etxtbsy(cmd: &mut Command) -> io::Result<Output> {
     retry_etxtbsy(|| cmd.output())
 }
 
-/// Probes a freshly written executable script with `--probe` via
-/// [`status_retry_etxtbsy`], waiting out any sibling thread's forked child
-/// that transiently inherited the write descriptor before `exec`.
-///
-/// Once one `exec` succeeds (or returns a non-`ETXTBSY` error), no writer can
-/// hold the inode busy again because the creating descriptor is already closed.
-pub fn wait_executable(path: &Path) -> io::Result<ExitStatus> {
-    let mut cmd = Command::new(path);
-    cmd.arg("--probe").stdin(Stdio::null());
-    status_retry_etxtbsy(&mut cmd)
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -727,7 +715,13 @@ mod tests {
         let mut first = Child::spawn_in(&T, &sleeper(), Io::null(), &Limits::default()).unwrap();
         let late = T.begin_spawn().unwrap();
         let late = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(300));
+            // Wait deterministically until `T.shutdown` sets `shutdown = true`
+            // (WP-235: no ordering sleep).
+            let st = T
+                .changed
+                .wait_while(T.lock(), |st| !st.shutdown)
+                .unwrap_or_else(PoisonError::into_inner);
+            drop(st);
             let c = sleeper().stdin(Stdio::null()).process_group_spawn();
             let entry = Arc::new(Entry {
                 pid: c.id(),
@@ -736,9 +730,17 @@ mod tests {
             late.spawned(&entry);
             entry
         });
-        let t = Instant::now();
-        assert_eq!(T.shutdown(Duration::from_secs(20)), 1);
-        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+        let (tx, rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            // Grace (~10 min) is far above the 60 s hang backstop so a broken
+            // early-exit condition fails deterministically instead of racing
+            // the backstop (WP-235 N-5).
+            let _ = tx.send(T.shutdown(Duration::from_mins(10)));
+        });
+        let killed = rx
+            .recv_timeout(Duration::from_mins(1))
+            .expect("Table::shutdown hung (did not finish within 60s)");
+        assert_eq!(killed, 1);
         assert!(T.pids().is_empty());
         let late = late.join().unwrap();
         assert_eq!(late.lock().status.and_then(|s| s.signal()), Some(9));

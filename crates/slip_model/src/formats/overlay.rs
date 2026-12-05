@@ -268,7 +268,7 @@ pub(super) fn render_as(x: &Overlay, extras: &[Extra<'_>], version: u32) -> Valu
         .collect();
     let overlay =
         record(FIELDS, [json_digest(&x.edits), Value::Array(files), Value::Array(spellings)]);
-    render_container(Overlay::KIND, version, vec![("overlay", overlay)], extras)
+    render_container(Overlay::KIND, version, &NAMES, vec![("overlay", overlay)], extras)
 }
 
 fn read_content(v: &Value, at: &At<'_>) -> JResult<Content> {

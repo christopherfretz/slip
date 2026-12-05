@@ -62,6 +62,8 @@ pub struct UnitInfo {
 #[derive(Debug)]
 pub struct Digested {
     pub output: Output,
+    /// Exact per-subsystem walk work counters (WP-235).
+    pub work: slip_digest::DigestWork,
     /// Every unit by key; a key with several units has all of them.
     pub units: BTreeMap<Digest, Vec<UnitInfo>>,
     pub errors: u32,
@@ -374,7 +376,7 @@ fn rename_rules(
         return Ok(base);
     }
     let records =
-        slip_digest::records::records(input, &base, slip_digest::ReadOnly::NO_FILE, &[], &[])
+        slip_digest::records::records(input, &base, slip_digest::ReadOnly::NO_FILE, &[], &[], &[])
             .map_err(|e| format!("relocate.txt: the records of side B: {e:?}"))?;
     let mut all = rules.to_vec();
     for (name, from) in renames {
@@ -491,19 +493,20 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
                 read_only: slip_digest::ReadOnly::NO_FILE,
                 existing: &[],
                 existing_local: &[],
+                existing_openings: &[],
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
                 reach_net: false,
                 owned_lists: false,
             };
-            Ok::<_, String>(slip_digest::digest(&input, &options))
+            Ok::<_, String>(slip_digest::digest_counted(&input, &options))
         });
         (output, p.errors, p.diagnostics.clone())
     })
     .map_err(|e| format!("side {side:?} (`kiln {}`): {e}", head.line()))?;
     let (output, errors, diagnostics) = out;
-    let output = output?;
+    let (output, work) = output?;
     if errors > 0 && !head.errors {
         return Err(format!(
             "side {side:?} (`kiln {}`) has {errors} error(s):\n{diagnostics}",
@@ -534,7 +537,7 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
             eprintln!("  counter {c:?}");
         }
     }
-    Ok(Digested { output, units, errors, diagnostics })
+    Ok(Digested { output, work, units, errors, diagnostics })
 }
 
 fn check_invariant_counters(side: Side, errors: u32, output: &Output) -> Result<(), String> {
@@ -662,7 +665,13 @@ pub fn skip_unparsed<T>(r: Result<T, String>) -> Result<Option<T>, String> {
 /// [`with_side`] made.
 pub fn digested(output: Output) -> Digested {
     let units = index(&output);
-    Digested { output, units, errors: 0, diagnostics: String::new() }
+    Digested {
+        output,
+        work: slip_digest::DigestWork::default(),
+        units,
+        errors: 0,
+        diagnostics: String::new(),
+    }
 }
 
 /// The files of `tests/support/`, by name: files of every snippet whose
@@ -787,6 +796,12 @@ pub enum Expect {
     Added(String),
     Removed(String),
     Indeterminate(String),
+    /// Side A only is flagged indeterminate (used in `differ` when side A
+    /// triggers a Kiln `spec-row-miss` that side B does not).
+    IndeterminateA(String),
+    /// Side B only is flagged indeterminate (a `differ` test whose side B
+    /// alone deduces through an alias template: design 231r G1).
+    IndeterminateB(String),
     /// The derived units under a key of the name differ in any way,
     /// presence included; under `exact derived` (and in
     /// [`derived_differences`]), both sides have one and they differ.
@@ -808,6 +823,8 @@ impl Expect {
             | Self::Added(n)
             | Self::Removed(n)
             | Self::Indeterminate(n)
+            | Self::IndeterminateA(n)
+            | Self::IndeterminateB(n)
             | Self::DerivedChanged(n)
             | Self::DerivedAdded(n)
             | Self::DerivedRemoved(n)
@@ -822,6 +839,8 @@ impl Expect {
             Self::Added(_) => "added",
             Self::Removed(_) => "removed",
             Self::Indeterminate(_) => "indeterminate",
+            Self::IndeterminateA(_) => "indeterminate-a",
+            Self::IndeterminateB(_) => "indeterminate-b",
             Self::DerivedChanged(_) => "derived-changed",
             Self::DerivedAdded(_) => "derived-added",
             Self::DerivedRemoved(_) => "derived-removed",
@@ -871,6 +890,8 @@ fn read_expect(dir: &Path) -> Result<(BTreeSet<Expect>, bool), String> {
             "added" => Expect::Added(name),
             "removed" => Expect::Removed(name),
             "indeterminate" => Expect::Indeterminate(name),
+            "indeterminate-a" => Expect::IndeterminateA(name),
+            "indeterminate-b" => Expect::IndeterminateB(name),
             "derived-changed" => Expect::DerivedChanged(name),
             "derived-added" => Expect::DerivedAdded(name),
             "derived-removed" => Expect::DerivedRemoved(name),
@@ -921,6 +942,8 @@ pub fn expect_text(text: &str, own: impl Fn(&str) -> bool) -> Result<ExpectText,
             "added" => Expect::Added(name),
             "removed" => Expect::Removed(name),
             "indeterminate" => Expect::Indeterminate(name),
+            "indeterminate-a" => Expect::IndeterminateA(name),
+            "indeterminate-b" => Expect::IndeterminateB(name),
             "derived-changed" => Expect::DerivedChanged(name),
             "derived-added" => Expect::DerivedAdded(name),
             "derived-removed" => Expect::DerivedRemoved(name),

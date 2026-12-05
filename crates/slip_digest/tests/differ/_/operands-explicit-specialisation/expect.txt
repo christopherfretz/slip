@@ -1,0 +1,3 @@
+# Kiln WP-3743 closed the constructor template explicit(e) specialisation limit.
+exact derived
+derived-changed W::W<n::S>(n::S)::<operands>

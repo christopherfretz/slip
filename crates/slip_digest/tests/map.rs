@@ -96,6 +96,7 @@ fn walk(
         read_only: slip_digest::ReadOnly::NO_FILE,
         existing: &[],
         existing_local: &[],
+        existing_openings: &[],
         detail: Detail::All,
         names: true,
         rule_use: false,
@@ -118,6 +119,7 @@ fn map_shard(o: &Observer) -> Result<Shard, String> {
         read_only: slip_digest::ReadOnly::NO_FILE,
         existing: &[],
         existing_local: &[],
+        existing_openings: &[],
         detail: Detail::None,
         names: false,
         rule_use: false,
@@ -322,6 +324,8 @@ fn s8_5_cause_counters() {
         names: Vec::new(),
         rule_use: Vec::new(),
         kept: Vec::new(),
+        named: Vec::new(),
+        named_more: [0; 3],
         name_strings: Vec::new(),
         namespace_parts: Vec::new(),
         namespace_openings: Vec::new(),
@@ -333,11 +337,14 @@ fn s8_5_cause_counters() {
         skipped_group_opener: None,
         relaxed: Vec::new(),
         relax_missing: Vec::new(),
+        relax_scope: None,
         owned_lists: Vec::new(),
         owned_unkeyed: 0,
         owned_causes: Vec::new(),
         ownership_pending: None,
         cmdline_skipped_groups: Vec::new(),
+        predefine_skipped_includes: 0,
+        cmdline_once_guard_skips: 0,
     };
     let got: Vec<(String, u64)> =
         counters(&output).into_iter().map(|c| (c.name, c.value)).collect();
@@ -387,14 +394,14 @@ fn s8_5_cause_word() {
 /// from the tables, which the pair tests reach).
 fn literal_texts() -> Vec<String> {
     let mut out = Vec::new();
-    // `src/` and its module directories (`src/operands/`, WP-156).
+    // `src/` and its module directories (`src/operands/`, `src/tree/`).
     let mut dirs = vec![common::manifest().join("src")];
     let mut files: Vec<PathBuf> = Vec::new();
     while let Some(dir) = dirs.pop() {
         for path in std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()) {
             if path.is_dir() {
                 dirs.push(path);
-            } else {
+            } else if path.extension().and_then(|s| s.to_str()) == Some("rs") {
                 files.push(path);
             }
         }
@@ -701,6 +708,7 @@ fn s9_5_map_unit_passes_rule_use_through() {
                 slip_digest::ReadOnly::EVERY_FILE,
                 &[],
                 &[],
+                &[],
             )
         })
         .unwrap()
@@ -722,6 +730,7 @@ fn s9_5_map_unit_passes_rule_use_through() {
             read_only: slip_digest::ReadOnly::NO_FILE,
             existing: &[],
             existing_local: &[],
+            existing_openings: &[],
             detail: Detail::None,
             names: false,
             rule_use: true,
@@ -743,6 +752,8 @@ fn s9_5_map_unit_passes_rule_use_through() {
         Output {
             rule_use: Vec::new(),
             kept: Vec::new(),
+            named: Vec::new(),
+            named_more: [0; 3],
             made: Vec::new(),
             fixed: Vec::new(),
             ..on
@@ -793,6 +804,7 @@ fn wp172_map_unit_owned_non_input_buffer_without_decl_succeeds() {
                         read_only: slip_digest::ReadOnly::EVERY_FILE,
                         existing: &[],
                         existing_local: &[],
+                        existing_openings: &[],
                         detail: Detail::None,
                         names: false,
                         rule_use: false,

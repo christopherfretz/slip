@@ -1,0 +1,5 @@
+# WP-241 (Kiln WP-4018 variant of operands-unread-t5-parameter): the friend owns its declarator's prototype `ParmVar`; T5 writes the entry in the friend's unit.
+exact derived
+removed n::X
+removed n::X::a
+derived-changed m::FQ::<friend n::ftn<int (*)[4]>(int (*)[4])>::<operands>

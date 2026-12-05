@@ -1,0 +1,3 @@
+changed S
+added S::<friend Bq<8>::g()>
+removed S::<friend Bq<8>::g()>

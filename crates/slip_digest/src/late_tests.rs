@@ -79,9 +79,11 @@ mod tests {
     /// macro derived from `Y_H`), parsed, for `f`.
     fn fixture(f: impl FnOnce(&Input<'_>, &ReadOnlyFiles)) {
         let files = [
+            ("dep/extra.h", ""),
             (
                 "dep/dep.h",
                 "#ifdef Y_H\n#define DEP_SKIP 1\n#endif\n#ifndef DEP_SKIP\n\
+                 #include \"dep/extra.h\"\n\
                  namespace depns { int off(); }\n#endif\nnamespace depns { void take(int); }\n",
             ),
             (
@@ -127,6 +129,7 @@ mod tests {
             read_only: ReadOnly::files(ro),
             existing: &[],
             existing_local: &[],
+            existing_openings: &[],
             detail: Detail::All,
             names: true,
             rule_use: true,
@@ -204,6 +207,7 @@ mod tests {
                 None,
                 false,
                 false,
+                false,
                 |w, _, _| {
                     w.note_key(&key);
                 },
@@ -228,6 +232,7 @@ mod tests {
                 &options(&legacy, ro),
                 &[],
                 None,
+                false,
                 false,
                 false,
                 |w, _, o| {

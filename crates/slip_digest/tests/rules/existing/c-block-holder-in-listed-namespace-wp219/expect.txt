@@ -1,0 +1,2 @@
+# WP-219 fix round 2 (re-check b, consumer ns_refs.rs): a structured-binding holder in an extern "C" block of a listed namespace is a namespace member like any variable (Walk::keyed_c_linkage), not a C-linkage declaration counted per declaration. Pins behaviour; the old rule in ns_refs.rs (mutant X1) gives the same answer here.
+use 1 via 1 direct 0

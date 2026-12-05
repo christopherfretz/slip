@@ -1,0 +1,2 @@
+Design 261 w09: visibility("hidden") moves from the opening holding every kind of member
+to another opening. clang++-19: 21 symbols change visibility. Rejected by the members' rows.

@@ -57,6 +57,7 @@ use slip_kiln::kiln::ast::{ConstValueId, DeclId, ExprId, StringLitId};
 use slip_model::Digest;
 
 use crate::Cause;
+use crate::pure::Filter;
 use crate::refs::REF_NONE;
 use crate::stream::{Hashed, Stream};
 use crate::tables::{
@@ -98,9 +99,20 @@ struct Ctx {
     tainted: bool,
     /// Content digests are being computed ([`compute`]).
     computing: bool,
-    /// The names digests of the constants of `local` that have one
-    /// ([`Walk::const_names`] for those not memoised).
-    local_names: HashMap<u32, Digest>,
+    /// The names digests of the constants of `local` or `const_abort_memo`
+    /// (`Walk::const_names` for those cleanly memoised). `Some(None)` overrides
+    /// a shallower clean `const_names` entry when a depth-aborted re-walk
+    /// produced no names digest.
+    local_names: HashMap<u32, Option<Digest>>,
+    /// Maximum `height - 1` of any child constant read from the walk memo
+    /// while computing one constant in [`compute`] (WP-208).
+    child_height: u32,
+    /// The entry depth of the [`compute`] under way (`computing`): every
+    /// constant it computes is computed as if entered there, so a child it
+    /// skipped or stored as a pure depth abort is looked up at this depth,
+    /// not at the depth its parent's stream reads it from (WP-208 fix
+    /// round 2, MF-A).
+    d_outer: u32,
 }
 
 impl Ctx {
@@ -111,6 +123,8 @@ impl Ctx {
             tainted: false,
             computing: false,
             local_names: HashMap::new(),
+            child_height: 0,
+            d_outer: 0,
         }
     }
 }
@@ -164,6 +178,7 @@ fn variant(s: &mut Stream, row: Row, name: &'static str) {
 /// One value in place: `enum ValueKind`, then `record Scalar` or `record
 /// ByteImage` (`ConstValue` `Scalar.0`, `Aggregate.0`).
 fn write_value(w: &mut Walk<'_>, s: &mut Stream, v: ConstValueId, cx: &mut Ctx) {
+    w.bump_value_steps(1);
     if !spend(s, cx, 1) {
         s.uv(PLACEHOLDER);
         return;
@@ -1019,7 +1034,11 @@ fn feed_const(w: &mut Walk<'_>, cx: &Ctx, c: ConstValueId) {
         return;
     }
     let i = c.index();
-    let Some(&d) = w.const_names.get(&i).or_else(|| cx.local_names.get(&i)) else { return };
+    let d = match cx.local_names.get(&i) {
+        Some(&opt) => opt,
+        None => w.const_names.get(&i).copied(),
+    };
+    let Some(d) = d else { return };
     if let Some(e) = w.feed() {
         e.uv(4).digest(&d);
     }
@@ -1072,61 +1091,143 @@ pub(crate) fn string_of(w: &Walk<'_>, v: ConstValueId) -> Option<StringLitId> {
 /// The memo of content digests for the walk's mode: one written with
 /// name-derived values by value ([`Walk::by_value`]) differs from one
 /// written with them symbolically.
-fn memo<'w>(w: &'w Walk<'_>) -> &'w HashMap<u32, Hashed> {
+fn memo<'w>(w: &'w Walk<'_>) -> &'w crate::walk::FastMap<u32, (Hashed, u32)> {
     if w.by_value > 0 { &w.const_memo_by_value } else { &w.const_memo }
 }
 
 /// [`memo`], to insert into.
-fn memo_mut<'w>(w: &'w mut Walk<'_>) -> &'w mut HashMap<u32, Hashed> {
+fn memo_mut<'w>(w: &'w mut Walk<'_>) -> &'w mut crate::walk::FastMap<u32, (Hashed, u32)> {
     if w.by_value > 0 { &mut w.const_memo_by_value } else { &mut w.const_memo }
+}
+
+/// The depth-aborted digest of constant `i` at entry depth `d_outer`, its
+/// names digest (`None` by value) and its filter (`pure.rs`).
+fn const_abort<'w>(
+    w: &'w Walk<'_>,
+    i: u32,
+    d_outer: u32,
+) -> Option<(Hashed, Option<Digest>, &'w Filter)> {
+    if w.by_value > 0 {
+        w.const_abort_memo_by_value.get(&(i, d_outer)).map(|(h, f)| (*h, None, f))
+    } else {
+        w.const_abort_memo.get(&(i, d_outer)).map(|(h, names, f)| (*h, *names, f))
+    }
+}
+
+/// Looks up a depth-aborted constant digest at entry depth `d_outer`.
+/// `checked`: whether it may be served here was decided by [`compute`]
+/// (in its context, where every constant it computes is computed; a
+/// child is read from inside its parent's stream, deeper in keys);
+/// otherwise it is decided here.
+fn lookup_const_abort(
+    w: &mut Walk<'_>,
+    cx: &mut Ctx,
+    (i, d_outer): (u32, u32),
+    checked: bool,
+) -> Option<Hashed> {
+    let (h, names, f) = const_abort(w, i, d_outer)?;
+    if !checked && !w.pure_serves(f) {
+        return None;
+    }
+    let f = f.clone();
+    w.pure_hit(&f);
+    if w.by_value == 0 {
+        cx.local_names.insert(i, names);
+    }
+    w.aborts += 1;
+    w.max_depth = w.max_depth.max(crate::walk::DEPTH_LIMIT);
+    Some(h)
+}
+
+/// Whether constant `i` has a depth-aborted entry at `d_outer` that may be
+/// served here.
+fn has_const_abort(w: &Walk<'_>, i: u32, d_outer: u32) -> bool {
+    const_abort(w, i, d_outer).is_some_and(|(_, _, f)| w.pure_serves(f))
 }
 
 /// The content digest of constant `c` (`PtrBase/Const.0`): from the
 /// walk's memo, from this call's, or computed with every constant it
 /// reaches ([`compute`]).
 fn const_digest(w: &mut Walk<'_>, cx: &mut Ctx, c: ConstValueId) -> Hashed {
+    w.bump_value_steps(1);
     let i = c.index();
-    if let Some(&h) = memo(w).get(&i) {
+    if cx.computing {
+        if let Some(&h) = cx.local.get(&i) {
+            cx.tainted = true;
+            return h;
+        }
+        // `compute` skipped or computed every constant it reaches at its
+        // own entry depth: a pure depth abort among them is at
+        // `cx.d_outer`, and a hit is an abort of the parent too (`aborts`).
+        let d_outer = cx.d_outer;
+        if let Some(h) = lookup_const_abort(w, cx, (i, d_outer), true) {
+            return h;
+        }
+        if let Some(&(h, height)) = memo(w).get(&i) {
+            cx.child_height = cx.child_height.max(height.saturating_sub(1));
+            return h;
+        }
+        // Unreachable with Kiln's store (a value names earlier values
+        // only, and those are computed first). Never a child `compute`
+        // skipped as a pure depth abort: that one is looked up above.
+        debug_assert!(const_abort(w, i, d_outer).is_none(), "constant {i} skipped at {d_outer}");
+        return Hashed { digest: Digest([0; 32]), cause: Some(OUT_OF_ORDER), bytes: 0 };
+    }
+    if let Some(&(h, height)) = memo(w).get(&i)
+        && w.fits_depth(height)
+    {
+        return h;
+    }
+    if let Some(h) = lookup_const_abort(w, cx, (i, w.depth), false) {
         return h;
     }
     if let Some(&h) = cx.local.get(&i) {
         cx.tainted = true;
         return h;
-    }
-    if cx.computing {
-        // Unreachable with Kiln's store (a value names earlier values
-        // only, and those are computed first).
-        return Hashed { digest: Digest([0; 32]), cause: Some(OUT_OF_ORDER), bytes: 0 };
     }
     if !compute(w, cx, c) {
         cx.tainted = true;
         return Hashed { digest: Digest([0; 32]), cause: Some(TOO_DEEP), bytes: 0 };
     }
-    if let Some(&h) = memo(w).get(&i) {
-        return h;
-    }
     if let Some(&h) = cx.local.get(&i) {
         cx.tainted = true;
+        return h;
+    }
+    if let Some(h) = lookup_const_abort(w, cx, (i, w.depth), false) {
+        return h;
+    }
+    if let Some(&(h, height)) = memo(w).get(&i)
+        && w.fits_depth(height)
+    {
         return h;
     }
     Hashed { digest: Digest([0; 32]), cause: Some(OUT_OF_ORDER), bytes: 0 }
 }
 
 /// Computes the content digest of `root` and of every constant it reaches
-/// that has none yet, in increasing id order (children first), with the
-/// unit's local state put aside. `false` past the depth limit.
+/// that has none yet (or whose memoised height exceeds the remaining depth
+/// budget), in increasing id order (children first), with the unit's local
+/// state put aside. `false` past the depth limit.
 fn compute(w: &mut Walk<'_>, cx: &mut Ctx, root: ConstValueId) -> bool {
+    // Never inside another: `const_digest` computes nothing while
+    // computing (WP-208 fix round 3, K5: `cx.d_outer` was saved and
+    // restored around the call for nothing).
+    debug_assert!(!cx.computing, "compute inside compute");
+    let d_outer = w.depth;
     if !w.enter() {
         return false;
     }
     // The constants to compute: a walk over the DAG with an explicit
-    // stack, skipping those already known.
+    // stack, skipping those already known and fitting the remaining depth.
     let mut todo: Vec<ConstValueId> = Vec::new();
     let mut seen: HashSet<u32> = HashSet::new();
     let mut stack = vec![root];
     while let Some(v) = stack.pop() {
         let i = v.index();
-        if memo(w).contains_key(&i) || cx.local.contains_key(&i) || !seen.insert(i) {
+        let warm = memo(w)
+            .get(&i)
+            .is_some_and(|&(_, h)| d_outer.saturating_add(h) <= crate::walk::DEPTH_LIMIT);
+        if warm || has_const_abort(w, i, d_outer) || cx.local.contains_key(&i) || !seen.insert(i) {
             continue;
         }
         todo.push(v);
@@ -1137,6 +1238,7 @@ fn compute(w: &mut Walk<'_>, cx: &mut Ctx, root: ConstValueId) -> bool {
     w.in_key += 1;
     let (budget, tainted) = (cx.budget, cx.tainted);
     cx.computing = true;
+    cx.d_outer = d_outer;
     // Each constant's names digest is its own (digest §9 "The names
     // digest"): collected whatever the unit around collects, since the
     // memo serves every unit after.
@@ -1144,19 +1246,36 @@ fn compute(w: &mut Walk<'_>, cx: &mut Ctx, root: ConstValueId) -> bool {
     for v in todo {
         cx.budget = VALUE_BUDGET;
         cx.tainted = false;
-        let (aborts, rooted) = (w.aborts, w.local.self_rooted);
+        cx.child_height = 0;
+        let (aborts, cycle_aborts, node_aborts, rooted) =
+            (w.aborts, w.cycle_aborts, w.node_aborts, w.local.self_rooted);
+        let h_mark = w.start_height();
+        let mark = w.pure_start();
         let outer = symbolic.then(|| w.names_start());
         let mut s = Stream::new();
         write_value(w, &mut s, v, cx);
         let names = outer.and_then(|o| w.names_end(o));
         let h = w.hashed(s.finish(VALUE_TAG));
-        if cx.tainted || w.aborts != aborts || w.local.self_rooted != rooted {
-            cx.local.insert(v.index(), h);
-            if let Some(d) = names {
-                cx.local_names.insert(v.index(), d);
+        let wv_h = w.finish_height(h_mark);
+        let filter = w.pure_end(mark, w.aborts == aborts);
+        let total_h = 1 + wv_h.max(cx.child_height);
+        let pure_depth_abort = !cx.tainted
+            && w.aborts != aborts
+            && w.cycle_aborts == cycle_aborts
+            && w.node_aborts == node_aborts
+            && w.local.self_rooted == rooted;
+        if pure_depth_abort {
+            if w.by_value > 0 {
+                w.const_abort_memo_by_value.insert((v.index(), d_outer), (h, filter));
+            } else {
+                w.const_abort_memo.insert((v.index(), d_outer), (h, names, filter));
+                cx.local_names.insert(v.index(), names);
             }
+        } else if cx.tainted || w.aborts != aborts || w.local.self_rooted != rooted {
+            cx.local.insert(v.index(), h);
+            cx.local_names.insert(v.index(), names);
         } else {
-            memo_mut(w).insert(v.index(), h);
+            memo_mut(w).insert(v.index(), (h, total_h));
             if let Some(d) = names {
                 w.const_names.insert(v.index(), d);
             }
@@ -1911,17 +2030,257 @@ mod tests {
             // computation of its content digests the last: each constant's
             // own stream is cut there.
             w.depth = DEPTH_LIMIT - 2;
+            w.max_depth = DEPTH_LIMIT - 2;
             for v in [deep, deeper] {
                 assert_eq!(written(w, v).cause(), Some(TOO_DEEP));
                 assert_eq!(w.depth, DEPTH_LIMIT - 2, "every level entered is left");
             }
             assert!(w.const_memo.is_empty(), "nothing below a depth hit is memoised");
             w.depth = 0;
+            w.max_depth = 0;
             let (a, b) = (written(w, deep), written(w, deeper));
             assert_eq!((a.cause(), b.cause()), (None, None));
             assert_ne!(a.as_bytes(), b.as_bytes());
             assert_eq!(w.depth, 0);
         });
+    }
+
+    // WP-208 FR1 (kills M-abort-val): repeated walks of a depth-aborted
+    // `PtrBase::Const` chain at the same entry depth hit `const_abort_memo` /
+    // `const_abort_memo_by_value` instead of re-walking the chain.
+    #[test]
+    fn const_abort_memo_reuses_depth_aborted_chain() {
+        let (mut ast, ty) = hand_built();
+        let mut v = ast.consts.push_scalar(Scalar::Int {
+            ty: QualType::INT,
+            signed: true,
+            bits: IntBits::from_i128(32, 7),
+        });
+        for _ in 0..250 {
+            let base = PtrBase::Const(v.expect("a value"));
+            v = ast.consts.push_scalar(Scalar::Pointer {
+                ty,
+                base,
+                offset: 0,
+                designated: None,
+                past: false,
+                unions: UnionPath::NONE,
+            });
+        }
+        let deep = v.expect("a value");
+        with_ast(&ast, |w| {
+            for by_val in [0u32, 1] {
+                w.by_value = by_val;
+                w.depth = DEPTH_LIMIT - 2;
+                w.max_depth = DEPTH_LIMIT - 2;
+                let b0 = w.bytes;
+                let first = written(w, deep);
+                let first_bytes = w.bytes - b0;
+                assert_eq!(first.cause(), Some(TOO_DEEP));
+                assert!(first_bytes > 200, "first walk hashed {first_bytes} bytes");
+
+                let b1 = w.bytes;
+                let second = written(w, deep);
+                let second_bytes = w.bytes - b1;
+                assert_eq!(second.cause(), Some(TOO_DEEP));
+                assert_eq!(first.as_bytes(), second.as_bytes());
+                assert_eq!(
+                    second_bytes, 0,
+                    "by_value={by_val}: second walk must hit const_abort_memo (hashed {second_bytes} bytes vs {first_bytes})"
+                );
+                w.depth = 0;
+                w.max_depth = 0;
+            }
+            w.by_value = 0;
+        });
+    }
+
+    /// `c0`, a null pointer of a `k`-deep pointer type (its own stream is
+    /// deep); `c1` pointing to `c0` and `c2` pointing to `c1` (shallow
+    /// streams): the shape of WP-208 fix round 2, MF-A.
+    fn const_chain(k: usize) -> (Ast, [ConstValueId; 3]) {
+        let (mut ast, void_ptr) = hand_built();
+        let mut deep = QualType::VOID;
+        for _ in 0..k {
+            deep = ast.types.pointer_to(deep);
+        }
+        let c0 = ast.consts.push_scalar(Scalar::Null { ty: deep, kind: NullKind::Pointer });
+        let c0 = c0.expect("a value");
+        let to = |ast: &mut Ast, v: ConstValueId| {
+            let p = Scalar::Pointer {
+                ty: void_ptr,
+                base: PtrBase::Const(v),
+                offset: 0,
+                designated: None,
+                past: false,
+                unions: UnionPath::NONE,
+            };
+            ast.consts.push_scalar(p).expect("a value")
+        };
+        let c1 = to(&mut ast, c0);
+        let c2 = to(&mut ast, c1);
+        (ast, [c0, c1, c2])
+    }
+
+    /// What one query of a constant at depth `d` gives: its stream's cause
+    /// and bytes, whether it counted an abort, and the deepest depth it
+    /// reports (`max_depth`, the height its callers record).
+    fn chain_query(
+        w: &mut Walk<'_>,
+        v: ConstValueId,
+        d: u32,
+    ) -> (Option<Cause>, Vec<u8>, bool, u32) {
+        w.depth = d;
+        w.max_depth = d;
+        let aborts = w.aborts;
+        let s = written(w, v);
+        let out = (s.cause(), s.as_bytes().to_vec(), w.aborts != aborts, w.max_depth);
+        assert_eq!(w.depth, d);
+        w.depth = 0;
+        w.max_depth = 0;
+        out
+    }
+
+    // WP-208 fix round 2, MF-A (kills the computing-mode lookup at the
+    // parent's depth, and its deletion, X5): a three-level constant chain
+    // queried at every depth from 0 to 200, by symbol and by value, gives
+    // in a walk warmed by any constant at any depth what a fresh walk gives
+    // (cause, bytes, abort, height). Before the fix the warm walk gave
+    // `value/order` where the cold one was clean, and `walk/depth` from an
+    // entry a deeper query stored; the cold walk itself gave `value/order`
+    // at 193-195, where `c1` read `c0`'s pure abort at the wrong depth.
+    #[test]
+    fn a_constant_chain_at_every_depth_is_warmth_independent() {
+        std::thread::scope(|sc| {
+            std::thread::Builder::new()
+                .stack_size(crate::STACK_SIZE)
+                .spawn_scoped(sc, || {
+                    for k in [4usize, 30] {
+                        let (ast, cs) = const_chain(k);
+                        for by_value in [0u32, 1] {
+                            check_chain(&ast, cs, by_value, k);
+                        }
+                    }
+                })
+                .expect("spawn")
+                .join()
+                .unwrap_or_else(|p| std::panic::resume_unwind(p));
+        });
+    }
+
+    // WP-208 fix round 2, SF-A (kills X2: a constant abort-memo hit that
+    // leaves out the names digest, `local_names`): a constant holding a
+    // `std::source_location` and a pointer to a type past the depth limit is a
+    // pure depth abort with a names digest. A pointer to it asked again at
+    // the same depth hits the abort memo, and must feed what the first
+    // query fed.
+    #[test]
+    fn a_constant_abort_hit_feeds_its_names() {
+        let mut src = String::new();
+        for i in 1..=205 {
+            let _ = writeln!(src, "struct D{i} {{");
+        }
+        src.push_str(&"};\n".repeat(205));
+        let path: Vec<String> = (1..=205).map(|i| format!("D{i}")).collect();
+        let _ = writeln!(src, "using DT = {};", path.join("::"));
+        // A pointer to a constant of the store (`PtrBase::Const`): the
+        // array `__kiln_reflect_constant_array` makes, of a class holding a
+        // `std::source_location` (whose `__impl` object is name-derived,
+        // digest §9) and a pointer to the deep type.
+        src.push_str(
+            "namespace std {\n\
+             struct source_location {\n\
+               struct __impl { const char *_M_file_name; const char *_M_function_name; unsigned _M_line; unsigned _M_column; };\n\
+               static consteval source_location current(const void *p = __builtin_source_location()) noexcept {\n\
+                 source_location s; s.impl = static_cast<const __impl *>(p); return s; }\n\
+               const __impl *impl = nullptr;\n\
+             };\n\
+             namespace meta { using info = decltype(^^int);\n\
+             template <class T> consteval T extract(info r);\n\
+             template <class R> consteval info __kiln_reflect_constant_array(R&& r); } }\n\
+             struct E { std::source_location l; DT *d; };\n\
+             void take(const void *);\n\
+             void fn() {\n\
+               constexpr E arr[] = {{std::source_location::current(), nullptr}};\n\
+               constexpr const E *q = std::meta::extract<const E *>(\n\
+                   std::meta::__kiln_reflect_constant_array(arr));\n\
+               take(q);\n\
+             }\n",
+        );
+        std::thread::scope(|sc| {
+            std::thread::Builder::new()
+                .stack_size(crate::STACK_SIZE)
+                .spawn_scoped(sc, || {
+                    let count = with_walk(&src, "c++26", |w| w.ast.consts.ids().count());
+                    let mut named_aborts = 0;
+                    for k in 0..count {
+                        with_walk(&src, "c++26", |w| {
+                            let v = w.ast.consts.ids().nth(k).expect("the constant");
+                            let ask = |w: &mut Walk<'_>| {
+                                let outer = w.names_start();
+                                let aborts = w.aborts;
+                                let s = written(w, v);
+                                let names = w.names_end(outer);
+                                (s.cause(), s.as_bytes().to_vec(), names, w.aborts != aborts)
+                            };
+                            let first = ask(w);
+                            let again = ask(w);
+                            assert_eq!(again, first, "constant {k}");
+                            if first.0 == Some(TOO_DEEP) && first.2.is_some() {
+                                named_aborts += 1;
+                            }
+                        });
+                    }
+                    assert!(named_aborts > 0, "no aborted constant with a names digest");
+                })
+                .expect("spawn")
+                .join()
+                .unwrap_or_else(|p| std::panic::resume_unwind(p));
+        });
+    }
+
+    fn check_chain(ast: &Ast, cs: [ConstValueId; 3], by_value: u32, k: usize) {
+        let mut cold = std::collections::HashMap::new();
+        for (ci, &c) in cs.iter().enumerate() {
+            for d in 0..=DEPTH_LIMIT {
+                with_ast(ast, |w| {
+                    w.by_value = by_value;
+                    cold.insert((ci, d), chain_query(w, c, d));
+                });
+            }
+        }
+        // No `value/order` anywhere cold, and the abort is where the depth is.
+        for (&(ci, d), (cause, _, aborted, _)) in &cold {
+            assert_ne!(*cause, Some(super::OUT_OF_ORDER), "k={k} c{ci}@{d} cold");
+            assert_eq!(*aborted, *cause == Some(TOO_DEEP), "k={k} c{ci}@{d} cold: {cause:?}");
+        }
+        let mut problems = Vec::new();
+        for (wi, &wc) in cs.iter().enumerate() {
+            for wd in [0u32, 150, 170, 185, 190, 192, 193, 194, 195, 196, 198, 200] {
+                with_ast(ast, |w| {
+                    w.by_value = by_value;
+                    let _ = chain_query(w, wc, wd);
+                    for (ci, &c) in cs.iter().enumerate() {
+                        for d in (0..=DEPTH_LIMIT).rev().chain(0..=DEPTH_LIMIT) {
+                            let got = chain_query(w, c, d);
+                            if got != cold[&(ci, d)] {
+                                problems.push(format!(
+                                    "k={k} by_value={by_value} warm c{wi}@{wd}, c{ci}@{d}: {:?} cold {:?}",
+                                    (got.0, got.2, got.3),
+                                    (cold[&(ci, d)].0, cold[&(ci, d)].2, cold[&(ci, d)].3)
+                                ));
+                            }
+                        }
+                    }
+                });
+            }
+        }
+        assert!(
+            problems.is_empty(),
+            "{} problems, first: {:?}",
+            problems.len(),
+            problems.iter().take(5).collect::<Vec<_>>()
+        );
     }
 
     // digest-kinds §8 `Scalar` `Float.kind`: the row of each `FloatKind`

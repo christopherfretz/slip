@@ -1,4 +1,2 @@
-# pending
-# needs: expr
-# the operand's profile is Pending(Expr)
+# WP-260 (WP-241 re-check b N): stale `# pending` dropped; passes cleanly.
 changed template <class> void f()

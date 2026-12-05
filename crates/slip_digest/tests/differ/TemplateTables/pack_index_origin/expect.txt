@@ -1,8 +1,3 @@
-# pending
-# needs: expr_maps
-# the instantiated body is f<1>'s resolved unit `definition` (WP-045), walked; it is
-# equal on both sides because no expression calls `templ::expr_maps` yet
-# (templ.rs, `allow(dead_code)`: "called by the expression area"), so the
-# row is never written: waits for the expressions package that calls it
+# WP-260 (WP-241 re-check b N): stale `# pending` dropped; passes cleanly.
 changed template <int...> int f()
 derived-changed f<1>()::<definition>

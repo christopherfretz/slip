@@ -171,6 +171,7 @@ pub(crate) fn unresolved_lookup_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId
         s,
         crate::relax::CandidateKind::UnresolvedLookup,
         e,
+        &ds,
         start,
         end,
         &encoded,
@@ -334,6 +335,7 @@ fn requires_data(
     }
     let reqs = ast.templates.requirements(data);
     s.count(reqs.len());
+    w.unit.s6_unevaluated += 1;
     for &r in reqs {
         s.tag(requirement::row(&r));
         match r {
@@ -346,6 +348,7 @@ fn requires_data(
             }
         }
     }
+    w.unit.s6_unevaluated -= 1;
 }
 
 /// `ConceptSpecializationExpr`: `aux` the stored result, `a` the concept,
@@ -377,13 +380,15 @@ pub(crate) fn pack_expansion_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
 /// right, either absent (the pack's side is the one present when the
 /// fold is unary). Its definition-context operator set (`oper_lookups`,
 /// Kiln WP-2625) is written by `templ::expr_maps`, as for a dependent
-/// binary operator (WP-138).
+/// binary operator (WP-138). A fold over `->*` with no set is
+/// indeterminate ([`FOLD_ARROW_STAR_NO_SET`]).
 pub(crate) fn cxx_fold_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     let n = expr::node(w, e);
     check_bits(s, &n, 0, row("ExprNode/CXXFoldExpr.bits"));
     match BinaryOp::from_u8(n.aux) {
         Some(op) => {
             s.tag(binary_op::row(&op));
+            fold_set_or_refuse(w, s, e, op);
         }
         None => {
             s.uv(0).indeterminate(row("ExprNode/CXXFoldExpr.aux"));
@@ -391,6 +396,35 @@ pub(crate) fn cxx_fold_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     }
     expr::child_opt(w, s, ExprId::try_new(n.a));
     expr::child_opt(w, s, ExprId::try_new(n.b));
+}
+
+/// The cause of a pattern's fold over `->*` with no definition-context
+/// `operator->*` set (`spec/digest.md` §8.1). Kiln WP-3717's gate
+/// (`note_dependent_oper`, `could_overload_operand`) asks whether a
+/// written operand (the pattern, the init) can overload, but the
+/// arguments of a fold's later `->*` include an intermediate result: a
+/// built-in `p->*m` is an lvalue of the member's type, which can be a
+/// class or an enumeration whatever the written operands are, and a user
+/// `operator->*` then applies to it. The set Kiln drops decides the
+/// instantiation, so an absent set is a Kiln gap, never "no candidate".
+/// Only `->*` among the fold-operators can make a class or an
+/// enumeration from operands of neither (comma gives the right operand's
+/// type, an assignment the left's, `.*` is not overloadable, the others
+/// arithmetic, pointer or `bool`). Decided from Kiln's fold node and its
+/// operator field. A workaround while Kiln is frozen
+/// (`docs/requests/kiln-workarounds.md`, row 2): once Kiln records the
+/// set for every pattern fold over `->*`, remove it.
+pub(crate) const FOLD_ARROW_STAR_NO_SET: Cause =
+    Cause::Unsupported("kiln/fold-arrow-star-no-oper-set");
+
+/// A pattern's fold over `->*` (`op`, Kiln's `CXXFoldExpr.aux`) with no
+/// `oper_lookups` entry is indeterminate, [`FOLD_ARROW_STAR_NO_SET`]; in
+/// the full walk ([`cxx_fold_expr`]) and in a profile
+/// (`expr_profile::node`).
+pub(crate) fn fold_set_or_refuse(w: &Walk<'_>, s: &mut Stream, e: ExprId, op: BinaryOp) {
+    if op == BinaryOp::PtrMemI && w.ast.templates.oper_lookups.of(e).is_none() {
+        s.indeterminate(FOLD_ARROW_STAR_NO_SET);
+    }
 }
 
 /// `PackIndexingExpr`: `a` the pack, `b` the index.
@@ -449,14 +483,6 @@ pub(crate) fn profile(w: &mut Walk<'_>, s: &mut Stream, p: ProfileId) {
             w.spelling_off += 1;
             profile_expr(w, s, e);
             w.spelling_off -= 1;
-            // Kiln WP-3736 (K2): until Kiln keeps a dependent `typeof_unqual`
-            // distinct in profiles and retains `DependentBitInt`'s written
-            // width, scan `first_expr` once per `ProfileId` (memoised and
-            // independent of unit walk order) and poison if any lost sugar is
-            // present.
-            if let Some(cause) = w.lost_sugar_expr(e) {
-                s.indeterminate(cause);
-            }
             if unit && w.left_out != left_out {
                 s.indeterminate(Cause::Unaccounted("spelling/profile"));
             }

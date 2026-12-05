@@ -1,0 +1,6 @@
+# WP-220 fix round 3 (re-check c SF1; design 220r §7 step 2): kept keys of dependency entities
+# (a class and a function declared by the read-only dep.h, in the namespace the rule leaves): no
+# rule reaches them, so each is `held` (spec/verify.md §9.2 "Every kept key is proved"), and none is
+# `direct`. With every file owned (expect-owned.txt) they are owned members left behind and kept:
+# held as well.
+relocate legacy => :: acme

@@ -372,6 +372,7 @@ fn parse_on<R>(
             &done.interner,
             done.lex,
             done.main_file,
+            snippet.main,
             done.errors,
         )
         .with_inclusions(&done.inclusions),
@@ -723,8 +724,9 @@ impl Language {
     /// Sema's target (`SyntaxJob::target`).
     fn sema_target(&self) -> Result<Target, String> {
         let a = &self.args;
-        let mut target = Target::from_triple(self.target.triple)
-            .map_err(|_| format!("Kiln has no target {}", self.target.triple))?;
+        let mut target = Target::from_triple(self.target.triple).map_err(|_| {
+            format!("unsupported target {} (Kiln's `Target::from_triple`)", self.target.triple)
+        })?;
         target.types.char_signed = a.predef.char_signed.unwrap_or(target.types.char_signed);
         target.default_new_align = a.predef.new_alignment.unwrap_or(target.default_new_align);
         if kiln_driver::features::resolve(a, &self.target).0.x86_cx16() {
@@ -1256,9 +1258,13 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         direct_access_external_data: _,
         no_builtin_names: _,
         dump_written_refs,
+        dump_written_ref_census,
         decl_extents,
+        clause_extents,
         dump_decl_extents,
         pp_record,
+        pp_record_scope,
+        pp_record_resolve_skipped,
         dump_pp_record,
         host_call_test_handler,
         host_calls_visible,
@@ -1266,6 +1272,7 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         no_side_outputs,
         written_refs,
         dump_expr_extents,
+        dump_stmt_extents,
         dump_pp_record_source_order,
         working_directory,
         work_dir,
@@ -1273,12 +1280,17 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         fn_names,
         dump_fn_names,
         dump_friend_forms,
+        dump_friend_bindings,
         builtin_literals,
         imacros,
         iprefix,
         prefixed_dirs,
         verify_subst_failed,
         static_init_facts,
+        written_ref_marks,
+        pp_shadow_volatile,
+        pp_shadow_havoc,
+        pp_shadow_params,
     } = a;
     macro_rules! io {
         ($($field:ident),* $(,)?) => {
@@ -1360,6 +1372,7 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         // Kiln's test host-call handler; the last three are no command-line
         // option (`Args::parse_as` leaves them at their defaults).
         dump_written_refs,
+        dump_written_ref_census,
         decl_extents,
         dump_decl_extents,
         pp_record,
@@ -1400,6 +1413,26 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         // Kiln 040bc36bf: static-initialization facts recorded for a tooling
         // client (`-fkiln-static-init-facts`, WP-3650).
         static_init_facts,
+        // Kiln fba458ceb: clause-extent table (`-fkiln-clause-extents`,
+        // WP-3703), statement-extent dump (`-fkiln-dump-stmt-extents`,
+        // WP-3702), and preprocessing-record scope (`-fkiln-pp-record=full` /
+        // `structure`, WP-3729).
+        clause_extents,
+        dump_stmt_extents,
+        pp_record_scope,
+        // Kiln 7445c40de: opt-in skipped-inclusion resolution (`-fkiln-pp-record-resolve-skipped`,
+        // WP-3865).
+        pp_record_resolve_skipped,
+        // Kiln ad39b2f43 (batch 6/7): opt-in written-reference marks
+        // (`-fkiln-written-ref-marks`, WP-3918) and shadow-preprocessing flags
+        // (`-fkiln-pp-shadow-*`, WP-3906).
+        written_ref_marks,
+        pp_shadow_volatile,
+        pp_shadow_havoc,
+        pp_shadow_params,
+        // Kiln 9ba2e8364 (batch 10): the friend-binding dump
+        // (`-fkiln-dump-friend-bindings`, WP-4003).
+        dump_friend_bindings,
     );
     // The parts of three option groups that are files or reports; their
     // limits and the sanitizer set are the language's.
@@ -1453,6 +1486,7 @@ fn front_end(
         let engine = DiagEngine::new(&sm, &diag_opts, TextSink::new(buffer.clone(), &diag_opts));
         let mut ppo = lang.pp_options();
         ppo.pp_record = true;
+        ppo.pp_record_scope = kiln_pp::PpRecordScope::Full;
         let mut pp = Preprocessor::new(&sm, &engine, &interner, ppo);
         configure(&mut pp, snippet, checked, lang, &loaded, features);
         pp.enter_main_file(main_file);
@@ -1733,12 +1767,16 @@ mod tests {
         "-fdump-record-layouts",
         "-fkiln-dump-cfg",
         "-fkiln-memory-report",
-        // The preprocessing record (Kiln WP-2110, WP-101).
+        // The preprocessing record (Kiln WP-2110, WP-101; WP-3729 scopes).
         "-fkiln-pp-record",
+        "-fkiln-pp-record=full",
+        "-fkiln-pp-record=structure",
         "-fkiln-dump-pp-record",
-        // Kiln WP-2320, WP-2327, WP-2112, WP-2121 (WP-066).
+        // Kiln WP-2320, WP-2327, WP-2112, WP-2121 (WP-066); WP-3702, WP-3703.
         "-fkiln-written-refs",
+        "-fkiln-clause-extents",
         "-fkiln-dump-expr-extents",
+        "-fkiln-dump-stmt-extents",
         "-fkiln-dump-pp-record=source-order",
         "-working-directory=/",
         "-ftime-trace",
@@ -1780,6 +1818,10 @@ mod tests {
             let err = run(text, "c++20", &[arg], None).expect_err(arg);
             assert!(err.contains(&format!("`{arg}`")), "{arg}: {err}");
         }
+        // Kiln WP-4245's census is an output, including when it also enables the tables.
+        let census = "-fkiln-dump-written-ref-census";
+        let err = run(text, "c++20", &[census], None).expect_err(census);
+        assert!(err.contains("Args::dump_written_ref_census"), "{census}: {err}");
     }
 
     // WP-038: arguments that change only the language, accepted alone and

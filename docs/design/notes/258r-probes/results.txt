@@ -1,0 +1,224 @@
+== s1 exit=0
+WRAP cwd=$W/ws/p argc=3
+  [ci-run-test]
+  [$W/target/debug/deps/p-78c2f4d9fa40afb2]
+  [--show-output]
+WRAP cwd=$W/ws/p argc=3
+  [ci-run-test]
+  [$W/target/debug/deps/p-2a525c1a7c10e5fb]
+  [--show-output]
+WRAP cwd=$W/ws/p argc=3
+  [ci-run-test]
+  [$W/target/debug/deps/it-c84a2ef97a376718]
+  [--show-output]
+WRAP cwd=$W/ws/p argc=3
+  [ci-run-test]
+  [$W/target/debug/deps/nh-426f273677ab3f3b]
+  [--show-output]
+WRAP cwd=$W/ws/p argc=2
+  [ci-run-test]
+  [$TMPDIR/rustdoctestobZD3A/rust_out]
+    Finished `test` profile [unoptimized] target(s) in 0.05s
+     Running unittests src/lib.rs ($W/target/debug/deps/p-78c2f4d9fa40afb2)
+     Running unittests src/main.rs ($W/target/debug/deps/p-2a525c1a7c10e5fb)
+     Running tests/it.rs ($W/target/debug/deps/it-c84a2ef97a376718)
+     Running tests/nh.rs ($W/target/debug/deps/nh-426f273677ab3f3b)
+   Doc-tests p
+== s2 exit=101
+USER --uarg $W/target/debug/deps/p-78c2f4d9fa40afb2
+USER --uarg $W/target/debug/deps/p-2a525c1a7c10e5fb
+USER --uarg $W/target/debug/deps/it-c84a2ef97a376718
+USER --uarg $W/target/debug/deps/nh-426f273677ab3f3b
+USER --uarg $TMPDIR/rustdoctestIsyxUc/rust_out
+    Finished `test` profile [unoptimized] target(s) in 0.04s
+     Running unittests src/lib.rs ($W/target/debug/deps/p-78c2f4d9fa40afb2)
+$W/bin/user.sh: 3: exec: --uarg: not found
+error: test failed, to rerun pass `--lib`
+Caused by:
+  process didn't exit successfully: `$W/bin/user.sh --uarg $W/target/debug/deps/p-78c2f4d9fa40afb2` (exit status: 127)
+note: test exited abnormally; to see the full output pass --no-capture to the harness.
+     Running unittests src/main.rs ($W/target/debug/deps/p-2a525c1a7c10e5fb)
+$W/bin/user.sh: 3: exec: --uarg: not found
+error: test failed, to rerun pass `--bin p`
+Caused by:
+  process didn't exit successfully: `$W/bin/user.sh --uarg $W/target/debug/deps/p-2a525c1a7c10e5fb` (exit status: 127)
+== s2b exit=101
+WRAP cwd=$W/ws/p argc=4
+  [ci-run-test]
+  [$W/bin/user.sh]
+  [--uarg]
+  [$W/target/debug/deps/p-78c2f4d9fa40afb2]
+USER --uarg $W/target/debug/deps/p-78c2f4d9fa40afb2
+WRAP cwd=$W/ws/p argc=4
+  [ci-run-test]
+  [$W/bin/user.sh]
+  [--uarg]
+  [$W/target/debug/deps/p-2a525c1a7c10e5fb]
+USER --uarg $W/target/debug/deps/p-2a525c1a7c10e5fb
+WRAP cwd=$W/ws/p argc=4
+  [ci-run-test]
+  [$W/bin/user.sh]
+  [--uarg]
+  [$W/target/debug/deps/it-c84a2ef97a376718]
+USER --uarg $W/target/debug/deps/it-c84a2ef97a376718
+WRAP cwd=$W/ws/p argc=4
+  [ci-run-test]
+  [$W/bin/user.sh]
+  [--uarg]
+  [$W/target/debug/deps/nh-426f273677ab3f3b]
+USER --uarg $W/target/debug/deps/nh-426f273677ab3f3b
+WRAP cwd=$W/ws/p argc=4
+  [ci-run-test]
+  [$W/bin/user.sh]
+  [--uarg]
+  [$TMPDIR/rustdoctesteK10bc/rust_out]
+USER --uarg $TMPDIR/rustdoctesteK10bc/rust_out
+    Finished `test` profile [unoptimized] target(s) in 0.03s
+     Running unittests src/lib.rs ($W/target/debug/deps/p-78c2f4d9fa40afb2)
+$W/bin/user.sh: 3: exec: --uarg: not found
+error: test failed, to rerun pass `--lib`
+Caused by:
+  process didn't exit successfully: `$W/bin/wrap.sh ci-run-test $W/bin/user.sh --uarg $W/target/debug/deps/p-78c2f4d9fa40afb2` (exit status: 127)
+note: test exited abnormally; to see the full output pass --no-capture to the harness.
+     Running unittests src/main.rs ($W/target/debug/deps/p-2a525c1a7c10e5fb)
+$W/bin/user.sh: 3: exec: --uarg: not found
+error: test failed, to rerun pass `--bin p`
+Caused by:
+  process didn't exit successfully: `$W/bin/wrap.sh ci-run-test $W/bin/user.sh --uarg $W/target/debug/deps/p-2a525c1a7c10e5fb` (exit status: 127)
+== s3 exit=101
+error: several matching instances of `target.'cfg(..)'.runner` in configurations
+first match `cfg(all())` located in $W/ws/.cargo/config.toml
+second match `cfg(not(slip_ci_n1234))` located in --config cli option
+== s3a exit=101
+error: several matching instances of `target.'cfg(..)'.runner` in configurations
+first match `cfg(all())` located in $W/ws/.cargo/config.toml
+second match `cfg(not(slip_ci_n1234))` located in --config cli option
+== s3b exit=0
+USER $W/target/debug/deps/p-78c2f4d9fa40afb2
+USER $W/target/debug/deps/p-2a525c1a7c10e5fb
+USER $W/target/debug/deps/it-c84a2ef97a376718
+USER $W/target/debug/deps/nh-426f273677ab3f3b
+USER $TMPDIR/rustdoctestf3uBJy/rust_out
+    Finished `test` profile [unoptimized] target(s) in 0.03s
+     Running unittests src/lib.rs ($W/target/debug/deps/p-78c2f4d9fa40afb2)
+     Running unittests src/main.rs ($W/target/debug/deps/p-2a525c1a7c10e5fb)
+     Running tests/it.rs ($W/target/debug/deps/it-c84a2ef97a376718)
+     Running tests/nh.rs ($W/target/debug/deps/nh-426f273677ab3f3b)
+   Doc-tests p
+== s3c exit=101
+error: failed to merge key `target` between $W/ws/.cargo/config.toml and --config cli option
+Caused by:
+  failed to merge key `cfg(not(slip_ci_n1234))` between $W/ws/.cargo/config.toml and --config cli option
+Caused by:
+  failed to merge key `runner` between $W/ws/.cargo/config.toml and --config cli option
+Caused by:
+  failed to merge config value from `--config cli option` into `$W/ws/.cargo/config.toml`: expected string, but found array
+== s4 exit=101
+error: error in environment variable `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER`: could not load config key `target.aarch64-unknown-linux-gnu.runner`
+Caused by:
+  invalid length 0, expected at least one element
+== s4d exit=101
+error: error in environment variable `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER`: could not load config key `target.aarch64-unknown-linux-gnu.runner`
+Caused by:
+  invalid length 0, expected at least one element
+== r1 exit=0
+USER argv0=$W/ws/./reluser.sh cwd=$W/ws/p rest=$W/target/debug/deps/p-78c2f4d9fa40afb2
+USER argv0=$W/ws/./reluser.sh cwd=$W/ws/p rest=$W/target/debug/deps/p-2a525c1a7c10e5fb
+USER argv0=$W/ws/./reluser.sh cwd=$W/ws/p rest=$W/target/debug/deps/it-c84a2ef97a376718
+USER argv0=$W/ws/./reluser.sh cwd=$W/ws/p rest=$W/target/debug/deps/nh-426f273677ab3f3b
+USER argv0=$W/ws/./reluser.sh cwd=$W/ws/p rest=$TMPDIR/rustdoctestV06EnY/rust_out
+    Finished `test` profile [unoptimized] target(s) in 0.05s
+     Running unittests src/lib.rs ($W/target/debug/deps/p-78c2f4d9fa40afb2)
+     Running unittests src/main.rs ($W/target/debug/deps/p-2a525c1a7c10e5fb)
+     Running tests/it.rs ($W/target/debug/deps/it-c84a2ef97a376718)
+     Running tests/nh.rs ($W/target/debug/deps/nh-426f273677ab3f3b)
+   Doc-tests p
+== r2 exit=101
+WRAP cwd=$W/ws/p argc=3
+  [ci-run-test]
+  [./reluser.sh]
+  [$W/target/debug/deps/p-78c2f4d9fa40afb2]
+WRAP cwd=$W/ws/p argc=3
+  [ci-run-test]
+  [./reluser.sh]
+  [$W/target/debug/deps/p-2a525c1a7c10e5fb]
+WRAP cwd=$W/ws/p argc=3
+  [ci-run-test]
+  [./reluser.sh]
+  [$W/target/debug/deps/it-c84a2ef97a376718]
+WRAP cwd=$W/ws/p argc=3
+  [ci-run-test]
+  [./reluser.sh]
+  [$W/target/debug/deps/nh-426f273677ab3f3b]
+WRAP cwd=$W/ws/p argc=3
+  [ci-run-test]
+  [./reluser.sh]
+  [$TMPDIR/rustdoctestVWLmhd/rust_out]
+    Finished `test` profile [unoptimized] target(s) in 0.05s
+     Running unittests src/lib.rs ($W/target/debug/deps/p-78c2f4d9fa40afb2)
+$W/bin/wrap.sh: 4: exec: ./reluser.sh: not found
+error: test failed, to rerun pass `--lib`
+Caused by:
+  process didn't exit successfully: `$W/bin/wrap.sh ci-run-test ./reluser.sh $W/target/debug/deps/p-78c2f4d9fa40afb2` (exit status: 127)
+note: test exited abnormally; to see the full output pass --no-capture to the harness.
+     Running unittests src/main.rs ($W/target/debug/deps/p-2a525c1a7c10e5fb)
+$W/bin/wrap.sh: 4: exec: ./reluser.sh: not found
+error: test failed, to rerun pass `--bin p`
+Caused by:
+  process didn't exit successfully: `$W/bin/wrap.sh ci-run-test ./reluser.sh $W/target/debug/deps/p-2a525c1a7c10e5fb` (exit status: 127)
+== r3 exit=0
+USER argv0=$W/bin/user.sh cwd=$W/ws/p rest=$W/target/debug/deps/p-78c2f4d9fa40afb2
+USER argv0=$W/bin/user.sh cwd=$W/ws/p rest=$W/target/debug/deps/p-2a525c1a7c10e5fb
+USER argv0=$W/bin/user.sh cwd=$W/ws/p rest=$W/target/debug/deps/it-c84a2ef97a376718
+USER argv0=$W/bin/user.sh cwd=$W/ws/p rest=$W/target/debug/deps/nh-426f273677ab3f3b
+USER argv0=$W/bin/user.sh cwd=$W/ws/p rest=$TMPDIR/rustdoctestfVlLzI/rust_out
+    Finished `test` profile [unoptimized] target(s) in 0.03s
+     Running unittests src/lib.rs ($W/target/debug/deps/p-78c2f4d9fa40afb2)
+     Running unittests src/main.rs ($W/target/debug/deps/p-2a525c1a7c10e5fb)
+     Running tests/it.rs ($W/target/debug/deps/it-c84a2ef97a376718)
+     Running tests/nh.rs ($W/target/debug/deps/nh-426f273677ab3f3b)
+   Doc-tests p
+== r3b exit=0
+WRAP cwd=$W/ws/p argc=3
+  [ci-run-test]
+  [user.sh]
+  [$W/target/debug/deps/p-78c2f4d9fa40afb2]
+USER argv0=$W/bin/user.sh cwd=$W/ws/p rest=$W/target/debug/deps/p-78c2f4d9fa40afb2
+WRAP cwd=$W/ws/p argc=3
+  [ci-run-test]
+  [user.sh]
+  [$W/target/debug/deps/p-2a525c1a7c10e5fb]
+USER argv0=$W/bin/user.sh cwd=$W/ws/p rest=$W/target/debug/deps/p-2a525c1a7c10e5fb
+WRAP cwd=$W/ws/p argc=3
+  [ci-run-test]
+  [user.sh]
+  [$W/target/debug/deps/it-c84a2ef97a376718]
+USER argv0=$W/bin/user.sh cwd=$W/ws/p rest=$W/target/debug/deps/it-c84a2ef97a376718
+WRAP cwd=$W/ws/p argc=3
+  [ci-run-test]
+  [user.sh]
+  [$W/target/debug/deps/nh-426f273677ab3f3b]
+USER argv0=$W/bin/user.sh cwd=$W/ws/p rest=$W/target/debug/deps/nh-426f273677ab3f3b
+WRAP cwd=$W/ws/p argc=3
+  [ci-run-test]
+  [user.sh]
+  [$TMPDIR/rustdoctestEln3IP/rust_out]
+USER argv0=$W/bin/user.sh cwd=$W/ws/p rest=$TMPDIR/rustdoctestEln3IP/rust_out
+    Finished `test` profile [unoptimized] target(s) in 0.02s
+     Running unittests src/lib.rs ($W/target/debug/deps/p-78c2f4d9fa40afb2)
+     Running unittests src/main.rs ($W/target/debug/deps/p-2a525c1a7c10e5fb)
+     Running tests/it.rs ($W/target/debug/deps/it-c84a2ef97a376718)
+     Running tests/nh.rs ($W/target/debug/deps/nh-426f273677ab3f3b)
+   Doc-tests p
+== r4 exit=0
+USER argv0=$W/bin/user.sh cwd=$W/ws/p rest=$W/target/debug/deps/p-78c2f4d9fa40afb2 --show-output
+USER argv0=$W/bin/user.sh cwd=$W/ws/p rest=$W/target/debug/deps/p-2a525c1a7c10e5fb --show-output
+USER argv0=$W/bin/user.sh cwd=$W/ws/p rest=$W/target/debug/deps/it-c84a2ef97a376718 --show-output
+USER argv0=$W/bin/user.sh cwd=$W/ws/p rest=$W/target/debug/deps/nh-426f273677ab3f3b --show-output
+USER argv0=$W/bin/user.sh cwd=$W/ws/p rest=$TMPDIR/rustdoctestvzSj6K/rust_out
+    Finished `test` profile [unoptimized] target(s) in 0.06s
+     Running unittests src/lib.rs ($W/target/debug/deps/p-78c2f4d9fa40afb2)
+     Running unittests src/main.rs ($W/target/debug/deps/p-2a525c1a7c10e5fb)
+     Running tests/it.rs ($W/target/debug/deps/it-c84a2ef97a376718)
+     Running tests/nh.rs ($W/target/debug/deps/nh-426f273677ab3f3b)
+   Doc-tests p

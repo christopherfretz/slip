@@ -25,6 +25,8 @@
 #![forbid(unsafe_code)]
 
 mod common;
+#[path = "../../../tests/common/scratch.rs"]
+mod scratch;
 
 use std::collections::BTreeMap;
 use std::io;
@@ -87,17 +89,16 @@ fn resource() -> PathBuf {
     std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resource")).unwrap()
 }
 
-fn transform_file() -> PathBuf {
-    let dir = common::work_root().join(format!("wp132-identifier-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = std::fs::canonicalize(&dir).unwrap().join("transform.cpp");
+fn transform_file() -> (scratch::Scratch, PathBuf) {
+    let dir = scratch::Scratch::new(&common::work_root(), "wp132-identifier").unwrap();
+    let path = std::fs::canonicalize(dir.path()).unwrap().join("transform.cpp");
     std::fs::write(&path, TRANSFORM).unwrap();
-    path
+    (dir, path)
 }
 
 /// The transform run in the host over `pre`.
 fn run(pre: &'static str) -> RunOutput {
-    let file = transform_file();
+    let (_dir, file) = transform_file();
     let resource = resource();
     std::thread::scope(|s| {
         std::thread::Builder::new()
@@ -197,6 +198,7 @@ fn edit_set(out: &RunOutput, path: &[u8], pre: &str) -> EditSet {
         instances: Vec::new(),
         unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
+        pins: Vec::new(),
     };
     set.validate().unwrap_or_else(|e| panic!("the edit set is invalid: {e}"));
     set
@@ -218,9 +220,31 @@ fn check(post: &str, rules: &RuleTable, obligations: &[Obligation]) -> Vec<Spell
             subject_path: &|f| paths.get(f.index()).cloned().unwrap_or_default(),
             inclusions: Some(p.inclusions()),
         };
-        check_spellings(p.unit(), &input, rules, ReadOnly::NO_FILE, &[], &[], obligations)
+        check_spellings(p.unit(), &input, rules, ReadOnly::NO_FILE, &[], &[], &[], obligations)
     })
     .expect("the post-image parses")
+}
+
+#[test]
+fn parallel_identifier_cases_own_separate_transforms() {
+    let starts = std::sync::Barrier::new(2);
+    let make = || {
+        starts.wait();
+        transform_file()
+    };
+    let ((left_dir, left), (right_dir, right)) = std::thread::scope(|s| {
+        let left = s.spawn(make);
+        let right = s.spawn(make);
+        (left.join().unwrap(), right.join().unwrap())
+    });
+
+    assert_ne!(left, right, "both cases wrote {}", left.display());
+    assert_eq!(std::fs::read_to_string(&left).unwrap(), TRANSFORM);
+    drop(left_dir);
+    assert!(!left.exists());
+    assert_eq!(std::fs::read_to_string(&right).unwrap(), TRANSFORM);
+    drop(right_dir);
+    assert!(!right.exists());
 }
 
 #[test]

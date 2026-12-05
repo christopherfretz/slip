@@ -1,0 +1,2 @@
+# The pattern constructor names acme::B<T> (no base, an error only when instantiated): it alone differs.
+changed legacy::Mine::Mine<T>()

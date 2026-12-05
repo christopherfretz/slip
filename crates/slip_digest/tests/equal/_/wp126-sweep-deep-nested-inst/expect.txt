@@ -1,0 +1,4 @@
+# Pending until WP-218: Kiln 41741ec90 (Substituter::friend_head) spuriously
+# rejected identical constrained enclosing-member friend class template heads
+# when instantiating a nested class template. Parses at the Kiln pin 76435783a;
+# clang++-19 -std=c++20 accepts both sides cleanly.

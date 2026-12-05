@@ -4,18 +4,15 @@
 //!    non-pending pair directory under `equal`, `differ`, `demand`,
 //!    `indeterminate`, `resolved`, and `rules`, proving:
 //!    - the reach record changes zero output bytes (`audit().output == digest()`),
-//!    - the reach net (`Options::reach_net = true`) refuses exactly the units
-//!      of the Kiln K1 tripwire (`KILN_K1_REFUSED`) across all pair
-//!      directories,
-//!    - the unreached audited nodes in `Class::Unaccounted` are exactly the
-//!      blessed Kiln K1 tripwire (`KILN_K1_TRIPWIRE`, WP-122 FR4), and
+//!    - the reach net (`Options::reach_net = true`) refuses zero units
+//!      across all pair directories,
+//!    - zero unreached audited nodes land in `Class::Unaccounted`, and
 //!    - the `(class, construct, count, example)` table matches the blessed
 //!      `tests/reach/expected.txt` and every node's class the blessed
 //!      `tests/reach/nodes.txt`; on a difference (and on a re-bless with
 //!      `SLIP_BLESS=1`) the nodes that moved between classes are printed.
-//! 2. `unaccounted_node_fails_with_place`: feeds a C++ source containing an
-//!    unaccounted unreached audited node and asserts the failure message names
-//!    its exact `file:line:col`.
+//! 2. `redeclared_partial_spec_requires_is_accounted`: verifies Kiln WP-3740
+//!    + Rule 13 account for redeclared partial-spec requires-clauses.
 //! 3. `reach_stdlib_units`: audits and measures the standard-library TUs
 //!    (`<vector>` + `<string>` from `written_on_off.rs` and the broader
 //!    `<vector>`, `<string>`, `<algorithm>`, `<memory>`, `<map>`, `<functional>`
@@ -49,6 +46,7 @@ fn opts(rules: &RuleTable, reach_net: bool) -> Options<'_> {
         read_only: ReadOnly::NO_FILE,
         existing: &[],
         existing_local: &[],
+        existing_openings: &[],
         detail: Detail::All,
         names: true,
         rule_use: false,
@@ -56,36 +54,6 @@ fn opts(rules: &RuleTable, reach_net: bool) -> Options<'_> {
         owned_lists: false,
     }
 }
-
-/// The Kiln K1 tripwire (WP-122 FR4, re-check d item G): the only
-/// unaccounted nodes the gate accepts, each `<dir> (<side>): <place> <kind>
-/// unit=<unit>`.
-///
-/// Kiln K1: Kiln keeps no `FriendForm` row (with the heads) for an
-/// *unqualified* friend class template (`template <class U> requires ...
-/// friend struct In;` naming the member template `O::In`), and does not
-/// check its head against its target's. WP-126 writes only the target's
-/// head on `FriendFormAnswer::None` (`own_spelling.rs`), so the friend's
-/// own head (`a + b`, `a == b` here) is never walked, and the reach audit
-/// rightly reports its nodes. Side B's qualified friend (`friend struct
-/// O::In`) has the row and is read.
-///
-/// The net refuses that unit in production (a known over-refusal on valid
-/// input, `docs/wp/WP-122.md` "Fix round 4"). No classification rule
-/// accepts these nodes: they are blessed here, exactly, so the gate fails
-/// if any other node appears, and fails when these vanish (Kiln K1 fixed
-/// and pinned): then remove this tripwire.
-const KILN_K1_TRIPWIRE: [&str; 2] = [
-    "equal/_/wp126-sweep-constraint-requires-expr (A): main.cpp:17:49 BinaryOperator unit=\"O::S::<friend O::In>\"",
-    "equal/_/wp126-sweep-constraint-requires-expr (A): main.cpp:18:39 BinaryOperator unit=\"O::S::<friend O::In>\"",
-];
-
-/// The units the net refuses over every pair directory: exactly those the
-/// [`KILN_K1_TRIPWIRE`] nodes refuse, each `<dir> (<side>): <unit>
-/// <cause>`.
-const KILN_K1_REFUSED: [&str; 1] = [
-    "equal/_/wp126-sweep-constraint-requires-expr (A): O::S::<friend O::In> unaccounted spelling/unreached",
-];
 
 /// The causes the reach net refuses a unit with.
 fn is_net_cause(c: &slip_digest::Cause) -> bool {
@@ -258,43 +226,10 @@ fn moved_nodes(old: &str, new: &str) -> Vec<String> {
     out
 }
 
-/// The tripwire check (WP-122 FR4 G): `Err` names every unaccounted node
-/// that is not blessed, and every blessed node that vanished (Kiln K1
-/// fixed: remove the tripwire).
-fn check_tripwire(unaccounted: &[(String, String)]) -> Result<(), String> {
-    let got: Vec<&str> = unaccounted.iter().map(|(k, _)| k.as_str()).collect();
-    let extra: Vec<&str> = unaccounted
-        .iter()
-        .filter(|(k, _)| !KILN_K1_TRIPWIRE.contains(&k.as_str()))
-        .map(|(_, d)| d.as_str())
-        .collect();
-    let gone: Vec<&str> = KILN_K1_TRIPWIRE.iter().copied().filter(|k| !got.contains(k)).collect();
-    let mut msg = String::new();
-    if !extra.is_empty() {
-        let _ = write!(
-            msg,
-            "reach gate found {} unaccounted unreached audited node(s) not blessed by the Kiln K1 tripwire:\n  {}\n",
-            extra.len(),
-            extra.join("\n  ")
-        );
-    }
-    if !gone.is_empty() {
-        let _ = write!(
-            msg,
-            "the Kiln K1 tripwire node(s) vanished:\n  {}\nKiln K1 (an unqualified friend class template's own head, no FriendForm row) looks fixed: remove KILN_K1_TRIPWIRE and KILN_K1_REFUSED from tests/reach.rs, and the over-refusal from the limits in docs/wp/WP-122.md\n",
-            gone.join("\n  ")
-        );
-    }
-    if got.len() != KILN_K1_TRIPWIRE.len() && extra.is_empty() && gone.is_empty() {
-        let _ = writeln!(msg, "a Kiln K1 tripwire node appears more than once: {got:?}");
-    }
-    if msg.is_empty() { Ok(()) } else { Err(msg) }
-}
-
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "the gate: scan, tripwire, refusals, table and node-list compare and bless"
+    reason = "the gate: scan, refusals, table and node-list compare and bless"
 )]
 fn reach_gate_all_pairs() {
     let mut dirs: Vec<PathBuf> = Vec::new();
@@ -364,13 +299,17 @@ fn reach_gate_all_pairs() {
     );
 
     assert!(errors.is_empty(), "reach gate errors:\n{}", errors.join("\n"));
-    if let Err(e) = check_tripwire(&unaccounted) {
-        panic!("{e}");
-    }
+    assert!(
+        unaccounted.is_empty(),
+        "reach gate found {} unaccounted unreached audited node(s):\n  {}",
+        unaccounted.len(),
+        unaccounted.iter().map(|(_, d)| d.as_str()).collect::<Vec<_>>().join("\n  ")
+    );
     refused.sort();
-    assert_eq!(
-        refused, KILN_K1_REFUSED,
-        "the reach net must refuse exactly the Kiln K1 tripwire's units over all pair directories"
+    assert!(
+        refused.is_empty(),
+        "the reach net must refuse zero units over all pair directories, got:\n  {}",
+        refused.join("\n  ")
     );
 
     let got = format_table(&buckets);
@@ -417,37 +356,12 @@ fn reach_gate_all_pairs() {
     }
 }
 
-/// The Kiln K1 tripwire is exact (WP-122 FR4 G): the blessed set passes; a
-/// node more, a node less, none (Kiln K1 fixed), or one twice fails, and a
-/// vanished node tells the reader to remove the tripwire.
+/// Redeclared partial specialisation `requires`-clause (For Kiln #2 / Kiln
+/// WP-3740 #972): now accounted by Kiln + `own_spelling::collect_decl_spelling`
+/// (`reach::tests::unaccounted_hole_fails_closed_and_net_catches_it` pins the
+/// fail-closed `file:line:col` error format with `NO_REDECL_SPELLINGS`).
 #[test]
-fn kiln_k1_tripwire_is_exact() {
-    let node = |k: &str| (k.to_owned(), format!("{k} (described)"));
-    let blessed: Vec<(String, String)> = KILN_K1_TRIPWIRE.iter().map(|k| node(k)).collect();
-    check_tripwire(&blessed).expect("the blessed set");
-    let third = "equal/_/wp126-sweep-constraint-requires-expr (A): main.cpp:18:47 BinaryOperator unit=\"O::S::<friend O::In>\"";
-    let mut more = blessed.clone();
-    more.push(node(third));
-    let err = check_tripwire(&more).expect_err("a third node");
-    assert!(err.contains("not blessed") && err.contains("18:47"), "{err}");
-    for i in 0..blessed.len() {
-        let mut less = blessed.clone();
-        less.remove(i);
-        let err = check_tripwire(&less).expect_err("a node less");
-        assert!(err.contains("vanished") && err.contains("remove KILN_K1_TRIPWIRE"), "{err}");
-    }
-    let err = check_tripwire(&[]).expect_err("Kiln K1 fixed");
-    assert!(err.contains("vanished") && err.contains("remove KILN_K1_TRIPWIRE"), "{err}");
-    let mut twice = blessed.clone();
-    twice.push(blessed[0].clone());
-    check_tripwire(&twice).expect_err("a node twice");
-}
-
-/// Dedicated fail-closed gate test (WP-122 item 4): a source holding an
-/// unreached audited node in no class fails with a message naming its exact
-/// `file:line:col`.
-#[test]
-fn unaccounted_node_fails_with_place() {
+fn redeclared_partial_spec_requires_is_accounted() {
     let src = "\
 char f(int);
 template <class T> struct P;
@@ -475,24 +389,13 @@ template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
             let rules = RuleTable::empty();
             let input = Input { ast, sm, subject_path: &path, inclusions: None };
             let rep = audit(&input, &opts(&rules, false));
-            let err = rep.check_accounted().expect_err("must fail closed on unaccounted node");
-            assert!(
-                err.contains("main.cpp:4:37"),
-                "failure message must name exact file:line:col (main.cpp:4:37), got:\n{err}"
-            );
-            assert!(err.contains("UnresolvedLookupExpr"), "got:\n{err}");
-            assert!(err.contains("class=unaccounted"), "got:\n{err}");
+            rep.check_accounted().expect("WP-3740 + Rule 13 account for redeclared partial spec");
         });
     })
     .unwrap();
 }
 
 struct UnaccountedInfo {
-    file: String,
-    line: u64,
-    column: u64,
-    kind: slip_kiln::kiln::ast::expr::ExprKind,
-    unit_name: Option<String>,
     describe: String,
 }
 
@@ -589,14 +492,7 @@ fn run_stdlib_tu(
             let mut unaccounted = Vec::new();
             for u in &rep.unreached {
                 if u.class == Class::Unaccounted {
-                    unaccounted.push(UnaccountedInfo {
-                        file: String::from_utf8_lossy(&u.file).into_owned(),
-                        line: u.line,
-                        column: u.column,
-                        kind: u.kind,
-                        unit_name: u.unit_name.clone(),
-                        describe: u.describe(),
-                    });
+                    unaccounted.push(UnaccountedInfo { describe: u.describe() });
                 }
                 let ex = format!("{} unit={:?}", u.place(), u.unit_name);
                 let e = buckets.entry((u.class, u.construct)).or_insert((0, ex));
@@ -717,46 +613,21 @@ fn assert_stdlib_exact_kiln2(label: &str, s: &StdlibSummary) {
     for info in &s.unaccounted {
         eprintln!("  UNACCOUNTED: {}", info.describe);
     }
-    // Should-fix 5: bless the EXACT libstdc++ 14 unaccounted set (not a loose
-    // `<= 1` bound). Both TUs must have exactly the 1 known Kiln For-Kiln #2
-    // partial-spec redeclaration requires node (`std::iterator_traits<_Tp*>`).
-    // Its operand unit (`::<operands>`, WP-156) inherits `SPELLING_UNREACHED`
-    // via `operands::inherit_causes`.
-    let expected_unit =
-        "template <class> requires is_object_v<_Tp> std::iterator_traits<type-parameter-0-0 *>";
-    let mut expected_refusals =
-        vec![expected_unit.to_owned(), format!("{expected_unit}::<operands>")];
-    expected_refusals.sort();
-    assert_eq!(
-        s.unaccounted.len(),
-        1,
-        "{label}: expected exact 1 unaccounted node, got: {:?}",
-        s.unaccounted.iter().map(|i| &i.describe).collect::<Vec<_>>()
-    );
-    let u = &s.unaccounted[0];
+    // Kiln WP-3740 (#972) + `own_spelling::collect_decl_spelling` closed the
+    // last libstdc++ 14 unaccounted node (`std::iterator_traits<_Tp*>`): both
+    // TUs must now have ZERO unaccounted nodes and ZERO net refusals.
     assert!(
-        u.file.ends_with("bits/stl_iterator_base_types.h"),
-        "{label}: unexpected file: {}",
-        u.file
-    );
-    assert_eq!((u.line, u.column), (196, 14), "{label}: unexpected line/col: {}", u.describe);
-    assert_eq!(
-        u.kind,
-        slip_kiln::kiln::ast::expr::ExprKind::UnresolvedLookupExpr,
-        "{label}: unexpected kind: {}",
-        u.describe
-    );
-    assert_eq!(
-        u.unit_name.as_deref(),
-        Some(expected_unit),
-        "{label}: unexpected unit: {}",
-        u.describe
+        s.unaccounted.is_empty(),
+        "{label}: expected 0 unaccounted nodes, got: {:?}",
+        s.unaccounted.iter().map(|i| &i.describe).collect::<Vec<_>>()
     );
     assert_eq!(s.unowned_unaccounted, 0, "{label}: expected 0 unowned unaccounted");
     assert_eq!(s.tu_wide_triggers, 0, "{label}: expected 0 TU-wide net triggers");
-    let mut got_refusals = s.net_refusals.clone();
-    got_refusals.sort();
-    assert_eq!(got_refusals, expected_refusals, "{label}: exact net_refusals mismatch");
+    assert!(
+        s.net_refusals.is_empty(),
+        "{label}: expected 0 net_refusals, got: {:?}",
+        s.net_refusals
+    );
 }
 
 /// Empirical check for WP-122 item 6: inspect what Kiln's `written_refs` table

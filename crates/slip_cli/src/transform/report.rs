@@ -98,11 +98,14 @@ pub fn result_summary(
 }
 
 /// Causes why `state` did not permit `--write` or `--patch` (WP-180 re-check e,
-/// N-E2): names the concrete counts/reasons on stderr alongside the state name.
+/// N-E2; N-F4): names the concrete counts/reasons on stderr alongside the state
+/// name. `extra_pending` supplies the pending observer count when no in-memory
+/// [`Report`] is available (as in `slip apply`).
 pub fn not_permitted_causes(
     state: slip_model::result::State,
     result: &TransformResult,
     report: Option<&Report>,
+    extra_pending: usize,
     allow: slip_verify::conclude::Allow,
 ) -> Vec<String> {
     use slip_model::result::State;
@@ -138,6 +141,8 @@ pub fn not_permitted_causes(
                 if pending > 0 {
                     causes.push(format!("ownership pending {pending}"));
                 }
+            } else if extra_pending > 0 {
+                causes.push(format!("ownership pending {extra_pending}"));
             } else if causes.is_empty() {
                 causes.push("ownership check".to_owned());
             }
@@ -190,16 +195,17 @@ pub fn not_permitted_causes(
 }
 
 /// Formats the stderr refusal line when `apply_result` returns
-/// `Applied::NotPermitted` (WP-180 re-check e, N-E2).
+/// `Applied::NotPermitted` (WP-180 re-check e, N-E2; N-F4).
 pub fn not_permitted_message(
     result_id: Digest,
     state: slip_model::result::State,
     asked: &str,
     result: &TransformResult,
     report: Option<&Report>,
+    extra_pending: usize,
     allow: slip_verify::conclude::Allow,
 ) -> String {
-    let causes = not_permitted_causes(state, result, report, allow);
+    let causes = not_permitted_causes(state, result, report, extra_pending, allow);
     if causes.is_empty() {
         format!(
             "slip: result {result_id}: its state `{}` does not permit `{asked}` with the options \
@@ -259,6 +265,9 @@ pub fn details(d: &Details<'_>, out: &mut dyn Write) {
         let mut cmdline = String::new();
         r.cmdline_skipped_text(&mut cmdline);
         let _ = out.write_all(cmdline.as_bytes());
+        let mut cuts = String::new();
+        r.read_only_cuts_text(&mut cuts);
+        let _ = out.write_all(cuts.as_bytes());
     }
     let mains: HashMap<Digest, &[u8]> =
         d.plan.observers.iter().map(|o| (o.id, o.main.path.as_slice())).collect();

@@ -36,6 +36,7 @@ use super::insertions::{
     insert_tier_violation, json_group_member, json_site, json_token, offset_within,
     read_group_member, read_rank, read_site, read_token, token_violation,
 };
+use super::pins;
 use super::shard::is_counter_name;
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, open, read_container, render_container,
@@ -45,6 +46,7 @@ use super::{
 /// The section ids (`spec/edits.md` §6).
 const SET: u64 = 1;
 const INSERTIONS: u64 = 2;
+const PINS: u64 = pins::EDITSET_ID;
 
 impl Enumeration for SetState {
     const TABLE: &'static [(Self, u64, &'static str)] =
@@ -73,6 +75,7 @@ impl Enumeration for Cause {
         (Cause::RuleConflict, 15, "rule_conflict"),
         (Cause::NoEdit, 16, "no_edit"),
         (Cause::WithGroup, 17, "with_group"),
+        (Cause::HeaderUnits, 18, "header_units"),
     ];
     const UNLISTED: &'static str = "unlisted Cause value";
     const EXPECTED: &'static str = "expected a Cause of spec/edits.md §6";
@@ -165,6 +168,7 @@ enum Loc {
     InsertRefusalOther(usize),
     InsertRefusalOtherInsert(usize),
     InsertRefusalFirst(usize),
+    Pins(pins::Loc),
 }
 
 impl Loc {
@@ -235,6 +239,7 @@ impl Loc {
             Loc::InsertRefusalOther(i) => format!("{I}.refusals[{i}].other"),
             Loc::InsertRefusalOtherInsert(i) => format!("{I}.refusals[{i}].other_insert"),
             Loc::InsertRefusalFirst(i) => format!("{I}.refusals[{i}].first"),
+            Loc::Pins(l) => l.path(),
         }
     }
 }
@@ -344,6 +349,7 @@ fn violation(x: &EditSet, version: u32) -> Violation {
         .or_else(|| instance_violation(x))
         .or_else(|| unresolved_reason_violation(x, version))
         .or_else(|| insertions_violation(x))
+        .or_else(|| pins::editset_violation(x).map(|(l, what)| (Loc::Pins(l), what)))
 }
 
 /// Row 20 (WP-154 §5.2): `unresolved_reasons`, carried in version 4 exactly
@@ -1056,7 +1062,8 @@ fn order_violation(x: &EditSet) -> Violation {
 /// Row 17: a refusal's fields against its cause, for each refusal in turn
 /// (§6): `file` present iff of a site; a refusal of a subject but
 /// `no_subject` has a `subject`, and `no_subject`, `no_observer`, `no_edit`
-/// and `rule_conflict` have none; no `macro` but of a site; `other` only
+/// and `rule_conflict` have none, nor has `header_units` (G1, WP-174 I0);
+/// no `macro` but of a site; `other` only
 /// for `contested`, `overlap`, `buried` and `with_group`; `observers` 0 for the four
 /// without a subject (row 14 then makes `first` empty); a `no_edit`
 /// refusal only in a set with no edit, and beside no refusal that needs a
@@ -1091,6 +1098,8 @@ fn refusal_violation(x: &EditSet) -> Violation {
                 Loc::RefusalSubject(i),
                 "a no_subject, no_observer, no_edit or rule_conflict refusal has a subject",
             ))
+        } else if c == Cause::HeaderUnits && r.subject.is_some() {
+            Some((Loc::RefusalSubject(i), "a header_units refusal has a subject"))
         } else if r.subject.is_none() && r.display.is_some() {
             Some((Loc::RefusalDisplay(i), "a refusal without a subject has a display"))
         } else if let (Some(id), Some(disp)) = (r.subject, r.display.as_deref())
@@ -1149,7 +1158,8 @@ fn counter_violation(counters: &[Counter]) -> Violation {
 
 /// Row 19: an accepted set has an edit, and no refusal of a subject,
 /// `no_observer` or `rule_conflict`; a refused set has a refusal (§5.5:
-/// "with the refusals that explain it, or with `no_edit`").
+/// "with the refusals that explain it, or with `no_edit`"); a set with a
+/// `header_units` refusal is refused (G1, WP-174 I0).
 fn state_violation(x: &EditSet) -> Violation {
     let forces = |r: &Refusal| {
         r.cause.is_of_subject() || matches!(r.cause, Cause::NoObserver | Cause::RuleConflict)
@@ -1160,6 +1170,9 @@ fn state_violation(x: &EditSet) -> Violation {
              rule_conflict, is not refused"
         }
         SetState::Refused if !x.has_refusals() => "a refused edit set has no refusal",
+        SetState::Accepted if x.refusals.iter().any(|r| r.cause == Cause::HeaderUnits) => {
+            "an edit set with a header_units refusal is not refused"
+        }
         _ => return None,
     };
     Some((Loc::State, what))
@@ -1288,13 +1301,18 @@ pub(super) fn encode(x: &EditSet, extras: &[Extra<'_>]) -> Vec<u8> {
             enc_digests(&mut e, &r.first);
         }
     }
-    if x.insertions.is_empty() {
-        seal(EditSet::KIND, version, &[(SET, e.as_bytes())], extras)
-    } else {
-        let mut ie = Encoder::new();
+    let mut ie = Encoder::new();
+    let mut pe = Encoder::new();
+    let mut sections: Vec<(u64, &[u8])> = vec![(SET, e.as_bytes())];
+    if !x.insertions.is_empty() {
         enc_insertions(&mut ie, &x.insertions);
-        seal(EditSet::KIND, version, &[(SET, e.as_bytes()), (INSERTIONS, ie.as_bytes())], extras)
+        sections.push((INSERTIONS, ie.as_bytes()));
     }
+    if !x.pins.is_empty() {
+        pins::encode(&mut pe, &x.pins);
+        sections.push((PINS, pe.as_bytes()));
+    }
+    seal(EditSet::KIND, version, &sections, extras)
 }
 
 fn enc_insertions(e: &mut Encoder, ins: &SetInsertions) {
@@ -1374,6 +1392,7 @@ struct Offsets {
     insert_kept: Vec<usize>,
     insert_unresolved: Vec<usize>,
     insert_refusal: Vec<InsertRefusalOffsets>,
+    pins: Option<pins::Offsets>,
 }
 
 #[derive(Debug, Default)]
@@ -1489,6 +1508,10 @@ impl Offsets {
             Loc::InsertRefusalOther(i) => self.insert_refusal[i].other,
             Loc::InsertRefusalOtherInsert(i) => self.insert_refusal[i].other_insert,
             Loc::InsertRefusalFirst(i) => self.insert_refusal[i].first,
+            Loc::Pins(l) => self
+                .pins
+                .as_ref()
+                .map_or_else(|| unreachable!("a pins violation without pins"), |o| o.of(l)),
         }
     }
 }
@@ -1515,11 +1538,11 @@ const OLD_VERSION: &str = "container version older than supported";
 /// The edit set, its unknown ignorable sections and its content id.
 #[allow(clippy::too_many_lines, reason = "one statement per field of spec/edits.md §6")]
 pub(super) fn decode(bytes: &[u8]) -> Result<(EditSet, Vec<Extra<'_>>, Digest)> {
-    let opened = open(bytes, EditSet::KIND, EditSet::VERSION, [SET, INSERTIONS])?;
+    let opened = open(bytes, EditSet::KIND, EditSet::VERSION, [SET, INSERTIONS, PINS])?;
     if opened.version < SINCE {
         return Err(Error::new(ErrorKind::UnsupportedVersion, 12, OLD_VERSION));
     }
-    let [section, ins_section] = opened.sections;
+    let [section, ins_section, pins_section] = opened.sections;
     let mut section = super::required(section, opened.end, "edit set has no set section")?;
     let d = &mut section;
     let mut o = Offsets { scheme: d.offset(), ..Offsets::default() };
@@ -1675,6 +1698,19 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(EditSet, Vec<Extra<'_>>, Digest)> 
             ins
         }
     };
+    let pins = match pins_section {
+        None => Vec::new(),
+        Some(mut pd) => {
+            let start = pd.offset();
+            let (entries, po) = pins::decode(&mut pd)?;
+            pd.finish()?;
+            if entries.is_empty() {
+                return Err(malformed(start, "a pins section is empty"));
+            }
+            o.pins = Some(po);
+            entries
+        }
+    };
     let x = EditSet {
         scheme,
         plan,
@@ -1698,6 +1734,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(EditSet, Vec<Extra<'_>>, Digest)> 
         instances,
         unresolved_reasons,
         insertions,
+        pins,
     };
     if let Some((l, what)) = violation(&x, opened.version) {
         return Err(malformed(o.of(l), what));
@@ -1791,9 +1828,10 @@ fn dec_insertions(d: &mut Decoder<'_>, o: &mut Offsets) -> Result<SetInsertions>
 // ---------------------------------------------------------------------------
 // JSON
 
-const NAMES: [SectionName; 2] = [
+const NAMES: [SectionName; 3] = [
     SectionName { id: SET, name: "set", required: true },
     SectionName { id: INSERTIONS, name: "insertions", required: false },
+    SectionName { id: PINS, name: "pins", required: false },
 ];
 
 const FIELDS: [&str; 20] = [
@@ -2021,7 +2059,10 @@ pub(super) fn render(x: &EditSet, extras: &[Extra<'_>]) -> Value {
     if !x.insertions.is_empty() {
         sections.push(("insertions", render_insertions(&x.insertions)));
     }
-    render_container(EditSet::KIND, version, sections, extras)
+    if !x.pins.is_empty() {
+        sections.push(("pins", pins::render(&x.pins)));
+    }
+    render_container(EditSet::KIND, version, &NAMES, sections, extras)
 }
 
 fn render_insertions(ins: &SetInsertions) -> Value {
@@ -2089,7 +2130,7 @@ pub(super) fn read(v: &Value) -> JResult<(EditSet, OwnedExtras)> {
             EditSet::VERSION
         )));
     }
-    let [Some(section), ins_section] = s.known else {
+    let [Some(section), ins_section, pins_section] = s.known else {
         unreachable!("read_container returns every required section")
     };
     let root = At::Root;
@@ -2280,6 +2321,17 @@ pub(super) fn read(v: &Value) -> JResult<(EditSet, OwnedExtras)> {
                     return Err(at_ins.error("an insertions section is empty"));
                 }
                 ins
+            }
+        },
+        pins: match pins_section {
+            None => Vec::new(),
+            Some(v) => {
+                let at_pins = sections.key("pins");
+                let entries = pins::read(v, &at_pins)?;
+                if entries.is_empty() {
+                    return Err(at_pins.error("a pins section is empty"));
+                }
+                entries
             }
         },
     };

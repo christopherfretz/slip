@@ -1,7 +1,9 @@
-# The instance's operand unit is indeterminate on both sides, with the template-head's cause.
+# Kiln WP-3743 now emits SpecRef rows for NTTP placeholder constraints (so
+# ntf<n::S, 1>()::<operands> is determinate, no longer indeterminate under
+# the template-head guard WP-231 retired). Note: `operands-template-head-nttp-constraint`
+# (with `relocate.txt`) verifies that `ntf<n::S, 1>()::<operands>` is derived-changed.
 changed n::S
 added n::S::h
 added n::S::h::m
 removed n::S::X
 removed n::S::X::m
-indeterminate ntf<n::S, 1>()::<operands> (unsupported kiln/template-head-spec-rows)

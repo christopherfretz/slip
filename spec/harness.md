@@ -26,11 +26,26 @@ tests are specified in `spec/pitfalls.md` §1.
 1. **One definition of the gate.** `cargo xtask ci` is what "the gate" means
    locally and in any CI system; CI configuration only chooses slices.
 2. **Lints run first** and need no build of anything but `xtask`.
-3. **Nothing is skipped silently.** A test that cannot run for lack of a
-   capability (a tool, a corpus) is reported as `SKIP` with the reason, and
-   is an `ERROR` when the environment variable `SLIP_REQUIRE_ALL=1` is set.
-   A transform test reports a missing capability as an oracle skipped
-   (§6.4), with the same rule.
+3. **Nothing is skipped silently.** `cargo xtask ci` sets `SLIP_REQUIRE_ALL=1`
+   on every `test`, `kiln`, and doc-test (`cargo test --doc`) run, and checks
+   host toolchain and tool prerequisites in `preflight` before running tests.
+   Gate prerequisites — the tools and headers `preflight` checks, plus
+   build-order requirements such as the `slip` binary in `verify_cli_part2` —
+   fail or become `ERROR` under `SLIP_REQUIRE_ALL=1` rather than skipping.
+   Host properties (volume case folding, mount trust such as `/dev/shm` and
+   `/tmp`, uid 0) and the fixed item-7 clang AST dump-size limit stay `SKIP`,
+   are always surfaced in the gate log, and are counted in the `skips:` summary
+   (where `--require-no-skips <reason>` / `SLIP_CI_REQUIRE_NO_SKIPS` can fail
+   the gate on any named reason). `ci` removes `SLIP_REQUIRE_ALL` from the
+   environment of the `transform` and `clang-lint` steps, whatever the
+   caller exports, because `transform`'s `require:`
+   directive only checks host properties (`case-insensitive`), while
+   `clang++-19` is already gated by `preflight` (and missing clang already
+   fails `transform` without `--no-clang` and fails `clang-lint` outright);
+   their `SKIP` lines still feed the `skips:` summary and `--require-no-skips`.
+   When a caller explicitly sets `SLIP_REQUIRE_ALL=1` on `cargo xtask transform`,
+   an unavailable `require:` capability or missing-compiler clang oracle skip
+   becomes `ERROR` (§6.3, §6.4).
 4. **Tight gates on deterministic numbers, loose on time.** Counters are
    compared exactly; time and memory are recorded and reviewed as trends
    (§7).
@@ -43,31 +58,133 @@ tests are specified in `spec/pitfalls.md` §1.
 ## 2. The gate
 
 ```
-cargo xtask ci [--quick] [--step <name>]… [--keep-going]
+cargo xtask ci [--quick] [--step <name>]… [--shard K/N] [--keep-going] [--require-no-skips <reason>]…
+cargo xtask ci --list-binaries test|kiln
 ```
 
 Steps, in order. A failing step stops the gate unless `--keep-going`.
 
 | Step | What | `--quick` |
 |---|---|---|
+| `preflight` | host toolchain & tool prerequisite checks (WP-240) | no |
 | `lint` | §3 | yes |
 | `fmt` | `cargo fmt --all --check` | yes |
-| `clippy` | `cargo clippy --all-targets -- -D warnings` over the selected crates | yes |
+| `clippy` | `cargo clippy --all-targets --message-format=json-render-diagnostics -- -D warnings` over the selected crates | yes |
 | `test` | `cargo test` over the selected crates | yes |
 | `kiln` | the same clippy and test over the crates that link Kiln | no |
 | `transform` | transform tests (§6) | no |
-| `clang-lint` | `cargo xtask transform --clang-lint` over `migrate` fixtures (§6.4) | no |
+| `clang-lint` | this `xtask` executable itself, `transform --clang-lint` over `migrate` fixtures (§6.4), started directly, not through cargo | no |
+| `release` | `cargo check --workspace --release --all-targets` | no |
 
 The *selected crates* are the workspace's default members (the crates that
 do not link Kiln). `--quick` is the implementer's bar before handback for
 work in those crates; work in a crate that links Kiln runs the full gate.
+`--quick` does not run `preflight`.
 `--step` runs only the named steps, in gate order; it may repeat, and a
 step named twice runs once. With `--quick` and `--step` together the named
-steps run and each must be a quick step: `--quick --step kiln` is a usage
-error. An unknown step, a `--step` without a name or an unknown option is a
-usage error: `xtask ci: <message>` and the usage text on standard error,
-exit status 2, nothing runs.
+steps run and each must be a quick step: `--quick --step kiln` and
+`--quick --step preflight` are usage errors. `--require-no-skips <reason>`
+(or `SLIP_CI_REQUIRE_NO_SKIPS`, `;`- or newline-separated) fails the gate
+with `ci: FAILED (skips)` if any test emitted a skip line matching
+`<reason>` as a substring; it may repeat, and an empty reason is a usage
+error. An unknown step, a `--step` without a name, a `--require-no-skips`
+without a non-empty reason, or an unknown option is a usage error:
+`xtask ci: <message>` and the usage text on standard error, exit status 2,
+nothing runs.
 
+- Before any step runs, the gate refuses to run if `SLIP_BLESS` is set
+  (even empty; `spec/landed/api/WP-090.md`). Otherwise its first line
+  names the host's toolchain and the pinned Kiln commit, as fields
+  separated by `; `, in this order:
+  `host: rustc=<ver>; clang++-19=<ver>; clang++-19.path=<path>; clang-19=<ver>; clang-19.path=<path>; kiln=<pin>`
+  followed, whenever a selected step queries or runs Kiln (`preflight`,
+  `kiln`, `transform` or `clang-lint`), by the toolchain Kiln selected for the host
+  (built with `cargo build -p slip_cli --message-format=json-render-diagnostics`
+  and queried by spawning the reported `slip` executable directly with
+  `toolchain --json` in the gate environment — no `cargo run`, no target
+  runner, matching how `transform` runs `slip`, `spec/exec.md` §8.15;
+  `kiln=<pin>` is then taken directly from the built `slip`'s `kiln_pin`):
+  `; kiln.clang_compat=<major>; kiln.llvm_dir=<path>; kiln.llvm_major=<major>; kiln.libcxx=<path>; kiln.gcc=<path>; kiln.resource_dir=<path>; kiln.clangxx=<path>`.
+  `<ver>` is the first line of `--version` (for `clang++-19`, the version
+  banner from its `-v` probe run via `oracles::clang_command`); `<path>` is the first
+  executable of that name on `PATH`, with its directory made canonical
+  and its file name kept. An absent tool or failed Kiln toolchain query
+  is `missing`; an unset optional field in a successful `slip toolchain --json`
+  response (for example `kiln.llvm_dir=none; kiln.llvm_major=none` and
+  `kiln.clangxx=none` on a host without `opt`/`llc`) is `none`. A value is written bare unless it
+  is empty, has a `;`, `"`, `\` or control character, or starts or ends
+  with a space; then it is written as a Rust debug string.
+  `ci::parse_host_line` reads the line back.
+- When the caller's environment holds `SLIP_*` or `KILN_*` variables
+  that are not part of the gate environment (below), the next line is
+  `ci: note: not in the gate environment: <names>`, sorted.
+- Before the first step that runs cargo, the gate runs
+  `cargo run --quiet --package xtask -- ci-env` in the gate environment
+  with `CARGO_TARGET_<TRIPLE>_RUNNER` (and any other
+  `CARGO_TARGET_*_RUNNER` in the gate environment) overridden for that
+  one command to a pass-through that cannot alter the environment and
+  parses none of the arguments cargo gives it: `<xtask> ci-env-exec`,
+  where `<xtask>` is the gate's own executable, which starts its first
+  argument with the others, unchanged (`/usr/bin/env --`, `/bin/env --`
+  or `env --` when that path is not UTF-8 or holds whitespace; `env`
+  reads a leading `NAME=VALUE` argument as an assignment, so it fails
+  when cargo's target directory holds `=`). So a configured target
+  runner (such as a shell wrapper) neither injects variables like `PWD`
+  or `SHLVL` nor strips `[env]` injections before `ci-env` runs. The
+  gate compares the environment that command reports with the probe
+  environment. If the command fails to run, exits non-zero, or emits
+  malformed or empty output, the gate fails with
+  `ci: FAILED (cargo-env)` and no step runs. A variable that is new or
+  changed, and is not one cargo or rustup sets itself (`CARGO`,
+  `CARGO_HOME`, `CARGO_MAKEFLAGS`, `RUSTUP_HOME`, `LD_LIBRARY_PATH`,
+  `RUST_RECURSION_COUNT`, `SSL_CERT_DIR`, `SSL_CERT_FILE`, and the
+  prefixes `CARGO_PKG_`, `CARGO_MANIFEST_`, `RUSTUP_`), comes from an
+  `[env]` entry of a cargo configuration file. `PATH` is not exempt; the
+  only allowed difference in `PATH` is leading entries equal to
+  `$CARGO_HOME/bin` (else `$HOME/.cargo/bin`) or strictly under
+  `$RUSTUP_HOME/toolchains/` (else `$HOME/.rustup/toolchains/`, with no
+  `..` components), which rustup prepends when `$CARGO_HOME/bin` is not
+  already first on `PATH`. The gate then prints
+  `ci: cargo adds <NAME> to what it runs (an [env] entry of a cargo configuration file); the gate runs only in its own environment: remove the entry`
+  for each, then `ci: FAILED (cargo-env)`, and no step runs.
+- `preflight` checks every gate prerequisite before `lint` on full runs.
+  Every `PATH` entry must be an absolute path (any relative or empty
+  `PATH` entry fails closed so Kiln's toolchain selection cannot depend
+  on working directory), and `clang++-19`, `clang-19`, `patch`, `df`,
+  `git`, `python3`, `cmake`, and `make` must be on `PATH`. Kiln's own
+  host toolchain is queried by building `slip` with
+  `cargo build -p slip_cli --message-format=json-render-diagnostics` and
+  spawning the reported `slip` executable directly (no `cargo run`, no
+  target runner, matching how `transform` runs `slip`) with
+  `toolchain --json` in the gate environment; a failing, non-zero, or
+  malformed query fails closed. **Preflight invariant (Design 257r):**
+  in the gate, Kiln must select an LLVM 19 installation (`opt`, `llc`,
+  and `clang++` in `bin/`, apt package `llvm-19`), and the oracle is the
+  `clang++` of the LLVM installation Kiln selected (same real path:
+  `realpath(clang++-19 on PATH) == realpath(kiln.clangxx)`), started
+  only by `oracles::clang_command` (§6.4): an exact environment
+  (`TMPDIR`), `--no-default-config`, and the arguments xtask gives it.
+  Preflight observes the oracle only through that same constructor, in a
+  scratch directory under the gate's work directory removed afterwards.
+  For the four probe commands (`[]`, `["-nobuiltininc"]`,
+  `["-stdlib=libc++"]`, `["-stdlib=libc++", "-nobuiltininc"]`), Kiln's
+  lookup-log search list and clang's printed `-v` search list (strictly
+  parsed: fixed delimiters, one leading space per entry, no
+  `(framework directory)` suffixes, non-zero exit fails closed) are both
+  quote-empty and are equal as ordered real paths once each side's
+  single non-empty contiguous run of builtin directories, told by its
+  own `-nobuiltininc` (which must be a pure removal), is replaced by a
+  marker. Each directory of `libcxx_include_dirs` must appear in Kiln's
+  `-stdlib=libc++` search list and each of `libstdcxx_include_dirs` in
+  Kiln's default search list; Kiln's libc++ must exist with `<ranges>`;
+  Kiln's GCC installation and libstdc++ headers must exist and match
+  the oracle's `Selected GCC installation:` (failing when either side
+  has none); and Kiln's resource directory must be non-empty. All
+  failures are reported together (the identity check does not
+  short-circuit), each naming both selections or the apt package(s) to
+  install (`llvm-19`, `clang-19`, `libc++-19-dev`, `libc++abi-19-dev`,
+  `lld-19`, `build-essential`, `patch`, `coreutils`, `git`, `python3`,
+  `cmake`, `make`, `scripts/provision.sh --full`).
 - `lint` runs in-process over the repository root and prints its
   violations (§3), or `lint: <error>` when the files cannot be listed.
 - `fmt`, `clippy` and `test` run the commands of the table without `-p`,
@@ -75,18 +192,157 @@ exit status 2, nothing runs.
 - `kiln` runs the same clippy and test with
   `-p slip_kiln -p slip_digest -p slip_script -p slip_refactor -p slip_cli`,
   the test only if clippy passed.
-- `transform` runs `cargo xtask transform` (§6.3) over every transform
-  test and fails if any outcome is `FAIL`, `XPASS`, `ERROR` or `KILLED`.
+- The `test` and `kiln` steps build every test target and do not run those
+  of `NOT_IN_GATE` (`xtask/src/ci.rs`), each covered whole by another
+  target the gate runs; the step prints `<step>: note: not run in the gate
+  (NOT_IN_GATE): <package>/<target>…`, and they stay runnable by hand
+  (`cargo test -p <package> --test <target>`). Today:
+  `slip_refactor/relocate_render`, whose every case `slip_cli`'s
+  `relocate_render_verify` runs with `slip verify` added (WP-220).
+- `transform` builds `slip` and invokes this `xtask` executable directly
+  as `transform --slip <path>` (§6.3), using the executable path Cargo
+  reported. It fails if any transform test reports `FAIL`, `XPASS`,
+  `ERROR` or `KILLED`.
   Until the runner exists it prints
   `transform: no transform tests yet (spec/harness.md §6)` and passes.
-- `clang-lint` runs `cargo xtask transform --clang-lint` (§6.3, §6.4)
+- `clang-lint` runs this `xtask` executable itself, `transform --clang-lint`
+  (§6.3, §6.4), started directly, not through cargo,
   over the `migrate` fixtures and fails if clang is absent, no `migrate`
   fixture is found, or any fixture's `pre/` or expected `post/` is
   rejected or uncompiled.
+- `release` runs `cargo check --workspace --release --all-targets` so
+  `#[cfg(debug_assertions)]` / release-only compilation breaks across the
+  workspace (including tests and benchmarks) fail the gate.
 
-Cargo is `$CARGO` if set and non-empty, else `cargo` on `PATH`, run in the
-repository root with the inherited environment and output. A cargo that
-cannot be started fails the step with
+**The gate environment.** Every process the gate starts (cargo, the
+test binaries, `xtask transform`, the host probes) runs with a cleared
+environment holding only the variables of this table, taken from the
+caller when set, and the gate reads its own settings from the same
+set. A variable that is not in the table reaches nothing the gate
+runs, whatever the caller exports and whatever value it has.
+
+| Group | Variables |
+|---|---|
+| recorded on the `host:` line | `PATH`, `RUSTC`, `SLIP_KILN_PIN` |
+| process basics | `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `TERM`, `NO_COLOR` |
+| cargo and rustup | `CARGO`, every `CARGO_*`, every `RUSTUP_*`, `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, `RUSTDOC`, `RUSTFLAGS`, `RUSTDOCFLAGS`, `RUST_BACKTRACE` |
+| scheduling and limits | `MAKEFLAGS`, `SLIP_JOBSERVER_FIFO`, `KILN_JOBSERVER_FIFO`, `SLIP_JOBS`, `SLIP_CI_JOBS`, `SLIP_CI_EST_RSS_KB`, `SLIP_TEST_RSS_CAP_KB`, `RUST_TEST_THREADS` |
+| can only add a failure | `SLIP_CI_REQUIRE_NO_SKIPS`, `SLIP_TEST_VOLUME` |
+| work directories | `SLIP_TEST_ROOT` |
+
+The gate itself sets `SLIP_REQUIRE_ALL=1` for the test binaries and the
+doc tests (the `transform` and `clang-lint` steps run without it), the
+`CARGO_*` and `OUT_DIR` values cargo would give each test binary, and
+`CARGO_MANIFEST_DIR` for the `xtask` it starts. So the tool overrides
+(`SLIP_CLANG`, `SLIP_CLANGXX`, `SLIP_BIN`, `KILN_RESOURCE_DIR`,
+`CCC_OVERRIDE_OPTIONS`), the compile-time defaults (`KILN_DEFAULT_GCC`,
+`KILN_DEFAULT_LLVM_DIR`), the include-path variables (`CPATH`,
+`CPLUS_INCLUDE_PATH`, `C_INCLUDE_PATH`), the seeds (`SLIP_VERIFY_SEED`,
+`SLIP_REDUCE_SEED`), the pair tests' variables (§6.1) and the
+run-narrowing ones (`SLIP_P1_LIST`, `SLIP_CASE`, `SLIP_PITFALLS_ONLY`,
+`WP172_INSPECT_ITEM9`, `SLIP_WP086_DUMP_LIMIT`) never reach the gate;
+each still works on a step or test run directly. The gate runs in the
+POSIX locale. Cargo is `$CARGO` if set and non-empty, else `cargo` on
+`PATH`, run in the repository root.
+
+**What a green gate does not show.** The gate is built against the
+configuration a host happens to have, not against one made to fool it.
+(1) Preflight refuses any wrapper, copy, or other driver for `clang++-19`
+whose real path differs from `kiln.clangxx`, whereas `clang-19` and the
+other tools are still only recorded or required (see L7). Nor does it
+record what else the `PATH` that cargo's children see selects: the
+linker (`cc`) rustc runs and the programs a build script runs (`git`, a
+compiler) are found on that `PATH`, whether it is the caller's, a forced
+`[env] PATH` (which `cargo xtask` gives `ci` itself, so it is the gate's
+value), or one with the leading entries rustup adds (above); pinned by
+`wp256_nc_path_cargo_children_see_is_not_recorded`. (2) Cargo can
+select a compiler through `build.rustc` or `CARGO_BUILD_RUSTC` and a
+target directory through `build.target-dir`, `CARGO_BUILD_TARGET_DIR`
+or `CARGO_TARGET_DIR`. The `host:` line’s `rustc=` field names `$RUSTC`
+or the `rustc` on `PATH`. The line omits Cargo flags, wrappers, profiles
+and patches. **Compiler selection limit.** The hosted jobs pin the
+toolchain and wrapper inputs in their environment. The local gate permits
+Cargo's compiler selection and `RUSTC_WRAPPER`, which can be sccache.
+Each test step names its runner in its header. (3) An `[env]`
+entry named like a variable cargo or rustup sets itself is not seen by
+the entry check, and neither is a plain (not forced) `[env]` entry
+`CARGO_TARGET_<TRIPLE>_RUNNER`, because the check sets that variable
+itself for its one command. Cargo chooses its runner from its own
+configuration, not from `[env]`, and no program the gate starts reads
+the variable; when `cargo xtask` gives it to `ci` itself (the caller has
+none), it is the gate's value, which the `test` and `kiln` steps name in
+their header (pinned by `wp256_nb_plain_env_runner_entry_is_not_seen`; a
+forced entry is seen and fails the gate). (4) Files are not environment: the contents of the
+named tools, files under `$HOME`, and the versions of `patch`, `git`,
+`python3`, `cmake`, `make` and `df` are not recorded; for clang, the
+canary of §6.4 fails an oracle that cannot reject. (5) The clang oracle is
+`clang++-19` while Kiln parses at its default `-fclang-compat` level
+(recorded on `host:` as `kiln.clang_compat=22`), so `__clang_major__`
+and clang-22 compatibility predefines/extensions differ between Slip and
+the oracle; a later package decides whether to align them. (6) Unless
+the target triple's `CARGO_TARGET_<TRIPLE>_RUNNER` is set, the `test`
+step's runner is resolved from cargo's configuration files by xtask
+itself, not asked of cargo, and can differ from the one cargo uses: a
+home `[target.<triple>]` runner against the repository's
+`[target.'cfg(all())']` one (cargo takes the first, the gate the
+second), a `cfg(target_pointer_width = …)` runner (the gate runs none),
+a relative runner path in a parent directory's configuration (cargo
+resolves it against that directory, the gate against the repository), a
+`cfg` predicate the gate does not evaluate (`debug_assertions`,
+`target_feature`: the gate runs none). The step's header names the
+gate's runner, and the binaries are still the ones cargo built
+(`docs/wp/WP-258.md`; pinned by
+`wp256_residue_test_runner_diverges_from_cargo`). (7) The gate does not
+guess which build-script run a test belongs to: when cargo runs the
+build script of a package whose tests the step runs more than once
+(resolver 2: the package is also a build dependency with other features;
+an explicit `build.target`: once for host and once for the target),
+cargo's messages do not say which run its tests belong to, and their
+order varies from run to run. The `test` step then fails with
+``error: package `<id>` ran its build script <n> times; cargo's messages
+do not say which run its tests belong to`` before any test runs; a
+dependency whose tests are not run may have several (pinned by
+`wp256_real_cargo_two_build_script_runs_fail_the_test_step` and
+`wp256_two_build_script_runs_of_a_tested_package_are_refused`).
+
+**Gate-host prerequisite and toolchain preflight limits (Design 257r §7).**
+The gate host must have the `llvm-19` package installed (`opt`, `llc`,
+and `clang++` in `/usr/lib/llvm-19/bin`) so Kiln selects LLVM 19 and
+exposes `kiln.clangxx` for preflight's identity check. Even with a green
+preflight, the following remain outside what the gate checks:
+
+- **L1, files (extends limit 4).** Identity is a path, not contents. A
+  changed driver file at the selected installation's `bin/clang++`, or
+  changed files inside a compared directory or inside either resource
+  directory, are not seen. The canary (§6.4) still fails an oracle that
+  cannot reject.
+- **L2, builtin headers.** Kiln's and clang's builtin headers are
+  different files by design. Preflight compares where they are searched,
+  not what they hold; a header only one of them ships resolves
+  differently.
+- **L3, predefined state (extends limit 5).** Predefined macros, the
+  default language standard, default `-f` settings and the target triple
+  are each tool's own and are not compared. Kiln parses at
+  `kiln.clang_compat=22`, the oracle is clang 19.
+- **L4, four commands.** Preflight compares C++ with the default library
+  and with libc++, with and without builtin headers. What a test's own
+  command flags change (`--sysroot`, `-isysroot`, `-nostdinc`,
+  `-nostdlibinc`, `--gcc-toolchain`, `--target`, `-resource-dir`, its
+  own search directories) is decided by each tool's driver and compared
+  by no one. C commands are not probed.
+- **L5, directories, not headers.** Lists are compared as real paths of
+  directories. Per-header effects beyond order (a file changed between
+  preflight and a compile, a directory replaced after preflight) are not
+  seen; the `transform` step still must print the `host:` line's
+  compiler path and version.
+- **L6, outside the gate.** A direct `xtask transform`, with or without
+  `SLIP_CLANG`, gets the fixed oracle spawn shape (§6.4) and nothing
+  else: no identity check, no comparison. Kiln's own variables
+  (`KILN_RESOURCE_DIR`, `KILN_LLVM_DIR`) work there as before.
+- **L7, other tools.** Identity covers `clang++-19` only. `clang-19` and
+  the remaining tools are recorded or required, not identified.
+
+A cargo that cannot be started fails the step with
 ``cannot run `<cargo> <args>`: <error>``.
 
 Each step prints `==> <name>` when it starts and `<name>: ok (<seconds>s)`
@@ -95,8 +351,19 @@ ends. The `test` and `kiln` steps build with
 `cargo test --no-run --message-format=json-render-diagnostics`, cross-check
 discovered executables against `cargo metadata --no-deps --format-version 1`
 (skipping `test: true` targets whose `required-features` are not enabled and
-printing a note naming them), run the binaries concurrently, and run doc tests
-via `cargo test --doc`. Concurrency is bounded by
+printing a note naming them), verify the effective profiles reported
+in every `compiler-artifact` message (see Build settings), and run the binaries
+concurrently with
+`--show-output` and `SLIP_REQUIRE_ALL=1` (§1 principle 3, stripping verbose
+passing-test output while surfacing every skip line into the gate log), and
+run doc tests via `cargo test --doc` with `SLIP_REQUIRE_ALL=1`. The `transform` and `clang-lint` steps run without `SLIP_REQUIRE_ALL` (their
+`require:` checks are host properties such as `case-insensitive`, while
+`clang++-19` is already enforced by `preflight` and by `transform`/`clang-lint`
+themselves), and any emitted `SKIP …` lines still feed into the gate's skip
+accounting. At the end of the run (before the final verdict
+line), `ci` prints `skips: none` or `skips: <n> total` followed by each
+distinct skip reason with its count (`  <count>x <reason>`), and checks any
+`--require-no-skips` / `SLIP_CI_REQUIRE_NO_SKIPS` constraints. Concurrency is bounded by
 `N = min(SLIP_CI_JOBS (default min(4, cores)), memory.max / est_rss_bytes).max(1)`
 with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
 - `SLIP_CI_JOBS`: positive integer upper bound on concurrent test binaries
@@ -104,8 +371,69 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
 - `SLIP_CI_EST_RSS_KB`: per-binary scheduling RSS estimate in KiB, separate
   from the per-binary kill cap (`SLIP_TEST_RSS_CAP_KB`); defaults to `2097152`
   (2 GiB). Setting `SLIP_CI_EST_RSS_KB=0` disables the cgroup memory bound.
-- `SLIP_TEST_RSS_CAP_KB`: per-binary kill cap in KiB used by a runner wrapper
-  (`0` means no memory bound from the cap; non-numeric values fail closed).
+- `SLIP_TEST_RSS_CAP_KB`: per-binary kill cap in KiB (`0` or unset: none;
+  non-numeric values fail closed). The gate samples each test binary's
+  resident memory summed with its descendants' twice a second and kills a
+  binary over the cap: every process of the tree it sampled, then the
+  binary's process group, so a child that left the group (`setsid`; `slip`
+  starts its workers in groups of their own) dies with it. The binary fails
+  with `killed: it and its children held <n> KiB resident, over
+  SLIP_TEST_RSS_CAP_KB=<cap>`. `xtask`'s own binaries (`xtask`,
+  `xtask-<hash>`) are exempt (WP-275; the development host's
+  `scripts/capped-run.sh` runner applies the same rule). With a cap above
+  0, `preflight` fails where this process's `/proc/self/status` has no
+  `VmRSS` line: the cap would read every binary as 0 bytes. Residue, as
+  `capped-run.sh`: a grandchild whose parent exited (a double fork) leaves
+  the tree, so neither its memory nor the kill reaches it; only a cgroup
+  per binary would.
+- **Build settings.** Before starting any step, the gate checks the initiating
+  `xtask` executable's debug assertions and uses a runtime overflow witness
+  under panic unwinding. Missing checks fail with `ci: FAILED (xtask-profile)`.
+  The gate sets `CARGO_PROFILE_DEV_DEBUG=0` and
+  `CARGO_INCREMENTAL=0` in its environment unless the caller sets them (a
+  caller's value passes through): no debug info, which made tests that
+  start `slip` many times up to ten times slower on a hosted runner
+  (`survey_store_key_matrix` more than 82 minutes, 460 s without), and no
+  incremental state, which no gate run reuses
+  (`wp275_the_gate_owns_its_build_settings_and_applies_the_cap`). Other
+  `CARGO_PROFILE_*` settings in its environment fail `preflight` unless
+  they end in `_DEBUG`, `_INCREMENTAL`, `_CODEGEN_UNITS`,
+  `_SPLIT_DEBUGINFO` or `_STRIP`: an opt-level, debug assertions, overflow
+  checks, a panic strategy or LTO can change what the tests check.
+  Each gate Cargo build sets `debug-assertions=true`, `overflow-checks=true`,
+  `opt-level=0` and `panic="unwind"` for the `dev` and `test` profiles using
+  `cargo --config`. These profile settings take precedence over the same
+  keys in the manifest, Cargo configuration files and environment.
+  Per-package profile tables can still change individual targets.
+  The default and Kiln Clippy and test builds and the
+  `cargo build -p slip_cli` dev build used for the Kiln toolchain probe and
+  `transform --slip` require `profile.debug_assertions=true` and
+  `profile.overflow_checks=true` on every compiler artifact, including
+  dependencies, build scripts and procedural macros. They also require
+  `profile.opt_level="0"` on workspace artifacts other than build scripts
+  and procedural macros. Cargo metadata identifies workspace crates. An
+  absent or different required value names the crate and fails the check.
+  Clippy's stream must contain compiler artifacts and a successful
+  completion record. Its test-mode artifacts can have null executable
+  paths. Doc tests and the Cargo environment probe use the profile pins
+  without inspecting their artifacts. The release check exercises the
+  release profile.
+  **Workspace build-dependency limit.** The gate requires opt-level zero
+  for a workspace library used solely as a build dependency, even when
+  Cargo's build override optimizes it. The artifact identifies it as a
+  library and carries no host marker. No Slip workspace crate uses that
+  shape today.
+  Cargo always uses unwinding for the test harness. `preflight` refuses these
+  codegen options (including `-O` for `opt-level`) in `RUSTFLAGS`,
+  `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS` and
+  `CARGO_TARGET_*_RUSTFLAGS`, and in `RUSTDOCFLAGS`,
+  `CARGO_ENCODED_RUSTDOCFLAGS` and `CARGO_BUILD_RUSTDOCFLAGS`. Such flags can
+  override the compiler options Cargo picks, including for doctests.
+  The gate supplies empty `RUSTFLAGS` and `RUSTDOCFLAGS` when absent
+  from the caller's environment. Those values shadow `[build]`
+  rustflags and rustdocflags and `[target.'cfg(..)']` rustflags from
+  Cargo configuration files. Caller flags, including linker flags,
+  remain subject to the existing preflight checks.
 - On `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT`, all live child process groups
   are killed and reaped, all held jobserver tokens are returned, and active
   scratch directories are removed; stale `xtask-ci-out-<dead pid>-*`
@@ -120,6 +448,204 @@ Three gating tiers use this command (`docs/design/06-engineering-plan.md`
 invariants of §9);
 *release candidate* adds full corpora, oracles and performance budgets, and
 is specified with M5.
+
+### Known gate flakes
+
+Record a gate flake here on the day it appears in a gate log. Remove its
+entry after a fix with a permanent regression test has merged.
+
+| Test binary and case | Failure class | Work package |
+|---|---|---|
+| `slip_exec` `pool::s6_pressure_requeues_newest` | Observer exceeds its timeout under exec-readiness pressure | WP-273 |
+
+### 2.1 Slices and CI
+
+`--shard K/N` (`1 <= K <= N`; WP-275) makes the `test` and `kiln` steps
+run slice `K` of `N`; the other steps named with it run whole. A slice is
+a selection, never a filter (`xtask/src/ci_shard.rs`):
+
+- The step builds and cross-checks every test target as above, so every
+  slice checks the whole step's build against `cargo metadata`. Then each
+  binary is one *item*, except a binary named in the cost table's
+  `[split]`: the step runs it with `--list` (through the runner, in the
+  binary's environment and directory) and each test it names is an item.
+  The list must be libtest's (`<name>: test` lines and a `<n> tests, <m>
+  benchmarks` line whose count matches, no name twice), or the step fails.
+  A split binary that lists no test is one item, whole.
+- The items, keyed `<package>::<kind>::<target>` (and `::<test>`), are
+  placed heaviest first, ties by key, each into the slice whose expected
+  wall time with it is least, ties to the least load, then the lowest
+  slice; a slice's expected wall time is its heaviest item or its load
+  divided by the table's `concurrency`, whichever is longer (with
+  `concurrency = 1`, the least load); slice 1 starts with the step's
+  `[fixed]` seconds. Every item is in exactly one slice, and the partition depends
+  only on the item list and the table, never on the host or
+  `slip-ci-times.json`, so the `N` slices of one run agree.
+- Slice `K` runs its whole binaries unchanged and, per split binary with
+  tests in it, one process with `--exact` and those names before its
+  other arguments; no `--skip` and no substring filter is passed. The
+  step's header is preceded by `<step>: shard K/N: <a> of <b> binaries
+  whole, parts of <c> split (bench/ci-shards.toml)` and a line per split
+  part. The expected set of the after-run check is the slice's binaries.
+  The slice starts them heaviest first by the table (a part weighs its
+  tests; ties by key) instead of by `slip-ci-times.json`, so a fresh
+  runner without recorded times does not start a long binary last.
+- A part must run every name it was given: the passed, failed, ignored
+  and measured counts of its libtest `test result:` lines must add up to
+  the number of `--exact` names, or the part fails with `ran <n> tests,
+  but was given <m> names (--exact)` (or `printed no test summary, …`).
+- The `kiln` step's clippy and the step's doc tests run in slice 1 only.
+- A slice that holds no binary prints `<step>: note: this slice holds no
+  binary` and passes.
+- `--shard 1/1` is the whole step. `--shard` given twice, with a malformed
+  value, or without the `test` or `kiln` step selected is a usage error.
+
+The cost table `bench/ci-shards.toml` gives expected seconds on the CI
+runner: `default = <s>` (a binary it does not name, such as one added
+later), optionally `concurrency = <n>` (at least 1, default 1: seconds of
+binary time a slice runs per second of wall time), `[fixed]` (`<step> = <s>`: a step's work outside its binaries),
+`[binaries]` (`"<key>" = <s>`), `[split]` (`"<key>" = true`) and `[tests]`
+(`"<key>::<test>" = <s>`; the other tests of a split binary share what
+their binary's seconds leave, at least 0.1 s each). Comments start with
+`#`; any other line, a duplicate key or a negative number fails the
+step. Only the balance depends on the numbers.
+
+`cargo xtask ci --list-binaries test|kiln` prints the step's binaries,
+keyed as above and sorted, from `cargo metadata` without `NOT_IN_GATE`:
+what `--shard` partitions. Any other argument is a usage error.
+
+**Host independence.** The gate assumes nothing of the development host:
+without `MAKEFLAGS` it runs no jobserver (the FIFO of §5 is that host's);
+without `CARGO_TARGET_<TRIPLE>_RUNNER` it runs the binaries directly (the
+host's `scripts/capped-run.sh` is such a runner); the memory cap
+(`SLIP_TEST_RSS_CAP_KB`) and the build settings are the gate's own (§2);
+without `SLIP_TEST_ROOT` scratch directories go to the target directory
+(a test's own scratch to the system's temporary directory); the host's
+cargo slot guard is a shell function outside the gate; and no code reads
+`CARGO_TARGET_DIR` at compile time (the host exports it, a runner does
+not; `ci_github::no_compile_time_read_of_cargo_target_dir`).
+
+**GitHub Actions.** `.github/workflows/ci.yml` runs the gate on every push
+to `main`, every pull request and on `workflow_dispatch`, with a read-only
+token (`permissions: contents: read`, with `actions: read` also granted
+to the `check` job) and no separate secrets. Concurrency: a pull
+request's runs share a group (`ci-<ref>`, `cancel-in-progress`), so a
+newer push cancels the older run; every other run's group is its commit's
+own (`ci-<sha>`), so no run of `main` is cancelled by another push.
+GitHub keeps one running and one pending run per group and cancels the
+pending one when a newer one arrives, whatever `cancel-in-progress` says,
+so a group per branch would leave a push to `main` between two others
+without a verdict. (A re-run of the same commit shares its group.) Each job checks out with the
+`kiln` submodule and without keeping the token (`persist-credentials:
+false`), runs the setup action `.github/actions/slip-ci` (the packages
+`preflight` requires, the Rust toolchain `rust-toolchain.toml` names,
+lld-19 through `RUSTFLAGS`) and one slice of the gate through
+`.github/scripts/gate-slice.sh`, unconditionally (no `if:`, no
+`continue-on-error`, no `shell:` and nothing after the script on its
+line; every `run` step runs in bash), which keeps the gate's log,
+a record `record.json` (its arguments, the gate's exit status, the job's
+and each step's wall time, null for a step that failed, the container's
+peak memory and out-of-memory kills, the largest process's peak resident
+set, the CPU seconds, and a `host` object with CPU model, part and
+implementer from `/proc/cpuinfo`, `nproc` and the runner region if exposed)
+and `slip-ci-times.json` as a 30-day artifact
+`gate-<job>`, and fails the job on a `ci: note: not in the gate
+environment` line. The
+jobs: `lint` (preflight, lint, fmt, clippy), `test` (preflight, test),
+`kiln K/N` (preflight, `kiln --shard K/N`, N the length of the matrix
+list), `transform` (preflight, transform), `clang-lint, release`
+(preflight, clang-lint, release), and `check`,
+which needs every other job, runs `if: always()` and fails unless every
+needed job's result is `success`, so a failed, cancelled or skipped job
+fails it. A job's success says only that its steps exited 0, not that the
+gate ran in it (a condition, a no-op shell or a step that swallows the
+status would each pass), so `check` then downloads every `gate-*`
+artifact (`actions/download-artifact`, pinned by commit) and runs
+`.github/scripts/check-records.py` on them, which fails unless every
+record names `--step preflight`, has exit status 0 and has a number of
+seconds for each `--step` it was given. The steps of all records together
+must match `GATE_STEPS`, which `ci_github` keeps equal to `STEPS`. A step
+run with `--shard K/N` must appear once per slice 1..N with a common N.
+`check` rejects a whole run of a step that also ran in shards. Every other step but `preflight` runs in exactly one record.
+The `host` object is diagnostic and can differ between records. A job
+whose gate never ran writes no record, and the absence of a record is
+never a pass. The record format stays small; Design 258r2's test-step
+accounting extends it.
+
+After the verdict steps, `check` reads Actions timing through the
+workflow token's read-only API access on successful and failed runs
+while the job is active. The `runner-timing` artifact contains
+`runner-timing.json` with the `run_id`, `run_attempt`, and three UTC
+timestamps. The original run's `created_at` anchors push-to-check time,
+`run_started_at` anchors the current attempt, and `observed_at` is
+when `check` collected the timing. `elapsed_seconds` runs from original
+workflow-run creation to that observation. Each entry in
+`jobs` has `id`, `name`, `created_at`, `runner_started_at` (the first
+step's start time), and `completed_at`. The running `check` job's
+`completed_at` is null at observation time. A first step starting
+before the current attempt's `run_started_at` marks its row as
+`reused: true`. The row retains its raw API timestamps and has a
+null `queue_wait_seconds`. Fresh started jobs report the nonnegative
+difference between pickup and creation in seconds. Unstarted jobs
+and fresh jobs with inconsistent timestamps carry a null wait.
+A timing API or upload failure is logged and leaves the check verdict
+unchanged.
+
+The jobs run in Debian 13
+(`buildpack-deps:trixie-scm`, pinned by digest) on `ubuntu-24.04-arm`, the
+development host's system, with `CARGO_BUILD_JOBS=4`,
+`RUST_TEST_THREADS=4`, the development host's
+`SLIP_TEST_RSS_CAP_KB=4194304`, and a 14 GB container memory limit. The
+workflow also sets the gate's build settings, `CARGO_PROFILE_DEV_DEBUG=0`
+and `CARGO_INCREMENTAL=0`, as `scripts/env.sh` does on the development
+host: a cost setting only (the gate sets them for its own cargo anyway),
+so that the outer `cargo xtask` builds with the settings the gate's cargo
+uses and the gate does not rebuild `xtask` and its dependencies.
+Third-party actions are pinned by commit. The `test` and `kiln` jobs run
+in a privileged container: before the gate,
+`.github/scripts/folding-volume.sh` loop-mounts an ext4 image made with
+`-O casefold -E encoding=utf8`, gives a directory on it the casefold
+attribute (`chattr +F`), links `target/tmp/folding` to it (the tests'
+folding root, as `scripts/env.sh` links it on the development host) and
+checks that it folds; those jobs set `SLIP_CI_REQUIRE_NO_SKIPS="no volume
+that folds here"`, so a test that still skips for want of one fails the
+gate. Each job's `timeout-minutes` is about three times its measured
+length. No build cache yet: Kiln is a path dependency inside the
+workspace, which `Swatinem/rust-cache` never caches, and a restored
+workspace build is rebuilt anyway (a fresh checkout's modification
+times), so every job builds what it runs. A pull request's head commit
+never carries a skip marker anywhere in its message, even quoted: GitHub
+starts no run for a push whose head commit's message holds `[skip ci]`,
+`[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]`, or ends
+with a `skip-checks: true` trailer, and the run it skips is the one that
+would report `check`, so a required `check` would be missing.
+
+**Merging once `check` is required.** A local merge commit pushed to
+`main` is refused (or, by a pusher who may bypass the rule, lands
+without the gate). Merge through the pull request, or fast-forward
+`main` to a pull request's head that is up to date with `main` and whose
+`check` passed; and require branches to be up to date before merging,
+because a `pull_request` run tests the head merged with `main` as it was
+when the run started.
+
+`ci_github` pins the
+token, the triggers, the concurrency, the timeouts, `check`'s needs and
+`always()` and its check of the records (and runs `check-records.py`,
+`gate-slice.sh` and `folding-volume.sh` on fixtures), the unconditional
+gate step and its exit status, the shells, the token not persisted, the
+memory cap, the folding volume, the pins, and that the jobs' steps are
+the gate's.
+
+Skips the CI jobs and the development host share (neither runs these;
+older than WP-275): about fifteen tests that look at case in their own
+work directory, not under the folding root, skip because it does not fold
+(`<dir> is on a volume that does not fold case`, `<dir> is on a
+case-sensitive volume`, `<dir> does not fold case`, `requires a
+case-insensitive volume`, `the volume is case-sensitive, so h.h names no
+file`), and one test skips where the user can list a `chmod 0311`
+directory (`uid can list chmod 0311`: root). Residue (WP-275): both
+hosts now have a volume that folds case, so those fifteen could make
+their trees under the folding root and run instead of skipping.
 
 ## 3. Lints
 
@@ -145,6 +671,8 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `api-tests` | Every directory under `crates/slip_script/tests/api/` with a `transform.cpp` has `t.cpp` and `expect.txt`, lies in no other, and its `// spec:` line names a heading of `spec/api.md`; no other file lies there (`spec/api.md` §11). |
 | `real-path` | Outside `crates/slip_spelling/`, non-test code under `crates/*/src/` does not name `canonicalize` unless the line directly above carries `// canonicalize: ` with a non-empty reason (`spec/edits.md` §2.1). |
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
+| `metered` | The metered views behind the digest and inclusion cost guards cannot be bypassed: `crates/slip_digest/src/units.rs` (`mod chain_list`), `crates/slip_digest/src/walk.rs` (`mod metered`) and `crates/slip_kiln/src/inclusions.rs` (`mod metered`) keep their module, read none of its guarded fields outside it, implement no borrowing trait for a metered list and define no `as_slice` (WP-235). |
+| `retired-causes` | No digest cause deleted from the code (the table `RETIRED` of `xtask/src/lint/retired_causes.rs`) is named in a listed file under `spec/`, `docs/` or `crates/*/src/`, except the dated records `spec/landed/`, `docs/wp/` and `docs/design/notes/` (WP-231). |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -268,6 +796,36 @@ in both places.
   and `.ok()`, `.unwrap_or_default()`, `.unwrap_or(...)`, `.is_ok()`, or
   a discarding `.unwrap_or_else(|_| ...)` / `.unwrap_or_else(|...| ())`
   on the call or tracked binding.
+
+- **`metered`.** For each file in the table of `xtask/src/lint/metered.rs`
+  (the three of §3), lexed with the textual Rust tokeniser: the file must
+  have `mod <module> {` (else one violation without a line, ``has no `mod
+  <module>`, which holds its metered views (WP-235 FR2 FU-3)``); outside
+  that module's braces, a `.` followed by one of the module's guarded field
+  names (`items`, `visits` in `units.rs`; `buf`, `visits`, `inner` in
+  `walk.rs`; `inner`, `slice`, `steps` in `inclusions.rs`) and not by `(`
+  is a field read past the meter (``reads `.<field>` outside `mod
+  <module>`: read the record through its metered view``); anywhere in the
+  file, `fn as_slice` or `fn as_mut_slice` (``defines `<fn>`: a metered
+  list is read only through its metered iterator``), and an `impl` header
+  (to its `{` or `;`) naming `Deref`, `DerefMut`, `Index`, `IndexMut`,
+  `AsRef`, `AsMut`, `Borrow` or `BorrowMut` before its `for` and one of the
+  file's metered lists (`ChainList`; `WorkStack`, `WorkIter`;
+  `MeteredRecord`) after it (``implements `<trait>` for `<list>`: a
+  metered list is read only through its metered iterator``). A file not
+  listed in the repository, or naming none of its metered lists, is
+  skipped.
+- **`retired-causes`.** Each entry of `RETIRED` is a cause string
+  deleted from the code and the package that deleted it. Every listed file
+  whose path starts with `spec/` or `docs/`, or is `crates/<crate>/src/…`,
+  and does not start with `spec/landed/`, `docs/wp/` or
+  `docs/design/notes/`, is read as text (a file that is not UTF-8 is
+  skipped); each line containing a retired cause is a violation, once per
+  cause: ``names `<cause>`, a cause retired by <package>``. Tests
+  (`crates/*/tests/`) and `xtask/` are not read, so the table and the
+  lint's own tests may spell the causes. A retired cause left in a spec, a
+  ledger row or a request reads as a guard that still fails closed (WP-231
+  re-check c N1); reviving one means taking it off the table.
 
 ## 4. Work packages
 
@@ -445,12 +1003,12 @@ and lines starting with `#` are skipped:
 |---|---|---|
 | `spec` | the section covered, as `edits §9.3`; may repeat | required |
 | `run` | the transform command and its own options: `rename --from a::f --to g` | required, once |
-| `state` | the expected `State` of the result (`spec/edits.md` §8.5), or `usage` or `input` for a run that must end with status 2 or 3 | required |
-| `exit` | the expected exit status | 0 for `verified`, 2 for `usage`, 3 for `input`, 4 for `incomplete`, else 1 |
+| `state` | the expected `State` of the result (`spec/edits.md` §8.5), or `usage`, `input`, or `survey` (for `migrate survey`, exit 0, no `--write`) | required |
+| `exit` | the expected exit status | 0 for `verified` and `survey`, 2 for `usage`, 3 for `input`, 4 for `incomplete`, else 1 |
 | `std` | the language standard | `c++20` |
 | `args` | arguments added to every default command | none |
 | `tu` | the main files, relative to the tree | every `*.cpp` not under `dep/`, in byte order of paths |
-| `owned`, `readonly` | paths relative to the tree; may repeat | `owned: .`, and `readonly: dep` if `pre/dep` exists |
+| `owned`, `readonly`, `rebuilt` | paths relative to the tree; may repeat | `owned: .`, and `readonly: dep` if `pre/dep` exists |
 | `allow` | `residue`, `unparsed`, `partial` or `errors`: the run is given `--allow-<value>`; may repeat | none |
 | `oracle` | `no-<oracle> <reason>` turns one oracle of §6.4 off for this test (`no-clang` is forbidden in area `migrate`) | all on |
 | `require` | `case-insensitive`: a host or volume capability the test needs (may repeat; no duplicates); if unavailable, the test is `SKIP` (or `ERROR` under `SLIP_REQUIRE_ALL=1`) | none |
@@ -584,13 +1142,26 @@ names them)` when an oracle was turned off by `oracle:` or skipped.
 `--verbose` prints, under each test, `  <area>/<name>: oracle <name>
 off|skipped: <reason>` for each. Exit status 1 if the gate would fail.
 
-**`SLIP_REQUIRE_ALL=1`** (§1 principle 3): a test skipped for an
-unavailable `require:` capability (`SKIP`) is an `ERROR` (`<reason>
-(SLIP_REQUIRE_ALL=1)`), and a test that passes with its clang oracle
-skipped for want of a compiler (not for `--no-clang`) is an `ERROR`,
-"the clang oracle was skipped: no compiler (SLIP_REQUIRE_ALL=1)".
-It is for a host that has every capability and must show it: a release
-candidate's gate.
+**`SLIP_REQUIRE_ALL=1`** (§1 principle 3): `cargo xtask ci` sets
+`SLIP_REQUIRE_ALL=1` on every `test`, `kiln`, and doc-test (`--doc`) run to
+enforce gate prerequisites (the tools and headers `preflight` checks, plus
+build-order requirements such as the `slip` binary in `verify_cli_part2`).
+Host properties (volume case folding, mount trust, uid 0) and the fixed
+item-7 dump-size limit stay `SKIP` and are surfaced and counted in the
+`skips:` summary. `cargo xtask ci` deliberately removes `SLIP_REQUIRE_ALL`
+from the environment of `transform` and `clang-lint`, whatever the caller
+exports, because `transform`'s `require:`
+directive checks host properties (`case-insensitive`, §6.2), while
+`clang++-19` is already gated by `preflight` (and missing clang fails
+`transform` without `--no-clang` and fails `clang-lint` outright); any
+`SKIP` lines from `transform` and `clang-lint` still feed the `skips:`
+summary and `--require-no-skips`. When a caller explicitly invokes
+`cargo xtask transform` with `SLIP_REQUIRE_ALL=1` (e.g. on a case-insensitive
+host asserting every `require:` case runs), an unavailable `require:`
+capability (`SKIP`) becomes an `ERROR` (`<reason> (SLIP_REQUIRE_ALL=1)`), and
+a test that passes with its clang oracle skipped for want of a compiler (not
+for `--no-clang`) becomes an `ERROR`, "the clang oracle was skipped: no
+compiler (SLIP_REQUIRE_ALL=1)".
 
 `--bless` rewrites `expect.txt` and `post/` from the run, for tests whose
 output's structure and store are sound, whose records are of the tree,
@@ -636,9 +1207,41 @@ rename is refused `name_taken`), a test turns the oracle off with
 `oracle: no-back <reason>` citing `spec/edits.md` §9.5.
 
 **Clang.** The compiler is `$SLIP_CLANG` if set, else `clang++-19`, else
-`clang++` on `PATH`. If there is none the oracle is skipped, the runner
-counts it (`clang oracle skipped: <n>`), and `cargo xtask ci` fails unless
-it was given `--no-clang`.
+`clang++` on `PATH`, resolved to an absolute path. Every oracle process
+(normal runs, `--clang-lint`, the canary below, and `ci` preflight's
+oracle probes) is constructed only by `oracles::clang_command`, which
+runs that absolute program path with a cleared environment holding
+`TMPDIR` only, `--no-default-config` as its first argument, the command
+arguments, `-fsyntax-only`, `-fno-crash-diagnostics`, and (on written
+trees) `-MD -MF`. A compiler needing more environment, or older than
+clang 16 (`--no-default-config`), is not supported as the oracle. When a
+compiler is selected, `xtask transform`
+(normal runs and `--clang-lint`) prints
+`clang: <resolved-abs-path> (<--version>)`, the path resolved as on the
+gate's `host:` line (§2). Before the first oracle compile it runs the
+compiler, through `oracles::clang_command`, on three sources of its own:
+`int slip_canary = 0;` must be accepted, and both
+`int slip_canary = "not an int";` and
+`template <class T> void slip_canary_tpl() { int slip_canary = "not an int"; }`
+must be rejected (catching softeners such as `-fdelayed-template-parsing`).
+If either ill-formed source is accepted the run fails with
+`<step>: ERROR the clang oracle is not checking: <compiler> accepted an ill-formed …`;
+if the first is rejected, with
+`<step>: ERROR the clang oracle cannot run: <compiler> rejected …`;
+no test is judged either way. In the gate, `SLIP_CLANG` is not part of
+the gate environment and `xtask transform` is started directly (§2), so
+the compiler is the `clang++-19` on `PATH`; `preflight` verifies that
+every `PATH` entry is absolute, that Kiln selected LLVM 19 whose
+`clang++` has the same real path as `clang++-19` on `PATH`, that for the
+four probe commands both sides are quote-empty and have equal ordered
+real-path search lists once each side's single non-empty contiguous
+builtin run (told by `-nobuiltininc`) is replaced by a marker, and that
+Kiln's libc++ and GCC installation agree with the host and oracle (§2),
+and `ci` fails the `transform` and `clang-lint` steps unless each printed
+exactly one `clang:` line whose path and version are the `host:` line's
+`clang++-19.path` and `clang++-19`. If there is no compiler the oracle is skipped, the runner
+counts it (`clang oracle skipped: <n>`), and `cargo xtask ci` fails
+unless it was given `--no-clang`.
 
 **Mutation.** The trusted base must reject what the untrusted parts get
 wrong, so the harness gets it wrong on purpose. From the run's edit set
@@ -902,6 +1505,153 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
   `corpus rename: ok` or `corpus rename: FAILED (<checks>[, counters])`;
   the status is 0 when ok, 1 when a check fails, the census is not clean,
   or counters differ, 2 for a usage or command error.
+
+### 6.6 End-to-end migration on a corpus
+
+```
+cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
+        [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+        [--only <substring>]… [--max-rounds <n>] [-j <n>]
+        [--slip <path>] [--verify-timeout <seconds>] [--keep]
+cargo xtask corpus migrate-plot <corpus>
+```
+
+Runs Slip's own namespace migration planning path end-to-end on a configured
+corpus without editing the corpus source tree, judges every selected
+translation unit on the final image by both `clang` and `slip verify`, records
+the run, and appends a convergence point to an append-only history (`WP-272`).
+
+- **Hidden harness command (`spec/migrate.md` §9 N-D2).** `corpus migrate`
+  invokes `slip migrate run` with `SLIP_HARNESS=1`. `slip migrate run` is
+  absent from `--help`, rejects `--write`, and refuses to run without
+  `SLIP_HARNESS=1` with an error naming N-D2. It runs round 0 survey and then
+  rounds `1..=--max-rounds` (default `4`): fold, the product `plan_unit` claim builder with
+  `requalify::survey` attached, `verify_basis`, `reduce`, refusal-pin collection, and
+  the next round, stopping at a refusal-free round, `pin none`, a fixed-point
+  stall, or `--max-rounds`. It writes each round's JSON record plus the final
+  round's unified patch, clang VFS overlay JSON (in §6.5's shape), `DECL`
+  container, and summary JSON.
+- **Defaults and read-only corpus trees.** Relative paths given to `--owned`,
+  `--readonly`, and `--rebuilt` resolve under `<corpus>` (`$SLIP_CORPUS_DIR`
+  or `.corpus/<corpus>/`). For `llvm`, defaults match Design 195-Ka §6.2:
+  `--owned src/llvm`, `--readonly` empty, and `--rebuilt build` when
+  `<corpus>/build` exists. With no explicit `--only`, `llvm` selects
+  `llvm/lib/Support/` (151 observers in §10.2). `src/` is strictly read-only; if `<corpus>` itself
+  is read-only, scratch stores and intermediate files are written under
+  `$CARGO_TARGET_DIR/tmp/corpus-migrate/<corpus>/` (or
+  `target/tmp/corpus-migrate/<corpus>/`) and removed on completion unless
+  `--keep` is passed. Each invocation creates a fresh scratch directory,
+  including when an earlier run's directory was kept.
+- **Judges on the final image.** For each selected TU whose inputs include a
+  file changed in the final overlay:
+  - **(a) `clang`:** resolves the corpus's `c_compiler` / `cxx_compiler` to
+    absolute paths (`resolve_clang_path`), verifies every distinct judge
+    compiler's canonical path equals Kiln's selected `clang++` from
+    `slip toolchain --json` (`realpath(judge) == realpath(kiln.clangxx)`,
+    Design 257r §2 D3 — refusing wrappers, copies, and other drivers before
+    spawning), and spawns each TU's compile command strictly through
+    `oracles::clang_command` (Design 257r §2 D1: `env_clear()`, `TMPDIR` only,
+    `--no-default-config` first, `-fsyntax-only`, `-fno-crash-diagnostics`,
+    plus `-ivfsoverlay <vfs>`), bounded by the jobserver and `-j`, matching
+    §6.5 check 4: status `0` accepts, status `1` without crash text rejects,
+    and any other exit status, crash text, signal, or timeout fails the
+    command.
+  - **(b) `verify`:** parses pre-image round 0 into a separate verify store,
+    copies the final `OVLY` and its changed blobs into that store, and runs
+    `slip verify --declared <decl> --overlay <id> --report <file>`. It
+    passes the exact edited observer IDs via the harness-only
+    `--harness-selection <file>` (one hex ID per line). Acceptance requires
+    the matching report selection and count, a positive state, and no
+    applicable per-observer or run-wide failure. `--verify-timeout <seconds>`
+    sets the deadline for each of `slip parse` and `slip verify`, with a
+    default of 900 seconds (15 minutes). Parse finishes at status 0 or 1
+    (`spec/exec.md` §8.5). Status 1 completes the parse with an exclusion
+    or a shard failure. These remain part of the plan and map evidence.
+    Verify finishes at status 0, 1 or 4. Other statuses, signals,
+    timeouts and failure to read the verify report fail the run.
+    Each judged child must print exactly one `run <path>` line identifying
+    a readable, valid worker run record. The path uses the line escaping
+    rule of `spec/verify.md` §7.1. The map record must name the plan from
+    parse's single `plan <id>` line and round 0. The verify record must
+    name the plan and round passed to verify (round 1). A missing or
+    repeated line, an unreadable or invalid record, or a mismatch in
+    plan, round or phase fails the run before counting the record's RSS.
+    A readable report that does not establish a consistent verdict gives
+    `indeterminate:verify_report`.
+- **Mutually exclusive outcomes.** Every selected TU receives **exactly one**
+  of seven outcomes (their sum equals the selected TU count):
+  - `verified`: `clang` and `verify` accept, and this unit's final map
+    completed;
+  - `refused`: planning failed, refused, or withheld edits, or a judge
+    rejected an image whose plan had a known gap such as an unemitted
+    requalification proposal. A unit with a failed or missing final map is
+    `refused:map_incomplete` even when both judges accept. `wrong` still
+    takes precedence. A unit held unedited by a pin that resolved a prior
+    refusal reports that refusal;
+  - `verify_rejected`: `clang` accepts and `verify` rejects (with verify's
+    cause);
+  - `clang_rejected`: `verify` did not accept and `clang` rejects an image
+    whose plan claimed completeness;
+  - `wrong`: **`verify` accepts and `clang` rejects** — must be `0`; any
+    non-zero `wrong` count is printed **first** and fails the command (exit 1);
+  - `unchanged`: unedited with no refusal and clean round-0 parse;
+  - `indeterminate`: verify's own indeterminate result, or
+    `verify_report` when the report cannot establish a verdict for the unit.
+    Digest `unaccounted` and `unsupported` stay as diagnostic counts.
+- **Failed planning.** A missing or failed round map records a refusal and
+  prevents a `refusal_free` stop. A round with unparsed maps stops with
+  `stop_reason: "map_incomplete"` when no blocking refusal calls for a pin.
+  The per-unit `map_incomplete` cause identifies an observer whose map
+  failed or was missing in its last planning round. This
+  applies to unedited units as well. `basis_verified` records whether that
+  round's complete map passed basis verification. `rq_unemitted` identifies
+  a requalification proposal with no claim writer output. `final_map_failed`
+  and `final_refusal_reasons` describe the last planning round for an
+  observer. The final reasons must appear in the cumulative `refusal_reasons`,
+  with at least one final reason when `final_map_failed` is true. For edited
+  units, refusal attribution uses the last round's reasons;
+  earlier reasons remain available in the per-round evidence. The summary
+  must include and type every required field, with each selected observer
+  appearing exactly once. An OWN-G2 `unlisted_declaring_file` error exits 2
+  without appending a point. Other fold failures stop with `fold_error`,
+  count the blocked observers in `blocked_by_fold`, and use the path-free
+  fold kind as their refusal cause.
+- **Outputs and plotting.**
+  - `bench/results/<corpus>.migrate.<from>-<to>.json`: last run (Slip commit,
+    Kiln pin, `slip` digest, relative selection, rounds with per-round counts,
+    per-outcome totals, per-cause counts, wall time and peak RSS per phase, and
+    per-TU outcomes and per-round refusal reasons, emitted and dropped
+    requalification proposals, digest indeterminate counts, map errors, and
+    `h_violation`; corpus paths are relative). `excluded_entries` counts
+    database exclusions by cause from the verify-basis parse plan, or from
+    the migration plan when there is no judge parse. These counts stay outside
+    the selected observer denominator and the history line. Each phase records
+    `peak_rss_max`, the largest measured resident size of an individual
+    process, and `peak_rss_sum`, the largest sampled sum of concurrent
+    worker resident sizes. Both are bytes. The sum is at least the largest
+    single observation, including when a worker reports a high-water mark
+    between samples. The migration summary must report a sum at least as
+    large as its maximum in every phase. Survey and plan use their worker
+    run records. Clang
+    samples its running judges together. Verify uses the worker run records
+    and direct subprocess peaks from parse and verify. Their phases run
+    sequentially, so their peaks combine by maximum. Overlay application
+    has no workers. The migration subprocess's lifetime high-water mark
+    is reported under `coordinator`.
+  - `bench/history/<corpus>.migrate.history.jsonl`: tracked with
+    `merge=union`. Each run appends one locked write containing a compact JSON
+    line and its newline. Every point carries UTC date, commit, Kiln pin,
+    Slip digest, `from`/`to`, selection, rounds, stop reason, status, totals,
+    top causes, wall time, and both RSS peaks over the phases. `peak_rss`
+    retains the individual process maximum for existing plots. Failed runs
+    record `status: "error"` and exit nonzero. The plot requires every total
+    and rejects counts whose sum differs from the denominator. It omits
+    failed runs with no observer denominator.
+  - `cargo xtask corpus migrate-plot <corpus>` reads the history JSONL, writes
+    a hand-written self-contained SVG (no third-party plotting crates, §3.1) to
+    `bench/results/<corpus>.migrate.history.svg` showing `% verified`,
+    `% refused`, `% verify_rejected`, `% clang_rejected`, `wrong` count, wall
+    time, and peak RSS over time, and prints a plain-text table on stdout.
 
 ## 7. Performance records
 
@@ -1175,7 +1925,18 @@ cargo xtask corpus fetch <name>
 cargo xtask corpus configure <name>
 cargo xtask corpus status <name>
 cargo xtask corpus path <name> [--db]
+cargo xtask corpus survey <name> [--rung <n>] [--from <ns>] [--to <ns>] [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]… [--unlisted-readonly] [--policy <file>] [--only <substring>]… [--limit <n>] [--format text|json] [-j <n>] [--slip <path>]
 ```
+
+`corpus survey` runs `slip migrate survey` (`spec/migrate.md` §10) over the
+corpus's database. Relative paths given to `--owned`, `--readonly` and
+`--rebuilt` resolve under the corpus directory `<corpus>` (§8.2: the
+directory holding `src/` and `build/`), not under `<corpus>/src` as before
+WP-254: the `llvm` rung-1 owned set is `src/llvm/…`, and a path written for
+the old base (`--owned llvm`) names a directory that does not exist, which
+fails the run as an input error. Absolute paths are used as they are. When
+`--rebuilt` is omitted, `<corpus>/build` is added if it exists;
+`--unlisted-readonly` is passed through (`spec/edits.md` §2.1, OWN-G2).
 
 ### 8.1 `bench/corpora.toml`
 
@@ -1403,10 +2164,13 @@ counts):
   (`docs/requests/KD2-oven-minmax-paren.md`). Kiln's `main` fixed both
   (`83566cc47`, WP-044). With Kiln at `913a490bb` (WP-101) none is
   `failed`: 4059 `ok` and the 2 `diagnosed` above.
-- Slip's Kiln pin is `fd3b10ed0` since WP-191 (PCH format 193, module
-  image format 106; `040bc36bf` from WP-173, `60fb5ab9d` from WP-163,
-  `4a83f6e3c` from WP-066). Since WP-173 fix round 1, `tool_kiln` embeds the
-  9-hex submodule pin (`1.3.0+fd3b10ed0`), so plans produced at different
+- Slip's Kiln pin is `49015a109` (Kiln `release/1.4` RC#3; the `v1.4.0`
+  tag differs from it in docs only) since WP-218 merge round 2 (PCH
+  format 213, module image format 116; `76435783a` from WP-218, PCH 212;
+  `fba458ceb` from PR #61,
+  PCH 205 and image 113; `fd3b10ed0` from WP-191; `040bc36bf` from WP-173,
+  `60fb5ab9d` from WP-163, `4a83f6e3c` from WP-066). Since WP-173 fix round
+  1, `tool_kiln` embeds the 9-hex submodule pin (`1.4.0+49015a109`), so plans produced at different
   Kiln pins have distinct plan ids and Slip refuses plans and map runs from
   another pin (naming both Kiln identities).
   The numbers of this section are as of `913a490bb`: no corpus run has
@@ -2164,7 +2928,12 @@ such tests prints which kind each root is, and fails in the same case.
 - `xtask/tests/lint.rs` — §3: for each lint, a fixture tree that passes and
   one that fails with the expected message.
 - `xtask/tests/ci.rs` — §2: step selection, order, output lines, exit status,
-  with fake `cargo`.
+  with fake `cargo`; §2.1 slices end to end.
+- `xtask/tests/ci_github.rs` — §2.1: `--shard` parsing, the cost table, the
+  partition (every item in exactly one slice, a binary or test added later
+  too, on synthetic lists and on the real workspace's `--list-binaries`),
+  the selection's `--exact` parts, libtest's list format, and the shape of
+  `.github/workflows/ci.yml`.
 - `xtask/tests/wp.rs` — §4.
 - `xtask/tests/jobserver.rs` — §5, over fifos the test makes and holds
   open: `status` (tokens left in place), `refill` short, full and above
@@ -2327,8 +3096,12 @@ such tests prints which kind each root is, and fails in the same case.
   are the same either way, which is why this is left open.
 - `measured` has no gate. A regression budget (Kiln fails at a stated
   percentage on dedicated hardware) needs a quiet host; ours is shared.
-- Hosted CI (GitHub Actions) for the Slip repository: not set up; the gate
-  runs on the development host for now.
+- Hosted CI (GitHub Actions, §2.1) runs every gate step, but `check` is not
+  yet a required status and the merge gate is still the full local run.
+  `pull_request` runs test the merge with the base at push time, not the
+  head; before `check` gates merges, a strict up-to-date rule or a merge
+  queue (with a `merge_group:` trigger) is needed. The skips both sides
+  share (§2.1) have no gate yet.
 - `forbid-unsafe` looks for crate roots in the standard places only
   (`src/lib.rs`, `src/main.rs`, `src/bin/`). No member sets a `[lib]` or
   `[[bin]]` `path` elsewhere today; if one must, the lint has to follow it.

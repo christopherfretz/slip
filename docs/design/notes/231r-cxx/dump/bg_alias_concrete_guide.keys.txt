@@ -1,0 +1,20 @@
+head.h:2:26-2:30  base  'Base' -> Base@head.h:1:8 in=n::S@head.h:2:22
+2:44-2:45  type  'T' -> T@2:17 in=(anonymous)@2:45
+2:47-2:48  type  'U' -> U@2:26 in=(anonymous)@2:48
+3:32-3:33  type  'T' -> T@3:17 in=(anonymous)@3:33
+3:35-3:36  type  'U' -> U@3:26 in=(anonymous)@3:36
+3:54-3:55  nns  'T' -> T@3:17 in=(anonymous)@3:61
+3:57-3:58  type  'X' -> (dependent) q=3:54 in=(anonymous)@3:61
+3:38-3:44  template  'void_t' -> void_t@head.h:9:27 in=(anonymous)@3:61
+3:69-3:70  type  'T' -> T@3:17 in=<deduction guide for G5>@3:29
+3:72-3:73  type  'U' -> U@3:26 in=<deduction guide for G5>@3:29
+3:66-3:68  template  'G5' -> G5@2:36 in=<deduction guide for G5>@3:29
+3:29-3:31  template  'G5' -> G5@2:36 in=<deduction guide for G5>@3:29
+4:35-4:36  nns  'n' -> n@head.h:2:11 in=GA5@4:26 routes=ord(::->n@head.h:2:11)
+4:38-4:39  type  'S' -> n::S@head.h:2:22 q=4:35 in=GA5@4:26 routes=qual(n@head.h:2:11->n::S@head.h:2:22)
+4:41-4:42  type  'U' -> U@4:17 in=GA5@4:26
+4:32-4:34  template  'G5' -> G5@2:36 in=GA5@4:26
+5:1-5:4  template  'GA5' -> GA5@4:26 in=g@5:5
+5:7-5:8  nns  'n' -> n@head.h:2:11 in=g@5:5 routes=ord(::->n@head.h:2:11)
+5:10-5:11  type  'S' -> n::S@head.h:2:22 q=5:7 in=g@5:5 routes=qual(n@head.h:2:11->n::S@head.h:2:22)
+token-less  5:18  builtin-conversion -> (builtin) in=g@5:5 how=builtin

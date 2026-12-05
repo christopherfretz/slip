@@ -19,6 +19,7 @@ use slip_kiln::kiln::ast::annot::Annotation;
 use slip_kiln::kiln::ast::attr::{
     AttrKind, AttrNode, CLANG_SECTION_KINDS, LoopHint, ZERO_CALL_USED_REGS_KINDS,
 };
+use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::RawId;
 use slip_kiln::kiln::ast::sanitize::{NO_SANITIZE_SPELLINGS, SanitizerSet, no_sanitize_set};
 use slip_kiln::kiln::ast::types::ParamAbi;
@@ -646,26 +647,32 @@ const PARAM_INDEX_UNACCOUNTED: Cause = Cause::Unaccounted("ParamData/index");
 const PARAM_CHAIN_UNACCOUNTED: Cause = Cause::Unaccounted("ParamData/chain");
 
 /// The row `decl_attrs` of `AttrArena` (`attrs`, §10.1) and the rows of
-/// `AnnotArena` (§10.5) for `d`. A parameter's are [`param_attrs`]; any
-/// other declaration's are [`entity_attrs`] over its chain, first to last.
+/// `AnnotArena` (§10.5) for `d`. A parameter's are [`param_attrs`], a
+/// namespace's [`namespace_attrs`] over its openings (WP-261); any other
+/// declaration's are [`entity_attrs`] over its chain, first to last.
 pub(crate) fn decl_attrs(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let ast = w.ast;
     if !param_attrs(w, s, d) {
         let mut chain = w.redecls(d);
         chain.reverse();
-        let def = defining(w, d, &chain);
-        // For an entity of the definition class, what Kiln writes onto a
-        // declaration made by instantiation when it instantiates the
-        // definition is `definition`'s (`moved_kinds`, §11.9); a node on
-        // a declaration written in source stays here.
-        let moved = if w.unit.definition { None } else { moved_kinds(w, w.entity(d)) };
-        entity_attrs(w, s, &chain, def, moved);
+        if ast.decls.get(d).kind() == DeclKind::Namespace {
+            namespace_attrs(w, s, &chain);
+        } else {
+            entity_decl_attrs(w, s, d, &chain);
+        }
     }
     // AnnotArena `of_base`: a list per base-specifier of the definition.
-    let bases = match ast.definition(d) {
+    let bases = || match ast.definition(d) {
         Some(def) => ast.decls.bases(def, &ast.lists).count(),
         None => 0,
     };
+    if ast.decls.record(d).is_none() {
+        // Debug builds: the slow path's count (WP-210 fix round 2, SF-D).
+        debug_assert_eq!(bases(), 0, "walk/fast-path: attrs::decl_attrs of {d:?} has bases");
+        s.count(0);
+        return;
+    }
+    let bases = bases();
     s.count(bases);
     let class = ast.first(d);
     for i in 0..bases {
@@ -677,6 +684,119 @@ pub(crate) fn decl_attrs(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         };
         annotations(w, s, &anns);
     }
+}
+
+/// [`entity_attrs`] of `d`, a declaration that is no parameter and no
+/// namespace, over its `chain`, first to last.
+fn entity_decl_attrs(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, chain: &[DeclId]) {
+    let def = defining(w, d, chain);
+    // For an entity of the definition class, what Kiln writes onto a
+    // declaration made by instantiation when it instantiates the
+    // definition is `definition`'s (`moved_kinds`, §11.9); a node on
+    // a declaration written in source stays here.
+    let moved = if w.unit.definition { None } else { moved_kinds(w, w.entity(d)) };
+    entity_attrs(w, s, chain, def, moved);
+}
+
+/// The kinds of a namespace opening's attributes that apply to the
+/// declarations of that opening, not to the namespace (class 1 of §10.1
+/// "A namespace", WP-261): not written in the namespace's unit, since row
+/// `enclosing` (§1.7) writes, in each such declaration's unit, the pair it
+/// takes from them.
+const OPENING_SCOPED: [AttrKind; 2] = [AttrKind::VISIBILITY, AttrKind::TYPE_VISIBILITY];
+
+/// The kinds of a namespace's attributes that are a set over its openings
+/// (class 2 of §10.1 "A namespace", WP-261): clang reads them where the
+/// namespace is named, whichever opening wrote them. Kiln has no kind for
+/// `availability`; a kind added later is of class 3, which can only
+/// reject.
+const AVAILABILITY: [AttrKind; 2] = [AttrKind::DEPRECATED, AttrKind::UNAVAILABLE];
+
+/// `attrs` of a namespace over its openings `chain`, first opening first
+/// (§10.1 "A namespace", WP-261, `docs/design/notes/261-view-attributes.md`
+/// §2.1): the availability nodes as a sorted set, then the openings with
+/// any other node (the opening-scoped ones checked, not written), each
+/// marked by whether it is the namespace's first declaration, then the
+/// annotations of the chain as one list.
+fn namespace_attrs(w: &mut Walk<'_>, s: &mut Stream, chain: &[DeclId]) {
+    let ast = w.ast;
+    // Fast path when no opening carries attributes or annotations: zero
+    // heap allocations.
+    if chain
+        .iter()
+        .all(|&x| ast.attrs.of_decl(x) == ListId::EMPTY && ast.annots.of_decl(x) == ListId::EMPTY)
+    {
+        // avail=0, rest=0, anns=0
+        let quick: &[u8] = &[0, 0, 0];
+        // Debug builds: the slow path writes the same.
+        #[cfg(debug_assertions)]
+        {
+            let (mut fast, mut slow) = (Stream::scratch(), Stream::scratch());
+            fast.raw(quick);
+            namespace_attr_rows(w, &mut slow, chain);
+            crate::walk::same_as_slow("attrs::namespace_attrs", &fast, &slow);
+        }
+        s.raw(quick);
+        return;
+    }
+    namespace_attr_rows(w, s, chain);
+}
+
+/// Sorts node `n` of a namespace opening by its class (§10.1 "A
+/// namespace"): an opening-scoped node is read as `record AttrNode` is,
+/// into a stream that is dropped, so that a word no row accounts for still
+/// makes `s` indeterminate, and nothing is written; an availability node is
+/// encoded alone and pushed onto `avail`, its cause `s`'s; any other is
+/// returned, to be written in its opening's group.
+fn namespace_node(
+    w: &mut Walk<'_>,
+    s: &mut Stream,
+    n: &AttrNode,
+    avail: &mut Vec<Vec<u8>>,
+) -> Option<AttrNode> {
+    if OPENING_SCOPED.contains(&n.kind) {
+        let mut checked = Stream::new();
+        attr_node(w, &mut checked, n);
+        s.absorb(checked.cause());
+        None
+    } else if AVAILABILITY.contains(&n.kind) {
+        let mut one = Stream::new();
+        attr_node(w, &mut one, n);
+        s.absorb(one.cause());
+        avail.push(one.as_bytes().to_vec());
+        None
+    } else {
+        Some(*n)
+    }
+}
+
+/// [`namespace_attrs`]' rows, read from the openings' lists: the slow
+/// path.
+fn namespace_attr_rows(w: &mut Walk<'_>, s: &mut Stream, chain: &[DeclId]) {
+    let ast = w.ast;
+    let mut avail: Vec<Vec<u8>> = Vec::new();
+    let mut rest: Vec<(bool, Vec<AttrNode>)> = Vec::new();
+    for &x in chain {
+        let mut kept = Vec::new();
+        for n in own_nodes(w, s, x) {
+            kept.extend(namespace_node(w, s, &n, &mut avail));
+        }
+        if !kept.is_empty() {
+            rest.push((ast.first(x) == x, kept));
+        }
+    }
+    avail.sort();
+    avail.dedup();
+    s.count(avail.len());
+    for e in &avail {
+        s.raw(e);
+    }
+    s.count(rest.len());
+    for (first, nodes) in &rest {
+        s.bool(*first);
+        node_list(w, s, nodes);
+    }
+    chain_annotations(w, s, chain);
 }
 
 /// The defining declaration of entity `d` the attribute rules read
@@ -772,6 +892,44 @@ fn entity_attrs(
     def: Option<DeclId>,
     moved: Option<Moved>,
 ) {
+    let ast = w.ast;
+    // Fast path when no declaration in the chain carries attributes or
+    // annotations (95%+ of declarations; WP-210): zero heap allocations.
+    if chain
+        .iter()
+        .all(|&x| ast.attrs.of_decl(x) == ListId::EMPTY && ast.annots.of_decl(x) == ListId::EMPTY)
+    {
+        let quick: &[u8] = if def.is_some_and(|x| chain.contains(&x)) {
+            // before=0, has_def=true, def_list=0, after=0, anns=0
+            &[0, 1, 0, 0, 0]
+        } else {
+            // before=0, has_def=false, after=0, anns=0
+            &[0, 0, 0, 0]
+        };
+        // Debug builds: the slow path writes the same (WP-210 fix round
+        // 2, SF-D). Every fixture runs under it.
+        #[cfg(debug_assertions)]
+        {
+            let (mut fast, mut slow) = (Stream::scratch(), Stream::scratch());
+            fast.raw(quick);
+            entity_attr_rows(w, &mut slow, chain, def, moved);
+            crate::walk::same_as_slow("attrs::entity_attrs", &fast, &slow);
+        }
+        s.raw(quick);
+        return;
+    }
+    entity_attr_rows(w, s, chain, def, moved);
+}
+
+/// [`entity_attrs`]' rows, read from the declarations' lists: the slow
+/// path.
+fn entity_attr_rows(
+    w: &mut Walk<'_>,
+    s: &mut Stream,
+    chain: &[DeclId],
+    def: Option<DeclId>,
+    moved: Option<Moved>,
+) {
     let made: Vec<bool> = chain
         .iter()
         .map(|&x| moved.is_some() && crate::templ::made_by_instantiation(w, x))
@@ -845,6 +1003,47 @@ fn param_attrs(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) -> bool {
         s.indeterminate(PARAM_CHAIN_UNACCOUNTED);
     }
     let def = defining(w, f, &decls);
+    // Fast path for single-declaration functions whose parameter carries
+    // no attributes or annotations (95%+ of parameters; WP-210).
+    if decls.len() == 1
+        && decls[0] == f
+        && ast.attrs.of_decl(d) == ListId::EMPTY
+        && ast.annots.of_decl(d) == ListId::EMPTY
+    {
+        let quick: &[u8] = if def == Some(f) {
+            // has_def=true, def_list=0, others=0, anns=0
+            &[1, 0, 0, 0]
+        } else {
+            // has_def=false, others=0, anns=0
+            &[0, 0, 0]
+        };
+        // Debug builds: the slow path writes the same (WP-210 fix round
+        // 2, SF-D). Every fixture runs under it.
+        #[cfg(debug_assertions)]
+        {
+            let (mut fast, mut slow) = (Stream::scratch(), Stream::scratch());
+            fast.raw(quick);
+            param_attr_rows(w, &mut slow, index, &decls, def);
+            crate::walk::same_as_slow("attrs::param_attrs", &fast, &slow);
+        }
+        s.raw(quick);
+        return true;
+    }
+    param_attr_rows(w, s, index, &decls, def);
+    true
+}
+
+/// [`param_attrs`]' rows over `decls`, the declarations of the function
+/// whose parameter `index` is written, `def` its defining one: the slow
+/// path.
+fn param_attr_rows(
+    w: &mut Walk<'_>,
+    s: &mut Stream,
+    index: usize,
+    decls: &[DeclId],
+    def: Option<DeclId>,
+) {
+    let ast = w.ast;
     // Parameter i of each declaration; C++ gives every declaration of a
     // function the same number of parameters.
     let params: Vec<(DeclId, DeclId)> = decls
@@ -868,7 +1067,6 @@ fn param_attrs(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) -> bool {
     groups(w, s, &others);
     let chain: Vec<DeclId> = params.iter().map(|&(_, p)| p).collect();
     chain_annotations(w, s, &chain);
-    true
 }
 
 /// The attributes and annotations parameter `d` of a block-scope function
@@ -2366,5 +2564,166 @@ mod tests {
         // definition's attribute is instantiated onto f<int>, as clang 19
         // does (WP-066's For Kiln item, fixed).
         assert_eq!(definition, [0, 1, 1], "the definition's attribute is instantiated");
+    }
+
+    // ----- §10.1 "A namespace" (WP-261) ------------------------------------------------
+
+    /// What `decl_attrs` writes for the namespace `name` of `src` (C++20).
+    fn ns_bytes(src: &str, name: &str) -> (Vec<u8>, Option<Cause>) {
+        decl_bytes(src, "c++20", name)
+    }
+
+    /// The empty form: no availability node, no other group, no annotation, no base.
+    fn ns_empty() -> Vec<u8> {
+        bytes(|s| {
+            s.count(0).count(0).count(0).count(0);
+        })
+    }
+
+    // §10.1 "A namespace", class 1: `visibility` and `type_visibility` are not written;
+    // the namespace's bytes are those of a plain namespace (mutant M1 of design 261).
+    #[test]
+    fn s10_1_namespace_visibility_not_written() {
+        let plain = ns_bytes("namespace n { int f(); }\nnamespace n { int g(); }", "n");
+        assert_eq!(plain, (ns_empty(), None));
+        for src in [
+            "namespace n __attribute__((visibility(\"hidden\"))) { int f(); }\nnamespace n { int g(); }",
+            "namespace n { int f(); }\nnamespace n __attribute__((visibility(\"default\"))) { int g(); }",
+            "namespace n __attribute__((type_visibility(\"hidden\"))) { int f(); }\nnamespace n { int g(); }",
+            "namespace n __attribute__((visibility(\"hidden\"), type_visibility(\"default\"))) { int f(); }",
+        ] {
+            assert_eq!(ns_bytes(src, "n"), (ns_empty(), None), "{src}");
+        }
+    }
+
+    // §10.1 "A namespace", class 1: a node is still read as `record AttrNode`: a word no
+    // row accounts for makes the unit indeterminate, though no byte is written.
+    #[test]
+    fn s10_1_namespace_visibility_still_checked() {
+        with_walk("", "c++20", |w| {
+            for (n, want) in [
+                (node(AttrKind::VISIBILITY, 0, 1, 0), None),
+                (
+                    node(AttrKind::VISIBILITY, 0, 3, 0),
+                    Some(Cause::Unaccounted("AttrNode/VISIBILITY.a")),
+                ),
+                (
+                    node(AttrKind::TYPE_VISIBILITY, 0, 7, 0),
+                    Some(Cause::Unaccounted("AttrNode/TYPE_VISIBILITY.a")),
+                ),
+                (
+                    unchecked(AttrKind::VISIBILITY, 0, 1, 0),
+                    Some(Cause::Unaccounted("AttrNode/flags-checked")),
+                ),
+            ] {
+                let mut s = Stream::new();
+                let mut avail = Vec::new();
+                assert_eq!(namespace_node(w, &mut s, &n, &mut avail), None, "{n:?}");
+                assert!(avail.is_empty() && s.as_bytes().is_empty(), "{n:?}");
+                assert_eq!(s.cause(), want, "{n:?}");
+            }
+        });
+    }
+
+    // §10.1 "A namespace", class 2: the availability nodes are a set over the openings,
+    // free of their order and multiplicity (mutant M2 of design 261).
+    #[test]
+    fn s10_1_namespace_availability_is_a_set() {
+        let one = ns_bytes("namespace [[deprecated(\"a\")]] n { }\nnamespace n { }", "n");
+        for src in [
+            "namespace n { }\nnamespace [[deprecated(\"a\")]] n { }",
+            "namespace [[deprecated(\"a\")]] n { }\nnamespace [[deprecated(\"a\")]] n { }",
+            "namespace n { }\nnamespace [[deprecated(\"a\")]] n { }\nnamespace [[deprecated(\"a\")]] n { }",
+        ] {
+            assert_eq!(ns_bytes(src, "n"), one, "{src}");
+        }
+        let ab = ns_bytes(
+            "namespace [[deprecated(\"a\")]] n { }\nnamespace [[deprecated(\"b\")]] n { }",
+            "n",
+        );
+        let ba = ns_bytes(
+            "namespace [[deprecated(\"b\")]] n { }\nnamespace [[deprecated(\"a\")]] n { }",
+            "n",
+        );
+        assert_eq!(ab, ba);
+        assert_ne!(ab, one);
+        assert_ne!(one.0, ns_empty());
+        assert_eq!(one.1, None);
+        // The form: count 1, then the node; no other group, no annotation, no base.
+        let ((got, cause), ops) = decl_ops(r#"namespace [[deprecated("m")]] n { }"#, "c++20", "n");
+        let want = bytes(|s| {
+            s.count(1);
+            head(s, attr_kind::DEPRECATED, CXX11, &[false]);
+            s.opt(true).raw(&ops[0]).opt(false);
+            s.count(0).count(0).count(0);
+        });
+        assert_eq!((got, cause), (want, None));
+    }
+
+    // §10.1 "A namespace", class 3: each opening's group is marked by whether it is the
+    // namespace's first; an `abi_tag` moved between the first opening and a reopening is a
+    // difference (design 261 w03, mutant M3).
+    #[test]
+    fn s10_1_namespace_first_opening_bit() {
+        let first = "inline namespace v __attribute__((abi_tag(\"T1\"))) { }\nnamespace v { }";
+        let later = "inline namespace v { }\nnamespace v __attribute__((abi_tag(\"T1\"))) { }";
+        let (fb, fc) = ns_bytes(first, "v");
+        let (lb, lc) = ns_bytes(later, "v");
+        assert_eq!((fc, lc), (None, None));
+        assert_ne!(fb, lb, "the first-opening bit");
+        let group = |is_first: bool| {
+            bytes(|s| {
+                s.count(0).count(1).bool(is_first).count(1);
+                head(s, attr_kind::ABI_TAG, GNU, &[false]);
+            })
+        };
+        assert!(fb.starts_with(&group(true)), "{fb:?}");
+        assert!(lb.starts_with(&group(false)), "{lb:?}");
+    }
+
+    // §10.1 "A namespace", class 3 through `#pragma clang attribute` (design 261 V9): Kiln
+    // stores the node the pragma applies as one written on the opening, so the first bit
+    // reads it as it reads a written one (clang++-19 `e8_pragma_attribute.cpp`: the pragma's
+    // tag on a first opening removes `B2T1`).
+    #[test]
+    fn s10_1_namespace_pragma_clang_attribute() {
+        let push = "#pragma clang attribute push(__attribute__((abi_tag(\"T1\"))), apply_to = namespace)\n";
+        let pop = "#pragma clang attribute pop\n";
+        let first = format!("{push}inline namespace v {{ }}\n{pop}namespace v {{ }}");
+        let later = format!("inline namespace v {{ }}\n{push}namespace v {{ }}\n{pop}");
+        let (fb, fc) = ns_bytes(&first, "v");
+        let (lb, lc) = ns_bytes(&later, "v");
+        assert_eq!((fc, lc), (None, None));
+        assert_ne!(fb, ns_empty(), "the pragma's node is the namespace's");
+        assert_ne!(fb, lb, "the first-opening bit");
+        assert_eq!(
+            &fb[..3],
+            &bytes(|s| {
+                s.count(0).count(1).bool(true);
+            })[..]
+        );
+        assert_eq!(
+            &lb[..3],
+            &bytes(|s| {
+                s.count(0).count(1).bool(false);
+            })[..]
+        );
+    }
+
+    // §10.1 "A namespace": the fast path (no opening with a node or an annotation) writes
+    // the slow path's empty form.
+    #[test]
+    fn s10_1_namespace_fast_path_is_the_slow_path() {
+        with_walk("namespace n { }\nnamespace n { int f(); }", "c++20", |w| {
+            let d = named(w, "n");
+            let mut chain = w.redecls(d);
+            chain.reverse();
+            assert_eq!(chain.len(), 2);
+            let (mut fast, mut slow) = (Stream::new(), Stream::new());
+            namespace_attrs(w, &mut fast, &chain);
+            namespace_attr_rows(w, &mut slow, &chain);
+            assert_eq!(fast.as_bytes(), slow.as_bytes());
+            assert_eq!(fast.as_bytes(), &[0, 0, 0]);
+        });
     }
 }

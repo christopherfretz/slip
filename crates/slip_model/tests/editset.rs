@@ -835,6 +835,7 @@ fn sample() -> EditSet {
         ],
         unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
+        pins: Vec::new(),
     }
 }
 
@@ -1013,6 +1014,7 @@ fn result() -> TransformResult {
         ],
         exempt: vec![d(0x20), d(0x21)],
         tokens: slip_model::result::Tokens::default(),
+        unwitnessed_patterns: Vec::new(),
     }
 }
 
@@ -1131,6 +1133,7 @@ fn small_set() -> EditSet {
         instances: Vec::new(),
         unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
+        pins: Vec::new(),
     }
 }
 
@@ -1215,6 +1218,7 @@ fn small_result() -> TransformResult {
         residue: Vec::new(),
         exempt: Vec::new(),
         tokens: slip_model::result::Tokens::default(),
+        unwitnessed_patterns: Vec::new(),
     }
 }
 
@@ -1469,7 +1473,7 @@ fn result_v3() -> TransformResult {
 }
 
 // spec/edits.md §8.5 (WP-111, WP-154): `RSLT` reads versions 2 and 3;
-// version 1 and version 4 are refused, from bytes (`UnsupportedVersion` at
+// version 1 and version 5 are refused, from bytes (`UnsupportedVersion` at
 // the version field) and from JSON (at `version`).
 #[test]
 fn result_version_1_is_refused() {
@@ -1477,7 +1481,7 @@ fn result_version_1_is_refused() {
     assert_eq!(&bytes[12..16], &[2, 0, 0, 0]);
     TransformResult::from_bytes(&bytes).unwrap();
     let payload = &bytes[payload_at(&bytes, 1)..bytes.len() - 33];
-    for v in [1u32, 4] {
+    for v in [1u32, 5] {
         let mut w = Writer::new(*b"RSLT", v);
         w.section(1, payload);
         let old = w.finish();
@@ -1487,12 +1491,62 @@ fn result_version_1_is_refused() {
             "{v}"
         );
     }
-    for v in [1i128, 4] {
+    for v in [1i128, 5] {
         let mut j = small_result().to_json();
         set(&mut j, &["version"], Value::Int(v));
         let e = TransformResult::from_json(&j).unwrap_err();
         assert_eq!(e.path, "version", "{e}");
     }
+}
+
+#[test]
+fn result_v4_unwitnessed_patterns_round_trip_and_invariants() {
+    use slip_model::result::UnwitnessedPattern;
+    let mut x = result_in(State::VerifiedWithResidue);
+    x.residue.clear();
+    x.tally.failed_runs = 0;
+    x.tally.error_reports = 0;
+    x.unwitnessed_patterns = vec![
+        UnwitnessedPattern {
+            key: d(0x10),
+            file: b"/a.h".to_vec(),
+            name: "acme::pat".to_owned(),
+            index: 0,
+        },
+        UnwitnessedPattern {
+            key: d(0x10),
+            file: b"/a.h".to_vec(),
+            name: "acme::pat".to_owned(),
+            index: 2,
+        },
+    ];
+    x.validate().unwrap();
+    let bytes = x.to_bytes();
+    assert_eq!(&bytes[12..16], &4u32.to_le_bytes());
+    assert_eq!(TransformResult::from_bytes(&bytes).unwrap(), x);
+    let text = dump(&bytes).unwrap();
+    let parsed = parse(&text);
+    assert_eq!(TransformResult::from_json(&parsed).unwrap(), x);
+    assert_eq!(undump(&parsed).unwrap(), bytes);
+
+    // Verified with unwitnessed_patterns is refused.
+    let mut bad_state = x.clone();
+    bad_state.state = State::Verified;
+    assert!(bad_state.validate().is_err());
+
+    // Unsorted unwitnessed_patterns is refused.
+    let mut bad_order = x.clone();
+    bad_order.unwitnessed_patterns.swap(0, 1);
+    assert!(bad_order.validate().is_err());
+
+    // v4 with empty unwitnessed_patterns is refused.
+    let mut j_empty = x.to_json();
+    set(&mut j_empty, &["sections", "result", "unwitnessed_patterns"], Value::Array(Vec::new()));
+    let je = TransformResult::from_json(&j_empty).unwrap_err();
+    assert_eq!(
+        (je.path.as_str(), je.message.as_str()),
+        ("sections.result.unwitnessed_patterns", "a version 4 result has no unwitnessed pattern")
+    );
 }
 
 // spec/model.md §5.4: dump, undump and content_id know the four kinds; an
@@ -1581,7 +1635,7 @@ fn unlisted_values() {
     let bytes = raw_file(&x);
     let off = at(&x, "sections.set.refusals[0]");
     assert_eq!(
-        error(EditSet::from_bytes(&patch(&bytes, off, 0x00, 18))),
+        error(EditSet::from_bytes(&patch(&bytes, off, 0x00, 19))),
         (ErrorKind::Malformed, off)
     );
     let x = result();
@@ -2099,8 +2153,14 @@ fn set_edit_fields() {
     let what = broken(|x| x.edits[0].tiers = 0, "sections.set.edits[0].tiers");
     assert_eq!(what, "tiers is 0");
     broken(|x| x.edits[0].tiers = 32, "sections.set.edits[0].tiers");
-    let what = broken(|x| x.edits[0].tiers = tiers::T0 | tiers::T2, "sections.set.edits[0].tiers");
-    assert!(what.contains("not a refuse"), "{what}");
+    // Tier 2 is allowed on an edit (09 §9.2 owned macro-body edit); tier 3 / X are refused.
+    {
+        let mut x = sample();
+        x.edits[0].tiers = tiers::T0 | tiers::T2;
+        x.validate().unwrap();
+    }
+    let what = broken(|x| x.edits[0].tiers = tiers::T0 | tiers::T3, "sections.set.edits[0].tiers");
+    assert!(what.contains("not allowed"), "{what}");
     let what = broken(
         |x| x.edits[0].macro_site = Some(MacroSite { name_start: 0, name: b"M".to_vec() }),
         "sections.set.edits[0].tiers",
@@ -2762,6 +2822,45 @@ fn set_state() {
     assert_eq!(rejected(&x, "sections.set.state"), "a refused edit set has no refusal");
     x.refusals.push(refusal(Cause::Buried, Some(0), 10, 20));
     x.validate().unwrap();
+}
+
+// Guard G1 (`spec/edits.md` §4.2, §6; WP-174 I0): `header_units` is a
+// refusal of the set, with no subject and the observers G1 named, and a
+// set with one is refused.
+#[test]
+fn set_header_units_refusal() {
+    let g1 = Refusal {
+        observers: 3,
+        first: vec![d(0xa1), d(0xa2)],
+        ..refusal(Cause::HeaderUnits, None, 0, 0)
+    };
+    let x = EditSet { refusals: vec![g1.clone()], ..refused() };
+    x.validate().unwrap();
+    round_trip(&x);
+    assert_eq!(Cause::HeaderUnits.name(), "header_units");
+    assert_eq!(Cause::HeaderUnits as u64, 18);
+    assert!(!Cause::HeaderUnits.is_of_site() && !Cause::HeaderUnits.is_of_subject());
+    let with_subject =
+        EditSet { refusals: vec![Refusal { subject: Some(d(0x10)), ..g1.clone() }], ..refused() };
+    assert_eq!(
+        rejected(&with_subject, "sections.set.refusals[0].subject"),
+        "a header_units refusal has a subject"
+    );
+    let with_file = EditSet {
+        refusals: vec![Refusal { file: Some(0), lo: 1, hi: 2, ..g1.clone() }],
+        ..refused()
+    };
+    assert_eq!(
+        rejected(&with_file, "sections.set.refusals[0].file"),
+        "file is absent for a refusal of a site or present for another cause"
+    );
+    let mut accepted = sample();
+    accepted.refusals.push(g1);
+    accepted.refusals.sort_by(Refusal::cmp_key);
+    assert_eq!(
+        rejected(&accepted, "sections.set.state"),
+        "an edit set with a header_units refusal is not refused"
+    );
 }
 
 /// A change that breaks one rule, and the path of the violation.

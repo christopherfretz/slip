@@ -53,10 +53,15 @@ fn shard_with(phase: Phase, status: Status, token_use: Option<TokenUse>) -> Shar
         ownership: None,
         token_use,
         watched_rows: None,
+        facts: None,
+        consulted: None,
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
+        made_by: None,
     }
 }
 

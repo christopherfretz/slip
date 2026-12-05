@@ -55,6 +55,7 @@ fn make_set(files: Vec<FileRef>, mut edits: Vec<Edit>) -> EditSet {
         instances: vec![],
         unresolved_reasons: vec![],
         insertions: slip_model::editset::SetInsertions::default(),
+        pins: Vec::new(),
     };
     set.validate().expect("valid test edit set");
     set

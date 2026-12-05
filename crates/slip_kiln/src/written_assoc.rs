@@ -107,7 +107,7 @@ impl AssocSet {
 
     /// True when `self` and `other` hold the exact same sets of associated
     /// namespaces, classes, and enumerations, regardless of discovery order.
-    pub(crate) fn same_elements(&self, other: &AssocSet) -> bool {
+    pub fn same_elements(&self, other: &AssocSet) -> bool {
         fn same_slice(a: &[DeclId], b: &[DeclId]) -> bool {
             let sa: FxHashSet<DeclId> = a.iter().copied().collect();
             let sb: FxHashSet<DeclId> = b.iter().copied().collect();
@@ -218,6 +218,7 @@ impl AssocSetResult {
 #[derive(Default)]
 pub(crate) struct AssocCache {
     types: FxHashMap<TypeId, Result<Rc<CachedAssoc>, AssocUnknown>>,
+    pub(crate) work_steps: u64,
 }
 
 struct CachedAssoc {
@@ -239,6 +240,15 @@ struct CachedAssoc {
 #[doc(hidden)]
 pub fn associated_set(unit: &Unit<'_>, types: &[QualType]) -> AssocSetResult {
     associated_set_of_types(unit.ast(), types)
+}
+
+/// [`associated_set`] together with the exact count of `expand_type_cached`
+/// visits (`work_steps`). Test and diagnostic use only (WP-235).
+#[doc(hidden)]
+pub fn associated_set_counted(unit: &Unit<'_>, types: &[QualType]) -> (AssocSetResult, u64) {
+    let mut cache = AssocCache::default();
+    let res = associated_set_of_types_cached(unit.ast(), types, &mut cache);
+    (res, cache.work_steps)
 }
 
 /// [`associated_set`] directly over an [`Ast`]. Test and diagnostic use
@@ -289,6 +299,17 @@ pub(crate) fn associated_set_of_types_cached(
         AssocSet::default()
     };
     AssocSetResult::Known(out)
+}
+
+/// Collects the operand types of `exprs` for ADL associated-set computation,
+/// handling overload-set arguments (`f`, `&f`) as `[basic.lookup.argdep]/3`
+/// and [`operator_exprs`](crate::written::operator_exprs) do.
+pub fn collect_operand_types(ast: &Ast, exprs: &[ExprId]) -> Result<Vec<QualType>, AssocUnknown> {
+    let mut types = Vec::with_capacity(exprs.len());
+    for &e in exprs {
+        collect_expr_types(ast, e, &mut types)?;
+    }
+    Ok(types)
 }
 
 /// Computes the associated set of operand expressions `exprs`, handling
@@ -498,6 +519,7 @@ fn expand_type_cached(
     cache: &mut AssocCache,
     in_progress: &mut FxHashSet<TypeId>,
 ) -> Result<Rc<CachedAssoc>, AssocUnknown> {
+    cache.work_steps += 1;
     if depth > MAX_DEPTH {
         return Err(AssocUnknown::DepthLimit);
     }

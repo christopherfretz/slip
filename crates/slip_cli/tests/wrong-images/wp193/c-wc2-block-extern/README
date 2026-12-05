@@ -1,0 +1,7 @@
+ACCEPTED by verify. Kiln accepts-invalid: void g() { extern int acme; } namespace acme {} (WP-220 V1). The test is ignored until Kiln diagnoses the post-image.
+
+Wrong image from review-193/c WC2 (block-scope extern acme; cxx/bx_pre.cpp, bx_post.cpp)
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: a.cpp:2:11: error: redefinition of 'acme' as different kind of symbol.
+slip (WP-220 run): declare dropped nothing; verify `verified`, observers ['verified'].

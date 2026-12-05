@@ -1,0 +1,1 @@
+A `kept` line naming no unit of either image (a typo of `legacy::s()`): `slip declare` still refuses it with `no unit` (WP-220 ruling 6: only a name the pre-images have is resolved there). The image is f1's (a moved stayer); the test leaves the refused line out and verify alone accepts it, so the image is not accepted only by the refusal.

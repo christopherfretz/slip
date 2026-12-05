@@ -30,9 +30,12 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use slip_model::agreement::{How, RuleUse};
 use slip_model::declared::{Declared, ExistingLocal};
 use slip_model::json::Value;
 use slip_model::names::NameNote;
+use slip_model::relaxed::{CHANGED_EXPOSED, UnwitnessedPattern};
+use slip_model::text_escape::escape;
 use slip_model::verdict::{Finding, FindingKind, Site, Verdict, VerdictKind, Where};
 use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 
@@ -44,6 +47,9 @@ const REPORT: &str = "slip.verify.v1";
 
 /// How many finding groups and `not_verified` lines the text shows (§7.1).
 const TEXT_MAX: usize = 100;
+/// The most entities of one kind the text lists under a `stale` line
+/// (WP-220 fix round 2).
+const ENTITIES_TEXT_MAX: usize = 16;
 
 /// The report member, and the finding kind under `--strict-names`, of a
 /// note (§7.1, WP-112).
@@ -498,11 +504,65 @@ struct NotVerified {
     listed: u64,
 }
 
+/// §9.3 (WP-220 fix round 2): the entities `rule_use.named` lists agree
+/// with its counts. Per how, the rows and `named_more` add up to the
+/// counts (`direct` and `kept_via` of `uses`, `unfit` of `kept`); per rule
+/// (or kept key, for `kept_unfit`) the rows are no more than its count. A
+/// shard whose rows disagree is not this run's: its observer is `failed`.
+fn named_agrees(u: &RuleUse) -> Result<(), String> {
+    let count = |how: How, rule: Option<u64>| -> u64 {
+        match how {
+            How::Direct | How::KeptVia => u
+                .uses
+                .iter()
+                .filter(|x| rule.is_none_or(|r| x.rule == r))
+                .map(|x| if how == How::Direct { x.direct } else { x.kept_via })
+                .fold(0, u64::saturating_add),
+            How::KeptUnfit => u
+                .kept
+                .iter()
+                .filter(|k| rule.is_none_or(|r| k.index == r))
+                .map(|k| k.unfit)
+                .fold(0, u64::saturating_add),
+        }
+    };
+    for how in How::ALL {
+        let listed = u.named_of(how).count() as u64;
+        let more = u.named_more[how.index()];
+        let total = count(how, None);
+        if listed.saturating_add(more) != total {
+            return Err(format!(
+                "the shard's rule_use names {listed} and {more} more {} entities; its counts say {total}",
+                how.word()
+            ));
+        }
+    }
+    let mut rows: BTreeMap<(How, u64), u64> = BTreeMap::new();
+    for n in &u.named {
+        *rows.entry((n.how, n.rule)).or_default() += 1;
+    }
+    for (&(how, rule), &listed) in &rows {
+        let n = count(how, Some(rule));
+        if listed > n {
+            return Err(format!(
+                "the shard's rule_use names {listed} {} entities of {rule}; its count is {n}",
+                how.word()
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// A stale pair with the main file of its observer, for the report.
 #[derive(Clone, Debug)]
 struct StaleAt {
     stale: Stale,
     main: Vec<u8>,
+    /// The entities its counts stand for (§9.1 `named`, WP-220 fix round
+    /// 2): `direct` ones, then `kept_via` ones, as the shard lists them.
+    entities: Vec<slip_model::agreement::Named>,
+    /// How many of its `direct + kept_via` the shard did not list.
+    entities_more: u64,
 }
 
 /// One observer's section 44 (`ownership_pending`, §9.3; WP-180 fix round
@@ -545,6 +605,63 @@ struct CmdlineSite {
 /// (`spec/verify.md` §7.2, §9.6; WP-180 limit (iii) option (c)).
 pub const CMDLINE_SKIPPED_COUNTER: &str = "verify.ownership.cmdline_skipped_groups";
 
+/// Counter name for read-only skipped conditional groups that hold a skipped
+/// inclusion and whose only configuration input is a compiler predefine
+/// (`spec/verify.md` §2.1 limit (iii), §7.2; WP-216 round 4, operator option
+/// B, ledger row 86): counted, not refused, a lower bound until Kiln WP-3865.
+pub const PREDEFINE_SKIPPED_COUNTER: &str = "verify.ownership.predefine_skipped_includes";
+
+/// Counter name for guard and once skips of read-only files that a
+/// command-line `-D`, `-U` or forced include decided (Kiln's
+/// `Inclusion::provenance` has `CMDLINE`; `spec/verify.md` §2.1 limit (iii),
+/// §7.2; WP-247 fix round 1): counted, not refused.
+pub const CMDLINE_ONCE_GUARD_COUNTER: &str = "verify.ownership.cmdline_once_guard_skips";
+
+/// Per-cutter accumulator for section 64 (`read_only_cuts`) in [`Report`].
+#[derive(Clone, Debug, Default)]
+struct ReadOnlyCutFold {
+    /// Plan position -> main file of observers whose shard reported this cutter.
+    observers: BTreeMap<u64, Vec<u8>>,
+    /// The cutter's files folded over every shard that listed it: the
+    /// JSON's lists (§9.4).
+    all: CutFiles,
+    /// The cutter's files folded only over the shards of `mismatch` or
+    /// stale observers that listed it: the text note's lists (§9.4, PR #69
+    /// fix round 4). Whether an observer is `mismatch` or stale is final
+    /// when its shard is added, so this fold is order-independent too.
+    affected: CutFiles,
+}
+
+/// One cutter's `entered` and `tainted` files, folded over some shards
+/// (a [`ReadOnlyCutFold`] scope).
+#[derive(Clone, Debug, Default)]
+struct CutFiles {
+    /// Non-read-only boundary files entered directly through this cutter.
+    entered: BTreeSet<Vec<u8>>,
+    /// Greatest per-observer count of `entered` files omitted past `FILES_MAX`
+    /// (order-independent across shards).
+    entered_more: u64,
+    /// Non-read-only files WP-180 guard-skip tainted by this cutter.
+    tainted: BTreeSet<Vec<u8>>,
+    /// Greatest per-observer count of `tainted` files omitted past `FILES_MAX`
+    /// (order-independent across shards).
+    tainted_more: u64,
+}
+
+impl CutFiles {
+    /// Folds one shard's entry for the cutter.
+    fn add(&mut self, c: &slip_model::ownership::ReadOnlyCut) {
+        self.entered.extend(c.entered.iter().cloned());
+        self.entered_more = self.entered_more.max(c.entered_more);
+        self.tainted.extend(c.tainted.iter().cloned());
+        self.tainted_more = self.tainted_more.max(c.tainted_more);
+    }
+}
+
+/// Maximum number of root macros listed in the `cmdline_skipped` per-macro
+/// breakdown (`spec/verify.md` §9.4; WP-180 limit (iii) N-g1).
+pub const CMDLINE_BY_MACRO_MAX: usize = 20;
+
 /// The overlay of a run of the overlay form (§9.5 `Report::overlay`).
 #[derive(Clone, Debug)]
 struct OverlayRun {
@@ -567,7 +684,7 @@ struct Identities {
     unknown: Option<Vec<u8>>,
 }
 
-/// Fold check configuration for section 42 (`relaxed`, `spec/verify.md` §9.3,
+/// Fold check configuration for section 45 (`relaxed`, `spec/verify.md` §9.3,
 /// `m4-trusted-base-gaps.md` §5.1; work package WP-187).
 #[derive(Clone, Debug)]
 struct RelaxedFold {
@@ -579,12 +696,102 @@ struct RelaxedFold {
     overlay_has_spans: bool,
 }
 
+/// Folded G-pat witness state for one `(pattern, index)` across the run
+/// (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §3.3; WP-189).
+#[derive(Clone, Debug)]
+struct PatternSite {
+    key: Digest,
+    file: Vec<u8>,
+    name: String,
+    index: u64,
+    witnessed: bool,
+    first_at: u64,
+}
+
+/// Folded per-key note state for one accepted G-pat pattern key across the run
+/// (`spec/verify.md` §7.1, §8 `pattern_accepted`; WP-189 SF4).
+#[derive(Clone, Debug)]
+struct PatternKeyEntry {
+    file: Vec<u8>,
+    name: String,
+    observers: u64,
+    sites: u64,
+    first_at: u64,
+    /// Some observer accepted a changed site of this key that carries an
+    /// exposure (`CHANGED_EXPOSED`): only such keys get a `pattern_accepted`
+    /// note (WP-189 FR2 N-d).
+    exposed: bool,
+}
+
+/// Per-key note for a template pattern accepted via G-pat (`spec/verify.md`
+/// §7.1, §8 `pattern_accepted`; WP-189 SF4), emitted so a reader sees every
+/// pattern key to which the outside-run destination-overload limit applies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcceptedPatternNote {
+    pub key: Digest,
+    pub file: Vec<u8>,
+    pub name: String,
+    /// Number of folded observers that accepted this pattern key.
+    pub observers: u64,
+    /// Number of changed set sites on this pattern key (maximum across observers).
+    pub sites: u64,
+}
+
+/// Cross-observer fold of section 45 accepted pattern differences (`WP-189`).
+#[derive(Clone, Debug, Default)]
+struct PatternsFold {
+    accepted_keys: BTreeMap<Digest, PatternKeyEntry>,
+    observers: u64,
+    pairs: u64,
+    sites: u64,
+    /// Grouped by `(Accepted.pattern, ChangedSite.index)` so witness coverage
+    /// is per changed site and over the run (`m4-trusted-base-gaps.md` §3.3).
+    by_site: BTreeMap<(Digest, u64), PatternSite>,
+}
+
+/// Summary of accepted G-pat pattern differences over a verify run
+/// (`spec/verify.md` §7.1, §8, §9.3; `m4-trusted-base-gaps.md` §3.3; WP-189).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PatternsReport {
+    /// Number of distinct pattern keys accepted via step 2r.
+    pub accepted: u64,
+    /// Number of folded observers with at least one accepted pattern difference.
+    pub observers: u64,
+    /// Total accepted pattern-pair records across folded observers.
+    pub pairs: u64,
+    /// Total changed set sites across those records.
+    pub sites: u64,
+    /// Per-key `pattern_accepted` notes for every distinct accepted pattern key
+    /// with an exposed changed site (`CHANGED_EXPOSED`; WP-189 FR2 N-d: not for a
+    /// record whose changed sites all lack the bit, which no producer writes
+    /// since WP-189's interims were retired at Kiln pin `fba458ceb`),
+    /// strictly ascending by `(file, name, key)` (WP-189 SF4).
+    pub notes: Vec<AcceptedPatternNote>,
+    /// Changed set sites with `rows == 0` in every observer that accepted that
+    /// `(pattern, index)` (`pattern_unwitnessed` residue), strictly ascending
+    /// by `(key, index, file, name)`.
+    pub unwitnessed: Vec<UnwitnessedPattern>,
+}
+
 /// Strict-mode flags set before the first `add` (`--strict-names`,
 /// `--strict-strings`; `spec/verify.md` §7.1).
 #[derive(Clone, Copy, Debug, Default)]
 struct StrictMode {
     names: bool,
     strings: bool,
+}
+
+/// One kept key's fold (§9.2, WP-220 fix round 2): the folded observers
+/// whose `rule_use` names it, and those with an entity of each state.
+#[derive(Clone, Debug, Default)]
+struct KeptSeen {
+    seen: u64,
+    held: u64,
+    via: u64,
+    unfit: u64,
+    /// The name of an entity of the key some folded shard lists (§9.1
+    /// `named`: a `via` or `unfit` one), the least.
+    name: Option<String>,
 }
 
 /// The report of one run (§7.1), built one observer at a time.
@@ -599,11 +806,11 @@ pub struct Report {
     /// How many observers' `rule_use` was folded: those `verified` or
     /// `mismatch` (§9.3; an `unverifiable` shard's is checked only).
     rule_use_folded: u64,
-    /// `Declared.kept`, and per key the observers whose read `rule_use`
-    /// says some entity has it (§9.2: a kept key no observer has is
-    /// reported like an exemption no observer needed).
+    /// `Declared.kept`, and per key the folded observers whose
+    /// `rule_use` says some entity has it, and those with an entity
+    /// `held`, `via` and `unfit` (§9.2, WP-220 fix round 2): in that order.
     kept: Vec<Digest>,
-    kept_seen: Vec<u64>,
+    kept_seen: Vec<KeptSeen>,
     /// The round of the pre shards (§9.5 `pre_round`).
     pre: u64,
     overlay: Option<Box<OverlayRun>>,
@@ -676,6 +883,9 @@ pub struct Report {
     /// Cross-observer ownership fold result (`spec/verify.md` §9.6, WP-150
     /// stage 3), attached by the caller after folding section 35 blobs.
     ownership: Option<OwnershipFoldResult>,
+    /// Cross-observer G-pat witness fold of section 45 (`spec/verify.md` §9.3,
+    /// `m4-trusted-base-gaps.md` §3.3; WP-189).
+    patterns: PatternsFold,
     /// Section 44 of every accepted `ok` shard that has one, whatever its
     /// verdict, by plan position (§9.3; WP-180 fix round 4).
     ownership_pending: BTreeMap<u64, PendingAt>,
@@ -686,10 +896,34 @@ pub struct Report {
     /// Total command-line-hidden read-only skipped groups summed across
     /// accepted `ok` shards (`verify.ownership.cmdline_skipped_groups`).
     cmdline_skipped_groups: u64,
+    /// Skipped group counts attributed to each root command-line macro name
+    /// across accepted `ok` shards (WP-180 limit (iii) N-g1).
+    cmdline_skipped_by_macro: BTreeMap<String, u64>,
+    /// `verify.ownership.predefine_skipped_includes` summed across accepted
+    /// `ok` shards (WP-216 round 4, option B). Does not affect the verdict.
+    predefine_skipped_includes: u64,
+    /// `verify.ownership.cmdline_once_guard_skips` summed across accepted
+    /// `ok` shards (WP-247 fix round 1). Does not affect the verdict.
+    cmdline_once_guard_skips: u64,
     /// Informational high-water counters from the cross-observer ownership fold
     /// (`verify.ownership.peak.*`, WP-150 follow-up, matching `reduce.peak.*`),
-    /// plus `verify.ownership.cmdline_skipped_groups` when non-zero.
+    /// plus `verify.ownership.cmdline_skipped_groups` and
+    /// `verify.ownership.predefine_skipped_includes` and
+    /// `verify.ownership.cmdline_once_guard_skips` when non-zero.
     ownership_counters: BTreeMap<String, u64>,
+    /// `Declared.files`, kept so `read_only_cuts_text` distinguishes explicit
+    /// `--readonly` choices from implicit read-only cutters (WA4).
+    files: Option<slip_model::transform::Ownership>,
+    /// Section 64 (`read_only_cuts`) folded across accepted `ok` shards, keyed
+    /// by the read-only cutter file's subject path. Informational.
+    read_only_cuts: BTreeMap<Vec<u8>, ReadOnlyCutFold>,
+    /// Per-observer `cuts_more` (> 0) by plan position, folded order-independently
+    /// via maximum across shards (or across affected observers in text).
+    read_only_cuts_more: BTreeMap<u64, u64>,
+    /// Plan positions of `mismatch` observers whose shard reported a read-only
+    /// cut, so `read_only_cuts_text` prints notes only for `mismatch` or stale
+    /// observers.
+    read_only_cuts_mismatch: BTreeSet<u64>,
 }
 
 impl Report {
@@ -723,7 +957,7 @@ impl Report {
             used_rules: vec![false; rules],
             rule_use_folded: 0,
             kept: declared.kept().to_vec(),
-            kept_seen: vec![0; declared.kept().len()],
+            kept_seen: vec![KeptSeen::default(); declared.kept().len()],
             pre: 0,
             overlay: None,
             stale: BTreeMap::new(),
@@ -759,10 +993,18 @@ impl Report {
             unmarked_invalid_observers: 0,
             unmarked_invalid_decls: 0,
             ownership: None,
+            patterns: PatternsFold::default(),
             ownership_pending: BTreeMap::new(),
             cmdline_skipped: BTreeMap::new(),
             cmdline_skipped_groups: 0,
+            cmdline_skipped_by_macro: BTreeMap::new(),
+            predefine_skipped_includes: 0,
+            cmdline_once_guard_skips: 0,
             ownership_counters: BTreeMap::new(),
+            files: declared.files().cloned(),
+            read_only_cuts: BTreeMap::new(),
+            read_only_cuts_more: BTreeMap::new(),
+            read_only_cuts_mismatch: BTreeSet::new(),
         }
     }
 
@@ -981,6 +1223,69 @@ impl Report {
         self.ownership.as_ref()
     }
 
+    /// Cross-observer summary of accepted G-pat pattern differences, per-key
+    /// `pattern_accepted` notes, and unwitnessed changed set sites
+    /// (`spec/verify.md` §7.1, §8, §9.3; WP-189).
+    pub fn patterns(&self) -> PatternsReport {
+        let mut notes: Vec<AcceptedPatternNote> = self
+            .patterns
+            .accepted_keys
+            .iter()
+            .filter(|(_, e)| e.exposed)
+            .map(|(&key, e)| AcceptedPatternNote {
+                key,
+                file: e.file.clone(),
+                name: e.name.clone(),
+                observers: e.observers,
+                sites: e.sites,
+            })
+            .collect();
+        notes.sort_by(|a, b| {
+            a.file.cmp(&b.file).then_with(|| a.name.cmp(&b.name)).then_with(|| a.key.cmp(&b.key))
+        });
+        PatternsReport {
+            accepted: self.patterns.accepted_keys.len() as u64,
+            observers: self.patterns.observers,
+            pairs: self.patterns.pairs,
+            sites: self.patterns.sites,
+            notes,
+            unwitnessed: self.unwitnessed_patterns(),
+        }
+    }
+
+    /// Unwitnessed changed set sites across the run (`pattern_unwitnessed`
+    /// residue, `m4-trusted-base-gaps.md` §3.3; WP-189), strictly ascending by
+    /// `(key, index, file, name)`.
+    pub fn unwitnessed_patterns(&self) -> Vec<UnwitnessedPattern> {
+        let mut out: Vec<UnwitnessedPattern> = self
+            .patterns
+            .by_site
+            .values()
+            .filter(|s| !s.witnessed)
+            .map(|s| UnwitnessedPattern {
+                key: s.key,
+                file: s.file.clone(),
+                name: s.name.clone(),
+                index: s.index,
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            a.key
+                .cmp(&b.key)
+                .then_with(|| a.index.cmp(&b.index))
+                .then_with(|| a.file.cmp(&b.file))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        out.dedup();
+        out
+    }
+
+    /// Whether any accepted changed set site has no witnessing observer
+    /// (`rows == 0` in every observer that accepted that `(pattern, index)`).
+    pub fn has_unwitnessed_patterns(&self) -> bool {
+        self.patterns.by_site.values().any(|s| !s.witnessed)
+    }
+
     /// The observers whose shard has section 44 (`ownership_pending`, §9.3;
     /// WP-180 fix round 4), by plan position: each makes the run not
     /// verified.
@@ -994,6 +1299,22 @@ impl Report {
     /// limit (iii); WP-180 limit (iii) option (c)). Informational: 0 when none.
     pub fn cmdline_skipped_groups(&self) -> u64 {
         self.cmdline_skipped_groups
+    }
+
+    /// Total `verify.ownership.predefine_skipped_includes` across accepted
+    /// `ok` observers of this run (`spec/verify.md` §2.1 limit (iii); WP-216
+    /// round 4, option B): read-only skipped groups that hold a skipped
+    /// inclusion and read only a compiler predefine. Counted, not refused.
+    pub fn predefine_skipped_includes(&self) -> u64 {
+        self.predefine_skipped_includes
+    }
+
+    /// Total `verify.ownership.cmdline_once_guard_skips` across accepted
+    /// `ok` observers of this run (`spec/verify.md` §2.1 limit (iii); WP-247
+    /// fix round 1): guard and once skips of read-only files that a
+    /// command-line macro or forced include decided. Counted, not refused.
+    pub fn cmdline_once_guard_skips(&self) -> u64 {
+        self.cmdline_once_guard_skips
     }
 
     /// Distinct read-only skipped conditional group sites hidden by a
@@ -1016,6 +1337,17 @@ impl Report {
             .collect()
     }
 
+    /// Top [`CMDLINE_BY_MACRO_MAX`] (20) root command-line macros by skipped
+    /// group count, sorted descending by group count with ascending macro-name
+    /// tie-break (`spec/verify.md` §9.4; WP-180 limit (iii) N-g1).
+    pub fn cmdline_skipped_by_macro(&self) -> Vec<(String, u64)> {
+        let mut out: Vec<(String, u64)> =
+            self.cmdline_skipped_by_macro.iter().map(|(m, &c)| (m.clone(), c)).collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        out.truncate(CMDLINE_BY_MACRO_MAX);
+        out
+    }
+
     /// Attaches informational resource counters from the cross-observer
     /// ownership fold (`verify.ownership.peak.*`, `spec/verify.md` §9.6).
     ///
@@ -1034,6 +1366,14 @@ impl Report {
         if self.cmdline_skipped_groups > 0 {
             self.ownership_counters
                 .insert(CMDLINE_SKIPPED_COUNTER.to_owned(), self.cmdline_skipped_groups);
+        }
+        if self.predefine_skipped_includes > 0 {
+            self.ownership_counters
+                .insert(PREDEFINE_SKIPPED_COUNTER.to_owned(), self.predefine_skipped_includes);
+        }
+        if self.cmdline_once_guard_skips > 0 {
+            self.ownership_counters
+                .insert(CMDLINE_ONCE_GUARD_COUNTER.to_owned(), self.cmdline_once_guard_skips);
         }
     }
 
@@ -1123,11 +1463,13 @@ impl Report {
                         ));
                     }
                     let kept = self.kept.len() as u64;
-                    if let Some(i) = u.kept.iter().find(|&&i| i >= kept) {
+                    if let Some(k) = u.kept.iter().find(|k| k.index >= kept) {
                         return Err(format!(
-                            "the shard's rule_use names kept key {i}; the run has {kept}"
+                            "the shard's rule_use names kept key {}; the run has {kept}",
+                            k.index
                         ));
                     }
+                    named_agrees(u)?;
                 }
                 None => {}
             }
@@ -1158,6 +1500,11 @@ impl Report {
             if s.cmdline_skipped.is_some() && !self.has_rules() {
                 return Err(
                     "the shard has a cmdline_skipped section and the run has no rule".to_owned()
+                );
+            }
+            if s.read_only_cuts.is_some() && !self.has_rules() {
+                return Err(
+                    "the shard has a read_only_cuts section and the run has no rule".to_owned()
                 );
             }
             if let Some(surplus) = &s.surplus {
@@ -1210,7 +1557,7 @@ impl Report {
                 _ => {}
             }
             // WP-187 (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §1.3, §5.1):
-            // section 42 (`relaxed`) fold checks.
+            // section 45 (`relaxed`) fold checks.
             if let Some(relaxed) = &s.relaxed {
                 self.check_relaxed(s, relaxed)?;
             }
@@ -1358,11 +1705,16 @@ impl Report {
         // the last check: it refuses before it changes anything, and its
         // refusal makes the shard no shard of this run (§10.4).
         let accepted = judged.verdict.is_some();
-        if let (Some(s), true) = (ours, accepted)
-            && let Err(e) = self.read_sections(index, observer, main, s, judged.state)
-        {
-            judged = Judged::failed(None);
-            refused = Some(e);
+        // `Some(stale)` when the sections were read.
+        let mut read = None;
+        if let (Some(s), true) = (ours, accepted) {
+            match self.read_sections(index, observer, main, s, judged.state) {
+                Ok(stale) => read = Some(stale),
+                Err(e) => {
+                    judged = Judged::failed(None);
+                    refused = Some(e);
+                }
+            }
         }
         // The notes of a shard that was compared (§4.4): read whatever the
         // option; under `--strict-names` / `--strict-strings`, each is a finding.
@@ -1371,6 +1723,18 @@ impl Report {
         self.states[state.index()] += 1;
         if state == State::Mismatch && self.rebuilt.hints.values().any(|p| p.contains_key(&index)) {
             self.rebuilt.mismatch.insert(index);
+        }
+        if state == State::Mismatch
+            && self.read_only_cuts.values().any(|c| c.observers.contains_key(&index))
+        {
+            self.read_only_cuts_mismatch.insert(index);
+        }
+        // Section 64's text lists (§9.4): only the shards of `mismatch` or
+        // stale observers, now that the state is final.
+        if let (Some(stale), Some(cuts)) = (read, ours.and_then(|s| s.read_only_cuts.as_ref()))
+            && (stale || state == State::Mismatch)
+        {
+            self.fold_read_only_cuts_affected(cuts);
         }
         self.any_bad |= matches!(state, State::Mismatch | State::NotParsed);
         self.all_good &= matches!(state, State::Verified | State::Unchanged);
@@ -1549,12 +1913,74 @@ impl Report {
         None
     }
 
+    /// Folds the `rule_use` of a `verified` or `mismatch` shard (§9.2): the
+    /// rules used, the stale pairs with the entities they stand for, the
+    /// kept keys seen and their names. Whether the observer is stale.
+    fn fold_rule_use(&mut self, index: u64, observer: &Digest, main: &[u8], u: &RuleUse) -> bool {
+        let mut is_stale = false;
+        self.rule_use_folded += 1;
+        for x in &u.uses {
+            let r = usize::try_from(x.rule).unwrap_or(usize::MAX);
+            if x.via != 0 || x.direct != 0 || x.kept_via != 0 {
+                self.used_rules[r] = true;
+            }
+            if x.direct != 0 || x.kept_via != 0 {
+                let pair = Stale {
+                    rule: x.rule,
+                    observer: *observer,
+                    direct: x.direct,
+                    kept_via: x.kept_via,
+                };
+                let entities: Vec<_> = u
+                    .named
+                    .iter()
+                    .filter(|n| n.how != How::KeptUnfit && n.rule == x.rule)
+                    .cloned()
+                    .collect();
+                // `named_agrees` checked the rows are no more than the
+                // counts.
+                let entities_more = (x.direct + x.kept_via) - entities.len() as u64;
+                let at = StaleAt { stale: pair, main: main.to_vec(), entities, entities_more };
+                is_stale = true;
+                if self.stale.insert((x.rule, index), at).is_none() {
+                    self.stale_count += 1;
+                }
+            }
+        }
+        for k in &u.kept {
+            // Checked against the table by `ours` (A4).
+            if let Some(n) = usize::try_from(k.index).ok().and_then(|i| self.kept_seen.get_mut(i)) {
+                n.seen += 1;
+                n.held += u64::from(k.held > 0);
+                n.via += u64::from(k.via > 0);
+                n.unfit += u64::from(k.unfit > 0);
+            }
+        }
+        // A name for each kept key an entity listed has: a `kept_via`
+        // row's key is the kept key it moved, a `kept_unfit` row's rule
+        // the key's index.
+        for x in &u.named {
+            let i = match x.how {
+                How::KeptUnfit => usize::try_from(x.rule).ok(),
+                How::KeptVia => self.kept.binary_search(&x.key).ok(),
+                How::Direct => None,
+            };
+            if let Some(n) = i.and_then(|i| self.kept_seen.get_mut(i))
+                && n.name.as_ref().is_none_or(|m| x.name < *m)
+            {
+                n.name = Some(x.name.clone());
+            }
+        }
+        is_stale
+    }
+
     /// The `spellings` and `rule_use` of an `ok` shard the state table
     /// accepted as `state`, of the observer at plan position `index`; the
     /// reason if the fold refuses the section (the shard is then not this
     /// run's, and nothing of it is read). An unverifiable shard's post-image
     /// may not be the run's (§9.3, §10.6): its sections are checked (by
-    /// `ours` and the overlay's fold), not folded.
+    /// `ours` and the overlay's fold), not folded. `Ok(true)` when the
+    /// observer is stale (it recorded a stale pair).
     fn read_sections(
         &mut self,
         index: u64,
@@ -1562,7 +1988,8 @@ impl Report {
         main: &[u8],
         s: &Shard,
         state: State,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
+        let mut is_stale = false;
         let position = usize::try_from(index).unwrap_or(usize::MAX);
         let fold = matches!(state, State::Verified | State::Mismatch);
         if let (Some(o), Some(section)) = (&mut self.overlay, &s.spellings)
@@ -1588,38 +2015,15 @@ impl Report {
             let at = PendingAt { observer: *observer, main: main.to_vec(), pending: p.clone() };
             self.ownership_pending.insert(index, at);
         }
-        // Section 47 (WP-180 limit (iii) option (c)): informational count and
-        // per-site notes of command-line-hidden read-only skipped groups,
-        // folded across every accepted `ok` shard (does not affect verdict).
-        if let Some(cs) = &s.cmdline_skipped {
-            self.fold_cmdline_skipped(index, main, cs);
+        // Section 47 (WP-180 limit (iii) option (c)) and the predefine-only
+        // skipped inclusions (WP-216 round 4): informational, folded across
+        // every accepted `ok` shard (does not affect verdict).
+        self.fold_limit_iii(index, main, s);
+        if let Some(cuts) = &s.read_only_cuts {
+            self.fold_read_only_cuts(index, main, cuts);
         }
         if let (true, Some(u)) = (fold, &s.rule_use) {
-            self.rule_use_folded += 1;
-            for x in &u.uses {
-                let r = usize::try_from(x.rule).unwrap_or(usize::MAX);
-                if x.via != 0 || x.direct != 0 || x.kept_via != 0 {
-                    self.used_rules[r] = true;
-                }
-                if x.direct != 0 || x.kept_via != 0 {
-                    let pair = Stale {
-                        rule: x.rule,
-                        observer: *observer,
-                        direct: x.direct,
-                        kept_via: x.kept_via,
-                    };
-                    let at = StaleAt { stale: pair, main: main.to_vec() };
-                    if self.stale.insert((x.rule, index), at).is_none() {
-                        self.stale_count += 1;
-                    }
-                }
-            }
-            for &k in &u.kept {
-                // Checked against the table by `ours` (A4).
-                if let Some(n) = usize::try_from(k).ok().and_then(|k| self.kept_seen.get_mut(k)) {
-                    *n += 1;
-                }
-            }
+            is_stale = self.fold_rule_use(index, observer, main, u);
         }
         // WP-143 Item 5: informational surplus counts over `verified` and
         // `mismatch` shards, folded per rule.
@@ -1669,7 +2073,88 @@ impl Report {
                 fold.hints.entry(h.clone()).or_default().insert(index, main.to_vec());
             }
         }
-        Ok(())
+        // WP-189 (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §3.3):
+        // fold section 45 (`relaxed`) over verified and mismatch shards,
+        // grouping changed set sites by `(Accepted.pattern, ChangedSite.index)`.
+        if let (true, Some(relaxed)) = (fold, &s.relaxed) {
+            self.fold_relaxed_patterns(index, relaxed);
+        }
+        Ok(is_stale)
+    }
+
+    fn fold_relaxed_patterns(&mut self, index: u64, relaxed: &[slip_model::relaxed::Accepted]) {
+        let mut observer_had_patterns = false;
+        let mut seen_keys: BTreeSet<Digest> = BTreeSet::new();
+        for a in relaxed {
+            if a.changed.is_empty() {
+                continue;
+            }
+            observer_had_patterns = true;
+            let site_count = a.changed.len() as u64;
+            let exposed = a.changed.iter().any(|c| c.flags & CHANGED_EXPOSED != 0);
+            let first_in_observer = seen_keys.insert(a.key);
+            match self.patterns.accepted_keys.get_mut(&a.key) {
+                Some(entry) => {
+                    if first_in_observer {
+                        entry.observers = entry.observers.saturating_add(1);
+                    }
+                    entry.sites = entry.sites.max(site_count);
+                    entry.exposed |= exposed;
+                    if index < entry.first_at
+                        || (index == entry.first_at && entry.name.is_empty() && !a.name.is_empty())
+                    {
+                        entry.first_at = index;
+                        entry.file.clone_from(&a.file);
+                        entry.name.clone_from(&a.name);
+                    }
+                }
+                None => {
+                    self.patterns.accepted_keys.insert(
+                        a.key,
+                        PatternKeyEntry {
+                            file: a.file.clone(),
+                            name: a.name.clone(),
+                            observers: 1,
+                            sites: site_count,
+                            first_at: index,
+                            exposed,
+                        },
+                    );
+                }
+            }
+            self.patterns.pairs = self.patterns.pairs.saturating_add(1);
+            self.patterns.sites = self.patterns.sites.saturating_add(site_count);
+            for cs in &a.changed {
+                let witnessed = cs.rows >= 1;
+                match self.patterns.by_site.get_mut(&(a.pattern, cs.index)) {
+                    Some(entry) => {
+                        entry.witnessed |= witnessed;
+                        if index < entry.first_at {
+                            entry.first_at = index;
+                            entry.key = a.key;
+                            entry.file.clone_from(&a.file);
+                            entry.name.clone_from(&a.name);
+                        }
+                    }
+                    None => {
+                        self.patterns.by_site.insert(
+                            (a.pattern, cs.index),
+                            PatternSite {
+                                key: a.key,
+                                file: a.file.clone(),
+                                name: a.name.clone(),
+                                index: cs.index,
+                                witnessed,
+                                first_at: index,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        if observer_had_patterns {
+            self.patterns.observers = self.patterns.observers.saturating_add(1);
+        }
     }
 
     /// Folds the `names_changed` and `strings_changed` notes (and WP-136
@@ -1831,9 +2316,49 @@ impl Report {
         } else {
             RunVerdict::Incomplete
         };
-        let not_passed = self.spellings().iter().filter(|o| !o.passed()).count();
-        let ownership = self.ownership.as_ref().map_or(0, OwnershipFoldResult::issue_count);
-        combine(states, self.stale_count, not_passed, ownership, self.ownership_pending.len())
+        combine(
+            states,
+            self.stale_count,
+            usize::from(self.run_wide_failure()),
+            0,
+            self.ownership_pending.len(),
+        )
+    }
+
+    /// Whether a report-wide condition prevents certifying any observer
+    /// independently of its state, stale pairs and pending ownership.
+    pub fn run_wide_failure(&self) -> bool {
+        self.spellings().iter().any(|o| !o.passed())
+            || self.ownership.as_ref().is_some_and(|o| o.issue_count() > 0)
+            || self.kept_rejected().next().is_some()
+    }
+
+    /// IDs in a verified or unchanged observer state, before the agreement
+    /// and run-wide gates. The migration harness reports these explicitly.
+    pub fn accepting_observers(&self) -> Vec<Digest> {
+        let rejected: BTreeSet<_> = self.not_verified.values().map(|item| item.observer).collect();
+        self.observers.iter().filter(|id| !rejected.contains(*id)).copied().collect()
+    }
+
+    /// Whether this run proves where a kept key is (§9.2, WP-220 fix
+    /// round 2): every observer of the plan selected, and each one's
+    /// `rule_use` folded (`verified` or `mismatch`). Under `--only`, or
+    /// with an observer whose rule use was not read, a key no folded
+    /// observer held is listed and changes no verdict: the run claims
+    /// less, or is not verified for another reason.
+    fn kept_complete(&self) -> bool {
+        self.selected == self.header.plan_observers && self.rule_use_folded == self.selected
+    }
+
+    /// The kept keys that make the run not verified (§9.2), with their
+    /// fold: one an entity of an unfit kind has in some folded observer,
+    /// or, when [`Report::kept_complete`], one no folded observer held.
+    fn kept_rejected(&self) -> impl Iterator<Item = (&Digest, &KeptSeen)> {
+        let complete = self.kept_complete();
+        self.kept
+            .iter()
+            .zip(&self.kept_seen)
+            .filter(move |(_, n)| n.unfit > 0 || (complete && n.held == 0))
     }
 
     /// Every stale pair (§9.2), sorted by `(rule, plan position)`.
@@ -1912,8 +2437,8 @@ impl Report {
                 });
             }
         }
-        for (k, &n) in self.kept.iter().zip(&self.kept_seen) {
-            out.push(ExemptionRow { list: "kept", key: *k, file: None, observers: n });
+        for (k, n) in self.kept.iter().zip(&self.kept_seen) {
+            out.push(ExemptionRow { list: "kept", key: *k, file: None, observers: n.seen });
         }
         for (k, &n) in self.existing.iter().zip(&self.existing_seen) {
             out.push(ExemptionRow { list: "existing", key: *k, file: None, observers: n });
@@ -1932,7 +2457,19 @@ impl Report {
     /// The keys of `Declared.kept` no read shard of this run has (§9.2),
     /// ascending: reported like an exemption no observer needed.
     pub fn unseen_kept(&self) -> Vec<Digest> {
-        self.kept.iter().zip(&self.kept_seen).filter(|(_, n)| **n == 0).map(|(k, _)| *k).collect()
+        self.kept
+            .iter()
+            .zip(&self.kept_seen)
+            .filter(|(_, n)| n.seen == 0)
+            .map(|(k, _)| *k)
+            .collect()
+    }
+
+    /// Per key of `Declared.kept`, in its order (§9.2, §9.4, WP-220 fix
+    /// round 2): the key and the folded observers that held it, reached it
+    /// through a rule, and found it of an unfit kind.
+    pub fn kept(&self) -> Vec<(Digest, u64, u64, u64)> {
+        self.kept.iter().zip(&self.kept_seen).map(|(k, n)| (*k, n.held, n.via, n.unfit)).collect()
     }
 
     /// The keys of `Declared.existing` no folded shard of this run matched
@@ -2050,11 +2587,50 @@ impl Report {
         if self.has_obligations() {
             members.push(("spellings", self.spellings_json()));
         }
+        if self.patterns.pairs > 0 {
+            members.push(("patterns", self.patterns_json()));
+        }
         if self.unmarked_invalid_decls > 0 {
             members.push(("unmarked_invalid", self.unmarked_invalid_json()));
         }
         members.push(("run", bytes(&h.run)));
         obj(members)
+    }
+
+    fn patterns_json(&self) -> Value {
+        let p = self.patterns();
+        let notes = p
+            .notes
+            .iter()
+            .map(|n| {
+                obj(vec![
+                    ("key", digest(&n.key)),
+                    ("file", bytes(&n.file)),
+                    ("name", Value::Str(n.name.clone())),
+                    ("observers", uv(n.observers)),
+                    ("sites", uv(n.sites)),
+                ])
+            })
+            .collect();
+        let unwitnessed = p
+            .unwitnessed
+            .iter()
+            .map(|u| {
+                obj(vec![
+                    ("key", digest(&u.key)),
+                    ("file", bytes(&u.file)),
+                    ("name", Value::Str(u.name.clone())),
+                    ("index", uv(u.index)),
+                ])
+            })
+            .collect();
+        obj(vec![
+            ("accepted", uv(p.accepted)),
+            ("pairs", uv(p.pairs)),
+            ("sites", uv(p.sites)),
+            ("notes", Value::Array(notes)),
+            ("unwitnessed", Value::Array(unwitnessed)),
+        ])
     }
 
     fn unmarked_invalid_json(&self) -> Value {
@@ -2185,24 +2761,29 @@ impl Report {
 
     /// §9.4 `agreement`.
     fn agreement_json(&self) -> Value {
-        let stale = self
-            .stale
-            .values()
-            .map(|s| {
-                obj(vec![
-                    ("rule", uv(s.stale.rule)),
-                    ("observer", digest(&s.stale.observer)),
-                    ("main", bytes(&s.main)),
-                    ("direct", uv(s.stale.direct)),
-                    ("kept_via", uv(s.stale.kept_via)),
-                ])
-            })
-            .collect();
+        let stale = self.stale.values().map(stale_json).collect();
         let mut members = vec![
             ("rules", uv(self.rules as u64)),
             ("stale", Value::Array(stale)),
             ("unused", Value::Array(self.unused().into_iter().map(uv).collect())),
         ];
+        if !self.kept.is_empty() {
+            let kept = self
+                .kept
+                .iter()
+                .zip(&self.kept_seen)
+                .map(|(k, n)| {
+                    obj(vec![
+                        ("key", digest(k)),
+                        ("name", n.name.clone().map_or(Value::Null, Value::Str)),
+                        ("held", uv(n.held)),
+                        ("via", uv(n.via)),
+                        ("unfit", uv(n.unfit)),
+                    ])
+                })
+                .collect();
+            members.push(("kept", Value::Array(kept)));
+        }
         if !self.surplus.is_empty() {
             let surplus = self
                 .surplus
@@ -2240,10 +2821,11 @@ impl Report {
             members.push(("ownership_pending", Value::Array(pending)));
         }
         if !self.cmdline_skipped.is_empty() {
+            // SF-F2: write every site to JSON; only the text output is capped
+            // at TEXT_MAX (`see the report`).
             let listed = self
                 .cmdline_skipped
                 .iter()
-                .take(TEXT_MAX)
                 .map(|((file, line, col), site)| {
                     obj(vec![
                         ("file", bytes(file)),
@@ -2261,16 +2843,59 @@ impl Report {
                     ])
                 })
                 .collect();
+            let by_macro: Vec<Value> = self
+                .cmdline_skipped_by_macro()
+                .into_iter()
+                .map(|(m, groups)| obj(vec![("macro", Value::Str(m)), ("groups", uv(groups))]))
+                .collect();
             members.push((
                 "cmdline_skipped",
                 obj(vec![
                     ("groups", uv(self.cmdline_skipped_groups)),
                     ("sites", uv(self.cmdline_skipped.len() as u64)),
+                    ("by_macro", Value::Array(by_macro)),
                     ("listed", Value::Array(listed)),
                 ]),
             ));
         }
+        if !self.read_only_cuts.is_empty() {
+            members.push(("read_only_cuts", self.read_only_cuts_json()));
+        }
         obj(members)
+    }
+
+    /// JSON object for section 64 (`read_only_cuts`, `spec/verify.md` §9.4):
+    /// `cuts` array (one object per cutter) and `cuts_more` count.
+    fn read_only_cuts_json(&self) -> Value {
+        let stale: BTreeSet<u64> = self.stale.keys().map(|&(_, p)| p).collect();
+        let cuts = self
+            .read_only_cuts
+            .iter()
+            .map(|(file, c)| {
+                let affected: Vec<(&u64, &Vec<u8>)> = c
+                    .observers
+                    .iter()
+                    .filter(|(p, _)| self.read_only_cuts_mismatch.contains(p) || stale.contains(p))
+                    .collect();
+                let first = affected
+                    .first()
+                    .copied()
+                    .or_else(|| c.observers.iter().next())
+                    .map_or(&[][..], |(_, m)| m.as_slice());
+                obj(vec![
+                    ("file", bytes(file)),
+                    ("entered", Value::Array(c.all.entered.iter().map(|f| bytes(f)).collect())),
+                    ("entered_more", uv(c.all.entered_more)),
+                    ("tainted", Value::Array(c.all.tainted.iter().map(|f| bytes(f)).collect())),
+                    ("tainted_more", uv(c.all.tainted_more)),
+                    ("observers", uv(c.observers.len() as u64)),
+                    ("affected_observers", uv(affected.len() as u64)),
+                    ("first", bytes(first)),
+                ])
+            })
+            .collect();
+        let cuts_more = self.read_only_cuts_more.values().copied().max().unwrap_or(0);
+        obj(vec![("cuts", Value::Array(cuts)), ("cuts_more", uv(cuts_more))])
     }
 
     /// WP-118 R7.3 `rebuilt`: every entry in its order with the observers
@@ -2531,6 +3156,78 @@ impl Report {
             self.listed,
             groups.len() + strict_names.len() + strict_strings.len()
         );
+        self.exemptions_text(&mut out);
+        self.names_text(&mut out);
+        self.strings_text(&mut out);
+        self.agreement_text(&mut out);
+        self.ownership_text(&mut out);
+        self.rebuilt_text(&mut out);
+        self.read_only_cuts_text(&mut out);
+        self.spellings_text(&mut out);
+        self.patterns_text(&mut out);
+        if self.unmarked_invalid_decls > 0 {
+            let _ = writeln!(
+                out,
+                "defect: unmarked invalid declarations: {} in {} observer(s)",
+                self.unmarked_invalid_decls, self.unmarked_invalid_observers
+            );
+        }
+        out
+    }
+
+    /// The lines of §7.1 `patterns`, when any pattern difference was accepted:
+    /// summary counts, per-key `pattern_accepted` notes (WP-189 SF4, at most
+    /// [`TEXT_MAX`], then how many more), and any unwitnessed site lines.
+    fn patterns_text(&self, out: &mut String) {
+        if self.patterns.pairs == 0 {
+            return;
+        }
+        let p = self.patterns();
+        let _ = writeln!(
+            out,
+            "pattern differences accepted {} in {} observers, sites {}, unwitnessed {}",
+            p.accepted,
+            p.observers,
+            p.sites,
+            p.unwitnessed.len()
+        );
+        for n in p.notes.iter().take(TEXT_MAX) {
+            let _ = writeln!(
+                out,
+                "note: pattern_accepted: {} @ {} ({} observer(s), {} site(s))",
+                text(&n.name),
+                path(&n.file),
+                n.observers,
+                n.sites
+            );
+        }
+        if p.notes.len() > TEXT_MAX {
+            let _ = writeln!(
+                out,
+                "note: pattern_accepted: {} more (see the report)",
+                p.notes.len() - TEXT_MAX
+            );
+        }
+        for u in p.unwitnessed.iter().take(TEXT_MAX) {
+            let _ = writeln!(
+                out,
+                "  unwitnessed pattern: {} #{} @ {}",
+                text(&u.name),
+                u.index,
+                path(&u.file)
+            );
+        }
+        if p.unwitnessed.len() > TEXT_MAX {
+            let _ = writeln!(
+                out,
+                "  unwitnessed pattern: {} more (see the report)",
+                p.unwitnessed.len() - TEXT_MAX
+            );
+        }
+    }
+
+    /// The `exemption` lines of [`Report::to_text`].
+    fn exemptions_text(&self, out: &mut String) {
         for e in self.exemptions() {
             match e.file {
                 None => {
@@ -2554,20 +3251,6 @@ impl Report {
                 }
             }
         }
-        self.names_text(&mut out);
-        self.strings_text(&mut out);
-        self.agreement_text(&mut out);
-        self.ownership_text(&mut out);
-        self.rebuilt_text(&mut out);
-        self.spellings_text(&mut out);
-        if self.unmarked_invalid_decls > 0 {
-            let _ = writeln!(
-                out,
-                "defect: unmarked invalid declarations: {} in {} observer(s)",
-                self.unmarked_invalid_decls, self.unmarked_invalid_observers
-            );
-        }
-        out
     }
 
     /// The lines of §7.1 `names_changed`, when the run has a note: one per
@@ -2630,6 +3313,22 @@ impl Report {
                     s.stale.kept_via,
                     path(&s.main)
                 );
+                // The entities the counts stand for (WP-220 fix round 2):
+                // `left` (`direct`; `-` for a key with a cause) and `moved`
+                // (`kept_via`), at most `ENTITIES_TEXT_MAX` of each.
+                for (how, word) in [(How::Direct, "left"), (How::KeptVia, "moved")] {
+                    let of: Vec<_> = s.entities.iter().filter(|n| n.how == how).collect();
+                    for n in of.iter().take(ENTITIES_TEXT_MAX) {
+                        let key = if n.keyed { short(&n.key) } else { "-".to_owned() };
+                        let _ = writeln!(out, "  {word} {key} {}", n.name);
+                    }
+                    if of.len() > ENTITIES_TEXT_MAX {
+                        let _ = writeln!(out, "  {word}: {} more", of.len() - ENTITIES_TEXT_MAX);
+                    }
+                }
+                if s.entities_more > 0 {
+                    let _ = writeln!(out, "  not listed: {} (see the report)", s.entities_more);
+                }
             }
             if self.stale_count > TEXT_MAX {
                 let _ =
@@ -2637,6 +3336,25 @@ impl Report {
             }
             for r in unused {
                 let _ = writeln!(out, "unused rule {r}");
+            }
+            for (k, n) in self.kept.iter().zip(&self.kept_seen) {
+                if n.held > 0 && n.via == 0 && n.unfit == 0 {
+                    continue;
+                }
+                let _ = write!(
+                    out,
+                    "kept {} held {} via {} unfit {}",
+                    short(k),
+                    n.held,
+                    n.via,
+                    n.unfit
+                );
+                match &n.name {
+                    Some(name) => {
+                        let _ = writeln!(out, " {name}");
+                    }
+                    None => out.push('\n'),
+                }
             }
             self.ownership_pending_text(out);
             self.cmdline_skipped_text(out);
@@ -2682,6 +3400,28 @@ impl Report {
         }
     }
 
+    /// Folds one `ok` shard's limit (iii) counts: its section 47
+    /// ([`Report::fold_cmdline_skipped`]) and its
+    /// `verify.ownership.predefine_skipped_includes` counter (WP-216 round
+    /// 4, option B; summed, informational), and its
+    /// `verify.ownership.cmdline_once_guard_skips` counter (WP-247 fix
+    /// round 1; summed, informational).
+    fn fold_limit_iii(&mut self, index: u64, main: &[u8], s: &Shard) {
+        if let Some(cs) = &s.cmdline_skipped {
+            self.fold_cmdline_skipped(index, main, cs);
+        }
+        if let Some(n) = counter(s, PREDEFINE_SKIPPED_COUNTER).filter(|&n| n > 0) {
+            self.predefine_skipped_includes = self.predefine_skipped_includes.saturating_add(n);
+            self.ownership_counters
+                .insert(PREDEFINE_SKIPPED_COUNTER.to_owned(), self.predefine_skipped_includes);
+        }
+        if let Some(n) = counter(s, CMDLINE_ONCE_GUARD_COUNTER).filter(|&n| n > 0) {
+            self.cmdline_once_guard_skips = self.cmdline_once_guard_skips.saturating_add(n);
+            self.ownership_counters
+                .insert(CMDLINE_ONCE_GUARD_COUNTER.to_owned(), self.cmdline_once_guard_skips);
+        }
+    }
+
     /// Folds one observer's section 47 (`cmdline_skipped`, §2.1 limit (iii);
     /// WP-180 limit (iii) option (c)) into the report, order-independently.
     fn fold_cmdline_skipped(
@@ -2693,6 +3433,10 @@ impl Report {
         use std::collections::btree_map::Entry;
         for x in entries {
             self.cmdline_skipped_groups = self.cmdline_skipped_groups.saturating_add(x.count);
+            for m in &x.macros {
+                let c = self.cmdline_skipped_by_macro.entry(m.clone()).or_insert(0);
+                *c = c.saturating_add(x.count);
+            }
             let key = (x.file.clone(), x.line, x.column);
             match self.cmdline_skipped.entry(key) {
                 Entry::Vacant(e) => {
@@ -2728,18 +3472,55 @@ impl Report {
     /// option (c)): summary count line followed by up to [`TEXT_MAX`]
     /// per-site lines, then `note: cmdline skipped group: <n> more (see the
     /// report)`. Empty when none occurred. Also printed by `slip check` /
-    /// `slip rename` among their detail lines.
+    /// `slip rename` among their detail lines. First, when not 0, the
+    /// `verify.ownership.predefine_skipped_includes` note (WP-216 round 4,
+    /// limit (iii), ledger row 86), and the
+    /// `verify.ownership.cmdline_once_guard_skips` note (WP-247 fix round 1).
     pub fn cmdline_skipped_text(&self, out: &mut String) {
+        if self.predefine_skipped_includes > 0 {
+            let _ = writeln!(
+                out,
+                "note: {PREDEFINE_SKIPPED_COUNTER} {} (predefine skipped read-only group holding \
+                 an inclusion; another standard, compiler, target or flag set may enter it, \
+                 and a -D may have decided it through a skipped definition (L1); not refused, \
+                 a lower bound until Kiln WP-3865, limit (iii))",
+                self.predefine_skipped_includes,
+            );
+        }
+        if self.cmdline_once_guard_skips > 0 {
+            let _ = writeln!(
+                out,
+                "note: {CMDLINE_ONCE_GUARD_COUNTER} {} (guard or once skip of a read-only file \
+                 decided by a command-line macro or forced include; another build's flags may \
+                 enter the file; not refused, limit (iii))",
+                self.cmdline_once_guard_skips,
+            );
+        }
         if self.cmdline_skipped.is_empty() {
             return;
         }
         let _ = writeln!(
             out,
             "note: {CMDLINE_SKIPPED_COUNTER} {} across {} site(s) (command-line macro skipped \
-             read-only conditional group; not refused, limit (iii))",
+             read-only conditional group; indeterminate where it holds an inclusion, limit (iii))",
             self.cmdline_skipped_groups,
             self.cmdline_skipped.len(),
         );
+        let top = self.cmdline_skipped_by_macro();
+        if !top.is_empty() {
+            let total_macros = self.cmdline_skipped_by_macro.len();
+            let parts: Vec<String> = top.iter().map(|(m, c)| format!("{}={c}", text(m))).collect();
+            if total_macros > CMDLINE_BY_MACRO_MAX {
+                let _ = writeln!(
+                    out,
+                    "note: cmdline skipped by macro (top {} of {total_macros}): {}",
+                    top.len(),
+                    parts.join(", "),
+                );
+            } else {
+                let _ = writeln!(out, "note: cmdline skipped by macro: {}", parts.join(", "));
+            }
+        }
         for ((file, line, col), site) in self.cmdline_skipped.iter().take(TEXT_MAX) {
             let at =
                 if *line == 0 { path(file) } else { format!("{}:{}:{}", path(file), line, col) };
@@ -2756,6 +3537,143 @@ impl Report {
             let more = self.cmdline_skipped.len() - TEXT_MAX;
             let _ = writeln!(out, "note: cmdline skipped group: {more} more (see the report)");
         }
+    }
+
+    /// Folds one observer's section 64 (`read_only_cuts`, §9.3, §9.4)
+    /// into `self.read_only_cuts`, order-independently across shards.
+    /// Informational: never affects the verdict.
+    fn fold_read_only_cuts(
+        &mut self,
+        index: u64,
+        main: &[u8],
+        section: &slip_model::ownership::ReadOnlyCuts,
+    ) {
+        for c in &section.cuts {
+            let slot = self.read_only_cuts.entry(c.file.clone()).or_default();
+            slot.observers.insert(index, main.to_vec());
+            slot.all.add(c);
+        }
+        if section.cuts_more > 0 {
+            self.read_only_cuts_more.insert(index, section.cuts_more);
+        }
+    }
+
+    /// Folds one `mismatch` or stale observer's section 64 into each
+    /// cutter's `affected` files, the text note's lists (§9.4; PR #69 fix
+    /// round 4). Called after [`Report::fold_read_only_cuts`] for the same
+    /// shard, so every cutter has its slot.
+    fn fold_read_only_cuts_affected(&mut self, section: &slip_model::ownership::ReadOnlyCuts) {
+        for c in &section.cuts {
+            self.read_only_cuts.entry(c.file.clone()).or_default().affected.add(c);
+        }
+    }
+
+    /// The `note: read-only includer` lines of §9.4 (section 64): one per
+    /// read-only cutter that made owned or rebuilt headers read-only in at
+    /// least one `mismatch` or stale observer, regardless of whether the
+    /// cutter lies under `cmd.directory`, at most [`HINT_MAX`], then
+    /// `note: read-only includer: <n> more (see the report)`. The counts
+    /// and the lists cover the `mismatch` or stale observers only (the
+    /// lists fold `ReadOnlyCutFold::affected`). Every count folded across
+    /// shards is exact only when no shard it folds dropped items at a cap;
+    /// otherwise it is printed as a bound (§9.4, "Folded counts"). Also printed by `slip check` / `slip rename` among their
+    /// detail lines.
+    pub fn read_only_cuts_text(&self, out: &mut String) {
+        type ShownCuts<'a> = Vec<(&'a Vec<u8>, &'a ReadOnlyCutFold, Vec<(&'a u64, &'a Vec<u8>)>)>;
+        if self.read_only_cuts.is_empty() {
+            return;
+        }
+        let stale: BTreeSet<u64> = self.stale.keys().map(|&(_, p)| p).collect();
+        let affected = |p: &u64| self.read_only_cuts_mismatch.contains(p) || stale.contains(p);
+        let shown: ShownCuts<'_> = self
+            .read_only_cuts
+            .iter()
+            .map(|(file, c)| {
+                let bad = c.observers.iter().filter(|(p, _)| affected(p)).collect::<Vec<_>>();
+                (file, c, bad)
+            })
+            .filter(|(_, _, bad)| !bad.is_empty())
+            .collect();
+        // The affected observers that dropped cutters at the 16-cutter cap,
+        // each with its count and the last cutter it kept: it kept the first
+        // 16 in path order (§9.3), so every cutter it dropped sorts after
+        // that one.
+        let dropping: Vec<(u64, u64, &Vec<u8>)> = self
+            .read_only_cuts_more
+            .iter()
+            .filter(|(p, _)| affected(p))
+            .filter_map(|(&p, &m)| {
+                let last = self
+                    .read_only_cuts
+                    .iter()
+                    .rev()
+                    .find(|(_, c)| c.observers.contains_key(&p))
+                    .map(|(f, _)| f)?;
+                Some((p, m, last))
+            })
+            .collect();
+        let is_explicit_readonly = |file: &[u8]| {
+            self.files.as_ref().is_some_and(|o| {
+                matches!(o.class_of(file), (slip_model::transform::FileClass::ReadOnly, Some(_)))
+            })
+        };
+        for (file, c, bad) in shown.iter().take(HINT_MAX) {
+            let (_, main) = bad[0];
+            // An affected observer that did not list this cutter, but may
+            // have dropped it at its cap, may be one more; its files through
+            // the cutter are then unknown too, so no list is exact.
+            let unknown =
+                dropping.iter().any(|&(p, _, last)| !c.observers.contains_key(&p) && *file > last);
+            let at_least = if unknown { "at least " } else { "" };
+            let mut details = Vec::new();
+            // The lists fold only the shards of `mismatch` or stale
+            // observers (`affected`), the scope the note names (§9.4).
+            let a = &c.affected;
+            if !a.entered.is_empty() || unknown {
+                details.push(format!(
+                    "entered: {}",
+                    format_cut_files(&a.entered, a.entered_more, unknown)
+                ));
+            }
+            if !a.tainted.is_empty() || unknown {
+                details.push(format!(
+                    "WP-180 tainted: {}",
+                    format_cut_files(&a.tainted, a.tainted_more, unknown)
+                ));
+            }
+            let detail_suffix = if details.is_empty() {
+                String::new()
+            } else {
+                format!("; {}", details.join("; "))
+            };
+            if is_explicit_readonly(file) {
+                let _ = writeln!(
+                    out,
+                    "note: read-only includer {} made owned or rebuilt header(s) read-only in \
+                     {at_least}{} observer(s) (first {}{detail_suffix}); this cut may explain the \
+                     mismatch (read-only by your --readonly choice)",
+                    path(file),
+                    bad.len(),
+                    path(main),
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "note: read-only includer {} made owned or rebuilt header(s) read-only in \
+                     {at_least}{} observer(s) (first {}{detail_suffix}); this cut may explain the \
+                     mismatch — pass --rebuilt {} (or its directory) if compiled from source in \
+                     every binary that holds its names, or add it (or its directory) to --owned \
+                     if Slip may edit it and rename its entities (in either case, only if no \
+                     binary outside this run was compiled against it or that directory)",
+                    path(file),
+                    bad.len(),
+                    path(main),
+                    path(file),
+                );
+            }
+        }
+        let shown_files: Vec<&Vec<u8>> = shown.iter().map(|(f, _, _)| *f).collect();
+        read_only_cuts_more_line(out, &shown_files, &dropping);
     }
 
     /// The `ownership` lines of §9.6 (conflicts and unkeyable entries, without
@@ -2986,31 +3904,6 @@ fn short(d: &Digest) -> String {
     s
 }
 
-/// Bytes for the text form (`spec/verify.md` §7.1): each byte that is not
-/// UTF-8, each byte below 0x20, 0x7f, the backslash, and the bytes of a C1
-/// control character (U+0080 to U+009F) as `\xNN` (lower-case hexadecimal);
-/// every other character as it is. The result has no control character,
-/// and `\` in it always starts an escape, so it reads back unambiguously.
-fn escape(bytes: &[u8]) -> String {
-    let mut out = String::new();
-    for chunk in bytes.utf8_chunks() {
-        for c in chunk.valid().chars() {
-            if c.is_control() || c == '\\' {
-                let mut buf = [0; 4];
-                for b in c.encode_utf8(&mut buf).bytes() {
-                    let _ = write!(out, "\\x{b:02x}");
-                }
-            } else {
-                out.push(c);
-            }
-        }
-        for b in chunk.invalid() {
-            let _ = write!(out, "\\x{b:02x}");
-        }
-    }
-    out
-}
-
 fn path(bytes: &[u8]) -> String {
     escape(bytes)
 }
@@ -3096,6 +3989,35 @@ fn place_text(file: &[u8], line_no: u64, col: u64) -> String {
     }
 }
 
+/// §9.4: one stale pair of `agreement.stale`, with the entities its
+/// counts stand for (WP-220 fix round 2).
+fn stale_json(s: &StaleAt) -> Value {
+    obj(vec![
+        ("rule", uv(s.stale.rule)),
+        ("observer", digest(&s.stale.observer)),
+        ("main", bytes(&s.main)),
+        ("direct", uv(s.stale.direct)),
+        ("kept_via", uv(s.stale.kept_via)),
+        (
+            "entities",
+            Value::Array(
+                s.entities
+                    .iter()
+                    .map(|n| {
+                        obj(vec![
+                            ("how", Value::Str(n.how.word().to_owned())),
+                            ("key", digest(&n.key)),
+                            ("keyed", Value::Bool(n.keyed)),
+                            ("name", Value::Str(n.name.clone())),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+        ("entities_more", uv(s.entities_more)),
+    ])
+}
+
 /// §9.6 `ownership` JSON member (`slip.verify.v1`).
 fn ownership_json(o: &OwnershipFoldResult, counters: &BTreeMap<String, u64>) -> Value {
     let conflicts = o
@@ -3170,4 +4092,68 @@ fn ownership_json(o: &OwnershipFoldResult, counters: &BTreeMap<String, u64>) -> 
         ));
     }
     obj(fields)
+}
+
+/// The last `note: read-only includer` line (§9.4, "Folded counts"): the
+/// cutters not named, from the `shown` cutters (path order) and the
+/// affected observers that `dropping` cutters at the 16-cutter cap, each
+/// as `(plan position, count dropped, last cutter kept)`.
+fn read_only_cuts_more_line(
+    out: &mut String,
+    shown: &[&Vec<u8>],
+    dropping: &[(u64, u64, &Vec<u8>)],
+) {
+    // Cutters not named: the shown ones past HINT_MAX, plus those the
+    // dropping observers left out. Observer `p`'s dropped cutters sort
+    // after `last`, so at most the shown cutters sorting after `last` are
+    // among them: at least `m` minus those are unnamed. At most the sum
+    // of every `m` are.
+    let past = (shown.len().saturating_sub(HINT_MAX)) as u64;
+    let lower = dropping
+        .iter()
+        .map(|&(_, m, last)| m.saturating_sub(shown.iter().filter(|&&f| f > last).count() as u64))
+        .max()
+        .unwrap_or(0);
+    let upper = dropping.iter().fold(0u64, |a, &(_, m, _)| a.saturating_add(m));
+    let (lower, upper) = (past.saturating_add(lower), past.saturating_add(upper));
+    if upper > 0 {
+        let count = if lower == upper {
+            format!("{upper}")
+        } else if lower > 0 {
+            format!("at least {lower}")
+        } else {
+            format!("up to {upper}")
+        };
+        let _ = writeln!(out, "note: read-only includer: {count} more (see the report)");
+    }
+}
+
+/// Formats up to 4 paths from a read-only cut's folded `entered` or
+/// `tainted` set, then the files not shown (§9.4, "Folded counts"). `more`
+/// is the greatest count any one shard omitted past its 16; `unknown` says
+/// an affected observer that did not list the cutter may have dropped it at
+/// its 16-cutter cap, so its files through the cutter are missing here.
+/// When neither holds, every file is in `files` and `+N more` is exact.
+/// Otherwise the true number is unknown and `at least N more` gives a lower
+/// bound from what is known (the union, or the 16 kept plus `more` of the
+/// shard that omitted most, whichever is larger), or `maybe more` when that
+/// bound shows nothing past the paths printed.
+fn format_cut_files(files: &BTreeSet<Vec<u8>>, more: u64, unknown: bool) -> String {
+    const MAX_SHOWN: u64 = 4;
+    let max_shown = MAX_SHOWN as usize;
+    let mut parts: Vec<String> = files.iter().take(max_shown).map(|f| path(f)).collect();
+    let listed = files.len() as u64;
+    if more == 0 && !unknown {
+        if listed > MAX_SHOWN {
+            parts.push(format!("+{} more", listed - MAX_SHOWN));
+        }
+    } else {
+        let kept = slip_model::ownership::ReadOnlyCut::FILES_MAX as u64;
+        let total = if more == 0 { listed } else { listed.max(kept.saturating_add(more)) };
+        match total.saturating_sub(MAX_SHOWN) {
+            0 => parts.push("maybe more".to_owned()),
+            n => parts.push(format!("at least {n} more")),
+        }
+    }
+    parts.join(", ")
 }

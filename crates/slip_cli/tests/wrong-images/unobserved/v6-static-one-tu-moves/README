@@ -1,0 +1,1 @@
+WP-220 fix round 2 re-check c (landed in fix round 3), class "a declared line verify does not observe": TU-local static legacy::s() in two TUs (one key), only a moves it. nm: a.o has local acme::s() instead of legacy::s().

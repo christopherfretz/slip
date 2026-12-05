@@ -1,0 +1,2 @@
+# Kiln WP-3736 keeps every dependent typeof_unqual(T) canonical (conservative false difference on concrete-outer T* / W<T>).
+changed S::m

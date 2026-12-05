@@ -754,3 +754,90 @@ fn bad() {
         ]
     );
 }
+
+// §3 `metered` (WP-235 FR2 FU-3): the metered views behind the digest and
+// inclusion cost guards cannot be bypassed. The violations are re-check b's
+// mutants Y5 (X1's undef scan through `record.inner`) and Y1 (a new
+// `WorkStack::as_slice`), a borrowing impl, and a file that lost its module.
+// (A listed file naming none of its lists is skipped: `s3_kiln_boundary_kiln_modules`'s
+// stub `walk.rs`.)
+#[test]
+fn s3_metered() {
+    let f = Fixture::new("metered");
+    // Accepted: fields read inside the module, method calls named like a
+    // field, and the metered `Index` of `MeteredSlice` (not a list).
+    f.write(
+        "crates/slip_kiln/src/inclusions.rs",
+        "mod metered {\n    pub(super) struct MeteredRecord<'a> { inner: &'a PpRecord }\n\
+         impl<T> Index<usize> for MeteredSlice<'_, T> { type Output = T; }\n\
+         impl<'a> MeteredRecord<'a> {\n        fn undefs(&self) -> S { self.slice(self.inner.undefs()) }\n    }\n}\n\
+         fn compact(record: &MeteredRecord<'_>, it: I) {\n    record.undefs();\n    it.inner();\n\
+         std::hint::black_box(record.inner.undefs().iter().count());\n}\n",
+    );
+    f.write(
+        "crates/slip_digest/src/walk.rs",
+        "mod metered {\n    pub(crate) struct WorkStack<T> { buf: Vec<T> }\n\
+         impl<T> WorkStack<T> {\n        pub(crate) fn as_slice(&self) -> &[T] {\n            &self.buf\n        }\n    }\n\
+         impl<'a, T> std::ops::Deref for &'a WorkStack<T> { type Target = [T]; }\n}\n",
+    );
+    f.write(
+        "crates/slip_digest/src/units.rs",
+        "pub(crate) struct ChainList {\n    items: SmallDecls,\n}\n",
+    );
+    assert_eq!(
+        lint(&f),
+        [
+            "crates/slip_digest/src/units.rs: metered: has no `mod chain_list`, which holds its \
+             metered views (WP-235 FR2 FU-3)",
+            "crates/slip_digest/src/walk.rs:4: metered: defines `as_slice`: a metered list is read \
+             only through its metered iterator",
+            "crates/slip_digest/src/walk.rs:8: metered: implements `Deref` for `WorkStack`: a \
+             metered list is read only through its metered iterator",
+            "crates/slip_kiln/src/inclusions.rs:11: metered: reads `.inner` outside `mod metered`: \
+             read the record through its metered view",
+        ]
+    );
+}
+
+// §3 `retired-causes` (WP-231 re-check c N1): a cause deleted from the code
+// is not named in the living spec, docs or code. The ledger header of
+// re-check c (a deleted cause in `docs/requests/`), a crate's source, and
+// the places it may stay: the dated records, tests and other directories.
+#[test]
+fn s3_retired_causes() {
+    let f = Fixture::new("retired");
+    let alias = "kiln/alias-guide-explicit-spec-rows";
+    let head = "kiln/template-head-spec-rows";
+    f.write(
+        "docs/requests/kiln-workarounds.md",
+        &format!(
+            "- WP-231 added a guard (`{alias}`) and rows 94-98.\nrow 78\n{head} and {alias}\n"
+        ),
+    );
+    f.write("crates/slip_digest/src/operands.rs", &format!("const C: &str = \"{head}\";\n"));
+    // Not read: the dated records, tests, xtask, other directories.
+    f.write("docs/design/notes/231r.md", &format!("delete `{alias}`\n"));
+    f.write("crates/slip_digest/tests/a.rs", &format!("// was `{alias}`\n"));
+    f.write("xtask/src/x.rs", &format!("// `{alias}`\n"));
+    f.write("other/x.md", &format!("`{alias}`\n"));
+    let by_g1 = "a cause retired by WP-231 fix round 1 (design 231r G1: \
+                 `kiln/alias-ctad-deducibility`)";
+    let by_rows = "a cause retired by WP-231 (Kiln's rows and `kiln/spec-row-miss`)";
+    assert_eq!(
+        lint(&f),
+        [
+            format!(
+                "crates/slip_digest/src/operands.rs:1: retired-causes: names `{head}`, {by_rows}"
+            ),
+            format!(
+                "docs/requests/kiln-workarounds.md:1: retired-causes: names `{alias}`, {by_g1}"
+            ),
+            format!(
+                "docs/requests/kiln-workarounds.md:3: retired-causes: names `{alias}`, {by_g1}"
+            ),
+            format!(
+                "docs/requests/kiln-workarounds.md:3: retired-causes: names `{head}`, {by_rows}"
+            ),
+        ]
+    );
+}

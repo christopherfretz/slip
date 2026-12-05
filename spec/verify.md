@@ -35,60 +35,71 @@ Declared := rules:          list<Rule>            digest.md §3.4; sorted by (pa
             changed:        list<KeyId>           units whose digest may differ
             created:        list<KeyId>           units that may exist only in the post-image
             removed:        list<KeyId>           units that may exist only in the pre-image
-            kept:           list<KeyId>           version 2: owned entities that are, on purpose, members of a namespace a rule maps onto (§9.2)
+            kept:           list<KeyId>           version 2: pre-image entities that stay where they are, on purpose, under rules that move their neighbours; every one is proved (§9.2, WP-220 fix round 2)
             files:          opt<Ownership>        version 2: the run's files (`spec/edits.md` §2.1); required when `rules` is not empty. Version 3: with `rebuilt`
-            existing:       list<KeyId>           version 4 (WP-144): owned program-wide entities and whole namespaces already in a rule's target (§2.1); strictly ascending
-            existing_local: list<ExistingLocal>   version 4 (WP-144): owned local entities already in a rule's target, by (key, file); strictly ascending
-            tokens:         list<Token>           version 5 (WP-154): post-image dependent name tokens respelled from `was` to `now`; sorted by (file, lo), non-overlapping
+            existing:          list<KeyId>            version 4 (WP-144): owned program-wide entities and whole namespaces already in a rule's target (§2.1); strictly ascending
+            existing_local:    list<ExistingLocal>    version 4 (WP-144): owned local entities already in a rule's target, by (key, file); strictly ascending
+            tokens:            list<Token>            version 5 (WP-154): post-image dependent name tokens respelled from `was` to `now`; sorted by (file, lo), non-overlapping
+            existing_openings: list<ExistingOpening>  version 6 (WP-223): pre-existing empty owned namespace openings already in a rule's target, by (key, file); strictly ascending; presence-only, written by `slip declare` only from `enumerate` (§2.1)
 
-ExistingLocal := key: KeyId, file: bytes          canonical absolute subject path, as an `Ownership` entry is
-Token         := file: path                       post-image subject path: canonical, not `/` (`spec/edits.md` §2.1)
-                 lo:   uv                         byte range `[lo, hi)` of the token in that post-image file; `lo < hi`
-                 hi:   uv
-                 was:  bytes                      plain identifier (`spec/edits.md` §4.2): spelling before the edit
-                 now:  bytes                      plain identifier: spelling after the edit; `now.len() == hi - lo`, `was != now`
+ExistingLocal   := key: KeyId, file: bytes        canonical absolute subject path, as an `Ownership` entry is
+ExistingOpening := key: KeyId, file: bytes        canonical absolute subject file path (not `/`)
+Token           := file: path                     post-image subject path: canonical, not `/` (`spec/edits.md` §2.1)
+                   lo:   uv                       byte range `[lo, hi)` of the token in that post-image file; `lo < hi`
+                   hi:   uv
+                   was:  bytes                    plain identifier (`spec/edits.md` §4.2): spelling before the edit
+                   now:  bytes                    plain identifier: spelling after the edit; `now.len() == hi - lo`, `was != now`
 ```
 
 `kept` and `files` are version 2 of the container (WP-110); a version 1
-`DECL` is read as one with `kept`, `existing`, `existing_local` and
-`tokens` empty and `files` absent, and a version 1 `DECL` with a rule is
-refused. `kept`, `existing`, `existing_local` and `tokens` are sorted and
-have no duplicate, like the other lists. `files` is part of the rule
-table's identity (below).
+`DECL` is read as one with `kept`, `existing`, `existing_local`, `tokens`
+and `existing_openings` empty and `files` absent, and a version 1 `DECL`
+with a rule is refused. `kept`, `existing`, `existing_local`, `tokens`
+and `existing_openings` are sorted and have no duplicate, like the other
+lists. `files` is part of the rule table's identity (below).
 
 Each list is sorted and has no duplicate (rules by the bytes of their
 encoded `(parent, kind, name, disc)`, keys by their bytes, `existing_local`
-by `(key, file)`, `tokens` by `(file, lo)` with no shared byte); a key may be in more than one of
-the exemption lists and in `kept`. Every `KeyId` is in the key space
-of the pre-image: for an entity a rule renames, the key it had before. The
-container form is kind `DECL`, versions 1 to 5 (one required section
-`declared`, id 1, holding this record); its JSON rendering follows
-`spec/model.md` §10, with members `rules`, `changed`, `created`,
-`removed`, in version 2 `kept` and `files` (`null`, or `{"owned": [...],
-"readonly": [...]}`, each path in the form of `spec/model.md` §10 for
-bytes), in version 3 `"rebuilt"` inside `files`, in version 4
-`"existing"` and `"existing_local"` (`[{"key": …, "file": …}]`), and in
-version 5 `"tokens"` (`[{"file", "lo", "hi", "was", "now"}, ...]`).
-`files` is encoded as `opt` of the record `owned: list<bytes>, readonly:
-list<bytes>` (plus `rebuilt: list<bytes>` in versions 3 to 5, which may
-be empty in versions 4 and 5). A writer writes version 5 iff `tokens` is
-not empty (WP-154), else version 4 iff `existing` or `existing_local` is
-not empty (WP-144), else version 3 iff `files.rebuilt` is not empty
-(WP-118), else version 2; `dump` and `undump` keep a file's version, so a
-version 1, 2, 3 or 4 file's rendering keeps its version and members.
-`files`, `existing` and `existing_local` are part of the rule table's
-identity. `rules_id` is:
+and `existing_openings` by `(key, file)`, `tokens` by `(file, lo)` with
+no shared byte); a key may be in more than one of the exemption lists and
+in `kept`, except that a kept key is in neither `removed` nor the keys a
+rule produces (row 3a). Every `KeyId` is in the key space of the pre-image: for an
+entity a rule renames, the key it had before. The container form is kind
+`DECL`, versions 1 to 6 (one required section `declared`, id 1, holding
+this record); its JSON rendering follows `spec/model.md` §10, with
+members `rules`, `changed`, `created`, `removed`, in version 2 `kept` and
+`files` (`null`, or `{"owned": [...], "readonly": [...]}`, each path in
+the form of `spec/model.md` §10 for bytes), in version 3 `"rebuilt"`
+inside `files`, in version 4 `"existing"` and `"existing_local"`
+(`[{"key": …, "file": …}]`), in version 5 `"tokens"` (`[{"file", "lo",
+"hi", "was", "now"}, ...]`), and in version 6 `"existing_openings"`
+(`[{"key": …, "file": …}]`). `files` is encoded as `opt` of the record
+`owned: list<bytes>, readonly: list<bytes>` (plus `rebuilt: list<bytes>`
+in versions 3 to 6, which may be empty in versions 4 to 6). A writer
+writes version 6 iff `existing_openings` is not empty (WP-223), else
+version 5 iff `tokens` is not empty (WP-154), else version 4 iff
+`existing` or `existing_local` is not empty (WP-144), else version 3 iff
+`files.rebuilt` is not empty (WP-118), else version 2; `dump` and
+`undump` keep a file's version, so a version 1, 2, 3, 4 or 5 file's
+rendering keeps its version and members.
+`files`, `existing`, `existing_local` and `existing_openings` are part of
+the rule table's identity. `rules_id` is:
 
 - `H("slip.rules.v1", rules)` when `files` is absent;
 - `H("slip.rules.v2", rules, owned, readonly)` when `files` is present,
-  `rebuilt` is empty and both `existing` lists are empty;
+  `rebuilt` is empty and all three `existing` lists are empty;
 - `H("slip.rules.v3", rules, owned, readonly, rebuilt)` when `rebuilt` is
-  not empty and both `existing` lists are empty;
+  not empty and all three `existing` lists are empty;
 - `H("slip.rules.v4", rules, owned, readonly, rebuilt, existing,
-  existing_local)` when `existing` or `existing_local` is not empty
+  existing_local)` when `existing` or `existing_local` is not empty and
+  `existing_openings` is empty;
+- `H("slip.rules.v5", rules, owned, readonly, rebuilt, existing,
+  existing_local, existing_openings)` when `existing_openings` is not
+  empty
 
 (rules as `list<Rule>`, each list of paths as `list<bytes>`, `existing`
-as `list<digest>`, `existing_local` as `list<ExistingLocal>`). `tokens`
+as `list<digest>`, `existing_local` as `list<ExistingLocal>`,
+`existing_openings` as `list<ExistingOpening>`). `tokens`
 is not part of `rules_id` (it is not a rule); a verify shard names the
 `DECL` container it was made with (`Binding.declared`, §9.1), whose
 content id covers `tokens`. **A container with tokens is bound to one
@@ -96,8 +107,9 @@ post-image**: each token names a byte range of a post-image file, so the
 container cannot be reused across a different post-image (on another image
 a range that does not match a dependent entry's name token is inert, never
 wrong). `tokens` does not require `rules`, `files` or `existing` to be
-present. A `DECL` with no `tokens` has the exact bytes and `rules_id` of
-version 2, 3 or 4; a reader reads versions 1 to 4 as `tokens` empty and
+present. A `DECL` with no `existing_openings` has the exact bytes and
+`rules_id` of version 2, 3, 4 or 5; a reader reads versions 1 to 5 as
+`existing_openings` empty, versions 1 to 4 as `tokens` empty and
 versions 1 to 3 as both `existing` lists empty.
 
 **The reader's checks**, in this order, each with its message; a binary
@@ -113,6 +125,18 @@ reader reports `Malformed` at the offset named, a JSON reader at the path
 2. `changed`, `created`, `removed`, in that order:
    `<list> is not strictly ascending`, at the later key.
 3. `kept is not strictly ascending`, at the later key.
+3a. (WP-220 fix round 2) A kept key says its pre-image entity stays,
+   keyed as it was (§9.2), so it contradicts two other declarations; at
+   the first kept key (`sections.declared.kept[i]`) that does:
+   `a kept key is also in removed` (the post-image may lack it), then
+   `a kept key is the key a rule produces` (`H("slip.key.v1", kind,
+   to_parent, to_name, disc)` of a rule: the entity the rule maps onto
+   it cannot also stay, as `kept legacy` beside `relocate legacy => acme`).
+   `kept` with `created` (what a `placed` line writes, §2.3) or `changed`
+   is legal. Then `kept without a rule`, at `kept[0]`: with no rule
+   nothing is mapped and no walk counts rule use (§9.1), so the list says
+   nothing the comparison does not, and a second encoding of the empty
+   claim is refused (as `existing without a namespace rule` is).
 4. `files`, as a transform request's ownership (`spec/edits.md` §2.1,
    `spec/landed/edits/WP-060.md` §3), with its messages and in its order:
    `owned is empty` (at `owned`); `not a canonical absolute path`,
@@ -154,10 +178,20 @@ reader reports `Malformed` at the offset named, a JSON reader at the path
    (`sections.declared.tokens[i]`): `tokens are not strictly ascending`
    by `(file, lo)`, then `two tokens share a byte` (`prev.file == cur.file
    && prev.hi > cur.lo`).
-9. `a version 5 container without a token`, at the `tokens` count
-   (`sections.declared.tokens`); and for a value in memory written before
-   version 5, `a container before version 5 has a token` at
-   `tokens[0]`.
+9. (version 5 alone) `a version 5 container without a token`, at the
+   `tokens` count (`sections.declared.tokens`; version 6 may have `tokens`
+   empty); and for a value in memory written before version 5, `a
+   container before version 5 has a token` at `tokens[0]`.
+10. `existing_openings` (version 6, WP-223): `existing_openings is not
+   strictly ascending` (at the later entry, by `(key, file)`); for each
+   entry, `not a canonical absolute path` (at the entry's `file`,
+   including `/` which is not a file); (version 6 alone) `a version 6
+   container has no existing_openings entry` (at `existing_openings`);
+   for a value in memory written before version 6, `a container before
+   version 6 has an existing_openings entry` (at `existing_openings[0]`);
+   and `existing_openings without a namespace rule` (at
+   `existing_openings`, when non-empty and `rules` has no rule of kind
+   `namespace`).
 
 A value made in memory may hold rules and no files; `validate` refuses
 it (rows 3 to 6), and so does the writer's debug assertion.
@@ -382,38 +416,112 @@ is a **dependency entity** if
   (naming `file:line` of the group's opener;
   `tests/rules/owned/skipped-external-guard-ro`,
   `skipped-dispatch-no-decls`, `skipped-foreign-guard-tail-decl`,
-  `skipped-r*`, `skipped-s*`, `skipped-v*`). What a condition read is
-  decided by one walk of the translation unit in preprocessing order
-  (WP-180 fix round 3: its conditionals, and the `#define`s, `#undef`s,
-  `push_macro`s, `pop_macro`s and entered inclusions of every name a
-  condition reads, with one conditional stack): (a) a definition is
-  *owned* when it is made in a non-read-only file (excluding only a
-  tainted file's own file under a `reads_earlier_self` guard skip);
-  (b) a `#define`, `#undef`, `push_macro` or `pop_macro` is
-  *influenced*, and counts as made in a non-read-only file, when it is
-  made while an open taken group whose conditional lies in a read-only
-  context (a read-only file, an instance on a read-only chain, a
-  tainted file) read an owned or influenced definition or tested an
-  undefined name that is a hit (c); everything inside an inclusion
-  entered under such a group is influenced, and influence is
-  transitive (`skipped-r07*`, `skipped-v01`–`v07`, `skipped-v12*`);
-  (c) per name, a flag `cleared_by_owned` is set when a non-read-only or
-  influenced `#undef` or `pop_macro` ends a read-only, command-line or
-  predefined definition (or a chain of redefinitions holding one), and
-  is cleared only by a read-only, non-influenced `#define` of the name or
-  a `pop_macro` restoring a state pushed on the same side; a read-only
-  `#undef` does not clear it, and a test of an undefined name is a hit
-  exactly when it is set (`skipped-s01*`, `skipped-s02*`, `skipped-v09*`,
-  `skipped-v10*`); (d) a `pop_macro` restores faithfully only when it and
-  its `push_macro` are on one side (both read-only and not influenced, or
-  both non-read-only with no read-only directive of the name between
-  them): otherwise the dependency's build saw another stack, a read of
-  the name's binding is a hit and `cleared_by_owned` is set; (e) an owned
+  `skipped-r*`, `skipped-s*`, `skipped-v*`). *The dependency's build*
+  is any variant of the translation unit (design 180r2 §1): a
+  preprocessing of the same read-only text in which (V1) no directive
+  of a non-read-only file takes effect (no `#define`, `#undef`, stack
+  event, `#line` or `__COUNTER__` use), over the same set of files (the
+  file set is not varied: an owned file present here is present there,
+  so `__has_include` of a literal owned path is clean, `r4a`, `r4d`,
+  accepted, `known_limit_wp247_r1_has_include_of_a_literal_owned_path`;
+  one named by an owned macro is a read of it, `r4b`, refused); (V2)
+  every read-only instance that this build enters through read-only
+  text outside every owned or influenced group, under an inclusion
+  directive that is not computed (g), is taken as entered there too
+  (limit (iv): an assumption, not a fact of every variant; an owned
+  `#undef` of a read-only guard re-enters here a file a variant skips,
+  `r2a`, accepted; an instance entered under an owned or influenced
+  group, or through a computed inclusion, may be absent there, which
+  (b), (g) and (h) answer for); (V3) wherever read-only text
+  mentions a name (in text, a directive operand or a pragma operand)
+  whose binding here differs from its binding under (V1), that name may
+  be bound to anything; (V4), for the count only, each `-D` or `-U` of
+  this command line may be absent or different. A decision in read-only
+  text is *clean* when it is the same in every variant. *F1*: a stack
+  event only a variant runs matters only for a name that has a
+  `push_macro` or `pop_macro` in this translation unit, and for
+  `__COUNTER__`. What a condition read is decided by one walk of the
+  translation unit in preprocessing order (WP-180 fix round 3, designs
+  180r and 180r3: its conditionals, and the `#define`s, `#undef`s and
+  entered inclusions of every name a condition reads, with one
+  conditional stack; `push_macro` and `pop_macro` only name the evented
+  names of (d)): (a) a definition is *owned* when it is made in a non-read-only
+  file (excluding only a tainted file's own file under a
+  `reads_earlier_self` guard skip); (b) every directive has a *class*:
+  **owned** when its file is not read-only; **influenced** when not
+  owned and made while an open taken group whose conditional lies in a
+  read-only context (a read-only file, an instance on a read-only
+  chain, a tainted file) read an owned or influenced definition or
+  tested an undefined name that is a hit (c); **clean**
+  otherwise. A definition made by an owned or influenced `#define` is
+  owned; everything inside an inclusion entered under such a group is
+  influenced, and influence is transitive (`skipped-r07*`,
+  `skipped-v01`–`v07`, `skipped-v12*`); (c) per name, a flag
+  `cleared_by_owned` is set when an owned or influenced `#undef` ends a
+  read-only, command-line or predefined definition (or a chain of
+  redefinitions holding one), and is cleared only by a clean `#define`
+  of the name; a read-only `#undef`
+  does not clear it, and a test of an undefined name is a hit exactly
+  when it is set (`skipped-s01*`, `skipped-s02*`, `skipped-v09*`,
+  `skipped-v10*`, `wp180r3_clean_define_resets_cleared`); (d) **the walk holds no model of the macro stack.**
+  A name is *evented* when the translation unit has any `push_macro` or
+  `pop_macro` of it, in any file, by `#pragma` or `_Pragma`, matched or
+  not. Every read of an evented name by a condition (tested, expanded or
+  left) is a hit, and is not exempt for the condition's own file
+  (`wp180r3_evented_name_read_refused`,
+  `…_tested_left_or_chained_refused`,
+  `…_influences_its_taken_group`, `…_not_exempt_for_own_file`); (e) an owned
   conditional is absent from the dependency's build, so directives under
   an owned taken group are not influenced, as an unconditional owned
   `#include` of a read-only header is not (`skipped-v08`, `skipped-v13`;
-  limit (iv)). A taken group that reads an owned macro and makes no
-  directive influences nothing (`skipped-v08`). When the walk cannot place
+  limit (iv)); (f) a condition's read of the builtin `__COUNTER__`,
+  `__LINE__`, `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__` or
+  `__INCLUDE_LEVEL__` (Kiln's builtin definition, never a spelling) is a
+  hit: `#line` sets the first four (`__BASE_FILE__` by a `#line` in the
+  main file), the inclusion depth the last
+  (`wp180r3_state_builtin_reads_refused`,
+  `wp180r3_line_file_state_reads_refused`, P1c fix round WA-2).
+  `__TIMESTAMP__`, `__DATE__` and `__TIME__` are not hits: no directive
+  sets them, the build's clock and files' times do; (g)
+  **computed inclusions.** If an inclusion directive in a read-only
+  context has a macro-expanded operand (its row has a read) or is
+  malformed, `<order>` is indeterminate with this rule's cause naming
+  the directive: the dependency's build may enter another file
+  (`wp180r3_computed_include_in_ro_context_refused`). The operand is
+  not judged. (h) **guard skips.** A name is *disturbed* when it is
+  evented or an owned or influenced directive ever defined or undefined
+  it. If an inclusion of a read-only file, in any context, is
+  skipped by its guard and the guard macro is disturbed, `<order>` is
+  indeterminate likewise
+  (`wp180r3_guard_skip_of_disturbed_guard_refused`). So too (P1c fix
+  round, WA-1; WP-247) when such an inclusion is not entered because of
+  `#pragma once` or an earlier `#import` of the file (`SkippedOnce`)
+  and the file is *marked*: an inclusion that entered it did so under
+  an influenced group (b), which the dependency's build may not enter
+  (`wp180r3_once_or_import_skip_after_influenced_entry_refused`), or a
+  `#pragma once` of it took effect under an influenced group (Kiln's
+  `PpRecord::onces()`), which the dependency's build may not run: a
+  presence bit per file, with no order. A skip is judged whatever the
+  context of the skipping directive, owned code and forced includes
+  included: the file's state, which read-only text set, decides it
+  (WP-247, ledger row 89; `wp247_row89_once_skip_owned_ctx_or_influenced_pragma_refused`,
+  `wp247_once_and_guard_skip_variants_refused`, clang 0 / 1 each;
+  controls and the named over-refusals `vb2`, `va4`, clang 0 / 0:
+  `wp247_once_and_guard_skip_controls`). Accepted still: a
+  `_Pragma("once")` that Kiln records at the expansion location of its
+  outermost invocation, so that a once written in a macro argument under
+  an influenced conditional is placed before it, and one an owned macro
+  expands to in read-only text is not under influence (row 89, narrowed;
+  `known_limit_wp247_once_record_at_expansion_location`, clang 0 / 1
+  each); a `#pragma once` in a skipped group (limit (ii)); and a
+  `#pragma once` under a taken group a command-line macro governs
+  (limit (iii); `known_limit_wp247_skipped_or_cmdline_pragma_once`).
+  When the walk cannot place its directives in order
+  (below), every guard is disturbed and every such once or import skip
+  is a hit (`wp180r3_mutant_killers_r2_r3_r4`); a `#pragma once` in no
+  known context makes the walk unable to (WP-247). These are decided
+  without positions. A taken group
+  that reads an owned macro and makes no directive influences nothing (`skipped-v08`). When the walk cannot place
   a directive in order (an instance it cannot reach; a `push_macro`,
   `pop_macro` or `#undef` in no known context; a `#define`, `#undef`,
   `push_macro` or `pop_macro` at a macro location whose outermost
@@ -443,46 +551,254 @@ is a **dependency entity** if
   locating each opener (§9.3, §9.4; `ownership_observers.rs::wp180_fr4_*`).
   The digests are unchanged (the empty table's, `tests/inert`); only
   the run's verdict reads the section.
-  Once Kiln records inclusion directives inside
-  skipped groups, a later package narrows both checks to groups that
-  contain one; Kiln WP-3728's narrowing, at a later pin move, also
-  removes the interim over-refusals named in §9.2 (`skipped-t01`,
-  `skipped-t02`). *Limits*:
+  At Kiln pin `fba458ceb`, Kiln WP-3728 (`PpRecord::skipped_inclusions()`)
+  narrows both checks: for a read-only file (`is_ro_file`), rule (2)
+  (`ownership/skipped-group-reads-owned-macro`) refuses only skipped
+  groups that contain a skipped inclusion directive (`#include`,
+  `#include_next`, `#import`, `#embed`), removing the `skipped-t01` and
+  `skipped-t02` over-refusals (a non-read-only file on a read-only chain
+  can hide its own declarations directly without an `#include`, so all its
+  skipped groups remain checked); and for rule (1)
+  (`ownership/skipped-group-in-tainted-file`), a skipped group inside a
+  tainted file refuses only when it holds a skipped inclusion directive,
+  removing the classic non-MI `#ifndef ... #else ... #endif` (`q14`)
+  over-refusal. Slip requires `-fkiln-pp-record=full` (`PpRecordScope::Full`,
+  Kiln WP-3729 / #976) whenever preprocessing recording is enabled, and
+  `Inclusions::from_record` fails closed (`incomplete`) on a narrower
+  `Structure`-scope record or an unplaced skipped inclusion. *Limits*:
   (i) where a skipped file's declarations cannot be known in the
   translation unit that skipped it (for example, a guard macro defined
   before any entry so the file body was never parsed), the walk does
   not parse the file a second time; only the declarations present in
-  the translation unit's AST are read; (ii) **interim over-refusal of
-  the classic non-MI form**: a tainted header guarded by `#ifndef G /
-  #define G / ... / #else / #endif` (`q14`) has a skipped `#else` arm
-  in its first entry and is therefore both `fixed M` and interim
-  indeterminate `<order>` until Kiln records directives inside skipped
-  groups; (iii) **command-line macros and predefines (option (c): counted
-  and noted, not refused)**: a command-line definition (`-D`),
-  command-line undefine (`-U`), or compiler predefine (`<built-in>`) is
-  not owned, so a skipped conditional group in a read-only file or on a
-  read-only chain whose condition (or an earlier branch) reads one is
-  **not refused**; the answer is wrong where the dependency's own build
-  uses different flags (`-DDEP_BUILD`, `-DOWN_H`, `-DDEP_NO_OWN`,
-  `-DDEP_NO_F`, `-U`; `wp180_fr3_command_line_macros_are_a_named_limit`,
+  the translation unit's AST are read; (ii) **residual WP-3728 limits**:
+  a two-step read-only pattern where a skipped group holds a `#define`,
+  `#undef`, `push_macro`, `pop_macro` or `#line` (with no `#include`;
+  `i10`) that controls a later skipped `#include` in a read-only
+  file, or a `#pragma once` that the dependency's build runs and that
+  makes it skip a later inclusion this build enters (`vg_skipped_pragma`,
+  clang 1 / 0; `known_limit_wp247_skipped_or_cmdline_pragma_once`), and a C++20 `import "own.h";` inside a skipped conditional group
+  (not a `#` directive, so WP-3728 does not record it), are not caught by
+  `has_skipped_inc`; (iii) **command-line macros and predefines (option
+  (c): counted and noted; indeterminate where the group holds a skipped
+  inclusion and read a command-line macro; counted where it read only a
+  predefine)**: a command-line definition (`-D`), command-line undefine
+  (`-U`), or compiler predefine (`<built-in>`) is not owned, and the
+  dependency's own build may use different flags (`-DDEP_BUILD`,
+  `-DOWN_H`, `-DDEP_NO_OWN`, `-DDEP_NO_F`, `-U`), so a skipped
+  conditional group in a read-only file or on a read-only chain whose
+  condition (or an earlier branch) reads one may be taken there and
+  bring in owned code. Kiln records the inclusion directives of a
+  skipped group (WP-3728) but not the header a skipped one would name
+  ([KR15](../docs/requests/KR15-skipped-inclusions.md)), so such a group
+  that holds a skipped inclusion directive (`#include`, `#include_next`,
+  `#import`, `#embed`), directly or in a group nested in it
+  (`has_skipped_inc`), and that read a command-line macro as counted
+  below (a `-D` definition, a definition-ending `-U` or a derived macro),
+  with or without a compiler predefine, excluding groups already
+  refused by rule (2), makes `<order>` **indeterminate** with
+  `kiln/skipped-include-rows` (WP-216, operator decision D2 of
+  2026-11-30, narrowed the same day; a pending skipped-group cause, §2.1
+  above; `wp216_limit_iii_only_a_group_with_a_skipped_inclusion`,
+  `wp216_r4_configuration_input_buckets`). Such a group whose only
+  configuration input is a compiler predefine (a definition Kiln records
+  as `DefSource::Predefined`, read directly or through an earlier
+  branch, and no command-line macro) is **not** indeterminate: it is
+  counted in `verify.ownership.predefine_skipped_includes` (§7.2; WP-216
+  round 4, operator option B of 2026-12-01; `wp216_r3_limit_iii_predefines`,
+  `known_limit_wp216_r4_predefine_skipped_include_counted`,
+  `wp216_r4_predefine_skipped_include_counted_not_pending`), a **lower
+  bound** of the shape's effect pending Kiln WP-3865, which gives a
+  skipped inclusion the file it would have found (ledger row 86). The
+  answer is wrong where a build under another standard, compiler,
+  target or flag set enters such a group and its inclusion brings in
+  owned code or code ordering depends on: a predefine a flag binds is
+  counted like any other (`-O` binds `__OPTIMIZE__`, `-fexceptions`
+  `__cpp_exceptions`, `-frtti` `__GXX_RTTI`, `-fPIC` `__PIC__`,
+  `-pthread` `_REENTRANT`, `-m*` the target's feature macros;
+  `wp216_r5_flag_driven_predefines`). When WP-3865 lands, a group whose inclusion finds
+  an owned or ordering-relevant file is indeterminate as above, and one
+  whose inclusion finds no file (`NotFound`, `Unresolved`) is
+  indeterminate unless this section says otherwise
+  (`wp216_r4_predefine_skipped_include_exact`, ignored until then). A
+  test of a name no definition binds is not a predefine read: which
+  names another compiler, target or flag set would predefine is not in
+  the record (under the observer's own `-fno-exceptions` or `-fno-rtti`,
+  `__cpp_exceptions` and `__GXX_RTTI` are unbound, so a group testing
+  them is neither counted nor indeterminate). A predefine read is a
+  direct one: a definition, or an `#undef` of a predefine, made in a
+  group a predefine governs does not carry it
+  (`wp216_r5_undef_of_a_predefine`), so a group that reads such a
+  definition and no command-line macro is neither counted nor
+  indeterminate (an under-count); nor are `__has_include`,
+  `__has_feature` and the like macro reads (`wp216_r4_configuration_input_buckets`).
+  "No command-line macro" is what the record shows: a `-D` that reaches
+  the group only through absence (L1 below: it made this observer skip
+  a `#define` or `#undef` the group reads) is not seen, so a group whose
+  only other input is a predefine is counted as predefine-only where it
+  should be indeterminate (the L1 fail-open, the verdict `main` gives;
+  `known_limit_wp216_r5_l1_absence_counted_as_predefine`). And a `-D`
+  that only repeats a predefine is a command-line read: in C++ on Linux
+  clang and Kiln predefine `_GNU_SOURCE`, and Kiln records
+  `-D_GNU_SOURCE` as `DefSource::CommandLine`, so a flag that changes
+  nothing makes a direct read indeterminate rather than counted, and a
+  read through a definition it governs indeterminate rather than neither
+  (all 143 pending LLVM `lib/Support` observers of WP-216 round 4 are
+  the latter), until Kiln keeps the predefine provenance of an identical
+  redefinition and carries it through definitions (WP-3852, Kiln
+  WP-3963) (`known_limit_wp216_r5_gnu_source_repeats_a_predefine`).
+  Forced includes (`-include`, as CMake's precompiled header is given)
+  are not yet command-line input: Kiln records a `#define` or `#undef`
+  in a forced file as made in that file, so a forced definition that
+  repeats a predefine hides the group from the count (a lower bound
+  again), and a forced `#undef` that decides a group is silent where
+  the same `-U` is indeterminate; the item is Kiln WP-3971, which gives
+  such directives command-line provenance, and Slip does not detect
+  forced includes itself
+  (`known_limit_wp216_r5_forced_include_hides_a_predefine`). A
+  skipped inclusion Kiln could not place in a group makes the record
+  incomplete (`owned/incomplete-inclusions`, above). Any other such
+  group is **not refused**; the answer is wrong where the dependency's
+  own build uses different flags and the group hides declarations itself
+  (`wp180_fr3_command_line_macros_are_a_named_limit`,
   `wp180_limit_iii_x1c_d_counts_and_notes_without_refusal`,
-  `wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes`). To
-  make this exposure visible and measurable on LLVM before narrowing,
-  every such skipped group that read a command-line `-D` definition or
-  `-U` undefine (`DefSource::CommandLine`, excluding compiler predefines
-  and excluding groups already refused by rule (2)) is counted in
-  `verify.ownership.cmdline_skipped_groups` (§7.2, emitted when non-zero
-  on each `ok` verify shard under non-empty rules and summed in the
-  report) and recorded in section 47 (`cmdline_skipped`,
-  `spec/model.md` §8) for deterministic per-site notes (§9.4,
-  `spec/edits.md` §10.5) without changing the verdict; a later package
-  will replace this interim visibility with a token-level content check
-  of the skipped group via Kiln WP-3728. An owned `#undef`, `#define` or
-  `pop_macro` of a command-line macro is already refused (c); (iv) **a
+  `wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes`). WA-1
+  of WP-216's review, a `-D` that reaches an inclusion's condition
+  through a `#define` made in a group it governs (`#ifdef CMD_A` /
+  `#define DEP_NO_OWN 1` / `#endif` / `#ifndef DEP_NO_OWN` / `#include
+  "../own/own.h"` / `#endif` under `-DCMD_A`, and `USE_OWN` defined 0
+  and 1 in the two branches), is a derived read below (`SF-F1`), so it
+  is indeterminate (`wp216_r3_wa1_derived_definition_is_indeterminate`).
+  Each under-count below (L1–L6) of a group that holds a skipped
+  inclusion is also a group this rule misses, and there the answer fails
+  open. To make this exposure visible and measurable on LLVM before narrowing,
+  every such skipped group that read a command-line `-D` definition, a
+  command-line `-U` undefine that ended a definition
+  (`DefSource::CommandLine` with `ended.is_some()`, excluding compiler
+  predefines, plain `-U` of an undefined name (`f11`), and groups already
+  refused by rule (2)), or a **derived** macro whose `#define` or
+  `#undef` ran inside an open taken group in a
+  read-only context whose `acc_cmdline` is non-empty (propagating through
+  entered inclusions just as `infl` propagates influence, recording the
+  inherited root command-line macro names; `SF-F1`, `f01`, `f01b`) is
+  counted in `verify.ownership.cmdline_skipped_groups` (§7.2, emitted
+  when non-zero on each `ok` verify shard under non-empty rules and
+  summed in the report) and recorded in section 47 (`cmdline_skipped`,
+  `spec/model.md` §8) for deterministic per-site notes and a top-20
+  per-root-macro breakdown (§9.4, `spec/edits.md` §10.5; `N-g1`); the
+  count itself does not change the verdict (the inclusion rule above
+  does); a later package will narrow it with a token-level content check
+  of the skipped group
+  ([KR15](../docs/requests/KR15-skipped-inclusions.md)). Compiler
+  predefines and command-line flags other than `-D` (and
+  definition-ending `-U`) are excluded from the count by definition.
+  *The count's contract* (design 180r §4; `N-F1`, `WA-g2`, `MF-g1`,
+  `SF-h1`; design 180r2): the count is informational and per observer;
+  it is a lower bound, and the classes below are the known ways it is
+  off; a zero count never proves independence from flags, and a group refused by rule (2) is never counted.
+  **Over-counts** (the count may exceed the truth): (U1) short-circuited
+  operands (`#if 0 && CMD_X`, `f10`), because macro expansion precedes
+  evaluation; (U2), (U3) left the count with design 180r3 (a group
+  whose condition reads an evented name is refused by rule (2) (d), not
+  counted: `h07`); (U4) a `__COUNTER__` or `__LINE__`
+  read whose value is the same either way; (U5) the per-macro breakdown
+  credits each macro of a site's union with the site's whole count, so
+  the per-macro figures can sum to more than the total (`h14`, `N-h1`,
+  `ownership.rs::wp180_by_macro_credits_site_union`). **Under-counts**
+  (the count may fall short): (L1) absence: a `#define`, `#undef`,
+  `push_macro`, `pop_macro` or `#include` inside a group this observer
+  **skipped** that depended on a `-D` macro (`#ifdef A` / `#define X 1`
+  / `#endif` without `-DA`; `h04`, `g03n`, `g03a`), because Kiln records
+  no macro directives in skipped groups (WP-3728 records only the
+  inclusion family), until a token-level content check of skipped groups
+  (the same absence makes a group whose only other input is a predefine
+  count in `verify.ownership.predefine_skipped_includes`, above);
+  (L2) a computed inclusion whose header name comes from a `-D` macro
+  (`#include CFG`, and `#include_next`/`#import` alike; `g10`,
+  `WA-g2`), because the stream records no reads for inclusion operands
+  at this pin (Kiln WP-3828 records them; `#if !__has_include(CFG)` is a
+  conditional read and is counted); (L3) `#line` (`#line 100` under
+  `#ifdef A`, `#line LN`; `h09`, `h09b`), until Kiln WP-3893, also a rule (2) limit, (f); (L4)
+  macros the dependency's build defines and this observer's command line
+  does not mention at all; (L5) predefines and flags other than `-D` and
+  definition-ending `-U`, by definition (a predefine-only group that holds
+  a skipped inclusion is counted in
+  `verify.ownership.predefine_skipped_includes` instead); (L6) a `-D` macro whose
+  replacement in the dependency's build would run a stack event or
+  `__COUNTER__`, or name another macro in a pragma operand (`k1`–`k4`);
+  (L7) a group rule (2) does not judge (no inclusion in it) whose
+  condition reads an evented name or a state builtin: it is neither
+  refused nor counted, its provenance having come only through the
+  stack model design 180r3 removed (case 8 of
+  `wp180_limit_iii_cmdline_skipped_variants`, the two-names cases of
+  `wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1`); accepted, as ruled at
+  the P1c review: the count is an estimate whose under-counts are named,
+  and the verdict does not move (review P1c `l7_define`, `l7_guard`,
+  `l7_hasinc`, `l7_nested`: limit (ii), accepted before and after;
+  `wp180r3_l7_unjudged_evented_groups_limit_ii`). A group whose condition
+  reads an evented name is refused by (d), not counted, when judged
+  (`h01`–`h03b`, `g06a`, `g06c`, `h05`–`h05f`, `r07`, `k1`, `k3`, `k4`;
+  `wp180r_limit_iii_stack_provenance_by_matched_push`,
+  `wp180_limit_iii_pragma_operator_shift_from_cmdline_macro`,
+  `wp180r3_interim_over_refusals`); the named bounds are pinned by
+  `wp180_limit_iii_named_bounds_line_counter_balanced_shift`. *Nesting
+  rule* (`N-F3`): a conditional directive nested inside a skipped group
+  (`CondOutcome::Dead`) is not evaluated and not counted separately (the
+  enclosing skipped group covers it once); a conditional nested inside a
+  taken group is judged on its own (and its earlier sibling branches')
+  reads — including any command-line provenance inherited by directives
+  inside the enclosing taken group — and not merely by syntactic nesting;
+  each skipped sibling branch (`NotTaken` or `NotEvaluated`) of a
+  conditional whose condition or an earlier branch read a command-line or
+  derived macro is counted as one skipped group. An owned `#undef` or
+  `#define` that changes a command-line macro's binding is already
+  refused by rule (2) (c), and an owned `push_macro`/`#undef`/`pop_macro`
+  (or `push_macro`/`#define`/`pop_macro`) pair that restores a `-D` macro
+  makes the name evented, so a judged read of it is refused by (d)
+  (`N-F2`). **Command-line once and guard skips** (WP-247 fix round 1):
+  a guard or once skip (`SkippedGuard`, `SkippedOnce`, any context) of a
+  read-only file whose inclusion row's Kiln provenance
+  (`Inclusion::provenance`) has `CMDLINE` is counted in
+  `verify.ownership.cmdline_once_guard_skips` (§7.2), not refused and
+  not indeterminate (a CMake precompiled header is a forced include, so
+  indeterminate would refuse every unit that has one): a skip inherits
+  the provenance of the guard definition or the `#pragma once`/`#import`
+  that marked the file (Kiln WP-3963/3971), so a `#pragma once` under a
+  taken group a command-line macro governs (`#if defined(CMD_ONCE)`
+  built `-DCMD_ONCE`, `vc3`), a guard defined only under `#ifdef CMD_G`
+  (`vc5`), a `-D` with a value, a `-U` (of a `-D` or of a predefine), an
+  `#elif` chain, a macro read-only code derives from a `-D`, and a
+  forced include (`-include`) that enters the file first or defines what
+  its once reads are each counted once per skip (clang 0 / 1 each;
+  `wp247_r1_cmdline_once_guard_skips_counted`). The count reads the
+  inclusion rows' provenance, not only `cond_provenance`; WP-242
+  (configuration provenance) reads inclusion-row provenance too. Not
+  counted: a skip of an owned file, a skip whose guard or once no
+  command-line input decided (an unrelated `-D`), the row rule (2)
+  refused with, and a skip a predefine alone decided (`PREDEFINE`
+  provenance, `#if defined(__OPTIMIZE__)` built `-O2`, clang 0 / 1:
+  neither counted nor refused,
+  `known_limit_wp247_r1_predefine_decided_once_not_counted`). Over-counts:
+  a skip whose flag the dependency's build passes too (Slip sees one
+  build), the skip of a forced include's own line after an earlier
+  entry, and a guard skip whose definition a forced `#undef` made
+  `CMDLINE` though nothing differs (a forced `pch.h` enters `g.h` and
+  `#undef`s `G_H`, `dep.h` includes `g.h` twice: `f7`, clang 1 / 1,
+  counted 1). Skips made from owned code are counted as any (`k1`, `k2`).
+  A guard macro defined on the command line is counted as skipped
+  groups: the file is never entered, so no skip row exists, and its
+  skipped `#ifndef` groups are (`vc1`,
+  `wp247_once_and_guard_skip_controls`); (iv) **a
   read-only definition is taken as present in the dependency's build
   wherever it is made**: a read-only header that owned code includes,
   conditionally or not, is taken as the dependency's build includes it
-  (e); (v) **header units**: a header unit's locations do not chain back
+  (e); the same direction covers an owned `#undef` of a read-only guard
+  (`r2a`; under an owned `#if`, `r2d`; before an owned inclusion, `r2c`),
+  a read-only forced include that `#undef`s a read-only guard (`-include
+  dep/pch.h`, which enters `g.h` and then `#undef G_H`, before `dep.h`
+  includes `g.h`: `f1`) and a taken read-only group reading an owned
+  macro (`r2f`): clang 1 / 0 each, more read-only text here than there,
+  accepted
+  (`known_limit_wp247_r1_owned_undef_of_read_only_guard`); (v) **header units**: a header unit's locations do not chain back
   to its import site, so an owned header that a read-only header unit
   includes is not tainted by it; every translation unit that imports a
   header unit is indeterminate (`<order>`, `UnitInfo/imports`), which
@@ -491,7 +807,34 @@ is a **dependency entity** if
   header-unit import without a built module file (its row is
   `Entered`, `is_header_import`) produces no `IncContext::Imported`
   conditional, so that path of the checks is
-  tested only synthetically. The dependency was compiled against what it
+  tested only synthetically; (vi) **events only the dependency's build
+  runs**, under F1: closed by (d), (f), (g), (h) at the price of these
+  over-refusals, until the rule moves onto Kiln's shadow preprocess
+  (design 180r2, P3): every judged read of an evented name (`r03`, `o2`,
+  `h01`–`h03b`, `g06a`, `g06c`, `h07`, `i15`, `k1`–`k4`); every judged
+  read of `__COUNTER__`, `__LINE__`, `__FILE__`, `__FILE_NAME__`,
+  `__BASE_FILE__`, `__INCLUDE_LEVEL__` (`c3`, `h08`, `i05`, `i17`); every
+  translation unit that reaches a computed inclusion in read-only text,
+  whatever its outcome (`k_r3_once`, `k_r3_guard`); every guard skip of a
+  disturbed guard, and every once or import skip of a file an influenced
+  inclusion entered (`wp180r3_interim_over_refusals`); a state builtin
+  read in an owned header's own guard, not exempt for its own file
+  (`k_r2`, clang 0 / 0); every guard and once skip of a stream the walk
+  cannot order (`k_r4`). **Known wrong answers that
+  remain** (`wp180r3_f1_residuals_accepted`): a push and its pop both
+  hidden in owned macros (`j1`); a `push_macro`/`pop_macro` pair whose
+  operand an owned macro chose, naming a macro with no other stack
+  event (`J1B`); an owned macro that the dependency's build binds to
+  `_Pragma("once")` in a file included twice (`D`), and the other way
+  round, an owned macro that is `_Pragma("once")` here and empty there
+  (`vh`); a `_Pragma("once")` in a macro argument under an owned group
+  (`vj`). `vh` and `vj` are Kiln's record: `PpRecord::onces()` gives the
+  expansion location (ledger row 89;
+  `known_limit_wp247_once_record_at_expansion_location`). A `#pragma
+  once` in a skipped group (`vg`) is limit (ii); command-line once and
+  guard skips (`vc3`, `vc5`) are counted under limit (iii). Clang 19
+  proofs: `refs/archive/design-180r3`. The
+  dependency was compiled against what it
   includes, so its binary bakes in the types, typedefs, exception types
   and RTTI of an owned header it includes: moving them breaks it
   (`tests/rules/owned/dependency-built-against-owned-*`,
@@ -564,9 +907,14 @@ came from, and nothing about the rest:
   owned opening that adds `[[deprecated]]`, or a dependency's `inline`
   that the pre-image's namespace did not have, is a difference
   (`views/deprecated-owned-opening`, `deprecated-dependency-opening`,
-  `inline-reopened-plain`); so is an attribute that applies to its own
-  opening only (`visibility`), which fails closed
-  (`views/visibility-owned-opening`). **A view of a namespace exists iff
+  `inline-reopened-plain`). An attribute that applies to the
+  declarations of its own opening only (`visibility`,
+  `type_visibility`) is not the namespace's: each such declaration's
+  unit holds it, so a split that keeps it for each declaration is equal
+  and one that changes it is a difference of those declarations
+  (`spec/digest-kinds.md` §10.1, "A namespace"; WP-261;
+  `views/visibility-owned-opening`, `visibility-readonly-opening`,
+  `visibility-swapped-openings`). **A view of a namespace exists iff
   a member of that view exists in it**, where a member is (a) an
   entity whose semantic parent is the namespace, declared by the source
   or made by the compiler (an entity with C language linkage counts in
@@ -676,19 +1024,27 @@ skipped conditional groups, what each condition read in the observer's
 translation unit; they do not cover what the observer's translation
 unit cannot show. That is every named limit of §2.1 and §9.2: (i) a
 skipped file's declarations that are absent from the translation
-unit's AST; (ii) the classic non-MI `#ifndef … #else … #endif` form,
-over-refused; (iii) a condition that reads a macro defined, or left
+unit's AST; (ii) residual WP-3728 limits (two-step skipped `#define` →
+later skipped `#include` in a read-only file, and C++20 `import` inside
+a skipped group; `q14`, `skipped-t01`, and `skipped-t02` are now
+determinate); (iii) a condition that reads a macro defined, or left
 undefined, by any build's command line or predefines (`-DDEP_BUILD` of
-the dependency's build, `-D` / `-U` of the observer's), not refused and
-wrong where the builds differ (observer-side `-D`/`-U` hits are counted
-in `verify.ownership.cmdline_skipped_groups` and noted per site via
-section 47 under option (c), to be measured on LLVM and narrowed later
-by Kiln WP-3728's token-level content check); (iv) a read-only definition taken as
-present in the dependency's build wherever it is made; (v) header
-units, kept safe only by `UnitInfo/imports`; the interim
-over-refusals `skipped-t01` and `skipped-t02` until Kiln WP-3728's
-narrowing; and the accepted over-refusals `skipped-d04` and
-`skipped-d04c` (§9.2 (f)).
+the dependency's build, `-D` / `-U` of the observer's): an
+observer-side `-D`/`-U` hit whose skipped group holds a skipped
+inclusion directive (directly or in a nested group) is indeterminate
+(`kiln/skipped-include-rows`, WP-216), and a predefine-only one is
+counted in `verify.ownership.predefine_skipped_includes`, a lower bound
+until Kiln WP-3865 (WP-216 round 4, ledger row 86); every `-D`/`-U`
+hit, derived ones included, is counted in
+`verify.ownership.cmdline_skipped_groups` and noted per site via
+section 47; a hit without a skipped inclusion is not refused; a `-D`
+that reaches an inclusion's condition through a definition made in a
+group it governs is a derived hit (WA-1); and the count's under-counts
+(§2.1 (iii), L1–L6), among them a predefine that acts through such a
+definition, are not seen and are wrong where the builds differ; (iv) a read-only
+definition taken as present in the dependency's build wherever it is made; (v) header
+units, kept safe only by `UnitInfo/imports`; and the accepted
+over-refusals `skipped-d04` and `skipped-d04c` (§9.2 (f)).
 
 - **A dependency header no observer includes (S15).** The dependency
   declares the entity only in a header that **no** observer of the run
@@ -934,8 +1290,51 @@ moves a key away from the pre-image's (a finding):
   owned entity keyed under a listed namespace (at any depth) is existing,
   and a listed namespace holds in the unmapped view even when empty, as a
   read-only opening does.
+- **Pre-existing empty owned namespace openings (`Declared.existing_openings`,
+  WP-223).** An empty owned namespace that already existed as a rule's
+  target in file `F` (`namespace acme {}` under `relocate legacy => ::
+  acme`) cannot be listed whole in `Declared.existing` (doing so would
+  set `listed(acme)` and make moved members of `acme` existing, opening
+  Attack B1a). Instead, `enumerate` records `(U(ns), F)` in
+  `Declared.existing_openings` (DECL v6, `rules_id` v5) whenever a
+  `Members` space (excluding `members`-overridden produced spaces) has an
+  owned opening in `F`, holds no wide or local candidate in `F`'s
+  `OwnedList`, and has no descendant space in `F` that already covers it.
+  **Presence-only, per-observer pre-image semantics (WP-223 FR1 WA1):**
+  an entry `(U(n), F)` in `Declared.existing_openings` applies to an
+  observer **only if that observer's own pre-image has an owned opening
+  of `n` in `F`** (read from section 43 `owned_lists` of that observer's
+  pre shard, the map shard of round `pre` of §5.2 step 0: round 0 for
+  `slip verify`, the run's own round in a transform's run; under
+  matching `Ownership` and complete lists, and only from a space with
+  `opened` set: a space listed for `F` only because a candidate keyed
+  under it, or a nested namespace, lies in `F` is no opening; when
+  absent, mismatched, or incomplete, no entry applies to that observer;
+  a list blob that cannot be read or decoded fails the job, §5.2).
+  These entries are the observer's **active subset**. It never matches
+  post-image openings alone. When an entry `(U(n), F)`
+  is active for an observer and the post-image has an owned opening
+  (`in_owned_file`) of `n` in `F`, `ns_table` Pass 1 sets `stays = true`
+  and `holds[0] = true` for `n` (as an empty read-only opening does,
+  without affecting `owned`). It **never** sets `listed(n)` and
+  **never** makes any non-namespace entity existing. If the probe `U(n)`
+  aborts, its cause feeds `stays_cause` and `holds0_cause` (failing
+  closed, WP-144 MF1). **`slip declare` writes `existing_openings` only
+  from `enumerate`** (`slip declare` rejects hand-written
+  `existing_opening` / `existing_openings` lines); **any value in a
+  `DECL` v6 container is sound (inert or fail-closed)** because the
+  verify job intersects `existing_openings` with each observer's own
+  pre-image owned openings and entries are strictly presence-only.
+  **Known over-rejection (WP-223 FR2):** the post-image must open `n` in
+  `F` itself, so an empty opening moved to another file (`namespace acme
+  {}` deleted from `f.h`, the moved block opening `acme` in `g.h`) is
+  `removed acme` though both images are the same program. It is on the
+  safe side and kept (`slip_cli` `enumerate`
+  `wp223_post_must_open_n_in_f`).
 - **A namespace's own view.** A namespace **stays** if it is listed,
-  holds an existing member, or holds a nested namespace that stays. An
+  has a matching pre-existing owned opening in this observer's active
+  subset of `Declared.existing_openings`, holds an existing member, or
+  holds a nested namespace that stays. An
   owned namespace that stays takes the unmapped (dependency) view as its
   own unit (so untouched `using namespace acme;` and `namespace A = acme;`
   verify even when no dependency opens `acme`, and a namespace whose
@@ -946,15 +1345,23 @@ moves a key away from the pre-image's (a finding):
 - **Enclosing-namespace rows follow the entity's view** (WP-209). Any
   row of a unit's stream that writes an enclosing namespace scope
   (`ColdDeclData::lexical_ctx`, for an out-of-line definition written
-  inside a namespace opening) writes that namespace in the same view —
+  inside a namespace opening) writes that namespace — outside probe
+  writing (`probe == 0`) and numbering mode — in the same view —
   mapped or unmapped — as the entity's semantic parent chain uses for
-  its enclosing namespaces (`Walk::key_namespace_view`), never in the
-  namespace's own view. When a moved class defines a member inside an
+  its enclosing namespaces (`Walk::key_namespace_view`; for an entity
+  with C language linkage, §3.4's C-linkage membership view for that
+  declaration: mapped iff the declaration is in an owned file and its
+  semantic enclosing namespace is not listed whole), rather than in the
+  namespace's own view (if no anchor exists — unreachable for valid C++
+  — debug builds assert and the row marks the unit indeterminate with
+  `Unaccounted("lexical-ctx/no-view")`, failing closed). When a moved
+  class defines a member inside an
   opening of a staying namespace (`acme` holding an existing entity),
   `lexical_ctx` writes the mapped view (`legacy`), matching the
   pre-image; when an existing or dependency class does, it writes the
   unmapped view (`acme`); any real lexical change (moving to file scope,
-  to another opening, or into an unmoved namespace) still differs.
+  to another namespace's opening, or into an unmoved namespace) still
+  differs.
 - **Who may write stays `owned`.** `mapped(e) := owned(e) && !existing(e)`
   governs rule 1, rule 2, `ns_table`'s member view, and R1's `route`.
   Everything about who may write (`decide_owned`, `only_by_inclusion`,
@@ -1018,7 +1425,13 @@ moves a key away from the pre-image's (a finding):
    members stay, so it leaves the produced space unlisted by default (fails
    closed). List staying members by hand with `existing`, or opt in for the
    space with an explicit `members <namespace>` line (and `unlisted` for
-   its moving members), together with `kept` (§2.3).
+   its moving members), together with `kept` (§2.3). Opting in an enclosing
+   produced space (`members acme`) does not opt in a nested unnamed
+   namespace (descendants stay in the produced scope); its staying members
+   must either be listed by hand with `existing` and `kept`, or the unnamed
+   namespace itself opted in via
+   `members <namespace>::(anonymous namespace)` (its display name) and
+   `kept`, otherwise they fail closed.
 
 A pre-existing entity that a rule would capture is caught by the same
 comparison: if the pre-image already had an entity with the key a rule
@@ -1059,6 +1472,34 @@ names in the two images. It is outside the trusted base: what it produces
 is the data of §2, which the report prints, and a wrong rule cannot make
 two different programs compare equal (§2.1).
 
+**Two claims, kept apart** (WP-220 fix round 2). C1, verification: the
+post-image is the pre-image modulo `Declared`. It is the trusted base's
+(`slip_digest`, `slip_verify`, the `Declared` reader), and every entry of
+`Declared` is checked exactly, or the run is not verified: a `kept` key
+included (§9.2 "Every kept key is proved"). C2, conformance: `Declared`
+says what the policy says (each `stay` target bound to pre-image keys in
+`kept`). C2 is `slip declare`'s and its writers', outside the trusted
+base; its refusals below are early, friendlier copies of checks the
+trusted base makes anyway. `slip declare` resolves no C++ names: a line
+binds a unit by byte equality with its display name, or by unit id
+(`@<hex>`, `spec/model.md` §3.1). A writer binds a policy's `stay` target
+to unit ids with `slip units --name` over the pre-images (`spec/exec.md`
+§8.9: the fold's designator index, `spec/migrate.md` §7), else to the
+units whose display name is byte-equal to the whole target; resolving
+the targets no designator binds is a Kiln query (KQ2, "designated
+members"). A writer that cannot bind a `stay` target reports it as a
+rejection, never drops it.
+
+A namespace-scope using-declarator has a designator (`spec/migrate.md`
+§2.2, `how = using_decl`): the namespace that holds it and the name it
+introduces, from Kiln's record of the using-declaration. `stay legacy::g`
+over `using dep::g; int g(int);` in `legacy` binds both units, and keeps
+the using-declaration where it is; each declarator of `using dep::f,
+dep::g;` is its own unit, bound by its own name. A using-directive, `using
+enum` (and the enumerators it brings), a shadow and a using-declaration at
+class or block scope have none: `stay legacy::Red` with `Red` only
+through `using enum` binds nothing (`unbound no_unit`).
+
 **The text.** UTF-8; a byte order mark at its start is skipped. A line that is empty, or blank, or whose first
 character after blanks is `#`, is ignored. Every other line is one of
 
@@ -1068,6 +1509,8 @@ changed  <entity>
 created  <entity>
 removed  <entity>
 kept     <entity>
+stayer   <entity>
+placed   <entity>
 existing <entity>
 enumerate
 members  <entity>
@@ -1076,11 +1519,40 @@ unlisted <entity>
 
 - The first word is the keyword; blanks (spaces and tabs) separate it from
   the rest, and the rest is trimmed of blanks at both ends.
-- `<entity>` is `[<kind>] <text>` or `<text>`. `<text>` is taken literally:
-  it is a unit's name as §6 `name` renders it (`ns::f(int, char *)`). The
+- `<entity>` is `[<kind>] <text>`, `<text>` or `@<hex>`. `<text>` is
+  taken literally: it is a unit's name as §6 `name` renders it
+  (`ns::f(int, char *)`); no splitting, no normalising, no "contains". The
   optional `[<kind>]` is the name of a key kind (`digest-kinds.md` §3.1:
   `[function]`, `[using_declaration]`), for a name that units of two kinds
-  share.
+  share. `@<hex>` (WP-220 fix round 2; design 224r §2) is 16 to 64
+  lowercase hex digits and takes no kind: it names the one **unit id**
+  (`spec/model.md` §3.1) of the line's set of records that starts with
+  them, through `slip_model::unit_ref::resolve`. A record's unit id is
+  `Record::unit_id`, from the function the fold's unit keys take theirs
+  from (`slip_digest::query::unit_id_of`): a program-wide record's is its
+  `KeyId`; a TU-local record's (internal linkage or in an unnamed
+  namespace, a using-declaration in one included; a local record of
+  WP-144 that is neither, such as a using-declaration elsewhere, is named
+  by its `KeyId`) is `local_unit_key(KeyId, f)`, `f` the file of its first
+  declaration in its translation unit; and the line then binds the record
+  (its `KeyId`) as a name would. **A stated limit** (review of P-b,
+  finding 5): the line carries the `KeyId`, so the TU-local units of one
+  `KeyId` in different files are not kept apart: `@` of one keeps them
+  all, and an image that keeps one and moves another is rejected, the
+  right pairing too. It fails closed
+  (`known_limit_tu_local_at_split_across_files_rejected`). None: `NoUnit`, and
+  when the digits start the raw `KeyId` of TU-local records the message
+  lists their unit ids and files (a raw `KeyId` of a TU-local unit never
+  binds); two or more:
+  `Ambiguous`, listing the full 64-digit unit ids. It names what display
+  names cannot (two units of one name, one kind and two keys) and spares a
+  writer that holds keys the round trip through names. The test harness
+  passes a policy's `stay @<hex>` here as written (`Binding::Id`): this is
+  the fold's resolver (`unit_ref::resolve`) over another set, every
+  pre-image record (part, derived and dependency units included) where the
+  fold's `@` sees owned ownership entities only. So a part or derived
+  unit's id can bind here and be `PolicyNamesNothing` in the fold; the
+  planner then refuses first, and it fails closed (re-check b of P-b, N-1).
 - For `relocate`, the rest is split at its first ` => `. The right side is
   split at its last `::`; what follows, trimmed, is `<name>`: an identifier
   (`[A-Za-z_][A-Za-z0-9_]*`), or `=` for "the name it has". What precedes,
@@ -1101,8 +1573,108 @@ the one `KeyId` that every unit of that name (and kind, if given) has.
 |---|---|---|
 | `relocate`, its `<entity>` | the pre-images | none |
 | `relocate`, a non-empty `<parent>` | the post-images | none |
-| `changed`, `removed`, `existing`, `members`, `unlisted` | the pre-images | none |
-| `created`, `kept` | the post-images | the rules (and `existing` lists, after `enumerate`) this file gives |
+| `changed`, `removed`, `kept`, `stayer`, `existing`, `members`, `unlisted` | the pre-images | none |
+| `created`, `placed` | the post-images | the rules (and `existing` lists, after `enumerate`) this file gives |
+
+**`kept` and `placed`** (WP-220 fix round 2; design
+`spec/landed/verify/WP-220.md`). The two claims one keyword used to carry
+have a line each, and nothing falls through from one image to the other:
+
+- `kept K` names a **pre-image** entity that stays where it is: in every
+  observer no entity reaches `K` through a rule, and an entity that has
+  `K` has it as its own, unmapped key (it may live in a namespace a rule
+  says the owned members left: the `direct` exemption of §9.2). Resolved
+  in the pre-images with no rules, like `removed` (under the rules, a
+  chained rule would map a pre-image `acme::y` onto `legacy::y`). A stayer
+  the edit moved binds here, and verify finds it stale (`via`, §9.2): a
+  finding, not a refusal. A name no pre-image unit has is `NoUnit`; when a
+  post-image unit has it, the message says "write `placed` if the edit
+  adds it".
+- `placed K` names a **post-image** entity that lives, on purpose, in the
+  namespace a rule leaves (a compatibility declaration): resolved as
+  `created` is, its key written in `created` (it may be absent from a
+  pre-image) and in `kept` (verify proves it `held` somewhere, never
+  `via`). An entity created in the old namespace needs `placed`; `created`
+  is not a `direct` exemption.
+
+A stayer the edit only respells (a using-declaration whose qualifier is
+requalified, and its shadows) keeps its pre-image key under the rules and
+is `kept` or `stayer`, not `placed` (WP-220 fix round 4).
+
+Refused (`Refused` unless stated), each with its own message, at the
+line: a `kept` or `placed` unit **not fit** to be kept (a namespace: "a
+namespace is not kept: name its members"; a key whose parent is not a
+namespace or the root, such as a class member, an enumerator, a
+specialisation or friend keyed under its template or class: "it follows
+its class or template"; C language linkage or a builtin: "its key holds
+no namespace"; a parent with no record: fail closed); a key both `kept`
+(or `placed`) and `removed`; a key a rule of the file produces
+(`H(to_parent, kind, to_name, disc)`: the entity a `relocate` line moves,
+or the namespace a namespace rule leaves); `kept` or `placed` in a file
+with no rule. A key both `placed` and `created`, or both `kept` and
+`placed`, is `Duplicate`. The `Declared` reader refuses the same lists
+(§2 row 3a), so these are early copies of the trusted base's checks.
+(`crates/slip_cli/tests/declare.rs`, `wp220_kept_refusals`,
+`wp220_placed`, `wp220_entity_by_key_prefix`;
+`crates/slip_cli/tests/verify_wrong_images.rs`, the `wp220_kept_*`
+fixtures.)
+
+**`stayer`, and what covers a stayer** (WP-220 fix round 4; design
+220r2). `stayer K` names a pre-image unit a plan says stays. It is the
+line a writer that holds a stay set uses (the verify harness,
+`crates/slip_refactor/tests/common/verify_cli.rs` `stayer_lines`; `slip
+migrate` §12.1), and such a writer writes one per key of the set, as it
+is: it decides nothing about a key. `slip declare` resolves the line in
+the pre-images with no rules and writes the key's **cover** into
+`Declared.kept`:
+
+- a key whose parent is a namespace or the root: the key;
+- a key that follows an owner (a specialisation keyed under its template,
+  a member, an enumerator or a hidden friend keyed under its class, an
+  entity keyed under a function): the nearest unit of its parent chain
+  whose own parent is a namespace or the root. A unit keyed under an owner
+  cannot leave the owner's namespace (clang 19: "function template
+  specialization of 'f' not in a namespace enclosing 'legacy'"), and
+  removing it is a finding, so the owner's key, proved by §9.2, covers it;
+- any other key (a namespace, C language linkage or a builtin on the
+  chain, a chain with a link that has no record or that does not end
+  within the records' count): the key itself. §9.2 finds it `unfit` and
+  the run is not verified.
+
+So every stayer is proved by its own key, proved by its owner's, or the
+run is rejected; no stayer is without a key in `Declared.kept`. `slip
+declare` checks this before it writes the container: a stayer whose
+cover is not in `Declared.kept` is an error of the command (`slip:
+declare: stayer <key16> is covered by no kept key`, status 2, no
+container). A `stayer` line is refused only as `NoUnit`, `Ambiguous`,
+`Fallback`, `Duplicate` (its cover is also `placed`), or `Refused` where
+the reader would refuse the container (its cover is produced by a rule or
+is also `removed`; the file has no rule). It is not refused for its kind.
+Two stayers of one cover, or a stayer beside a `kept` of that key, are
+one entry. Standard output has, per line, `stayer <key16> [<kind>]
+<name> pre => <cover16> <own|owner|unfit>`. (`crates/slip_cli/tests/declare.rs`,
+`stayer_cover_*`, `stayer_refusals`, `stayer_uncovered_is_refused`;
+`crates/slip_cli/tests/verify_wrong_images.rs`, the `unobserved_owner_*`
+and `unobserved_c_linkage_stayer_*` fixtures.)
+
+**C language linkage.** A C-linkage entity is a member of every namespace
+one of its declarations is in ([dcl.link]), and qualified lookup finds it
+only there ([namespace.qual]); its key holds no namespace, so one key
+cannot say where its declarations are. A C-linkage stayer is therefore
+`unfit` and the run is not verified, until the walk counts its
+declarations one by one (§8).
+
+**Binding a policy `stay` target** is C2's and needs a Kiln query (KQ2,
+"designated members"). Until then the harness's binder is fix-up (ledger
+row 83): a target binds the pre-image units whose display name it is (or
+is, before the parameter list, when it has none), and a target with no
+parameter list then claims every pre-image unit whose `Key` name is that
+of a unit it binds, whatever its parent, each as a `stayer` line. That set
+contains whatever the target designates (overloads, an inline namespace's
+members, a block-scope `extern`, a hidden friend, a using-declaration and
+its shadows); a claimed unit the edit moved is stale (§9.2), and one that
+stays is held. A target that binds no unit is a rejection (`unbound
+no_unit`), never dropped.
 
 **The `existing` line** (WP-144). Names an owned entity or whole named
 namespace that was already in a target namespace before the edit (§2.1,
@@ -1127,7 +1699,8 @@ accepted, because the rule still applies to that entity and the
 namespace's remaining members are existing), an unnamed namespace, a
 non-namespace entity whose key's parent is not a namespace (a class
 member, an enumerator, a global-scope entity, a C-linkage entity, or a
-builtin: the walk never asks `existing` about them), an entity that is
+builtin: the walk never asks `existing` about them) or has no pre-image
+record (such as a function-local static union's implicit constructor), an entity that is
 local in some pre-images and program-wide in others, a local entity with a
 declaration in no file (or a non-canonical path), and any `existing` line
 in a file without a namespace rule (`existing without a namespace rule`)
@@ -1143,7 +1716,7 @@ Line order between `existing` and `relocate` does not matter.
   `Declared.existing_local` from the plan's round-0 map shards
   (`spec/exec.md` §8.8, `slip_reduce::existing`) and unions them with any
   explicit `existing` lines in normal form (dropping entries covered by a
-  whole-namespace entry) **before** resolving `created` and `kept` in
+  whole-namespace entry) **before** resolving `created` and `placed` in
   post-images. A space whose own key a rule produces (`(to_parent, kind,
   to_name, disc)`), and every space and entity beneath it, is not listed by
   `enumerate` (chained and flattening namespace rules) — **except** a
@@ -1159,12 +1732,16 @@ Line order between `existing` and `relocate` does not matter.
   with `kept`.
 - `members <entity>` names a namespace (resolved in the pre-images with no
   rules) that `enumerate` must not list whole (W5), enumerating its members
-  instead. On a produced space (or a space beneath one), an explicit
+  instead. In a produced space's scope (a produced space or a descendant
+  whose scope has not been reset at a matched target), an explicit
   `members <entity>` line overrides `Produced` for that space alone (its
-  descendants stay produced), enumerates its own non-produced, non-unlisted
-  members, and is reported both in `--existing-list` and on standard output
-  (`members <key, 16 hex> <name> <entries>`, `spec/exec.md` §8.8); the
-  implicit parent expansion of a non-namespace `unlisted` entity never
+  descendants stay in the produced scope), enumerates its own non-produced,
+  non-unlisted members, and is reported both in `--existing-list` and on
+  standard output (`members <key, 16 hex> <name> <entries>`, printing `0`
+  entries when the space is not moved, is `unlisted`, or is a moved
+  overridden space whose members are all produced or `unlisted` (or has no
+  direct members), `spec/exec.md` §8.8);
+  the implicit parent expansion of a non-namespace `unlisted` entity never
   overrides `Produced`. Without `enumerate` it is `Syntax` (`members
   without enumerate`); naming a non-namespace, or a namespace listed whole
   by (or beneath) an explicit `existing` namespace, is `Refused`; a second
@@ -1176,8 +1753,9 @@ Line order between `existing` and `relocate` does not matter.
   whole, expanding its enclosing namespace to members so only the named
   entity is omitted). Without `enumerate` it is `Syntax` (`unlisted without
   enumerate`); a non-namespace entity whose key's parent is not a namespace
-  (a class member, enumerator, specialisation, global-scope entity,
-  C-linkage entity, or builtin), an entity or namespace also listed by
+  or has no pre-image record (a class member, enumerator, specialisation,
+  function-local entity, global-scope entity, C-linkage entity, or
+  builtin), an entity or namespace also listed by
   `existing`, or an entity or namespace beneath a hand-written whole
   `existing` namespace is `Refused`; a second line for one entity is
   `Duplicate`.
@@ -1288,22 +1866,22 @@ declare.rs`, `loop_namespace_split_per_member`;
 
 **Errors**, each naming the line number. One error is reported: the
 first `Syntax` error in file order if the text has one; else the first
-error in file order among the `relocate`, `changed`, `removed` and
-`existing` lines; else the first among the `created` and `kept` lines,
-which are resolved last because they need the rules (and `existing`
-lists) the file gives:
+error in file order among the `relocate`, `changed`, `removed`, `kept`
+and `existing` lines; else the first among the `created` and `placed`
+lines, which are resolved last because they need the rules (and
+`existing` lists) the file gives:
 
 | Error | When |
 |---|---|
-| `Syntax` | an unknown keyword; a missing `<entity>`; a `relocate` without ` => `, without `::`, or with a `<name>` that is neither an identifier nor `=`; an unknown `[<kind>]` |
+| `Syntax` | an unknown keyword; a missing `<entity>`; a `relocate` without ` => `, without `::`, or with a `<name>` that is neither an identifier nor `=`; an unknown `[<kind>]`; an `@` entity that is not 16 to 64 lowercase hex digits, or has a kind |
 | `NoUnit` | the name resolves to no unit; the message lists up to eight unit names of the set that contain the text's last component |
 | `Ambiguous` | units of that name have more than one `KeyId`; the message lists their kinds |
 | `Fallback` | the unit has a fallback key: there is no `Key` to make a rule from, and no stable key to exempt |
 | `NotRenamable` | `relocate` with an identifier for an entity whose `Name` is not an identifier |
-| `Duplicate` | two `relocate` lines give rules with one `(parent, kind, name, disc)` (one entity relocated twice to one place, or two entities of one kind and discriminator relocated to one place; two overloads to one name have two discriminators and are not); two `relocate` lines give rules that produce one key (one entity relocated to two places, a namespace split by two namespace rules: §2.1, "One way to each key"), the message naming the earlier line; two lines of one exemption list (or two `existing` lines) give one key. Reported at the later line |
+| `Duplicate` | two `relocate` lines give rules with one `(parent, kind, name, disc)` (one entity relocated twice to one place, or two entities of one kind and discriminator relocated to one place; two overloads to one name have two discriminators and are not); two `relocate` lines give rules that produce one key (one entity relocated to two places, a namespace split by two namespace rules: §2.1, "One way to each key"), the message naming the earlier line; two lines of one exemption list (or two `existing` lines) give one key; a `placed` key also `created` or `kept` (a stayer's cover included; two stayers of one cover, or a stayer and a `kept` line of it, are not `Duplicate`). Reported at the later line |
 | `DependencyEntity` | `relocate` or `existing` whose entity is not a namespace and is a dependency entity (§2.1, rule 1) in some selected observer's pre-image under the run's files (a namespace is not refused: a `relocate` rule applies in the owned view, §2.1 rule 2, and a whole-namespace `existing` entry lists its owned part, §2.1) |
 | `Order` | `relocate` one of whose rules matches a probe of a line above it (**Order** above); the message names that line |
-| `Refused` | `relocate` whose rule §2.1 refuses (`Rule::refusal`: `specialisation`, `partial_specialisation`, `resolved`, `default_argument`, or an identity rule, except C language linkage where such a line writes no rule); or `existing` for a namespace matched by or enclosing a `relocate` rule, an unnamed namespace, a non-namespace entity whose key's parent is not a namespace (such as a class member), an entity that is local in some pre-images and program-wide in others, a local entity with a declaration in no file (or non-canonical path), or any `existing` line without a namespace rule |
+| `Refused` | `kept` or `placed` as **`kept` and `placed`** above says; `stayer` as **`stayer`, and what covers a stayer** says; `relocate` whose rule §2.1 refuses (`Rule::refusal`: `specialisation`, `partial_specialisation`, `resolved`, `default_argument`, or an identity rule, except C language linkage where such a line writes no rule); or `existing` for a namespace matched by a `relocate` rule or enclosing (or equal to) a rule's target parent chain, an unnamed namespace, a non-namespace entity whose key's parent is not a namespace or has no pre-image record (such as a class member), an entity that is local in some pre-images and program-wide in others, a local entity with a declaration in no file (or non-canonical path), or any `existing` line without a namespace rule |
 
 A file with no line gives `Declared::none()`.
 
@@ -1314,7 +1892,7 @@ subject paths. A `relocate` line needs them: a text with one and no
 `--owned` is a usage error, with no default (knowing less never accepts
 more, and "the roots" by default would make a dependency's entity
 renamable by accident). The `created` lines are resolved in records
-walked with these files, and so are the `kept` lines. Whether an entity
+walked with these files, and so are the `placed` lines. Whether an entity
 is a dependency entity is decided on the pre-images, each file by the
 subject path of its real path, as the verify job decides it on the
 post-image; an entity that is one in any selected observer is one. An
@@ -1349,6 +1927,7 @@ pub fn records(
     read_only: ReadOnly<'_>,
     existing: &[Digest],
     existing_local: &[ExistingLocal],
+    existing_openings: &[ExistingOpening],
 ) -> Result<Vec<Record>, String>;
 /// By unit KeyId under the empty table: the units of dependency entities
 /// under `read_only`, and of friend declarations in a templated class that
@@ -1367,7 +1946,8 @@ pub fn read(text: &str) -> Result<Vec<(u64, Line)>, LineError>;            // li
 pub struct Needs { pub post: bool, pub post_mapped: bool }                 // which post-image parses the table asks for
 pub fn needs(lines: &[(u64, Line)]) -> Needs;
 pub struct Resolved { pub rules: RuleTable, pub changed: Vec<Digest>, pub removed: Vec<Digest>,
-                      pub existing: Vec<Digest>, pub existing_local: Vec<ExistingLocal>, pub unwritten: Vec<u64> }
+                      pub existing: Vec<Digest>, pub existing_local: Vec<ExistingLocal>,
+                      pub existing_openings: Vec<ExistingOpening>, pub unwritten: Vec<u64> }
 pub fn resolve(lines: &[(u64, Line)], pre: &[Record], post: &[Record]) -> Result<Resolved, LineError>;   // no facts
 /// `facts`: the pre-images' (`slip_digest::records::facts`, merged), for
 /// `DependencyEntity` and the rules of undefined friends.
@@ -1528,7 +2108,7 @@ programs and is not the same.
 
 The observer is **verified** when there is no finding.
 
-**Step 2r — relaxed pairs** (WP-187). After step 1a (when present) and before
+**Step 2r — relaxed pairs** (WP-187, WP-189). After step 1a (when present) and before
 emitting a `changed` (step 2, not step 4) or `derived_changed` (step 3) finding
 for a non-indeterminate key `k` in `D` or `V`: if `k` is not exempt by
 `changed` (in `D`), each image has **exactly one unit** for `k` (multiplicity 1
@@ -1537,19 +2117,66 @@ neither image has an alternate for `k`, both units have a `RelaxedUnit`
 (`digest.md` §8.1) matching `(class, key, digest)`, their `relaxed` digests are
 equal, and every site passes, then the pair is an **accepted difference**
 recorded in `Comparison::accepted` (and no `changed` or `derived_changed`
-finding is emitted). A site passes when its strict payloads are equal; or it is
-a set site (`keep == false`) accepted with a used namespace rule in this
-observer, each side's `payload` matching `payload_digest(count ‖ sorted,
-unique elems.ref_bytes)`, and every differing element carrying a mapped key
-outside `created` and having `scoped == 2` or (`scoped == 1` with `hider`
-true in the lacking image); or it is a string site
-accepted with a namespace rule in the declaration, equal non-empty `marks`, and
-every claim holding in both parses of this observer. If every site passes yet
-no site's strict payloads differ, the strict digests could not have differed
-and comparison fails with `CompareError::RelaxedNoSiteDiff`. `verdict` ignores
-`Comparison::accepted`, as it ignores `notes`. Step 4, `removed`, `added`,
-`indeterminate`, the one-sided derived rules, and §4.1 (`G` computed from
-strict sums) are untouched.
+finding is emitted). Each changed set site records `flags` (`model.md`
+§8.11): `exposed` (bit 0), always set since WP-189's `non_overloadable` and
+`constraint_spine` interims were retired at Kiln pin `fba458ceb` (a reader
+honours a record without it), and `main_file` (bit 1) when some element
+passed by the main-file exemption alone. A site passes when its strict payloads are equal; or it is
+a set site (`keep == false`) accepted under **condition 1** (a namespace rule
+with non-zero `rule_use` in this observer) and **condition 2** (each side's
+`payload` matching `payload_digest(count ‖ sorted, unique elems.ref_bytes)`,
+and every differing element carrying a mapped key outside `created` and having
+`scoped == 5` as an element the post-image has and the pre-image lacks (a
+gained existing destination member: a gain the edit did not create, §8's
+limit), or (`scoped == 1` with `hider` true on the lacking image's
+lexical chain, failing closed on any `using namespace` directive on that chain,
+`clear` true on the chain of the image that has it, and none of the hider's
+declarations (`hider_refs`: the hiding namespace's members with the site's
+name) in the set of the image that has it: the hider alone made the
+difference, and the hider's own declarations, which then differ, are judged
+by their own `scoped`; `digest.md` §8.1, WP-189 FR5 WA-fr5-u, FR6 WE1: a
+using-directive or using-declaration in the global namespace, which the
+chain walk does not read, lets the image that has the element reach the
+hider too);
+`scoped == 2` (a **mover**, `digest.md` §8.1) as an element the pre-image has
+and the post-image lacks (a **lost mover**: the mover is in the post-image but
+its set no longer holds it, WP-189 FR3) or as one the post-image has and the
+pre-image lacks (a **gained mover**: the edit moved the mover's declaration
+before the template, or added it, WP-189 FR4), and `scoped == 3` (a
+non-moving member of a source namespace, `digest.md` §8.1) as an element the
+pre-image has and the post-image lacks, never pass by `hider`, and pass only at
+a site written in the observer's
+**main file** in both images (`RelaxedSite::main`: the site's expansion is in
+the main file's own buffer, not in an inclusion of any file, the main file
+included; the **main-file exemption**, WP-189 FR2 MF3, FR3, FR4: every
+instantiation of a template defined there is in this translation unit, so
+`sel` covers them all, and an observer that `#include`s that file sees the
+site in an inclusion and keeps it strict). The exemption is granted only
+when no other translation unit can include or import the main file, by the
+front end's facts, and is withheld when they do not say so (fail closed,
+WP-189 FR4): not when the job compiles it as a header or a header unit
+(`-x c-header`, `-x c++-header` in either spelling, a header extension
+without `-x`, `-fmodule-header`, `-x c++-*-header`), precompiles it
+(`--precompile`), emits a precompiled header (`-emit-pch`) or writes a
+module file (`-fmodule-output`), or compiles it as `-x c++-module`; not when
+its module declaration makes it a module interface unit or a partition
+(interface or implementation; a `module m;` implementation unit cannot be
+imported and keeps it); and not when its path as the command names it, or
+its real path, lacks a source extension (`.cpp .cc .cxx .c++ .cp .C`, case
+as written: so `.h .hh .hpp .hxx .inc .ipp .tcc`, module-interface
+extensions and an extensionless file are refused, even with `-x c++`).
+`scoped == 4` (a mover or destination member at a site whose context did
+not move), a gained `scoped == 3`, and `scoped == 0` never pass); or it is a string site accepted with a namespace rule in
+the declaration, equal non-empty `marks`, and every claim holding in both
+parses of this observer. If every site passes yet no site's strict payloads
+differ, the strict digests could not have differed and comparison fails with
+`CompareError::RelaxedNoSiteDiff`. `Accepted::pattern` hashes `(class, key,
+frame, count, per set site: pre payload, post payload)` and excludes `sel`, so
+observers with different specialisations share one `pattern` key for the
+cross-observer witness fold (§9.3). `verdict` ignores `Comparison::accepted`,
+as it ignores `notes`. Step 4, `removed`, `added`, `indeterminate`, the
+one-sided derived rules, and §4.1 (`G` computed from strict sums) are
+untouched.
 
 **Why a derived unit on one side only is not a difference, unless it is
 emitted.** A derived unit exists because something demanded it
@@ -1911,7 +2538,7 @@ row 1): a shard of another build is not "no note". Under the run's `--strict-nam
 
 **Stringised macro-argument notes (`strings_changed`, WP-188).** Each pair
 accepted by step 2r (§4) with `Accepted.strings > 0` (recorded in shard
-section 42, `model.md` §8.11) is a **note** `strings_changed` (`key`, `file`,
+section 45, `model.md` §8.11) is a **note** `strings_changed` (`key`, `file`,
 `name`, `count = Accepted.strings`), folded across `verified` and `mismatch`
 shards under the fold checks of §9.3 (namespace rule present and `OVLY` v2
 overlay with spans). For a claim kind 1 (spelled obligation) mark in step 2r,
@@ -2323,6 +2950,11 @@ kind `OVLY`): for each file it names, by real path, the size and content
 digest the file has in the pre-image and in the post-image, the
 post-image's bytes being a blob in the store.
 
+`slip verify --overlay <id>` and `slip declare --overlay <id>` select
+an overlay by its `OVLY` content ID in the command's `--store`. The flag
+is mutually exclusive with `--root` and `--post`. Both commands resolve the
+changed files from the store, leaving the files on disk untouched.
+
 - The post-image is the subject with the content of those files
   replaced. No file is created, removed or moved: the paths of the two
   images are the same.
@@ -2391,7 +3023,23 @@ post-image's bytes being a blob in the store.
    (`spec/exec.md` §8.7), and the run's own round for the verify phase of
    a transform's run, which maps and verifies in one round
    (`spec/edits.md` §8). It is *usable* if it is there, is `ok` and has a
-   `digests` section.
+   `digests` section. A pre shard that is there and is not a valid map
+   shard of this observer and round fails the job (`spec/exec.md` §5.4).
+   Then, when `Declared.existing_openings` is not empty, the **filter**
+   (WP-223 FR1): this observer's active subset of it (§2.1), from the
+   pre shard's section 43. It is empty when the pre shard is missing or
+   not `ok`, has no section 43, its `files` is not the content id of
+   `Declared.files`, or a counter marks the lists incomplete
+   (`map.owned.incomplete`, `map.owned.unkeyed`, `map.owned.cause.*`
+   above 0). A list blob section 43 names that is missing from the
+   store, does not hash to its name, or cannot be decoded fails the job
+   (exit 4 under `slip verify`): the store is damaged, and no verdict
+   is given. The walks of steps 1 and 6 take the active subset as
+   `Options::existing_openings`; the pre-image parse of step 4 walks
+   under no rule and takes none. (In a transform's run, reduce's derived
+   `Declared` (`spec/edits.md` §6.2) has none; a `--declared` `DECL` passed
+   to `slip check` is filtered against the run's own round,
+   `params.pre = input.round`.)
 1. Parse the post-image: the parse of `spec/model.md` §8.4 with the post
    command, digested as `spec/model.md` §8.5 says with `Declared.rules`,
    the classes of §2.1 (`ReadOnlyFiles` of `Declared.files`: owned,
@@ -2687,7 +3335,7 @@ bytes, and `rank` from the kind:
 - The report's groups (§7.1) use the same rank. `names_changed` and
   `strings_changed` (WP-188) are not `FindingKind`s and are never in a verdict:
   a `names_changed` note (§4.4) is in the shard's `names` section, and a
-  `strings_changed` note (§4.4) is in shard section 42 (`relaxed`,
+  `strings_changed` note (§4.4) is in shard section 45 (`relaxed`,
   `Accepted.strings > 0`). Only the report makes them findings, under
   `--strict-names` and `--strict-strings` (§7.1), ranked together after every
   kind of this table.
@@ -3197,7 +3845,9 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.traces.panicked` | images (0, 1 or 2) whose second writing for localisation panicked: places withdrawn there, verdict and findings kept (§6.1); a defect of the walk to report; present only when not 0 |
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |
 | `verify.ownership.made`, `.fixed`, `.lists`, `.bytes`, `.clipped`, `.unkeyable` | ownership record counts for section 35 (`model.md` §8.9, WP-150): `Made` entries, `Fixed` entries, blob ids, summed encoded blob bytes, `Fixed` display names clipped to at most 4096 bytes, and unkeyable entries (`Made` with `post: None` plus `Fixed` with `as: unkeyable`); all six emitted on every `ok` verify shard under a non-empty rule table, absent when rules are empty |
-| `verify.ownership.cmdline_skipped_groups` | read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` definition or `-U` undefine and were not already refused by rule (2) (§2.1 limit (iii), section 47, WP-180 limit (iii) option (c)): informational (does not refuse); emitted on an `ok` verify shard under a non-empty rule table only when not 0, and summed in `ownership.counters` when not 0 |
+| `verify.ownership.cmdline_skipped_groups` | read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` definition, a `-U` undefine that ended a definition, or a macro derived under one, and were not already refused by rule (2) (§2.1 limit (iii), section 47, WP-180 limit (iii) option (c)): each that holds a skipped inclusion directive (directly or in a nested group) also makes `<order>` indeterminate (`kiln/skipped-include-rows`, WP-216); otherwise informational; emitted on an `ok` verify shard under a non-empty rule table only when not 0, and summed in `ownership.counters` when not 0 |
+| `verify.ownership.predefine_skipped_includes` | read-only skipped conditional groups that hold a skipped inclusion directive (directly or in a nested group) and whose only configuration input is a compiler predefine (`DefSource::Predefined`, read directly or through an earlier branch; no command-line `-D`/`-U` or macro derived under one), not refused by rule (2) (§2.1 limit (iii), WP-216 round 4, operator option B): they do **not** make `<order>` indeterminate; a **lower bound** of the shape's effect (a predefine read through a definition or `#undef` made in a group it governs, a name the observer's flags leave unbound, and `__has_include`/`__has_feature` conditions, are not counted) pending Kiln WP-3865, which resolves the file a skipped inclusion would find (ledger row 86). Predefines that flags bind are counted too (`-O`, `-fexceptions`, `-frtti`, `-fPIC`, `-pthread`, `-m*`), not only another standard's or compiler's. "No command-line macro" is what the record shows: a `-D` that reaches the group only through absence (L1, a skipped `#define` or `#undef`) is not seen, so such a group is counted here where it should be indeterminate; and a `-D` that only repeats a predefine (`-D_GNU_SOURCE` in C++ on Linux) is a command-line read, so its groups are indeterminate, not counted (§2.1 limit (iii)). Forced includes (`-include`, as CMake's precompiled header uses) are not yet command-line input: a forced definition that repeats a predefine hides the group from this count, and a forced `#undef` that decides a group is silent, until Kiln WP-3971; emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
+| `verify.ownership.cmdline_once_guard_skips` | guard and once skips (`SkippedGuard`, `SkippedOnce`) of read-only files, in any context, whose inclusion row's Kiln provenance (`Inclusion::provenance`) has `CMDLINE`: a command-line `-D`, a `-U` or a forced include decided the skip, through the guard definition or the `#pragma once`/`#import` that marked the file (Kiln WP-3963/3971), other than the row rule (2) refused with (§2.1 limit (iii), WP-247 fix round 1): they do **not** make `<order>` indeterminate (a forced include is what CMake's precompiled header is). A skip a predefine alone decided (`PREDEFINE`) is not counted; a skip whose flag the dependency's build passes too is (Slip sees one build). Emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has
@@ -3289,12 +3939,135 @@ empty message.
   the rule's consequence, not a finding (`digest.md` §3.4, "the same
   enclosing namespace entity"; `tests/rules/views/a3-f4-edit-b`).
 
+- **Which namespaces declare an entity with C language linkage** (WP-220
+  fix round 4, design 220r2 §1). A C-linkage entity is a member of every
+  namespace one of its declarations is in ([dcl.link]), and qualified
+  lookup finds it only there ([namespace.qual]); its key has no namespace
+  (`c_linkage`), so a run does not show where its declarations lie, in
+  either direction:
+  - a C-linkage entity the plan **keeps**, never accepted, in one of two
+    ways by the line that names it:
+    - a **`kept`** line: refused by `slip declare` (status 1, `Refused`:
+      "its key holds no namespace (C language linkage)", §2.3), so no
+      container is written and nothing is verified
+      (`unobserved_v19_c_linkage_kept`);
+    - a **`stayer`** line: taken by `slip declare`, which covers it with
+      its own key; §9.2 finds that key `unfit`, so the run is
+      `not_verified` (`kept unfit <key16> <name>`), the image right or
+      wrong (re-check d V1; `unobserved_c_linkage_stayer_*`, the hook test
+      `planner_c_linkage_stayer_is_rejected`);
+  - a C-linkage entity the plan **moves** and the image leaves behind in
+    the old namespace (or moves and the image declares elsewhere): not
+    shown. §9.2 does not count a C-linkage entity in `direct`, so the
+    image verifies (open item O1 of design 220r2).
+  Both close when §9.2 counts a C-linkage entity's declarations one by
+  one, each by the namespace chain of its own semantic context, and its
+  digest holds the set of namespaces that declare it (the C-linkage
+  package, design 220r2 §1). It depends on Kiln joining `extern "C"`
+  declarations of one function in two namespaces into one chain, each
+  keeping its own context (`slip_kiln` `tests/written.rs`,
+  `c_linkage_function_in_two_namespaces_is_one_chain`).
 - **Only analysed observers.** A configuration that is not in a database,
   a branch of `#if` no observer takes, and a template nothing instantiates
   are not verified. The coverage report says which
   ([03](../docs/design/03-equivalence.md) §9). A run over a selection
   (`--only`, `--limit`) says `verified` of the selection; its report gives
   the two numbers.
+- **Definition-context found sets accepted by G-pat (`pattern_accepted`, WP-189).**
+  Where step 2r accepts a template pattern whose definition-context lookup set
+  differed under a used namespace rule (§4 step 2r), `sel` proves that every
+  specialisation instantiated in any observer of the run selected the same
+  entity (or built-in) with the same C++20 rewritten/reversed flags and binary
+  fold slot, and the cross-observer witness fold (§9.3) requires every changed
+  set site to have at least one witnessed selection row somewhere in the run
+  (otherwise `pattern_unwitnessed` residue). Every distinct accepted G-pat
+  pattern key emits a per-key **`pattern_accepted`** note in the verify report
+  (§9.4: all keys in JSON `"patterns"."notes"`, up to 100 `note:
+  pattern_accepted:` lines in text) so a reader can inspect every template to
+  which this limit applies. It does **not** show that a hypothetical
+  instantiation outside the run for which an existing overload in the
+  destination namespace becomes a better match (a gained element the edit
+  did not create, `scoped = 5`: e.g. an existing destination overload
+  beating the old callee, `notes/m4-trusted-base-gaps.md` §3.4 "Limit of
+  condition 2") would bind identically. The hiding form of that limit
+  (an existing destination member that hides an enclosing namespace's
+  members after the move, `scoped = 1` lost) is inside it only when the
+  hider itself is gained, `scoped = 5`: a differing `scoped = 1` element
+  passes only when none of the hider's declarations is in the set of the
+  image that has the element (WP-189 FR6). So an existing destination
+  hider that the pre-image already reaches, through a global
+  `using namespace acme;` say, is refused (`changed`): nothing is gained,
+  and an instantiation outside the run would bind to the hider after the
+  move and to the global before (re-check e N-E1, `dest-hider-global-dir`:
+  `g(1)` 1 before, 4 after). Likewise a source hider the post-image still
+  reaches through a global using-directive or using-declaration (WE1:
+  `g(1)` 4 before, 1 after) is refused, in the main file too. A **gained mover** is not inside this
+  limit (WP-189 FR4): a mover the post-image's set holds and the pre-image's
+  lacks, at a site whose context moved (the edit declares the mover before
+  the template instead of after, or adds it), is `scoped = 2` in the
+  post-image and is refused (`changed`) outside the main file, since an
+  instantiation outside the run with an argument that converts to the
+  mover's parameter type gains it (`fr4_gained_mover`), the mirror of the
+  lost mover. A mover is told by ownership and mapping, not by its key
+  changing (WP-189 FR5, re-check d WA-d1): an owned `extern "C"` function
+  or variable keeps its key across the rule and is a mover all the same;
+  an element with C language linkage whose declarations lie in more than
+  one namespace, or that is not owned yet is declared in a file that is
+  not read-only, never passes (`digest.md` §8.1). A **lost mover** is not inside this limit (WP-189 FR3): a
+  mover the pre-image's set held and the post-image's lacks, at a site whose
+  context moved (an edit that declares the mover after the template instead
+  of before), is `scoped = 2` in the pre-image and is refused (`changed`)
+  outside the main file, since an instantiation outside the run with an
+  argument that converts to the mover's parameter type and has no associated
+  namespace in the destination loses it (`reorder_mover`). Non-moving members of the source
+  namespace (read-only dependency members or owned-but-pinned/unmoved members)
+  are **not** inside this limit: they receive `scoped = 3` (`digest.md` §8.1)
+  and are refused (`changed`) whether or not the post-image has a hider (a
+  hider does not stop ADL, nor a call whose argument converts to a parameter
+  type, from reaching the lost member outside the run; WP-189 FR2 MF1, WA-H).
+  Nor is a template whose own context does not move (a *stayer*: a read-only
+  or pinned template of the source namespace) inside it: a mover its set held
+  in the pre-image is `scoped = 4` (`digest.md` §8.1), and the pair is refused
+  (`changed`), since an instantiation outside the run with an argument that
+  converts to the mover's parameter type gets no ADL into the destination and
+  loses the mover (WP-189 FR2 MF2, WA-S; `stayer-loses-mover`). The
+  **main-file exemption** (§4 step 2r; WP-189 FR2 MF3, FR3, FR4) accepts a
+  lost non-moving member, or a lost or gained mover, at a site written in the
+  observer's main file because no other translation unit can instantiate that
+  template. It is granted only when the front end's facts say no other unit
+  can include or import the main file (not a header or header-unit compile,
+  not a precompile, PCH emit or module-file write, not a module interface
+  unit or partition, and a source extension on the path given and the real
+  path; fail closed otherwise, WP-189 FR4). Its residual limit is exactly
+  **a translation unit outside the run that `#include`s (or `-include`s)
+  that `.cpp` file** (an observer in the run that does sees the site in an
+  inclusion and is refused there): its instantiations are not in the run.
+  Outside the run means outside the compile database, or in it but not
+  selected (`--only`, `--limit`; WP-189 FR5, re-check d N-d2): the
+  exemption is decided from the observer's own facts, never from the other
+  entries of the database. "That file" is the file by identity, under any
+  name: the check reads paths, not file identity, so a hard link `hl.cpp`
+  to a header `foo.h`, compiled as `hl.cpp`, keeps the exemption, and a
+  unit that includes `foo.h` is the same residual (refused when it is in
+  the run; re-check d N-d1). A run's claim covers only the translation
+  units in the run, so an includer outside the run is outside the claim:
+  the residual is that claim's edge, not a gap in it (WP-189 FR5).
+  Over-refusals, which fail closed (WP-189 FR5):
+  - An owned C-linkage member that is already declared in the destination
+    is never `existing`, because its key has no namespace. It is a mover
+    (`scoped = 2`), so its gain is refused outside the main file. This is
+    rare in migration-shaped code: it needs an `extern "C"` function of the
+    old root that is also declared in the destination namespace (OR-fr5).
+  - An enclosing namespace's member (`scoped = 1`) whose image that has it
+    is not `clear` is refused in the main file too. That covers a
+    using-declaration on the chain, or a hider in both images. The main-file
+    exemption is only for movers and lost non-moving members.
+  Only keys with an `exposed` changed site get the note (WP-189 FR2 N-d).
+  Every changed set site is exposed: an operator expression where ISO C++
+  (`[over.match.oper]/1`, `[temp.constr.op]`) guarantees no user-defined
+  operator can be selected has no set site at all (`digest.md` §8.1; WP-189's
+  `non_overloadable` and `constraint_spine` interims, which carried no
+  exposure, were retired at Kiln pin `fba458ceb`).
 - **Dependent tokens not witnessed in a matched unit** (WP-154). A
   declared `Token` (§2) excuses only the spelling of the dependent name
   at that post-image byte range, and is vouched in an observer only when
@@ -3316,7 +4089,12 @@ empty message.
   It does **not** show that a program which reads the string's text at run time
   (a test matching a failure message, a registry keyed by `#x`) behaves as
   before. Every such unit is reported as a `strings_changed` note (and becomes
-  a finding under `--strict-strings`).
+  a finding under `--strict-strings`). Known fail-closed coverage limits
+  (reported as `changed`, never falsely verified): nested macro arguments such
+  as `ASSERT(F(legacy::f)())`, a line splice directly before a token such as
+  `acme::T \\\nacme::C` (without indentation after the splice), a span on
+  `legacy::g` inside `::legacy::g`, a span over a full template-id
+  `legacy::f<int>`, and a requalified macro body forwarded through `XSTR`.
 - **One front end.** Both images are resolved by Kiln. An error Kiln makes
   the same way twice is invisible here; tiers T2 to T4 of
   [03](../docs/design/03-equivalence.md) §8 exist for that.
@@ -3365,18 +4143,23 @@ empty message.
   false by the very content it guards*, WP-180 fix round 4: the dropped
   causes are carried in section 44 and make the run not verified,
   §9.3). Both are subject to
-  the named limits of §2.1 and §9.2: unparsed skipped bodies, interim
-  over-refusal of the classic `#ifndef ... #else ... #endif` non-MI
-  form, a condition that reads a macro defined or left undefined by any
+  the named limits of §2.1 and §9.2: unparsed skipped bodies, residual
+  WP-3728 limits (two-step skipped `#define` → later skipped `#include`
+  in a read-only file, and C++20 `import` in a skipped group), a
+  condition that reads a macro defined or left undefined by any
   build's command line or predefines (`-DDEP_BUILD`, `-D`, `-U`;
   observer-side `-D`/`-U` hits are counted in
-  `verify.ownership.cmdline_skipped_groups` and noted per site without
-  refusal under option (c), pending LLVM measurement and Kiln WP-3728's
-  token-level content check), a
+  `verify.ownership.cmdline_skipped_groups` and noted per site, and
+  `-D`/`-U` hits are indeterminate (`kiln/skipped-include-rows`,
+  WP-216) where the group holds a skipped inclusion directive, and
+  predefine-only hits there are counted in
+  `verify.ownership.predefine_skipped_includes`, a lower bound until
+  Kiln WP-3865; a `-D` that acts through a definition made in a
+  governed group is a derived hit, and the count's under-counts are not
+  seen), a
   read-only definition taken as present in the dependency's build
   wherever it is made, header units kept safe only by
-  `UnitInfo/imports`, the interim over-refusals `skipped-t01` and
-  `skipped-t02`, and the accepted over-refusals `skipped-d04` and
+  `UnitInfo/imports`, and the accepted over-refusals `skipped-d04` and
   `skipped-d04c`.)
 - **What a generated includer hides** (the safe direction). A
   read-only file the build generates that includes owned code makes
@@ -3518,8 +4301,32 @@ a rule of kind `namespace`
 ```
 RuleUse := rules: digest            rules_id
            uses:  list<Use>         sorted by `rule`; only rules with a count not 0
-           kept:  list<uv>          WP-111: indices into Declared.kept of the keys some entity has, ascending
+           kept:  list<KeptUse>     WP-220 fix round 2: one per key of Declared.kept some entity has, strictly ascending by index
+           named: list<Named>       WP-220 fix round 2: the entities the counts stand for; ascending (not strictly)
+           named_more: uv × 3       per how (`direct`, `kept_via`, `kept_unfit`), the entities not listed
 Use     := rule: uv, via: uv, direct: uv, kept_via: uv
+KeptUse := index: uv                index into Declared.kept
+           held:  uv                entities with the key as their own, unmapped key, of a fit kind (§9.2)
+           via:   uv                fit entities a rule reached (their own key, or a level of their namespace chain)
+           unfit: uv                entities of a kind a kept line cannot name (§9.2); not all three 0
+Named   := how:   How               direct | kept_via | kept_unfit
+           rule:  uv                the rule whose count it is in; for kept_unfit, the index into Declared.kept
+           key:   digest            the entity's mapped key (KeyId)
+           keyed: bool              false when its key carries a cause (`-` in the text)
+           name:  str               the entity's display name in the post-image (`digest.md` §11 names), at most 4096 bytes
+```
+
+`named` (WP-220 fix round 2) names the entities `direct`, `kept_via`
+and `unfit` count, so a report says which entity was left behind or
+moved, not only how many. One row per entity and count it is in (an
+entity in the `direct` of two rules has two rows; two entities of one
+key and name are two rows), ordered by `(how, rule, key, keyed, name)`;
+at most 64 rows of one how, the rest counted in `named_more` (not 0 only
+beside 64 rows of that how). The walk writes it beside the counts it
+names (`slip_digest::rule_use::finish`); the reader checks it agrees
+with them (§9.3).
+
+```
 
 Binding := overlay:  opt<digest>    content id of the OVLY container, for an image of the overlay form; absent for a tree
            declared: digest         content id of the DECL container the job was given
@@ -3570,7 +4377,7 @@ Section **34, `existing_use`** (WP-144), in an `ok` shard of phase
 `verify`, written only when not empty (`existing` or `local` non-empty).
 Records which entries of `Declared.existing` and `Declared.existing_local`
 matched some entity during the walk (`slip_digest::Output::existing_use`).
-`rule_use` (29) is not touched. An index out of range for the run's
+`rule_use` (48) is not touched. An index out of range for the run's
 `Declared` makes the shard not this run's (`failed`, `slip_verify::run`).
 Every `ok` shard's section is bounds-checked against `Declared`, and only
 `verified` and `mismatch` shards are folded (as `rule_use.kept` is);
@@ -3578,7 +4385,7 @@ entries no folded observer matched are listed in the report like a `kept`
 key with 0 observers and change no verdict (§9.2, §9.4).
 
 Sections of a shard of phase `verify` (`spec/model.md` §8): **23,
-`surplus`** (WP-143), **24, `binding`**, **29, `rule_use`**, **33,
+`surplus`** (WP-143), **24, `binding`**, **48, `rule_use`** (29 before WP-220 fix round 2), **33,
 `rebuilt_use`**, **34, `existing_use`**, **35, `ownership`** and **36,
 `token_use`**. (Id 22 is `digests`, §8.2; 26 is `spellings`, §10.4; 25 is
 retired, below; 30 is not assigned.)
@@ -3663,9 +4470,10 @@ overlay and which pre shards it was made with; M1's shards did not
 ### 9.2 Stale observers and unused rules
 
 **Stale.** An observer is **stale** for a rule `r` if its `direct(r)` or
-its `kept_via(r)` is not 0, whatever the rule's kind (`kept_via` is only
-ever counted for a namespace rule; one not 0 for another kind is stale
-too: fail closed). For a namespace rule both counts are the ones below.
+its `kept_via(r)` is not 0, whatever the rule's kind (`kept_via(r)` counts
+the kept entities `r` reached, through their own key or a level of their
+namespace chain, below, for any kind of rule; WP-220 fix round 2). For a
+namespace rule `direct` is the one below.
 A stale observer is one finding of the run, `stale`, with the rule, the
 observer and both counts.
 
@@ -3686,7 +4494,9 @@ For a rule `r` of kind `namespace` a walk counts instead:
   "a level no rule matched" are one condition.)
 - `kept_via(r)`: the entities whose namespace chain was mapped by `r`
   and whose key is in `Declared.kept`. These moved, and were declared to
-  stay.
+  stay. (So are, for any rule `r`, the kept entities whose own key `r`
+  matched; the reader refuses a kept key a rule produces, §2 row 3a, so
+  only a hand-made list has one.)
 
 An observer is stale for `r` if either count is not 0. `kept` lists the
 owned entities that are members of the old namespace **on purpose**: one
@@ -3736,8 +4546,34 @@ is stale, and neither count needs anything from another observer. A
 `kept` key that no observer has is reported like an exemption no
 observer needed (§2.2).
 
-`Use` gets the field `kept_via: uv` (0 for a rule that is not of kind
-`namespace`); a `Use` is present when any of its three counts is not 0.
+`Use` gets the field `kept_via: uv`; a `Use` is present when any of its
+three counts is not 0.
+
+**Every kept key is proved** (WP-220 fix round 2). A key of
+`Declared.kept` names a pre-image entity that stays: an entity whose key
+is its own, unmapped key, of a kind that can stay. The walk classifies
+each entity whose mapped key is a kept key `K`, first match wins:
+
+| State | Condition | Effect |
+|---|---|---|
+| `unfit` | the entity is a namespace (name its members), or its key's parent is not a namespace or the root: a class member, an enumerator, a specialisation or friend keyed under its template or class, a local entity, `c_linkage`, `builtin` (`Walk::key_namespace`, structural) | the run is `not_verified` |
+| `via` | its own key was matched by a rule (any kind), or a level of its namespace chain was | `kept_via(r)` for each such rule: the observer is stale |
+| `held` | otherwise: its own key `K`, nothing mapped; a dependency entity qualifies | none |
+
+and writes one `KeptUse` per kept key some entity has (`RuleUse.kept`).
+The run folds, per key, the folded observers with an entity of each
+state: a key with `unfit` in some folded observer makes the run
+`not_verified`; so does a key `held` in no folded observer, when every
+observer of the plan is selected and each one's `rule_use` is folded
+(`verified` or `mismatch`). Under `--only`, or with an observer whose
+rule use is not read (`unverifiable`, `failed`, `unchanged`), such a key
+is listed (`held 0`) and changes no verdict: the run claims less, or is
+not verified for another reason. Presence itself is the comparison's:
+where the pre-image has `K` and the post-image lacks it, that is
+`removed K`, which `kept` excludes (§2 row 3a). Why it is exact: where
+the pre-image has `K` the post-image has a unit of mapped key `K`
+(comparison), which is `held` or `via`, and `via` is stale; where the
+pre-image lacks `K`, a post-image `K` is `added` unless `created`.
 
 **What "inside" and "member" mean** (WP-111's decisions,
 `spec/landed/verify/WP-111.md`):
@@ -3793,11 +4629,13 @@ observer needed (§2.2).
   namespace's own key is not counted in `direct` (the merge of §2.1);
   a namespace a rule matched counts in `via`, as before.
 - *`Declared.kept`* is compared with the entity's mapped key, the key it
-  has under the rules, as the walk gives it. The walk records which
-  indices of `kept` some entity had (`RuleUse.kept`); a kept key that no
-  read shard of the run has is listed in the report as an exemption of
-  list `kept` with 0 observers (§7.1, after `removed`), and changes no
-  verdict.
+  has under the rules, as the walk gives it. The walk records, per index
+  of `kept` some entity had, its entities by state (`RuleUse.kept`, one
+  `KeptUse` each, above); the report lists every kept key in its
+  `exemptions` with the folded observers that had it (list `kept`, §7.1,
+  after `removed`) and in `agreement.kept` with its `held`, `via` and
+  `unfit` observer counts (§9.4). A key no folded observer held makes the
+  run not verified as said above.
 - *`Declared.existing` and `Declared.existing_local`* (WP-144): the walk
   records which indices some entity matched in section 34
   (`ExistingUse`), folded over this run's `verified` and `mismatch`
@@ -3870,30 +4708,74 @@ can be what holds the only key a rule matches
 (`ownership_observers.rs::wp180_fr4_x1_only_witness_matches_nothing`,
 `wp180_fr4_x1c_dependency_signature_in_the_skipped_group`).
 
-Once Kiln records inclusion directives inside skipped groups, a later
-package narrows both checks to skipped groups that contain one. *Named
-limits*: (a) *classic non-MI over-refusal*: a tainted header using
-`#ifndef G / #define G / ... / #else / #endif` (`q14`) is both `fixed M`
-and interim indeterminate `<order>` because entry 0's `#else` arm is
-skipped; (b) *command-line macros and predefines (option (c): counted and noted,
-not refused)*: command-line `-D`/`-U` and compiler predefines are not
-owned, so a skipped conditional group in a read-only file or on a
-read-only chain whose condition (or an earlier branch) reads one is not
-refused, and where the observer's and dependency's build flags differ
-the answer is wrong (`-DDEP_BUILD`, `-DOWN_H`, `-DDEP_NO_OWN`,
+At Kiln pin `fba458ceb`, Kiln WP-3728 (`PpRecord::skipped_inclusions()`)
+narrows rule (1) and the read-only-file half of rule (2) to skipped
+groups containing a skipped inclusion directive (`has_skipped_inc`;
+non-read-only files on a read-only chain remain checked on all skipped
+groups, and `-fkiln-pp-record=full` / `PpRecordScope::Full` is required
+per Kiln WP-3729, failing closed on `Structure` scope). *Named limits*:
+(a) *residual WP-3728 limits*: a two-step skipped group holding a
+`#define`, `#undef`, `push_macro`, `pop_macro` or `#line` (no `#include`;
+`i10`) controlling a later skipped `#include` in a read-only file, and a C++20
+`import "own.h";` inside a skipped group (not a `#` directive), are not
+caught by `has_skipped_inc` (the former classic non-MI `#ifndef ... #else ... #endif`
+`q14` over-refusal is now determinate); (b) *command-line macros
+and predefines (indeterminate where the group holds a skipped
+inclusion)*: command-line `-D`/`-U` and compiler predefines are not
+owned, and where the observer's and dependency's build flags differ a
+skipped conditional group in a read-only file or on a read-only chain
+whose condition (or an earlier branch) reads one may be taken in the
+dependency's build (`-DDEP_BUILD`, `-DOWN_H`, `-DDEP_NO_OWN`,
 `-DDEP_NO_F`, `-U`; `wp180_fr3_command_line_macros_are_a_named_limit`,
 `wp180_limit_iii_x1c_d_counts_and_notes_without_refusal`,
-`wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes`). Every
-observer-side `-D` or `-U` hit (`DefSource::CommandLine`, excluding
-compiler predefines and groups already refused by rule (2)) is counted
+`wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes`). Every observer-side `-D`, definition-ending `-U` (`f11`), or derived
+command-line macro hit (`SF-F1`, `f01`, `f01b`; a read of an evented
+name or of `__COUNTER__` in a judged group, `WA-g1`, `g06a`, `g06c`,
+`h01`–`h03b`, `h08`, is refused by §2.1 (d), (f); excluding
+compiler predefines, flags other than `-D`/definition-ending `-U`, plain
+`-U` of an undefined name, and groups refused by rule (2), never counted;
+under §2.1 limit (iii)'s contract: the count is informational and per
+observer; it is a lower bound, and the classes below are the known ways
+it is off: the named over-counts U1, U4, U5 (short-circuited
+operands `f10`, a same-either-way `__COUNTER__`/`__LINE__` read, the per-macro
+breakdown crediting each macro of a site's union with the site's whole
+count) and under-counts L1–L7 (directives in a skipped group `MF-g1`;
+macro-named `#include` `WA-g2`, `g10`, refused by §2.1 (g) in read-only
+text; `#line` `h09`, `h09b`, refused by §2.1 (f); macros the observer
+never mentions; predefines and other flags; a `-D` macro whose
+replacement in the dependency's build would run a stack event or
+`__COUNTER__`, or name another macro in a pragma operand, `k1`–`k4`;
+an unjudged group reading an evented name), a zero count never proves
+independence from flags, and a group reading an evented name (`h04`,
+`h05`–`h05f`, `r07`) is refused by §2.1 (d) when judged, not counted;
+following §2.1 (iii)'s nesting rule `N-F3`) is counted
 in `verify.ownership.cmdline_skipped_groups` and emitted as a
-deterministic per-site note via section 47 (§9.4) without changing the
-verdict, to be measured on LLVM and narrowed later by Kiln WP-3728's
-token-level content check of skipped groups (K3 and an owned `#undef`
-of a `-D` remain refused);
+deterministic per-site note via section 47 (§9.4); one whose group, or
+a group nested in it, holds a skipped inclusion directive also makes
+`<order>` indeterminate (`kiln/skipped-include-rows`, WP-216,
+`wp216_limit_iii_only_a_group_with_a_skipped_inclusion`) until the
+record resolves the header a skipped inclusion would name
+([KR15](../docs/requests/KR15-skipped-inclusions.md)), and so does such
+a group that also read a compiler predefine; one whose only
+configuration input is a compiler predefine (`DefSource::Predefined`)
+is counted in `verify.ownership.predefine_skipped_includes` instead, a
+lower bound until Kiln WP-3865 (WP-216 round 4, operator option B,
+ledger row 86, `wp216_r3_limit_iii_predefines`); a group
+without one is not refused, to be narrowed later by a token-level
+content check of skipped groups. A `-D` that reaches an inclusion's
+condition through a definition made in a group it governs (WA-1) is a
+derived hit, so indeterminate
+(`wp216_r3_wa1_derived_definition_is_indeterminate`); an under-count
+(L1–L6) of a group with a skipped inclusion fails open (K3 and an owned `#undef`
+or `#define` (rule (2)(c)) changing a `-D` remain refused, and so,
+with design 180r3, is a judged read of a name an owned bracket
+`push_macro`, `#undef`, `pop_macro` made evented, `N-F2`);
 (c) *a read-only definition is taken as present in the dependency's
 build wherever it is made*, including under an owned taken group or in
-a read-only header owned code includes (`skipped-v13`); (d) *header
+a read-only header owned code includes (`skipped-v13`), and an owned
+`#undef` of a read-only guard that re-enters here a file the
+dependency's build skips (`r2a`, `r2c`, `r2d`, clang 1 / 0, accepted;
+§2.1 (V2) takes the instance as entered there too); (d) *header
 units*: an owned header that a read-only header unit includes is not
 tainted by the import (a header unit's locations do not chain back to
 the import site); `UnitInfo/imports` keeps every translation unit that
@@ -3903,18 +4785,13 @@ present, known-wrong list behind that cause); a real header-unit
 import without a built module file is an `Entered` row and produces no
 `IncContext::Imported` conditional, so the checks' imported path is
 tested only synthetically (`wp180_fr2_mf2_imported_context_skipped_conds`);
-(e) *interim over-refusals until Kiln WP-3728's narrowing at a later
-pin move*: an owned X-macro definition read by a read-only `.def`'s
+(e) *former interim over-refusals removed by Kiln WP-3728 at pin
+`fba458ceb`*: an owned X-macro definition read by a read-only `.def`'s
 default group (`skipped-t01-ro-def-owned-xmacro`, LLVM's
-`Instruction.def` idiom used as a dependency: owned code defines
-`HANDLE(n)` and includes a read-only `.def` whose `#ifndef HANDLE`
-default group is skipped) and an owned feature macro read by a
-read-only header (`skipped-t02-owned-feature-macro`, the
-`WIN32_LEAN_AND_MEAN` / `NOMINMAX` idiom: an owned `#define` before a
-read-only header whose `#ifndef` group is skipped) are refused although
-the skipped group holds no inclusion, because at the Kiln pin the
-record does not say what a skipped group holds; Kiln WP-3728's
-narrowing removes both;
+`Instruction.def` idiom) and an owned feature macro read by a read-only
+header (`skipped-t02-owned-feature-macro`, the `WIN32_LEAN_AND_MEAN` /
+`NOMINMAX` idiom) are now determinate because their skipped groups
+contain no inclusion directive;
 (f) *accepted over-refusals of a guarded first inclusion*: a read-only
 header whose first inclusion is influenced (made under a read-only
 group that read an owned guard) and which the dependency's own header
@@ -3923,7 +4800,21 @@ its `#pragma once` form in one header, `skipped-d04c-once-infl-first`)
 is refused, although the dependency's own build makes the same
 definition: the observer's translation unit does not re-enter the
 header, so what that second inclusion would define is not shown, and
-the walk keeps the first inclusion influenced throughout.
+the walk keeps the first inclusion influenced throughout;
+(g) *events only the dependency's build runs* (§2.1 limit (vi);
+design 180r3): under F1, rule (2) (d), (f), (g), (h) refuse every judged
+read of an evented name or of `__COUNTER__`, `__LINE__`,
+`__INCLUDE_LEVEL__`, every translation unit that reaches a computed
+inclusion in read-only text and every guard skip of a disturbed guard,
+named over-refusals until the rule moves onto Kiln's shadow preprocess
+(P3). A push and its pop both hidden in owned macros (`j1`), an
+owned-chosen stack operand naming a macro with no other stack event
+(`J1B`), a hidden `_Pragma("once")` (`D`; `vh`, the other way round)
+and a `_Pragma("once")` in a macro argument under an owned group (`vj`)
+remain known wrong answers (`vh`, `vj`: ledger row 89, Kiln's once
+location). A `#pragma once` in a skipped group (`vg`) is (ii)'s, and a
+once or guard skip a command-line macro decided (`vc3`, `vc5`) is
+counted under (iii) (`verify.ownership.cmdline_once_guard_skips`).
 
 **A stated limit: TU-local entities of one name** (WP-111 review F3).
 Two translation units may each have their own entity of one name and
@@ -3974,9 +4865,12 @@ WP-150 stage 2). A shard
 that fails any of these is not this run's: the observer is `failed` (§7), as
 for any shard another run left. So is an `ok` shard with a `rule_use`
 under no rule or naming a rule past the table or a `kept` index past
-`Declared.kept`, an `ok` shard with an `ownership` section (section 35,
+`Declared.kept`, or whose `named` disagrees with its counts (WP-220 fix
+round 2: per how, the rows and `named_more` add up to the sum of the
+`direct`, `kept_via` or `unfit` counts; per rule, or kept index for
+`kept_unfit`, there are no more rows than its count), an `ok` shard with an `ownership` section (section 35,
 which holds only `OwnershipList` blob content ids) when the run has no
-rules, one whose `relaxed` section (section 42, `model.md` §8.11, WP-187)
+rules, one whose `relaxed` section (section 45, `model.md` §8.11, WP-187)
 contains an entry with both `changed` empty and `strings == 0`, is present when
 the declaration has no namespace rule (neither changed set sites nor
 `strings > 0` are accepted without a namespace rule), has any non-empty
@@ -4060,19 +4954,67 @@ the run's verdict to `slip transform`'s conclusion.
 **Command-line-hidden read-only skipped groups** (section 47, WP-180
 limit (iii) option (c)). Under a non-empty rule table, step 1's walk
 records every read-only skipped conditional group whose condition (or an
-earlier branch) read a command-line `-D` definition or `-U` undefine
-(`DefSource::CommandLine`, excluding compiler predefines and groups
+earlier branch) read a command-line `-D` definition, a `-U` undefine
+that ended a definition (`DefSource::CommandLine` with `ended.is_some()`),
+or a macro derived under one (excluding compiler predefines and groups
 already refused by rule (2)) in section 47 (`cmdline_skipped`) and
 counts them in `verify.ownership.cmdline_skipped_groups` (both omitted
 when 0). The run folds section 47 from every accepted `ok` shard of this
 run (whatever its verdict, after `ours` accepts the shard), summing the
 total count and deduplicating sites deterministically by `(file, line,
 column)` with unioned sorted macro names, observer count, and least
-plan-position `first` observer. Section 47 is **informational**: it
-never changes any observer's state or the run's verdict.
+plan-position `first` observer. Section 47 itself is
+**informational**: it never changes any observer's state or the run's
+verdict; the verdict changes through the cause each such group that
+holds a skipped inclusion directive adds to `<order>`
+(`kiln/skipped-include-rows`, §2.1 limit (iii), WP-216). A group that
+read only a compiler predefine is not in section 47 or that counter;
+where it holds a skipped inclusion it is counted in
+`verify.ownership.predefine_skipped_includes` (§7.2) and adds no cause
+(WP-216 round 4, ledger row 86).
+
+**Read-only includers cutting owned headers** (section 64, `read_only_cuts`,
+ignorable). Under a non-empty rule table, step 1's walk records every
+read-only file on an include chain that made an owned or rebuilt file
+read-only — either by directly including a non-read-only boundary file
+(`entered`, e.g. a vendored test framework header such as
+`gtest/gtest-printers.h` including an owned customization hook
+`gtest/internal/custom/gtest-printers.h`, or every read-only link on a
+multi-link read-only include chain `outer.h -> inner.h -> hook.h` in one
+run) or by WP-180 guard-skip tainting a non-read-only file (`tainted`,
+e.g. `llvm/ADT/bit.h` included via an earlier owned chain and guard-skipped
+inside the read-only chain). When a file is already entered directly through
+a read-only cutter on its own include chain (including an include cycle
+beneath that cutter), that cutter reports the boundary under `entered` rather
+than falsely under `tainted`. Unlike WP-118's `rebuilt_use.hints` (section
+33), section 64 is not restricted to files under the observer's command
+`directory` or uncovered by `--readonly`: it fires for any read-only cutter
+outside or inside the build directory. Each shard keeps the first 16
+cutters in path order and only the count of the rest (`cuts_more`): a
+cutter sorting after the 16th is not named by this shard, whose section
+holds only that count. Per cutter it keeps the first 16 `entered` and
+the first 16 `tainted` paths in path order, and the counts of the rest
+(`entered_more`, `tainted_more`). Each count is exact for its own shard;
+folded across shards it is not (§9.4, "Folded counts"). Because section 64 is ignorable (`>= FIRST_IGNORABLE`), older readers
+skip it without refusing the shard. The run folds section 64 from every
+accepted `ok` shard (rejecting it when the run has no rules) order-independently
+(taking the union of `entered` / `tainted` paths and the per-cutter / per-run
+maximum of `entered_more`, `tainted_more`, and `cuts_more`) into the report's
+`agreement.read_only_cuts` JSON object (omitted when empty) and renders
+`note: read-only includer ...` lines in text only for `mismatch` or stale
+observers (so clean `verified` runs emit no noise); the text's lists fold
+the same way, but only over the shards of `mismatch` or stale observers. For a cutter covered by
+an explicit `--readonly` entry, the note states that it is read-only by the
+user's `--readonly` choice and does not advise `--rebuilt` or `--owned`.
+Section 64 is **informational**: it never changes any observer's state or the
+run's verdict. *(LLVM `BitTest` note: on LLVM's `BitTest.cpp`, marking
+`third-party/unittest` rebuilt or owned eliminates all 19 `Changed` and 45
+`Removed` findings from the gtest read-only cuts, but `BitTest` still ends
+`mismatch` with 64 `Indeterminate` findings in gtest headers from Kiln
+WP-3026 `kiln/pattern-mem-initializers`, tracked by WP-214.)*
 
 **Which `rule_use` is folded** (WP-114, as §10.6 does for `spellings`).
-Stale pairs, used rules and seen `kept` keys are read from the
+Stale pairs, used rules and the states of `kept` keys are read from the
 `rule_use` of this run's `verified` and `mismatch` shards only. That of
 an `unverifiable` shard is checked as above (present exactly when the
 run has rules, the run's `rules_id`, no index past the table or past
@@ -4088,6 +5030,21 @@ not reported until the observer verifies; the run is not verified
 meanwhile. A shard that fails before its verdict (`failed`, `diagnosed`,
 `rejected`) has no `rule_use` to fold.
 
+**Cross-observer G-pat witness fold and residue `pattern_unwitnessed`** (WP-189).
+Over every `verified` and `mismatch` shard of this run (never `unverifiable`,
+matching `rule_use` and `spellings`), each `Accepted` entry of section 45 with
+non-empty `changed` folds its changed set sites by `(a.pattern, cs.index)`
+(per changed site, over the whole run, independent of observer order). A site
+is **witnessed** iff at least one folded shard reports `cs.rows > 0` for that
+`(pattern, index)`. Any changed site whose folded `rows == 0` across every
+observer of the run is recorded in `Report::patterns().unwitnessed` as an
+`UnwitnessedPattern { key, file, name, index }` (strictly ascending by `(key,
+index, file, name)`). Unwitnessed pattern sites are **residue** of category
+`dependent`, reason `pattern_unwitnessed`: `slip_verify::conclude` sets
+`State::VerifiedWithResidue` (never `State::Verified`), carries
+`unwitnessed_patterns` in `RSLT` version 4 (`edits.md` §8.5), and requires
+`--allow-residue` to apply.
+
 ### 9.4 What is added to the report (§7.1)
 
 The report keeps its name, `slip.verify.v1`: every member and line of
@@ -4097,20 +5054,33 @@ the M1 document. Members added, each present only when it applies:
 ```
 "overlay": <id of the OVLY container>                      for an image of the overlay form; "image" is then []
 "agreement": { "rules": <n>,                               when Declared.rules is not empty
-               "stale": [ { "rule": <index>, "observer": <id>, "main": <path>, "direct": <n>, "kept_via": <n> }, … ],
+               "stale": [ { "rule": <index>, "observer": <id>, "main": <path>, "direct": <n>, "kept_via": <n>,
+                            "entities": [ { "how": "direct"|"kept_via", "key": <id>, "keyed": <bool>, "name": <str> }, … ],
+                            "entities_more": <n> }, … ],  /* entities: WP-220 fix round 2, the observer's `named` rows of the rule; entities_more the rest of its two counts */
                "unused": [ <index>, … ],
+               "kept": [ { "key": <id>, "name": <str or null>, "held": <n>, "via": <n>, "unfit": <n> }, … ],  /* one per key of Declared.kept, in its order; omitted when empty; WP-220 fix round 2; name: the least name of a folded `kept_via` row whose key is the kept key or `kept_unfit` row of its index, null without one */
                "surplus": [ { "rule": <index>, "references": <n>, "observers": <n> }, … ],  /* omitted when empty; WP-143 */
                "ownership_pending": [ { "observer": <id>, "main": <path>, "causes": [ <cause>, … ],
                                         "file": <path>, "line": <n>, "column": <n> }, … ],  /* omitted when empty; WP-180 fix round 4 */
                "cmdline_skipped": { "groups": <n>, "sites": <n>,
+                                    "by_macro": [ { "macro": <name>, "groups": <n> }, … ],  /* top 20 root macros by groups desc, macro name asc; N-g1 */
                                     "listed": [ { "file": <path>, "line": <n>, "column": <n>,
                                                   "macros": [ <name>, … ], "groups": <n>,
-                                                  "observers": <n>, "first": <main file> }, … ] } }  /* omitted when empty; WP-180 limit (iii) option (c) */
+                                                  "observers": <n>, "first": <main file> }, … ] },  /* omitted when empty; `listed` holds every site (only text is capped at 100); WP-180 limit (iii) option (c), SF-F2 */
+               "read_only_cuts": { "cuts": [ { "file": <path>,
+                                               "entered": [ <path>, … ], "entered_more": <n>,
+                                               "tainted": [ <path>, … ], "tainted_more": <n>,
+                                               "observers": <n>, "affected_observers": <n>,
+                                               "first": <main file> }, … ],
+                                   "cuts_more": <n> } }  /* omitted when empty; section 64 (ignorable) */
 "rebuilt": { "entries":  [ { "path": <entry>, "observers": <n> }, … ],
              "declares": [ { "file": <path>, "rule": <index>, "observers": <n>, "mapped": <n>, "left": <n>, "left_kept": <n> }, … ],
              "hints":    [ { "file": <path>, "directory": <path>, "observers": <n>, "first": <main file> }, … ] }
                                                            when Declared.files has a rebuilt entry or a hint exists; after "agreement"
 "spellings": …                                             §10.5
+"patterns": { "accepted": <n keys>, "pairs": <n>, "sites": <n>,   only when pairs > 0 (WP-189)
+              "notes": [ { "key": <id>, "file": <path>, "name": <str>, "observers": <n>, "sites": <n> }, … ],
+              "unwitnessed": [ { "key": <id>, "file": <path>, "name": <str>, "index": <n> }, … ] }
 ```
 
 `stale` is sorted by `(rule, the observer's position in the plan)` and
@@ -4132,9 +5102,16 @@ follow `kept` in `"exemptions"`):
 image overlay <overlay id>                       in place of the `image` lines of §7.1, for the overlay form
 agreement rules <n> stale <n> unused <n>         when there are rules; `stale <n>` counts pairs
 stale rule <index> direct <n> kept_via <n> <main file>    at most 100, then `stale: <n> more (see the report)`
+  left <key> <name>                              under a stale line, each `direct` entity listed (`-` for a key with a cause); at most 16, then `  left: <n> more` (WP-220 fix round 2)
+  moved <key> <name>                             under a stale line, each `kept_via` entity listed; at most 16, then `  moved: <n> more`
+  not listed: <n> (see the report)               under a stale line, the entities of its counts the shard did not list (`named_more`)
 unused rule <index>
+kept <key> held <n> via <n> unfit <n>[ <name>]   for each kept key not held by some folded observer with via 0 and unfit 0 (WP-220 fix round 2)
 ownership pending <causes, ", "> at <file>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    at most 100, then `ownership pending: <n> more (see the report)`
-note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; not refused, limit (iii))    informational (WP-180 limit (iii) option (c)); omitted when 0
+note: verify.ownership.predefine_skipped_includes <groups> (predefine skipped read-only group holding an inclusion; another standard, compiler, target or flag set may enter it, and a -D may have decided it through a skipped definition (L1); not refused, a lower bound until Kiln WP-3865, limit (iii))    WP-216 round 4, ledger row 86; omitted when 0
+note: verify.ownership.cmdline_once_guard_skips <skips> (guard or once skip of a read-only file decided by a command-line macro or forced include; another build's flags may enter the file; not refused, limit (iii))    WP-247 fix round 1; omitted when 0
+note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; indeterminate where it holds an inclusion, limit (iii))    each such group that holds a skipped inclusion is also a `kiln/skipped-include-rows` cause (WP-180 limit (iii) option (c), WP-216); omitted when 0
+note: cmdline skipped by macro[ (top 20 of <n>)]: <name>=<groups>, …    top 20 root macros by groups descending, macro name ascending on ties (N-g1); `(top 20 of <n>)` shown only when more than 20 distinct root macros occur
 note: cmdline skipped group at <file>:<line>:<column> (<macros, ", ">) in <observers> observer(s) (first <main file>)    at most 100, then `note: cmdline skipped group: <n> more (see the report)`
 surplus rule <index> references <n> observers <n>            informational (WP-143 item 5); one per rule with surplus > 0 (`references` summed over `verified` and `mismatch` observers)
 agreement read <n> of <m> observers: rule use of <k> unverifiable not read    when there are rules and k > 0
@@ -4142,7 +5119,67 @@ rebuilt <entry> relied on by <n> observer(s)
 unused rebuilt <entry>
 rebuilt file <file> still declares <n> entit(y|ies) under the name rule <index> says was left (not regenerated)    at most 100
 hint: <file> is read-only, is under the build directory <directory>, and makes code of the run read-only in <n> observer(s) (first <main file>); if the build writes it again from source, pass --rebuilt <file> (only if no binary outside this run was compiled against it)     at most 20
+note: read-only includer <file> made owned or rebuilt header(s) read-only in [at least ]<n> observer(s) (first <main file>[; entered: <paths>][; WP-180 tainted: <paths>]); this cut may explain the mismatch — pass --rebuilt <file> (or its directory) if compiled from source in every binary that holds its names, or add it (or its directory) to --owned if Slip may edit it and rename its entities (in either case, only if no binary outside this run was compiled against it or that directory)     at most 20, then `note: read-only includer: [at least |up to ]<n> more (see the report)` (mismatch or stale observers only; fires inside or outside `directory`; the counts are "Folded counts" below)
+note: read-only includer <file> made owned or rebuilt header(s) read-only in [at least ]<n> observer(s) (first <main file>[; entered: <paths>][; WP-180 tainted: <paths>]); this cut may explain the mismatch (read-only by your --readonly choice)     when `<file>` is covered by an explicit `--readonly` entry (never advises `--rebuilt` or `--owned`)
+pattern differences accepted <n keys> in <n> observers, sites <n>, unwitnessed <n>   only when pairs > 0 (WP-189)
+note: pattern_accepted: <name> @ <file> (<n> observer(s), <n> site(s))               at most 100, then `note: pattern_accepted: <n> more (see the report)` (all in JSON)
+  unwitnessed pattern: <name> #<index> @ <file>                                      at most 100, then `  unwitnessed pattern: <n> more (see the report)`
 ```
+
+**Folded counts** (section 64). A shard keeps the first 16 of each list in
+path order (§9.3) and counts the rest. A count folded across shards whose
+inputs are capped cannot be exact: a file one shard dropped may be listed by
+another, or several shards may have dropped different files. So each folded
+count is exact only when no shard it folds dropped anything; otherwise it is
+written as a bound, never as an exact-looking number. A note's counts and
+lists cover one scope: the `mismatch` or stale observers that hold the
+cutter, including one that dropped it at its 16-cutter cap. A `verified`
+observer is outside it, whether its shard listed the cutter or dropped it,
+so no cap decides whether its files are in the note:
+
+- `in <n> observer(s)` counts the `mismatch` or stale observers whose shard
+  listed the cutter. It reads `in at least <n> observer(s)` when some other
+  `mismatch` or stale observer dropped cutters (`cuts_more > 0`) and the
+  cutter sorts after the last one that observer kept, so it may be one it
+  dropped; call such a cutter's observer count **open**. `first` is the
+  least plan position among those that listed it.
+- `<paths>` of `entered` (and, the same way, of `tainted`) shows the first 4
+  of the union of the paths listed by the shards of the `mismatch` or stale
+  observers that listed the cutter. Let `u` be the union's size and `m` the
+  greatest `entered_more` of those shards. When `m` is 0 and the observer
+  count is not open, `+<u − 4> more` follows (exact; nothing when `u <= 4`),
+  and the list is left out when `u` is 0. Otherwise the true number is
+  unknown: a `mismatch` or stale observer that dropped the cutter may have
+  entered more files through it, and a shard that omitted `m` files entered
+  `16 + m` distinct ones. Then `at least <n> more` follows,
+  `n = max(u, 16 + m) − 4` when `m > 0` and `n = u − 4` when `m` is 0, or
+  `maybe more` when `n` would be 0 or less; and a list whose `u` is 0 is not left out but
+  reads `entered: maybe more`. So an open observer count gives both lists,
+  neither of them exact.
+- The last line counts the cutters not named: the `s` shown cutters past
+  the 20 printed, plus the cutters the `mismatch` or stale observers with
+  `cuts_more > 0` dropped and no such observer listed. Observer `i` dropped
+  `m_i` cutters, all sorting after the last it kept, so at least
+  `l = max_i(m_i − c_i)` of them are unnamed, where `c_i` counts the shown
+  cutters sorting after it, and at most `h = Σ m_i`. The line is
+  `<s + h> more` when `l = h` (exact), `at least <s + l> more` when they
+  differ and `s + l > 0`, and `up to <s + h> more` otherwise; nothing when
+  `s + h` is 0.
+- In JSON, `entered` and `tainted` are the unions of the paths listed by
+  every shard that listed the cutter, `verified` ones included, so they may
+  hold paths the note's lists do not (and more than 16); `entered_more`,
+  `tainted_more` and `cuts_more` are the greatest count any one shard
+  omitted, over the same shards (`cuts_more` over every shard), `observers`
+  counts the observers whose shard listed the cutter, and
+  `affected_observers` only the `mismatch` or stale ones among them. `first`
+  is the main file of the first `mismatch` or stale observer, in plan order,
+  whose shard listed the cutter; when there is none, the first observer of
+  any state whose shard listed it. Each is
+  exact as so defined, over the shards that listed the cutter; when any
+  `*_more` (or `cuts_more`) is above 0, the true number of files or cutters
+  is unknown, and is at least the bound above. The JSON does not mark an
+  open observer count: its lists are those of the shards that listed the
+  cutter, and an observer that dropped the cutter adds nothing to them.
 
 An entry is **relied on** by an observer whose `rebuilt_use.relied`
 has it; the fold is over every `ok` verify shard that has the
@@ -4341,6 +5378,7 @@ follows `"agreement"` when a fold result is attached:
     }, … ]
   },
   "counters": {
+    "verify.ownership.cmdline_once_guard_skips": <n>,    /* omitted when 0; WP-247 fix round 1, limit (iii) */
     "verify.ownership.cmdline_skipped_groups": <n>,    /* omitted when 0; WP-180 limit (iii) option (c) */
     "verify.ownership.peak.bad_lists": <n>,
     "verify.ownership.peak.distinct_lists": <n>,
@@ -4348,7 +5386,8 @@ follows `"agreement"` when a fold result is attached:
     "verify.ownership.peak.open_files": <n>,
     "verify.ownership.peak.part_bytes": <bytes>,
     "verify.ownership.peak.parts_used": <n>,
-    "verify.ownership.peak.spill_bytes": <bytes>
+    "verify.ownership.peak.spill_bytes": <bytes>,
+    "verify.ownership.predefine_skipped_includes": <n>    /* omitted when 0; WP-216 round 4, limit (iii), a lower bound */
   }
 }
 ```
@@ -4923,8 +5962,12 @@ is pending, until Kiln records a range for it
   `# needs: kiln (found shadows)`); a name reached through an owned and a
   read-only directive both (`views/a1-owned-and-read-only-directive`); a
   dependent destructor name (`views/a2-dependent-destructor`); a
-  qualifier in a type; and a namespace named by its bytes in a signature
-  (`views/q12-member-qualifier-in-signature`).
+  qualifier in a type; a namespace named by its bytes in a signature
+  (`views/q12-member-qualifier-in-signature`); and an unresolved
+  `FriendFormKind::Specialization` row in a class template whose `found` set
+  includes a staying old-root dependency candidate that never wins
+  (`digest.md` §2.4, WP-238 re-check b SF2;
+  `wp238_fr1_two_view_dep_loser_tmpl_overrefuse`).
 
   What a user can declare today: `changed L` for the alias, and a
   declared removal with `created` for a unit keyed by content

@@ -1,0 +1,11 @@
+#pragma once
+namespace legacy {
+inline namespace I {
+template <class T> struct X {
+  template <class C> static constexpr int peek(C c) {
+    if constexpr (requires { c.p; }) return 1; else return 3;
+  }
+};
+}
+struct C { template <class T> friend class X; private: int p = 1; };
+}

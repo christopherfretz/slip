@@ -1,0 +1,7 @@
+Wrong image from review-193/f WF (control) (elaborated type specifier, nominated; cxx/ets2_pre.cpp, ets2_naive.cpp)
+variant: every line-start static_assert(C); is constexpr bool zz_check_<n> = C; on both sides
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: a.cpp:4:29: error: reference to 'acme' is ambiguous.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['mismatch']; changed `zz_check_0`, derived_changed `zz_check_0::<value>`.
+slip (WP-233, Kiln WP-3856): Kiln now diagnoses the ambiguity on `acme::g()` as clang++-19 does, so verify is `not_verified`, observers ['not_parsed'].

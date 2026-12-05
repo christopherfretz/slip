@@ -25,20 +25,21 @@ use std::path::{Path, PathBuf};
 use slip_digest::map::{counters as walk_counters, with_input};
 use slip_digest::spelling::{Spelling, check_pre_string_claims, check_spellings};
 use slip_digest::{
-    Detail, MarkableEdit, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, Relax, RelaxSide,
-    RelaxTables, digest, digest_kept, digest_relaxed, markable_edits_from_overlay,
+    Detail, MarkableEdit, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, Relax, RelaxScope,
+    RelaxSide, RelaxTables, digest, digest_kept, digest_relaxed, markable_edits_from_overlay,
 };
 use slip_exec::store::Store;
 use slip_exec::worker::Job;
 use slip_kiln::{Lookups, ParseOptions};
 use slip_model::agreement::{Binding, Declares, ExistingUse, RebuiltUse, RuleUse, Surplus, Use};
-use slip_model::declared::Declared;
+use slip_model::declared::{Declared, ExistingOpening};
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
 use slip_model::formats::{clip_message, content_id};
 use slip_model::hash::content_digest;
 use slip_model::keys::{KeyKind, RuleTable};
 use slip_model::names::{NameNote, Names, NamesEntry};
 use slip_model::overlay::Overlay;
+use slip_model::owned_lists::OwnedList;
 use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
 use slip_model::relaxed::{Accepted, RelaxedUnit};
 use slip_model::spellings::{Failed, Span, Spellings};
@@ -104,8 +105,11 @@ type Compared = (Result<Comparison, CompareError>, Option<locate::Side>);
 /// A failure of the job, never a verdict: a job that is not of phase
 /// `verify` or has a `transform`; a store that cannot be read; a pre shard
 /// that is there but is not a valid shard of this observer, phase `map`
-/// and round `params.pre`; a parse that fails (`Image::parse`); a
-/// `CompareError` (step 5), with the observer's main file.
+/// and round `params.pre`; an `OwnedList` blob named by the pre shard's
+/// section 43 (`owned_lists`) that cannot be read from `store`, is missing,
+/// or cannot be decoded when `Declared.existing_openings` is not empty; a
+/// parse that fails (`Image::parse`); a `CompareError` (step 5), with the
+/// observer's main file.
 #[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
 pub fn verify(store: &Store, job: &Job, params: &Params) -> Result<Shard, String> {
     verify_caching(store, job, params, &mut HashSet::new())
@@ -118,7 +122,10 @@ pub fn verify(store: &Store, job: &Job, params: &Params) -> Result<Shard, String
 ///
 /// # Errors
 ///
-/// As [`verify`], plus a failure publishing an ownership list blob.
+/// As [`verify`] (including an `OwnedList` blob named by section 43 that
+/// cannot be read, is missing, or cannot be decoded when
+/// `Declared.existing_openings` is not empty), plus a failure publishing an
+/// ownership list blob.
 #[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
 pub fn verify_caching<S: BuildHasher>(
     store: &Store,
@@ -144,6 +151,15 @@ pub fn verify_caching<S: BuildHasher>(
         .as_ref()
         .filter(|p| p.shard.outcome.status == Status::Ok)
         .and_then(|p| p.shard.digests.as_ref());
+    // WP-223 FR1 (WA1): an entry `(n, F)` in `Declared.existing_openings`
+    // applies to this observer ONLY if its own pre-image map shard records
+    // an owned opening of `n` in `F` (section 43 `owned_lists`).
+    let active_openings = active_existing_openings(
+        store,
+        pre.as_ref().map(|p| &p.shard),
+        files,
+        params.declared.existing_openings(),
+    )?;
 
     // Step 1: the post-image, with detail `differing` from the pre shard's
     // sums when it is usable.
@@ -154,7 +170,7 @@ pub fn verify_caching<S: BuildHasher>(
     // file of the overlay if the pre shard is not usable)" first.
     let first = pre_digests.and(pre.as_ref()).and_then(|p| p.shard.inputs.as_deref());
     let (mut shard, output, mut through) =
-        step_1(store, params, observer, job.round, detail, first)?;
+        step_1(store, params, observer, job.round, detail, first, &active_openings)?;
     if shard.outcome.status != Status::Ok {
         // `not_parsed`: the parse task's shard, no digests, no verdict.
         return Ok(shard);
@@ -176,6 +192,7 @@ pub fn verify_caching<S: BuildHasher>(
     };
     let mut post = Post::new(&mut shard, output, rules_id, !rules.is_empty());
     post.rebuilt_use = rebuilt_section(&walked_rebuilt, files, &observer.command.directory);
+    post.read_only_cuts = read_only_cuts_section(&walked_rebuilt.cut_details);
     post.spellings = through.as_mut().and_then(|t| t.spellings.take());
     post.ownership = ownership;
     let unverifiable_now = |post: Post, mut shard: Shard, reason: &str| -> Result<Shard, String> {
@@ -260,6 +277,7 @@ pub fn verify_caching<S: BuildHasher>(
         &g,
         &post.digests,
         &post.relaxed_units,
+        post.relax_scope.as_ref(),
         ns_used,
         &edits,
         &post_held,
@@ -288,7 +306,7 @@ pub fn verify_caching<S: BuildHasher>(
         let existing = params.declared.existing();
         let existing_local = params.declared.existing_local();
         let take = |input: &slip_digest::Input<'_>| {
-            locate::take(input, rules, files, existing, existing_local, &keys)
+            locate::take(input, rules, files, existing, existing_local, &active_openings, &keys)
         };
         let again = post_again(params, through.as_ref(), observer, job.round, take);
         post.reparsed += 1;
@@ -394,6 +412,75 @@ fn namespace_rule_used(declared: &Declared, uses: &[Use]) -> bool {
     })
 }
 
+/// Filters `declared_openings` (`Declared.existing_openings`) down to those
+/// `(key, file)` pairs for which this observer's pre-image map shard records
+/// an owned opening (`Space::opened == true` in an `OwnedList` blob of
+/// section 43, formed under matching `Ownership` and complete) — WP-223 FR1
+/// (WA1): presence is per observer, from its own pre-image, and never matches
+/// post-image openings alone.
+///
+/// Returns an empty list (inert / fail-closed) when `declared_openings` is
+/// empty, when `pre_shard` is missing or not `ok`, when `pre_shard` has no
+/// complete section 43 under matching `files`, or when `files` is `None`.
+///
+/// # Errors
+///
+/// A blob named by `pre_shard.owned_lists` cannot be read from `store` or
+/// cannot be decoded.
+pub(crate) fn active_existing_openings(
+    store: &Store,
+    pre_shard: Option<&Shard>,
+    files: Option<&Ownership>,
+    declared_openings: &[ExistingOpening],
+) -> Result<Vec<ExistingOpening>, String> {
+    if declared_openings.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(shard) = pre_shard.filter(|s| s.outcome.status == Status::Ok) else {
+        return Ok(Vec::new());
+    };
+    let Some(files) = files else {
+        return Ok(Vec::new());
+    };
+    let Some(ol) = shard.owned_lists.as_ref() else {
+        return Ok(Vec::new());
+    };
+    if ol.files != content_digest(&files.to_bytes()) {
+        return Ok(Vec::new());
+    }
+    let incomplete = shard.counters.iter().any(|c| {
+        (c.name == "map.owned.incomplete"
+            || c.name == "map.owned.unkeyed"
+            || c.name.starts_with("map.owned.cause."))
+            && c.value > 0
+    });
+    if incomplete {
+        return Ok(Vec::new());
+    }
+    let mut pre_openings: HashSet<(Digest, Vec<u8>)> = HashSet::new();
+    for list_id in &ol.lists {
+        let bytes = store
+            .read_blob(list_id)
+            .map_err(|e| format!("cannot read owned list {list_id}: {e}"))?
+            .ok_or_else(|| format!("owned list {list_id} is missing from the store"))?;
+        let list = OwnedList::from_bytes(&bytes)
+            .map_err(|e| format!("owned list {list_id} cannot be decoded: {e}"))?;
+        if !declared_openings.iter().any(|eo| eo.file == list.file) {
+            continue;
+        }
+        for sp in &list.spaces {
+            if sp.opened {
+                pre_openings.insert((sp.space.id(), list.file.clone()));
+            }
+        }
+    }
+    Ok(declared_openings
+        .iter()
+        .filter(|eo| pre_openings.contains(&(eo.key, eo.file.clone())))
+        .cloned()
+        .collect())
+}
+
 /// Step 1 (§5.2): the post-image parsed and walked under the declared
 /// rules, with the read-only files decided from each buffer's real path
 /// (`Input::subject_path` maps the real path, never the path as the front
@@ -408,6 +495,7 @@ fn post_walk(
     observer: &Observer,
     round: u64,
     detail: Detail<'_>,
+    existing_openings: &[ExistingOpening],
 ) -> Result<(Shard, Option<(Output, Lookups)>), String> {
     let (rules, files) = (params.declared.rules(), params.declared.files());
     let kept = params.declared.kept();
@@ -440,6 +528,7 @@ fn post_walk(
                         read_only: ReadOnly::files(&read_only),
                         existing,
                         existing_local,
+                        existing_openings,
                         detail,
                         names: false,
                         rule_use: !rules.is_empty(),
@@ -449,7 +538,12 @@ fn post_walk(
                     // `Declared.kept` decides a namespace rule's `direct` and
                     // `kept_via` (§9.2, WP-111).
                     match tables {
-                        Some(t) => digest_relaxed(input, &options, kept, Relax::production(t)),
+                        Some(t) => digest_relaxed(
+                            input,
+                            &options,
+                            kept,
+                            Relax::production(t).with_main(unit.private_main_file()),
+                        ),
                         None => digest_kept(input, &options, kept),
                     }
                 });
@@ -495,15 +589,16 @@ fn step_1<'o>(
     round: u64,
     detail: Detail<'_>,
     first: Option<&[FileRef]>,
+    existing_openings: &[ExistingOpening],
 ) -> Result<Step1<'o>, String> {
     match params.image.overlay_of() {
         None => {
-            let (shard, output) = post_walk(params, observer, round, detail)?;
+            let (shard, output) = post_walk(params, observer, round, detail, existing_openings)?;
             Ok((shard, output, None))
         }
         Some((id, overlay)) => {
             let loaded = Loaded::new(overlay, id);
-            overlay_walk(store, params, loaded, observer, round, detail, first)
+            overlay_walk(store, params, loaded, observer, round, detail, first, existing_openings)
         }
     }
 }
@@ -546,7 +641,11 @@ type LoopParse = (Vec<Read>, Vec<usize>, Option<(Result<Checked, String>, Option
 ///
 /// [`Loaded::load`]'s (a blob absent or invalid: the job fails); the
 /// parse's; the walk's.
-#[allow(clippy::too_many_lines, reason = "overlay loading loop, relaxed walk, and spelling check")]
+#[allow(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "overlay loading loop, relaxed walk, and spelling check"
+)]
 fn overlay_walk<'o>(
     store: &Store,
     params: &Params,
@@ -555,6 +654,7 @@ fn overlay_walk<'o>(
     round: u64,
     detail: Detail<'_>,
     first: Option<&[FileRef]>,
+    existing_openings: &[ExistingOpening],
 ) -> Result<Step1<'o>, String> {
     // One `stat` per entry: two entries of one file fail the job; an entry
     // with no file now is never given (`Loaded::index`).
@@ -601,6 +701,7 @@ fn overlay_walk<'o>(
                         read_only: ReadOnly::files(&read_only),
                         existing,
                         existing_local,
+                        existing_openings,
                         detail,
                         names: false,
                         rule_use: !rules.is_empty(),
@@ -612,7 +713,8 @@ fn overlay_walk<'o>(
                             input,
                             &options,
                             kept,
-                            Relax::for_strings(t, RelaxSide::Post, &edits),
+                            Relax::for_strings(t, RelaxSide::Post, &edits)
+                                .with_main(unit.private_main_file()),
                         ),
                         None => digest_kept(input, &options, kept),
                     };
@@ -626,6 +728,7 @@ fn overlay_walk<'o>(
                             ro,
                             existing,
                             existing_local,
+                            existing_openings,
                             &obligations,
                         );
                         Ok((res, indices))
@@ -804,6 +907,7 @@ fn pre_image(
     g: &[(GroupClass, Vec<u8>)],
     post_digests: &Digests,
     post_relaxed: &[RelaxedUnit],
+    post_relax_scope: Option<&RelaxScope>,
     namespace_rule_used: bool,
     edits: &[MarkableEdit],
     post_held: &HashSet<u64>,
@@ -820,6 +924,7 @@ fn pre_image(
         read_only: ReadOnly::EVERY_FILE,
         existing: &[],
         existing_local: &[],
+        existing_openings: &[],
         detail: Detail::Groups(g),
         names: false,
         rule_use: false,
@@ -843,14 +948,38 @@ fn pre_image(
                 (unit.errors() == 0).then(|| {
                     let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                     with_input(unit, subject, |input| {
-                        let out = match tables {
-                            Some(t) => digest_relaxed(
+                        let out = match (tables, post_relax_scope) {
+                            (Some(t), Some(scope)) => {
+                                // Classify every pre-image buffer against the run's ownership so
+                                // G-pat's post-walk `scoped_of_entity` distinguishes owned movers
+                                // from read-only source members (WP-189 FR1 MF1 / WA1). Strict
+                                // digests remain invariant because `rules` is empty and
+                                // `owned_lists` is false.
+                                let classify_path =
+                                    |file| unit.real_path(file).map(subject).unwrap_or_default();
+                                let ro_files = ReadOnlyFiles::new(
+                                    params.declared.files(),
+                                    input.sm,
+                                    &classify_path,
+                                );
+                                let pre_opts =
+                                    Options { read_only: ReadOnly::files(&ro_files), ..options };
+                                digest_relaxed(
+                                    input,
+                                    &pre_opts,
+                                    &[],
+                                    Relax::for_pre(t, scope, edits)
+                                        .with_main(unit.private_main_file()),
+                                )
+                            }
+                            (Some(t), None) => digest_relaxed(
                                 input,
                                 &options,
                                 &[],
-                                Relax::for_strings(t, RelaxSide::Pre, edits),
+                                Relax::for_strings(t, RelaxSide::Pre, edits)
+                                    .with_main(unit.private_main_file()),
                             ),
-                            None => digest(input, &options),
+                            (None, _) => digest(input, &options),
                         };
                         let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
                         let post_alts =
@@ -882,7 +1011,7 @@ fn pre_image(
                                     &c.findings[..c.findings.len().min(limit)],
                                     locate_n,
                                 );
-                                Some(locate::take(input, &no_rules, None, &[], &[], &keys))
+                                Some(locate::take(input, &no_rules, None, &[], &[], &[], &keys))
                             }
                             _ => None,
                         };
@@ -968,7 +1097,9 @@ struct Post {
     ownership: Option<(Vec<Digest>, Vec<Counter>)>,
     /// Post-image relaxed units from step 1 (`spec/digest.md` §8, WP-187).
     relaxed_units: Vec<RelaxedUnit>,
-    /// Section 42 (WP-187): accepted relaxed-pair differences from step 2r.
+    /// Used-namespace-rule scope from step 1 for step 4 (`spec/digest.md` §8.1, WP-189).
+    relax_scope: Option<RelaxScope>,
+    /// Section 45 (WP-187): accepted relaxed-pair differences from step 2r.
     relaxed: Vec<Accepted>,
     /// Step 2r counters (`verify.relaxed.*`, emitted when non-zero).
     relaxed_stats: RelaxedStats,
@@ -982,6 +1113,18 @@ struct Post {
     /// `verify.ownership.cmdline_skipped_groups`.
     cmdline_skipped: Option<Vec<slip_model::ownership::CmdlineSkipped>>,
     cmdline_skipped_count: u64,
+    /// `verify.ownership.predefine_skipped_includes` (WP-216 round 4, option
+    /// B): predefine-only read-only skipped groups that hold a skipped
+    /// inclusion, counted under a non-empty rule table.
+    predefine_skipped_count: u64,
+    /// `verify.ownership.cmdline_once_guard_skips` (WP-247 fix round 1,
+    /// limit (iii)): command-line-decided guard and once skips of read-only
+    /// files, counted under a non-empty rule table.
+    cmdline_once_guard_count: u64,
+    /// Section 64 (ignorable): read-only files that cut an include chain to
+    /// owned or rebuilt code (entered directly or WP-180 guard-skip tainted),
+    /// regardless of `cmd.directory` or `--readonly`.
+    read_only_cuts: Option<slip_model::ownership::ReadOnlyCuts>,
 }
 
 impl Post {
@@ -1004,12 +1147,16 @@ impl Post {
         };
         let cmdline_skipped_count: u64 =
             cmdline_skipped.as_ref().map_or(0, |v| v.iter().map(|c| c.count).sum());
+        let predefine_skipped_count = if counted { output.predefine_skipped_includes } else { 0 };
+        let cmdline_once_guard_count = if counted { output.cmdline_once_guard_skips } else { 0 };
         Post {
             counters,
             rule_use: counted.then_some(RuleUse {
                 rules: rules_id,
                 uses: output.rule_use,
                 kept: output.kept,
+                named: output.named,
+                named_more: output.named_more,
             }),
             digests: output.digests,
             differing: 0,
@@ -1034,11 +1181,15 @@ impl Post {
             existing_use,
             ownership: None,
             relaxed_units: output.relaxed,
+            relax_scope: output.relax_scope,
             relaxed: Vec::new(),
             relaxed_stats: RelaxedStats::default(),
             ownership_pending,
             cmdline_skipped,
             cmdline_skipped_count,
+            predefine_skipped_count,
+            cmdline_once_guard_count,
+            read_only_cuts: None,
         }
     }
 
@@ -1079,11 +1230,15 @@ impl Post {
             existing_use,
             ownership,
             relaxed_units: _,
+            relax_scope: _,
             relaxed,
             relaxed_stats,
             ownership_pending,
             cmdline_skipped,
             cmdline_skipped_count,
+            predefine_skipped_count,
+            cmdline_once_guard_count,
+            read_only_cuts,
         } = self;
         let by_name = [
             ("verify.groups.differing", differing),
@@ -1107,6 +1262,8 @@ impl Post {
             ("verify.relaxed.strings", relaxed_stats.strings),
             ("verify.relaxed.refused", relaxed_stats.refused),
             (slip_verify::run::CMDLINE_SKIPPED_COUNTER, cmdline_skipped_count),
+            (slip_verify::run::PREDEFINE_SKIPPED_COUNTER, predefine_skipped_count),
+            (slip_verify::run::CMDLINE_ONCE_GUARD_COUNTER, cmdline_once_guard_count),
         ] {
             if value > 0 {
                 counters.push(Counter { name: name.to_owned(), value });
@@ -1149,6 +1306,7 @@ impl Post {
         out.relaxed = (!relaxed.is_empty() && compared).then_some(relaxed);
         out.ownership_pending = ownership_pending;
         out.cmdline_skipped = cmdline_skipped;
+        out.read_only_cuts = read_only_cuts;
         out
     }
 }
@@ -1360,6 +1518,49 @@ fn rebuilt_section(
         hints_more: more,
     };
     (!section.is_empty()).then_some(section)
+}
+
+/// Section 64 (`read_only_cuts`, ignorable) of an `ok` verify shard
+/// (`spec/model.md` §8, `spec/verify.md` §9.3, §9.4): read-only files that cut
+/// an include chain to owned or rebuilt code (entered directly or WP-180
+/// guard-skip tainted), regardless of `cmd.directory` or `--readonly`.
+fn read_only_cuts_section(
+    details: &[slip_digest::CutDetail],
+) -> Option<slip_model::ownership::ReadOnlyCuts> {
+    use slip_model::ownership::{ReadOnlyCut, ReadOnlyCuts};
+    use slip_model::transform::is_file_path;
+    let mut cuts = Vec::new();
+    let mut cuts_more: u64 = 0;
+    for d in details {
+        if !is_file_path(&d.file) {
+            continue;
+        }
+        let has_any =
+            d.entered.iter().any(|p| is_file_path(p)) || d.tainted.iter().any(|p| is_file_path(p));
+        if !has_any {
+            continue;
+        }
+        if cuts.len() >= ReadOnlyCut::CUTS_MAX {
+            cuts_more = cuts_more.saturating_add(1);
+            continue;
+        }
+        let mut entered: Vec<Vec<u8>> =
+            d.entered.iter().filter(|p| is_file_path(p)).cloned().collect();
+        let entered_more = entered.len().saturating_sub(ReadOnlyCut::FILES_MAX) as u64;
+        entered.truncate(ReadOnlyCut::FILES_MAX);
+        let mut tainted: Vec<Vec<u8>> =
+            d.tainted.iter().filter(|p| is_file_path(p)).cloned().collect();
+        let tainted_more = tainted.len().saturating_sub(ReadOnlyCut::FILES_MAX) as u64;
+        tainted.truncate(ReadOnlyCut::FILES_MAX);
+        cuts.push(ReadOnlyCut {
+            file: d.file.clone(),
+            entered,
+            entered_more,
+            tainted,
+            tainted_more,
+        });
+    }
+    (!cuts.is_empty()).then_some(ReadOnlyCuts { cuts, cuts_more })
 }
 
 /// Guard RB (WP-118 R6.3): no `declares` row with `left > 0` names a file
@@ -2043,6 +2244,7 @@ mod tests {
         let (dir, store) = test_store("dedup");
         let mut published = HashSet::new();
         let key = Digest([0x42; 32]);
+        let dummy_entity = slip_digest::DeclId::new(1);
         let made_entry = |rule, post, line| slip_digest::Made {
             key,
             rule,
@@ -2051,6 +2253,7 @@ mod tests {
             line,
             column: 1,
             name: "a".to_owned(),
+            entity: dummy_entity,
         };
         let fixed_entry = |as_, line, name: &str| slip_digest::Fixed {
             key,
@@ -2060,6 +2263,7 @@ mod tests {
             column: 1,
             name: name.to_owned(),
             through: Vec::new(),
+            entity: dummy_entity,
         };
         let made = vec![
             made_entry(0, None, 1),
@@ -2120,6 +2324,7 @@ mod tests {
             column: 1,
             name,
             through: Vec::new(),
+            entity: slip_digest::DeclId::new(1),
         };
 
         let exact_4096 = "a".repeat(MESSAGE_MAX);
@@ -2176,6 +2381,7 @@ mod tests {
             column: 1,
             name: "old::hook(int)".to_owned(),
             through: Vec::new(),
+            entity: slip_digest::DeclId::new(1),
         }];
         let mut published = HashSet::new();
         let err = publish_ownership_lists(&store, &[], &fixed, &mut published).unwrap_err();

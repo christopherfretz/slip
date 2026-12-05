@@ -24,13 +24,56 @@ use slip_model::{
 };
 use std::collections::BTreeMap;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use xtask::census::{self, CauseRow, Census, FORMAT, SAMPLE_OBSERVERS};
 use xtask::corpus::{self, Layout, rows};
 use xtask::invariants::{Env, Failure};
 use xtask::perf::{Loaded, RunPath};
+
+/// §2 (WP-280) A child retains the old inode's writer while every worker
+/// replaces and launches its fixture. Keep the writer over exec by putting
+/// it on stderr. This forces the same kernel failure as a writer inherited
+/// before exec, with a pipe handshake so the window cannot close early.
+#[test]
+fn wp280_concurrent_rewrites_publish_executable_inodes() {
+    use std::io::{BufRead as _, BufReader, ErrorKind};
+    use std::process::Stdio;
+
+    let fixture = Fixture::empty("wp280-executable");
+    std::thread::scope(|scope| {
+        for worker in 0..8 {
+            let path = fixture.path(&format!("bin/script {worker}"));
+            scope.spawn(move || {
+                common::write_executable(&path, "#!/bin/sh\necho old\n").unwrap();
+                let writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+                let mut holder = Command::new("sh")
+                    .args(["-c", "printf 'ready\\n'; read -r release || :"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::from(writer))
+                    .spawn()
+                    .unwrap();
+                let mut ready = String::new();
+                let ready_read =
+                    BufReader::new(holder.stdout.take().unwrap()).read_line(&mut ready);
+                let before = Command::new(&path).output();
+                let rewritten = common::write_executable(&path, "#!/bin/sh\necho new\n");
+                let after = Command::new(&path).output();
+                drop(holder.stdin.take());
+                assert!(holder.wait().unwrap().success());
+
+                ready_read.unwrap();
+                assert_eq!(ready, "ready\n");
+                assert_eq!(before.unwrap_err().kind(), ErrorKind::ExecutableFileBusy);
+                rewritten.unwrap();
+                let after = after.unwrap_or_else(|err| panic!("executing {path:?}: {err}"));
+                assert!(after.status.success(), "{after:?}");
+                assert_eq!(after.stdout, b"new\n");
+            });
+        }
+    });
+}
 
 fn d(n: u8) -> Digest {
     Digest([n; 32])
@@ -121,10 +164,15 @@ fn shard_with(observer: Digest, status: Status, counters: Vec<(&str, u64)>) -> S
         ownership: None,
         token_use: None,
         watched_rows: None,
+        facts: None,
+        consulted: None,
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
+        made_by: None,
     }
 }
 
@@ -573,9 +621,11 @@ impl World {
             .unwrap();
 
         let slip = f.path("bin/slip");
-        f.write("bin/slip", &FAKE_SLIP.replace("@DIR@", &f.path("fake").display().to_string()));
-        std::fs::set_permissions(&slip, std::fs::Permissions::from_mode(0o755)).unwrap();
-        common::wait_executable(&slip);
+        common::write_executable(
+            &slip,
+            FAKE_SLIP.replace("@DIR@", &f.path("fake").display().to_string()),
+        )
+        .unwrap();
         std::fs::create_dir_all(f.path("fake")).unwrap();
 
         let plan = plan_of(&["/src/a.cpp", "/src/b.cpp", "/src/c.cpp"]);
@@ -698,7 +748,7 @@ fn s9_5_clean_and_reuse_rule() {
     let slip_path = w.f.path("bin/slip");
     let mut script = std::fs::read_to_string(&slip_path).unwrap();
     script.push_str("# rebuilt binary\n");
-    std::fs::write(&slip_path, script).unwrap();
+    common::write_executable(&slip_path, script).unwrap();
     let (r, out) = w.run(&[]);
     assert_eq!(r, Ok(true), "{out}");
     assert_eq!(w.parse_calls(), 2, "must re-parse when slip binary changes");

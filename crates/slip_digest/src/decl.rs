@@ -42,25 +42,52 @@ impl Walk<'_> {
     /// which is also its discriminator: written once, with the state of
     /// the unit being written put aside.
     pub(crate) fn content_hash(&mut self, e: DeclId) -> Hashed {
-        if let Some(h) = self.content.get(&e) {
-            return *h;
+        if let Some(&(h, height)) = self.content.get(&e)
+            && self.fits_depth(height)
+        {
+            return h;
         }
-        if !self.content_in_progress.insert(e) {
+        let already_memoised = self.content.contains_key(&e);
+        if !self.content_in_progress.check_insert(e) {
             // Not memoised above this point (`Walk::aborts`).
             self.aborts += 1;
+            self.cycle_aborts += 1;
             return Hashed {
                 digest: slip_model::Digest([0; 32]),
                 cause: Some(CONTENT_CYCLE),
                 bytes: 0,
             };
         }
+        if let Some((h, f)) = self.content_abort_memo.get(&(e, self.depth))
+            && self.pure_serves(f)
+        {
+            let (h, f) = (*h, f.clone());
+            self.pure_hit(&f);
+            self.content_in_progress.remove(e);
+            self.aborts += 1;
+            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
+            return h;
+        }
         let aborts = self.aborts;
+        let cycle_aborts = self.cycle_aborts;
+        let node_aborts = self.node_aborts;
+        let rooted = self.local.self_rooted;
+        let h_mark = self.start_height();
+        // The keys are put aside below: what the computation checks in
+        // the keys' set it checks in one that starts empty, which is not
+        // in its filter (`pure.rs`).
+        let mark = self.pure_start();
         let read = crate::units::read_decl(self, e);
         // A unit digest of its own: a fresh unit state, and not inside the
         // key computation that may have asked for it.
         let saved = self.take_unit();
         let types = self.take_types();
+        // Nor inside a type digest that asked for it (WP-208 fix round
+        // 3): a lambda-expression in it is the unit's own, not one walked
+        // in that type (`local::LAMBDA_IN_TYPE`), as it is not one in
+        // that key; else the digest of `e` depended on what asked first.
         let in_key = std::mem::take(&mut self.in_key);
+        let in_type = std::mem::take(&mut self.local.in_type);
         // Nor inside the keys being computed: a key under `e` (its
         // closure's call operator, asked for first) is computed again
         // inside, under `local::SELF_KEY`; `content_in_progress` ends a
@@ -83,23 +110,41 @@ impl Walk<'_> {
         let h = s.finish(UNIT_TAG);
         // Its operand unit (`operands.rs`), read when the unit is written.
         let operands = crate::operands::finish(self);
-        self.content_operands.insert(e, operands);
+        // The operand unit, the emits and the templated mark are kept only
+        // from a computation that does not depend on its depth: one that met
+        // no abort (every such computation writes the same), or one entered
+        // at depth 0, where `units::write` asks for the unit (one
+        // computation, or the abort memo of it). A deeper one stopped
+        // elsewhere, and the last of them won (WP-208 fix round 2, SF-C).
+        let kept = !already_memoised && (self.aborts == aborts || h_mark.1 == 0);
+        if kept {
+            self.content_operands.insert(e, operands);
+        }
         self.keys_in_progress = keys;
         self.in_key = in_key;
+        self.local.in_type = in_type;
         self.restore_types(types);
-        self.unit = saved;
+        self.restore_unit(saved);
         let h = self.hashed(h);
-        self.content_in_progress.remove(&e);
-        if self.aborts == aborts {
-            self.content.insert(e, h);
+        let height = self.finish_height(h_mark);
+        let filter = self.pure_end(mark, self.aborts == aborts);
+        self.content_in_progress.remove(e);
+        if !already_memoised && self.aborts == aborts {
+            self.content.insert(e, (h, height));
             if let Some(r) = relaxed {
                 self.content_relaxed.insert(e, r);
             }
+        } else if self.aborts != aborts
+            && self.cycle_aborts == cycle_aborts
+            && self.node_aborts == node_aborts
+            && self.local.self_rooted == rooted
+        {
+            self.content_abort_memo.insert((e, h_mark.1), (h, filter));
         }
-        if !emits.is_empty() {
+        if kept && !emits.is_empty() {
             self.content_emits.insert(e, emits);
         }
-        if stream_templated {
+        if kept && stream_templated {
             self.content_templated.insert(e);
         }
         h

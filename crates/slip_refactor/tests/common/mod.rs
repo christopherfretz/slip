@@ -3,8 +3,13 @@
 
 #![allow(dead_code, reason = "each test file uses a part")]
 
+pub mod migrate_driver;
+
 #[path = "../../../slip_kiln/tests/common/work_root.rs"]
 pub mod work_root;
+
+pub mod verify_cli;
+pub mod verify_cli_part2;
 
 use std::path::PathBuf;
 

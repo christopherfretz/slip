@@ -35,6 +35,7 @@ fn units_of(input: &Input<'_>) -> BTreeMap<String, U> {
             read_only: crate::ReadOnly::NO_FILE,
             existing: &[],
             existing_local: &[],
+            existing_openings: &[],
             detail: crate::Detail::All,
             names: true,
             rule_use: false,
@@ -149,17 +150,17 @@ fn the_set_is_written_sorted_and_without_duplicates() {
             s.as_bytes().to_vec()
         };
         let dummy = ExprId::new(1);
-        let one = bytes(w, Fact::Found(dummy, vec![fs[0], fs[1]]));
-        let other = bytes(w, Fact::Found(dummy, vec![fs[1], fs[0], fs[1]]));
+        let one = bytes(w, Fact::Found(dummy, vec![fs[0], fs[1]], false));
+        let other = bytes(w, Fact::Found(dummy, vec![fs[1], fs[0], fs[1]], false));
         assert_eq!(one, other);
-        let fewer = bytes(w, Fact::Found(dummy, vec![fs[1]]));
+        let fewer = bytes(w, Fact::Found(dummy, vec![fs[1]], false));
         assert_ne!(one, fewer);
         // The kind tag is in the bytes: a found set and an operator set
         // of the same declarations differ.
-        assert_ne!(one, bytes(w, Fact::Oper(dummy, vec![fs[0], fs[1]])));
+        assert_ne!(one, bytes(w, Fact::Oper(dummy, vec![fs[0], fs[1]], false)));
         // A list that is not due writes nothing.
         let mut s = Stream::new();
-        w.unit.facts = vec![Fact::Found(dummy, Vec::new())];
+        w.unit.facts = vec![Fact::Found(dummy, Vec::new(), false)];
         w.unit.facts_due = false;
         super::write_unit_list(w, &mut s);
         assert!(s.as_bytes().is_empty());
@@ -450,7 +451,7 @@ fn a_fold_in_an_alias_holds_its_oper_set_and_is_determinate() {
         super::left_out_of_type(w, &mut s, under, None);
         assert_eq!(s.cause(), None);
         assert!(
-            w.unit.facts.iter().any(|f| matches!(f, Fact::Oper(_, ds) if !ds.is_empty())),
+            w.unit.facts.iter().any(|f| matches!(f, Fact::Oper(_, ds, _) if !ds.is_empty())),
             "{:?}",
             w.unit.facts
         );
@@ -771,7 +772,7 @@ fn a_use_through_an_alias_lists_the_alias() {
         let under = w.ast.decls.typedef(member).expect("M").underlying;
         w.unit = crate::walk::UnitState::default();
         super::left_out_of_type(w, &mut Stream::new(), under, None);
-        assert!(matches!(w.unit.facts.as_slice(), [Fact::Found(_, ds)] if ds.len() == 1));
+        assert!(matches!(w.unit.facts.as_slice(), [Fact::Found(_, ds, _)] if ds.len() == 1));
     });
 }
 
@@ -987,4 +988,423 @@ fn friend_form_class_requires_is_indeterminate() {
     let mut s = Stream::new();
     super::friend_name(&mut w, &mut s, fd, target);
     assert_eq!(s.cause(), Some(Cause::Unaccounted("FriendForm/class-requires")));
+}
+
+/// WP-238 (FD-1, kills M6 `EVERY_SPEC`/`DEPENDENT` flags mutant): unresolved
+/// `FriendForm` rows differing only in `EVERY_SPEC` or `DEPENDENT` must
+/// produce distinct stream bytes, while `GLOBAL` alone must not.
+#[test]
+fn friend_form_every_spec_and_dependent_flags_distinguish_streams() {
+    use slip_kiln::kiln::ast::Ast;
+    use slip_kiln::kiln::ast::QualType;
+    use slip_kiln::kiln::ast::builder::{AstBuilder, DeclHead};
+    use slip_kiln::kiln::ast::decl::{FriendTarget, TagKind};
+    use slip_kiln::kiln::ast::friend_form::{FriendForm, FriendFormFlags, FriendFormKind};
+    use slip_kiln::kiln::ast::names::DeclName;
+    use slip_kiln::kiln::ast::types::{ExcSpec, FuncInfo, TargetTypes, TypeContext};
+    use slip_kiln::kiln::source::symbol::Interner;
+    use slip_kiln::kiln::source::{Loc, SourceManager};
+    use std::sync::Arc;
+
+    let bytes_for = |flags: FriendFormFlags| -> Vec<u8> {
+        let interner = Arc::new(Interner::new());
+        let mut types = TypeContext::new(TargetTypes::default());
+        let fn_ty = types.function(QualType::VOID, &[], FuncInfo::default(), ExcSpec::None);
+        let mut ast = Ast::new(Arc::clone(&interner), types);
+        let tu = ast.tu;
+        let s_name = interner.intern("S");
+        let f_name = interner.intern("f");
+        let (fd, target) = {
+            let mut b = AstBuilder::new(&mut ast);
+            let rec = b.record(
+                DeclHead::new(tu, DeclName::ident(s_name), Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let target = FriendTarget::Type { ty: fn_ty, owned_tag: None };
+            let fd = b.friend(rec, Loc::INVALID, target);
+            (fd, target)
+        };
+        let mut row =
+            FriendForm::new(FriendFormKind::Specialization, DeclName::ident(f_name), Loc::INVALID);
+        row.flags = flags;
+        ast.decls.set_friend_form(fd, row).expect("set friend form");
+
+        let sm = SourceManager::new();
+        let path = |_| Vec::new();
+        let input = Input { ast: &ast, sm: &sm, subject_path: &path, inclusions: None };
+        let rules = RuleTable::empty();
+        let mut w = Walk::new(&input, &rules);
+        let mut s = Stream::new();
+        super::friend_name(&mut w, &mut s, fd, target);
+        assert_eq!(s.cause(), None);
+        s.as_bytes().to_vec()
+    };
+
+    let base = bytes_for(FriendFormFlags::NONE);
+    let global = bytes_for(FriendFormFlags::GLOBAL);
+    let dep = bytes_for(FriendFormFlags::DEPENDENT);
+    let every = bytes_for(FriendFormFlags::DEPENDENT | FriendFormFlags::EVERY_SPEC);
+    assert_eq!(base, global, "GLOBAL is spelling and must not change the stream");
+    assert_ne!(base, dep, "DEPENDENT must distinguish unresolved friend-form streams");
+    assert_ne!(dep, every, "EVERY_SPEC must distinguish unresolved friend-form streams");
+}
+
+/// PR #61 FR1 (SF-2): `profile_expr` (`RAISED`) and `own_spelling::expr`
+/// (`DIRECT`) must agree on the exact `ExprId`s across every friend head form
+/// and constraint operand kind, plus sibling non-friend template argument lists
+/// (`push_args` with `ARGS_LIST` and mixed `ARGS_EACH`), where a second
+/// spelling shares a canonical `ProfileId` with an earlier spelling.
+#[test]
+#[allow(clippy::too_many_lines, reason = "variant matrix across all friend head and arg forms")]
+fn friend_head_type_constraint_profile_and_walk_agree() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "qual-member-inst",
+            "template<class X, bool F> concept CB = F;\n\
+             struct O { template<class U, CB<requires(U a, U b){ a + b; }> V> struct In;\n\
+               template<class W> struct S { template<class U, CB<requires(U a, U b){ a + b; }> V> friend struct O::In; }; };\n\
+             O::S<char> inst;\n",
+        ),
+        (
+            "global-qual-inst",
+            "template<class X, bool F> concept CB = F;\n\
+             template<class U, CB<requires(U a, U b){ a + b; }> V> struct In;\n\
+             template<class W> struct S { template<class U, CB<requires(U a, U b){ a + b; }> V> friend struct ::In; };\n\
+             S<char> inst;\n",
+        ),
+        (
+            "unqual-member-nontmpl-o-inst",
+            "template<class X, bool F> concept CB = F;\n\
+             struct O { template<class U, CB<requires(U a, U b){ a + b; }> V> struct In;\n\
+               template<class W> struct S { template<class U, CB<requires(U a, U b){ a + b; }> V> friend struct In; }; };\n\
+             O::S<char> inst;\n",
+        ),
+        (
+            "unqual-member-nontmpl-s",
+            "template<class X, bool F> concept CB = F;\n\
+             struct O { template<class U, CB<requires(U a, U b){ a + b; }> V> struct In;\n\
+               struct S { template<class U, CB<requires(U a, U b){ a + b; }> V> friend struct In; }; };\n",
+        ),
+        (
+            "unqual-member-tmpl-o-uninst",
+            "template<class X, bool F> concept CB = F;\n\
+             template<class T> struct O { template<class U, CB<requires(T a, U b){ a + b; }> V> requires requires(T a, U b){ a == b; } struct In;\n\
+               template<class W> struct S { template<class U, CB<requires(T a, U b){ a + b; }> V> requires requires(T a, U b){ a == b; } friend struct In; }; };\n",
+        ),
+        (
+            "ns-friend-inst",
+            "template<class X, bool F> concept CB = F;\n\
+             namespace N { template<class U, CB<requires(U a, U b){ a + b; }> V> struct In; }\n\
+             namespace M { template<class W> struct S { template<class U, CB<requires(U a, U b){ a + b; }> V> friend struct N::In; }; }\n\
+             M::S<char> inst;\n",
+        ),
+        (
+            "friend-fn-tmpl-inst",
+            "template<class X, bool F> concept CB = F;\n\
+             template<class U, CB<requires(U a, U b){ a + b; }> V> void ff();\n\
+             template<class W> struct S { template<class U, CB<requires(U a, U b){ a + b; }> V> friend void ff(); };\n\
+             S<char> inst;\n",
+        ),
+        (
+            "uninst-nontmpl-o",
+            "template<class X, bool F> concept CB = F;\n\
+             struct O { template<class U, CB<requires(U a, U b){ a + b; }> V> requires requires(U a, U b){ a == b; } struct In;\n\
+               template<class W> struct S { template<class U, CB<requires(U a, U b){ a + b; }> V> requires requires(U a, U b){ a == b; } friend struct In; }; };\n",
+        ),
+        (
+            "plain-requires-clause",
+            "int g(int);\n\
+             struct O { template<class U> requires (sizeof(g(U())) > 0) struct In;\n\
+               template<class W> struct S { template<class U> requires (sizeof(g(U())) > 0) friend struct O::In; }; };\n\
+             O::S<char> inst;\n",
+        ),
+        (
+            "type-constraint-sizeof-lookup",
+            "template<class X, bool F> concept CB = F;\n\
+             int g(int);\n\
+             struct O { template<class U, CB<(sizeof(g(U())) > 0)> V> struct In;\n\
+               template<class W> struct S { template<class U, CB<(sizeof(g(U())) > 0)> V> friend struct O::In; }; };\n\
+             O::S<char> inst;\n",
+        ),
+        (
+            "type-constraint-type-arg",
+            "template<class X, class Y> concept Same = __is_same(X, Y);\n\
+             int g(int);\n\
+             struct O { template<class U, Same<decltype(g(U()))> V> struct In;\n\
+               template<class W> struct S { template<class U, Same<decltype(g(U()))> V> friend struct O::In; }; };\n\
+             O::S<char> inst;\n",
+        ),
+        (
+            "type-constraint-const-nttp",
+            "template<class X, int K> concept CK = (sizeof(X) > K);\n\
+             constexpr int C0 = 0;\n\
+             struct O { template<int N, CK<N + C0> V> struct In;\n\
+               template<class W> struct S { template<int N, CK<N + C0> V> friend struct O::In; }; };\n\
+             O::S<char> inst;\n",
+        ),
+        (
+            "concept-only-constraint",
+            "template<class X> concept C = sizeof(X) > 0;\n\
+             struct O { template<C U> struct In;\n\
+               template<class W> struct S { template<C U> friend struct O::In; }; };\n\
+             O::S<char> inst;\n",
+        ),
+        (
+            "type-constraint-pack-arg",
+            "template<class X, bool... Fs> concept CBP = (Fs && ...);\n\
+             struct O { template<class U, CBP<requires(U a, U b){ a + b; }, requires(U a, U b){ a == b; }> V> struct In;\n\
+               template<class W> struct S { template<class U, CBP<requires(U a, U b){ a + b; }, requires(U a, U b){ a == b; }> V> friend struct O::In; }; };\n\
+             O::S<char> inst;\n",
+        ),
+        (
+            "compound-nested-requires",
+            "template<class X, bool F> concept CB = F;\n\
+             template<class X> concept Has = requires(X x) { { x + x } -> CB<requires(X a){ a == a; }>; };\n\
+             struct O { template<class U, CB<requires(U a) { { a + a } -> CB<requires(U b){ b == b; }>; }> V> struct In;\n\
+               template<class W> struct S { template<class U, CB<requires(U a) { { a + a } -> CB<requires(U b){ b == b; }>; }> V> friend struct O::In; }; };\n\
+             O::S<char> inst;\n",
+        ),
+        (
+            "sibling-non-friend-concepts",
+            "template<class X, bool F> concept CB = F;\n\
+             template<class U, CB<requires(U a, U b){ a + b; }> V> struct A;\n\
+             template<class U, CB<requires(U a, U b){ a + b; }> V> struct B;\n",
+        ),
+        (
+            "push-args-list-and-each",
+            "template<int K, bool F> void fn();\n\
+             template<class U> void g1() { fn<1 + 1, requires(U a, U b){ a + b; }>(); }\n\
+             template<class U> void g2() { fn<1 + 1, requires(U a, U b){ a + b; }>(); }\n\
+             template<bool F> void fn1();\n\
+             template<class U> void h1() { fn1<requires(U a, U b){ a + b; }>(); }\n\
+             template<class U> void h2() { fn1<requires(U a, U b){ a + b; }>(); }\n",
+        ),
+    ];
+
+    let mut bad = Vec::new();
+    for (label, src) in cases {
+        crate::decl_func::tests::with_walk(src, |w| {
+            let mut saw_raise = 0usize;
+            for i in 1..=w.ast.exprs.len() {
+                let Some(e) = u32::try_from(i).ok().and_then(ExprId::try_new) else { continue };
+                RAISED.with(|r| r.borrow_mut().clear());
+                w.in_key += 1;
+                crate::expr_dep::profile_expr(w, &mut Stream::new(), e);
+                w.in_key -= 1;
+                let mut raised: Vec<ExprId> = RAISED.with(|r| {
+                    r.borrow().iter().filter(|(_, n)| *n == 1).map(|(e, _)| *e).collect()
+                });
+                DIRECT.with(|d| d.borrow_mut().clear());
+                let saved = w.take_unit();
+                super::expr(w, &mut Stream::new(), e, super::Ctx::Known(false));
+                w.unit = saved;
+                let mut read: Vec<ExprId> = DIRECT.with(|d| d.borrow().clone());
+                raised.sort_unstable();
+                read.sort_unstable();
+                saw_raise += raised.len();
+                if raised != read {
+                    bad.push(format!("{label} {e:?}: raised {raised:?}, read {read:?}"));
+                }
+            }
+            if matches!(
+                *label,
+                "qual-member-inst"
+                    | "global-qual-inst"
+                    | "unqual-member-nontmpl-o-inst"
+                    | "unqual-member-nontmpl-s"
+                    | "ns-friend-inst"
+                    | "friend-fn-tmpl-inst"
+                    | "type-constraint-pack-arg"
+                    | "sibling-non-friend-concepts"
+                    | "push-args-list-and-each"
+            ) {
+                assert!(saw_raise > 0, "{label}: expected at least one raised left-out fact");
+            }
+        });
+    }
+    assert!(bad.is_empty(), "profile/walk left-out disagreement:\n{}", bad.join("\n"));
+}
+
+/// Builds one side of a cell in the WP-211 Q4 72-cell matrix.
+fn q4_matrix_src(setup: &str, ns: &str, inst: &str, kind: &str, side_b: bool) -> String {
+    let mut src = String::new();
+    if matches!(setup, "udir" | "udecl") {
+        src.push_str("namespace M { template<class T> constexpr int peek(const T &); }\n");
+    }
+    src.push_str("namespace N {\n");
+    match setup {
+        "direct" => src.push_str("template<class T> constexpr int peek(const T &);\n"),
+        "inline" => src
+            .push_str("inline namespace I { template<class T> constexpr int peek(const T &); }\n"),
+        "both" => src.push_str(
+            "inline namespace I { template<class T> constexpr int peek(const T &); }\n\
+             template<class T> constexpr int peek(const T &);\n",
+        ),
+        "bothrev" => src.push_str(
+            "template<class T> constexpr int peek(const T &);\n\
+             inline namespace I { template<class T> constexpr int peek(const T &); }\n",
+        ),
+        "udir" => src.push_str("using namespace M;\n"),
+        "udecl" => src.push_str("using M::peek;\n"),
+        _ => unreachable!(),
+    }
+    match ns {
+        "N::K" => src.push_str("namespace K {\n"),
+        "inline N::J" => src.push_str("inline namespace J {\n"),
+        _ => {}
+    }
+    let friend_decl = if side_b {
+        "template<class T> friend constexpr int N::peek(const T &);"
+    } else {
+        "template<class T> friend constexpr int peek(const T &);"
+    };
+    if kind == "tmpl" {
+        src.push_str("template<class V> class S {\n  static constexpr int secret = 7;\n  ");
+        src.push_str(friend_decl);
+        src.push_str("\n};\n");
+        if inst == "inst" {
+            src.push_str("S<int> s;\n");
+        }
+    } else {
+        src.push_str("class S {\n  static constexpr int secret = 7;\n  ");
+        src.push_str(friend_decl);
+        src.push_str("\n};\n");
+        if inst == "inst" {
+            src.push_str("S s;\n");
+        }
+    }
+    if ns != "N" {
+        src.push_str("}\n");
+    }
+    src.push_str("}\n");
+    src
+}
+
+/// WP-211 follow-up (WB1 + SF-B1): pins all 72 cells of the Q4 friend-function-template
+/// matrix `{direct, inline, both, udir, udecl, bothrev} x {N, N::K, inline N::J} x
+/// {inst, noinst} x {tmpl, plain}`. The 4 `direct x N` cells and, from the Kiln pin
+/// `76435783a` (WP-218), the 2 `bothrev x N x plain` cells are `equal`; the remaining
+/// 66 cells differ (closing WB1 on `both x N x {inst, noinst} x plain`). In `bothrev`
+/// the direct `N::peek` is declared before the inline namespace's: Kiln WP-3799/3806
+/// bind the qualified friend `N::peek` to the first declared, as clang 19 does, and
+/// the unqualified friend binds the same function (clang 19, compiled and run:
+/// `.build/impl-pin140/clang/q4/bothrev_{A,B}_direct.cpp` and `bothrev_tmpl_*`; the
+/// `_inl` probes fail on access, so `N::I::peek` is befriended on neither side). In a
+/// class template (`tmpl`) the qualified friend is dependent and Kiln records no
+/// target at the pattern; Slip's match (`resolved_friend_fn_template`) accepts only a
+/// namespace whose every other entry is a direct visible function template, so the
+/// `bothrev x N x tmpl` cells still fail closed (KR18 item 1).
+#[test]
+fn wp211_q4_72_cell_matrix() {
+    let parse_units = |src: &str| -> (u32, BTreeMap<String, U>) {
+        let files = [("main.cpp", src)];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                let path = |_| Vec::new();
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
+                (p.errors, units_of(&input))
+            },
+        )
+        .expect("snippet parses")
+    };
+
+    let mut equal_cells = Vec::new();
+    let mut total = 0usize;
+    for setup in ["direct", "inline", "both", "udir", "udecl", "bothrev"] {
+        for ns in ["N", "N::K", "inline N::J"] {
+            for inst in ["inst", "noinst"] {
+                for kind in ["tmpl", "plain"] {
+                    total += 1;
+                    let (ea, ua) = parse_units(&q4_matrix_src(setup, ns, inst, kind, false));
+                    let (eb, ub) = parse_units(&q4_matrix_src(setup, ns, inst, kind, true));
+                    let cell = format!("{setup}/{ns}/{inst}/{kind}");
+                    let is_equal = ea == 0 && eb == 0 && ua == ub;
+                    let want_equal =
+                        ns == "N" && (setup == "direct" || (setup == "bothrev" && kind == "plain"));
+                    assert_eq!(
+                        is_equal, want_equal,
+                        "cell {cell}: equal={is_equal} (ea={ea}, eb={eb}), want={want_equal}"
+                    );
+                    if is_equal {
+                        equal_cells.push(cell);
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(total, 72);
+    assert_eq!(
+        equal_cells,
+        vec![
+            "direct/N/inst/tmpl",
+            "direct/N/inst/plain",
+            "direct/N/noinst/tmpl",
+            "direct/N/noinst/plain",
+            "bothrev/N/inst/plain",
+            "bothrev/N/noinst/plain",
+        ]
+    );
+}
+
+/// PR #61 FR1 (N-4): `DependentCoawaitExpr` takes `P::Full` in `expr_profile`,
+/// so `own_spelling::node` must not emit a duplicate `Fact::Oper` for it when
+/// a non-member `operator co_await` is in scope (direct non-reach kill for the
+/// `matches!(k, UnaryOperator | BinaryOperator | CompoundAssignOperator | CXXFoldExpr)`
+/// guard).
+#[test]
+fn dependent_coawait_oper_lookups_not_duplicated_in_own_spelling() {
+    let src = "\
+        namespace std {\n\
+        template <class = void> struct coroutine_handle { static coroutine_handle from_address(void *); void *address() const; };\n\
+        template <class R, class...> struct coroutine_traits { struct promise_type {\n\
+          struct Await { bool await_ready() noexcept; void await_suspend(coroutine_handle<>) noexcept; void await_resume() noexcept; };\n\
+          R get_return_object(); Await initial_suspend() noexcept; Await final_suspend() noexcept; void return_void(); void unhandled_exception();\n\
+        }; };\n\
+        }\n\
+        struct Task {};\n\
+        struct Aw { bool await_ready() noexcept; void await_suspend(std::coroutine_handle<>) noexcept; void await_resume() noexcept; };\n\
+        struct Tag {};\n\
+        Aw operator co_await(Tag);\n\
+        template <class T> Task g(T t) { co_await t; }\n";
+    crate::decl_func::tests::with_walk(src, |w| {
+        let mut saw_coawait_with_oper = 0usize;
+        for i in 1..=w.ast.exprs.len() {
+            let Some(e) = u32::try_from(i).ok().and_then(ExprId::try_new) else { continue };
+            let k = w.ast.exprs.get(e).kind();
+            if k == slip_kiln::kiln::ast::expr::ExprKind::DependentCoawaitExpr
+                && w.ast.templates.oper_lookups.of(e).is_some()
+            {
+                saw_coawait_with_oper += 1;
+            }
+            RAISED.with(|r| r.borrow_mut().clear());
+            w.in_key += 1;
+            crate::expr_dep::profile_expr(w, &mut Stream::new(), e);
+            w.in_key -= 1;
+            let mut raised: Vec<ExprId> = RAISED
+                .with(|r| r.borrow().iter().filter(|(_, n)| *n == 1).map(|(e, _)| *e).collect());
+            DIRECT.with(|d| d.borrow_mut().clear());
+            let saved = w.take_unit();
+            super::expr(w, &mut Stream::new(), e, super::Ctx::Known(false));
+            w.unit = saved;
+            let mut read: Vec<ExprId> = DIRECT.with(|d| d.borrow().clone());
+            raised.sort_unstable();
+            read.sort_unstable();
+            assert_eq!(raised, read, "{e:?} ({k:?}): profile and own_spelling disagreed");
+        }
+        assert!(saw_coawait_with_oper > 0, "expected DependentCoawaitExpr with oper_lookups entry");
+    });
 }

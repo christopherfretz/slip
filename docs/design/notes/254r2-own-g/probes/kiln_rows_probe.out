@@ -1,0 +1,136 @@
+ZZF fn_def: redecl `q` ent=Function#76 found=None flags=0x0 holders=["Function#110"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF fn_def: decl_qualifier on Function#110
+ZZF fn_def: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF fn_inst: spec-target `kf` ent=FunctionTemplate#97 found=None flags=0x0 holders=["TranslationUnit#1"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF fn_inst: explicit_inst_qualifiers on Function#111 nns=true
+ZZF fn_inst: declarative rows=1 explicit_inst=1 decl_qualifier=0
+ZZF fn_inst_deduced: spec-target `kf` ent=FunctionTemplate#97 found=None flags=0x0 holders=["TranslationUnit#1"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF fn_inst_deduced: explicit_inst_qualifiers on Function#111 nns=true
+ZZF fn_inst_deduced: declarative rows=1 explicit_inst=1 decl_qualifier=0
+ZZF fn_inst_extern: spec-target `kf` ent=FunctionTemplate#97 found=None flags=0x0 holders=["TranslationUnit#1"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF fn_inst_extern: explicit_inst_qualifiers on Function#111 nns=true
+ZZF fn_inst_extern: declarative rows=1 explicit_inst=1 decl_qualifier=0
+ZZF var_inst: spec-target `kv` ent=VarTemplate#100 found=None flags=0x0 holders=["TranslationUnit#1"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF var_inst: explicit_inst_qualifiers on Var#110 nns=true
+ZZF var_inst: declarative rows=1 explicit_inst=1 decl_qualifier=0
+ZZF class_inst: spec-target `KT` ent=ClassTemplate#88 found=None flags=0x0 holders=["CXXRecord#110"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF class_inst: explicit_inst_qualifiers on CXXRecord#110 nns=true
+ZZF class_inst: declarative rows=1 explicit_inst=1 decl_qualifier=0
+ZZF member_inst: spec-target `m` ent=CXXMethod#111 found=None flags=0x0 holders=["TranslationUnit#1"] chain=["[KT ent=ClassTemplate#88 found=None inexact=false]", "[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF member_inst: explicit_inst_qualifiers on CXXMethod#111 nns=true
+ZZF member_inst: declarative rows=1 explicit_inst=1 decl_qualifier=0
+ZZF class_spec: spec-target `KT` ent=ClassTemplate#88 found=None flags=0x0 holders=["CXXRecord#110"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF class_spec: decl_qualifier on CXXRecord#110
+ZZF class_spec: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF class_pspec: spec-target `KT` ent=ClassTemplate#88 found=None flags=0x0 holders=["CXXRecord#111"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF class_pspec: decl_qualifier on CXXRecord#111
+ZZF class_pspec: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF fn_spec: spec-target `kf` ent=FunctionTemplate#97 found=None flags=0x0 holders=["Function#111"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF fn_spec: decl_qualifier on Function#111
+ZZF fn_spec: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF friend_fn: elaborated `fr` ent=Function#78 found=None flags=0x0 holders=["Friend#113"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF friend_fn: decl_qualifier on Function#112
+ZZF friend_fn: decl_qualifier on Friend#113
+ZZF friend_fn: declarative rows=1 explicit_inst=0 decl_qualifier=2
+ZZF friend_fn_global: elaborated `fr` ent=Function#78 found=None flags=0x0 holders=["Friend#114"] chain=["[legacy ent=Namespace#75 found=None inexact=false]", "::"]
+ZZF friend_fn_global: decl_qualifier on Function#113
+ZZF friend_fn_global: decl_qualifier on Friend#114
+ZZF friend_fn_global: declarative rows=1 explicit_inst=0 decl_qualifier=2
+ZZF friend_fn_tmpl_class: elaborated `fr` ent=Function#78 found=None flags=0x0 holders=["Friend#115"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF friend_fn_tmpl_class: decl_qualifier on Function#114
+ZZF friend_fn_tmpl_class: decl_qualifier on Friend#115
+ZZF friend_fn_tmpl_class: declarative rows=1 explicit_inst=0 decl_qualifier=2
+ZZF friend_class: elaborated `S` ent=CXXRecord#79 found=None flags=0x0 holders=["CXXRecord#110"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF friend_class: decl_qualifier on Friend#111
+ZZF friend_class: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF friend_member: elaborated `m` ent=CXXMethod#80 found=None flags=0x0 holders=["Friend#112"] chain=["[S ent=CXXRecord#79 found=None inexact=false]", "[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF friend_member: decl_qualifier on CXXMethod#111
+ZZF friend_member: decl_qualifier on Friend#112
+ZZF friend_member: declarative rows=1 explicit_inst=0 decl_qualifier=2
+ZZF friend_dep_member: elaborated `m` ent=None found=None flags=0x1 holders=["Friend#114"] chain=["[KT ent=ClassTemplate#88 found=None inexact=false]", "[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF friend_dep_member: decl_qualifier on CXXMethod#113
+ZZF friend_dep_member: decl_qualifier on Friend#114
+ZZF friend_dep_member: declarative rows=1 explicit_inst=0 decl_qualifier=2
+ZZF friend_tmpl_spec: elaborated `kf` ent=FunctionTemplate#97 found=None flags=0x0 holders=["Friend#114"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF friend_tmpl_spec: decl_qualifier on Friend#114
+ZZF friend_tmpl_spec: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF friend_tmpl: elaborated `kf` ent=FunctionTemplate#97 found=None flags=0x0 holders=["Friend#115"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF friend_tmpl: decl_qualifier on Function#113
+ZZF friend_tmpl: decl_qualifier on Friend#115
+ZZF friend_tmpl: declarative rows=1 explicit_inst=0 decl_qualifier=2
+ZZF ool_member: redecl `m` ent=CXXMethod#80 found=None flags=0x0 holders=["CXXMethod#110"] chain=["[S ent=CXXRecord#79 found=None inexact=false]", "[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF ool_member: decl_qualifier on CXXMethod#110
+ZZF ool_member: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF ool_tmpl_member: redecl `m2` ent=CXXMethod#90 found=None flags=0x0 holders=["CXXMethod#111"] chain=["[KT ent=ClassTemplate#88 found=None inexact=false]", "[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF ool_tmpl_member: decl_qualifier on CXXMethod#111
+ZZF ool_tmpl_member: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF static_member: redecl `sm` ent=Var#81 found=None flags=0x0 holders=["Var#110"] chain=["[S ent=CXXRecord#79 found=None inexact=false]", "[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF static_member: decl_qualifier on Var#110
+ZZF static_member: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF class_head: redecl `X` ent=CXXRecord#101 found=None flags=0x0 holders=["CXXRecord#110"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF class_head: decl_qualifier on CXXRecord#110
+ZZF class_head: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF nested_class_head: redecl `In` ent=CXXRecord#85 found=None flags=0x0 holders=["CXXRecord#110"] chain=["[S ent=CXXRecord#79 found=None inexact=false]", "[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF nested_class_head: decl_qualifier on CXXRecord#110
+ZZF nested_class_head: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF enum_head: redecl `E` ent=Enum#102 found=None flags=0x0 holders=["Enum#110"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF enum_head: decl_qualifier on Enum#110
+ZZF enum_head: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF opaque_enum: elaborated `OE` ent=Enum#103 found=None flags=0x0 holders=["Enum#110"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF opaque_enum: decl_qualifier on Enum#110
+ZZF opaque_enum: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF opaque_enum: NOT OK Outcome { status: Diagnosed, errors: 1, warnings: 0, message: "main.cpp:6:6: forward declaration of enum cannot have a nested name specifier" }
+ZZF variable: redecl `v` ent=Var#104 found=None flags=0x0 holders=["Var#110"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF variable: decl_qualifier on Var#110
+ZZF variable: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF member_tmpl_spec: spec-target `mt` ent=FunctionTemplate#84 found=None flags=0x0 holders=["CXXMethod#110"] chain=["[S ent=CXXRecord#79 found=None inexact=false]", "[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF member_tmpl_spec: decl_qualifier on CXXMethod#110
+ZZF member_tmpl_spec: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF alias_def: redecl `q` ent=Function#76 found=None flags=0x0 holders=["Function#110"] chain=["[L ent=NamespaceAlias#109 found=None inexact=false]"]
+ZZF alias_def: decl_qualifier on Function#110
+ZZF alias_def: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF using_dir_found: redecl `m` ent=CXXMethod#80 found=None flags=0x0 holders=["CXXMethod#111"] chain=["[S ent=CXXRecord#79 found=None inexact=false]"]
+ZZF using_dir_found: decl_qualifier on CXXMethod#111
+ZZF using_dir_found: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF sub_def: redecl `sq` ent=Function#106 found=None flags=0x0 holders=["Function#110"] chain=["[sub ent=Namespace#105 found=None inexact=false]", "[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF sub_def: decl_qualifier on Function#110
+ZZF sub_def: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF in_opening_extra_qual: redecl `sq` ent=Function#106 found=None flags=0x0 holders=["Function#111"] chain=["[sub ent=Namespace#105 found=None inexact=false]"]
+ZZF in_opening_extra_qual: redecl `m` ent=CXXMethod#108 found=None flags=0x0 holders=["CXXMethod#112"] chain=["[SS ent=CXXRecord#107 found=None inexact=false]", "[sub ent=Namespace#105 found=None inexact=false]"]
+ZZF in_opening_extra_qual: decl_qualifier on Function#111
+ZZF in_opening_extra_qual: decl_qualifier on CXXMethod#112
+ZZF in_opening_extra_qual: declarative rows=2 explicit_inst=0 decl_qualifier=2
+ZZF in_opening_full_qual: redecl `m` ent=CXXMethod#80 found=None flags=0x0 holders=["CXXMethod#111"] chain=["[S ent=CXXRecord#79 found=None inexact=false]", "[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF in_opening_full_qual: decl_qualifier on CXXMethod#111
+ZZF in_opening_full_qual: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF friend_dep_fn: elaborated `fr` ent=Function#78 found=None flags=0x1 holders=["Friend#115"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF friend_dep_fn: decl_qualifier on Function#114
+ZZF friend_dep_fn: decl_qualifier on Friend#115
+ZZF friend_dep_fn: declarative rows=1 explicit_inst=0 decl_qualifier=2
+ZZF friend_dep_tmpl_fn: elaborated `kf` ent=FunctionTemplate#97 found=None flags=0x1 holders=["Friend#114"] chain=["[legacy ent=Namespace#75 found=None inexact=false]"]
+ZZF friend_dep_tmpl_fn: decl_qualifier on Friend#114
+ZZF friend_dep_tmpl_fn: declarative rows=1 explicit_inst=0 decl_qualifier=1
+ZZF in_root_inst: spec-target `kf` ent=FunctionTemplate#97 found=None flags=0x0 holders=["Namespace#110"] chain=[]
+ZZF in_root_inst: spec-target `KT` ent=ClassTemplate#88 found=None flags=0x0 holders=["CXXRecord#114"] chain=[]
+ZZF in_root_inst: spec-target `KT` ent=ClassTemplate#88 found=None flags=0x0 holders=["CXXRecord#120"] chain=[]
+ZZF in_root_inst: spec-target `kv` ent=VarTemplate#100 found=None flags=0x0 holders=["Namespace#110"] chain=[]
+ZZF in_root_inst: explicit_inst_qualifiers on Function#112 nns=false
+ZZF in_root_inst: explicit_inst_qualifiers on CXXRecord#114 nns=false
+ZZF in_root_inst: explicit_inst_qualifiers on CXXRecord#120 nns=false
+ZZF in_root_inst: explicit_inst_qualifiers on Var#126 nns=false
+ZZF in_root_inst: declarative rows=4 explicit_inst=4 decl_qualifier=0
+ZZF in_root_spec: spec-target `kf` ent=FunctionTemplate#97 found=None flags=0x0 holders=["Function#112"] chain=[]
+ZZF in_root_spec: spec-target `KT` ent=ClassTemplate#88 found=None flags=0x0 holders=["CXXRecord#114"] chain=[]
+ZZF in_root_spec: declarative rows=2 explicit_inst=0 decl_qualifier=0
+ZZF in_root_friend: elaborated `S` ent=CXXRecord#79 found=None flags=0x0 holders=["CXXRecord#111"] chain=[]
+ZZF in_root_friend: elaborated `fr` ent=Function#78 found=None flags=0x0 holders=["Friend#115"] chain=[]
+ZZF in_root_friend: elaborated `kf` ent=FunctionTemplate#97 found=None flags=0x0 holders=["Friend#119"] chain=[]
+ZZF in_root_friend: declarative rows=3 explicit_inst=0 decl_qualifier=0
+ZZF in_root_redecl: elaborated `X` ent=CXXRecord#101 found=None flags=0x0 holders=["CXXRecord#112"] chain=[]
+ZZF in_root_redecl: declarative rows=1 explicit_inst=0 decl_qualifier=0
+ZZF two_from: redecl `z` ent=Function#112 found=None flags=0x0 holders=["Function#115"] chain=["[legacy2 ent=Namespace#111 found=None inexact=false]", "[a ent=Namespace#110 found=None inexact=false]"]
+ZZF two_from: redecl `m` ent=CXXMethod#114 found=None flags=0x0 holders=["CXXMethod#116"] chain=["[Z ent=CXXRecord#113 found=None inexact=false]", "[legacy2 ent=Namespace#111 found=None inexact=false]", "[a ent=Namespace#110 found=None inexact=false]"]
+ZZF two_from: decl_qualifier on Function#115
+ZZF two_from: decl_qualifier on CXXMethod#116
+ZZF two_from: declarative rows=2 explicit_inst=0 decl_qualifier=2
+ZZF elab_ref: declarative rows=0 explicit_inst=0 decl_qualifier=0

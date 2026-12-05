@@ -1,0 +1,5 @@
+Wrong image from review-193/h HA1 (probe h1c; cxx/h1c-pre, h1c-post)
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: a.cpp:5:65: error: static assertion failed due to requirement 'g(0) == 2'.
+slip (WP-220 run): declare dropped ['relocate a::legacy => a :: acme']; verify `not_verified`, observers ['not_parsed'].

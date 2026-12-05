@@ -342,17 +342,13 @@ fn s8_4_run_worker_failures_are_err() {
 }
 
 // §8.4 inputs, with the standard library: system headers are inputs too.
-// Skipped, saying why, when Kiln finds no C++ standard library.
+// Checked in `cargo xtask ci` preflight (WP-240); never skips.
 #[test]
 fn s8_4_inputs_standard_library_headers() {
     let f = Fixture::new("cstddef");
     let main = f.write("main.cpp", "#include <cstddef>\nstd::size_t n = sizeof(int);\n");
     let argv = ["c++", "-std=c++17", "main.cpp"];
     let s = f.parse(".", &argv);
-    if s.outcome.status != Status::Ok && s.outcome.message.contains("cstddef") {
-        eprintln!("skipped: no C++ standard library found: {}", s.outcome.message);
-        return;
-    }
     assert_eq!(s.outcome.status, Status::Ok, "{:?}", s.outcome);
     let inputs = s.inputs.clone().unwrap();
     assert!(inputs.len() > 2, "{inputs:?}");
@@ -1400,4 +1396,58 @@ fn measure_written_refs_cost() {
             med_on * 1e3,
         );
     }
+}
+
+/// WP-216 round 3, MF-1: limit (iii) on an imported image cannot be built
+/// as a fixture at this Kiln pin. A module interface whose global module
+/// fragment holds a `-D` skipped group with an `#include`, precompiled
+/// with a declaration image and imported, leaves no conditional in the
+/// importer's record: the importer does not preprocess the image, and
+/// `PpRecord::image` records only the module, the import location and the
+/// image's file table. So `Inclusions::imported_skipped_conds` is empty,
+/// and `IncContext::Imported` is reached only for a conditional whose `#`
+/// lies in an image's file and in no entered inclusion, which no fixture
+/// makes (`slip_digest` tests the branch on a fabricated row instead:
+/// `wp216_r3_limit_iii_in_an_imported_image`). KNOWN LIMIT, pinned: when
+/// Kiln carries an image's conditionals, this fails; then make the fixture
+/// a `slip_digest` test of limit (iii) and delete this one.
+#[test]
+fn known_limit_wp216_r3_an_imported_image_carries_no_conditional() {
+    let fx = Fixture::new("wp216-r3-image");
+    fx.write("x.h", "namespace acme { struct T { int v; }; }\n");
+    let iface = fx.write(
+        "m.cppm",
+        "module;\n#ifndef CMD_M\n#include \"x.h\"\n#endif\nexport module m;\nexport int v = 42;\n",
+    );
+    fx.write("u.cpp", "import m;\nint f() { return v; }\n");
+    let pcm = fx.root.join("m.pcm");
+    let args: Vec<String> = [
+        "-std=c++20",
+        "-DCMD_M",
+        "-fkiln-bmi-image",
+        "--precompile",
+        iface.to_str().unwrap(),
+        "-o",
+        pcm.to_str().unwrap(),
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    let io = kiln_driver::Io {
+        stdout: Box::new(std::io::sink()),
+        stderr: kiln_driver::SharedWriter::new(std::io::sink()),
+        stdin: Box::new(std::io::empty()),
+    };
+    assert_eq!(kiln_driver::run_as("kiln++", &args, io), 0, "precompiling m.cppm");
+    let fmod = format!("-fmodule-file=m={}", pcm.display());
+    let o = fx.observer(".", &["c++", "-std=c++20", "-DCMD_M", "-fkiln-bmi-image", &fmod, "u.cpp"]);
+    let mut opts = ParseOptions::default();
+    opts.pp_record = true;
+    let (shard, seen) = parse_observer_with(&o, Phase::Verify, 1, opts, |unit| {
+        let inc = unit.inclusions().expect("pp_record");
+        (inc.imported_skipped_conds.len(), inc.main_skipped_conds.len(), inc.incomplete)
+    })
+    .expect("parse_observer_with");
+    assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
+    assert_eq!(seen, Some((0, 0, false)), "the image's skipped group is not in the record");
 }

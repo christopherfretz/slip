@@ -1,0 +1,5 @@
+declare ok
+states mismatch
+finding removed legacy
+finding removed legacy::f()
+finding added (anonymous namespace)

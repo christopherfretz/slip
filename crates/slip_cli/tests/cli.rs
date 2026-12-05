@@ -5,14 +5,22 @@
 //! Each test has its own directory and store. Every wait on a child
 //! process or a condition is bounded; none is a fixed sleep.
 
+#[path = "../../../tests/common/executable.rs"]
+mod executable;
+
+use std::ffi::OsStr;
 use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use slip_exec::worker::{FRAME_MAX, PROTOCOL, ToCoordinator, read_frame};
-use slip_model::{Digest, End, Plan, RunRecord, Shard, Status, formats, json};
+use slip_model::text_escape::{escape, unescape};
+use slip_model::{
+    Digest, End, Excluded, Phase, Plan, Reason, RunRecord, Shard, Status, formats, json,
+};
 
 const SLIP: &str = env!("CARGO_BIN_EXE_slip");
 
@@ -104,16 +112,7 @@ impl Drop for Fixture {
 }
 
 fn json_string(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
+    json::write_compact(&json::Value::Str(s.to_owned())).unwrap()
 }
 
 /// What a finished `slip` did.
@@ -244,11 +243,64 @@ fn assert_summary(out: &Out, selected: u64, shards: [u64; 4], jobs: [u64; 5]) {
 /// The run record of `out` validates and accounts for `selected` observers;
 /// `slip parse` runs round 0 and its record says so (`spec/model.md` §9).
 fn run_record(out: &Out) -> RunRecord {
-    let bytes = std::fs::read(out.value("run").unwrap()).unwrap();
+    let path = unescape(out.value("run").unwrap().as_bytes()).expect("escaped run path");
+    let bytes = std::fs::read(Path::new(OsStr::from_bytes(&path))).unwrap();
     let record = RunRecord::from_bytes(&bytes).expect("the run record validates");
     record.validate().unwrap();
     assert_eq!(record.run.round, 0);
     record
+}
+
+#[test]
+fn parse_escapes_paths_and_publishes_a_run_despite_an_excluded_compiler() {
+    let f = Fixture::new("escaped-run");
+    let main = "main\nrun source.cpp";
+    let store = r"store\records";
+    let main_path = f.write(main, "int f() { return 1; }\n");
+    f.write("excluded.cpp", "int excluded() { return 2; }\n");
+    let file = json_string(main);
+    let dir = json_string(f.root.to_str().unwrap());
+    f.write(
+        "cdb.json",
+        &format!(
+            r#"[
+  {{"directory":{dir},"file":{file},"arguments":["clang++","-std=c++20","-c",{file}]}},
+  {{"directory":{dir},"file":"excluded.cpp","arguments":["cl","/c","excluded.cpp"]}}
+]"#
+        ),
+    );
+    let out = f.slip(&["parse", "--db", "cdb.json", "--store", store, "-j", "1"]);
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert_eq!(out.value("excluded unsupported_compiler"), Some("1"));
+    assert_eq!(out.value("shard ok"), Some("1"));
+    assert_eq!(out.lines().iter().filter(|line| line.starts_with("run ")).count(), 1, "{out:?}");
+    let id = out.plan_id();
+    let root = escape(f.root.as_os_str().as_encoded_bytes());
+    let run = out.value("run").expect("run path");
+    let (prefix, _) = run.rsplit_once('/').expect("run record file");
+    assert_eq!(prefix, format!(r"{root}/store\x5crecords/runs/{id}"), "{out:?}");
+    let record = run_record(&out);
+    assert_eq!(record.run.plan, Digest::from_hex(&id).unwrap());
+    assert_eq!(record.run.phase, Phase::Map);
+
+    let (peak, path) = out.value("peak_rss").unwrap().split_once(' ').unwrap();
+    let peak = peak.parse::<u64>().unwrap();
+    assert!(peak > 0);
+    assert_eq!(record.jobs[0].peak_rss, peak);
+    assert_eq!(path, format!(r"{root}/main\x0arun source.cpp"));
+    assert_eq!(unescape(path.as_bytes()).unwrap(), main_path.as_os_str().as_encoded_bytes());
+
+    let plan = plan_in_store(&f.path(store), &id);
+    assert_eq!(
+        plan.excluded,
+        [Excluded {
+            configuration: 0,
+            entry: 1,
+            file: b"excluded.cpp".to_vec(),
+            reason: Reason::UnsupportedCompiler,
+            detail: "`cl` is not a GCC/clang-style compiler".to_owned(),
+        }]
+    );
 }
 
 // ----- plan (§8.1) --------------------------------------------------------------
@@ -742,7 +794,7 @@ fn s7_interrupted_parse() {
         worker = children_running(pid, "__worker").first().copied().unwrap_or(0);
         worker != 0
     });
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_mins(1);
     while !waits_in(worker, "wait_for_partner") && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -755,13 +807,13 @@ fn s7_interrupted_parse() {
 
     let sent = Command::new("kill").args(["-INT", &pid.to_string()]).status().unwrap();
     assert!(sent.success());
-    let status = wait_bounded(&mut slip, Duration::from_secs(30));
+    let status = wait_bounded(&mut slip, Duration::from_mins(1));
     let (stdout, stderr) = (stdout.join().unwrap(), stderr.join().unwrap());
     assert_eq!(status.signal(), Some(2), "killed by SIGINT: {status:?}\n{stdout}\n{stderr}");
     assert!(!stdout.contains("selected "), "no summary: {stdout}");
     assert!(stderr.contains("slip: signal 2: "), "{stderr}");
 
-    wait_until("the worker to be gone", Duration::from_secs(10), || gone(worker));
+    wait_until("the worker to be gone", Duration::from_mins(1), || gone(worker));
     let store = f.store();
     assert!(!store.join("lock").exists(), "no lock");
     let tmp: Vec<_> =
@@ -847,4 +899,132 @@ fn model_s8_5_parse_diagnosed_shard_has_no_digests() {
     assert!(s.digests.is_none());
     let names: Vec<&str> = s.counters.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["inputs.bytes", "inputs.files", "pp.tokens"]);
+}
+
+// WP-257 (`spec/exec.md` §8.15): `slip toolchain [--json]` reports Kiln's own
+// resolved host toolchain, reflecting `KILN_RESOURCE_DIR` and `PATH` LLVM
+// selection (`llvm-config` for LLVM 22 ahead of `/usr/lib/llvm-19`).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests both host JSON/text output and fake LLVM 22 override"
+)]
+fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let base = std::env::var_os("SLIP_TEST_ROOT")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(std::env::temp_dir);
+    let root = base.join(format!("slip-cli-wp257-tc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = std::fs::canonicalize(&root).unwrap();
+    let _guard = Cleanup(root.clone());
+
+    // 1. Default invocation: `--json` and text agree on every field.
+    let mut cmd_json = Command::new(SLIP);
+    cmd_json.args(["toolchain", "--json"]).current_dir(&root);
+    let out_json = run_bounded(cmd_json);
+    assert_eq!(out_json.code(), Some(0), "{out_json:?}");
+    let val = json::parse(out_json.stdout.as_bytes()).expect("valid JSON");
+    let target = val.get("target").and_then(json::Value::as_str).expect("target");
+    let kiln_pin = val.get("kiln_pin").and_then(json::Value::as_str).expect("kiln_pin");
+    let clang_compat = val.get("clang_compat").and_then(json::Value::as_u64).expect("clang_compat");
+    let clangxx = val.get("clangxx").and_then(json::Value::as_str).expect("clangxx on real host");
+    let res_dir = val.get("resource_dir").and_then(json::Value::as_str).expect("resource_dir");
+    let search = val.get("search").and_then(json::Value::as_array).expect("search array");
+    assert!(!target.is_empty() && kiln_pin.len() == 9 && clang_compat >= 19 && !res_dir.is_empty());
+    assert!(Path::new(clangxx).is_file(), "clangxx must exist: {clangxx}");
+    assert_eq!(search.len(), 4, "expected 4 search entries: {search:?}");
+    let angled_len = |idx: usize| -> usize {
+        let obj = &search[idx];
+        assert!(obj.get("quote").and_then(json::Value::as_array).unwrap().is_empty());
+        obj.get("angled").and_then(json::Value::as_array).unwrap().len()
+    };
+    assert!(angled_len(0) > angled_len(1), "default builtin run must be non-empty");
+    assert!(angled_len(2) > angled_len(3), "libc++ builtin run must be non-empty");
+
+    let mut cmd_text = Command::new(SLIP);
+    cmd_text.args(["toolchain"]).current_dir(&root);
+    let out_text = run_bounded(cmd_text);
+    assert_eq!(out_text.code(), Some(0), "{out_text:?}");
+    assert_eq!(out_text.value("target"), Some(target));
+    assert_eq!(out_text.value("kiln_pin"), Some(kiln_pin));
+    assert_eq!(out_text.value("clang_compat"), Some(clang_compat.to_string().as_str()));
+    assert_eq!(out_text.value("clangxx"), Some(clangxx));
+    assert_eq!(out_text.value("resource_dir"), Some(res_dir));
+
+    // 2. Direct `KILN_RESOURCE_DIR` + fake LLVM 22 prefix first on `PATH` are
+    //    reflected verbatim by `slip toolchain --json`.
+    let fake_llvm22 = root.join("llvm-22");
+    std::fs::create_dir_all(fake_llvm22.join("bin")).unwrap();
+    std::fs::create_dir_all(fake_llvm22.join("lib/clang/22")).unwrap();
+    std::fs::create_dir_all(fake_llvm22.join("include/c++/v1")).unwrap();
+    for tool in ["opt", "llc", "clang++"] {
+        let p = fake_llvm22.join("bin").join(tool);
+        executable::write_executable(&p, "#!/bin/sh\nexit 0\n").unwrap();
+    }
+    let llvm_cfg = fake_llvm22.join("bin/llvm-config");
+    executable::write_executable(
+        &llvm_cfg,
+        format!(
+            "#!/bin/sh\n\
+             case \"$1\" in --version) echo 22.1.0;; --prefix) echo '{}';; *) exit 0;; esac\n",
+            fake_llvm22.display()
+        ),
+    )
+    .unwrap();
+
+    let real_res = Path::new(
+        val.get("resource_dir")
+            .and_then(json::Value::as_str)
+            .expect("resource_dir from host slip toolchain --json"),
+    );
+    let custom_res = root.join("custom-resource");
+    std::fs::create_dir_all(&custom_res).unwrap();
+    for entry in std::fs::read_dir(real_res).unwrap() {
+        let entry = entry.unwrap();
+        std::os::unix::fs::symlink(entry.path(), custom_res.join(entry.file_name())).unwrap();
+    }
+
+    let mut path_entries = vec![fake_llvm22.join("bin")];
+    if let Some(existing) = std::env::var_os("PATH") {
+        path_entries.extend(std::env::split_paths(&existing));
+    }
+    let path_val = std::env::join_paths(path_entries).unwrap();
+
+    let mut cmd_fake = Command::new(SLIP);
+    cmd_fake
+        .args(["toolchain", "--json"])
+        .current_dir(&root)
+        .env("PATH", &path_val)
+        .env("KILN_RESOURCE_DIR", &custom_res)
+        .env_remove("KILN_LLVM_DIR");
+    let out_fake = run_bounded(cmd_fake);
+    assert_eq!(out_fake.code(), Some(0), "{out_fake:?}");
+    let val_fake = json::parse(out_fake.stdout.as_bytes()).expect("valid JSON");
+    assert_eq!(
+        val_fake.get("llvm_dir").and_then(json::Value::as_str),
+        Some(fake_llvm22.to_str().unwrap())
+    );
+    assert_eq!(val_fake.get("llvm_major").and_then(json::Value::as_u64), Some(22));
+    assert_eq!(
+        val_fake.get("clangxx").and_then(json::Value::as_str),
+        Some(fake_llvm22.join("bin/clang++").to_str().unwrap())
+    );
+    assert_eq!(
+        val_fake.get("libcxx_include_base").and_then(json::Value::as_str),
+        Some(fake_llvm22.join("include/c++/v1").to_str().unwrap())
+    );
+    assert_eq!(
+        val_fake.get("resource_dir").and_then(json::Value::as_str),
+        Some(custom_res.to_str().unwrap())
+    );
 }

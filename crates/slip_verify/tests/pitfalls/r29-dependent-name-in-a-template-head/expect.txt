@@ -1,12 +1,12 @@
-# R29 (WP-156 fix round 7, the coordinator's ruling on WA-1): a dependent name in a template-head or in a deduction guide's explicit-specifier, which Kiln records with no per-specialisation row. Subject 1, a non-type parameter's placeholder constrained on `typename T::X` (`ntf<n::S>`); 2, a deduction guide's `explicit(sizeof(typename T::X) > 0)` (`DE de{n::S{}}`); 4, an alias template's non-type parameter constrained the same way (`AT<n::S, 1>`); renaming `n::S::X` to `h` makes `T::X` find `Base::X`. Subject 3, a non-type parameter's type `decltype(mk(T{})) *`: moving `enum E` from `legacy` to `acme` makes argument-dependent lookup find the dependency's `acme::mk`. Each instance's operand unit fails closed (`unsupported kiln/template-head-spec-rows`; an alias template's own, which has no instances) on both trees until Kiln's K1 records the rows.
+# R29 (WP-156 fix round 7, the coordinator's ruling on WA-1; upgraded to determinate by Kiln WP-3743): a dependent name in a template-head or in a deduction guide's explicit-specifier. Subject 1, a non-type parameter's placeholder constrained on `typename T::X` (`ntf<n::S>`); 2, a deduction guide's `explicit(sizeof(typename T::X) > 0)` (`DE de{n::S{}}`); 4, an alias template's non-type parameter constrained the same way (`AT<n::S, 1>`); renaming `n::S::X` to `h` makes `T::X` find `Base::X`. Subject 3, a non-type parameter's type `decltype(mk(T{})) *`: moving `enum E` from `legacy` to `acme` makes argument-dependent lookup find the dependency's `acme::mk`. Kiln WP-3743 records per-specialisation rows for all four shapes, so `bad`/`bad-2`/`bad-3`/`bad-4` report determinate `derived_changed` (no longer `derived_indeterminate`); the good trees edit the dependent name `T::X` in the template pattern, so the pattern differs until WP-154 compares edited dependent names mapped (as in R28; the operand units are no longer indeterminate or among their findings).
 good: verified
-xfail good: indeterminate (unsupported kiln/template-head-spec-rows) until Kiln K1 records a per-specialisation row for a template-head's or an explicit-specifier's dependent names
-bad: mismatch derived_indeterminate ntf<n::S, 1>()::<operands>
+xfail good: WP-154: the function template's key spells the edited dependent name T::X in its NTTP placeholder constraint, so the template is removed and added (operand unit is determinate)
+bad: mismatch derived_changed template <class, C<typename type-parameter-0-0::X> auto> int ntf()::<operands>
 good-2: verified
-xfail good-2: as good
-bad-2: mismatch derived_indeterminate <deduction guide for DE><n::S>(n::S)::<operands>
+xfail good-2: WP-154: the deduction guide's pattern spells the edited dependent name T::X in explicit(...), so the guide pattern differs (operand unit is determinate)
+bad-2: mismatch derived_changed <deduction guide for DE><n::S>(n::S)::<operands>
 good-3: none moving the enumeration changes what argument-dependent lookup finds for mk(T{}); no edit in the moved code keeps legacy::mk
-bad-3: mismatch derived_indeterminate np<legacy::E, (int *)nullptr>()::<operands>
+bad-3: mismatch derived_changed np<legacy::E, (int *)nullptr>()::<definition>::<operands>
 good-4: verified
-xfail good-4: as good
-bad-4: mismatch derived_indeterminate AT::<operands>
+xfail good-4: WP-154: the alias template's key spells the edited dependent name T::X in its NTTP placeholder constraint, so AT is removed and added (operand unit is determinate)
+bad-4: mismatch derived_changed AT::<operands>

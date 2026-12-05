@@ -66,7 +66,7 @@ use crate::kiln::ast::ids::{AttrId, DeclId, ExprId, NnsId, QualType, RawId, Stmt
 use crate::kiln::ast::names::OverloadedOperator as OO;
 use crate::kiln::ast::stmt::StmtKind;
 use crate::kiln::ast::templates::{PatternMemInitArgs, Requirement, SpecKind};
-use crate::kiln::ast::types::{ArgView, Nns, TypeFlags, TypeKind};
+use crate::kiln::ast::types::{ArgView, Nns, TypeFlags, TypeKind, TypeView};
 use crate::kiln::ast::written_refs::{
     PatternNode, REF_BUILTIN, REF_DEPENDENT, REF_GROUP, REF_MEMBER, REF_REVERSED, REF_REWRITTEN,
     REF_UNRESOLVED, RefRole, SPEC_BUILTIN, SpecRef, SpecRefId, WrittenRef, WrittenRefId,
@@ -134,16 +134,6 @@ pub const CAUSE_UNWALKED_DEPENDENT_ROW: &str = "operator/unwalked-dependent-row"
 /// operator in a position the walk does not reach, such as the width of a
 /// non-dependent `_BitInt(e)`, which no AST node keeps.
 pub const CAUSE_UNWALKED_MAIN_ROW: &str = "operator/unwalked-main-row";
-
-/// Cause reported on [`OperatorCallee::Unknown`] for a function
-/// specialization (a constructor template's or a deduction guide's) whose
-/// pattern's `explicit(bool)` holds dependent operators: Kiln records no
-/// `SpecRef` row for them when the condition depends on the function
-/// template's own parameters (Kiln K5), so the operators that decided the
-/// specialization's explicitness are unaccounted for (WP-191 fix round 3
-/// MF-2, fail-closed). One entry per such operator, keyed on the
-/// specialization.
-pub const CAUSE_EXPLICIT_SPEC_NO_ROW: &str = "operator/explicit-spec-no-row";
 
 /// All `WrittenRef::flags` bits mapped by Slip at this Kiln pin.
 const KNOWN_REF_FLAGS: u8 = REF_DEPENDENT
@@ -248,6 +238,41 @@ pub struct OperatorExpr {
     /// release against Slip's canonical operand-type walk; any disagreement
     /// fails closed with [`AssocSetResult::Unknown`]), else from the walk.
     pub assoc: AssocSetResult,
+}
+
+/// Extracts the unconverted written operand expressions of an overloaded
+/// operator AST node (`CXXOperatorCallExpr`, `CXXRewrittenBinaryOperator`,
+/// or explicit `CoawaitExpr`), unpeeling implicit conversions and copy
+/// constructions exactly as [`operator_exprs`] does.
+///
+/// Returns `(callee_hint, operands)` or `None` for non-operator expression kinds.
+pub fn operator_expr_operands(ast: &Ast, e: ExprId) -> Option<(Option<DeclId>, Vec<ExprId>)> {
+    let ex = &ast.exprs;
+    match ex.get(e).kind() {
+        ExprKind::CXXOperatorCallExpr => {
+            let callee = callee_decl(ast, ex.callee(e));
+            let operands: Vec<ExprId> = ast
+                .lists
+                .iter::<ExprId>(ex.call_args(e))
+                .filter(|&a| ex.get(a).kind() != ExprKind::CXXDefaultArgExpr)
+                .map(|a| unpeel_implicit(ast, a))
+                .collect();
+            Some((callee, operands))
+        }
+        ExprKind::CXXRewrittenBinaryOperator => {
+            let (_, list) = ex.rewritten_written(e);
+            let operands: Vec<ExprId> =
+                ast.lists.iter::<ExprId>(list).map(|a| unpeel_implicit(ast, a)).collect();
+            let callee = rewritten_calls(ast, e, ex.get(e).loc())
+                .and_then(|(first, _, _)| callee_decl(ast, ex.callee(first)));
+            Some((callee, operands))
+        }
+        ExprKind::CoawaitExpr if !ex.coawait_is_implicit(e) => {
+            let op = unpeel_implicit(ast, ex.coawait_operand(e, &ast.lists));
+            Some((None, vec![op]))
+        }
+        _ => None,
+    }
 }
 
 /// Walks the written AST of `unit` (and template instantiations via Kiln §21.2
@@ -384,11 +409,6 @@ enum WorkItem {
     Decl(DeclId),
     Stmt(StmtId),
     Expr(ExprId),
-    /// Phase 1 brackets around a pattern's `explicit(bool)` expression
-    /// (WP-191 fix round 3 MF-2): the entries pushed between them are the
-    /// operators written in it.
-    ExplicitBegin(ExprId),
-    ExplicitEnd(ExprId),
 }
 
 struct OpWalker<'a, 'u> {
@@ -459,13 +479,6 @@ struct OpWalker<'a, 'u> {
     /// name): the `->` token of Kiln's `PatternNode::Oper` entry (WP-191
     /// fix round 2 MF-C and N-2).
     arrow_tokens: HashMap<Loc, Loc>,
-    /// Phase 1 `explicit(bool)` expressions being walked, with the
-    /// `out` length at their start (WP-191 fix round 3 MF-2).
-    explicit_open: Vec<(ExprId, usize)>,
-    /// The Phase 1 `Dependent` operator entries written in each pattern's
-    /// `explicit(bool)` expression, by that expression (WP-191 fix round 3
-    /// MF-2): `(kind, expr_range, op_range)`.
-    explicit_dependent: HashMap<ExprId, Vec<(OperatorKind, Span, Span)>>,
     /// `(spec, op_loc)` keys already emitted as unplaceable during Phase 2.
     matched_spec_unplaceable: HashSet<(DeclId, Loc)>,
     /// Operator kind recorded for each pattern token start in Phase 1 (used
@@ -715,8 +728,6 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             main_visited: HashSet::new(),
             fold_ellipses: HashMap::new(),
             arrow_tokens: HashMap::new(),
-            explicit_open: Vec::new(),
-            explicit_dependent: HashMap::new(),
             pattern_kinds: HashMap::new(),
             phase1_no_row_builtins: HashSet::new(),
             current_spec: None,
@@ -903,10 +914,6 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 WorkItem::Decl(d) => self.visit_decl(d),
                 WorkItem::Stmt(s) => self.visit_stmt(s),
                 WorkItem::Expr(e) => self.visit_expr(e),
-                WorkItem::ExplicitBegin(x) => {
-                    self.explicit_open.push((x, self.out.len()));
-                }
-                WorkItem::ExplicitEnd(x) => self.close_explicit(x),
             }
         }
     }
@@ -960,6 +967,13 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         // `decltype`, `noexcept`, template arguments, etc.).
         self.type_exprs.clear();
         ast.decl_written_exprs(d, &mut self.type_exprs);
+        // From Kiln WP-3784 that includes `explicit(expr)`, which
+        // `push_explicit_and_pattern_inits` walks itself: bracketed in
+        // Phase 1 (so its `Dependent` entries are recorded), and not in
+        // Phase 2, where its row is keyed elsewhere (WP-218).
+        if let Some(&x) = ast.decls.cold.explicit_expr.get(d) {
+            self.type_exprs.retain(|&e| e != x);
+        }
         // WP-191 fix round 2 SF-5: the aliased type of a typedef or
         // alias-declaration (`using U = decltype(t[0])`).
         if let Some(td) = ast.decls.typedef(d) {
@@ -1023,20 +1037,21 @@ impl<'a, 'u> OpWalker<'a, 'u> {
     /// `ctor_inits`, Kiln `PatternMemInits`). The explicit-specifier is
     /// walked in Phase 1 only: an instantiated constructor's
     /// `explicit(bool)` row is keyed on its class spec, not on the
-    /// constructor, so Phase 2 leaves it to the unmatched pass.
-    ///
-    /// WP-191 fix round 3 MF-2: Phase 1 brackets the explicit-specifier so
-    /// its `Dependent` entries are known by expression; Phase 2 fails closed
-    /// for a function template specialization whose pattern has any
-    /// (`emit_explicit_spec_no_row`).
+    /// constructor, and a function template specialization's on the
+    /// specialization, which carries no explicit-specifier expression;
+    /// Phase 2 leaves both to the unmatched pass (`unwalked-spec-row`,
+    /// fail-closed). WP-218 fix round 1 (SF-3): the Phase 2 entry for an
+    /// operator Kiln gave no row on the specialization
+    /// (`emit_explicit_spec_no_row`, `operator/explicit-spec-no-row`,
+    /// WP-191 fix round 3 MF-2 for Kiln K5) is gone: since Kiln WP-3794
+    /// every such operator has its row, and it fired for no shape the
+    /// WP-218 review tried.
     fn push_explicit_and_pattern_inits(&mut self, d: DeclId) {
         let ast = self.ast;
-        if self.row_spec.is_some() {
-            self.emit_explicit_spec_no_row(d);
-        } else if let Some(&x) = ast.decls.cold.explicit_expr.get(d) {
-            self.work.push(WorkItem::ExplicitBegin(x));
+        if self.row_spec.is_none()
+            && let Some(&x) = ast.decls.cold.explicit_expr.get(d)
+        {
             self.work.push(WorkItem::Expr(x));
-            self.work.push(WorkItem::ExplicitEnd(x));
         }
         if let Some(pm) = ast.pattern_mem_inits(d) {
             for i in &pm.inits {
@@ -1049,69 +1064,6 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                     PatternMemInitArgs::List(l) => self.work.push(WorkItem::Expr(*l)),
                 }
             }
-        }
-    }
-
-    /// The end of a Phase 1 `explicit(bool)` walk (WP-191 fix round 3
-    /// MF-2): records the `Dependent` operator entries written in it.
-    fn close_explicit(&mut self, x: ExprId) {
-        let Some((open, start)) = self.explicit_open.pop() else { return };
-        debug_assert_eq!(open, x, "explicit brackets nest");
-        let found: Vec<(OperatorKind, Span, Span)> = self.out[start..]
-            .iter()
-            .filter(|o| o.spec.is_none() && o.callee == OperatorCallee::Dependent)
-            .map(|o| (o.kind, o.expr_range, o.op_range))
-            .collect();
-        if !found.is_empty() {
-            self.explicit_dependent.entry(x).or_default().extend(found);
-        }
-    }
-
-    /// WP-191 fix round 3 MF-2 (Kiln K5): Phase 2 at a function template
-    /// specialization `d` (a constructor template's, a deduction guide's,
-    /// a conversion function template's) whose pattern's `explicit(bool)`
-    /// holds Phase 1 `Dependent` operators. Kiln records no `SpecRef` row
-    /// for those when the condition depends on the template's own
-    /// parameters, and the specialization carries no explicit-specifier
-    /// expression to walk, so each such operator gets an `Unknown` entry
-    /// keyed on `d`. The pattern is found through `instantiated_from` and,
-    /// for a specialization whose definition was never instantiated, the
-    /// template's pattern.
-    fn emit_explicit_spec_no_row(&mut self, d: DeclId) {
-        let ast = self.ast;
-        if self.current_spec != Some(d) || ast.spec_info(d).is_none() {
-            return;
-        }
-        let mut cur = d;
-        let mut found = None;
-        for _ in 0..64 {
-            if let Some(x) = ast.decls.cold.explicit_expr.get(cur)
-                && let Some(v) = self.explicit_dependent.get(x)
-            {
-                found = Some(v.clone());
-                break;
-            }
-            let next = ast.instantiated_from(cur).or_else(|| {
-                let (_, i) = ast.spec_info(cur)?;
-                [i.from, i.template]
-                    .into_iter()
-                    .find_map(|t| ast.template_info(t).and_then(|ti| ti.pattern))
-            });
-            match next {
-                Some(n) if n != cur => cur = n,
-                _ => break,
-            }
-        }
-        for (kind, expr_range, op_range) in found.unwrap_or_default() {
-            self.out.push(OperatorExpr {
-                expr: None,
-                spec: Some(d),
-                kind,
-                expr_range,
-                op_range,
-                callee: OperatorCallee::Unknown(CAUSE_EXPLICIT_SPEC_NO_ROW),
-                assoc: AssocSetResult::Unknown(AssocUnknown::NoKilnSet),
-            });
         }
     }
 
@@ -1811,6 +1763,46 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         self.out.push(op);
     }
 
+    /// WP-191 fix round 5 SF-e1: a subscript with a braced-init-list index
+    /// (`m[{a, b}]`) is a `CXXOperatorCallExpr` even when it is
+    /// type-dependent ([over.sub]: no built-in candidate takes a list; as
+    /// clang builds it). It is a dependent subscript, in a pattern or in a
+    /// template still dependent under a specialization (a generic lambda's
+    /// body), walked under each specialization that resolves it, as
+    /// `emit_builtin_or_dependent` gives a dependent `ArraySubscriptExpr`.
+    /// Whether `e` (type-dependent) is one, and its entry was pushed; any
+    /// other type-dependent form fails closed in the caller, in every
+    /// build.
+    fn braced_dependent_subscript(
+        &mut self,
+        e: ExprId,
+        op: OO,
+        raw_args: &[ExprId],
+        kind: OperatorKind,
+        expr_range: Span,
+    ) -> bool {
+        let ast = self.ast;
+        let ex = &ast.exprs;
+        if op != OO::Subscript
+            || !raw_args
+                .iter()
+                .any(|&a| ex.get(unpeel_implicit(ast, a)).kind() == ExprKind::InitListExpr)
+        {
+            return false;
+        }
+        let loc = ex.get(e).loc();
+        self.push_out(OperatorExpr {
+            expr: Some(e),
+            spec: self.current_spec,
+            kind,
+            expr_range,
+            op_range: self.token_span(loc),
+            callee: OperatorCallee::Dependent,
+            assoc: AssocSetResult::Unknown(AssocUnknown::DependentOrError),
+        });
+        true
+    }
+
     fn handle_operator_call_resolved(
         &mut self,
         e: ExprId,
@@ -1830,13 +1822,9 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             .map(|a| unpeel_implicit(ast, a))
             .collect();
         let expr_range = self.expr_span(e);
-        if self.check_kiln_rows && self.current_spec.is_none() {
-            debug_assert!(
-                !is_type_dependent,
-                "walked type-dependent CXXOperatorCallExpr {:?} at {:?}",
-                op,
-                n.loc()
-            );
+        if is_type_dependent && self.braced_dependent_subscript(e, op, &raw_args, kind, expr_range)
+        {
+            return;
         }
         if is_type_dependent {
             // WP-191 fix round 2 MF-A: no Kiln row backs a set here.
@@ -3365,8 +3353,7 @@ fn is_overloadable_expr(ast: &Ast, e: ExprId) -> bool {
     // Strip top-level references (expressions are never reference-typed, but
     // guard anyway).
     let base = match ast.types.view(canon.ty()) {
-        crate::kiln::ast::types::TypeView::LValueRef(r)
-        | crate::kiln::ast::types::TypeView::RValueRef(r) => ast.types.canonical(r),
+        TypeView::LValueRef(r) | TypeView::RValueRef(r) => ast.types.canonical(r),
         _ => canon,
     };
     if ast.types.as_record(base).is_some() || ast.types.as_enum(base).is_some() {
@@ -3422,8 +3409,7 @@ fn is_kiln_no_builtin_row_form(ast: &Ast, e: ExprId, operands: &[ExprId]) -> boo
         ExprKind::ArraySubscriptExpr => !operands.iter().any(|&o| {
             let t = ast.types.canonical(ex.get(o).ty());
             let base = match ast.types.view(t.ty()) {
-                crate::kiln::ast::types::TypeView::LValueRef(r)
-                | crate::kiln::ast::types::TypeView::RValueRef(r) => ast.types.canonical(r),
+                TypeView::LValueRef(r) | TypeView::RValueRef(r) => ast.types.canonical(r),
                 _ => t,
             };
             ast.types.as_record(base).is_some()
@@ -3811,7 +3797,7 @@ bool run(m::S a, m::S b) {
             let written: Vec<ExprId> =
                 ast.lists.iter::<ExprId>(list).map(|a| unpeel_implicit(ast, a)).collect();
 
-            // 1. Type-dependent CXXOperatorCallExpr (release mode: emits Unknown).
+            // 1. Type-dependent CXXOperatorCallExpr (every build: emits Unknown).
             let mut w1 = OpWalker::new(u);
             w1.check_kiln_rows = false;
             w1.handle_operator_call_resolved(op_call, true, Some(op_callee));
@@ -3853,11 +3839,11 @@ bool run(m::S a, m::S b) {
             // Debug builds must also trip the `debug_assert!` when `check_kiln_rows` is true.
             #[cfg(debug_assertions)]
             {
-                let p1 = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let mut w = OpWalker::new(u);
-                    w.handle_operator_call_resolved(op_call, true, Some(op_callee));
-                }));
-                assert!(p1.is_err(), "expected debug_assert on type-dependent CXXOperatorCallExpr");
+                // WP-191 fix round 5 SF-e1: a type-dependent one fails
+                // closed in every build, never panics.
+                let mut w = OpWalker::new(u);
+                w.handle_operator_call_resolved(op_call, true, Some(op_callee));
+                assert_eq!(w.out[0].callee, OperatorCallee::Unknown(CAUSE_DEPENDENT_OPERATOR_CALL));
 
                 let p2 = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let mut w = OpWalker::new(u);
@@ -4195,10 +4181,12 @@ int g(n::CP c, const int* p) { return c[0] + p[0] + 0[p]; }
         // computes the set on the written operand): `co_await t` in
         // `cot<d::Aw>` goes through `await_transform(d::Aw) -> x::X`, so
         // `operator co_await` lookup runs ADL on `x::X` ([expr.await]/3.2):
-        // `{x}`, `{X}`, never `d`. Kiln K2 gives the `SPEC_BUILTIN` row no
-        // set at this pin (`Unknown(NoKilnSet)`); with the set Kiln owes
-        // injected, the walk's set on the transformed awaitable agrees and the
-        // answer is `Known`. A walk on the written `d::Aw` would disagree.
+        // `{x}`, `{X}`, never `d`. Kiln K2 gave the `SPEC_BUILTIN` row no set
+        // (`Unknown(NoKilnSet)`), so this test injected the set Kiln owed;
+        // from the pin `76435783a` Kiln WP-3790 records it (WP-218), the
+        // walk's set on the transformed awaitable agrees with Kiln's row and
+        // the answer is `Known`. A walk on the written `d::Aw` would disagree
+        // (`KilnWalkDisagreement`).
         let src = r"
 namespace std {
 template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
@@ -4236,27 +4224,7 @@ task x2 = cot(d::Aw{});
                     .cloned()
                     .collect()
             };
-            let normal = coaw(&operator_exprs(u));
-            assert_eq!(normal.len(), 1, "{normal:#?}");
-            assert_eq!(normal[0].callee, OperatorCallee::Builtin);
-            assert_eq!(normal[0].assoc, AssocSetResult::Unknown(AssocUnknown::NoKilnSet));
-
-            let mut w = OpWalker::new(u);
-            w.check_kiln_rows = false;
-            let mut injected = 0;
-            for rows in w.kiln_spec_builtins.values_mut() {
-                for r in rows.iter_mut().filter(|r| r.adl.is_none()) {
-                    r.adl = Some(AssocSet {
-                        namespaces: vec![x_ns],
-                        classes: vec![x_rec],
-                        enums: vec![],
-                    });
-                    injected += 1;
-                }
-            }
-            assert!(injected >= 1, "the co_await SPEC_BUILTIN row");
-            w.walk_tu();
-            let got = coaw(&w.out);
+            let got = coaw(&operator_exprs(u));
             assert_eq!(got.len(), 1, "{got:#?}");
             assert_eq!(got[0].callee, OperatorCallee::Builtin);
             let set = got[0].assoc.as_known().expect("Known: the walk agrees on `x::X`");

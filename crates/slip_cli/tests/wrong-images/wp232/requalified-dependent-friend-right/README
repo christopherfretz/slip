@@ -1,0 +1,10 @@
+Right image of c2v_friend_spec_owned_stay_class (WP-232 / WP-238):
+legacy::FS stays while legacy::fsp moves to acme::fsp. clang++-19 compiles pre and post
+cleanly and requires `friend constexpr int ::acme::fsp<>(FS);` (nm: _ZN6legacy2FSIiEC2Ev /
+_ZN6legacy3fspINS_2FSIiEEEEiT_ -> _ZN6legacy2FSIiEC2Ev / _ZN4acme3fspIN6legacy2FSIiEEEEiT_).
+
+Under WP-238 (FD-1), the `legacy::FS` and `<friend ...>` findings are gone. Until WP-241's
+Kiln pin, `derived_changed acme::<operands>` remained due to Kiln WP-4018 (the prototype
+`ParmVar` for `(FS)` had `ctx = acme`, the qualifier's namespace). Since Kiln WP-4018 (#1079,
+pin `647e2d61f`, WP-241) the friend owns the parameter, and verify accepts (`expect`:
+`accept`).

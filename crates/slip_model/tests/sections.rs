@@ -7,7 +7,9 @@
 use std::fs;
 use std::path::Path;
 
-use slip_model::agreement::{Binding, Declares, RebuiltUse, RuleUse, Surplus, Use};
+use slip_model::agreement::{
+    Binding, Declares, How, KeptUse, Named, RebuiltUse, RuleUse, Surplus, Use,
+};
 use slip_model::container::{TRAILER_LEN, Writer};
 use slip_model::digests::{
     AltDigests, AltGroupSum, Alternate, Digests, GROUP_TAG, Group, GroupClass, SCHEME, TU_TAG,
@@ -263,14 +265,15 @@ fn raw_sections(s: &Shard) -> Vec<(u64, Vec<u8>)> {
     if let Some(x) = &s.names {
         out.push((27, raw_names(x).0));
     }
-    if let Some(r) = &s.rule_use {
-        out.push((29, raw_rule_use(r).0));
-    }
     if let Some(r) = &s.rebuilt_use {
         out.push((33, raw_rebuilt_use(r).0));
     }
     if let Some(e) = &s.existing_use {
         out.push((34, raw_existing_use(e).0));
+    }
+    // 48 since WP-220 fix round 2 (29 retired).
+    if let Some(r) = &s.rule_use {
+        out.push((48, raw_rule_use(r).0));
     }
     if let Some(x) = &s.edits {
         // Only an empty section: `tests/edits.rs` encodes the rest. Section
@@ -321,9 +324,22 @@ fn raw_rule_use(r: &RuleUse) -> (Vec<u8>, Vec<usize>, Vec<usize>) {
     }
     e.count(r.kept.len());
     let mut kept = Vec::new();
-    for &k in &r.kept {
+    for k in &r.kept {
         kept.push(e.as_bytes().len());
-        e.uv(k);
+        e.uv(k.index).uv(k.held).uv(k.via).uv(k.unfit);
+    }
+    // WP-220 fix round 2: `named` (how as its code), then `named_more`.
+    e.count(r.named.len());
+    for n in &r.named {
+        let how = match n.how {
+            How::Direct => 0,
+            How::KeptVia => 1,
+            How::KeptUnfit => 2,
+        };
+        e.uv(how).uv(n.rule).digest(&n.key).bool(n.keyed).str(&n.name);
+    }
+    for m in r.named_more {
+        e.uv(m);
     }
     (e.into_bytes(), at, kept)
 }
@@ -473,10 +489,15 @@ fn map_shard() -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        facts: None,
+        consulted: None,
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
+        made_by: None,
     }
 }
 
@@ -589,10 +610,15 @@ fn verify_shard() -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        facts: None,
+        consulted: None,
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
+        made_by: None,
     }
 }
 
@@ -847,10 +873,15 @@ fn sample_map_shard(digests: Digests) -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        facts: None,
+        consulted: None,
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
+        made_by: None,
     }
 }
 
@@ -1728,12 +1759,13 @@ fn json_members() {
 }
 
 // spec/model.md §5 rule 2, §8: sections 21, 22 and 23 are known (and 32, 24,
-// 26 and 29: `tests/edits.rs`, `known_sections_of_m2`); 16, 18 and 20 stay
-// reserved, and 19 (`digests` before WP-143), 25 (`rule_use` before WP-111)
-// and 17 (`edits` before WP-139) are retired: UnknownSection.
+// 26 and 48: `tests/edits.rs`, `known_sections_of_m2`); 16, 18 and 20 stay
+// reserved, and 19 (`digests` before WP-143), 25 (`rule_use` before WP-111),
+// 29 (`rule_use` before WP-220 fix round 2) and 17 (`edits` before WP-139)
+// are retired: UnknownSection.
 #[test]
 fn reserved_ids_still_unknown() {
-    for id in [16u64, 17, 18, 19, 20, 25] {
+    for id in [16u64, 17, 18, 19, 20, 25, 29] {
         let mut sections = raw_sections(&map_shard());
         sections.push((id, Vec::new()));
         sections.sort_by_key(|s| s.0);
@@ -1747,7 +1779,7 @@ fn reserved_ids_still_unknown() {
 
 // ---------------------------------------------------------------------------
 // The sections of M2 in a verify shard: binding (24), spellings (26) and
-// rule_use (29; 25 retired, WP-111) (spec/model.md §8, spec/verify.md §9.1, §10.4; WP-060).
+// rule_use (48; 25 retired by WP-111, 29 by WP-220 fix round 2) (spec/model.md §8, spec/verify.md §9.1, §10.4; WP-060).
 
 fn binding() -> Binding {
     Binding { overlay: Some(d(0x81)), declared: d(0x82), pre: 3 }
@@ -1762,8 +1794,25 @@ fn rule_use() -> RuleUse {
             Use { rule: 7, via: 0, direct: 0, kept_via: 3 },
             Use { rule: 300, via: 1 << 60, direct: 1 << 53, kept_via: 1 << 40 },
         ],
-        kept: vec![0, 2, 1 << 33],
+        kept: vec![
+            KeptUse { index: 0, held: 1, via: 0, unfit: 0 },
+            KeptUse { index: 2, held: 0, via: 3, unfit: 1 },
+            KeptUse { index: 1 << 33, held: 1 << 40, via: 0, unfit: 0 },
+        ],
+        named: vec![
+            named(How::Direct, 1, 0x90, true, "legacy::g()"),
+            named(How::Direct, 300, 0x91, false, "rf"),
+            named(How::Direct, 300, 0x91, false, "rf"),
+            named(How::KeptVia, 7, 0x92, true, "acme::s()"),
+            named(How::KeptUnfit, 2, 0x93, true, "acme::S::m()"),
+        ],
+        named_more: [0, 0, 0],
     }
+}
+
+/// A `rule_use.named` row (WP-220 fix round 2).
+fn named(how: How, rule: u64, key: u8, keyed: bool, name: &str) -> Named {
+    Named { how, rule, key: d(key), keyed, name: name.to_owned() }
 }
 
 fn spellings() -> Spellings {
@@ -1850,9 +1899,18 @@ fn m2_sections_round_trip() {
         ]
     );
     assert_eq!(names(sections.get("binding").unwrap()), ["overlay", "declared", "pre"]);
-    assert_eq!(names(sections.get("rule_use").unwrap()), ["rules", "uses", "kept"]);
+    assert_eq!(
+        names(sections.get("rule_use").unwrap()),
+        ["rules", "uses", "kept", "named", "named_more"]
+    );
     let u = &sections.get("rule_use").unwrap().get("uses").unwrap().as_array().unwrap()[3];
     assert_eq!(names(u), ["rule", "via", "direct", "kept_via"]);
+    let k = &sections.get("rule_use").unwrap().get("kept").unwrap().as_array().unwrap()[1];
+    assert_eq!(names(k), ["index", "held", "via", "unfit"]);
+    let row0 = &sections.get("rule_use").unwrap().get("named").unwrap().as_array().unwrap()[0];
+    assert_eq!(names(row0), ["how", "rule", "key", "keyed", "name"]);
+    let more = sections.get("rule_use").unwrap().get("named_more").unwrap();
+    assert_eq!(names(more), ["direct", "kept_via", "kept_unfit"]);
     assert_eq!(u.get("via").unwrap().as_str(), Some("1152921504606846976"));
     let sp = sections.get("spellings").unwrap();
     assert_eq!(names(sp), ["seen", "held", "failed"]);
@@ -1881,12 +1939,12 @@ fn m2_sections_round_trip() {
     }
 }
 
-// spec/model.md §5 rule 2, §8: 32, 24, 26 and 29 are known sections; their
+// spec/model.md §5 rule 2, §8: 32, 24, 26 and 48 are known sections; their
 // opt tags are Malformed at their first byte.
 #[test]
 fn known_sections_of_m2() {
     let bytes = m2_shard().to_bytes();
-    for id in [24, 26, 29] {
+    for id in [24, 26, 48] {
         payload_at(&bytes, id);
     }
     let b = payload_at(&bytes, 24);
@@ -1926,7 +1984,7 @@ fn m2_sections_phase_and_status() {
     };
     for (s, path, id) in [
         (only(true, false, false), "sections.binding", 24),
-        (only(false, true, false), "sections.rule_use", 29),
+        (only(false, true, false), "sections.rule_use", 48),
         (only(false, false, true), "sections.spellings", 26),
     ] {
         // A map shard.
@@ -1963,7 +2021,7 @@ fn m2_sections_phase_and_status() {
     // In id order: the binding's phase before the rule_use's.
     let s = Shard { phase: Phase::Map, verdict: None, ..m2_shard() };
     rejected_at(&s, "sections.binding", 24, 0);
-    // The spellings' (26) before the rule_use's (29, WP-111).
+    // The spellings' (26) before the rule_use's (48, WP-220 fix round 2).
     let s = Shard { phase: Phase::Map, verdict: None, binding: None, ..m2_shard() };
     rejected_at(&s, "sections.spellings", 26, 0);
 }
@@ -1985,26 +2043,59 @@ fn rule_use_invariants() {
         let s = with(uses);
         let rel = raw_rule_use(s.rule_use.as_ref().unwrap()).1[n];
         assert!(
-            rejected_at(&s, &format!("sections.rule_use.uses[{n}]"), 29, rel).contains("ascending")
+            rejected_at(&s, &format!("sections.rule_use.uses[{n}]"), 48, rel).contains("ascending")
         );
     }
     let s = with(vec![u(0, 1, 0), u(1, 0, 0)]);
     let rel = raw_rule_use(s.rule_use.as_ref().unwrap()).1[1];
-    assert!(rejected_at(&s, "sections.rule_use.uses[1]", 29, rel).contains("all 0"));
+    assert!(rejected_at(&s, "sections.rule_use.uses[1]", 48, rel).contains("all 0"));
     // kept_via alone is a use (WP-111).
     let s = with(vec![u(0, 1, 0), Use { kept_via: 1, ..u(1, 0, 0) }]);
     assert_eq!(Shard::from_bytes(&s.to_bytes()).unwrap(), s);
-    for kept in [vec![1, 0], vec![2, 2], vec![0, 4, 3]] {
+    let k = |index| KeptUse { index, held: 1, via: 0, unfit: 0 };
+    for kept in [vec![k(1), k(0)], vec![k(2), k(2)], vec![k(0), k(4), k(3)]] {
         let n = kept.len() - 1;
         let s = Shard { rule_use: Some(RuleUse { kept, ..rule_use() }), ..m2_shard() };
         let rel = raw_rule_use(s.rule_use.as_ref().unwrap()).2[n];
-        let got = rejected_at(&s, &format!("sections.rule_use.kept[{n}]"), 29, rel);
+        let got = rejected_at(&s, &format!("sections.rule_use.kept[{n}]"), 48, rel);
         assert!(got.contains("kept is not strictly ascending"), "{got}");
     }
+    // A kept use with held, via and unfit all 0 (WP-220 fix round 2): an
+    // observer that did not see the key lists nothing.
+    let kept = vec![k(0), KeptUse { index: 3, held: 0, via: 0, unfit: 0 }];
+    let s = Shard { rule_use: Some(RuleUse { kept, ..rule_use() }), ..m2_shard() };
+    let rel = raw_rule_use(s.rule_use.as_ref().unwrap()).2[1];
+    let got = rejected_at(&s, "sections.rule_use.kept[1]", 48, rel);
+    assert!(got.contains("held, via and unfit all 0"), "{got}");
     // The order rule over the whole list first.
     let s = with(vec![u(0, 0, 0), u(2, 1, 0), u(1, 1, 0)]);
     let rel = raw_rule_use(s.rule_use.as_ref().unwrap()).1[2];
-    rejected_at(&s, "sections.rule_use.uses[2]", 29, rel);
+    rejected_at(&s, "sections.rule_use.uses[2]", 48, rel);
+    // WP-220 fix round 2, `named`: ascending (two rows of one entity name
+    // are two entities, kept); a name of at most 4096 bytes; at most 64
+    // rows of one how; `named_more` only beside 64 rows of its how.
+    let with_named = |named: Vec<Named>, named_more: [u64; 3]| Shard {
+        rule_use: Some(RuleUse { named, named_more, ..rule_use() }),
+        ..m2_shard()
+    };
+    let reject = |s: &Shard, path: &str, has: &str| {
+        rejected(s, path);
+        let got = s.validate().unwrap_err();
+        assert!(got.contains(has), "{path}: {got}");
+    };
+    let mut unsorted = rule_use().named;
+    unsorted.swap(0, 3);
+    reject(&with_named(unsorted, [0; 3]), "sections.rule_use.named[1]", "named is not ascending");
+    let long = vec![named(How::Direct, 0, 1, true, &"x".repeat(4097))];
+    reject(&with_named(long, [0; 3]), "sections.rule_use.named[0]", "longer than 4096 bytes");
+    let at_cap = |n: usize| -> Vec<Named> {
+        (0..n).map(|i| named(How::KeptVia, 0, u8::try_from(i).unwrap(), true, "a")).collect()
+    };
+    let s = with_named(at_cap(64), [0, 5, 0]);
+    assert_eq!(Shard::from_bytes(&s.to_bytes()).unwrap(), s);
+    reject(&with_named(at_cap(65), [0; 3]), "sections.rule_use.named[64]", "more than 64");
+    reject(&with_named(at_cap(63), [0, 1, 0]), "sections.rule_use", "named_more is not 0");
+    reject(&with_named(at_cap(64), [1, 0, 0]), "sections.rule_use", "named_more is not 0");
 }
 
 // spec/verify.md §10.4: no span of count 0 or running past 2^64 - 1;

@@ -1,0 +1,16 @@
+# pending
+# needs: spelling/specialisation-arguments
+# Ledger row 79 (Kiln K-f1 in a class template). Since Kiln WP-3861 (#1028,
+# merged by #1086 `de3de541b`; WP-241's pin) the in-class (CWG727) explicit
+# specialization of a constructor template in a class template is a real
+# specialization that keeps its explicit-specifier, so the digest sees
+# `changed v` (and `changed N`), where clang 19 calls `f(...)` on side A and
+# `f(W<int>)` on side B (`-DPROOF`). The pair waits on Slip now: the
+# specialisation's unit `W::W<T><short>(short)` is indeterminate
+# (`spelling/specialisation-arguments`, a specialisation declared in a
+# template; `indeterminate/_/kf1-class-template-cwg727` pins that). Measured
+# at WP-241's pin with `# pending` removed: exactly these lines.
+changed N
+changed v
+changed W::W<T><short>(short)
+changed W<int>::W<short>(short)

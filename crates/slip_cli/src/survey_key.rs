@@ -1,0 +1,644 @@
+//! The round-0 reuse key of `slip migrate survey` (`spec/migrate.md` §10; design 254r2
+//! §1.2 to §1.4, WP-254 fix round 3, class D).
+//!
+//! A shard carries its own key, written by its producer in the same atomic publish:
+//! the store address and header (plan, observer, phase, round), section 40 `facts.rule`,
+//! `inputs` and `negatives`, and section 65 `made_by` (the image the worker ran and the
+//! `Ownership` blob its job carried). No store-level record is read: there is no meta
+//! file, epoch or override.
+//!
+//! - [`valid`] is the reuse rule R, the only reuse check.
+//! - [`KeyedShards`] is the read gate: the fold and the census open a shard only when the
+//!   content id of the bytes at its address is the one this run accepted.
+
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
+use std::fmt;
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+use std::sync::OnceLock;
+
+use slip_exec::store::Store;
+use slip_model::hash::content_digest;
+use slip_model::migrate::MigrateRule;
+use slip_model::{Digest, Observer, Phase, Plan, RunRecord, Shard, Status};
+
+/// The content digest of the image this process runs, read once per process (design
+/// 254r2 §1.2): `/proc/self/exe` where that exists (the running inode, even after the
+/// path was replaced), else `std::env::current_exe()`. `None` when neither can be read.
+pub(crate) fn running_image() -> Option<Digest> {
+    static IMAGE: OnceLock<Option<Digest>> = OnceLock::new();
+    *IMAGE.get_or_init(|| {
+        let bytes = fs::read("/proc/self/exe")
+            .or_else(|_| std::env::current_exe().and_then(fs::read))
+            .ok()?;
+        Some(content_digest(&bytes))
+    })
+}
+
+/// The running coordinator's key: `(plan_id, rule, files_id, tool)` (§1.3).
+#[derive(Clone, Debug)]
+pub(crate) struct Key {
+    pub plan: Digest,
+    pub rule: MigrateRule,
+    pub files: Digest,
+    pub tool: Digest,
+}
+
+/// The first condition of R a stored shard failed (§1.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Stale {
+    /// No shard at the address.
+    Absent,
+    /// Condition 1: the bytes do not decode as a shard.
+    Undecodable,
+    /// Condition 1: the shard names another observer, phase or round.
+    Header,
+    /// Condition 2: status not `ok`, or errors.
+    NotOk,
+    /// Condition 3: no `made_by` section.
+    NoMadeBy,
+    /// Condition 3: `made_by.tool` is not the running image.
+    Tool,
+    /// Condition 4: no `facts` section.
+    NoFacts,
+    /// Condition 4: `facts.rule` is not this run's rule.
+    Rule,
+    /// Condition 5: `made_by.files` is not this run's `Ownership` blob.
+    Files,
+    /// Condition 6: no `digests` section.
+    NoDigests,
+    /// Condition 6: a blob of `facts.blobs` is not in the store.
+    Blob(Digest),
+    /// Condition 7: no `inputs` section.
+    NoInputs,
+    /// Condition 7: an input's size or content changed.
+    Input(Vec<u8>),
+    /// Condition 7: a negative input now exists.
+    Negative(Vec<u8>),
+}
+
+impl fmt::Display for Stale {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Stale::Absent => f.write_str("no shard"),
+            Stale::Undecodable => f.write_str("the shard does not decode"),
+            Stale::Header => f.write_str("the shard names another observer, phase or round"),
+            Stale::NotOk => f.write_str("the shard is not ok"),
+            Stale::NoMadeBy => f.write_str("the shard has no made_by section"),
+            Stale::Tool => f.write_str("the shard was made by another slip binary"),
+            Stale::NoFacts => f.write_str("the shard has no facts section"),
+            Stale::Rule => f.write_str("the shard's facts are of another rule"),
+            Stale::Files => f.write_str("the shard was made under other ownership lists"),
+            Stale::NoDigests => f.write_str("the shard has no digests section"),
+            Stale::Blob(id) => write!(f, "fact blob {id} is not in the store"),
+            Stale::NoInputs => f.write_str("the shard has no inputs section"),
+            Stale::Input(p) => write!(f, "input {} changed", String::from_utf8_lossy(p)),
+            Stale::Negative(p) => write!(f, "{} now exists", String::from_utf8_lossy(p)),
+        }
+    }
+}
+
+/// File checks shared across observers, so a shared header is hashed once (§1.3 rule 7).
+#[derive(Debug, Default)]
+pub(crate) struct Memo {
+    inputs: HashMap<(Vec<u8>, u64, Digest), bool>,
+    negatives: HashMap<Vec<u8>, bool>,
+    blobs: HashSet<Digest>,
+}
+
+/// Rule R's conditions 1 and 3 to 5, on a decoded shard: what both routes check.
+fn keyed(shard: &Shard, key: &Key, observer: &Digest) -> Result<(), Stale> {
+    if shard.observer != *observer || shard.phase != Phase::Map || shard.round != 0 {
+        return Err(Stale::Header);
+    }
+    let Some(made_by) = &shard.made_by else { return Err(Stale::NoMadeBy) };
+    if made_by.tool != key.tool {
+        return Err(Stale::Tool);
+    }
+    let Some(facts) = &shard.facts else { return Err(Stale::NoFacts) };
+    if facts.rule != key.rule {
+        return Err(Stale::Rule);
+    }
+    if made_by.files != key.files {
+        return Err(Stale::Files);
+    }
+    Ok(())
+}
+
+/// The reuse rule R (`spec/migrate.md` §10; design 254r2 §1.3): the decoded shard at
+/// `observer`'s round-0 map address and the content id of the bytes accepted, iff
+///
+/// 1. it decodes and names this observer, phase `map`, round 0;
+/// 2. `outcome.status == Ok` and `outcome.errors == 0`;
+/// 3. `made_by` is present and `made_by.tool == key.tool`;
+/// 4. `facts` is present and `facts.rule == key.rule`;
+/// 5. `made_by.files == key.files`;
+/// 6. `digests` is present, and every blob of `facts.blobs` is in the store;
+/// 7. every `inputs` entry has its recorded size and content on disk, and every
+///    `negatives` path is still absent.
+///
+/// # Errors
+///
+/// The first condition that fails.
+pub(crate) fn valid(
+    store: &Store,
+    key: &Key,
+    observer: &Observer,
+    memo: &mut Memo,
+) -> Result<(Shard, Digest), Stale> {
+    let Ok(Some(bytes)) = store.read_shard(&key.plan, Phase::Map, 0, &observer.id) else {
+        return Err(Stale::Absent);
+    };
+    let Ok((shard, id)) = Shard::from_bytes_with_id(&bytes) else {
+        return Err(Stale::Undecodable);
+    };
+    if shard.observer != observer.id || shard.phase != Phase::Map || shard.round != 0 {
+        return Err(Stale::Header);
+    }
+    if shard.outcome.status != Status::Ok || shard.outcome.errors > 0 {
+        return Err(Stale::NotOk);
+    }
+    keyed(&shard, key, &observer.id)?;
+    if shard.digests.is_none() {
+        return Err(Stale::NoDigests);
+    }
+    let facts = shard.facts.as_ref().ok_or(Stale::NoFacts)?;
+    for blob in &facts.blobs {
+        if !memo.blobs.contains(blob) {
+            if !store.blob_path(blob).is_file() {
+                return Err(Stale::Blob(*blob));
+            }
+            memo.blobs.insert(*blob);
+        }
+    }
+    let Some(inputs) = &shard.inputs else { return Err(Stale::NoInputs) };
+    for inp in inputs {
+        let k = (inp.path.clone(), inp.size, inp.content);
+        let same = *memo.inputs.entry(k).or_insert_with(|| {
+            let p = Path::new(OsStr::from_bytes(&inp.path));
+            match fs::metadata(p) {
+                Ok(m) if m.len() == inp.size => {
+                    fs::read(p).is_ok_and(|data| content_digest(&data) == inp.content)
+                }
+                _ => false,
+            }
+        });
+        if !same {
+            return Err(Stale::Input(inp.path.clone()));
+        }
+    }
+    for neg in shard.negatives.iter().flatten() {
+        let absent =
+            *memo.negatives.entry(neg.clone()).or_insert_with(|| !crate::negatives::exists(neg));
+        if !absent {
+            return Err(Stale::Negative(neg.clone()));
+        }
+    }
+    Ok((shard, id))
+}
+
+/// Why the shards a map just wrote cannot be read.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum MapGateError {
+    /// A shard of this run carries another `made_by.tool`: the binary was replaced under
+    /// a running survey (§1.4).
+    OtherTool { observer: Digest },
+}
+
+/// The ids the read gate expects after this run's map (§1.4, route "map"): each selected
+/// observer's last `shard` in this run's `record`, if the bytes at its address are those
+/// bytes and they pass R's conditions 1 and 3 to 5. A shard that is not `ok` carries no
+/// facts (nothing of it is reused): it is accepted on its content id and condition 1, so
+/// the census still names its status.
+///
+/// # Errors
+///
+/// A shard of this run whose `made_by.tool` is not the coordinator's.
+pub(crate) fn expected_after_map(
+    store: &Store,
+    key: &Key,
+    selected: &[Observer],
+    record: &RunRecord,
+) -> Result<Vec<Option<Digest>>, MapGateError> {
+    let last = crate::verify_cmd::last_shards(record);
+    let mut expected = Vec::with_capacity(selected.len());
+    for o in selected {
+        let Some(Some(id)) = last.get(&o.id) else {
+            expected.push(None);
+            continue;
+        };
+        let Ok(Some(bytes)) = store.read_shard(&key.plan, Phase::Map, 0, &o.id) else {
+            expected.push(None);
+            continue;
+        };
+        let shard = match Shard::from_bytes_with_id(&bytes) {
+            Ok((s, got)) if got == *id => s,
+            _ => {
+                expected.push(None);
+                continue;
+            }
+        };
+        let accepted = if shard.outcome.status == Status::Ok {
+            match keyed(&shard, key, &o.id) {
+                Ok(()) => true,
+                Err(Stale::Tool) => return Err(MapGateError::OtherTool { observer: o.id }),
+                Err(_) => false,
+            }
+        } else {
+            shard.observer == o.id && shard.phase == Phase::Map && shard.round == 0
+        };
+        expected.push(accepted.then_some(*id));
+    }
+    Ok(expected)
+}
+
+/// The read gate (§1.4): the round-0 map shards of the selected observers, in plan
+/// order, each opened only when the content id of the bytes at its address equals the
+/// one this run accepted. Anything else is no shard (the observer is unparsed).
+pub(crate) struct KeyedShards<'a> {
+    store: &'a Store,
+    plan: Digest,
+    observers: Vec<Digest>,
+    files: Vec<String>,
+    expected: Vec<Option<Digest>>,
+}
+
+impl<'a> KeyedShards<'a> {
+    /// The gate over `selected` (indices of `plan.observers`, ascending), with one
+    /// expected content id per selected observer.
+    ///
+    /// # Panics
+    ///
+    /// If `expected` is not one per selected observer, or an index is not one of
+    /// `plan.observers`.
+    pub(crate) fn new(
+        store: &'a Store,
+        plan_id: Digest,
+        plan: &Plan,
+        selected: &[usize],
+        expected: Vec<Option<Digest>>,
+    ) -> KeyedShards<'a> {
+        assert_eq!(selected.len(), expected.len(), "one expected id per selected observer");
+        let observers = selected.iter().map(|&i| plan.observers[i].id).collect();
+        let files = selected
+            .iter()
+            .map(|&i| String::from_utf8_lossy(&plan.observers[i].main.path).into_owned())
+            .collect();
+        KeyedShards { store, plan: plan_id, observers, files, expected }
+    }
+}
+
+impl slip_reduce::Shards for KeyedShards<'_> {
+    fn open(&self, index: usize) -> Result<Option<Vec<u8>>, String> {
+        let Some(expected) = self.expected[index] else { return Ok(None) };
+        let bytes = self
+            .store
+            .read_shard(&self.plan, Phase::Map, 0, &self.observers[index])
+            .map_err(|e| e.to_string())?;
+        Ok(bytes.filter(|b| slip_model::formats::content_id(b).is_ok_and(|id| id == expected)))
+    }
+
+    fn len(&self) -> usize {
+        self.observers.len()
+    }
+
+    fn observer(&self, index: usize) -> Digest {
+        self.observers[index]
+    }
+
+    fn observer_file(&self, index: usize) -> Option<String> {
+        self.files.get(index).cloned()
+    }
+}
+
+impl fmt::Debug for KeyedShards<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KeyedShards")
+            .field("store", &self.store.root())
+            .field("plan", &self.plan)
+            .field("observers", &self.observers)
+            .field("expected", &self.expected)
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use slip_exec::store::Access;
+    use slip_model::migrate::Facts;
+    use slip_model::{Command, End, FileRef, Job, Language, MadeBy, Origin, Outcome, Run};
+
+    use super::*;
+
+    struct TestStore {
+        dir: PathBuf,
+        store: Store,
+    }
+
+    impl TestStore {
+        fn new(tag: &str) -> TestStore {
+            // Read at run time (WP-275): `SLIP_TEST_ROOT`, else the system's
+            // temporary directory.
+            let root =
+                std::env::var_os("SLIP_TEST_ROOT").map_or_else(std::env::temp_dir, PathBuf::from);
+            let dir = root.join(format!("wp254-survey-key-{tag}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let store = Store::open(&dir, Access::Exclusive).unwrap();
+            TestStore { dir, store }
+        }
+    }
+
+    impl Drop for TestStore {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn observer(n: u8) -> Observer {
+        Observer {
+            id: Digest([n; 32]),
+            command: Command { directory: b"/".to_vec(), argv: Vec::new(), env: Vec::new() },
+            language: Language::Cxx,
+            main: FileRef {
+                path: format!("/src/{n}.cpp").into_bytes(),
+                size: 0,
+                content: Digest([0; 32]),
+            },
+            cost_hint: 1,
+            origins: vec![Origin { configuration: 0, entry: 0 }],
+        }
+    }
+
+    fn rule() -> MigrateRule {
+        MigrateRule::parse("legacy", "acme").unwrap()
+    }
+
+    fn key(tool: Digest) -> Key {
+        Key { plan: Digest([0x11; 32]), rule: rule(), files: Digest([0xf1; 32]), tool }
+    }
+
+    /// A round-0 `ok` map shard with facts, stamped `made_by`.
+    fn map_shard(observer: Digest, made_by: Option<MadeBy>, blob: u8) -> Shard {
+        Shard {
+            observer,
+            phase: Phase::Map,
+            round: 0,
+            outcome: Outcome { status: Status::Ok, errors: 0, warnings: 0, message: String::new() },
+            inputs: Some(Vec::new()),
+            counters: Vec::new(),
+            digests: None,
+            verdict: None,
+            edits: None,
+            binding: None,
+            rule_use: None,
+            spellings: None,
+            names: None,
+            negatives: None,
+            found: None,
+            rebuilt_use: None,
+            surplus: None,
+            existing_use: None,
+            ownership: None,
+            token_use: None,
+            watched_rows: None,
+            facts: Some(Facts { rule: rule(), pp_complete: true, blobs: vec![Digest([blob; 32])] }),
+            consulted: None,
+            relaxed: None,
+            owned_lists: None,
+            ownership_pending: None,
+            pins: None,
+            cmdline_skipped: None,
+            read_only_cuts: None,
+            made_by,
+        }
+    }
+
+    fn record(jobs: Vec<(Digest, Option<Digest>)>) -> RunRecord {
+        let run = Run {
+            tool_slip: String::new(),
+            tool_kiln: String::new(),
+            plan: Digest([0x11; 32]),
+            phase: Phase::Map,
+            round: 0,
+            started_unix_ns: 0,
+            wall_ns: 0,
+            cores: 1,
+            workers_max: 1,
+            memory_budget: 0,
+            peak_rss_sum: 0,
+        };
+        let jobs = jobs
+            .into_iter()
+            .map(|(observer, shard)| Job {
+                observer,
+                attempt: 1,
+                end: End::Completed,
+                shard,
+                queued_ns: 0,
+                wall_ns: 0,
+                cpu_ns: 0,
+                peak_rss: 0,
+                estimate: 0,
+            })
+            .collect();
+        RunRecord { run, jobs }
+    }
+
+    fn plan_of(observers: Vec<Observer>) -> Plan {
+        Plan {
+            tool_slip: String::new(),
+            tool_kiln: String::new(),
+            configurations: Vec::new(),
+            observers,
+            excluded: Vec::new(),
+        }
+    }
+
+    /// Design 254r2 §1.4: the gate opens an address only for the content id this run
+    /// accepted. The bytes at the address swapped after the decision (another binary's
+    /// shard published there) read as no shard: the observer is unparsed.
+    #[test]
+    fn keyed_shards_open_only_expected_id() {
+        use slip_reduce::Shards as _;
+        let t = TestStore::new("gate");
+        let k = key(Digest([0xa1; 32]));
+        let o = observer(1);
+        let mine = map_shard(o.id, Some(MadeBy { tool: k.tool, files: k.files }), 0x40);
+        let mine_id =
+            t.store.publish_shard(&k.plan, Phase::Map, 0, &o.id, &mine.to_bytes()).unwrap();
+        let plan = plan_of(vec![o.clone()]);
+        let gate = KeyedShards::new(&t.store, k.plan, &plan, &[0], vec![Some(mine_id)]);
+        assert_eq!(gate.open(0).unwrap(), Some(mine.to_bytes()), "the accepted bytes open");
+
+        let other =
+            map_shard(o.id, Some(MadeBy { tool: Digest([0xb2; 32]), files: k.files }), 0x40);
+        t.store.publish_shard(&k.plan, Phase::Map, 0, &o.id, &other.to_bytes()).unwrap();
+        assert_eq!(gate.open(0).unwrap(), None, "swapped bytes are no shard");
+
+        let none = KeyedShards::new(&t.store, k.plan, &plan, &[0], vec![None]);
+        assert_eq!(none.open(0).unwrap(), None, "no expected id: unparsed");
+    }
+
+    /// Section 65 round-trips through a shard (binary and JSON), and a shard without it
+    /// is another shard (another content id).
+    #[test]
+    fn made_by_round_trips() {
+        let m = MadeBy { tool: content_digest(b"slip image"), files: content_digest(b"files") };
+        let s = map_shard(Digest([2; 32]), Some(m), 0x40);
+        let bytes = s.to_bytes();
+        assert_eq!(Shard::from_bytes(&bytes).unwrap().made_by, Some(m));
+        let text = slip_model::formats::dump(&bytes).unwrap();
+        let v = slip_model::json::parse(text.as_bytes()).unwrap();
+        assert_eq!(slip_model::formats::undump(&v).unwrap(), bytes);
+        let bare = map_shard(Digest([2; 32]), None, 0x40).to_bytes();
+        assert_ne!(
+            slip_model::formats::content_id(&bare).unwrap(),
+            slip_model::formats::content_id(&bytes).unwrap()
+        );
+    }
+
+    /// Design 254r2 §1.2: the tool is the content digest of the running image, read from
+    /// `/proc/self/exe` (the running inode), which is the image `current_exe` names here.
+    #[test]
+    fn made_by_is_the_running_image() {
+        let d = running_image().expect("the test binary is readable");
+        assert_eq!(d, content_digest(&fs::read("/proc/self/exe").unwrap()));
+        assert_eq!(d, content_digest(&fs::read(std::env::current_exe().unwrap()).unwrap()));
+        assert_eq!(running_image(), Some(d), "read once, the same answer");
+    }
+
+    /// Design 254r2 §1.4: after a map, a shard of this run whose `made_by.tool` is not
+    /// the coordinator's is an error for the whole run, not a stale observer. A shard of
+    /// this run with no `made_by` (an unreadable image) is no shard; a `failed` shard is
+    /// accepted on its id (the census names it), and an observer whose last attempt
+    /// wrote nothing is no shard.
+    #[test]
+    fn survey_map_with_other_worker_binary_is_an_error() {
+        let t = TestStore::new("map-tool");
+        let k = key(Digest([0xa1; 32]));
+        let (o1, o2, o3) = (observer(1), observer(2), observer(3));
+        let stamp = |tool| Some(MadeBy { tool, files: k.files });
+        let put = |o: &Observer, s: &Shard| {
+            t.store.publish_shard(&k.plan, Phase::Map, 0, &o.id, &s.to_bytes()).unwrap()
+        };
+
+        let good = put(&o1, &map_shard(o1.id, stamp(k.tool), 0x41));
+        let bare = put(&o2, &map_shard(o2.id, None, 0x42));
+        let mut failed = map_shard(o3.id, None, 0);
+        failed.outcome = Outcome {
+            status: Status::Failed,
+            errors: 0,
+            warnings: 0,
+            message: "killed".to_owned(),
+        };
+        failed.facts = None;
+        failed.inputs = None;
+        let failed_id = put(&o3, &failed);
+        let all = [o1.clone(), o2.clone(), o3.clone()];
+        let rec = record(vec![(o1.id, Some(good)), (o2.id, Some(bare)), (o3.id, Some(failed_id))]);
+        assert_eq!(
+            expected_after_map(&t.store, &k, &all, &rec).unwrap(),
+            vec![Some(good), None, Some(failed_id)]
+        );
+        // The last attempt decides; one without a shard is no shard.
+        let rec = record(vec![(o1.id, Some(good)), (o1.id, None)]);
+        assert_eq!(
+            expected_after_map(&t.store, &k, std::slice::from_ref(&o1), &rec).unwrap(),
+            vec![None]
+        );
+
+        // Another image under this run: an error naming the observer.
+        let other = put(&o2, &map_shard(o2.id, stamp(Digest([0xb2; 32])), 0x42));
+        let rec = record(vec![(o1.id, Some(good)), (o2.id, Some(other))]);
+        assert_eq!(
+            expected_after_map(&t.store, &k, &all[..2], &rec),
+            Err(MapGateError::OtherTool { observer: o2.id })
+        );
+    }
+
+    /// Rule R's conditions on one stored shard, each failing alone, in order (the
+    /// first failed condition is named).
+    #[test]
+    fn valid_names_the_first_failed_condition() {
+        type Poison = Box<dyn Fn(&mut Shard)>;
+        let t = TestStore::new("valid");
+        let k = key(Digest([0xa1; 32]));
+        let o = observer(1);
+        let mut memo = Memo::default();
+        assert_eq!(valid(&t.store, &k, &o, &mut memo).unwrap_err(), Stale::Absent);
+        let stamp = Some(MadeBy { tool: k.tool, files: k.files });
+        let cases: Vec<(Poison, Stale)> = vec![
+            (
+                Box::new(|s| {
+                    s.outcome = Outcome {
+                        status: Status::Diagnosed,
+                        errors: 0,
+                        warnings: 0,
+                        message: "diagnosed".to_owned(),
+                    };
+                }),
+                Stale::NotOk,
+            ),
+            (Box::new(|s| s.outcome.errors = 1), Stale::NotOk),
+            (Box::new(|s| s.outcome.warnings = 0), Stale::NoDigests),
+            (Box::new(|s| s.made_by = None), Stale::NoMadeBy),
+            (Box::new(|s| s.made_by.as_mut().unwrap().tool = Digest([0xb2; 32])), Stale::Tool),
+            (
+                Box::new(|s| {
+                    s.facts.as_mut().unwrap().rule = MigrateRule::parse("legacy", "z").unwrap();
+                }),
+                Stale::Rule,
+            ),
+            (Box::new(|s| s.made_by.as_mut().unwrap().files = Digest([0xf2; 32])), Stale::Files),
+        ];
+        for (edit, want) in cases {
+            let mut s = map_shard(o.id, stamp, 0x40);
+            edit(&mut s);
+            t.store.publish_shard(&k.plan, Phase::Map, 0, &o.id, &s.to_bytes()).unwrap();
+            assert_eq!(valid(&t.store, &k, &o, &mut Memo::default()).unwrap_err(), want);
+        }
+    }
+
+    /// `spec/migrate.md` §10, rule R: reuse requires the inputs section.
+    #[test]
+    fn valid_rejects_missing_inputs_section() {
+        use slip_model::digests::{Digests, SCHEME, tu_digest};
+        use slip_model::names::Names;
+
+        let t = TestStore::new("valid-inputs");
+        let k = key(Digest([0xa1; 32]));
+        let o = observer(1);
+        let stamp = Some(MadeBy { tool: k.tool, files: k.files });
+        let mut shard = map_shard(o.id, stamp, 0x40);
+        shard.facts.as_mut().unwrap().blobs.clear();
+        shard.digests =
+            Some(Digests { scheme: SCHEME, tu: tu_digest(&[]), groups: vec![], alt: None });
+        shard.names = Some(Names::default());
+
+        let good = t.store.publish_shard(&k.plan, Phase::Map, 0, &o.id, &shard.to_bytes()).unwrap();
+        assert_eq!(valid(&t.store, &k, &o, &mut Memo::default()).unwrap(), (shard.clone(), good));
+
+        shard.inputs = None;
+        t.store.publish_shard(&k.plan, Phase::Map, 0, &o.id, &shard.to_bytes()).unwrap();
+        assert_eq!(valid(&t.store, &k, &o, &mut Memo::default()).unwrap_err(), Stale::NoInputs);
+    }
+
+    /// WP-273 FR1 SF-1: `keyed` rejects a shard whose `facts` section is absent
+    /// even when `made_by` is present (`made_by::violation` forbids encoding
+    /// such a shard on disk, so this pins `Stale::NoFacts` directly without
+    /// masking by `NoMadeBy`).
+    #[test]
+    fn keyed_rejects_no_facts_even_with_made_by() {
+        let k = key(Digest([0xa1; 32]));
+        let o = observer(1);
+        let stamp = Some(MadeBy { tool: k.tool, files: k.files });
+        let mut s = map_shard(o.id, stamp, 0x40);
+        s.facts = None;
+        assert_eq!(keyed(&s, &k, &o.id), Err(Stale::NoFacts));
+    }
+}

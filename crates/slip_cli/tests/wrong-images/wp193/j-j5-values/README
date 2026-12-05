@@ -1,0 +1,6 @@
+Wrong image from review-193/j j5_dep_reopening_define_in_args (zz_review193j.rs @72022f6aa; cxx/j5-pre, j5-post)
+variant: every line-start static_assert(C); is constexpr bool zz_check_<n> = C; on both sides
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: compiles.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['mismatch']; changed `a::a::zz_check_0`, added `a::a::legacy`, derived_changed `a::a::zz_check_0::<value>`.

@@ -1,0 +1,51 @@
+Wrong images that `slip verify` must not accept (docs/wp/WP-220.md). The test is
+crates/slip_cli/tests/verify_wrong_images.rs, and its header gives the format.
+
+Units:
+- wp193, wp194, wp195: images the reviews of WP-193, WP-194 and WP-195 found. The
+  first letter of a wp193 probe's name is the re-check (a, then b to j), and so is the
+  `e-` prefix in wp194. Each probe's README names its finding.
+- wp220: the `kept` lines of WP-220 fix round 2 (re-check b of fix round 1, V1/V2,
+  and design-220r §7): a `kept` line names a pre-image unit, and verify proves where
+  its key is in the post-images (spec/verify.md §2.3, §9.2).
+- unobserved: the class "a declared line verify does not observe" (re-check c of
+  WP-220 fix round 2, probes v1 to v19, v4b, v8b; landed in fix round 3): a `kept`
+  or `placed` line in a shape whose key verify must still prove (one of two
+  observers, chained rules, `existing`, a TU-local unit, an inline variable, a
+  template with its specialisation, a block-scope `extern`, an inline namespace, a
+  forwarder, a nested rule, a dependency declaration, a definition only, a friend, C
+  language linkage). Each asserts what verify says of it; `v18` is a right image
+  (`accept`), `v8b` and `v19` are refused by `slip declare`.
+- revisit7: direct probes of revisit §7. Each is a namespace-scope static_assert,
+  using-directive, namespace alias or using-declaration whose text is the same before
+  and after but whose meaning changes, owned or in a read-only header. s0-control is
+  the same move with none of these, and it must be accepted.
+- wp232: dependent friend function template specialization (`requalified_dependent_friend`
+  gap, WP-232): `-right` is the valid post-image (`::acme::fsp<>`, clang++-19 accepts);
+  under WP-238 (FD-1) its friend-form findings are gone, and since Kiln WP-4018 (WP-241's
+  pin) the `derived_changed acme::<operands>` of the qualifier-owned prototype `ParmVar`
+  is gone too: it is accepted; `-captured-by-global` is a well-formed wrong post-image
+  (clang++-19 accepts both pre and post, unchanged `FriendForm.qualifier = None`, but
+  unqualified `fsp<>` is captured by global `::fsp` instead of `acme::fsp`) that stays
+  rejected as a live control (`states mismatch`, not `not_parsed`).
+- wp238: FD-1 (design 232r §2.3, §5.3) friend-form referent proofs (`a1`, `a2`, `a2-losing`,
+  `a6`, plus controls), friend class templates bound through using-declarations,
+  using-directives, and inline namespaces, and a cross-namespace split control with no
+  parameter written-ref (`friend-spec-split-no-param-ref-right`).
+
+A `-values` probe is the probe beside it with each `static_assert(C);` turned into
+`constexpr bool zz_check_<n> = C;` on both sides. The as-is post-image is often
+rejected only because the front end evaluates the failing static_assert
+(`not_parsed`). The `-values` form shows that verify's comparison sees the change.
+
+A `-right` probe is a control: the right image for the rule of the probe beside it,
+which verify must accept (`expect`: `accept`). Each wrong image whose rule asks for a
+namespace no pre-image has, or whose only finding is a namespace's, has one, so that
+its expected finding is about the image and not about the rule (review-220 V4/V5: a
+rule without `created acme` rejected the right image too, with the same finding).
+- wp261: namespace opening attributes in a split namespace (design
+  docs/design/notes/261-view-attributes.md §2.3, probes w01 to w11 of its 261-cxx/). Each
+  README gives clang++-19's symbols. w03 was a false acceptance before WP-261 (an abi_tag
+  moved to an inline namespace's first opening changes mangling). w01, w02, w08 to w11
+  assert that the members' rows reject, not the namespace's unit (`no finding`,
+  `findings <n>`). `-right` controls: w03 (tags in place), w04 (design t04), w05 (t05).

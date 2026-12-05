@@ -12,11 +12,17 @@ usage: cargo xtask <command>
 commands:
   lint                                         the lints of spec/harness.md §3
   wp [--ready]                                 the work packages (§4)
-  ci [--quick] [--step <name>]… [--keep-going] the gate (§2)
+  ci [--quick] [--step <name>]… [--keep-going] [--require-no-skips <reason>]…
+                                               the gate (§2)
   corpus list|fetch|configure|status|path      the corpora (§8)
   corpus rename <corpus> --from <name> --to <identifier> [--kind <k>] [--owned <path>]…
          [--expect <state>] [--accept] [--build] [--skip-census] [-j <n>] [--slip <path>]
                                                a rename over a corpus, checked (§6.5)
+  corpus migrate <corpus> --from <ns> --to <ns> [--owned <path>]… [--readonly <path>]…
+         [--rebuilt <path>]… [--only <substring>]… [--max-rounds <n>] [-j <n>]
+         [--slip <path>] [--verify-timeout <seconds>] [--keep]
+                                               end-to-end namespace migration on a corpus (§6.6)
+  corpus migrate-plot <corpus>                 render migration convergence history (§6.6)
   jobserver status|refill [--fifo <p>] [--jobs <n>]
                                                the jobserver pool (§5); refill only
                                                while no client holds a token
@@ -35,6 +41,13 @@ commands:
                                                script tests (docs/wp/WP-091.md)";
 
 fn main() -> ExitCode {
+    // The entry probe's target runner (`spec/harness.md` §2, WP-256 N-a):
+    // its arguments are paths cargo gives, passed on unread, so they are
+    // taken before anything requires them to be UTF-8.
+    let raw: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if raw.first().is_some_and(|a| a == xtask::ci::CI_ENV_EXEC) {
+        return xtask::ci_env_exec::main(&raw[1..]);
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let root = xtask::repo_root();
     let rest = args.get(1..).unwrap_or_default();
@@ -42,6 +55,8 @@ fn main() -> ExitCode {
         Some("lint") => xtask::lint::main(&root, rest),
         Some("wp") => xtask::wp::main(&root, rest),
         Some("ci") => xtask::ci::main(&root, rest),
+        // Hidden entry probe for `ci` (`spec/harness.md` §2, Design 246r §2.3).
+        Some("ci-env") => xtask::ci::print_env_main(rest),
         Some("corpus") => xtask::corpus::main(&root, rest),
         Some("jobserver") => xtask::jobserver::main(rest, &|name| std::env::var_os(name)),
         Some("perf") => xtask::perf::main(&root, rest),

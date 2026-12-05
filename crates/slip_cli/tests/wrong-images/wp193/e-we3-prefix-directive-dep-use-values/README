@@ -1,0 +1,6 @@
+Wrong image from review-193/e WE2 (third shape: a directive in outer, the use in read-only dep; cxx/we3pre, we3post)
+variant: every line-start static_assert(C); is constexpr bool zz_check_<n> = C; on both sides
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: compiles.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['mismatch']; changed `u()`, derived_changed `zz_check_0::<value>`.

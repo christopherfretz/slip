@@ -21,7 +21,6 @@
 
 mod common;
 
-use std::fmt::Write as _;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as OsCommand, ExitStatus, Stdio};
@@ -259,6 +258,7 @@ fn records_of(source: &str, rules: &RuleTable) -> Vec<slip_digest::records::Reco
                         &input,
                         rules,
                         slip_digest::ReadOnly::NO_FILE,
+                        &[],
                         &[],
                         &[],
                     )
@@ -678,79 +678,142 @@ fn item9_class_member_post_both_orders() {
 // 4. Item 9: unkeyable `made` (`post: None`) and unkeyable `fixed`
 //    (`FixedAs::Unkeyable`) forbid `Verified`.
 
-fn deep_nested_source(root_ns: &str, depth: usize, leaf: &str) -> String {
-    let mut s = format!("namespace {root_ns} {{\n");
-    for i in 0..depth {
-        let _ = write!(s, "namespace n{i} {{ ");
-    }
-    s.push_str(leaf);
-    for _ in 0..depth {
-        s.push_str(" }");
-    }
-    s.push_str("\n}\n");
-    s
-}
-
 fn state_count(report: &Report, want: State) -> u64 {
     let idx = State::ALL.iter().position(|&s| s == want).expect("state in ALL");
     report.states()[idx]
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests both unkeyable made and unkeyable fixed end-to-end"
+)]
 fn item9_unkeyable_made_and_fixed_forbid_verified() {
-    // At nesting depth 205 (> DEPTH_MAX = 200), the normal walk keys each
-    // namespace outer-to-inner via its memo, while `compute_view_key` (for
-    // `made.post` and `fixed`'s as-if-owned key) recurses past DEPTH_MAX and
-    // returns `None` (`crates/slip_digest/tests/own_lists/deep-no-post`).
-    let pre_deep = deep_nested_source("old", 205, "struct X {};");
-    let post_deep = deep_nested_source("fresh", 205, "struct X {};");
-    let decl_base = Declared::new(vec![old_to_fresh()], vec![], vec![], vec![]).unwrap();
+    // Part A (owned `u1.cpp`): a shard carrying `MadeEntry { post: None }`
+    // forbids `Verified` in the ownership folder and reports it in text/JSON.
+    // Part B (read-only `dep/d.h`): a shard carrying `FixedAs::Unkeyable`
+    // forbids `Verified` in the ownership folder and reports it in text/JSON.
+    // (Under WP-208's height-checked memos, 205-deep owned and read-only
+    // fixtures both fail closed at digest time with `walk/depth` rather than
+    // forming a memo-warmed key; `own_lists::lists`'s defensive
+    // `Made { post: None }` and `FixedAs::Unkeyable` emission at `DEPTH_LIMIT`
+    // is pinned directly by
+    // `slip_digest::own_lists::tests::made_without_post_and_fixed_unkeyable_on_depth_abort`.)
+    {
+        let tree_m = Tree::new("unkeyable-made", &[], &[]);
+        let decl_m = Declared::new(vec![old_to_fresh()], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(tree_m.files(RO)));
+        let decl_m_id = content_id(&decl_m.to_bytes()).unwrap();
+        let rules_m_id = decl_m.rules_id();
+        let made_list = OwnershipList {
+            file: b"/s/u1.cpp".to_vec(),
+            through: Vec::new(),
+            made: vec![MadeEntry {
+                key: Digest([0x44; 32]),
+                rule: 0,
+                post: None,
+                line: 1,
+                column: 1,
+            }],
+            fixed: Vec::new(),
+        };
+        let blob_m_id = tree_m.store.publish_blob(&made_list.to_bytes()).unwrap();
+        let obs_m_id = Digest([0x21; 32]);
+        let shard_m = synthetic_ok_shard(obs_m_id, decl_m_id, rules_m_id, vec![blob_m_id]);
+        let map_m = MapShard::Read { status: Status::Ok, id: Digest([0x11; 32]) };
+        let header_m = Header {
+            plan: Digest([6; 32]),
+            round: 1,
+            declared: decl_m_id,
+            rules: rules_m_id,
+            image: vec![(bytes(&tree_m.subject), bytes(&tree_m.post))],
+            limit: 16,
+            locate: 16,
+            plan_observers: 1,
+            run: b"runs/0001.run".to_vec(),
+        };
+        let mut r_m = Report::new(header_m, &decl_m);
+        let mut folder_m = OwnershipFolder::with_parts(&tree_m.store, 64);
+        folder_m
+            .add_observer(&mut r_m, 0, &obs_m_id, b"/s/u1.cpp", Some(&shard_m), Some(map_m))
+            .expect("add_observer");
+        let _ = folder_m.finish(&mut r_m, 16, &|_| b"/s/u1.cpp".to_vec()).expect("finish");
+        assert_eq!(r_m.verdict(), RunVerdict::NotVerified, "\n{}", r_m.to_text());
+        let own_m = r_m.ownership().unwrap();
+        assert!(own_m.total_unkeyable >= 1);
+        assert!(own_m.unkeyable.iter().any(|u| u.kind == UnkeyableKind::Made));
+        assert!(r_m.to_text().contains("ownership unkeyable made"), "\n{}", r_m.to_text());
+        let j_m = r_m.to_json();
+        assert!(
+            j_m.get("ownership")
+                .and_then(|o| o.get("unkeyable"))
+                .and_then(|u| u.get("total"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                >= 1
+        );
+    }
 
-    // Part A: unkeyable `made` (`post: None`) in owned `u1.cpp`.
-    let tree_m = Tree::new("unkeyable-made", &[("u1.cpp", &pre_deep)], &[("u1.cpp", &post_deep)]);
-    let params_m = tree_m.params(decl_base.clone().with_files(Some(tree_m.files(RO))));
-    let o_m = tree_m.observer_of("u1.cpp", &[]);
-    tree_m.map(&o_m);
-    let s_m = tree_m.verify_with(&o_m, &params_m);
+    // Part B: unkeyable `fixed` (`FixedAs::Unkeyable`) forbids `Verified` in
+    // the ownership folder and appears in text/JSON reports. (Under WP-208's
+    // height-checked memos, the 205-deep read-only fixture fails closed at
+    // digest time with `walk/depth` rather than forming a memo-warmed key; the
+    // `own_lists::lists` `FixedAs::Unkeyable` emission itself is pinned by
+    // `slip_digest::own_lists::tests::made_without_post_and_fixed_unkeyable_on_depth_abort`.)
+    let tree_f = Tree::new("unkeyable-fixed", &[], &[]);
+    let decl_f = Declared::new(vec![old_to_fresh()], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(tree_f.files(RO)));
+    let decl_f_id = content_id(&decl_f.to_bytes()).unwrap();
+    let rules_f_id = decl_f.rules_id();
+    let fixed_list = OwnershipList {
+        file: b"/s/dep/d.h".to_vec(),
+        through: Vec::new(),
+        made: Vec::new(),
+        fixed: vec![FixedEntry {
+            key: Digest([0x55; 32]),
+            as_: FixedAs::Unkeyable,
+            line: 1,
+            column: 1,
+            name: "fresh::X".to_owned(),
+        }],
+    };
+    let blob_id = tree_f.store.publish_blob(&fixed_list.to_bytes()).unwrap();
+    let obs_id = Digest([0x22; 32]);
+    let shard_f = synthetic_ok_shard(obs_id, decl_f_id, rules_f_id, vec![blob_id]);
+    let map_f = MapShard::Read { status: Status::Ok, id: Digest([0x11; 32]) };
+    let header_f = Header {
+        plan: Digest([7; 32]),
+        round: 1,
+        declared: decl_f_id,
+        rules: rules_f_id,
+        image: vec![(bytes(&tree_f.subject), bytes(&tree_f.post))],
+        limit: 16,
+        locate: 16,
+        plan_observers: 1,
+        run: b"runs/0001.run".to_vec(),
+    };
+    let mut r_f = Report::new(header_f, &decl_f);
+    let mut folder_f = OwnershipFolder::with_parts(&tree_f.store, 64);
+    folder_f
+        .add_observer(&mut r_f, 0, &obs_id, b"/s/u0.cpp", Some(&shard_f), Some(map_f))
+        .expect("add_observer");
+    let _ = folder_f.finish(&mut r_f, 16, &|_| b"/s/u0.cpp".to_vec()).expect("finish");
+    assert_eq!(r_f.verdict(), RunVerdict::NotVerified, "\n{}", r_f.to_text());
+    let own_f = r_f.ownership().unwrap();
+    assert!(own_f.total_unkeyable >= 1);
+    assert!(own_f.unkeyable.iter().any(|u| u.kind == UnkeyableKind::Fixed));
+    assert!(r_f.to_text().contains("ownership unkeyable fixed"), "\n{}", r_f.to_text());
+    let j_f = r_f.to_json();
     assert!(
-        counter_value(&s_m, "verify.ownership.unkeyable").unwrap_or(0) >= 1,
-        "expected verify.ownership.unkeyable >= 1, got {:?}",
-        s_m.counters
-    );
-    let (r_m, _) = tree_m.fold_report(&params_m, &[(o_m, s_m)], &[0], 64);
-    assert_eq!(r_m.verdict(), RunVerdict::NotVerified, "\n{}", r_m.to_text());
-    let own_m = r_m.ownership().unwrap();
-    assert!(own_m.total_unkeyable >= 1);
-    assert!(own_m.unkeyable.iter().any(|u| u.kind == UnkeyableKind::Made));
-    assert!(r_m.to_text().contains("ownership unkeyable made"), "\n{}", r_m.to_text());
-    let j_m = r_m.to_json();
-    assert!(
-        j_m.get("ownership")
+        j_f.get("ownership")
             .and_then(|o| o.get("unkeyable"))
             .and_then(|u| u.get("total"))
             .and_then(Value::as_u64)
             .unwrap_or(0)
             >= 1
     );
-
-    // Part B: unkeyable `fixed` (`FixedAs::Unkeyable`) in read-only `dep/d.h`.
-    let u0_deep = "#include \"dep/d.h\"\nint r = 1;\n";
-    let tree_f = Tree::new("unkeyable-fixed", &[("dep/d.h", &post_deep), ("u0.cpp", u0_deep)], &[]);
-    let params_f = tree_f.params(decl_base.with_files(Some(tree_f.files(RO))));
-    let o_f = tree_f.observer_of("u0.cpp", &[]);
-    tree_f.map(&o_f);
-    let s_f = tree_f.verify_with(&o_f, &params_f);
-    assert!(
-        counter_value(&s_f, "verify.ownership.unkeyable").unwrap_or(0) >= 1,
-        "expected verify.ownership.unkeyable >= 1 for fixed, got {:?}",
-        s_f.counters
-    );
-    let (r_f, _) = tree_f.fold_report(&params_f, &[(o_f, s_f)], &[0], 64);
-    assert_eq!(r_f.verdict(), RunVerdict::NotVerified, "\n{}", r_f.to_text());
-    let own_f = r_f.ownership().unwrap();
-    assert!(own_f.total_unkeyable >= 1);
-    assert!(own_f.unkeyable.iter().any(|u| u.kind == UnkeyableKind::Fixed));
-    assert!(r_f.to_text().contains("ownership unkeyable fixed"), "\n{}", r_f.to_text());
 }
 
 // ---------------------------------------------------------------------------
@@ -828,7 +891,13 @@ fn synthetic_shard_with(
         }),
         binding: Some(Binding { overlay: None, declared, pre: 0 }),
         names: Some(Names { units: Vec::new(), notes: Vec::new() }),
-        rule_use: Some(RuleUse { rules, uses: Vec::new(), kept: Vec::new() }),
+        rule_use: Some(RuleUse {
+            rules,
+            uses: Vec::new(),
+            kept: Vec::new(),
+            named: Vec::new(),
+            named_more: [0; 3],
+        }),
         spellings: None,
         edits: None,
         rebuilt_use: None,
@@ -836,10 +905,15 @@ fn synthetic_shard_with(
         ownership: Some(ownership),
         token_use: None,
         watched_rows: None,
+        facts: None,
+        consulted: None,
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
+        made_by: None,
     };
     if status == Status::Ok {
         shard.validate().expect("synthetic ok shard must be valid");

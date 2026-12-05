@@ -1,0 +1,1 @@
+# Clang 19 gives the same result on both sides (X=1 Y=0). Kiln's instantiations are equal too.

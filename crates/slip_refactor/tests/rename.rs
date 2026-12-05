@@ -578,7 +578,7 @@ fn rules_give_the_ids_in_the_post_image() {
                 // Every file owned: a run with a subject declared in a
                 // read-only file is flagged `read_only` and skipped above.
                 let mut keys =
-                    Keys::with_rules(input, &table, slip_digest::ReadOnly::NO_FILE, &[], &[]);
+                    Keys::with_rules(input, &table, slip_digest::ReadOnly::NO_FILE, &[], &[], &[]);
                 let mut ids = BTreeSet::new();
                 let mut insert = |keys: &mut Keys<'_>, e: DeclId| match keys.key_id(e) {
                     Ok(id) => {
@@ -684,6 +684,13 @@ fn reason_name(r: Reason) -> &'static str {
         Reason::CapturedAtInstance => "captured_at_instance",
         Reason::UnsupportedRole => "unsupported_role",
         Reason::OutcomeOnly => "outcome_only",
+        Reason::IncludeSplit => "include_split",
+        Reason::NestedOpening => "nested_opening",
+        Reason::UnkeyedUnit => "unkeyed_unit",
+        Reason::InlineMismatch => "inline_mismatch",
+        Reason::ToAmbiguous => "to_ambiguous",
+        Reason::InlineUnknown => "inline_unknown",
+        Reason::StayNotHonoured => "stay_not_honoured",
     }
 }
 
@@ -981,8 +988,14 @@ fn followers_of_class_template_members_map_with_their_seed() {
                 let prefix = format!("{root}/");
                 let subject = |p: &[u8]| p.strip_prefix(prefix.as_bytes()).unwrap_or(p).to_vec();
                 slip_digest::map::with_input(u, &subject, |input| {
-                    let mut keys =
-                        Keys::with_rules(input, &table, slip_digest::ReadOnly::NO_FILE, &[], &[]);
+                    let mut keys = Keys::with_rules(
+                        input,
+                        &table,
+                        slip_digest::ReadOnly::NO_FILE,
+                        &[],
+                        &[],
+                        &[],
+                    );
                     let mut ids = BTreeSet::new();
                     let mut causes = Vec::new();
                     for d in u.ast().decls.ids() {
@@ -1138,13 +1151,16 @@ impl slip_reduce::Shards for Plan {
 
 /// Reduces the shards of `t`.
 fn reduced(name: &str, t: &Transform, shards: Vec<slip_model::Shard>) -> slip_reduce::Reduced {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let seq = CALLS.fetch_add(1, Ordering::Relaxed);
     let id = slip_model::formats::content_id(&t.to_bytes()).unwrap();
-    let scratch = common::work_root().join(format!("{name}-scratch"));
+    let scratch = common::work_root().join(format!("{name}-scratch-{}-{seq}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
     let options = slip_reduce::Options::new(scratch.clone());
     let r = slip_reduce::reduce(t, id, Digest([0x50; 32]), 1, &Plan(shards), &options)
         .unwrap_or_else(|e| panic!("{name}: {e}"));
-    let _ = std::fs::remove_dir(&scratch);
+    let _ = std::fs::remove_dir_all(&scratch);
     r
 }
 
@@ -1487,6 +1503,7 @@ fn digest_units(
                         read_only: slip_digest::ReadOnly::NO_FILE,
                         existing: &[],
                         existing_local: &[],
+                        existing_openings: &[],
                         detail: slip_digest::Detail::All,
                         names: true,
                         rule_use: !rules.is_empty(),
@@ -4385,6 +4402,7 @@ fn assert_no_friend_name_indeterminate_causes(name: &str, files: &[(&str, &[u8])
                         read_only: slip_digest::ReadOnly::NO_FILE,
                         existing: &[],
                         existing_local: &[],
+                        existing_openings: &[],
                         detail: slip_digest::Detail::All,
                         names: true,
                         rule_use: false,
@@ -4510,6 +4528,7 @@ fn check_elaborated_friend_spelling_holds() {
                     input,
                     &table,
                     slip_digest::ReadOnly::NO_FILE,
+                    &[],
                     &[],
                     &[],
                     &obs,

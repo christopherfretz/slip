@@ -117,10 +117,15 @@ fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; 8]>) -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        facts: None,
+        consulted: None,
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
+        made_by: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -155,10 +160,15 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        facts: None,
+        consulted: None,
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
+        made_by: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -1442,6 +1452,7 @@ fn s7_1_strict_names_after_add_panics() {
 // §9.1 section 34 `existing_use` bounds check (WP-144 S5 / R14)
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one table of out-of-range indices, written out")]
 fn wp144_existing_use_out_of_range_fails_shard() {
     use slip_model::declared::ExistingLocal;
     use slip_model::keys::{KeyKind, Name, Parent, Rule};
@@ -1474,7 +1485,13 @@ fn wp144_existing_use_out_of_range_fails_shard() {
         v.rules = rules;
         let mut s = ok_shard(obs, v, None);
         if has_rules {
-            s.rule_use = Some(RuleUse { rules, uses: Vec::new(), kept: Vec::new() });
+            s.rule_use = Some(RuleUse {
+                rules,
+                uses: Vec::new(),
+                kept: Vec::new(),
+                named: Vec::new(),
+                named_more: [0; 3],
+            });
             s.ownership = Some(Vec::new());
         }
         s.existing_use = Some(eu);
@@ -1726,7 +1743,8 @@ fn existing_shard(
         findings: vec![],
     };
     let mut s = ok_shard(obs, verdict, None);
-    s.rule_use = Some(RuleUse { rules, uses: vec![], kept: vec![] });
+    s.rule_use =
+        Some(RuleUse { rules, uses: vec![], kept: vec![], named: Vec::new(), named_more: [0; 3] });
     // WP-150: a shard with a rule-use section carries its ownership section.
     s.ownership = Some(Vec::new());
     if !existing.is_empty() || !local.is_empty() {

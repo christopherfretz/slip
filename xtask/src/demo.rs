@@ -2023,7 +2023,9 @@ fn relative_group(g: &Value, src: &Path) -> Value {
 fn load_printed(ran: &Ran, what: &str, plan: &Digest) -> Result<Loaded, String> {
     let printed = slip_run::line(&ran.stdout, "run")
         .ok_or_else(|| format!("`slip {what}` printed no `run <path>` line"))?;
-    let loaded = perf::load(Path::new(printed))?;
+    let path = slip_run::decode_path(printed.as_bytes())
+        .map_err(|error| format!("`slip {what}` printed an invalid run path: {error}"))?;
+    let loaded = perf::load(&path)?;
     if loaded.path.plan != *plan {
         return Err(format!(
             "`slip {what}` printed the run {printed}, which is not of plan {plan}"

@@ -304,7 +304,7 @@ fn decl_places(s: &KilnSubject<'_>, unit: &Unit<'_>) -> HashMap<u32, Place> {
         let nearest = match name {
             Some(_) => None,
             None => s
-                .given(ranges::file_range_of_span(unit.sm(), n.name))
+                .given(ranges::file_range_of_span_in(&unit.tokens(), n.name))
                 .map(|g| g.0)
                 .or_else(|| s.invocation(n.name.lo)),
         };
@@ -466,72 +466,15 @@ pub fn name_token(unit: &Unit<'_>, name: Span, ident: &[u8]) -> Option<FileRange
 }
 
 /// §6.6 rule 2: the range of the written name of `r`, from its first token
-/// (a leading `::`, or the `~` of an unqualified destructor name, which
-/// the table does not place) to the end of its name; `None` when that
-/// token is not found exactly.
+/// (a leading `::`, the first token of a `decltype(...)::` or splice
+/// specifier, or the `~` of an unqualified destructor name, which the
+/// table does not place in the entry's range) to the end of its name, as
+/// Kiln records that token ([`WrittenRef::written_start`]); `None` when
+/// Kiln recorded none (§6.6 rule 4: never an extent that might be too
+/// short).
 fn extent_span(unit: &Unit<'_>, r: &WrittenRef, destructor: bool) -> Option<FileRange> {
-    let start = if r.global {
-        global_start(unit, r)?
-    } else if destructor && r.first == r.name.lo {
-        match token_before(unit, r.name.lo)? {
-            (at, "~" | "compl") => at,
-            _ => return None,
-        }
-    } else {
-        // A qualifier the table does not link (`decltype(s)::m`, a
-        // pack-index-specifier) ends the chain, so `first` is the component
-        // after its `::`: the start of the written name is not known, and
-        // an extent from `first` would be too short (§6.6 rule 4).
-        if let Some((_, "::")) = token_before(unit, r.first) {
-            return None;
-        }
-        r.first
-    };
-    ranges::file_range_of_span(unit.sm(), Span::new(start, r.name.hi))
-}
-
-/// The location of the leading `::` of `r` (`docs/wp/WP-085.md` item 5):
-/// the token just before the first component, where that component is
-/// spelled, in the component's own entry; or, when the name's range
-/// starts at a macro invocation in file text that produced the first
-/// component, the token just before that invocation. Its tier is then
-/// `ranges`' answer for the whole span.
-fn global_start(unit: &Unit<'_>, r: &WrittenRef) -> Option<Loc> {
-    if let Some((at, "::")) = token_before(unit, r.first) {
-        return Some(at);
-    }
-    let sm = unit.sm();
-    if r.first.is_macro() {
-        let e = ranges::file_range_of_span(sm, Span::new(r.first, r.name.hi))?;
-        let outer = sm.expansion_loc(r.first);
-        if e.tier == Tier::File
-            && sm.offset_of(outer) == Some((e.file, e.lo))
-            && let Some((at, "::")) = token_before(unit, outer)
-        {
-            return Some(at);
-        }
-    }
-    None
-}
-
-/// The token just before the token at `at`, on the line where `at` is
-/// spelled, as Kiln's lexer lexes that file ([`Unit::is_token_start`],
-/// [`Unit::token_end`]): its location in `at`'s own entry and its text.
-/// `None` when it is on another line or outside `at`'s entry.
-fn token_before<'u>(unit: &Unit<'u>, at: Loc) -> Option<(Loc, &'u str)> {
-    let sm = unit.sm();
-    let (file, off) = sm.offset_of(sm.spelling_loc(at))?;
-    let text = sm.text(file).as_bytes();
-    let line = text.get(..off as usize)?.iter().rposition(|&c| c == b'\n').map_or(0, |k| k + 1);
-    let line = u32::try_from(line).ok()?;
-    let k = (line..off).rev().find(|&k| unit.is_token_start(sm.loc(file, k)))?;
-    let back = off - k;
-    let before = Loc::from_raw(at.to_raw().checked_sub(back)?);
-    if sm.same_entry_distance(before, at) != Some(back) {
-        return None;
-    }
-    let end = unit.token_end(before)?;
-    Some((before, sm.span_text(Span::new(before, end))?))
+    let start = r.written_start(destructor)?;
+    ranges::file_range_of_span_in(&unit.tokens(), Span::new(start, r.name.hi))
 }
 
 /// Whether `inner` lies in `outer`.
@@ -568,7 +511,7 @@ impl KilnSubject<'_> {
             return None;
         }
         let span = self.sm.expansion_span(at);
-        self.given(ranges::file_range_of_span(self.sm, span)).map(|g| g.0)
+        self.given(ranges::file_range_of_span_in(&self.tokens, span)).map(|g| g.0)
     }
 
     /// The reference an entry gives, before it is joined with others.
@@ -588,7 +531,7 @@ impl KilnSubject<'_> {
         let nearest = match extent {
             Some(_) => None,
             None => self
-                .given(ranges::file_range_of_span(self.sm, Span::new(r.first, r.name.hi)))
+                .given(ranges::file_range_of_span_in(&self.tokens, Span::new(r.first, r.name.hi)))
                 .or(name)
                 .map(|g| g.0)
                 .or_else(|| self.invocation(r.name.lo)),
@@ -813,7 +756,7 @@ impl KilnSubject<'_> {
         let loc = self.ast.decls.get(d).loc();
         let named = self.ast.decl_extent(d).map(|x| x.name).filter(|n| n.lo == loc);
         let nearest = named
-            .and_then(|n| self.given(ranges::file_range_of_span(self.sm, n)).map(|g| g.0))
+            .and_then(|n| self.given(ranges::file_range_of_span_in(&self.tokens, n)).map(|g| g.0))
             .or_else(|| self.invocation(loc));
         place(None, nearest)
     }

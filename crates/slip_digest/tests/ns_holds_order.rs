@@ -81,6 +81,7 @@ fn digest(dep: &str, body: &str) -> Output {
             read_only: ReadOnly::files(&ro),
             existing: &[],
             existing_local: &[],
+            existing_openings: &[],
             detail: Detail::All,
             names: true,
             rule_use: false,
@@ -195,6 +196,7 @@ fn wp144_mutual_using_declarations_order_independent() {
                 ReadOnly::EVERY_FILE,
                 &[],
                 &[],
+                &[],
             )
             .unwrap();
             let key_of = |name: &str| -> Digest {
@@ -218,6 +220,7 @@ fn wp144_mutual_using_declarations_order_independent() {
                 read_only: ReadOnly::NO_FILE,
                 existing: &existing,
                 existing_local: &existing_local,
+                existing_openings: &[],
                 detail: Detail::All,
                 names: true,
                 rule_use: true,
@@ -243,4 +246,482 @@ fn wp144_mutual_using_declarations_order_independent() {
     assert_eq!(out_ab.existing_use, out_ba.existing_use);
     assert_eq!(out_ab.existing_use.existing, vec![0, 1]);
     assert_eq!(out_ab.existing_use.local, vec![0, 1]);
+}
+
+/// WP-223: `existing_openings` passes `key_agreement`, gives `acme` both
+/// unmapped (`acme`) and mapped (`legacy`) namespace units while keeping moved
+/// `acme::f()` mapped (`legacy::f()`), and is inert when no rule matches `acme`.
+#[test]
+fn wp223_existing_openings_key_agreement_and_inertness() {
+    use slip_model::declared::ExistingOpening;
+
+    let rules = RuleTable::new(vec![Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    }])
+    .unwrap();
+    let inert_rules = RuleTable::new(vec![Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"other_dest".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"other_src".to_vec()),
+    }])
+    .unwrap();
+
+    let src = "namespace acme {}\nnamespace acme { inline int f() { return 1; } }\n";
+    let snippet = slip_kiln::snippet::Snippet {
+        files: &[("main.cpp", src)],
+        main: "main.cpp",
+        include: &[],
+        std: "c++20",
+    };
+    slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+        let plain = slip_digest::records::records(
+            &input,
+            &RuleTable::empty(),
+            ReadOnly::EVERY_FILE,
+            &[],
+            &[],
+            &[],
+        )
+        .unwrap();
+        let acme_id = plain.iter().find(|r| r.name == "acme").expect("acme").id;
+        let openings = [ExistingOpening { key: acme_id, file: b"main.cpp".to_vec() }];
+
+        // 1. `key_agreement` (forward vs reverse + counterfactual oracle) passes.
+        slip_digest::records::key_agreement(&input, &rules, ReadOnly::NO_FILE, &[], &[], &openings)
+            .expect("existing_openings passes key_agreement");
+
+        // 2. Under `inert_rules` (matches nothing), digests equal empty table's.
+        let empty_out = slip_digest::digest(
+            &input,
+            &Options {
+                rules: &RuleTable::empty(),
+                read_only: ReadOnly::NO_FILE,
+                existing: &[],
+                existing_local: &[],
+                existing_openings: &[],
+                detail: Detail::All,
+                names: true,
+                rule_use: false,
+                reach_net: false,
+                owned_lists: false,
+            },
+        );
+        let inert_out = slip_digest::digest(
+            &input,
+            &Options {
+                rules: &inert_rules,
+                read_only: ReadOnly::NO_FILE,
+                existing: &[],
+                existing_local: &[],
+                existing_openings: &openings,
+                detail: Detail::All,
+                names: true,
+                rule_use: false,
+                reach_net: false,
+                owned_lists: false,
+            },
+        );
+        assert_eq!(inert_out.digests, empty_out.digests);
+        assert_eq!(inert_out.names, empty_out.names);
+    })
+    .expect("snippet parses");
+}
+
+/// WP-223 FR1 MF1 (kills M5: `has_existing_opening_res` probe abort returning
+/// `(false, None)`): a 205-deep nested empty namespace inside `acme` exceeds
+/// `DEPTH_LIMIT = 200` inside `has_existing_opening_res` -> `probe_u` aborts
+/// with `TOO_DEEP`. With `existing = []` (so `listed_res` short-circuits), ONLY
+/// `has_existing_opening_res` probes `n205`. Its abort cause must propagate via
+/// `stays_cause` up to `acme` (making `acme` indeterminate with `TOO_DEEP`),
+/// and `key_agreement` (counterfactual `probe_override` oracle) must pass.
+#[test]
+fn wp223_m5_existing_opening_probe_abort_fail_closed() {
+    std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(|| {
+            use std::fmt::Write as _;
+
+            use slip_model::declared::ExistingOpening;
+
+            let rules = RuleTable::new(vec![Rule {
+                parent: Parent::Root,
+                kind: KeyKind::Namespace,
+                name: Name::Identifier(b"acme".to_vec()),
+                disc: None,
+                to_parent: Parent::Root,
+                to_name: Name::Identifier(b"legacy".to_vec()),
+            }])
+            .unwrap();
+
+            // Depth 0: `acme`; depths 1..=205: `n1`..`n205` (exceeds DEPTH_LIMIT = 200;
+            // C++17 nested namespace syntax avoids deep parser recursion).
+            let mut src = String::from("namespace acme");
+            for i in 1..=205 {
+                let _ = write!(src, "::n{i}");
+            }
+            src.push_str(" {}\n");
+
+            let files = [("main.cpp", src.as_str())];
+            let snippet = slip_kiln::snippet::Snippet {
+                files: &files,
+                main: "main.cpp",
+                include: &[],
+                std: "c++20",
+            };
+            slip_kiln::snippet::parse_with_tables(
+                &snippet,
+                &slip_kiln::snippet::Extra::default(),
+                |p| {
+                    assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                    let path =
+                        |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                    let input = Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &path,
+                        inclusions: Some(p.inclusions()),
+                    };
+                    // Non-empty `existing_openings` (dummy key, `existing` empty) turns on
+                    // `has_existing_opening_res` without triggering `listed_res`.
+                    let openings =
+                        [ExistingOpening { key: Digest([0xAB; 32]), file: b"main.cpp".to_vec() }];
+
+                    // 1. Counterfactual `probe_override` oracle (`key_agreement`) passes.
+                    slip_digest::records::key_agreement(
+                        &input,
+                        &rules,
+                        ReadOnly::NO_FILE,
+                        &[],
+                        &[],
+                        &openings,
+                    )
+                    .expect("deep existing_openings passes counterfactual probe_override oracle");
+
+                    // 2. Normal walk MUST propagate `TOO_DEEP` from the aborted deep
+                    //    opening probe up through `stays_cause` to `acme` (depth 0),
+                    //    marking `acme`'s unit indeterminate (`flag` set).
+                    let out = slip_digest::digest(
+                        &input,
+                        &Options {
+                            rules: &rules,
+                            read_only: ReadOnly::NO_FILE,
+                            existing: &[],
+                            existing_local: &[],
+                            existing_openings: &openings,
+                            detail: Detail::All,
+                            names: true,
+                            rule_use: false,
+                            reach_net: false,
+                            owned_lists: false,
+                        },
+                    );
+                    let names: BTreeMap<Digest, String> = out.names.iter().cloned().collect();
+                    let acme_unit = out
+                        .digests
+                        .groups
+                        .iter()
+                        .flat_map(|g| g.units.iter().flatten())
+                        .find(|u| names.get(&u.key).is_some_and(|n| n == "acme"))
+                        .expect("depth-0 acme must have a unit");
+                    assert!(
+                        acme_unit.flags & slip_model::digests::Unit::INDETERMINATE != 0,
+                        "aborted probe in has_existing_opening_res must mark acme indeterminate (kills M5)"
+                    );
+                },
+            )
+            .expect("deep snippet parses");
+        })
+        .expect("spawn deep thread")
+        .join()
+        .expect("deep thread panicked");
+}
+
+/// WP-223 FR1 MF2 (kills M7: `member: [stays, false]` -> `[listed, false]` in
+/// `ns_refs.rs`): an empty pre-existing `namespace acme {}` (via
+/// `existing_openings`) into which `legacy::f()` moves MUST set `holds[0] = true`
+/// so that an owned whole-namespace reference (`namespace A = acme;`,
+/// `using namespace acme;`) records a surplus reference (`namespace_surplus`)
+/// and `acme` enters `E(U(acme))`.
+#[test]
+fn wp223_m7_existing_opening_sets_holds0_for_surplus_and_ek() {
+    use slip_model::agreement::Surplus;
+    use slip_model::declared::ExistingOpening;
+
+    let rules = RuleTable::new(vec![Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    }])
+    .unwrap();
+
+    let src = "namespace acme {}\n\
+               namespace acme { inline int f() { return 1; } }\n\
+               namespace A = acme;\n\
+               namespace other { using namespace acme; }\n";
+    let snippet = slip_kiln::snippet::Snippet {
+        files: &[("main.cpp", src)],
+        main: "main.cpp",
+        include: &[],
+        std: "c++20",
+    };
+    slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+        let plain = slip_digest::records::records(
+            &input,
+            &RuleTable::empty(),
+            ReadOnly::EVERY_FILE,
+            &[],
+            &[],
+            &[],
+        )
+        .unwrap();
+        let acme_id = plain.iter().find(|r| r.name == "acme").expect("acme").id;
+        let openings = [ExistingOpening { key: acme_id, file: b"main.cpp".to_vec() }];
+
+        let out = slip_digest::digest(
+            &input,
+            &Options {
+                rules: &rules,
+                read_only: ReadOnly::NO_FILE,
+                existing: &[],
+                existing_local: &[],
+                existing_openings: &openings,
+                detail: Detail::All,
+                names: true,
+                rule_use: true,
+                reach_net: false,
+                owned_lists: false,
+            },
+        );
+        // Both `namespace A = acme;` and `using namespace acme;` target `acme`
+        // holding both its pre-existing unmapped opening (`holds[0]`) and its
+        // moved mapped member `f()` (`holds[1]`), so `surplus` MUST report 2.
+        assert_eq!(
+            out.namespace_surplus,
+            vec![Surplus { rule: 0, references: 2 }],
+            "existing_openings must set holds[0] so whole-ns references record surplus (kills M7)"
+        );
+    })
+    .expect("snippet parses");
+}
+
+fn digest_target(target: &'static str, rules: &RuleTable, dep: &str, main: &str) -> Output {
+    let extra =
+        slip_kiln::snippet::Extra { target: Some(target), ..slip_kiln::snippet::Extra::default() };
+    let files = [("main.cpp", main), ("dep.h", dep)];
+    let snippet = slip_kiln::snippet::Snippet {
+        files: &files,
+        main: "main.cpp",
+        include: &[""],
+        std: "c++20",
+    };
+    slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        let paths: Vec<Vec<u8>> =
+            p.sm.file_ids()
+                .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
+                .collect();
+        let path = |f: FileId| paths.get(f.index()).cloned().unwrap_or_default();
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+        let o = Ownership {
+            owned: vec![ROOT.as_bytes().to_vec()],
+            readonly: vec![format!("{ROOT}/dep.h").into_bytes()],
+            rebuilt: Vec::new(),
+        };
+        let subject = |f| {
+            let p = (input.subject_path)(f);
+            if p.is_empty() { p } else { [format!("{ROOT}/").as_bytes(), &p].concat() }
+        };
+        let ro = ReadOnlyFiles::new(Some(&o), input.sm, &subject);
+        slip_digest::records::key_agreement(&input, rules, ReadOnly::files(&ro), &[], &[], &[])
+            .expect("target snippet passes key_agreement");
+        let options = Options {
+            rules,
+            read_only: ReadOnly::files(&ro),
+            existing: &[],
+            existing_local: &[],
+            existing_openings: &[],
+            detail: Detail::All,
+            names: true,
+            rule_use: false,
+            reach_net: false,
+            owned_lists: false,
+        };
+        slip_digest::digest(&input, &options)
+    })
+    .unwrap_or_else(|e| panic!("does not parse: {e}"))
+}
+
+fn std_to_acme_table() -> RuleTable {
+    let rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"std".to_vec()),
+    };
+    RuleTable::new(vec![rule]).expect("one rule")
+}
+
+/// WP-251: Kiln's `AArch64` `hidden_namespace(tu, "std")` (around `std::__va_list`,
+/// every declaration implicit) is omitted from `ns_table` and `E(k)` so it does not
+/// falsely split `std` under an unrelated namespace relocation rule. Runs with an
+/// explicit `AArch64` target so it kills M1 on every host architecture, while real
+/// split namespaces (`legacy` / `acme`) still receive `Ref::part` and `part_name`.
+#[test]
+fn wp251_aarch64_hidden_std_namespace_does_not_split_std() {
+    let rules = table();
+    // 1. Unsplit `std` (read-only header + TU-scope directive + alias + directive inside `acme`):
+    //    no part label and no `NamespacePart` note.
+    let out = digest_target(
+        "aarch64-unknown-linux-gnu",
+        &rules,
+        "namespace std { int abs(int); }\n",
+        "#include \"dep.h\"\n\
+         using namespace std;\n\
+         namespace s = std;\n\
+         namespace acme { using namespace std; int g() { return abs(-1) + s::abs(-2); } }\n",
+    );
+    let dirs = directives(&out);
+    assert_eq!(dirs.len(), 2, "two directives: {dirs:?}");
+    for (name, _) in &dirs {
+        assert!(!name.contains("the part the rule"), "std must not get a part: {name}");
+    }
+    assert!(
+        out.namespace_parts.is_empty(),
+        "std must have no namespace_parts: {:?}",
+        out.namespace_parts
+    );
+
+    // 2. Real split `legacy` beside `std`: `std` stays plain while `legacy` STILL gets `part`.
+    let split = digest_target(
+        "aarch64-unknown-linux-gnu",
+        &rules,
+        "namespace std { int abs(int); }\nnamespace legacy { struct Old {}; }\n",
+        "#include \"dep.h\"\n\
+         using namespace std;\n\
+         using namespace legacy;\n\
+         namespace acme { int g() { return abs(-1); } }\n",
+    );
+    let split_dirs = directives(&split);
+    assert_eq!(split_dirs.len(), 2, "two directives: {split_dirs:?}");
+    assert!(
+        split_dirs.iter().any(|(n, _)| n == "<using_directive std>"),
+        "std stays plain: {split_dirs:?}"
+    );
+    assert!(
+        split_dirs.iter().any(|(n, _)| n == "<using_directive legacy (the part the rule leaves)>"),
+        "split legacy keeps part label: {split_dirs:?}"
+    );
+    assert_eq!(split.namespace_parts.len(), 1, "{:?}", split.namespace_parts);
+    assert_eq!(split.namespace_parts[0].missing[0].0, "acme");
+
+    // 3. `new int` before owned `namespace std`: implicit_std is extended by the written `std`,
+    //    while AArch64's hidden `__va_list` `std` is skipped, so `std` still has no part.
+    let new_before = digest_target(
+        "aarch64-unknown-linux-gnu",
+        &rules,
+        "namespace unrelated { int u(); }\n",
+        "#include \"dep.h\"\n\
+         int *p = new int;\n\
+         namespace std { int f(); }\n\
+         using namespace std;\n\
+         namespace acme { int g() { return f(); } }\n",
+    );
+    let nb_dirs = directives(&new_before);
+    assert_eq!(nb_dirs.len(), 1, "{nb_dirs:?}");
+    assert_eq!(nb_dirs[0].0, "<using_directive std>");
+    assert!(new_before.namespace_parts.is_empty(), "{:?}", new_before.namespace_parts);
+}
+
+/// WP-251 FR1 F2: explicit `x86_64` counterpart — `std` stays plain and real split
+/// `legacy` still receives `(the part the rule leaves)` on `x86_64-unknown-linux-gnu`.
+#[test]
+fn wp251_x86_64_std_plain() {
+    let rules = table();
+    let out = digest_target(
+        "x86_64-unknown-linux-gnu",
+        &rules,
+        "namespace std { int abs(int); }\n",
+        "#include \"dep.h\"\n\
+         using namespace std;\n\
+         namespace s = std;\n\
+         namespace acme { using namespace std; int g() { return abs(-1) + s::abs(-2); } }\n",
+    );
+    let dirs = directives(&out);
+    assert_eq!(dirs.len(), 2, "two directives: {dirs:?}");
+    for (name, _) in &dirs {
+        assert!(!name.contains("the part the rule"), "std must not get a part: {name}");
+    }
+    assert!(out.namespace_parts.is_empty(), "{:?}", out.namespace_parts);
+
+    let split = digest_target(
+        "x86_64-unknown-linux-gnu",
+        &rules,
+        "namespace std { int abs(int); }\nnamespace legacy { struct Old {}; }\n",
+        "#include \"dep.h\"\n\
+         using namespace std;\n\
+         using namespace legacy;\n\
+         namespace acme { int g() { return abs(-1); } }\n",
+    );
+    let split_dirs = directives(&split);
+    assert!(
+        split_dirs.iter().any(|(n, _)| n == "<using_directive std>"),
+        "std stays plain: {split_dirs:?}"
+    );
+    assert!(
+        split_dirs.iter().any(|(n, _)| n == "<using_directive legacy (the part the rule leaves)>"),
+        "split legacy keeps part label: {split_dirs:?}"
+    );
+    assert_eq!(split.namespace_parts.len(), 1, "{:?}", split.namespace_parts);
+    assert_eq!(split.namespace_parts[0].missing[0].0, "acme");
+}
+
+/// WP-251 FR1 F1 (kills M3 on both `AArch64` and `x86_64`): when `int *p = new int;`
+/// creates `implicit_std` BEFORE a read-only `dep.h` opens `namespace std`, the written
+/// opening extends `implicit_std`, so `std` is NOT all-implicit and MUST stay in `E(K_std)`.
+/// Under `relocate std => ::acme`, an untouched `using namespace std;` (without
+/// `using namespace acme;`) must still be labeled `(the part the rule leaves)` missing `acme`.
+#[test]
+fn wp251_implicit_std_extended_by_written_std_stays_in_e_k() {
+    let rules = std_to_acme_table();
+    for target in ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"] {
+        let out = digest_target(
+            target,
+            &rules,
+            "namespace std { int abs2(int); int f(long); }\n",
+            "int *p = new int;\n\
+             #include \"dep.h\"\n\
+             namespace acme { int mine(); int f(int); }\n\
+             using namespace std;\n\
+             int u() { return acme::mine() + abs2(1) + acme::f(1); }\n",
+        );
+        let dirs = directives(&out);
+        assert!(
+            dirs.iter().any(|(n, _)| n == "<using_directive std (the part the rule leaves)>"),
+            "{target}: extended implicit_std must stay in E(K_std) (kills M3): {dirs:?}"
+        );
+        assert_eq!(out.namespace_parts.len(), 1, "{target}: {:?}", out.namespace_parts);
+        assert_eq!(out.namespace_parts[0].missing[0].0, "acme", "{target}");
+    }
 }

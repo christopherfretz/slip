@@ -15,6 +15,11 @@
 
 mod common;
 
+#[path = "verify/wp268_attributes.rs"]
+mod wp268_attributes;
+#[path = "verify/wp268_neighbours.rs"]
+mod wp268_neighbours;
+
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -468,12 +473,39 @@ fn s7_unverifiable_without_a_map_shard() {
 
 // spec/verify.md §7 `failed`, spec/exec.md §5.4: a worker killed for its
 // memory cap leaves a `failed` shard; the run is incomplete, status 4.
+// Since Kiln WP-4077 (`be8f3b948`) shrinks `kiln-front-end`'s default stack
+// under `RLIMIT_AS`, the two-line `u1.cpp` no longer hits the 2 GiB
+// address-space cap on spawn and finishes faster than the 50 ms RSS sampler.
+// Give `post/u1.cpp` a macro expansion (`S5` = 2^32 statements) that can never
+// fit in the cap, so verify's worker is deterministically killed by the 1 MiB
+// RSS cap (or `RLIMIT_AS`) while `f.parse()` still succeeds on `s/u1.cpp`.
 #[test]
 fn s7_failed_by_the_memory_cap() {
     let f = two_units("failed");
     let plan = f.parse();
-    let (out, report) =
-        f.verify_report(&plan, &["--memory", "16G", "--observer-memory", "1M", "--only", "u1"]);
+    f.write(
+        "post/u1.cpp",
+        "#include \"a.h\"\n\
+         #define S1(x) x; x; x; x\n\
+         #define S2(x) S1(S1(x))\n\
+         #define S3(x) S2(S2(x))\n\
+         #define S4(x) S3(S3(x))\n\
+         #define S5(x) S4(S4(x))\n\
+         int f1() { int k = h(2) + old::e2; S5(k += 1); return k; }\n",
+    );
+    let mut s = Vec::new();
+    let mut args = image(&f, &mut s);
+    args.extend([
+        "--memory",
+        "16G",
+        "--observer-memory",
+        "1M",
+        "--worker-stack",
+        "4M",
+        "--only",
+        "u1",
+    ]);
+    let (out, report) = f.verify_report(&plan, &args);
     assert_verdict(&out, &report, "incomplete");
     assert_eq!(states(&report), [0, 0, 0, 0, 0, 0, 1]);
     let u1 = Fixture::text(&f.path("s/u1.cpp"));
@@ -1067,11 +1099,21 @@ fn s8_8_declare_output() {
     assert_eq!(
         out.stdout,
         format!(
-            "declared {}\nrules {} 1\nchanged 1\ncreated 1\nremoved 1\nkept 1\n",
+            "declared {}\nrules {} 1\nchanged 1\ncreated 1\nremoved 1\nkept 1\n\
+             changed {h_int} [function] h(int) pre\n\
+             removed {} [function] h(char) pre\n\
+             created {} [function] fresh::g(fresh::S *) post\n\
+             kept {h_int} [function] h(int) pre\n",
             content_id(&bytes).unwrap(),
-            d.rules_id()
+            d.rules_id(),
+            &d.removed()[0].to_string()[..16],
+            &d.created()[0].to_string()[..16],
+            h_int = &d.kept()[0].to_string()[..16],
         )
     );
+    // WP-220 fix round 2 (§8.8): one line per bound line, its key's 16
+    // hex digits, kind, name and image; `kept` and `changed` name one key.
+    assert_eq!(d.changed(), d.kept());
     assert_eq!(
         d.files(),
         Some(&Ownership { owned: vec![real_path(&f, "s")], readonly: vec![], rebuilt: Vec::new() })
@@ -1778,16 +1820,20 @@ fn wp140_a_view_unit_is_named_by_its_key_and_its_namespace() {
     let (out, report) = f.verify_report(&plan, &with);
     assert_verdict(&out, &report, "verified");
     assert_eq!(out.value("agreement"), Some("rules 1 stale 0 unused 0"), "{out:?}");
+    // WP-220 fix round 2 (§2.3): `kept` names a pre-image unit, and the
+    // view unit is the post-image's under the rules: `no unit` (with no
+    // `placed` hint: the post-images with no rule have no view unit);
+    // `placed` takes the name and refuses it (a namespace's unit is not
+    // kept: its members are named).
     f.write("t.txt", "relocate old => :: fresh\nkept old (the owned part of fresh)\n");
-    // `kept` takes the name too (its key is the view unit's), and exempts
-    // nothing: it says an entity stays in the old namespace (§9.2), which
-    // the stale check reads; the three findings stay.
     let out = declare(&f, &plan, "t.txt", &extra);
-    assert_eq!(out.code(), Some(0), "{out:?}");
-    assert!(out.stdout.contains("kept 1\n"), "{out:?}");
-    let (out, report) = f.verify_report(&plan, &with);
-    assert_verdict(&out, &report, "not_verified");
-    assert_eq!(groups(&report).len(), 3, "{out:?}");
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert!(out.stderr.contains("t.txt:2: no unit: "), "{out:?}");
+    f.write("t.txt", "relocate old => :: fresh\nplaced old (the owned part of fresh)\n");
+    let out = declare(&f, &plan, "t.txt", &extra);
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert!(out.stderr.contains("t.txt:2: refused: "), "{out:?}");
+    assert!(out.stderr.contains("a namespace is not kept"), "{out:?}");
 }
 
 // WP-140 review F3: an empty owned `namespace old {}` moved to `namespace
@@ -2183,10 +2229,16 @@ fn s9_2_rename_declared_with_a_stale_observer() {
         let stale = get(&report, "agreement.stale").as_array().unwrap();
         assert_eq!(stale.len(), 1, "{out:?}");
         let o1 = f.observers(&plan).into_iter().find(|(_, m)| m.ends_with("u1.cpp")).unwrap().0;
-        assert_eq!(
-            json::write_compact(&stale[0]).unwrap(),
-            format!(r#"{{"rule":0,"observer":"{o1}","main":"{u1}","direct":1,"kept_via":0}}"#)
+        // WP-220 fix round 2: the pair names the entity its `direct` count
+        // stands for, `S` left under its old name, keyed.
+        let pair = json::write_compact(&stale[0]).unwrap();
+        let head = format!(
+            r#"{{"rule":0,"observer":"{o1}","main":"{u1}","direct":1,"kept_via":0,"entities":[{{"how":"direct","key":""#
         );
+        assert!(pair.starts_with(&head), "{pair}");
+        assert!(pair.ends_with(r#"","keyed":true,"name":"S"}],"entities_more":0}"#), "{pair}");
+        let key = &pair[head.len()..head.len() + 16];
+        assert!(out.stdout.contains(&format!("\n  left {key} S\n")), "{out:?}");
         assert_eq!(json::write_compact(get(&report, "agreement.unused")).unwrap(), "[]");
     }
 }
@@ -2855,8 +2907,8 @@ fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
     let entries = [
         ("u0.cpp", ""),
         ("u1.cpp", "-DDEP_NO_A=1"),
-        ("u2.cpp", "-DDEP_NO_A=1 -UDEP_WANT_B"),
-        ("u3.cpp", "-UDEP_WANT_B"),
+        ("u2.cpp", "-DDEP_NO_A=1 -DDEP_WANT_B=1 -UDEP_WANT_B"),
+        ("u3.cpp", "-DDEP_WANT_B=1 -UDEP_WANT_B"),
     ];
     let cdb: Vec<String> = entries
         .iter()
@@ -2884,7 +2936,12 @@ fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
         let mut cmd = vec!["verify", "--plan", &plan, "--store", "store"];
         cmd.extend(args);
         let out = f.slip(&cmd);
-        assert_eq!(out.code(), Some(0), "jobs={jobs}: {out:?}");
+        // Limit (iii) is indeterminate since WP-216 (D2): not verified.
+        assert_eq!(out.code(), Some(1), "jobs={jobs}: {out:?}");
+        assert!(
+            out.stdout.contains("ownership pending unsupported kiln/skipped-include-rows at "),
+            "jobs={jobs}: {out:?}"
+        );
         let mut rep = json::parse(&std::fs::read(f.path(rep_name)).unwrap()).unwrap();
         // Normalize `run` path and `round` (which differ across runs).
         if let Value::Object(m) = &mut rep {
@@ -2932,4 +2989,2347 @@ fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
             .and_then(Value::as_u64),
         Some(4)
     );
+}
+
+// ----- WP-220 fix round 2, step 8: a declared line verify does not observe ----------
+
+/// One probe of [`wp220_v_declared_lines_are_observed`]: the fixture `name`
+/// with pre-image `pre`, post-image `post` and the declared text `text`
+/// (rule first). `Err` is `slip declare`'s first error line; `Ok` the
+/// verify run's output and report.
+fn v_probe(
+    name: &str,
+    pre: &[(&str, &str)],
+    post: &[(&str, &str)],
+    text: &str,
+) -> Result<(Out, Value), String> {
+    let f = Fixture::new(name);
+    for (rel, t) in pre {
+        f.both(rel, t);
+    }
+    let mains: Vec<&str> = pre.iter().map(|(r, _)| *r).collect();
+    f.db(&mains);
+    let plan = f.parse();
+    for (rel, t) in post {
+        f.write(&format!("post/{rel}"), t);
+    }
+    f.write("t.txt", text);
+    let mut s = Vec::new();
+    let mut extra = image(&f, &mut s);
+    extra.extend(["--owned", "s"]);
+    let out = declare(&f, &plan, "t.txt", &extra);
+    if out.code() != Some(0) {
+        return Err(out
+            .stderr
+            .lines()
+            .find(|l| l.starts_with("slip: t.txt:"))
+            .unwrap_or("")
+            .to_owned());
+    }
+    Ok(verify_declared(&f, &plan))
+}
+
+/// `(name, held, via, unfit)` of each `agreement.kept` entry; the name is
+/// that of an entity that has the key through a rule (§9.4), else `-`.
+fn v_kept(report: &Value) -> Vec<(String, u64, u64, u64)> {
+    get(report, "agreement.kept")
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| {
+            let name = k.get("name").and_then(Value::as_str).unwrap_or("-").to_owned();
+            (name, u64_at(k, "held"), u64_at(k, "via"), u64_at(k, "unfit"))
+        })
+        .collect()
+}
+
+// WP-220 fix round 2, step 8 (design 220r §7): the implementer's variant
+// probes of the bug class "a declared line verify does not observe", each
+// through `slip declare` and `slip verify` on a real tree. Every list
+// (`kept`, `placed`, `created`, `removed`, `changed`, `existing`) with a
+// key no unit has, an entity of a kind `kept` cannot name, a key a rule
+// produces and a key in a second list; `placed` of a unit the pre-image
+// has; `kept` with no rule; `kept` of a TU-local unit two observers see.
+// A line either binds and is proved (`agreement.kept`), is a permission
+// that weakens nothing (`created`, `removed`, `changed`), or is refused.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one table of probes")]
+fn wp220_v_declared_lines_are_observed() {
+    const PRE: &str = "namespace legacy { int s() { return 1; } int m() { return 2; } \
+                       struct C { int f() { return 3; } }; }\n\
+                       int u() { return legacy::s() + legacy::m() + legacy::C{}.f(); }\n";
+    // `s` stays, `m` and `C` move: the right image.
+    const RIGHT: &str = "namespace legacy { int s() { return 1; } }\n\
+                         namespace acme { int m() { return 2; } struct C { int f() { return 3; } }; }\n\
+                         int u() { return legacy::s() + acme::m() + acme::C{}.f(); }\n";
+    // `s` moved too: wrong when `s` is kept.
+    const MOVED: &str = "namespace acme { int s() { return 1; } }\n\
+                         namespace acme { int m() { return 2; } struct C { int f() { return 3; } }; }\n\
+                         int u() { return acme::s() + acme::m() + acme::C{}.f(); }\n";
+    const R: &str = "relocate legacy => :: acme\n";
+    // Two observers, each with its own TU-local `legacy::s()` (one key).
+    const LA: &str = "namespace legacy { static int s() { return 1; } int m() { return 2; } }\n\
+                      int ua() { return legacy::s() + legacy::m(); }\n";
+    const LB: &str = "namespace legacy { static int s() { return 3; } int m(); }\n\
+                      int ub() { return legacy::s() + legacy::m(); }\n";
+    const PA: &str = "namespace legacy { static int s() { return 1; } }\n\
+                      namespace acme { int m() { return 2; } }\n\
+                      int ua() { return legacy::s() + acme::m(); }\n";
+    const PB: &str = "namespace legacy { static int s() { return 3; } }\nnamespace acme { int m(); }\n\
+                      int ub() { return legacy::s() + acme::m(); }\n";
+    let pre = [("a.cpp", PRE)];
+    let refused = |name: &str, text: &str, line: u32, kind: &str| {
+        let e = v_probe(name, &pre, &[("a.cpp", RIGHT)], text).map(|(o, _)| o).unwrap_err();
+        assert!(e.starts_with(&format!("slip: t.txt:{line}: {kind}: ")), "{name}: {e}");
+    };
+    // A key no unit has, in every list: `no unit` in the images the list
+    // resolves in.
+    for list in ["kept", "placed", "created", "removed", "changed", "existing"] {
+        refused(
+            &format!("v-nokey-{list}"),
+            &format!("{R}{list} @0123456789abcdef\n"),
+            2,
+            "no unit",
+        );
+    }
+    // A kind `kept` cannot name: refused for `kept`, `placed` and
+    // `existing`; a permission (`created`, `removed`, `changed`) may name
+    // any unit and weakens nothing: with `kept legacy::s()`, verified.
+    refused("v-unfit-kept", &format!("{R}kept legacy::C::f()\n"), 2, "refused");
+    refused("v-unfit-placed", &format!("{R}placed acme::C::f()\n"), 2, "refused");
+    refused("v-unfit-existing", &format!("{R}existing legacy::C::f()\n"), 2, "refused");
+    refused("v-ns-kept", &format!("{R}kept legacy\n"), 2, "refused");
+    refused("v-ns-placed", &format!("{R}placed acme\n"), 2, "refused");
+    for (list, name) in
+        [("created", "acme::C::f()"), ("removed", "legacy::C::f()"), ("changed", "legacy::C::f()")]
+    {
+        let (out, report) = v_probe(
+            &format!("v-unfit-{list}"),
+            &pre,
+            &[("a.cpp", RIGHT)],
+            &format!("{R}kept legacy::s()\n{list} {name}\n"),
+        )
+        .unwrap();
+        assert_verdict(&out, &report, "verified");
+        assert_eq!(v_kept(&report), [("-".to_owned(), 1, 0, 0)], "{list}: {out:?}");
+    }
+    // A key a rule produces: an entity rule on the kept entity (E2), either
+    // order.
+    refused(
+        "v-produced-kept",
+        "relocate [function] legacy::m() => :: acme\nkept legacy::m()\n",
+        2,
+        "refused",
+    );
+    refused(
+        "v-produced-kept-first",
+        "kept legacy::m()\nrelocate [function] legacy::m() => :: acme\n",
+        1,
+        "refused",
+    );
+    // The key a namespace rule produces (`acme`, absent from the pre-image):
+    // no unit for the lists that resolve in the pre-images; `created acme`
+    // binds the post-image's `acme` under the rule, which is `legacy`'s key:
+    // a permission no observer uses, a report line that weakens nothing
+    // (design 220r §1.3).
+    for list in ["kept", "removed", "changed", "existing"] {
+        refused(&format!("v-produced-{list}"), &format!("{R}{list} acme\n"), 2, "no unit");
+    }
+    let (out, report) = v_probe(
+        "v-produced-created",
+        &pre,
+        &[("a.cpp", RIGHT)],
+        &format!("{R}created acme\nkept legacy::s()\n"),
+    )
+    .unwrap();
+    assert_verdict(&out, &report, "verified");
+    assert!(
+        out.stdout
+            .lines()
+            .any(|l| l.starts_with("exemption created ") && l.ends_with(" observers 0")),
+        "{out:?}"
+    );
+    // A key in a second list: `kept` or `placed` with `removed` is refused,
+    // `kept` with `placed` is a duplicate; `kept` with `changed` or
+    // `created` is legal and proved.
+    refused(
+        "v-two-kept-removed",
+        &format!("{R}kept legacy::s()\nremoved legacy::s()\n"),
+        2,
+        "refused",
+    );
+    refused(
+        "v-two-removed-placed",
+        &format!("{R}removed legacy::s()\nplaced legacy::s()\n"),
+        3,
+        "refused",
+    );
+    refused(
+        "v-two-kept-placed",
+        &format!("{R}kept legacy::s()\nplaced legacy::s()\n"),
+        3,
+        "duplicate",
+    );
+    for list in ["changed", "created"] {
+        let (out, report) = v_probe(
+            &format!("v-two-kept-{list}"),
+            &pre,
+            &[("a.cpp", RIGHT)],
+            &format!("{R}kept legacy::s()\n{list} legacy::s()\n"),
+        )
+        .unwrap();
+        assert_verdict(&out, &report, "verified");
+        assert_eq!(v_kept(&report), [("-".to_owned(), 1, 0, 0)], "{list}: {out:?}");
+    }
+    // `kept` and `placed` with no rule: nothing could move the entity.
+    refused("v-norule-kept", "kept legacy::s()\n", 1, "refused");
+    refused("v-norule-placed", "placed legacy::s()\n", 1, "refused");
+    // `placed` of a unit the pre-image has: it is a kept key, proved held
+    // when it stays; when it moved, `placed` by its new name is `via` and
+    // the run is not verified, and by its old name binds nothing.
+    let (out, report) =
+        v_probe("v-placed-stayer", &pre, &[("a.cpp", RIGHT)], &format!("{R}placed legacy::s()\n"))
+            .unwrap();
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(v_kept(&report), [("-".to_owned(), 1, 0, 0)], "{out:?}");
+    for (name, text) in
+        [("v-moved-kept", "kept legacy::s()"), ("v-moved-placed", "placed acme::s()")]
+    {
+        let (out, report) =
+            v_probe(name, &pre, &[("a.cpp", MOVED)], &format!("{R}{text}\n")).unwrap();
+        assert_verdict(&out, &report, "not_verified");
+        assert_eq!(v_kept(&report), [("acme::s()".to_owned(), 0, 1, 0)], "{name}: {out:?}");
+        assert!(
+            out.stdout.contains(" acme::s()\n") && out.stdout.contains("\n  moved "),
+            "{out:?}"
+        );
+    }
+    let e = v_probe(
+        "v-moved-placed-old",
+        &pre,
+        &[("a.cpp", MOVED)],
+        &format!("{R}placed legacy::s()\n"),
+    )
+    .map(|(o, _)| o)
+    .unwrap_err();
+    assert!(e.starts_with("slip: t.txt:2: no unit: "), "{e}");
+    // `kept` of a TU-local unit two observers see (one key, two entities):
+    // held by both when both stay; with no line, stale in both.
+    let local = [("a.cpp", LA), ("b.cpp", LB)];
+    let post = [("a.cpp", PA), ("b.cpp", PB)];
+    let (out, report) =
+        v_probe("v-local-kept", &local, &post, &format!("{R}kept legacy::s()\n")).unwrap();
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(v_kept(&report), [("-".to_owned(), 2, 0, 0)], "{out:?}");
+    let (out, report) = v_probe("v-local-none", &local, &post, R).unwrap();
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(get(&report, "agreement.stale").as_array().unwrap().len(), 2, "{out:?}");
+}
+
+/// WP-218 fix round 2, MF-1: ledger row 80's guard (`kiln/var-template-ctad-
+/// undeduced`) no longer refuses a C++23 translation unit that includes
+/// libc++'s `<ranges>`. libc++ 19's `ranges::to` (`__ranges/to.h`,
+/// `_Deducer`) does class template argument deduction through a template
+/// template parameter, which Kiln types with an undeduced placeholder in
+/// the pattern; before the round every unit of such a translation unit was
+/// refused (review b: 22779 of 22779). The guard now reads name
+/// expressions only. Every finding is listed (`--findings`). Requires
+/// libc++ 19 headers (checked by `cargo xtask ci` preflight); panics if absent.
+///
+/// Control (runs on every host; it needs no libc++): the row-80 shape (a
+/// reference to a variable template specialization declared with a CTAD
+/// placeholder) pins today's behaviour at the Kiln pin `7445c40de`. Kiln
+/// WP-3912 types the reference with the specialization's deduced type, so
+/// ledger row 80's removal trigger is met, its guard is unreachable, and
+/// the translation unit is NOT refused: verify gives `verified` on the
+/// unchanged image. The guard itself is deleted in follow-up WP-236.
+#[test]
+fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
+    const CAUSE: &str = "kiln/var-template-ctad-undeduced";
+    let run = |name: &str, src: &str, flags: &str| {
+        let f = Fixture::new(name);
+        f.both("t.cpp", src);
+        let dir = Fixture::text(&f.path("s"));
+        f.write(
+            "cdb.json",
+            &format!(
+                "[{{\"directory\": \"{dir}\", \"file\": \"t.cpp\", \"command\": \"clang++ \
+                 {flags} -c t.cpp\"}}]\n"
+            ),
+        );
+        let plan = f.parse();
+        let mut s = Vec::new();
+        let mut args = image(&f, &mut s);
+        args.extend(["--findings", "1000000"]);
+        let (out, report) = f.verify_report(&plan, &args);
+        let states = states(&report);
+        assert_eq!(states[3..], [0, 0, 0, 0], "parsed: {out:?}");
+        assert_eq!(u64_at(&report, "findings.listed"), u64_at(&report, "findings.total"));
+        let text = std::fs::read_to_string(f.path("report.json")).unwrap();
+        let refused = text.contains(CAUSE) || out.stdout.contains(CAUSE);
+        (out, report, refused)
+    };
+    // Control: Kiln WP-3912 (pin `7445c40de`) deduces `vt2<int>`'s type, so
+    // row 80's guard no longer trips (ledger row 80 met; WP-236 deletes it).
+    let (out, report, refused) = run(
+        "wp218-var-ctad-gate",
+        "template <class T> struct H2 { H2(T) {} };\n\
+         template <class T> inline H2 vt2 = T{};\nauto *use = &vt2<int>;\n",
+        "-std=c++20",
+    );
+    assert!(!refused, "the row-80 shape is refused at Kiln WP-3912: {}", out.stdout);
+    assert_verdict(&out, &report, "verified");
+    assert!(
+        Path::new("/usr/lib/llvm-19/include/c++/v1/ranges").exists(),
+        "libc++ 19 headers missing (/usr/lib/llvm-19/include/c++/v1/ranges); install libc++-19-dev libc++abi-19-dev"
+    );
+    let (out, _, refused) = run(
+        "wp218-ranges",
+        "#include <ranges>\nint main() { return 0; }\n",
+        "-std=c++23 -stdlib=libc++",
+    );
+    assert!(!refused, "<ranges> refused by row 80: {}", out.stdout);
+}
+
+/// WP-231: the WP-220 re-check d (N1) `<type_traits>` repro (`aligned_storage_t`
+/// is unused, so zero rows in `specs_of(entry)` contributes no gap) verifies
+/// cleanly end-to-end through `slip verify`.
+#[test]
+fn wp231_type_traits_repro_verifies() {
+    let f = Fixture::new("wp231-type-traits");
+    f.write(
+        "s/a.cpp",
+        "#include <cstdint>\n\
+         #include <type_traits>\n\
+         namespace legacy { int m() { return 2; } }\n\
+         int u() { return legacy::m(); }\n",
+    );
+    f.write(
+        "post/a.cpp",
+        "#include <cstdint>\n\
+         #include <type_traits>\n\
+         namespace acme { int m() { return 2; } }\n\
+         int u() { return acme::m(); }\n",
+    );
+    let dir = Fixture::text(&f.path("s"));
+    f.write(
+        "cdb.json",
+        &format!(
+            "[{{\"directory\": \"{dir}\", \"file\": \"a.cpp\", \"command\": \"clang++ \
+             -std=c++20 -c a.cpp\"}}]\n"
+        ),
+    );
+    let plan = f.parse();
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut extra = img.clone();
+    extra.extend(["--owned", "s"]);
+    f.write("t.txt", "relocate legacy => :: acme\n");
+    let dec = declare(&f, &plan, "t.txt", &extra);
+    assert_eq!(dec.code(), Some(0), "{dec:?}");
+
+    let mut args = img.clone();
+    args.extend(["--declared", "d.decl"]);
+    let (out, rep) = f.verify_report(&plan, &args);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(rep.get("verdict").and_then(Value::as_str), Some("verified"), "{rep:?}");
+    assert_eq!(
+        rep.get("findings").and_then(|x| x.get("total")).and_then(Value::as_u64),
+        Some(0),
+        "{rep:?}"
+    );
+}
+
+/// WP-231: an unused alias template with a dependent default argument verifies
+/// in both an owned header and a read-only header.
+#[test]
+fn wp231_unused_alias_template_headers() {
+    let hdr = "\
+#pragma once
+template <unsigned long N> struct W {};
+template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
+";
+    for (tag, ro) in [("owned", false), ("readonly", true)] {
+        let f = Fixture::new(&format!("wp231-unused-alias-{tag}"));
+        if ro {
+            f.both("dep/al.h", hdr);
+        } else {
+            f.both("al.h", hdr);
+        }
+        let inc = if ro { "dep/al.h" } else { "al.h" };
+        f.write(
+            "s/a.cpp",
+            &format!(
+                "#include \"{inc}\"\n\
+                 namespace legacy {{ int m() {{ return 2; }} }}\n\
+                 int u() {{ return legacy::m(); }}\n"
+            ),
+        );
+        f.write(
+            "post/a.cpp",
+            &format!(
+                "#include \"{inc}\"\n\
+                 namespace acme {{ int m() {{ return 2; }} }}\n\
+                 int u() {{ return acme::m(); }}\n"
+            ),
+        );
+        let dir = Fixture::text(&f.path("s"));
+        f.write(
+            "cdb.json",
+            &format!(
+                "[{{\"directory\": \"{dir}\", \"file\": \"a.cpp\", \"command\": \"clang++ \
+                 -std=c++20 -c a.cpp\"}}]\n"
+            ),
+        );
+        let plan = f.parse();
+        let mut s = Vec::new();
+        let img = image(&f, &mut s);
+        let mut extra = img.clone();
+        extra.extend(["--owned", "s"]);
+        if ro {
+            extra.extend(["--readonly", "s/dep"]);
+        }
+        f.write("t.txt", "relocate legacy => :: acme\n");
+        let dec = declare(&f, &plan, "t.txt", &extra);
+        assert_eq!(dec.code(), Some(0), "{tag}: {dec:?}");
+
+        let mut args = img.clone();
+        args.extend(["--declared", "d.decl"]);
+        let (out, rep) = f.verify_report(&plan, &args);
+        assert_eq!(out.code(), Some(0), "{tag}: {out:?}");
+        assert_eq!(rep.get("verdict").and_then(Value::as_str), Some("verified"), "{tag}: {rep:?}");
+    }
+}
+
+/// WP-231: an alias template with a dependent default argument used with an
+/// owned type verifies on a good relocation and is rejected determinately
+/// (`derived_changed` on `Al::<operands>`) on a wrong image.
+#[test]
+fn wp231_used_alias_template_good_and_wrong() {
+    let used_hdr = "\
+#pragma once
+struct Base { struct X { int m; }; };
+template <unsigned long N> struct W {};
+template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
+";
+    let run_case = |tag: &str, pre_cpp: &str, post_cpp: &str, rule: &str| {
+        let f = Fixture::new(tag);
+        f.both("al.h", used_hdr);
+        f.write("s/a.cpp", pre_cpp);
+        f.write("post/a.cpp", post_cpp);
+        let dir = Fixture::text(&f.path("s"));
+        f.write(
+            "cdb.json",
+            &format!(
+                "[{{\"directory\": \"{dir}\", \"file\": \"a.cpp\", \"command\": \"clang++ \
+                 -std=c++20 -c a.cpp\"}}]\n"
+            ),
+        );
+        let plan = f.parse();
+        let mut s = Vec::new();
+        let img = image(&f, &mut s);
+        let mut extra = img.clone();
+        extra.extend(["--owned", "s"]);
+        f.write("t.txt", rule);
+        let dec = declare(&f, &plan, "t.txt", &extra);
+        assert_eq!(dec.code(), Some(0), "{tag}: {dec:?}");
+        let mut args = img.clone();
+        args.extend(["--declared", "d.decl"]);
+        f.verify_report(&plan, &args)
+    };
+
+    // Good image
+    let (out, rep) = run_case(
+        "wp231-used-alias-good",
+        "#include \"al.h\"\n\
+         namespace legacy { struct S : Base { struct X { int m; }; }; }\n\
+         Al<legacy::S> a;\n",
+        "#include \"al.h\"\n\
+         namespace acme { struct S : Base { struct X { int m; }; }; }\n\
+         Al<acme::S> a;\n",
+        "relocate legacy => :: acme\n",
+    );
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(rep.get("verdict").and_then(Value::as_str), Some("verified"), "{rep:?}");
+
+    // Wrong image: `legacy::S::X` renamed to `h`, so `Al<legacy::S>` silently binds `Base::X`.
+    let (out, rep) = run_case(
+        "wp231-used-alias-wrong",
+        "#include \"al.h\"\n\
+         namespace legacy { struct S : Base { struct X { int m; }; }; }\n\
+         Al<legacy::S> a;\n",
+        "#include \"al.h\"\n\
+         namespace legacy { struct S : Base { struct h { int m; }; }; }\n\
+         Al<legacy::S> a;\n",
+        "relocate legacy::S::X => legacy::S :: h\n",
+    );
+    assert_eq!(out.code(), Some(1), "wrong alias image must fail: {out:?}");
+    assert_eq!(rep.get("verdict").and_then(Value::as_str), Some("not_verified"), "{rep:?}");
+    assert!(
+        out.stdout.contains("finding derived_changed") && out.stdout.contains("Al::<operands>"),
+        "expected derived_changed on Al::<operands>, got: {}",
+        out.stdout
+    );
+}
+
+// ----- WP-251: unsplit namespace view / AArch64 hidden `std` --------------------
+
+/// Runs `slip parse`, `slip declare --owned s [--readonly dep]`, and
+/// `slip verify` over a pre/post pair of `m.cpp` (with an optional read-only
+/// `dep/d.h` and optional extra compiler flags) under `rule`.
+fn wp251_run_flags(
+    name: &str,
+    pre: &str,
+    post: &str,
+    rule: &str,
+    dep: Option<&str>,
+    extra_flags: &str,
+) -> (Out, Value) {
+    let f = Fixture::new(name);
+    f.write("s/m.cpp", pre);
+    f.write("post/m.cpp", post);
+    let dir = Fixture::text(&f.path("s"));
+    let mut ro_flag: Option<String> = None;
+    let inc_flag = if let Some(dep_src) = dep {
+        f.write("dep/d.h", dep_src);
+        let dep_dir = Fixture::text(&f.path("dep"));
+        ro_flag = Some(dep_dir.clone());
+        format!("-I{dep_dir} ")
+    } else {
+        String::new()
+    };
+    let flags = if extra_flags.is_empty() { String::new() } else { format!("{extra_flags} ") };
+    f.write(
+        "cdb.json",
+        &format!(
+            "[{{\"directory\": \"{dir}\", \"file\": \"m.cpp\", \"command\": \"clang++ \
+             -std=c++20 {flags}{inc_flag}-c m.cpp\"}}]\n"
+        ),
+    );
+    let plan = f.parse();
+    f.write("reloc.txt", &format!("{rule}\n"));
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut dargs = vec![
+        "declare",
+        "--plan",
+        &plan,
+        "--store",
+        "store",
+        "--from",
+        "reloc.txt",
+        "--out",
+        "d.decl",
+        "--owned",
+        "s",
+    ];
+    if let Some(ref ro) = ro_flag {
+        dargs.extend(["--readonly", ro.as_str()]);
+    }
+    dargs.extend(img.iter().copied());
+    let decl_out = f.slip(&dargs);
+    assert_eq!(decl_out.code(), Some(0), "declare failed for {name}: {decl_out:?}");
+
+    let mut vargs = img;
+    vargs.extend(["--declared", "d.decl"]);
+    f.verify_report(&plan, &vargs)
+}
+
+fn wp251_run(name: &str, pre: &str, post: &str, rule: &str, dep: Option<&str>) -> (Out, Value) {
+    wp251_run_flags(name, pre, post, rule, dep, "")
+}
+
+/// WP-251 base repro (review-234 F9 / probe `p12`): `#include <cstdlib>`,
+/// TU-scope `using namespace std;`, and `abs(-1)` in `legacy::g` under
+/// `relocate legacy => ::acme` must verify (kills M1).
+#[test]
+fn wp251_tu_scope_using_namespace_std_verifies() {
+    let pre = "#include <cstdlib>\nusing namespace std;\nnamespace legacy { int g() { return abs(-1); } }\n";
+    let post = "#include <cstdlib>\nusing namespace std;\nnamespace acme { int g() { return abs(-1); } }\n";
+    let (out, report) = wp251_run("wp251-base", pre, post, "relocate legacy => :: acme", None);
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-251 variant: nested `std` namespaces (`std::chrono`, `std::ranges`, inline `std::__1`).
+#[test]
+fn wp251_nested_std_namespaces_verify() {
+    let dep = "namespace std {\n  inline namespace __1 {\n    int v();\n    namespace chrono { int secs(); }\n    namespace ranges { int r(); }\n  }\n}\n";
+    let pre = "#include \"d.h\"\nusing namespace std::chrono;\nusing namespace std::ranges;\nusing namespace std::__1;\nnamespace legacy { int g() { return secs() + r() + v(); } }\n";
+    let post = "#include \"d.h\"\nusing namespace std::chrono;\nusing namespace std::ranges;\nusing namespace std::__1;\nnamespace acme { int g() { return secs() + r() + v(); } }\n";
+    let (out, report) =
+        wp251_run("wp251-nested-std", pre, post, "relocate legacy => :: acme", Some(dep));
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-251 variant: `using namespace std;` inside the moved namespace.
+#[test]
+fn wp251_using_namespace_std_inside_moved_namespace_verifies() {
+    let pre = "#include <cstdlib>\nnamespace legacy { using namespace std; int g() { return abs(-1); } }\n";
+    let post =
+        "#include <cstdlib>\nnamespace acme { using namespace std; int g() { return abs(-1); } }\n";
+    let (out, report) = wp251_run("wp251-in-legacy", pre, post, "relocate legacy => :: acme", None);
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-251 variant: using-directive naming a non-`std` dependency namespace
+/// containing an inline namespace and `extern "C"` declaration.
+#[test]
+fn wp251_using_namespace_non_std_dependency_verifies() {
+    let dep = "namespace ext { inline namespace v1 { extern \"C\" int c_fn(); int h(); } }\n";
+    let pre = "#include \"d.h\"\nusing namespace ext;\nnamespace legacy { int g() { return h() + c_fn(); } }\n";
+    let post = "#include \"d.h\"\nusing namespace ext;\nnamespace acme { int g() { return h() + c_fn(); } }\n";
+    let (out, report) =
+        wp251_run("wp251-dep-ext", pre, post, "relocate legacy => :: acme", Some(dep));
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-251 variant: `using namespace ::std;`.
+#[test]
+fn wp251_using_namespace_global_std_verifies() {
+    let pre = "#include <cstdlib>\nusing namespace ::std;\nnamespace legacy { int g() { return abs(-1); } }\n";
+    let post = "#include <cstdlib>\nusing namespace ::std;\nnamespace acme { int g() { return abs(-1); } }\n";
+    let (out, report) =
+        wp251_run("wp251-global-std", pre, post, "relocate legacy => :: acme", None);
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-251 variant: namespace aliases to `std` and `::std` at TU scope and inside `legacy`.
+#[test]
+fn wp251_namespace_alias_to_std_verifies() {
+    let pre = "#include <cstdlib>\nnamespace s1 = std;\nnamespace s2 = ::std;\nnamespace legacy { namespace s3 = ::std; int g() { return s1::abs(-1) + s2::abs(-2) + s3::abs(-3); } }\n";
+    let post = "#include <cstdlib>\nnamespace s1 = std;\nnamespace s2 = ::std;\nnamespace acme { namespace s3 = ::std; int g() { return s1::abs(-1) + s2::abs(-2) + s3::abs(-3); } }\n";
+    let (out, report) = wp251_run("wp251-alias-std", pre, post, "relocate legacy => :: acme", None);
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-251 variant: using-declaration `using std::abs;` at TU scope and inside `legacy`.
+#[test]
+fn wp251_using_declaration_std_abs_verifies() {
+    let pre = "#include <cstdlib>\nusing std::abs;\nnamespace legacy { using std::labs; long g() { return abs(-1) + labs(-2L); } }\n";
+    let post = "#include <cstdlib>\nusing std::abs;\nnamespace acme { using std::labs; long g() { return abs(-1) + labs(-2L); } }\n";
+    let (out, report) = wp251_run("wp251-udecl-std", pre, post, "relocate legacy => :: acme", None);
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-251 variant: all shapes under a nested relocation rule (`relocate legacy => legacy :: sub`
+/// produces 0 findings and `observer verified == 1`; `relocate legacy::sub => :: acme` produces
+/// full `verdict verified`).
+#[test]
+fn wp251_nested_relocation_rule_variants() {
+    let dep = "namespace ext { inline namespace v1 { extern \"C\" int c_fn(); int h(); } }\n\
+               namespace std { namespace chrono { int secs(); } }\n";
+    let pre = "#include <cstdlib>\n#include \"d.h\"\n\
+               using namespace std;\nusing namespace ::std;\nusing namespace std::chrono;\nusing namespace ext;\n\
+               namespace s1 = std;\nusing std::abs;\n\
+               namespace legacy {\n\
+                 using namespace std;\n\
+                 namespace s2 = ::std;\n\
+                 using std::labs;\n\
+                 long g() { return abs(-1) + s1::abs(-2) + s2::abs(-3) + labs(-4L) + h() + c_fn() + secs(); }\n\
+               }\n";
+    let post = "#include <cstdlib>\n#include \"d.h\"\n\
+                using namespace std;\nusing namespace ::std;\nusing namespace std::chrono;\nusing namespace ext;\n\
+                namespace s1 = std;\nusing std::abs;\n\
+                namespace legacy { namespace sub {\n\
+                  using namespace std;\n\
+                  namespace s2 = ::std;\n\
+                  using std::labs;\n\
+                  long g() { return abs(-1) + s1::abs(-2) + s2::abs(-3) + labs(-4L) + h() + c_fn() + secs(); }\n\
+                } }\n";
+    let (out, report) = wp251_run(
+        "wp251-nested-into-sub",
+        pre,
+        post,
+        "relocate legacy => legacy :: sub",
+        Some(dep),
+    );
+    // Digest comparison has 0 findings (`observer verified == 1`): none of `std`, `std::chrono`,
+    // `ext`, or the aliases/using-declarations receive a spurious part. (Agreement's `stale`
+    // separately flags outer `legacy` enclosing `legacy::sub`.)
+    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0], "{out:?}");
+    assert!(groups(&report).is_empty(), "{out:?}");
+
+    // Moving a nested namespace out (`relocate legacy::sub => :: acme`) verifies end-to-end.
+    let pre2 = "#include <cstdlib>\n#include \"d.h\"\n\
+                using namespace std;\nusing namespace ext;\nnamespace s1 = std;\n\
+                namespace legacy { int keep(); namespace sub { using namespace std; int g() { return abs(-1) + s1::abs(-2) + h(); } } }\n";
+    let post2 = "#include <cstdlib>\n#include \"d.h\"\n\
+                 using namespace std;\nusing namespace ext;\nnamespace s1 = std;\n\
+                 namespace legacy { int keep(); }\n\
+                 namespace acme { using namespace std; int g() { return abs(-1) + s1::abs(-2) + h(); } }\n";
+    let (out2, report2) = wp251_run(
+        "wp251-nested-out-of-sub",
+        pre2,
+        post2,
+        "relocate legacy::sub => :: acme",
+        Some(dep),
+    );
+    assert_verdict(&out2, &report2, "verified");
+    assert!(groups(&report2).is_empty(), "{out2:?}");
+}
+
+/// WP-251 adversarial variants: `va_list` (`<cstdarg>`, referencing `AArch64`'s `std::__va_list`)
+/// alongside `using namespace std;`, and `new int` (creating `implicit_std`) before an owned
+/// `namespace std`.
+#[test]
+fn wp251_va_list_and_new_before_owned_std_verify() {
+    let pre_va = "#include <cstdlib>\n#include <cstdarg>\nusing namespace std;\nnamespace legacy { int g(va_list ap) { (void)ap; return abs(-1); } }\n";
+    let post_va = "#include <cstdlib>\n#include <cstdarg>\nusing namespace std;\nnamespace acme { int g(va_list ap) { (void)ap; return abs(-1); } }\n";
+    let (out_va, report_va) =
+        wp251_run("wp251-va-list", pre_va, post_va, "relocate legacy => :: acme", None);
+    assert_verdict(&out_va, &report_va, "verified");
+    assert!(groups(&report_va).is_empty(), "{out_va:?}");
+
+    let pre_new = "int *p = new int;\nnamespace std { int f(); }\nusing namespace std;\nnamespace legacy { int g() { return f(); } }\n";
+    let post_new = "int *p = new int;\nnamespace std { int f(); }\nusing namespace std;\nnamespace acme { int g() { return f(); } }\n";
+    let (out_new, report_new) =
+        wp251_run("wp251-new-std", pre_new, post_new, "relocate legacy => :: acme", None);
+    assert_verdict(&out_new, &report_new, "verified");
+    assert!(groups(&report_new).is_empty(), "{out_new:?}");
+}
+
+/// WP-251 soundness regression: a real split namespace (`legacy` opened in a read-only header
+/// and moved to `acme` or `legacy::sub`) MUST still be rejected with `(the part the rule leaves)`
+/// even when `using namespace std;` is in the same file, while `std` itself has no finding.
+#[test]
+fn wp251_real_split_namespace_still_rejects() {
+    let dep = "namespace legacy { int old(); }\n";
+    let pre = "#include \"d.h\"\n#include <cstdlib>\nusing namespace std;\nusing namespace legacy;\nnamespace legacy { int g() { return abs(-1); } }\n";
+    let post_acme = "#include \"d.h\"\n#include <cstdlib>\nusing namespace std;\nusing namespace legacy;\nnamespace acme { int g() { return abs(-1); } }\n";
+    let (out1, report1) =
+        wp251_run("wp251-split-acme", pre, post_acme, "relocate legacy => :: acme", Some(dep));
+    assert_verdict(&out1, &report1, "not_verified");
+    let g1 = groups(&report1);
+    assert!(
+        g1.iter().any(
+            |(k, n)| k == "added" && n == "<using_directive legacy (the part the rule leaves)>"
+        ),
+        "real split must keep part label: {g1:?}"
+    );
+    assert!(g1.iter().all(|(_, n)| !n.contains("std")), "unsplit std must have no finding: {g1:?}");
+
+    let post_sub = "#include \"d.h\"\n#include <cstdlib>\nusing namespace std;\nusing namespace legacy;\nnamespace legacy { namespace sub { int g() { return abs(-1); } } }\n";
+    let (out2, report2) =
+        wp251_run("wp251-split-sub", pre, post_sub, "relocate legacy => legacy :: sub", Some(dep));
+    assert_verdict(&out2, &report2, "not_verified");
+    let g2 = groups(&report2);
+    assert!(
+        g2.iter().any(
+            |(k, n)| k == "added" && n == "<using_directive legacy (the part the rule leaves)>"
+        ),
+        "nested real split must keep part label: {g2:?}"
+    );
+    assert!(g2.iter().all(|(_, n)| !n.contains("std")), "unsplit std must have no finding: {g2:?}");
+}
+
+/// WP-251 FR1 F1 (review-251 `p10w`/`p10`/`p10v`, kills M3): an early `new int`
+/// creates `implicit_std`, which later written `namespace std {` openings extend.
+/// Because `std` is NOT all-implicit, it MUST stay in `E(K_std)`: under
+/// `relocate std => :: acme`, the wrong post-image `p10w` (omitting
+/// `using namespace acme;`) must be rejected (`not_verified`), the right
+/// post-image `p10` (adding `using namespace acme;`) must verify, and `p10v`
+/// (silent overload hijack to `std::f(long)`) must be rejected.
+#[test]
+fn wp251_implicit_std_extended_by_written_std_still_splits() {
+    let dep = "namespace std { int abs2(int); int f(long); }\n";
+    let pre = "int *p = new int;\n#include \"d.h\"\n\
+               namespace std { int mine(); int f(int); }\n\
+               using namespace std;\n\
+               int u() { return mine() + abs2(1) + f(1); }\n";
+    let post_wrong = "int *p = new int;\n#include \"d.h\"\n\
+                      namespace acme { int mine(); int f(int); }\n\
+                      using namespace std;\n\
+                      int u() { return acme::mine() + abs2(1) + acme::f(1); }\n";
+    let post_right = "int *p = new int;\n#include \"d.h\"\n\
+                      namespace acme { int mine(); int f(int); }\n\
+                      using namespace std;\n\
+                      using namespace acme;\n\
+                      int u() { return mine() + abs2(1) + f(1); }\n";
+    let post_hijack = "int *p = new int;\n#include \"d.h\"\n\
+                       namespace acme { int mine(); int f(int); }\n\
+                       using namespace std;\n\
+                       int u() { return acme::mine() + abs2(1) + f(1); }\n";
+
+    let (out_w, rep_w) =
+        wp251_run("wp251-p10w", pre, post_wrong, "relocate std => :: acme", Some(dep));
+    assert_verdict(&out_w, &rep_w, "not_verified");
+    let gw = groups(&rep_w);
+    assert!(
+        gw.iter()
+            .any(|(k, n)| k == "added" && n == "<using_directive std (the part the rule leaves)>"),
+        "p10w must reject missing acme part (kills M3): {gw:?}"
+    );
+
+    let (out_ok, rep_ok) =
+        wp251_run("wp251-p10", pre, post_right, "relocate std => :: acme", Some(dep));
+    assert_verdict(&out_ok, &rep_ok, "verified");
+    assert!(groups(&rep_ok).is_empty(), "{out_ok:?}");
+
+    let (out_v, rep_v) =
+        wp251_run("wp251-p10v", pre, post_hijack, "relocate std => :: acme", Some(dep));
+    assert_verdict(&out_v, &rep_v, "not_verified");
+    let gv = groups(&rep_v);
+    assert!(
+        gv.iter()
+            .any(|(k, n)| k == "added" && n == "<using_directive std (the part the rule leaves)>"),
+        "p10v must reject missing acme part: {gv:?}"
+    );
+    assert!(gv.iter().any(|(k, n)| k == "changed" && n == "u()"), "p10v must catch hijack: {gv:?}");
+}
+
+/// WP-251 FR1 F1 own variants: other compiler triggers of `implicit_std` before a
+/// written `namespace std` (`__builtin_operator_new`, `delete p`, and a global
+/// `operator new` declaration) must all keep `std` in `E(K_std)` and reject wrong splits.
+#[test]
+fn wp251_implicit_std_other_triggers_still_split() {
+    let dep = "namespace std { int abs2(int); }\n";
+    let triggers = [
+        ("builtin-op-new", "void *p = __builtin_operator_new(4);\n"),
+        ("delete-expr", "void drop(int *p) { delete p; }\n"),
+        ("global-op-new-decl", "void *operator new(decltype(sizeof(0)));\n"),
+    ];
+    for (tag, lead) in triggers {
+        let pre = format!(
+            "{lead}#include \"d.h\"\n\
+             namespace std {{ int mine(); }}\n\
+             using namespace std;\n\
+             int u() {{ return mine() + abs2(1); }}\n"
+        );
+        let post_wrong = format!(
+            "{lead}#include \"d.h\"\n\
+             namespace acme {{ int mine(); }}\n\
+             using namespace std;\n\
+             int u() {{ return acme::mine() + abs2(1); }}\n"
+        );
+        let post_right = format!(
+            "{lead}#include \"d.h\"\n\
+             namespace acme {{ int mine(); }}\n\
+             using namespace std;\n\
+             using namespace acme;\n\
+             int u() {{ return mine() + abs2(1); }}\n"
+        );
+        let (out_w, rep_w) = wp251_run(
+            &format!("wp251-f1-{tag}-wrong"),
+            &pre,
+            &post_wrong,
+            "relocate std => :: acme",
+            Some(dep),
+        );
+        assert_verdict(&out_w, &rep_w, "not_verified");
+        let gw = groups(&rep_w);
+        assert!(
+            gw.iter()
+                .any(|(k, n)| k == "added"
+                    && n == "<using_directive std (the part the rule leaves)>"),
+            "{tag} wrong post must reject: {gw:?}"
+        );
+
+        let (out_ok, rep_ok) = wp251_run(
+            &format!("wp251-f1-{tag}-right"),
+            &pre,
+            &post_right,
+            "relocate std => :: acme",
+            Some(dep),
+        );
+        assert_verdict(&out_ok, &rep_ok, "verified");
+        assert!(groups(&rep_ok).is_empty(), "{tag}: {out_ok:?}");
+    }
+}
+
+/// WP-251 FR1 F1 own variants: nested namespace inside implicit-then-written `std`,
+/// reversed order (written `std` first, then `new int`), and namespace alias `namespace s = std;`
+/// under `relocate std => :: acme`.
+#[test]
+fn wp251_implicit_std_nested_and_alias_variants() {
+    let dep = "namespace std { int abs2(int); int f(long); namespace inner { int old(); } }\n";
+
+    // 1. Nested namespace inside implicit-then-written `std` (`relocate std::inner => :: acme`).
+    {
+        let pre = "int *p = new int;\n#include \"d.h\"\n\
+                   namespace std { namespace inner { int mine(); } }\n\
+                   using namespace std::inner;\n\
+                   int u() { return mine() + old(); }\n";
+        let post_wrong = "int *p = new int;\n#include \"d.h\"\n\
+                          namespace acme { int mine(); }\n\
+                          using namespace std::inner;\n\
+                          int u() { return acme::mine() + old(); }\n";
+        let post_right = "int *p = new int;\n#include \"d.h\"\n\
+                          namespace acme { int mine(); }\n\
+                          using namespace std::inner;\n\
+                          using namespace acme;\n\
+                          int u() { return mine() + old(); }\n";
+        let (out_wrong, rep_wrong) = wp251_run(
+            "wp251-f1-nested-w",
+            pre,
+            post_wrong,
+            "relocate std::inner => :: acme",
+            Some(dep),
+        );
+        assert_verdict(&out_wrong, &rep_wrong, "not_verified");
+        assert!(
+            groups(&rep_wrong).iter().any(|(k, n)| k == "added"
+                && n == "<using_directive std::inner (the part the rule leaves)>"),
+            "{:?}",
+            groups(&rep_wrong)
+        );
+        let (out_ok, rep_ok) = wp251_run(
+            "wp251-f1-nested-ok",
+            pre,
+            post_right,
+            "relocate std::inner => :: acme",
+            Some(dep),
+        );
+        assert_verdict(&out_ok, &rep_ok, "verified");
+    }
+
+    // 2. Reversed order (written `std` first, then `new int`) + `namespace s = std;`.
+    {
+        let pre = "#include \"d.h\"\nnamespace std { int mine(); int f(int); }\n\
+                   int *p = new int;\nusing namespace std;\nnamespace s = std;\n\
+                   int u() { return mine() + s::abs2(1) + f(1); }\n";
+        let post_wrong = "#include \"d.h\"\nnamespace acme { int mine(); int f(int); }\n\
+                          int *p = new int;\nusing namespace std;\nnamespace s = std;\n\
+                          int u() { return acme::mine() + s::abs2(1) + acme::f(1); }\n";
+        let (out, report) = wp251_run(
+            "wp251-f1-rev-alias-w",
+            pre,
+            post_wrong,
+            "relocate std => :: acme",
+            Some(dep),
+        );
+        assert_verdict(&out, &report, "not_verified");
+        let gs = groups(&report);
+        assert!(
+            gs.iter()
+                .any(|(k, n)| k == "added"
+                    && n == "<using_directive std (the part the rule leaves)>"),
+            "{gs:?}"
+        );
+        assert!(gs.iter().any(|(k, n)| k == "changed" && n == "s"), "{gs:?}");
+    }
+
+    // 3. Implicit `new int` before written `std` with `namespace s = std;` alias alone (kills M3 for aliases).
+    {
+        let pre = "int *p = new int;\n#include \"d.h\"\nnamespace std { int mine(); }\n\
+                   namespace s = std;\nint u() { return s::mine() + s::abs2(1); }\n";
+        let post_wrong = "int *p = new int;\n#include \"d.h\"\nnamespace acme { int mine(); }\n\
+                          namespace s = std;\nint u() { return acme::mine() + s::abs2(1); }\n";
+        let (out, report) =
+            wp251_run("wp251-f1-alias-w", pre, post_wrong, "relocate std => :: acme", Some(dep));
+        assert_verdict(&out, &report, "not_verified");
+        assert!(
+            groups(&report).iter().any(|(k, n)| k == "changed" && n == "s"),
+            "alias s must reject missing acme part: {:?}",
+            groups(&report)
+        );
+    }
+}
+
+/// WP-251 FR1 F2 (review-251 `p08a`): host-independent `AArch64` CLI verify test using
+/// explicit `--target=aarch64-unknown-linux-gnu` and a self-contained read-only `dep/d.h`
+/// (no `<cstdlib>`), pinning `sizeof(__builtin_va_list) == 32`. Kills M1 on every host arch.
+#[test]
+fn wp251_host_independent_aarch64_using_namespace_std_verifies() {
+    let dep = "namespace std { int abs(int); }\n";
+    let pre = "#include \"d.h\"\n\
+               static_assert(sizeof(__builtin_va_list) == 32);\n\
+               using namespace std;\n\
+               namespace s = std;\n\
+               namespace legacy { int g() { return abs(-1) + s::abs(1); } }\n";
+    let post = "#include \"d.h\"\n\
+                static_assert(sizeof(__builtin_va_list) == 32);\n\
+                using namespace std;\n\
+                namespace s = std;\n\
+                namespace acme { int g() { return abs(-1) + s::abs(1); } }\n";
+    let (out, report) = wp251_run_flags(
+        "wp251-p08a-aarch64",
+        pre,
+        post,
+        "relocate legacy => :: acme",
+        Some(dep),
+        "--target=aarch64-unknown-linux-gnu",
+    );
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-251 FR1 F2 (review-251 `p08x`): host-independent `x86_64` CLI verify test using
+/// explicit `--target=x86_64-unknown-linux-gnu` and a self-contained read-only `dep/d.h`,
+/// pinning `sizeof(__builtin_va_list) == 24`.
+#[test]
+fn wp251_host_independent_x86_64_using_namespace_std_verifies() {
+    let dep = "namespace std { int abs(int); }\n";
+    let pre = "#include \"d.h\"\n\
+               static_assert(sizeof(__builtin_va_list) == 24);\n\
+               using namespace std;\n\
+               namespace s = std;\n\
+               namespace legacy { int g() { return abs(-1) + s::abs(1); } }\n";
+    let post = "#include \"d.h\"\n\
+                static_assert(sizeof(__builtin_va_list) == 24);\n\
+                using namespace std;\n\
+                namespace s = std;\n\
+                namespace acme { int g() { return abs(-1) + s::abs(1); } }\n";
+    let (out, report) = wp251_run_flags(
+        "wp251-p08x-x86_64",
+        pre,
+        post,
+        "relocate legacy => :: acme",
+        Some(dep),
+        "--target=x86_64-unknown-linux-gnu",
+    );
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+// ----- WP-261: namespace opening attributes in a split namespace --------------------
+// Design `docs/design/notes/261-view-attributes.md`; the sources are its probes
+// (`docs/design/notes/261-cxx/probes/`), each checked with clang++-19 there
+// (`clang.txt`). Rule `relocate legacy => :: acme` unless said; `dep/d.h` is read-only.
+
+/// `slip verify` over the translation units `tus` (`(file, extra flags)`), the files
+/// `files` (`(name, pre, post)`) and an optional read-only `dep/d.h`, under `rule`.
+fn wp261_run(
+    name: &str,
+    files: &[(&str, &str, &str)],
+    tus: &[(&str, &str)],
+    rule: &str,
+    dep: Option<&str>,
+) -> (Out, Value) {
+    let f = Fixture::new(name);
+    for (file, pre, post) in files {
+        f.write(&format!("s/{file}"), pre);
+        f.write(&format!("post/{file}"), post);
+    }
+    let dir = Fixture::text(&f.path("s"));
+    let mut dargs_ro: Vec<String> = Vec::new();
+    let inc = match dep {
+        Some(src) => {
+            f.write("dep/d.h", src);
+            let d = Fixture::text(&f.path("dep"));
+            dargs_ro = vec!["--readonly".to_owned(), d.clone()];
+            format!("-I{d} ")
+        }
+        None => String::new(),
+    };
+    let entries: Vec<String> = tus
+        .iter()
+        .map(|(tu, flags)| {
+            let flags = if flags.is_empty() { String::new() } else { format!("{flags} ") };
+            format!(
+                "{{\"directory\": \"{dir}\", \"file\": \"{tu}\", \"command\": \"clang++ \
+                 -std=c++20 {flags}{inc}-c {tu}\"}}"
+            )
+        })
+        .collect();
+    f.write("cdb.json", &format!("[{}]\n", entries.join(",\n")));
+    let plan = f.parse();
+    f.write("reloc.txt", &format!("{rule}\n"));
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut dargs =
+        vec!["declare", "--plan", &plan, "--store", "store", "--from", "reloc.txt", "--out"];
+    dargs.extend(["d.decl", "--owned", "s"]);
+    dargs.extend(dargs_ro.iter().map(String::as_str));
+    dargs.extend(img.iter().copied());
+    let decl_out = f.slip(&dargs);
+    assert_eq!(decl_out.code(), Some(0), "declare failed for {name}: {decl_out:?}");
+    let mut vargs = img;
+    vargs.extend(["--declared", "d.decl"]);
+    f.verify_report(&plan, &vargs)
+}
+
+/// [`wp261_run`] over one `m.cpp` with no extra flag, rule `relocate legacy => :: acme`.
+fn wp261_one(name: &str, pre: &str, post: &str, dep: Option<&str>) -> (Out, Value) {
+    wp261_run(name, &[("m.cpp", pre, post)], &[("m.cpp", "")], "relocate legacy => :: acme", dep)
+}
+
+/// [`wp261_one`] must verify with no finding.
+fn wp261_verifies(name: &str, pre: &str, post: &str, dep: Option<&str>) {
+    let (out, report) = wp261_one(name, pre, post, dep);
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// The dependency opening of probes t01 to t03: `visibility("default")` on `legacy`.
+const WP261_DEP_VIS: &str =
+    "namespace legacy __attribute__((__visibility__(\"default\"))) { int abs2(int); }\n";
+
+/// WP-261 r5 (design t01; WP-251 re-check b W1): the read-only opening of a split
+/// namespace carries `visibility("default")`, the owned one nothing. Was `added legacy`
+/// (the view unit held every opening's attributes); killed by mutant M1.
+#[test]
+fn wp261_r5_readonly_opening_visibility() {
+    let pre = "#include \"d.h\"\nnamespace legacy { int mine(); }\nusing namespace legacy;\n\
+               int u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
+                using namespace acme;\nint u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp261-r5", pre, post, Some(WP261_DEP_VIS));
+}
+
+/// WP-261 r6 (design t02): both openings carry the attribute, kept on the move. Was
+/// `changed legacy`; killed by mutant M1.
+#[test]
+fn wp261_r6_both_openings_visibility() {
+    let pre = "#include \"d.h\"\nnamespace legacy __attribute__((__visibility__(\"default\"))) \
+               { int mine(); }\nusing namespace legacy;\nint u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme __attribute__((__visibility__(\"default\"))) \
+                { int mine(); }\nusing namespace legacy;\nusing namespace acme;\n\
+                int u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp261-r6", pre, post, Some(WP261_DEP_VIS));
+}
+
+/// WP-261 t03: the owned opening's `visibility("hidden")` is kept on the move (clang++-19:
+/// `mine` HIDDEN on both sides). Was `changed legacy`, WP-140's stated limit; killed by
+/// mutant M1.
+#[test]
+fn wp261_hidden_opening_kept_on_move() {
+    let pre = "#include \"d.h\"\nnamespace legacy __attribute__((visibility(\"hidden\"))) \
+               { int mine() { return 1; } }\nusing namespace legacy;\n\
+               int u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme __attribute__((visibility(\"hidden\"))) \
+                { int mine() { return 1; } }\nusing namespace legacy;\nusing namespace acme;\n\
+                int u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp261-t03", pre, post, Some(WP261_DEP_VIS));
+}
+
+/// WP-261 r1 (design s-r1): libstdc++'s `std` openings all carry
+/// `_GLIBCXX_VISIBILITY(default)`; `relocate std => :: acme` of an owned `std` opening.
+/// Was `added std`; killed by mutant M1.
+#[test]
+fn wp261_libstdcxx_relocate_std_initializer_list() {
+    let pre = "#include <initializer_list>\nnamespace std { int mine(std::initializer_list<int> \
+               l) { return (int)l.size(); } }\nusing namespace std;\n\
+               int u() { return mine({1, 2}); }\n";
+    let post = "#include <initializer_list>\nnamespace acme { int mine(std::initializer_list<int> \
+                l) { return (int)l.size(); } }\nusing namespace std;\nusing namespace acme;\n\
+                int u() { return mine({1, 2}); }\n";
+    let (out, report) = wp261_run(
+        "wp261-s-r1",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "")],
+        "relocate std => :: acme",
+        None,
+    );
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-261 r2 (design s-r2): the same with `<compare>`. No finding on a namespace: what is
+/// left is exactly libstdc++'s known indeterminates (`spelling/using-enum`), named, so
+/// that a new one fails. Was `added std` besides them. WP-231 removed a fourth,
+/// `std::aligned_storage_t::<operands>` (the retired template-head guard on the unused
+/// alias template's dependent default, WP-231's own `<type_traits>` repro).
+#[test]
+fn wp261_libstdcxx_relocate_std_compare() {
+    let pre = "#include <compare>\nnamespace std { int mine(); }\nusing namespace std;\n\
+               int u() { return mine(); }\n";
+    let post = "#include <compare>\nnamespace acme { int mine(); }\nusing namespace std;\n\
+                using namespace acme;\nint u() { return mine(); }\n";
+    let (out, report) = wp261_run(
+        "wp261-s-r2",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "")],
+        "relocate std => :: acme",
+        None,
+    );
+    let mut got = groups(&report);
+    got.sort();
+    let want: Vec<(String, String)> = [
+        (
+            "indeterminate",
+            "template <class> auto std::__compare::_Strong_order::_S_fp_bits(type-parameter-0-0)",
+        ),
+        (
+            "indeterminate",
+            "template <class> std::__compare::_Strong_order::_Fp_fmt \
+             std::__compare::_Strong_order::_S_fp_fmt()",
+        ),
+        (
+            "indeterminate",
+            "template <class> std::strong_ordering \
+             std::__compare::_Strong_order::_S_fp_cmp(type-parameter-0-0, type-parameter-0-0)",
+        ),
+    ]
+    .iter()
+    .map(|(k, n)| ((*k).to_owned(), (*n).to_owned()))
+    .collect();
+    assert_eq!(got, want, "{out:?}");
+}
+
+/// WP-261 t05: the dependency's and the moved opening are both `[[deprecated("old")]]`
+/// (clang++-19: one warning on each side). Was `changed legacy` (availability written per
+/// opening); killed by mutant M2.
+#[test]
+fn wp261_deprecated_both_parts_kept() {
+    let dep = "namespace [[deprecated(\"old\")]] legacy { int abs2(int); }\n";
+    let pre = "#include \"d.h\"\nnamespace [[deprecated(\"old\")]] legacy { int mine(); }\n\
+               int u() { return legacy::mine(); }\n";
+    let post = "#include \"d.h\"\nnamespace [[deprecated(\"old\")]] acme { int mine(); }\n\
+                int u() { return acme::mine(); }\n";
+    wp261_verifies("wp261-t05", pre, post, Some(dep));
+}
+
+/// WP-261 t04 (guard): a tagged inline namespace split, the tag written on the moved
+/// part's first opening (clang++-19: `_ZN6legacy2v14mineEv` -> `_ZN4acme2v14mineEv`).
+#[test]
+fn wp261_abi_tag_on_moved_first_opening() {
+    let dep = "struct __attribute__((abi_tag(\"T1\"))) X {};\nnamespace legacy { inline \
+               namespace v1 __attribute__((abi_tag(\"T1\"))) { X dep(); } }\n";
+    let pre = "#include \"d.h\"\nnamespace legacy { inline namespace v1 { X mine() { return {}; \
+               } } }\nint u() { legacy::mine(); legacy::dep(); return 0; }\n";
+    let post = "#include \"d.h\"\nnamespace acme { inline namespace v1 \
+                __attribute__((abi_tag(\"T1\"))) { X mine() { return {}; } } }\n\
+                int u() { acme::mine(); legacy::dep(); return 0; }\n";
+    wp261_verifies("wp261-t04", pre, post, Some(dep));
+}
+
+/// WP-261 t06 (guard, V1): the moved part of an inline namespace stays inline.
+#[test]
+fn wp261_inline_kept() {
+    let dep = "namespace legacy { inline namespace v1 { int dep(); } }\n";
+    let pre = "#include \"d.h\"\nnamespace legacy { namespace v1 { int mine(int); } int \
+               mine(long); }\nint u() { return legacy::mine(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme { inline namespace v1 { int mine(int); } int \
+                mine(long); }\nint u() { return acme::mine(1); }\n";
+    wp261_verifies("wp261-t06", pre, post, Some(dep));
+}
+
+/// WP-261 t07 (guard, V2): the moved opening stays in its `extern "C"` block.
+#[test]
+fn wp261_extern_c_kept() {
+    let dep = "namespace legacy { int abs2(int); }\n";
+    let pre = "#include \"d.h\"\nextern \"C\" { namespace legacy { int mine(int); } }\n\
+               int u() { return legacy::mine(1); }\n";
+    let post = "#include \"d.h\"\nextern \"C\" { namespace acme { int mine(int); } }\n\
+                int u() { return acme::mine(1); }\n";
+    wp261_verifies("wp261-t07", pre, post, Some(dep));
+}
+
+/// WP-261 t08 (guard, V5): the moved opening stays under `#pragma GCC visibility`.
+#[test]
+fn wp261_pragma_visibility_kept() {
+    let dep = "namespace legacy { int abs2(int); }\n";
+    let pre = "#include \"d.h\"\n#pragma GCC visibility push(hidden)\nnamespace legacy { int \
+               mine() { return 1; } }\n#pragma GCC visibility pop\n\
+               int u() { return legacy::mine(); }\n";
+    let post = "#include \"d.h\"\n#pragma GCC visibility push(hidden)\nnamespace acme { int \
+                mine() { return 1; } }\n#pragma GCC visibility pop\n\
+                int u() { return acme::mine(); }\n";
+    wp261_verifies("wp261-t08", pre, post, Some(dep));
+}
+
+/// WP-261 V7, Kiln request K3 (design 261 §6): clang++-19 ignores `[[maybe_unused]]`,
+/// `__attribute__((unused))` and unknown attributes on a namespace with a warning, and
+/// the split verifies (the two images bind alike, design `clang.txt` k01; re-checked by
+/// WP-270 with clang++-19 `-c` and `nm`: `u` calls `legacy::mine` before and
+/// `acme::mine` after, `legacy::abs2` in both). Until Kiln WP-4169 (K3, at the pin since
+/// WP-270) Kiln kept them, so Slip answered `added legacy`, a false rejection that
+/// failed closed. Kiln now drops them as clang does, and the split verifies.
+#[test]
+fn wp261_k3_ignored_namespace_attributes_verify() {
+    let dep = "#pragma clang diagnostic ignored \"-Wattributes\"\n\
+               #pragma clang diagnostic ignored \"-Wunknown-attributes\"\n\
+               namespace [[maybe_unused]] legacy { int abs2(int); }\n\
+               namespace [[vendor::thing]] legacy { int abs3(int); }\n\
+               namespace legacy __attribute__((unused)) { int abs4(int); }\n\
+               namespace legacy __attribute__((some_unknown_thing)) { int abs5(int); }\n";
+    let pre = "#include \"d.h\"\nnamespace legacy { int mine(); }\nusing namespace legacy;\n\
+               int u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
+                using namespace acme;\nint u() { return mine() + abs2(1); }\n";
+    let (out, report) = wp261_one("wp261-k01", pre, post, Some(dep));
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-261 V3 (design 261 §4): the moved part of a module's namespace loses the `export`
+/// of its empty opening, which made the name visible to importers (clang++-19: the
+/// interface compiles, `import m; using namespace acme;` does not). Rejected without a
+/// Kiln record (K-export is not needed): `changed legacy`. The right image verifies.
+#[test]
+fn wp261_v3_export_of_namespace_lost() {
+    let pre =
+        "export module m;\nexport namespace legacy { }\nnamespace legacy { int internal(); }\n";
+    let wrong = "export module m;\nnamespace acme { }\nnamespace acme { int internal(); }\n";
+    let right = "export module m;\nexport namespace acme { }\nnamespace acme { int internal(); }\n";
+    let rule = "relocate legacy => :: acme";
+    let (out, report) =
+        wp261_run("wp261-v3-wrong", &[("m.cppm", pre, wrong)], &[("m.cppm", "")], rule, None);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(groups(&report), [("changed".to_owned(), "legacy".to_owned())], "{out:?}");
+    let (out, report) =
+        wp261_run("wp261-v3-right", &[("m.cppm", pre, right)], &[("m.cppm", "")], rule, None);
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-261 N2, WP-251 re-check b `q02a`: on aarch64, `new int` makes the implicit `std`
+/// first, then an owned-only `std` and no read-only `std`; `relocate std => :: acme`.
+/// Code before WP-251 rejected it falsely.
+#[test]
+fn wp261_n2_q02a_aarch64_new_then_owned_only_std_verifies() {
+    let pre = "int *p = new int;\nnamespace std { int mine(); }\nusing namespace std;\n\
+               int u() { return mine(); }\n";
+    let post = "int *p = new int;\nnamespace acme { int mine(); }\nusing namespace acme;\n\
+                int u() { return mine(); }\n";
+    let (out, report) = wp261_run(
+        "wp261-q02a",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "--target=aarch64-unknown-linux-gnu")],
+        "relocate std => :: acme",
+        None,
+    );
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-261 N2, WP-251 re-check b `q01w`: an aarch64 TU with `new int` and an `x86_64` TU,
+/// both including a read-only `std` and an owned `o.h` whose `std` opening moves to
+/// `acme`. The wrong post leaves `a.cpp`'s `using namespace std;` without the moved part
+/// (`acme::mine()` qualified instead), which WP-251's mutants M3/M5 accepted. It is
+/// rejected by the directive's part. The right post (`q01`: `a.cpp` adds
+/// `using namespace acme;`) verifies.
+#[test]
+fn wp261_n2_q01w_cross_tu_wrong_post_rejected() {
+    let dep = "namespace std { int abs2(int); }\n";
+    let a_pre = "int *p = new int;\n#include \"d.h\"\n#include \"o.h\"\nusing namespace std;\n\
+                 int ua() { return mine() + abs2(1); }\n";
+    let a_post = "int *p = new int;\n#include \"d.h\"\n#include \"o.h\"\nusing namespace std;\n\
+                  int ua() { return acme::mine() + abs2(1); }\n";
+    let b_pre = "#include \"d.h\"\n#include \"o.h\"\nusing namespace std;\n\
+                 int ub() { return mine() + abs2(2); }\n";
+    let b_post = "#include \"d.h\"\n#include \"o.h\"\nusing namespace std;\n\
+                  using namespace acme;\nint ub() { return mine() + abs2(2); }\n";
+    let a_right = "int *p = new int;\n#include \"d.h\"\n#include \"o.h\"\n\
+                   using namespace std;\nusing namespace acme;\n\
+                   int ua() { return mine() + abs2(1); }\n";
+    let run = |name: &str, a_post: &str| {
+        wp261_run(
+            name,
+            &[
+                ("a.cpp", a_pre, a_post),
+                ("b.cpp", b_pre, b_post),
+                ("o.h", "namespace std { int mine(); }\n", "namespace acme { int mine(); }\n"),
+            ],
+            &[
+                ("a.cpp", "--target=aarch64-unknown-linux-gnu"),
+                ("b.cpp", "--target=x86_64-unknown-linux-gnu"),
+            ],
+            "relocate std => :: acme",
+            Some(dep),
+        )
+    };
+    let (out, report) = run("wp261-q01w", a_post);
+    assert_verdict(&out, &report, "not_verified");
+    let part = "<using_directive std (the part the rule leaves)>";
+    assert!(groups(&report).contains(&("added".to_owned(), part.to_owned())), "{out:?}");
+    let (out, report) = run("wp261-q01", a_right);
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-268 N-1 (review-probes/261 `p11-r5-type-visibility`): the read-only opening carries
+/// `__type_visibility__("default")` (libc++'s `namespace _LIBCPP_TYPE_VISIBILITY_DEFAULT std`
+/// shape), the owned opening nothing. Must verify; killed by mutant M6 (`TYPE_VISIBILITY`
+/// dropped from `OPENING_SCOPED`).
+#[test]
+fn wp261_r5_type_visibility_readonly_opening() {
+    let dep =
+        "namespace legacy __attribute__((__type_visibility__(\"default\"))) { int abs2(int); }\n";
+    let pre = "#include \"d.h\"\nnamespace legacy { int mine(); }\nusing namespace legacy;\n\
+               int u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
+                using namespace acme;\nint u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-p11-r5-tv", pre, post, Some(dep));
+}
+
+/// WP-268 N-1 (review-probes/261 `p12-tv-owned-kept`): `type_visibility("default")` on the
+/// moved owned opening, kept on the move, with a plain read-only opening. Must verify; killed
+/// by mutant M6 (`TYPE_VISIBILITY` dropped from `OPENING_SCOPED`).
+#[test]
+fn wp261_type_visibility_kept_on_move() {
+    let dep = "namespace legacy { int abs2(int); }\n";
+    let pre = "#include \"d.h\"\nnamespace legacy __attribute__((type_visibility(\"default\"))) \
+               { int mine(); }\nusing namespace legacy;\nint u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme __attribute__((type_visibility(\"default\"))) \
+                { int mine(); }\nusing namespace legacy;\nusing namespace acme;\n\
+                int u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-p12-tv-kept", pre, post, Some(dep));
+}
+
+/// WP-268 N-2 (review-probes/261 `p4-deprecated-reordered`, clang proof `cxx/e2.cpp`):
+/// namespace deprecation is digested as a set over openings, while clang++-19 warns from the
+/// latest opening before each use (0 warnings in pre, 1 in post). Plain compilation verifies
+/// (diagnostics only); see [`wp268_p4_deprecated_reordered_werror_not_parsed`] for the
+/// `-Werror=deprecated-declarations` fail-closed half of the pair.
+#[test]
+fn wp268_p4_deprecated_reordered_plain_verifies() {
+    let pre = "namespace [[deprecated(\"old\")]] legacy { int a() { return 1; } }\n\
+               namespace legacy { int b() { return 2; } }\n\
+               int u() { return legacy::b(); }\n";
+    let post = "namespace acme { int a() { return 1; } }\n\
+                namespace [[deprecated(\"old\")]] acme { int b() { return 2; } }\n\
+                int u() { return acme::b(); }\n";
+    wp261_verifies("wp268-p4-plain", pre, post, None);
+}
+
+/// WP-268 N-2 (review-probes/261 `p4-deprecated-reordered` with
+/// `-Werror=deprecated-declarations`): when the deprecation warning is promoted to an error,
+/// Kiln rejects the post-image and verify fails closed as `not_parsed`.
+#[test]
+fn wp268_p4_deprecated_reordered_werror_not_parsed() {
+    let pre = "namespace [[deprecated(\"old\")]] legacy { int a() { return 1; } }\n\
+               namespace legacy { int b() { return 2; } }\n\
+               int u() { return legacy::b(); }\n";
+    let post = "namespace acme { int a() { return 1; } }\n\
+                namespace [[deprecated(\"old\")]] acme { int b() { return 2; } }\n\
+                int u() { return acme::b(); }\n";
+    let (out, report) = wp261_run(
+        "wp268-p4-werror",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "-Werror=deprecated-declarations")],
+        "relocate legacy => :: acme",
+        None,
+    );
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(states(&report), [0, 0, 0, 1, 0, 0, 0], "{out:?}");
+    assert!(out.stderr.contains("slip: not_parsed: "), "{out:?}");
+}
+
+/// WP-268 N-2 (review-probes/261 `p5-unavailable-reordered`): `__attribute__((unavailable))`
+/// moved from the first opening to the second (latest before the use). Both clang++-19 and
+/// Kiln reject the post-image, so verify fails closed as `not_parsed`.
+#[test]
+fn wp268_p5_unavailable_reordered_not_parsed() {
+    let pre = "namespace legacy __attribute__((unavailable(\"old\"))) { int a() { return 1; } }\n\
+               namespace legacy { int b() { return 2; } }\n\
+               int u() { return legacy::b(); }\n";
+    let post = "namespace acme { int a() { return 1; } }\n\
+                namespace acme __attribute__((unavailable(\"old\"))) { int b() { return 2; } }\n\
+                int u() { return acme::b(); }\n";
+    let (out, report) = wp261_one("wp268-p5-unavail", pre, post, None);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(states(&report), [0, 0, 0, 1, 0, 0, 0], "{out:?}");
+    assert!(out.stderr.contains("slip: not_parsed: "), "{out:?}");
+}
+
+/// WP-268 variant probe: `p11` shape with `visibility("hidden")` on the read-only opening,
+/// owned opening plain. Must verify; killed by mutant M1.
+#[test]
+fn wp268_r5_readonly_opening_visibility_hidden() {
+    let dep = "namespace legacy __attribute__((visibility(\"hidden\"))) { int abs2(int); }\n";
+    let pre = "#include \"d.h\"\nnamespace legacy { int mine(); }\nusing namespace legacy;\n\
+               int u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
+                using namespace acme;\nint u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-v-p11-vis-hidden", pre, post, Some(dep));
+}
+
+/// WP-268 variant probe: `p11` shape with `type_visibility("hidden")` on the read-only
+/// opening, owned opening plain. Must verify; killed by mutant M6.
+#[test]
+fn wp268_r5_readonly_opening_type_visibility_hidden() {
+    let dep = "namespace legacy __attribute__((type_visibility(\"hidden\"))) { int abs2(int); }\n";
+    let pre = "#include \"d.h\"\nnamespace legacy { int mine(); }\nusing namespace legacy;\n\
+               int u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
+                using namespace acme;\nint u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-v-p11-tv-hidden", pre, post, Some(dep));
+}
+
+/// WP-268 variant probe: `p12` shape with `visibility("hidden")` kept on the moved opening
+/// and a plain read-only opening. Must verify; killed by mutant M1.
+#[test]
+fn wp268_visibility_hidden_kept_on_move_plain_dep() {
+    let dep = "namespace legacy { int abs2(int); }\n";
+    let pre = "#include \"d.h\"\nnamespace legacy __attribute__((visibility(\"hidden\"))) \
+               { int mine() { return 1; } }\nusing namespace legacy;\n\
+               int u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme __attribute__((visibility(\"hidden\"))) \
+                { int mine() { return 1; } }\nusing namespace legacy;\nusing namespace acme;\n\
+                int u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-v-p12-vis-hidden", pre, post, Some(dep));
+}
+
+/// WP-268 variant probe: `p12` shape with `type_visibility("hidden")` kept on the moved
+/// opening and a plain read-only opening. Must verify; killed by mutant M6.
+#[test]
+fn wp268_type_visibility_hidden_kept_on_move() {
+    let dep = "namespace legacy { int abs2(int); }\n";
+    let pre = "#include \"d.h\"\nnamespace legacy __attribute__((type_visibility(\"hidden\"))) \
+               { int mine(); }\nusing namespace legacy;\nint u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme __attribute__((type_visibility(\"hidden\"))) \
+                { int mine(); }\nusing namespace legacy;\nusing namespace acme;\n\
+                int u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-v-p12-tv-hidden", pre, post, Some(dep));
+}
+
+/// WP-268 variant probe: `p11` shape with `type_visibility("default")` expanded through a
+/// libc++-style macro on the read-only opening. Must verify; killed by mutant M6.
+#[test]
+fn wp268_r5_type_visibility_via_macro() {
+    let dep = "#define LIBCPP_TYPE_VIS __attribute__((__type_visibility__(\"default\")))\n\
+               namespace LIBCPP_TYPE_VIS legacy { int abs2(int); }\n";
+    let pre = "#include \"d.h\"\nnamespace legacy { int mine(); }\nusing namespace legacy;\n\
+               int u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
+                using namespace acme;\nint u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-v-p11-tv-macro", pre, post, Some(dep));
+}
+
+/// WP-268 variant probe: `p12` shape with `type_visibility("default")` expanded through a
+/// macro on the moved opening, kept on the move. Must verify; killed by mutant M6.
+#[test]
+fn wp268_type_visibility_kept_on_move_via_macro() {
+    let dep = "namespace legacy { int abs2(int); }\n";
+    let pre = "#include \"d.h\"\n\
+               #define TYPE_VIS __attribute__((type_visibility(\"default\")))\n\
+               namespace TYPE_VIS legacy { int mine(); }\nusing namespace legacy;\n\
+               int u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\n\
+                #define TYPE_VIS __attribute__((type_visibility(\"default\")))\n\
+                namespace TYPE_VIS acme { int mine(); }\nusing namespace legacy;\n\
+                using namespace acme;\nint u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-v-p12-tv-macro", pre, post, Some(dep));
+}
+
+/// WP-268 variant probe: `p11` (read-only opening) and `p12` (moved opening kept) shapes with
+/// `visibility("hidden")` expanded through a macro. Both must verify; killed by mutant M1.
+#[test]
+fn wp268_visibility_hidden_via_macro() {
+    let dep_p11 = "#define VIS_HIDDEN __attribute__((visibility(\"hidden\")))\n\
+                   namespace VIS_HIDDEN legacy { int abs2(int); }\n";
+    let pre_p11 = "#include \"d.h\"\nnamespace legacy { int mine(); }\nusing namespace legacy;\n\
+                   int u() { return mine() + abs2(1); }\n";
+    let post_p11 = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
+                    using namespace acme;\nint u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-v-p11-vis-hidden-macro", pre_p11, post_p11, Some(dep_p11));
+
+    let dep_p12 = "namespace legacy { int abs2(int); }\n";
+    let pre_p12 = "#include \"d.h\"\n\
+                   #define VIS_HIDDEN __attribute__((visibility(\"hidden\")))\n\
+                   namespace VIS_HIDDEN legacy { int mine() { return 1; } }\n\
+                   using namespace legacy;\nint u() { return mine() + abs2(1); }\n";
+    let post_p12 = "#include \"d.h\"\n\
+                    #define VIS_HIDDEN __attribute__((visibility(\"hidden\")))\n\
+                    namespace VIS_HIDDEN acme { int mine() { return 1; } }\n\
+                    using namespace legacy;\nusing namespace acme;\n\
+                    int u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-v-p12-vis-hidden-macro", pre_p12, post_p12, Some(dep_p12));
+}
+
+fn wp268_not_parsed(out: &Out, report: &Value, diagnostic: &str) -> Result<(), String> {
+    let suffix = format!(": {diagnostic}");
+    let verdict = str_at(report, "verdict");
+    let counts = states(report);
+    if out.code() == Some(1)
+        && verdict == "not_verified"
+        && out.last_line() == "verdict not verified"
+        && counts == [0, 0, 0, 1, 0, 0, 0]
+        && out
+            .stderr
+            .lines()
+            .any(|line| line.starts_with("slip: not_parsed: ") && line.ends_with(&suffix))
+    {
+        return Ok(());
+    }
+    Err(format!(
+        "expected post-image diagnostic {diagnostic:?}, got verdict {verdict}, states {counts:?}, {out:?}"
+    ))
+}
+
+/// WP-268 FR1 WA-1 (`review-probes/268` `a01`): on `--target=aarch64-linux-android30` (a
+/// target Kiln accepts), `availability(android, unavailable)` reordered onto the latest
+/// opening before the use causes `clang++-19` to reject `post` (`error: 'acme' is unavailable:
+/// not available on Android`), while Kiln drops `availability(...)` silently (KR22) and Slip
+/// returns `verified` today. Must NOT verify once KR22 lands.
+#[test]
+#[ignore = "KR22: Kiln WP-4306"]
+fn wp268_fr1_a01_android_availability_unavailable_reordered() {
+    let pre = "namespace legacy __attribute__((availability(android, unavailable))) \
+               { int a() { return 1; } }\n\
+               namespace legacy { int b() { return 2; } }\n\
+               int u() { return legacy::b(); }\n";
+    let post = "namespace acme { int a() { return 1; } }\n\
+                namespace acme __attribute__((availability(android, unavailable))) \
+                { int b() { return 2; } }\n\
+                int u() { return acme::b(); }\n";
+    let (out, report) = wp261_run(
+        "wp268-fr1-a01",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "--target=aarch64-linux-android30")],
+        "relocate legacy => :: acme",
+        None,
+    );
+    wp268_not_parsed(&out, &report, "'acme' is unavailable: not available on Android").unwrap();
+}
+
+/// WP-268 FR1 WA-1 (`review-probes/268` `a02`): `availability(android, introduced=21,
+/// obsoleted=29)` reordered onto the latest opening under `--target=aarch64-linux-android30`.
+/// `clang++-19` rejects `post` (`obsoleted in Android 29`); Slip returns `verified` until KR22.
+#[test]
+#[ignore = "KR22: Kiln WP-4306"]
+fn wp268_fr1_a02_android_availability_obsoleted_reordered() {
+    let pre = "namespace legacy __attribute__((availability(android, introduced=21, \
+               obsoleted=29))) { int a() { return 1; } }\n\
+               namespace legacy { int b() { return 2; } }\n\
+               int u() { return legacy::b(); }\n";
+    let post = "namespace acme { int a() { return 1; } }\n\
+                namespace acme __attribute__((availability(android, introduced=21, \
+                obsoleted=29))) { int b() { return 2; } }\n\
+                int u() { return acme::b(); }\n";
+    let (out, report) = wp261_run(
+        "wp268-fr1-a02",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "--target=aarch64-linux-android30")],
+        "relocate legacy => :: acme",
+        None,
+    );
+    wp268_not_parsed(&out, &report, "'acme' is unavailable: obsoleted in Android 29").unwrap();
+}
+
+/// WP-268 FR1 WA-1 (`review-probes/268` `a03`): `availability(android, introduced=21,
+/// deprecated=24)` reordered onto the latest opening under `--target=aarch64-linux-android30
+/// -Werror=deprecated-declarations`. `clang++-19` rejects `post`; Slip returns `verified`
+/// until KR22.
+#[test]
+#[ignore = "KR22: Kiln WP-4306"]
+fn wp268_fr1_a03_android_availability_deprecated_werror_reordered() {
+    let pre = "namespace legacy __attribute__((availability(android, introduced=21, \
+               deprecated=24))) { int a() { return 1; } }\n\
+               namespace legacy { int b() { return 2; } }\n\
+               int u() { return legacy::b(); }\n";
+    let post = "namespace acme { int a() { return 1; } }\n\
+                namespace acme __attribute__((availability(android, introduced=21, \
+                deprecated=24))) { int b() { return 2; } }\n\
+                int u() { return acme::b(); }\n";
+    let (out, report) = wp261_run(
+        "wp268-fr1-a03",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "--target=aarch64-linux-android30 -Werror=deprecated-declarations")],
+        "relocate legacy => :: acme",
+        None,
+    );
+    wp268_not_parsed(
+        &out,
+        &report,
+        "'acme' is deprecated: first deprecated in Android 24 [-Werror,-Wdeprecated-declarations]",
+    )
+    .unwrap();
+}
+
+/// WP-268 FR1 WA-1 (`review-probes/268` `a05`): `availability(android, unavailable)` added on
+/// a single namespace opening under `--target=aarch64-linux-android30`. `clang++-19` rejects
+/// `post`; Slip returns `verified` until KR22.
+#[test]
+#[ignore = "KR22: Kiln WP-4305"]
+fn wp268_fr1_a05_android_availability_unavailable_added() {
+    let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
+    let post = "namespace acme __attribute__((availability(android, unavailable))) \
+                { int a() { return 1; } }\nint u() { return acme::a(); }\n";
+    let (out, report) = wp261_run(
+        "wp268-fr1-a05",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "--target=aarch64-linux-android30")],
+        "relocate legacy => :: acme",
+        None,
+    );
+    wp268_not_parsed(&out, &report, "'acme' is unavailable: not available on Android").unwrap();
+}
+
+/// WP-268 FR1 WA-1 control (`review-probes/268` `a04`): `availability(android, introduced=21,
+/// deprecated=24)` dropped under `--target=aarch64-linux-android30` without `-Werror`.
+/// Diagnostics only in `clang++-19` (1 warning in `pre`, 0 in `post`; both compile with
+/// identical symbols). This control verifies at the current pin and is expected to flip
+/// when Kiln WP-4306 reaches Slip.
+#[test]
+fn wp268_fr1_a04_android_availability_deprecated_dropped_control() {
+    let pre = "namespace legacy { int a() { return 1; } }\n\
+               namespace legacy __attribute__((availability(android, introduced=21, \
+               deprecated=24))) { int b() { return 2; } }\n\
+               int u() { return legacy::a(); }\n";
+    let post = "namespace acme { int a() { return 1; } }\n\
+                namespace acme { int b() { return 2; } }\n\
+                int u() { return acme::a(); }\n";
+    let (out, report) = wp261_run(
+        "wp268-fr1-a04",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "--target=aarch64-linux-android30")],
+        "relocate legacy => :: acme",
+        None,
+    );
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-268 FR1 N-2 (`review-probes/268` `n01`): `[[deprecated("m")]]` moved from a member
+/// (`a()`) to the namespace opening under `-Werror=deprecated-declarations`. Both `clang++-19`
+/// and Kiln reject `post`, so verify fails closed as `not_parsed`.
+#[test]
+fn wp268_fr1_n01_deprecated_member_to_opening_werror_not_parsed() {
+    let pre = "namespace legacy { [[deprecated(\"m\")]] int a() { return 1; } \
+               int b() { return 2; } }\nint u() { return legacy::b(); }\n";
+    let post = "namespace [[deprecated(\"m\")]] acme { int a() { return 1; } \
+                int b() { return 2; } }\nint u() { return acme::b(); }\n";
+    let (out, report) = wp261_run(
+        "wp268-fr1-n01",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "-Werror=deprecated-declarations")],
+        "relocate legacy => :: acme",
+        None,
+    );
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(states(&report), [0, 0, 0, 1, 0, 0, 0], "{out:?}");
+    assert!(out.stderr.contains("slip: not_parsed: "), "{out:?}");
+}
+
+/// WP-268 FR1 N-2 (`review-probes/268` `n03`): GNU `__attribute__((deprecated("old")))`
+/// reordered from the first opening to the latest opening before the use under
+/// `-Werror=deprecated-declarations`. Fails closed as `not_parsed`.
+#[test]
+fn wp268_fr1_n03_gnu_deprecated_reordered_werror_not_parsed() {
+    let pre = "namespace legacy __attribute__((deprecated(\"old\"))) { int a() { return 1; } }\n\
+               namespace legacy { int b() { return 2; } }\n\
+               int u() { return legacy::b(); }\n";
+    let post = "namespace acme { int a() { return 1; } }\n\
+                namespace acme __attribute__((deprecated(\"old\"))) { int b() { return 2; } }\n\
+                int u() { return acme::b(); }\n";
+    let (out, report) = wp261_run(
+        "wp268-fr1-n03",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "-Werror=deprecated-declarations")],
+        "relocate legacy => :: acme",
+        None,
+    );
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(states(&report), [0, 0, 0, 1, 0, 0, 0], "{out:?}");
+    assert!(out.stderr.contains("slip: not_parsed: "), "{out:?}");
+}
+
+/// WP-268 FR1 M7 (`review-probes/268` `m7a`): `visibility("hidden")` implies
+/// `type_visibility("hidden")` when `type_visibility` is not written separately (`clang++-19`:
+/// identical `HIDDEN` symbols for `S::~S()`, vtable, and typeinfo on both sides). Must verify;
+/// killed by mutant M7 (dropping `.or(own)` from `ty` in `crates/slip_digest/src/enclosing.rs`).
+#[test]
+fn wp268_fr1_m7a_visibility_implies_type_visibility() {
+    let pre = "namespace legacy __attribute__((visibility(\"hidden\"), \
+               type_visibility(\"hidden\"))) { struct S { virtual ~S(); }; S::~S() {} }\n";
+    let post = "namespace acme __attribute__((visibility(\"hidden\"))) \
+                { struct S { virtual ~S(); }; S::~S() {} }\n";
+    wp261_verifies("wp268-fr1-m7a", pre, post, None);
+}
+
+/// WP-268 FR1 conservative rejection (`review-probes/268` `v01`): declaration in a hidden
+/// opening, definition in a plain opening (`clang++-19` produces identical symbols on both
+/// sides). Known conservative limit (`VisibilityByUse` -> `indeterminate` on `legacy::f()`),
+/// not a wrong answer; pinned so any future change that makes it verify shows up.
+#[test]
+fn wp268_fr1_v01_decl_hidden_def_plain_conservative_indeterminate() {
+    let pre = "namespace legacy __attribute__((visibility(\"hidden\"))) { int f(); }\n\
+               namespace legacy { int f() { return 1; } }\n\
+               int u() { return legacy::f(); }\n";
+    let post = "namespace acme __attribute__((visibility(\"hidden\"))) { int f(); }\n\
+                namespace acme { int f() { return 1; } }\n\
+                int u() { return acme::f(); }\n";
+    let (out, report) = wp261_one("wp268-fr1-v01", pre, post, None);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(
+        groups(&report),
+        [("indeterminate".to_owned(), "legacy::f()".to_owned())],
+        "{out:?}"
+    );
+}
+
+/// WP-268 FR1 conservative rejection (`review-probes/268` `v01x`): declaration in a hidden
+/// opening, plain reopening, then qualified out-of-line definition (`clang++-19` produces
+/// identical symbols on both sides). Known conservative limit (`VisibilityByUse` ->
+/// `indeterminate` on `legacy::f()`), not a wrong answer; pinned so any future change shows up.
+#[test]
+fn wp268_fr1_v01x_def_qualified_outside_conservative_indeterminate() {
+    let pre = "namespace legacy __attribute__((visibility(\"hidden\"))) { int f(); }\n\
+               namespace legacy { }\nint legacy::f() { return 1; }\n";
+    let post = "namespace acme __attribute__((visibility(\"hidden\"))) { int f(); }\n\
+                namespace acme { }\nint acme::f() { return 1; }\n";
+    let (out, report) = wp261_one("wp268-fr1-v01x", pre, post, None);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(
+        groups(&report),
+        [("indeterminate".to_owned(), "legacy::f()".to_owned())],
+        "{out:?}"
+    );
+}
+
+/// WP-268 FR1 conservative rejection (`review-probes/268` `v04x`): namespace opening drops
+/// `visibility("hidden")` while `struct S` carries explicit `visibility("default")`
+/// (`clang++-19` produces identical `DEFAULT` symbols on both sides). Known conservative limit
+/// (`changed legacy::S`, because row `enclosing` records the enclosing opening's visibility
+/// separately from the class's own attribute), not a wrong answer; pinned so any future change
+/// shows up.
+#[test]
+fn wp268_fr1_v04x_ns_attr_dropped_class_default_conservative_changed() {
+    let pre = "namespace legacy __attribute__((visibility(\"hidden\"))) { struct \
+               __attribute__((visibility(\"default\"))) S { virtual ~S(); int m(); }; \
+               S::~S() {} int S::m() { return 1; } }\n";
+    let post = "namespace acme { struct __attribute__((visibility(\"default\"))) S \
+                { virtual ~S(); int m(); }; S::~S() {} int S::m() { return 1; } }\n";
+    let (out, report) = wp261_one("wp268-fr1-v04x", pre, post, None);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(groups(&report), [("changed".to_owned(), "legacy::S".to_owned())], "{out:?}");
+}
+
+/// WP-268 FR1 conservative rejection (`review-probes/268` `n02`): `[[deprecated("a")]]` vs
+/// `[[deprecated("b")]]` on the first opening (before a plain reopening; `clang++-19` produces
+/// identical symbols and 0 warnings on both sides). Known conservative limit (`changed legacy`,
+/// because the availability set includes the message string), not a wrong answer; pinned so any
+/// future change shows up.
+#[test]
+fn wp268_fr1_n02_deprecated_message_changed_conservative_changed() {
+    let pre = "namespace [[deprecated(\"a\")]] legacy { int a() { return 1; } }\n\
+               namespace legacy { int b() { return 2; } }\n\
+               int u() { return legacy::b(); }\n";
+    let post = "namespace [[deprecated(\"b\")]] acme { int a() { return 1; } }\n\
+                namespace acme { int b() { return 2; } }\n\
+                int u() { return acme::b(); }\n";
+    let (out, report) = wp261_one("wp268-fr1-n02", pre, post, None);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(groups(&report), [("changed".to_owned(), "legacy".to_owned())], "{out:?}");
+}
+
+/// WP-268 FR1 sweep (`sw04`): C++11 `[[clang::availability(android, unavailable)]]` spelling
+/// reordered onto the latest opening under `--target=aarch64-linux-android30`. `clang++-19`
+/// rejects `post` (exit 1); Kiln drops `[[clang::availability(...)]]` under `attr_triage.rs:142`
+/// (`G | CL`), so Slip returns `verified` until KR22.
+#[test]
+#[ignore = "KR22: Kiln WP-4306"]
+fn wp268_fr1_sw04_android_cxx11_clang_availability_unavailable() {
+    let pre = "namespace [[clang::availability(android, unavailable)]] legacy \
+               { int a() { return 1; } }\n\
+               namespace legacy { int b() { return 2; } }\n\
+               int u() { return legacy::b(); }\n";
+    let post = "namespace acme { int a() { return 1; } }\n\
+                namespace [[clang::availability(android, unavailable)]] acme \
+                { int b() { return 2; } }\n\
+                int u() { return acme::b(); }\n";
+    let (out, report) = wp261_run(
+        "wp268-fr1-sw04",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "--target=aarch64-linux-android30")],
+        "relocate legacy => :: acme",
+        None,
+    );
+    wp268_not_parsed(&out, &report, "'acme' is unavailable: not available on Android").unwrap();
+}
+
+/// WP-268 FR1 sweep (KR23): `__attribute__((error("boom")))` added on a namespace opening.
+/// `clang++-19 -fsyntax-only` rejects `post` with a hard error (`error: 'error' attribute only
+/// applies to functions`, exit 1); Kiln triages `error` as Class C (`attr_triage.rs:183`) and
+/// drops it without subject checking, so Slip returns `verified` today.
+#[test]
+#[ignore = "KR23: Kiln WP-4308"]
+fn wp268_fr1_kr23_error_attr_on_namespace() {
+    let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
+    let post = "namespace acme __attribute__((error(\"boom\"))) { int a() { return 1; } }\n\
+                int u() { return acme::a(); }\n";
+    let (out, report) = wp261_one("wp268-fr1-kr23-error-ns", pre, post, None);
+    wp268_not_parsed(&out, &report, "'error' attribute only applies to functions").unwrap();
+}
+
+/// WP-268 FR1 sweep (KR23): `__attribute__((warning("warn")))` added on a namespace opening.
+/// `clang++-19 -fsyntax-only` rejects `post` with a hard error (`error: 'warning' attribute
+/// only applies to functions`, exit 1); Kiln triages `warning` as Class C (`attr_triage.rs:332`)
+/// and drops it silently, so Slip returns `verified` today.
+#[test]
+#[ignore = "KR23: Kiln WP-4308"]
+fn wp268_fr1_kr23_warning_attr_on_namespace() {
+    let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
+    let post = "namespace acme __attribute__((warning(\"warn\"))) { int a() { return 1; } }\n\
+                int u() { return acme::a(); }\n";
+    let (out, report) = wp261_one("wp268-fr1-kr23-warning-ns", pre, post, None);
+    wp268_not_parsed(&out, &report, "'warning' attribute only applies to functions").unwrap();
+}
+
+/// WP-268 FR1 sweep (KR23): `__attribute__((objc_ownership(strong)))` added on a namespace
+/// opening. `clang++-19 -fsyntax-only` rejects `post` with a hard error (`error: 'objc_ownership'
+/// attribute only applies to variables`, exit 1); Kiln triages `objc_ownership` as Class C
+/// (`attr_triage.rs:251`) and drops it silently, so Slip returns `verified` today.
+#[test]
+#[ignore = "Kiln WP-4307 (KR23)"]
+fn wp268_fr1_kr23_objc_ownership_on_namespace() {
+    let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
+    let post = "namespace acme __attribute__((objc_ownership(strong))) \
+                { int a() { return 1; } }\nint u() { return acme::a(); }\n";
+    let (out, report) = wp261_one("wp268-fr1-kr23-objc-ownership-ns", pre, post, None);
+    wp268_not_parsed(&out, &report, "'objc_ownership' attribute only applies to variables")
+        .unwrap();
+}
+
+/// WP-268 FR1 sweep (KR23): `__attribute__((type_tag_for_datatype(mpi, int)))` added on a
+/// namespace opening. `clang++-19 -fsyntax-only` rejects `post` with a hard error (`error:
+/// 'type_tag_for_datatype' attribute only applies to variables`, exit 1); Kiln triages it as
+/// Class C (`attr_triage.rs:325`) and drops it silently, so Slip returns `verified` today.
+#[test]
+#[ignore = "Kiln WP-4307 (KR23)"]
+fn wp268_fr1_kr23_type_tag_for_datatype_on_namespace() {
+    let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
+    let post = "namespace acme __attribute__((type_tag_for_datatype(mpi, int))) \
+                { int a() { return 1; } }\nint u() { return acme::a(); }\n";
+    let (out, report) = wp261_one("wp268-fr1-kr23-type-tag-ns", pre, post, None);
+    wp268_not_parsed(&out, &report, "'type_tag_for_datatype' attribute only applies to variables")
+        .unwrap();
+}
+
+/// WP-268 FR1 sweep (KR23): `__attribute__((opencl_unroll_hint(2)))` added on a namespace
+/// opening. `clang++-19 -fsyntax-only` rejects `post` with a hard error (`error:
+/// 'opencl_unroll_hint' attribute cannot be applied to a declaration`, exit 1); Kiln triages it
+/// as Class C (`attr_triage.rs:261`) and drops it silently, so Slip returns `verified` today.
+#[test]
+#[ignore = "Kiln WP-4307 (KR23)"]
+fn wp268_fr1_kr23_opencl_unroll_hint_on_namespace() {
+    let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
+    let post = "namespace acme __attribute__((opencl_unroll_hint(2))) \
+                { int a() { return 1; } }\nint u() { return acme::a(); }\n";
+    let (out, report) = wp261_one("wp268-fr1-kr23-opencl-unroll-ns", pre, post, None);
+    wp268_not_parsed(
+        &out,
+        &report,
+        "'opencl_unroll_hint' attribute cannot be applied to a declaration",
+    )
+    .unwrap();
+}
+
+/// WP-268 FR1 sweep (KR23): `__attribute__((error("boom")))` added on a called function inside
+/// a namespace. `clang++-19 -fsyntax-only` accepts `post` (exit 0), while `clang++-19 -c`
+/// (codegen) rejects `post` with a hard error (`error: call to 'acme::a()' declared with 'error'
+/// attribute: boom`, exit 1). Slip verifies at the current pin. Kiln WP-4308 exposes
+/// ERROR and Slip reports indeterminate until the kind is classified. This pin expects
+/// the classified finding `changed legacy::a()`.
+#[test]
+#[ignore = "KR23: Kiln WP-4308"]
+fn wp268_fr1_kr23_error_attr_on_called_function() {
+    let pre = "namespace legacy { int a(); }\nint u() { return legacy::a(); }\n";
+    let post = "namespace acme { __attribute__((error(\"boom\"))) int a(); }\n\
+                int u() { return acme::a(); }\n";
+    let (out, report) = wp261_one("wp268-fr1-kr23-error-fn", pre, post, None);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(groups(&report), [("changed".to_owned(), "legacy::a()".to_owned())], "{out:?}");
+}
+
+const WP268_AVAILABILITY_PRE: &str =
+    "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
+
+fn wp268_android(name: &str, pre: &str, post: &str) -> (Out, Value) {
+    wp261_run(
+        name,
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "--target=aarch64-linux-android30")],
+        "relocate legacy => :: acme",
+        None,
+    )
+}
+
+#[test]
+#[ignore = "Kiln WP-4306"]
+fn wp268_fr2_m01_android_unavailable_function() {
+    let post = "namespace acme { int a() __attribute__((availability(android, unavailable))); \
+                int a() { return 1; } }\nint u() { return acme::a(); }\n";
+    let (out, report) = wp268_android("wp268-fr2-m01", WP268_AVAILABILITY_PRE, post);
+    wp268_not_parsed(&out, &report, "'a' is unavailable: not available on Android").unwrap();
+}
+
+#[test]
+#[ignore = "Kiln WP-4306"]
+fn wp268_fr2_m02_android_strict_future_function() {
+    let post = "namespace acme { int a() __attribute__((availability(android, strict, introduced=31))); \
+                int a() { return 1; } }\nint u() { return acme::a(); }\n";
+    let (out, report) = wp268_android("wp268-fr2-m02", WP268_AVAILABILITY_PRE, post);
+    wp268_not_parsed(&out, &report, "'a' is unavailable: introduced in Android 31 android")
+        .unwrap();
+}
+
+// WP-4306 adds the availability kind. At that pin this control fails closed
+// until Slip classifies the kind. Clang accepts both images.
+#[test]
+fn wp268_fr2_m03_android_nonstrict_future_function_verifies() {
+    let post = "namespace acme { int a() __attribute__((availability(android, introduced=31))); \
+                int a() { return 1; } }\nint u() { return acme::a(); }\n";
+    let (out, report) = wp268_android("wp268-fr2-m03", WP268_AVAILABILITY_PRE, post);
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
+}
+
+#[test]
+#[ignore = "Kiln WP-4306"]
+fn wp268_fr2_m04_android_obsoleted_function_with_replacement() {
+    let post = "namespace acme { int a() __attribute__((availability(android, introduced=21, \
+                obsoleted=29, replacement=\"b\"))); int a() { return 1; } }\n\
+                int u() { return acme::a(); }\n";
+    let (out, report) = wp268_android("wp268-fr2-m04", WP268_AVAILABILITY_PRE, post);
+    wp268_not_parsed(&out, &report, "'a' is unavailable: obsoleted in Android 29").unwrap();
+}
+
+#[test]
+fn wp268_fr2_m05_unavailable_function_fails_closed() {
+    let post = "namespace acme { int a() __attribute__((unavailable(\"x\"))); \
+                int a() { return 1; } }\nint u() { return acme::a(); }\n";
+    let (out, report) = wp261_one("wp268-fr2-m05", WP268_AVAILABILITY_PRE, post, None);
+    wp268_not_parsed(&out, &report, "'a' is unavailable: x").unwrap();
+    assert!(wp268_not_parsed(&out, &report, "'S' is unavailable: x").is_err());
+}
+
+#[test]
+#[ignore = "Kiln WP-4305"]
+fn wp268_fr2_m06_android_strict_future_namespace() {
+    let post = "namespace acme __attribute__((availability(android, strict, introduced=31))) \
+                { int a() { return 1; } }\nint u() { return acme::a(); }\n";
+    let (out, report) = wp268_android("wp268-fr2-m06", WP268_AVAILABILITY_PRE, post);
+    wp268_not_parsed(&out, &report, "'acme' is unavailable: introduced in Android 31 android")
+        .unwrap();
+}
+
+#[test]
+#[ignore = "Kiln WP-4305"]
+fn wp268_fr2_m08_android_namespace_availability_via_pragma() {
+    let post = "#pragma clang attribute push(__attribute__((availability(android, unavailable))), apply_to = namespace)\n\
+                namespace acme { int a() { return 1; } }\n\
+                #pragma clang attribute pop\n\
+                int u() { return acme::a(); }\n";
+    let (out, report) = wp268_android("wp268-fr2-m08", WP268_AVAILABILITY_PRE, post);
+    wp268_not_parsed(&out, &report, "'acme' is unavailable: not available on Android").unwrap();
+}
+
+// WP-4306 exposes this availability kind on Android and the unclassified
+// kind makes this control fail closed. Clang ignores the iOS platform here.
+#[test]
+fn wp268_fr2_m24_android_ignores_ios_availability() {
+    let post = "namespace acme { int a() __attribute__((availability(ios, unavailable))); \
+                int a() { return 1; } }\nint u() { return acme::a(); }\n";
+    let (out, report) = wp268_android("wp268-fr2-m24", WP268_AVAILABILITY_PRE, post);
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
+}
+
+#[test]
+#[ignore = "Kiln WP-4306"]
+fn wp268_fr2_m25_android_unavailable_class() {
+    let pre = "namespace legacy { struct S { int x; }; }\n\
+               int u() { legacy::S s{1}; return s.x; }\n";
+    let post = "namespace acme { struct __attribute__((availability(android, unavailable))) S \
+                { int x; }; }\nint u() { acme::S s{1}; return s.x; }\n";
+    let (out, report) = wp268_android("wp268-fr2-m25", pre, post);
+    wp268_not_parsed(&out, &report, "'S' is unavailable: not available on Android").unwrap();
+}
+
+#[test]
+#[ignore = "Kiln WP-4308 (KR23)"]
+fn wp268_fr2_m26_gnu_error_on_namespace() {
+    let post = "namespace [[gnu::error(\"boom\")]] acme { int a() { return 1; } }\n\
+                int u() { return acme::a(); }\n";
+    let (out, report) = wp261_one("wp268-fr2-m26", WP268_AVAILABILITY_PRE, post, None);
+    wp268_not_parsed(&out, &report, "'gnu::error' attribute only applies to functions").unwrap();
+}
+
+// WP-4308 exposes ERROR on both images, leading to not_verified until
+// Slip classifies the kind. Clang accepts both uncalled declarations.
+#[test]
+fn wp268_fr2_kr23_uncalled_error_function_verifies() {
+    let pre = "namespace legacy { __attribute__((error(\"boom\"))) int a(); }\n\
+               int u() { return 1; }\n";
+    let post = "namespace acme { __attribute__((error(\"boom\"))) int a(); }\n\
+                int u() { return 1; }\n";
+    wp261_verifies("wp268-fr2-kr23-uncalled-fn", pre, post, None);
+}
+
+// The C++11 GNU spelling of the control above (review 268r3 `c06`). It also
+// flips to not_verified at the pin move until Slip classifies ERROR.
+#[test]
+fn wp268_fr4_c06_uncalled_cxx11_gnu_error_function_verifies() {
+    let pre = "namespace legacy { [[gnu::error(\"boom\")]] int a(); }\nint u() { return 1; }\n";
+    let post = "namespace acme { [[gnu::error(\"boom\")]] int a(); }\nint u() { return 1; }\n";
+    wp261_verifies("wp268-fr4-c06-uncalled-cxx11-fn", pre, post, None);
+}
+
+// Each row runs its own parse, declare and verify so one diagnostic cannot
+// hide another. The namespace sources stay identical across both Kiln WPs.
+macro_rules! wp268_namespace_subjects {
+    ($(($attribute:literal, $diagnostic:literal)),+ $(,)?) => {
+        [$(
+            ($attribute, concat!(
+                "namespace acme __attribute__((", $attribute, ")) { int a() { return 1; } }\n",
+                "int u() { return acme::a(); }\n",
+            ), $diagnostic)
+        ),+]
+    };
+}
+
+fn wp268_subject_matrix(cases: &[(&str, &str, &str)]) {
+    let failures: Vec<_> = cases
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (attribute, post, diagnostic))| {
+            let name = format!("wp268-fr3-subject-{index}");
+            let (out, report) = wp261_run(
+                &name,
+                &[("m.cpp", WP268_AVAILABILITY_PRE, post)],
+                &[("m.cpp", "--target=x86_64-unknown-linux-gnu")],
+                "relocate legacy => :: acme",
+                None,
+            );
+            wp268_not_parsed(&out, &report, diagnostic)
+                .err()
+                .map(|message| format!("{attribute}: {message}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{} attribute cases:\n{}", failures.len(), failures.join("\n"));
+}
+
+// These rows emit the exact post-image diagnostics at `1ff41c089`.
+const WP4307_NAMESPACE_SUBJECTS: &[(&str, &str, &str)] = &wp268_namespace_subjects![
+    (
+        "amdgpu_flat_work_group_size(1,64)",
+        "'amdgpu_flat_work_group_size' attribute only applies to kernel functions"
+    ),
+    (
+        "amdgpu_max_num_work_groups(1)",
+        "'amdgpu_max_num_work_groups' attribute only applies to kernel functions"
+    ),
+    ("amdgpu_num_sgpr(1)", "'amdgpu_num_sgpr' attribute only applies to kernel functions"),
+    ("amdgpu_num_vgpr(1)", "'amdgpu_num_vgpr' attribute only applies to kernel functions"),
+    ("amdgpu_waves_per_eu(1)", "'amdgpu_waves_per_eu' attribute only applies to kernel functions"),
+    (
+        "argument_with_type_tag(mpi,1,2)",
+        "'argument_with_type_tag' attribute only applies to non-K&R-style functions"
+    ),
+    (
+        "available_only_in_default_eval_method",
+        "'available_only_in_default_eval_method' attribute only applies to typedefs"
+    ),
+    (
+        "capability(\"x\")",
+        "'capability' attribute only applies to structs, unions, classes, and typedefs"
+    ),
+    (
+        "carries_dependency",
+        "'carries_dependency' attribute only applies to parameters, Objective-C methods, and functions"
+    ),
+    ("cf_audited_transfer", "'cf_audited_transfer' attribute only applies to functions"),
+    ("cf_unknown_transfer", "'cf_unknown_transfer' attribute only applies to functions"),
+    ("error(\"x\")", "'error' attribute only applies to functions"),
+    (
+        "intel_reqd_sub_group_size(8)",
+        "'intel_reqd_sub_group_size' attribute only applies to functions"
+    ),
+    ("ns_error_domain(X)", "'ns_error_domain' attribute only applies to enums"),
+    (
+        "objc_arc_weak_reference_unavailable",
+        "'objc_arc_weak_reference_unavailable' attribute only applies to Objective-C interfaces"
+    ),
+    ("objc_boxable", "'objc_boxable' attribute only applies to structs, unions, and classes"),
+    (
+        "objc_bridge(X)",
+        "'objc_bridge' attribute only applies to structs, unions, classes, and typedefs"
+    ),
+    (
+        "objc_bridge_mutable(X)",
+        "'objc_bridge_mutable' attribute only applies to structs, unions, and classes"
+    ),
+    ("objc_class_stub", "'objc_class_stub' attribute only applies to Objective-C interfaces"),
+    (
+        "objc_designated_initializer",
+        "'objc_designated_initializer' attribute only applies to Objective-C methods"
+    ),
+    ("objc_exception", "'objc_exception' attribute only applies to Objective-C interfaces"),
+    ("objc_method_family", "'objc_method_family' attribute only applies to Objective-C methods"),
+    ("objc_ownership(strong)", "'objc_ownership' attribute only applies to variables"),
+    ("objc_precise_lifetime", "'objc_precise_lifetime' attribute only applies to variables"),
+    (
+        "objc_protocol_requires_explicit_implementation",
+        "'objc_protocol_requires_explicit_implementation' attribute only applies to Objective-C protocols"
+    ),
+    (
+        "objc_requires_property_definitions",
+        "'objc_requires_property_definitions' attribute only applies to Objective-C interfaces"
+    ),
+    ("objc_requires_super", "'objc_requires_super' attribute only applies to Objective-C methods"),
+    (
+        "objc_returns_inner_pointer",
+        "'objc_returns_inner_pointer' attribute only applies to Objective-C methods and Objective-C properties"
+    ),
+    ("objc_root_class", "'objc_root_class' attribute only applies to Objective-C interfaces"),
+    (
+        "objc_runtime_name",
+        "'objc_runtime_name' attribute only applies to Objective-C interfaces and Objective-C protocols"
+    ),
+    (
+        "objc_runtime_visible",
+        "'objc_runtime_visible' attribute only applies to Objective-C interfaces"
+    ),
+    (
+        "objc_subclassing_restricted",
+        "'objc_subclassing_restricted' attribute only applies to Objective-C interfaces"
+    ),
+    ("opencl_unroll_hint", "'opencl_unroll_hint' attribute cannot be applied to a declaration"),
+    (
+        "pointer_with_type_tag(mpi,1,2)",
+        "'pointer_with_type_tag' attribute only applies to non-K&R-style functions"
+    ),
+    ("preferred_type", "'preferred_type' attribute only applies to bit-field data members"),
+    ("reqd_work_group_size(1,1,1)", "'reqd_work_group_size' attribute only applies to functions"),
+    (
+        "shared_capability(\"x\")",
+        "'shared_capability' attribute only applies to structs, unions, classes, and typedefs"
+    ),
+    (
+        "swift_async_name(\"f()\")",
+        "'swift_async_name' attribute only applies to Objective-C methods and functions"
+    ),
+    (
+        "swift_bridge(\"x\")",
+        "'swift_bridge' attribute only applies to tag types, typedefs, Objective-C interfaces, and Objective-C protocols"
+    ),
+    ("swift_bridged_typedef", "'swift_bridged_typedef' attribute only applies to typedefs"),
+    ("swift_error", "'swift_error' attribute only applies to functions and Objective-C methods"),
+    ("swift_newtype", "'swift_newtype' attribute only applies to typedefs"),
+    ("swift_objc_members", "'swift_objc_members' attribute only applies to Objective-C interfaces"),
+    ("swift_wrapper", "'swift_wrapper' attribute only applies to typedefs"),
+    (
+        "type_tag_for_datatype(mpi, int)",
+        "'type_tag_for_datatype' attribute only applies to variables"
+    ),
+    ("vec_type_hint", "'vec_type_hint' attribute only applies to functions"),
+    ("vecreturn", "'vecreturn' attribute only applies to classes"),
+    ("warning(\"x\")", "'warning' attribute only applies to functions"),
+    ("work_group_size_hint(1,1,1)", "'work_group_size_hint' attribute only applies to functions"),
+];
+
+#[test]
+#[ignore = "Kiln WP-4307"]
+fn wp268_fr3_wp4307_attribute_subject_matrix() {
+    let on_function = (
+        "vecreturn on a function",
+        "namespace acme { __attribute__((vecreturn)) int a() { return 1; } }\n\
+         int u() { return acme::a(); }\n",
+        "'vecreturn' attribute only applies to classes",
+    );
+    wp268_subject_matrix(&[WP4307_NAMESPACE_SUBJECTS, &[on_function]].concat());
+}
+
+// These three rows still verify at `1ff41c089`, and Kiln main `889e6a2a0`
+// still accepts them.
+// The strings pin Kiln's -fclang-compat=22 text for the pending Kiln subject
+// and argument checks. The two `try_acquire*` rows moved to
+// `wp268_attributes::compat_level_subjects` (WP-268 FR4 MF-3).
+#[test]
+#[ignore = "Kiln WP-4370 (KR24)"]
+fn wp268_fr3_wp4370_attribute_subject_matrix() {
+    wp268_subject_matrix(&wp268_namespace_subjects![
+        ("external_source_symbol", "'external_source_symbol' attribute takes at least 1 argument"),
+        (
+            "objc_bridge_related",
+            "'objc_bridge_related' attribute only applies to structs, unions, and classes"
+        ),
+        (
+            "reinitializes",
+            "'reinitializes' attribute only applies to non-static non-const member functions"
+        ),
+    ]);
+}
+
+#[test]
+fn wp268_fr2_kr24_vecreturn_on_class_verifies() {
+    let pre = "namespace legacy { struct __attribute__((vecreturn)) S { \
+               int x __attribute__((vector_size(16))); }; }\n";
+    let post = "namespace acme { struct __attribute__((vecreturn)) S { \
+                int x __attribute__((vector_size(16))); }; }\n";
+    let (out, report) = wp261_run(
+        "wp268-fr2-kr24-valid-class",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "--target=x86_64-unknown-linux-gnu")],
+        "relocate legacy => :: acme",
+        None,
+    );
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
+}
+
+// ----- WP-279 (WP-270 SF-1): `dependent_libraries` end to end --------------------
+
+const WP279_PRE: &str = "#include \"d.h\"\nnamespace legacy { int mine(); }\n\
+                         using namespace legacy;\nint u() { return mine() + abs2(1); }\n";
+const WP279_POST: &str = "#include \"d.h\"\nnamespace acme { int mine(); }\n\
+                          using namespace legacy;\nusing namespace acme;\n\
+                          int u() { return mine() + abs2(1); }\n";
+const WP279_DEP: &str = "namespace legacy { int abs2(int); }\n";
+const WP279_LIB: &str = "#pragma comment(lib, \"m\")\n";
+
+/// Every `dependent_libraries` pragma case must end `not_verified` (status 1),
+/// observer state `mismatch`, with an `indeterminate <order>` group and
+/// `dependent_libraries` named on stdout.
+fn wp279_indeterminate_order(out: &Out, report: &Value) {
+    assert_verdict(out, report, "not_verified");
+    assert_eq!(states(report), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
+    let g = groups(report);
+    assert!(g.iter().any(|(k, n)| k == "indeterminate" && n == "<order>"), "{g:?} {out:?}");
+    assert!(out.stdout.contains("dependent_libraries"), "{out:?}");
+}
+
+/// WP-279 SF-1 control: no `#pragma comment(lib, ...)` in either tree verifies.
+#[test]
+fn wp279_dependent_libraries_control_no_pragma_verifies() {
+    wp261_verifies("wp279-ctl", WP279_PRE, WP279_POST, Some(WP279_DEP));
+}
+
+/// WP-279 SF-1: same `#pragma comment(lib, "m")` on both sides is `not_verified`.
+#[test]
+fn wp279_dependent_libraries_same_pragma_owned_not_verified() {
+    let (out, report) = wp261_one(
+        "wp279-same",
+        &format!("{WP279_LIB}{WP279_PRE}"),
+        &format!("{WP279_LIB}{WP279_POST}"),
+        Some(WP279_DEP),
+    );
+    wp279_indeterminate_order(&out, &report);
+}
+
+/// WP-279 SF-1: `#pragma comment(lib, "m")` dropped by the post-image is `not_verified`.
+#[test]
+fn wp279_dependent_libraries_pragma_dropped_not_verified() {
+    let (out, report) =
+        wp261_one("wp279-drop", &format!("{WP279_LIB}{WP279_PRE}"), WP279_POST, Some(WP279_DEP));
+    wp279_indeterminate_order(&out, &report);
+}
+
+/// WP-279 SF-1: `#pragma comment(lib, "m")` added by the post-image is `not_verified`.
+#[test]
+fn wp279_dependent_libraries_pragma_added_not_verified() {
+    let (out, report) =
+        wp261_one("wp279-add", WP279_PRE, &format!("{WP279_LIB}{WP279_POST}"), Some(WP279_DEP));
+    wp279_indeterminate_order(&out, &report);
+}
+
+/// WP-279 SF-1: `#pragma comment(lib, "m")` only in the read-only header is `not_verified`.
+#[test]
+fn wp279_dependent_libraries_pragma_in_readonly_header_not_verified() {
+    let (out, report) =
+        wp261_one("wp279-ro", WP279_PRE, WP279_POST, Some(&format!("{WP279_LIB}{WP279_DEP}")));
+    wp279_indeterminate_order(&out, &report);
+}
+
+/// WP-279 SF-1: library name changed through a macro (`"m"` -> `"pthread"`) is `not_verified`.
+#[test]
+fn wp279_dependent_libraries_pragma_renamed_by_macro_not_verified() {
+    let pre = format!("#define L \"m\"\n#pragma comment(lib, L)\n{WP279_PRE}");
+    let post = format!("#define L \"pthread\"\n#pragma comment(lib, L)\n{WP279_POST}");
+    let (out, report) = wp261_one("wp279-mac", &pre, &post, Some(WP279_DEP));
+    wp279_indeterminate_order(&out, &report);
 }

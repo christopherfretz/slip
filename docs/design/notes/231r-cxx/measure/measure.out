@@ -1,0 +1,12 @@
+TUs 142 parsed ok 142
+wall off 296.6s on 107.4s (-63.8%)
+peak RSS max off 288 MB on 288 MB; sum off 33185 on 33566 (+1.15%)
+live bytes off 2780 MB on 2794 MB (+0.50%); written_refs live 817 MB
+subst rows 2995 bytes 10966 KB; roots slots 95730 bytes 1454 KB; not_completed runs 987
+PartialMatch keys 42500 (per TU median 240, max 1193); keys with rows 1928; keyed rows 2993; spec rows 748563
+TUs with >=1 PartialMatch key: 133; with >=1 key that has rows: 130
+TUs with a spec-miss: 26 (guide-keyed in 0 TUs, other in 26 TUs); misses guide 0 other 114
+
+real	2m14.912s
+user	3m55.593s
+sys	0m17.997s

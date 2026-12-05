@@ -34,11 +34,13 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind, NamespaceData};
+use slip_kiln::kiln::ast::dump::AstNames;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_model::Digest;
-use slip_model::declared::ExistingLocal;
+use slip_model::declared::{ExistingLocal, ExistingOpening};
+use slip_model::designator::{Designator, DesignatorHow, ScopeSeg};
 use slip_model::digests::GroupClass;
 use slip_model::keys::{Key, KeyKind, Name, Rule, RuleTable};
 
@@ -98,6 +100,7 @@ pub struct Keys<'a> {
     read_only: crate::ReadOnly<'a>,
     existing: &'a [Digest],
     existing_local: &'a [ExistingLocal],
+    existing_openings: &'a [ExistingOpening],
     w: Walk<'a>,
     units: HashMap<DeclId, Option<DeclId>>,
     /// The edges [`Keys::derived`] follows, built on first use.
@@ -105,7 +108,14 @@ pub struct Keys<'a> {
     /// The units the walk writes, by entity, run on first use of
     /// [`Keys::derived`].
     written: Option<HashMap<DeclId, Vec<WalkUnit>>>,
+    /// Memoised [`ScopeSeg`] per canonical namespace entity `DeclId` for
+    /// [`Keys::designator`] (avoids O(openings^2) redecl walks).
+    ns_seg: NsSegs,
 }
+
+/// The memo of [`Keys::designator`]: the [`ScopeSeg`] of each canonical
+/// namespace entity (`None`: a namespace with no designator segment).
+pub(crate) type NsSegs = HashMap<DeclId, Option<ScopeSeg>>;
 
 impl std::fmt::Debug for Keys<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -117,7 +127,16 @@ impl<'a> Keys<'a> {
     /// The keys of `input`, with no rules: the pre-image's key space.
     /// Runs nothing.
     pub fn new(input: &'a Input<'a>) -> Keys<'a> {
-        Keys::with_rules(input, &NO_RULES, crate::ReadOnly::EVERY_FILE, &[], &[])
+        Keys::with_rules(input, &NO_RULES, crate::ReadOnly::EVERY_FILE, &[], &[], &[])
+    }
+
+    /// The keys of `input` in the pre-image's key space (no rules), with
+    /// `read_only` files supplied so [`Keys::owned`] can answer `spec/verify.md`
+    /// §2.1 ownership queries directly. Runs nothing.
+    pub fn with_read_only(input: &'a Input<'a>, read_only: crate::ReadOnly<'a>) -> Keys<'a> {
+        let mut keys = Keys::with_rules(input, &NO_RULES, read_only, &[], &[], &[]);
+        keys.w.owned_state.query = true;
+        keys
     }
 
     /// The same over a post-image, with the Slip run's rules: the keys
@@ -129,7 +148,8 @@ impl<'a> Keys<'a> {
     /// rule renames owned entities only, so these keys are the verify
     /// job's only when given the job's files. `ReadOnly::NO_FILE` maps as
     /// "every file owned"; `ReadOnly::EVERY_FILE` maps nothing.
-    /// `existing` and `existing_local` are `Declared`'s (WP-144).
+    /// `existing`, `existing_local`, and `existing_openings` are `Declared`'s
+    /// (WP-144, WP-223).
     ///
     /// A table that holds a rule §2.1 refuses (`RuleTable::refused`) is
     /// taken as the walk takes it: nothing is keyed under it. Every
@@ -141,21 +161,25 @@ impl<'a> Keys<'a> {
         read_only: crate::ReadOnly<'a>,
         existing: &'a [Digest],
         existing_local: &'a [ExistingLocal],
+        existing_openings: &'a [ExistingOpening],
     ) -> Keys<'a> {
         let mut w = Walk::new(input, rules);
         w.read_only = read_only;
         w.existing = existing;
         w.existing_local = existing_local;
+        w.existing_openings = existing_openings;
         Keys {
             input,
             rules,
             read_only,
             existing,
             existing_local,
+            existing_openings,
             w,
             units: HashMap::new(),
             origins: None,
             written: None,
+            ns_seg: HashMap::new(),
         }
     }
 
@@ -164,6 +188,21 @@ impl<'a> Keys<'a> {
     /// template the template.
     pub fn entity(&self, d: DeclId) -> DeclId {
         self.w.entity(d)
+    }
+
+    /// Whether `d`'s entity is owned under `read_only` (`spec/verify.md` §2.1,
+    /// `Walk::owned`). Only valid on a `Keys` built with [`Keys::with_read_only`]
+    /// or non-empty rules.
+    pub fn owned(&mut self, d: DeclId) -> bool {
+        self.w.owned(d)
+    }
+
+    /// Whether non-namespace entity `e` of key kind `kind` is program-wide
+    /// (`spec/verify.md` §2.1, WP-144), evaluated on `Walk::representative(e)`
+    /// exactly as the digest walk does.
+    pub fn is_program_wide(&self, e: DeclId, kind: KeyKind) -> bool {
+        let e = self.w.entity(e);
+        self.w.is_program_wide(e, kind)
     }
 
     /// The entity that is the digest unit holding the declaration `d`
@@ -195,6 +234,23 @@ impl<'a> Keys<'a> {
         crate::units::holding_unit(&mut self.w, d)
     }
 
+    /// The unit id of `e`'s unit (`spec/model.md` §3.1, [`unit_id_of`]): its
+    /// [`Keys::key_id`], made `local_unit_key(KeyId, file)` for a TU-local
+    /// unit by the file of its first declaration in this translation unit.
+    pub fn unit_id(&mut self, e: DeclId) -> Result<Digest, NoUnitId> {
+        self.unit_id_and_file(e).map(|(id, _)| id)
+    }
+
+    /// [`Keys::unit_id`] with the file [`unit_id_of`] scoped it by: `Some` exactly
+    /// for a TU-local unit (the file of its first declaration in this translation
+    /// unit), `None` for a program-wide one. The ownership extract files a TU-local
+    /// entity under this file, so the fold's `local_unit_key(KeyId, file)` is this
+    /// id (`spec/model.md` §3.1, one function).
+    pub fn unit_id_and_file(&mut self, e: DeclId) -> Result<(Digest, Option<Vec<u8>>), NoUnitId> {
+        let raw = self.key_id(e).map_err(NoUnitId::Key)?;
+        unit_id_of(&self.w, e, raw).ok_or(NoUnitId::NoFile)
+    }
+
     /// The key id of the unit `e` (of `e`'s entity), mapped under this
     /// `Keys`' rules: in the pre-image's key space. Also given for an
     /// entity that has a key and is no unit (a local type, a member of a
@@ -210,6 +266,83 @@ impl<'a> Keys<'a> {
         {
             return Err(NoKey::ContentKeyed);
         }
+        self.key_id_raw(e)
+    }
+
+    /// The key id of a content-keyed unit `e` (`Role::Content`, digest §3.3:
+    /// a using-directive, `static_assert`, file-scope `asm`, etc.) whose
+    /// bytes stay unchanged in place (WP-232, `spec/verify.md` §9.2).
+    ///
+    /// Unlike [`Keys::key_id`] (which refuses content-keyed units with
+    /// [`NoKey::ContentKeyed`] per `spec/api.md` §7.5 rule 2 because no
+    /// declaration can name one across a change), this returns the unit's
+    /// exact pre-image `KeyId` from `Walk::key` when its content hash carries
+    /// no indeterminate cause, so the planner can export it in `kept` when
+    /// its block stays in place. Returns [`NoKey::NotAUnit`] for non-content
+    /// kinds and [`NoKey::Indeterminate`] when the key carries a cause.
+    pub fn content_key_id(&mut self, e: DeclId) -> Result<Digest, NoKey> {
+        let e = self.w.entity(e);
+        if !matches!(info(self.w.ast.decls.get(e).kind()).role, Role::Content(_)) {
+            return Err(NoKey::NotAUnit);
+        }
+        self.key_id_raw(e)
+    }
+
+    /// [`Keys::unit_id_and_file`] for a content-keyed unit ([`Keys::content_key_id`]),
+    /// scoped by the same one function ([`unit_id_of`]: [`is_tu_local`] and the file of
+    /// its first declaration in this translation unit) and nothing else (design 232r
+    /// §3.1): a content unit in an unnamed namespace is `local_unit_key(KeyId, file)`.
+    pub fn content_unit_id_and_file(
+        &mut self,
+        e: DeclId,
+    ) -> Result<(Digest, Option<Vec<u8>>), NoUnitId> {
+        let raw = self.content_key_id(e).map_err(NoUnitId::Key)?;
+        unit_id_of(&self.w, e, raw).ok_or(NoUnitId::NoFile)
+    }
+
+    /// The raw pre-image key (`id`, `kind`, and optional TU-local `local_file`) of a
+    /// unit `d` that verify's `kept` list (`spec/verify.md` §9.2, R7.3) can exempt —
+    /// covering both named entity units (`Role::Entity`, including `UsingShadow` and
+    /// `ConstructorUsingShadow`) and content-keyed units (`Role::Content`:
+    /// `UsingDirective`, `StaticAssert`, `FileScopeAsm`, `ConstevalBlock`,
+    /// `UsingEnum`) through the `units::unit_class` + `Walk::key` +
+    /// `unit_id_of` derivation that verify itself runs (WP-254 FR1, SF1: one
+    /// derivation of one key). Whether a kept key is fit is decided by
+    /// `cover()` and verify (`rule_use::fit`), not here (design 254r §3.2).
+    ///
+    /// Returns `Ok(None)` when `d`'s entity is not a keepable unit of the digest
+    /// walk (e.g. a namespace, a class member whose key parent is a class, a
+    /// hidden using-shadow, a `c_linkage` unit, an on-demand implicit declaration,
+    /// a template pattern, or a non-unit declaration); returns `Err(NoUnitId)` when
+    /// `d` is a digest unit whose key or TU-local declaring file cannot be formed.
+    pub fn keepable_unit_key(&mut self, d: DeclId) -> Result<Option<KeepableUnitKey>, NoUnitId> {
+        self.w.count_work(1);
+        let e = self.w.entity(d);
+        let kind = match info(self.w.ast.decls.get(e).kind()).role {
+            Role::Entity(k) | Role::Content(k) if k != KeyKind::Namespace => k,
+            _ => return Ok(None),
+        };
+        if !matches!(
+            crate::units::unit_class(&self.w, e),
+            Some(crate::units::UnitClass::Declared | crate::units::UnitClass::Derived)
+        ) {
+            return Ok(None);
+        }
+        let raw = self.key_id_raw(e).map_err(NoUnitId::Key)?;
+        let Some(key) = self.w.key_bytes(e).and_then(|b| Key::from_bytes(&b).ok()) else {
+            return Ok(None);
+        };
+        // Design 254r §3.2: no fitness check here. Fitness has one home,
+        // `cover()` and verify (`rule_use::fit`); mutant M13 showed a call
+        // here was pinned by nothing, so it was deleted.
+        if key.id() != raw {
+            return Ok(None);
+        }
+        let (_, local_file) = unit_id_of(&self.w, e, raw).ok_or(NoUnitId::NoFile)?;
+        Ok(Some(KeepableUnitKey { id: raw, kind, local_file }))
+    }
+
+    fn key_id_raw(&mut self, e: DeclId) -> Result<Digest, NoKey> {
         self.w.ensure_ns_table();
         match self.w.key(e) {
             KeyRes::Key { id, cause: None, .. } => Ok(id),
@@ -252,6 +385,7 @@ impl<'a> Keys<'a> {
     /// `parent` is a key id: the key of the enclosing entity is `key` of
     /// that entity.
     pub fn key(&mut self, e: DeclId) -> Result<Key, NoKey> {
+        self.w.count_work(1);
         let id = self.key_id(e)?;
         let key = self.w.key_bytes(e).and_then(|b| Key::from_bytes(&b).ok());
         match key {
@@ -261,6 +395,12 @@ impl<'a> Keys<'a> {
                 Err(NoKey::Indeterminate(KEY_AGAIN))
             }
         }
+    }
+
+    /// Deterministic work-step count recorded by this query session (key
+    /// lookups and redeclaration-chain steps; WP-229).
+    pub fn work_steps(&self) -> u64 {
+        self.w.work_steps.get()
     }
 
     /// The key ids of the units of this translation unit that digest
@@ -299,12 +439,20 @@ impl<'a> Keys<'a> {
                 }
             }
         }
-        let (input, rules, read_only, existing, existing_local) =
-            (self.input, self.rules, self.read_only, self.existing, self.existing_local);
+        let (input, rules, read_only, existing, existing_local, existing_openings) = (
+            self.input,
+            self.rules,
+            self.read_only,
+            self.existing,
+            self.existing_local,
+            self.existing_openings,
+        );
         let ast = self.w.ast;
         let written = self.written.get_or_insert_with(|| {
             let mut by: HashMap<DeclId, Vec<WalkUnit>> = HashMap::new();
-            for u in walk_units(input, rules, read_only, existing, existing_local) {
+            for u in
+                walk_units(input, rules, read_only, existing, existing_local, existing_openings)
+            {
                 by.entry(u.entity).or_default().push(u);
             }
             by
@@ -361,6 +509,285 @@ impl<'a> Keys<'a> {
             to_parent: k.parent,
             to_name: k.name,
         })
+    }
+
+    /// Follows explicit/partial specialisations and deduction guides to their
+    /// primary template entity for [`Keys::designator`].
+    fn designator_target(w: &Walk<'_>, e: DeclId) -> DeclId {
+        let ast = w.ast;
+        let mut cur = w.entity(e);
+        for _ in 0..64 {
+            let r = w.representative(cur);
+            if let Some((_, pi)) = ast.partial_spec_info(r) {
+                let next = w.entity(pi.template);
+                if next == cur {
+                    break;
+                }
+                cur = next;
+                continue;
+            }
+            if let Some((_, si)) = ast.spec_info(r) {
+                let next = w.entity(si.template);
+                if next == cur {
+                    break;
+                }
+                cur = next;
+                continue;
+            }
+            let guide = match ast.decls.get(r).kind() {
+                DeclKind::CXXDeductionGuide => Some(r),
+                DeclKind::FunctionTemplate => ast
+                    .template_info(r)
+                    .and_then(|ti| ti.pattern)
+                    .filter(|&p| ast.decls.get(p).kind() == DeclKind::CXXDeductionGuide),
+                _ => None,
+            };
+            if let Some(g) = guide
+                && let DeclNameView::DeductionGuide(t) = ast.names.view(ast.decls.get(g).name())
+            {
+                let next = w.entity(t);
+                if next == cur {
+                    break;
+                }
+                cur = next;
+                continue;
+            }
+            break;
+        }
+        cur
+    }
+
+    /// Builds the semantic enclosing namespace chain (outermost first) for
+    /// [`Keys::designator`], memoising each canonical namespace's [`ScopeSeg`].
+    fn designator_scope_chain(
+        w: &mut Walk<'_>,
+        ns_seg: &mut NsSegs,
+        innermost_ns: Option<DeclId>,
+    ) -> Option<Vec<ScopeSeg>> {
+        let ast = w.ast;
+        let mut scope: Vec<ScopeSeg> = Vec::new();
+        let mut ns_cur = innermost_ns;
+        for _ in 0..4096 {
+            let Some(raw) = ns_cur else { break };
+            let x = ast.redecl_context(raw);
+            match ast.decls.get(x).kind() {
+                DeclKind::TranslationUnit => break,
+                DeclKind::Namespace => {
+                    let nx = ast.primary_context(x);
+                    let seg = ns_seg
+                        .entry(nx)
+                        .or_insert_with(|| {
+                            let ns_redecls = w.redecls(nx);
+                            // Pending Kiln request: `Ast::is_inline_namespace(entity)` beside
+                            // `Ast::is_anonymous_namespace` (not public on `Ast` at pin `fba458ceb`;
+                            // only `AstBuilder::is_inline_namespace` is private). Replace this
+                            // redeclaration scan once Kiln exposes it.
+                            let inline = ns_redecls.iter().any(|&d| {
+                                ast.decls
+                                    .namespace(d)
+                                    .is_some_and(|nd| nd.flags & NamespaceData::INLINE != 0)
+                            });
+                            let unnamed = ast.decls.get(nx).name().is_empty()
+                                || ns_redecls.iter().any(|&d| {
+                                    ast.decls
+                                        .namespace(d)
+                                        .is_some_and(|nd| nd.flags & NamespaceData::ANONYMOUS != 0)
+                                });
+                            if unnamed {
+                                Some(ScopeSeg::unnamed(inline))
+                            } else if let DeclNameView::Identifier(sym) =
+                                ast.names.view(ast.decls.get(nx).name())
+                            {
+                                let bytes = ast.symbols().as_str(sym).as_bytes().to_vec();
+                                if bytes.is_empty() {
+                                    Some(ScopeSeg::unnamed(inline))
+                                } else {
+                                    Some(ScopeSeg::named(bytes, inline))
+                                }
+                            } else {
+                                None
+                            }
+                        })
+                        .clone()?;
+                    scope.push(seg);
+                    ns_cur = ast.decls.get(nx).ctx();
+                }
+                _ => return None,
+            }
+        }
+        scope.reverse();
+        Some(scope)
+    }
+
+    /// The structured [`Designator`] of entity `e` (`224r` §1.2), built purely
+    /// from Kiln AST records without inspecting or parsing any printed name.
+    ///
+    /// A using-declarator at namespace scope is designated by the namespace that
+    /// holds it and the name it introduces (Kiln's name of the using-declaration,
+    /// `plain_name`), `how = using_decl`: a qualified name of that namespace finds
+    /// what it introduces (ruling on P-b's stop).
+    ///
+    /// Returns `None` for entities without a namespace-scope designator (class
+    /// members, constructors, destructors, conversion functions, scoped
+    /// enumerators, closures, unnamed types with no typedef/declarator,
+    /// content-keyed units (using-directives and `using enum` among them),
+    /// using-declarations at class or block scope, shadows, decompositions,
+    /// bindings, and namespaces themselves).
+    pub fn designator(&mut self, e: DeclId) -> Option<Designator> {
+        Keys::designator_in(&mut self.w, &mut self.ns_seg, e)
+    }
+
+    /// [`Keys::designator`] on a walk of the caller's (`224r` §5: the one
+    /// function behind `OwnershipEntry::designator` and
+    /// `slip_digest::records::Record::designator`), with the caller's memo
+    /// of namespace segments.
+    pub(crate) fn designator_in(
+        w: &mut Walk<'_>,
+        ns_seg: &mut NsSegs,
+        e: DeclId,
+    ) -> Option<Designator> {
+        let ast = w.ast;
+        let cur = Keys::designator_target(w, e);
+
+        let r = w.representative(cur);
+        let node = ast.decls.get(r);
+        let Role::Entity(kind) = info(node.kind()).role else {
+            return None;
+        };
+        if !matches!(
+            kind,
+            KeyKind::Function
+                | KeyKind::Variable
+                | KeyKind::Class
+                | KeyKind::Enumeration
+                | KeyKind::Enumerator
+                | KeyKind::Alias
+                | KeyKind::ClassTemplate
+                | KeyKind::FunctionTemplate
+                | KeyKind::VariableTemplate
+                | KeyKind::AliasTemplate
+                | KeyKind::Concept
+                | KeyKind::NamespaceAlias
+                | KeyKind::UsingDeclaration
+        ) {
+            return None;
+        }
+        if ast.decls.record(r).is_some_and(|rec| rec.lambda.is_some())
+            || crate::local::is_local_type(w, cur)
+        {
+            return None;
+        }
+
+        let block_first = w.is_local_extern(r);
+        let redecls = w.redecls(cur);
+        let is_undeclared_friend = |x: DeclId| -> bool {
+            let f = ast.decls.get(x).misc().friend();
+            if f != FriendKind::None {
+                return f == FriendKind::Undeclared;
+            }
+            ast.template_info(x)
+                .and_then(|ti| ti.pattern)
+                .is_some_and(|p| ast.decls.get(p).misc().friend() == FriendKind::Undeclared)
+        };
+        let friend_first = !block_first
+            && (w.friend_class(cur).is_some()
+                || (!redecls.is_empty() && redecls.iter().all(|&x| is_undeclared_friend(x))));
+
+        // Semantic enclosing namespace (`None` = global namespace; early `return None`
+        // if the entity's scope is not a namespace).
+        let innermost_ns = match designator_innermost_ns(ast, node.ctx(), kind, block_first)? {
+            DesignatorNs::Global => None,
+            DesignatorNs::In(ns) => Some(ns),
+        };
+
+        let scope = Keys::designator_scope_chain(w, ns_seg, innermost_ns)?;
+
+        // Name and Kiln's simple-name spelling (no string operations on any printed name).
+        let (name_decl, name) = match w.plain_name(r).ok()? {
+            Some((n @ (Name::Identifier(_) | Name::Operator(_) | Name::LiteralOperator(_)), _)) => {
+                (r, n)
+            }
+            Some(_) => return None,
+            None => {
+                if !matches!(kind, KeyKind::Class | KeyKind::Enumeration) {
+                    return None;
+                }
+                let by = w.unnamed_tag_typedef_or_declarator(cur)?;
+                match w.plain_name(by).ok()? {
+                    Some((n @ Name::Identifier(_), _)) => (by, n),
+                    _ => return None,
+                }
+            }
+        };
+
+        let mut spelling = String::new();
+        AstNames::new(ast).write_name(name_decl, &mut spelling);
+        if spelling.is_empty() {
+            return None;
+        }
+        let how = if kind == KeyKind::UsingDeclaration {
+            DesignatorHow::UsingDecl
+        } else if block_first {
+            DesignatorHow::BlockFirst
+        } else if friend_first {
+            DesignatorHow::FriendFirst
+        } else {
+            DesignatorHow::Declared
+        };
+        let des = Designator { scope, name, spelling: spelling.into_bytes(), how };
+        des.validate().ok()?;
+        Some(des)
+    }
+}
+
+/// Semantic enclosing namespace for [`Keys::designator`].
+enum DesignatorNs {
+    Global,
+    In(DeclId),
+}
+
+/// Innermost semantic enclosing namespace for [`Keys::designator`], or `None`
+/// if the entity does not live at namespace scope (has no designator).
+fn designator_innermost_ns(
+    ast: &slip_kiln::kiln::ast::Ast,
+    mut c: Option<DeclId>,
+    kind: KeyKind,
+    block_first: bool,
+) -> Option<DesignatorNs> {
+    if kind == KeyKind::Enumerator {
+        let enum_decl = c?;
+        if ast.decls.get(enum_decl).kind() != DeclKind::Enum || !ast.is_transparent(enum_decl) {
+            return None;
+        }
+        c = ast.decls.get(enum_decl).ctx();
+    }
+    if block_first {
+        // KR19 item 13: climb through functions, classes and transparent scopes
+        // to the innermost enclosing namespace until Kiln exposes
+        // `Ast::enclosing_namespace`.
+        let mut found = DesignatorNs::Global;
+        for _ in 0..4096 {
+            let Some(raw) = c else { break };
+            let x = ast.redecl_context(raw);
+            match ast.decls.get(x).kind() {
+                DeclKind::TranslationUnit => break,
+                DeclKind::Namespace => {
+                    found = DesignatorNs::In(ast.primary_context(x));
+                    break;
+                }
+                _ => c = ast.decls.get(x).ctx(),
+            }
+        }
+        return Some(found);
+    }
+    let Some(raw) = c else {
+        return Some(DesignatorNs::Global);
+    };
+    let x = ast.redecl_context(raw);
+    match ast.decls.get(x).kind() {
+        DeclKind::TranslationUnit => Some(DesignatorNs::Global),
+        DeclKind::Namespace => Some(DesignatorNs::In(ast.primary_context(x))),
+        _ => None,
     }
 }
 
@@ -448,6 +875,63 @@ pub struct WalkUnit {
     pub key_cause: Option<Cause>,
 }
 
+/// Whether `e` is a TU-local unit's entity for its **unit id**
+/// (`spec/model.md` §3.1): internal linkage, or inside an unnamed
+/// namespace (Kiln's `Ast::linkage`, `Ast::in_anonymous_namespace`). A
+/// using-declaration in an unnamed namespace (no linkage of its own) is
+/// TU-local by the second clause. Asked only by [`unit_id_of`], the one
+/// function that gives a unit id.
+#[must_use]
+pub fn is_tu_local(ast: &slip_kiln::kiln::ast::Ast, e: DeclId) -> bool {
+    ast.in_anonymous_namespace(e)
+        || ast.linkage(e) == slip_kiln::kiln::ast::linkage::Linkage::Internal
+}
+
+/// A digest unit's pre-image key returned by [`Keys::keepable_unit_key`]:
+/// its raw `KeyId`, `KeyKind`, and (for TU-local units) the declaring file that
+/// `unit_id_of` hashes into `local_unit_key`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeepableUnitKey {
+    pub id: Digest,
+    pub kind: KeyKind,
+    pub local_file: Option<Vec<u8>>,
+}
+
+/// Why a unit has no unit id ([`Keys::unit_id`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoUnitId {
+    /// It has no `KeyId` ([`Keys::key_id`]'s reason).
+    Key(NoKey),
+    /// A TU-local unit whose first declaration is in no file (no subject
+    /// path that is a file path): nothing names it.
+    NoFile,
+}
+
+/// A unit's **unit id** (`spec/model.md` §3.1), the one function that gives
+/// it (review of P-b, finding 1): the fold's unit keys ([`Keys::unit_id`],
+/// `slip_refactor`'s `relocate::unit_key_why`) and `slip declare` / `slip
+/// units` (`records::Record::unit_id`) both take it from here. `raw` is the
+/// `KeyId` of `e`'s entity. A unit that is not TU-local ([`is_tu_local`]) is
+/// its `KeyId`; a TU-local one is `local_unit_key(KeyId, file)`, `file` the
+/// subject path of the expansion file of its **first declaration in this
+/// translation unit** (Kiln's declaration order: the entity,
+/// `Walk::entity`). So a header-declared `static` defined in two `.cpp`
+/// files is one unit id, the header's: its declaration text is shared. The
+/// pair is the id and, for a TU-local unit, that file; `None` for a TU-local
+/// unit declared in no file.
+pub(crate) fn unit_id_of(
+    w: &Walk<'_>,
+    e: DeclId,
+    raw: Digest,
+) -> Option<(Digest, Option<Vec<u8>>)> {
+    let e = w.entity(e);
+    if !is_tu_local(w.ast, e) {
+        return Some((raw, None));
+    }
+    let file = w.decl_file(e).filter(|p| slip_model::transform::is_file_path(p))?;
+    Some((slip_model::migrate::local_unit_key(&raw, &file), Some(file)))
+}
+
 /// Every unit of the walk of `input` under `rules` but the order unit,
 /// in the order the walk wrote them. The oracle of `tests/api_keys.rs`
 /// (tests 1 and 3), and what [`Keys::derived`] lists from: the walk's
@@ -460,12 +944,14 @@ pub fn walk_units(
     read_only: crate::ReadOnly<'_>,
     existing: &[Digest],
     existing_local: &[ExistingLocal],
+    existing_openings: &[ExistingOpening],
 ) -> Vec<WalkUnit> {
     let options = crate::Options {
         rules,
         read_only,
         existing,
         existing_local,
+        existing_openings,
         detail: crate::Detail::None,
         names: false,
         rule_use: false,
@@ -477,8 +963,9 @@ pub fn walk_units(
             .iter()
             .filter_map(|u| {
                 let entity = u.entity?;
-                let part =
-                    u.resolved.is_some() || u.default_argument.is_some() || u.operands.is_some();
+                let part = u.resolved().is_some()
+                    || u.default_argument().is_some()
+                    || u.operands.is_some();
                 let key_cause = match (part, w.key(entity)) {
                     (false, KeyRes::Key { cause, .. }) => cause,
                     _ => None,

@@ -1,0 +1,207 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+# A read-only token (spec/harness.md §2.1 "CI"). Only the check job
+# reads Actions timing through the API. Artifacts use the runner's own token.
+permissions:
+  contents: read
+# A pull request's runs share one group, so a newer push cancels its older
+# run. Every other run (a push to main, a dispatch) has a group of its own
+# commit: GitHub keeps one running and one pending run per group and
+# cancels a pending one when a newer arrives, whatever cancel-in-progress
+# says, so a shared group would leave a merge between two others without a
+# verdict. Each commit on main gets its own run (one gate per merge).
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# The gate fanned out (spec/harness.md §2.1 "CI"; docs/wp/WP-275.md). Each
+# job runs one slice of `cargo xtask ci` (`--step`, `--shard`), so together
+# the jobs run every step of the gate once. The fan-in job `check` is the
+# one status a branch rule names.
+#
+# Every job runs in Debian 13 (trixie) on an aarch64 runner, the
+# development host's system (clang 19.1.7, GCC 14, libc++ 19), so a
+# verdict here is the local gate's. The container has a memory limit below
+# the runner's 16 GB so an out-of-memory kill fails a process, not the
+# runner. Each job's timeout is about 3x its length in run 47256850414
+# (spec/harness.md §2.1).
+defaults:
+  run: { shell: bash }
+env:
+  # 4 vCPUs: 4 rustc jobs, 4 test binaries at once (the gate's default),
+  # 4 test threads each.
+  CARGO_BUILD_JOBS: "4"
+  RUST_TEST_THREADS: "4"
+  CARGO_TERM_COLOR: never
+  # The gate's per-binary resident-memory cap (spec/harness.md §2.1), the
+  # development host's: a test binary over 4 GiB with its children fails
+  # here as it does there.
+  SLIP_TEST_RSS_CAP_KB: "4194304"
+  # A cost setting, not a verdict one: the gate's own defaults
+  # (spec/harness.md §2), set here too so the `cargo xtask` that starts the
+  # gate builds xtask and its dependencies with the gate's settings, and the
+  # gate's cargo does not build them again (as scripts/env.sh does locally).
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    container: &container
+      # Pinned by digest (the multi-architecture index) of trixie-scm.
+      image: buildpack-deps:trixie-scm@sha256:23479f0336f9f8dca3bc45bb0d5ad61c47993892cc31248455e08f43117fb682
+      options: --memory=14g --memory-swap=14g
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { submodules: true, persist-credentials: false }
+      - uses: ./.github/actions/slip-ci
+      - run: .github/scripts/gate-slice.sh lint --step preflight --step lint --step fmt --step clippy
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: gate-lint, path: .build/ci-out/, retention-days: 30, if-no-files-found: warn }
+  test:
+    name: test
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    container:
+      image: buildpack-deps:trixie-scm@sha256:23479f0336f9f8dca3bc45bb0d5ad61c47993892cc31248455e08f43117fb682
+      # Privileged for the loop mount of the volume that folds case.
+      options: --memory=14g --memory-swap=14g --privileged
+    env:
+      # The tests that need a volume that folds case run here, on the one
+      # .github/scripts/folding-volume.sh mounts; a missing mount fails the
+      # gate rather than skipping them (spec/harness.md §2.1).
+      SLIP_CI_REQUIRE_NO_SKIPS: no volume that folds here
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { submodules: true, persist-credentials: false }
+      - uses: ./.github/actions/slip-ci
+      - run: .github/scripts/folding-volume.sh
+      - run: .github/scripts/gate-slice.sh test --step preflight --step test
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: gate-test, path: .build/ci-out/, retention-days: 30, if-no-files-found: warn }
+  # The kiln step in N slices (`--shard K/N`, spec/harness.md §2.1). N is
+  # the length of this list, THE constant to retune: every job passes
+  # K/strategy.job-total, so the list and N cannot disagree and the slices
+  # always cover the whole step. bench/ci-shards.toml balances them. The
+  # longest is the slice of slip_digest's inert test
+  # a_rule_that_matches_nothing_changes_nothing, one test of about 18.5
+  # minutes here; the others take about 18 minutes of work each.
+  kiln:
+    name: kiln ${{ matrix.shard }}/${{ strategy.job-total }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 70
+    container:
+      image: buildpack-deps:trixie-scm@sha256:23479f0336f9f8dca3bc45bb0d5ad61c47993892cc31248455e08f43117fb682
+      options: --memory=14g --memory-swap=14g --privileged
+    env:
+      SLIP_CI_REQUIRE_NO_SKIPS: no volume that folds here
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { submodules: true, persist-credentials: false }
+      - uses: ./.github/actions/slip-ci
+      - run: .github/scripts/folding-volume.sh
+      - run: >-
+          .github/scripts/gate-slice.sh kiln-${{ matrix.shard }} --step preflight --step kiln
+          --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gate-kiln-${{ matrix.shard }}
+          path: .build/ci-out/
+          retention-days: 30
+          if-no-files-found: warn
+  transform:
+    name: transform
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    container: *container
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { submodules: true, persist-credentials: false }
+      - uses: ./.github/actions/slip-ci
+      - run: .github/scripts/gate-slice.sh transform --step preflight --step transform
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: gate-transform, path: .build/ci-out/, retention-days: 30, if-no-files-found: warn }
+  release:
+    name: clang-lint, release
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    container: *container
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { submodules: true, persist-credentials: false }
+      - uses: ./.github/actions/slip-ci
+      - run: .github/scripts/gate-slice.sh release --step preflight --step clang-lint --step release
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: gate-release, path: .build/ci-out/, retention-days: 30, if-no-files-found: warn }
+  # Fan-in: passes only if every needed job succeeded. `always()` so a
+  # failed, cancelled or skipped job makes this job FAIL (a skipped
+  # required check would otherwise count as passing).
+  check:
+    needs: [lint, test, kiln, transform, release]
+    if: always()
+    runs-on: ubuntu-24.04-arm
+    # Keep the existing verdict budget and allow both bounded advisory steps.
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    # Its own shell: a workflow-level `defaults` cannot make the verdict's
+    # steps no-ops.
+    defaults:
+      run: { shell: bash }
+    steps:
+      # Checkout makes the timing script available after either verdict fails.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: every job succeeded
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS"
+          python3 -I -c '
+          import json, os, sys
+          needs = json.loads(os.environ["RESULTS"])
+          bad = {k: v["result"] for k, v in needs.items() if v["result"] != "success"}
+          print("needed:", ", ".join(sorted(needs)))
+          if not needs or bad:
+              sys.exit(f"not every job succeeded: {bad}")
+          '
+      # A job's success says only that its steps exited 0. The records say
+      # the gate ran in it and passed: each job's gate-slice.sh writes one
+      # whatever the verdict, and a job whose gate did not run writes none.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { pattern: gate-*, path: .build/records }
+      - name: every slice of the gate ran and passed
+        run: python3 -I .github/scripts/check-records.py .build/records
+      - name: record runner timing
+        id: runner_timing
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/runner-timing.py .build/check-out/runner-timing.json
+      - name: upload runner timing
+        if: ${{ !cancelled() && steps.runner_timing.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: runner-timing
+          path: .build/check-out/runner-timing.json
+          retention-days: 30
+          if-no-files-found: error

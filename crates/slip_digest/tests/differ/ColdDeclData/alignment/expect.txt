@@ -1,0 +1,5 @@
+# pending
+# needs: expr
+# the consteval block's `^^S` is Unsupported("ExprKind/CXXReflectExpr") (WP-214 retired the other blocker named here, meta.h's pattern constructors under kiln/pattern-mem-initializers; until then src/local.rs `a_member_alignment_is_in_the_digest` digests both sides)
+changed S
+changed S::e

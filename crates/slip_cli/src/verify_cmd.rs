@@ -7,7 +7,7 @@
 //! shard is this run's (§7 "This run's shard") and prints what the report
 //! says, nothing more.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -17,11 +17,12 @@ use slip_exec::pool::{self, JobExtra, PoolError};
 use slip_exec::process::ProcSampler;
 use slip_exec::signals;
 use slip_exec::store::{Access, Store};
-use slip_exec::worker::Post;
+use slip_exec::worker::{Post, PostImage};
 use slip_model::declared::Declared;
 use slip_model::formats::content_id;
 use slip_model::owned_lists::ExistingRecord;
 use slip_model::result::RunVerdict;
+use slip_model::text_escape::escape;
 use slip_model::{Digest, Observer, Phase, RunRecord, Shard, Status, json};
 use slip_verify::run::{Header, MapShard, Report};
 
@@ -30,6 +31,26 @@ use crate::commands::{self, Failure, Result};
 use crate::image::Image;
 use crate::ownership_fold::OwnershipFolder;
 use crate::status;
+
+/// Select exact observer IDs for the migration harness, including distinct
+/// configurations of the same source file.
+fn harness_observers(plan: &slip_model::Plan, path: &Path) -> Result<Vec<Observer>> {
+    let text =
+        std::fs::read_to_string(path).map_err(|e| input(format!("{}: {e}", path.display())))?;
+    let mut ids = BTreeSet::new();
+    for line in text.lines() {
+        let id = Digest::from_hex(line)
+            .ok_or_else(|| input("invalid observer id in harness selection"))?;
+        if !ids.insert(id) {
+            return Err(input(format!("duplicate observer {id} in harness selection")));
+        }
+    }
+    let selected: Vec<_> = plan.observers.iter().filter(|o| ids.contains(&o.id)).cloned().collect();
+    if selected.len() != ids.len() {
+        return Err(input("harness selection contains an observer outside the verify plan"));
+    }
+    Ok(selected)
+}
 
 /// `slip verify` (§8.7).
 pub fn main(args: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
@@ -111,7 +132,10 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
 
     let (declared_id, declared) = publish_declared(&store, a.declared.as_deref())?;
 
-    let image = Image::from_args(&a.image).map_err(input)?;
+    let image = match a.overlay {
+        Some(ov_id) => Image::from_post(&store, &PostImage::Overlay(ov_id)).map_err(input)?,
+        None => Image::from_args(&a.image).map_err(input)?,
+    };
 
     let map_run_id = check_map_run(&store, &plan_id)?;
     check_existing_staleness(&store, &declared_id, a.declared.as_deref(), &map_run_id)?;
@@ -126,7 +150,10 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         )));
     }
 
-    let selected = commands::select_for_phase(&plan, &a.run, err);
+    let selected = match &a.harness_selection {
+        Some(path) => harness_observers(&plan, path)?,
+        None => commands::select_for_phase(&plan, &a.run, err),
+    };
     let tokens = commands::token_pool(a.run.jobs);
     let options = commands::pool_options(&a.run, tokens.jobs(), err);
     let mut worker = commands::worker_command(&a.run)?;
@@ -172,6 +199,9 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         run: args::os_bytes(summary.run_path.as_os_str()).into_owned(),
     };
     let mut report = Report::new(header, &declared);
+    if let Some((ov_id, ov)) = image.overlay_of() {
+        report.overlay(ov_id, ov);
+    }
     if a.strict_names {
         // `--strict-names` (`spec/verify.md` §7.1): before the first `add`.
         report.strict_names();
@@ -212,7 +242,29 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
     }
 
     if let Some(path) = &a.report {
-        write_report(path, &report.to_json())?;
+        let mut doc = report.to_json();
+        if a.harness_selection.is_some()
+            && let json::Value::Object(fields) = &mut doc
+        {
+            fields.push((
+                "selected_observers".to_owned(),
+                json::Value::Array(
+                    selected.iter().map(|o| json::Value::Str(o.id.to_string())).collect(),
+                ),
+            ));
+            let accepted = report.accepting_observers();
+            fields.push((
+                "accepting_observers".to_owned(),
+                json::Value::Array(
+                    accepted.iter().map(|id| json::Value::Str(id.to_string())).collect(),
+                ),
+            ));
+            fields.push((
+                "run_wide_failure".to_owned(),
+                json::Value::Bool(report.run_wide_failure()),
+            ));
+        }
+        write_report(path, &doc)?;
     }
 
     print(&report, &summary, &selected, a.report.as_deref(), out, err);
@@ -271,12 +323,7 @@ fn print(
     err: &mut dyn Write,
 ) {
     let _ = out.write_all(report.to_text().as_bytes());
-    let (wall, peak) = commands::wall_and_peak(summary, selected);
-    let _ = writeln!(out, "wall {wall}");
-    if let Some((bytes, main)) = peak {
-        let _ = writeln!(out, "peak_rss {bytes} {}", escape(main));
-    }
-    let _ = writeln!(out, "run {}", escape(&args::os_bytes(summary.run_path.as_os_str())));
+    commands::print_run(summary, selected, out);
     if let Some(path) = path {
         let _ = writeln!(out, "report {}", escape(&args::os_bytes(path.as_os_str())));
     }
@@ -401,38 +448,11 @@ pub(crate) fn beside(path: &Path) -> PathBuf {
     }
 }
 
-/// A path for the text of §7.1: its characters, except that each byte
-/// that is not UTF-8, each byte below 0x20, 0x7f, the backslash and each
-/// byte of a C1 control (U+0080 to U+009F) is `\xNN`. The rule of
-/// `slip_verify::run`'s own lines, for the lines this command adds.
-pub(crate) fn escape(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::new();
-    for chunk in bytes.utf8_chunks() {
-        for c in chunk.valid().chars() {
-            let n = c as u32;
-            if n < 0x20 || n == 0x7f || c == '\\' || (0x80..=0x9f).contains(&n) {
-                let mut buf = [0u8; 4];
-                for b in c.encode_utf8(&mut buf).bytes() {
-                    let _ = write!(out, "\\x{b:02x}");
-                }
-            } else {
-                out.push(c);
-            }
-        }
-        for b in chunk.invalid() {
-            let _ = write!(out, "\\x{b:02x}");
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     //! `spec/verify.md` §7 "This run's shard", which the executable cannot
     //! reach (between the pool's return and the reading of the shards
-    //! nothing else writes to an exclusive store), and the escape of the
-    //! lines this command adds to the text (§7.1).
+    //! nothing else writes to an exclusive store).
 
     use super::*;
     use slip_model::formats::content_id;
@@ -466,10 +486,15 @@ mod tests {
             ownership: None,
             token_use: None,
             watched_rows: None,
+            facts: None,
+            consulted: None,
             relaxed: None,
             owned_lists: None,
             ownership_pending: None,
+            pins: None,
             cmdline_skipped: None,
+            read_only_cuts: None,
+            made_by: None,
         }
         .to_bytes()
     }
@@ -569,15 +594,5 @@ mod tests {
         }
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    // §7.1: the bytes the text escapes.
-    #[test]
-    fn s7_1_escape() {
-        assert_eq!(escape(b"/a/b c.cpp"), "/a/b c.cpp");
-        assert_eq!(escape(b"a\nverdict verified"), "a\\x0averdict verified");
-        assert_eq!(escape(b"a\\b"), "a\\x5cb");
-        assert_eq!(escape(b"\x7f\xff"), "\\x7f\\xff");
-        assert_eq!(escape("\u{85}é".as_bytes()), "\\xc2\\x85é");
     }
 }

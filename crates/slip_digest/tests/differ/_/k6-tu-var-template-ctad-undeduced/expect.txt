@@ -1,0 +1,4 @@
+# WP-218 fix round 1, review SF-1 (ledger row 80); live in WP-233 after
+# Kiln WP-3912 (pin 7445c40de) deduces variable template CTAD specializations.
+added <deduction guide for H2>(int)
+changed use

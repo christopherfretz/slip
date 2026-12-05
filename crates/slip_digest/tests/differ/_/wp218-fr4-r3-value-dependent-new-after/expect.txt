@@ -1,0 +1,9 @@
+# WP-218 fix round 4, SF-1 (re-check d R3, ledger row 81); live in WP-233
+# after Kiln WP-3880 (pin 7445c40de): `use` stays unchanged (deduced at definition).
+# Kiln WP-3933 (`647e2d61f`) noted a spurious `spec-miss` on the
+# value-dependent `new H2(N)`, whose `operator new` is resolved at the
+# definition (`f<1>()` was indeterminate, ledger row 99); Kiln WP-4182 (pin
+# `d3d1d6964`) removed it and row 99 is deleted (WP-231 merge round). clang 19
+# `-ast-dump`: the pattern's `CXXNewExpr` is `H2<int> *` with its `operator
+# new` and `pick` bound, and `f<1>` holds the same on both sides.
+added pick(H2<int> *)

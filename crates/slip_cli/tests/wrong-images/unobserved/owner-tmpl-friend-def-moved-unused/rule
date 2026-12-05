@@ -1,0 +1,3 @@
+relocate legacy => :: acme
+stayer @d1c3a63e023309dc
+stayer legacy::Holder

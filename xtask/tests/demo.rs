@@ -839,10 +839,15 @@ fn shard(observer: Digest, phase: Phase, round: u64, c: Vec<Counter>) -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        facts: None,
+        consulted: None,
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
+        made_by: None,
     }
 }
 
@@ -916,10 +921,7 @@ impl World {
             "mismatch\n  changed f(int) @ lib/a.h:3\n  changed h(long) @ lib/a.h:7\n",
         );
         let fake = FAKE.replace("@DIR@", &f.path("fake").display().to_string());
-        f.write("bin/slip", &fake);
-        std::fs::set_permissions(f.path("bin/slip"), std::fs::Permissions::from_mode(0o755))
-            .unwrap();
-        common::wait_executable(&f.path("bin/slip"));
+        common::write_executable(&f.path("bin/slip"), fake).unwrap();
         let p = plan(&layout.src);
         let plan_id = slip_model::formats::content_id(&p.to_bytes()).unwrap();
         std::fs::create_dir_all(f.path("fake")).unwrap();

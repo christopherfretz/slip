@@ -95,6 +95,8 @@ fn lists_with(
     let query = w.owned_state.query;
     let taints_before = w.taints.len();
     let aborts_before = w.aborts;
+    let cycle_aborts_before = w.cycle_aborts;
+    let node_aborts_before = w.node_aborts;
     let cycles_before = w.owned_state.cycles;
     w.owned_state.query = true;
 
@@ -125,22 +127,9 @@ fn lists_with(
         causes.push(Cause::Unaccounted("owned_lists/ownership-cycle"));
     }
 
-    // WP-106 fix round 4 (the coordinator's ruling on MF): where the walk
-    // refuses every unit of the translation unit for K1
-    // (`walk::refuse_k1_tu`), the owned lists are refused too, for the
-    // same reason: a key formed from a type Kiln K1 misread may not be the
-    // key clang's reading gives.
-    if w.holds_unqual_typeof() {
-        causes.push(crate::walk::K1_TU);
-    }
-    // WP-106 fix round 5 (MF-1): the same for K9, where the walk refuses
-    // every unit of a TU whose type arena holds an address space
-    // (`walk::refuse_k9_tu`).
-    if w.holds_addr_space() {
-        causes.push(crate::walk::K9_TU);
-    }
-
     w.aborts = aborts_before;
+    w.cycle_aborts = cycle_aborts_before;
+    w.node_aborts = node_aborts_before;
     w.owned_state.cycles = cycles_before;
     w.owned_state.query = query;
     w.bytes = bytes;
@@ -190,7 +179,7 @@ fn collect_candidates(
     ns_keys: &mut HashMap<DeclId, Option<Key>>,
     causes: &mut Vec<Cause>,
 ) -> u64 {
-    let mut entities: Vec<(DeclId, KeyRes)> = w.keys.iter().map(|(&e, &r)| (e, r)).collect();
+    let mut entities: Vec<(DeclId, KeyRes)> = w.keys.iter().map(|(&e, &(r, _))| (e, r)).collect();
     entities.sort_by_key(|&(e, _)| e.index());
 
     let mut unkeyed: u64 = 0;
@@ -561,7 +550,7 @@ mod tests {
                 })
                 .expect("owned namespace var");
             let entity = w.entity(var);
-            w.keys.insert(entity, KeyRes::None(None));
+            w.keys.insert(entity, (KeyRes::None(None), 1));
             let (lists, unkeyed, causes) = super::lists(&mut w);
             assert_eq!(
                 unkeyed, 1,
@@ -674,6 +663,7 @@ mod tests {
                     read_only: ReadOnly::files(&ro),
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: crate::Detail::None,
                     names: false,
                     rule_use: false,
@@ -686,6 +676,7 @@ mod tests {
     }
 
     const DEP: &str = "#ifdef Y_H\n#define DEP_SKIP 1\n#endif\n#ifndef DEP_SKIP\n\
+                       #include \"dep/extra.h\"\n\
                        namespace depns { int off(); }\n#endif\nnamespace depns { void take(int); }\n";
     const MAIN: &str = "#define Y_H 1\n#include \"dep/dep.h\"\nnamespace legacy { int f(); }\n";
     const PLAIN: &str = "#include \"dep/dep.h\"\nnamespace legacy { int f(); }\n";
@@ -701,7 +692,7 @@ mod tests {
     /// cause pending under the empty table.
     #[test]
     fn wp180_fr4_inclusion_state_and_pending_causes_mark_the_lists_incomplete() {
-        let files = [("dep/dep.h", DEP), ("main.cpp", PLAIN)];
+        let files = [("dep/extra.h", ""), ("dep/dep.h", DEP), ("main.cpp", PLAIN)];
         let clean = owned_walk(&files, |i| Some(i.clone()));
         assert!(!clean.owned_lists_incomplete(), "{:?}", clean.owned_causes);
         assert!(!clean.owned_lists.is_empty());
@@ -724,7 +715,7 @@ mod tests {
             names(&incomplete)
         );
 
-        let files = [("dep/dep.h", DEP), ("main.cpp", MAIN)];
+        let files = [("dep/extra.h", ""), ("dep/dep.h", DEP), ("main.cpp", MAIN)];
         let pending = owned_walk(&files, |i| Some(i.clone()));
         assert!(
             names(&pending)

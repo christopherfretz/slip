@@ -6,12 +6,13 @@
 
 use crate::Digest;
 use crate::declared::{
-    Declared, ExistingLocal, Token, first_local_not_ascending, first_not_ascending,
+    Declared, ExistingLocal, ExistingOpening, Token, first_local_not_ascending,
+    first_not_ascending, first_opening_not_ascending,
 };
 use crate::json::Value;
 use crate::keys::{
-    DUPLICATE_RULE, KEY_KINDS, KeyKind, NAME_FORMS, Name, OPERATOR_ZERO, Parent, Rule, RuleTable,
-    SAME_PRODUCED_RULE, SortError, TOO_DEEP, UNNAMED_BY_MAX, UNSORTED_RULES,
+    DUPLICATE_RULE, KEY_KINDS, Key, KeyKind, NAME_FORMS, Name, OPERATOR_ZERO, Parent, Rule,
+    RuleTable, SAME_PRODUCED_RULE, SortError, TOO_DEEP, UNNAMED_BY_MAX, UNSORTED_RULES,
 };
 use crate::transform::{Ownership, is_canonical, is_file_path, is_plain};
 use crate::wire::{Decoder, Encoder};
@@ -58,6 +59,18 @@ const FIELDS_V5: [&str; 9] = [
     "existing_local",
     "tokens",
 ];
+const FIELDS_V6: [&str; 10] = [
+    "rules",
+    "changed",
+    "created",
+    "removed",
+    "kept",
+    "files",
+    "existing",
+    "existing_local",
+    "tokens",
+    "existing_openings",
+];
 const RULE_FIELDS: [&str; 6] = ["parent", "kind", "name", "disc", "to_parent", "to_name"];
 const TOKEN_FIELDS: [&str; 5] = ["file", "lo", "hi", "was", "now"];
 
@@ -95,6 +108,10 @@ enum Loc {
     /// `tokens` (version 5).
     Tokens,
     TokenAt(usize),
+    /// `existing_openings` (version 6).
+    ExistingOpenings,
+    ExistingOpeningAt(usize),
+    ExistingOpeningFileAt(usize),
 }
 
 impl Loc {
@@ -116,11 +133,17 @@ impl Loc {
             Loc::ExistingLocalFileAt(i) => format!("{S}.existing_local[{i}].file"),
             Loc::Tokens => format!("{S}.tokens"),
             Loc::TokenAt(i) => format!("{S}.tokens[{i}]"),
+            Loc::ExistingOpenings => format!("{S}.existing_openings"),
+            Loc::ExistingOpeningAt(i) => format!("{S}.existing_openings[{i}]"),
+            Loc::ExistingOpeningFileAt(i) => format!("{S}.existing_openings[{i}].file"),
         }
     }
 }
 
 pub(super) const KEPT_UNSORTED: &str = "kept is not strictly ascending";
+pub(super) const KEPT_REMOVED: &str = "a kept key is also in removed";
+pub(super) const KEPT_PRODUCED: &str = "a kept key is the key a rule produces";
+pub(super) const KEPT_NO_RULE: &str = "kept without a rule";
 pub(super) const OWNED_EMPTY: &str = "owned is empty";
 pub(super) const NOT_CANONICAL: &str = "not a canonical absolute path";
 pub(super) const OWNED_UNSORTED: &str = "owned is not strictly ascending";
@@ -144,6 +167,12 @@ const TOKENS_UNSORTED: &str = "tokens are not strictly ascending";
 const TOKENS_OVERLAP: &str = "two tokens share a byte";
 const V5_NO_TOKEN: &str = "a version 5 container without a token";
 const V4_TOKEN: &str = "a container before version 5 has a token";
+pub(super) const EXISTING_OPENINGS_UNSORTED: &str = "existing_openings is not strictly ascending";
+pub(super) const V6_NO_EXISTING_OPENINGS: &str =
+    "a version 6 container has no existing_openings entry";
+pub(super) const V5_EXISTING_OPENINGS: &str =
+    "a container before version 6 has an existing_openings entry";
+pub(super) const EXISTING_OPENINGS_NO_NS_RULE: &str = "existing_openings without a namespace rule";
 
 fn paths_not_ascending(list: &[Vec<u8>]) -> Option<usize> {
     (1..list.len()).find(|&i| list[i - 1] >= list[i])
@@ -156,8 +185,8 @@ fn paths_not_ascending(list: &[Vec<u8>]) -> Option<usize> {
 /// (WP-144); a rule in a version 1 container; `files` present exactly
 /// when the rules are not empty; `tokens` (rows 7–9, WP-154).
 fn violation(x: &Declared, version: u32) -> Option<(Loc, &'static str)> {
-    if let Some(i) = first_not_ascending(x.kept()) {
-        return Some((Loc::KeptAt(i), KEPT_UNSORTED));
+    if let Some(v) = kept_violation(x) {
+        return Some(v);
     }
     if let Some(o) = x.files()
         && let Some(v) = ownership_violation(o)
@@ -241,11 +270,65 @@ fn violation(x: &Declared, version: u32) -> Option<(Loc, &'static str)> {
             return Some((Loc::TokenAt(i), TOKENS_OVERLAP));
         }
     }
-    if version >= 5 && tokens.is_empty() {
+    if version == 5 && tokens.is_empty() {
         return Some((Loc::Tokens, V5_NO_TOKEN));
     }
     if version < 5 && !tokens.is_empty() {
         return Some((Loc::TokenAt(0), V4_TOKEN));
+    }
+    // Row 10 (WP-223, version 6): `existing_openings`.
+    let openings = x.existing_openings();
+    if let Some(i) = first_opening_not_ascending(openings) {
+        return Some((Loc::ExistingOpeningAt(i), EXISTING_OPENINGS_UNSORTED));
+    }
+    if let Some(i) = openings.iter().position(|e| !is_file_path(&e.file)) {
+        return Some((Loc::ExistingOpeningFileAt(i), NOT_CANONICAL));
+    }
+    if version == 6 && openings.is_empty() {
+        return Some((Loc::ExistingOpenings, V6_NO_EXISTING_OPENINGS));
+    }
+    if version < 6 && !openings.is_empty() {
+        return Some((Loc::ExistingOpeningAt(0), V5_EXISTING_OPENINGS));
+    }
+    if !openings.is_empty() && !x.rules().rules().iter().any(|r| r.kind == KeyKind::Namespace) {
+        return Some((Loc::ExistingOpenings, EXISTING_OPENINGS_NO_NS_RULE));
+    }
+    None
+}
+
+/// Row 3 (`kept` strictly ascending), then row 3a (WP-220 fix round 2,
+/// `spec/verify.md` §2): a kept key says its entity stays, keyed as it
+/// was, so it cannot also be one the post-image may lack (`removed`), nor
+/// the key a rule maps another key onto (the entity a rule moves cannot
+/// stay). At the first kept key that is.
+fn kept_violation(x: &Declared) -> Option<(Loc, &'static str)> {
+    let kept = x.kept();
+    if let Some(i) = first_not_ascending(kept) {
+        return Some((Loc::KeptAt(i), KEPT_UNSORTED));
+    }
+    if kept.is_empty() {
+        return None;
+    }
+    if let Some(i) = kept.iter().position(|k| x.removed().binary_search(k).is_ok()) {
+        return Some((Loc::KeptAt(i), KEPT_REMOVED));
+    }
+    let produced: std::collections::BTreeSet<Digest> = x
+        .rules()
+        .rules()
+        .iter()
+        .map(|r| {
+            Key { kind: r.kind, parent: r.to_parent, name: r.to_name.clone(), disc: r.disc }.id()
+        })
+        .collect();
+    if let Some(i) = kept.iter().position(|k| produced.contains(k)) {
+        return Some((Loc::KeptAt(i), KEPT_PRODUCED));
+    }
+    // With no rule nothing is mapped: every entity keeps its key, the
+    // comparison alone checks it, and the walk counts nothing (no
+    // `rule_use`). A second encoding of the empty claim is refused, as
+    // `existing without a namespace rule` is.
+    if x.rules().rules().is_empty() {
+        return Some((Loc::KeptAt(0), KEPT_NO_RULE));
     }
     None
 }
@@ -277,13 +360,15 @@ fn ownership_violation(o: &Ownership) -> Option<(Loc, &'static str)> {
     None
 }
 
-/// The version a value is written in: 5 exactly when `tokens` is not empty
-/// (WP-154 §5.1), else 4 when `existing` or `existing_local` is not empty
-/// (WP-144), else 3 when its files have a `rebuilt` entry (WP-118 R5.4),
-/// else 2.
+/// The version a value is written in: 6 exactly when `existing_openings` is
+/// not empty (WP-223), else 5 when `tokens` is not empty (WP-154 §5.1),
+/// else 4 when `existing` or `existing_local` is not empty (WP-144), else 3
+/// when its files have a `rebuilt` entry (WP-118 R5.4), else 2.
 pub(super) fn version_of(x: &Declared) -> u32 {
-    if !x.tokens().is_empty() {
+    if !x.existing_openings().is_empty() {
         Declared::VERSION
+    } else if !x.tokens().is_empty() {
+        5
     } else if !x.existing().is_empty() || !x.existing_local().is_empty() {
         4
     } else if x.files().is_some_and(|o| !o.rebuilt.is_empty()) {
@@ -367,6 +452,12 @@ pub(super) fn encode_as(x: &Declared, extras: &[Extra<'_>], version: u32) -> Vec
             e.bytes(&t.file).uv(t.lo).uv(t.hi).bytes(&t.was).bytes(&t.now);
         }
     }
+    if version >= 6 {
+        e.count(x.existing_openings().len());
+        for entry in x.existing_openings() {
+            e.digest(&entry.key).bytes(&entry.file);
+        }
+    }
     seal(Declared::KIND, version, &[(DECLARED, e.as_bytes())], extras)
 }
 
@@ -389,7 +480,12 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Declared, Vec<Extra<'_>>
     let changed = dec_list(&mut d, Some(a0), Decoder::digest)?;
     let created = dec_list(&mut d, Some(a1), Decoder::digest)?;
     let removed = dec_list(&mut d, Some(a2), Decoder::digest)?;
-    let mut o = Offsets { files: opened.end, tokens: opened.end, ..Offsets::default() };
+    let mut o = Offsets {
+        files: opened.end,
+        tokens: opened.end,
+        existing_openings: opened.end,
+        ..Offsets::default()
+    };
     let (kept, files) = if opened.version >= 2 {
         let kept = dec_list(&mut d, Some(&mut o.kept_at), Decoder::digest)?;
         o.files = d.offset();
@@ -437,6 +533,17 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Declared, Vec<Extra<'_>>
     } else {
         Vec::new()
     };
+    let existing_openings = if opened.version >= 6 {
+        o.existing_openings = d.offset();
+        dec_list(&mut d, Some(&mut o.existing_opening_at), |d| {
+            let key = d.digest()?;
+            o.existing_opening_file_at.push(d.offset());
+            let file = d.bytes()?.to_vec();
+            Ok(ExistingOpening { key, file })
+        })?
+    } else {
+        Vec::new()
+    };
     d.finish()?;
 
     let rules =
@@ -454,6 +561,7 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Declared, Vec<Extra<'_>>
         existing,
         existing_local,
         tokens,
+        existing_openings,
     );
     if let Some((l, what)) = violation(&x, opened.version) {
         return Err(malformed(o.of(l), what));
@@ -479,6 +587,9 @@ struct Offsets {
     existing_local_file_at: Vec<usize>,
     tokens: usize,
     token_at: Vec<usize>,
+    existing_openings: usize,
+    existing_opening_at: Vec<usize>,
+    existing_opening_file_at: Vec<usize>,
 }
 
 impl Offsets {
@@ -499,6 +610,9 @@ impl Offsets {
             Loc::ExistingLocalFileAt(i) => self.existing_local_file_at[i],
             Loc::Tokens => self.tokens,
             Loc::TokenAt(i) => self.token_at[i],
+            Loc::ExistingOpenings => self.existing_openings,
+            Loc::ExistingOpeningAt(i) => self.existing_opening_at[i],
+            Loc::ExistingOpeningFileAt(i) => self.existing_opening_file_at[i],
         }
     }
 }
@@ -733,8 +847,24 @@ pub(super) fn render_as(x: &Declared, extras: &[Extra<'_>], version: u32) -> Val
         if version >= 5 {
             declared.push(("tokens", Value::Array(x.tokens().iter().map(json_token).collect())));
         }
+        if version >= 6 {
+            declared.push((
+                "existing_openings",
+                Value::Array(
+                    x.existing_openings()
+                        .iter()
+                        .map(|e| {
+                            object(vec![
+                                ("key", json_digest(&e.key)),
+                                ("file", json_bytes(&e.file)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ));
+        }
     }
-    render_container(Declared::KIND, version, vec![("declared", object(declared))], extras)
+    render_container(Declared::KIND, version, &NAMES, vec![("declared", object(declared))], extras)
 }
 
 /// The declared changes and the unknown ignorable sections of a JSON
@@ -754,7 +884,30 @@ pub(super) fn read_versioned(v: &Value) -> JResult<(Declared, OwnedExtras, u32)>
     let root = At::Root;
     let sections = root.key("sections");
     let at = sections.key("declared");
-    let (rules, changed, created, removed, v2, v4, v5_tokens) = if s.version >= 5 {
+    let (rules, changed, created, removed, v2, v4, v5_tokens, v6_openings) = if s.version >= 6 {
+        let [
+            rules,
+            changed,
+            created,
+            removed,
+            kept,
+            files,
+            existing,
+            existing_local,
+            tokens,
+            existing_openings,
+        ] = read_record(section, &at, FIELDS_V6)?;
+        (
+            rules,
+            changed,
+            created,
+            removed,
+            Some((kept, files)),
+            Some((existing, existing_local)),
+            Some(tokens),
+            Some(existing_openings),
+        )
+    } else if s.version >= 5 {
         let [rules, changed, created, removed, kept, files, existing, existing_local, tokens] =
             read_record(section, &at, FIELDS_V5)?;
         (
@@ -765,6 +918,7 @@ pub(super) fn read_versioned(v: &Value) -> JResult<(Declared, OwnedExtras, u32)>
             Some((kept, files)),
             Some((existing, existing_local)),
             Some(tokens),
+            None,
         )
     } else if s.version >= 4 {
         let [rules, changed, created, removed, kept, files, existing, existing_local] =
@@ -777,13 +931,14 @@ pub(super) fn read_versioned(v: &Value) -> JResult<(Declared, OwnedExtras, u32)>
             Some((kept, files)),
             Some((existing, existing_local)),
             None,
+            None,
         )
     } else if s.version >= 2 {
         let [rules, changed, created, removed, kept, files] = read_record(section, &at, FIELDS_V2)?;
-        (rules, changed, created, removed, Some((kept, files)), None, None)
+        (rules, changed, created, removed, Some((kept, files)), None, None, None)
     } else {
         let [rules, changed, created, removed] = read_record(section, &at, FIELDS)?;
-        (rules, changed, created, removed, None, None, None)
+        (rules, changed, created, removed, None, None, None, None)
     };
     let rules_at = at.key("rules");
     let rules = read_list(rules, &rules_at, read_rule)?;
@@ -834,6 +989,16 @@ pub(super) fn read_versioned(v: &Value) -> JResult<(Declared, OwnedExtras, u32)>
         None => Vec::new(),
         Some(t) => read_list(t, &at.key("tokens"), read_token)?,
     };
+    let existing_openings = match v6_openings {
+        None => Vec::new(),
+        Some(o) => read_list(o, &at.key("existing_openings"), |v, at| {
+            let [key, file] = read_record(v, at, ["key", "file"])?;
+            Ok(ExistingOpening {
+                key: read_digest(key, &at.key("key"))?,
+                file: read_bytes(file, &at.key("file"))?,
+            })
+        })?,
+    };
 
     let rules =
         RuleTable::from_sorted(rules).map_err(|(i, e)| rules_at.index(i).error(sort_what(e)))?;
@@ -849,6 +1014,7 @@ pub(super) fn read_versioned(v: &Value) -> JResult<(Declared, OwnedExtras, u32)>
         existing,
         existing_local,
         tokens,
+        existing_openings,
     );
     if let Some((l, what)) = violation(&x, s.version) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
@@ -939,6 +1105,62 @@ mod tests {
             assert_eq!(
                 violation(&x, v).map(|(l, m)| (l.path(), m)),
                 Some(("sections.declared.tokens[0]".into(), V4_TOKEN)),
+                "v{v}"
+            );
+        }
+    }
+
+    #[test]
+    fn violation_refuses_existing_openings_before_v6() {
+        let r = Rule {
+            parent: Parent::Root,
+            kind: KeyKind::Namespace,
+            name: Name::Identifier(b"acme".to_vec()),
+            disc: None,
+            to_parent: Parent::Root,
+            to_name: Name::Identifier(b"legacy".to_vec()),
+        };
+        let o2 = Ownership { owned: vec![b"/src".to_vec()], readonly: vec![], rebuilt: vec![] };
+        let o3 = Ownership {
+            owned: vec![b"/src".to_vec()],
+            readonly: vec![],
+            rebuilt: vec![b"/src/gen".to_vec()],
+        };
+        let open = vec![ExistingOpening { key: Digest([1; 32]), file: b"/src/a.cpp".to_vec() }];
+        let tok = Token {
+            file: b"/src/a.h".to_vec(),
+            lo: 0,
+            hi: 1,
+            was: b"f".to_vec(),
+            now: b"h".to_vec(),
+        };
+        let x2 = Declared::new(vec![r.clone()], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(o2.clone()))
+            .with_existing_openings(open.clone())
+            .unwrap();
+        let x3 = Declared::new(vec![r.clone()], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(o3))
+            .with_existing_openings(open.clone())
+            .unwrap();
+        let x4 = Declared::new(vec![r.clone()], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(o2.clone()))
+            .with_existing(vec![Digest([2; 32])], vec![])
+            .unwrap()
+            .with_existing_openings(open.clone())
+            .unwrap();
+        let x5 = Declared::new(vec![r], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(o2))
+            .with_tokens(vec![tok])
+            .with_existing_openings(open)
+            .unwrap();
+        for (v, x) in [(2u32, x2), (3, x3), (4, x4), (5, x5)] {
+            assert_eq!(
+                violation(&x, v).map(|(l, m)| (l.path(), m)),
+                Some(("sections.declared.existing_openings[0]".into(), V5_EXISTING_OPENINGS)),
                 "v{v}"
             );
         }

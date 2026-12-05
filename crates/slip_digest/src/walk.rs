@@ -1,7 +1,9 @@
 //! `Walk`, the context of one walk, and `run`, which drives it.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
+use std::sync::Arc;
 
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::RawId;
@@ -47,18 +49,27 @@ pub(crate) const NODE_LIMIT: u32 = 10_000;
 /// checks.
 pub const STACK_SIZE: usize = 64 << 20;
 
+/// Fast hash map / set keyed by AST ids and integer words (`NodeHasher`,
+/// WP-210): replaces `RandomState` `SipHash` on internal lookup-only memos.
+pub(crate) type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<NodeHasher>>;
+pub(crate) type FastSet<K> = HashSet<K, BuildHasherDefault<NodeHasher>>;
+
 /// The state of the unit being written (`spec/digest.md` §4.3).
 #[derive(Debug, Default)]
 pub(crate) struct UnitState {
     /// Ordinals of the parameters, variables, bindings and labels met.
-    pub locals: HashMap<DeclId, u64>,
+    pub locals: FastMap<DeclId, u64>,
     pub next_local: u64,
     /// Bumped whenever a stream writes a reference to a local entity of
     /// this unit: a type digest that did is memoised for this unit only
     /// (§4.2).
     pub local_uses: u64,
-    /// Type digests that hold a reference to a local entity of this unit.
-    pub types: HashMap<u64, TypeRef>,
+    /// Type digests that hold a reference to a local entity of this unit,
+    /// paired with their intrinsic `DEPTH_LIMIT` height (WP-208).
+    pub types: FastMap<u64, (TypeRef, u32)>,
+    /// Depth-aborted type digests that referenced a local entity of this unit,
+    /// keyed by `(raw, no_exc, entry_depth)` (WP-208 FR1).
+    pub abort_types: FastMap<(u32, bool, u32), (TypeRef, crate::pure::Filter)>,
     /// The expression walk's state.
     pub expr: ExprState,
     /// The left-out facts of the unit's own spellings, in walk order
@@ -89,6 +100,14 @@ pub(crate) struct UnitState {
     /// Per-unit relaxed splice recorder (`relax.rs`, WP-187); `None` unless
     /// `Walk::relax` is active and a unit's own stream is being written.
     pub relax: Option<crate::relax::UnitRelax>,
+    /// S6 exclusion counters (`m4-trusted-base-gaps.md` §3.1, WP-189):
+    /// non-zero inside a lambda's `requires`-clause.
+    pub s6_lambda_requires: u32,
+    /// Non-zero inside a generic lambda's body.
+    pub s6_generic_lambda_body: u32,
+    /// Non-zero inside an unevaluated operand (`sizeof`, `alignof`, `noexcept`,
+    /// `typeid(expr)`, `requires`-expression, `decltype`, `typeof(expr)`).
+    pub s6_unevaluated: u32,
 }
 
 /// The state of the expression walk in a unit (`expr.rs`): put aside with
@@ -100,7 +119,7 @@ pub(crate) struct UnitState {
 pub(crate) struct ExprState {
     /// The number of each opaque value's source, in the order the walk
     /// numbers it (digest-kinds §7, "Opaque values"), and the next number.
-    pub opaques: HashMap<slip_kiln::kiln::ast::ExprId, u64>,
+    pub opaques: FastMap<slip_kiln::kiln::ast::ExprId, u64>,
     pub next_opaque: u64,
     /// How many instantiation-dependent expressions enclose the node the
     /// expression walk is writing, itself included
@@ -152,6 +171,23 @@ impl NodeMemo {
         self.current.is_none() && self.others.is_empty()
     }
 
+    fn clear_for_pool(&mut self) {
+        let NodeMemo { current, maps, others } = self;
+        *current = None;
+        if others.capacity() > 16 {
+            *others = HashMap::default();
+        } else {
+            others.clear();
+        }
+        for m in maps {
+            if m.capacity() > 256 {
+                *m = HashMap::default();
+            } else {
+                m.clear();
+            }
+        }
+    }
+
     /// The maps of stream `id`, made the current ones.
     fn maps(&mut self, id: u64) -> &mut StateMaps {
         if self.current != Some(id) {
@@ -184,14 +220,116 @@ impl Hasher for NodeHasher {
         }
     }
 
+    fn write_u8(&mut self, v: u8) {
+        self.write_u64(u64::from(v));
+    }
+
     fn write_u32(&mut self, v: u32) {
         self.write_u64(u64::from(v));
+    }
+
+    fn write_usize(&mut self, v: usize) {
+        self.write_u64(v as u64);
     }
 
     fn write_u64(&mut self, v: u64) {
         self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
     }
 }
+
+impl UnitState {
+    /// Resets every field for reuse in [`Walk::unit_pool`] (WP-210), so a
+    /// pooled state is a fresh [`UnitState::default`] but for capacity. The
+    /// destructuring names every field: a field added to the struct fails
+    /// to compile here until its reset is written (WP-210 fix round 2: main
+    /// added `has_templated_stream` and the pool did not reset it).
+    /// [`Walk::restore_unit`] checks the result against a fresh state in
+    /// debug builds.
+    fn clear_for_pool(&mut self) {
+        let UnitState {
+            locals,
+            next_local,
+            local_uses,
+            types,
+            abort_types,
+            expr,
+            facts,
+            facts_due,
+            roots,
+            definition,
+            emits,
+            local,
+            has_templated_stream,
+            operands,
+            relax,
+            s6_lambda_requires,
+            s6_generic_lambda_body,
+            s6_unevaluated,
+        } = self;
+        if locals.capacity() > 256 {
+            *locals = FastMap::default();
+        } else {
+            locals.clear();
+        }
+        *next_local = 0;
+        *local_uses = 0;
+        if types.capacity() > 256 {
+            *types = FastMap::default();
+        } else {
+            types.clear();
+        }
+        if abort_types.capacity() > 256 {
+            *abort_types = FastMap::default();
+        } else {
+            abort_types.clear();
+        }
+        let ExprState { opaques, next_opaque, dependent, imms, profile, nodes } = expr;
+        if opaques.capacity() > 64 {
+            *opaques = FastMap::default();
+        } else {
+            opaques.clear();
+        }
+        *next_opaque = 0;
+        *dependent = 0;
+        *imms = None;
+        *profile = None;
+        nodes.clear_for_pool();
+        if facts.capacity() > 64 {
+            *facts = Vec::new();
+        } else {
+            facts.clear();
+        }
+        *facts_due = false;
+        *roots = 0;
+        *definition = false;
+        if emits.capacity() > 64 {
+            *emits = Vec::new();
+        } else {
+            emits.clear();
+        }
+        local.clear_for_pool();
+        *has_templated_stream = false;
+        operands.clear_for_pool();
+        *relax = None;
+        // WP-189's G-pat state (S6 exclusions).
+        *s6_lambda_requires = 0;
+        *s6_generic_lambda_body = 0;
+        *s6_unevaluated = 0;
+    }
+}
+
+/// Bitmask flags on [`Walk::expr_flags`] (1 byte per `ExprId`, WP-210):
+/// lets the expression walk and operand scanner skip empty `ColdMap`
+/// lookups in O(1).
+pub(crate) const EXPR_COLD: u8 = 1;
+pub(crate) const EXPR_TEMPL: u8 = 2;
+pub(crate) const EXPR_OP_SIDE: u8 = 4;
+
+/// Bitmask flags on [`Walk::decl_flags`] (1 byte per `DeclId`, WP-210):
+/// lets `decl_scope::cold` and `templ::decl_maps` skip empty `ColdMap`
+/// lookups in O(1).
+pub(crate) const DECL_TEMPL_MAPS: u8 = 1;
+pub(crate) const DECL_COLD: u8 = 2;
 
 /// The bits of a memo's state index (`Walk::back_ref`).
 const KEY_STMT: usize = 1;
@@ -208,6 +346,19 @@ impl ExprState {
             && self.profile.is_none()
             && self.nodes.is_empty()
     }
+}
+
+/// Debug builds: the state of the fast-path checks (WP-210 fix round 2).
+#[cfg(debug_assertions)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DebugChecks {
+    /// Set while `operands::check_clean_hit` scans a type afresh, so
+    /// `op_clean_types` is neither read nor filled (SF-B).
+    pub cache_off: bool,
+    /// Set once `<order>`'s operand unit is finished and the ledger, the
+    /// clean-type cache and the presence masks are released (`run_decided`
+    /// without `keep_ledger`): nothing may build them again (SF-E).
+    pub released: bool,
 }
 
 /// The context of one walk: the memo, the key table, the worklist and the
@@ -228,6 +379,9 @@ pub(crate) struct Walk<'a> {
     /// Local entities already in the target namespace (`spec/verify.md`
     /// §2.1, WP-144).
     pub existing_local: &'a [slip_model::declared::ExistingLocal],
+    /// Pre-existing owned namespace openings (`spec/verify.md` §2.1, WP-223):
+    /// presence-only (`stays`/`holds[0]`, never `listed`).
+    pub existing_openings: &'a [slip_model::declared::ExistingOpening],
     /// Ownership of entities and namespace views (`owned.rs`).
     pub owned_state: crate::owned::OwnedState,
     /// State for `existing` / `existing_local` (`owned.rs`, WP-144).
@@ -236,33 +390,60 @@ pub(crate) struct Walk<'a> {
     /// namespaces are written by their dependency-view key without R1, R2,
     /// or `ns_table`, using the separate probe memos.
     pub probe: u32,
+    /// Memoised computations open (`pure::Walk::pure_start`).
+    pub(crate) pure_open: u32,
     /// Separate memos swapped into `Walk` while `probe > 0`.
     pub probe_memos: ProbeMemos,
     /// References to namespaces under rules (`ns_refs.rs`, WP-141).
     pub ns_refs: crate::ns_refs::NsRefState,
-    /// Type digests by the raw canonical `QualType`.
-    pub type_memo: HashMap<u32, TypeRef>,
+    /// Type digests by the raw canonical `QualType`, paired with intrinsic
+    /// `DEPTH_LIMIT` height (WP-208).
+    pub type_memo: FastMap<u32, (TypeRef, u32)>,
     /// Digests of function types written without their exception
-    /// specification (`DeclNode` `ty-type`), by raw canonical `QualType`.
-    pub type_memo_no_exc: HashMap<u32, TypeRef>,
+    /// specification (`DeclNode` `ty-type`), by raw canonical `QualType`,
+    /// paired with intrinsic `DEPTH_LIMIT` height (WP-208).
+    pub type_memo_no_exc: FastMap<u32, (TypeRef, u32)>,
     /// The typedefs carrying an alignment that layout reads through a
     /// sugared type (digest-kinds §4.2 rule 9), by raw `QualType`;
     /// `None` past the bound of the walk.
-    pub aligned_sugar: HashMap<u32, Option<Box<[DeclId]>>>,
-    /// Keys by entity (its first declaration).
-    pub keys: HashMap<DeclId, KeyRes>,
+    pub aligned_sugar: FastMap<u32, Option<Box<[DeclId]>>>,
+    /// Keys by entity (its first declaration), paired with intrinsic
+    /// `DEPTH_LIMIT` height (WP-208).
+    pub keys: FastMap<DeclId, (KeyRes, u32)>,
+    /// Per-walk depth-aborted keys and namespace views, keyed by
+    /// `(entity, view, entry_depth)` (WP-208 FR1). Filled only on pure
+    /// `DEPTH_LIMIT` aborts (`cycle_aborts`, `node_aborts`, and `self_rooted`
+    /// unchanged); swapped with [`ProbeMemos`] in probe mode.
+    pub key_abort_memo: FastMap<(DeclId, Option<bool>, u32), (KeyRes, crate::pure::Filter)>,
+    /// Namespaces whose key computation in `view` already hit `TOO_DEEP` from
+    /// `self.depth == 0` (intrinsic parent-chain height > `DEPTH_LIMIT`):
+    /// every subsequent lookup at any depth returns `KeyRes::None(Some(TOO_DEEP))`
+    /// in O(1) time and O(1) stack without altering `Walk::keys` (WP-208).
+    /// Keyed by `(entity, view)` and swapped with [`ProbeMemos`] (WP-208 FR1).
+    pub depth_aborted_ns: FastMap<(DeclId, Option<bool>), crate::pure::Filter>,
     /// Entities whose key is being computed: a cycle is `Unaccounted`.
-    pub keys_in_progress: HashSet<DeclId>,
-    /// The unit digests of content-keyed entities, needed by their keys.
-    pub content: HashMap<DeclId, Hashed>,
-    pub content_in_progress: HashSet<DeclId>,
+    pub keys_in_progress: crate::pure::InProgress,
+    /// The unit digests of content-keyed entities, needed by their keys,
+    /// paired with intrinsic `DEPTH_LIMIT` height (WP-208).
+    pub content: FastMap<DeclId, (Hashed, u32)>,
+    /// Per-walk depth-aborted content digests, keyed by `(entity, entry_depth)`
+    /// (WP-208 FR1). Swapped with [`ProbeMemos`].
+    pub content_abort_memo: FastMap<(DeclId, u32), (Hashed, crate::pure::Filter)>,
+    pub content_in_progress: crate::pure::InProgress,
     /// Content digests of the constants a pointer names (`PtrBase::Const`),
-    /// by `ConstValueId` index (`value::const_digest`).
-    pub const_memo: HashMap<u32, Hashed>,
+    /// by `ConstValueId` index (`value::const_digest`), paired with intrinsic
+    /// `DEPTH_LIMIT` height (WP-208).
+    pub const_memo: FastMap<u32, (Hashed, u32)>,
+    /// Per-walk depth-aborted constant digests (`by_value == 0`), keyed by
+    /// `(const_id, entry_depth)` and paired with their names digest (WP-208 FR1).
+    pub const_abort_memo: FastMap<(u32, u32), (Hashed, Option<Digest>, crate::pure::Filter)>,
+    /// Per-walk depth-aborted constant digests (`by_value > 0`), keyed by
+    /// `(const_id, entry_depth)` (WP-208 FR1).
+    pub const_abort_memo_by_value: FastMap<(u32, u32), (Hashed, crate::pure::Filter)>,
     /// The scopes whose unnamed types and fields have been numbered
     /// (`spec/digest.md` §3.3), and each one's ordinal.
-    pub ordinal_scopes: HashSet<DeclId>,
-    pub ordinal_of: HashMap<DeclId, u64>,
+    pub ordinal_scopes: FastSet<DeclId>,
+    pub ordinal_of: FastMap<DeclId, u64>,
     /// Declarations of a kind with no key kind, with the entity around
     /// them (`None`: the top level) and their cause (`units::apply_taints`).
     pub taints: Vec<(Option<DeclId>, Cause)>,
@@ -282,7 +463,7 @@ pub(crate) struct Walk<'a> {
     #[cfg(test)]
     pub(crate) late_test: late_tests::State,
     /// Entities queued as units.
-    pub queued: HashSet<DeclId>,
+    pub queued: FastSet<DeclId>,
     /// The worklist, in the order units are written.
     pub queue: Vec<(DeclId, UnitClass)>,
     pub unit: UnitState,
@@ -305,6 +486,9 @@ pub(crate) struct Walk<'a> {
     /// expression walk does (`operands::mark`).
     pub head_claims: bool,
     pub depth: u32,
+    /// Deepest `depth` reached (including through warm memo hits) since the
+    /// enclosing memoised computation called [`Walk::start_height`] (WP-208).
+    pub max_depth: u32,
     /// The levels of statement and expression recursion entered
     /// ([`Walk::enter_node`]).
     pub node_depth: u32,
@@ -313,42 +497,34 @@ pub(crate) struct Walk<'a> {
     /// result computed below such a hit (its cause depends on the path
     /// that reached it).
     pub aborts: u64,
+    /// Subset of [`Walk::aborts`] caused by cycles (`KEY_CYCLE`,
+    /// `CONTENT_CYCLE`, or `listed`/`existing` in-progress cycles): used so
+    /// per-walk depth abort memos only cache pure `DEPTH_LIMIT` aborts
+    /// (WP-208 FR1).
+    pub cycle_aborts: u64,
+    /// Subset of [`Walk::aborts`] caused by [`NODE_LIMIT`] in
+    /// [`Walk::enter_node`]: excluded from depth-only abort memos (WP-208 FR1).
+    pub node_aborts: u64,
     /// How many facts a profile walk left out that its spelling holds
     /// (`expr_profile.rs`): a type digest whose stream raised it is
     /// marked (`TypeRef::spelling`).
     pub left_out: u64,
     /// How many `type_digest` calls are under way.
     pub type_nesting: u32,
-    /// Type digests computed below a depth-limit hit or a cycle, by raw
-    /// canonical `QualType` and whether the exception specification was
-    /// left out, with whether they used a local entity: kept only for the
-    /// outermost `type_digest` call (their cause depends on the path that
-    /// reached them, which within one call is the same), so a type met
-    /// again at the limit is not walked again (WP-036, F4).
-    pub abort_memo: HashMap<(u32, bool), (TypeRef, bool)>,
+    /// Per-walk depth-aborted non-local type digests, keyed by `(raw, no_exc,
+    /// entry_depth)` (WP-036 F4; per-walk and swapped with [`ProbeMemos`] in
+    /// WP-208 FR1). Not discarded at key boundaries or when `type_nesting == 0`,
+    /// preventing exponential re-walks on shared DAGs past `DEPTH_LIMIT`.
+    pub abort_memo: FastMap<(u32, bool, u32), (TypeRef, crate::pure::Filter)>,
     /// `digest.bytes` (`spec/digest.md` §12).
     pub bytes: u64,
     /// Whether the own spelling of a typedef-name holds a left-out fact
     /// (`own_spelling.rs`), by its first declaration.
-    pub alias_due: HashMap<DeclId, bool>,
+    pub alias_due: FastMap<DeclId, bool>,
     /// How many profiles the unit writes straight into its stream are
     /// being walked (`expr_dep::profile_expr`): their facts are read by
     /// that site, not by `absorb_type` for the types inside them.
     pub spelling_off: u32,
-    /// The memo of the lost-sugar scan (`types::sugar_of`, WP-106 fix
-    /// round 3): a pure function of the AST, so independent of the order
-    /// in which units ask. A cell: the expression kinds read it through
-    /// `&Walk`, and the scan calls nothing of the walk's.
-    pub sugar_memo: std::cell::RefCell<crate::types::SugarMemo>,
-    /// Whether the type arena holds a `__typeof_unqual__` the lost-sugar
-    /// scan does not prove harmless and an `_Atomic` or address-space type
-    /// (`types::arena_holds_unqual_typeof`, WP-106 fix round 3, MF2), the
-    /// gate of [`refuse_k1_tu`] (fix round 4, MF), computed once.
-    pub unqual_typeof: std::cell::OnceCell<bool>,
-    /// Whether the type arena holds an address-space type
-    /// (`types::arena_holds_addr_space`, WP-106 fix round 5, MF-1), the
-    /// gate of [`refuse_k9_tu`], computed once.
-    pub addr_space: std::cell::OnceCell<bool>,
     /// Numberings of owners and the numbering mode (`local.rs`).
     pub local: crate::local::LocalState,
     /// The temporaries each variable extends, by its first declaration,
@@ -361,7 +537,7 @@ pub(crate) struct Walk<'a> {
     /// What [`UnitState::emits`] held for each content-keyed entity's
     /// stream (`Walk::content_hash`, memoised), read when its unit is
     /// written.
-    pub content_emits: HashMap<DeclId, Vec<DeclId>>,
+    pub content_emits: FastMap<DeclId, Vec<DeclId>>,
     /// Content-keyed entities whose stream entered a templated local context
     /// (`UnitState::has_templated_stream`, memoised for `units::write`).
     pub content_templated: HashSet<DeclId>,
@@ -376,13 +552,13 @@ pub(crate) struct Walk<'a> {
     /// arguments and default member initialisers (`Walk::hold_body`,
     /// `Walk::hold_expr`): what `demand::unheld` checks Kiln's
     /// instantiations against (WP-158).
-    pub held_bodies: HashSet<slip_kiln::kiln::ast::StmtId>,
-    pub held_exprs: HashSet<slip_kiln::kiln::ast::ExprId>,
+    pub held_bodies: FastSet<slip_kiln::kiln::ast::StmtId>,
+    pub held_exprs: FastSet<slip_kiln::kiln::ast::ExprId>,
     /// The local types a unit's stream met and could not number, so wrote
     /// as indeterminate without their members (`local::local_type`): what
     /// they enclose is in that unit, which is unequal to everything
     /// (`Walk::hold_type`, `demand::unheld`).
-    pub held_types: HashSet<DeclId>,
+    pub held_types: FastSet<DeclId>,
     /// What the unit being written would hold (`Walk::hold_begin`): put
     /// into the held sets only if the unit is kept (`Walk::hold_end`), so
     /// a stream written and dropped (a second walk, a mark, a trace)
@@ -413,10 +589,10 @@ pub(crate) struct Walk<'a> {
     /// What each default expression reaches (digest §9 "Defaults at a
     /// use"), by the default's `ExprId`: it does not depend on the use,
     /// so each default is walked once (`expr_misc::reach_default`).
-    pub default_reach: HashMap<slip_kiln::kiln::ast::ExprId, crate::expr_misc::Reached>,
+    pub default_reach: FastMap<slip_kiln::kiln::ast::ExprId, crate::expr_misc::Reached>,
     /// [`Walk::const_memo`] for the content digests computed with
-    /// [`Walk::by_value`] above 0.
-    pub const_memo_by_value: HashMap<u32, Hashed>,
+    /// [`Walk::by_value`] above 0, paired with intrinsic `DEPTH_LIMIT` height.
+    pub const_memo_by_value: FastMap<u32, (Hashed, u32)>,
     /// How each rule was used (`rule_use.rs`): `None` unless asked for
     /// under a table that is not empty.
     pub rule_use: Option<crate::rule_use::Counting>,
@@ -428,7 +604,7 @@ pub(crate) struct Walk<'a> {
     /// `ConstValueId` index, for the content digests of
     /// [`Walk::const_memo`] (computed with [`Walk::by_value`] at 0); a
     /// constant with no entry has none (`value::const_names`).
-    pub const_names: HashMap<u32, Digest>,
+    pub const_names: FastMap<u32, Digest>,
     /// The reach record (`reach.rs`, WP-122): one bit per `Ast::exprs` node
     /// written or read by the walk. `None` unless asked for, so the ordinary
     /// walk allocates nothing and does not touch it.
@@ -448,17 +624,277 @@ pub(crate) struct Walk<'a> {
     pub part_operands: Vec<Written>,
     /// The operand unit of each content-keyed entity's stream
     /// (`Walk::content_hash`), read when its unit is written.
-    pub content_operands: HashMap<DeclId, Option<Hashed>>,
+    pub content_operands: FastMap<DeclId, Option<Hashed>>,
     /// The ledger of written names (`operands::ledger`, WP-156 fix round
     /// 3), built once.
     pub ledger: Option<crate::operands::ledger::Ledger>,
     /// `<order>`'s site-9 entries (`operands::order_names`): their count
     /// and stream, written by `operands::order`.
     pub order_names: Option<crate::operands::Names>,
+    /// Per-`TypeId` scan cache for `operands::scan` and `operands::function_type`
+    /// (WP-210): bit flags `SCAN_CLEAN | SCAN_DIRTY | FN_CLEAN | FN_DIRTY`.
+    pub op_clean_types: Vec<u8>,
+    /// Set by `operands::scan` / `args` / `scan_nns` when `MAX_DEPTH` is hit
+    /// so a truncated scan is never cached as clean.
+    pub op_scan_limited: bool,
+    /// Debug builds: the state of the fast-path checks (WP-210 fix
+    /// round 2).
+    #[cfg(debug_assertions)]
+    pub checks: DebugChecks,
+    /// Interned subject paths per `FileId` (`Walk::cached_file_path`;
+    /// WP-210): avoids calling `subject_path` and cloning `Vec<u8>` on
+    /// every written unit.
+    file_cache: RefCell<FastMap<slip_kiln::kiln::source::FileId, Arc<[u8]>>>,
+    /// Scratch encoder reused across [`Walk::key_id`] calls (WP-210).
+    key_enc: Encoder,
+    /// Per-`ExprId` presence flags for `ColdExprData` and `TemplateTables`
+    /// expression maps (`EXPR_COLD | EXPR_TEMPL | EXPR_OP_SIDE`; WP-210).
+    pub expr_flags: Vec<u8>,
+    /// Per-`DeclId` presence flags for `TemplateTables` and `ColdDeclData`
+    /// maps (`DECL_TEMPL_MAPS | DECL_COLD`; WP-210).
+    pub decl_flags: Vec<u8>,
+    /// Per-`DeclId` memoised [`crate::units::unit_class`] (`0 = unknown`,
+    /// `1 = None`, `2 = Declared`, `3 = Derived`, `4 = OnDemand`; WP-210).
+    pub unit_class_cache: Vec<u8>,
+    /// Small pool of cleared [`UnitState`]s reused across units to avoid
+    /// allocating/freeing `NodeMemo` + `locals` + `marks` per unit (WP-210).
+    unit_pool: Vec<UnitState>,
     /// Relaxed-pair configuration and walk counters (`relax.rs`, WP-187).
     pub relax: Option<crate::relax::RelaxState<'a>>,
     /// Memoised relaxed drafts of content-keyed entities (`Walk::content_hash`).
-    pub content_relaxed: HashMap<DeclId, crate::relax::RelaxedDraft>,
+    pub content_relaxed: FastMap<DeclId, crate::relax::UnitRelaxOut>,
+    /// Deterministic work-step counter (key queries and redeclaration-chain
+    /// steps, WP-229): load-independent scaling metric for callers of [`Keys`].
+    pub work_steps: std::cell::Cell<u64>,
+    /// Per-subsystem deterministic work counters for `digest_counted` (WP-235).
+    /// Each field is its own `Cell<u64>` so bumps mutate one counter in place
+    /// without copying the whole struct (WP-235 N-7).
+    pub(crate) digest_work: DigestWorkCells,
+}
+
+/// Per-field `Cell<u64>` storage backing [`Walk::digest_work`] (WP-235 N-7).
+#[derive(Default)]
+pub(crate) struct DigestWorkCells {
+    expr: std::cell::Cell<u64>,
+    stmt: std::cell::Cell<u64>,
+    local: std::cell::Cell<u64>,
+    type_: std::cell::Cell<u64>,
+    value: std::cell::Cell<u64>,
+    chain: std::cell::Cell<u64>,
+    order: std::cell::Cell<u64>,
+    unit: std::cell::Cell<u64>,
+    macro_: std::cell::Cell<u64>,
+}
+
+impl DigestWorkCells {
+    #[inline]
+    pub(crate) fn snapshot(&self) -> DigestWork {
+        DigestWork {
+            expr_steps: self.expr.get(),
+            stmt_steps: self.stmt.get(),
+            local_steps: self.local.get(),
+            type_steps: self.type_.get(),
+            value_steps: self.value.get(),
+            chain_steps: self.chain.get(),
+            order_steps: self.order.get(),
+            unit_steps: self.unit.get(),
+            macro_steps: self.macro_.get(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reset(&self) {
+        self.expr.set(0);
+        self.stmt.set(0);
+        self.local.set(0);
+        self.type_.set(0);
+        self.value.set(0);
+        self.chain.set(0);
+        self.order.set(0);
+        self.unit.set(0);
+        self.macro_.set(0);
+    }
+}
+
+/// The metered views of the walk (WP-235 MF-1, FR2 FU-3): a private module, so
+/// their fields are out of reach of the rest of the crate, which can only read
+/// through the metered methods.
+mod metered {
+    /// Metered work stack / vector (WP-235 MF-1): counts every `pop` and every
+    /// element visited by `.iter()` (including `.iter().any(...)`, `.find(...)`,
+    /// `for x in &stack`) so any per-item rescan over the stack is observed by
+    /// the walk's deterministic work counters.
+    ///
+    /// **Never give it `as_slice`, `Deref`, `Index`, `AsRef` or `Borrow`**, nor any
+    /// other way to borrow the elements but [`WorkStack::iter`] (WP-235 FR2
+    /// FU-3): each one is a loop the counters cannot see, so a quadratic rescan
+    /// through it passes every cost guard. Its fields are private to this
+    /// module, and `cargo xtask lint` (`metered`) refuses such an impl or method.
+    /// [`WorkStack::into_vec`] ends the metering: it is for a list whose walk is
+    /// over (the numbering's final tables).
+    #[derive(Debug)]
+    pub(crate) struct WorkStack<T> {
+        buf: Vec<T>,
+        visits: std::cell::Cell<u64>,
+    }
+
+    impl<T> Default for WorkStack<T> {
+        fn default() -> Self {
+            Self::empty()
+        }
+    }
+
+    impl<T> WorkStack<T> {
+        #[inline]
+        pub(crate) fn empty() -> Self {
+            Self { buf: Vec::new(), visits: std::cell::Cell::new(0) }
+        }
+
+        #[inline]
+        pub(crate) fn with_capacity(cap: usize) -> Self {
+            Self { buf: Vec::with_capacity(cap), visits: std::cell::Cell::new(0) }
+        }
+
+        #[inline]
+        pub(crate) fn new(first: T) -> Self {
+            Self { buf: vec![first], visits: std::cell::Cell::new(0) }
+        }
+
+        #[inline]
+        pub(crate) fn push(&mut self, item: T) {
+            self.buf.push(item);
+        }
+
+        #[inline]
+        pub(crate) fn pop(&mut self) -> Option<T> {
+            let item = self.buf.pop()?;
+            self.visits.set(self.visits.get().saturating_add(1));
+            Some(item)
+        }
+
+        #[inline]
+        pub(crate) fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
+            self.buf.extend(iter);
+        }
+
+        #[inline]
+        pub(crate) fn clear(&mut self) {
+            self.buf.clear();
+            self.visits.set(0);
+        }
+
+        #[inline]
+        pub(crate) fn len(&self) -> usize {
+            self.buf.len()
+        }
+
+        #[cfg(test)]
+        #[inline]
+        pub(crate) fn is_empty(&self) -> bool {
+            self.buf.is_empty()
+        }
+
+        #[inline]
+        pub(crate) fn capacity(&self) -> usize {
+            self.buf.capacity()
+        }
+
+        #[inline]
+        pub(crate) fn iter(&self) -> WorkIter<'_, T> {
+            WorkIter { inner: self.buf.iter(), visits: &self.visits }
+        }
+
+        #[inline]
+        pub(crate) fn take_visits(&self) -> u64 {
+            self.visits.replace(0)
+        }
+
+        #[inline]
+        pub(crate) fn into_vec(self) -> Vec<T> {
+            self.buf
+        }
+    }
+
+    /// Metered iterator returned by [`WorkStack::iter`]: implements only `next` so
+    /// every iterator combinator (`.any`, `.find`, `.count`, `for` loops) counts
+    /// every visited element.
+    pub(crate) struct WorkIter<'a, T> {
+        inner: std::slice::Iter<'a, T>,
+        visits: &'a std::cell::Cell<u64>,
+    }
+
+    impl<'a, T> Iterator for WorkIter<'a, T> {
+        type Item = &'a T;
+
+        #[inline]
+        fn next(&mut self) -> Option<Self::Item> {
+            let item = self.inner.next()?;
+            self.visits.set(self.visits.get().saturating_add(1));
+            Some(item)
+        }
+    }
+
+    impl<'a, T> IntoIterator for &'a WorkStack<T> {
+        type Item = &'a T;
+        type IntoIter = WorkIter<'a, T>;
+
+        #[inline]
+        fn into_iter(self) -> Self::IntoIter {
+            self.iter()
+        }
+    }
+
+    /// A metered iterator over `slice` that adds each element it visits to
+    /// `visits`, for a metered list kept elsewhere (`units.rs`'s chain list).
+    #[inline]
+    pub(crate) fn metered_iter<'a, T>(
+        slice: &'a [T],
+        visits: &'a std::cell::Cell<u64>,
+    ) -> WorkIter<'a, T> {
+        WorkIter { inner: slice.iter(), visits }
+    }
+}
+
+pub(crate) use metered::{WorkIter, WorkStack, metered_iter};
+
+/// Exact per-subsystem work counters recorded during a digest walk
+/// (test and diagnostic use only, WP-235).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DigestWork {
+    /// Expression item pops and stack visits (`expr.rs::walk_items`).
+    pub expr_steps: u64,
+    /// Statement node and child-list visits (`stmt.rs`).
+    pub stmt_steps: u64,
+    /// Local-entity numbering and scope/type visits (`local.rs`).
+    pub local_steps: u64,
+    /// Type digest calls (`types.rs::type_digest`).
+    pub type_steps: u64,
+    /// Constant value visits (`value.rs::write_value` / `const_digest`).
+    pub value_steps: u64,
+    /// Redeclaration-chain visits (`units.rs::chain`).
+    pub chain_steps: u64,
+    /// Order-unit member visits (`order.rs::members`).
+    pub order_steps: u64,
+    /// Unit / canonical-candidate visits (`units.rs`).
+    pub unit_steps: u64,
+    /// Preprocessor macro-walk visits (`macro_walk.rs`).
+    pub macro_steps: u64,
+}
+
+impl DigestWork {
+    /// Total work steps across all subsystems.
+    pub fn total(self) -> u64 {
+        self.expr_steps
+            .saturating_add(self.stmt_steps)
+            .saturating_add(self.local_steps)
+            .saturating_add(self.type_steps)
+            .saturating_add(self.value_steps)
+            .saturating_add(self.chain_steps)
+            .saturating_add(self.order_steps)
+            .saturating_add(self.unit_steps)
+            .saturating_add(self.macro_steps)
+    }
 }
 
 /// `H("slip.names.v1", entries)`: the names digest of a unit or a constant
@@ -470,6 +906,7 @@ pub(crate) const NAMES_TAG: &str = "slip.names.v1";
 pub(crate) const NAMES_KEY_TAG: &str = "slip.names.key.v1";
 
 /// What [`Walk::take_types`] puts aside.
+#[derive(Clone, Copy)]
 pub(crate) struct TypeState {
     left_out: u64,
     type_nesting: u32,
@@ -477,7 +914,6 @@ pub(crate) struct TypeState {
     head_key_mode: u32,
     head_depth_base: Option<u32>,
     head_claims: bool,
-    abort_memo: HashMap<(u32, bool), (TypeRef, bool)>,
 }
 
 /// Separate memos swapped into [`Walk`] during probe writing (WP-144
@@ -485,19 +921,25 @@ pub(crate) struct TypeState {
 /// `ns_table`-dependent entries from them.
 #[derive(Default)]
 pub(crate) struct ProbeMemos {
-    type_memo: HashMap<u32, TypeRef>,
-    type_memo_no_exc: HashMap<u32, TypeRef>,
-    keys: HashMap<DeclId, KeyRes>,
-    keys_in_progress: HashSet<DeclId>,
-    views: HashMap<(DeclId, bool), KeyRes>,
-    content: HashMap<DeclId, Hashed>,
-    content_in_progress: HashSet<DeclId>,
-    content_emits: HashMap<DeclId, Vec<DeclId>>,
-    content_relaxed: HashMap<DeclId, crate::relax::RelaxedDraft>,
+    type_memo: FastMap<u32, (TypeRef, u32)>,
+    type_memo_no_exc: FastMap<u32, (TypeRef, u32)>,
+    abort_memo: FastMap<(u32, bool, u32), (TypeRef, crate::pure::Filter)>,
+    keys: FastMap<DeclId, (KeyRes, u32)>,
+    key_abort_memo: FastMap<(DeclId, Option<bool>, u32), (KeyRes, crate::pure::Filter)>,
+    depth_aborted_ns: FastMap<(DeclId, Option<bool>), crate::pure::Filter>,
+    keys_in_progress: crate::pure::InProgress,
+    views: HashMap<(DeclId, bool), (KeyRes, u32)>,
+    content: FastMap<DeclId, (Hashed, u32)>,
+    content_abort_memo: FastMap<(DeclId, u32), (Hashed, crate::pure::Filter)>,
+    content_in_progress: crate::pure::InProgress,
+    content_emits: FastMap<DeclId, Vec<DeclId>>,
+    content_relaxed: FastMap<DeclId, crate::relax::UnitRelaxOut>,
     /// `Walk::content_operands`, with `content` (WP-156 fix round 7).
-    content_operands: HashMap<DeclId, Option<Hashed>>,
-    const_memo: HashMap<u32, Hashed>,
-    const_memo_by_value: HashMap<u32, Hashed>,
+    content_operands: FastMap<DeclId, Option<Hashed>>,
+    const_memo: FastMap<u32, (Hashed, u32)>,
+    const_memo_by_value: FastMap<u32, (Hashed, u32)>,
+    const_abort_memo: FastMap<(u32, u32), (Hashed, Option<Digest>, crate::pure::Filter)>,
+    const_abort_memo_by_value: FastMap<(u32, u32), (Hashed, crate::pure::Filter)>,
 }
 
 /// Saved walk state while an outermost probe call is active.
@@ -525,27 +967,34 @@ impl<'a> Walk<'a> {
             read_only: crate::ReadOnly::EVERY_FILE,
             existing: &[],
             existing_local: &[],
+            existing_openings: &[],
             owned_state: crate::owned::OwnedState::default(),
             existing_state: crate::owned::ExistingState::default(),
             probe: 0,
+            pure_open: 0,
             probe_memos: ProbeMemos::default(),
             ns_refs: crate::ns_refs::NsRefState::default(),
-            type_memo: HashMap::new(),
-            type_memo_no_exc: HashMap::new(),
-            aligned_sugar: HashMap::new(),
-            keys: HashMap::new(),
-            keys_in_progress: HashSet::new(),
-            content: HashMap::new(),
-            content_in_progress: HashSet::new(),
-            const_memo: HashMap::new(),
-            ordinal_scopes: HashSet::new(),
-            ordinal_of: HashMap::new(),
+            type_memo: FastMap::default(),
+            type_memo_no_exc: FastMap::default(),
+            aligned_sugar: FastMap::default(),
+            keys: FastMap::default(),
+            key_abort_memo: FastMap::default(),
+            depth_aborted_ns: FastMap::default(),
+            keys_in_progress: crate::pure::InProgress::default(),
+            content: FastMap::default(),
+            content_abort_memo: FastMap::default(),
+            content_in_progress: crate::pure::InProgress::default(),
+            const_memo: FastMap::default(),
+            const_abort_memo: FastMap::default(),
+            const_abort_memo_by_value: FastMap::default(),
+            ordinal_scopes: FastSet::default(),
+            ordinal_of: FastMap::default(),
             taints: Vec::new(),
             rule_matched: std::cell::Cell::new(false),
             rule_decided: std::cell::Cell::new(false),
             #[cfg(test)]
             late_test: late_tests::State::default(),
-            queued: HashSet::new(),
+            queued: FastSet::default(),
             queue: Vec::new(),
             unit: UnitState::default(),
             in_key: 0,
@@ -553,48 +1002,138 @@ impl<'a> Walk<'a> {
             head_depth_base: None,
             head_claims: false,
             depth: 0,
+            max_depth: 0,
             node_depth: 0,
             aborts: 0,
+            cycle_aborts: 0,
+            node_aborts: 0,
             left_out: 0,
             type_nesting: 0,
-            abort_memo: HashMap::new(),
+            abort_memo: FastMap::default(),
             bytes: 0,
-            alias_due: HashMap::new(),
+            alias_due: FastMap::default(),
             spelling_off: 0,
-            sugar_memo: std::cell::RefCell::default(),
-            unqual_typeof: std::cell::OnceCell::new(),
-            addr_space: std::cell::OnceCell::new(),
             local: crate::local::LocalState::default(),
             lets: None,
             emitted_hosts: None,
-            content_emits: HashMap::new(),
+            content_emits: FastMap::default(),
             content_templated: HashSet::new(),
             emits_placed: HashSet::new(),
             hosts_hit: HashSet::new(),
-            held_bodies: HashSet::new(),
-            held_exprs: HashSet::new(),
-            held_types: HashSet::new(),
+            held_bodies: FastSet::default(),
+            held_exprs: FastSet::default(),
+            held_types: FastSet::default(),
             hold_pending: None,
             dropped: 0,
             name_values: None,
             by_value: 0,
             in_constant: 0,
-            default_reach: HashMap::new(),
-            const_memo_by_value: HashMap::new(),
+            default_reach: FastMap::default(),
+            const_memo_by_value: FastMap::default(),
             rule_use: None,
             names: None,
-            const_names: HashMap::new(),
+            const_names: FastMap::default(),
             reach: None,
             op_refs: 0,
             op_counts: crate::operands::Counts::default(),
             pending_operands: None,
             part_operands: Vec::new(),
-            content_operands: HashMap::new(),
+            content_operands: FastMap::default(),
             ledger: None,
             order_names: None,
+            op_clean_types: Vec::new(),
+            op_scan_limited: false,
+            #[cfg(debug_assertions)]
+            checks: DebugChecks::default(),
+            file_cache: RefCell::new(FastMap::default()),
+            key_enc: Encoder::with_capacity(256),
+            expr_flags: Vec::new(),
+            decl_flags: Vec::new(),
+            unit_class_cache: Vec::new(),
+            unit_pool: Vec::new(),
             relax: None,
-            content_relaxed: HashMap::new(),
+            content_relaxed: FastMap::default(),
+            work_steps: std::cell::Cell::new(0),
+            digest_work: DigestWorkCells::default(),
         }
+    }
+
+    /// Adds `n` to the deterministic work-step counter.
+    #[inline]
+    pub(crate) fn count_work(&self, n: u64) {
+        self.work_steps.set(self.work_steps.get().saturating_add(n));
+    }
+
+    #[inline]
+    fn bump_cell(c: &std::cell::Cell<u64>, n: u64) {
+        c.set(c.get().saturating_add(n));
+    }
+
+    #[inline]
+    pub(crate) fn bump_expr_steps(&self, n: u64) {
+        Self::bump_cell(&self.digest_work.expr, n);
+    }
+
+    #[inline]
+    pub(crate) fn bump_stmt_steps(&self, n: u64) {
+        Self::bump_cell(&self.digest_work.stmt, n);
+    }
+
+    #[inline]
+    pub(crate) fn bump_local_steps(&self, n: u64) {
+        Self::bump_cell(&self.digest_work.local, n);
+    }
+
+    #[inline]
+    pub(crate) fn bump_type_steps(&self, n: u64) {
+        Self::bump_cell(&self.digest_work.type_, n);
+    }
+
+    #[inline]
+    pub(crate) fn bump_value_steps(&self, n: u64) {
+        Self::bump_cell(&self.digest_work.value, n);
+    }
+
+    #[inline]
+    pub(crate) fn bump_chain_steps(&self, n: u64) {
+        Self::bump_cell(&self.digest_work.chain, n);
+    }
+
+    #[inline]
+    pub(crate) fn bump_order_steps(&self, n: u64) {
+        Self::bump_cell(&self.digest_work.order, n);
+    }
+
+    #[inline]
+    pub(crate) fn bump_unit_steps(&self, n: u64) {
+        Self::bump_cell(&self.digest_work.unit, n);
+    }
+
+    #[inline]
+    pub(crate) fn bump_macro_steps(&self, n: u64) {
+        Self::bump_cell(&self.digest_work.macro_, n);
+    }
+
+    /// Encodes `key` once into a reused scratch buffer, adds its byte length
+    /// to `self.bytes`, and returns its `KeyId` (`tagged_digest(KEY_TAG, &bytes)`).
+    /// Avoids encoding and allocating a `Vec<u8>` twice per unit (WP-210).
+    pub(crate) fn key_id(&mut self, key: &Key) -> Digest {
+        self.key_enc.clear();
+        key.encode(&mut self.key_enc);
+        let bytes = self.key_enc.as_bytes();
+        self.bytes += bytes.len() as u64;
+        tagged_digest(slip_model::keys::KEY_TAG, bytes)
+    }
+
+    /// Interned subject path for `file` (`Walk::file_cache`; WP-210).
+    pub(crate) fn cached_file_path(&self, file: slip_kiln::kiln::source::FileId) -> Arc<[u8]> {
+        let mut cache = self.file_cache.borrow_mut();
+        if let Some(p) = cache.get(&file) {
+            return Arc::clone(p);
+        }
+        let p: Arc<[u8]> = Arc::from((self.subject_path)(file));
+        cache.insert(file, Arc::clone(&p));
+        p
     }
 
     /// Records expression `e` in the reach bitset when recording is on and
@@ -643,6 +1182,10 @@ impl<'a> Walk<'a> {
     pub(crate) fn enter_probe(&mut self) -> Option<ProbeSaved> {
         let saved = if self.probe == 0 {
             self.swap_probe_memos();
+            // Probe keys and contents are in progress only inside probe
+            // writing: the sets start empty, so what a probe checks in them
+            // does not depend on the context (`pure.rs`).
+            debug_assert!(self.keys_in_progress.is_empty() && self.content_in_progress.is_empty());
             self.dropped += 1;
             let rule_use = self.rule_use.take();
             let bytes = self.bytes;
@@ -667,6 +1210,8 @@ impl<'a> Walk<'a> {
             self.bytes = s.bytes;
             self.rule_use = s.rule_use;
             self.dropped -= 1;
+            self.keys_in_progress.clear_log();
+            self.content_in_progress.clear_log();
             self.swap_probe_memos();
         }
     }
@@ -674,16 +1219,25 @@ impl<'a> Walk<'a> {
     fn swap_probe_memos(&mut self) {
         std::mem::swap(&mut self.type_memo, &mut self.probe_memos.type_memo);
         std::mem::swap(&mut self.type_memo_no_exc, &mut self.probe_memos.type_memo_no_exc);
+        std::mem::swap(&mut self.abort_memo, &mut self.probe_memos.abort_memo);
         std::mem::swap(&mut self.keys, &mut self.probe_memos.keys);
+        std::mem::swap(&mut self.key_abort_memo, &mut self.probe_memos.key_abort_memo);
+        std::mem::swap(&mut self.depth_aborted_ns, &mut self.probe_memos.depth_aborted_ns);
         std::mem::swap(&mut self.keys_in_progress, &mut self.probe_memos.keys_in_progress);
         std::mem::swap(&mut self.owned_state.views, &mut self.probe_memos.views);
         std::mem::swap(&mut self.content, &mut self.probe_memos.content);
+        std::mem::swap(&mut self.content_abort_memo, &mut self.probe_memos.content_abort_memo);
         std::mem::swap(&mut self.content_in_progress, &mut self.probe_memos.content_in_progress);
         std::mem::swap(&mut self.content_emits, &mut self.probe_memos.content_emits);
         std::mem::swap(&mut self.content_relaxed, &mut self.probe_memos.content_relaxed);
         std::mem::swap(&mut self.content_operands, &mut self.probe_memos.content_operands);
         std::mem::swap(&mut self.const_memo, &mut self.probe_memos.const_memo);
         std::mem::swap(&mut self.const_memo_by_value, &mut self.probe_memos.const_memo_by_value);
+        std::mem::swap(&mut self.const_abort_memo, &mut self.probe_memos.const_abort_memo);
+        std::mem::swap(
+            &mut self.const_abort_memo_by_value,
+            &mut self.probe_memos.const_abort_memo_by_value,
+        );
     }
 
     /// Starts collecting a names digest, and returns what was being
@@ -711,17 +1265,71 @@ impl<'a> Walk<'a> {
     /// entered) past [`DEPTH_LIMIT`].
     pub(crate) fn enter(&mut self) -> bool {
         stack_probe();
+        debug_assert!(
+            self.max_depth >= self.depth,
+            "max_depth {} < depth {} on enter",
+            self.max_depth,
+            self.depth
+        );
         if self.depth >= DEPTH_LIMIT {
             self.aborts += 1;
             return false;
         }
         self.depth += 1;
+        if self.depth > self.max_depth {
+            self.max_depth = self.depth;
+        }
         true
     }
 
     pub(crate) fn leave(&mut self) {
         debug_assert!(self.depth > 0, "leave without enter");
         self.depth -= 1;
+    }
+
+    /// Checks whether a memoised entry of intrinsic `DEPTH_LIMIT` height
+    /// `height` fits under [`DEPTH_LIMIT`] from the current `self.depth`
+    /// (WP-208). When it fits, records the virtual peak `self.depth + height`
+    /// in `self.max_depth` and returns `true`; otherwise returns `false` so
+    /// the caller falls through to a cold walk that reproduces the exact
+    /// `walk/depth` outcome regardless of memo warmth.
+    #[inline]
+    pub(crate) fn fits_depth(&mut self, height: u32) -> bool {
+        if self.depth.saturating_add(height) <= DEPTH_LIMIT {
+            let peak = self.depth + height;
+            if peak > self.max_depth {
+                self.max_depth = peak;
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Begins tracking the intrinsic `DEPTH_LIMIT` height of a memoised
+    /// computation starting at `self.depth`. Pair with [`Walk::finish_height`].
+    #[inline]
+    pub(crate) fn start_height(&mut self) -> (u32, u32) {
+        let saved = self.max_depth;
+        let start = self.depth;
+        self.max_depth = start;
+        (saved, start)
+    }
+
+    /// Finishes tracking the intrinsic height started by
+    /// [`Walk::start_height`], propagating the inner peak into the enclosing
+    /// `self.max_depth` and returning `peak - start`.
+    #[inline]
+    pub(crate) fn finish_height(&mut self, (saved_max, start): (u32, u32)) -> u32 {
+        debug_assert!(
+            self.max_depth >= self.depth,
+            "max_depth {} < depth {} on finish_height",
+            self.max_depth,
+            self.depth
+        );
+        let peak = self.max_depth;
+        self.max_depth = saved_max.max(peak);
+        peak.saturating_sub(start)
     }
 
     /// Enters one level of statement or expression recursion; `false`
@@ -732,6 +1340,7 @@ impl<'a> Walk<'a> {
         stack_probe();
         if self.node_depth >= NODE_LIMIT {
             self.aborts += 1;
+            self.node_aborts += 1;
             return false;
         }
         self.node_depth += 1;
@@ -743,11 +1352,57 @@ impl<'a> Walk<'a> {
         self.node_depth -= 1;
     }
 
+    /// Builds the per-`ExprId` and per-`DeclId` sparse-map presence masks
+    /// once per TU (WP-210), so hot expression and declaration walks skip
+    /// empty `ColdMap` hash lookups in O(1).
+    pub(crate) fn init_presence(&mut self) {
+        #[cfg(debug_assertions)]
+        assert!(!self.checks.released, "walk/released: presence masks built after <order>");
+        self.expr_flags = build_expr_presence(self.ast);
+        self.decl_flags = build_decl_presence(self.ast);
+    }
+
+    #[inline]
+    pub(crate) fn expr_flags_of(&self, e: slip_kiln::kiln::ast::ExprId) -> u8 {
+        if self.expr_flags.is_empty() {
+            return EXPR_COLD | EXPR_TEMPL | EXPR_OP_SIDE;
+        }
+        self.expr_flags.get((e.raw() as usize).saturating_sub(1)).copied().unwrap_or(0)
+    }
+
+    #[inline]
+    pub(crate) fn decl_flags_of(&self, d: DeclId) -> u8 {
+        if self.decl_flags.is_empty() {
+            return DECL_TEMPL_MAPS | DECL_COLD;
+        }
+        self.decl_flags.get((d.raw() as usize).saturating_sub(1)).copied().unwrap_or(0)
+    }
+
     /// The unit's state, put aside for a computation that must not depend
     /// on the unit that asks for it (a key, a content digest, a unit),
-    /// leaving a fresh one; the caller puts it back.
+    /// leaving a fresh one (reused from [`Walk::unit_pool`] when available);
+    /// the caller puts it back with [`Walk::restore_unit`].
     pub(crate) fn take_unit(&mut self) -> UnitState {
-        std::mem::take(&mut self.unit)
+        let fresh = self.unit_pool.pop().unwrap_or_default();
+        std::mem::replace(&mut self.unit, fresh)
+    }
+
+    /// Restores `saved` as `self.unit` and recycles the finished `UnitState`
+    /// into [`Walk::unit_pool`] (bounded to 4 states, WP-210).
+    pub(crate) fn restore_unit(&mut self, saved: UnitState) {
+        let mut finished = std::mem::replace(&mut self.unit, saved);
+        if self.unit_pool.len() < 4 {
+            finished.clear_for_pool();
+            // The pool's fast path against its slow one (WP-210 fix round
+            // 2): a cleared state is a fresh one, field for field.
+            #[cfg(debug_assertions)]
+            debug_assert_eq!(
+                format!("{finished:?}"),
+                format!("{:?}", UnitState::default()),
+                "walk/pool: a pooled UnitState is not a fresh one"
+            );
+            self.unit_pool.push(finished);
+        }
     }
 
     /// The type digests' state, put aside for a key or a content digest
@@ -764,7 +1419,6 @@ impl<'a> Walk<'a> {
             head_key_mode: std::mem::take(&mut self.head_key_mode),
             head_depth_base: self.head_depth_base.take(),
             head_claims: std::mem::take(&mut self.head_claims),
-            abort_memo: std::mem::take(&mut self.abort_memo),
         }
     }
 
@@ -776,7 +1430,6 @@ impl<'a> Walk<'a> {
         self.head_key_mode = t.head_key_mode;
         self.head_depth_base = t.head_depth_base;
         self.head_claims = t.head_claims;
-        self.abort_memo = t.abort_memo;
     }
 
     /// The expression walk's state alone, put aside for a type digest
@@ -846,6 +1499,15 @@ impl<'a> Walk<'a> {
         {
             p.push(Hold::Type(t));
         }
+    }
+
+    /// Whether the current position is excluded from G-pat set sites by S6
+    /// (`m4-trusted-base-gaps.md` §3.1; WP-189): inside a lambda's
+    /// `requires`-clause, or inside an unevaluated operand in a generic
+    /// lambda's body.
+    pub(crate) const fn is_s6_excluded(&self) -> bool {
+        self.unit.s6_lambda_requires > 0
+            || (self.unit.s6_generic_lambda_body > 0 && self.unit.s6_unevaluated > 0)
     }
 
     /// Whether what is written now goes into the own stream of the unit
@@ -973,6 +1635,22 @@ thread_local! {
     pub(crate) static STACK_LOW: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
 }
 
+/// Debug builds: what a fast path wrote (`quick`) is what its slow path
+/// writes (`slow`), bytes and cause (WP-210 fix round 2, SF-D: a fast path
+/// is right only when it is pinned against its slow path). Each fast path
+/// of the walk that writes calls it, so every fixture runs under it.
+#[cfg(debug_assertions)]
+pub(crate) fn same_as_slow(what: &str, quick: &Stream, slow: &Stream) {
+    assert!(
+        quick.as_bytes() == slow.as_bytes() && quick.cause() == slow.cause(),
+        "walk/fast-path: {what}: the fast path writes {:?} ({:?}), the slow path {:?} ({:?})",
+        quick.as_bytes(),
+        quick.cause(),
+        slow.as_bytes(),
+        slow.cause()
+    );
+}
+
 /// Records how deep the stack is here (tests only; nothing otherwise).
 #[inline]
 pub(crate) fn stack_probe() {
@@ -990,7 +1668,7 @@ pub(crate) fn stack_probe() {
 
 /// The walk: units, then collisions, groups, counters, causes and names.
 pub(crate) fn run(input: &Input<'_>, options: &Options<'_>) -> Output {
-    run_with(input, options, |_, _, o| o)
+    run_decided(input, options, &[], None, false, false, false, |_, _, o| o)
 }
 
 /// The walk, with its context and its written units still at hand.
@@ -999,75 +1677,220 @@ pub(crate) fn run_with<R>(
     options: &Options<'_>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_decided(input, options, &[], None, false, false, f)
+    run_decided(input, options, &[], None, false, false, true, f)
 }
 
-/// The walk with the reach record enabled (`reach.rs`, WP-122).
+/// The walk with the reach record enabled (`reach.rs`, WP-122), its
+/// context kept at hand as [`run_with`]'s.
 pub(crate) fn run_with_reach<R>(
     input: &Input<'_>,
     options: &Options<'_>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_decided(input, options, &[], None, true, false, f)
+    run_decided(input, options, &[], None, true, false, true, f)
 }
 
 /// The cause of `<order>` when Kiln instantiated something no unit holds
 /// (`demand::unheld`; `spec/digest.md` §2.2).
 pub(crate) const UNHELD: Cause = Cause::Unaccounted("digest/instantiation-unheld");
 
-/// The cause of every unit of a translation unit in which Kiln K1 may
-/// have folded a constant or a type the digest cannot see written
-/// (WP-106 fix round 4, MF; `spec/landed/digest/WP-106.md` "Fix round
-/// 4").
-pub(crate) const K1_TU: Cause = Cause::Unaccounted("TypeView/TypeOf.unqual-k1-tu");
+/// The cause of `<order>` when the translation unit names a library for
+/// the linker (`kiln_ast::ast::Ast` `dependent_libraries`, decided
+/// `unsupported` by `spec/digest-kinds.md` §10.9; WP-270 round 2).
+pub(crate) const DEPENDENT_LIBRARIES: Cause = Cause::Unsupported("Ast/dependent_libraries");
 
-/// The cause of every unit of a translation unit whose type arena holds
-/// an address-space type, where Kiln K9 may have deduced a type clang
-/// does not (WP-106 fix round 5, MF-1; `spec/landed/digest/WP-106.md`
-/// "Fix round 5").
-pub(crate) const K9_TU: Cause = Cause::Unaccounted("TypeView/ExtQual.k9-tu");
-
-/// Fails the whole translation unit closed where K1 may have changed
-/// what Kiln read (WP-106 fix round 4, MF, the interim): when the type
-/// arena holds a `__typeof_unqual__` the lost-sugar scan does not prove
-/// harmless together with an `_Atomic` or address-space type
-/// ([`Walk::holds_unqual_typeof`]), every unit written, declarations or
-/// not (`<order>`, operand, resolved, default-argument and view units),
-/// is indeterminate. Kiln K1 reads `__typeof_unqual__(_Atomic int)` as
-/// `_Atomic int` (clang: `int`), and Kiln keeps only the folded value of
-/// a `_BitInt` width, a `vector_size` or `ext_vector_type` size or an
-/// `address_space` number (K8), so a K1 read in such a constant leaves no
-/// written form for the scan anywhere. The refusal does not depend on
-/// where the sugar is. It goes, with MF2 and the K1 arms of the scan,
-/// when the pin has Kiln WP-3735 (`5cc1184e4`).
-fn refuse_k1_tu(w: &Walk<'_>, written: &mut [Written]) {
-    if !w.holds_unqual_typeof() {
-        return;
+/// Compile-time `&str` equality for generated-table lookups.
+const fn str_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
     }
-    for u in written.iter_mut() {
-        u.cause = Some(crate::units::merge(u.cause, K1_TU));
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Looks up `name` in a generated `ROWS` slice at compile time. Panics if
+/// `name` appears more than once; returns `None` when absent.
+const fn lookup_table_row(
+    rows: &[(&str, crate::tables::Decision)],
+    name: &str,
+) -> Option<crate::tables::Decision> {
+    let mut i = 0;
+    let mut found = None;
+    while i < rows.len() {
+        let (row, d) = rows[i];
+        if str_eq(row, name) {
+            assert!(found.is_none(), "duplicate row in generated table");
+            found = Some(d);
+        }
+        i += 1;
+    }
+    found
+}
+
+/// The spec decision for `kiln_ast::ast::Ast::dependent_libraries`, resolved
+/// from [`crate::tables::ast::ROWS`] at compile time (WP-279 N-5). If the row
+/// is renamed or removed in `spec/digest-kinds.md` and `src/tables.rs` is
+/// re-blessed, compilation fails loudly instead of silently treating the field
+/// as `out`.
+const DEPENDENT_LIBRARIES_DECISION: crate::tables::Decision =
+    match lookup_table_row(crate::tables::ast::ROWS, "dependent_libraries") {
+        Some(d) => d,
+        None => panic!("missing `dependent_libraries` row in `tables::ast::ROWS`"),
+    };
+
+/// Whether `<order>` is indeterminate under [`DEPENDENT_LIBRARIES`]: Kiln
+/// recorded a `#pragma comment(lib, "...")` (WP-4111) and the row is
+/// `unsupported`. The libraries are a request to the linker (on ELF,
+/// clang writes them into `.deplibs` and lld honours them), so a pair
+/// whose images drop or change one links differently; no declaration
+/// holds the request, so no unit's stream can carry it, and the order
+/// unit, the unit of the top level (`spec/digest.md` §10, "No unit
+/// vanishes"), fails closed instead. An empty list changes nothing. The
+/// row's decision is read from the table at compile time
+/// ([`DEPENDENT_LIBRARIES_DECISION`]), so the spec decides and a renamed row
+/// fails the build rather than falling back to `out`.
+fn dependent_libraries_refused(ast: &Ast) -> bool {
+    !ast.dependent_libraries.is_empty()
+        && matches!(DEPENDENT_LIBRARIES_DECISION, crate::tables::Decision::Unsupported)
+}
+
+/// The cause of every unit of a translation unit where Kiln typed an
+/// expression with an undeduced class template argument deduction
+/// placeholder (ledger row 80; WP-218 fix round 1, SF-1).
+pub(crate) const VAR_CTAD_UNDEDUCED: Cause = Cause::Unsupported("kiln/var-template-ctad-undeduced");
+
+/// The cause of every unit of a translation unit where Kiln recorded a
+/// new-expression's allocated type as a class template argument deduction
+/// placeholder with nothing deduced (ledger row 81; WP-218 fix round 3,
+/// re-check c WA-1).
+pub(crate) const NEW_CTAD_UNDEDUCED: Cause = Cause::Unsupported("kiln/new-ctad-undeduced");
+
+/// Fails the whole translation unit closed for ledger rows 80 and 81
+/// (WP-218 fix rounds 1 and 3; Kiln requests of 2026-11-30 and
+/// 2026-12-01): every unit written is indeterminate under
+/// [`VAR_CTAD_UNDEDUCED`] when Kiln typed a name expression with a class
+/// template argument deduction placeholder with nothing deduced
+/// ([`var_ctad_undeduced`]), and under [`NEW_CTAD_UNDEDUCED`] when Kiln
+/// recorded a new-expression's allocated type so ([`new_ctad_undeduced`]).
+///
+/// Row 80's known shape is a use of a variable template specialization
+/// whose declared type is a placeholder (`template <class T> inline H2 vt2
+/// = T{}; auto *use = &vt2<int>;`, a namespace-scope or a static data
+/// member template): Kiln deduces the specialization's own type
+/// (`H2<int>`) but types the reference to it with the bare placeholder,
+/// where clang has `H2<int>`. So `use` has the same type on both sides of a
+/// pair where clang's differs
+/// (`indeterminate/_/k6-tu-var-template-ctad-undeduced`), and a use that
+/// needs the type complete errors.
+///
+/// Row 81's is a dependent class template argument deduction in a
+/// new-expression of a template pattern (`new H2(t)`, `new H2{t}`): Kiln
+/// records the placeholder with `deduced` `None` where it should be
+/// dependent, so the new-expression is not type-dependent and the call
+/// around it (`pick(new H2(t))`) is bound at the definition, not at the
+/// instantiation: clang 19 picks a `pick(H2<int> *)` declared on one side
+/// only, Kiln does not (`indeterminate/_/wp218-fr3-new-ctad-refused`).
+///
+/// Which units read the type is not in Kiln's records (a type, a
+/// constant, an overload choice made from it), so the refusal is by
+/// translation unit. This classifies Kiln's records only (an expression's
+/// kind and type, a new-expression's allocated type, their sugar,
+/// `deduced`); nothing is re-typed or re-deduced. C++ never leaves a
+/// name expression's type or a new-expression's allocated type an
+/// undeduced placeholder (a dependent one is `QualType::DEPENDENT`), so a
+/// correct Kiln trips nothing. Until Kiln types them (then the rows go).
+fn refuse_var_ctad_tu(w: &Walk<'_>, written: &mut [Written]) {
+    for cause in var_ctad_tu_causes(w) {
+        for u in written.iter_mut() {
+            u.set_cause(Some(crate::units::merge(u.cause(), cause)));
+        }
     }
 }
 
-/// Fails the whole translation unit closed for Kiln K9 (WP-106 fix round
-/// 5, MF-1), at the point of [`refuse_k1_tu`] and right after it: when
-/// the type arena holds an address-space type (`ExtQual`,
-/// `DependentAddrSpace`; [`Walk::holds_addr_space`]), every unit written,
-/// declarations or not, is indeterminate under [`K9_TU`]. Kiln keeps the
-/// address space of an lvalue it deduces a type from (`auto`, template
-/// argument deduction and the overload choice that follows), where
-/// clang's lvalue-to-rvalue conversion drops it. So a type, a constant or
-/// an overload choice read anywhere in such a TU may not be clang's, and
-/// the deduced type may leave no written form. A TU that holds K1 sugar
-/// too keeps `K1_TU` (the first cause stays). This refusal does not go
-/// with Kiln WP-3735: only a Kiln fix for K9 at the pin removes it.
-fn refuse_k9_tu(w: &Walk<'_>, written: &mut [Written]) {
-    if !w.holds_addr_space() {
-        return;
+/// The causes [`refuse_var_ctad_tu`] gives every unit of the translation
+/// unit `w` walks, in the order it merges them. The entity and definition
+/// trees take the first, before any other cause (WP-185 fix round 4,
+/// WA-d1; the closing commit's merge of WP-218, which replaced the K9 and
+/// K6 refusals with these).
+pub(crate) fn var_ctad_tu_causes(w: &Walk<'_>) -> impl Iterator<Item = Cause> {
+    [
+        var_ctad_undeduced(w.ast).then_some(VAR_CTAD_UNDEDUCED),
+        new_ctad_undeduced(w.ast).then_some(NEW_CTAD_UNDEDUCED),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// Whether `t` is, through its sugar, a class template argument deduction
+/// placeholder with nothing deduced (`deduced` `None`; a dependent one is
+/// `QualType::DEPENDENT`, a deduced one the type). Reads Kiln's type record
+/// only.
+fn undeduced_ctad(ast: &Ast, mut t: slip_kiln::kiln::ast::QualType) -> bool {
+    use slip_kiln::kiln::ast::types::TypeView;
+    for _ in 0..16 {
+        match ast.types.view(t.ty()) {
+            TypeView::Elaborated { named, .. } => t = named,
+            TypeView::Paren(inner) => t = inner,
+            TypeView::Attributed { modified, .. } => t = modified,
+            TypeView::DeducedTemplateSpecialization { deduced, .. } => return deduced.is_none(),
+            _ => return false,
+        }
     }
-    for u in written.iter_mut() {
-        u.cause = Some(crate::units::merge(u.cause, K9_TU));
-    }
+    false
+}
+
+/// Every expression of the translation unit, in Kiln's order.
+fn all_exprs(ast: &Ast) -> impl Iterator<Item = slip_kiln::kiln::ast::ExprId> + '_ {
+    use slip_kiln::kiln::ast::ExprId;
+    (1..=ast.exprs.len()).filter_map(|i| ExprId::try_new(u32::try_from(i).ok()?))
+}
+
+/// Whether Kiln typed a name expression (a `DeclRefExpr` or a
+/// `MemberExpr`) with an undeduced class template argument deduction
+/// placeholder (ledger row 80; [`refuse_var_ctad_tu`]).
+///
+/// Only those two kinds trip it (WP-218 fix round 2, MF-1). Kiln also
+/// leaves `deduced` `None` on class template argument deduction through a
+/// template template parameter in a pattern (`TT(i)`, `TT{i}`: a
+/// `CXXUnresolvedConstructExpr` or `InitListExpr`), where it should be
+/// dependent. That shape is valid code (libc++'s `ranges::to` in C++23) and
+/// is a different Kiln record from row 80's, so refusing it would refuse
+/// every C++23 translation unit that includes `<ranges>`. A new-expression
+/// is row 81's ([`new_ctad_undeduced`]). The kind is Kiln's record; nothing
+/// is re-derived.
+pub(crate) fn var_ctad_undeduced(ast: &Ast) -> bool {
+    use slip_kiln::kiln::ast::expr::ExprKind;
+    all_exprs(ast).any(|e| {
+        let node = ast.exprs.get(e);
+        matches!(node.kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr)
+            && undeduced_ctad(ast, node.ty())
+    })
+}
+
+/// Whether Kiln recorded a new-expression's allocated type (its
+/// `NewExtra::allocated_ty`, the type the pointer it yields points to) as
+/// an undeduced class template argument deduction placeholder (ledger row
+/// 81; [`refuse_var_ctad_tu`]; WP-218 fix round 3, re-check c WA-1).
+///
+/// At Slip's pin Kiln does so for a dependent `new H2(t)` or `new H2{t}`
+/// in a template pattern (a wrong answer: the call around it binds at the
+/// definition), and for `new TT(i)` through a template template parameter
+/// (Kiln batch item 30), which this refuses too. A non-dependent
+/// `new H2(1)` is deduced, and an instantiation's `new` has the
+/// specialization, so neither trips.
+pub(crate) fn new_ctad_undeduced(ast: &Ast) -> bool {
+    use slip_kiln::kiln::ast::expr::ExprKind;
+    all_exprs(ast).any(|e| {
+        ast.exprs.get(e).kind() == ExprKind::CXXNewExpr
+            && undeduced_ctad(ast, ast.exprs.new_extra(e).allocated_ty)
+    })
 }
 
 /// One thing a unit's stream holds (`Walk::hold_pending`).
@@ -1130,7 +1953,7 @@ pub(crate) fn run_kept<R>(
     kept: &[Digest],
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_decided(input, options, kept, None, false, false, f)
+    run_decided(input, options, kept, None, false, false, false, f)
 }
 
 /// [`run_kept`], optionally with [`crate::Relax`] (`spec/digest.md` §8;
@@ -1142,7 +1965,7 @@ pub(crate) fn run_relaxed<R>(
     relax: Option<crate::relax::Relax<'_>>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_decided(input, options, kept, relax, false, false, f)
+    run_decided(input, options, kept, relax, false, false, false, f)
 }
 
 /// The walk, deciding the pending skipped-group causes of `<order>`
@@ -1157,7 +1980,11 @@ pub(crate) fn run_relaxed<R>(
 /// whole walk runs again with `force`, so they have the effect they have
 /// when a rule matched early. Never a determinate unit from a cause
 /// decided before every match was known.
-#[allow(clippy::too_many_lines, reason = "top-level walk driver sequencing all phases")]
+#[allow(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "top-level walk driver sequencing all phases; its callers' switches"
+)]
 fn run_decided<R>(
     input: &Input<'_>,
     options: &Options<'_>,
@@ -1165,6 +1992,7 @@ fn run_decided<R>(
     relax: Option<crate::relax::Relax<'_>>,
     record_reach: bool,
     force: bool,
+    keep_ledger: bool,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
     let mut w = Walk::new(input, options.rules);
@@ -1174,6 +2002,7 @@ fn run_decided<R>(
     w.read_only = options.read_only;
     w.existing = options.existing;
     w.existing_local = options.existing_local;
+    w.existing_openings = options.existing_openings;
     if let Some(cfg) = relax {
         w.relax = Some(crate::relax::RelaxState::new(cfg));
     }
@@ -1181,6 +2010,7 @@ fn run_decided<R>(
         w.rule_use = Some(crate::rule_use::Counting::new(kept));
         w.owned_state.record_parents = true;
     }
+    w.init_presence();
     if !options.rules.is_empty() {
         w.init_inclusions();
     }
@@ -1196,13 +2026,33 @@ fn run_decided<R>(
     let mut order = crate::units::order_unit(&mut w);
     // Its operand unit: the ledger's (L0, `operands::order`).
     let order_operands = crate::operands::order(&mut w, &order);
+    // Free the ledger, operand type-scan cache, and presence masks once
+    // `<order>`'s operand unit is finished, unless a caller (`trace.rs`)
+    // keeps `w` for replay (WP-210).
+    if !keep_ledger {
+        w.ledger = None;
+        w.op_clean_types = Vec::new();
+        w.expr_flags = Vec::new();
+        w.decl_flags = Vec::new();
+        w.unit_class_cache = Vec::new();
+        w.unit_pool = Vec::new();
+        #[cfg(debug_assertions)]
+        {
+            w.checks.released = true;
+        }
+    }
     // What Kiln instantiated that no unit holds (`demand::unheld`,
     // WP-158): counted always, and `<order>` fails closed for it (WP-156
     // fix round 5, the coordinator's note), so a route by which an
     // instantiation has no unit is never a silent `equal` in production.
     let unheld = crate::demand::unheld(&w);
     if unheld > 0 {
-        order.cause = Some(crate::units::merge(order.cause, UNHELD));
+        let next = crate::units::merge(order.cause(), UNHELD);
+        order.set_cause(Some(next));
+    }
+    if dependent_libraries_refused(w.ast) {
+        let next = crate::units::merge(order.cause(), DEPENDENT_LIBRARIES);
+        order.set_cause(Some(next));
     }
     written.push(order);
     written.extend(order_operands);
@@ -1216,16 +2066,16 @@ fn run_decided<R>(
     #[cfg(test)]
     late_tests::late(&w);
     crate::units::view_units(&mut w, &mut written);
-    refuse_k1_tu(&w, &mut written);
-    refuse_k9_tu(&w, &mut written);
+    refuse_var_ctad_tu(&w, &mut written);
     if let Some(r) = w.reach.as_mut() {
         r.seal();
     }
     let net_counts =
         if options.reach_net { Some(crate::reach::apply_net(&w, &mut written)) } else { None };
-    let collisions = crate::units::mark_collisions(&mut written)
+    let runs = crate::units::multi_runs(&written);
+    let collisions = crate::units::mark_collisions(&mut written, &runs)
         + crate::keys::mark_mapped_collisions(&w, input, &mut written);
-    let collisions = collisions + crate::units::mark_part_collisions(&mut written);
+    let collisions = collisions + crate::units::mark_part_collisions(&mut written, &runs);
     // Before the alternates, so an indeterminate unit never gets one.
     crate::operands::inherit_causes(&mut written);
     crate::ns_refs::alternates(&mut w, &mut written);
@@ -1255,15 +2105,18 @@ fn run_decided<R>(
     // the operand counters come after the others.
     counters.sort_by(|a, b| a.name.cmp(&b.name));
     let namespace_surplus = crate::ns_refs::surplus(&mut w, &written);
-    let (relaxed, relax_missing) = collect_relaxed(&w, &written, &digests, &mut counters);
     let counting = w.rule_use.take();
     let name_strings = name_strings(&w, &written, &fed);
     // Last: the lists form keys of their own (`own_lists.rs`, inert).
     let (made, fixed) = crate::own_lists::lists(&mut w, counting.as_ref());
-    let rebuilt =
-        crate::rule_use::rebuilt(counting.as_ref(), &w.owned_state.cutters, w.subject_path);
+    let rebuilt = crate::rule_use::rebuilt(
+        counting.as_ref(),
+        &w.owned_state.cutters,
+        &w.owned_state.cut_details,
+        w.subject_path,
+    );
     let existing_use = existing_use(&w, options);
-    let (rule_use, kept_use) = crate::rule_use::finish(counting);
+    let finished = crate::rule_use::finish(counting, &|e| crate::names::display_name(w.ast, e));
     // The decision: no route below maps a key (`Walk::note_match` asserts it).
     w.rule_decided.set(true);
     if w.rule_matched.get() && !w.owned_state.pending_applied && !w.owned_state.pending.is_empty() {
@@ -1271,9 +2124,9 @@ fn run_decided<R>(
         #[cfg(test)]
         late_tests::rerun();
         drop(w);
-        return run_decided(input, options, kept, relax, record_reach, true, f);
+        return run_decided(input, options, kept, relax, record_reach, true, keep_ledger, f);
     }
-    let kept = kept_use;
+    let crate::rule_use::Finished { uses: rule_use, kept, named, named_more } = finished;
     // The causes the decision dropped (no rule matched a key of the unit):
     // outside the digests, for the run (WP-180 fix round 4, MF-D1).
     let ownership_pending = w.dropped_pending();
@@ -1282,6 +2135,11 @@ fn run_decided<R>(
     // no refusal).
     let cmdline_skipped_groups =
         if options.rules.is_empty() { Vec::new() } else { w.cmdline_skipped_groups() };
+    // WP-216 round 4 (option B): predefine-only skipped inclusions, counted.
+    let predefine_skipped_includes =
+        if options.rules.is_empty() { 0 } else { w.predefine_skipped_includes() };
+    // WP-247 fix round 1: command-line-decided guard and once skips, counted.
+    let cmdline_once_guard_skips = if options.rules.is_empty() { 0 } else { w.cmdline_skips() };
     let mut output = Output {
         digests,
         counters,
@@ -1289,6 +2147,8 @@ fn run_decided<R>(
         names,
         rule_use,
         kept,
+        named,
+        named_more,
         name_strings,
         namespace_parts,
         namespace_openings,
@@ -1298,22 +2158,36 @@ fn run_decided<R>(
         rebuilt,
         existing_use,
         skipped_group_opener: w.owned_state.skipped_group_opener.clone(),
-        relaxed,
-        relax_missing,
+        relaxed: Vec::new(),
+        relax_missing: Vec::new(),
+        relax_scope: None,
         owned_lists: Vec::new(),
         owned_unkeyed: 0,
         owned_causes: Vec::new(),
         ownership_pending,
         cmdline_skipped_groups,
+        predefine_skipped_includes,
+        cmdline_once_guard_skips,
     };
     // Structural inertness: `output` is already built before forming the owned
-    // lists, so nothing here can feed into any other field of `Output`, while
-    // any cause raised during list formation is returned in `owned_causes`
-    // rather than dropped on `Walk::taints`.
+    // lists and finalizing relaxed units, so nothing here can feed into any
+    // strict field of `Output`, while any cause raised during list formation
+    // is returned in `owned_causes` rather than dropped on `Walk::taints`.
     if options.owned_lists {
         (output.owned_lists, output.owned_unkeyed, output.owned_causes) =
             crate::owned_lists::lists(&mut w);
     }
+    let (relaxed, relax_missing, relax_scope) = crate::relax::collect_relaxed(
+        &mut w,
+        &written,
+        &output.digests,
+        &output.rule_use,
+        options.rule_use,
+        &mut output.counters,
+    );
+    output.relaxed = relaxed;
+    output.relax_missing = relax_missing;
+    output.relax_scope = relax_scope;
     f(&mut w, &written, output)
 }
 
@@ -1401,7 +2275,9 @@ fn extra_counters(w: &mut Walk<'_>, counters: &mut Vec<slip_model::Counter>) {
     counters
         .push(slip_model::Counter { name: "digest.emitted.unplaced".to_owned(), value: unplaced });
     // What Kiln instantiated that no unit holds (`demand::unheld`,
-    // WP-158), always counted.
+    // WP-158), always counted: computed again here, after the walks that
+    // follow `<order>` (views, alternates), which may hold more (WP-210
+    // fix round 2: FR1 reused the count `<order>` took).
     counters.push(slip_model::Counter {
         name: "digest.instantiated.unheld".to_owned(),
         value: crate::demand::unheld(w),
@@ -1414,60 +2290,6 @@ fn extra_counters(w: &mut Walk<'_>, counters: &mut Vec<slip_model::Counter>) {
         value: crate::units::unmarked_invalid(w.ast),
     });
     crate::ns_refs::counters(w, counters);
-}
-
-fn collect_relaxed(
-    w: &Walk<'_>,
-    written: &[Written],
-    digests: &slip_model::digests::Digests,
-    counters: &mut Vec<slip_model::Counter>,
-) -> (Vec<crate::relax::RelaxedUnit>, Vec<crate::relax::RelaxMissing>) {
-    let Some(state) = &w.relax else {
-        return (Vec::new(), Vec::new());
-    };
-    state.counters(counters);
-    counters.sort_by(|a, b| a.name.cmp(&b.name));
-    let selected: Vec<&Written> = written
-        .iter()
-        .filter(|u| {
-            // Only determinate units with at least one site in groups this
-            // walk gives detail for (`spec/digest.md` §8).
-            u.cause.is_none()
-                && u.relaxed.is_some()
-                && digests
-                    .groups
-                    .binary_search_by(|g| (g.class, g.file.as_slice()).cmp(&(u.class, &u.file)))
-                    .ok()
-                    .is_some_and(|i| digests.groups[i].units.is_some())
-        })
-        .collect();
-    let shown: Vec<(Digest, String)> = if selected.is_empty() {
-        Vec::new()
-    } else {
-        let owned: Vec<Written> = selected.iter().map(|&u| u.clone()).collect();
-        crate::names::names(w, &owned)
-    };
-    let mut units: Vec<crate::relax::RelaxedUnit> = selected
-        .into_iter()
-        .map(|u| {
-            let draft = u.relaxed.as_ref().expect("filtered to u.relaxed.is_some()");
-            let name = shown
-                .binary_search_by(|(k, _)| k.cmp(&u.key))
-                .map_or_else(|_| String::new(), |at| shown[at].1.clone());
-            crate::relax::RelaxedUnit {
-                class: u.class,
-                key: u.key,
-                digest: u.digest,
-                relaxed: draft.relaxed,
-                frame: draft.frame,
-                sites: draft.sites.clone(),
-                name,
-            }
-        })
-        .collect();
-    units.sort_by_key(|u| (u.class, u.key, u.digest));
-    let missing: Vec<crate::relax::RelaxMissing> = state.missing.iter().copied().collect();
-    (units, missing)
 }
 
 /// `Output::name_strings` from the names digests `fed` (by index in
@@ -1509,7 +2331,7 @@ fn name_strings(w: &Walk<'_>, written: &[Written], fed: &[(usize, Digest)]) -> V
         let name = shown
             .binary_search_by(|(k, _)| k.cmp(&key))
             .map_or_else(|_| String::new(), |at| shown[at].1.clone());
-        out.push(NamesUnit { key, names, file: first.file.clone(), name });
+        out.push(NamesUnit { key, names, file: first.file.to_vec(), name });
         j += run;
     }
     out
@@ -1519,8 +2341,94 @@ fn name_strings(w: &Walk<'_>, written: &[Written], fed: &[(usize, Digest)]) -> V
 /// order.
 fn causes(written: &[Written]) -> Vec<(Digest, Cause)> {
     let mut out: Vec<(Digest, Digest, Cause)> =
-        written.iter().filter_map(|u| u.cause.map(|c| (u.key, u.digest, c))).collect();
+        written.iter().filter_map(|u| u.cause().map(|c| (u.key, u.digest, c))).collect();
     out.sort();
     out.dedup_by(|b, a| a.0 == b.0);
     out.into_iter().map(|(k, _, c)| (k, c)).collect()
+}
+
+fn mark_ids<K: RawId + Eq + std::hash::Hash, V>(
+    flags: &mut [u8],
+    map: &slip_kiln::kiln::ast::slot::ColdMap<K, V>,
+    bit: u8,
+) {
+    for (id, _) in map.iter() {
+        let i = (id.raw() as usize).saturating_sub(1);
+        if let Some(slot) = flags.get_mut(i) {
+            *slot |= bit;
+        }
+    }
+}
+
+fn build_expr_presence(ast: &Ast) -> Vec<u8> {
+    let mut ef = vec![0u8; ast.exprs.len()];
+    let ec = &ast.exprs.cold;
+    mark_ids(&mut ef, &ec.member_extra, EXPR_COLD);
+    mark_ids(&mut ef, &ec.member_overload, EXPR_COLD);
+    mark_ids(&mut ef, &ec.designators, EXPR_COLD);
+    mark_ids(&mut ef, &ec.syntactic_list, EXPR_COLD);
+    mark_ids(&mut ef, &ec.array_trait, EXPR_COLD);
+    mark_ids(&mut ef, &ec.default_imm, EXPR_COLD);
+    mark_ids(&mut ef, &ec.union_field, EXPR_COLD);
+    mark_ids(&mut ef, &ec.cast_written, EXPR_COLD);
+    mark_ids(&mut ef, &ec.offsetof_pattern, EXPR_COLD);
+    mark_ids(&mut ef, &ec.offsetof_layout, EXPR_COLD);
+    mark_ids(&mut ef, &ec.offsetof_designator, EXPR_COLD);
+    mark_ids(&mut ef, &ec.splice_args, EXPR_COLD);
+    mark_ids(&mut ef, &ec.default_arg_rewritten, EXPR_COLD);
+    mark_ids(&mut ef, &ec.fp_round, EXPR_COLD);
+    let tt = &ast.templates;
+    mark_ids(&mut ef, &tt.expr_targs, EXPR_TEMPL | EXPR_OP_SIDE);
+    mark_ids(&mut ef, &tt.expr_nns, EXPR_TEMPL | EXPR_OP_SIDE);
+    mark_ids(&mut ef, &tt.size_of_pack_origin, EXPR_TEMPL);
+    mark_ids(&mut ef, &tt.size_of_pack_partial, EXPR_TEMPL);
+    mark_ids(&mut ef, &tt.pack_index_origin, EXPR_TEMPL);
+    mark_ids(&mut ef, &tt.pseudo_dtor_name, EXPR_TEMPL);
+    mark_ids(&mut ef, &tt.pseudo_dtor_first, EXPR_TEMPL);
+    ef
+}
+
+fn build_decl_presence(ast: &Ast) -> Vec<u8> {
+    let mut df = vec![0u8; ast.decls.len()];
+    let tt = &ast.templates;
+    mark_ids(&mut df, &tt.defaults, DECL_TEMPL_MAPS);
+    mark_ids(&mut df, &tt.inherited_defaults, DECL_TEMPL_MAPS);
+    mark_ids(&mut df, &tt.trailing_requires, DECL_TEMPL_MAPS);
+    mark_ids(&mut df, &tt.ttp_owner, DECL_TEMPL_MAPS);
+    mark_ids(&mut df, &tt.member_like_friend, DECL_TEMPL_MAPS);
+    let dc = &ast.decls.cold;
+    mark_ids(&mut df, &dc.lexical_ctx, DECL_COLD);
+    mark_ids(&mut df, &dc.delete_message, DECL_COLD);
+    mark_ids(&mut df, &dc.explicit_expr, DECL_COLD);
+    mark_ids(&mut df, &dc.ctor_inits, DECL_COLD);
+    mark_ids(&mut df, &dc.overrides, DECL_COLD);
+    mark_ids(&mut df, &dc.friends, DECL_COLD);
+    mark_ids(&mut df, &dc.record_pack, DECL_COLD);
+    mark_ids(&mut df, &dc.contracts, DECL_COLD);
+    mark_ids(&mut df, &dc.asm_label, DECL_COLD);
+    mark_ids(&mut df, &dc.alignment, DECL_COLD);
+    mark_ids(&mut df, &dc.deprecation, DECL_COLD);
+    mark_ids(&mut df, &dc.gnu_lib_twin, DECL_COLD);
+    mark_ids(&mut df, &dc.decomp_bindings, DECL_COLD);
+    mark_ids(&mut df, &dc.binding_expr, DECL_COLD);
+    mark_ids(&mut df, &dc.binding_var, DECL_COLD);
+    mark_ids(&mut df, &dc.ctor_shadow_nominated, DECL_COLD);
+    mark_ids(&mut df, &dc.hidden_shadow, DECL_COLD);
+    mark_ids(&mut df, &dc.compound_literal, DECL_COLD);
+    mark_ids(&mut df, &dc.init_fp, DECL_COLD);
+    df
+}
+
+#[cfg(test)]
+mod dependent_libraries_row_tests {
+    use super::{DEPENDENT_LIBRARIES_DECISION, lookup_table_row};
+    use crate::tables::{Decision, ast};
+
+    #[test]
+    fn wp279_n5_dependent_libraries_row_lookup() {
+        assert_eq!(DEPENDENT_LIBRARIES_DECISION, Decision::Unsupported);
+        assert_eq!(lookup_table_row(ast::ROWS, "dependent_libraries"), Some(Decision::Unsupported));
+        let renamed = &[("dependent_libs", Decision::Unsupported)];
+        assert_eq!(lookup_table_row(renamed, "dependent_libraries"), None);
+    }
 }

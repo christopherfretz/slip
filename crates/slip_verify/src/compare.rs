@@ -17,8 +17,9 @@ use slip_model::digests::{
 use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
-    Accepted, ChangedSite, RelaxedSite, RelaxedUnit, SetElem, SiteKind, pattern_digest,
-    set_payload_digest_checked,
+    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, ChangedSite, RelaxedSite, RelaxedUnit,
+    SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE, SetElem, SiteKind,
+    pattern_digest, set_payload_digest_checked,
 };
 use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
 
@@ -883,31 +884,77 @@ fn find_relaxed(
 
 /// Checks §3.3 condition 2 for elements present in `has` and absent in `lacks`
 /// (each list sorted by `ref_bytes` or searched). Every differing element must
-/// carry a mapped key outside `created`, and must have `scoped == 2` or
-/// (`scoped == 1` with `lacks_hider` true). A keyless differing element (`None`)
-/// refuses.
+/// carry a mapped key outside `created`, and its class must pass
+/// (`m4-trusted-base-gaps.md` §3.3; WP-189 FR2, FR3, FR4). `lost` is false for
+/// gained elements (`has` is the post-image) and true for lost ones (`has` is
+/// the pre-image); `main`: the site is written in the observer's main file in
+/// both images (MF3). `SCOPED_RULE` (a mover: the edit made the difference)
+/// passes, lost or gained, only with `main` (FR3: a lost mover is absent from
+/// the post-image's set; FR4: a gained one is present only there, so an
+/// instantiation outside the run may lose or gain it); `SCOPED_EXISTING` passes
+/// when gained (the §8 limit); `SCOPED_ENCLOSING` passes with `lacks_hider`
+/// (the lacking image's hider's declarations, `RelaxedSite::hider_refs`)
+/// non-empty, `has_clear` true, and none of those declarations in `has`
+/// (WP-189 FR5, WA-fr5-u; FR6, WE1: the image that lacks it has a hider,
+/// ordinary lookup in the image that has it reaches it with no hider and no
+/// using on the chain, and that image does not reach the hider by any other
+/// path, such as a using in the global namespace; so the hider alone made the
+/// difference, and the hider's own declarations differ and are judged by
+/// their own class); `SCOPED_NON_MOVING` passes only when lost with `main`, never on a
+/// hider; `SCOPED_STAYER` and `SCOPED_UNRELATED` never pass. A keyless
+/// differing element (`None`) refuses. `Some(true)` when some element passed
+/// by the main-file exemption alone.
+#[allow(
+    clippy::fn_params_excessive_bools,
+    reason = "three independent facts of one site pair: the having clear, lost, main"
+)]
 fn differing_elems_pass(
     has: &[SetElem],
     lacks: &[SetElem],
-    lacks_hider: bool,
+    lacks_hider: &[Vec<u8>],
+    has_clear: bool,
+    lost: bool,
+    main: bool,
     created: &[Digest],
-) -> bool {
+) -> Option<bool> {
+    let mut by_main = false;
+    // FR6 (WE1): the hider made the difference alone only when the image that
+    // has the element does not reach the hider's declarations itself.
+    let hider_alone = !lacks_hider.is_empty()
+        && has_clear
+        && !lacks_hider.iter().any(|h| has.iter().any(|o| &o.ref_bytes == h));
     for e in has {
         if lacks.iter().any(|o| o.ref_bytes == e.ref_bytes) {
             continue;
         }
-        let Some(k) = e.key else {
-            return false;
-        };
+        let k = e.key?;
         if created.binary_search(&k).is_ok() {
-            return false;
+            return None;
         }
-        let ok = e.scoped == 2 || (e.scoped == 1 && lacks_hider);
+        let ok = match e.scoped {
+            SCOPED_EXISTING if !lost => true,
+            SCOPED_RULE if main => {
+                by_main = true;
+                true
+            }
+            SCOPED_NON_MOVING if lost && main => {
+                by_main = true;
+                true
+            }
+            SCOPED_ENCLOSING => hider_alone,
+            _ => false,
+        };
         if !ok {
-            return false;
+            return None;
         }
     }
-    true
+    Some(by_main)
+}
+
+/// The hider's declarations of a set site (WP-189 FR6): its `hider_refs`
+/// when `hider` is true, else none (a `scoped` 1 element then refuses).
+fn hider_of(s: &RelaxedSite) -> &[Vec<u8>] {
+    if s.hider { &s.hider_refs } else { &[] }
 }
 
 /// Clips `s` to at most `REASON_MAX` (4096) bytes at a UTF-8 character boundary.
@@ -922,21 +969,31 @@ fn clip_name(s: &str) -> String {
     s[..end].to_owned()
 }
 
+/// A pair of sites that passes step 2r ([`site_passes`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SitePass {
+    /// The payloads are equal.
+    Equal,
+    /// The payloads differ and pass, with the `ChangedSite::flags`.
+    Changed(u64),
+}
+
 /// Evaluates whether one pair of sites `(pre_s, post_s)` passes step 2r
 /// (`spec/verify.md` §4 step 2r; `m4-trusted-base-gaps.md` §1.2, §3.3, §4.3).
-/// Returns `None` if refused; `Some(true)` if payloads differed and passed;
-/// `Some(false)` if payloads were equal.
+/// Returns `None` if refused; `Some(SitePass::Changed(flags))` if payloads
+/// differed and passed (`ChangedSite::flags`); `Some(SitePass::Equal)` if
+/// payloads were equal.
 fn site_passes(
     pre_s: &RelaxedSite,
     post_s: &RelaxedSite,
     cx: &RelaxedContext<'_>,
     exemptions: &Exemptions,
-) -> Option<bool> {
+) -> Option<SitePass> {
     if pre_s.kind != post_s.kind {
         return None;
     }
     if pre_s.payload == post_s.payload {
-        return Some(false);
+        return Some(SitePass::Equal);
     }
     match pre_s.kind {
         SiteKind::Set => {
@@ -952,19 +1009,37 @@ fn site_passes(
             {
                 return None;
             }
-            if !differing_elems_pass(
+            // Lost elements (pre-only) of classes 2 and 3, and gained movers
+            // (post-only class 2), pass only by the main-file exemption (MF3,
+            // FR3, FR4).
+            let main = pre_s.main && post_s.main;
+            let lost_by_main = differing_elems_pass(
                 &pre_s.elems,
                 &post_s.elems,
-                post_s.hider,
+                hider_of(post_s),
+                pre_s.clear,
+                true,
+                main,
                 exemptions.created(),
-            ) {
-                return None;
+            )?;
+            let gained_by_main = differing_elems_pass(
+                &post_s.elems,
+                &pre_s.elems,
+                hider_of(pre_s),
+                post_s.clear,
+                false,
+                main,
+                exemptions.created(),
+            )?;
+            let by_main = lost_by_main || gained_by_main;
+            // N-d: every changed set site can select a user-defined
+            // function (WP-189's unexposed interims were retired at Kiln pin
+            // `fba458ceb`: Kiln records no set where none can be selected).
+            let mut flags = CHANGED_EXPOSED;
+            if by_main {
+                flags |= CHANGED_MAIN_FILE;
             }
-            if !differing_elems_pass(&post_s.elems, &pre_s.elems, pre_s.hider, exemptions.created())
-            {
-                return None;
-            }
-            Some(true)
+            Some(SitePass::Changed(flags))
         }
         SiteKind::String => {
             if !cx.has_namespace_rule {
@@ -976,7 +1051,7 @@ fn site_passes(
             if !pre_s.marks.iter().all(|&c| (cx.claim_holds)(c)) {
                 return None;
             }
-            Some(true)
+            Some(SitePass::Changed(0))
         }
     }
 }
@@ -1028,10 +1103,10 @@ fn try_step_2r(
         };
         if pre_s.kind == SiteKind::Set {
             set_payloads.push((pre_s.payload, post_s.payload));
-            if differs {
-                changed.push(ChangedSite { index: idx as u64, rows: post_s.rows });
+            if let SitePass::Changed(flags) = differs {
+                changed.push(ChangedSite { index: idx as u64, rows: post_s.rows, flags });
             }
-        } else if differs {
+        } else if matches!(differs, SitePass::Changed(_)) {
             strings += 1;
         }
     }

@@ -2,9 +2,8 @@
 //! key each declaration has, its parent, name and discriminator, mapped
 //! under the walk's rules.
 
-use slip_kiln::kiln::ast::decl::{
-    DeclKind, FnStorage, FriendKind, LinkageLang, NamespaceData, TemplLinkKind, VarStorage,
-};
+use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind, LinkageLang, TemplLinkKind};
+use slip_kiln::kiln::ast::linkage::LanguageLinkage;
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::types::TypeView;
 use slip_kiln::kiln::ast::{DeclId, QualType};
@@ -216,24 +215,12 @@ impl Walk<'_> {
     }
 
     /// A block-scope declaration of a function or of a variable with
-    /// linkage (`DeclMisc` `0-local-extern`): it belongs to the
-    /// namespace (digest-kinds §2.4).
-    ///
-    /// Kiln does not set the bit yet, so the walk also reads it off the
-    /// declaration the way Kiln's mangler does (`kiln_abi::mangle::
-    /// local_extern_ns`): a function, or a variable declared `extern`,
-    /// whose semantic context is a function (`spec/landed/digest/WP-024.md`).
+    /// linkage: it belongs to the namespace (digest-kinds §2.4). Kiln's
+    /// `Ast::is_block_scope_extern`, which reads
+    /// `DeclMisc` `0-local-extern` and, as long as nothing sets that bit,
+    /// the declaration's shape (WP-219 T9).
     pub(crate) fn is_local_extern(&self, d: DeclId) -> bool {
-        let ast = self.ast;
-        let n = ast.decls.get(d);
-        if n.misc().local_extern() {
-            return true;
-        }
-        let kind = n.kind();
-        let candidate = kind == DeclKind::Function
-            || (kind == DeclKind::Var
-                && ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Extern));
-        candidate && n.ctx().is_some_and(|c| info(ast.decls.get(c).kind()).function)
+        self.ast.is_block_scope_extern(d)
     }
 
     /// The key of `d`'s entity, mapped (`spec/digest.md` §3.4).
@@ -247,126 +234,238 @@ impl Walk<'_> {
     /// rules along the chain if `view` is `Some(true)`, none if
     /// `Some(false)`. `None` is the entity's own key, mapped if it is
     /// owned (rule 1).
+    /// Looks up a memoised key for entity `e`. Returns `(Some(hit), _)` on
+    /// a height-valid hit or namespace `TOO_DEEP` short-circuit; otherwise
+    /// `(None, already_memoised)`. A clean memo answers the same in any
+    /// context (`pure.rs`), so it comes before the in-progress check.
+    fn lookup_key_memo(
+        &mut self,
+        e: DeclId,
+        view: Option<bool>,
+        is_ns: bool,
+    ) -> (Option<KeyRes>, bool) {
+        let memo = match view {
+            None => self.keys.get(&e).copied(),
+            Some(b) => self.owned_state.views.get(&(e, b)).copied(),
+        };
+        if let Some((k, height)) = memo {
+            if self.fits_depth(height) {
+                return (Some(k), true);
+            }
+            // A namespace key has no discriminator — only its parent chain.
+            // If its intrinsic height exceeds the remaining depth budget, a
+            // cold re-walk is guaranteed to hit `TOO_DEEP` with no other
+            // observable effect; short-circuit in O(1) time and stack.
+            if is_ns {
+                self.aborts += 1;
+                self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT + 1);
+                return (Some(KeyRes::None(Some(TOO_DEEP))), true);
+            }
+        }
+        (None, memo.is_some())
+    }
+
+    fn store_key_memo(
+        &mut self,
+        target: (DeclId, Option<bool>),
+        flags: (bool, bool),
+        depths: (u32, u32),
+        (res, filter): (KeyRes, crate::pure::Filter),
+        keyed: Option<(bool, Key)>,
+        marks: (u64, u64, u64, u64),
+    ) {
+        let (e, view) = target;
+        let (is_ns, already_memoised) = flags;
+        let (entry_depth, height) = depths;
+        let (aborts, cycle_aborts, node_aborts, rooted) = marks;
+        if self.local.self_rooted != rooted {
+            return;
+        }
+        if !already_memoised && self.aborts == aborts {
+            match view {
+                None => self.keys.insert(e, (res, height)),
+                Some(b) => self.owned_state.views.insert((e, b), (res, height)),
+            };
+            if let Some(k) = keyed {
+                self.owned_state.keyed.insert(e, k);
+            }
+        } else if self.aborts != aborts
+            && self.cycle_aborts == cycle_aborts
+            && self.node_aborts == node_aborts
+        {
+            if is_ns && entry_depth == 0 && res == KeyRes::None(Some(TOO_DEEP)) {
+                self.depth_aborted_ns.insert((e, view), filter);
+            } else {
+                self.key_abort_memo.insert((e, view, entry_depth), (res, filter));
+            }
+        }
+    }
+
+    /// A pure abort of `e`'s key in `view` that may be served here
+    /// (`pure.rs`): at this depth, or for a namespace whose key aborted
+    /// from depth 0, at any depth (`depth_aborted_ns`). After the
+    /// in-progress check, as the cold walk makes it first.
+    fn key_abort_hit(&mut self, e: DeclId, view: Option<bool>, is_ns: bool) -> Option<KeyRes> {
+        let (k, f, limit) = if let Some(f) = self.depth_aborted_ns.get(&(e, view)).filter(|_| is_ns)
+        {
+            (KeyRes::None(Some(TOO_DEEP)), f, crate::walk::DEPTH_LIMIT + 1)
+        } else {
+            let (k, f) = self.key_abort_memo.get(&(e, view, self.depth))?;
+            (*k, f, crate::walk::DEPTH_LIMIT)
+        };
+        // For `depth_aborted_ns` the check never fails as far as is known
+        // (a namespace's key checks the namespaces around it, and none of
+        // their keys asks for a namespace inside), but it is one rule for
+        // every abort hit (`pure.rs`).
+        if !self.pure_serves(f) {
+            return None;
+        }
+        let f = f.clone();
+        self.pure_hit(&f);
+        self.aborts += 1;
+        self.max_depth = self.max_depth.max(limit);
+        Some(k)
+    }
+
     fn key_in(&mut self, d: DeclId, view: Option<bool>) -> KeyRes {
         // Numbering an owner reads no key (`local.rs`).
         if crate::local::numbering_mode(self) {
             return KeyRes::None(Some(crate::local::IN_NUMBERING));
         }
         let e = self.entity(d);
+        let is_ns = self.ast.decls.get(e).kind() == DeclKind::Namespace;
         // WP-144 amendment 2: in probe writing, a namespace is always
         // keyed in its dependency view (never its own view or `ns_table`).
-        if self.probe > 0 && view.is_none() && self.ast.decls.get(e).kind() == DeclKind::Namespace {
+        if self.probe > 0 && view.is_none() && is_ns {
             return self.key_in(e, Some(false));
         }
-        let memo = match view {
-            None => self.keys.get(&e),
-            Some(b) => self.owned_state.views.get(&(e, b)),
-        };
-        if let Some(k) = memo {
-            return *k;
+        let (hit, already_memoised) = self.lookup_key_memo(e, view, is_ns);
+        if let Some(k) = hit {
+            return k;
         }
-        if self.keys_in_progress.contains(&e) {
+        if self.keys_in_progress.check(e) {
             // What is computed above this point depends on the path that
             // reached the cycle: not memoised, as for a depth abort.
             self.aborts += 1;
+            self.cycle_aborts += 1;
             return KeyRes::None(Some(KEY_CYCLE));
         }
-        // WP-144: resolve `entity_view(e)` (which may run `probe_u(e)` or
-        // build `ns_table`) before marking `e` in `keys_in_progress`, so
-        // `probe_u(e)` does not mistake the outer `key_in(e, None)` for a
-        // cycle on `e`. Capture `aborts` first so a probe abort prevents
-        // path-dependent memoisation and attaches its cause to `e`'s key
-        // (WP-144 W1: fail closed with indeterminate, never `Verified`).
-        let aborts = self.aborts;
+        if let Some(k) = self.key_abort_hit(e, view, is_ns) {
+            return k;
+        }
+        // WP-144: resolve `entity_view(e)` before marking `e` in
+        // `keys_in_progress`, inside the key's height window (WP-208 SF1).
+        let (aborts, cycle_aborts, node_aborts) =
+            (self.aborts, self.cycle_aborts, self.node_aborts);
+        let h_mark = self.start_height();
+        let mark = self.pure_start();
         let view_cause = if view.is_none() && !self.rules.is_empty() && self.has_existing() {
             let (_, c) = self.entity_view_res(e);
             c.or_else(|| self.existing_state.probe_causes.get(&e).copied())
         } else {
             None
         };
+        // A memoised key walked again (its height does not fit) keeps
+        // every side channel on: its traces are of a greater rank than the
+        // clean computation's, which they cannot replace (`rule_use.rs`),
+        // and what it records for the lists of ownership is what the clean
+        // computation recorded (WP-208 fix round 2, MF-B; fix round 1 put
+        // them aside, and then an abort memo stored in such a walk did not
+        // stand for the traces it skips).
         if !self.enter() {
-            crate::rule_use::forget(self, e, view);
+            let _ = self.finish_height(h_mark);
+            let _ = self.pure_end(mark, false);
+            crate::rule_use::forget(self, e, view, crate::rule_use::rank(false, h_mark.1));
             return KeyRes::None(Some(TOO_DEEP));
         }
         let rooted = self.local.self_rooted;
         self.keys_in_progress.insert(e);
-        // A key does not depend on the unit that asks for it: the unit's
-        // local state is put aside (`Walk::in_key`).
         let saved = self.take_unit();
         let types = self.take_types();
         self.in_key += 1;
-        // Read from the representative: Kiln's first declaration may be
-        // one an instantiation made outside its class, whose template head
-        // is the instantiation's (WP-032).
         let computed = self.compute_key_in(self.representative(e), view);
         self.in_key -= 1;
         self.restore_types(types);
         self.unit = saved;
         let mut keyed = None;
+        let rank = crate::rule_use::rank(self.aborts == aborts, h_mark.1);
         let res = match computed {
             Ok((key, cause)) => {
                 let cause = merge(cause, view_cause);
                 let kind = key.kind;
-                // The lists of ownership (WP-146) read the key before the
-                // table and the ownership it was formed under.
-                let before =
-                    (view.is_none() && self.owned_state.record_parents).then(|| key.clone());
-                // An entity's own key is counted for rule use (WP-069),
-                // a dependency entity's unmapped (WP-110 rule 1); a
-                // namespace's key in a member's view is no entity's, but
-                // in the owned view it is a level of the chain a namespace
-                // rule's counts climb (WP-111).
-                // `rule_applies(e, None)` adds no `key/cycle` of its own
-                // (the one `follow_patterns` avoids by taking its view):
-                // the same question was asked for `view_cause` above,
-                // before `e` entered `keys_in_progress`, and has returned
-                // (memoised, or not, with its cause in `view_cause`). This
-                // `key_in(e, None)` is reached from inside `existing_res(e)`
-                // only through `probe_u(e)`, which puts `e` in
-                // `keys_in_progress` first, so the call returns `key/cycle`
-                // before this point, or through a key that names `e` (an
-                // instantiating template's, `existing_res`'s S1 branch):
-                // a real cycle of the definitions, already a cause in
-                // `view_cause`, which fails closed. The rest of
-                // `existing_res` reads no key of `e` (`key_namespace`,
-                // `candidate_namespace`, `key_kind_of`, `is_program_wide`
-                // are structural; `listed_res` keys namespaces only).
-                let key = match view {
-                    None if self.rule_applies(e, None) => {
-                        keyed = before.map(|k| (true, k));
-                        crate::rule_use::map(self, e, key)
-                    }
-                    None => {
-                        keyed = before.map(|k| (false, k));
-                        crate::rule_use::unmapped(self, e, key)
-                    }
-                    Some(true) => crate::rule_use::in_owned_view(self, e, key),
-                    Some(false) => {
-                        let mapped = self.map_key(e, view, key);
-                        crate::rule_use::in_dep_view(self, e, &mapped);
-                        mapped
-                    }
-                };
-                self.bytes += key.to_bytes().len() as u64;
-                KeyRes::Key { id: key.id(), kind, cause }
+                let (key, rec) = self.apply_key_rules(e, view, key, rank, cause.is_none());
+                keyed = rec;
+                let id = self.key_id(&key);
+                KeyRes::Key { id, kind, cause }
             }
             Err(cause) => {
-                crate::rule_use::forget(self, e, view);
+                crate::rule_use::forget(self, e, view, rank);
                 KeyRes::None(cause)
             }
         };
-        self.keys_in_progress.remove(&e);
+        self.keys_in_progress.remove(e);
         self.leave();
-        if self.aborts == aborts && self.local.self_rooted == rooted {
-            match view {
-                None => self.keys.insert(e, res),
-                Some(b) => self.owned_state.views.insert((e, b), res),
-            };
-            if let Some(k) = keyed {
-                self.owned_state.keyed.insert(e, k);
+        let height = self.finish_height(h_mark);
+        let filter = self.pure_end(mark, self.aborts == aborts);
+        self.store_key_memo(
+            (e, view),
+            (is_ns, already_memoised),
+            (h_mark.1, height),
+            (res, filter),
+            keyed,
+            (aborts, cycle_aborts, node_aborts, rooted),
+        );
+        res
+    }
+
+    /// Maps a computed key under the rule table and records rule-use (at
+    /// `rank`, `rule_use::rank`) and ownership-list metadata for
+    /// [`Walk::key_in`].
+    fn apply_key_rules(
+        &mut self,
+        e: DeclId,
+        view: Option<bool>,
+        key: Key,
+        rank: u32,
+        keyed: bool,
+    ) -> (Key, Option<(bool, Key)>) {
+        // The lists of ownership (WP-146) read the key before the
+        // table and the ownership it was formed under.
+        let before = (view.is_none() && self.owned_state.record_parents).then(|| key.clone());
+        // An entity's own key is counted for rule use (WP-069),
+        // a dependency entity's unmapped (WP-110 rule 1); a
+        // namespace's key in a member's view is no entity's, but
+        // in the owned view it is a level of the chain a namespace
+        // rule's counts climb (WP-111).
+        // `rule_applies(e, None)` adds no `key/cycle` of its own
+        // (the one `follow_patterns` avoids by taking its view):
+        // the same question was asked for `view_cause` above,
+        // before `e` entered `keys_in_progress`, and has returned
+        // (memoised, or not, with its cause in `view_cause`). This
+        // `key_in(e, None)` is reached from inside `existing_res(e)`
+        // only through `probe_u(e)`, which puts `e` in
+        // `keys_in_progress` first, so the call returns `key/cycle`
+        // before this point, or through a key that names `e` (an
+        // instantiating template's, `existing_res`'s S1 branch):
+        // a real cycle of the definitions, already a cause in
+        // `view_cause`, which fails closed. The rest of
+        // `existing_res` reads no key of `e` (`key_namespace`,
+        // `candidate_namespace`, `key_kind_of`, `is_program_wide`
+        // are structural; `listed_res` keys namespaces only).
+        match view {
+            None if self.rule_applies(e, None) => {
+                (crate::rule_use::map(self, e, key, rank, keyed), before.map(|k| (true, k)))
+            }
+            None => {
+                (crate::rule_use::unmapped(self, e, key, rank, keyed), before.map(|k| (false, k)))
+            }
+            Some(true) => (crate::rule_use::in_owned_view(self, e, key, rank), None),
+            Some(false) => {
+                let mapped = self.map_key(e, view, key);
+                crate::rule_use::in_dep_view(self, e, &mapped, rank);
+                (mapped, None)
             }
         }
-        res
     }
 
     /// The key of namespace `d` in the view `view` (`true`: owned), as a
@@ -867,7 +966,7 @@ impl Walk<'_> {
     /// The namespace view (`true`: mapped, `false`: unmapped) that entity
     /// `d`'s key-parent chain uses for its enclosing namespaces, with any
     /// probe-abort cause from deciding that view; `None` if the chain
-    /// reaches `Root`, `Builtin`, `CLinkage`, `Local`, or a cycle without
+    /// reaches `Root`, `Builtin`, `Local`, `Bad`, or a cycle without
     /// passing through a namespace-parented entity (`spec/digest.md` §3.4,
     /// WP-209).
     ///
@@ -876,7 +975,10 @@ impl Walk<'_> {
     /// `Scope::Unit` to the enclosing unit entity) until it reaches an
     /// entity whose [`Walk::parent_scope`] is `Scope::Namespace(_)`: that
     /// anchor entity is the one [`Walk::namespace_parent`] queries
-    /// [`Walk::entity_view`] on.
+    /// [`Walk::entity_view`] on. For an entity with C language linkage
+    /// (`Scope::CLinkage`), uses §3.4's C-linkage membership view for
+    /// declaration `d`: mapped iff `d` lies in an owned file and its
+    /// semantic enclosing namespace is not listed whole.
     pub(crate) fn key_namespace_view(&mut self, d: DeclId) -> Option<(bool, Option<Cause>)> {
         let ast = self.ast;
         let mut cur = self.entity(d);
@@ -912,6 +1014,10 @@ impl Walk<'_> {
                         cause.or_else(|| self.existing_state.probe_causes.get(&cur).copied());
                     return Some((view, cause));
                 }
+                Scope::CLinkage => {
+                    let n = self.enclosing_namespace(d)?;
+                    return Some(self.c_linkage_ns_view(d, n));
+                }
                 Scope::Unit(p) => {
                     let next = self.entity(p);
                     if next == cur {
@@ -919,7 +1025,7 @@ impl Walk<'_> {
                     }
                     cur = next;
                 }
-                Scope::Builtin | Scope::Local | Scope::CLinkage | Scope::Root | Scope::Bad(_) => {
+                Scope::Builtin | Scope::Local | Scope::Root | Scope::Bad(_) => {
                     return None;
                 }
             }
@@ -943,7 +1049,7 @@ impl Walk<'_> {
             return Scope::Unit(class);
         }
         let local_extern = self.is_local_extern(e);
-        if info(n.kind()).c_linkage && self.in_c_linkage(e) {
+        if self.keyed_c_linkage(e) {
             return Scope::CLinkage;
         }
         let mut c = n.ctx();
@@ -1021,13 +1127,22 @@ impl Walk<'_> {
     ///   (`kiln_sema/src/decl.rs:5465`): that class
     ///   (`spec/landed/digest/WP-032.md`).
     ///
-    /// `None` for any other declaration, which keeps its namespace.
+    /// Likewise a friend class template every declaration of which is in
+    /// a templated class: from Kiln 1.4.0 (WP-3781, as clang's
+    /// `CheckClassTemplate`) the pattern's unqualified friend class
+    /// template is left unlinked and out of its namespace's lookup until
+    /// an instantiation redeclares it, and Kiln records no prior
+    /// declaration for it at the pattern (KR18 item 2; ledger row 77).
+    ///
+    /// `None` for any other declaration, which keeps its namespace. The
+    /// first two rules are Kiln's, read here by hand (ledger row 58).
     pub(crate) fn friend_class(&self, e: DeclId) -> Option<DeclId> {
         let ast = self.ast;
         let n = ast.decls.get(e);
         let kind = n.kind();
         let function = info(kind).function;
-        if !(function || kind == DeclKind::FunctionTemplate) {
+        let class_template = kind == DeclKind::ClassTemplate;
+        if !(function || kind == DeclKind::FunctionTemplate || class_template) {
             return None;
         }
         if n.misc().friend() == FriendKind::None {
@@ -1038,6 +1153,9 @@ impl Walk<'_> {
             return None;
         }
         if crate::units::instantiated_outside_class(self, e) {
+            if class_template {
+                return None;
+            }
             if let Some(&class) = ast.templates.member_like_friend.get(e) {
                 return Some(class);
             }
@@ -1143,58 +1261,52 @@ impl Walk<'_> {
         }
     }
 
-    /// The first declaration is lexically inside `extern "C"`, the entity
-    /// is no class member, and its name has external linkage
-    /// (digest-kinds §5.2, [dcl.link]/1). A block-scope declaration looks
-    /// through the functions around it.
+    /// Whether entity `e`, a function or variable, has C language linkage
+    /// (digest-kinds §5.2, [dcl.link]/1): Kiln's `Ast::language_linkage`
+    /// is `C`. Kiln decides it (a class member never; internal linkage,
+    /// a `const` array or an unnamed namespace included, takes it away;
+    /// a friend declared in a class inside `extern "C"`, a block-scope
+    /// declaration in a function inside one, and a declaration first made
+    /// in an `extern "C"` context inside an unnamed namespace have it, as
+    /// in clang). The walk decides none of it itself (WP-219 T1, WP-230).
     pub(crate) fn in_c_linkage(&self, e: DeclId) -> bool {
-        let ast = self.ast;
-        if ast.decls.get(e).ctx().is_some_and(|c| ast.decls.record(c).is_some()) {
-            return false;
-        }
-        if !self.external_for_c(e) {
-            return false;
-        }
-        match self.linkage_spec(self.representative(e), false) {
-            Some((_, Some(LinkageLang::C))) => true,
-            Some((_, Some(LinkageLang::Cxx) | None)) | None => false,
-        }
+        self.ast.language_linkage(e) == LanguageLinkage::C
+    }
+
+    /// Whether entity `e` is keyed under `Parent::c_linkage` (digest-kinds
+    /// §5.2): its kind may be (`KindInfo::c_linkage`: `Function` or
+    /// `Var`), it is not a structured-binding holder (Kiln's
+    /// `DeclArena::is_decomposition`), and Kiln gives it C language
+    /// linkage ([`Walk::in_c_linkage`]). A holder in an `extern "C"`
+    /// context has C language linkage ([dcl.link]/5), but its name is
+    /// unique ([dcl.struct.bind]/1), and declarations with C language
+    /// linkage are one entity only when they have the same name
+    /// ([dcl.link]/7): two holders are never one entity, so a holder is
+    /// keyed under its namespace like any other (GCC and Kiln emit
+    /// `_ZN1ADC1p1qEE` and `_ZN1BDC1p1qEE`; clang 19's single
+    /// `_ZDC1p1qE` is a clang wrong-code bug). The key's parent, the
+    /// namespace-membership count, ownership and the C-linkage split all
+    /// ask this, so they cannot disagree.
+    pub(crate) fn keyed_c_linkage(&self, e: DeclId) -> bool {
+        info(self.ast.decls.get(e).kind()).c_linkage
+            && !self.ast.decls.is_decomposition(e)
+            && self.in_c_linkage(e)
     }
 
     /// The innermost `LinkageSpec` that lexically encloses `d`, with its
     /// language (`ScopeData` `aux-lang`; `None` for a byte that is no
-    /// `LinkageLang`, which the payload makes `Unaccounted`). With `all` the search goes
-    /// through every enclosing class and function (digest-kinds §5.6, the
-    /// language a function's or variable's stream holds); without it, as
-    /// the key's parent needs it (§5.2): through namespaces and
-    /// transparent scopes only, and through the functions around a
-    /// block-scope declaration.
-    pub(crate) fn linkage_spec(
-        &self,
-        d: DeclId,
-        all: bool,
-    ) -> Option<(DeclId, Option<LinkageLang>)> {
+    /// `LinkageLang`, which the payload makes `Unaccounted`), through every
+    /// enclosing class, function and namespace: the language a function's
+    /// or variable's stream holds (digest-kinds §5.6). This reads the
+    /// written specification; it decides no language linkage (that is
+    /// [`Walk::in_c_linkage`]).
+    pub(crate) fn linkage_spec(&self, d: DeclId) -> Option<(DeclId, Option<LinkageLang>)> {
         let ast = self.ast;
-        let local_extern = !all && self.is_local_extern(d);
         let mut c = ast.decls.lexical_ctx(d);
         for _ in 0..CTX_LIMIT {
             let x = c?;
             let n = ast.decls.get(x);
-            if local_extern && info(n.kind()).local_scope {
-                c = ast.decls.lexical_ctx(x);
-                continue;
-            }
-            let through = match info(n.kind()).role {
-                Role::Root => return None,
-                Role::Transparent | Role::Entity(KeyKind::Namespace) => true,
-                Role::Entity(_)
-                | Role::Nothing
-                | Role::Content(_)
-                | Role::Local
-                | Role::InParent
-                | Role::Unsupported(_) => all,
-            };
-            if !through {
+            if info(n.kind()).role == Role::Root {
                 return None;
             }
             if n.kind() == DeclKind::LinkageSpec {
@@ -1207,58 +1319,6 @@ impl Walk<'_> {
             c = ast.decls.lexical_ctx(x);
         }
         None
-    }
-
-    /// Whether the name of `e`, a function or variable, can have external
-    /// linkage, as far as [dcl.link]/1 needs it: not `static`, not in an
-    /// unnamed namespace, and not a namespace-scope `const` variable
-    /// declared neither `extern` nor in a one-declaration linkage
-    /// specification ([basic.link]/3). Kiln has no public linkage query
-    /// (its linkage bits in `DeclMisc` are a cache).
-    fn external_for_c(&self, e: DeclId) -> bool {
-        let ast = self.ast;
-        for d in self.redecls(e) {
-            let n = ast.decls.get(d);
-            let kind = n.kind();
-            if kind == DeclKind::Function
-                && ast.decls.function(d).is_some_and(|f| f.spec.storage() == FnStorage::Static)
-            {
-                return false;
-            }
-            if kind == DeclKind::Var
-                && ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Static)
-            {
-                return false;
-            }
-        }
-        let first = self.representative(e);
-        let n = ast.decls.get(first);
-        if n.kind() == DeclKind::Var && !self.is_local_extern(first) {
-            let explicit_extern = self.redecls(e).iter().any(|&d| {
-                ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Extern)
-                    || ast.decls.is_single_line_linkage(d)
-            });
-            let constant = n.ty().is_some_and(|q| ast.types.canonical(q).quals().is_const());
-            if constant && !explicit_extern {
-                return false;
-            }
-        }
-        let mut c = n.ctx();
-        for _ in 0..CTX_LIMIT {
-            let Some(x) = c else { return true };
-            let xn = ast.decls.get(x);
-            if xn.kind() == DeclKind::Namespace
-                && (xn.name().is_empty()
-                    || ast
-                        .decls
-                        .namespace(x)
-                        .is_some_and(|ns| ns.flags & NamespaceData::ANONYMOUS != 0))
-            {
-                return false;
-            }
-            c = xn.ctx();
-        }
-        true
     }
 
     /// A named entity's name, or for one without a name the forms of
@@ -1333,10 +1393,10 @@ impl Walk<'_> {
         Ok((Name::UnnamedOrdinal(ordinal), None))
     }
 
-    /// The declaration whose name names unnamed tag `e`, by the first
-    /// three rules of digest §3.3; a name-independent declarator or
-    /// member is skipped.
-    pub(crate) fn unnamed_tag_by(&self, e: DeclId) -> Option<DeclId> {
+    /// The typedef or sibling declarator that names unnamed tag `e` (the first
+    /// two rules of digest §3.3; excludes member/enumerator rule 3 so anonymous
+    /// unions are not designated by their first field).
+    pub(crate) fn unnamed_tag_typedef_or_declarator(&self, e: DeclId) -> Option<DeclId> {
         let ast = self.ast;
         if let Some(td) = ast.decls.typedef_for_anon(e) {
             return Some(td);
@@ -1352,6 +1412,18 @@ impl Walk<'_> {
         {
             return Some(next);
         }
+        None
+    }
+
+    /// The declaration whose name names unnamed tag `e`, by the first
+    /// three rules of digest §3.3; a name-independent declarator or
+    /// member is skipped.
+    pub(crate) fn unnamed_tag_by(&self, e: DeclId) -> Option<DeclId> {
+        if let Some(by) = self.unnamed_tag_typedef_or_declarator(e) {
+            return Some(by);
+        }
+        let ast = self.ast;
+        let named = |d: DeclId| !ast.decls.get(d).name().is_empty();
         let holder = ast.definition(e).unwrap_or(e);
         ast.members(holder).find(|&m| {
             let kind = ast.decls.get(m).kind();
@@ -1467,8 +1539,11 @@ impl Walk<'_> {
         let scope = ast.decls.get(e).ctx()?;
         let scope = self.entity(scope);
         if self.ordinal_scopes.insert(scope) {
-            let mut holders: Vec<DeclId> =
-                if ast.decls.redecl(scope).is_some() { self.redecls(scope) } else { vec![scope] };
+            let mut holders = if ast.decls.redecl(scope).is_some() {
+                self.redecls(scope)
+            } else {
+                crate::units::SmallDecls::one(scope)
+            };
             holders.reverse();
             let (mut types, mut nfields) = (0u64, 0u64);
             let mut stack: Vec<DeclId> = Vec::new();
@@ -1535,17 +1610,24 @@ impl Walk<'_> {
                 crate::templ::template_head(self, s, i.params);
                 match i.pattern {
                     Some(p) => {
+                        // WP-191 fix round 5 N-e1: a deduction guide
+                        // template is keyed on the template it deduces,
+                        // as a `deduction_guide` is (its name has no
+                        // payload): a user guide for `G` and the guide
+                        // Kiln (as clang) synthesizes from it for an
+                        // alias template `GA` have the same head,
+                        // parameters and return type.
+                        if let DeclNameView::DeductionGuide(t) =
+                            ast.names.view(ast.decls.get(p).name())
+                        {
+                            self.write_ref_opt(s, Some(t));
+                        }
                         let befriended = self.friend_class(e).is_some();
                         self.function_disc(s, p, befriended);
                         let ret = ast.decls.get(p).ty().and_then(|q| {
                             ast.types.proto(q).map(slip_kiln::kiln::ast::types::FuncProto::ret)
                         });
                         self.write_type_opt(s, ret);
-                        for r in ast.redecls_of(p) {
-                            if let Some(wp) = written_func_proto(ast, r) {
-                                s.absorb(self.lost_sugar(wp.ret()));
-                            }
-                        }
                     }
                     None => {
                         s.indeterminate(Cause::Unaccounted("key/function-template"));
@@ -1755,25 +1837,6 @@ impl Walk<'_> {
         };
         let params = ast.types.params(&p).to_vec();
         self.write_types(s, &params);
-        for r in ast.redecls_of(f) {
-            if let Some(wp) = written_func_proto(ast, r) {
-                for &pt in ast.types.params(&wp) {
-                    s.absorb(self.lost_sugar(pt));
-                }
-            }
-            if let Some(fd) = ast.decls.function(r) {
-                for param in ast.lists.iter::<DeclId>(fd.params) {
-                    if let Some(pt) = ast.decls.get(param).ty() {
-                        s.absorb(self.lost_sugar(pt));
-                    }
-                    if let Some(pd) = ast.decls.param(param)
-                        && let Some(orig) = pd.original_ty
-                    {
-                        s.absorb(self.lost_sugar(orig));
-                    }
-                }
-            }
-        }
         let fi = p.info();
         s.bool(fi.variadic());
         let q = fi.this_quals();
@@ -1790,26 +1853,6 @@ impl Walk<'_> {
             s.uv(1);
         }
     }
-}
-
-/// First written `FuncProto` of declaration `d` (desugaring outer sugar
-/// without jumping straight to `TypeContext::canonical`, WP-106).
-fn written_func_proto(
-    ast: &slip_kiln::kiln::ast::Ast,
-    d: DeclId,
-) -> Option<slip_kiln::kiln::ast::types::FuncProto> {
-    let mut cur = ast.decls.get(d).ty()?;
-    for _ in 0..256 {
-        if let Some(w) = ast.types.proto_of(cur.ty()) {
-            return Some(*w);
-        }
-        let next = ast.types.desugar_once(cur);
-        if next.ty() == cur.ty() {
-            break;
-        }
-        cur = next;
-    }
-    None
 }
 
 /// Collisions that the rules make among keys no unit has, or between such
@@ -1839,7 +1882,7 @@ pub(crate) fn mark_mapped_collisions(
     let mut keyed: Vec<(Digest, DeclId, KeyKind)> = w
         .keys
         .iter()
-        .filter_map(|(&e, r)| match *r {
+        .filter_map(|(&e, &(r, _))| match r {
             KeyRes::Key { id, kind, .. } => Some((id, e, kind)),
             KeyRes::None(_) => None,
         })
@@ -1878,14 +1921,15 @@ pub(crate) fn mark_mapped_collisions(
         if classes.len() < 2 || classes.iter().all(|c| c.1) {
             continue;
         }
-        let already = written.iter().any(|u| u.key == id && u.cause == Some(Cause::Collision));
+        let already = written.iter().any(|u| u.key == id && u.cause() == Some(Cause::Collision));
         let mut marked = false;
         for u in written.iter_mut().filter(|u| u.key == id) {
             crate::units::collide(u);
             marked = true;
         }
         if !marked && let Some(u) = written.iter_mut().find(|u| u.kind == KeyKind::Order) {
-            u.cause = Some(crate::units::merge(u.cause, Cause::Collision));
+            let next = crate::units::merge(u.cause(), Cause::Collision);
+            u.set_cause(Some(next));
         }
         if !already {
             collisions += 1;

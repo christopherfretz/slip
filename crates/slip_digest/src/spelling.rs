@@ -42,10 +42,10 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
-use slip_kiln::ranges::{self, FileRange, Tier};
+use slip_kiln::ranges::{self, FileRange};
 use slip_kiln::written::{self, Role, WrittenRef};
 use slip_model::Digest;
-use slip_model::declared::ExistingLocal;
+use slip_model::declared::{ExistingLocal, ExistingOpening};
 use slip_model::keys::{KeyKind, RuleTable};
 
 use crate::query::Keys;
@@ -123,6 +123,7 @@ pub enum Spelling {
 /// Runs on a thread of [`crate::STACK_SIZE`], as [`crate::digest`] does:
 /// it computes keys, and runs the walk once over the unit (to know which
 /// keys collide) when some obligation would hold.
+#[allow(clippy::too_many_arguments, reason = "mirrors verify walk inputs plus obligations")]
 pub fn check_spellings(
     unit: &Unit<'_>,
     input: &Input<'_>,
@@ -130,6 +131,7 @@ pub fn check_spellings(
     read_only: ReadOnly<'_>,
     existing: &[Digest],
     existing_local: &[ExistingLocal],
+    existing_openings: &[ExistingOpening],
     obligations: &[Obligation],
 ) -> Vec<Spelling> {
     let not_seen = || vec![Spelling::NotSeen; obligations.len()];
@@ -147,11 +149,19 @@ pub fn check_spellings(
     let mut check = Check {
         unit,
         input,
-        keys: Keys::with_rules(input, rules, read_only, existing, existing_local),
+        keys: Keys::with_rules(
+            input,
+            rules,
+            read_only,
+            existing,
+            existing_local,
+            existing_openings,
+        ),
         rules,
         read_only,
         existing,
         existing_local,
+        existing_openings,
         origins: HashMap::new(),
         walk: None,
     };
@@ -219,7 +229,7 @@ pub fn check_pre_string_claims(
         if !takes_part(d.role) {
             continue;
         }
-        let Some(fr) = ranges::file_range_of_span(sm, d.name) else { continue };
+        let Some(fr) = ranges::file_range_of_span_in(&unit.tokens(), d.name) else { continue };
         if !text_is_bytes(sm, fr.file) {
             continue;
         }
@@ -239,6 +249,7 @@ pub fn check_pre_string_claims(
         read_only: ReadOnly::EVERY_FILE,
         existing: &[],
         existing_local: &[],
+        existing_openings: &[],
         origins: HashMap::new(),
         walk: None,
     };
@@ -273,63 +284,15 @@ pub fn check_pre_string_claims(
     held
 }
 
-/// Whole written range of `r`, qualifier (and any leading `::` or unqualified
-/// destructor `~`) included (`m4-trusted-base-gaps.md` §4.2, matching
-/// `slip_script::kiln_subject::references::extent_span`).
+/// Whole written range of `r`, qualifier (and any leading `::`, unlinked
+/// `decltype(...)::` or unqualified destructor `~`) included
+/// (`m4-trusted-base-gaps.md` §4.2, matching
+/// `slip_script::kiln_subject::references::extent_span`): from Kiln's
+/// record of the name's first token ([`WrittenRef::written_start`]), `None`
+/// when Kiln recorded none.
 fn whole_written_range(unit: &Unit<'_>, r: &WrittenRef, destructor: bool) -> Option<FileRange> {
-    let start = if r.global {
-        global_start(unit, r)?
-    } else if destructor && r.first == r.name.lo {
-        match token_before(unit, r.name.lo)? {
-            (at, "~" | "compl") => at,
-            _ => return None,
-        }
-    } else {
-        // An unlinked qualifier (`decltype(s)::m`) ends the chain before `::`,
-        // so `r.first` would under-report the whole written range.
-        if let Some((_, "::")) = token_before(unit, r.first) {
-            return None;
-        }
-        r.first
-    };
-    ranges::file_range_of_span(unit.sm(), Span::new(start, r.name.hi))
-}
-
-/// Leading `::` token just before `r.first` (in the same entry or before a
-/// file-tier macro invocation that produced `r.first`).
-fn global_start(unit: &Unit<'_>, r: &WrittenRef) -> Option<Loc> {
-    if let Some((at, "::")) = token_before(unit, r.first) {
-        return Some(at);
-    }
-    let sm = unit.sm();
-    if r.first.is_macro() {
-        let e = ranges::file_range_of_span(sm, Span::new(r.first, r.name.hi))?;
-        let outer = sm.expansion_loc(r.first);
-        if e.tier == Tier::File
-            && sm.offset_of(outer) == Some((e.file, e.lo))
-            && let Some((at, "::")) = token_before(unit, outer)
-        {
-            return Some(at);
-        }
-    }
-    None
-}
-
-/// The token immediately preceding `at` on the same line and in `at`'s entry.
-fn token_before<'u>(unit: &Unit<'u>, at: Loc) -> Option<(Loc, &'u str)> {
-    let sm = unit.sm();
-    let (file, off) = sm.offset_of(sm.spelling_loc(at))?;
-    let text = sm.text(file).as_bytes();
-    let line = text.get(..off as usize)?.iter().rposition(|&c| c == b'\n').map_or(0, |k| k + 1);
-    let line = u32::try_from(line).ok()?;
-    let k = (line..off).rev().find(|&k| unit.is_token_start(sm.loc(file, k)))?;
-    let back = off - k;
-    let before = Loc::from_raw(at.to_raw().checked_sub(back)?);
-    if sm.same_entry_distance(before, at) != Some(back) {
-        return None;
-    }
-    let end = unit.token_end(before)?;
-    Some((before, sm.span_text(Span::new(before, end))?))
+    let start = r.written_start(destructor)?;
+    ranges::file_range_of_span_in(&unit.tokens(), Span::new(start, r.name.hi))
 }
 
 /// `found_name` of a name Kiln records without a referent because it is
@@ -417,8 +380,9 @@ fn placed_refs(unit: &Unit<'_>, input: &Input<'_>) -> Vec<Placed> {
     names.sort_by(|a, b| ranges::unit_order(sm, a.0.lo, b.0.lo));
     let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
     let mut out = Vec::new();
+    let tokens = unit.tokens();
     for (name, referent, unresolved, role, first) in names {
-        let Some(fr) = ranges::file_range_of_span(sm, name) else { continue };
+        let Some(fr) = ranges::file_range_of_span_in(&tokens, name) else { continue };
         let first = first
             .and_then(|f| ranges::file_range(unit, f, f))
             .filter(|r| r.file == fr.file)
@@ -479,6 +443,7 @@ struct Check<'a, 'u> {
     read_only: ReadOnly<'a>,
     existing: &'a [Digest],
     existing_local: &'a [ExistingLocal],
+    existing_openings: &'a [ExistingOpening],
     /// The key of each origin asked for, memoised: `None` when it has
     /// none or its key is not one entity's.
     origins: HashMap<DeclId, Option<Digest>>,
@@ -732,10 +697,17 @@ impl Check<'_, '_> {
 
     /// The walk's collisions and names, made on first use.
     fn walk(&mut self) -> &Collisions {
-        let (input, rules, read_only, existing, existing_local) =
-            (self.input, self.rules, self.read_only, self.existing, self.existing_local);
-        self.walk
-            .get_or_insert_with(|| collisions(input, rules, read_only, existing, existing_local))
+        let (input, rules, read_only, existing, existing_local, existing_openings) = (
+            self.input,
+            self.rules,
+            self.read_only,
+            self.existing,
+            self.existing_local,
+            self.existing_openings,
+        );
+        self.walk.get_or_insert_with(|| {
+            collisions(input, rules, read_only, existing, existing_local, existing_openings)
+        })
     }
 
     /// The name of the entity found (`spec/verify.md` §6.1): the walk's
@@ -788,12 +760,14 @@ fn collisions(
     read_only: ReadOnly<'_>,
     existing: &[Digest],
     existing_local: &[ExistingLocal],
+    existing_openings: &[ExistingOpening],
 ) -> Collisions {
     let options = Options {
         rules,
         read_only,
         existing,
         existing_local,
+        existing_openings,
         detail: Detail::None,
         names: true,
         rule_use: false,
@@ -804,7 +778,7 @@ fn collisions(
         let mut keys = HashSet::new();
         let mut with_unit = HashSet::new();
         for u in written {
-            if u.kind == KeyKind::Order || u.owner.is_some() {
+            if u.kind == KeyKind::Order || u.owner().is_some() {
                 continue;
             }
             with_unit.insert(u.key);
@@ -814,11 +788,11 @@ fn collisions(
         }
         let mut again: Vec<crate::units::Written> = written.to_vec();
         for u in again.iter_mut().filter(|u| u.kind == KeyKind::Order) {
-            u.cause = None;
+            u.set_cause(None);
         }
         crate::keys::mark_mapped_collisions(w, input, &mut again);
         let unitless =
-            again.iter().any(|u| u.kind == KeyKind::Order && u.cause == Some(Cause::Collision));
+            again.iter().any(|u| u.kind == KeyKind::Order && u.cause() == Some(Cause::Collision));
         let names = output.names.into_iter().collect();
         Collisions { keys, with_unit, unitless, names }
     })
@@ -827,6 +801,59 @@ fn collisions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The whole written range of every resolved reference to the
+    /// declaration displayed as `target`, as text (`-` for none).
+    fn whole_ranges(src: &str, target: &str) -> Vec<String> {
+        let files = [("main.cpp", src)];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let extra = slip_kiln::snippet::Extra::default();
+        slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let unit = p.unit();
+            let mut out = Vec::new();
+            for r in written::written_refs(unit) {
+                if crate::display_name(p.ast, r.referent) != target {
+                    continue;
+                }
+                let destructor = p.ast.decls.get(r.referent).kind() == DeclKind::CXXDestructor;
+                out.push(whole_written_range(unit, &r, destructor).map_or_else(
+                    || "-".to_owned(),
+                    |fr| p.sm.text(fr.file)[fr.lo as usize..fr.hi as usize].to_owned(),
+                ));
+            }
+            out
+        })
+        .expect("the snippet parses")
+    }
+
+    /// WP-216 task 1 (audit row 11): the start of the whole written range
+    /// is Kiln's record of the leading token (`global_colon`, `tilde`,
+    /// `specifier_lo`), not a search back along the line. The rows the
+    /// byte reading answered differently: a leading `::` on the line
+    /// before (no range), an unlinked `decltype(s)::` (no range), and
+    /// `decltype(s)::` on the line before its name (`m` alone: too short).
+    #[test]
+    fn wp216_whole_written_range_starts_at_kilns_lead() {
+        let src = "namespace a { int c; struct S { static int m; ~S(); }; }\n\
+                   #define NS a\n\
+                   int u1 = ::a::c;\n\
+                   int u2 = ::\na::c;\n\
+                   int u3 = ::NS::c;\n\
+                   a::S s;\n\
+                   int v1 = decltype(s)::m;\n\
+                   int v2 = decltype(s)::\nm;\n\
+                   int v3 = a::S::m;\n\
+                   void d(a::S *p) { p->~S(); p->compl S(); p->a::S::~S(); }\n";
+        assert_eq!(whole_ranges(src, "a::c"), ["::a::c", "::\na::c", "::NS::c"]);
+        assert_eq!(whole_ranges(src, "a::S::m"), ["decltype(s)::m", "decltype(s)::\nm", "a::S::m"]);
+        assert_eq!(whole_ranges(src, "a::S::~S()"), ["~S", "compl S", "a::S::~S"]);
+    }
 
     // §10.2 rule 1: every role takes part.
     #[test]
@@ -890,7 +917,7 @@ mod tests {
             let rename = keys.rename_rule(f, b"g").expect("a rule");
             let renamed = RuleTable::new(vec![rename]).expect("a table");
             for rules in [&none, &renamed] {
-                let mut keys = Keys::with_rules(&input, rules, ReadOnly::NO_FILE, &[], &[]);
+                let mut keys = Keys::with_rules(&input, rules, ReadOnly::NO_FILE, &[], &[], &[]);
                 let origins: HashSet<Digest> =
                     p.ast.decls.ids().filter_map(|d| keys.key_id(d).ok()).collect();
                 let options = Options {
@@ -898,6 +925,7 @@ mod tests {
                     read_only: ReadOnly::NO_FILE,
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: Detail::None,
                     names: false,
                     rule_use: false,
@@ -905,7 +933,11 @@ mod tests {
                     owned_lists: false,
                 };
                 let parts = crate::walk::run_with(&input, &options, |_, written, _| {
-                    written.iter().filter(|u| u.owner.is_some()).map(|u| u.key).collect::<Vec<_>>()
+                    written
+                        .iter()
+                        .filter(|u| u.owner().is_some())
+                        .map(|u| u.key)
+                        .collect::<Vec<_>>()
                 });
                 assert!(parts.len() >= 3, "parts: {}", parts.len());
                 assert!(parts.iter().all(|k| !origins.contains(k)));

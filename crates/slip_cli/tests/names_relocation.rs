@@ -25,6 +25,8 @@
 //! made here, so that the command is known to work before it meets LLVM.
 
 mod common;
+#[path = "../../../tests/common/scratch.rs"]
+mod scratch;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -245,7 +247,7 @@ fn job(store: &Store, o: &Observer, phase: Phase, round: u64) -> Job {
 /// The records of `o`'s image `side` under `rules`.
 fn records_of(image: &Image, o: &Observer, side: Side, rules: &RuleTable) -> Vec<Record> {
     let (shard, r) = image
-        .parse(o, side, Phase::Verify, 1, |i| records(i, rules, ReadOnly::NO_FILE, &[], &[]))
+        .parse(o, side, Phase::Verify, 1, |i| records(i, rules, ReadOnly::NO_FILE, &[], &[], &[]))
         .unwrap();
     assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
     r.unwrap().unwrap()
@@ -434,10 +436,9 @@ fn demo1_names_report() {
     let corpus = corpora.join(&d.corpus);
     let cases = std::env::var("SLIP_NAMES_CASES").unwrap_or_else(|_| "01-relocate".to_owned());
     for case in cases.split(',').map(str::trim).filter(|c| !c.is_empty()) {
-        let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("wp112-demo1-{case}"));
-        let c = measure(&demo_dir, case, &corpus, &work);
+        let scratch = scratch::Scratch::new(&common::work_root(), "wp112-demo1").unwrap();
+        let c = measure(&demo_dir, case, &corpus, &scratch.path().join("work"));
         print(case, &c);
-        let _ = std::fs::remove_dir_all(&work);
     }
 }
 

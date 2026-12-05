@@ -5,7 +5,8 @@
 
 use crate::agreement::{Binding, ExistingUse, RebuiltUse, RuleUse, Surplus};
 use crate::digests::Digests;
-use crate::edits::Edits;
+use crate::edits::{Edits, PinEntry};
+use crate::migrate::{Consulted, Facts};
 use crate::names::Names;
 use crate::owned_lists::OwnedLists;
 use crate::relaxed::Accepted;
@@ -122,7 +123,15 @@ pub struct Shard {
     /// Section 37: what the map walk saw of watched dependent entries
     /// (`spec/model.md` §8.10, WP-154 §5.5); only for phase `Map` and status `Ok`.
     pub watched_rows: Option<WatchedRows>,
-    /// Section 42: accepted relaxed-pair differences (`spec/model.md` §8.11,
+    /// Section 40: namespace-migration raw fact blob references and
+    /// preprocessing completeness (`spec/migrate.md` §3, work package
+    /// WP-175); only for phase `Map` and status `Ok` or `Diagnosed`.
+    pub facts: Option<Facts>,
+    /// Section 41: basis entry digests consulted while planning under a
+    /// migration basis (`spec/migrate.md` §6, work package WP-175); only
+    /// for phase `Map` and status `Ok`.
+    pub consulted: Option<Consulted>,
+    /// Section 45: accepted relaxed-pair differences (`spec/model.md` §8.11,
     /// work package WP-187); only for phase `Verify`, status `Ok`, verdict
     /// `Verified` or `Mismatch`, and non-empty.
     pub relaxed: Option<Vec<Accepted>>,
@@ -137,12 +146,39 @@ pub struct Shard {
     /// opener (`spec/verify.md` §2.1 rule (2), §9.3; WP-180 fix round 4);
     /// only for phase `Verify` and status `Ok`.
     pub ownership_pending: Option<crate::ownership::Pending>,
+    /// Section 46: pin sets for each `refuse` claim of `edits`, sorted strictly
+    /// ascending by site key (`spec/migrate.md` §8, work package WP-193); only
+    /// for phase `Map`, status `Ok`, with `edits` present (`failure` absent),
+    /// and non-empty.
+    pub pins: Option<Vec<PinEntry>>,
     /// Section 47: read-only skipped conditional groups whose condition (or
     /// an earlier branch) read a command-line `-D` definition or `-U`
     /// undefine (`spec/verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180
     /// limit (iii) option (c)); only for phase `Verify`, status `Ok`, and
     /// non-empty. Informational (does not refuse).
     pub cmdline_skipped: Option<Vec<crate::ownership::CmdlineSkipped>>,
+    /// Section 64 (ignorable): read-only files that cut an include chain to
+    /// owned or rebuilt code (entered directly through them, or WP-180
+    /// guard-skip tainted by them), regardless of `cmd.directory` or
+    /// `--readonly` (`spec/verify.md` §9.3, §9.4); only for phase `Verify`,
+    /// status `Ok`, and non-empty. Informational (does not affect the verdict).
+    pub read_only_cuts: Option<crate::ownership::ReadOnlyCuts>,
+    /// Section 65 (ignorable): who made this shard's `facts` (`spec/model.md` §8.13,
+    /// `spec/migrate.md` §10; design 254r2 §1.2): the content digest of the writing
+    /// process's own image and the `Ownership` blob its job carried, written by the
+    /// worker in the same publish as `facts`; only with `facts` (phase `map`). Absent
+    /// when the worker could not read its image: such a shard is never reused.
+    pub made_by: Option<MadeBy>,
+}
+
+/// Section 65 (`made_by`) of a map shard: the producer's half of the round-0 reuse key
+/// (`spec/migrate.md` §10, rule R).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MadeBy {
+    /// The content digest of the image the writing process ran (`/proc/self/exe`).
+    pub tool: Digest,
+    /// The content id of the `Ownership` blob (`Job.files`) the facts were made under.
+    pub files: Digest,
 }
 
 /// The `found` section (`spec/model.md` §8.8): each place where the map

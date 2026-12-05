@@ -23,7 +23,6 @@ use slip_model::{
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use xtask::corpus::{self, Layout, rows};
 use xtask::invariants::{self, A, Env, Failure, Side, check_identity, compare_runs};
@@ -131,10 +130,15 @@ fn shard(observer: Digest, status: Status, digest: u8) -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        facts: None,
+        consulted: None,
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
+        made_by: None,
     }
 }
 
@@ -218,10 +222,9 @@ fn all(p: &Plan) -> Vec<Digest> {
 
 // ------------------------------------------------------------ §9.4 slip_run
 
-fn executable(f: &Fixture, rel: &str, text: &str, mode: u32) -> PathBuf {
-    f.write(rel, text);
+fn executable(f: &Fixture, rel: &str, text: &str) -> PathBuf {
     let p = f.path(rel);
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+    common::write_executable(&p, text).unwrap();
     p
 }
 
@@ -231,14 +234,15 @@ fn executable(f: &Fixture, rel: &str, text: &str, mode: u32) -> PathBuf {
 fn s9_find_slip() {
     let f = Fixture::empty("inv-find");
     let repo = f.root().to_path_buf();
-    let given = executable(&f, "bin/slip", "#!/bin/sh\n", 0o755);
+    let given = executable(&f, "bin/slip", "#!/bin/sh\n");
     assert_eq!(slip_run::find_slip(&repo, Some(&given), None), Ok(given.clone()));
     // `--slip` wins over the target directory.
     let other = OsString::from(f.path("nowhere"));
     assert_eq!(slip_run::find_slip(&repo, Some(&given), Some(&other)), Ok(given.clone()));
     let e = slip_run::find_slip(&repo, Some(&f.path("bin/none")), None).unwrap_err();
     assert!(e.ends_with("bin/none does not exist"), "{e}");
-    let plain = executable(&f, "bin/plain", "x", 0o644);
+    f.write("bin/plain", "x");
+    let plain = f.path("bin/plain");
     let e = slip_run::find_slip(&repo, Some(&plain), None).unwrap_err();
     assert!(e.ends_with("bin/plain is not executable"), "{e}");
     let e = slip_run::find_slip(&repo, Some(&f.path("bin")), None).unwrap_err();
@@ -253,7 +257,7 @@ fn s9_find_slip() {
             repo.join("target/release/slip").display()
         )
     );
-    let in_repo = executable(&f, "target/release/slip", "#!/bin/sh\n", 0o755);
+    let in_repo = executable(&f, "target/release/slip", "#!/bin/sh\n");
     assert_eq!(slip_run::find_slip(&repo, None, None), Ok(in_repo.clone()));
     assert_eq!(slip_run::find_slip(&repo, None, Some(&OsString::new())), Ok(in_repo));
     // `$CARGO_TARGET_DIR` replaces `target`.
@@ -261,7 +265,7 @@ fn s9_find_slip() {
     let e = slip_run::find_slip(&repo, None, Some(&td)).unwrap_err();
     assert!(e.starts_with(&f.path("t/release/slip").display().to_string()), "{e}");
     assert!(e.ends_with(": run `cargo build --release -p slip_cli`"), "{e}");
-    let in_td = executable(&f, "t/release/slip", "#!/bin/sh\n", 0o755);
+    let in_td = executable(&f, "t/release/slip", "#!/bin/sh\n");
     assert_eq!(slip_run::find_slip(&repo, None, Some(&td)), Ok(in_td));
 }
 
@@ -274,17 +278,14 @@ fn s9_run_and_line() {
         &f,
         "s",
         "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"plan $1\"\necho run x y\nexit 3\n",
-        0o755,
     );
-    common::wait_executable(&p);
     let ran = slip_run::run(&p, &["abc".into()]).unwrap();
     assert_eq!(ran, Ran { status: 3, stdout: "plan abc\nrun x y\n".into() });
     assert_eq!(slip_run::line(&ran.stdout, "plan"), Some("abc"));
     assert_eq!(slip_run::line(&ran.stdout, "run"), Some("x y"));
     assert_eq!(slip_run::line(&ran.stdout, "ru"), None);
     assert_eq!(slip_run::line("plan\nplanned x\nplan  y\n", "plan"), Some(" y"));
-    let k = executable(&f, "k", "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\nkill -9 $$\n", 0o755);
-    common::wait_executable(&k);
+    let k = executable(&f, "k", "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\nkill -9 $$\n");
     let e = slip_run::run(&k, &[]).unwrap_err();
     assert!(e.ends_with("was killed by signal 9"), "{e}");
     let e = slip_run::run(&f.path("none"), &[]).unwrap_err();
@@ -917,8 +918,7 @@ impl World {
             .unwrap();
         std::fs::write(layout.database(), "[]\n").unwrap();
         let fake = FAKE.replace("@DIR@", &f.path("fake").display().to_string());
-        let slip = executable(&f, "bin/slip", &fake, 0o755);
-        common::wait_executable(&slip);
+        executable(&f, "bin/slip", &fake);
         let p = plan();
         std::fs::create_dir_all(f.path("fake")).unwrap();
         std::fs::write(f.path("fake/plan"), plan_id(&p).to_string()).unwrap();

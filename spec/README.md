@@ -22,6 +22,7 @@ normative. Where the two disagree, the spec wins and the design is corrected.
 | [verify.md](verify.md) | Comparison under declared changes; localisation | `slip_verify` | draft |
 | [pitfalls.md](pitfalls.md) | The catalogue of semantic hazards; one test per row | tests | draft |
 | [edits.md](edits.md) | Claims (the `edits` section), reduce, the edit set, apply and the overlay, the verify loop and its result, native rename, the transform commands | `slip_model`, `slip_reduce`, `slip_apply`, `slip_refactor`, `slip_cli` | draft |
+| [migrate.md](migrate.md) | Namespace migration raw facts, fact blobs, the fold engine, the basis (`BASI`), `basis_stale`, consulted entries and policy | `slip_model`, `slip_reduce`, `slip_refactor` | draft |
 | [api.md](api.md) | The transform API, version 0: the transform universe, the intrinsic layer, `<slip/meta.h>`, the run output | `slip_script`, `resource/` | draft |
 | macros.md | Token origin, tiers, coverage states | `slip_kiln`, `slip_reduce` | not written (M4) |
 

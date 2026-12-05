@@ -17,6 +17,7 @@
 
 mod declared;
 pub mod existing;
+pub mod fold;
 mod geometry;
 mod groups;
 mod meter;
@@ -26,6 +27,7 @@ mod records;
 mod runs;
 mod set;
 mod subjects;
+pub mod survey;
 
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
@@ -86,6 +88,11 @@ pub trait Shards: Sync {
     fn len(&self) -> usize;
     /// The observer at `index` of the plan.
     fn observer(&self, index: usize) -> Digest;
+    /// Optional display path of the observer's main file (for diagnostics such
+    /// as `observer <file> has errors`, `09-namespace-migration.md` §3.1).
+    fn observer_file(&self, _index: usize) -> Option<String> {
+        None
+    }
 }
 
 /// What reduce made: the edit set, its declared changes if it was
@@ -228,6 +235,17 @@ fn pool(
     }
 }
 
+/// Snapshot of the first-pass window state reported to a test phase hook (WP-235).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WindowState {
+    pub started: usize,
+    pub folded: usize,
+    pub waiting: usize,
+    pub parked_workers: usize,
+    pub stopped: bool,
+}
+
 /// The state the workers of the first pass share (see [`first_pass`]).
 struct Fold {
     /// The next run to start: runs `..started` have been handed out.
@@ -238,11 +256,25 @@ struct Fold {
     /// `folded + 1 .. folded + window`.
     waiting: BTreeMap<usize, Joined>,
     joined: Joined,
+    /// Workers currently parked on the window condvar.
+    parked_workers: usize,
     /// No more runs are handed out: a run failed, or a worker panicked.
     stop: bool,
     failed: Option<String>,
     /// The payload of the first run that panicked, resumed in the caller.
     panic: Option<Payload>,
+}
+
+impl Fold {
+    fn snapshot(&self) -> WindowState {
+        WindowState {
+            started: self.started,
+            folded: self.folded,
+            waiting: self.waiting.len(),
+            parked_workers: self.parked_workers,
+            stopped: self.stop,
+        }
+    }
 }
 
 fn lock(m: &Mutex<Fold>) -> MutexGuard<'_, Fold> {
@@ -307,6 +339,7 @@ fn first_pass(
     threads: usize,
     count: usize,
     meter: &Meter,
+    on_window: Option<&(dyn Fn(WindowState) + Sync)>,
     job: &(dyn Fn(usize) -> Result<Joined, String> + Sync),
 ) -> Result<Joined, String> {
     let window = WINDOW_PER_THREAD.saturating_mul(threads.max(1));
@@ -315,11 +348,17 @@ fn first_pass(
         folded: 0,
         waiting: BTreeMap::new(),
         joined: Joined::default(),
+        parked_workers: 0,
         stop: false,
         failed: None,
         panic: None,
     });
     let wake = Condvar::new();
+    let notify = |s: &Fold| {
+        if let Some(h) = on_window {
+            h(s.snapshot());
+        }
+    };
     let work = || {
         let _wake = WakeOnPanic { state: &state, wake: &wake };
         let mut s = lock(&state);
@@ -328,7 +367,10 @@ fn first_pass(
                 break;
             }
             if s.started >= s.folded.saturating_add(window) {
+                s.parked_workers += 1;
+                notify(&s);
                 s = wake.wait(s).unwrap_or_else(std::sync::PoisonError::into_inner);
+                s.parked_workers -= 1;
                 continue;
             }
             let r = s.started;
@@ -346,6 +388,7 @@ fn first_pass(
                         f.joined.join(p);
                         f.folded += 1;
                     }
+                    notify(f);
                     if f.folded != before {
                         wake.notify_all();
                     }
@@ -353,11 +396,13 @@ fn first_pass(
                 Ok(Err(e)) => {
                     f.stop = true;
                     f.failed.get_or_insert(e);
+                    notify(f);
                     wake.notify_all();
                 }
                 Err(payload) => {
                     f.stop = true;
                     f.panic.get_or_insert(payload);
+                    notify(f);
                     wake.notify_all();
                 }
             }
@@ -519,6 +564,20 @@ fn basis_of(scratch: &Scratch, n: usize, meter: &Meter) -> Result<(Digest, Vec<D
     Ok((hasher.finalize(), unparsed))
 }
 
+/// Guard G1 (`spec/edits.md` §4.2, `docs/design/10-insertion-lexical-obligations.md`
+/// §3; WP-174 I0): the observers of the plan, selected or not, that have a
+/// command-line argument or a main file by which clang may know a header
+/// unit. The driver decides them from the plan (reduce does not read the
+/// plan); reduce refuses with them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeaderUnits {
+    /// How many observers of the plan G1 names; at least 1.
+    pub observers: u64,
+    /// The least [`slip_model::editset::FIRST_MAX`] of them by plan index,
+    /// in plan order.
+    pub first: Vec<Digest>,
+}
+
 /// Reduces the shards of round `round` of plan `plan` for the transform
 /// `request` (its id `request_id`) to one edit set (§5, §6).
 ///
@@ -537,6 +596,74 @@ pub fn reduce(
     shards: &dyn Shards,
     options: &Options,
 ) -> Result<Reduced, ReduceError> {
+    reduce_guarded(request, request_id, plan, round, shards, options, None)
+}
+
+/// As [`reduce`], under guard G1 when `header_units` is given (`spec/edits.md`
+/// §4.2; WP-174 I0): a set that would be accepted with at least one
+/// insertion edit is refused instead, with one `header_units` refusal of the
+/// set that counts `header_units`' observers. Any other set is the set
+/// [`reduce`] makes.
+///
+/// # Errors
+///
+/// As [`reduce`].
+pub fn reduce_guarded(
+    request: &Transform,
+    request_id: Digest,
+    plan: Digest,
+    round: u64,
+    shards: &dyn Shards,
+    options: &Options,
+    header_units: Option<&HeaderUnits>,
+) -> Result<Reduced, ReduceError> {
+    reduce_with_window_hook_inner(
+        request,
+        request_id,
+        plan,
+        round,
+        shards,
+        options,
+        header_units,
+        None,
+    )
+}
+
+/// [`reduce`] with a first-pass window state hook for deterministic test
+/// synchronisation (test use only, WP-235).
+#[doc(hidden)]
+pub fn reduce_with_window_hook(
+    request: &Transform,
+    request_id: Digest,
+    plan: Digest,
+    round: u64,
+    shards: &dyn Shards,
+    options: &Options,
+    on_window: &(dyn Fn(WindowState) + Sync),
+) -> Result<Reduced, ReduceError> {
+    reduce_with_window_hook_inner(
+        request,
+        request_id,
+        plan,
+        round,
+        shards,
+        options,
+        None,
+        Some(on_window),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reduce_with_window_hook_inner(
+    request: &Transform,
+    request_id: Digest,
+    plan: Digest,
+    round: u64,
+    shards: &dyn Shards,
+    options: &Options,
+    header_units: Option<&HeaderUnits>,
+    on_window: Option<&(dyn Fn(WindowState) + Sync)>,
+) -> Result<Reduced, ReduceError> {
     if options.fan_in < 2 {
         return Err(ReduceError::Options(format!("fan_in is {}, not at least 2", options.fan_in)));
     }
@@ -546,7 +673,19 @@ pub fn reduce(
     let scratch = Scratch::new(&options.scratch);
     let meter = Meter::default();
     let mut cleanup = Cleanup::new(&scratch, options.fan_in);
-    let r = run(request, request_id, plan, round, shards, options, &scratch, &mut cleanup, &meter);
+    let r = run(
+        request,
+        request_id,
+        plan,
+        round,
+        shards,
+        options,
+        header_units,
+        &scratch,
+        &mut cleanup,
+        &meter,
+        on_window,
+    );
     drop(cleanup);
     r
 }
@@ -559,9 +698,11 @@ fn run(
     round: u64,
     shards: &dyn Shards,
     options: &Options,
+    header_units: Option<&HeaderUnits>,
     scratch: &Scratch,
     cleanup: &mut Cleanup<'_>,
     meter: &Meter,
+    on_window: Option<&(dyn Fn(WindowState) + Sync)>,
 ) -> Result<Reduced, ReduceError> {
     let fan_in = options.fan_in;
     let n = shards.len();
@@ -580,7 +721,7 @@ fn run(
     // The runs' states are joined in run order as they finish; the runs
     // that finish before an earlier one wait, at most a window of them
     // (§5.6, [`first_pass`]).
-    let mut joined = first_pass(options.threads, n_runs, meter, &|r| {
+    let mut joined = first_pass(options.threads, n_runs, meter, on_window, &|r| {
         first_pass_run(&ctx, scratch, fan_in, r, &least)
     })
     .map_err(ReduceError::Io)?;
@@ -730,6 +871,7 @@ fn run(
         subject_refusals: selection.refusals,
         no_observer: stats.ok == stats.failed_runs,
         rule_conflict,
+        header_units,
         unparsed,
         counters,
         observer: &observer,

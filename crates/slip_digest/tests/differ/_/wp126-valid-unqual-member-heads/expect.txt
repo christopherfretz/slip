@@ -1,0 +1,28 @@
+changed O
+changed O::S
+changed OT
+changed OT::S
+added O::InKind
+removed O::InKind
+added O::InCount
+removed O::InCount
+added O::InPack
+removed O::InPack
+added O::InReq
+removed O::InReq
+added O::S::<friend O::InKind>
+removed O::S::<friend O::InKind>
+added O::S::<friend O::InCount>
+removed O::S::<friend O::InCount>
+added O::S::<friend O::InPack>
+removed O::S::<friend O::InPack>
+added O::S::<friend O::InReq>
+removed O::S::<friend O::InReq>
+added OT::In
+removed OT::In
+added OT::S::<friend OT::In>
+removed OT::S::<friend OT::In>
+derived-added OT<int>::In
+derived-removed OT<int>::In
+derived-added OT<int>::S::<friend OT<int>::In>
+derived-removed OT<int>::S::<friend OT<int>::In>

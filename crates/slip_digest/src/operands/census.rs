@@ -68,7 +68,11 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
     // Cold maps keyed by an expression or a declaration (`COLD_MAPS`).
     ("OperLookups.by_expr", "value", Computed("the operator lookup sets")),
     ("TemplateTables.defaults", "value", Read("head: a default type argument")),
-    ("TemplateTables.pattern_mem_inits", "value", Stream("the pattern's mem-initializers")),
+    (
+        "TemplateTables.pattern_mem_inits",
+        "value",
+        Stream("the pattern's mem-initializers (decl_class::ctor_inits)"),
+    ),
     ("TemplateTables.expr_targs", "value", Read("holders: expr_targs")),
     ("TemplateTables.expr_nns", "value", Read("holders: expr_nns")),
     ("TemplateTables.size_of_pack_partial", "value", Computed("a partial substitution")),
@@ -85,6 +89,11 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
         "ColdExprData.compound_literal_written",
         "value",
         Read("holders: compound_literal_written_type"),
+    ),
+    (
+        "ColdExprData.dtor_written_type",
+        "value",
+        Ledger("a destructor name's type as written (Kiln WP-3784); its names are entries"),
     ),
     ("ColdExprData.offsetof_pattern", "value", Read("holders: offsetof_pattern")),
     ("ColdExprData.offsetof_layout", "value", Computed("the layout steps")),
@@ -108,6 +117,16 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
         "ColdDeclData.decl_qualifier",
         "value",
         Ledger("a declaration's own written qualifier (Kiln WP-3690/3721); T2 for its qualifier"),
+    ),
+    (
+        "ColdDeclData.friend_spec_locs",
+        "value",
+        Computed("token locations of friend decl-specifiers (Kiln WP-3732)"),
+    ),
+    (
+        "ColdDeclData.friend_bindings",
+        "value",
+        Computed("a friend's lookup rule, bound entity and `via` (Kiln WP-4003): out, §5.7"),
     ),
     // The fields of declarations' and expressions' payloads and side
     // records (Kiln's schema descriptors).
@@ -144,7 +163,7 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
     (
         "kiln_ast::templates::PatternMemInitId",
         "ty",
-        Stream("the constructor's stream is indeterminate (decl_class::ctor_inits)"),
+        Read("written_type: decl_class::pattern_mem_init, a base or the class as written"),
     ),
     ("kiln_ast::templates::Requirement", "0", Read("holders: a type requirement")),
     ("kiln_ast::templates::SpecInfo", "args", Computed("converted; args_as_written is read")),
@@ -158,6 +177,11 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
         "explicit_inst_qualifiers",
         Ledger("explicit instantiation qualifiers in source order (Kiln WP-3721); WP-126"),
     ),
+    (
+        "kiln_ast::templates::TemplateTables",
+        "explicit_inst_types",
+        Ledger("explicit instantiation declarator types with written expressions (Kiln WP-3784)"),
+    ),
     ("kiln_ast::templates::TemplateTables", "expr_nns", Read("holders")),
     ("kiln_ast::templates::TemplateTables", "expr_targs", Read("holders")),
     ("kiln_ast::templates::TemplateTables", "partial_map", Computed("an index of partials")),
@@ -165,11 +189,23 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
     ("kiln_ast::templates::TemplateTables", "size_of_pack_partial", Computed("a substitution")),
     (
         "kiln_ast::templates::TemplateTables",
+        "spec_written_args",
+        Ledger(
+            "per-declaration written template arguments of explicit specializations/instantiations (Kiln WP-3766)",
+        ),
+    ),
+    (
+        "kiln_ast::templates::TemplateTables",
         "specializations",
         Computed("an index of specialisations"),
     ),
     ("kiln_ast::expr::ColdExprData", "cast_written", Read("holders")),
     ("kiln_ast::expr::ColdExprData", "compound_literal_written", Read("holders")),
+    (
+        "kiln_ast::expr::ColdExprData",
+        "dtor_written_type",
+        Ledger("a destructor name's type as written (Kiln WP-3784); its names are entries"),
+    ),
     ("kiln_ast::expr::ColdExprData", "offsetof_designator", Read("holders")),
     ("kiln_ast::expr::ColdExprData", "offsetof_pattern", Read("holders")),
     ("kiln_ast::expr::ColdExprData", "splice_args", Stream("a splice: the walk is indeterminate")),

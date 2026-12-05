@@ -28,7 +28,7 @@ use crate::Cause;
 use crate::expr;
 use crate::stream::{FlagWord, Stream};
 use crate::tables::{contract_kind, expansion_form, if_kind, stmt_kind, walk_row};
-use crate::walk::{NodeRef, TOO_DEEP, Walk};
+use crate::walk::{NodeRef, TOO_DEEP, Walk, WorkStack};
 
 /// `child`: the statement `st`, walked here (§6).
 pub(crate) fn child(w: &mut Walk<'_>, s: &mut Stream, st: StmtId) {
@@ -36,8 +36,12 @@ pub(crate) fn child(w: &mut Walk<'_>, s: &mut Stream, st: StmtId) {
         s.uv(0).indeterminate(TOO_DEEP);
         return;
     }
+    // One step per statement of the tail chain, counted as it is walked
+    // (WP-235 MF-1): the count a metered one-element stack gave, without
+    // its allocation per call (FR2 N-5).
     let mut next = Some(st);
     while let Some(cur) = next {
+        w.bump_stmt_steps(1);
         next = node(w, s, cur);
     }
     w.leave_node();
@@ -52,11 +56,17 @@ pub(crate) fn child_opt(w: &mut Walk<'_>, s: &mut Stream, st: Option<StmtId>) {
 }
 
 /// `child*` of statements, in stored order.
-fn children(w: &mut Walk<'_>, s: &mut Stream, sts: &[StmtId]) {
+fn children(w: &mut Walk<'_>, s: &mut Stream, sts: &WorkStack<StmtId>) {
     s.count(sts.len());
     for &st in sts {
+        #[cfg(test)]
+        if tests::RESCAN_STMTS.with(std::cell::Cell::get) {
+            std::hint::black_box(sts.iter().any(|&x| x == st));
+        }
+        w.bump_stmt_steps(sts.take_visits());
         child(w, s, st);
     }
+    w.bump_stmt_steps(sts.take_visits());
 }
 
 /// `decl?`.
@@ -72,6 +82,34 @@ fn decl_opt(w: &mut Walk<'_>, s: &mut Stream, d: Option<DeclId>) {
 fn tail_opt(s: &mut Stream, st: Option<StmtId>) -> Option<StmtId> {
     s.opt(st.is_some());
     st
+}
+
+/// The ids of the list in word `raw`, in stored order, as a metered
+/// [`WorkStack`]; a list word or an element that names nothing is left out
+/// with `cause`.
+fn stmt_list(w: &Walk<'_>, s: &mut Stream, raw: u32, cause: Cause) -> WorkStack<StmtId> {
+    let ast = w.ast;
+    let Some(l) = ListId::try_new(raw).filter(|l| l.index() as usize <= ast.lists.count() + 1)
+    else {
+        s.indeterminate(cause);
+        return WorkStack::empty();
+    };
+    let words = ast.lists.get(l);
+    let mut out = WorkStack::with_capacity(words.len());
+    for &word in words {
+        match StmtId::from_raw(word) {
+            Some(x) => out.push(x),
+            None => {
+                s.indeterminate(cause);
+            }
+        }
+    }
+    out
+}
+
+/// The list `l`, as [`stmt_list`] reads a word.
+fn stmt_list_of(w: &Walk<'_>, s: &mut Stream, l: ListId, cause: Cause) -> WorkStack<StmtId> {
+    stmt_list(w, s, l.raw(), cause)
 }
 
 /// The ids of the list in word `raw`, in stored order; a list word or an
@@ -225,7 +263,7 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, st: StmtId) -> Option<StmtId> {
             if let Some(block) = required_stmt(s, a, Cause::Unaccounted("StmtNode/CXXTryStmt.a")) {
                 child(w, s, block);
             }
-            let handlers: Vec<StmtId> = list(w, s, b, Cause::Unaccounted("StmtNode/CXXTryStmt.b"));
+            let handlers = stmt_list(w, s, b, Cause::Unaccounted("StmtNode/CXXTryStmt.b"));
             children(w, s, &handlers);
             None
         }
@@ -257,7 +295,7 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, st: StmtId) -> Option<StmtId> {
 /// empty one where no pragma is) and `CompoundStmt.a` (`child*`).
 fn compound(w: &mut Walk<'_>, s: &mut Stream, st: StmtId, a: u32) {
     crate::fp::fp_override(s, w.ast.stmts.compound_fp(st));
-    let sts: Vec<StmtId> = list(w, s, a, Cause::Unaccounted("StmtNode/CompoundStmt.a"));
+    let sts = stmt_list(w, s, a, Cause::Unaccounted("StmtNode/CompoundStmt.a"));
     children(w, s, &sts);
 }
 
@@ -325,6 +363,19 @@ fn range_for(w: &mut Walk<'_>, s: &mut Stream, st: StmtId) -> StmtId {
     expr::child_opt(w, s, cond);
     expr::child_opt(w, s, inc);
     crate::local::write_decl(w, s, loop_var);
+    // `OperLookups::by_stmt` (Kiln WP-3706): definition-context ordinary
+    // operator candidates (`!=`, `==`, `++`, `*`) of a dependent range-for,
+    // `ref*sorted?` (absent when non-dependent, empty when none were found).
+    let oper_decls: Option<Vec<DeclId>> = w
+        .ast
+        .templates
+        .oper_lookups
+        .set_of_stmt(st)
+        .map(|id| w.ast.templates.oper_lookups.candidates(id).iter().map(|c| c.decl).collect());
+    s.opt(oper_decls.is_some());
+    if let Some(decls) = oper_decls {
+        w.write_refs_sorted(s, &decls);
+    }
     body
 }
 
@@ -348,10 +399,9 @@ fn expansion(w: &mut Walk<'_>, s: &mut Stream, st: StmtId, aux: u16, b: u32) {
     expr::children(w, s, &es);
     expr::child_opt(w, s, range_init);
     child(w, s, body);
-    let pre: Vec<StmtId> = list_of(w, s, prelude, Cause::Unaccounted("ExpansionData/prelude"));
+    let pre = stmt_list_of(w, s, prelude, Cause::Unaccounted("ExpansionData/prelude"));
     children(w, s, &pre);
-    let exp: Vec<StmtId> =
-        list_of(w, s, expansions, Cause::Unaccounted("ExpansionData/expansions"));
+    let exp = stmt_list_of(w, s, expansions, Cause::Unaccounted("ExpansionData/expansions"));
     children(w, s, &exp);
 }
 
@@ -386,8 +436,8 @@ fn coroutine_body(w: &mut Walk<'_>, s: &mut Stream, st: StmtId) {
     decl_opt(w, s, result_decl);
     child_opt(w, s, return_stmt);
     child_opt(w, s, return_on_alloc_failure);
-    let moves: Vec<StmtId> =
-        list_of(w, s, param_moves, Cause::Unaccounted("CoroutineBodyData/param_moves"));
+    let moves =
+        stmt_list_of(w, s, param_moves, Cause::Unaccounted("CoroutineBodyData/param_moves"));
     children(w, s, &moves);
 }
 
@@ -645,6 +695,89 @@ mod tests {
 
     thread_local! {
         static BASE: Cell<usize> = const { Cell::new(0) };
+        /// Test-only seam for WP-235 MF-1 (stmt variant of mutant X2): rescans
+        /// `sts.iter()` per statement in `children`.
+        pub(super) static RESCAN_STMTS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// WP-235 MF-1 permanent kill test (stmt variant of mutant X2): scanning
+    /// `sts.iter()` per statement in `stmt::children` must be metered by
+    /// `WorkStack` so `stmt_steps` grows quadratically and fails the linear
+    /// bound.
+    /// The digest work of `void f(int &x) { x = 0; ... x = n - 1; }`, with
+    /// the `RESCAN_STMTS` seam on or off.
+    fn measure_block(n: usize, rescan: bool) -> crate::DigestWork {
+        use std::fmt::Write as _;
+
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                RESCAN_STMTS.with(|c| c.set(false));
+            }
+        }
+        let mut src = String::from("void f(int &x) {\n");
+        for i in 0..n {
+            let _ = writeln!(src, "x = {i};");
+        }
+        src.push_str("}\n");
+        parse(&src, "c++20", |p| {
+            let path = |_| Vec::new();
+            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: None };
+            let rules = RuleTable::empty();
+            let opts = crate::Options {
+                rules: &rules,
+                read_only: crate::ReadOnly::NO_FILE,
+                existing: &[],
+                existing_local: &[],
+                existing_openings: &[],
+                detail: crate::Detail::All,
+                names: true,
+                rule_use: false,
+                reach_net: false,
+                owned_lists: false,
+            };
+            RESCAN_STMTS.with(|c| c.set(rescan));
+            let _guard = Reset;
+            crate::digest_counted(&input, &opts).1
+        })
+    }
+
+    /// WP-235 FR2 N-5: `child` counts one step per statement it walks, now
+    /// without a metered stack. A block of `n` statements costs exactly
+    /// `PER_STMT` steps a statement more (each is visited once in the
+    /// block's list and walked once by `child`), so a `child` that stops
+    /// counting (or counts twice) changes the increment.
+    #[test]
+    fn wp235_fr2_child_counts_each_statement() {
+        const PER_STMT: u64 = 2;
+        let steps = |n: usize| measure_block(n, false).stmt_steps;
+        let (s100, s200, s400) = (steps(100), steps(200), steps(400));
+        assert_eq!(s200 - s100, PER_STMT * 100, "stmt_steps {s100} -> {s200}");
+        assert_eq!(s400 - s200, PER_STMT * 200, "stmt_steps {s200} -> {s400}");
+    }
+
+    #[test]
+    fn wp235_mf1_stmt_rescan_is_killed_by_counter() {
+        let measure = measure_block;
+
+        let clean_small = measure(100, false);
+        let clean_large = measure(1_000, false);
+        assert!(clean_small.stmt_steps > 0);
+        assert!(
+            clean_large.stmt_steps <= clean_small.stmt_steps * 25,
+            "clean stmt_steps must be linear: {} -> {}",
+            clean_small.stmt_steps,
+            clean_large.stmt_steps,
+        );
+
+        let x2_small = measure(100, true);
+        let x2_large = measure(1_000, true);
+        assert!(
+            x2_large.stmt_steps > x2_small.stmt_steps * 25,
+            "X2-stmt rescan must exceed 25x linear ratio: {} -> {}",
+            x2_small.stmt_steps,
+            x2_large.stmt_steps,
+        );
     }
 
     fn here() -> usize {

@@ -54,11 +54,12 @@ use crate::walk::{TOO_DEEP, Walk};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Fact {
     /// The declarations an unresolved name found (possibly none), with its
-    /// pattern expression id (for `relax.rs`, WP-187).
-    Found(ExprId, Vec<DeclId>),
+    /// pattern expression id (for `relax.rs`, WP-187) and whether S6 excludes
+    /// this site (`m4-trusted-base-gaps.md` §3.1, WP-189).
+    Found(ExprId, Vec<DeclId>, bool),
     /// The non-member operator functions a dependent operator found
-    /// (`oper_lookups`, possibly none), with its expression id.
-    Oper(ExprId, Vec<DeclId>),
+    /// (`oper_lookups`, possibly none), with its expression id and S6 flag.
+    Oper(ExprId, Vec<DeclId>, bool),
     /// The allocation and deallocation functions a resolved `new`, or
     /// the deallocation function a resolved `delete`, chose where it was
     /// written (`NewExtra::operator_new`, `operator_delete`,
@@ -99,7 +100,7 @@ impl Fact {
     /// (pushed only when its own spelling makes a list due).
     fn due(&self) -> bool {
         match self {
-            Fact::Found(_, ds) | Fact::Oper(_, ds) => !ds.is_empty(),
+            Fact::Found(_, ds, _) | Fact::Oper(_, ds, _) => !ds.is_empty(),
             Fact::Chosen(ds) => ds.iter().any(Option::is_some),
             Fact::Alias(_) | Fact::Profile(_) | Fact::Round(_, _) => true,
             Fact::Redecl(bs) => !bs.is_empty(),
@@ -275,13 +276,24 @@ pub(crate) fn left_out_of_arg(w: &mut Walk<'_>, s: &mut Stream, a: TemplateArg, 
 /// The end of a unit stream: when the unit's spellings hold a non-empty
 /// set, `count` and per fact its kind tag and payload, in walk order; else
 /// nothing (digest-kinds §4.4 "Spellings").
+#[allow(
+    clippy::too_many_lines,
+    reason = "single sequential dispatch over Fact variants for strict, predicate-relaxed, and production-relaxed fact lists"
+)]
 pub(crate) fn write_unit_list(w: &mut Walk<'_>, s: &mut Stream) {
     let facts = std::mem::take(&mut w.unit.facts);
     let due = std::mem::take(&mut w.unit.facts_due);
-    let relax_active = w.unit.relax.as_ref().is_some_and(|ur| ur.stream_id() == s.id());
+    let relax_prod =
+        w.unit.relax.as_ref().is_some_and(|ur| ur.stream_id() == s.id() && ur.is_production());
+    let relax_predicate =
+        w.unit.relax.as_ref().is_some_and(|ur| ur.stream_id() == s.id() && !ur.is_production());
     if !due {
-        if relax_active && !facts.is_empty() {
-            write_relaxed_undue_list(w, s, &facts);
+        if !facts.is_empty() {
+            if relax_prod {
+                record_pending_undue_list(w, &facts);
+            } else if relax_predicate {
+                write_relaxed_undue_list(w, s, &facts);
+            }
         }
         return;
     }
@@ -305,40 +317,55 @@ pub(crate) fn write_unit_list(w: &mut Walk<'_>, s: &mut Stream) {
             });
         }
     }
-    encode_facts(w, s, facts, relax_active);
+    encode_facts(w, s, facts, relax_predicate, relax_prod);
 }
 
 /// Encodes `facts` into `s` in walk order (`write_unit_list` and rule 13's
-/// `redecl_spellings`).
-fn encode_facts(w: &mut Walk<'_>, s: &mut Stream, facts: Vec<Fact>, relax_active: bool) {
-    let mut list_prime = relax_active.then(|| {
+/// `redecl_spellings`): `relax_predicate` builds `list'` now (test-predicate
+/// mode), `relax_prod` records pending facts (production G-pat mode).
+fn encode_facts(
+    w: &mut Walk<'_>,
+    s: &mut Stream,
+    facts: Vec<Fact>,
+    relax_predicate: bool,
+    relax_prod: bool,
+) {
+    let mut list_prime = relax_predicate.then(|| {
         let mut e = slip_model::wire::Encoder::new();
         e.count(facts.len());
         e
     });
+    let mut pending_facts = relax_prod.then(|| Vec::with_capacity(facts.len()));
+    let mut has_pending_site = false;
     let mut has_list_site = false;
     s.count(facts.len());
     for f in facts {
         match f {
-            Fact::Found(expr, ds) => write_set_fact(
+            Fact::Found(expr, ds, s6) => write_set_fact(
                 w,
                 s,
                 &mut list_prime,
                 &mut has_list_site,
+                &mut pending_facts,
+                &mut has_pending_site,
                 FACT_FOUND,
                 crate::relax::CandidateKind::FactFound,
                 expr,
-                &ds,
+                ds,
+                s6,
             ),
-            Fact::Oper(expr, ds) => write_set_fact(
+            Fact::Oper(expr, ds, s6) => write_set_fact(
                 w,
                 s,
                 &mut list_prime,
                 &mut has_list_site,
+                &mut pending_facts,
+                &mut has_pending_site,
                 FACT_OPER,
                 crate::relax::CandidateKind::FactOper,
                 expr,
-                &ds,
+                ds,
+                s6,
             ),
             other => {
                 let start = s.as_bytes().len();
@@ -368,7 +395,7 @@ fn encode_facts(w: &mut Walk<'_>, s: &mut Stream, facts: Vec<Fact>, relax_active
                             s.bytes(&b);
                         }
                     }
-                    Fact::Found(_, _) | Fact::Oper(_, _) => unreachable!(),
+                    Fact::Found(_, _, _) | Fact::Oper(_, _, _) => unreachable!(),
                 }
                 let end = s.as_bytes().len();
                 if let Some(lp) = &mut list_prime {
@@ -376,11 +403,17 @@ fn encode_facts(w: &mut Walk<'_>, s: &mut Stream, facts: Vec<Fact>, relax_active
                         lp.u8(b);
                     }
                 }
+                if let Some(pf) = &mut pending_facts {
+                    pf.push(crate::relax::PendingFact::Raw(s.as_bytes()[start..end].to_vec()));
+                }
             }
         }
     }
     if let (Some(lp), Some(ur)) = (list_prime, &mut w.unit.relax) {
         ur.set_list_prime(lp.into_bytes(), has_list_site);
+    }
+    if let (Some(pf), Some(ur)) = (pending_facts, &mut w.unit.relax) {
+        ur.set_pending_facts(pf, true, has_pending_site);
     }
 }
 
@@ -390,14 +423,17 @@ fn write_set_fact(
     s: &mut Stream,
     list_prime: &mut Option<slip_model::wire::Encoder>,
     has_list_site: &mut bool,
+    pending_facts: &mut Option<Vec<crate::relax::PendingFact>>,
+    has_pending_site: &mut bool,
     tag: u64,
     kind: crate::relax::CandidateKind,
     expr: ExprId,
-    ds: &[DeclId],
+    ds: Vec<DeclId>,
+    s6: bool,
 ) {
     s.uv(tag);
     let start = s.as_bytes().len();
-    let encoded = w.write_refs_sorted_encoded(s, ds);
+    let encoded = w.write_refs_sorted_encoded(s, &ds);
     let end = s.as_bytes().len();
     if let Some(lp) = list_prime {
         lp.uv(tag);
@@ -412,6 +448,78 @@ fn write_set_fact(
             }
         }
     }
+    if let Some(pf) = pending_facts {
+        let join = w.eval_production_set_join(kind, expr, &ds, s6);
+        if join.is_admitted() {
+            *has_pending_site = true;
+        }
+        pf.push(crate::relax::PendingFact::Set {
+            tag,
+            decls: ds,
+            strict_bytes: s.as_bytes()[start..end].to_vec(),
+            join,
+        });
+    }
+}
+
+/// Records pending facts when the strict fact list is not due (`!due`) in
+/// production G-pat mode, so an empty `Found` or `Oper` fact that becomes a
+/// set site builds `list'` matching a `due` image (`spec/digest.md` §8; WP-189).
+fn record_pending_undue_list(w: &mut Walk<'_>, facts: &[Fact]) {
+    let mut pending = Vec::with_capacity(facts.len());
+    let mut any_site = false;
+    for f in facts {
+        match f {
+            Fact::Found(expr, ds, s6) => {
+                let join = w.eval_production_set_join(
+                    crate::relax::CandidateKind::FactFound,
+                    *expr,
+                    ds,
+                    *s6,
+                );
+                if join.is_admitted() {
+                    any_site = true;
+                }
+                pending.push(crate::relax::PendingFact::Set {
+                    tag: FACT_FOUND,
+                    decls: ds.clone(),
+                    strict_bytes: vec![0],
+                    join,
+                });
+            }
+            Fact::Oper(expr, ds, s6) => {
+                let join = w.eval_production_set_join(
+                    crate::relax::CandidateKind::FactOper,
+                    *expr,
+                    ds,
+                    *s6,
+                );
+                if join.is_admitted() {
+                    any_site = true;
+                }
+                pending.push(crate::relax::PendingFact::Set {
+                    tag: FACT_OPER,
+                    decls: ds.clone(),
+                    strict_bytes: vec![0],
+                    join,
+                });
+            }
+            Fact::Chosen(ds) => {
+                let mut e = slip_model::wire::Encoder::new();
+                e.uv(FACT_CHOSEN).count(ds.len());
+                for _ in ds {
+                    e.uv(crate::refs::REF_NONE);
+                }
+                pending.push(crate::relax::PendingFact::Raw(e.into_bytes()));
+            }
+            Fact::Alias(_) | Fact::Profile(_) | Fact::Round(_, _) | Fact::Redecl(_) => {
+                unreachable!("due == false excludes Alias, Profile, Round and Redecl")
+            }
+        }
+    }
+    if let Some(ur) = &mut w.unit.relax {
+        ur.set_pending_facts(pending, false, any_site);
+    }
 }
 
 /// Builds `list'` when the strict fact list is not due (`!due`), so the
@@ -423,14 +531,14 @@ fn write_relaxed_undue_list(w: &mut Walk<'_>, s: &Stream, facts: &[Fact]) {
     let mut any_site = false;
     for f in facts {
         let hit = match *f {
-            Fact::Found(expr, _) => w.relax_fact_candidate(
+            Fact::Found(expr, _, _) => w.relax_fact_candidate(
                 s,
                 crate::relax::CandidateKind::FactFound,
                 expr,
                 EMPTY_SET,
                 &[],
             ),
-            Fact::Oper(expr, _) => w.relax_fact_candidate(
+            Fact::Oper(expr, _, _) => w.relax_fact_candidate(
                 s,
                 crate::relax::CandidateKind::FactOper,
                 expr,
@@ -453,7 +561,7 @@ fn write_relaxed_undue_list(w: &mut Walk<'_>, s: &Stream, facts: &[Fact]) {
     lp.count(facts.len());
     for (f, site) in facts.iter().zip(is_site) {
         match f {
-            Fact::Found(_, _) => {
+            Fact::Found(_, _, _) => {
                 lp.uv(FACT_FOUND);
                 if site {
                     lp.u8(1);
@@ -462,7 +570,7 @@ fn write_relaxed_undue_list(w: &mut Walk<'_>, s: &Stream, facts: &[Fact]) {
                     lp.count(0);
                 }
             }
-            Fact::Oper(_, _) => {
+            Fact::Oper(_, _, _) => {
                 lp.uv(FACT_OPER);
                 if site {
                     lp.u8(1);
@@ -560,17 +668,19 @@ fn decl_spelling_blob(w: &mut Walk<'_>, x: DeclId) -> (Vec<u8>, bool, Option<Cau
         return (Vec::new(), false, cause);
     }
     let mut enc = Stream::new();
-    encode_facts(w, &mut enc, facts, false);
+    encode_facts(w, &mut enc, facts, false, false);
     let cause = cause.or(enc.cause());
     (enc.as_bytes().to_vec(), true, cause)
 }
 
 /// Collects the own-spelling facts of one declaration `x` (its template head,
-/// its pattern if a template, its written type, its parameters' written types,
-/// its own exception specification, and its trailing requires-clause).
+/// its pattern if a template, its partial specialization head and written
+/// arguments if a partial specialization, its written type, its parameters'
+/// written types, its own exception specification, and its trailing
+/// requires-clause).
 fn collect_decl_spelling(w: &mut Walk<'_>, s: &mut Stream, x: DeclId) {
-    if let Some(info) = w.ast.template_info(x) {
-        let head = *w.ast.templates.param_list(info.params);
+    let walk_head = |w: &mut Walk<'_>, s: &mut Stream, params_id: TemplateParamListId| {
+        let head = *w.ast.templates.param_list(params_id);
         let params: Vec<DeclId> = w.ast.lists.iter::<DeclId>(head.params).collect();
         for p in params {
             if let Some(q) = w.ast.decls.get(p).ty() {
@@ -583,9 +693,21 @@ fn collect_decl_spelling(w: &mut Walk<'_>, s: &mut Stream, x: DeclId) {
         if let Some(req) = head.requires {
             written_expr(w, s, req, Ctx::Known(false));
         }
+    };
+    if let Some(info) = w.ast.template_info(x) {
+        walk_head(w, s, info.params);
         if let Some(pat) = info.pattern {
             collect_non_template_decl_spelling(w, s, pat);
         }
+    } else if let Some((_, pi)) = w.ast.partial_spec_info(x) {
+        // Kiln WP-3740 (#972): each redeclaration of a class/variable partial
+        // specialization has its own `PartialSpecInfo` head and
+        // `args_as_written` list.
+        walk_head(w, s, pi.params);
+        if let Some(wa) = w.ast.templates.args_as_written(x) {
+            args(w, s, wa, Ctx::Known(false));
+        }
+        collect_non_template_decl_spelling(w, s, x);
     } else {
         collect_non_template_decl_spelling(w, s, x);
     }
@@ -641,12 +763,14 @@ fn alias_due(w: &mut Walk<'_>, d: DeclId) -> bool {
     let due = std::mem::take(&mut w.unit.facts_due);
     let roots = std::mem::take(&mut w.unit.roots);
     let depth = std::mem::take(&mut w.depth);
+    let max_depth = std::mem::take(&mut w.max_depth);
     let node_depth = std::mem::take(&mut w.node_depth);
     let mut scratch = Stream::new();
     w.dropped += 1;
     ty(w, &mut scratch, underlying, None);
     w.dropped -= 1;
     w.depth = depth;
+    w.max_depth = max_depth;
     w.node_depth = node_depth;
     let mine = w.unit.facts_due || scratch.cause().is_some();
     w.unit.facts = facts;
@@ -712,11 +836,14 @@ fn ty(w: &mut Walk<'_>, s: &mut Stream, q: QualType, own_fn: Option<DeclId>) {
             // Kiln interns the node with the first spelling's operand.
             no_spelling(w, s, here, "spelling/bit-int");
         }
-        TypeView::BitInt { signed: _, width: _ } => {
+        TypeView::BitInt { signed: _, width: _, width_expr } => match width_expr {
+            // The width as written (Kiln WP-3784), as a constant array's
+            // bound.
+            Some(e) => written_expr(w, s, e, here),
             // An instantiation-dependent width Kiln computed: the written
             // expression is not held.
-            unreachable_operand(w, s, q, "spelling/bit-int-width");
-        }
+            None => unreachable_operand(w, s, q, "spelling/bit-int-width"),
+        },
         TypeView::Pointer(x)
         | TypeView::LValueRef(x)
         | TypeView::RValueRef(x)
@@ -725,13 +852,20 @@ fn ty(w: &mut Walk<'_>, s: &mut Stream, q: QualType, own_fn: Option<DeclId>) {
         | TypeView::Atomic(x)
         | TypeView::ExtQual { base: x, word: _ }
         | TypeView::PackExpansion { pattern: x, num_expansions: _ }
-        | TypeView::Vector { elem: x, count: _, kind: _ }
         | TypeView::SubstTemplateTypeParm {
             replacement: x,
             associated: _,
             index: _,
             pack_index: _,
         } => ty(w, s, x, None),
+        TypeView::Vector { elem, count: _, kind: _, size_expr } => {
+            ty(w, s, elem, None);
+            // The size or count attribute argument as written (Kiln
+            // WP-3784), as a constant array's bound.
+            if let Some(e) = size_expr {
+                written_expr(w, s, e, here);
+            }
+        }
         TypeView::QualifiedArray { quals: _, base } => ty(w, s, QualType::unqual(base), None),
         TypeView::Paren(x) => ty(w, s, x, own_fn),
         TypeView::Attributed { kind: _, modified, equivalent: _ } => ty(w, s, modified, own_fn),
@@ -846,10 +980,18 @@ fn ty(w: &mut Walk<'_>, s: &mut Stream, q: QualType, own_fn: Option<DeclId>) {
                 operand(w, s, index, here, "spelling/pack-index");
             }
         }
-        TypeView::Decltype { expr: e, underlying: _ } => expr(w, s, e, here),
+        TypeView::Decltype { expr: e, underlying: _ } => {
+            w.unit.s6_unevaluated += 1;
+            expr(w, s, e, here);
+            w.unit.s6_unevaluated -= 1;
+        }
         TypeView::DependentDecltype(_) => no_spelling(w, s, here, "spelling/decltype"),
         TypeView::TypeOf { operand: op, underlying: _, unqual: _ } => match op {
-            TypeOfOperand::Expr(e) => expr(w, s, e, here),
+            TypeOfOperand::Expr(e) => {
+                w.unit.s6_unevaluated += 1;
+                expr(w, s, e, here);
+                w.unit.s6_unevaluated -= 1;
+            }
             TypeOfOperand::Type(t) => ty(w, s, t, None),
             TypeOfOperand::Profile(_) => no_spelling(w, s, here, "spelling/typeof"),
         },
@@ -1309,16 +1451,25 @@ pub(crate) const FRIEND_NAME: Cause = Cause::Unaccounted("spelling/friend-name")
 ///   - When the friend is **unresolved** (`FriendFormFlags::DEPENDENT`, or a
 ///     function type target whose specialisation/member is matched per
 ///     specialisation), `FriendTarget` alone does not hold the friend's
-///     meaning (its dependent qualifier, template arguments, template heads,
-///     trailing requires-clause, or candidate/found templates): the row's
-///     semantic parts are written into `s` (using `write_written_nns` and
-///     `write_args`, which also record own-spelling facts).
+///     meaning (its qualifier, template arguments, template heads, trailing
+///     requires-clause, or candidate/found templates): the row's semantic parts
+///     are written into `s` by referent (FD-1, design 232r §2.3 & §6.4; WP-238
+///     FR1 V1). For `FriendFormKind::Specialization` rows (always a non-empty
+///     `found`), only the type components of `qualifier` are written (whether a
+///     qualifier is written, its namespace components, and `GLOBAL` are
+///     spelling). For every other `FriendFormKind` (e.g. dependent `Function`
+///     or function-template rows), clang binds each specialisation by qualified
+///     lookup in that namespace, so the canonical `qualifier` is written.
 ///   - When the friend is **resolved** (`FriendTarget::Decl` and not
 ///     `DEPENDENT`), `FriendTarget` holds the entity, and the row's written
 ///     `qualifier` and `args` are read into the unit's own-spelling list (or
 ///     raise the mark off unit level), so requalification or writing vs
 ///     deducing non-dependent arguments does not change the digest while any
-///     instantiation-dependent operand or found set is captured. `EVERY_SPEC`
+///     instantiation-dependent operand or found set is captured. Per design
+///     232r §2.3 (WP-238 FR1 N1), `found` is not written on the resolved path:
+///     deduction has already selected the winning `FriendTarget::Decl`, so any
+///     arrival that changes the winner changes the target, while a losing
+///     candidate has no effect. `EVERY_SPEC`
 ///     without `DEPENDENT` is unexpected and emits
 ///     `Unaccounted("FriendFormFlags/every-spec-resolved")`. For a resolved
 ///     friend **class template** (`FriendFormKind::Class`, whose
@@ -1338,10 +1489,15 @@ pub(crate) const FRIEND_NAME: Cause = Cause::Unaccounted("spelling/friend-name")
 ///     of an enclosing class currently has its own head discarded unchecked by
 ///     Kiln without a row, so `FriendFormAnswer::None` sees only the target's
 ///     head; that mismatch is pending a Kiln fix.) For a resolved friend
-///     function template (`FriendFormKind::Function`), the `FunctionTemplate`
+///     function or function template (`FriendFormKind::Function`), the
 ///     target's key already carries its heads and requires, so nothing extra
 ///     is written (keeping requalification of `template<class T> friend int
-///     peek(const T &);` to `legacy::peek` equal, pitfall N25).
+///     peek(const T &);` to `legacy::peek` equal, pitfall N25). A qualified
+///     friend into a namespace with an inline namespace binds the entity
+///     `clang++-19` binds from Kiln 1.4.0 on (Kiln WP-3799, WP-3806, WP-3825:
+///     the first-declared one, `[dcl.meaning]`), so its target is the fact
+///     and no guard is needed (WP-218 retired ledger row 7, WB1's
+///     `resolved_friend_has_inline_ns`).
 pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: FriendTarget) {
     let ast = w.ast;
     let view = match ast.friend_form(d) {
@@ -1372,6 +1528,7 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
     let FriendForm {
         kind,
         flags,
+        specs: _,
         name: _,
         name_loc: _,
         qualifier,
@@ -1386,18 +1543,25 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
         | FriendFormFlags::TEMPLATE_KW
         | FriendFormFlags::EVERY_SPEC
         | FriendFormFlags::DEPENDENT
-        | FriendFormFlags::UNSUPPORTED;
+        | FriendFormFlags::UNSUPPORTED
+        | FriendFormFlags::FOUND_COMPLETE;
     if flags.bits() & !known.bits() != 0 {
         s.indeterminate(Cause::Unaccounted("FriendFormFlags/0"));
     }
     if kind == FriendFormKind::Class && requires.is_some() {
         s.indeterminate(Cause::Unaccounted("FriendForm/class-requires"));
     }
-    let unresolved = flags.contains(FriendFormFlags::DEPENDENT)
+    let unqualified_fn_lookup_row = kind == FriendFormKind::Function
+        && qualifier.is_none()
+        && args.is_none()
+        && !flags.contains(FriendFormFlags::EVERY_SPEC)
+        && matches!(target, FriendTarget::Decl(_));
+    let unresolved = (flags.contains(FriendFormFlags::DEPENDENT) && !unqualified_fn_lookup_row)
         || matches!(target, FriendTarget::Type { ty, .. } if ast.types.is_function(ty));
     let head_list: Vec<TemplateParamListId> =
         ast.lists.iter::<TemplateParamListId>(heads).collect();
-    if !unresolved || resolved_friend_fn_template(w, d, target, form, &head_list) {
+    let take_resolved = !unresolved || resolved_friend_fn_template(w, d, target, form);
+    if take_resolved {
         if flags.contains(FriendFormFlags::EVERY_SPEC) {
             s.indeterminate(Cause::Unaccounted("FriendFormFlags/every-spec-resolved"));
         }
@@ -1421,7 +1585,7 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
 
 /// Whether a `DEPENDENT` `Function` friend-form row inside a class template
 /// names, through its qualifier, the very function template its unqualified
-/// spelling would redeclare (WP-211, Q4; fix round 1).
+/// spelling would redeclare (WP-211, Q4; fix round 1 & follow-ups).
 ///
 /// Kiln defers matching a qualified friend function template inside a class
 /// template (`kiln_sema/src/decl.rs:5561`): the qualified spelling records a
@@ -1440,16 +1604,29 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
 ///   class's.
 /// - The qualified spelling `N::peek` searches `N` and every element of its
 ///   inline namespace set, and must not settle on a declaration a
-///   using-declaration introduces ([dcl.meaning]/1). Kiln's choice among
-///   several does not follow clang's (Kiln K-b: clang befriends the inline
-///   namespace's `I::peek` where Kiln names the direct one). So every entry of
+///   using-declaration introduces ([dcl.meaning]/1). Where several match,
+///   the qualified spelling binds the first declared, possibly the inline
+///   namespace's `I::peek` (as Kiln does from 1.4.0, WP-3799/WP-3806), which
+///   the unqualified spelling never names. So every entry of
 ///   `lookup_local(N, name)` other than the friend's own target must be a
 ///   direct, visible declaration of a namespace-scope `FunctionTemplate` of
 ///   `N`: an inline-namespace member (`VIA_INLINE`), a hidden friend first
 ///   declared in a class (`ADL_ONLY`), a using-shadow, or any other
-///   non-`FunctionTemplate` entry fails closed (WA-1).
+///   non-`FunctionTemplate` entry fails closed (WA-1). Note on `ADL_ONLY`
+///   (SF-B2, review mutant RB2): returning `false` on `ADL_ONLY` rather than
+///   skipping it with `continue` only over-refuses when a matching visible
+///   direct `FunctionTemplate` coexists with an unrelated hidden friend of
+///   another signature — skipping `ADL_ONLY` cannot admit a wrong `equal`
+///   (when only the hidden friend matches, `matched` stays `false` and the
+///   function still fails closed; removing the `ADL_ONLY` check altogether
+///   is killed by `wp211-q4-hidden-friend-{plain,tmpl}-differs`).
 /// - One of those must have `ft`'s relative-depth head, function type and
-///   trailing requires-clause (`fn_template_relative_sig`).
+///   trailing requires-clause (`fn_template_relative_sig`). Kiln constructs
+///   both `ft`'s `template_info.params` and `form.heads` from the same
+///   `Option<TemplateParamListId>` (`kiln_sema/src/class/friend.rs:511,529`,
+///   and `record_instantiated_friend_form` is never called for
+///   `FriendTarget::Decl`), so `form.heads` is always `[ft_info.params]`
+///   (SF-B2, review note RB6).
 ///
 /// Anything else (signature or requires mismatch, outer-parameter
 /// dependence, member friend, local class) returns `false` and fails closed
@@ -1459,7 +1636,6 @@ fn resolved_friend_fn_template(
     d: DeclId,
     target: FriendTarget,
     form: FriendForm,
-    head_list: &[TemplateParamListId],
 ) -> bool {
     let ast = w.ast;
     if form.kind != FriendFormKind::Function
@@ -1479,8 +1655,7 @@ fn resolved_friend_fn_template(
     }
     let Some(ft_info) = ast.template_info(ft) else { return false };
     let Some(ft_pat) = ft_info.pattern else { return false };
-    if head_list != [ft_info.params]
-        || form.requires != ast.templates.trailing_requires.get(ft_pat).copied()
+    if form.requires != ast.templates.trailing_requires.get(ft_pat).copied()
         || ast.definition(ft_pat).is_some()
     {
         return false;
@@ -1585,6 +1760,21 @@ fn fn_template_relative_sig(w: &mut Walk<'_>, t: DeclId) -> Option<Vec<u8>> {
     s.cause().is_none().then(|| s.as_bytes().to_vec())
 }
 
+/// Whether nested-name-specifier `n` carries any type, dependent-identifier, or
+/// splice component (anything beyond namespace, namespace-alias, and `::`).
+///
+/// `TypeContext::canonical_nns` strips namespace and `::` prefixes from
+/// `Nns::Namespace` / `Nns::NamespaceAlias` and from `Nns::Type`, so checking
+/// the canonical component decides this in O(1): only a pure namespace or
+/// global qualifier canonicalizes to `Nns::Global`, `Nns::Namespace`, or
+/// `Nns::NamespaceAlias` (FD-1, design 232r §2.3 & §6.4).
+pub(crate) fn nns_has_type_component(ast: &Ast, n: NnsId) -> bool {
+    !matches!(
+        ast.types.nns_view(ast.types.canonical_nns(n)),
+        Nns::Global | Nns::Namespace { .. } | Nns::NamespaceAlias { .. }
+    )
+}
+
 fn write_unresolved_friend_form(
     w: &mut Walk<'_>,
     s: &mut Stream,
@@ -1594,6 +1784,7 @@ fn write_unresolved_friend_form(
     let FriendForm {
         kind,
         flags,
+        specs: _,
         name,
         name_loc: _,
         qualifier,
@@ -1610,8 +1801,23 @@ fn write_unresolved_friend_form(
             .bit(flags.contains(FriendFormFlags::EVERY_SPEC))
             .bit(flags.contains(FriendFormFlags::DEPENDENT)),
     );
-    s.opt(qualifier.is_some());
-    if let Some(qual) = qualifier {
+    // FD-1 (design 232r §2.3, §6.4; WP-238 FR1 V1 & N2): for `Specialization`
+    // rows (always a non-empty `found`), drop pure-namespace/`::` qualifiers —
+    // whether a qualifier is written, its namespace components, and `GLOBAL`
+    // are spelling, and a pure-namespace NNS carries no own-spelling facts so
+    // no fallback walk is needed. For every other `FriendFormKind` (e.g.
+    // dependent `Function` and function-template rows), clang binds each
+    // specialisation by qualified lookup in that namespace, so the canonical
+    // qualifier is the referent and must be written. `write_written_nns`
+    // canonicalizes away leading namespace/`::` prefixes of a type qualifier
+    // while recording any written type's own-spelling facts.
+    let qual = if kind == FriendFormKind::Specialization {
+        qualifier.filter(|&q| nns_has_type_component(w.ast, q))
+    } else {
+        qualifier
+    };
+    s.opt(qual.is_some());
+    if let Some(qual) = qual {
         w.write_written_nns(s, qual);
     }
     s.opt(args.is_some());
@@ -1916,6 +2122,7 @@ enum I {
     T(QualType),
     A(ArgListId),
     N(NnsId),
+    EndUneval,
 }
 
 fn list_raw(w: &Walk<'_>, raw: u32, out: &mut Vec<I>) {
@@ -1954,6 +2161,7 @@ fn expr(w: &mut Walk<'_>, s: &mut Stream, root: ExprId, ctx: Ctx) {
             I::T(q) => ty(w, s, q, None),
             I::A(l) => args(w, s, l, ctx),
             I::N(n) => nns(w, s, n),
+            I::EndUneval => w.unit.s6_unevaluated -= 1,
         }
     }
     if !modes.is_empty() {
@@ -1975,11 +2183,18 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
     let opt = |kids: &mut Vec<I>, e: Option<ExprId>| kids.extend(e.map(I::E));
     // The set a dependent operator or fold expression's lookup found at
     // the definition (`oper_lookups`, digest-kinds §9.5): left out of
-    // every profile.
-    if let Some(cands) = ast.templates.oper_lookups.of(e) {
+    // every profile for the four operator kinds whose profile leaves it out
+    // (`expr_profile::oper_left_out`). `DependentCoawaitExpr` takes `P::Full`
+    // in `expr_profile`, so its `oper_lookups` is already in the profile.
+    if matches!(
+        k,
+        K::UnaryOperator | K::BinaryOperator | K::CompoundAssignOperator | K::CXXFoldExpr
+    ) && let Some(cands) = ast.templates.oper_lookups.of(e)
+    {
         let ds: Vec<DeclId> = cands.iter().map(|c| c.decl).collect();
         record(e);
-        push(w, Fact::Oper(e, ds));
+        let s6 = w.is_s6_excluded();
+        push(w, Fact::Oper(e, ds, s6));
     }
     let cast_written = || x.cast_written_type(e);
     let mut mark_reached = true;
@@ -2040,7 +2255,8 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
                 .is_some_and(|&d| ast.decls.get(d).kind() == DeclKind::TemplateTemplateParm);
             if !ttp {
                 record(e);
-                push(w, Fact::Found(e, found));
+                let s6 = w.is_s6_excluded();
+                push(w, Fact::Found(e, found, s6));
             }
             kids.extend(ast.templates.expr_nns.get(e).copied().map(I::N));
             kids.extend(ast.templates.expr_targs.get(e).copied().map(I::A));
@@ -2062,8 +2278,14 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
         | K::UnaryOperator
         | K::ParenExpr
         | K::PackExpansionExpr
-        | K::CXXNoexceptExpr
         | K::IntegerPackExpr => opt(kids, id(n.a())),
+        K::CXXNoexceptExpr => {
+            if let Some(o) = id(n.a()) {
+                w.unit.s6_unevaluated += 1;
+                kids.push(I::E(o));
+                kids.push(I::EndUneval);
+            }
+        }
         K::CXXDeleteExpr => {
             if let Some(d) = DeclId::try_new(n.b()) {
                 record(e);
@@ -2167,13 +2389,19 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
         }
         K::CXXTypeidExpr => match x.typeid_operand(e) {
             TypeidOperand::Type(t) => kids.push(I::T(t)),
-            TypeidOperand::Expr(o) => kids.push(I::E(o)),
+            TypeidOperand::Expr(o) => {
+                w.unit.s6_unevaluated += 1;
+                kids.push(I::E(o));
+                kids.push(I::EndUneval);
+            }
         },
         K::UnaryExprOrTypeTraitExpr => {
             if n.has(ExprFlags::ARG_IS_TYPE) {
                 kids.extend(x.trait_type_arg(e).map(I::T));
-            } else {
-                opt(kids, id(n.a()));
+            } else if let Some(o) = id(n.a()) {
+                w.unit.s6_unevaluated += 1;
+                kids.push(I::E(o));
+                kids.push(I::EndUneval);
             }
         }
         K::TypeTraitExpr => {
@@ -2186,6 +2414,7 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
         K::ExpressionTraitExpr => kids.push(I::E(x.expression_trait_operand(e))),
         K::RequiresExpr => {
             if let Some(r) = ast.requires_of(e).copied() {
+                w.unit.s6_unevaluated += 1;
                 for p in ast.lists.iter::<DeclId>(r.params) {
                     kids.extend(ast.decls.get(p).ty().map(I::T));
                 }
@@ -2199,6 +2428,7 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
                         }
                     }
                 }
+                kids.push(I::EndUneval);
             } else {
                 no_spelling(w, s, ctx, "spelling/full");
                 mark_reached = false;
