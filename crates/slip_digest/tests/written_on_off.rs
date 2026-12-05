@@ -5,10 +5,14 @@
 //! inheriting constructor, the declaration arena and the shard are the
 //! same with the written-reference and declaration-extent tables recorded
 //! and without them, and the `slip_digest::digest` output without them
-//! differs from the output with them in operand units alone: the site-9
-//! entries of the ledger are written with the table (WP-156 fix round 3,
-//! L5), and without it the operand unit of `<order>` is indeterminate
-//! with `kiln/written-refs-not-recorded`.
+//! differs from the output with them in operand units and substitution
+//! units alone: the site-9 entries of the ledger are written with the
+//! table (WP-156 fix round 3, L5), and without it the operand unit of
+//! `<order>` is indeterminate with `kiln/written-refs-not-recorded`; with
+//! the table Slip turns Kiln's substitution keys on (WP-267,
+//! `spec/digest.md` §2.5) and every committed partial match has a unit,
+//! and without it one sentinel stands for them, indeterminate with
+//! `substitution/off`.
 //!
 //! The parse is the production one (`parse_observer_with`), in a tree
 //! under the work root (`common::work_root()`); `slip_kiln`'s own test of this
@@ -146,24 +150,52 @@ fn wp067_written_changes_only_the_ledger_cause() {
         off_digest.causes
     );
     assert!(on_digest.causes.iter().all(|(_, c)| *c != not_recorded), "{:?}", on_digest.causes);
+    // WP-267: the substitution units with the table, the sentinel without.
+    let off = slip_digest::Cause::Unaccounted("substitution/off");
+    let sentinels: Vec<_> =
+        off_digest.names.iter().filter(|(_, s)| s.starts_with("<substitution")).collect();
+    assert_eq!(sentinels.len(), 1, "one sentinel without the table: {sentinels:?}");
+    assert!(
+        off_digest.causes.iter().any(|(k, c)| *k == sentinels[0].0 && *c == off),
+        "the sentinel's cause"
+    );
+    assert!(on_digest.causes.iter().all(|(_, c)| *c != off), "{:?}", on_digest.causes);
+    assert!(
+        on_digest.names.iter().any(|(_, s)| s.starts_with(SUBST)),
+        "the standard headers' partial matches have units"
+    );
+    assert!(off_digest.names.iter().all(|(_, s)| !s.starts_with(SUBST)), "no unit without keys");
     assert!(
         on_digest
             .names
             .iter()
-            .filter(|(_, s)| !s.ends_with("::<operands>") && !added.contains(s))
+            .filter(|(_, s)| {
+                !s.ends_with("::<operands>") && !s.starts_with(SUBST) && !added.contains(s)
+            })
             .all(|n| off_digest.names.contains(n)),
         "the names"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The (key, digest) of every unit of `o` that is no operand unit. The
-/// operand units: with the table, the ledger's site-9 entries (WP-156
-/// fix round 3, L5); without it, none of those, and the operand unit of
-/// `<order>` with the ledger's cause (L0).
+/// The name of a substitution unit (`spec/digest.md` §2.5).
+const SUBST: &str = "bindings in the match of";
+
+/// The (key, digest) of every unit of `o` that is no operand unit and no
+/// substitution unit or sentinel. The operand units: with the table, the
+/// ledger's site-9 entries (WP-156 fix round 3, L5); without it, none of
+/// those, and the operand unit of `<order>` with the ledger's cause (L0).
+/// The substitution units: with the table, one per partial match;
+/// without it, the sentinel `substitution/off` (WP-267).
 fn plain(o: &slip_digest::Output) -> Vec<([u8; 32], [u8; 32])> {
-    let operands =
-        |k: [u8; 32]| o.names.iter().any(|(n, s)| n.0 == k && s.ends_with("::<operands>"));
+    let operands = |k: [u8; 32]| {
+        o.names.iter().any(|(n, s)| {
+            n.0 == k
+                && (s.ends_with("::<operands>")
+                    || s.starts_with(SUBST)
+                    || s.starts_with("<substitution"))
+        })
+    };
     let mut v: Vec<([u8; 32], [u8; 32])> = o
         .digests
         .groups

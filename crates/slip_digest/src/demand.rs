@@ -269,9 +269,10 @@ fn write_part(
         templated_stream: owner.templated_stream || stream_generic,
         operands: None,
         part: Some(Box::new(crate::units::WrittenPart {
-            owner: owner.key,
+            owner: Some(owner.key),
             resolved,
             default_argument,
+            substitution: None,
         })),
         cold: Written::make_cold(cause, relaxed),
     };
@@ -299,6 +300,10 @@ fn disc_hashed(n: u64) -> crate::stream::Hashed {
 /// is none of these (its key is `entity`). For unit records
 /// (`records.rs`); hashes into no unit.
 pub(crate) fn part_key(w: &Walk<'_>, entity: Key, u: &Written) -> Option<Key> {
+    // A substitution unit is keyed under its `D`'s key (`subst.rs`).
+    if let Some(part) = u.substitution() {
+        return Some(crate::subst::key_of(w, Some(entity), part));
+    }
     if u.default_argument().is_none() && u.resolved().is_none() && u.operands.is_none() {
         return None;
     }
