@@ -26,7 +26,7 @@ mod x04 {
 #[path = "../../src/zz_review289r3dir/pathmod.rs"]
 mod x05; // x05: #[path] into src/, file holds plain temp_dir: EXPECT=F there
 mod x06outer {
-    #[path = "../../../src/zz_review289r3dir/pathmod2.rs"]
+    #[path = "../../../../src/zz_review289r3dir/pathmod2.rs"]
     mod x06; // x06: #[path] in an inline module into src/: EXPECT=F there
 }
 mod x07 {
