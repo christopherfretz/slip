@@ -2579,7 +2579,12 @@ mod tests {
             |p| {
                 assert_eq!(p.errors, 0, "parse errors: {}", p.diagnostics);
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = crate::Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = crate::Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let mut w = crate::walk::Walk::new(&input, &rules);
                 let e = w
                     .ast
