@@ -174,6 +174,8 @@ impl Proposal {
 pub struct Row {
     /// Kiln's id of the row.
     pub id: WrittenRefId,
+    /// The terminal of the written qualifier chain that contains this row.
+    pub(super) terminal: WrittenRefId,
     /// Its class.
     pub class: RowClass,
     /// P0's outcome.
@@ -652,6 +654,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let Named { classes, last, outcome, demanded, site, class, hold_gap, through, route_decls } =
             named;
         let proposal = outcome.proposal;
+        let terminal = chain[chain.len() - 1];
         let rows = chain
             .iter()
             .zip(&classes)
@@ -660,6 +663,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 let at = self.at(wr.get(id));
                 let other = |proposal| Row {
                     id,
+                    terminal,
                     class: row_class,
                     proposal,
                     at,
@@ -676,6 +680,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     }
                     std::cmp::Ordering::Equal => Row {
                         id,
+                        terminal,
                         class,
                         proposal,
                         at,

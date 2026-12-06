@@ -164,8 +164,8 @@ fn r_designator_rows_since_kiln_wp4256() {
     proof_case(source, RefRole::Expr, &["n", "S", "k"], &[Slots, Rows]);
 }
 
-/// Kiln WP-4465 links the default of the template template parameter.
-/// The `DefaultArg` unit verifies the bound control under the namespace move.
+/// Kiln WP-4465 links the concrete default and WP-4651 also records the
+/// settled definition-time default. The bound control verifies with both keys.
 #[test]
 fn r_ttp_default_in_qualifier_tracks_linked_default() {
     let source =
@@ -178,7 +178,7 @@ fn r_ttp_default_in_qualifier_tracks_linked_default() {
     assert_substitution_proof(
         "r_ttp_default_in_qualifier",
         [&pre, &wrong, &control],
-        [0, 1, 0, 1, 0],
+        [0, 1, 0, 2, 0],
         (3, 3),
         &[Rows, Edges],
         &[
