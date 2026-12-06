@@ -2,5 +2,6 @@ added Trait<int>::type
 changed Trait<int>
 changed u()
 derived-changed P<int, void>::<definition>
-# Kiln WP-4530 records lookup reached during the discarded deduction.
-indeterminate-a P<type-parameter-0-0, typename Trait<type-parameter-0-0>::type>::<operands> (unsupported kiln/spec-row-miss)
+# Kiln WP-4670 PR2 replaces the WP-4530 miss with a failed match record.
+# WP-318 owns the reader. The unmatched side still fails closed here.
+indeterminate-a bindings in the match of P<type-parameter-0-0, typename Trait<type-parameter-0-0>::type> for <int, void> (unaccounted substitution/outcome)

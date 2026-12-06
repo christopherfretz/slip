@@ -84,6 +84,8 @@ pub(crate) const MODULE_KEYS_LEFT_OUT: Cause =
 pub(crate) const INCOMPLETE: Cause = Cause::Unaccounted("substitution/incomplete");
 /// A key of a kind this stage does not read (§6.3, stage z).
 pub(crate) const KIND: Cause = Cause::Unaccounted("substitution/kind");
+/// Failed-attempt outcomes need the comparison in WP-318.
+const OUTCOME: Cause = Cause::Unaccounted("substitution/outcome");
 /// A root slot of a tag the walk does not know (Kiln's `RootTag` is
 /// non-exhaustive), or not the tag the kind's slots have.
 pub(crate) const ROOT_TAG: Cause = Cause::Unaccounted("substitution/root-tag");
@@ -136,14 +138,14 @@ pub(crate) struct SubstPart {
 pub(crate) struct Counts {
     /// Keys read, by Kiln's kind (index: the kind's number; 0 an unknown
     /// kind).
-    keys: [u64; 5],
+    keys: [u64; 6],
     /// Units written, by kind.
-    units: [u64; 5],
+    units: [u64; 6],
     /// Units of a substitution that bound nothing (no root holds a
     /// reference).
     empty: u64,
     /// Keys of a kind this stage does not read, by kind.
-    unread: [u64; 5],
+    unread: [u64; 6],
     /// Keys of a local `D` (§6.4).
     local: u64,
     /// Units of §6.1 to §6.3.
@@ -196,6 +198,7 @@ fn slot_of(kind: SubstKind) -> usize {
         SubstKind::Satisfaction => 2,
         SubstKind::DefaultArg => 3,
         SubstKind::Alias => 4,
+        SubstKind::Deduction => 5,
     }
 }
 
@@ -206,6 +209,7 @@ fn kind_word(i: usize) -> &'static str {
         2 => "satisfaction",
         3 => "default_arg",
         4 => "alias",
+        5 => "deduction",
         _ => "unknown",
     }
 }
@@ -263,7 +267,7 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
     let keys: Vec<(SubstKeyId, SubstKind, DeclId)> =
         w.ast.written_refs.subst_keys().map(|(id, k)| (id, k.kind, k.template)).collect();
     let misses: HashSet<_> = refs.spec_misses().iter().map(|miss| miss.spec).collect();
-    let mut unread = [false; 5];
+    let mut unread = [false; 6];
     let mut local = false;
     for (id, kind, template) in keys {
         let i = slot_of(kind);
@@ -480,10 +484,12 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
     // so that a test can say which part of the unit carries a difference.
     s.section("head");
     s.uv(PARTIAL_MATCH).uv(FORM_B);
-    s.uv(match key.outcome {
-        SubstOutcome::Substituted => 1,
-        SubstOutcome::Unsatisfied => 2,
-    });
+    match key.outcome {
+        SubstOutcome::Substituted => s.uv(1),
+        SubstOutcome::Unsatisfied => s.uv(2),
+        SubstOutcome::Failed => s.uv(3).indeterminate(OUTCOME),
+        SubstOutcome::Rejected => s.uv(4).indeterminate(OUTCOME),
+    };
     match key.deduced() {
         Some(l) => w.write_args(s, l),
         None => {
@@ -712,7 +718,7 @@ pub(crate) fn counters(w: &Walk<'_>, out: &mut Vec<slip_model::Counter>) {
     };
     push("keys".to_owned(), c.keys.iter().sum());
     push("units".to_owned(), c.units.iter().sum());
-    for i in 0..5 {
+    for i in 0..c.keys.len() {
         push(format!("keys.{}", kind_word(i)), c.keys[i]);
         push(format!("units.{}", kind_word(i)), c.units[i]);
         push(format!("unread.{}", kind_word(i)), c.unread[i]);
