@@ -283,8 +283,8 @@ pub fn extract_facts_from_digest(
     for (file, fact) in used_rows {
         by_file.entry(file).or_default().push(fact.into_row());
     }
-    for (file, fact) in hold_rows {
-        by_file.entry(file).or_default().push(fact.into_row());
+    for (file, row) in hold_rows.into_rows() {
+        by_file.entry(file).or_default().push(row);
     }
     for (file, fact) in dest_rows {
         by_file.entry(file).or_default().push(fact.into_row());

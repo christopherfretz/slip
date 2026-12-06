@@ -73,6 +73,8 @@ pub const FACT_KIND_READING: u64 = 33;
 /// Fact kind 34 (WP-304): the subset of the same blob's primary links
 /// whose units share the text of a friend declaration.
 pub const FACT_KIND_PHYSICAL_FRIENDS: u64 = 34;
+/// Fact kind 35 (WP-316): definition-time ordinary lookup edges for S6.
+pub const FACT_KIND_ORDINARY_LOOKUP: u64 = 35;
 /// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
 /// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
 pub const BASIS_EXT_DESTINATION: u64 = 32;
@@ -844,6 +846,9 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         }
         FACT_KIND_LOOKUP_HOLDS => {
             LookupHoldsFact::from_bytes(payload)?;
+        }
+        FACT_KIND_ORDINARY_LOOKUP => {
+            LookupHoldsFact::from_ordinary_lookup_bytes(payload)?;
         }
         FACT_KIND_SIGNATURES..=FACT_KIND_GENERATED => {
             crate::migrate_survey::validate_survey_fact_row_wire(kind, payload)?;
@@ -2573,6 +2578,24 @@ impl LookupHoldsFact {
         }
         d.finish()?;
         Ok(LookupHoldsFact { rows })
+    }
+
+    /// Decodes an S6 fact. Each row has one direct ordinary route and holder,
+    /// making the row a same-side requirement for that candidate.
+    pub fn from_ordinary_lookup_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let fact = Self::from_bytes(bytes)?;
+        if fact.rows.iter().any(|row| {
+            row.class != HoldClass::HDep
+                || !matches!(row.routes.as_slice(), [HoldRoute { kind: RouteKind::OrdNs, .. }])
+        }) {
+            return Err(malformed(0, "ordinary_lookup row needs one direct dependent route"));
+        }
+        Ok(fact)
+    }
+
+    /// Wraps a definition-time ordinary lookup fact for S6.
+    pub fn into_ordinary_lookup_row(&self) -> FactRow {
+        FactRow { kind: FACT_KIND_ORDINARY_LOOKUP, payload: self.to_bytes() }
     }
 
     /// Wraps as a [`FactRow`].

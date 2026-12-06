@@ -15208,3 +15208,139 @@ fn wp291_render_qualified_anonymous_union_member_is_not_parsed() {
         );
     }
 }
+
+/// The ordinary definition set includes the scalar overloads and the enum
+/// template, even though ADL is still available when the caller instantiates.
+#[test]
+fn wp316_dependent_lookup_keeps_all_ordinary_candidates() {
+    let src = "namespace legacy { namespace sys {
+enum class Code { A };
+constexpr int flip(int v) { return v + 1; }
+constexpr long flip(long v) { return v + 2; }
+template<class T> constexpr auto flip(T v) -> decltype(T::A) { return v; }
+template<class T> constexpr T swap(T v) { return flip(v); }
+int unrelated() { return 42; }
+} }
+static_assert($(legacy::sys::swap)(1) == 2);
+static_assert($(legacy::sys::swap)(1L) == 3);
+static_assert($(legacy::sys::swap)($(legacy::sys::Code)::A) == $(legacy::sys::Code)::A);
+";
+    let files = [("t.cpp", src)];
+    let observers = [("t.cpp", &[][..])];
+    for (tag, policy) in
+        [("wp316_swap_split", "stay legacy::sys::swap"), ("wp316_swap_all_movers", "")]
+    {
+        let got = run(tag, &files, &observers, policy);
+        let stayed = !policy.is_empty();
+        for name in ["legacy::sys::flip(int)", "legacy::sys::flip(long)"] {
+            assert_eq!(got.reasons(name), if stayed { vec![StayReason::S6Pin] } else { vec![] });
+        }
+        assert_eq!(got.stays("legacy::sys::swap"), stayed, "{}", got.summary());
+        assert!(!got.stays("legacy::sys::unrelated"), "{}", got.summary());
+    }
+}
+
+/// A dependent template-id without function arguments still has ordinary
+/// lookup. A pin propagates in either direction through both callers.
+#[test]
+fn wp316_single_ordinary_candidate_propagates_stays_to_fixed_point() {
+    let src = "namespace legacy { namespace numbers {
+template<class T> constexpr int width() { return sizeof(T); }
+template<class T> constexpr int rounded() { return width<T>(); }
+template<class T> constexpr int adjusted() { return rounded<T>(); }
+int unrelated() { return 42; }
+} }
+static_assert($(legacy::numbers::adjusted)<char>() == 1);
+";
+    for (tag, pinned, peer) in [
+        ("wp316_width_from_holder", "adjusted", "width"),
+        ("wp316_width_from_candidate", "width", "adjusted"),
+    ] {
+        let got = run(
+            tag,
+            &[("t.cpp", src)],
+            &[("t.cpp", &[])],
+            &format!("stay legacy::numbers::{pinned}"),
+        );
+        for name in [peer, "rounded"] {
+            assert_eq!(
+                got.reasons(&format!("legacy::numbers::{name}")),
+                [StayReason::S6Pin],
+                "{}",
+                got.summary(),
+            );
+        }
+        assert!(!got.stays("legacy::numbers::unrelated"), "{}", got.summary());
+    }
+}
+
+/// The dependent call is in a local initializer. Its holder is the owning
+/// function. Both definition-time function-template candidates follow it.
+#[test]
+fn wp316_endian_read_local_initializer_preserves_both_candidates() {
+    let got = run(
+        "wp316_endian_read",
+        &[(
+            "t.cpp",
+            "namespace legacy { namespace endian {
+template<class T, unsigned Align> constexpr T read(int *p) { return *p + Align; }
+template<class T, unsigned Align> constexpr T read(long *p) { return *p - Align; }
+template<class T, unsigned Align, class P> constexpr T readNext(P p) {
+    auto result = read<T, Align>(p);
+    return result;
+}
+int unrelated() { return 42; }
+} }
+constexpr bool check() {
+    int x = 4;
+    long y = 4;
+    return $(legacy::endian::readNext)<int, 1>(&x) == 5
+        && $(legacy::endian::readNext)<int, 1>(&y) == 3;
+}
+static_assert(check());
+",
+        )],
+        &[("t.cpp", &[])],
+        "stay legacy::endian::readNext",
+    );
+    assert_eq!(got.reasons("legacy::endian::readNext"), [StayReason::S3Policy]);
+    assert_eq!(
+        got.out.stay_set.entries.iter().filter(|e| e.reasons == [StayReason::S6Pin]).count(),
+        2,
+        "{}",
+        got.summary(),
+    );
+    assert!(!got.stays("legacy::endian::unrelated"), "{}", got.summary());
+}
+
+#[test]
+fn wp316_bitmask_keeps_ordinary_helper_with_its_staying_template() {
+    let got = run(
+        "wp316_bitmask",
+        &[(
+            "t.cpp",
+            "namespace legacy {
+constexpr unsigned nextPowerOfTwo(unsigned n) { return n * 2; }
+template<class E> struct Largest { static constexpr unsigned value = E::limit; };
+namespace detail {
+template<class E> constexpr unsigned mask() {
+    return nextPowerOfTwo(Largest<E>::value) - 1;
+}
+}
+enum Bits { limit = 4 };
+int unrelated() { return 42; }
+}
+static_assert($(legacy::detail::mask)<$(legacy::Bits)>() == 7);
+",
+        )],
+        &[("t.cpp", &[])],
+        "stay legacy::detail::mask\nstay legacy::Largest",
+    );
+    assert_eq!(
+        got.reasons("legacy::nextPowerOfTwo(unsigned int)"),
+        [StayReason::S6Pin],
+        "{}",
+        got.summary()
+    );
+    assert!(!got.stays("legacy::unrelated"), "{}", got.summary());
+}

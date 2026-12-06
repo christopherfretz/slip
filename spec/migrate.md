@@ -62,8 +62,8 @@ Invariants checked by `FactBlob::from_bytes` and `FactBlob::validate`:
 | 3 | `rows` is non-empty | `Malformed` |
 | 4 | Every `row.kind >= 1` | `Malformed` |
 | 5 | `rows` are strictly ascending by `kind` | `Malformed` |
-| 6 | For built-in kinds `1..=7`, `16..=28` and `32..=34`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
-| 7 | For other kinds (`8..=15`, `29..=31` and `>= 34`), `row.payload` is accepted verbatim | — |
+| 6 | For built-in kinds `1..=7`, `16..=28` and `32..=35`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
+| 7 | For other kinds (`8..=15`, `29..=31` and `>= 36`), `row.payload` is accepted verbatim | — |
 
 Rule 7 guarantees forward extensibility: later packages add new fact kinds in
 the same shard section and the same `FactBlob` format (`format = 1`) with no
@@ -78,7 +78,7 @@ payload; a fix-round-2 reader rejects such a row as `Malformed` under rule 6,
 which fails closed. Kind 32 has not been released, so the format number is not
 bumped.)
 
-### 2.2 Built-in fact kinds (`1..=7`, `32`, `33`)
+### 2.2 Built-in fact kinds (`1..=7`, `16..=28`, `32..=35`)
 
 #### Kind 1 — `ownership` (`FACT_KIND_OWNERSHIP`)
 
@@ -990,6 +990,27 @@ The ordinary type and value routes supplied by WP-4536 stay with P0's written-na
 *Version rule (WP-226).* Kind 7 is added under `FACT_BLOB_FORMAT = 1` via
 §2.1 rule 7 with no format version bump.
 
+#### Kind 35 — `ordinary_lookup` (`FACT_KIND_ORDINARY_LOOKUP`, WP-316)
+
+For a dependent unqualified id-expression, Kiln's
+`found_at_definition` records the declarations visible to ordinary lookup
+at the pattern site. `pattern_ord_routes` identifies the route that found
+each declaration. For every non-member function with a direct ordinary
+route in a namespace under `from`, the extract writes one pair of
+canonical namespace units, holder and candidate. A direct route has
+the same found declaration, no using-shadow and no using-directive path.
+A set can have one candidate. The producer's ADL flag permits additional
+candidates at instantiation and leaves these definition-time candidates
+in the set. ADL and directive routes keep their existing rules.
+
+The payload uses `LookupHoldsFact` with class `h_dep`, a holder and exactly
+one `ord_ns` route per row. Rows are separate requirements, so every
+recorded pair must stay on one side. An unavailable route record or
+canonical endpoint for an applicable candidate fails closed as
+`ordinary_lookup_unknown`. The extract reads Kiln's facts without
+performing lookup or comparing names. The fold checks the units and
+enforces the pairs in S6 (§4.3).
+
 #### Kind 32 — `destination` (`FACT_KIND_DESTINATION`, WP-193 fix round 2)
 
 From WP-193's block `32..=39`. Records, for the blob's file, every declaration
@@ -1674,6 +1695,11 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
 5. **Fixed-point loop**: bounded by `FoldOptions::max_fixed_point_steps`
    (default `10_000`; exceeding it fails closed with `FixedPointLimit`),
    repeatedly apply:
+   - **S6 ordinary definition-time lookup (`S6Pin`)**: validate and read
+     the holder and found unit of each kind-35 pair. If either stays,
+     including a fixed or keyless pinned endpoint, its peer stays. The
+     frontier visits the pairs in both directions until no new stay is
+     added. With no stay seed a pair can move together.
    - **S7 (`S7Primary`)**: via a frontier worklist so each staying node's
      incident `PrimaryLink`s are traversed at most once, propagate
      bidirectionally (`09` §4 S7 "iff"): when a primary stays, every dependent
