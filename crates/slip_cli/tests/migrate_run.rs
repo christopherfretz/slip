@@ -1480,6 +1480,94 @@ fn migrate_run_writes_stay_explanation() {
     assert!(lines.windows(2).all(|w| w[0].0 != w[1].0 || w[0].0 == 1 || w[0].1 < w[1].1), "{pins}");
 }
 
+/// WP-329 MF-4, `spec/migrate.md` §11.7. The round that cures a refused
+/// opening cannot yet certify the wrapped projection. Its pair's other
+/// movers must remain eligible for the next round's exact-site query.
+#[test]
+fn wp329_refused_opening_does_not_pin_other_paired_movers() {
+    const LOOKUP: &str = "#pragma once\nnamespace legacy {\nint outside() { return 0; }\n\
+        namespace sys {\nint moving() { return 0; }\nvoid run();\n\
+        int moving2() { return 0; }\n}\n}\n";
+    const PLAIN: &str = "namespace legacy {\nint formatv() { return 0; }\n}\n";
+    const MACRO: &str = "#define OPEN_LEGACY namespace legacy {\nOPEN_LEGACY\n\
+        int formatv() { return 0; }\n}\n";
+    const NESTED: &str = "namespace legacy {\nnamespace detail {\n\
+        #define STAYER int held() { return 0; }\nSTAYER\n\
+        int formatv() { return 0; }\n}\n}\n";
+    for (tag, here, other, reason) in [
+        ("plain", "", PLAIN, None),
+        ("separate", "", MACRO, Some("macro_body")),
+        ("same", MACRO, "", Some("macro_body")),
+        ("nested", "", NESTED, Some("stay_not_honoured")),
+    ] {
+        let nested = tag == "nested";
+        let root = test_root(tag);
+        let main = root.join("main.cpp");
+        let policy = root.join("policy");
+        let store = root.join("store");
+        let summary = root.join("summary.json");
+        let vfs = root.join("vfs.json");
+        fs::write(root.join("lookup.h"), format!("{LOOKUP}{here}")).unwrap();
+        fs::write(root.join("other.h"), other).unwrap();
+        let call = if nested { "detail::formatv() + detail::held()" } else { "formatv()" };
+        let source = format!(
+            "#include \"lookup.h\"\n#include \"other.h\"\nusing namespace legacy;\n\
+             void sys::run() {{}}\nint main() {{ sys::run();\n\
+             return outside() + sys::moving() + sys::moving2() + {call}; }}\n"
+        );
+        fs::write(&main, source).unwrap();
+        let extra_policy = if nested { "stay legacy::detail::held\n" } else { "" };
+        fs::write(&policy, format!("stay legacy::sys::run\n{extra_policy}")).unwrap();
+        let cdb = write_cdb(&root, oracle::oracle().as_command_word(), &["main.cpp"]);
+        let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+        for (flag, path) in [
+            ("--db", cdb.as_path()),
+            ("--owned", root.as_ref()),
+            ("--policy", &policy),
+            ("--store", &store),
+            ("--summary", &summary),
+            ("--vfs", &vfs),
+        ] {
+            args.extend([flag.into(), path.into()]);
+        }
+        let (code, out, err) = run_slip_env(&args, Some("1"));
+        assert_eq!(code, 0, "{tag}: {out}\n{err}");
+        let summary = json::parse(&fs::read(summary).unwrap()).unwrap();
+        let rounds = rounds_of(&summary);
+        let refused = reason.is_some();
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
+        assert_eq!(rounds.len(), if refused { 2 } else { 1 }, "{tag}: {summary:?}");
+        assert_eq!(
+            get_u64(&rounds[0], "pins_added"),
+            Some(u64::from(refused)),
+            "{tag}: {summary:?}"
+        );
+        if let Some(reason) = reason {
+            let sites = get_field(&rounds[0], "sites_by_reason").unwrap();
+            assert_eq!(get_u64(sites, reason), Some(1), "{tag}: {summary:?}");
+            assert_eq!(get_u64(sites, "declarator_placement_unknown"), None, "{tag}: {summary:?}");
+            assert_eq!(get_u64(&rounds[0], "pin_none_files"), Some(0), "{tag}: {summary:?}");
+        }
+        let stays =
+            fs::read_to_string(store.join(format!("stay-explain.{}", rounds.len()))).unwrap();
+        let stays = stays
+            .lines()
+            .map(|line| line.split('\t').take(3).collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        let mut want = vec![vec!["S3", "policy", "legacy::sys::run()"]];
+        if nested {
+            want.insert(0, vec!["S3", "policy", "legacy::detail::held()"]);
+        }
+        if refused {
+            let name = if nested { "legacy::detail::formatv()" } else { "legacy::formatv()" };
+            want.push(vec!["S6", "pin", name]);
+        }
+        assert_eq!(stays, want, "{tag}: {summary:?}");
+        assert_eq!(clang_runs_fixture(&main, &root.join("pre"), None), 0, "{tag}");
+        assert_eq!(clang_runs_fixture(&main, &root.join("post"), Some(&vfs)), 0, "{tag}");
+    }
+}
+
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
 

@@ -173,6 +173,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     let ast = unit.ast();
     // π from `plan_blocks`' claims, before any claim of ours is added (§11.2).
     let mut world = World::build(unit, rule, ownership, builder)?;
+    let has_refused_openings = world.has_refused_openings();
     let mut file_cache = FileCache::new(ownership, subject_path);
     let h = world.h_violations(unit, keys, basis, &mut file_cache)?;
     if !h.is_empty() {
@@ -236,7 +237,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             && rung != spell::Rung::Reroot
                             && spell::function_or_variable_declarator(ast, row.terminal);
                         let wrapped = retained_declarator && world.has_wrapped_openings();
-                        let wrapped_cures = if wrapped {
+                        let wrapped_cures = if wrapped && !has_refused_openings {
                             paired_route_movers(row, &after_image)
                         } else {
                             Vec::new()
@@ -253,9 +254,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         } else {
                             None
                         };
-                        // Preserve WP-328's cure when the wrapped projection is
-                        // unavailable. A complete projection uses the exact-site
-                        // spelling queries instead.
+                        // Refused openings must cure before the exact-site query.
+                        // Pinning a pair now could stop an unrelated mover in
+                        // every subsequent round.
                         let wrapped_fallback = wrapped && !matches!(retained, Some(Ok(_)));
                         let ask = Ask {
                             unit,
@@ -307,7 +308,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 } else {
                                     let mut pins =
                                         holder_and_found(&classifier, ast, keys, row, false);
-                                    pins.paired_movers = paired_route_movers(row, &after_image);
+                                    if !has_refused_openings {
+                                        pins.paired_movers = paired_route_movers(row, &after_image);
+                                    }
                                     pins
                                 };
                                 Stance::Refuse { reason, pins }

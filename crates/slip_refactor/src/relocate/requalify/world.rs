@@ -312,10 +312,14 @@ impl<'u> World<'u> {
         !self.wrapped.is_empty()
     }
 
+    pub(super) fn has_refused_openings(&self) -> bool {
+        !self.refused.is_empty()
+    }
+
     /// Every opening the plan renames, along with its W1 runs when it wraps.
     /// A refused opening leaves the planned partition unknown.
     pub(super) fn retained_openings(&self) -> Option<Vec<(DeclId, Option<&RootSegments>)>> {
-        if !self.refused.is_empty() {
+        if self.has_refused_openings() {
             return None;
         }
         let openings: Vec<_> = self

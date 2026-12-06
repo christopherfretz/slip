@@ -3923,8 +3923,9 @@ form whose edit fits the recorded claim.
 When a wrapped plan cannot supply a projection, the renderer refuses and pins
 the movers of a paired directive on the declarator's recorded route when that
 pair can be removed by a stay. Without those pins it uses row 111 and leaves
-the image to verification. A refused opening, a namespace-alias respelling or
-a directive retarget prevents the projection.
+the image to verification. A refused opening defers the declarator's projection
+and its paired-mover pins until the opening's own refusal is cured. A
+namespace-alias respelling or a directive retarget also prevents the projection.
 
 For an unqualified function redeclaration in a file-scope C language-linkage
 specification, a wrapped projection can leave the rooted query with no evidence
