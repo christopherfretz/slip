@@ -782,8 +782,8 @@ fn wp313_new_variants_fail_closed() {
             SubstOutcome::Rejected,
             DeclKind::FunctionTemplate,
             "candidate",
-            "<substitution kind deduction>",
-            Cause::Unaccounted("substitution/kind"),
+            "<substitution outcome deduction>",
+            Cause::Unaccounted("substitution/outcome"),
         ),
     ] {
         let injected = inspect(
