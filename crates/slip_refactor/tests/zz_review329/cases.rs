@@ -394,3 +394,45 @@ int main() {{ return r::read().value - 7 + legacy::other(); }}
         "stay legacy::r::read\nstay legacy::vfs::staying",
     );
 }
+
+/// Same-offset U1 pair at a W1 lead in the root, plus a retained declarator
+/// query in the same TU: the session payload carries `at_boundary`.
+#[test]
+fn zz_r329_c3d_same_offset_pair_in_session() {
+    let main = format!(
+        "{BOX}namespace legacy {{
+int outside() {{ return 0; }}
+namespace vfs {{
+int moving() {{ return 0; }}
+int staying() {{ return 0; }}
+Box<int> g();
+}}
+using namespace legacy::vfs;int read() {{ return moving() + staying(); }}
+int other() {{ return moving() + staying(); }}
+}}
+using namespace legacy;
+Box<int> vfs::g() {{ return {{7}}; }}
+int main() {{ return vfs::g().value - 7 + legacy::read() + legacy::other() + outside(); }}
+"
+    );
+    probe(
+        "zz_r329_c3d",
+        &[("main.cpp", &main)],
+        "stay legacy::read\nstay legacy::vfs::staying\nstay legacy::vfs::g",
+    );
+}
+
+/// Nested chain with a root-level mover so U1 pairs the global directive.
+#[test]
+fn zz_r329_c2b_nested_chain_with_pair() {
+    let header = format!(
+        "#pragma once\n{BOX}namespace legacy {{\nint outside() {{ return 0; }}\nnamespace a {{ namespace b {{\n\
+int m() {{ return 0; }}\nBox<int> f();\nint m2() {{ return 0; }}\n}} }}\n}}\n"
+    );
+    let main = "#include \"lookup.h\"
+using namespace legacy;
+Box<int> a::b::f() { return {7 + a::b::m()}; }
+int main() { return a::b::f().value - 7 + outside() + a::b::m2(); }
+";
+    probe("zz_r329_c2b", &[("main.cpp", main), ("lookup.h", &header)], "stay legacy::a::b::f");
+}
