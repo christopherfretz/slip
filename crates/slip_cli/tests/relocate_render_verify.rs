@@ -111,6 +111,77 @@ fn sig(lines: &[&str]) -> Rejection {
     Rejection { lines, text: String::new() }
 }
 
+const WP326_PRE: &str = "namespace legacy {
+constexpr bool isPow2(unsigned long long v) { return v && !(v & (v - 1)); }
+template<unsigned N> struct Small {
+    static_assert(isPow2(N), \"N must be a power of two\");
+    int a[N];
+};
+}
+int main() { legacy::Small<4> s{}; return s.a[0]; }
+";
+
+const WP326_MOVED: &str = "namespace acme {
+constexpr bool isPow2(unsigned long long v) { return v && !(v & (v - 1)); }
+}
+namespace legacy {
+template<unsigned N> struct Small {
+    static_assert(::acme::isPow2(N), \"N must be a power of two\");
+    int a[N];
+};
+}
+int main() { legacy::Small<4> s{}; return s.a[0]; }
+";
+
+fn wp326_verify(name: &str, pre: &str, post: &str) -> Outcome {
+    let root = tree(name, pre, post);
+    let obs = &[("a.cpp", &[][..])];
+    for side in ["pre", "post"] {
+        assert_eq!(
+            cases::clang_image_exit(&root.join(side), &root.join(format!("objs-{side}")), obs),
+            Some(0),
+            "{name} {side}"
+        );
+    }
+    verify(&root, obs, "relocate legacy => :: acme\nkept legacy::Small\n")
+}
+
+fn wp326_assertion_findings(outcome: Outcome) {
+    let rejection = rejected(outcome);
+    assert_eq!(
+        rejection.lines,
+        sig(&[
+            "finding added 1 legacy::Small::<static_assert>",
+            "finding changed 1 legacy::Small",
+            "finding removed 1 legacy::Small::<static_assert>",
+            "observers mismatch=1",
+            "verdict not_verified",
+        ])
+        .lines,
+        "{rejection:?}"
+    );
+}
+
+/// Spec/digest.md §3.3. The template pattern's content key and enclosing
+/// class digest change when WP-4544's unknown-owner ABI answer changes.
+/// Both images call the same mapped function and produce the same result.
+#[test]
+fn wp326_static_assert_call_without_abi_owner() {
+    wp326_assertion_findings(wp326_verify("wp326-unknown-owner", WP326_PRE, WP326_MOVED));
+}
+
+/// Spec/digest.md §3.3. Both calls are qualified. Rerooting preserves the
+/// binding, while changing to the overload in `alt` changes the assertion.
+#[test]
+fn wp326_static_assert_keeps_qualified_call_binding() {
+    let alternate = "namespace alt { constexpr bool isPow2(unsigned v) { return v == 4; } }\n";
+    let pre = format!("{alternate}{}", WP326_PRE.replace("isPow2(N)", "::legacy::isPow2(N)"));
+    let correct = format!("{alternate}{WP326_MOVED}");
+    let wrong = correct.replace("::acme::isPow2(N)", "::alt::isPow2(N)");
+    assert_eq!(wp326_verify("wp326-qualified", &pre, &correct), Outcome::Verified);
+    wp326_assertion_findings(wp326_verify("wp326-overload", &pre, &wrong));
+}
+
 /// The hook sees a plain mismatch.
 #[test]
 fn hook_sees_a_mismatch() {
