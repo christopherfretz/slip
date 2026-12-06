@@ -5093,11 +5093,29 @@ template <class T> int g(T t) { return f(t); }\nnamespace b {\n#include \"h.inc\
         });
     }
 
+    fn assert_uninstantiated_converted_lookup(source: &str, unit: &str, net: &Options<'_>) {
+        use slip_kiln::kiln::ast::written_refs::SubstKind;
+
+        parse_and_tables(source, |input| {
+            let refs = &input.ast.written_refs;
+            assert!(!refs.subst_keys().any(|(_, key)| key.kind == SubstKind::Satisfaction));
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
+            let without_rule_13 = crate::digest(input, net);
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
+            assert_eq!(
+                refused_names(&without_rule_13, SPELLING_UNREACHED),
+                [unit.to_owned(), format!("{unit}::<operands>")],
+            );
+            let with_rule_13 = crate::digest(input, net);
+            assert!(refused_names(&with_rule_13, SPELLING_UNREACHED).is_empty());
+        });
+    }
+
     // FR3 MF2: without an instantiated constraint, only the redeclaration
     // spelling (Rule 13) records the overload in the converted argument.
     // A committed Satisfaction root can supply that evidence independently.
     #[test]
-    fn fr3_mf2_converted_arg_lookup_needs_redeclaration_or_satisfaction_root() {
+    fn fr3_mf2_converted_arg_lookup_refused_without_rule_13() {
         use slip_kiln::kiln::ast::written_refs::{RootTag, SubstKind, SubstOutcome};
         use slip_model::verdict::FindingKind;
         use slip_verify::compare::{Exemptions, compare_groups};
@@ -5131,19 +5149,7 @@ template <class T> void g(T) requires (sizeof(T) > 0 && X<f>::v) {}\n";
             let net = opts(&rules, true);
             let side_b = format!("#define B 1\n{src}");
             let no_invocation = side_b.replace(invocation, "");
-            parse_and_tables(&no_invocation, |input| {
-                let refs = &input.ast.written_refs;
-                assert!(!refs.subst_keys().any(|(_, key)| key.kind == SubstKind::Satisfaction));
-                crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
-                let without_rule_13 = crate::digest(input, &net);
-                crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
-                assert_eq!(
-                    refused_names(&without_rule_13, SPELLING_UNREACHED),
-                    [unit.to_owned(), format!("{unit}::<operands>")],
-                );
-                let with_rule_13 = crate::digest(input, &net);
-                assert!(refused_names(&with_rule_13, SPELLING_UNREACHED).is_empty());
-            });
+            assert_uninstantiated_converted_lookup(&no_invocation, unit, &net);
             let with_satisfaction = |image: &str, outcome| {
                 parse_and_tables(image, |input| {
                     let refs = &input.ast.written_refs;

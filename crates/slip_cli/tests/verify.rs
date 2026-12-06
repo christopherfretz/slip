@@ -3359,8 +3359,8 @@ fn assert_incomplete_type_traits_defaults(report: &Value) {
     assert_eq!(actual, TYPE_TRAITS_INCOMPLETE_DEFAULTS);
 }
 
-/// WP-220 re-check d (N1): the unused `aligned_storage_t` stays outside the
-/// refusal. Only the now-keyed, incomplete DefaultArg units are indeterminate.
+/// WP-220 re-check d (N1): only incomplete `DefaultArg` units are findings
+/// when the program leaves `aligned_storage_t` unused.
 #[test]
 fn wp231_type_traits_repro_names_incomplete_default_arguments() {
     let f = Fixture::new("wp231-type-traits");
@@ -4220,9 +4220,8 @@ fn wp261_libstdcxx_relocate_std_initializer_list() {
 }
 
 /// WP-261 r2 (design s-r2): the same with `<compare>`. The three
-/// `spelling/using-enum` indeterminates are separate from the incomplete
-/// DefaultArg units. Neither the namespace nor the unused
-/// `std::aligned_storage_t::<operands>` is a finding.
+/// `spelling/using-enum` indeterminates and incomplete `DefaultArg` units
+/// are the complete set of findings.
 #[test]
 fn wp261_libstdcxx_relocate_std_compare() {
     let pre = "#include <compare>\nnamespace std { int mine(); }\nusing namespace std;\n\
