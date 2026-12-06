@@ -1,7 +1,7 @@
 //! `spec/migrate.md` §2.2 kind 35 and §4.3: preserve the ordinary
 //! definition-time lookup Kiln records for dependent operators.
 
-use super::{Done, StayReason, case_exits, converge, engine, one, verify_target};
+use super::{BlockRefusalKind, Done, StayReason, case_exits, converge, engine, one, verify_target};
 
 fn assert_verified_edit(done: &Done, main: &str) {
     let e = engine(done);
@@ -238,6 +238,7 @@ inline bool operator==(Num a, Num b) { return a.n == b.n; }
 template<class T> bool differ(T a, T b) { return a != b; }
 inline int unrelated() { return 0; }
 }
+
 int main() {
     legacy::Num a{1};
     return legacy::differ(a, a) ? 1 : legacy::unrelated();
@@ -251,4 +252,35 @@ int main() {
     );
     assert_eq!(done.reasons("legacy::differ"), [StayReason::S6Pin], "{}", done.summary());
     assert_verified_edit(&done, "m.cpp");
+}
+
+/// Kiln records the unnamed prototype parameter and its namespace context.
+/// Keep its writing span and its ordinary candidate until Kiln supplies its owner.
+#[test]
+fn wp321_unowned_prototype_parameter_keeps_its_span_and_operator() {
+    let files = [
+        (
+            "h.h",
+            "#pragma once
+namespace helper { template<class T> T value(); }
+namespace legacy { struct Num {}; constexpr int operator*(Num) { return 5; } }
+namespace legacy {
+template<class T, class Pred = bool (*)(const decltype(*::helper::value<T>()) &)>
+bool has() { return true; }
+}
+namespace legacy { inline int unrelated() { return 0; } }
+",
+        ),
+        ("m.cpp", "#include \"h.h\"\nint main() { return legacy::unrelated(); }\n"),
+        (
+            "client.cpp",
+            "#include \"h.h\"\nint main() { return legacy::has<legacy::Num>() ? 0 : 1; }\n",
+        ),
+    ];
+    let done = converge("wp321_prototype_holder", &files, &one("m.cpp"), "stay legacy::Num");
+    assert!(done.refused(0, "h.h", BlockRefusalKind::UnkeyedUnit), "{}", done.summary());
+    assert!(done.stays("legacy::has"), "{}", done.summary());
+    assert_eq!(done.reasons("legacy::operator*"), [StayReason::S6Pin], "{}", done.summary());
+    assert!(!done.stays("legacy::unrelated()"), "{}", done.summary());
+    assert_verified_edit(&done, "client.cpp");
 }
