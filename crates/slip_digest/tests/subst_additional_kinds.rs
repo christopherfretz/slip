@@ -981,3 +981,68 @@ fn implicit_range_targets_refuse_in_both_default_and_satisfaction_roots() {
         }
     }
 }
+
+/// A previously supplied template argument can still be dependent after
+/// another argument has made a default's member lookup concrete. Those
+/// rows remain marked until Kiln gives the dependent occurrence a key.
+#[test]
+fn partially_dependent_defaults_refuse_the_marked_class_rows() {
+    const SELECT: &str = "struct List { static constexpr unsigned size = 4; };
+        template<unsigned N, class L, bool Enabled = (N <= L::size)> struct Select {};
+        template<unsigned N> struct Uses : Select<PRIOR, List> {};";
+    const INVOCABLE: &str = "template<class T> struct Flag;
+        template<> struct Flag<void> { static constexpr bool value = true; };
+        template<class A, class R, bool Enabled = Flag<R>::value> struct Impl {};
+        template<class A> struct Uses : Impl<PRIOR, void> {};";
+    for (source, dependent, concrete, marks) in [(SELECT, "N", "1", 2), (INVOCABLE, "A", "int", 1)]
+    {
+        let rules = RuleTable::empty();
+        let provisional = image(&source.replace("PRIOR", dependent), &rules, false);
+        assert_eq!(provisional.count("keys.default_arg"), 0);
+        assert_eq!(provisional.count("unkeyed.default_arg"), marks);
+        assert_only_unkeyed_default(&provisional);
+
+        let complete = image(&source.replace("PRIOR", concrete), &rules, false);
+        assert_eq!(complete.count("keys.default_arg"), 1);
+        assert_eq!(complete.count("unkeyed.default_arg"), 0);
+        assert_verdict(&complete, &complete, VerdictKind::Verified, &[]);
+    }
+}
+
+/// The same marked B::n selection can come from a settled default, or
+/// from one that also has a still-dependent A::n. The marks cover the
+/// selection, and Kiln WP-4651 tracks the occurrence's completeness.
+#[test]
+fn partially_dependent_member_alias_defaults_refuse_even_with_a_settled_row() {
+    const PREFIX: &str = "template<int V> struct Ratio { static constexpr int n = V; };
+        template<class Period> struct Duration {
+          template<class A, class B, int V = DEFAULT> using Divide = Ratio<V>;";
+    for default in ["B::n", "A::n + B::n"] {
+        let member = "template<class Other> using Harmonic = Divide<Other, Period>;
+            }; Duration<Ratio<2>> instance;";
+        let source = format!("{}{member}", PREFIX.replace("DEFAULT", default));
+        let provisional = image(&source, &RuleTable::empty(), false);
+        assert_eq!(provisional.count("keys.default_arg"), 0);
+        assert_eq!(provisional.count("unkeyed.default_arg"), 1);
+        assert_only_unkeyed_default(&provisional);
+    }
+    let source = format!(
+        "{}}}; using Concrete = Duration<Ratio<2>>::Divide<Ratio<1>, Ratio<2>>;",
+        PREFIX.replace("DEFAULT", "A::n + B::n")
+    );
+    let complete = image(&source, &RuleTable::empty(), false);
+    assert_eq!(complete.count("keys.default_arg"), 1);
+    assert_eq!(complete.count("unkeyed.default_arg"), 0);
+    assert_verdict(&complete, &complete, VerdictKind::Verified, &[]);
+}
+
+fn assert_only_unkeyed_default(image: &Image) {
+    const UNIT: &str = "<substitution unkeyed default_arg>";
+    assert_eq!(named_causes(image), [(UNIT, Cause::Unaccounted("substitution/unkeyed"))]);
+    assert_verdict(
+        image,
+        image,
+        VerdictKind::Mismatch,
+        &[(FindingKind::DerivedIndeterminate, UNIT)],
+    );
+}
