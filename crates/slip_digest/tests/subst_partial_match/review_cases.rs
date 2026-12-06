@@ -166,8 +166,8 @@ fn r_designator_rows_since_kiln_wp4256() {
     proof_case(source, RefRole::Expr, &["n", "S", "k"], &[Slots, Rows]);
 }
 
-/// Kiln WP-4465 links the default of the template template parameter.
-/// The `DefaultArg` unit from WP-267 §4 is still needed to read that key.
+/// Kiln WP-4465 links the concrete default and WP-4651 also records the
+/// settled definition-time default. WP-267 §4 must read both keys.
 #[test]
 fn r_ttp_default_in_qualifier_refused_until_default_arg_units() {
     let source =
@@ -181,7 +181,7 @@ fn r_ttp_default_in_qualifier_refused_until_default_arg_units() {
         "r_ttp_default_in_qualifier",
         [&pre, &wrong, &control],
         SubstKind::DefaultArg,
-        1,
+        2,
         3,
         &[Rows],
         &[

@@ -34,7 +34,8 @@ use slip_model::edits::Stance;
 use slip_model::editset::{Cause, EditSet, SetState};
 use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
-use slip_model::migrate::{BasisPartLoader, MigrateRule, Policy};
+use slip_model::keys::RuleTable;
+use slip_model::migrate::{BasisPartLoader, MigrateRule, Policy, local_unit_key};
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Digest, Observer, Phase, Shard, Status};
 use slip_reduce::fold::{
@@ -241,13 +242,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         plan: plan_id,
         rule: rule.clone(),
         files: files_id,
-        tool: survey_key::running_image().ok_or_else(|| {
-            Failure::Input(
-                "migrate run: cannot read the running slip image (/proc/self/exe), which keys \
-                 round 0"
-                    .to_owned(),
-            )
-        })?,
+        cover_records: a.declared.is_some(),
+        tool: survey_key::require_running_image("migrate run")?,
     };
 
     // ----- Phase 1: round-0 survey -------------------------------------------
@@ -679,6 +675,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     if let Some((set_id, edit_set)) = &final_edit_set {
         if edit_set.state == SetState::Accepted {
+            let declared = a
+                .declared
+                .as_ref()
+                .zip(final_fold.as_ref())
+                .map(|(path, fold)| {
+                    build_declared(&rule, &ownership, fold, &store, &survey_shards)
+                        .map(|decl| (path, decl))
+                })
+                .transpose()?;
             let blobs = StoreBlobs(&store);
             let built = slip_apply::build_into(edit_set, *set_id, &DiskFiles, &mut |_, bytes| {
                 blobs.put(bytes).map(|_| ())
@@ -711,10 +716,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 let text = format_vfs_overlay(&vfs_entries)?;
                 write_file_atomic(vfs_path, text.as_bytes())?;
             }
-            if let Some(decl_path) = &a.declared
-                && let Some(fold_out) = &final_fold
-            {
-                let decl = build_declared(&rule, &ownership, fold_out)?;
+            if let Some((decl_path, decl)) = declared {
                 write_file_atomic(decl_path, &decl.to_bytes())?;
             }
         } else {
@@ -1062,13 +1064,22 @@ fn build_declared(
     rule: &MigrateRule,
     ownership: &Ownership,
     fold_out: &FoldOutput,
+    store: &Store,
+    survey: &KeyedShards<'_>,
 ) -> Result<Declared> {
-    let mut kept: Vec<Digest> = fold_out.stay_set.kept.clone();
-    for local in &fold_out.stay_set.local_kept {
-        kept.push(local.key);
-    }
-    kept.sort();
-    kept.dedup();
+    let stayers = fold_out
+        .stay_set
+        .kept
+        .iter()
+        .copied()
+        .chain(
+            fold_out
+                .stay_set
+                .local_kept
+                .iter()
+                .map(|local| local_unit_key(&local.key, &local.file)),
+        )
+        .collect();
 
     let mut existing = fold_out.residents.existing.clone();
     existing.sort();
@@ -1087,6 +1098,9 @@ fn build_declared(
     // `parent`/`name` name the post-image (`--to`) and `to_parent`/`to_name` name the
     // pre-image (`--from`), which is the inverse of `MigrateRule::to_key_rule()`.
     let verify_rule = MigrateRule { from: rule.to.clone(), to: rule.from.clone() }.to_key_rule();
+    let rules = RuleTable::new(vec![verify_rule.clone()])
+        .map_err(|e| Failure::Input(format!("migrate run: declared rule: {e}")))?;
+    let kept = crate::declare::cover_records::kept(store, survey, &stayers, &rules)?;
     let decl = Declared::new(vec![verify_rule], Vec::new(), Vec::new(), Vec::new())
         .and_then(|d| d.with_kept(kept))
         .map(|d| d.with_files(Some(ownership.clone())))

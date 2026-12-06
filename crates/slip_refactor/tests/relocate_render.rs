@@ -13185,6 +13185,9 @@ mod wp245_du1;
 #[path = "wp321_operator_ties/cases.rs"]
 mod wp321_operator_ties;
 
+#[path = "wp323_member_declarators/cases.rs"]
+mod wp323_member_declarators;
+
 /// WP-305 (U1): the fold-level `using namespace` decision and its fallbacks.
 #[path = "wp305_u1/cases.rs"]
 mod wp305_u1;
