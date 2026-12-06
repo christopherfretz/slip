@@ -369,12 +369,127 @@ int main() { std::printf("%d\n", legacy::detail::use()); }
             let verify_cli::Outcome::Rejected(rejection) = outcome else {
                 panic!("{tag}: {outcome:?}");
             };
-            assert!(
-                rejection.lines.iter().any(|line| line.contains("changed") && line.contains("use")),
-                "{tag}: {rejection:?}",
-            );
+            let finding = if tag == "p15" {
+                "finding changed 1 legacy::detail::use()"
+            } else {
+                WP317_CHANGED_USE_TEMPLATE
+            };
+            assert!(rejection.lines.iter().any(|line| line == finding), "{tag}: {rejection:?}");
         }
     }
+}
+
+const WP317_CHANGED_USE_TEMPLATE: &str =
+    "finding changed 1 template <class> int legacy::detail::use(type-parameter-0-0)";
+const WP317_GUARDED_DEPENDENCY: &str = r"
+namespace legacy::detail {
+struct Number { int n; };
+#if 1
+inline int fixed() { return 0; }
+#endif
+}
+using namespace legacy;
+using namespace detail;
+";
+const WP317_RETAINED_ADL: &str = r#"#include "dep/lookup.h"
+namespace legacy::detail { int hash_value(Number); }
+int detail::hash_value(Number a) { return a.n; }
+namespace legacy { int hash_value(...) { return -1; } }
+namespace legacy::detail { template<class T> int use(T x) { return hash_value(x); } }
+int main() { return legacy::detail::use(legacy::detail::Number{7}) == 7 ? 0 : 1; }
+"#;
+
+fn wp317_assert_dependent_adl_rejected(tag: &str, source: &str) {
+    let done = converge(
+        tag,
+        &[("m.cpp", source), ("dep/lookup.h", WP317_GUARDED_DEPENDENCY)],
+        &one("m.cpp"),
+        "stay legacy::detail::use\nstay legacy::hash_value\n",
+    );
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{:?}\n{}", e.refusals, done.summary());
+    let image = engine_text(&done, "m.cpp");
+    assert!(
+        image.contains("int ::acme::detail::hash_value(::legacy::detail::Number a)"),
+        "{image}"
+    );
+    assert!(image.contains("return hash_value(x);"), "{image}");
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(1)));
+    if verify_target() {
+        let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref());
+        let Some((verify_cli::Outcome::Rejected(rejection), _)) = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert!(
+            rejection.lines.iter().any(|line| line == WP317_CHANGED_USE_TEMPLATE),
+            "{rejection:?}"
+        );
+    }
+}
+
+#[test]
+fn wp317_p15_guarded_dependent_reopening_uses_declarator_admission() {
+    let source = WP317_RETAINED_ADL
+        .replace("#include \"dep/lookup.h\"\n", "#include \"dep/lookup.h\"\n#include <cstdio>\n");
+    wp317_assert_dependent_adl_rejected("wp317_p15_guarded_dependent", &source);
+}
+
+#[test]
+fn wp317_guarded_declarator_with_only_a_dependent_adl_use_is_not_a_verdict() {
+    wp317_assert_dependent_adl_rejected("wp317_guarded_adl_only", WP317_RETAINED_ADL);
+}
+
+fn wp317_assert_wrapped_declarator_refused(tag: &str, source: &str, stay: &str) {
+    let done = converge(
+        tag,
+        &[("m.cpp", source), ("dep/lookup.h", WP317_GUARDED_DEPENDENCY)],
+        &one("m.cpp"),
+        stay,
+    );
+    let e = engine(&done);
+    assert!(!e.accepted && !e.edited, "{}", done.summary());
+    let name = "detail::hash_value";
+    let lo = source.find(name).unwrap();
+    assert_eq!(
+        e.refusals,
+        [format!("spell_rejected m.cpp+{lo}..{}", lo + name.len())],
+        "{}",
+        done.summary()
+    );
+    let root = done.fx.tree.root();
+    assert_eq!(
+        clang_image_exit(&root.join("zz_epre"), &root.join("pre-objects"), &one("m.cpp")),
+        Some(0)
+    );
+}
+
+#[test]
+fn wp317_wrapped_root_refuses_in_place_declarator() {
+    let source = r#"#include "dep/lookup.h"
+namespace legacy { namespace detail { int hash_value(Number); } inline int keep() { return 0; } }
+int detail::hash_value(Number a) { return a.n + legacy::keep(); }
+int main() { return legacy::detail::hash_value(legacy::detail::Number{0}); }
+"#;
+    wp317_assert_wrapped_declarator_refused(
+        "wp317_wrapped_root_declarator",
+        source,
+        "stay legacy::keep\n",
+    );
+}
+
+#[test]
+fn wp317_wrapped_owner_reopening_refuses_in_place_declarator() {
+    let source = r#"#include "dep/lookup.h"
+namespace legacy::detail { int hash_value(Number); }
+namespace legacy { namespace detail { inline int keep() { return 0; } } inline int other() { return 0; } }
+int detail::hash_value(Number a) { return a.n + legacy::detail::keep(); }
+int main() { return legacy::detail::hash_value(legacy::detail::Number{0}) + legacy::other(); }
+"#;
+    wp317_assert_wrapped_declarator_refused(
+        "wp317_wrapped_owner_opening_declarator",
+        source,
+        "stay legacy::detail::keep\n",
+    );
 }
 
 /// Inside the enclosing namespace, the operator redeclaration keeps its

@@ -189,8 +189,8 @@ fn assert_substitution_presence(off_digest: &slip_digest::Output, on_digest: &sl
         "the standard headers' partial matches have units"
     );
     assert!(off_digest.names.iter().all(|(_, s)| !s.starts_with(SUBST)), "no unit without keys");
-    // These are the keyed kinds this reader has yet to compare. Recording
-    // them adds only their named fail-closed sentinels to this fixture.
+    // Kiln WP-4432 (alias), WP-4465/WP-4481 (default_arg), and WP-4483
+    // (satisfaction) add only their named fail-closed sentinels here.
     let mut unread: Vec<_> = on_digest
         .names
         .iter()
