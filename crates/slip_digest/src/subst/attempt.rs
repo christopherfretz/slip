@@ -82,7 +82,7 @@ fn delegation(w: &mut Walk<'_>, s: &mut Stream, edge: SubstDelegation) {
     let refs = &ast.written_refs;
     s.uv(super::slot_of(edge.kind) as u64);
     w.write_ref(s, w.entity(edge.template));
-    let args = super::disc(w, edge.args);
+    let args = super::argument_disc(w, edge.args, |_| {});
     s.digest(&args.digest).absorb(args.cause);
     match edge.kind {
         SubstKind::DefaultArg => w.write_ref_opt(s, edge.parameter()),
