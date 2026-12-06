@@ -123,3 +123,67 @@ int main() { return legacy::read() + legacy::other(); }
         assert_eq!(run.verified, Some(true), "{}", done.summary());
     }
 }
+
+/// A paired directive at the wrap lead must be assigned to the preceding
+/// segment for the retained declarator's exact-site query in the same TU.
+#[test]
+fn wp329_retained_declarator_uses_paired_directive_boundary() {
+    let source = "template<class T> struct Box { T value; };
+namespace legacy {
+int outside() { return 0; }
+namespace vfs {
+int moving() { return 0; }
+int staying() { return 0; }
+Box<int> g();
+}
+using namespace legacy::vfs;int read() { return moving() + staying(); }
+int other() { return moving() + staying(); }
+}
+using namespace legacy;
+Box<int> vfs::g() { return {7}; }
+int main() { return vfs::g().value - 7 + legacy::read() + legacy::other() + outside(); }
+";
+    assert_eq!(source.find("int read"), Some(205));
+    let done = converge(
+        "wp329_retained_pair_boundary",
+        &[("main.cpp", source)],
+        &one("main.cpp"),
+        "stay legacy::read\nstay legacy::vfs::staying\nstay legacy::vfs::g",
+    );
+    let run = engine(&done);
+    assert!(
+        run.accepted && run.edited && run.clang_ok,
+        "engine refusals: {:?}\n{}",
+        run.refusals,
+        done.summary(),
+    );
+    assert_eq!(run.pin_none, 0, "{}", done.summary());
+    let image = engine_text(&done, "main.cpp");
+    let expected = "template<class T> struct Box { T value; };
+namespace acme {
+int outside() { return 0; }
+namespace vfs {
+int moving() { return 0; }
+}} namespace legacy { namespace vfs {
+int staying() { return 0; }
+Box<int> g();
+}} namespace acme { namespace vfs {
+}
+using namespace legacy::vfs;
+using namespace ::acme::vfs;
+} namespace legacy {
+int read() { return ::acme::vfs::moving() + ::legacy::vfs::staying(); }
+} namespace acme {
+int other() { return moving() + ::legacy::vfs::staying(); }
+}
+using namespace legacy;
+using namespace ::acme;
+Box<int> legacy::vfs::g() { return {7}; }
+int main() { return ::legacy::vfs::g().value - 7 + legacy::read() + acme::other() + outside(); }
+";
+    assert_eq!(image, expected);
+    assert_eq!(case_exits(&done, &["main.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+}
