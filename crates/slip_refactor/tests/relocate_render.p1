@@ -473,17 +473,16 @@ wp221_llvm_bitmask_none I_alias_default_units | finding derived_indeterminate 1 
 wp221_llvm_bitmask_stay_fpclasstest I_alias_default_units | finding derived_indeterminate 1 <substitution kind alias> | finding derived_indeterminate 1 <substitution kind default_arg> | observers mismatch=1 indeterminate_only=1 | verdict not_verified
 wp221_wp228_using_enum_stay_legacy_A using_enum_unkept | observers verified=1 | stale 0 m.cpp left 243af5b352bf309d legacy::e0 | stale 0 m.cpp left c6c5c3576fc21617 legacy::E | verdict not_verified
 wp221_wp228_using_enum_stay_legacy_inner_E using_enum_unkept | observers verified=1 | stale 0 m.cpp left 243af5b352bf309d legacy::e0 | stale 0 m.cpp left c6c5c3576fc21617 legacy::E | verdict not_verified
-wp228_n2_gov_macro_stay_fi using_overload_split | finding changed 1 legacy::A::v | finding removed 1 legacy::<shadow legacy::inner::f(int)> | observers mismatch=1 | verdict not_verified
-wp228_n2_gov_macro_stay_fl using_overload_split | finding changed 1 legacy::A::v | finding removed 1 legacy::<shadow legacy::inner::f(int)> | observers mismatch=1 | verdict not_verified
-wp228_n2_gov_plain_stay_fi using_overload_split | finding changed 1 legacy::A::v | finding removed 1 legacy::<shadow legacy::inner::f(int)> | observers mismatch=1 | verdict not_verified
-wp228_n2_gov_plain_stay_fl using_overload_split | finding changed 1 legacy::A::v | finding removed 1 legacy::<shadow legacy::inner::f(int)> | observers mismatch=1 | verdict not_verified
+wp228_n2_gov_macro_stay_fi using_overload_split | finding removed 1 legacy::<shadow legacy::inner::f(int)> | observers mismatch=1 | verdict not_verified
+wp228_n2_gov_macro_stay_fl using_overload_split | finding removed 1 legacy::<shadow legacy::inner::f(int)> | observers mismatch=1 | verdict not_verified
+wp228_n2_gov_plain_stay_fi using_overload_split | finding removed 1 legacy::<shadow legacy::inner::f(int)> | observers mismatch=1 | verdict not_verified
+wp228_n2_gov_plain_stay_fl using_overload_split | finding removed 1 legacy::<shadow legacy::inner::f(int)> | observers mismatch=1 | verdict not_verified
 wp228_n2_using_enum_global_stay_A using_enum_unkept | observers verified=1 | stale 0 m.cpp left 243af5b352bf309d legacy::e0 | stale 0 m.cpp left c6c5c3576fc21617 legacy::E | verdict not_verified
 wp228_nested_stay_deep_star stay_target_wildcard | observers verified=1 | unbound no_unit legacy::inner::deep::*
 wp228_nested_stay_inner_star stay_target_wildcard | observers verified=1 | unbound no_unit legacy::inner::*
 wp228_ns_alias_stay_inner_star stay_target_wildcard | observers verified=1 | unbound no_unit legacy::inner::*
 wp228_stay_inner_star stay_target_wildcard | observers verified=1 | unbound no_unit legacy::inner::*
 wp228_using_type_stay_inner_star stay_target_wildcard | observers verified=1 | unbound no_unit legacy::inner::*
-wp232r_a3 call_spelling_without_function_owner | finding added 1 <static_assert> | finding removed 1 <static_assert> | observers mismatch=1 | verdict not_verified
 wp232r_friend_q_arrival s5_arrival | finding added 1 acme::C::<friend acme::g<acme::C>(acme::C)> | finding changed 1 legacy::C | finding changed 1 use() | finding removed 1 legacy::C::<friend legacy::g<legacy::C>(legacy::C)> | observers mismatch=1 | verdict not_verified
 wp232r_friend_unq_arrival s5_arrival | finding added 1 acme::C::<friend acme::g<acme::C>(acme::C)> | finding changed 1 legacy::C | finding changed 1 use() | finding removed 1 legacy::C::<friend legacy::g<legacy::C>(legacy::C)> | observers mismatch=1 | verdict not_verified
 wp232r_tu_sa_two_files tu_local_one_key | observers verified=1 | stale 0 m.cpp moved d2df3a339d9e6015 acme::(anonymous namespace)::(unnamed) | verdict not_verified
