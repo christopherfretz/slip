@@ -236,6 +236,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             world: &world,
                             requal: requal.as_ref(),
                             anchor: row.id,
+                            terminal: row.terminal,
                             site,
                             qualifiers,
                         };

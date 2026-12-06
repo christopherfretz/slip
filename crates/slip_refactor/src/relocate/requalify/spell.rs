@@ -159,6 +159,8 @@ pub(super) struct Ask<'a> {
     pub(super) requal: Option<&'a RequalSession<'a, 'static>>,
     /// The anchor row.
     pub(super) anchor: WrittenRefId,
+    /// The terminal row, beyond the anchor for a member declarator.
+    pub(super) terminal: WrittenRefId,
     /// Its claim site (the whole written name, R12).
     pub(super) site: Site,
     /// The namespace declarations each component before the anchor found
@@ -196,6 +198,9 @@ pub(super) fn spell(
             let image = match image_path(ask, side, view) {
                 Ok(image) => image,
                 Err(Reason::SpellRejected) if side == Side::M => {
+                    if !global {
+                        require_member_placement(ask)?;
+                    }
                     let path = in_place_path(ask, view)?;
                     return Ok(spelled(true, path, anchor, 3));
                 }
@@ -224,11 +229,32 @@ pub(super) fn spell(
             (lead, names[dropped..].to_vec())
         }
     };
+    if side == Side::M && lead && !global {
+        require_member_placement(ask)?;
+    }
     let rung_n = match (rung, lead && !global) {
         (Rung::Reroot, _) | (Rung::Written, false) => 1,
         (Rung::Written, true) | (Rung::Full, _) => 3,
     };
     Ok(spelled(lead, path, anchor, rung_n))
+}
+
+/// Adding a leading `::` to this declarator requires the exact-site
+/// member query. WP-4671 represents a cut and paste, while this plan
+/// renames the owning opening or wraps a stayer in place.
+fn require_member_placement(ask: &Ask<'_>) -> Result<(), Reason> {
+    let ast = ask.unit.ast();
+    let refs = &ast.written_refs;
+    let terminal = refs.get(ask.terminal);
+    if matches!(terminal.role, RefRole::Redecl | RefRole::SpecTarget)
+        && refs
+            .declared(ask.terminal)
+            .and_then(|declaration| ast.decls.get(declaration).ctx())
+            .is_some_and(|owner| ast.decls.record(owner).is_some())
+    {
+        return Err(Reason::MemberDeclaratorPlacementUnknown);
+    }
+    Ok(())
 }
 
 fn spelled(lead: bool, path: Vec<Vec<u8>>, anchor: AnchorPiece, rung: u8) -> Spelled {

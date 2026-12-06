@@ -84,6 +84,7 @@ impl Enumeration for Reason {
         (Reason::ShadowDeclined, 47, "shadow_declined"),
         (Reason::CommentInName, 48, "comment_in_name"),
         (Reason::DirectiveVisibilityUnknown, 49, "directive_visibility_unknown"),
+        (Reason::MemberDeclaratorPlacementUnknown, 50, "member_declarator_placement_unknown"),
     ];
     const UNLISTED: &'static str = "unlisted Reason value";
     const EXPECTED: &'static str = "expected one of \"none\", \"macro_body\", \"pasted\", \
@@ -93,7 +94,8 @@ impl Enumeration for Reason {
          \"nested_opening\", \"unkeyed_unit\", \"inline_mismatch\", \"to_ambiguous\", \
          \"stay_not_honoured\", \"route_unseen\", \"found_split\", \
          \"view_split\", \"tag_declares\", \"spell_rejected\", \"inline_view\", \
-         \"unnamed_view\", \"shadow_declined\", \"comment_in_name\", \"directive_visibility_unknown\"";
+         \"unnamed_view\", \"shadow_declined\", \"comment_in_name\", \"directive_visibility_unknown\", \
+         \"member_declarator_placement_unknown\"";
 }
 
 impl Enumeration for Severity {
