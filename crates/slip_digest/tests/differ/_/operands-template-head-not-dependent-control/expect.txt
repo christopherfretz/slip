@@ -10,5 +10,5 @@ derived-removed ntc<int, 1>()
 derived-removed ntc<int, 1>()::<definition>
 derived-added ntc<int, 1>()
 derived-added ntc<int, 1>()::<definition>
-indeterminate-a <substitution kind satisfaction> (unaccounted substitution/kind)
-indeterminate-b <substitution kind satisfaction> (unaccounted substitution/kind)
+derived-added bindings in the satisfaction of template <class, C<Base::X> auto> int ntc()<int, 1>
+derived-removed bindings in the satisfaction of template <class, C<n::S::X> auto> int ntc()<int, 1>

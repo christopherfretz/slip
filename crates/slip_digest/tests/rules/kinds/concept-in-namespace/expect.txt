@@ -1,3 +1,1 @@
-# Kiln WP-4483 records the constraint satisfaction. This kind is unread.
-exact derived
-indeterminate <substitution kind satisfaction>
+# WP-313 compares the Satisfaction key Kiln WP-4483 records.
