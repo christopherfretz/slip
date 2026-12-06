@@ -1,0 +1,4 @@
+spec-miss  14:68 spec=S<int>@14:30
+14:68-14:72  type  'type' -> (dependent) q=14:56 in=S@14:30 dep-lookup=type-member
+14:68-14:72  type  'type' -> TupleOf<int>::type@12:46 spec=S<int>@14:30
+15:40-15:44  type  'type' -> (dependent) q=15:28 in=S::Common<S<type-parameter-0-0>, typename TupleOf<type-parameter-0-0>::type>@15:47 dep-lookup=type-member

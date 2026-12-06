@@ -1,0 +1,11 @@
+13:19-13:20  type  'T' -> T@6:17 in=p@13:24
+13:10-13:11  template  'W' -> W@5:25 in=p@13:24
+10:17-10:27  expr  'getStorage' -> Expected::getStorage@9:17 in=Expected::~Expected<T>@10:3 would-be-dep routes=none
+10:32-10:44  type  'storage_type' -> Expected::storage_type@7:9 tilde=10:31 in=Expected::~Expected<T>@10:3
+10:29-10:31  operator  '->' -> (dependent) in=Expected::~Expected<T>@10:3 search=operator->:per-instantiation(member)
+11:25-11:33  type  'Expected' -> Expected@6:27 tilde=11:24 in=Expected::reset@11:8 how=injected
+12:35-12:36  type  'T' -> T@6:17 in=Expected::reset2@12:8
+12:26-12:34  type  'Expected' -> Expected@6:27 tilde=12:25 in=Expected::reset2@12:8 how=injected
+13:29-13:30  expr  'p' -> p@13:24 in=Expected::w@13:8
+13:42-13:43  type  'T' -> T@6:17 in=Expected::w@13:8
+13:33-13:34  type  'W' -> W@5:25 tilde=13:32 in=Expected::w@13:8
