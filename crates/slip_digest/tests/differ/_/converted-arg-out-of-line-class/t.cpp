@@ -1,5 +1,5 @@
 #include "side.h"
-// WP-163 fix round 2 (B2): a nested class of the partial specialisation P<T, 0> defined out of line, read as `converted-arg-out-of-line-function`.
+// WP-315: the written qualifier of this nested class names a different same-valued constant in B.
 namespace n { constexpr int k = 0; constexpr int j = 0; }
 #ifdef B
 template <class T, int I> struct P { struct In; };

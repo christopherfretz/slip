@@ -3437,6 +3437,12 @@ WP-267 moves `scheme` to **4**: the first table stage of
 substitution keys on (§2.5). A digest of scheme 3 has no substitution
 unit and must not meet one of scheme 4.
 
+WP-315 compares the written qualifier of an out-of-line member of a
+partial specialisation when its canonical arguments contain a converted
+value (`spec/digest-kinds.md` §4.4 rule 12). The qualifier preserves the
+written expression and its binding. No baseline of scheme 4 is recorded,
+so WP-315 retains that scheme.
+
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
 
