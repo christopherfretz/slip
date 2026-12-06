@@ -907,7 +907,10 @@ fn nope_records_failed_match_only_when_lookup_was_attempted() {
         );
     });
     assert_eq!(table.partial_keys, 1, "{table:?}");
-    assert_eq!(unit_names(&pre).len(), 1, "{:?}", unit_names(&pre));
+    assert_eq!(
+        unit_names(&pre),
+        ["bindings in the match of PS<type-parameter-0-0, void> for <n::S, void>"]
+    );
     assert!(substitution_causes(&pre).is_empty(), "{:?}", causes(&pre));
 
     let unreachable = body.replace("PS<T, void_t", "PS<T*, void_t");
