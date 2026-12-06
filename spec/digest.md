@@ -645,8 +645,14 @@ its entity, its role and the declaration that holds it. An entry takes
 part when it has an entity, is neither dependent nor unresolved, and
 its entity is no namespace or namespace alias. Its unit is the unit
 that holds its holder (for a declarator group's shared entry, each
-declaration's); one the translation unit holds, or a declaration no
-unit holds (a parameter of a function type), belongs to `<order>`.
+declaration's). For a function-prototype parameter, use Kiln's recorded
+text owner (Kiln §18.3.2, WP-4702). For a class specialisation, start the
+member-map lookup from that same declaration. The original holder and
+written-reference order are preserved. An unowned prototype parameter,
+such as one of an explicit function or variable template instantiation,
+keeps its existing unit. An entry held by the translation unit or a
+declaration no unit holds belongs to `<order>`. Namespace parts that
+share a mapped key still collide (§3.4).
 
 **A friend-form row** (WP-238, FD-1, design 232r §2.3 & §6.4). A resolved
 friend-form row (`FriendTarget::Decl`, not `DEPENDENT`) has already selected
@@ -785,7 +791,7 @@ no location):
 
 | | Trigger | Entries written |
 |---|---|---|
-| T1 | the unit is a namespace's or `<order>` | every entry |
+| T1 | the unit is a namespace's or `<order>`, or a prototype parameter's text owner holds an entry recorded with a namespace or translation-unit parameter context | every such entry |
 | T1b | a class one of whose members its own explicit instantiation names | every entry the class itself holds |
 | T2 | a declaration whose qualified declarator-id (`Redecl` entry) has a qualifier component that is not a namespace, a class that is no specialisation or an enumeration (a template-id, an alias or typedef, a `decltype`) | the declaration's entries through the last of its qualifier's |
 | T3 | the unit read a value Kiln folded (a `_BitInt` width, a vector's count, an address space) | every entry |
@@ -796,7 +802,9 @@ In a trigger's range a name of the unit is written by its entity, so
 a transform that changes which names are written there (a typedef
 replaced by its type) changes the operand unit; a rename or a
 relocation does not. T2, T4 and T5's ranges are a holder's, read once
-over the whole table. A specialisation's own row that no join takes is
+over the whole table. A prototype parameter whose recorded text owner
+is a friend specialisation keeps T5 in the friend's operand unit.
+A specialisation's own row that no join takes is
 written whatever its slot (WP-156 fix round 6, the coordinator's
 ruling 1): which stream would meet a name a specialisation substituted
 is not known, so none is claimed silently (a dependent name in a
@@ -3467,6 +3475,10 @@ so WP-315 retains that scheme.
 WP-318 compares the complete failed partial match (§2.5) and adds unit
 flag bit 3 so verify reports a missing attempt. No baseline of scheme 4
 is recorded, so WP-318 retains that scheme.
+
+WP-327 uses Kiln's recorded prototype parameter text owner to place
+site-9 entries under their declaration (§2.4). No baseline of scheme 4
+is recorded, so WP-327 retains that scheme.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
