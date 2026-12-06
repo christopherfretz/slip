@@ -53,7 +53,7 @@ fn map_shard(facts: bool, made_by: Option<MadeBy>) -> Shard {
 }
 
 fn sample() -> MadeBy {
-    MadeBy { tool: Digest([0xa1; 32]), files: Digest([0xf1; 32]) }
+    MadeBy { tool: Digest([0xa1; 32]), files: Digest([0xf1; 32]), cover_records: None }
 }
 
 #[test]
@@ -77,6 +77,18 @@ fn made_by_round_trips_in_both_forms() {
     let v = json::parse(text.as_bytes()).unwrap();
     assert_eq!(undump(&v).unwrap(), bytes);
     assert_eq!(Shard::from_json(&v).unwrap(), s);
+}
+
+#[test]
+fn made_by_with_cover_records_round_trips() {
+    let s = map_shard(true, Some(MadeBy { cover_records: Some(Digest([0xce; 32])), ..sample() }));
+    let bytes = s.to_bytes();
+    let r = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
+    assert_eq!(r.section(SECTION_ID).unwrap().len(), 96);
+    assert_eq!(Shard::from_bytes(&bytes).unwrap(), s);
+    let text = dump(&bytes).unwrap();
+    assert!(text.contains("\"cover_records\""), "{text}");
+    assert_eq!(undump(&json::parse(text.as_bytes()).unwrap()).unwrap(), bytes);
 }
 
 #[test]

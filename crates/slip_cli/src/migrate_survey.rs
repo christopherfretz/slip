@@ -95,6 +95,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
         plan: plan_id,
         rule: rule.clone(),
         files: files_id,
+        cover_records: false,
         tool: survey_key::running_image().ok_or_else(|| {
             Failure::Input(
                 "migrate survey: cannot read the running slip image (/proc/self/exe), which \
@@ -237,6 +238,9 @@ fn run_round0_map(
     worker.args.push(MigrateRule::format_path(&key.rule.from).into());
     worker.args.push("--survey-to".into());
     worker.args.push(MigrateRule::format_path(&key.rule.to).into());
+    if key.cover_records {
+        worker.args.push("--survey-cover-records".into());
+    }
     let extra = JobExtra { transform: None, post: None, files: Some(key.files) };
     let run = pool::run_with(
         store,

@@ -179,6 +179,8 @@ pub struct MadeBy {
     pub tool: Digest,
     /// The content id of the `Ownership` blob (`Job.files`) the facts were made under.
     pub files: Digest,
+    /// The unruled pre-image cover records, when the round-0 job was asked for them.
+    pub cover_records: Option<Digest>,
 }
 
 /// The `found` section (`spec/model.md` §8.8): each place where the map

@@ -24,12 +24,15 @@ mod proc;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use slip_exec::store::{Access, Object, Store};
+use slip_model::declared::Declared;
 use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
-use slip_model::overlay::Overlay;
+use slip_model::migrate::{BasisRoot, StaySetPart, local_unit_key};
+use slip_model::overlay::{Overlay, OverlaySpan};
 use slip_model::{Digest, Phase, RunRecord};
 
 fn test_root(name: &str) -> case_scratch::Scratch {
@@ -94,6 +97,236 @@ fn get_u64(v: &Value, key: &str) -> Option<u64> {
         Some(Value::Int(n)) => u64::try_from(*n).ok(),
         _ => None,
     }
+}
+
+fn clang_runs_fixture(main: &Path, program: &Path, vfs: Option<&Path>) -> i32 {
+    let mut clang = oracle::oracle().link();
+    clang.arg("-std=c++20");
+    if let Some(vfs) = vfs {
+        clang.arg("-ivfsoverlay").arg(vfs);
+    }
+    let output = clang.arg(main).arg("-o").arg(program).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    proc::program(program).status().unwrap().code().unwrap()
+}
+
+/// Both entry points use the actual final fold's stayers. In particular,
+/// a specialization or hidden friend must be in the fold rather than just
+/// happening to survive because another declaration was already kept.
+#[allow(clippy::too_many_lines, reason = "compares two CLI writers and judges both images")]
+fn wp322_declared_cover(
+    name: &str,
+    header: &str,
+    main: &str,
+    policy: &str,
+    owner_names: &[&str],
+    wrong_image: Option<(&str, &str, i32)>,
+) {
+    let root = test_root(name);
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("h.h"), header).unwrap();
+    fs::write(src.join("main.cpp"), main).unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["main.cpp"]);
+    let policy_path = root.join("policy");
+    fs::write(&policy_path, policy).unwrap();
+    let store_path = root.join("migrate-store");
+    let summary = root.join("summary.json");
+    let declared = root.join("declared.decl");
+    let vfs = root.join("vfs.json");
+    let pairs = |args: &mut Vec<OsString>, pairs: &[(&str, &Path)]| {
+        for (flag, path) in pairs {
+            args.push((*flag).into());
+            args.push((*path).into());
+        }
+    };
+    let mut run = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    pairs(
+        &mut run,
+        &[
+            ("--db", &cdb),
+            ("--owned", &src),
+            ("--policy", &policy_path),
+            ("--store", &store_path),
+            ("--summary", &summary),
+            ("--declared", &declared),
+            ("--vfs", &vfs),
+        ],
+    );
+    let (code, out, err) = run_slip_env(&run, Some("1"));
+    assert_eq!(code, 0, "migrate: out={out} err={err}");
+    let summary = json::parse(&fs::read(summary).unwrap()).unwrap();
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let plan = get_str(&summary, "plan").unwrap();
+    let rounds = get_u64(&summary, "rounds_run").unwrap();
+    let basis =
+        BasisRoot::from_bytes(&fs::read(store_path.join(format!("basis.{rounds}"))).unwrap())
+            .unwrap();
+    let stayers = root.join("stayers.txt");
+    let overlay = get_str(&summary, "overlay").unwrap();
+    {
+        let store = Store::open(&store_path, Access::Shared).unwrap();
+        let stays =
+            StaySetPart::from_bytes(&store.read_blob(&basis.stay_set).unwrap().unwrap()).unwrap();
+        let unit_ids =
+            stays.kept.iter().copied().chain(
+                stays.local_kept.iter().map(|local| local_unit_key(&local.key, &local.file)),
+            );
+        let mut lines = String::from("relocate [namespace] legacy => :: acme\n");
+        for id in unit_ids {
+            writeln!(lines, "stayer @{id}").unwrap();
+        }
+        fs::write(&stayers, lines).unwrap();
+    }
+    let explicit = root.join("explicit.decl");
+    let mut declare = os(&["declare", "--plan", plan]);
+    pairs(
+        &mut declare,
+        &[("--store", &store_path), ("--owned", &src), ("--from", &stayers), ("--out", &explicit)],
+    );
+    let (code, out, err) = run_slip_env(&declare, None);
+    assert_eq!(code, 0, "declare: out={out} err={err}");
+    for name in owner_names {
+        assert!(
+            out.lines()
+                .any(|l| l.starts_with("stayer ") && l.ends_with(" owner") && l.contains(name)),
+            "no owner cover for {name}: {out}"
+        );
+    }
+    assert!(out.lines().all(|l| !l.ends_with(" unfit")), "{out}");
+    let kept = |p| Declared::from_bytes(&fs::read(p).unwrap()).unwrap().kept().to_vec();
+    assert_eq!(kept(&declared), kept(&explicit));
+
+    let verify_store = root.join("verify-store");
+    let mut parse = os(&["parse", "-j", "1"]);
+    pairs(&mut parse, &[("--db", &cdb), ("--store", &verify_store), ("--owned", &src)]);
+    let (code, out, err) = run_slip_env(&parse, None);
+    assert_eq!(code, 0, "parse: out={out} err={err}");
+    let verify_plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim();
+    let verify = |id: &str, round| {
+        {
+            let migrate = Store::open(&store_path, Access::Shared).unwrap();
+            let verify = Store::open(&verify_store, Access::Exclusive).unwrap();
+            let bytes = migrate
+                .read_object(Object::Overlay, &Digest::from_hex(id).unwrap())
+                .unwrap()
+                .unwrap();
+            for file in Overlay::from_bytes(&bytes).unwrap().files {
+                if file.post.content != file.pre.content {
+                    let blob = migrate.read_blob(&file.post.content).unwrap().unwrap();
+                    verify.publish_blob(&blob).unwrap();
+                }
+            }
+            verify.publish_object(Object::Overlay, &bytes).unwrap();
+        }
+        let mut args =
+            os(&["verify", "--plan", verify_plan, "--overlay", id, "-j", "1", "--round"]);
+        args.push(round);
+        pairs(&mut args, &[("--store", &verify_store), ("--declared", &declared)]);
+        run_slip_env(&args, None)
+    };
+    let program = root.join("bin");
+    assert_eq!(clang_runs_fixture(&src.join("main.cpp"), &program, None), 0);
+    assert_eq!(clang_runs_fixture(&src.join("main.cpp"), &program, Some(&vfs)), 0);
+    let (code, out, err) = verify(overlay, "1".into());
+    assert_eq!(code, 0, "verify: out={out} err={err}");
+    assert!(out.lines().any(|line| line == "observer verified 1"), "{out}");
+    assert!(out.lines().any(|line| line == "verdict verified"), "{out}");
+
+    let Some((old, new, expected)) = wrong_image else {
+        return;
+    };
+    assert_eq!(old.len(), new.len(), "keep the overlay's span coordinates");
+    let wrong = root.join("wrong");
+    fs::create_dir(&wrong).unwrap();
+    let wrong_overlay = {
+        let store = Store::open(&store_path, Access::Exclusive).unwrap();
+        let bytes = store
+            .read_object(Object::Overlay, &Digest::from_hex(overlay).unwrap())
+            .unwrap()
+            .unwrap();
+        let mut edited = Overlay::from_bytes(&bytes).unwrap();
+        let header = edited.find(src.join("h.h").as_os_str().as_bytes()).unwrap();
+        for file in &edited.files {
+            let path = PathBuf::from(OsString::from_vec(file.path.clone()));
+            let content = store.read_blob(&file.post.content).unwrap().unwrap();
+            fs::write(wrong.join(path.file_name().unwrap()), content).unwrap();
+        }
+        let changed = fs::read_to_string(wrong.join("h.h")).unwrap();
+        assert_eq!(changed.matches(old).count(), 1, "{changed}");
+        let pre_lo = fs::read_to_string(src.join("h.h")).unwrap().find(old).unwrap() as u64;
+        let post_lo = changed.find(old).unwrap() as u64;
+        let changed = changed.replacen(old, new, 1);
+        fs::write(wrong.join("h.h"), &changed).unwrap();
+        let changed_header = &mut edited.files[header];
+        changed_header.post.content = store.publish_blob(changed.as_bytes()).unwrap();
+        changed_header.spans.push(OverlaySpan {
+            pre_lo,
+            pre_hi: pre_lo + old.len() as u64,
+            post_lo,
+            post_hi: post_lo + new.len() as u64,
+        });
+        changed_header.spans.sort_unstable();
+        if !wrong.join("main.cpp").exists() {
+            fs::copy(src.join("main.cpp"), wrong.join("main.cpp")).unwrap();
+        }
+        store.publish_object(Object::Overlay, &edited.to_bytes()).unwrap()
+    };
+    assert_eq!(clang_runs_fixture(&wrong.join("main.cpp"), &program, None), expected);
+    let (code, out, err) = verify(&wrong_overlay.to_string(), "2".into());
+    assert_eq!(code, 1, "wrong verify: out={out} err={err}");
+    assert!(
+        out.lines()
+            .any(|line| line.starts_with("finding changed ") && line.contains("Info<int>::v")),
+        "{out}"
+    );
+}
+
+#[test]
+fn wp322_keeps_the_specialization_and_hidden_friend_under_their_owners() {
+    wp322_declared_cover(
+        "cover-owners",
+        "#pragma once
+namespace legacy {
+template<class T> struct Info { static int v() { return 0; } };
+template<> struct Info<int> { static int v() { return 1; } };
+struct S { int x; friend bool operator==(S a, S b) { return a.x == b.x; } };
+static int helper() { return 0; }
+inline int mv() { return 2; }
+}",
+        "#include \"h.h\"\nint main() { legacy::S a{1}, b{1};
+  return legacy::Info<int>::v() + legacy::Info<char>::v() + (a == b) + legacy::helper() + legacy::mv() - 4; }\n",
+        "stay legacy::Info\nstay legacy::S\nstay legacy::helper\n",
+        &["legacy::Info<int>"],
+        Some(("return 1;", "return 8;", 7)),
+    );
+}
+
+#[test]
+fn wp322_covers_defaulted_specializations_and_template_friends() {
+    wp322_declared_cover(
+        "cover-template-owners",
+        "#pragma once
+namespace legacy {
+template<class T> struct Exp { T v; Exp(T x) : v(x) {} ~Exp<T>() {} };
+template<class T, class E = void> struct Info { static int v() { return 0; } };
+template<> struct Info<short> { static int v() { return 1; } };
+template<class T> struct R { T x; friend bool operator==(R a, R b) { return a.x == b.x; } friend int get(R a) { return 2; } };
+template<class T> struct Ref { const T *p; Ref(const T &o) : p(&o) {} };
+template<class T> Ref(const T &) -> Ref<T>;
+inline int mv() { return 3; }
+}",
+        "#include \"h.h\"\nint main() { legacy::Exp<int> e(1); legacy::R<int> a{1}, b{1}; char c = 'c'; legacy::Ref r(c);
+  return e.v + legacy::Info<short>::v() + legacy::Info<int>::v() + (a == b) + get(a) + (*r.p == 'c') + legacy::mv() - 9; }\n",
+        "stay legacy::Exp\nstay legacy::Info\nstay legacy::R\nstay legacy::Ref\n",
+        &[
+            "legacy::Info<short, void>",
+            "legacy::R::friend legacy::get",
+            "legacy::R::friend legacy::operator==",
+            "<deduction guide for Ref><char>",
+        ],
+        None,
+    );
 }
 
 #[test]

@@ -44,6 +44,7 @@ pub(crate) struct Key {
     pub rule: MigrateRule,
     pub files: Digest,
     pub tool: Digest,
+    pub cover_records: bool,
 }
 
 /// The first condition of R a stored shard failed (§1.3).
@@ -69,6 +70,8 @@ pub(crate) enum Stale {
     Files,
     /// Condition 6: no `digests` section.
     NoDigests,
+    /// A DECL writer needs pre-image cover records from the round-0 worker.
+    NoCoverRecords,
     /// Condition 6: a blob of `facts.blobs` is not in the store.
     Blob(Digest),
     /// Condition 7: no `inputs` section.
@@ -92,6 +95,7 @@ impl fmt::Display for Stale {
             Stale::Rule => f.write_str("the shard's facts are of another rule"),
             Stale::Files => f.write_str("the shard was made under other ownership lists"),
             Stale::NoDigests => f.write_str("the shard has no digests section"),
+            Stale::NoCoverRecords => f.write_str("the shard has no pre-image cover records"),
             Stale::Blob(id) => write!(f, "fact blob {id} is not in the store"),
             Stale::NoInputs => f.write_str("the shard has no inputs section"),
             Stale::Input(p) => write!(f, "input {} changed", String::from_utf8_lossy(p)),
@@ -135,7 +139,8 @@ fn keyed(shard: &Shard, key: &Key, observer: &Digest) -> Result<(), Stale> {
 /// 3. `made_by` is present and `made_by.tool == key.tool`;
 /// 4. `facts` is present and `facts.rule == key.rule`;
 /// 5. `made_by.files == key.files`;
-/// 6. `digests` is present, and every blob of `facts.blobs` is in the store;
+/// 6. `digests` and every blob of `facts.blobs` are present, along with the
+///    cover records blob if DECL output was requested;
 /// 7. every `inputs` entry has its recorded size and content on disk, and every
 ///    `negatives` path is still absent.
 ///
@@ -165,7 +170,11 @@ pub(crate) fn valid(
         return Err(Stale::NoDigests);
     }
     let facts = shard.facts.as_ref().ok_or(Stale::NoFacts)?;
-    for blob in &facts.blobs {
+    let records = shard.made_by.and_then(|made| made.cover_records);
+    if key.cover_records && records.is_none() {
+        return Err(Stale::NoCoverRecords);
+    }
+    for blob in facts.blobs.iter().chain(records.iter().filter(|_| key.cover_records)) {
         if !memo.blobs.contains(blob) {
             if !store.blob_path(blob).is_file() {
                 return Err(Stale::Blob(*blob));
@@ -288,6 +297,11 @@ impl<'a> KeyedShards<'a> {
             .collect();
         KeyedShards { store, plan: plan_id, observers, files, expected }
     }
+
+    /// Whether the survey adopted bytes at this address.
+    pub(crate) fn expects(&self, index: usize) -> bool {
+        self.expected[index].is_some()
+    }
 }
 
 impl slip_reduce::Shards for KeyedShards<'_> {
@@ -371,7 +385,13 @@ mod tests {
     }
 
     fn key(tool: Digest) -> Key {
-        Key { plan: Digest([0x11; 32]), rule: rule(), files: Digest([0xf1; 32]), tool }
+        Key {
+            plan: Digest([0x11; 32]),
+            rule: rule(),
+            files: Digest([0xf1; 32]),
+            tool,
+            cover_records: false,
+        }
     }
 
     /// A round-0 `ok` map shard with facts, stamped `made_by`.
@@ -460,15 +480,22 @@ mod tests {
         let t = TestStore::new("gate");
         let k = key(Digest([0xa1; 32]));
         let o = observer(1);
-        let mine = map_shard(o.id, Some(MadeBy { tool: k.tool, files: k.files }), 0x40);
+        let mine = map_shard(
+            o.id,
+            Some(MadeBy { tool: k.tool, files: k.files, cover_records: None }),
+            0x40,
+        );
         let mine_id =
             t.store.publish_shard(&k.plan, Phase::Map, 0, &o.id, &mine.to_bytes()).unwrap();
         let plan = plan_of(vec![o.clone()]);
         let gate = KeyedShards::new(&t.store, k.plan, &plan, &[0], vec![Some(mine_id)]);
         assert_eq!(gate.open(0).unwrap(), Some(mine.to_bytes()), "the accepted bytes open");
 
-        let other =
-            map_shard(o.id, Some(MadeBy { tool: Digest([0xb2; 32]), files: k.files }), 0x40);
+        let other = map_shard(
+            o.id,
+            Some(MadeBy { tool: Digest([0xb2; 32]), files: k.files, cover_records: None }),
+            0x40,
+        );
         t.store.publish_shard(&k.plan, Phase::Map, 0, &o.id, &other.to_bytes()).unwrap();
         assert_eq!(gate.open(0).unwrap(), None, "swapped bytes are no shard");
 
@@ -480,7 +507,11 @@ mod tests {
     /// is another shard (another content id).
     #[test]
     fn made_by_round_trips() {
-        let m = MadeBy { tool: content_digest(b"slip image"), files: content_digest(b"files") };
+        let m = MadeBy {
+            tool: content_digest(b"slip image"),
+            files: content_digest(b"files"),
+            cover_records: None,
+        };
         let s = map_shard(Digest([2; 32]), Some(m), 0x40);
         let bytes = s.to_bytes();
         assert_eq!(Shard::from_bytes(&bytes).unwrap().made_by, Some(m));
@@ -514,7 +545,7 @@ mod tests {
         let t = TestStore::new("map-tool");
         let k = key(Digest([0xa1; 32]));
         let (o1, o2, o3) = (observer(1), observer(2), observer(3));
-        let stamp = |tool| Some(MadeBy { tool, files: k.files });
+        let stamp = |tool| Some(MadeBy { tool, files: k.files, cover_records: None });
         let put = |o: &Observer, s: &Shard| {
             t.store.publish_shard(&k.plan, Phase::Map, 0, &o.id, &s.to_bytes()).unwrap()
         };
@@ -563,7 +594,7 @@ mod tests {
         let o = observer(1);
         let mut memo = Memo::default();
         assert_eq!(valid(&t.store, &k, &o, &mut memo).unwrap_err(), Stale::Absent);
-        let stamp = Some(MadeBy { tool: k.tool, files: k.files });
+        let stamp = Some(MadeBy { tool: k.tool, files: k.files, cover_records: None });
         let cases: Vec<(Poison, Stale)> = vec![
             (
                 Box::new(|s| {
@@ -605,7 +636,7 @@ mod tests {
         let t = TestStore::new("valid-inputs");
         let k = key(Digest([0xa1; 32]));
         let o = observer(1);
-        let stamp = Some(MadeBy { tool: k.tool, files: k.files });
+        let stamp = Some(MadeBy { tool: k.tool, files: k.files, cover_records: None });
         let mut shard = map_shard(o.id, stamp, 0x40);
         shard.facts.as_mut().unwrap().blobs.clear();
         shard.digests =
@@ -620,6 +651,44 @@ mod tests {
         assert_eq!(valid(&t.store, &k, &o, &mut Memo::default()).unwrap_err(), Stale::NoInputs);
     }
 
+    #[test]
+    fn reuse_requires_the_cover_blob_only_for_declared_output() {
+        use slip_model::digests::{Digests, SCHEME, tu_digest};
+        use slip_model::names::Names;
+
+        let t = TestStore::new("cover-records");
+        let plain = key(Digest([0xa1; 32]));
+        let declared = Key { cover_records: true, ..plain.clone() };
+        let o = observer(1);
+        let stamp = MadeBy { tool: plain.tool, files: plain.files, cover_records: None };
+        let mut shard = map_shard(o.id, Some(stamp), 0x40);
+        shard.facts.as_mut().unwrap().blobs.clear();
+        shard.digests =
+            Some(Digests { scheme: SCHEME, tu: tu_digest(&[]), groups: vec![], alt: None });
+        shard.names = Some(Names::default());
+        let put = |s: &Shard| {
+            t.store.publish_shard(&plain.plan, Phase::Map, 0, &o.id, &s.to_bytes()).unwrap()
+        };
+
+        put(&shard);
+        assert!(valid(&t.store, &plain, &o, &mut Memo::default()).is_ok());
+        assert_eq!(
+            valid(&t.store, &declared, &o, &mut Memo::default()).unwrap_err(),
+            Stale::NoCoverRecords
+        );
+
+        let data = crate::declare::cover_records::encode(&[]);
+        let records = content_digest(&data);
+        shard.made_by = Some(MadeBy { cover_records: Some(records), ..stamp });
+        put(&shard);
+        assert_eq!(
+            valid(&t.store, &declared, &o, &mut Memo::default()).unwrap_err(),
+            Stale::Blob(records)
+        );
+        assert_eq!(t.store.publish_blob(&data).unwrap(), records);
+        assert!(valid(&t.store, &declared, &o, &mut Memo::default()).is_ok());
+    }
+
     /// WP-273 FR1 SF-1: `keyed` rejects a shard whose `facts` section is absent
     /// even when `made_by` is present (`made_by::violation` forbids encoding
     /// such a shard on disk, so this pins `Stale::NoFacts` directly without
@@ -628,7 +697,7 @@ mod tests {
     fn keyed_rejects_no_facts_even_with_made_by() {
         let k = key(Digest([0xa1; 32]));
         let o = observer(1);
-        let stamp = Some(MadeBy { tool: k.tool, files: k.files });
+        let stamp = Some(MadeBy { tool: k.tool, files: k.files, cover_records: None });
         let mut s = map_shard(o.id, stamp, 0x40);
         s.facts = None;
         assert_eq!(keyed(&s, &k, &o.id), Err(Stale::NoFacts));

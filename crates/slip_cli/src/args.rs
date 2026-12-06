@@ -500,6 +500,8 @@ pub struct WorkerArgs {
     /// `--survey-from` / `--survey-to`: round-0 survey migration rule (WP-192).
     pub survey_from: Option<String>,
     pub survey_to: Option<String>,
+    /// The round-0 survey also records the unruled pre-image keys for DECL.
+    pub survey_cover_records: bool,
     /// `--migrate-basis` / `--migrate-transform`: hidden harness-only round >= 1
     /// migration planning parameters (`docs/wp/WP-272.md`, N-D2).
     pub migrate_basis: Option<slip_model::Digest>,
@@ -1571,7 +1573,7 @@ fn parse_migrate_survey(args: &[OsString]) -> Result<Invocation, UsageError> {
 }
 
 fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
-    let values = options_only(
+    let values = options_only_with(
         args,
         &[
             "--worker-jobs",
@@ -1580,10 +1582,12 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--locate",
             "--survey-from",
             "--survey-to",
+            "--survey-cover-records",
             "--migrate-basis",
             "--migrate-transform",
             "--migrate-sites-dir",
         ],
+        &["--survey-cover-records"],
         &[],
     )?;
     let survey_from = match values.one("--survey-from") {
@@ -1616,12 +1620,17 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         return usage("`--migrate-basis` requires `--survey-from` and `--survey-to`");
     }
     let migrate_sites_dir = values.one("--migrate-sites-dir").map(PathBuf::from);
+    let survey_cover_records = values.flag("--survey-cover-records");
+    if survey_cover_records && (survey_from.is_none() || migrate_basis.is_some()) {
+        return usage("`--survey-cover-records` requires a round-0 survey");
+    }
     Ok(Invocation::Worker(WorkerArgs {
         worker_jobs: values.number("--worker-jobs", 1)?.unwrap_or(DEFAULT_WORKER_JOBS),
         worker_stack: values.size("--worker-stack", 1)?.unwrap_or(DEFAULT_WORKER_STACK),
         findings: values.number("--findings", 0)?.unwrap_or(DEFAULT_FINDINGS),
         locate: values.number("--locate", 0)?.unwrap_or(DEFAULT_LOCATE),
         survey_from,
+        survey_cover_records,
         survey_to,
         migrate_basis,
         migrate_transform,
