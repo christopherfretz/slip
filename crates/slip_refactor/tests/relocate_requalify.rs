@@ -3005,10 +3005,9 @@ fn rq_name_terminal_namespace_is_d() {
 /// RQ-14: an anchor with nothing found gives `None` for its name; nothing is
 /// guessed from a namespace: the dependent unqualified `q(t)` with no
 /// declaration in scope is `None` (class A). `decltype(t)::v` in a template
-/// (the leader follows a specifier, so the anchor is the row itself, dependent,
-/// not local) is `unseen` (`specifier`, design 253r2 §2.3, §2.5 row Sp; FR1
-/// gave `None`); in `legacy::C<T>::g` the anchor `C` resolved and the dependent
-/// `g` after it is a `Tail`.
+/// is `Keep` (class L) from Kiln's dependent type-member classification,
+/// with no entity yet. In `legacy::C<T>::g`, the anchor `C` resolved and
+/// the dependent `g` after it is a `Tail`.
 #[test]
 fn rq_name_anchor_none() {
     let s = one(
@@ -3025,7 +3024,7 @@ fn rq_name_anchor_none() {
     assert!(v.facts.contains("found=- entity=-"), "{d}");
     assert_eq!(
         (v.proposal, v.unseen, v.class, v.site),
-        (Proposal::Unseen, Some("specifier"), RowClass::N, true),
+        (Proposal::Keep, None, RowClass::L, false),
         "{d}"
     );
     let q = s.row(2, "q");
@@ -6236,22 +6235,25 @@ fn wp306_type_qualifier_keep_reads_the_member_route() {
     assert_eq!(got(&seen, 2, "legacy::Flag"), "reroot", "{}", dump(&seen));
 }
 
-/// An unresolved type-trait pattern at the current Kiln pin has only the
-/// generic specifier link. Until Kiln records its kind, P0 refuses the site.
+/// Kiln's typed dependent member lookup is local with no entity yet. The
+/// enclosing dependent base puts a competing `value` in the pattern.
 #[test]
-fn wp306_uninstantiated_type_qualifier_without_record_is_unseen() {
+fn wp306_dependent_specifier_keeps_its_member() {
     let source = "namespace legacy {\n\
                   template<bool B> struct Flag { static constexpr bool value = B; };\n\
-                  template<class T> struct Trait {\n\
+                  template<class T> struct Base { static constexpr bool value = false; };\n\
+                  template<class T> struct Trait : Base<T> {\n\
                   template<class F> static Flag<true> get(F*);\n\
                   static Flag<false> get(...);\n\
-                  static constexpr bool value = decltype(get((T*)nullptr))::value;\n\
+                  static constexpr bool result = decltype(get((T*)nullptr))::value;\n\
                   };\n\
                   }\n";
     let seen = one("wp306-type-pattern", &[("a.cpp", source)], None, "");
+    let member = seen.row(7, "decltype(get((T*)nullptr))::value");
+    assert!(member.facts.contains("found=- entity=-"), "{}", dump(&seen));
     assert_eq!(
-        got(&seen, 6, "decltype(get((T*)nullptr))::value"),
-        "unseen (specifier)",
+        (member.class, member.proposal, member.unseen, member.site),
+        (RowClass::L, Proposal::Keep, None, false),
         "{}",
         dump(&seen)
     );
