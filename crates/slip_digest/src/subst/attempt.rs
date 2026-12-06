@@ -1,0 +1,196 @@
+//! Failed substitution evidence (Kiln §18.14.12, WP-318).
+
+use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
+use slip_kiln::kiln::ast::written_refs::{
+    QualStep, RegionPart, Route, RouteKind, SubstDelegation, SubstFail, SubstKeyId, SubstKind,
+    SubstRef, WrittenRefId,
+};
+use slip_kiln::kiln::ast::{DeclId, QualType};
+
+use crate::Cause;
+use crate::stream::Stream;
+use crate::walk::{FastMap, Walk};
+
+const FAILURE: Cause = Cause::Unaccounted("substitution/failure");
+const ENTRY: Cause = Cause::Unaccounted("substitution/attempt-entry");
+pub(super) const DIVERGED: Cause = Cause::Unaccounted("substitution/diverged");
+
+type Entries = FastMap<WrittenRefId, (usize, RegionPart, u16)>;
+
+/// The remaining fields of a failed match, after its ordinary binding rows.
+/// The region enumerates the dependent occurrences Kiln accounts for, so
+/// the same occurrence has the same ordinal when declarations elsewhere
+/// give it a different `WrittenRefId`.
+pub(super) fn write(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId) {
+    let ast = w.ast;
+    let refs = &ast.written_refs;
+    let entries = refs
+        .subst_region(ast, id)
+        .enumerate()
+        .map(|(i, (entry, part, index))| (entry, (i, part, index)))
+        .collect::<Entries>();
+    let edges = refs.subst_delegations(id);
+    s.section("attempt");
+    if let Some(failure) = refs.subst_fail(id) {
+        s.uv(u64::from(failure.reason.raw()));
+        s.opt(failure.entry.is_some());
+        if let Some(e) = failure.entry {
+            entry(s, &entries, e);
+        }
+        s.opt(failure.child != SubstFail::NO_CHILD);
+        if failure.child != SubstFail::NO_CHILD {
+            let child = usize::from(failure.child);
+            s.count(child);
+            if edges.get(child).and_then(|&edge| refs.subst_delegation_key(edge)).is_none() {
+                s.indeterminate(FAILURE);
+            }
+        }
+    } else {
+        s.uv(0).indeterminate(FAILURE);
+    }
+    let not_reached = refs.subst_not_reached(id);
+    s.count(not_reached.len());
+    for &skipped in not_reached {
+        entry(s, &entries, skipped);
+    }
+    // The after-failure list is a suffix of not-reached.
+    s.count(refs.subst_after_failure(id).len());
+    s.count(edges.len());
+    for &edge in edges {
+        delegation(w, s, edge);
+    }
+    let rows = refs.subst_rows(id);
+    s.count(rows.len());
+    for row in rows {
+        entry(s, &entries, row.entry);
+        lookup(w, s, row);
+    }
+}
+
+fn entry(s: &mut Stream, entries: &Entries, id: WrittenRefId) {
+    if let Some(&(ordinal, part, index)) = entries.get(&id) {
+        s.count(ordinal).uv(part as u64).uv(u64::from(index));
+    } else {
+        // An entry from another pattern needs that pattern's identity.
+        s.indeterminate(ENTRY);
+    }
+}
+
+fn delegation(w: &mut Walk<'_>, s: &mut Stream, edge: SubstDelegation) {
+    let ast = w.ast;
+    let refs = &ast.written_refs;
+    s.uv(super::slot_of(edge.kind) as u64);
+    w.write_ref(s, w.entity(edge.template));
+    let args = super::disc(w, edge.args);
+    s.digest(&args.digest).absorb(args.cause);
+    match edge.kind {
+        SubstKind::DefaultArg => w.write_ref_opt(s, edge.parameter()),
+        SubstKind::Deduction => {
+            if let Some(extra) = edge.deduction() {
+                s.uv(u64::from(extra.encode()));
+            } else {
+                s.uv(0).indeterminate(FAILURE);
+            }
+        }
+        SubstKind::PartialMatch | SubstKind::Satisfaction | SubstKind::Alias => {}
+    }
+    let target = refs.subst_delegation_key(edge);
+    s.opt(target.is_some());
+    if let Some(target) = target {
+        s.uv(refs.subst_key(target).outcome as u64);
+    }
+}
+
+fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
+    let ast = w.ast;
+    let refs = &ast.written_refs;
+    s.uv(row.how as u64).uv(u64::from(row.flags));
+    // `found` can be present even without a usable `entity`.
+    s.opt(row.found.is_some());
+    if let Some(found) = row.found {
+        w.write_found_ref(s, w.entity(found));
+    }
+    w.write_ref_opt(s, row.naming_class);
+    w.write_ref_opt(s, row.udir);
+    s.opt(row.adl.is_some());
+    if let Some(id) = row.adl {
+        let adl = refs.adl_set_of(id);
+        w.write_refs_sorted(s, adl.classes());
+        w.write_refs_sorted(s, adl.enums());
+        let mut namespaces = Vec::with_capacity(adl.namespaces().len());
+        for (ns, bringers) in adl.namespaces_with_bringers() {
+            let mut one = Stream::new();
+            scope(w, &mut one, ns);
+            w.write_refs_sorted(&mut one, bringers);
+            s.absorb(one.cause());
+            namespaces.push(one.as_bytes().to_vec());
+        }
+        namespaces.sort_unstable();
+        s.count(namespaces.len());
+        for ns in namespaces {
+            s.bytes(&ns);
+        }
+    }
+    s.opt(row.routes.is_some());
+    if let Some(set) = row.routes {
+        s.uv(u64::from(refs.route_flags_of(set)));
+        let names = refs.lookup_names_of(set);
+        s.count(names.len());
+        for &name in names {
+            lookup_name(w, s, name);
+        }
+        let routes = refs.routes_of(set);
+        s.count(routes.len());
+        for route in routes {
+            lookup_route(w, s, route);
+        }
+    }
+}
+
+fn scope(w: &mut Walk<'_>, s: &mut Stream, decl: DeclId) {
+    let global = w.ast.decls.get(decl).kind() == DeclKind::TranslationUnit;
+    s.opt(!global);
+    if !global {
+        w.write_ref(s, decl);
+    }
+}
+
+fn lookup_name(w: &mut Walk<'_>, s: &mut Stream, name: DeclName) {
+    match w.ast.names.view(name) {
+        DeclNameView::Empty => {
+            s.uv(0);
+        }
+        DeclNameView::Identifier(sym) => w.write_sym(s.uv(1), sym),
+        DeclNameView::Operator(op) => {
+            s.uv(2).uv(u64::from(crate::tables::overloaded_operator::row(&op).tag));
+        }
+        DeclNameView::Constructor(ty) => w.write_type(s.uv(3), QualType::unqual(ty)),
+        DeclNameView::Destructor(ty) => w.write_type(s.uv(4), QualType::unqual(ty)),
+        DeclNameView::Conversion(ty) => w.write_type(s.uv(5), ty),
+        DeclNameView::LiteralOperator(sym) => w.write_sym(s.uv(6), sym),
+        DeclNameView::DeductionGuide(d) => w.write_ref(s.uv(7), w.entity(d)),
+    }
+}
+
+fn lookup_route(w: &mut Walk<'_>, s: &mut Stream, route: &Route) {
+    let refs = &w.ast.written_refs;
+    w.write_found_ref(s, w.entity(route.found));
+    match route.kind {
+        RouteKind::Ordinary { scope: d, .. } => scope(w, s.uv(1), d),
+        RouteKind::AdlNamespace { ns } => scope(w, s.uv(2), ns),
+        RouteKind::AdlFriend { class } => w.write_ref(s.uv(3), class),
+        RouteKind::Qualified { ns, .. } => scope(w, s.uv(4), ns),
+        RouteKind::Member { class } => w.write_ref(s.uv(5), class),
+    }
+    w.write_refs(s, refs.route_udirs(route));
+    let steps = refs.qual_steps(route);
+    s.count(steps.len());
+    for &step in steps {
+        match step {
+            QualStep::Udir(d) => w.write_ref(s.uv(1), d),
+            QualStep::Inline(d) => w.write_ref(s.uv(2), d),
+            QualStep::AnonRecord(d) => w.write_ref(s.uv(3), d),
+        }
+    }
+}

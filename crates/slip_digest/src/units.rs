@@ -3197,7 +3197,7 @@ CB<lib::X> cb;
                  template <class T> struct P<T, typename T::type> { static constexpr int v = 2; };\n\
                  int u() { return P<int>::v; }\n",
                 &[],
-                Some("P<type-parameter-0-0, typename type-parameter-0-0::type>::<operands>"),
+                None,
             ),
             (
                 "variable-template-partial-ambiguity",
@@ -3259,6 +3259,24 @@ CB<lib::X> cb;
             let (out, errors) = digest_src(src);
             assert_eq!(errors, 0, "{label}");
             assert_reached_miss(&out, label, miss);
+            if label == "class-template-partial-spec-no-match" {
+                // Kiln WP-4670 PR2 records the failed match in place of the
+                // WP-4530 operand miss. No failed declaration is created.
+                let attempts: Vec<_> = out
+                    .digests
+                    .groups
+                    .iter()
+                    .flat_map(|g| g.units.iter().flatten())
+                    .filter(|u| u.is_substitution_attempt())
+                    .map(|u| out.names.iter().find(|(k, _)| *k == u.key).unwrap().1.as_str())
+                    .collect();
+                assert_eq!(
+                    attempts,
+                    [
+                        "bindings in the match of P<type-parameter-0-0, typename type-parameter-0-0::type> for <int, void>"
+                    ]
+                );
+            }
             assert_eq!(counter(&out, "digest.invalid.unmarked"), 0, "{label}");
             assert_eq!(counter(&out, "digest.instantiated.unheld"), 0, "{label}");
             assert_eq!(counter(&out, "digest.emitted.unplaced"), 0, "{label}");

@@ -494,6 +494,8 @@ struct Occ<'a> {
     emitted: bool,
     /// The unit is an operand unit (flag bit 2, WP-156 fix round 5).
     operand: bool,
+    /// The unit records a failed or rejected substitution attempt (WP-318).
+    substitution_attempt: bool,
     class: GroupClass,
     file: &'a [u8],
     /// The group's unit list is not the same in both of the images given
@@ -522,6 +524,7 @@ impl<'a> Multisets<'a> {
             indeterminate: u.is_indeterminate(),
             emitted: u.is_emitted(),
             operand: u.is_operand(),
+            substitution_attempt: u.is_substitution_attempt(),
             class,
             file,
             differs,
@@ -1330,6 +1333,7 @@ fn compare_derived(
             (true, true) => {}
             (false, false) => {
                 if let Some(cx) = relaxed
+                    && !pk.iter().chain(qk).any(|o| o.substitution_attempt)
                     && let Some(acc) =
                         try_step_2r(key, pk, qk, (&r, &a), alt_keys, cx, exemptions, relaxed_stats)?
                 {
@@ -1340,6 +1344,12 @@ fn compare_derived(
             }
             // Step 4 took the key: it is a difference, not a count.
             _ if step4.binary_search(&key).is_ok() => {}
+            // A missing counterpart never discharges a recorded failed attempt.
+            _ if pk.iter().any(|o| o.substitution_attempt && r.contains(&o.digest))
+                || qk.iter().any(|o| o.substitution_attempt && a.contains(&o.digest)) =>
+            {
+                findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
+            }
             // An operand unit on one side only (WP-156 fix round 5): a
             // difference unless its parent is on that side only too.
             (r_empty, _)
