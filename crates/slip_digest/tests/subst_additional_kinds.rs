@@ -1046,8 +1046,8 @@ fn partially_dependent_defaults_refuse_the_marked_class_rows() {
     }
 }
 
-/// The same marked B::n selection can come from a settled default, or
-/// from one that also has a still-dependent A::n. The marks cover the
+/// The same marked `B::n` selection can come from a settled default, or
+/// from one that also has a still-dependent `A::n`. The marks cover the
 /// selection, and Kiln WP-4651 tracks the occurrence's completeness.
 #[test]
 fn partially_dependent_member_alias_defaults_refuse_even_with_a_settled_row() {
