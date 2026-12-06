@@ -307,7 +307,7 @@ fn match_refuses_a_default_account_reached_through_an_alias() {
             assert_eq!(refs.subst_key(id).unaccounted(), Some(expected));
         }
     });
-    assert_eq!(table.keys, [0, 1, 0, 1, 1, 0]);
+    assert_eq!(table.keys, [0, 1, 0, 1, 1]);
     let names = unit_names(&out);
     let [unit] = names.as_slice() else { panic!("expected the partial match unit: {names:?}") };
     let causes = substitution_causes(&out);

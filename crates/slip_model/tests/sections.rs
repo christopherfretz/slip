@@ -1226,20 +1226,17 @@ fn digests_6_units_length_is_count() {
     assert_eq!(rejected(&s, "sections.digests.groups[1].units"), 319);
 }
 
-// digests rule 6 (spec/digest.md §11): flags have no bit but bits 0
-// (indeterminate) and 1 (emitted unreferenced, WP-155).
+// Digest unit flags (spec/digest.md §11, WP-155, WP-156, WP-318).
 #[test]
 fn digests_6_unit_flags() {
-    for flags in [8, 9, 12, 15, u64::MAX] {
+    for flags in [16, 17, 20, 31, u64::MAX] {
         let mut s = map_shard();
         units(&mut s, 0)[1].flags = flags;
         resum(&mut s);
         assert_eq!(rejected(&s, "sections.digests.groups[0].units[1].flags"), 281);
     }
-    // Bits 1 and 2 (the operand unit, WP-156) are accepted, with bit 0
-    // and without it (on a unit whose group then counts no
-    // indeterminate unit).
-    for (unit, flags) in [(1, 3), (0, 2), (1, 5), (1, 7), (0, 4), (0, 6)] {
+    // Bits 1 through 3 survive both wire and JSON round trips.
+    for (unit, flags) in [(1, 3), (0, 2), (1, 5), (1, 7), (0, 4), (0, 6), (0, 8), (1, 9)] {
         let mut s = map_shard();
         units(&mut s, 0)[unit].flags = flags;
         resum(&mut s);
@@ -1268,7 +1265,7 @@ fn digests_6d_indeterminate_is_the_number_flagged() {
     round_trip(&s);
     // Checked after 6c (flags) and before 6e (digest).
     let mut s = map_shard();
-    units(&mut s, 0)[1].flags = 8;
+    units(&mut s, 0)[1].flags = 16;
     resum(&mut s);
     rejected(&s, "sections.digests.groups[0].units[1].flags");
     let mut s = map_shard();

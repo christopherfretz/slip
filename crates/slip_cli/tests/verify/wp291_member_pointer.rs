@@ -80,15 +80,14 @@ fn wp291_wp4282_variable_partial_member_pointer_is_refused() {
         ["b", "!b"],
         &[
             ("derived_changed", "b::<value>"),
+            // Kiln WP-4670 PR2 supplies the failed match in place of the
+            // WP-4530 operand miss. It shares the successful match's key.
+            (
+                "derived_changed",
+                "bindings in the match of v<type-parameter-0-0, decltype(void(sizeof(int T::X::*)))> for <n::S, void>",
+            ),
             ("derived_changed", "v<n::S, void>::<definition>"),
             ("derived_changed", "v<n::S, void>::<value>"),
-            // WP-4670 PR2 records a failed PartialMatch key in place of the
-            // WP-4530 reached-lookup miss on the pattern's operand unit.
-            (
-                "derived_indeterminate",
-                "bindings in the match of v<type-parameter-0-0, \
-                 decltype(void(sizeof(int T::X::*)))> for <n::S, void>",
-            ),
         ],
     );
 }

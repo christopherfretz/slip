@@ -190,7 +190,7 @@ fn qtn_rows_since_kiln_wp4470() {
     let name = "qtn_qualifier_argument";
     let [pre, wrong, control] = images(r1!("qtn_qualifier_argument"), &proof_rename_rule());
     for (label, (out, table)) in [("pre", &pre), ("wrong", &wrong), ("control", &control)] {
-        assert_eq!(table.keys, [0, 1, 0, 0, 0, 0], "{name} {label}: {table:?}");
+        assert_eq!(table.keys, [0, 1, 0, 0, 0], "{name} {label}: {table:?}");
         assert_eq!(table.keyed_rows, 3, "{name} {label}: {table:?}");
         assert_eq!(table.unaccounted, [Some(0)], "{name} {label}: {table:?}");
         assert_eq!(causes(out), [], "{name} {label}");

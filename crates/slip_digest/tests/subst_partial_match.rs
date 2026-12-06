@@ -38,6 +38,8 @@ use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::verdict::{FindingKind, VerdictKind};
 use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
+#[path = "subst_partial_match/attempts.rs"]
+mod attempts;
 #[path = "subst_partial_match/recheck_cases.rs"]
 mod recheck_cases;
 #[path = "subst_partial_match/review_cases.rs"]
@@ -107,7 +109,7 @@ struct Table {
     /// Committed keys by Kiln's kind (index: `PartialMatch` 1,
     /// `Satisfaction` 2, `DefaultArg` 3, `Alias` 4), compared with the
     /// digest's `digest.substitution.keys.<kind>` ([`assert_keys`]).
-    keys: [usize; KIND_WORDS.len()],
+    keys: [usize; 5],
     /// Each substitution unit's traced stream, by section.
     streams: Streams,
 }
@@ -120,6 +122,7 @@ enum Section {
     Head,
     Slots,
     Rows,
+    Attempt,
 }
 
 use Section::{Head, Rows, Slots};
@@ -130,6 +133,7 @@ impl Section {
             "head" => Head,
             "slots" => Slots,
             "rows" => Rows,
+            "attempt" => Self::Attempt,
             other => panic!("unknown section {other}"),
         }
     }
@@ -156,8 +160,7 @@ fn kind_index(kind: SubstKind) -> usize {
     }
 }
 
-const KIND_WORDS: [&str; 6] =
-    ["unknown", "partial_match", "satisfaction", "default_arg", "alias", "deduction"];
+const KIND_WORDS: [&str; 5] = ["unknown", "partial_match", "satisfaction", "default_arg", "alias"];
 
 fn digest_cpp(src: &str, rules: &RuleTable, args: &[&str]) -> (Output, Table) {
     inspect_cpp(src, rules, args, |_| ())
@@ -245,10 +248,13 @@ fn traced_units(input: &Input<'_>, opts: &Options<'_>, o: &Output) -> Streams {
                 t.stream[usize::try_from(at).unwrap()..usize::try_from(end).unwrap()].to_vec();
             cut.push((Section::of(label), bytes));
         }
-        assert_eq!(
-            cut.iter().map(|(s, _)| *s).collect::<Vec<_>>(),
-            [Head, Slots, Rows],
-            "a substitution unit's sections"
+        let labels = cut.iter().map(|(s, _)| *s).collect::<Vec<_>>();
+        assert!(
+            matches!(
+                labels.as_slice(),
+                [Head, Slots, Rows] | [Head, Slots, Rows, Section::Attempt]
+            ),
+            "a substitution unit's sections: {labels:?}"
         );
         streams.0.insert(t.key, cut);
     }
@@ -359,7 +365,7 @@ fn assert_head_type_refusal(
     const ALIAS: &str = "<substitution kind alias>";
     let images = [("pre", &pre), ("wrong", &wrong), ("control", &control)];
     for ((label, (out, table)), units) in images.into_iter().zip(roots) {
-        assert_eq!(table.keys, [0, units.len(), 0, 0, alias_keys, 0], "{name} {label}: {table:?}");
+        assert_eq!(table.keys, [0, units.len(), 0, 0, alias_keys], "{name} {label}: {table:?}");
         assert_eq!(table.unaccounted, vec![Some(0); units.len()], "{name} {label}: {table:?}");
         assert_eq!(table.keyed_rows, rows, "{name} {label}: {table:?}");
         assert_eq!(counter(out, "digest.substitution.unread.alias"), alias_keys as u64);
@@ -883,10 +889,10 @@ fn variant_nttp_value() {
     );
 }
 
-/// WP-4670 PR2 records a failed lookup reached during a partial match.
-/// The outcome still fails closed until WP-318 compares it.
+/// WP-4670 PR2 retains a failed lookup in a partial match. Rejection at the
+/// deduction step before the lookup still creates no key.
 #[test]
-fn failed_partial_match_remains_unread() {
+fn nope_records_failed_match_only_when_lookup_was_attempted() {
     let body = "template <class T, class = void> struct PS { static constexpr int v = 0; };\n\
          template <class T> struct PS<T, void_t<typename T::Nope>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n";
@@ -902,12 +908,10 @@ fn failed_partial_match_remains_unread() {
     });
     assert_eq!(table.partial_keys, 1, "{table:?}");
     assert_eq!(
-        substitution_causes(&pre),
-        [(
-            "bindings in the match of PS<type-parameter-0-0, void> for <n::S, void>".to_owned(),
-            Cause::Unaccounted("substitution/outcome"),
-        )]
+        unit_names(&pre),
+        ["bindings in the match of PS<type-parameter-0-0, void> for <n::S, void>"]
     );
+    assert!(substitution_causes(&pre).is_empty(), "{:?}", causes(&pre));
 
     let unreachable = body.replace("PS<T, void_t", "PS<T*, void_t");
     let (pre, table) = digest_cpp(&source(&unreachable, "n", "X"), &RuleTable::empty(), &[]);

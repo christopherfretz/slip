@@ -5,5 +5,3 @@ changed template <class> requires (sizeof (f(T())) == 1) P<type-parameter-0-0 *>
 # still refuses that key kind.
 indeterminate-a <substitution kind satisfaction> (unaccounted substitution/kind)
 indeterminate-b <substitution kind satisfaction> (unaccounted substitution/kind)
-# Kiln WP-4670 records the failed match on side B.
-indeterminate-b bindings in the match of template <class> requires (sizeof (f(T())) == 1) P<type-parameter-0-0 *> for <long *> (unaccounted substitution/outcome)

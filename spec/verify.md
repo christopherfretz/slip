@@ -2033,7 +2033,8 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    that has a unit with the indeterminate flag in `Vp` or in `Vq` is one
    finding `derived_indeterminate`, and takes no further part. For each
    other key, with `R(k)` and `A(k)` as in step 2: if both are non-empty,
-   finding `derived_changed`. If only one is, the key is **emitted** when
+   finding `derived_changed`. If only one is, an unmatched substitution
+   attempt (flag bit 3) gives `derived_changed` too. Otherwise the key is **emitted** when
    that image has a unit of it marked "emitted unreferenced" (flag bit 1,
    `digest.md` §11; WP-155) whose digest is one of the non-empty set's
    (`R(k)` or `A(k)`) and whose group's sum differs from the other
@@ -2179,8 +2180,7 @@ as it ignores `notes`. Step 4, `removed`, `added`, `indeterminate`, the
 one-sided derived rules, and §4.1 (`G` computed from strict sums) are
 untouched.
 
-**Why a derived unit on one side only is not a difference, unless it is
-emitted.** A derived unit exists because something demanded it
+**Demands for derived units.** A derived unit exists because something demanded it
 (`digest.md` §2.2): a reference, an odr-use, a constant evaluation. Most
 demands are written in the stream of the unit that made them, as a
 reference to the derived unit's key or as the expression that forced it,
@@ -2209,8 +2209,8 @@ not anything refers to it (a variable whose initialiser runs before
 `used` entity) changes the program by being there. The walk marks the
 second kind (`digest.md` §11 flag bit 1; the rule is
 `spec/landed/verify/WP-155.md` §1) and a one-sided unit with the mark is
-a finding; a one-sided unmarked derived unit changes no behaviour by
-itself and stays counted, not reported. The finding is about this
+a finding. A one-sided derived unit outside the operand and substitution
+attempt rules stays counted. The finding is about this
 translation unit: another may still instantiate the entity, so the
 program may still run its initialiser (§8).
 (An indeterminate derived unit is reported even on one side only: nothing
@@ -2259,6 +2259,13 @@ bit 2 of its flags set (`digest.md` §11), which this step reads.
   finding, and the operand unit adds none.
 - **Both sides**: compared as any derived unit; where a name in an
   operand binds another entity, the operand unit differs.
+
+A failed substitution attempt (`digest.md` §2.5, WP-318) sets unit flag
+bit 3. An unmatched attempt gives a `derived_changed` finding even when
+its parent is missing or the counterpart supplies no success evidence.
+An attempt present on both sides compares the exact unit digests. A
+successful match with the same key has a different outcome in its
+stream. Indeterminacy takes precedence in either comparison.
 
 Why one side only with a parent on both sides is always a difference
 that matters, never a removal to excuse: every binding of a name in an
@@ -2445,9 +2452,7 @@ Per image, the pre-image first:
    - the units are strictly ascending by `(key, digest)` (`digest.md` §11)
      (`UnitsNotAscending`; this covers duplicates, and two units of one key
      and digest that differ only in flags);
-   - every unit's `flags` has no bit but bits 0, 1 and 2 (`BadFlags`: an
-     unknown flag bit would otherwise be ignored by §4, which compares
-     digests and reads only those two; bit 1 since WP-155);
+   - every unit's `flags` has no bit above bit 3 (`BadFlags`);
    - `count` is the number of units (`CountMismatch`);
    - `indeterminate` is the number of units with the flag
      (`IndeterminateMismatch`);
