@@ -326,3 +326,58 @@ using namespace legacy::detail;\n\
 int main() { return y::mover() - 7; }\n";
     zz_judge("zz320_k_nested_nominee_deeper_stayer", &[("m.cpp", src)], &["m.cpp"], "stay legacy::detail::x::stays");
 }
+
+/// Coordinator Q: does an empty opening of the old root survive the render?
+/// (No directive: shows the render of a unit-less block.)
+#[test]
+fn zz320_l_empty_block_render() {
+    let src = "namespace legacy { }\n\
+namespace legacy::sys2 { constexpr int mover() { return 7; } }\n\
+int main() { return legacy::sys2::mover() - 7; }\n";
+    zz_judge("zz320_l_empty_block_render", &[("m.cpp", src)], &["m.cpp"], "");
+}
+
+/// Coordinator Q: the empty opening before a directive reaching a nested mover.
+#[test]
+fn zz320_l2_empty_block_directive() {
+    let src = "namespace legacy { }\n\
+namespace legacy::sys2 { constexpr int mover() { return 7; } }\n\
+using namespace legacy;\n\
+int main() { return sys2::mover() - 7; }\n";
+    zz_judge("zz320_l2_empty_block_directive", &[("m.cpp", src)], &["m.cpp"], "");
+}
+
+/// Coordinator Q (SipHash/xxhash): an anonymous enum directly in the nominee
+/// (no unit key): does it move with its block? (No directive.)
+#[test]
+fn zz320_m_anon_enum_render() {
+    let src = "namespace legacy::support { enum { aligned = 0, unaligned = 1 };\n\
+namespace endian { constexpr int f() { return 7; } } }\n\
+int main() { return legacy::support::endian::f() - 7 + legacy::support::aligned; }\n";
+    zz_judge("zz320_m_anon_enum_render", &[("m.cpp", src)], &["m.cpp"], "");
+}
+
+/// Coordinator Q (SipHash/xxhash shape): `using namespace llvm; using namespace
+/// support;` with the anonymous enum directly in `support` and a nested mover.
+#[test]
+fn zz320_m2_anon_enum_siphash_shape() {
+    let src = "namespace legacy { namespace support { enum { aligned = 0, unaligned = 1 };\n\
+namespace endian { constexpr int f() { return 7; } } } }\n\
+using namespace legacy;\n\
+using namespace support;\n\
+int main() { return endian::f() - 7 + aligned; }\n";
+    zz_judge("zz320_m2_anon_enum_siphash_shape", &[("m.cpp", src)], &["m.cpp"], "");
+}
+
+/// Chrono shape: the directive written inside the old root, spelled relative
+/// (`using namespace sys;` in `namespace legacy {`), with movers only.
+#[test]
+fn zz320_n_chrono_shape() {
+    let src = "namespace legacy { namespace sys { constexpr int f() { return 7; } } }\n\
+namespace legacy {\n\
+using namespace sys;\n\
+constexpr int g() { return f(); }\n\
+}\n\
+int main() { return legacy::g() - 7; }\n";
+    zz_judge("zz320_n_chrono_shape", &[("m.cpp", src)], &["m.cpp"], "");
+}
