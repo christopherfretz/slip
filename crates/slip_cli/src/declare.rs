@@ -35,6 +35,8 @@ use crate::enumerate::EnumeratedRun;
 use crate::image::{Image, Side};
 use crate::status;
 
+pub(crate) mod cover_records;
+
 /// An entity as a line names it: `[<kind>] <text>`, `<text>` or
 /// `@<hex>` (design 224r §2: the one unit id of the line's image set that
 /// starts with the 16 to 64 lowercase hex digits; `kind` is then `None` and
@@ -429,6 +431,10 @@ impl<'r> Index<'r> {
         }
         Index { all, by_name, keys }
     }
+
+    fn cover(&self, id: Digest) -> (Digest, Cover) {
+        cover(id, self.keys.len(), |id| self.keys.get(&id).map(|key| (key.kind, key.parent)))
+    }
 }
 
 /// All records `e` resolves to in `records` (§2.3): at least one unit of
@@ -506,6 +512,17 @@ pub(crate) fn unit_ids(r: &Record) -> Option<(Digest, Option<&[u8]>)> {
     r.unit_id.map(|id| (id, r.unit_file.as_deref()))
 }
 
+fn unit_fallback(hex: &str, set: &str) -> (ErrorKind, String) {
+    (
+        ErrorKind::Fallback,
+        format!("the unit `@{hex}` of the {set} has a fallback key: no key to name"),
+    )
+}
+
+fn unit_missing(hex: &str, set: &str) -> (ErrorKind, String) {
+    (ErrorKind::NoUnit, format!("no unit of the {set} has a unit id `@{hex}…`"))
+}
+
 /// All records of the one unit id of `index` that starts with `hex`
 /// (`@<hex>`, design 224r §2, through `unit_ref::resolve`, the resolver of
 /// the fold's policy): none is `NoUnit` (with a hint when `hex` starts the
@@ -527,10 +544,7 @@ fn resolve_unit_ref_in<'r>(
         Resolution::One(id) => {
             let matching = by_id.remove(&id).unwrap_or_default();
             if matching.iter().any(|r| r.key.is_none()) {
-                return Err((
-                    ErrorKind::Fallback,
-                    format!("the unit `@{hex}` of the {set} has a fallback key: no key to name"),
-                ));
+                return Err(unit_fallback(hex, set));
             }
             Ok(matching)
         }
@@ -554,13 +568,13 @@ fn resolve_unit_ref_in<'r>(
                     hint.insert(format!("@{id} ({file})"));
                 }
             }
-            let detail = format!("no unit of the {set} has a unit id `@{hex}…`");
+            let (kind, detail) = unit_missing(hex, set);
             if hint.is_empty() {
-                return Err((ErrorKind::NoUnit, detail));
+                return Err((kind, detail));
             }
             let list: Vec<String> = hint.into_iter().collect();
             Err((
-                ErrorKind::NoUnit,
+                kind,
                 format!(
                     "{detail}; it starts the KeyId of TU-local units, which a unit id names: {}",
                     list.join(", ")
@@ -677,27 +691,31 @@ impl Cover {
 /// `Key` records of `index` (the pre-images) and nothing else. Total: it
 /// never says "nothing". A key with no record of its own covers itself
 /// (`Unfit`).
-fn cover(id: Digest, index: &Index<'_>) -> (Digest, Cover) {
+fn cover(
+    id: Digest,
+    keys: usize,
+    get: impl Fn(Digest) -> Option<(KeyKind, Parent)>,
+) -> (Digest, Cover) {
     let unfit = (id, Cover::Unfit);
-    let Some(&k) = index.keys.get(&id) else { return unfit };
-    if k.kind == KeyKind::Namespace {
+    let Some((kind, mut parent)) = get(id) else { return unfit };
+    if kind == KeyKind::Namespace {
         return unfit;
     }
-    let (mut at, mut at_id) = (k, id);
+    let mut at_id = id;
     // A chain is at most as long as there are records.
-    for _ in 0..=index.keys.len() {
-        let next = match at.parent {
+    for _ in 0..=keys {
+        let next = match parent {
             Parent::Root => None,
             Parent::CLinkage | Parent::Builtin => return unfit,
             Parent::Unit(p) => {
-                let Some(&pk) = index.keys.get(&p) else { return unfit };
-                (pk.kind != KeyKind::Namespace).then_some((pk, p))
+                let Some((kind, pp)) = get(p) else { return unfit };
+                (kind != KeyKind::Namespace).then_some((p, pp))
             }
         };
         let Some(up) = next else {
             return if at_id == id { (id, Cover::Own) } else { (at_id, Cover::Owner) };
         };
-        (at, at_id) = up;
+        (at_id, parent) = up;
     }
     unfit
 }
@@ -707,7 +725,7 @@ fn cover(id: Digest, index: &Index<'_>) -> (Digest, Cover) {
 /// `slip declare` writes no container while this is not empty.
 pub fn uncovered(stayers: &[Digest], kept: &[Digest], pre: &[Record]) -> Vec<Digest> {
     let index = Index::new(pre);
-    stayers.iter().copied().filter(|&k| kept.binary_search(&cover(k, &index).0).is_err()).collect()
+    stayers.iter().copied().filter(|&k| kept.binary_search(&index.cover(k).0).is_err()).collect()
 }
 
 /// Check 1 as `slip declare` runs it, after the container is built and
@@ -1702,7 +1720,7 @@ fn resolve_with_meta(
             // whatever its kind (verify says `unfit` where it cannot prove it).
             Line::Stayer(e) => match resolve_in(e, &pre, "pre-images") {
                 Ok(r) => {
-                    let (c, how) = cover(r.id, &pre);
+                    let (c, how) = pre.cover(r.id);
                     let text = if c == r.id {
                         e.text.clone()
                     } else {

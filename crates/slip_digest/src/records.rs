@@ -93,7 +93,18 @@ pub fn records(
     existing_local: &[ExistingLocal],
     existing_openings: &[ExistingOpening],
 ) -> Result<Vec<Record>, String> {
-    let options = Options {
+    let options = record_options(rules, read_only, existing, existing_local, existing_openings);
+    walk::run_with(input, &options, |w, written, output| collect(w, written, &output))
+}
+
+fn record_options<'a>(
+    rules: &'a RuleTable,
+    read_only: crate::ReadOnly<'a>,
+    existing: &'a [Digest],
+    existing_local: &'a [ExistingLocal],
+    existing_openings: &'a [ExistingOpening],
+) -> Options<'a> {
+    Options {
         rules,
         read_only,
         existing,
@@ -104,8 +115,34 @@ pub fn records(
         rule_use: false,
         reach_net: false,
         owned_lists: false,
-    };
-    walk::run_with(input, &options, |w, written, output| collect(w, written, &output))
+    }
+}
+
+/// The part of a pre-image [`Record`] that resolves and covers a stayer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CoverRecord {
+    pub id: Digest,
+    pub unit_id: Option<Digest>,
+    pub key: Option<(KeyKind, Parent)>,
+}
+
+/// Reads stayer records from the unruled pre image. Uses the same key and
+/// unit id as [`records`], without computing names or policy designators.
+pub fn cover_records(input: &Input<'_>) -> Result<Vec<CoverRecord>, String> {
+    let rules = RuleTable::empty();
+    let mut options = record_options(&rules, crate::ReadOnly::EVERY_FILE, &[], &[], &[]);
+    options.names = false;
+    walk::run_with(input, &options, |w, written, _| {
+        let mut records = Vec::with_capacity(written.len());
+        for u in written {
+            let key = record_key(w, u, None)?.map(|k| (k.kind, k.parent));
+            let (unit_id, _) = record_unit_id(w, u, is_part(u));
+            records.push(CoverRecord { id: u.key, unit_id, key });
+        }
+        records.sort_unstable();
+        records.dedup();
+        Ok(records)
+    })
 }
 
 /// What `slip declare` checks its `relocate` lines with
@@ -494,6 +531,23 @@ fn fresh_with_override<'a>(
     w
 }
 
+fn is_part(u: &Written) -> bool {
+    u.default_argument().is_some()
+        || u.resolved().is_some()
+        || u.operands.is_some()
+        || u.substitution().is_some()
+}
+
+fn record_unit_id(w: &mut Walk<'_>, u: &Written, part: bool) -> (Option<Digest>, Option<Vec<u8>>) {
+    match u.entity {
+        Some(e) if !part => match crate::query::unit_id_of(w, e, u.key) {
+            Some((id, file)) => (Some(id), file),
+            None => (None, None),
+        },
+        _ => (Some(u.key), None),
+    }
+}
+
 /// A written unit's designator, whether it is TU-local, its unit id and the file
 /// that id hashes (`Record::designator`, `Record::tu_local`, `Record::unit_id`,
 /// `Record::unit_file`). A part unit (a resolved, `default_argument` or operand
@@ -505,23 +559,14 @@ fn fresh_with_override<'a>(
 /// a part unit is never TU-local, as its unit id is its key's. Every other unit's
 /// unit id is `query::unit_id_of`'s, the fold's.
 fn designation(w: &mut Walk<'_>, ns_segs: &mut crate::query::NsSegs, u: &Written) -> Designation {
-    let part = u.default_argument().is_some()
-        || u.resolved().is_some()
-        || u.operands.is_some()
-        || u.substitution().is_some();
+    let part = is_part(u);
     let designator = match u.entity {
         Some(e) if !part && u.class != GroupClass::Derived => {
             crate::query::Keys::designator_in(w, ns_segs, e)
         }
         _ => None,
     };
-    let (unit_id, unit_file) = match u.entity {
-        Some(e) if !part => match crate::query::unit_id_of(w, e, u.key) {
-            Some((id, file)) => (Some(id), file),
-            None => (None, None),
-        },
-        _ => (Some(u.key), None),
-    };
+    let (unit_id, unit_file) = record_unit_id(w, u, part);
     let tu_local = !part && u.entity.is_some_and(|e| crate::query::is_tu_local(w.ast, w.entity(e)));
     Designation { designator, tu_local, unit_id, unit_file }
 }
@@ -557,55 +602,63 @@ fn local_files(w: &mut Walk<'_>, u: &Written) -> (bool, Vec<Vec<u8>>) {
     }
 }
 
+fn record_key(w: &mut Walk<'_>, u: &Written, name: Option<&str>) -> Result<Option<Key>, String> {
+    let label = || name.map_or_else(|| u.key.to_string(), |name| format!("`{name}`"));
+    let key = match u.entity {
+        // A sentinel substitution unit (`subst.rs`): keyed under the
+        // root.
+        None if u.substitution().is_some() => {
+            u.substitution().map(|part| crate::subst::key_of(w, None, part))
+        }
+        // The order unit: the key `units::order_unit` builds, mapped;
+        // its operand unit (`operands::order`) is keyed under it.
+        None => {
+            let k = w.map_rule(Key {
+                kind: KeyKind::Order,
+                parent: Parent::Root,
+                name: Name::Order,
+                disc: None,
+            });
+            Some(crate::demand::part_key(w, k.clone(), u).unwrap_or(k))
+        }
+        Some(e) => match w.key(e) {
+            // No key at all: the unit was written under a fallback key.
+            KeyRes::None(_) => None,
+            KeyRes::Key { .. } => match key_again(w, e, u.view) {
+                // A resolved or `default_argument` unit is keyed
+                // under its entity's key (digest-kinds §11.1, §11.4).
+                Some(k) => Some(crate::demand::part_key(w, k.clone(), u).unwrap_or(k)),
+                None => {
+                    return Err(format!(
+                        "the unit {} ({} {}) has a key, but computed again it has none",
+                        label(),
+                        u.kind.name(),
+                        u.key
+                    ));
+                }
+            },
+        },
+    };
+    if let Some(k) = &key {
+        let id = k.id();
+        if id != u.key {
+            return Err(format!(
+                "the unit {} ({} {}) has a key whose id, computed again, is {id}",
+                label(),
+                u.kind.name(),
+                u.key
+            ));
+        }
+    }
+    Ok(key)
+}
+
 fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec<Record>, String> {
     let mut out = Vec::with_capacity(written.len());
     let mut ns_segs = crate::query::NsSegs::new();
     for u in written {
         let name = name_of(w, u, output)?;
-        let key = match u.entity {
-            // A sentinel substitution unit (`subst.rs`): keyed under the
-            // root.
-            None if u.substitution().is_some() => {
-                u.substitution().map(|part| crate::subst::key_of(w, None, part))
-            }
-            // The order unit: the key `units::order_unit` builds, mapped;
-            // its operand unit (`operands::order`) is keyed under it.
-            None => {
-                let k = w.map_rule(Key {
-                    kind: KeyKind::Order,
-                    parent: Parent::Root,
-                    name: Name::Order,
-                    disc: None,
-                });
-                Some(crate::demand::part_key(w, k.clone(), u).unwrap_or(k))
-            }
-            Some(e) => match w.key(e) {
-                // No key at all: the unit was written under a fallback key.
-                KeyRes::None(_) => None,
-                KeyRes::Key { .. } => match key_again(w, e, u.view) {
-                    // A resolved or `default_argument` unit is keyed
-                    // under its entity's key (digest-kinds §11.1, §11.4).
-                    Some(k) => Some(crate::demand::part_key(w, k.clone(), u).unwrap_or(k)),
-                    None => {
-                        return Err(format!(
-                            "the unit `{name}` ({} {}) has a key, but computed again it has none",
-                            u.kind.name(),
-                            u.key
-                        ));
-                    }
-                },
-            },
-        };
-        if let Some(k) = &key {
-            let id = k.id();
-            if id != u.key {
-                return Err(format!(
-                    "the unit `{name}` ({} {}) has a key whose id, computed again, is {id}",
-                    u.kind.name(),
-                    u.key
-                ));
-            }
-        }
+        let key = record_key(w, u, Some(&name))?;
         let (local, files) = local_files(w, u);
         let Designation { designator, tu_local, unit_id, unit_file } =
             designation(w, &mut ns_segs, u);
