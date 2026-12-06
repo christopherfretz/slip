@@ -3239,9 +3239,9 @@ opening (recursively through nested openings, linkage specifications and
 `DeclFlags::IMPLICIT`, `INVALID`): a namespace-scope anonymous union's
 variable and `IndirectField`s are written by the union's text and share its
 unit, so they would only repeat its break (`rq_world_h_skips_implicit_members`).
-For a variable-template instance that Kiln records as
-`SpecKind::ImplicitInstantiation`, π takes `SpecInfo::from` as the written
-pattern whose placement it inherits. σ is read through
+Under a root that the plan wraps, a variable-template instance that Kiln
+records as `SpecKind::ImplicitInstantiation` takes its segment from the
+written pattern recorded by `SpecInfo::from`. σ is read through
 `BasisLookup::is_stay`, which records the
 consulted entry. A unit with σ ≠ π fails the map as a broken basis (RQ-1),
 with the error `h_violation: broken basis (RQ-1): <unit> (π <side>, σ

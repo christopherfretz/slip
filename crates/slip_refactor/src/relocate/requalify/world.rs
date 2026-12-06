@@ -397,16 +397,6 @@ impl<'u> World<'u> {
     }
 
     fn compute_side(&self, d: DeclId) -> Side {
-        // Kiln lists an implicit variable-template instance among the
-        // opening's members. Its written pattern owns the placement.
-        let d = if self.ast.decls.get(d).kind() == DeclKind::Var
-            && let Some((_, spec)) = self.ast.spec_info(d)
-            && spec.kind == SpecKind::ImplicitInstantiation
-        {
-            spec.from
-        } else {
-            d
-        };
         let Some(r) = self.root_of(d) else { return Side::Out };
         let Some(side) = self.root_side(r) else { return Side::Out };
         match self.wrapped.get(&r) {
@@ -425,7 +415,16 @@ impl<'u> World<'u> {
     /// across a segment boundary is `Out`, which H reports.
     fn segment_side(&self, segs: &RootSegments, d: DeclId) -> Side {
         let ast = self.ast;
-        let mut carrier = ast.shadow_using(d).unwrap_or(d);
+        // Kiln lists implicit variable-template instances among an
+        // opening's members. The written pattern locates their segment.
+        let mut carrier = if ast.decls.get(d).kind() == DeclKind::Var
+            && let Some((_, spec)) = ast.spec_info(d)
+            && spec.kind == SpecKind::ImplicitInstantiation
+        {
+            spec.from
+        } else {
+            ast.shadow_using(d).unwrap_or(d)
+        };
         for _ in 0..MAX_CTX {
             let Some(lex) = ast.decls.lexical_ctx(carrier) else { return Side::M };
             if ast.decls.get(carrier).kind() == DeclKind::Namespace
