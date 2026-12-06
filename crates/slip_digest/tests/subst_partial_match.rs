@@ -107,7 +107,7 @@ struct Table {
     /// Committed keys by Kiln's kind (index: `PartialMatch` 1,
     /// `Satisfaction` 2, `DefaultArg` 3, `Alias` 4), compared with the
     /// digest's `digest.substitution.keys.<kind>` ([`assert_keys`]).
-    keys: [usize; 5],
+    keys: [usize; KIND_WORDS.len()],
     /// Each substitution unit's traced stream, by section.
     streams: Streams,
 }
@@ -156,7 +156,8 @@ fn kind_index(kind: SubstKind) -> usize {
     }
 }
 
-const KIND_WORDS: [&str; 5] = ["unknown", "partial_match", "satisfaction", "default_arg", "alias"];
+const KIND_WORDS: [&str; 6] =
+    ["unknown", "partial_match", "satisfaction", "default_arg", "alias", "deduction"];
 
 fn digest_cpp(src: &str, rules: &RuleTable, args: &[&str]) -> (Output, Table) {
     inspect_cpp(src, rules, args, |_| ())
@@ -358,7 +359,7 @@ fn assert_head_type_refusal(
     const ALIAS: &str = "<substitution kind alias>";
     let images = [("pre", &pre), ("wrong", &wrong), ("control", &control)];
     for ((label, (out, table)), units) in images.into_iter().zip(roots) {
-        assert_eq!(table.keys, [0, units.len(), 0, 0, alias_keys], "{name} {label}: {table:?}");
+        assert_eq!(table.keys, [0, units.len(), 0, 0, alias_keys, 0], "{name} {label}: {table:?}");
         assert_eq!(table.unaccounted, vec![Some(0); units.len()], "{name} {label}: {table:?}");
         assert_eq!(table.keyed_rows, rows, "{name} {label}: {table:?}");
         assert_eq!(counter(out, "digest.substitution.unread.alias"), alias_keys as u64);
@@ -882,14 +883,34 @@ fn variant_nttp_value() {
     );
 }
 
-/// No partial matches (`Nope`): no key, no unit; the image of a match
-/// that never happens is not this test's.
+/// WP-4670 PR2 records a failed lookup reached during a partial match.
+/// The outcome still fails closed until WP-318 compares it.
 #[test]
-fn nope_no_unit() {
+fn failed_partial_match_remains_unread() {
     let body = "template <class T, class = void> struct PS { static constexpr int v = 0; };\n\
          template <class T> struct PS<T, void_t<typename T::Nope>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n";
-    let (pre, table) = digest_cpp(&source(body, "n", "X"), &RuleTable::empty(), &[]);
+    let (pre, table) = inspect_cpp(&source(body, "n", "X"), &RuleTable::empty(), &[], |ast| {
+        let refs = &ast.written_refs;
+        let (id, key) = refs.subst_keys().next().expect("failed partial match");
+        assert_eq!(key.outcome, SubstOutcome::Failed);
+        assert_eq!(key.unaccounted(), Some(0));
+        assert_eq!(
+            refs.subst_fail(id).unwrap().reason.spelling(),
+            "sema_typename_nested_not_found"
+        );
+    });
+    assert_eq!(table.partial_keys, 1, "{table:?}");
+    assert_eq!(
+        substitution_causes(&pre),
+        [(
+            "bindings in the match of PS<type-parameter-0-0, void> for <n::S, void>".to_owned(),
+            Cause::Unaccounted("substitution/outcome"),
+        )]
+    );
+
+    let unreachable = body.replace("PS<T, void_t", "PS<T*, void_t");
+    let (pre, table) = digest_cpp(&source(&unreachable, "n", "X"), &RuleTable::empty(), &[]);
     assert_eq!(table.partial_keys, 0, "{table:?}");
     assert!(unit_names(&pre).is_empty(), "{:?}", unit_names(&pre));
 }
