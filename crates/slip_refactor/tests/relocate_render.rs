@@ -2121,8 +2121,8 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         "I_std_substitution" => {
             (I, "I: indeterminate: libstdc++ default argument coverage and constraint bindings")
         }
-        "I_unkeyed_default_arg" => {
-            (I, "I: indeterminate: DefaultArg coverage marks without a key (WP-313)")
+        "I_bitmask_default_arguments" => {
+            (I, "I: indeterminate: incomplete DefaultArg records for BitWidth and libstdc++")
         }
         // Kiln's Satisfaction key for Cb's nested requirement leaves one call
         // in the lambda default argument unaccounted (WP-4483).
@@ -8337,10 +8337,11 @@ fn render_wp221_adl_through_using_declaration_split() {
 /// holds `LLVM_MARK_AS_BITMASK_ENUM(B)`) compile. The body references
 /// `::legacy::BitmaskEnumDetail` are tier 2 (`09` §9.2), marked.
 ///
-/// The verifier reads the keyed Alias and `DefaultArg` units in the real pre image
-/// and refuses on the positive `DefaultArg` unkeyed coverage marks.
+/// The verifier reads keyed Alias and DefaultArg units in the real pre-image.
+/// Kiln WP-4651 gives the former unkeyed defaults individual keys. WP-4636
+/// accounts the dependent value lookups in the BitWidth and libstdc++ defaults.
 #[test]
-fn render_wp221_llvm_bitmask_model_refuses_unkeyed_default_arg() {
+fn render_wp221_llvm_bitmask_model_refuses_incomplete_default_arguments() {
     wp221_llvm_bitmask("none", "");
 }
 
@@ -8351,16 +8352,16 @@ fn render_wp221_llvm_bitmask_model_refuses_unkeyed_default_arg() {
 /// becomes the built-in `|` on `unsigned`). WP-221 makes this TU extract (it refused
 /// `overlapping_members` before), so the finding now reaches LLVM.
 ///
-/// The verifier refuses the positive `DefaultArg` coverage marks, as it does for
-/// [`render_wp221_llvm_bitmask_model_refuses_unkeyed_default_arg`].
+/// The verifier refuses the same named incomplete DefaultArg accounts as
+/// [`render_wp221_llvm_bitmask_model_refuses_incomplete_default_arguments`].
 #[test]
-fn render_wp221_llvm_bitmask_stay_enum_adl_split_refuses_unkeyed_default_arg() {
+fn render_wp221_llvm_bitmask_stay_enum_adl_split_refuses_incomplete_default_arguments() {
     wp221_llvm_bitmask("stay_fpclasstest", "stay legacy::FPClassTest\n");
 }
 
 /// Check the residual refusal on the real `BitmaskEnum` observer, using
 /// its original files and compile command.
-fn assert_bitmask_unkeyed_default_arg(fx: &Fixture) {
+fn assert_bitmask_incomplete_default_arguments(fx: &Fixture) {
     let observer = fx.tree.observer("m.cpp", &fx.std, &[]);
     let ownership = fx.ownership.clone();
     let mut opts = ParseOptions::default();
@@ -8404,14 +8405,29 @@ fn assert_bitmask_unkeyed_default_arg(fx: &Fixture) {
         assert!(keys > 0, "no {kind} keys: {:?}", out.counters);
         assert_eq!(counter(&format!("units.{kind}")), keys, "{kind}");
     }
-    assert_eq!(counter("unkeyed.default_arg"), 3);
-    assert_eq!(counter("sentinels"), 1);
-    let [(key, cause)] = out.causes.as_slice() else {
-        panic!("expected one bitmask substitution refusal: {:?}", out.causes);
-    };
-    assert_eq!(*cause, slip_digest::Cause::Unaccounted("substitution/unkeyed"));
-    let name = out.names.iter().find_map(|(k, name)| (k == key).then_some(name.as_str()));
-    assert_eq!(name, Some("<substitution unkeyed default_arg>"));
+    assert_eq!(counter("unkeyed.default_arg"), 0);
+    assert_eq!(counter("sentinels"), 0);
+    assert_eq!(counter("unaccounted"), 30);
+    assert_eq!(out.causes.len(), 30, "{:?}", out.causes);
+    const BIT_WIDTH: &str =
+        "bindings in default argument 2 of legacy::BitWidth for <legacy::Flags>";
+    const LIBRARY_DEFAULTS: &[&str] = &[
+        "bindings in default argument 2 of std::",
+        "bindings in default argument 3 of std::",
+        "bindings in default argument 4 of std::",
+    ];
+    let mut bit_width = 0;
+    for (key, cause) in &out.causes {
+        assert_eq!(*cause, slip_digest::Cause::Unaccounted("substitution/unaccounted"));
+        let name = out.names.iter().find_map(|(k, name)| (k == key).then_some(name.as_str()));
+        let name = name.expect("an incomplete default has a name");
+        if name == BIT_WIDTH {
+            bit_width += 1;
+        } else {
+            assert!(LIBRARY_DEFAULTS.iter().any(|prefix| name.starts_with(prefix)), "{name}");
+        }
+    }
+    assert_eq!(bit_width, 1);
 }
 
 fn wp221_llvm_bitmask(pn: &str, pol: &str) {
@@ -8514,7 +8530,7 @@ fn wp221_llvm_bitmask(pn: &str, pol: &str) {
     {
         let tag = format!("wp221_llvm_bitmask_{pn}");
         let r = run(&tag, &[("bm.h", &bm), ("fp.h", fp), ("m.cpp", m)], &one("m.cpp"), pol);
-        assert_bitmask_unkeyed_default_arg(&r.fx);
+        assert_bitmask_incomplete_default_arguments(&r.fx);
         let s = r.summary();
         for (rel, whole) in [
             ("bm.h", "LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE();"),

@@ -1,1 +1,3 @@
-changed c
+changed template <class> int g()
+changed x
+changed y
