@@ -32,7 +32,7 @@
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::decl::{DeclKind, LinkageLang};
+use slip_kiln::kiln::ast::decl::{DeclKind, LinkageLang, ScopeData};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, RouteKind, WrittenRef, WrittenRefId};
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, resolve_ns_path};
@@ -304,8 +304,7 @@ fn unqualified_file_scope_c_redecl(ast: &Ast, id: WrittenRefId) -> bool {
     ast.decls.lexical_ctx(decl).is_some_and(|linkage| {
         ast.decls.get(linkage).kind() == DeclKind::LinkageSpec
             && ast.decls.lexical_ctx(linkage) == Some(ast.tu)
-            && ast.decls.scope(linkage).and_then(|scope| scope.linkage_lang())
-                == Some(LinkageLang::C)
+            && ast.decls.scope(linkage).and_then(ScopeData::linkage_lang) == Some(LinkageLang::C)
     })
 }
 
