@@ -38,6 +38,8 @@ use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::verdict::{FindingKind, VerdictKind};
 use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
+#[path = "subst_partial_match/attempts.rs"]
+mod attempts;
 #[path = "subst_partial_match/recheck_cases.rs"]
 mod recheck_cases;
 #[path = "subst_partial_match/review_cases.rs"]
@@ -122,6 +124,7 @@ enum Section {
     Slots,
     Rows,
     Edges,
+    Attempt,
 }
 
 use Section::{Edges, Head, Rows, Slots};
@@ -133,6 +136,7 @@ impl Section {
             "slots" => Slots,
             "rows" => Rows,
             "edges" => Edges,
+            "attempt" => Self::Attempt,
             other => panic!("unknown section {other}"),
         }
     }
@@ -249,10 +253,13 @@ fn traced_units(input: &Input<'_>, opts: &Options<'_>, o: &Output) -> Streams {
                 t.stream[usize::try_from(at).unwrap()..usize::try_from(end).unwrap()].to_vec();
             cut.push((Section::of(label), bytes));
         }
-        assert_eq!(
-            cut.iter().map(|(s, _)| *s).collect::<Vec<_>>(),
-            [Head, Slots, Rows, Edges],
-            "a substitution unit's sections"
+        let labels = cut.iter().map(|(s, _)| *s).collect::<Vec<_>>();
+        assert!(
+            matches!(
+                labels.as_slice(),
+                [Head, Slots, Rows, Edges] | [Head, Slots, Rows, Edges, Section::Attempt]
+            ),
+            "a substitution unit's sections: {labels:?}"
         );
         streams.0.insert(t.key, cut);
     }
@@ -834,14 +841,32 @@ fn variant_nttp_value() {
     );
 }
 
-/// No partial matches (`Nope`): no key, no unit; the image of a match
-/// that never happens is not this test's.
+/// WP-4670 PR2 retains a failed lookup in a partial match. Rejection at the
+/// deduction step before the lookup still creates no key.
 #[test]
-fn nope_no_unit() {
+fn nope_records_failed_match_only_when_lookup_was_attempted() {
     let body = "template <class T, class = void> struct PS { static constexpr int v = 0; };\n\
          template <class T> struct PS<T, void_t<typename T::Nope>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n";
-    let (pre, table) = digest_cpp(&source(body, "n", "X"), &RuleTable::empty(), &[]);
+    let (pre, table) = inspect_cpp(&source(body, "n", "X"), &RuleTable::empty(), &[], |ast| {
+        let refs = &ast.written_refs;
+        let (id, key) = refs.subst_keys().next().expect("failed partial match");
+        assert_eq!(key.outcome, SubstOutcome::Failed);
+        assert_eq!(key.unaccounted(), Some(0));
+        assert_eq!(
+            refs.subst_fail(id).unwrap().reason.spelling(),
+            "sema_typename_nested_not_found"
+        );
+    });
+    assert_eq!(table.partial_keys, 1, "{table:?}");
+    assert_eq!(
+        unit_names(&pre),
+        ["bindings in the match of PS<type-parameter-0-0, void> for <n::S, void>"]
+    );
+    assert!(substitution_causes(&pre).is_empty(), "{:?}", causes(&pre));
+
+    let unreachable = body.replace("PS<T, void_t", "PS<T*, void_t");
+    let (pre, table) = digest_cpp(&source(&unreachable, "n", "X"), &RuleTable::empty(), &[]);
     assert_eq!(table.partial_keys, 0, "{table:?}");
     assert!(unit_names(&pre).is_empty(), "{:?}", unit_names(&pre));
 }

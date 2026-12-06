@@ -13,7 +13,8 @@
 //! ```text
 //! key    := kind 34 substitution, parent Unit(key of D), name 16 substitution(k), disc
 //! stream := k: uv, form: uv 5, outcome: uv, [deduced: list<ArgView> for k=1],
-//!           slots: list<Slot>, rows: list<Row>, edges: list<Edge>
+//!           slots: list<Slot>, rows: list<Row>, edges: list<Edge>,
+//!           attempt when a partial match Failed (WP-318)
 //! Slot   := 0 not reached | 1 failed | 2 list<Root>
 //! Root   := 1 expression: child, operands
 //!         | 2 type: the type's digest, operands
@@ -28,8 +29,8 @@
 //! The key's account (Kiln §18.14.11) decides whether the rows and the
 //! root are all the match bound: a unit whose key has no account, or a
 //! positive one, is indeterminate (`substitution/unaccounted`; design
-//! 267r2 §2 I-whole). Traces mark `head`, `slots`, `rows` and `edges`
-//! (`Trace::sections`).
+//! 267r2 §2 I-whole). Traces mark `head`, `slots`, `rows`, `edges` and,
+//! for a failed partial match, `attempt` (`Trace::sections`).
 //!
 //! `D` is Kiln's `SubstKey::template`. The discriminator is the key's
 //! canonical arguments as `spec_key` writes them, prefixed by the parameter
@@ -60,6 +61,8 @@ use crate::stream::{Hashed, Stream, UNIT_TAG};
 use crate::units::{Written, WrittenPart, empty_file, merge};
 use crate::walk::{FastMap, Walk};
 
+mod attempt;
+
 /// `k` of a sentinel (WP-153 §3.3, §6).
 pub(crate) const SENTINEL: u64 = 7;
 /// `form` 5: roots, rows and mapped delegation identities (267r2 §4.1).
@@ -82,7 +85,7 @@ pub(crate) const INCOMPLETE: Cause = Cause::Unaccounted("substitution/incomplete
 const UNKEYED: Cause = Cause::Unaccounted("substitution/unkeyed");
 /// A key of a kind this stage does not read (§6.3, stage z).
 pub(crate) const KIND: Cause = Cause::Unaccounted("substitution/kind");
-/// Failed-attempt outcomes need the comparison in WP-318.
+/// A rejected deduction or a failed match whose account is incomplete (WP-318).
 const OUTCOME: Cause = Cause::Unaccounted("substitution/outcome");
 /// A root slot of a tag the walk does not know (Kiln's `RootTag` is
 /// non-exhaustive), or not the tag the kind's slots have.
@@ -123,6 +126,8 @@ pub(crate) struct SubstPart {
     pub disc: Digest,
     /// Kiln's key (`None` for a sentinel).
     pub key: Option<SubstKeyId>,
+    /// Whether this unit describes a failed substitution attempt.
+    pub attempt: bool,
     /// The kind of `D`'s key, which names the unit (`None` for a
     /// sentinel, or when `D` has no key).
     pub parent_kind: Option<KeyKind>,
@@ -287,6 +292,8 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
     let keys: Vec<(SubstKeyId, SubstKind, DeclId)> =
         w.ast.written_refs.subst_keys().map(|(id, k)| (id, k.kind, k.template)).collect();
     let misses: HashSet<_> = refs.spec_misses().iter().map(|miss| miss.spec).collect();
+    let mut unread_deduction = false;
+    let mut rejected_deduction = false;
     let mut unkeyed = [0; NTTP_TYPE_SLOT + 1];
     for (_, row) in refs.specs() {
         if row.unkeyed != 0 {
@@ -303,6 +310,11 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
         w.subst_counts.keys[i] += 1;
         if kind == SubstKind::Deduction {
             w.subst_counts.unread[i] += 1;
+            if refs.subst_key(id).outcome == SubstOutcome::Rejected {
+                rejected_deduction = true;
+            } else {
+                unread_deduction = true;
+            }
             continue;
         }
         // §6.4: a local `D` has no key to be the parent; counted, and the
@@ -318,7 +330,11 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
     if local {
         written.push(sentinel(w, LOCAL, "local", &Subject::None, empty_file()));
     }
-    if w.subst_counts.unread[deduction] != 0 {
+    if rejected_deduction {
+        let subject = Subject::Uv(deduction as u64);
+        written.push(sentinel(w, OUTCOME, "outcome", &subject, empty_file()));
+    }
+    if unread_deduction {
         written.push(sentinel(w, KIND, "kind", &Subject::Uv(deduction as u64), empty_file()));
     }
     for (i, count) in unkeyed.into_iter().enumerate() {
@@ -394,6 +410,7 @@ fn sentinel(
                 k: SENTINEL,
                 disc,
                 key: None,
+                attempt: false,
                 parent_kind: None,
                 root: true,
                 what: Some(what),
@@ -407,14 +424,21 @@ fn sentinel(
 /// `keys.rs` `spec_key` writes a specialisation's (in a key's context:
 /// the unit and type state put aside, each reference by its mapped key).
 fn disc(w: &mut Walk<'_>, key: SubstKey) -> Hashed {
+    let ast = w.ast;
+    argument_disc(w, key.args, |s| {
+        if key.kind == SubstKind::DefaultArg {
+            write_default_index(ast, s, key.parameter());
+        }
+    })
+}
+
+fn argument_disc(w: &mut Walk<'_>, args: ArgListId, prefix: impl FnOnce(&mut Stream)) -> Hashed {
     let saved = w.take_unit();
     let types = w.take_types();
     w.in_key += 1;
     let mut s = Stream::new();
-    if key.kind == SubstKind::DefaultArg {
-        write_default_index(w.ast, &mut s, key.parameter());
-    }
-    w.write_args(&mut s, key.args);
+    prefix(&mut s);
+    w.write_args(&mut s, args);
     let h = s.finish(DISC_TAG);
     w.in_key -= 1;
     w.restore_types(types);
@@ -510,6 +534,7 @@ fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
                 k: kind_tag,
                 disc: disc.digest,
                 key: Some(id),
+                attempt: matches!(key.outcome, SubstOutcome::Failed | SubstOutcome::Rejected),
                 parent_kind,
                 root: owner.is_none(),
                 what: None,
@@ -522,7 +547,24 @@ fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
 /// Writes the stream in the fresh unit state prepared by the caller.
 fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> Evidence {
     let key = *w.ast.written_refs.subst_key(id);
-    let mut evidence = Evidence::default();
+    let account = key.unaccounted();
+    let mut evidence = Evidence {
+        unaccounted: account != Some(0) || !delegated_accounts_are_complete(w.ast, id),
+        unaccounted_none: account.is_none(),
+        ..Evidence::default()
+    };
+    let failed = key.outcome == SubstOutcome::Failed;
+    let failed_attempt = failed && key.kind == SubstKind::PartialMatch;
+    let diverged = w.ast.written_refs.subst_diverged(id);
+    // An incomplete failed match cannot be compared as an outcome. Name
+    // that condition before a row miss while retaining explicit divergence.
+    if failed {
+        if diverged {
+            s.indeterminate(attempt::DIVERGED);
+        } else if !failed_attempt || evidence.unaccounted {
+            s.indeterminate(OUTCOME);
+        }
+    }
     if row_miss {
         s.indeterminate(ROW_MISS);
     }
@@ -540,7 +582,7 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
     match key.outcome {
         SubstOutcome::Substituted => s.uv(1),
         SubstOutcome::Unsatisfied => s.uv(2),
-        SubstOutcome::Failed => s.uv(3).indeterminate(OUTCOME),
+        SubstOutcome::Failed => s.uv(3),
         SubstOutcome::Rejected => s.uv(4).indeterminate(OUTCOME),
     };
     if key.kind == SubstKind::PartialMatch {
@@ -569,15 +611,17 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
     evidence.bound = w.op_refs != refs;
     s.section("rows");
     write_rows(w, s, id, &mut evidence.rows);
+    if !failed && diverged {
+        s.indeterminate(attempt::DIVERGED);
+    }
     s.section("edges");
     write_edges(w, s, id, &mut evidence.edges);
     // The key's account (Kiln §18.14.11) is local to its own rows and slots.
     // A linked delegation may still have unaccounted bindings.
-    let account = key.unaccounted();
     evidence.account_disagree = account == Some(0) && evidence.edges[2].iter().any(|&n| n != 0);
-    evidence.unaccounted = account != Some(0) || !delegated_accounts_are_complete(w.ast, id);
-    evidence.unaccounted_none = account.is_none();
-    if evidence.unaccounted {
+    if failed_attempt {
+        attempt::write(w, s, id);
+    } else if !failed && evidence.unaccounted {
         s.indeterminate(UNACCOUNTED);
     }
     evidence
@@ -674,7 +718,9 @@ fn delegated_accounts_are_complete(ast: &Ast, root: SubstKeyId) -> bool {
         for &edge in refs.subst_delegations(id) {
             if let Some(target) = refs.subst_delegation_key(edge) {
                 if visited.insert(target) {
-                    if refs.subst_key(target).unaccounted() != Some(0) {
+                    if refs.subst_key(target).unaccounted() != Some(0)
+                        || refs.subst_diverged(target)
+                    {
                         return false;
                     }
                     pending.push(target);
@@ -711,6 +757,7 @@ fn head_has_operand(w: &mut Walk<'_>, template: DeclId) -> bool {
 fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Rows) {
     let ast = w.ast;
     let rows = ast.written_refs.subst_rows(id);
+    let failed_entry = ast.written_refs.subst_fail(id).and_then(|failure| failure.entry);
     let namespace = |d: DeclId| {
         matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
     };
@@ -743,6 +790,10 @@ fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Row
         } else if row.flags & SUBST_DEPENDENT != 0 {
             s.uv(3);
             counts.dependent += 1;
+        } else if failed_entry == Some(row.entry) {
+            // Kiln records the unresolved row at this failure point.
+            // The failed-attempt payload records the lookup that failed.
+            s.uv(4);
         } else {
             s.uv(4).indeterminate(ROW_UNRESOLVED);
         }
