@@ -26,3 +26,8 @@ check_form 'Box<int> ::legacy::vfs::f()' "no member named 'legacy' in 'Box<int>'
 check_form 'Box<int> legacy::vfs::f()'
 check_form 'Box<int> (::legacy::vfs::f)()'
 check_form 'auto ::legacy::vfs::f() -> Box<int>'
+
+for tree in pre post; do
+    "$clang" -std=c++17 "same-offset/$tree/main.cpp" -o "$tmp/same-offset"
+    "$tmp/same-offset"
+done

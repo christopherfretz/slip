@@ -51,3 +51,22 @@ Run `./check.sh` here to replay those Clang 19 outcomes. The check uses
 the original and emitted images and makes each candidate in a temporary
 copy. The typed `with_retained_openings` comparison will follow at the
 merged Kiln pin.
+
+## A paired directive at a wrap boundary
+
+`same-offset/` contains a second real Slip run at the same pin. The
+`using namespace legacy::vfs;` in the original root is immediately
+followed by the retained `int read()` without whitespace. Its `;`
+ends at byte 120, where the first token of `read` begins. EDTS has
+both insertions at that byte.
+
+| Side and rank | Insertion |
+| --- | --- |
+| After, 2 | `using namespace ::mason::vfs;` |
+| Before, 0 | `} namespace legacy {` |
+
+Slip writes After before Before. The paired directive belongs to
+`mason`, the namespace before the wrap lead. The new `legacy`
+opening starts with `read`. Clang 19 builds both original and emitted
+images and they exit 0. The projection needs the actual ordering if
+it accepts an added directive at a wrap boundary.
