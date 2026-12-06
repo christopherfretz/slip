@@ -1,0 +1,19 @@
+review-318 probes (PR #149, WP-318 failed substitution attempts), head b32ed17cb, Kiln cde78532c.
+Rule: `relocate legacy => :: acme` (plus a `kept` line where named). Run each with
+`zz_run.sh <slip> <probe> <work>`; it mirrors verify_wrong_images.rs (parse, declare, verify).
+`expect` is in that harness's format, so each probe can land as a permanent case there.
+
+clang++-19 -std=c++20, compile + link + run, exit code pre -> post:
+p01-adl-catchall-flip            1 -> 2   failure -> success: ADL into the new root's dependency catch-all
+p02-adl-kept-probe               2 -> 1   success -> failure: void_t probe kept in legacy, X moves
+p03-enable-if-type-elsewhere     2 -> 1   enable_if on T::big, Tag kept, use() finds ::Tag
+p04-enable-if-adl-constexpr      1 -> 2   enable_if<big(T{})> rebinds through ADL to acme's template
+p05-trait-specialised-in-new-root 2 -> 1  trait specialised in acme, pattern asks dependency legacy::is_good
+p06-failed-default-arg           2 -> 1   function template default template argument fails after the move
+p07-two-instantiations-swap     21 -> 12  has_probe<A> and has_probe<B> swap which one failed
+p08-same-kind-other-site         1 -> 1   both fail with the same kind (failed lookup) at a different site
+p09-two-partials-swap            1 -> 2   two partial specialisations swap which one failed
+c01..c05 controls                same      same failure (or success) on both sides; must verify
+                                          (c03 is indeterminate: function default argument, not WP-318's reader)
+slip verify at b32ed17cb: every p* rejected (wrong 0); c01 c02 c04 c05 verified; c03 not_verified
+(derived_indeterminate `f::<operands>`).

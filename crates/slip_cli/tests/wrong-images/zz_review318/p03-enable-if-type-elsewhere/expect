@@ -1,0 +1,4 @@
+declare ok
+states mismatch
+finding changed legacy::use()
+finding derived_changed bindings in the match of K<type-parameter-0-0, typename enable_if<T::big, void>::type> for <Tag, void>

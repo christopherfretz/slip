@@ -1,0 +1,8 @@
+declare ok
+states mismatch
+finding derived_changed Q<legacy::X, void>::<definition>
+finding derived_changed Q<legacy::X, void>::v
+finding derived_changed Q<legacy::X, void>::v::<definition>
+finding derived_changed Q<legacy::X, void>::v::<value>
+finding derived_changed bindings in the match of Q<type-parameter-0-0, decltype(void(p1(tt::declval<T>())))> for <legacy::X, void>
+finding derived_changed bindings in the match of Q<type-parameter-0-0, decltype(void(p2(tt::declval<T>())))> for <legacy::X, void>

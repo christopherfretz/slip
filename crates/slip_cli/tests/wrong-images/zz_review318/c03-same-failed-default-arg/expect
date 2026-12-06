@@ -1,0 +1,3 @@
+declare ok
+states indeterminate_only mismatch
+finding derived_indeterminate template <class, class> int f(type-parameter-0-0)::<operands>

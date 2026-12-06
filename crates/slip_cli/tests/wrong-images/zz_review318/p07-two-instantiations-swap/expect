@@ -1,0 +1,11 @@
+declare ok
+states mismatch
+finding changed acme::B
+finding changed legacy::use()
+finding removed legacy::B
+finding derived_changed bindings in the match of has_probe<type-parameter-0-0, void> for <legacy::A, void>
+finding derived_changed bindings in the match of has_probe<type-parameter-0-0, void> for <legacy::B, void>
+finding derived_changed has_probe<legacy::A, void>::<definition>
+finding derived_changed has_probe<legacy::A, void>::v
+finding derived_changed has_probe<legacy::A, void>::v::<definition>
+finding derived_changed has_probe<legacy::A, void>::v::<value>

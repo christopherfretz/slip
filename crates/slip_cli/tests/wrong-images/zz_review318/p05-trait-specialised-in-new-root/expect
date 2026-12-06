@@ -1,0 +1,13 @@
+declare ok
+states mismatch
+finding changed <order>
+finding changed legacy::is_good<legacy::X>
+finding changed legacy::is_good<legacy::X>::value
+finding added acme::is_good<acme::X>
+finding added acme::is_good<acme::X>::value
+finding derived_changed K<legacy::X, void>::<definition>
+finding derived_changed K<legacy::X, void>::v
+finding derived_changed K<legacy::X, void>::v::<definition>
+finding derived_changed K<legacy::X, void>::v::<value>
+finding derived_changed bindings in the match of K<type-parameter-0-0, typename enable_if<legacy::is_good<T>::value, void>::type> for <legacy::X, void>
+finding derived_changed legacy::is_good<legacy::X>::value::<value>
