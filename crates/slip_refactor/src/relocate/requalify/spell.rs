@@ -37,7 +37,7 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, RouteKind, WrittenRef, WrittenRefId};
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, resolve_ns_path};
 use slip_kiln::kiln::requal::{
-    MemberDeclaratorForm, RequalReason, RequalSession, respell_admissible,
+    MemberDeclaratorForm, RequalSession, SplitSegmentRefusal, respell_admissible,
     respell_member_declarator_admissible, respell_member_declarator_in_place,
     respell_namespace_declarator_admissible, respell_out_of_line_in_place,
 };
@@ -161,7 +161,7 @@ pub(super) struct Ask<'a> {
     pub(super) sites: &'a Sites<'a, 'a>,
     pub(super) world: &'a World<'a>,
     pub(super) requal: Option<&'a RequalSession<'a, 'static>>,
-    pub(super) retained: Option<Result<&'a RequalSession<'a, 'static>, &'a RequalReason>>,
+    pub(super) retained: Option<Result<&'a RequalSession<'a, 'static>, &'a SplitSegmentRefusal>>,
     pub(super) refuse_wrapped_retained: bool,
     /// The anchor row.
     pub(super) anchor: WrittenRefId,

@@ -232,11 +232,11 @@ fn assert_wrapped_refusal(tag: &str, body: &str, policy: &str, declarators: &[(&
     assert_eq!(engine(&done).pin_none, 0, "{}", done.summary());
 }
 
-/// The paired directive makes the short declarator ambiguous. Passing only
-/// the whole openings would give Kiln a different view of the W1 image.
+/// The paired directive makes the short declarator ambiguous. Kiln certifies
+/// each full, unrooted qualifier in the actual W1 image.
 #[test]
-fn wp328_staying_namespace_functions_pin_the_paired_directive_movers() {
-    assert_wrapped_refusal(
+fn wp329_staying_namespace_functions_use_the_split_projection() {
+    assert_wrapped_declarators(
         "wp323_staying_namespace_functions",
         "template <class T> struct Box { T v; };
 namespace legacy { struct Z { int v = 0; }; namespace vfs { struct X { int v = 7; }; Box<int> f(); int g(); } }
@@ -247,14 +247,34 @@ StringRef vfs::g() { return 0; }
 int main() { return vfs::f().v - 7 + vfs::g() + z() + stays(); }
 ",
         "stay legacy::stays\nstay legacy::vfs::f\nstay legacy::vfs::g",
-        &[("vfs::f() {", 6), ("vfs::g() {", 6)],
+        &["Box<int> legacy::vfs::f()", "StringRef legacy::vfs::g()"],
     );
 }
 
-/// A moved alias can require a rooted spelling without an applied directive
-/// whose mover subjects can cure the retained declarator (Kiln WP-4710).
+/// An independent U1 retarget lies outside Kiln's added-directive projection.
+/// The paired route still gives the old WP-328 refusal a usable mover pin.
 #[test]
-fn wp328_wrapped_retained_declarator_without_paired_route_keeps_fr2_image() {
+fn wp329_retained_declarator_refuses_when_the_plan_retargets_a_directive() {
+    assert_wrapped_refusal(
+        "wp329_retarget_outside_projection",
+        "template <class T> struct Box { T v; };
+namespace legacy { namespace only { int witness() { return 0; } } }
+using namespace legacy::only;
+namespace legacy { struct Z { int v = 0; }; namespace vfs { struct X { int v = 7; }; Box<int> f(); } }
+using namespace legacy;
+int z() { return Z{}.v; }
+Box<int> vfs::f() { return {vfs::X{}.v}; }
+int main() { return vfs::f().v - 7 + z() + stays() + witness(); }
+",
+        "stay legacy::stays\nstay legacy::vfs::f",
+        &[("vfs::f() {", 6)],
+    );
+}
+
+/// The declarator is certified without a paired route. Verify still rejects
+/// the alias in the moved segment because its target changes to `acme::vfs`.
+#[test]
+fn wp329_wrapped_retained_declarator_without_paired_route_uses_full_path() {
     let source = "#include \"lookup.h\"
 #include \"visibility.h\"
 Box<int> route::f() { return {7}; }
@@ -283,26 +303,28 @@ namespace route = vfs;
     assert!(done.dispositions("lookup.h").contains(&BlockDisposition::Mixed), "{}", done.summary());
     assert!(done.stays("legacy::vfs::f()"), "{}", done.summary());
     let run = engine(&done);
-    assert!(run.accepted && run.edited && !run.clang_ok, "{}", done.summary());
+    assert!(run.accepted && run.edited && run.clang_ok, "{}", done.summary());
     assert!(run.refusals.is_empty(), "{}", done.summary());
     assert_eq!(run.pin_none, 0, "{}", done.summary());
-    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), None));
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
     assert_eq!(engine_text(&done, "dep/visibility.h"), directive);
     assert!(!engine_text(&done, "lookup.h").contains("using namespace"));
-    assert_eq!(engine_text(&done, "m.cpp"), source.replace("route::f", "::legacy::vfs::f"));
+    assert_eq!(
+        engine_text(&done, "m.cpp"),
+        source
+            .replacen("route::f", "legacy::vfs::f", 1)
+            .replace("return route::f", "return ::legacy::vfs::f")
+    );
     if verify_target() {
         let Some((verify_cli::Outcome::Rejected(rejection), _)) =
             &run.shared.as_ref().unwrap().outcome
         else {
-            panic!("expected verify to reject the glued declarator: {}", done.summary());
+            panic!("expected verify to reject the alias change: {}", done.summary());
         };
-        let [kept_function, kept_control, observers, verdict] = rejection.lines.as_slice() else {
-            panic!("unexpected verify findings: {:?}", rejection.lines);
-        };
-        assert!(kept_function.starts_with("kept unheld "), "{kept_function}");
-        assert!(kept_control.starts_with("kept unheld "), "{kept_control}");
-        assert_eq!(observers, "observers not_parsed=1");
-        assert_eq!(verdict, "verdict not_verified");
+        assert_eq!(
+            rejection.lines,
+            ["finding changed 1 legacy::route", "observers mismatch=1", "verdict not_verified"]
+        );
     }
 }
 
@@ -387,12 +409,20 @@ fn assert_retained_declarators(
     done
 }
 
-/// These cases wrap an opening. Kiln WP-4710 owns that retained projection.
+fn assert_wrapped_declarators(tag: &str, body: &str, policy: &str, spellings: &[&str]) {
+    let done = assert_retained_declarators(tag, body, policy, spellings, true);
+    assert!(done.dispositions("m.cpp").contains(&BlockDisposition::Mixed), "{}", done.summary());
+    assert_eq!(engine(&done).pin_none, 0, "{}", done.summary());
+    let image = engine_text(&done, "m.cpp");
+    assert!(image.contains("using namespace legacy;\nusing namespace ::acme;"), "{image}");
+}
+
+/// These cases exercise declarators with a W1 wrap and an added U1 directive.
 #[test]
 fn wp323_retained_declarator_boundaries() {
     const FUNCTIONS: &str = "stay legacy::stays\nstay legacy::vfs::f";
     const VARIABLES: &str = "stay legacy::stays\nstay legacy::vfs::v\nstay legacy::vfs::w";
-    for (tag, types, declarations, definitions, main, policy, declarators) in [
+    for (tag, types, declarations, definitions, main, policy, spellings) in [
         (
             "wp323_retained_template_id_type",
             "template <class T> struct Box { T v; };",
@@ -400,7 +430,7 @@ fn wp323_retained_declarator_boundaries() {
             "Box<int> vfs::f() { return {vfs::X{}.v}; }",
             "return vfs::f().v - 7 + z() + stays();",
             FUNCTIONS,
-            &[("vfs::f() {", 6)][..],
+            &["Box<int> legacy::vfs::f()"][..],
         ),
         (
             "wp323_retained_qualified_type",
@@ -409,7 +439,7 @@ fn wp323_retained_declarator_boundaries() {
             "res::Value vfs::f() { return vfs::X{}.v; }",
             "return vfs::f() - 7 + z() + stays();",
             FUNCTIONS,
-            &[("vfs::f() {", 6)],
+            &["res::Value legacy::vfs::f()"],
         ),
         (
             "wp323_retained_variables",
@@ -418,7 +448,7 @@ fn wp323_retained_declarator_boundaries() {
             "StringRef vfs::v = 7;\nBox<int> vfs::w{vfs::X{}.v};",
             "return vfs::v + vfs::w.v - 14 + z() + stays();",
             VARIABLES,
-            &[("vfs::v =", 6), ("vfs::w{", 6)],
+            &["StringRef legacy::vfs::v =", "Box<int> legacy::vfs::w{"],
         ),
         (
             "wp323_retained_pointer_result",
@@ -427,7 +457,7 @@ fn wp323_retained_declarator_boundaries() {
             "static int n = 7;\nStringRef *vfs::f() { return &n; }",
             "return *vfs::f() - 7 + z() + stays();",
             FUNCTIONS,
-            &[("vfs::f() {", 6)],
+            &["StringRef *::legacy::vfs::f()"],
         ),
         (
             "wp323_retained_void_result",
@@ -436,7 +466,7 @@ fn wp323_retained_declarator_boundaries() {
             "void vfs::f(int& n) { n = 7; }",
             "int n = 0; vfs::f(n); return n - 7 + z() + stays();",
             FUNCTIONS,
-            &[("vfs::f(int& n)", 6)],
+            &["void ::legacy::vfs::f(int& n)"],
         ),
         (
             "wp323_retained_reference_result",
@@ -445,11 +475,11 @@ fn wp323_retained_declarator_boundaries() {
             "static int n = 7;\nStringRef &vfs::f() { return n; }",
             "return vfs::f() - 7 + z() + stays();",
             FUNCTIONS,
-            &[("vfs::f() {", 6)],
+            &["StringRef &::legacy::vfs::f()"],
         ),
     ] {
         let body = retained_declarator_body(types, declarations, definitions, main);
-        assert_wrapped_refusal(tag, &body, policy, declarators);
+        assert_wrapped_declarators(tag, &body, policy, spellings);
     }
 }
 
@@ -469,7 +499,7 @@ fn retained_declarator_body(
 fn wp328_additional_retained_declarator_boundaries() {
     const FUNCTIONS: &str = "stay legacy::stays\nstay legacy::vfs::f";
     const MEMBERS: &str = "stay legacy::stays\nstay legacy::vfs::Y";
-    for (tag, types, declarations, definitions, main, policy, declarators) in [
+    for (tag, types, declarations, definitions, main, policy, spellings) in [
         // Re-check 3 of WP-323, s6 and s8.
         (
             "wp328_retained_nested_template_result",
@@ -478,7 +508,7 @@ fn wp328_additional_retained_declarator_boundaries() {
             "Box<Box<int>> vfs::f() { return {{7}}; }",
             "return vfs::f().v.v - 7 + z() + stays();",
             FUNCTIONS,
-            &[("vfs::f() {", 6)][..],
+            &["Box<Box<int>> legacy::vfs::f()"][..],
         ),
         (
             "wp328_retained_trailing_result",
@@ -487,7 +517,7 @@ fn wp328_additional_retained_declarator_boundaries() {
             "auto vfs::f() -> Box<int> { return {7}; }",
             "return vfs::f().v - 7 + z() + stays();",
             FUNCTIONS,
-            &[("vfs::f() ->", 6)],
+            &["auto ::legacy::vfs::f() ->"],
         ),
         // Re-check 3 of WP-323, s9 and s10. The retained view includes
         // the class owner in both the method and the static-data case.
@@ -498,7 +528,7 @@ fn wp328_additional_retained_declarator_boundaries() {
             "StringRef vfs::Y::get() { return 7; }",
             "return vfs::Y{}.get() - 7 + z() + stays();",
             MEMBERS,
-            &[("vfs::Y::get()", 6)],
+            &["StringRef legacy::vfs::Y::get()"],
         ),
         (
             "wp328_retained_static_data_member",
@@ -507,11 +537,11 @@ fn wp328_additional_retained_declarator_boundaries() {
             "StringRef vfs::Y::s = 7;",
             "return vfs::Y::s - 7 + z() + stays();",
             MEMBERS,
-            &[("vfs::Y::s =", 6)],
+            &["StringRef legacy::vfs::Y::s ="],
         ),
     ] {
         let body = retained_declarator_body(types, declarations, definitions, main);
-        assert_wrapped_refusal(tag, &body, policy, declarators);
+        assert_wrapped_declarators(tag, &body, policy, spellings);
     }
 }
 

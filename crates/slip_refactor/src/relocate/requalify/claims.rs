@@ -40,9 +40,7 @@ use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
-use slip_model::edits::{
-    InsertClaim, InsertStance, MacroSite, Piece, Reason, Side as InsertSide, TokenRange, tiers,
-};
+use slip_model::edits::{InsertClaim, InsertStance, MacroSite, Piece, Reason, TokenRange, tiers};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule};
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, FileRef};
@@ -242,24 +240,30 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         } else {
                             Vec::new()
                         };
-                        let retained = if retained_declarator && !wrapped {
+                        let retained = if retained_declarator {
                             retained_requal
                                 .get_or_init(|| {
                                     retained::session(unit, rule, &world, &rows, &after_image)
                                 })
                                 .as_ref()
+                                .map_err(|defect| format!("requalify: {defect}"))?
+                                .as_ref()
                                 .map(Result::as_ref)
                         } else {
                             None
                         };
+                        // Preserve WP-328's cure when the wrapped projection is
+                        // unavailable. A complete projection uses the exact-site
+                        // spelling queries instead.
+                        let wrapped_fallback = wrapped && !matches!(retained, Some(Ok(_)));
                         let ask = Ask {
                             unit,
                             rule,
                             sites: &sites,
                             world: &world,
                             requal: requal.as_ref(),
-                            retained,
-                            refuse_wrapped_retained: !wrapped_cures.is_empty(),
+                            retained: if wrapped_fallback { None } else { retained },
+                            refuse_wrapped_retained: wrapped_fallback && !wrapped_cures.is_empty(),
                             anchor: row.id,
                             terminal: row.terminal,
                             site,
@@ -283,7 +287,15 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             Err(reason @ Reason::DeclaratorPlacementUnknown)
                                 if retained_declarator =>
                             {
-                                let pins = if wrapped {
+                                if wrapped && let Some(Err(refusal)) = retained {
+                                    builder.push_note(
+                                        file,
+                                        u64::from(lo),
+                                        u64::from(hi),
+                                        format!("split_projection: {refusal:?}").into_bytes(),
+                                    );
+                                }
+                                let pins = if wrapped && !wrapped_cures.is_empty() {
                                     Pins { paired_movers: wrapped_cures, ..Pins::default() }
                                 } else {
                                     let mut pins =
@@ -541,11 +553,12 @@ fn write_directive_edits(
                 for (k, name) in subjects {
                     builder.ensure_subject(*k, name.clone());
                 }
+                let (side, rank) = udir::PAIR_ORDER;
                 let claim = InsertClaim {
                     file: 0,
                     at: *at,
-                    side: InsertSide::After,
-                    rank: 2,
+                    side,
+                    rank,
                     stance: InsertStance::Insert,
                     token: Some(TokenRange { lo: *semi_lo, hi: *at }),
                     pieces: pieces.clone(),
