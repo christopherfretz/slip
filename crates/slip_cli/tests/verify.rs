@@ -4158,6 +4158,42 @@ fn wp261_verifies(name: &str, pre: &str, post: &str, dep: Option<&str>) {
     assert!(groups(&report).is_empty(), "{out:?}");
 }
 
+/// WP-318 reads the binding reached before a failed partial match.
+#[test]
+fn wp318_verify_compares_complete_failed_matches() {
+    let pre = include_str!("../../../tests/common/wp318_failed_lookup.cpp");
+    let post = pre.replacen("namespace legacy", "namespace acme", 1);
+    let rebound = post.replacen("struct X : A", "struct X : B", 1);
+    let proof = Fixture::scratch("wp318-failed-match-clang");
+    for (side, source) in [("pre", pre), ("post", &post), ("rebound", &rebound)] {
+        let path = proof.join(format!("{side}.cpp"));
+        std::fs::write(&path, source).unwrap();
+        let mut clang = oracle::oracle().compile();
+        clang.env("TMPDIR", proof.path()).args(["-std=c++20", "-fsyntax-only"]).arg(path);
+        let out = run_bounded(clang);
+        assert_eq!(out.code(), Some(0), "{side}: {out:?}");
+    }
+
+    wp261_verifies("wp318-failed-match-move", pre, &post, None);
+    let (out, report) = wp261_one("wp318-failed-match-rebound", pre, &rebound, None);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(states(&report), [0, 0, 1, 0, 0, 0, 0]);
+    let findings = groups(&report);
+    let groups: Vec<_> =
+        findings.iter().map(|(kind, name)| (kind.as_str(), name.as_str())).collect();
+    assert_eq!(
+        groups,
+        [
+            ("changed", "legacy::X"),
+            (
+                "derived_changed",
+                "bindings in the match of legacy::Select<type-parameter-0-0, void, void> for <legacy::X, void, void>",
+            ),
+        ],
+        "{out:?}"
+    );
+}
+
 /// The dependency opening of probes t01 to t03: `visibility("default")` on `legacy`.
 const WP261_DEP_VIS: &str =
     "namespace legacy __attribute__((__visibility__(\"default\"))) { int abs2(int); }\n";

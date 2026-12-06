@@ -193,7 +193,13 @@ fn unit_flags(u: &Written) -> u64 {
     let flags = if u.emitted { flags | Unit::EMITTED } else { flags };
     // An operand unit (§2.4, WP-156 fix round 5): `verify.md` §4
     // step 3 reads one on one side only against its parent.
-    if u.kind == KeyKind::Operands { flags | Unit::OPERAND } else { flags }
+    match u.kind {
+        KeyKind::Operands => flags | Unit::OPERAND,
+        KeyKind::Substitution if u.substitution().is_some_and(|s| s.attempt) => {
+            flags | Unit::SUBSTITUTION_ATTEMPT
+        }
+        _ => flags,
+    }
 }
 
 /// Fast path of [`build`] when no unit carries alternates (every plain

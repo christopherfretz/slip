@@ -1252,6 +1252,8 @@ mod tests {
         let header = &bytes[offset + marker.len()..];
         assert_eq!(&header[..4], &265u32.to_le_bytes());
         assert_eq!(&header[4..12], &0xaace_b1ec_becc_7f3du64.to_le_bytes());
+        let policy = b"destructor written types";
+        assert!(header.windows(policy.len()).any(|window| window == policy));
     }
 
     // spec/model.md §8.4 (WP-173 item 4): a module declaration image at the

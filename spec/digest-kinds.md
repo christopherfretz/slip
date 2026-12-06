@@ -6888,13 +6888,12 @@ compared: the fact is refused, not digested
 | `split_greaters` | location | out | - | the `>` tokens split off a `>>`, `>=` or `>>=` to close a template argument list, by location (Kiln WP-2542, `kiln_ast/src/ast.rs:110`): where a token ends, which no unit holds |
 | `dependent_libraries` | value | unsupported | - | the libraries `#pragma comment(lib, "...")` names, in source order (Kiln WP-4111, `kiln_ast/src/ast.rs:154`): a request to the linker, not a fact of any declaration; a non-empty list makes `<order>` indeterminate (rule above) |
 
-`Ast` `written_refs`, the table of references as written, is transient
-and has no descriptor; like `decl_extents` it records positions only and
-is off unless a client turns it on, so neither is written. In
-`WrittenRefs`, `SpecRef::naming_class` and `SubstRef::naming_class`
-(Kiln WP-3695, `kiln_ast/src/written_refs.rs`) are `unsupported` (not
-read here; a later package — WP-152's follow-up — reads them). `Ast`
-`static_init_facts` (Kiln WP-3650, `kiln_ast/src/ast.rs:137`) is likewise
+`Ast` `written_refs` has no descriptor. Its readers write binding evidence
+through the rules for operands and substitutions in `digest.md` §2.4–§2.5.
+WP-318 reads `SubstRef::naming_class` for failed matches. `SpecRef::naming_class`
+and the naming class on a completed `SubstRef` await WP-152's follow-up.
+`decl_extents` records positions and is off unless a client turns it on.
+`Ast::static_init_facts` (Kiln WP-3650, `kiln_ast/src/ast.rs:137`) is likewise
 transient and off by default.
 
 ### `kiln_ast::decl_extents::DeclExtents`

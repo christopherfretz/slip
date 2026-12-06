@@ -1,5 +1,3 @@
 # Un-pended at Kiln pin fba458ceb (Kiln WP-3740 / #972 + own_spelling::collect_decl_spelling).
 added f(long)
 changed template <class> requires (sizeof (f(T())) == 1) P<type-parameter-0-0 *>
-# Kiln WP-4670 records the failed match on side B.
-indeterminate-b bindings in the match of template <class> requires (sizeof (f(T())) == 1) P<type-parameter-0-0 *> for <long *> (unaccounted substitution/outcome)

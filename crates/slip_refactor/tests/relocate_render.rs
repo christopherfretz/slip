@@ -2134,9 +2134,6 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         "I_satisfaction_unit" => {
             (I, "I: indeterminate: a Satisfaction key with an unaccounted lambda call")
         }
-        "I_unread_failed_match" => {
-            (I, "I: indeterminate: recorded failed partial match (Kiln WP-4670 PR2)")
-        }
         "I_reached_deduction_lookup" => {
             (I, "I: indeterminate: reached lookup during discarded deduction (Kiln WP-4530)")
         }
