@@ -820,9 +820,12 @@ mod case_scratch;
 /// project the in-place rename that Slip plans.
 #[test]
 fn wp323_member_owner_in_place_is_outside_the_paste_query() {
+    use kiln_driver::{
+        MemberDeclaratorForm, RequalReason, RequalSession, respell_member_declarator_admissible,
+        respell_out_of_line_in_place,
+    };
     use slip_kiln::kiln::ast::written_refs::RefRole;
     use slip_kiln::kiln::ast::{NewNs, NsCounterfactual, NsRef};
-    use slip_kiln::kiln::requal::{RequalReason, RequalSession, respell_out_of_line_in_place};
 
     let src = "using StringRef = int;
 namespace legacy { struct X { StringRef get(); }; }
@@ -864,6 +867,18 @@ StringRef X::get() { return 7; }
         let places = [(owner, owner_at)];
         assert_eq!(
             RequalSession::with_placements(ast, sm, pp, &cf, &places).unwrap_err(),
+            RequalReason::NoEvidence,
+        );
+        let unplaced = RequalSession::new(ast, sm, pp, &cf);
+        assert_eq!(
+            respell_member_declarator_admissible(
+                &unplaced,
+                member,
+                0,
+                destination,
+                MemberDeclaratorForm::Unrooted,
+            )
+            .unwrap_err(),
             RequalReason::NoEvidence,
         );
     });
