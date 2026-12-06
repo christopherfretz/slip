@@ -552,7 +552,10 @@ fn process_row(
             }
             KilnRouteKind::AdlNamespace { ns } => {
                 let f =
-                    resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, route.found)?;
+                    resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, route.found)
+                        .map_err(|cause| {
+                        format!("lookup_unknown: {cause} (`spec/migrate.md` §2.2, kind 7)")
+                    })?;
                 let set = row.adl.ok_or_else(|| {
                     format!(
                         "lookup_unknown: {} has an AdlNamespace route with no ADL set \
@@ -603,7 +606,10 @@ fn process_row(
                     return Ok(());
                 }
                 let f =
-                    resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, route.found)?;
+                    resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, route.found)
+                        .map_err(|cause| {
+                        format!("lookup_unknown: {cause} (`spec/migrate.md` §2.2, kind 7)")
+                    })?;
                 let passes_bold = scope_passes_bold_test(ast, ns_cache, rule, scope);
                 if eff_udir.is_none() && f == UnitRef::Fixed && passes_bold {
                     // MR2: bold test must never pass for a `found` under `--from` without a
@@ -1033,8 +1039,7 @@ fn resolve_found(
     let decl = if is_using_shadow(ast, found) {
         ast.shadow_using(found).ok_or_else(|| {
             format!(
-                "lookup_unknown: using-shadow {} has no using-declaration in Kiln \
-                 (`spec/migrate.md` §2.2, kind 7)",
+                "using-shadow {} has no using-declaration in Kiln",
                 slip_digest::display_name(ast, found),
             )
         })?
@@ -1044,8 +1049,7 @@ fn resolve_found(
     match resolve_decl_unit(ast, sm, keys, ns_cache, file_cache, params, ties, decl) {
         ResolvedUnit::Ref(u) => Ok(u),
         ResolvedUnit::Text | ResolvedUnit::ContentKeyed(_) => Err(format!(
-            "lookup_unknown: found declaration {} is held by no keyed or keyless unit \
-             (`spec/migrate.md` §2.2, kind 7)",
+            "found declaration {} is held by no keyed or keyless unit",
             slip_digest::display_name(ast, decl),
         )),
     }
@@ -1486,8 +1490,10 @@ mod tests {
             },
         )
         .expect_err("shadow without its introducer must refuse");
-        assert!(err.starts_with("ordinary_lookup_unknown: None:"), "{err}");
-        assert!(err.contains("has no using-declaration in Kiln"), "{err}");
+        assert_eq!(
+            err,
+            "ordinary_lookup_unknown: None: using-shadow legacy::f has no using-declaration in Kiln"
+        );
     }
 
     /// WP-234 MR2: even when `scope` passes `scope_passes_bold_test` (e.g. rule

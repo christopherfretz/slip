@@ -711,8 +711,10 @@ re-declarations; the fields are WP-192's):
   none, no fact is written and nothing reads the reach;
 - the `directives` fact (kind 21) **must** carry `reached_unkeyed`, set
   when any unit reached through the directive has no unit key, and
-  `before_unkeyed`, set when a member of the nominated namespace declared
-  before the directive has none (the bounded sample lists keys only).
+  `before_unkeyed`, set when a direct member of the nominated namespace
+  declared before the directive has none. `before_nested_unkeyed` records
+  the corresponding fact for earlier members strictly below the nominee.
+  The bounded samples list keys only.
 
 The fold sets a flag when any observer does, and reads a set flag as
 "reaches a stayer": a keyless unit's root is pinned, and nothing respells a
@@ -725,15 +727,19 @@ keyless name. `09` §7:
   as a stayer's view of the nominated namespace declared before the
   directive; either one rules out retargeting, so the old directive is
   kept, and paired when some reached unit moves. Neither makes the
-  movers' view declared before the directive. WP-319 refuses a namespace-scope directive
-  that reaches only movers and has no independent evidence of a prior
-  stayer view in either of two cases. A pair would depend on the
-  corpus-wide existence of a nested stayer, or the observer reaches a
-  nested mover and its record has no prior direct member. The per-file
-  directive decision is `refuse_visibility` (code 3), with the reached
-  moving units as subjects. P0 records `directive_visibility_unknown`
-  at the directive's token and pins those units. An exact-site opening
-  census from Kiln would let U1 choose the spelling.
+  movers' view declared before the directive. WP-320 also accepts an
+  earlier nested stayer from that observer's nested-member sample, or its
+  `before_nested_unkeyed` flag, as evidence of the old view. Kiln's
+  declarations and translation-unit order supply the sample. For a
+  namespace-scope directive reaching only movers, WP-319's two refusal
+  cases require this evidence in the observer that needs it. A pair may
+  depend on the existence of a nested stayer, or a nested mover may be
+  reached without any recorded prior direct member. The nested sample has
+  its own eight-key cap. A truncated sample without a recorded stayer
+  supplies no opening witness and fails closed. The per-file decision is
+  `refuse_visibility` (code 3), with the reached moving units as subjects.
+  P0 records `directive_visibility_unknown` at the directive and pins
+  those units.
 
 Decided from the reached keys alone, U3 is wrong in three shapes, each with
 a `_dep` variant where a dependency declares `acme::in::rf` and the post
@@ -1315,27 +1321,32 @@ Owned `using namespace` directives nominating a namespace under `from` (`09`
 §3.3, §7 U1). A directive written inside `extern "C"`, `extern "C++"`, or
 `export` belongs to its enclosing namespace or block scope (walking
 transparently through `LinkageSpec` and `Export` declarations; WA2).
-`before_sample` and `before_unkeyed` scan direct members of the nominated
-namespace declared before the directive (excluding nested namespaces,
-conservative under R5; N3). `reached_unkeyed` and `before_unkeyed` are set by
-reach as specified in §2.2 ("Aliases and directives that reach a keyless unit";
-WA3).
+`before_sample` and `before_unkeyed` scan direct members declared before
+the directive. WP-320 separately samples earlier members strictly below
+the nominated namespace. Each sample contains the first eight distinct
+keys in Kiln's translation-unit order, encoded in ascending key order.
+The separate samples preserve the existing direct mover evidence. The
+unkeyed flags cover earlier declarations outside the bounded key samples
+as specified in §2.2.
 
 ```
-DirectivesFact := entries: list<DirectiveEntry>  non-empty; strictly ascending by (file_offset, unit_pos)
+DirectivesFact := entries: list<DirectiveEntry>,  non-empty; strictly ascending by (file_offset, unit_pos)
+                  before_nested: DirectiveBeforeNested[entries.len()]  one per entry in order
 DirectiveEntry := file_offset: uv, unit_pos: uv, scope: DirectiveScope,
                   nominated: list<bytes>, reached: list<digest>,
                   reached_unkeyed: bool,
                   before_sample: list<digest> (<= 8), has_more_before: bool,
                   before_unkeyed: bool
+DirectiveBeforeNested := before_nested_sample: list<digest> (<= 8),
+                         has_more_before_nested: bool, before_nested_unkeyed: bool
 DirectiveScope := namespace(list<bytes>) = 1 | block(end_unit_pos: uv >= unit_pos) = 2
 ```
 
-`has_more_before == 1` requires `before_sample.len() == 8`.
+Each `has_more` flag requires its sample to hold eight keys.
 
-*Version rule (WP-192 fix round 1).* `reached_unkeyed` and `before_unkeyed`
-are added inside `FACT_BLOB_FORMAT` 1 without bumping the format number
-(WP-192 is unreleased; blobs written without these fields fail closed on decode).
+*Version rule (WP-192 fix round 1, WP-320).* This unreleased fact uses
+`FACT_BLOB_FORMAT` 1. The earlier unkeyed flags and the nested-member
+trailer are required. A blob without either fails to decode.
 
 #### Kind 22 — `directive_table` (`FACT_KIND_DIRECTIVE_TABLE`)
 
