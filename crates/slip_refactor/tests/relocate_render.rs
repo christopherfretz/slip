@@ -13182,6 +13182,9 @@ mod du1;
 #[path = "wp245_du1/cases.rs"]
 mod wp245_du1;
 
+#[path = "wp321_operator_ties/cases.rs"]
+mod wp321_operator_ties;
+
 #[path = "wp323_member_declarators/cases.rs"]
 mod wp323_member_declarators;
 

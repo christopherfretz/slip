@@ -352,7 +352,8 @@ fn collect_ordinary_definition(
     row: &WrittenRef,
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
 ) -> Result<(), String> {
-    if row.role != RefRole::Expr || row.qualifier != RefQualifier::NONE {
+    if !matches!(row.role, RefRole::Expr | RefRole::Operator) || row.qualifier != RefQualifier::NONE
+    {
         return Ok(());
     }
     let Some(found) = refs.found_at_definition(id).filter(|set| set.how == RefLookup::Unqualified)
@@ -391,15 +392,29 @@ fn collect_ordinary_definition(
     }
     let (file, site) = resolve_site(sm, main_file, file_cache, row.range.lo)
         .map_err(|_| refuses("definition lookup has no file location"))?;
-    let unit = |resolved| match resolved {
-        ResolvedUnit::Ref(unit) => Ok(unit),
-        _ => Err(refuses("definition lookup endpoint has no canonical namespace unit")),
-    };
     let holder_units = holders
         .iter()
         .map(|&decl| {
             let holder = holder_of(ast, keys, params, Some(decl));
-            unit(resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, &holder))
+            match resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, &holder) {
+                ResolvedUnit::Ref(unit) => Ok(unit),
+                ResolvedUnit::Text
+                    if row.role == RefRole::Operator
+                        && row.range.lo.is_valid()
+                        && unnamed_namespace_prototype_parameter(ast, ns_cache, decl) =>
+                {
+                    // Kiln records this prototype parameter with its parse context;
+                    // no function adopts it. Hold the member span containing the
+                    // use through the same unkeyed-site pin as kind 7.
+                    ties.unkeyed_at.push((
+                        row.range.lo,
+                        "<operator>".to_owned(),
+                        "ordinary operator lookup in an unowned function prototype".to_owned(),
+                    ));
+                    Ok(UnitRef::Pinned)
+                }
+                _ => Err(refuses("definition lookup endpoint has no canonical namespace unit")),
+            }
         })
         .collect::<Result<Vec<_>, _>>()?;
     for candidate in candidates {
@@ -418,6 +433,20 @@ fn collect_ordinary_definition(
         }
     }
     Ok(())
+}
+
+fn unnamed_namespace_prototype_parameter(
+    ast: &Ast,
+    ns_cache: &mut NsCache<'_>,
+    decl: DeclId,
+) -> bool {
+    let node = ast.decls.get(decl);
+    node.kind() == DeclKind::ParmVar
+        && node.name().is_empty()
+        && !super::is_synthetic_or_invalid(ast, decl)
+        && node.ctx().is_some_and(|ctx| {
+            ast.decls.get(ctx).kind() == DeclKind::Namespace && ns_cache.under_from(ast, ctx)
+        })
 }
 
 #[allow(
@@ -1426,21 +1455,26 @@ mod tests {
     fn wp319_definition_time_routes_require_a_record() {
         use slip_kiln::kiln::ast::written_refs::{FoundDecl, REF_DEPENDENT};
 
-        let err = run_hand_built_entry(
-            RefRole::Expr,
-            RefLookup::Unqualified,
-            REF_DEPENDENT,
-            |_, refs, _, function, id| {
-                let found = FoundDecl { decl: function, found: function };
-                let set = refs.intern_found(&[found], RefLookup::Unqualified, 0);
-                refs.set_found(id, set);
-            },
-        )
-        .expect_err("missing Ordinary route must refuse");
-        assert_eq!(
-            err,
-            "ordinary_lookup_unknown: None: definition candidate has no ordinary route record"
-        );
+        // Spec §2.2 kind 35 and WP-321: calls and operators require the same
+        // definition-time route evidence.
+        for role in [RefRole::Expr, RefRole::Operator] {
+            let err = run_hand_built_entry(
+                role,
+                RefLookup::Unqualified,
+                REF_DEPENDENT,
+                |_, refs, _, function, id| {
+                    let found = FoundDecl { decl: function, found: function };
+                    let set = refs.intern_found(&[found], RefLookup::Unqualified, 0);
+                    refs.set_found(id, set);
+                },
+            )
+            .expect_err("missing Ordinary route must refuse");
+            assert_eq!(
+                err,
+                "ordinary_lookup_unknown: None: definition candidate has no ordinary route record",
+                "{role:?}"
+            );
+        }
     }
 
     #[test]

@@ -1,0 +1,286 @@
+//! `spec/migrate.md` §2.2 kind 35 and §4.3: preserve the ordinary
+//! definition-time lookup Kiln records for dependent operators.
+
+use super::{BlockRefusalKind, Done, StayReason, case_exits, converge, engine, one, verify_target};
+
+fn assert_verified_edit(done: &Done, main: &str) {
+    let e = engine(done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    assert_eq!(case_exits(done, &[main]), (Some(0), Some(0)), "{}", done.summary());
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// The observer leaves isEqual uninstantiated. An external client's
+/// instantiation still needs the operator from the retained definition set.
+#[test]
+fn wp321_staying_holder_keeps_its_operator_for_an_external_client() {
+    let files = [
+        (
+            "h.h",
+            "#pragma once
+namespace legacy {
+template<class T> struct Ref {
+    const T *p;
+    bool equals(Ref o) const { return p == o.p; }
+};
+template<class T> inline bool operator==(Ref<T> a, Ref<T> b) { return a.equals(b); }
+template<class T> struct Info;
+template<class T> struct Info<Ref<T>> {
+    static bool isEqual(Ref<T> a, Ref<T> b) { return a == b; }
+};
+inline int unrelated() { return 0; }
+}
+",
+        ),
+        ("m.cpp", "#include \"h.h\"\nint main() { return legacy::unrelated(); }\n"),
+        (
+            "client.cpp",
+            "#include \"h.h\"\nint main() { int x = 0; legacy::Ref<int> r{&x};\n  return legacy::Info<legacy::Ref<int>>::isEqual(r, r) ? 0 : 1; }\n",
+        ),
+    ];
+    let done =
+        converge("wp321_arrayref", &files, &one("m.cpp"), "stay legacy::Ref\nstay legacy::Info");
+    assert_eq!(done.reasons("legacy::operator=="), [StayReason::S6Pin], "{}", done.summary());
+    assert!(!done.stays("legacy::unrelated()"), "{}", done.summary());
+    assert_verified_edit(&done, "client.cpp");
+}
+
+#[test]
+fn wp321_staying_operator_keeps_its_dependent_caller() {
+    let files = [
+        (
+            "h.h",
+            "#pragma once
+namespace legacy {
+struct Pinned { int v; };
+inline bool operator==(Pinned a, Pinned b) { return a.v == b.v; }
+template<class T> inline bool differ(T a, T b) { return !(a == b); }
+inline int unrelated() { return 0; }
+}
+",
+        ),
+        (
+            "m.cpp",
+            "#include \"h.h\"\nint main() { legacy::Pinned a{1}, b{1};\n  return legacy::differ(a, b) ? 1 : legacy::unrelated(); }\n",
+        ),
+    ];
+    let done = converge(
+        "wp321_operator_pins_caller",
+        &files,
+        &one("m.cpp"),
+        "stay legacy::Pinned\nstay legacy::operator==",
+    );
+    assert_eq!(done.reasons("legacy::differ"), [StayReason::S6Pin], "{}", done.summary());
+    assert_verified_edit(&done, "m.cpp");
+}
+
+/// A candidate can be needed by the pattern even when the observed
+/// instantiation selects a built-in operator.
+#[test]
+fn wp321_builtin_instance_keeps_the_patterns_non_member_candidate() {
+    let files = [
+        (
+            "h.h",
+            "#pragma once
+namespace legacy {
+struct Moving { int v; };
+inline bool operator!=(Moving a, Moving b) { return a.v != b.v; }
+struct Other { int v; };
+inline bool operator!=(Other a, Other b) { return a.v != b.v; }
+struct Stays {
+    template<class T> bool narrows(long long v) const { return static_cast<T>(v) != v; }
+};
+inline int unrelated() { return 0; }
+}
+",
+        ),
+        (
+            "m.cpp",
+            "#include \"h.h\"\nint main() { legacy::Stays s; legacy::Moving a{1}, b{1};\n  return s.narrows<int>(5) || (a != b) ? 1 : legacy::unrelated(); }\n",
+        ),
+    ];
+    let done = converge("wp321_builtin_instance", &files, &one("m.cpp"), "stay legacy::Stays");
+    for candidate in [
+        "legacy::operator!=(legacy::Moving, legacy::Moving)",
+        "legacy::operator!=(legacy::Other, legacy::Other)",
+    ] {
+        assert_eq!(done.reasons(candidate), [StayReason::S6Pin], "{}", done.summary());
+    }
+    assert_verified_edit(&done, "m.cpp");
+}
+
+#[test]
+fn wp321_member_only_operator_does_not_pin_its_holder() {
+    let source = "
+namespace legacy {
+struct Seq { int operator[](int) const { return 7; } };
+template<class T> int first(T t) { return t[0]; }
+}
+int main() { return legacy::first(legacy::Seq{}) - 7; }
+";
+    let done =
+        converge("wp321_member_only", &[("m.cpp", source)], &one("m.cpp"), "stay legacy::Seq");
+    assert!(done.stays("legacy::Seq"), "{}", done.summary());
+    assert!(!done.stays("legacy::first"), "{}", done.summary());
+    assert_verified_edit(&done, "m.cpp");
+}
+
+#[test]
+fn wp321_adl_only_operator_does_not_create_an_ordinary_tie() {
+    let source = "
+namespace legacy {
+namespace arg {
+struct Num { int n; };
+inline int operator+(Num a, Num b) { return a.n + b.n; }
+}
+template<class T> int sum(T a, T b) { return a + b; }
+}
+int main() { return legacy::sum(legacy::arg::Num{3}, legacy::arg::Num{4}) - 7; }
+";
+    let done = converge(
+        "wp321_adl_only",
+        &[("m.cpp", source)],
+        &one("m.cpp"),
+        "stay legacy::arg::Num\nstay legacy::arg::operator+",
+    );
+    assert!(!done.stays("legacy::sum"), "{}", done.summary());
+    assert_verified_edit(&done, "m.cpp");
+}
+
+#[test]
+fn wp321_non_dependent_operator_does_not_create_a_definition_tie() {
+    let source = "
+namespace legacy {
+struct Num { int n; };
+inline int operator+(Num a, Num b) { return a.n + b.n; }
+template<class T> int sum(T) { return Num{3} + Num{4}; }
+}
+int main() { return legacy::sum(0) - 7; }
+";
+    let done = converge(
+        "wp321_nondependent",
+        &[("m.cpp", source)],
+        &one("m.cpp"),
+        "stay legacy::Num\nstay legacy::operator+",
+    );
+    assert!(!done.stays("legacy::sum"), "{}", done.summary());
+    assert_verified_edit(&done, "m.cpp");
+}
+
+#[test]
+fn wp321_range_begin_and_end_keep_their_adl_routes() {
+    let source = "
+namespace legacy {
+namespace arg {
+struct Values { int values[2]; };
+inline int *begin(Values &x) { return x.values; }
+inline int *end(Values &x) { return x.values + 2; }
+}
+template<class T> int sum(T &values) {
+    int total = 0;
+    for (int n : values) total += n;
+    return total;
+}
+}
+int main() {
+    legacy::arg::Values values{{3, 4}};
+    return legacy::sum(values) - 7;
+}
+";
+    let done = converge(
+        "wp321_range_adl",
+        &[("m.cpp", source)],
+        &one("m.cpp"),
+        "stay legacy::arg::Values\nstay legacy::arg::begin\nstay legacy::arg::end",
+    );
+    assert!(!done.stays("legacy::sum"), "{}", done.summary());
+    assert_verified_edit(&done, "m.cpp");
+}
+
+#[test]
+fn wp321_decltype_template_argument_keeps_its_operator() {
+    let files = [
+        (
+            "h.h",
+            "#pragma once
+namespace legacy {
+struct Num { int n; };
+inline int operator+(Num a, Num b) { return a.n + b.n; }
+template<class T> struct Identity { using Type = T; };
+template<class T> using Sum = Identity<decltype(T{} + T{})>;
+inline int unrelated() { return 0; }
+}
+",
+        ),
+        ("m.cpp", "#include \"h.h\"\nint main() { return legacy::unrelated(); }\n"),
+        (
+            "client.cpp",
+            "#include \"h.h\"\nint main() { legacy::Sum<legacy::Num>::Type n = 0; return n; }\n",
+        ),
+    ];
+    // The external client names Sum and Num directly. Its operator is needed
+    // through the retained alias's uninstantiated definition.
+    let done =
+        converge("wp321_decltype_arg", &files, &one("m.cpp"), "stay legacy::Sum\nstay legacy::Num");
+    assert_eq!(done.reasons("legacy::operator+"), [StayReason::S6Pin], "{}", done.summary());
+    assert!(!done.stays("legacy::Identity"), "{}", done.summary());
+    assert_verified_edit(&done, "client.cpp");
+}
+
+#[test]
+fn wp321_rewritten_not_equal_keeps_its_equality_candidate() {
+    let source = "
+namespace legacy {
+struct Num { int n; };
+inline bool operator==(Num a, Num b) { return a.n == b.n; }
+template<class T> bool differ(T a, T b) { return a != b; }
+inline int unrelated() { return 0; }
+}
+
+int main() {
+    legacy::Num a{1};
+    return legacy::differ(a, a) ? 1 : legacy::unrelated();
+}
+";
+    let done = converge(
+        "wp321_rewritten_equality",
+        &[("m.cpp", source)],
+        &one("m.cpp"),
+        "stay legacy::Num\nstay legacy::operator==",
+    );
+    assert_eq!(done.reasons("legacy::differ"), [StayReason::S6Pin], "{}", done.summary());
+    assert_verified_edit(&done, "m.cpp");
+}
+
+/// Kiln records the unnamed prototype parameter and its namespace context.
+/// Keep its writing span and its ordinary candidate until Kiln supplies its owner.
+#[test]
+fn wp321_unowned_prototype_parameter_keeps_its_span_and_operator() {
+    let files = [
+        (
+            "h.h",
+            "#pragma once
+namespace helper { template<class T> T value(); }
+namespace legacy { struct Num {}; constexpr int operator*(Num) { return 5; } }
+namespace legacy {
+template<class T, class Pred = bool (*)(const decltype(*::helper::value<T>()) &)>
+bool has() { return true; }
+}
+namespace legacy { inline int unrelated() { return 0; } }
+",
+        ),
+        ("m.cpp", "#include \"h.h\"\nint main() { return legacy::unrelated(); }\n"),
+        (
+            "client.cpp",
+            "#include \"h.h\"\nint main() { return legacy::has<legacy::Num>() ? 0 : 1; }\n",
+        ),
+    ];
+    let done = converge("wp321_prototype_holder", &files, &one("m.cpp"), "stay legacy::Num");
+    assert!(done.refused(0, "h.h", BlockRefusalKind::UnkeyedUnit), "{}", done.summary());
+    assert!(done.stays("legacy::has"), "{}", done.summary());
+    assert_eq!(done.reasons("legacy::operator*"), [StayReason::S6Pin], "{}", done.summary());
+    assert!(!done.stays("legacy::unrelated()"), "{}", done.summary());
+    assert_verified_edit(&done, "client.cpp");
+}

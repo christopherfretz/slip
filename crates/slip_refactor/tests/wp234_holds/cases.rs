@@ -124,74 +124,6 @@ fn run_full(
     done
 }
 
-/// Runs converge + render + clang++-19 compile/link/run (`link_run`) AND, under
-/// `relocate_render_verify`, asserts directly via `verify_cli::try_verify` that `slip verify`
-/// rejects with the exact expected sorted signature lines (WP-234 F3: removes stale `p1` pins
-/// for `v1b` and `v9` while pinning the exact `changed` status verify produces).
-fn run_full_expect_verify_rejected(
-    tag: &str,
-    files: &[(&str, &str)],
-    obs: &[(&str, &[&str])],
-    mains: &[&str],
-    policy: &str,
-    expected_lines: &[&str],
-) -> Done {
-    let done = converge(tag, files, obs, policy);
-    let root = done.fx.tree.root();
-    let (pre_dir, post_dir) = (root.join("zz_pre"), root.join("zz_post"));
-    let mut posts = Vec::new();
-    for (rel, pre, marks) in &done.fx.sources {
-        let post = render(&done, rel, pre, marks);
-        for (d, text) in [(&pre_dir, pre.as_str()), (&post_dir, post.as_str())] {
-            std::fs::create_dir_all(d.join(rel).parent().unwrap()).unwrap();
-            std::fs::write(d.join(rel), text).unwrap();
-        }
-        posts.push(format!("--- {rel}\n{post}"));
-    }
-    let cc = oracle::oracle();
-    for &(main, args) in obs {
-        let (ok, diag) = clang(cc, &pre_dir, main, args);
-        assert!(ok, "{tag}: pre image of {main} failed to compile:\n{diag}");
-        let (ok, diag) = clang(cc, &post_dir, main, args);
-        assert!(ok, "{tag}: post image of {main} failed to compile:\n{diag}\n{}", posts.join("\n"));
-    }
-    link_run(tag, &done, mains);
-    if verify_target() {
-        let kept = stayer_unit_ids(&done.out.stay_set, root, &pre_dir);
-        let stays = policy_stays(policy);
-        let img = verify_cli::Image {
-            pre: &pre_dir,
-            post: &post_dir,
-            observers: obs,
-            declared: "relocate legacy => :: acme\n",
-            kept_keys: &kept,
-            stays: &stays,
-            std: "c++20",
-        };
-        let work = root.join("zz_verify");
-        let outcome = verify_cli::try_verify(&verify_cli::slip_bin(), &work, &img)
-            .unwrap_or_else(|e| panic!("{tag}: try_verify failed: {e}"));
-        let mut exp: Vec<String> = expected_lines.iter().map(|s| (*s).to_owned()).collect();
-        exp.sort();
-        match outcome {
-            verify_cli::Outcome::Rejected(r) => {
-                assert_eq!(
-                    r.lines,
-                    exp,
-                    "{tag}: verify rejection signature mismatch\n{}\n{}",
-                    r.text,
-                    done.summary()
-                );
-            }
-            other => panic!(
-                "{tag}: expected verify Rejected({exp:?}), got {other:?}\n{}",
-                done.summary()
-            ),
-        }
-    }
-    done
-}
-
 /// Like [`run_full`], with a custom `from => to` migration rule.
 fn run_full_rule(
     tag: &str,
@@ -896,11 +828,10 @@ fn adl_hold_r22_ownerless_closure() {
 // Part 2: Design 227r `cxx/` variants (v1b … v15, kd1)
 // ===================================================================================
 
-/// `v1b` (PERINST; kills mutant 10; WP-234 F3): `bits` is only instantiated with `unsigned`
-/// (built-in `&` -> no hold on `bits`). Staying `legacy::bits` MUST NOT hold
-/// `using detail::operator&;` or `F` — both move cleanly to `acme`! Because `slip_digest`
-/// digests the pattern's definition-context found set, `slip verify` reports `changed` on the
-/// template pattern `legacy::bits` (asserted directly here, not in `relocate_render.p1`).
+/// `v1b` (PERINST; kills mutant 10; WP-234 F3, WP-321 kind 35): the built-in
+/// `bits<unsigned>` has no kind-7 selection. The held pattern still keeps the
+/// using-declaration through S6, which in turn holds the enum through the
+/// unchanged kind-7 row for the separate call in `main`.
 #[test]
 fn adl_hold_v1b_perinst_builtin_only() {
     let x = "namespace legacy {\nnamespace detail {\ntemplate <class E> constexpr E operator&(E a, E b) { return E(unsigned(a) & unsigned(b)); }\n}\n\
@@ -909,17 +840,12 @@ fn adl_hold_v1b_perinst_builtin_only() {
              template <class T> constexpr T bits(T a, T b) { return a & b; }\n\
              int moved_fn() { return 0; }\n}\n";
     let m = "#include \"x.h\"\nint main() { return ($(legacy::bits)(1u, 3u) == 1u ? 0 : 1) + int(unsigned($(legacy::fx|~x.h:fx =:legacy::fx) & $(legacy::fy|~x.h:fy =:legacy::fy))) - 1 + $(legacy::moved_fn)(); }\n";
-    let r = run_full_expect_verify_rejected(
+    let r = run_full(
         "adl_hold_v1b",
         &[("x.h", x), ("m.cpp", m)],
         &one("m.cpp"),
         &["m.cpp"],
         "stay legacy::bits\n",
-        &[
-            "finding changed 1 template <class> type-parameter-0-0 legacy::bits(type-parameter-0-0, type-parameter-0-0)",
-            "observers mismatch=1",
-            "verdict not_verified",
-        ],
     );
     assert_hold_golden(
         "adl_hold_v1b",
@@ -927,12 +853,9 @@ fn adl_hold_v1b_perinst_builtin_only() {
         &["m.cpp h_op holder=none routes=[adl_ns(legacy::operator&, [legacy::F])]"],
     );
     assert!(stays_either(&r, "legacy::bits"), "{}", r.summary());
-    assert!(
-        !stays_either(&r, "legacy::operator&"),
-        "PERINST: using-decl must NOT be held by builtin bits<unsigned>:\n{}",
-        r.summary()
-    );
-    assert!(!stays_either(&r, "legacy::F"), "PERINST: F must move:\n{}", r.summary());
+    assert_eq!(r.reasons("legacy::operator&"), [StayReason::S6Pin], "{}", r.summary());
+    assert_eq!(r.reasons("legacy::F"), [StayReason::S4Adl], "{}", r.summary());
+    assert!(!r.stays("legacy::moved_fn"), "{}", r.summary());
     assert_nm_post("adl_hold_v1b", &r, &["m.cpp"], &["acme::moved_fn()"]);
 }
 
@@ -1209,32 +1132,24 @@ fn adl_hold_v8_hidden_friend_no_row() {
     assert!(stays_either(&r, "legacy::Q") && !stays_either(&r, "legacy::K"), "{}", r.summary());
 }
 
-/// `v9` (PERINST; WP-234 F3): uninstantiated template produces 0 hold rows; `slip verify`
-/// reports `changed` on the staying template pattern `legacy::never` (asserted directly here,
-/// not in `relocate_render.p1`).
+/// `v9` (PERINST; WP-234 F3, WP-321 kind 35): the uninstantiated template
+/// produces no kind-7 row. The held template keeps its using-declaration
+/// through the kind-35 definition-time pair.
 #[test]
 fn adl_hold_v9_uninstantiated_no_row() {
     let x = "namespace ext { struct E {}; namespace ops { constexpr int operator|(E, E) { return 0; } } }\n\
              namespace legacy {\nusing ::ext::ops::operator|;\ntemplate <class T> int never(T a) { return a | a; }\nstruct K { int v; };\n}\n";
     let m = "#include \"x.h\"\nint main() { return $(legacy::K){}.v; }\n";
-    let r = run_full_expect_verify_rejected(
+    let r = run_full(
         "adl_hold_v9",
         &[("x.h", x), ("m.cpp", m)],
         &one("m.cpp"),
         &["m.cpp"],
         "stay legacy::never\n",
-        &[
-            "finding changed 1 template <class> int legacy::never(type-parameter-0-0)",
-            "observers mismatch=1",
-            "verdict not_verified",
-        ],
     );
     assert_hold_golden("adl_hold_v9", &r, &[]);
-    assert!(
-        !stays_either(&r, "legacy::operator|") && !stays_either(&r, "legacy::K"),
-        "{}",
-        r.summary()
-    );
+    assert_eq!(r.reasons("legacy::operator|"), [StayReason::S6Pin], "{}", r.summary());
+    assert!(!r.stays("legacy::K"), "{}", r.summary());
 }
 
 /// `v10` (UDIR): file-scope `using namespace legacy;` (`fixed` directive) + `fixed` holder

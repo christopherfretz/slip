@@ -1006,10 +1006,11 @@ The ordinary type and value routes supplied by WP-4536 stay with P0's written-na
 
 #### Kind 35 — `ordinary_lookup` (`FACT_KIND_ORDINARY_LOOKUP`, WP-316)
 
-For a dependent unqualified id-expression, Kiln's
+For a dependent unqualified id-expression or operator, Kiln's
 `found_at_definition` records the declarations visible to ordinary lookup
-at the pattern site. `pattern_ord_routes` identifies the route that found
-each declaration. For every non-member function with a direct ordinary
+at the pattern site, including candidates for rewritten operators
+(WP-321). `pattern_ord_routes` identifies the route that found each
+declaration. For every non-member function with a direct ordinary
 route in a namespace under `from`, the extract writes one pair of
 canonical namespace units, holder and candidate. A direct route has
 the same found declaration and no using-directive path. When it finds a
@@ -1024,7 +1025,11 @@ The payload uses `LookupHoldsFact` with class `h_dep`, a holder and exactly
 one `ord_ns` route per row. Rows are separate requirements, so every
 recorded pair must stay on one side. An unavailable route record or
 canonical endpoint for an applicable candidate fails closed as
-`ordinary_lookup_unknown`. The extract reads Kiln's facts without
+`ordinary_lookup_unknown`. For an operator held by an unnamed prototype
+parameter recorded in a namespace under `from` with no canonical holder,
+the existing unkeyed-site rule protects the member span and the pair's
+holder is pinned (WP-321, Kiln workaround 119).
+The extract reads Kiln's facts without
 performing lookup or comparing names. The fold checks the units and
 enforces the pairs in S6 (§4.3).
 
