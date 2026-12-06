@@ -1,4 +1,7 @@
-use super::{case_exits, converge, engine, engine_text, one, verify_cli, verify_target};
+use super::{
+    BlockDisposition, Done, case_exits, clang_image_exit, converge, engine, engine_text,
+    link_pair_dirs, one, pair_verify, test_root, verify_cli, verify_target,
+};
 
 const HEADER: &str = "using StringRef = int;
 namespace legacy { inline int stays() { return 0; } }
@@ -143,13 +146,57 @@ int main() { return vfs::f().v - 7 + vfs::g() + z() + stays(); }
     );
 }
 
+/// WP-328: the exact-site proof must prevent the rooted template-id glue.
+/// The hand-written image exercises the verifier even after rendering is fixed.
+#[test]
+fn wp328_verify_does_not_accept_a_glued_retained_declarator() {
+    const TAG: &str = "wp328_glued_retained_declarator";
+    const POLICY: &str = "stay legacy::vfs::f";
+    let subject = "template<class T> struct Box { T v; };
+namespace legacy { namespace vfs { Box<int> f(); } }
+namespace legacy { struct Z { int v = 0; }; }
+using namespace legacy;
+Box<int> vfs::f() { return {7}; }
+int main() { return vfs::f().v - 7 + Z{}.v; }
+";
+    let image = "template<class T> struct Box { T v; };
+namespace legacy { namespace vfs { Box<int> f(); } }
+namespace acme { struct Z { int v = 0; }; }
+using namespace legacy;
+using namespace ::acme;
+Box<int> ::legacy::vfs::f() { return {7}; }
+int main() { return legacy::vfs::f().v - 7 + Z{}.v; }
+";
+    let root = test_root(TAG);
+    let obs = one("m.cpp");
+    let pair: super::LinkPair<'_> = (TAG, &[("m.cpp", subject)], &[("m.cpp", image)], &["m.cpp"]);
+    let (pre, post) = link_pair_dirs(&root, &pair);
+    assert_eq!(clang_image_exit(&pre, &root.join("pre_objects"), &obs), Some(0));
+    assert_eq!(clang_image_exit(&post, &root.join("post_objects"), &obs), None);
+    if verify_target() {
+        let outcome = pair_verify(&root, TAG, pair.3, POLICY);
+        let Some(verify_cli::Outcome::Rejected(rejection)) = outcome else {
+            panic!("expected the verifier to reject the glued declarator: {outcome:?}");
+        };
+        assert!(
+            rejection.lines.iter().any(|line| line == "observers not_parsed=1"),
+            "{:?}",
+            rejection.lines,
+        );
+        assert_eq!(rejection.lines.last().map(String::as_str), Some("verdict not_verified"));
+    }
+    let fixed = image.replacen("Box<int> ::legacy::vfs", "Box<int> legacy::vfs", 1);
+    std::fs::write(post.join("m.cpp"), fixed).unwrap();
+    assert_eq!(clang_image_exit(&post, &root.join("correct_objects"), &obs), Some(0));
+}
+
 fn assert_retained_declarators(
     tag: &str,
     body: &str,
     policy: &str,
     spellings: &[&str],
     clang_ok: bool,
-) {
+) -> Done {
     let source = format!("{HEADER}{body}");
     let done = converge(tag, &[("m.cpp", &source)], &one("m.cpp"), policy);
     let run = engine(&done);
@@ -177,16 +224,14 @@ fn assert_retained_declarators(
             assert_eq!(rejection.lines.last().map(String::as_str), Some("verdict not_verified"));
         }
     }
+    done
 }
 
-/// WP-4694 will replace the glue cases with certified declarator forms.
+/// These cases wrap an opening. Kiln WP-4710 owns that retained projection.
 #[test]
 fn wp323_retained_declarator_boundaries() {
     const FUNCTIONS: &str = "stay legacy::stays\nstay legacy::vfs::f";
     const VARIABLES: &str = "stay legacy::stays\nstay legacy::vfs::v\nstay legacy::vfs::w";
-    const POINT: &str =
-        "namespace legacy { struct Z { int v = 0; }; namespace vfs { struct X { int v = 7; };";
-    const DIRECTIVE: &str = "using namespace legacy;\nint z() { return Z{}.v; }";
     for (tag, types, declarations, definitions, main, policy, spellings, ok) in [
         (
             "wp323_retained_template_id_type",
@@ -249,10 +294,153 @@ fn wp323_retained_declarator_boundaries() {
             true,
         ),
     ] {
-        let body = format!(
-            "{types}\n{POINT} {declarations} }} }}\n{DIRECTIVE}\n{definitions}\nint main() {{ {main} }}\n"
-        );
+        let body = retained_declarator_body(types, declarations, definitions, main);
         assert_retained_declarators(tag, &body, policy, spellings, ok);
+    }
+}
+
+fn retained_declarator_body(
+    types: &str,
+    declarations: &str,
+    definitions: &str,
+    main: &str,
+) -> String {
+    format!(
+        "{types}\nnamespace legacy {{ struct Z {{ int v = 0; }}; namespace vfs {{ struct X {{ int v = 7; }}; {declarations} }} }}\n\
+         using namespace legacy;\nint z() {{ return Z{{}}.v; }}\n{definitions}\nint main() {{ {main} }}\n"
+    )
+}
+
+#[test]
+fn wp328_additional_retained_declarator_boundaries() {
+    const FUNCTIONS: &str = "stay legacy::stays\nstay legacy::vfs::f";
+    const MEMBERS: &str = "stay legacy::stays\nstay legacy::vfs::Y";
+    for (tag, types, declarations, definitions, main, policy, spellings, ok) in [
+        // Re-check 3 of WP-323, s6 and s8.
+        (
+            "wp328_retained_nested_template_result",
+            "template <class T> struct Box { T v; };",
+            "Box<Box<int>> f();",
+            "Box<Box<int>> vfs::f() { return {{7}}; }",
+            "return vfs::f().v.v - 7 + z() + stays();",
+            FUNCTIONS,
+            &["Box<Box<int>> ::legacy::vfs::f()"][..],
+            false,
+        ),
+        (
+            "wp328_retained_trailing_result",
+            "template <class T> struct Box { T v; };",
+            "auto f() -> Box<int>;",
+            "auto vfs::f() -> Box<int> { return {7}; }",
+            "return vfs::f().v - 7 + z() + stays();",
+            FUNCTIONS,
+            &["auto ::legacy::vfs::f() -> Box<int>"],
+            true,
+        ),
+        // Re-check 3 of WP-323, s9 and s10. The retained view includes
+        // the class owner in both the method and the static-data case.
+        (
+            "wp328_retained_class_method",
+            "",
+            "struct Y { StringRef get(); };",
+            "StringRef vfs::Y::get() { return 7; }",
+            "return vfs::Y{}.get() - 7 + z() + stays();",
+            MEMBERS,
+            &["StringRef ::legacy::vfs::Y::get()"],
+            false,
+        ),
+        (
+            "wp328_retained_static_data_member",
+            "",
+            "struct Y { static StringRef s; };",
+            "StringRef vfs::Y::s = 7;",
+            "return vfs::Y::s - 7 + z() + stays();",
+            MEMBERS,
+            &["StringRef ::legacy::vfs::Y::s = 7"],
+            false,
+        ),
+    ] {
+        let body = retained_declarator_body(types, declarations, definitions, main);
+        let done = assert_retained_declarators(tag, &body, policy, spellings, ok);
+        assert!(
+            done.dispositions("m.cpp").contains(&BlockDisposition::Mixed),
+            "{}",
+            done.summary()
+        );
+    }
+}
+
+/// WP-4694 and WP-4697 cover whole openings. The two `vfs` openings
+/// deliberately land on opposite sides, so the added directive invalidates
+/// the original relative declarator even though no block needs a wrap.
+#[test]
+fn wp328_whole_opening_retained_declarators() {
+    const FUNCTION: &str = "stay legacy::stays\nstay legacy::vfs::f";
+    const VARIABLE: &str = "stay legacy::stays\nstay legacy::vfs::v";
+    const CLASS: &str = "stay legacy::stays\nstay legacy::vfs::Y";
+    for (tag, declarations, definition, result, policy, spelling, ok) in [
+        (
+            "wp328_whole_namespace_function",
+            "Box<int> f();",
+            "Box<int> vfs::f() { return {7}; }",
+            "vfs::f().v",
+            FUNCTION,
+            "Box<int> ::legacy::vfs::f()",
+            false,
+        ),
+        (
+            "wp328_whole_namespace_variable",
+            "extern StringRef v;",
+            "StringRef vfs::v = 7;",
+            "vfs::v",
+            VARIABLE,
+            "StringRef ::legacy::vfs::v = 7",
+            false,
+        ),
+        (
+            "wp328_whole_class_method",
+            "struct Y { StringRef get(); };",
+            "StringRef vfs::Y::get() { return 7; }",
+            "vfs::Y{}.get()",
+            CLASS,
+            "StringRef ::legacy::vfs::Y::get()",
+            false,
+        ),
+        (
+            "wp328_whole_static_data_member",
+            "struct Y { static StringRef s; };",
+            "StringRef vfs::Y::s = 7;",
+            "vfs::Y::s",
+            CLASS,
+            "StringRef ::legacy::vfs::Y::s = 7",
+            false,
+        ),
+        (
+            "wp328_whole_pointer_result",
+            "StringRef *f();",
+            "static int n = 7; StringRef *vfs::f() { return &n; }",
+            "*vfs::f()",
+            FUNCTION,
+            "StringRef *::legacy::vfs::f()",
+            true,
+        ),
+    ] {
+        let body = format!(
+            "template<class T> struct Box {{ T v; }};\n\
+             namespace legacy {{ namespace vfs {{ {declarations} }} }}\n\
+             namespace legacy {{ struct Z {{ int n = 0; }}; }}\n\
+             namespace legacy {{ namespace vfs {{ struct M {{ int n = 3; }}; }} }}\n\
+             using namespace legacy;\n\
+             {definition}\n\
+             int main() {{ return {result} - 7 + vfs::M{{}}.n - 3 + Z{{}}.n + stays(); }}\n"
+        );
+        let done = assert_retained_declarators(tag, &body, policy, &[spelling], ok);
+        let dispositions = done.dispositions("m.cpp");
+        assert!(dispositions.contains(&BlockDisposition::AllMovers), "{}", done.summary());
+        assert!(dispositions.contains(&BlockDisposition::AllStayers), "{}", done.summary());
+        assert!(!dispositions.contains(&BlockDisposition::Mixed), "{}", done.summary());
+        let image = engine_text(&done, "m.cpp");
+        assert!(image.contains("using namespace legacy;\nusing namespace ::acme;"), "{image}");
     }
 }
 
