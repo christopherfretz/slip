@@ -3436,14 +3436,18 @@ qualified step reached through a written directive stays exposed (b)
 (`rq_step_qualified_two_paths_not_reroot`). Namespace-qualified operator
 declarator-ids use their recorded redeclaration routes (Kiln WP-4535). A
 `Member` route (Kiln WP-4537) keeps the selected member of the type-valued
-qualifier. Its operand's written names retain their own outcomes. An
-unresolved pattern with only a generic specifier link still refuses as
-`specifier` (Kiln WP-4626).
+qualifier. For a dependent pattern at a specifier anchor, Kiln's
+`DependentLookupKind::TypeMember` (WP-4626) also establishes class lookup
+before it has an entity. The operand's written names retain their own
+outcomes. A generic specifier link without the lookup kind still refuses as
+`specifier` when its anchor is unresolved and no other record establishes
+class lookup.
 
 **The outcome**, the first row that matches:
 
 | # | Premise | Outcome |
 |---|---|---|
+| 0 | a specifier anchor whose Kiln pattern records `TypeMember`, with no incomplete or ambiguous route set | class L, `keep` |
 | 1 | a static `Unseen`; or `W(name, S)` is `Unseen`; or `W(name, S)` is dead, the name passes the root's own name, and `W(name, M)` is `Unseen` | `unseen` (RQ-16), with the cause of the first `Unseen` reached |
 | 2 | the anchor found nothing, or found a namespace among other declarations (a namespace has no side, whatever else is found and in any order: `rq_p0_namespace_has_no_side`) | `none` |
 | 3 | `W(name, S)` is alive | `keep` |

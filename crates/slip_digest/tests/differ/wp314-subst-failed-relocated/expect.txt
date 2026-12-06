@@ -1,0 +1,2 @@
+# Both sides reach the same failed lookup (Kiln WP-4530).
+indeterminate template <class> decltype(t.size()) old_ns::g(type-parameter-0-0)::<operands> (unsupported kiln/spec-row-miss)

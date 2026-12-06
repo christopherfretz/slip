@@ -1187,11 +1187,12 @@ and the other did not changes the outcome, which a unit both images
 have holds. A failed match commits no key and has no unit (WP-153
 §3.10, design 231r row 9).
 
-So does a match one image makes for two partials while the other image
-makes none. Kiln commits a key per completed match, and an ambiguous
-probe completes both. WP-136's pairs
-`subst-failed-class-partial-ambiguity*` are therefore differ pairs that
-verify: their only difference is one-sided substitution units.
+An ambiguous probe can complete two partial matches and commit both
+keys on one side only. The keys alone give no finding. Since Kiln
+WP-4530, the pairs `subst-failed-class-partial-ambiguity*` also carry the
+discarded probe's reached lookup miss on one side. That operand is
+indeterminate (`kiln/spec-row-miss`) and the pair refuses. A later
+explicit specialisation does not erase the earlier lookup record.
 
 **Limits.**
 - `partial-match-delegations-unkeyed`: a match that delegates to an alias

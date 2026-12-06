@@ -2548,9 +2548,12 @@ mod tests {
         v
     }
 
-    /// Every unit of `out` but its substitution units, as
-    /// `(class, file, key, digest, flags)`, sorted.
-    fn without_subst(out: &crate::Output) -> Vec<(u8, Vec<u8>, Digest, Digest, u64)> {
+    /// The sorted units apart from the matched partials and the named
+    /// operand miss independently asserted by the caller.
+    fn without_subst_and_miss(
+        out: &crate::Output,
+        miss: Digest,
+    ) -> Vec<(u8, Vec<u8>, Digest, Digest, u64)> {
         let subst = |k: &Digest| {
             out.names.iter().any(|(n, s)| n == k && s.starts_with("bindings in the match of"))
         };
@@ -2559,11 +2562,25 @@ mod tests {
             .groups
             .iter()
             .flat_map(|g| g.units.iter().flatten().map(move |u| (g.class as u8, g.file.clone(), u)))
-            .filter(|(_, _, u)| !subst(&u.key))
+            .filter(|(_, _, u)| u.key != miss && !subst(&u.key))
             .map(|(c, f, u)| (c, f, u.key, u.digest, u.flags))
             .collect();
         v.sort_unstable();
         v
+    }
+
+    fn assert_reached_miss(out: &crate::Output, label: &str, expected: Option<&str>) {
+        let actual: Vec<_> = out
+            .causes
+            .iter()
+            .map(|&(key, cause)| {
+                let name = out.names.iter().find(|(k, _)| *k == key).expect("named unit");
+                (name.1.as_str(), cause)
+            })
+            .collect();
+        let expected: Vec<_> =
+            expected.map(|name| (name, crate::operands::SPEC_MISS)).into_iter().collect();
+        assert_eq!(actual, expected, "{label}");
     }
 
     fn counter(out: &crate::Output, name: &str) -> u64 {
@@ -2598,11 +2615,9 @@ CB<lib::X> cb;
         assert_eq!(unheld, ["<order>"], "{:?}", out.causes);
     }
 
-    // WP-136 items 1–2 (`spec/digest.md` §2.1, §8, §10): kinds 1–5 produce
-    // zero indeterminate units and zero unmarked invalid declarations; kind 4
-    // (class ambiguous partial specialisation) matches an unattempted
-    // specialisation; an unmarked invalid declaration (a real error) stays
-    // `Cause::Error` and increments `digest.invalid.unmarked`.
+    // WP-136 skips the failed declarations and leaves no unmarked invalids.
+    // Kiln WP-4530 records reached misses on their enclosing patterns. A
+    // discarded candidate with no recorded lookup miss remains determinate.
     #[test]
     fn wp136_kinds_1_to_3() {
         use slip_kiln::kiln::ast::decl::SubstFailedKind;
@@ -2614,6 +2629,7 @@ CB<lib::X> cb;
                  int g(...);\n\
                  int u() { return g(1); }\n",
                 SubstFailedKind::FunctionSignature,
+                Some("template <class> decltype(t.size()) g(type-parameter-0-0)::<operands>"),
             ),
             (
                 "trapped-narrowing",
@@ -2621,6 +2637,7 @@ CB<lib::X> cb;
                  long h(...);\n\
                  long u() { return h(1.5); }\n",
                 SubstFailedKind::FunctionSignature,
+                None,
             ),
             (
                 "kind2-explicit-specifier",
@@ -2630,6 +2647,7 @@ CB<lib::X> cb;
                  };\n\
                  S s = 1;\n",
                 SubstFailedKind::ExplicitSpecifier,
+                Some("template <class> S::S(type-parameter-0-0)::<operands>"),
             ),
             (
                 "kind3-var-partial-ambiguity",
@@ -2640,9 +2658,10 @@ CB<lib::X> cb;
                  long f(...);\n\
                  long x = f(1);\n",
                 SubstFailedKind::VariablePartialAmbiguity,
+                None,
             ),
         ];
-        for (label, src, want_kind) in cases {
+        for (label, src, want_kind, miss) in cases {
             with_walk(src, |w| {
                 let marks = w.ast.decls.subst_failed_decls();
                 assert!(
@@ -2652,16 +2671,7 @@ CB<lib::X> cb;
             });
             let (out, errors) = digest_src(src);
             assert_eq!(errors, 0, "{label}");
-            let named_causes: Vec<_> = out
-                .causes
-                .iter()
-                .map(|&(k, c)| {
-                    let n =
-                        out.names.iter().find(|&&(nk, _)| nk == k).map_or("", |(_, s)| s.as_str());
-                    (n, c)
-                })
-                .collect();
-            assert!(named_causes.is_empty(), "{label}: {named_causes:?}");
+            assert_reached_miss(&out, label, miss);
             assert_eq!(counter(&out, "digest.invalid.unmarked"), 0, "{label}");
             assert_eq!(counter(&out, "digest.instantiated.unheld"), 0, "{label}");
             assert_eq!(counter(&out, "digest.emitted.unplaced"), 0, "{label}");
@@ -2764,12 +2774,14 @@ CB<lib::X> cb;
         let (a, err_a) = digest_src(kind4_tried);
         let (b, err_b) = digest_src(kind4_untried);
         assert_eq!((err_a, err_b), (0, 0));
-        assert!(a.causes.is_empty(), "kind4 tried: {:?}", a.causes);
-        assert!(b.causes.is_empty(), "kind4 untried: {:?}", b.causes);
+        let operand = "template <class> typename X<type-parameter-0-0, S>::t a::probe(type-parameter-0-0)::<operands>";
+        assert_reached_miss(&a, "kind4 tried", Some(operand));
+        assert_reached_miss(&b, "kind4 untried", None);
+        let miss = a.causes[0].0;
         // WP-267: both partials matched before the ambiguity failed the
         // probe, so the tried side has a substitution unit per match
-        // (WP-153 §3.11). A substitution unit on one side only is no
-        // finding (WP-153 §3.9); every other unit is equal.
+        // (WP-153 §3.11). The separate WP-4530 operand miss is the only
+        // difference outside those two substitution units.
         assert_eq!(
             subst_names(&a),
             [
@@ -2780,17 +2792,17 @@ CB<lib::X> cb;
         );
         assert!(subst_names(&b).is_empty(), "kind4 untried");
         assert_eq!(
-            without_subst(&a),
-            without_subst(&b),
-            "kind4: failed attempt and no attempt must be equal"
+            without_subst_and_miss(&a, miss),
+            without_subst_and_miss(&b, miss),
+            "kind4: only the two keys and the reached lookup differ"
         );
         assert_eq!(counter(&a, "digest.invalid.unmarked"), 0);
 
         // Kind 4 + later explicit specialisation (Kiln WP-3697, WP-191):
         // since Kiln WP-3697 clears `INVALID` + `ClassPartialAmbiguity` when
         // a later explicit specialisation defines `a::X<a::S, a::S>`, both the
-        // SFINAE-probed TU and the untried TU are valid, determinate, and
-        // equal!
+        // SFINAE-probed TU and the untried TU parse. WP-4530 retains the
+        // original lookup miss even after the explicit specialisation.
         let kind4_then_spec = "namespace a {\n\
                                struct S {};\n\
                                template <class T, class U> struct X {};\n\
@@ -2817,12 +2829,13 @@ CB<lib::X> cb;
         let (k4_untried, untried_err) = digest_src(kind4_then_spec_untried);
         assert_eq!((k4_err, untried_err), (0, 0));
         assert_eq!(counter(&k4_out, "digest.invalid.unmarked"), 0);
-        assert!(k4_out.causes.is_empty(), "WP-3697: expected determinate, got {:?}", k4_out.causes);
-        assert!(k4_untried.causes.is_empty(), "{:?}", k4_untried.causes);
+        assert_reached_miss(&k4_out, "explicit specialisation after ambiguity", Some(operand));
+        assert_reached_miss(&k4_untried, "explicit specialisation without ambiguity", None);
+        assert_eq!(k4_out.causes[0].0, miss);
         assert_eq!(
-            without_subst(&k4_out),
-            without_subst(&k4_untried),
-            "WP-3697: explicit spec after ClassPartialAmbiguity must equal untried explicit spec"
+            without_subst_and_miss(&k4_out, miss),
+            without_subst_and_miss(&k4_untried, miss),
+            "WP-3697: only the earlier matches and lookup miss differ"
         );
 
         // Real error (unmarked INVALID): stays Cause::Error and counts in
@@ -3122,6 +3135,7 @@ CB<lib::X> cb;
         &'static str,
         &'static str,
         &'static [(DeclKind, slip_kiln::kiln::ast::decl::SubstFailedKind)],
+        Option<&'static str>,
     );
 
     const WP136_KIN_CASES: &[KinCase] = {
@@ -3135,6 +3149,7 @@ CB<lib::X> cb;
                  };\n\
                  int u() { S<int> s; return s.m(1); }\n",
                 &[(DeclKind::CXXMethod, SubstFailedKind::FunctionSignature)],
+                Some("template <class> decltype(u.size()) S::m(type-parameter-1-0)::<operands>"),
             ),
             (
                 "constructor-template",
@@ -3144,6 +3159,7 @@ CB<lib::X> cb;
                  };\n\
                  int u() { R r(1); (void)r; return 0; }\n",
                 &[(DeclKind::CXXConstructor, SubstFailedKind::FunctionSignature)],
+                Some("template <class> R::R(type-parameter-0-0, decltype(F::tag) *)::<operands>"),
             ),
             (
                 "conversion-function-template-explicit",
@@ -3153,6 +3169,7 @@ CB<lib::X> cb;
                  };\n\
                  int u() { D d; return d; }\n",
                 &[(DeclKind::CXXConversion, SubstFailedKind::ExplicitSpecifier)],
+                Some("template <class> D::operator type-parameter-0-0() const::<operands>"),
             ),
             (
                 "conversion-function-template-default-targ",
@@ -3162,6 +3179,7 @@ CB<lib::X> cb;
                  };\n\
                  int u() { C c; return c; }\n",
                 &[],
+                Some("template <class, class> C::operator type-parameter-0-0() const::<operands>"),
             ),
             (
                 "deduction-guide",
@@ -3169,6 +3187,9 @@ CB<lib::X> cb;
                  template <class T> A(T) -> A<typename T::type>;\n\
                  A a(1);\n",
                 &[(DeclKind::CXXDeductionGuide, SubstFailedKind::FunctionSignature)],
+                Some(
+                    "template <class> A<typename type-parameter-0-0::type> <deduction guide for A>(type-parameter-0-0)::<operands>",
+                ),
             ),
             (
                 "class-template-partial-spec-no-match",
@@ -3176,6 +3197,7 @@ CB<lib::X> cb;
                  template <class T> struct P<T, typename T::type> { static constexpr int v = 2; };\n\
                  int u() { return P<int>::v; }\n",
                 &[],
+                Some("P<type-parameter-0-0, typename type-parameter-0-0::type>::<operands>"),
             ),
             (
                 "variable-template-partial-ambiguity",
@@ -3189,6 +3211,7 @@ CB<lib::X> cb;
                     (DeclKind::Function, SubstFailedKind::FunctionSignature),
                     (DeclKind::Var, SubstFailedKind::VariablePartialAmbiguity),
                 ],
+                None,
             ),
             (
                 "alias-template-enable-if-in-return",
@@ -3199,6 +3222,9 @@ CB<lib::X> cb;
                  int f(...);\n\
                  int u() { return f(1); }\n",
                 &[(DeclKind::Function, SubstFailedKind::FunctionSignature)],
+                Some(
+                    "template <class> typename enable_if<sizeof(T) == 100, int>::type f(type-parameter-0-0)::<operands>",
+                ),
             ),
             (
                 "alias-template-enable-if-in-default-targ",
@@ -3209,13 +3235,16 @@ CB<lib::X> cb;
                  int f(...);\n\
                  int u() { return f(1); }\n",
                 &[],
+                Some(
+                    "template <class, typename enable_if<sizeof(T) == 100, int>::type> int f(type-parameter-0-0)::<operands>",
+                ),
             ),
         ]
     };
 
     #[test]
     fn wp136_its_kin_all_seven_cases() {
-        for &(label, src, want_marks) in WP136_KIN_CASES {
+        for &(label, src, want_marks, miss) in WP136_KIN_CASES {
             with_walk(src, |w| {
                 let mut got: Vec<_> = w
                     .ast
@@ -3229,7 +3258,7 @@ CB<lib::X> cb;
             });
             let (out, errors) = digest_src(src);
             assert_eq!(errors, 0, "{label}");
-            assert!(out.causes.is_empty(), "{label}: {:?}", out.causes);
+            assert_reached_miss(&out, label, miss);
             assert_eq!(counter(&out, "digest.invalid.unmarked"), 0, "{label}");
             assert_eq!(counter(&out, "digest.instantiated.unheld"), 0, "{label}");
             assert_eq!(counter(&out, "digest.emitted.unplaced"), 0, "{label}");
@@ -3368,7 +3397,11 @@ CB<lib::X> cb;
                        int g(...);\n\
                        int u() { return g(1); }\n";
         let normal_out = digest_with_limit(with_sf, super::SUBST_FAILED_LIMIT);
-        assert!(normal_out.causes.is_empty(), "{:?}", normal_out.causes);
+        assert_reached_miss(
+            &normal_out,
+            "normal depth limit",
+            Some("template <class> decltype(t.size()) g(type-parameter-0-0)::<operands>"),
+        );
 
         let limited_out = digest_with_limit(with_sf, 2);
         let x_key = limited_out

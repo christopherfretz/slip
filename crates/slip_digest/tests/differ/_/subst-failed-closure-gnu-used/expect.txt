@@ -4,3 +4,5 @@ changed u()
 indeterminate template <class> decltype(...() , t.size()) a::f(type-parameter-0-0) (undeclared_local)
 # WP-156: the operand unit of the indeterminate pattern is indeterminate with the same cause.
 indeterminate template <class> decltype(...() , t.size()) a::f(type-parameter-0-0)::<operands> (undeclared_local)
+# Kiln WP-4530 records lookup reached during the discarded deduction.
+derived-changed template <class> decltype(...() , t.size()) a::f(type-parameter-0-0)::<operands>

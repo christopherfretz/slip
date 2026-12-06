@@ -1,0 +1,5 @@
+# Kiln WP-4530 records the attempted lookup on the existing template.
+exact derived
+added u()
+indeterminate-b template <class> decltype(t.size()) g(type-parameter-0-0)::<operands> (unsupported kiln/spec-row-miss)
+derived-changed template <class> decltype(t.size()) g(type-parameter-0-0)::<operands>

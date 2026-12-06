@@ -22,3 +22,15 @@ fn differ() {
     }
     outcome.finish();
 }
+
+/// Kiln WP-4530 records the lookup reached by discarded deduction on both
+/// sides. Under the relocation rule that is one aligned operand, with no
+/// other declared, derived, or name findings.
+#[test]
+fn wp314_relocated_failed_substitution_retains_the_same_operand_miss() {
+    let dir = common::manifest().join("tests/differ/wp314-subst-failed-relocated");
+    let expect = common::expect(&dir).unwrap();
+    let before = common::digest_side(&dir, common::Side::A).unwrap();
+    let after = common::digest_side(&dir, common::Side::B).unwrap();
+    pairs::judge_differ(&expect, true, &before, &after).unwrap();
+}
