@@ -564,3 +564,153 @@ int main() { return legacy::k(1) == 1 ? legacy::unrelated() : 1; }
     assert!(!done.stays("legacy::k"), "qualified call propagated\n{}", done.summary());
     assert!(!done.stays("legacy::f(int)"), "qualified call propagated\n{}", done.summary());
 }
+
+const ZZ_RBEGIN: &str = r"
+#include <utility>
+#include <type_traits>
+namespace legacy {
+namespace detail {
+template <class, template <class...> class Op, class... Args> struct detector { using value_t = std::false_type; };
+template <template <class...> class Op, class... Args> struct detector<std::void_t<Op<Args...>>, Op, Args...> { using value_t = std::true_type; };
+}
+template <template <class...> class Op, class... Args>
+using is_detected = typename detail::detector<void, Op, Args...>::value_t;
+template <class R> auto adl_rbegin(R &r) -> decltype(r.rbegin()) { return r.rbegin(); }
+template <class R> auto adl_end(R &r) -> decltype(r.end()) { return r.end(); }
+namespace detail {
+template <typename Range>
+using check_has_free_function_rbegin = decltype(adl_rbegin(std::declval<Range &>()));
+template <typename Range>
+static constexpr bool HasFreeFunctionRBegin = is_detected<check_has_free_function_rbegin, Range>::value;
+}
+template <typename C> int reverse(C &&c) {
+  if constexpr (detail::HasFreeFunctionRBegin<C>) return *adl_rbegin(c);
+  else return *(adl_end(c) - 1);
+}
+inline int unrelated() { return 0; }
+}
+struct V { int a[2] = {3, 4}; const int *end() const { return a + 2; } };
+struct W { int a[2] = {5, 6}; const int *rbegin() const { return a; } };
+int main() { V v; W w; return legacy::reverse(v) == 4 && legacy::reverse(w) == 5 ? legacy::unrelated() : 1; }
+";
+
+/// gpt's round-3 `h_violation: broken basis (RQ-1)` shape (VirtualFileSystem.cpp,
+/// `llvm::detail::HasFreeFunctionRBegin`, π move / σ stay): pin `adl_rbegin`.
+#[test]
+fn zz316_rbegin_pin_candidate() {
+    zz_judge("zz316_rbegin_pin_candidate", &[("m.cpp", ZZ_RBEGIN)], "stay legacy::adl_rbegin");
+}
+
+/// The same with the alias-template holder's user `reverse` pinned.
+#[test]
+fn zz316_rbegin_pin_reverse() {
+    zz_judge("zz316_rbegin_pin_reverse", &[("m.cpp", ZZ_RBEGIN)], "stay legacy::reverse");
+}
+
+/// The same with the alias template pinned.
+#[test]
+fn zz316_rbegin_pin_alias() {
+    zz_judge(
+        "zz316_rbegin_pin_alias",
+        &[("m.cpp", ZZ_RBEGIN)],
+        "stay legacy::detail::check_has_free_function_rbegin",
+    );
+}
+
+/// RQ-1 isolation: the TU-local (`static`) variable template itself pinned by
+/// policy, with no kind-35 edge involved.
+#[test]
+fn zz316_rbegin_pin_static_var_template() {
+    zz_judge(
+        "zz316_rbegin_pin_static_var_template",
+        &[("m.cpp", ZZ_RBEGIN)],
+        "stay legacy::detail::HasFreeFunctionRBegin",
+    );
+}
+
+/// RQ-1 isolation with the pin landing as a round-1 refusal pin would: a
+/// static variable template in a header, pinned, used by a moving template.
+#[test]
+fn zz316_static_var_template_in_header_pinned() {
+    let hdr = r"
+namespace legacy { namespace detail {
+template <typename T> static constexpr bool IsBig = sizeof(T) > 4;
+}
+template <typename T> int big(T) { return detail::IsBig<T> ? 1 : 2; }
+inline int unrelated() { return 0; }
+}
+";
+    let src = r#"
+#include "h.h"
+int main() { return legacy::big(1L) + legacy::big(1) == 3 ? legacy::unrelated() : 1; }
+"#;
+    zz_judge(
+        "zz316_static_var_template_in_header_pinned",
+        &[("m.cpp", src), ("h.h", hdr)],
+        "stay legacy::detail::IsBig",
+    );
+}
+
+const ZZ_SIZE_IMPL: &str = r"
+#include <iterator>
+#include <utility>
+FALLBACK
+namespace legacy {
+namespace adl_detail {
+using std::size;
+template <typename R> constexpr auto size_impl(R &&r) -> decltype(size(std::forward<R>(r))) { return size(std::forward<R>(r)); }
+}
+template <typename R> constexpr auto adl_size(R &&r) -> decltype(adl_detail::size_impl(std::forward<R>(r))) { return adl_detail::size_impl(std::forward<R>(r)); }
+inline int unrelated() { return 0; }
+}
+int main() { int a[3] = {}; return legacy::adl_size(a) == 3 ? legacy::unrelated() : 1; }
+";
+
+/// The corpus's ADL.h `size_impl` shape (103 verify `changed` observers on
+/// the head): the holder stays, its only definition-time candidate is a
+/// using-shadow (`using std::size;`) whose declaration moves.
+#[test]
+fn zz316_size_impl_shadow_holder_pinned() {
+    let src = ZZ_SIZE_IMPL.replace("FALLBACK", "");
+    zz_judge("zz316_size_impl_shadow_holder_pinned", &[("m.cpp", &src)], "stay legacy::adl_detail::size_impl\nstay legacy::adl_size");
+}
+
+/// The same with a global fallback `size` that the split set would silently
+/// select (a meaning change that compiles).
+#[test]
+fn zz316_size_impl_shadow_fallback() {
+    let src = ZZ_SIZE_IMPL.replace(
+        "FALLBACK",
+        "template <class T, unsigned N> constexpr int size(T (&)[N]) { return 99; }",
+    );
+    zz_judge("zz316_size_impl_shadow_fallback", &[("m.cpp", &src)], "stay legacy::adl_detail::size_impl\nstay legacy::adl_size");
+}
+
+/// The corpus ADL.h shape exactly: no instantiation selects the shadow's
+/// target (ADL finds the range's own `size`), so no kind-7 route pins the
+/// using-declaration; only the definition-time set (a using-shadow, which
+/// kind 35 skips) ties it to the staying holder.
+#[test]
+fn zz316_size_impl_shadow_not_selected() {
+    let src = r"
+#include <iterator>
+#include <utility>
+namespace legacy {
+namespace adl_detail {
+using std::size;
+template <typename R> constexpr auto size_impl(R &&r) -> decltype(size(std::forward<R>(r))) { return size(std::forward<R>(r)); }
+}
+template <typename R> constexpr auto adl_size(R &&r) -> decltype(adl_detail::size_impl(std::forward<R>(r))) { return adl_detail::size_impl(std::forward<R>(r)); }
+struct Box {};
+inline int size(const Box &) { return 7; }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::adl_size(legacy::Box{}) == 7 ? legacy::unrelated() : 1; }
+";
+    let done = zz_judge(
+        "zz316_size_impl_shadow_not_selected",
+        &[("m.cpp", src)],
+        "stay legacy::adl_detail::size_impl\nstay legacy::adl_size",
+    );
+    eprintln!("ZZ316 size_impl shadow stays: {:?}", done.reasons("legacy::adl_detail::size"));
+}
