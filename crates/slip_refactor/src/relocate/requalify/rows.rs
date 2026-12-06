@@ -499,12 +499,16 @@ pub(super) struct AnchorFound {
 /// The routes [`Classifier::routes_of`] reads for one component: each one's
 /// found declaration and namespace steps, and the exposure cause a step read
 /// from them carries (253r2 §2.4).
-struct Read {
-    /// Each route: its found declaration and its steps in path order.
-    routes: Vec<(DeclId, Vec<QualStep>)>,
-    /// `step_multi` for the first-path record, `step_paths` for a `Qualified`
-    /// set with a written directive step, else `None`.
-    exposure: Option<Cause>,
+enum Read {
+    /// Lookup through a type-valued qualifier, in the named class.
+    Member(Vec<DeclId>),
+    Namespace {
+        /// Each route: its found declaration and its steps in path order.
+        routes: Vec<(DeclId, Vec<QualStep>)>,
+        /// `step_multi` for the first-path record, `step_paths` for a `Qualified`
+        /// set with a written directive step, else `None`.
+        exposure: Option<Cause>,
+    },
 }
 
 impl<'u, 'c> Classifier<'u, 'c> {
@@ -810,15 +814,18 @@ impl<'u, 'c> Classifier<'u, 'c> {
         cx: &mut WalkCx<'_, '_, '_, '_>,
     ) -> (Component, Vec<DeclId>) {
         let unqualified = matches!(self.ast.written_refs.get(id).qualifier.link(), QualLink::None);
-        let read = match self.routes_of(id, anchor) {
-            Ok(read) => read,
+        let (read_routes, exposure) = match self.routes_of(id, anchor) {
+            // Class lookup has no namespace placement needs. The written names
+            // in the type-valued qualifier have their own P0 outcomes.
+            Ok(Read::Member(found)) => return (vec![Vec::new()], found),
+            Ok(Read::Namespace { routes, exposure }) => (routes, exposure),
             Err(cause) => return (vec![vec![Event::Unseen(cause)]], Vec::new()),
         };
         let step = is_step(self.ast, self.found(id, self.ast.written_refs.get(id)).as_deref());
-        let mut routes = Vec::with_capacity(read.routes.len());
-        let mut found = Vec::with_capacity(read.routes.len());
-        for (f, steps) in read.routes {
-            let exposed = if step { read.exposure } else { None };
+        let mut routes = Vec::with_capacity(read_routes.len());
+        let mut found = Vec::with_capacity(read_routes.len());
+        for (f, steps) in read_routes {
+            let exposed = if step { exposure } else { None };
             routes.push(self.route_events(f, &steps, unqualified, exposed, cx));
             found.push(f);
         }
@@ -872,11 +879,14 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 Vec::new()
             };
             let read = if selected.is_empty() { set.iter().collect() } else { selected };
+            if set.iter().all(|rt| matches!(rt.kind, RouteKind::Member { .. })) {
+                return Ok(Read::Member(read.into_iter().map(|rt| rt.found).collect()));
+            }
             let paths = set.iter().any(|rt| {
                 matches!(rt.kind, RouteKind::Qualified { .. })
                     && ast.qual_steps(rt).iter().any(|&s| self.written_udir(s).is_some())
             });
-            return Ok(Read {
+            return Ok(Read::Namespace {
                 routes: read
                     .into_iter()
                     .map(|rt| (rt.found, ast.qual_steps(rt).to_vec()))
@@ -895,7 +905,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             return Err(cause);
         }
         if lookup != Lookup::Unqualified {
-            return Ok(Read {
+            return Ok(Read::Namespace {
                 routes: found.into_iter().map(|f| (f, Vec::new())).collect(),
                 exposure: None,
             });
@@ -924,7 +934,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             let steps = first_path_steps(path, link)?;
             routes.push((f, steps.into_iter().map(QualStep::Udir).collect()));
         }
-        Ok(Read { routes, exposure: exposure(true, false) })
+        Ok(Read::Namespace { routes, exposure: exposure(true, false) })
     }
 
     /// The directive of a written using-directive step. Inline and unnamed
@@ -1062,8 +1072,19 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// §2.2): π `Out` with the holding namespace under the root, or π `S`/`M`
     /// with it outside.
     fn need_placed(&self, d: DeclId, cx: &mut WalkCx<'_, '_, '_, '_>) -> Event {
-        let side = cx.world.side(d);
+        let side = self.placed_side(d, cx);
         self.need_checked(d, Some(side), cx)
+    }
+
+    /// A block using-directive starts on the side of its recorded function.
+    /// That function can have a definition outside its namespace.
+    fn placed_side(&self, d: DeclId, cx: &mut WalkCx<'_, '_, '_, '_>) -> Side {
+        if let Some((holder, _)) = self.ast.using_directive_scopes(d)
+            && self.ast.decls.get(holder).kind().is_function()
+        {
+            return self.holder_side(holder, cx);
+        }
+        cx.world.side(d)
     }
 
     /// U1 (WP-305): whether the image declares the namespace `path` (under the
@@ -1200,7 +1221,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let start = match wr.get(chain[0]).qualifier.link() {
             QualLink::Global => Start::Global,
             QualLink::None | QualLink::Specifier | QualLink::Entry(_) => {
-                Start::Holder(Some(cx.world.side(d)))
+                Start::Holder(Some(self.placed_side(d, cx)))
             }
         };
         let mut components = Vec::with_capacity(chain.len());

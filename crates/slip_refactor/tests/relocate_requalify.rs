@@ -6218,3 +6218,72 @@ fn wp291_anonymous_record_route_stays_in_read_only_namespace() {
     assert_eq!(row.proposal, Proposal::Keep);
     assert!(row.facts.contains(" steps=anon\""), "{row:?}");
 }
+
+/// The direct `Member` route belongs to the class, while the independently
+/// recorded name inside the decltype operand still goes through P0.
+#[test]
+fn wp306_type_qualifier_keep_reads_the_member_route() {
+    let source = "namespace legacy { struct Flag { static constexpr bool value = true; }; }\n\
+                  int f() { return decltype(legacy::Flag{})::value; }\n";
+    let seen = one("wp306-type-member", &[("a.cpp", source)], None, "");
+    let member = seen.row(2, "decltype(legacy::Flag{})::value");
+    assert_eq!(
+        (member.class, member.proposal, member.site),
+        (RowClass::L, Proposal::Keep, false),
+        "{}",
+        dump(&seen)
+    );
+    assert_eq!(got(&seen, 2, "legacy::Flag"), "reroot", "{}", dump(&seen));
+}
+
+/// An unresolved type-trait pattern at the current Kiln pin has only the
+/// generic specifier link. Until Kiln records its kind, P0 refuses the site.
+#[test]
+fn wp306_uninstantiated_type_qualifier_without_record_is_unseen() {
+    let source = "namespace legacy {\n\
+                  template<bool B> struct Flag { static constexpr bool value = B; };\n\
+                  template<class T> struct Trait {\n\
+                  template<class F> static Flag<true> get(F*);\n\
+                  static Flag<false> get(...);\n\
+                  static constexpr bool value = decltype(get((T*)nullptr))::value;\n\
+                  };\n\
+                  }\n";
+    let seen = one("wp306-type-pattern", &[("a.cpp", source)], None, "");
+    assert_eq!(
+        got(&seen, 6, "decltype(get((T*)nullptr))::value"),
+        "unseen (specifier)",
+        "{}",
+        dump(&seen)
+    );
+}
+
+/// The WP-4535 terminal is a qualified redeclaration with a selected route,
+/// though it spells an operator rather than an identifier.
+#[test]
+fn wp306_qualified_operator_route_proposes_reroot() {
+    let source = "#pragma once\n\
+                  namespace legacy { struct S {}; int operator<<(S,int); }\n\
+                  int legacy::operator<<(S,int) { return 0; }\n";
+    let seen = one("wp306-operator-reroot", &[("a.cpp", source)], None, "");
+    let row = seen.row(3, "legacy::operator<<");
+    assert_eq!(
+        (row.role, row.class, row.proposal, row.unseen),
+        ("redecl", RowClass::D, Proposal::Reroot, None),
+        "{}",
+        dump(&seen)
+    );
+}
+
+/// The target of the directive reaches a namespace alias in the same
+/// function's semantic namespace. That target's walk also starts there.
+#[test]
+fn wp306_block_directive_target_reads_function_context() {
+    let source = "namespace clocks { using seconds = long; }\n\
+                  namespace legacy { namespace timing = clocks; int prune(); }\n\
+                  int legacy::prune() {\n\
+                    using namespace timing;\n\
+                    return seconds(0);\n\
+                  }\n";
+    let seen = one("wp306-block-directive-target", &[("a.cpp", source)], None, "");
+    assert_eq!(got(&seen, 5, "seconds"), "keep", "{}", dump(&seen));
+}

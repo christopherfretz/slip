@@ -13,9 +13,10 @@
 //!   the translation unit (for a view that moves, under the counterfactual that
 //!   gives the root's content to `--to`).
 //! - **The respellable allow-list (row 112).** A name is respelled only when its
-//!   anchor's own token is one plain tier-0 identifier of an owned file
-//!   (`anchor_piece` → `Sites::name_token`), it ends the claim site, and
-//!   (unqualified) starts it; every written component before the anchor names
+//!   anchor ends the claim site and is one plain tier-0 identifier of an owned
+//!   file, or a plain operator declarator-id with a selected namespace route
+//!   (WP-306). An unqualified identifier also starts its site. Every written
+//!   component before the anchor names
 //!   a namespace; and no component of the view is unnamed, or inline without
 //!   the row writing it (R4, item 8: always a refusal, `inline_view`, decided
 //!   from Kiln's `is_inline` flag; whether a shorter spelling names the same
@@ -26,17 +27,18 @@
 //!   separated by exactly a `::`'s two bytes is `refuse(comment_in_name)` (a
 //!   respelling would drop what is there). The gaps' bytes are never read.
 //!
-//! No byte of the file is read to decide a token: the identifiers come from
-//! Kiln's interner, and the token check is `Sites::name_token`'s.
+//! Kiln supplies the names. The source range checks only confirm their exact
+//! spelling and that the edit can be placed.
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::ast::written_refs::{QualLink, WrittenRefId};
+use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, RouteKind, WrittenRef, WrittenRefId};
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, resolve_ns_path};
+use slip_kiln::kiln::source::Span;
 use slip_kiln::kiln::source::symbol::Symbol;
-use slip_kiln::ranges::{Tier, token_range_or_why};
+use slip_kiln::ranges::{Tier, file_range_of_span_in, token_range_or_why};
 use slip_kiln::sites::{Located, Sites};
 use slip_model::edits::{Piece, Reason, tiers};
 use slip_model::migrate::MigrateRule;
@@ -182,8 +184,8 @@ pub(super) fn spell(
     if components.len() != ask.qualifiers.len() + 1 {
         return Err(Reason::SpellRejected);
     }
-    let (anchor_text, key) = anchor_piece(ask, keys)?;
-    only_tokens(ask, &components, global)?;
+    let anchor = anchor_piece(ask, keys)?;
+    only_tokens(ask, &components[..components.len() - 1], global, anchor.lo)?;
     let unqualified = components.len() == 1 && !global;
     let (lead, path): (bool, Vec<Vec<u8>>) = match rung {
         Rung::Reroot => reroot(ask, global)?,
@@ -224,44 +226,90 @@ pub(super) fn spell(
         pieces.push(Piece::Identifier { text: comp, key: None });
         pieces.push(Piece::Literal(b"::".to_vec()));
     }
-    let unkeyed = key.is_none();
-    pieces.push(match key {
-        Some(key) => Piece::Spelled { key, text: anchor_text },
-        None => Piece::Identifier { text: anchor_text, key: None },
-    });
+    let unkeyed = matches!(anchor.piece, Piece::Identifier { key: None, .. });
+    pieces.push(anchor.piece);
     Ok(Spelled { pieces, rung: rung_n, unkeyed })
 }
 
-/// The anchor's identifier (its found declaration's name, from Kiln's
-/// interner) and the key of the entity it denotes, after the allow-list's token
-/// check (row 112).
-fn anchor_piece(
-    ask: &Ask<'_>,
-    keys: &mut Keys<'_>,
-) -> Result<(Vec<u8>, Option<slip_model::Digest>), Reason> {
+/// The anchor's piece and the byte where it starts inside the claim.
+struct AnchorPiece {
+    piece: Piece,
+    lo: u32,
+}
+
+/// An identifier or a recorded namespace operator redeclaration. Identifiers
+/// can be unkeyed. An operator's multi-token name must retain its selected key.
+fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Result<AnchorPiece, Reason> {
     let ast = ask.unit.ast();
     let r = ast.written_refs.get(ask.anchor);
     let named = r.found.or(r.entity).ok_or(Reason::SpellRejected)?;
-    let sym = ast.decls.get(named).name().as_ident().ok_or(Reason::SpellRejected)?;
-    let text = ast.symbols().as_str(sym).as_bytes().to_vec();
-    let (file, lo, hi) = ask.site;
-    match ask.sites.name_token(r.range, &text) {
-        Located::At { file: f, lo: l, hi: h, tier: tiers::T0, macro_site: None }
-            if f == file && h == u64::from(hi) && l >= u64::from(lo) => {}
-        _ => return Err(Reason::SpellRejected),
+    let name = ast.decls.get(named).name();
+    let key = r.entity.and_then(|e| keys.key_id(slip_kiln::written::origin(ask.unit, e)).ok());
+    if let Some(sym) = name.as_ident() {
+        let text = ast.symbols().as_str(sym).as_bytes().to_vec();
+        let (file, lo, hi) = ask.site;
+        let Located::At { file: f, lo: l, hi: h, tier: tiers::T0, macro_site: None } =
+            ask.sites.name_token(r.range, &text)
+        else {
+            return Err(Reason::SpellRejected);
+        };
+        let l = u32::try_from(l).map_err(|_| Reason::SpellRejected)?;
+        if f != file || h != u64::from(hi) || l < lo {
+            return Err(Reason::SpellRejected);
+        }
+        if !matches!(r.qualifier.link(), QualLink::Entry(_) | QualLink::Global) && l != lo {
+            return Err(Reason::SpellRejected);
+        }
+        let piece = match key {
+            Some(key) => Piece::Spelled { key, text },
+            None => Piece::Identifier { text, key: None },
+        };
+        return Ok(AnchorPiece { piece, lo: l });
     }
-    // A name with no qualifier: its token is the whole site (no `~`, no
-    // `template`, nothing else to keep).
-    if !matches!(r.qualifier.link(), QualLink::Entry(_) | QualLink::Global)
-        && !matches!(
-            ask.sites.name_token(r.range, &text),
-            Located::At { lo: l, .. } if l == u64::from(lo)
-        )
+
+    let refs = &ast.written_refs;
+    if r.role != RefRole::Redecl
+        || name.as_operator().is_none()
+        || !refs.routes(ask.anchor).iter().any(|route| {
+            matches!(route.kind, RouteKind::Qualified { .. })
+                && refs.route_selected(ask.anchor, route)
+        })
     {
         return Err(Reason::SpellRejected);
     }
-    let key = r.entity.and_then(|e| keys.key_id(slip_kiln::written::origin(ask.unit, e)).ok());
-    Ok((text, key))
+    let text = ast.names.simple_spelling(name, ast.symbols()).ok_or(Reason::SpellRejected)?;
+    let lo = operator_anchor(ask, r, text.as_bytes())?;
+    let piece = Piece::Spelled { key: key.ok_or(Reason::SpellRejected)?, text: text.into_bytes() };
+    Ok(AnchorPiece { piece, lo })
+}
+
+/// Checks the compiler's multi-token operator name against the exact written
+/// range. The keyword goes through the same file, ownership and macro checks
+/// as an identifier. The full range has to spell Kiln's name byte for byte.
+fn operator_anchor(ask: &Ask<'_>, row: &WrittenRef, text: &[u8]) -> Result<u32, Reason> {
+    let (file, lo, hi) = ask.site;
+    let keyword_end = ask.unit.token_end(row.range.lo).ok_or(Reason::SpellRejected)?;
+    let keyword = Span::new(row.range.lo, keyword_end);
+    let Located::At {
+        file: keyword_file, lo: keyword_lo, tier: tiers::T0, macro_site: None, ..
+    } = ask.sites.name_token(keyword, b"operator")
+    else {
+        return Err(Reason::SpellRejected);
+    };
+    let range =
+        file_range_of_span_in(&ask.unit.tokens(), row.range).ok_or(Reason::SpellRejected)?;
+    if keyword_file != file
+        || range.file != file
+        || range.tier != Tier::File
+        || row.range.hi.is_macro()
+        || u64::from(range.lo) != keyword_lo
+        || range.lo < lo
+        || range.hi != hi
+        || ask.unit.sm().text(file).as_bytes().get(range.lo as usize..hi as usize) != Some(text)
+    {
+        return Err(Reason::SpellRejected);
+    }
+    Ok(range.lo)
 }
 
 /// Row 110 (WP-249 FR1, length rule FR2): the claim site holds the name's
@@ -275,28 +323,30 @@ fn anchor_piece(
 /// is refused `comment_in_name`. Removal: Kiln WP-4309
 /// (`RequalReason::TriviaInExtent` from the respell/requalify queries, with
 /// KR-4/5).
-fn only_tokens(ask: &Ask<'_>, components: &[WrittenRefId], global: bool) -> Result<(), Reason> {
+fn only_tokens(
+    ask: &Ask<'_>,
+    qualifiers: &[WrittenRefId],
+    global: bool,
+    anchor_lo: u32,
+) -> Result<(), Reason> {
     let ast = ask.unit.ast();
     let (file, lo, hi) = ask.site;
-    let mut ranges = Vec::with_capacity(components.len());
-    for &c in components {
-        match token_range_or_why(ask.unit, ast.written_refs.get(c).range) {
-            Ok(r) if r.file == file && r.tier == Tier::File && lo <= r.lo && r.hi <= hi => {
-                ranges.push((r.lo, r.hi));
-            }
-            _ => return Err(Reason::SpellRejected),
-        }
-    }
     let mut at = lo;
-    for (i, &(clo, chi)) in ranges.iter().enumerate() {
+    for (i, &c) in qualifiers.iter().enumerate() {
+        let r = token_range_or_why(ask.unit, ast.written_refs.get(c).range)
+            .map_err(|_| Reason::SpellRejected)?;
+        if r.file != file || r.tier != Tier::File || r.lo < lo || r.hi > hi {
+            return Err(Reason::SpellRejected);
+        }
         let want = if i > 0 || global { 2 } else { 0 };
-        if clo < at || clo - at != want {
+        if r.lo.checked_sub(at) != Some(want) {
             return Err(Reason::CommentInName);
         }
-        at = chi;
+        at = r.hi;
     }
-    if at != hi {
-        return Err(Reason::SpellRejected);
+    let want = if !qualifiers.is_empty() || global { 2 } else { 0 };
+    if anchor_lo.checked_sub(at) != Some(want) {
+        return Err(Reason::CommentInName);
     }
     Ok(())
 }

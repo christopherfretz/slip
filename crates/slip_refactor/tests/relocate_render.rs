@@ -13183,6 +13183,10 @@ mod wp245_du1;
 #[path = "wp305_u1/cases.rs"]
 mod wp305_u1;
 
+/// WP-306: LLVM reductions checking Kiln's written lookup routes.
+#[path = "wp306_routes/cases.rs"]
+mod wp306_routes;
+
 /// WP-254 fix round 2 (design 254r): the binding rule and the one derivation of `kept`.
 #[path = "wp254_own_g/cases.rs"]
 mod wp254_own_g;
