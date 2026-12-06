@@ -3599,7 +3599,11 @@ fn carried_to_wp_194_sf_e2_and_n_e1_record_today_s_behaviour() {
     for (i, oo) in o.iter().enumerate() {
         let lp = pin_loop(&format!("n-e1-decl-elsewhere-{i}"), &rule(), "", &files, Some(oo));
         // (WP-193 package K3: `include_split` at the root, was `contested` at 6:11.)
-        let r1 = BTreeSet::from(["refuse(include_split) a.cpp:6:1 pin legacy::f()".to_owned()]);
+        // WP-323 refuses the uncertified rooted spelling before the pin stays f.
+        let r1 = BTreeSet::from([
+            "refuse(include_split) a.cpp:6:1 pin legacy::f()".to_owned(),
+            "refuse(declarator_placement_unknown) a.cpp:8:5 pin legacy::f()".to_owned(),
+        ]);
         assert_eq!(&lp.refusals[0], &r1, "{i}");
         assert_eq!(post(&lp, "a.cpp"), a, "{i}");
         // Before WP-252 the stayed `f` was declared in `acme` and defined in `legacy`

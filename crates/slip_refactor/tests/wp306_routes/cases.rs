@@ -471,7 +471,7 @@ fn wp317_assert_wrapped_declarator_refused(tag: &str, source: &str, stay: &str) 
     let lo = source.find(name).unwrap();
     assert_eq!(
         e.refusals,
-        [format!("spell_rejected m.cpp+{lo}..{}", lo + name.len())],
+        [format!("declarator_placement_unknown m.cpp+{lo}..{}", lo + name.len())],
         "{}",
         done.summary()
     );
