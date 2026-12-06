@@ -15430,3 +15430,207 @@ static_assert(mover() == 7);
     assert!(!done.stays("legacy::Parent::Child::mover()"));
     wp319_assert_directive_visibility_refused(&done, source);
 }
+
+/// ADL selects Box's function in the instance. The ordinary shadow in the
+/// pattern still comes from the using-declaration in the retained namespace.
+#[test]
+fn wp319_definition_time_using_shadow_stays_even_when_not_selected() {
+    let source = r"
+#include <iterator>
+#include <utility>
+namespace legacy {
+namespace adl_detail {
+using std::size;
+template <typename R> constexpr auto size_impl(R &&r) -> decltype(size(std::forward<R>(r))) { return size(std::forward<R>(r)); }
+}
+template <typename R> constexpr auto adl_size(R &&r) -> decltype(adl_detail::size_impl(std::forward<R>(r))) { return adl_detail::size_impl(std::forward<R>(r)); }
+struct Box {};
+inline int size(const Box &) { return 7; }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::adl_size(legacy::Box{}) == 7 ? legacy::unrelated() : 1; }
+";
+    let done = converge(
+        "wp319_size_impl_shadow",
+        &[("m.cpp", source)],
+        &one("m.cpp"),
+        "stay legacy::adl_detail::size_impl\nstay legacy::adl_size",
+    );
+    assert_eq!(done.reasons("legacy::adl_detail::size"), [StayReason::S6Pin], "{}", done.summary());
+    assert!(!done.stays("legacy::unrelated()"), "{}", done.summary());
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{:?}\n{}", e.refusals, done.summary());
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
+    if verify_target() && e.verified != Some(true) {
+        let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref());
+        let Some((verify_cli::Outcome::Rejected(rejection), _)) = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert!(
+            rejection.lines.ends_with(&[
+                "observers mismatch=1 indeterminate_only=1".to_owned(),
+                "verdict not_verified".to_owned(),
+            ]),
+            "{rejection:?}"
+        );
+    }
+}
+
+#[test]
+fn wp319_definition_time_shadow_with_local_library_verifies() {
+    let source = r"
+namespace library { inline int size(int) { return -1; } }
+namespace legacy {
+namespace adl_detail {
+using library::size;
+template<class T> constexpr int size_impl(T x) { return size(x); }
+}
+struct Box {};
+inline int size(Box) { return 7; }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::adl_detail::size_impl(legacy::Box{}) == 7 ? legacy::unrelated() : 1; }
+";
+    let done = converge(
+        "wp319_shadow_owner",
+        &[("m.cpp", source)],
+        &one("m.cpp"),
+        "stay legacy::adl_detail::size_impl",
+    );
+    assert_eq!(done.reasons("legacy::adl_detail::size"), [StayReason::S6Pin], "{}", done.summary());
+    assert!(!done.stays("legacy::unrelated()"), "{}", done.summary());
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{:?}\n{}", e.refusals, done.summary());
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", done.summary());
+    }
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
+}
+
+/// WP-316 M2: an actual non-dependent selected declaration must not seed
+/// the definition-time Ordinary set.
+#[test]
+fn wp319_nondependent_call_does_not_propagate() {
+    let source = r"
+namespace legacy {
+inline int f(int) { return 1; }
+inline int f(long) { return 2; }
+inline int g() { return f(1); }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::g() == 1 ? legacy::unrelated() : 1; }
+";
+    let done = converge(
+        "wp319_nondependent_call",
+        &[("m.cpp", source)],
+        &one("m.cpp"),
+        "stay legacy::f(int)",
+    );
+    assert!(!done.stays("legacy::g"), "{}", done.summary());
+    assert!(!done.stays("legacy::f(long)"), "{}", done.summary());
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{:?}\n{}", e.refusals, done.summary());
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// WP-316 M4: qualification leaves the split to the existing found_split
+/// decision.
+#[test]
+fn wp319_qualified_dependent_call_does_not_propagate() {
+    let source = r"
+namespace legacy {
+inline int f(int) { return 1; }
+inline int f(long) { return 2; }
+template<class T> int k(T t) { return legacy::f(t); }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::k(1) == 1 ? legacy::unrelated() : 1; }
+";
+    let done = converge(
+        "wp319_qualified_dependent_call",
+        &[("m.cpp", source)],
+        &one("m.cpp"),
+        "stay legacy::f(long)",
+    );
+    assert!(!done.stays("legacy::k"), "{}", done.summary());
+    assert!(!done.stays("legacy::f(int)"), "{}", done.summary());
+    let e = engine(&done);
+    assert!(!e.accepted && !e.edited, "{}", done.summary());
+    let name = "legacy::f(t)";
+    let lo = source.find(name).unwrap();
+    assert_eq!(e.refusals, [format!("found_split m.cpp+{lo}..{}", lo + "legacy::f".len())]);
+}
+
+const WP319_UDIR_LIBRARY: &str = "namespace legacy {
+namespace impl { inline int f(int) { return 1; } }
+using namespace impl;
+}
+";
+const WP319_UDIR_CALLS: &str = "namespace legacy {
+inline int f(long) { return 2; }
+template<class T> int g(T t) { return f(t); }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::g(1) == 1 && legacy::g(1L) == 2 ? legacy::unrelated() : 1; }
+";
+
+fn wp319_assert_directive_candidate_not_tied(
+    tag: &str,
+    files: &[(&str, &str)],
+    policy: &str,
+    expected: &[&str],
+) {
+    let done = converge(tag, files, &one("m.cpp"), policy);
+    assert!(done.stays("legacy::impl::f(int)"), "{}", done.summary());
+    assert!(!done.stays("legacy::f(long)"), "{}", done.summary());
+    assert!(!done.stays("legacy::g"), "{}", done.summary());
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.refusals.is_empty(), "{}", done.summary());
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(1)));
+    if verify_target() {
+        let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref());
+        let Some((verify_cli::Outcome::Rejected(rejection), _)) = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(rejection.lines, expected, "{rejection:?}");
+    }
+}
+
+#[test]
+fn wp319_definition_time_directive_candidate_in_owned_namespace_is_not_tied() {
+    let library = WP319_UDIR_LIBRARY.strip_suffix("}\n").unwrap();
+    let calls = WP319_UDIR_CALLS.strip_prefix("namespace legacy {\n").unwrap();
+    let source = format!("{library}{calls}");
+    wp319_assert_directive_candidate_not_tied(
+        "wp319_owned_directive_candidate",
+        &[("m.cpp", &source)],
+        "stay legacy::impl::f",
+        &[
+            "finding added 1 acme::<using_directive acme::impl (the part the rule moves)>",
+            "finding changed 1 template <class> int legacy::g(type-parameter-0-0)",
+            "finding derived_changed 1 legacy::g<int>(int)::<definition>",
+            "finding removed 1 legacy::<using_directive legacy::impl>",
+            "observers mismatch=1",
+            "verdict not_verified",
+        ],
+    );
+}
+
+#[test]
+fn wp319_definition_time_directive_candidate_in_dependency_is_not_tied() {
+    let source = format!("#include \"dep/old.h\"\n{WP319_UDIR_CALLS}");
+    wp319_assert_directive_candidate_not_tied(
+        "wp319_dependency_directive_candidate",
+        &[("m.cpp", &source), ("dep/old.h", WP319_UDIR_LIBRARY)],
+        "",
+        &[
+            "finding changed 1 template <class> int legacy::g(type-parameter-0-0)",
+            "finding derived_changed 1 legacy::g<int>(int)::<definition>",
+            "observers mismatch=1",
+            "verdict not_verified",
+        ],
+    );
+}
