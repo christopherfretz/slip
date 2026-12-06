@@ -31,7 +31,7 @@ use slip_kiln::kiln::source::FileId;
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::ranges::{Tier, file_range, token_range_or_why};
 use slip_model::Digest;
-use slip_model::edits::Piece;
+use slip_model::edits::{Piece, Side as InsertSide};
 use slip_model::migrate::{
     BASIS_EXT_DIRECTIVES, BasisLookup, BasisPartLoader, DirectiveAfter, DirectiveDecisions,
     MigrateRule,
@@ -45,6 +45,9 @@ use crate::relocate::{FileCache, NsCache, is_synthetic_or_invalid};
 
 /// Bound on a target name's length.
 const MAX_CHAIN: usize = 256;
+
+/// Pairs bind after the original directive's semicolon at rank 2.
+pub(super) const PAIR_ORDER: (InsertSide, u32) = (InsertSide::After, 2);
 
 /// The edit that writes one directive's decision.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -110,13 +110,9 @@ int s() { return 2; }
 }
 }
 ";
+    let files = [("a.cpp", source)];
     let c = run_checked(
-        &case(
-            "wp329-attributed-reopen-ancestor",
-            "stay legacy::outer::inner::s\n",
-            &[("a.cpp", source)],
-            None,
-        ),
+        &case("wp329-attributed-reopen-ancestor", "stay legacy::outer::inner::s\n", &files, None),
         &rule(),
     );
     assert_refuses_once(&c, &["not_plain:attrs"], "legacy::outer::inner::m()");
