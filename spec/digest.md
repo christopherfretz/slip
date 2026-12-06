@@ -1117,12 +1117,15 @@ is `void`.
 rows and its recorded delegations are everything the substitution bound
 (`SubstKey::unaccounted()`, Kiln §18.14.11). The match requires a present
 zero on its own key and on every key reached through recorded delegations.
-A positive or absent account makes the match indeterminate
-(`substitution/unaccounted`), even when the match itself has a zero
-account. A delegation without a key also refuses unless Kiln reports
-the delegation as trivial. The unread-kind sentinel still applies to
-linked Alias, DefaultArg and Satisfaction keys. A `SpecMiss` for the
-match's template still gives `substitution/row-miss`.
+A positive or absent account makes the match indeterminate, even when
+the match itself has a zero account. A delegation without a key also
+refuses unless Kiln reports the delegation as trivial. A failed match
+with an incomplete account reports `substitution/outcome`, ahead of a
+`SpecMiss` on the same template. An explicitly divergent failed match
+reports `substitution/diverged`. Other matches report
+`substitution/unaccounted` for the incomplete account. An account-complete
+match with a `SpecMiss` reports `substitution/row-miss`. The unread-kind
+sentinel still applies to linked Alias, DefaultArg and Satisfaction keys.
 
 **What a slot holds (Kiln's limit).** An `Args` slot holds each
 argument as the substitution built it, before its conversion to the
@@ -1140,7 +1143,8 @@ expression as substituted, not the converted value; the value is in
 | `Unrecorded::ModuleKeys` | `substitution/module-keys` | file |
 | `Unrecorded::ModuleKeysLeftOut` | `substitution/module-keys-left-out` | module |
 | `subst_keys_complete()` false and none of the three | `substitution/incomplete` | image |
-| a key of a kind this stage does not read (`Satisfaction`, `DefaultArg`, `Alias`, or one Kiln adds) | `substitution/kind` | kind |
+| a rejected `Deduction` key | `substitution/outcome` | image |
+| another key of a kind this stage does not read (`Satisfaction`, `DefaultArg`, `Alias`, `Deduction`, or one Kiln adds) | `substitution/kind` | kind |
 | a key whose `D` is local | `substitution/local` | image |
 
 The `kind` sentinel is stricter than WP-153 §6.3. Form A reads
@@ -1181,7 +1185,8 @@ Inside a unit, these make the unit indeterminate:
   (`substitution/row-unresolved`);
 - a row whose entity is a namespace or a namespace alias
   (`substitution/row-namespace`);
-- a key whose account is absent or not zero (`substitution/unaccounted`);
+- an incomplete account (`substitution/outcome` for a failed match,
+  `substitution/unaccounted` otherwise);
 - a value in a root whose expression Kiln did not keep (`substitution/folded`);
 - an expression operand in a non-type parameter type of `D` that the match
   substitutes (`substitution/head-operand`).

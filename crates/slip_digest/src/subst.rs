@@ -86,7 +86,7 @@ pub(crate) const MODULE_KEYS_LEFT_OUT: Cause =
 pub(crate) const INCOMPLETE: Cause = Cause::Unaccounted("substitution/incomplete");
 /// A key of a kind this stage does not read (§6.3, stage z).
 pub(crate) const KIND: Cause = Cause::Unaccounted("substitution/kind");
-/// Rejected deductions are outside this stage (WP-318).
+/// A rejected deduction or a failed match whose account is incomplete (WP-318).
 const OUTCOME: Cause = Cause::Unaccounted("substitution/outcome");
 /// A root slot of a tag the walk does not know (Kiln's `RootTag` is
 /// non-exhaustive), or not the tag the kind's slots have.
@@ -272,6 +272,7 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
         w.ast.written_refs.subst_keys().map(|(id, k)| (id, k.kind, k.template)).collect();
     let misses: HashSet<_> = refs.spec_misses().iter().map(|miss| miss.spec).collect();
     let mut unread = [false; 6];
+    let mut rejected_deduction = false;
     let mut local = false;
     for (id, kind, template) in keys {
         let i = slot_of(kind);
@@ -279,7 +280,12 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
         if kind != SubstKind::PartialMatch {
             // §6.3, stage z: counted, and one unit per kind fails closed.
             w.subst_counts.unread[i] += 1;
-            unread[i] = true;
+            if kind == SubstKind::Deduction && refs.subst_key(id).outcome == SubstOutcome::Rejected
+            {
+                rejected_deduction = true;
+            } else {
+                unread[i] = true;
+            }
             continue;
         }
         // §6.4: a local `D` has no key to be the parent; counted, and the
@@ -295,6 +301,10 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
     }
     if local {
         written.push(sentinel(w, LOCAL, "local", &Subject::None, empty_file()));
+    }
+    if rejected_deduction {
+        let subject = Subject::Uv(slot_of(SubstKind::Deduction) as u64);
+        written.push(sentinel(w, OUTCOME, "outcome", &subject, empty_file()));
     }
     for (i, &any) in unread.iter().enumerate() {
         if any {
@@ -476,7 +486,23 @@ fn partial_match(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
 /// Writes the stream in the fresh unit state prepared by the caller.
 fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> Evidence {
     let key = *w.ast.written_refs.subst_key(id);
-    let mut evidence = Evidence::default();
+    let account = key.unaccounted();
+    let mut evidence = Evidence {
+        unaccounted: account != Some(0) || !delegated_accounts_are_complete(w.ast, id),
+        unaccounted_none: account.is_none(),
+        ..Evidence::default()
+    };
+    let failed = key.outcome == SubstOutcome::Failed;
+    let diverged = w.ast.written_refs.subst_diverged(id);
+    // An incomplete failed match cannot be compared as an outcome. Name
+    // that condition before a row miss while retaining explicit divergence.
+    if failed {
+        if diverged {
+            s.indeterminate(attempt::DIVERGED);
+        } else if evidence.unaccounted {
+            s.indeterminate(OUTCOME);
+        }
+    }
     if row_miss {
         s.indeterminate(ROW_MISS);
     }
@@ -537,19 +563,15 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
     evidence.bound = w.op_refs != refs;
     s.section("rows");
     write_rows(w, s, id, &mut evidence.rows);
-    if key.outcome == SubstOutcome::Failed {
+    if failed {
         attempt::write(w, s, id);
-    }
-    if w.ast.written_refs.subst_diverged(id) {
-        s.indeterminate(attempt::DIVERGED);
-    }
-    // The key's account (Kiln §18.14.11) is local to its own rows and slots.
-    // A linked delegation may still have unaccounted bindings.
-    let account = key.unaccounted();
-    evidence.unaccounted = account != Some(0) || !delegated_accounts_are_complete(w.ast, id);
-    evidence.unaccounted_none = account.is_none();
-    if evidence.unaccounted {
-        s.indeterminate(UNACCOUNTED);
+    } else {
+        if diverged {
+            s.indeterminate(attempt::DIVERGED);
+        }
+        if evidence.unaccounted {
+            s.indeterminate(UNACCOUNTED);
+        }
     }
     evidence
 }
