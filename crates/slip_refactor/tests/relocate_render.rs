@@ -13190,6 +13190,10 @@ mod wp305_u1;
 #[path = "wp306_routes/cases.rs"]
 mod wp306_routes;
 
+/// Cause census of main 03a33ebb7 (probes, not for landing as-is).
+#[path = "zz_cause03a/cases.rs"]
+mod zz_cause03a;
+
 /// WP-254 fix round 2 (design 254r): the binding rule and the one derivation of `kept`.
 #[path = "wp254_own_g/cases.rs"]
 mod wp254_own_g;
