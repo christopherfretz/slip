@@ -4,8 +4,8 @@
 //! Translates Kiln's lookup-route records (`spec/ast.md` §18.16, WP-3885) across
 //! entries, per-specialisation rows (`specs`), substitution rows (`subst_keys`) and
 //! token-less selections (`token_less_selections`) directly into [`LookupHoldsFact`]
-//! rows. Runs no lookup, follows no scope chain, reads no definition-context found
-//! set, and names no function.
+//! rows. S6 also reads each direct ordinary route in Kiln's dependent
+//! definition-time found set. The two facts keep their own requirements.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -15,14 +15,14 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
-    AdlSet, REF_BUILTIN, REF_GROUP, RefLookup, RefQualifier, RefRole, Route as KilnRoute,
-    RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, WrittenRefs,
+    AdlSet, QualPath, REF_BUILTIN, REF_GROUP, RefLookup, RefQualifier, RefRole, Route as KilnRoute,
+    RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::source::{ExpansionKind, FileOrigin, Loc, SourceManager, Span};
 use slip_model::keys::Parent;
 use slip_model::migrate::{
-    HoldClass, HoldRoute, HoldRow, LookupHoldsFact, MigrateRule, RouteKind as ModelRouteKind,
-    UnitRef,
+    FactRow, HoldClass, HoldRoute, HoldRow, LookupHoldsFact, MigrateRule,
+    RouteKind as ModelRouteKind, UnitRef,
 };
 use slip_model::transform::FileClass;
 
@@ -70,6 +70,20 @@ enum ResolvedUnit {
     Text,
 }
 
+#[derive(Debug)]
+pub(super) struct LookupFacts {
+    holds: BTreeMap<Vec<u8>, LookupHoldsFact>,
+    ordinary: BTreeMap<Vec<u8>, LookupHoldsFact>,
+}
+
+impl LookupFacts {
+    pub(super) fn into_rows(self) -> impl Iterator<Item = (Vec<u8>, FactRow)> {
+        self.holds.into_iter().map(|(file, fact)| (file, fact.into_row())).chain(
+            self.ordinary.into_iter().map(|(file, fact)| (file, fact.into_ordinary_lookup_row())),
+        )
+    }
+}
+
 /// Extracts `FACT_KIND_LOOKUP_HOLDS` (kind 7) rows per canonical file path from Kiln's
 /// written-reference tables (`spec/migrate.md` §2.2, Design 227r §2).
 ///
@@ -88,7 +102,7 @@ pub(super) fn collect(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     ties: &mut FriendTies,
-) -> Result<BTreeMap<Vec<u8>, LookupHoldsFact>, String> {
+) -> Result<LookupFacts, String> {
     let ast = unit.ast();
     let sm = unit.sm();
     let main_file = unit.main_file().and_then(|f| file_cache.path(f).map(ToOwned::to_owned));
@@ -120,12 +134,27 @@ fn collect_from_refs(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     ties: &mut FriendTies,
-) -> Result<BTreeMap<Vec<u8>, LookupHoldsFact>, String> {
+) -> Result<LookupFacts, String> {
     let mut params: Option<HashMap<DeclId, DeclId>> = None;
     let mut per_file: BTreeMap<Vec<u8>, Vec<HoldRow>> = BTreeMap::new();
+    let mut ordinary = BTreeMap::new();
 
     // 1. Main entries (`WrittenRef`).
     for (id, e) in refs.iter() {
+        collect_ordinary_definition(
+            ast,
+            sm,
+            refs,
+            main_file,
+            keys,
+            ns_cache,
+            file_cache,
+            &mut params,
+            ties,
+            id,
+            e,
+            &mut ordinary,
+        )?;
         let entity = if e.flags & REF_BUILTIN != 0 { None } else { e.entity };
         let how = if e.how == RefLookup::None { e.default_how() } else { e.how };
         let route_state = refs.route_state(id);
@@ -283,16 +312,112 @@ fn collect_from_refs(
         )?;
     }
 
+    Ok(LookupFacts {
+        holds: finish(per_file, "lookup_unknown")?,
+        ordinary: finish(ordinary, "ordinary_lookup_unknown")?,
+    })
+}
+
+fn finish(
+    facts: BTreeMap<Vec<u8>, Vec<HoldRow>>,
+    refusal: &'static str,
+) -> Result<BTreeMap<Vec<u8>, LookupHoldsFact>, String> {
     let mut out = BTreeMap::new();
-    for (file, rows) in per_file {
+    for (file, rows) in facts {
         if rows.is_empty() {
             continue;
         }
         let fact = LookupHoldsFact::from_rows(rows)
-            .map_err(|e| format!("lookup_unknown: invalid lookup_holds fact: {e}"))?;
+            .map_err(|e| format!("{refusal}: invalid lookup fact: {e}"))?;
         out.insert(file, fact);
     }
     Ok(out)
+}
+
+/// Preserves each direct ordinary candidate supplied by the template
+/// definition. The ADL bit allows additional candidates at instantiation
+/// and leaves this early set intact.
+#[allow(clippy::too_many_arguments, reason = "same unit resolution and facts as lookup holds")]
+fn collect_ordinary_definition(
+    ast: &Ast,
+    sm: &SourceManager,
+    refs: &WrittenRefs,
+    main_file: Option<&[u8]>,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    ties: &mut FriendTies,
+    id: WrittenRefId,
+    row: &WrittenRef,
+    out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
+) -> Result<(), String> {
+    if row.role != RefRole::Expr || row.qualifier != RefQualifier::NONE {
+        return Ok(());
+    }
+    let Some(found) = refs.found_at_definition(id).filter(|set| set.how == RefLookup::Unqualified)
+    else {
+        return Ok(());
+    };
+    let refuses =
+        |cause: &str| format!("ordinary_lookup_unknown: {:?}: {cause}", sm.line_col(row.range.lo));
+    let mut candidates = Vec::new();
+    for candidate in found.decls {
+        if !is_non_member_function(ast, candidate.decl)
+            || !ns_cache.under_from(ast, candidate.found)
+        {
+            continue;
+        }
+        let routes = refs
+            .pattern_ord_routes(id, candidate.decl)
+            .ok_or_else(|| refuses("definition candidate has no ordinary route record"))?;
+        if routes.iter().any(|route| {
+            route.found == candidate.found
+                && matches!(route.kind, KilnRouteKind::Ordinary { scope, udir: None, path }
+                    if ast.decls.get(scope).kind() == DeclKind::Namespace
+                        && ns_cache.under_from(ast, scope)
+                        && path == QualPath::EMPTY)
+        }) {
+            candidates.push(candidate.found);
+        }
+    }
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    let holders =
+        if row.flags & REF_GROUP != 0 { refs.holders(id) } else { row.enclosing.as_slice() };
+    if holders.is_empty() {
+        return Err(refuses("definition lookup has no holder"));
+    }
+    let (file, site) = resolve_site(sm, main_file, file_cache, row.range.lo)
+        .map_err(|_| refuses("definition lookup has no file location"))?;
+    let unit = |resolved| match resolved {
+        ResolvedUnit::Ref(unit) => Ok(unit),
+        _ => Err(refuses("definition lookup endpoint has no canonical namespace unit")),
+    };
+    let holder_units = holders
+        .iter()
+        .map(|&decl| {
+            let holder = holder_of(ast, keys, params, Some(decl));
+            unit(resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, &holder))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for candidate in candidates {
+        // A using-shadow's unit is the using-declaration that introduced it.
+        let found = resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, candidate)
+            .map_err(|cause| refuses(&cause))?;
+        for &holder in &holder_units {
+            if holder != found && !(is_constant(holder) && is_constant(found)) {
+                out.entry(file.clone()).or_default().push(HoldRow {
+                    class: HoldClass::HDep,
+                    site,
+                    holder: Some(holder),
+                    routes: vec![HoldRoute { found, kind: ModelRouteKind::OrdNs }],
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 #[allow(
@@ -426,7 +551,10 @@ fn process_row(
             }
             KilnRouteKind::AdlNamespace { ns } => {
                 let f =
-                    resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, route.found)?;
+                    resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, route.found)
+                        .map_err(|cause| {
+                        format!("lookup_unknown: {cause} (`spec/migrate.md` §2.2, kind 7)")
+                    })?;
                 let set = row.adl.ok_or_else(|| {
                     format!(
                         "lookup_unknown: {} has an AdlNamespace route with no ADL set \
@@ -477,7 +605,10 @@ fn process_row(
                     return Ok(());
                 }
                 let f =
-                    resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, route.found)?;
+                    resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, route.found)
+                        .map_err(|cause| {
+                        format!("lookup_unknown: {cause} (`spec/migrate.md` §2.2, kind 7)")
+                    })?;
                 let passes_bold = scope_passes_bold_test(ast, ns_cache, rule, scope);
                 if eff_udir.is_none() && f == UnitRef::Fixed && passes_bold {
                     // MR2: bold test must never pass for a `found` under `--from` without a
@@ -907,8 +1038,7 @@ fn resolve_found(
     let decl = if is_using_shadow(ast, found) {
         ast.shadow_using(found).ok_or_else(|| {
             format!(
-                "lookup_unknown: using-shadow {} has no using-declaration in Kiln \
-                 (`spec/migrate.md` §2.2, kind 7)",
+                "using-shadow {} has no using-declaration in Kiln",
                 slip_digest::display_name(ast, found),
             )
         })?
@@ -918,8 +1048,7 @@ fn resolve_found(
     match resolve_decl_unit(ast, sm, keys, ns_cache, file_cache, params, ties, decl) {
         ResolvedUnit::Ref(u) => Ok(u),
         ResolvedUnit::Text | ResolvedUnit::ContentKeyed(_) => Err(format!(
-            "lookup_unknown: found declaration {} is held by no keyed or keyless unit \
-             (`spec/migrate.md` §2.2, kind 7)",
+            "found declaration {} is held by no keyed or keyless unit",
             slip_digest::display_name(ast, decl),
         )),
     }
@@ -1062,8 +1191,9 @@ mod tests {
     fn run_hand_built_entry(
         role: RefRole,
         how: RefLookup,
-        configure: impl FnOnce(&mut WrittenRefs, DeclId, DeclId, WrittenRefId),
-    ) -> Result<BTreeMap<Vec<u8>, LookupHoldsFact>, String> {
+        flags: u8,
+        configure: impl FnOnce(&mut Ast, &mut WrittenRefs, DeclId, DeclId, WrittenRefId),
+    ) -> Result<LookupFacts, String> {
         let interner = Arc::new(Interner::new());
         let leg_sym = interner.intern("legacy");
         let f_sym = interner.intern("f");
@@ -1092,13 +1222,13 @@ mod tests {
                 enclosing: Some(tu),
                 qualifier: RefQualifier::NONE,
                 role,
-                flags: 0,
+                flags,
                 // Kiln WP-3933 (`would-be-dep`, #1090): none in these rows.
                 extra_flags: 0,
                 how,
             })
             .expect("push written ref");
-        configure(&mut refs, legacy_ns, f_decl, id);
+        configure(&mut ast, &mut refs, legacy_ns, f_decl, id);
 
         let sm = SourceManager::new();
         let sp = |_: FileId| Vec::new();
@@ -1128,7 +1258,7 @@ mod tests {
     #[test]
     fn adl_hold_rule2_how_adl_or_both_without_routes_fails_closed() {
         for how in [RefLookup::Adl, RefLookup::Both] {
-            let err = run_hand_built_entry(RefRole::Expr, how, |_, _, _, _| {})
+            let err = run_hand_built_entry(RefRole::Expr, how, 0, |_, _, _, _, _| {})
                 .expect_err("rule 2 must fail closed");
             assert!(
                 err.starts_with("lookup_unknown:"),
@@ -1142,12 +1272,16 @@ mod tests {
     /// `lookup_unknown` via rule 1.
     #[test]
     fn adl_hold_incomplete_routes_hand_built_fails_closed() {
-        let err =
-            run_hand_built_entry(RefRole::Expr, RefLookup::Unqualified, |refs, _ns, _f, id| {
+        let err = run_hand_built_entry(
+            RefRole::Expr,
+            RefLookup::Unqualified,
+            0,
+            |_, refs, _ns, _f, id| {
                 let rs = refs.intern_routes(&[], &[], 0);
                 refs.set_routes(id, rs);
-            })
-            .expect_err("rule 1 must fail closed on incomplete route set");
+            },
+        )
+        .expect_err("rule 1 must fail closed on incomplete route set");
         assert!(
             err.starts_with("lookup_unknown:") && err.contains("ROUTES_COMPLETE"),
             "rule 1 must report lookup_unknown: {err}"
@@ -1159,15 +1293,20 @@ mod tests {
     /// - rule 4: `role = Operator`, non-member function, `how = Unqualified`, no route set -> `lookup_unknown`.
     #[test]
     fn adl_hold_rules_3_and_4_hand_built_fail_closed() {
-        let err3 =
-            run_hand_built_entry(RefRole::Expr, RefLookup::Unqualified, |refs, ns, _f, id| {
+        let err3 = run_hand_built_entry(
+            RefRole::Expr,
+            RefLookup::Unqualified,
+            0,
+            |_, refs, ns, _f, id| {
                 refs.set_adl(id, AdlSet::new(&[ns], &[], &[]));
-            })
-            .expect_err("rule 3 must fail closed");
+            },
+        )
+        .expect_err("rule 3 must fail closed");
         assert!(err3.starts_with("lookup_unknown:"), "rule 3: {err3}");
 
-        let err4 = run_hand_built_entry(RefRole::Operator, RefLookup::Unqualified, |_, _, _, _| {})
-            .expect_err("rule 4 must fail closed");
+        let err4 =
+            run_hand_built_entry(RefRole::Operator, RefLookup::Unqualified, 0, |_, _, _, _, _| {})
+                .expect_err("rule 4 must fail closed");
         assert!(err4.starts_with("lookup_unknown:"), "rule 4: {err4}");
     }
 
@@ -1272,7 +1411,7 @@ mod tests {
         };
 
         // Control: matching `found == f_decl` is accepted as a requalifier's row (no hold).
-        let ok = run_with_found(f_decl).expect("matching found == entity must succeed");
+        let ok = run_with_found(f_decl).expect("matching found == entity must succeed").holds;
         assert!(ok.is_empty(), "requalifier's row should produce no hold: {ok:?}");
 
         // F8: mismatched `found == g_decl` while `entity == f_decl` MUST fail closed.
@@ -1280,6 +1419,79 @@ mod tests {
         assert!(
             err.starts_with("lookup_unknown:") && err.contains("not a declaration of entity"),
             "F8 must report lookup_unknown for mismatched found/entity: {err}"
+        );
+    }
+
+    #[test]
+    fn wp319_definition_time_routes_require_a_record() {
+        use slip_kiln::kiln::ast::written_refs::{FoundDecl, REF_DEPENDENT};
+
+        let err = run_hand_built_entry(
+            RefRole::Expr,
+            RefLookup::Unqualified,
+            REF_DEPENDENT,
+            |_, refs, _, function, id| {
+                let found = FoundDecl { decl: function, found: function };
+                let set = refs.intern_found(&[found], RefLookup::Unqualified, 0);
+                refs.set_found(id, set);
+            },
+        )
+        .expect_err("missing Ordinary route must refuse");
+        assert_eq!(
+            err,
+            "ordinary_lookup_unknown: None: definition candidate has no ordinary route record"
+        );
+    }
+
+    #[test]
+    fn wp319_definition_time_candidate_without_a_direct_route_adds_no_edge() {
+        use slip_kiln::kiln::ast::written_refs::{FoundDecl, REF_DEPENDENT};
+
+        let got = run_hand_built_entry(
+            RefRole::Expr,
+            RefLookup::Unqualified,
+            REF_DEPENDENT,
+            |_, refs, _, function, id| {
+                let found = FoundDecl { decl: function, found: function };
+                let set = refs.intern_found(&[found], RefLookup::Unqualified, 0);
+                refs.set_found(id, set);
+                let routes = refs.intern_routes(&[], &[], ROUTES_COMPLETE);
+                refs.note_pattern_ord_routes(id, function, routes);
+            },
+        )
+        .expect("recorded candidate without a direct route is outside the rule");
+        assert!(got.ordinary.is_empty());
+    }
+
+    #[test]
+    fn wp319_definition_time_shadow_without_a_using_declaration_refuses() {
+        use slip_kiln::kiln::ast::written_refs::{FoundDecl, REF_DEPENDENT};
+
+        let err = run_hand_built_entry(
+            RefRole::Expr,
+            RefLookup::Unqualified,
+            REF_DEPENDENT,
+            |ast, refs, namespace, function, id| {
+                let name = ast.decls.get(function).name();
+                let shadow = AstBuilder::new(ast).using_shadow(
+                    DeclHead::new(namespace, name, Loc::INVALID),
+                    function,
+                    None,
+                );
+                let found = FoundDecl { decl: function, found: shadow };
+                let set = refs.intern_found(&[found], RefLookup::Unqualified, 0);
+                refs.set_found(id, set);
+                let kind =
+                    KilnRouteKind::Ordinary { scope: namespace, udir: None, path: QualPath::EMPTY };
+                let routes =
+                    refs.intern_routes(&[], &[KilnRoute { kind, found: shadow }], ROUTES_COMPLETE);
+                refs.note_pattern_ord_routes(id, function, routes);
+            },
+        )
+        .expect_err("shadow without its introducer must refuse");
+        assert_eq!(
+            err,
+            "ordinary_lookup_unknown: None: using-shadow legacy::f has no using-declaration in Kiln"
         );
     }
 
@@ -1392,7 +1604,8 @@ mod tests {
             &mut ties,
         )
         .expect("MR2 unit test must succeed");
-        let fact = facts.get(&path_bytes[..]).expect("hold row must NOT be dropped by bold test");
+        let fact =
+            facts.holds.get(&path_bytes[..]).expect("hold row must NOT be dropped by bold test");
         assert_eq!(fact.rows.len(), 1);
         assert_eq!(fact.rows[0].class, HoldClass::HOp);
         assert!(matches!(fact.rows[0].holder, Some(UnitRef::Keyed(_))));

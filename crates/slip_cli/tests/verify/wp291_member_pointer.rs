@@ -113,6 +113,11 @@ fn wp291_wp4282_variable_partial_member_pointer_is_refused() {
             ("derived_changed", "b::<value>"),
             ("derived_changed", "v<n::S, void>::<definition>"),
             ("derived_changed", "v<n::S, void>::<value>"),
+            // WP-4530 records the reached lookup on the failed match.
+            (
+                "derived_indeterminate",
+                "v<type-parameter-0-0, decltype(void(sizeof(int T::X::*)))>::<operands>",
+            ),
         ],
     );
 }

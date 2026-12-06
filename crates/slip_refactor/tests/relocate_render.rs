@@ -2128,6 +2128,9 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         "I_satisfaction_unit" => {
             (I, "I: indeterminate: a Satisfaction key with an unaccounted lambda call")
         }
+        "I_reached_deduction_lookup" => {
+            (I, "I: indeterminate: reached lookup during discarded deduction (Kiln WP-4530)")
+        }
         // `namespace L = ::legacy;` (`changed legacy::L`) and `using namespace legacy;`
         // (`<using_directive legacy>` removed, `… (the part the rule moves)` added) are
         // what `09` U3 and U1 ask for (an alias whose referents are mixed keeps the
@@ -2286,7 +2289,11 @@ fn render_mf1_wb1_file_scope_and_nested_views() {
     );
     assert!(r.refused(0, "x.h", IS), "{}", r.summary());
     assert!(r.stays("legacy::Y") && r.stays("legacy::legacy::Y"), "{}", r.summary());
-    assert!(!r.stays("legacy::Mine"), "{}", r.summary());
+    // WP-300 (194r §2.3): the pinned `legacy::legacy::Y` is the included text, in an
+    // `Include` barrier and so in no run: `m.cpp`'s root refuses `stay_not_honoured`
+    // in round 2 and `Mine` is pinned (it moved when an `#include` was a run).
+    assert!(r.refused(1, "m.cpp", BlockRefusalKind::StayNotHonoured), "{}", r.summary());
+    assert!(r.stays("legacy::Mine"), "{}", r.summary());
     assert_eq!(r.dispositions("x.h"), [STAY], "{}", r.summary());
 }
 
@@ -2427,8 +2434,12 @@ fn render_mf1_variants() {
             &one("m.cpp"),
             "",
         );
-        // Two member texts, one per branch: the block splits, no refusal is needed.
-        assert!(r.stays("legacy::sfn") && !r.stays("legacy::Y"), "{tag}: {}", r.summary());
+        // Two member texts, one per branch. WP-300 (194r §2.3): the stayer `sfn` lies in
+        // the other inclusion's skipped group (a `SkippedGroup` barrier), in no run, so
+        // the root refuses `stay_not_honoured` and `Y` is pinned (it moved when the
+        // block split by its bytes).
+        assert!(r.refused(0, "x.h", BlockRefusalKind::StayNotHonoured), "{tag}: {}", r.summary());
+        assert!(r.stays("legacy::sfn") && r.stays("legacy::Y"), "{tag}: {}", r.summary());
     }
 }
 
@@ -3387,7 +3398,9 @@ fn render_sf1_macro_member_explicit_instantiation() {
 }
 
 /// An explicit instantiation of a member two includes below a member-level `#include`:
-/// it belongs to the includer's block and stays with its pinned primary `P`.
+/// it belongs to the includer's block and stays with its pinned primary `P`. WP-300
+/// (194r §2.3): it is the included text, in no run, so the root refuses and `Z` is
+/// pinned (it moved when an `#include` was a run of its own).
 #[test]
 fn render_sf1_two_level_member_explicit_instantiation() {
     let r = run(
@@ -3404,8 +3417,9 @@ fn render_sf1_two_level_member_explicit_instantiation() {
         &one("m.cpp"),
         "stay legacy::P\n",
     );
-    assert!(!r.stays("legacy::Z"), "{}", r.summary());
-    assert_eq!(r.dispositions("m.cpp"), [BlockDisposition::Mixed], "{}", r.summary());
+    assert!(r.refused(0, "m.cpp", BlockRefusalKind::StayNotHonoured), "{}", r.summary());
+    assert!(r.stays("legacy::Z"), "{}", r.summary());
+    assert_eq!(r.dispositions("m.cpp"), [BlockDisposition::AllStayers], "{}", r.summary());
 }
 
 // ===================================================================================
@@ -4918,7 +4932,11 @@ fn render_sfg1_linkage_blocks_in_the_root() {
         ] {
             let tag = format!("sfg1_included_{lk}_{pn}");
             let r = run(&tag, &[("blk.h", &blk), ("x.h", x), ("a.cpp", &a)], &one("a.cpp"), pol);
-            assert!(!r.stays("legacy::B"), "{tag}: {}", r.summary());
+            // WP-300 (194r §2.3): a stayer in the included block is in no run; the root
+            // refuses and `B` is pinned.
+            let inside = pn == "stay_inside";
+            assert_eq!(hf_kept_whole(&r, "x.h"), inside, "{tag}: {}", r.summary());
+            assert_eq!(r.stays("legacy::B"), inside, "{tag}: {}", r.summary());
         }
     }
     // Unbraced, on a function (the re-check's `extern "C++" inline int cf()`) and a variable.
@@ -8802,10 +8820,15 @@ fn render_wp228_controls() {
         let t = format!("wp228_ctrl_ext_{pn}");
         let r = run(&t, &[("x.h", x_ext), ("m.cpp", m_ext)], &one("m.cpp"), pol);
         let s = r.summary();
-        assert!(!r.refused_any(0, "x.h"), "{pn}:\n{s}");
-        assert_eq!(stays_either(&r, "legacy::A"), pn == "stay_A", "{pn}:\n{s}");
-        assert_eq!(stays_either(&r, "legacy::J"), pn == "stay_J", "{pn}:\n{s}");
-        assert_eq!(stays_either(&r, "legacy::K"), pn == "stay_K", "{pn}:\n{s}");
+        // No macro tie refuses. WP-300 (194r §2.3): a staying `A` is macro-written, in a
+        // `MacroExpansion` barrier and so in no run: the root refuses `stay_not_honoured`
+        // and `J` and `K` are pinned (they moved before W1).
+        let a = pn == "stay_A";
+        assert!(!r.refused(0, "x.h", BlockRefusalKind::MacroBody), "{pn}:\n{s}");
+        assert_eq!(hf_kept_whole(&r, "x.h"), a, "{pn}:\n{s}");
+        assert_eq!(stays_either(&r, "legacy::A"), a, "{pn}:\n{s}");
+        assert_eq!(stays_either(&r, "legacy::J"), pn == "stay_J" || a, "{pn}:\n{s}");
+        assert_eq!(stays_either(&r, "legacy::K"), pn == "stay_K" || a, "{pn}:\n{s}");
     }
 }
 
@@ -9151,13 +9174,15 @@ fn render_wp228_extra_variants() {
         &["legacy::A", "legacy::inner::I"],
         |pn, r| {
             let s = r.summary();
-            assert!(!r.refused_any(0, "x.h"), "{pn}:\n{s}");
-            assert_eq!(stays_either(r, "legacy::A"), pn == "stay_legacy_A", "{pn}:\n{s}");
-            assert_eq!(
-                stays_either(r, "legacy::inner::I"),
-                pn == "stay_legacy_inner_I",
-                "{pn}:\n{s}"
-            );
+            // WP-300 (194r §2.3): `USE_INNER;` follows `inner`; staying with `I`, it is
+            // macro-written, in no run, and the root refuses `stay_not_honoured`,
+            // pinning `A`, `J` and `K` (no refusal and `A` moving before W1).
+            let i = pn == "stay_legacy_inner_I";
+            assert!(!r.refused(0, "x.h", BlockRefusalKind::MacroBody), "{pn}:\n{s}");
+            assert_eq!(r.refused_any(0, "x.h"), i, "{pn}:\n{s}");
+            assert_eq!(hf_kept_whole(r, "x.h"), i, "{pn}:\n{s}");
+            assert_eq!(stays_either(r, "legacy::A"), pn == "stay_legacy_A" || i, "{pn}:\n{s}");
+            assert_eq!(stays_either(r, "legacy::inner::I"), i, "{pn}:\n{s}");
         },
     );
 
@@ -9446,11 +9471,12 @@ fn render_wp228_global_qualifier_distinction() {
         "stay legacy::A\n",
     );
     assert!(stays_either(&r, "legacy::A"), "{}", r.summary());
-    assert!(
-        !stays_either(&r, "legacy::inner::E"),
-        "global using enum over-pinned inner::E:\n{}",
-        r.summary()
-    );
+    // Untied: no `macro_body` refusal pins `inner::E`. WP-300 (194r §2.3): the staying
+    // `A` is macro-written, in no run, so the root refuses `stay_not_honoured` and
+    // every mover of its subtree is pinned, `inner::E` with them (it moved before W1).
+    assert!(!r.refused(0, "x.h", BlockRefusalKind::MacroBody), "{}", r.summary());
+    assert!(hf_kept_whole(&r, "x.h"), "{}", r.summary());
+    assert!(stays_either(&r, "legacy::inner::E"), "{}", r.summary());
 }
 
 /// Asserts that every unit key at `alias` (in `alias_file`) is also recorded at `inv` (in
@@ -9979,10 +10005,13 @@ fn stay_of_a_using_declaration_keeps_its_shadow() {
         let shadows: Vec<&Digest> = at.iter().filter(|&&k| k != using).collect();
         assert!(at.contains(&using), "{name}: {at:?} {names:?}");
         assert_eq!(shadows.len(), 1, "{name}: the using-shadow's row: {at:?} {names:?}");
-        assert_eq!(r.rounds.len(), 1, "{name}: {:?}", r.rounds);
+        // WP-300 (194r §2.3): an `#include`d using-declaration is in no run; the root
+        // refuses once and `h` is pinned. The others converge in one round.
+        let included = tag == "included";
+        assert_eq!(r.rounds.len(), if included { 2 } else { 1 }, "{name}: {:?}", r.rounds);
         let kept = &r.out.stay_set.kept;
         assert!(kept.contains(&using) && kept.contains(shadows[0]), "{name}: {kept:?}");
-        assert!(!kept.contains(&h), "{name}: `h` moves: {kept:?}");
+        assert_eq!(kept.contains(&h), included, "{name}: `h`: {kept:?}");
     }
 }
 
@@ -10535,7 +10564,10 @@ fn render_wp232_variant_udir_global_vs_namespace() {
         &one("m.cpp"),
         "stay legacy::S\n",
     );
-    assert!(r.stays("legacy::S") && !r.stays("legacy::moved_fn()"), "{}", r.summary());
+    // WP-300 (194r §2.3): the staying `M(S);` is macro-written, in no run: the root
+    // refuses and `moved_fn` is pinned (it moved before W1).
+    assert!(hf_kept_whole(&r, "x.h"), "{}", r.summary());
+    assert!(r.stays("legacy::S") && r.stays("legacy::moved_fn()"), "{}", r.summary());
 }
 
 /// WP-232 variant 2: nested blocks holding unnamed units (`using namespace`, anonymous
@@ -10611,8 +10643,11 @@ fn render_wp232_variant_nested_blocks() {
         &one("m.cpp"),
         "stay legacy::sub::S\n",
     );
+    // WP-300 (194r §2.3): the staying `MS(S);` is macro-written, in no run: the root
+    // refuses and `M` and `moved_fn` are pinned (they moved before W1).
+    assert!(hf_kept_whole(&r, "x.h"), "{}", r.summary());
     assert!(
-        r.stays("legacy::sub::S") && !r.stays("legacy::sub::M") && !r.stays("legacy::moved_fn()"),
+        r.stays("legacy::sub::S") && r.stays("legacy::sub::M") && r.stays("legacy::moved_fn()"),
         "{}",
         r.summary()
     );
@@ -11103,7 +11138,10 @@ fn render_wp232_collision_static_assert_split_blocks() {
 /// the span-mover variant of `b2`): a macro writes the same `using namespace ::ext;`
 /// twice inside one `Mixed` block, once in a stayer run (`MM(S)`) and once with a mover
 /// (`MM(T)`), beside an unrelated mover. Pinning `T` at its span (fix round 1) would keep
-/// the moving copy of a directive: the fold fails `content_key_split` instead.
+/// the moving copy of a directive: the fold failed `content_key_split` instead. From
+/// WP-300 (194r §2.3) the staying `MM(S)` is macro-written, in no run: rule H-F refuses
+/// the root in round 1, pinning `T` and `moved_fn` with it, and nothing collides
+/// (`render_wp232_collision_static_assert_split_blocks` keeps the split covered).
 #[test]
 fn render_wp232_collision_macro_udir_mixed() {
     let x = "#pragma once\n\
@@ -11118,10 +11156,10 @@ fn render_wp232_collision_macro_udir_mixed() {
              int use() { return $(legacy::S){{1}}.x.e + $(legacy::T){{2}}.x.e \
              + $(legacy::moved_fn)(); }\n";
     let files = [("x.h", x), ("m.cpp", m)];
-    let (staying, moving) =
-        content_key_split_error("wp232_coll_macro", &files, &one("m.cpp"), "stay legacy::S\n");
-    assert_eq!(staying, ("x.h".to_owned(), nth_offset(x, "MM(S)", 0)));
-    assert_eq!(moving, ("x.h".to_owned(), nth_offset(x, "MM(T)", 0)));
+    assert_eq!(
+        fold_rounds("wp232_coll_macro", &files, &one("m.cpp"), "stay legacy::S\n"),
+        vec![Round::Refused(vec![BlockRefusalKind::StayNotHonoured]), Round::Refused(vec![])]
+    );
 }
 
 /// WP-232 FR1 (port of review probe `zz232_two_anon_unions_split`): two anonymous unions
@@ -12415,8 +12453,8 @@ fn render_wp232r_du_cross_root_s7() {
 
 /// Review 232c WA 1 through a span pin (WP-234 Ruling #2 × WP-243): round 0 refuses
 /// `UnkeyedUnit` on `N`'s directive root (pinning `N`) and holds `k()` via `S4Adl`; round 1
-/// keeps the `SA(N)` macro span (`static_assert` + `N`) while `Other` moves, with no
-/// collision, and verifies cleanly.
+/// keeps the `SA(N)` macro span (`static_assert` + `N`), with no collision. Until WP-300
+/// `Other` moved; the macro span is in no run, so round 1 refuses and pins it.
 #[test]
 fn render_wp232r_du_cross_root_span_pin() {
     let x = "#pragma once\n\
@@ -12437,7 +12475,11 @@ fn render_wp232r_du_cross_root_span_pin() {
             &one("m.cpp"),
             "stay legacy::S\n",
         ),
-        vec![Round::Refused(vec![BlockRefusalKind::UnkeyedUnit]), Round::Refused(vec![])]
+        vec![
+            Round::Refused(vec![BlockRefusalKind::UnkeyedUnit]),
+            Round::Refused(vec![BlockRefusalKind::StayNotHonoured]),
+            Round::Refused(vec![])
+        ]
     );
     let r = run(
         "wp232r_du_cross_root_span_pin",
@@ -12450,7 +12492,9 @@ fn render_wp232r_du_cross_root_span_pin() {
         "{}",
         r.summary()
     );
-    assert!(!r.stays("legacy::Other"), "Other still moves:\n{}", r.summary());
+    // WP-300 (194r §2.3): the kept `SA(N)` span is macro-written, in no run: its root
+    // refuses in round 1 and `Other` is pinned (it moved before W1).
+    assert!(r.stays("legacy::Other"), "{}", r.summary());
 }
 
 /// Review 232c WA 1 across two files (WP-234 Ruling #2 × WP-243): round 0 refuses
@@ -13145,6 +13189,10 @@ mod wp245_du1;
 /// WP-305 (U1): the fold-level `using namespace` decision and its fallbacks.
 #[path = "wp305_u1/cases.rs"]
 mod wp305_u1;
+
+/// WP-306: LLVM reductions checking Kiln's written lookup routes.
+#[path = "wp306_routes/cases.rs"]
+mod wp306_routes;
 
 /// WP-254 fix round 2 (design 254r): the binding rule and the one derivation of `kept`.
 #[path = "wp254_own_g/cases.rs"]
@@ -14684,7 +14732,9 @@ fn rq_link_oracle_variants() {
 /// changed (0 → 1). Now the engine refuses (`inline_view`, pins in
 /// `relocate_requalify`'s `rq_r4_route_moves_refuses_inline_view`); the controls
 /// without `inline` are spelled, exit as the pre image and, in the verify target,
-/// verify.
+/// verify. The directive's refusal finds only namespaces to pin, so the engine
+/// stops with the named map error `route_pins_empty` (WP-300 fix 3; its text is
+/// checked there): no image.
 #[test]
 fn rq_r4_route_moves_refuses_controls_verify() {
     let alias = "namespace other { inline namespace v1 { inline int f() { return 1; } } }\nnamespace third { inline int f() { return 2; } }\nnamespace AL = ::third;\nnamespace legacy { namespace AL = ::other; }\nnamespace legacy { inline int g() { return AL::f(); } }\nint main() { return legacy::g() - 1; }\n";
@@ -14713,6 +14763,10 @@ fn rq_r4_route_moves_refuses_controls_verify() {
     ];
     for (tag, text, policy, spelled) in cases {
         let done = converge(tag, &[("m.cpp", &text)], &one("m.cpp"), policy);
+        if tag == "rq_r4_directive_abs_moves" {
+            assert!(done.engine.is_none(), "{tag}: route_pins_empty gives no image");
+            continue;
+        }
         let e = engine(&done);
         match spelled {
             None => {
@@ -14750,7 +14804,9 @@ fn rq_r4_route_moves_refuses_controls_verify() {
 /// changes: each is refused, or its image is rejected by clang (listed, never
 /// silent), or it compiles and exits as the pre image (and, in the verify target,
 /// nothing verify accepts differs: `engine_oracle` and `engine_exits` assert that
-/// on every case). One line per case on stderr.
+/// on every case). One line per case on stderr. `rq_r4v_directive_stayer` finds
+/// only namespaces to pin: the engine stops with `route_pins_empty` (WP-300 fix 3),
+/// no image.
 #[test]
 fn rq_r4_route_variants() {
     let alias = "namespace other { inline namespace v1 { inline int f() { return 1; } } }\nnamespace third { inline int f() { return 2; } }\nnamespace AL = ::third;\nnamespace legacy { namespace AL = ::other; }\nnamespace legacy { inline int g() { return AL::f(); } }\nint main() { return legacy::g() - 1; }\n";
@@ -14776,6 +14832,10 @@ fn rq_r4_route_variants() {
     let mut bad = Vec::new();
     for &(tag, text, policy) in cases {
         let done = converge(tag, &[("m.cpp", text)], &one("m.cpp"), policy);
+        if tag == "rq_r4v_directive_stayer" {
+            assert!(done.engine.is_none(), "{tag}: route_pins_empty gives no image");
+            continue;
+        }
         let e = engine(&done);
         let (pre, post) = case_exits(&done, &["m.cpp"]);
         let post = post.filter(|_| e.accepted);
@@ -15151,4 +15211,580 @@ fn wp291_render_qualified_anonymous_union_member_is_not_parsed() {
             Some("m.cpp:3:18: use of undeclared identifier 'legacy'")
         );
     }
+}
+
+/// The ordinary definition set includes the scalar overloads and the enum
+/// template, even though ADL is still available when the caller instantiates.
+#[test]
+fn wp316_dependent_lookup_keeps_all_ordinary_candidates() {
+    let src = "namespace legacy { namespace sys {
+enum class Code { A };
+constexpr int flip(int v) { return v + 1; }
+constexpr long flip(long v) { return v + 2; }
+template<class T> constexpr auto flip(T v) -> decltype(T::A) { return v; }
+template<class T> constexpr T swap(T v) { return flip(v); }
+int unrelated() { return 42; }
+} }
+static_assert($(legacy::sys::swap)(1) == 2);
+static_assert($(legacy::sys::swap)(1L) == 3);
+static_assert($(legacy::sys::swap)($(legacy::sys::Code)::A) == $(legacy::sys::Code)::A);
+";
+    let files = [("t.cpp", src)];
+    let observers = [("t.cpp", &[][..])];
+    for (tag, policy) in
+        [("wp316_swap_split", "stay legacy::sys::swap"), ("wp316_swap_all_movers", "")]
+    {
+        let got = run(tag, &files, &observers, policy);
+        let stayed = !policy.is_empty();
+        for name in ["legacy::sys::flip(int)", "legacy::sys::flip(long)"] {
+            assert_eq!(got.reasons(name), if stayed { vec![StayReason::S6Pin] } else { vec![] });
+        }
+        assert_eq!(got.stays("legacy::sys::swap"), stayed, "{}", got.summary());
+        assert!(!got.stays("legacy::sys::unrelated"), "{}", got.summary());
+    }
+}
+
+/// The variable-template instantiation has no text of its own. Its
+/// written pattern is in the stayer segment and supplies its placement.
+#[test]
+fn wp316_wrapped_variable_template_places_its_implicit_instance() {
+    let src = "namespace legacy {
+namespace detail { template<class T> static constexpr bool trait = true; }
+int other() { return 7; }
+}
+static_assert(legacy::detail::trait<int>);
+";
+    let got = run(
+        "wp316_wrapped_variable_template",
+        &[("t.cpp", src)],
+        &[("t.cpp", &[])],
+        "stay legacy::detail::trait",
+    );
+    assert!(engine(&got).accepted && engine(&got).clang_ok, "{}", got.summary());
+    assert!(!got.stays("legacy::other()"), "{}", got.summary());
+    assert!(post_of(&got, "t.cpp").contains("static_assert(legacy::detail::trait<int>);"));
+    if verify_target() {
+        let verdict = engine(&got)
+            .shared
+            .as_ref()
+            .and_then(|outcome| outcome.outcome.as_ref())
+            .map(|(verdict, _)| verdict);
+        assert!(matches!(verdict, Some(verify_cli::Outcome::Verified)), "{verdict:?}");
+    }
+}
+
+/// A dependent template-id without function arguments still has ordinary
+/// lookup. A pin propagates in either direction through both callers.
+#[test]
+fn wp316_single_ordinary_candidate_propagates_stays_to_fixed_point() {
+    let src = "namespace legacy { namespace numbers {
+template<class T> constexpr int width() { return sizeof(T); }
+template<class T> constexpr int rounded() { return width<T>(); }
+template<class T> constexpr int adjusted() { return rounded<T>(); }
+int unrelated() { return 42; }
+} }
+static_assert($(legacy::numbers::adjusted)<char>() == 1);
+";
+    for (tag, pinned, peer) in [
+        ("wp316_width_from_holder", "adjusted", "width"),
+        ("wp316_width_from_candidate", "width", "adjusted"),
+    ] {
+        let got = run(
+            tag,
+            &[("t.cpp", src)],
+            &[("t.cpp", &[])],
+            &format!("stay legacy::numbers::{pinned}"),
+        );
+        for name in [peer, "rounded"] {
+            assert_eq!(
+                got.reasons(&format!("legacy::numbers::{name}")),
+                [StayReason::S6Pin],
+                "{}",
+                got.summary(),
+            );
+        }
+        assert!(!got.stays("legacy::numbers::unrelated"), "{}", got.summary());
+    }
+}
+
+/// The dependent call is in a local initializer. Its holder is the owning
+/// function. Both definition-time function-template candidates follow it.
+#[test]
+fn wp316_endian_read_local_initializer_preserves_both_candidates() {
+    let got = run(
+        "wp316_endian_read",
+        &[(
+            "t.cpp",
+            "namespace legacy { namespace endian {
+template<class T, unsigned Align> constexpr T read(int *p) { return *p + Align; }
+template<class T, unsigned Align> constexpr T read(long *p) { return *p - Align; }
+template<class T, unsigned Align, class P> constexpr T readNext(P p) {
+    auto result = read<T, Align>(p);
+    return result;
+}
+int unrelated() { return 42; }
+} }
+constexpr bool check() {
+    int x = 4;
+    long y = 4;
+    return $(legacy::endian::readNext)<int, 1>(&x) == 5
+        && $(legacy::endian::readNext)<int, 1>(&y) == 3;
+}
+static_assert(check());
+",
+        )],
+        &[("t.cpp", &[])],
+        "stay legacy::endian::readNext",
+    );
+    assert_eq!(got.reasons("legacy::endian::readNext"), [StayReason::S3Policy]);
+    assert_eq!(
+        got.out.stay_set.entries.iter().filter(|e| e.reasons == [StayReason::S6Pin]).count(),
+        2,
+        "{}",
+        got.summary(),
+    );
+    assert!(!got.stays("legacy::endian::unrelated"), "{}", got.summary());
+}
+
+#[test]
+fn wp316_bitmask_keeps_ordinary_helper_with_its_staying_template() {
+    let got = run(
+        "wp316_bitmask",
+        &[(
+            "t.cpp",
+            "namespace legacy {
+constexpr unsigned nextPowerOfTwo(unsigned n) { return n * 2; }
+template<class E> struct Largest { static constexpr unsigned value = E::limit; };
+namespace detail {
+template<class E> constexpr unsigned mask() {
+    return nextPowerOfTwo(Largest<E>::value) - 1;
+}
+}
+enum Bits { limit = 4 };
+int unrelated() { return 42; }
+}
+static_assert($(legacy::detail::mask)<$(legacy::Bits)>() == 7);
+",
+        )],
+        &[("t.cpp", &[])],
+        "stay legacy::detail::mask\nstay legacy::Largest",
+    );
+    assert_eq!(
+        got.reasons("legacy::nextPowerOfTwo(unsigned int)"),
+        [StayReason::S6Pin],
+        "{}",
+        got.summary()
+    );
+    assert!(!got.stays("legacy::unrelated"), "{}", got.summary());
+}
+
+fn wp319_assert_directive_visibility_refused(done: &Done, source: &str) {
+    let lo = source.find("using namespace ").unwrap();
+    let e = engine(done);
+    assert!(!e.accepted && !e.edited, "{}", done.summary());
+    assert_eq!(
+        e.refusals,
+        [format!("directive_visibility_unknown use.cpp+{lo}..{}", lo + "using".len())],
+        "{}",
+        done.summary()
+    );
+    let cc = oracle::oracle();
+    let pre = done.fx.tree.root().join("zz_epre");
+    for (main, flags) in &done.fx.observers {
+        let flags: Vec<_> = flags.iter().map(String::as_str).collect();
+        let (ok, stderr) = clang(cc, &pre, main, &flags);
+        assert!(ok, "{main}: {stderr}");
+    }
+}
+
+/// `DeltaAlgorithm`: the other observer's nested stayer cannot witness this
+/// directive's old view.
+#[test]
+fn wp319_directive_refuses_a_nested_stayer_in_another_observer() {
+    let source = "#include \"shared.h\"\nusing namespace legacy;\nstatic_assert(task() == 7);\n";
+    let files = [
+        ("shared.h", "#pragma once\nnamespace legacy { constexpr int task() { return 7; } }\n"),
+        ("use.cpp", source),
+        ("other.cpp", "namespace legacy::other { int stays() { return 8; } }\n"),
+    ];
+    let done = converge(
+        "wp319_unseen_stayer",
+        &files,
+        &[("use.cpp", &[]), ("other.cpp", &[])],
+        "stay legacy::other::stays",
+    );
+    assert!(done.stays("legacy::other::stays"));
+    assert!(!done.stays("legacy::task()"));
+    wp319_assert_directive_visibility_refused(&done, source);
+}
+
+/// `AMDGPUMetadata`: finding a unit below the nominated parent does not say
+/// which openings the observer reaches before the directive.
+#[test]
+fn wp319_directive_refuses_an_unproved_parent_view() {
+    let source = "namespace legacy::Parent::Child {
+constexpr int mover() { return 7; }
+}
+using namespace legacy::Parent;
+using namespace legacy::Parent::Child;
+static_assert(Child::mover() == 7);
+static_assert(mover() == 7);
+";
+    let done = converge("wp319_nested_mover", &[("use.cpp", source)], &[("use.cpp", &[])], "");
+    assert!(!done.stays("legacy::Parent::Child::mover()"));
+    wp319_assert_directive_visibility_refused(&done, source);
+}
+
+/// WP-319 review: the observer's own earlier nested stayer opens `legacy`
+/// even though its directive only finds a unit that moves.
+#[test]
+fn wp320_directive_uses_an_earlier_nested_stayer_in_its_observer() {
+    let source = "namespace legacy::sys { int stays(); }
+namespace legacy::sys2 { constexpr int mover() { return 7; } }
+using namespace legacy;
+static_assert(sys2::mover() == 7);
+int main() { return sys2::mover() == 7 ? 0 : 1; }
+";
+    let done = converge(
+        "wp320_earlier_nested_stayer",
+        &[("use.cpp", source)],
+        &one("use.cpp"),
+        "stay legacy::sys::stays",
+    );
+    assert!(done.stays("legacy::sys::stays"), "{}", done.summary());
+    assert!(!done.stays("legacy::sys2::mover()"), "{}", done.summary());
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    let image = engine_text(&done, "use.cpp");
+    assert!(image.contains("using namespace legacy;"), "{image}");
+    assert!(image.contains("::acme::sys2::mover()"), "{image}");
+    assert_eq!(case_exits(&done, &["use.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        let outcome = e.shared.as_ref().and_then(|shared| shared.outcome.as_ref());
+        let Some((verify_cli::Outcome::Rejected(rejection), _)) = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(
+            rejection.lines,
+            [
+                "finding added 1 <using_directive legacy (the part the rule moves)>",
+                "finding removed 1 <using_directive legacy>",
+                "observers mismatch=1",
+                "verdict not_verified",
+            ],
+            "{rejection:?}"
+        );
+    }
+}
+
+#[test]
+fn wp320_directive_cannot_use_a_nested_stayer_declared_later() {
+    let source = "namespace legacy::sys2 { constexpr int mover() { return 7; } }
+using namespace legacy;
+namespace legacy::sys { int stays(); }
+static_assert(sys2::mover() == 7);
+";
+    let done = converge(
+        "wp320_late_nested_stayer",
+        &[("use.cpp", source)],
+        &one("use.cpp"),
+        "stay legacy::sys::stays",
+    );
+    assert!(done.stays("legacy::sys::stays"), "{}", done.summary());
+    assert!(!done.stays("legacy::sys2::mover()"), "{}", done.summary());
+    wp319_assert_directive_visibility_refused(&done, source);
+}
+
+#[test]
+fn wp320_directive_cannot_use_a_stayer_beyond_the_nested_sample() {
+    use std::fmt::Write as _;
+
+    let mut source = String::from("namespace legacy::sys2 {\n");
+    for i in 0..8 {
+        writeln!(source, "constexpr int mover{i}() {{ return {i}; }}").unwrap();
+    }
+    source.push_str(
+        "}\nnamespace legacy::sys { int stays(); }\nusing namespace legacy;\n\
+         static_assert(sys2::mover7() == 7);\n",
+    );
+    let done = converge(
+        "wp320_nested_sample_limit",
+        &[("use.cpp", &source)],
+        &one("use.cpp"),
+        "stay legacy::sys::stays",
+    );
+    assert!(done.stays("legacy::sys::stays"), "{}", done.summary());
+    assert!(!done.stays("legacy::sys2::mover7()"), "{}", done.summary());
+    wp319_assert_directive_visibility_refused(&done, &source);
+}
+
+/// Nine earlier nested movers fill the sample without witnessing an old
+/// opening. The direct mover is declared after the directive.
+#[test]
+fn wp320_truncated_nested_view_refuses_without_a_prior_stayer() {
+    let source = "namespace legacy::sys2 {
+constexpr int mover0() { return 0; }
+constexpr int mover1() { return 1; }
+constexpr int mover2() { return 2; }
+constexpr int mover3() { return 3; }
+constexpr int mover4() { return 4; }
+constexpr int mover5() { return 5; }
+constexpr int mover6() { return 6; }
+constexpr int mover7() { return 7; }
+constexpr int mover8() { return 8; }
+}
+using namespace legacy;
+namespace legacy { constexpr int f() { return 7; } }
+int main() { return f() == 7 && legacy::sys2::mover8() == 8 ? 0 : 1; }
+";
+    let done = converge("wp320_truncated_nested_view", &[("use.cpp", source)], &one("use.cpp"), "");
+    wp319_assert_directive_visibility_refused(&done, source);
+}
+
+#[test]
+fn wp320_block_directive_keeps_the_earlier_nested_stayer() {
+    let source = "namespace legacy::sys { int stays(); }
+namespace legacy::sys2 { constexpr int mover() { return 7; } }
+int main() { using namespace legacy; return sys2::mover() - 7; }
+";
+    let done = converge(
+        "wp320_block_nested_stayer",
+        &[("use.cpp", source)],
+        &one("use.cpp"),
+        "stay legacy::sys::stays",
+    );
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    let image = engine_text(&done, "use.cpp");
+    assert!(image.contains("using namespace legacy;"), "{image}");
+    assert!(image.contains("::acme::sys2::mover()"), "{image}");
+    assert_eq!(case_exits(&done, &["use.cpp"]), (Some(0), Some(0)));
+}
+
+/// The observer sees the opening before the macro invocation, even though the
+/// replacement list was defined before either namespace declaration.
+#[test]
+fn wp320_macro_directive_uses_expansion_order_for_the_stayer() {
+    let source = "#define USE_ROOT using namespace legacy
+namespace legacy::sys { int stays(); }
+namespace legacy::sys2 { constexpr int mover() { return 7; } }
+USE_ROOT;
+int main() { return sys2::mover() - 7; }
+";
+    let done = converge(
+        "wp320_macro_nested_stayer",
+        &[("use.cpp", source)],
+        &one("use.cpp"),
+        "stay legacy::sys::stays",
+    );
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    let image = engine_text(&done, "use.cpp");
+    assert!(image.contains("#define USE_ROOT using namespace legacy"), "{image}");
+    assert!(image.contains("::acme::sys2::mover()"), "{image}");
+    assert_eq!(case_exits(&done, &["use.cpp"]), (Some(0), Some(0)));
+}
+
+/// ADL selects Box's function in the instance. The ordinary shadow in the
+/// pattern still comes from the using-declaration in the retained namespace.
+#[test]
+fn wp319_definition_time_using_shadow_stays_even_when_not_selected() {
+    let source = r"
+#include <iterator>
+#include <utility>
+namespace legacy {
+namespace adl_detail {
+using std::size;
+template <typename R> constexpr auto size_impl(R &&r) -> decltype(size(std::forward<R>(r))) { return size(std::forward<R>(r)); }
+}
+template <typename R> constexpr auto adl_size(R &&r) -> decltype(adl_detail::size_impl(std::forward<R>(r))) { return adl_detail::size_impl(std::forward<R>(r)); }
+struct Box {};
+inline int size(const Box &) { return 7; }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::adl_size(legacy::Box{}) == 7 ? legacy::unrelated() : 1; }
+";
+    let done = converge(
+        "wp319_size_impl_shadow",
+        &[("m.cpp", source)],
+        &one("m.cpp"),
+        "stay legacy::adl_detail::size_impl\nstay legacy::adl_size",
+    );
+    assert_eq!(done.reasons("legacy::adl_detail::size"), [StayReason::S6Pin], "{}", done.summary());
+    assert!(!done.stays("legacy::unrelated()"), "{}", done.summary());
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{:?}\n{}", e.refusals, done.summary());
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
+    if verify_target() && e.verified != Some(true) {
+        let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref());
+        let Some((verify_cli::Outcome::Rejected(rejection), _)) = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert!(
+            rejection.lines.ends_with(&[
+                "observers mismatch=1 indeterminate_only=1".to_owned(),
+                "verdict not_verified".to_owned(),
+            ]),
+            "{rejection:?}"
+        );
+    }
+}
+
+#[test]
+fn wp319_definition_time_shadow_with_local_library_verifies() {
+    let source = r"
+namespace library { inline int size(int) { return -1; } }
+namespace legacy {
+namespace adl_detail {
+using library::size;
+template<class T> constexpr int size_impl(T x) { return size(x); }
+}
+struct Box {};
+inline int size(Box) { return 7; }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::adl_detail::size_impl(legacy::Box{}) == 7 ? legacy::unrelated() : 1; }
+";
+    let done = converge(
+        "wp319_shadow_owner",
+        &[("m.cpp", source)],
+        &one("m.cpp"),
+        "stay legacy::adl_detail::size_impl",
+    );
+    assert_eq!(done.reasons("legacy::adl_detail::size"), [StayReason::S6Pin], "{}", done.summary());
+    assert!(!done.stays("legacy::unrelated()"), "{}", done.summary());
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{:?}\n{}", e.refusals, done.summary());
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", done.summary());
+    }
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
+}
+
+/// WP-316 M2: an actual non-dependent selected declaration must not seed
+/// the definition-time Ordinary set.
+#[test]
+fn wp319_nondependent_call_does_not_propagate() {
+    let source = r"
+namespace legacy {
+inline int f(int) { return 1; }
+inline int f(long) { return 2; }
+inline int g() { return f(1); }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::g() == 1 ? legacy::unrelated() : 1; }
+";
+    let done = converge(
+        "wp319_nondependent_call",
+        &[("m.cpp", source)],
+        &one("m.cpp"),
+        "stay legacy::f(int)",
+    );
+    assert!(!done.stays("legacy::g"), "{}", done.summary());
+    assert!(!done.stays("legacy::f(long)"), "{}", done.summary());
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{:?}\n{}", e.refusals, done.summary());
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// WP-316 M4: qualification leaves the split to the existing `found_split`
+/// decision.
+#[test]
+fn wp319_qualified_dependent_call_does_not_propagate() {
+    let source = r"
+namespace legacy {
+inline int f(int) { return 1; }
+inline int f(long) { return 2; }
+template<class T> int k(T t) { return legacy::f(t); }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::k(1) == 1 ? legacy::unrelated() : 1; }
+";
+    let done = converge(
+        "wp319_qualified_dependent_call",
+        &[("m.cpp", source)],
+        &one("m.cpp"),
+        "stay legacy::f(long)",
+    );
+    assert!(!done.stays("legacy::k"), "{}", done.summary());
+    assert!(!done.stays("legacy::f(int)"), "{}", done.summary());
+    let e = engine(&done);
+    assert!(!e.accepted && !e.edited, "{}", done.summary());
+    let name = "legacy::f(t)";
+    let lo = source.find(name).unwrap();
+    assert_eq!(e.refusals, [format!("found_split m.cpp+{lo}..{}", lo + "legacy::f".len())]);
+}
+
+const WP319_UDIR_LIBRARY: &str = "namespace legacy {
+namespace impl { inline int f(int) { return 1; } }
+using namespace impl;
+}
+";
+const WP319_UDIR_CALLS: &str = "namespace legacy {
+inline int f(long) { return 2; }
+template<class T> int g(T t) { return f(t); }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::g(1) == 1 && legacy::g(1L) == 2 ? legacy::unrelated() : 1; }
+";
+
+fn wp319_assert_directive_candidate_not_tied(
+    tag: &str,
+    files: &[(&str, &str)],
+    policy: &str,
+    expected: &[&str],
+) {
+    let done = converge(tag, files, &one("m.cpp"), policy);
+    assert!(done.stays("legacy::impl::f(int)"), "{}", done.summary());
+    assert!(!done.stays("legacy::f(long)"), "{}", done.summary());
+    assert!(!done.stays("legacy::g"), "{}", done.summary());
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.refusals.is_empty(), "{}", done.summary());
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(1)));
+    if verify_target() {
+        let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref());
+        let Some((verify_cli::Outcome::Rejected(rejection), _)) = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(rejection.lines, expected, "{rejection:?}");
+    }
+}
+
+#[test]
+fn wp319_definition_time_directive_candidate_in_owned_namespace_is_not_tied() {
+    let library = WP319_UDIR_LIBRARY.strip_suffix("}\n").unwrap();
+    let calls = WP319_UDIR_CALLS.strip_prefix("namespace legacy {\n").unwrap();
+    let source = format!("{library}{calls}");
+    wp319_assert_directive_candidate_not_tied(
+        "wp319_owned_directive_candidate",
+        &[("m.cpp", &source)],
+        "stay legacy::impl::f",
+        &[
+            "finding added 1 acme::<using_directive acme::impl (the part the rule moves)>",
+            "finding changed 1 template <class> int legacy::g(type-parameter-0-0)",
+            "finding derived_changed 1 legacy::g<int>(int)::<definition>",
+            "finding removed 1 legacy::<using_directive legacy::impl>",
+            "observers mismatch=1",
+            "verdict not_verified",
+        ],
+    );
+}
+
+#[test]
+fn wp319_definition_time_directive_candidate_in_dependency_is_not_tied() {
+    let source = format!("#include \"dep/old.h\"\n{WP319_UDIR_CALLS}");
+    wp319_assert_directive_candidate_not_tied(
+        "wp319_dependency_directive_candidate",
+        &[("m.cpp", &source), ("dep/old.h", WP319_UDIR_LIBRARY)],
+        "",
+        &[
+            "finding changed 1 template <class> int legacy::g(type-parameter-0-0)",
+            "finding derived_changed 1 legacy::g<int>(int)::<definition>",
+            "observers mismatch=1",
+            "verdict not_verified",
+        ],
+    );
 }

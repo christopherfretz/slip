@@ -221,6 +221,9 @@ pub enum Reason {
     /// the whole name would drop it (`migrate.md` §11.5, interim until Kiln
     /// records the name's trivia). Added by WP-249 fix round 1.
     CommentInName = 48,
+    /// A using-directive needs evidence about prior lexical openings of its
+    /// nominated namespace, beyond the observer's direct-member sample (WP-319).
+    DirectiveVisibilityUnknown = 49,
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.

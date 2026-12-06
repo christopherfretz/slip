@@ -1645,11 +1645,15 @@ The rest of profile mode:
      `differ/_/converted-arg-partial-pack-*`); and a
      declaration written outside a partial specialisation it is a member
      of (an out-of-line member function, static data member or nested
-     class, `template<class T> void P<T, n::k>::f() {}`), whose
-     canonical arguments hold a converted value, has its qualifier's
-     template-id in no list Kiln keeps: the unit is
-     `spelling/converted-argument` (`own_spelling::out_of_line_member`,
-     `indeterminate/_/converted-arg-out-of-line-*`), never equal. The
+     class, `template<class T> void P<T, n::k>::f() {}`) reads the
+     written type-valued qualifier from Kiln's `Ast::decl_qualifier`
+     (WP-3721). When the partial's canonical arguments hold a converted
+     value, the same reader compares the written template-id with its
+     canonical form, preserving the expression profile and binding
+     (WP-315, `own_spelling::out_of_line_member`,
+     `differ/_/converted-arg-out-of-line-*`). If the qualifier's
+     written type is unavailable, the unit is
+     `spelling/converted-argument`. The
      profile holds the written expression's form, so a redundant
      parenthesis (`It<T, (n::k)>` against `It<T, n::k>`) is a difference:
      a known false mismatch, the loud direction, and the profile of the

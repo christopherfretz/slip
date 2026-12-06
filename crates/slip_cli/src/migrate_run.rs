@@ -118,6 +118,8 @@ struct RoundSummary {
     h_violation: u64,
     stay_not_honoured: u64,
     wraps: u64,
+    /// The wrap refusals by cause note (WP-300, design 194r §2.6).
+    wrap_causes: BTreeMap<String, u64>,
     fold_error: Option<String>,
     blocked_by_fold: u64,
     wall_ns: u64,
@@ -334,7 +336,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             track.rounds.push(UnitRound { round, ..UnitRound::default() });
         }
         let mut fold_opts =
-            FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Unwired, Derived::Unwired);
+            FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
         fold_opts.unlisted_readonly = a.unlisted_readonly;
         fold_opts.policy = policy.clone();
         fold_opts.pins = pins.iter().copied().collect();
@@ -379,6 +381,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     h_violation: 0,
                     stay_not_honoured: 0,
                     wraps: 0,
+                    wrap_causes: BTreeMap::new(),
                     fold_error: Some(reason.clone()),
                     blocked_by_fold: tracks.len() as u64,
                     wall_ns: elapsed_ns(round_start),
@@ -532,7 +535,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if unparsed == 0 {
             let round_shards = StoreShards::new(&store, plan_id, &plan, round, &sel_indices);
             let mut verify_opts =
-                FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Unwired, Derived::Unwired);
+                FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
             verify_opts.unlisted_readonly = a.unlisted_readonly;
             verify_opts.policy = policy.clone();
             verify_opts.pins = pins.iter().copied().collect();
@@ -649,6 +652,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             h_violation,
             stay_not_honoured: counts.stay_not_honoured,
             wraps: counts.wraps,
+            wrap_causes: counts.wrap_causes,
             fold_error: None,
             blocked_by_fold: 0,
             wall_ns: elapsed_ns(round_start),
@@ -1308,6 +1312,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("h_violation", json_u64(rs.h_violation)),
         ("stay_not_honoured", json_u64(rs.stay_not_honoured)),
         ("wraps", json_u64(rs.wraps)),
+        ("wrap_causes", map_to_json(&rs.wrap_causes)),
         ("fold_error", opt_str(rs.fold_error.as_deref())),
         ("blocked_by_fold", json_u64(rs.blocked_by_fold)),
         ("wall_ns", json_u64(rs.wall_ns)),

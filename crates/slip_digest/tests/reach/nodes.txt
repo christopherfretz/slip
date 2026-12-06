@@ -305,7 +305,6 @@ read_elsewhere sema_resolved_lookup demand/_/spec-explicit-instantiation-used-be
 read_elsewhere sema_resolved_lookup demand/_/stmt-local-const (A) main.cpp:7:26 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup demand/_/stmt-local-const (B) main.cpp:5:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup demand/_/stmt-local-const (B) main.cpp:7:26 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup demand/_/subst-failed-tried-adds-no-unit (B) main.cpp:7:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/ArgView/Expr (A) main.cpp:9:40 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/ArgView/Expr (B) main.cpp:7:40 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/ArgView/Profile (A) main.cpp:11:40 UnresolvedLookupExpr
@@ -1538,6 +1537,8 @@ read_elsewhere sema_resolved_lookup differ/_/subst-failed-succeeds-and-loses (A)
 read_elsewhere sema_resolved_lookup differ/_/subst-failed-succeeds-and-loses (B) main.cpp:15:24 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/subst-failed-succeeds-and-wins (A) main.cpp:12:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/subst-failed-succeeds-and-wins (B) main.cpp:12:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/subst-failed-tried-adds-no-unit (B) main.cpp:8:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/subst-failed-tried-or-not (A) main.cpp:15:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/subst-failed-var-partial-ambiguity (A) main.cpp:13:10 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/subst-failed-var-partial-ambiguity (B) main.cpp:13:10 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/typedef-alignment-call-type (A) main.cpp:9:45 UnresolvedLookupExpr
@@ -2050,9 +2051,6 @@ read_elsewhere sema_resolved_lookup equal/_/rev112b-z01-reach-depth-order (B) ma
 read_elsewhere sema_resolved_lookup equal/_/rev112b-z01-reach-depth-order (B) main.cpp:9:17 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/spelling-requalified-name (A) main.cpp:9:44 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/stmt-unqualified-call (B) main.cpp:5:27 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup equal/_/subst-failed-relocated (A) main.cpp:17:26 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup equal/_/subst-failed-relocated (B) main.cpp:10:26 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup equal/_/subst-failed-tried-or-not (A) main.cpp:14:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/subst-partial-match-sugar-operand (A) main.cpp:17:30 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/subst-partial-match-sugar-operand (B) main.cpp:13:30 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/typedef-alignment-function-template-argument (A) main.cpp:10:19 UnresolvedLookupExpr

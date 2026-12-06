@@ -73,9 +73,17 @@ pub const FACT_KIND_READING: u64 = 33;
 /// Fact kind 34 (WP-304): the subset of the same blob's primary links
 /// whose units share the text of a friend declaration.
 pub const FACT_KIND_PHYSICAL_FRIENDS: u64 = 34;
+/// Fact kind 35 (WP-316): definition-time ordinary lookup edges for S6.
+pub const FACT_KIND_ORDINARY_LOOKUP: u64 = 35;
 /// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
 /// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
 pub const BASIS_EXT_DESTINATION: u64 = 32;
+/// Per-file basis extension row kind 41 (design 194r §2.3, §2.6; WP-300, carried
+/// from WP-194 fix round 6): for each root opening of the file that the fold leaves
+/// to the map's wraps (`Mixed`, not refused, every stayer of its subtree covered by
+/// a run), its subtree movers over every observer (the one refusal's pin set) and
+/// the openings of its subtree whose block holds runs ([`RootMovers`]).
+pub const BASIS_FILE_EXT_ROOT_MOVERS: u64 = 41;
 
 pub use crate::migrate_survey::{
     AdlUseEntry, AdlUseHow, AdlUsesFact, AliasEntry, AliasesFact, BASIS_EXT_DIRECTIVES,
@@ -838,6 +846,9 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         }
         FACT_KIND_LOOKUP_HOLDS => {
             LookupHoldsFact::from_bytes(payload)?;
+        }
+        FACT_KIND_ORDINARY_LOOKUP => {
+            LookupHoldsFact::from_ordinary_lookup_bytes(payload)?;
         }
         FACT_KIND_SIGNATURES..=FACT_KIND_GENERATED => {
             crate::migrate_survey::validate_survey_fact_row_wire(kind, payload)?;
@@ -2569,6 +2580,24 @@ impl LookupHoldsFact {
         Ok(LookupHoldsFact { rows })
     }
 
+    /// Decodes an S6 fact. Each row has one direct ordinary route and holder,
+    /// making the row a same-side requirement for that candidate.
+    pub fn from_ordinary_lookup_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let fact = Self::from_bytes(bytes)?;
+        if fact.rows.iter().any(|row| {
+            row.class != HoldClass::HDep
+                || !matches!(row.routes.as_slice(), [HoldRoute { kind: RouteKind::OrdNs, .. }])
+        }) {
+            return Err(malformed(0, "ordinary_lookup row needs one direct dependent route"));
+        }
+        Ok(fact)
+    }
+
+    /// Wraps a definition-time ordinary lookup fact for S6.
+    pub fn into_ordinary_lookup_row(&self) -> FactRow {
+        FactRow { kind: FACT_KIND_ORDINARY_LOOKUP, payload: self.to_bytes() }
+    }
+
     /// Wraps as a [`FactRow`].
     pub fn into_row(&self) -> FactRow {
         FactRow { kind: FACT_KIND_LOOKUP_HOLDS, payload: self.to_bytes() }
@@ -3764,6 +3793,115 @@ pub struct StayerRun {
     pub hi: u64,
     /// Strictly ascending keys of the stayers covered by this run (non-empty).
     pub keys: Vec<Digest>,
+}
+
+/// One root opening of a file whose stayer runs the map wraps (kind 41).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct RootMoverSet {
+    /// The root opening's `open_offset` (its [`BlockDecision`]'s).
+    pub open_offset: u64,
+    /// The root's subtree movers over every observer, strictly ascending. The pin
+    /// set of the one refusal (`stay_not_honoured`, design 194r §2.6). The fold
+    /// never writes it empty (after D-skip a root with a stayer has a mover); the
+    /// map fails `wrap_pins_empty` on an empty one.
+    pub movers: Vec<Digest>,
+    /// The `open_offset`s of the openings of the root's subtree in this file whose
+    /// [`BlockDecision::runs`] is not empty (the root's own included), strictly
+    /// ascending and not empty.
+    pub blocks: Vec<u64>,
+}
+
+/// Per-file basis extension kind 41 ([`BASIS_FILE_EXT_ROOT_MOVERS`], design 194r
+/// §2.3 and §2.6, WP-300): for each root opening of the file that the fold leaves
+/// to the map's wraps, the pin set of the one refusal and the blocks whose runs
+/// the map certifies. Decided from the basis only, so every observer reads the
+/// same runs and the same pins.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct RootMovers {
+    /// Strictly ascending by `open_offset`; not empty when encoded.
+    pub roots: Vec<RootMoverSet>,
+}
+
+impl RootMovers {
+    /// The entry of the root opening at `open_offset`, if any.
+    pub fn root(&self, open_offset: u64) -> Option<&RootMoverSet> {
+        self.roots
+            .binary_search_by_key(&open_offset, |r| r.open_offset)
+            .ok()
+            .map(|i| &self.roots[i])
+    }
+
+    /// Encodes `self` into canonical bytes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut e = Encoder::new();
+        e.count(self.roots.len());
+        for r in &self.roots {
+            e.uv(r.open_offset).count(r.movers.len());
+            for k in &r.movers {
+                e.digest(k);
+            }
+            e.count(r.blocks.len());
+            for &b in &r.blocks {
+                e.uv(b);
+            }
+        }
+        e.into_bytes()
+    }
+
+    /// Decodes and validates from canonical bytes.
+    ///
+    /// # Errors
+    /// Malformed or non-canonical bytes: no root, roots, movers or blocks not
+    /// strictly ascending, an empty block list.
+    pub fn from_bytes(bytes: &[u8]) -> Result<RootMovers, Error> {
+        let mut d = Decoder::new(bytes);
+        let n = d.count()?;
+        if n == 0 {
+            return Err(malformed(0, "RootMovers must have at least one root"));
+        }
+        let mut roots: Vec<RootMoverSet> = Vec::with_capacity(n.min(64));
+        for _ in 0..n {
+            let at = d.offset();
+            let open_offset = d.uv()?;
+            if roots.last().is_some_and(|p| p.open_offset >= open_offset) {
+                return Err(malformed(at, "RootMovers roots not strictly ascending"));
+            }
+            // An empty mover list decodes: the map, not the codec, refuses it
+            // (`wrap_pins_empty`, design 194r §2.6), so the rule has one owner.
+            let m = d.count()?;
+            let mut movers: Vec<Digest> = Vec::with_capacity(m.min(64));
+            for _ in 0..m {
+                let k_at = d.offset();
+                let k = d.digest()?;
+                if movers.last().is_some_and(|p| *p >= k) {
+                    return Err(malformed(k_at, "RootMoverSet movers not strictly ascending"));
+                }
+                movers.push(k);
+            }
+            let b = d.count()?;
+            if b == 0 {
+                return Err(malformed(at, "RootMoverSet blocks empty"));
+            }
+            let mut blocks: Vec<u64> = Vec::with_capacity(b.min(64));
+            for _ in 0..b {
+                let b_at = d.offset();
+                let off = d.uv()?;
+                if blocks.last().is_some_and(|p| *p >= off) {
+                    return Err(malformed(b_at, "RootMoverSet blocks not strictly ascending"));
+                }
+                blocks.push(off);
+            }
+            roots.push(RootMoverSet { open_offset, movers, blocks });
+        }
+        d.finish()?;
+        Ok(RootMovers { roots })
+    }
+
+    /// Wraps `self` into a per-file extension [`FactRow`] of kind
+    /// [`BASIS_FILE_EXT_ROOT_MOVERS`].
+    pub fn into_row(&self) -> FactRow {
+        FactRow { kind: BASIS_FILE_EXT_ROOT_MOVERS, payload: self.to_bytes() }
+    }
 }
 
 /// Why a namespace block or a member span within it cannot be rewritten

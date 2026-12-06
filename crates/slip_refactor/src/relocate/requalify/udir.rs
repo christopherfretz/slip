@@ -13,6 +13,8 @@
 //!   its view follows the directives it is found through;
 //! - `pair`: the image directive `using namespace ::<to>::<rest>;` is inserted after
 //!   the directive's `;` (an insertion bound to that token, rank 2, design 09 §7).
+//! - `refuse_visibility`: decline the image at the directive's token, with its
+//!   reached movers as pins. This is never a view in the after-image walk.
 //!
 //! Every place is Kiln's: the target name's components and their tokens (written
 //! references and `token_range_or_why`), the directive's `;` (its declaration
@@ -26,7 +28,7 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
 use slip_kiln::kiln::source::FileId;
-use slip_kiln::ranges::{Tier, token_range_or_why};
+use slip_kiln::ranges::{Tier, file_range, token_range_or_why};
 use slip_model::Digest;
 use slip_model::edits::Piece;
 use slip_model::migrate::{
@@ -48,6 +50,8 @@ const MAX_CHAIN: usize = 256;
 pub(super) enum UdirEdit {
     /// Replace `[lo, hi)` of `file` (the root's components of the target name).
     Retarget { file: FileId, lo: u64, hi: u64, pieces: Vec<Piece> },
+    /// Refuse on the recorded directive token and pin its reached movers.
+    RefuseVisibility { file: FileId, lo: u64, hi: u64, subjects: Vec<(Digest, String)> },
     /// Insert after the directive's `;` (`[semi_lo, at)`); apply writes it as its own line.
     Pair {
         file: FileId,
@@ -72,7 +76,7 @@ pub(super) type AfterImage = HashMap<DeclId, Applied>;
 /// What [`after_image`] read, for the counters.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Read {
-    /// Directives the fold decided `retarget` or `pair`.
+    /// Directives given a retarget, pair or refusal by the fold.
     pub(super) decided: u64,
     /// Of those, the ones whose edit Slip cannot write (kept, per-use fallback).
     pub(super) unwritable: u64,
@@ -131,6 +135,22 @@ pub(super) fn after_image<L: BasisPartLoader>(
             continue;
         }
         read.decided += 1;
+        if after == DirectiveAfter::RefuseVisibility {
+            let range = file_range(unit, exp, exp)
+                .filter(|range| range.tier == Tier::File)
+                .ok_or_else(|| {
+                    let path = String::from_utf8_lossy(&path);
+                    format!("directive_visibility_unknown: no file token at {path}+{off}")
+                })?;
+            let edit = UdirEdit::RefuseVisibility {
+                file: range.file,
+                lo: u64::from(range.lo),
+                hi: u64::from(range.hi),
+                subjects: decision.subjects.clone(),
+            };
+            out.insert(d, Applied { after, edit });
+            continue;
+        }
         let targets = targets.get_or_insert_with(|| directive_targets(unit));
         let edit = if loc.is_macro() {
             None
@@ -147,7 +167,7 @@ pub(super) fn after_image<L: BasisPartLoader>(
                         |_| pair_edit(unit, rule, d, target, &decision.subjects, ns_cache),
                     )
                 }
-                DirectiveAfter::Keep => None,
+                DirectiveAfter::Keep | DirectiveAfter::RefuseVisibility => None,
             }
         };
         match edit {
@@ -337,7 +357,11 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     let (mut set, read) = after_image(unit, rule, basis, file_cache, ns_cache)?;
     let mut demoted = 0u64;
     loop {
-        let decisions = set.iter().map(|(&d, a)| (d, a.after)).collect();
+        let decisions = set
+            .iter()
+            .filter(|(_, a)| a.after != DirectiveAfter::RefuseVisibility)
+            .map(|(&d, a)| (d, a.after))
+            .collect();
         let classifier = Classifier::with_after_image(unit, rule, decisions);
         let out = classifier.rows(world, file_cache, ns_cache).map_err(rows_error)?;
         let before = set.len();

@@ -175,6 +175,9 @@ fn sample_directives() -> DirectivesFact {
                 has_more_before: false,
                 reached_unkeyed: true,
                 before_unkeyed: false,
+                before_nested_sample: (4..=11u8).map(d).collect(),
+                has_more_before_nested: true,
+                before_nested_unkeyed: false,
             },
             DirectiveEntry {
                 file_offset: 40,
@@ -186,6 +189,9 @@ fn sample_directives() -> DirectivesFact {
                 has_more_before: true,
                 reached_unkeyed: false,
                 before_unkeyed: true,
+                before_nested_sample: vec![d(9)],
+                has_more_before_nested: false,
+                before_nested_unkeyed: true,
             },
         ],
     }
@@ -890,6 +896,42 @@ fn reader_guards_kind_21_directives() {
 }
 
 #[test]
+fn wp320_nested_directive_sample_requires_complete_bounded_evidence() {
+    let legacy_entry = || {
+        let mut enc = Encoder::new();
+        enc.count(1)
+            .uv(10)
+            .uv(1)
+            .uv(1)
+            .count(0)
+            .count(1)
+            .bytes(b"legacy")
+            .count(0)
+            .count(0)
+            .u8(0)
+            .u8(0)
+            .u8(0);
+        enc
+    };
+    assert_eq!(
+        DirectivesFact::from_bytes(&legacy_entry().into_bytes()).unwrap_err().kind,
+        ErrorKind::Truncated,
+    );
+    for (keys, more) in [(vec![d(1)], 1), ((1..=9).map(d).collect(), 0), (vec![d(1), d(1)], 0)] {
+        let mut enc = legacy_entry();
+        enc.count(keys.len());
+        for key in keys {
+            enc.digest(&key);
+        }
+        enc.u8(more).u8(0);
+        assert_eq!(
+            DirectivesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind,
+            ErrorKind::Malformed,
+        );
+    }
+}
+
+#[test]
 #[allow(clippy::too_many_lines, reason = "per-field reader guard coverage for DirectiveTableFact")]
 fn reader_guards_kind_22_directive_table() {
     // No files.
@@ -1357,6 +1399,11 @@ fn basis_ext_21_directive_decisions_round_trip_and_guards() {
                 after: DirectiveAfter::Pair,
                 subjects: vec![(d(1), "legacy::S".to_owned()), (d(2), "legacy::f()".to_owned())],
             },
+            DirectiveDecision {
+                file_offset: 45,
+                after: DirectiveAfter::RefuseVisibility,
+                subjects: vec![(d(2), "legacy::f()".to_owned())],
+            },
         ],
     };
     dec.validate().unwrap();
@@ -1383,6 +1430,7 @@ fn basis_ext_21_directive_decisions_round_trip_and_guards() {
     assert_eq!(bad(&[(1, 9, &[])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(5, 1, &[]), (5, 1, &[])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 2, &[])]), ErrorKind::Malformed);
+    assert_eq!(bad(&[(1, 3, &[])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 1, &[1])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 2, &[2, 1])]), ErrorKind::Malformed);
 }

@@ -43,8 +43,9 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
-    QualLink, QualStep, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS, RefLookup, RefRole,
-    RefUdirPath, Route, RouteKind, RouteState, WrittenRef, WrittenRefId, WrittenRefs,
+    DependentLookupKind, QualLink, QualStep, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS,
+    RefLookup, RefRole, RefUdirPath, Route, RouteKind, RouteState, WrittenRef, WrittenRefId,
+    WrittenRefs,
 };
 use slip_kiln::kiln::source::{FileId, Span};
 use slip_kiln::ranges::{self, Tier};
@@ -375,6 +376,10 @@ pub(super) enum Event {
         s: bool,
         /// Some opening of it is placed `M`.
         m: bool,
+        /// Every route of this step found this one namespace (Kiln's route records,
+        /// each found declaration canonical): a route whose view's side does not
+        /// declare it reaches nothing in the image, and is no view of the step.
+        one: bool,
     },
 }
 
@@ -495,12 +500,16 @@ pub(super) struct AnchorFound {
 /// The routes [`Classifier::routes_of`] reads for one component: each one's
 /// found declaration and namespace steps, and the exposure cause a step read
 /// from them carries (253r2 §2.4).
-struct Read {
-    /// Each route: its found declaration and its steps in path order.
-    routes: Vec<(DeclId, Vec<QualStep>)>,
-    /// `step_multi` for the first-path record, `step_paths` for a `Qualified`
-    /// set with a written directive step, else `None`.
-    exposure: Option<Cause>,
+enum Read {
+    /// Lookup through a type-valued qualifier, in the named class.
+    Member(Vec<DeclId>),
+    Namespace {
+        /// Each route: its found declaration and its steps in path order.
+        routes: Vec<(DeclId, Vec<QualStep>)>,
+        /// `step_multi` for the first-path record, `step_paths` for a `Qualified`
+        /// set with a written directive step, else `None`.
+        exposure: Option<Cause>,
+    },
 }
 
 impl<'u, 'c> Classifier<'u, 'c> {
@@ -732,6 +741,33 @@ impl<'u, 'c> Classifier<'u, 'c> {
         // has a `need`).
         let last = anchor.unwrap_or(chain.len() - 1);
         let or = wr.get(chain[last]);
+        // The qualifier's operand has separate written rows. Kiln can certify
+        // the member lookup scope even though this pattern has no entity yet.
+        if anchor == Some(0)
+            && or.qualifier.link() == QualLink::Specifier
+            && or.dependent_lookup_kind() == Some(DependentLookupKind::TypeMember)
+            && route_set_unseen(
+                wr.route_state(chain[last]) == RouteState::Incomplete,
+                wr.route_flags(chain[last]) & ROUTES_AMBIGUOUS != 0,
+            )
+            .is_none()
+        {
+            return Ok(Named {
+                classes,
+                last,
+                outcome: Outcome {
+                    proposal: Proposal::Keep,
+                    unseen: None,
+                    died_at_directive: None,
+                },
+                demanded: Vec::new(),
+                site: None,
+                class: RowClass::L,
+                hold_gap: false,
+                through: Vec::new(),
+                route_decls: Vec::new(),
+            });
+        }
         let fail = |NoHolder| RowsError::NoHolder { id: chain[last], at: self.describe(or) };
         let start = match wr.get(chain[0]).qualifier.link() {
             QualLink::Global => Start::Global,
@@ -806,17 +842,32 @@ impl<'u, 'c> Classifier<'u, 'c> {
         cx: &mut WalkCx<'_, '_, '_, '_>,
     ) -> (Component, Vec<DeclId>) {
         let unqualified = matches!(self.ast.written_refs.get(id).qualifier.link(), QualLink::None);
-        let read = match self.routes_of(id, anchor) {
-            Ok(read) => read,
+        let (read_routes, exposure) = match self.routes_of(id, anchor) {
+            // Class lookup has no namespace placement needs. The written names
+            // in the type-valued qualifier have their own P0 outcomes.
+            Ok(Read::Member(found)) => return (vec![Vec::new()], found),
+            Ok(Read::Namespace { routes, exposure }) => (routes, exposure),
             Err(cause) => return (vec![vec![Event::Unseen(cause)]], Vec::new()),
         };
         let step = is_step(self.ast, self.found(id, self.ast.written_refs.get(id)).as_deref());
-        let mut routes = Vec::with_capacity(read.routes.len());
-        let mut found = Vec::with_capacity(read.routes.len());
-        for (f, steps) in read.routes {
-            let exposed = if step { read.exposure } else { None };
+        let mut routes = Vec::with_capacity(read_routes.len());
+        let mut found = Vec::with_capacity(read_routes.len());
+        for (f, steps) in read_routes {
+            let exposed = if step { exposure } else { None };
             routes.push(self.route_events(f, &steps, unqualified, exposed, cx));
             found.push(f);
+        }
+        // WP-300 with U1: a step whose routes all found one namespace (Kiln's route
+        // records, canonically) marks its `NsStep`s so ([`walk`]).
+        if step && found.len() > 1 {
+            let first = self.ast.first(found[0]);
+            if found.iter().all(|&f| self.ast.first(f) == first) {
+                for e in routes.iter_mut().flatten() {
+                    if let Event::NsStep { one, .. } = e {
+                        *one = true;
+                    }
+                }
+            }
         }
         (routes, found)
     }
@@ -856,11 +907,14 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 Vec::new()
             };
             let read = if selected.is_empty() { set.iter().collect() } else { selected };
+            if set.iter().all(|rt| matches!(rt.kind, RouteKind::Member { .. })) {
+                return Ok(Read::Member(read.into_iter().map(|rt| rt.found).collect()));
+            }
             let paths = set.iter().any(|rt| {
                 matches!(rt.kind, RouteKind::Qualified { .. })
                     && ast.qual_steps(rt).iter().any(|&s| self.written_udir(s).is_some())
             });
-            return Ok(Read {
+            return Ok(Read::Namespace {
                 routes: read
                     .into_iter()
                     .map(|rt| (rt.found, ast.qual_steps(rt).to_vec()))
@@ -879,7 +933,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             return Err(cause);
         }
         if lookup != Lookup::Unqualified {
-            return Ok(Read {
+            return Ok(Read::Namespace {
                 routes: found.into_iter().map(|f| (f, Vec::new())).collect(),
                 exposure: None,
             });
@@ -908,7 +962,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             let steps = first_path_steps(path, link)?;
             routes.push((f, steps.into_iter().map(QualStep::Udir).collect()));
         }
-        Ok(Read { routes, exposure: exposure(true, false) })
+        Ok(Read::Namespace { routes, exposure: exposure(true, false) })
     }
 
     /// The directive of a written using-directive step. Inline and unnamed
@@ -979,13 +1033,16 @@ impl<'u, 'c> Classifier<'u, 'c> {
                         DirectiveAfter::Pair => route.push(Event::EnterPair {
                             home: (unqualified && side != Side::Out).then_some(side),
                         }),
-                        DirectiveAfter::Retarget | DirectiveAfter::Keep => {
+                        DirectiveAfter::Retarget => {
                             // C4 mirrored: a directive placed `S` whose image nominates
                             // `M` makes its names appear in another namespace.
                             if unqualified && side == Side::S {
                                 route.push(Event::Shift);
                             }
                             route.push(Event::Enter(View::after_image()));
+                        }
+                        DirectiveAfter::Keep | DirectiveAfter::RefuseVisibility => {
+                            route.push(Event::Enter(t));
                         }
                     }
                 }
@@ -1010,7 +1067,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     route.push(Event::Enter(View::outside_namespace()));
                 } else if !self.udirs.is_empty() {
                     let (s, m) = self.presence(&path, cx);
-                    route.push(Event::NsStep { s, m });
+                    route.push(Event::NsStep { s, m, one: false });
                 }
             }
             DeclKind::NamespaceAlias => {
@@ -1046,8 +1103,19 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// §2.2): π `Out` with the holding namespace under the root, or π `S`/`M`
     /// with it outside.
     fn need_placed(&self, d: DeclId, cx: &mut WalkCx<'_, '_, '_, '_>) -> Event {
-        let side = cx.world.side(d);
+        let side = self.placed_side(d, cx);
         self.need_checked(d, Some(side), cx)
+    }
+
+    /// A block using-directive starts on the side of its recorded function.
+    /// That function can have a definition outside its namespace.
+    fn placed_side(&self, d: DeclId, cx: &mut WalkCx<'_, '_, '_, '_>) -> Side {
+        if let Some((holder, _)) = self.ast.using_directive_scopes(d)
+            && self.ast.decls.get(holder).kind().is_function()
+        {
+            return self.holder_side(holder, cx);
+        }
+        cx.world.side(d)
     }
 
     /// U1 (WP-305): whether the image declares the namespace `path` (under the
@@ -1096,12 +1164,11 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 if p.len() <= self.rule.from.len() || !p.starts_with(&self.rule.from) {
                     continue;
                 }
+                // WP-300: an opening a wrap splits is declared on both sides.
+                let (s, m) = cx.world.opening_sides(d);
                 let e = map.entry(p).or_default();
-                match cx.world.side(d) {
-                    Side::S => e.0 = true,
-                    Side::M => e.1 = true,
-                    Side::Out => {}
-                }
+                e.0 |= s;
+                e.1 |= m;
             }
             cx.presence = Some(map);
         }
@@ -1185,7 +1252,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let start = match wr.get(chain[0]).qualifier.link() {
             QualLink::Global => Start::Global,
             QualLink::None | QualLink::Specifier | QualLink::Entry(_) => {
-                Start::Holder(Some(cx.world.side(d)))
+                Start::Holder(Some(self.placed_side(d, cx)))
             }
         };
         let mut components = Vec::with_capacity(chain.len());
@@ -1766,7 +1833,7 @@ fn run_route(
         // one side only) picks that side; C4 at the pair's home.
         let pick = match (pair, event) {
             (Some(home), Event::Need(p) | Event::Udir(p)) if p != Side::Out => Some((home, p)),
-            (Some(home), Event::NsStep { s, m }) => match (s, m) {
+            (Some(home), Event::NsStep { s, m, .. }) => match (s, m) {
                 (true, false) => Some((home, Side::S)),
                 (false, true) => Some((home, Side::M)),
                 // Ambiguous in the image, or declared on neither side.
@@ -1803,7 +1870,7 @@ fn run_route(
                 pair = Some(home);
                 *image = true;
             }
-            Event::NsStep { s, m } => {
+            Event::NsStep { s, m, .. } => {
                 // Outside a paired view: in an after-image view, the current side
                 // must declare the namespace.
                 let declared = match c {
@@ -1879,13 +1946,45 @@ pub(super) fn walk(
             image_after |= route_image;
         }
         image = image_after;
-        match combine(&results, anchor != Some(i), cur) {
+        let step = anchor != Some(i);
+        let mut result = combine(&results, step, cur);
+        if result == RouteResult::Unseen(Cause::StepDisagree) {
+            result = without_absent_routes(component, &results, cur).unwrap_or(result);
+        }
+        match result {
             RouteResult::Alive(v) => cur = v,
             RouteResult::Dead(death) => return Ok(Walk::Dead(death)),
             RouteResult::Unseen(cause) => return Ok(Walk::Unseen(cause)),
         }
     }
     Ok(Walk::Alive { used_root, cur })
+}
+
+/// A step's disagreement less its absent routes (WP-300 with U1): when the step's
+/// routes all found one namespace (`NsStep`'s `one`), an alive route whose view's
+/// side does not declare that namespace in the image finds nothing there, so it is
+/// left out and the rest are combined again. `None` when no route is absent, or no
+/// alive route is left: the disagreement stands. Every other disagreement refuses.
+fn without_absent_routes(
+    component: &[Vec<Event>],
+    results: &[RouteResult],
+    cur: Option<Side>,
+) -> Option<RouteResult> {
+    let absent = |route: &[Event], result: RouteResult| {
+        let RouteResult::Alive(Some(side @ (Side::S | Side::M))) = result else { return false };
+        route.iter().rev().find_map(|e| match *e {
+            Event::NsStep { s, m, one: true } => Some(if side == Side::S { !s } else { !m }),
+            _ => None,
+        }) == Some(true)
+    };
+    let kept: Vec<RouteResult> = component
+        .iter()
+        .zip(results)
+        .filter(|&(route, &result)| !absent(route, result))
+        .map(|(_, &result)| result)
+        .collect();
+    let alive = kept.iter().any(|r| matches!(r, RouteResult::Alive(_)));
+    (kept.len() < results.len() && alive).then(|| combine(&kept, true, cur))
 }
 
 /// P0's proposal alone ([`outcome`]), for the hand-built tests.

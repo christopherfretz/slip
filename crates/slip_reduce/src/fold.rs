@@ -19,11 +19,12 @@ use slip_model::migrate::{
     BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DefinedFact,
     DestinationExtension, DestinationFact, DestinationKind, DestinationPrefix, ExistingEntry,
     ExistingFact, FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING,
-    FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS,
-    FACT_KIND_PRIMARIES, FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow,
-    FileBasisPart, HoldClass, HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier,
-    MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OpeningRole, OwnershipFact, PinsPart,
-    Policy, PolicyEntry, PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RouteKind,
+    FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNERSHIP,
+    FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
+    FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass, HoldRoute, HoldRow,
+    LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
+    NamespaceOpening, OpeningRole, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind,
+    PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RootMoverSet, RootMovers, RouteKind,
     StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit,
     UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
     consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
@@ -55,8 +56,10 @@ impl BlobStore for BTreeMap<Digest, Vec<u8>> {
     }
 }
 
-/// Optional access to pre-image owned file bytes, used to form M3 stayer runs
-/// by the file's bytes (`09-namespace-migration.md` §5.1 M3).
+/// Access to pre-image owned file bytes. The fold reads none (design 194r §2.3: runs
+/// are decided from member rows only, WP-300); the parameter of [`fold`] and
+/// [`verify_basis`] is kept for their callers and ignored, its removal a mechanical
+/// follow-up.
 pub trait FileSource: Sync {
     /// Returns the bytes of `path`, or `None` when not supplied.
     fn read_file(&self, path: &[u8]) -> Result<Option<Vec<u8>>, String>;
@@ -199,10 +202,10 @@ pub enum Derived {
 
 /// Whether the plan writes wraps around stayer runs (design 195-Ka §2.2, rule H-F).
 ///
-/// There is no default: every caller says which. Production passes [`Wraps::Unwired`]
-/// until WP-194 (K6a) emits wraps in the map, which then passes [`Wraps::Wired`]. Rule
-/// H-F is the same in both; the mode only says whether a stayer run counts as covering
-/// its stayers.
+/// There is no default: every caller says which. Production passes [`Wraps::Wired`]
+/// (WP-300: the map writes the plain wrap of design 194r, or refuses the root);
+/// [`Wraps::Unwired`] is a test mode, the plan main had before. Rule H-F is the same in
+/// both; the mode only says whether a stayer run counts as covering its stayers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wraps {
     /// No wrap is written: no stayer of a renamed root is covered, so every `Mixed` root
@@ -231,7 +234,7 @@ pub struct FoldOptions {
     /// would otherwise read as "did not read the file".
     pub ownership: Ownership,
     /// Whether stayer runs are wrapped (rule H-F, `spec/migrate.md` §4.4; WP-252). No
-    /// default: production passes [`Wraps::Unwired`].
+    /// default: production passes [`Wraps::Wired`].
     pub wraps: Wraps,
     /// Whether derived edits for `--rebuilt` files are wired (OWN-G3, no default).
     pub derived: Derived,
@@ -929,7 +932,7 @@ fn observer_error_file(shards: &dyn Shards, index: usize, shard: &Shard, obs: Di
 pub fn fold(
     shards: &dyn Shards,
     blobs: &dyn BlobStore,
-    files: &dyn FileSource,
+    _files: &dyn FileSource,
     options: &mut FoldOptions,
 ) -> Result<FoldOutput, FoldError> {
     validate_options(options)?;
@@ -1037,7 +1040,7 @@ pub fn fold(
         total_blob_refs,
         shard_opens,
     };
-    fold_from_summary(summary, blobs, files, options)
+    fold_from_summary(summary, blobs, options)
 }
 
 /// WP-193 K2: appends `observer`'s owned inputs (`FoldOptions::ownership`), the
@@ -1093,7 +1096,6 @@ fn validate_options(options: &FoldOptions) -> Result<(), FoldError> {
 fn fold_from_summary(
     summary: Pass1Summary,
     blobs: &dyn BlobStore,
-    files: &dyn FileSource,
     options: &mut FoldOptions,
 ) -> Result<FoldOutput, FoldError> {
     let Pass1Summary {
@@ -1152,6 +1154,8 @@ fn fold_from_summary(
     let mut residents: BTreeMap<Digest, ExistingEntry> = BTreeMap::new();
     let mut local_residents: BTreeMap<(Digest, Vec<u8>), ExistingEntry> = BTreeMap::new();
     let mut all_lookup_holds: Vec<(Vec<u8>, HoldRow)> = Vec::new();
+    let mut ordinary_edges = BTreeMap::<Digest, BTreeSet<Digest>>::new();
+    let mut ordinary_seeds = BTreeMap::new();
     let mut touched_files: BTreeSet<Vec<u8>> = BTreeSet::new();
     // WP-193 FR2: the destination's namespaces (depth -> (inline, non-inline)) and the
     // least declaration at a prefix of `--to` that is not a namespace.
@@ -1573,6 +1577,31 @@ fn fold_from_summary(
                         all_lookup_holds.push((blob.file.clone(), hold_row));
                     }
                 }
+                FACT_KIND_ORDINARY_LOOKUP => {
+                    let fact =
+                        LookupHoldsFact::from_ordinary_lookup_bytes(&row.payload).map_err(|e| {
+                            FoldError::BadBlob {
+                                blob: blob_id,
+                                detail: format!("ordinary_lookup row: {e}"),
+                            }
+                        })?;
+                    for hold in fact.rows {
+                        let holder = hold.holder.expect("ordinary route has a holder");
+                        let found = hold.routes[0].found;
+                        match (holder, found) {
+                            (UnitRef::Keyed(a), UnitRef::Keyed(b)) if a != b => {
+                                ordinary_edges.entry(a).or_default().insert(b);
+                                ordinary_edges.entry(b).or_default().insert(a);
+                            }
+                            (UnitRef::Keyed(key), UnitRef::Pinned | UnitRef::Fixed)
+                            | (UnitRef::Pinned | UnitRef::Fixed, UnitRef::Keyed(key)) => {
+                                ordinary_seeds.entry(key).or_insert((blob.file.clone(), hold.site));
+                            }
+                            _ => {}
+                        }
+                        all_lookup_holds.push((blob.file.clone(), hold));
+                    }
+                }
                 FACT_KIND_DESTINATION => {
                     let fact = DestinationFact::from_bytes(&row.payload).map_err(|e| {
                         FoldError::BadBlob {
@@ -1893,6 +1922,15 @@ fn fold_from_summary(
         prov.entry((*key, StayReason::S6Pin)).or_insert_with(|| Prov::arm("pin"));
     }
 
+    for (key, at) in ordinary_seeds {
+        if stay_set.entry(key).or_default().insert(StayReason::S6Pin) {
+            prov.insert(
+                (key, StayReason::S6Pin),
+                Prov { at: Some(at), ..Prov::arm("ordinary_lookup") },
+            );
+        }
+    }
+
     // A pair annotated in any observer is physical in both directions.
     let edge_reason = |from, to, s7_arm| {
         if !physical_friends.is_empty() && physical_friends.contains(&unordered_link(from, to)) {
@@ -1933,6 +1971,17 @@ fn fold_from_summary(
                     if !stay_set.contains_key(&prim) {
                         let (reason, arm) = edge_reason(node, prim, "dependent_to_primary");
                         additions.push((prim, reason, Came::Edge(node, arm)));
+                    }
+                }
+            }
+            if let Some(neighbors) = ordinary_edges.get(&node) {
+                for &other in neighbors {
+                    if !stay_set.contains_key(&other) {
+                        additions.push((
+                            other,
+                            StayReason::S6Pin,
+                            Came::Edge(node, "ordinary_lookup"),
+                        ));
                     }
                 }
             }
@@ -2175,6 +2224,7 @@ fn fold_from_summary(
     let mut mixed_roots: u64 = 0;
     for file in &touched_files {
         let mut pending_openings: Vec<PendingOpening<'_>> = Vec::new();
+        let mut root_movers: Vec<RootMoverSet> = Vec::new();
         if let Some(blocks) = blocks_by_file.get(file) {
             // MF2: an opening that no observer sees under `--from` (every view is a
             // context-dependent view outside it) is not a block of the migration.
@@ -2296,23 +2346,6 @@ fn fold_from_summary(
                 }
             }
 
-            // SF3: read pre-image file bytes ONLY if at least one block in this file is Mixed,
-            // and require those bytes to be present (never silently treat missing bytes as clean).
-            let any_mixed = dispositions.contains(&BlockDisposition::Mixed);
-            let file_bytes: Option<Vec<u8>> = if any_mixed {
-                let bytes = files
-                    .read_file(file)
-                    .map_err(|detail| FoldError::FileRead { file: file.clone(), detail })?
-                    .ok_or_else(|| FoldError::FileRead {
-                        file: file.clone(),
-                        detail: "pre-image file bytes required for mixed namespace block"
-                            .to_owned(),
-                    })?;
-                Some(bytes)
-            } else {
-                None
-            };
-
             // W1 / W2 / N2 / N3 / WA2 / MF-A: compute block-level and member-level refusals
             // across all openings in this file first so a nested block's `macro_body` refusal
             // attaches to its root opening with the root's subtree movers and suppresses wraps
@@ -2320,7 +2353,6 @@ fn fold_from_summary(
             let mut refusal_maps: Vec<BTreeMap<(u64, u64, BlockRefusalKind), BTreeSet<Digest>>> =
                 vec![BTreeMap::new(); n];
             let mut refused_spans_all: Vec<BTreeSet<(u64, u64)>> = vec![BTreeSet::new(); n];
-            let mut include_spans_all: Vec<BTreeSet<(u64, u64)>> = Vec::with_capacity(n);
             let mut block_refused: Vec<bool> = vec![false; n];
 
             for i in 0..n {
@@ -2434,8 +2466,6 @@ fn fold_from_summary(
                         cur = enclosing[idx];
                     }
                 }
-
-                include_spans_all.push(include_spans);
             }
 
             // MF-E1: refuse `include_split` at the root with the root's subtree movers and
@@ -2717,28 +2747,23 @@ fn fold_from_summary(
                 }
             }
 
-            // The stayer runs a `Wired` plan would wrap (`09` §5.1 M3). Under `Unwired` no
-            // run is written, so none is computed: rule H-F below refuses every root that
-            // would need one.
+            // The stayer runs a `Wired` plan would wrap (design 194r §2.3): decided from the
+            // basis' member rows only, never from file bytes. Under `Unwired` no run is
+            // written, so none is computed: rule H-F below refuses every root that would
+            // need one.
             let mut runs_all: Vec<Vec<StayerRun>> = vec![Vec::new(); n];
             if options.wraps == Wraps::Wired {
                 for i in 0..n {
                     if dispositions[i] != BlockDisposition::Mixed || block_refused[i] {
                         continue;
                     }
-                    let refused_spans = &refused_spans_all[i];
-                    let wrappable_stayers: Vec<&MemberUnit> = direct_stayers[i]
-                        .iter()
-                        .copied()
-                        .filter(|m| !refused_spans.contains(&(m.lo, m.hi)))
-                        .collect();
+                    let acc = ordered[i].1;
                     runs_all[i] = compute_stayer_runs(
-                        &wrappable_stayers,
+                        &direct_stayers[i],
                         &direct_movers[i],
-                        &ordered[i].1.barriers,
-                        &include_spans_all[i],
+                        acc,
+                        &refused_spans_all[i],
                         &nested_spans[i],
-                        file_bytes.as_deref().expect("loaded for mixed block"),
                     );
                 }
             }
@@ -2797,6 +2822,31 @@ fn fold_from_summary(
                 .filter(|&r| root_of[r] == r && dispositions[r] == BlockDisposition::Mixed)
                 .count() as u64;
 
+            // Kind 41 (design 194r §2.6): the pin set of the one wrap refusal, per root
+            // whose subtree keeps a run: the root's subtree movers, and the openings of
+            // the subtree that hold runs. A function of the basis and the root only, so
+            // every observer refuses a root with the same pins.
+            for (r, subtree) in subtrees.iter().enumerate() {
+                if root_of[r] != r {
+                    continue;
+                }
+                let blocks: Vec<u64> = subtree
+                    .iter()
+                    .filter(|&&b| !runs_all[b].is_empty())
+                    .map(|&b| ordered[b].0)
+                    .collect();
+                if blocks.is_empty() {
+                    continue;
+                }
+                let mut blocks = blocks;
+                blocks.sort_unstable();
+                root_movers.push(RootMoverSet {
+                    open_offset: ordered[r].0,
+                    movers: subtree_movers[r].iter().copied().collect(),
+                    blocks,
+                });
+            }
+
             for (i, runs) in runs_all.into_iter().enumerate() {
                 let (open_offset, acc) = ordered[i];
                 pending_openings.push(PendingOpening {
@@ -2812,6 +2862,13 @@ fn fold_from_summary(
         }
 
         let mut ext_map: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+        // The built-in kind 41 row, before any pluggable rule's, so a rule that emits
+        // kind 41 is a duplicate.
+        if !root_movers.is_empty() {
+            root_movers.sort_by_key(|r| r.open_offset);
+            let row = RootMovers { roots: root_movers }.into_row();
+            ext_map.insert(row.kind, row.payload);
+        }
         for rule in &mut options.rules {
             let rows = rule
                 .finish_file(file, &ctx)
@@ -3969,99 +4026,102 @@ fn nesting_split_roots(
     flagged
 }
 
-/// Computes maximal adjacent stayer runs inside a `Mixed` namespace opening.
+/// Computes the stayer runs of one `Mixed` namespace opening from its member rows only
+/// (design 194r §2.3, `spec/migrate.md` §4.4): no file byte is read.
 ///
-/// Two consecutive stayers merge into one run iff:
-/// - they share the same range (e.g. multiple units from one all-stayer `#include`
-///   or whole-macro invocation), OR
-/// - neither is an `#include` run (`09` §5.3: `#include` ends runs and is wrapped
-///   alone), no mover, barrier or nested namespace opening lies between them, AND
-///   the pre-image file bytes in the gap contain only ASCII whitespace and C++
-///   comments (`//…` or `/*…*/`).
+/// A run is a maximal sequence of consecutive stayer rows with, between them, no mover
+/// row, no nested opening, no keyless or unnamed unit row, and no barrier row other than
+/// `Directive` (a `#define` between two stayers lies inside a run; conditional balance is
+/// certified at map). A stayer row inside a barrier span of any other kind, or at a span
+/// already refused (`refused`), is in no run; rule H-F then refuses its root. Stayer
+/// rows at one range, or overlapping, are one run.
 ///
-/// Runs in `O((S + M + B) log(M + B))` by indexing point barriers and merged
-/// disjoint obstacle intervals before sweeping stayers.
+/// Runs in `O((S + M + B) log(M + B))` by indexing point obstacles and merged disjoint
+/// obstacle intervals before sweeping stayers.
 fn compute_stayer_runs(
     stayers: &[&MemberUnit],
     movers: &[&MemberUnit],
-    barriers: &BTreeSet<MemberBarrier>,
-    include_spans: &BTreeSet<(u64, u64)>,
+    acc: &BlockAcc,
+    refused: &BTreeSet<(u64, u64)>,
     nested_spans: &[(u64, u64)],
-    file_bytes: &[u8],
 ) -> Vec<StayerRun> {
-    if stayers.is_empty() {
+    let ending = |b: &&MemberBarrier| b.kind != BarrierKind::Directive;
+    // Stayers a run may hold: not refused, and in no run-ending barrier's span.
+    let barrier_spans: Vec<(u64, u64)> = {
+        let mut v: Vec<(u64, u64)> = acc
+            .barriers
+            .iter()
+            .filter(ending)
+            .filter(|b| b.lo < b.hi)
+            .map(|b| (b.lo, b.hi))
+            .collect();
+        v.sort_unstable();
+        merge_spans(v)
+    };
+    let in_barrier = |m: &MemberUnit| {
+        let idx = barrier_spans.partition_point(|&(lo, _)| lo <= m.lo);
+        idx > 0 && m.hi <= barrier_spans[idx - 1].1
+    };
+    let wrappable: Vec<&MemberUnit> = stayers
+        .iter()
+        .copied()
+        .filter(|m| !refused.contains(&(m.lo, m.hi)) && !in_barrier(m))
+        .collect();
+    if wrappable.is_empty() {
         return Vec::new();
     }
 
-    // Separate point barriers (`lo == hi`) and non-empty obstacle intervals (`lo < hi`).
-    let mut point_barriers: Vec<u64> = Vec::new();
-    let mut raw_spans: Vec<(u64, u64)> =
-        Vec::with_capacity(movers.len() + barriers.len() + nested_spans.len());
-    for mv in movers {
-        raw_spans.push((mv.lo, mv.hi));
-    }
-    for b in barriers {
-        if b.lo == b.hi {
-            point_barriers.push(b.lo);
-        } else {
-            raw_spans.push((b.lo, b.hi));
+    // Every other row is an obstacle: a point (`lo == hi`) or a non-empty interval.
+    let mut points: Vec<u64> = Vec::new();
+    let mut raw_spans: Vec<(u64, u64)> = Vec::with_capacity(
+        movers.len() + acc.barriers.len() + nested_spans.len() + acc.unnamed.len(),
+    );
+    let mut obstacle = |lo: u64, hi: u64| {
+        if lo == hi {
+            points.push(lo);
+        } else if lo < hi {
+            raw_spans.push((lo, hi));
         }
+    };
+    for mv in movers {
+        obstacle(mv.lo, mv.hi);
+    }
+    for b in acc.barriers.iter().filter(ending) {
+        obstacle(b.lo, b.hi);
     }
     for &(nlo, nhi) in nested_spans {
-        if nlo < nhi {
-            raw_spans.push((nlo, nhi));
-        }
+        obstacle(nlo, nhi);
     }
-    point_barriers.sort_unstable();
-    point_barriers.dedup();
-
+    for u in &acc.unnamed {
+        obstacle(u.lo, u.hi);
+    }
+    for u in &acc.unkeyed {
+        obstacle(u.lo, u.hi);
+    }
+    points.sort_unstable();
+    points.dedup();
     raw_spans.sort_unstable();
-    let mut span_obstacles: Vec<(u64, u64)> = Vec::with_capacity(raw_spans.len());
-    for (lo, hi) in raw_spans {
-        if let Some(last) = span_obstacles.last_mut()
-            && lo <= last.1
-        {
-            last.1 = last.1.max(hi);
-        } else {
-            span_obstacles.push((lo, hi));
-        }
-    }
+    let span_obstacles = merge_spans(raw_spans);
 
     let mut runs: Vec<StayerRun> = Vec::new();
-    let mut cur_lo = stayers[0].lo;
-    let mut cur_hi = stayers[0].hi;
-    let mut cur_is_include = include_spans.contains(&(cur_lo, cur_hi));
+    let mut cur_lo = wrappable[0].lo;
+    let mut cur_hi = wrappable[0].hi;
     let mut cur_keys: BTreeSet<Digest> = BTreeSet::new();
-    cur_keys.insert(stayers[0].key);
+    cur_keys.insert(wrappable[0].key);
 
-    for m in &stayers[1..] {
-        let next_is_include = include_spans.contains(&(m.lo, m.hi));
-        let merges = if m.lo == cur_lo && m.hi == cur_hi {
-            true
-        } else if cur_is_include || next_is_include {
-            // `09` §5.3: `#include` ends runs and is wrapped as its own unit.
-            false
-        } else if m.lo <= cur_hi {
+    for m in &wrappable[1..] {
+        let merges = if m.lo <= cur_hi {
             true
         } else {
-            let gap_lo = cur_hi;
-            let gap_hi = m.lo;
-            // O(log N) check for any point barrier in `[gap_lo, gap_hi]`.
-            let p_idx = point_barriers.partition_point(|&p| p < gap_lo);
-            let point_between = p_idx < point_barriers.len() && point_barriers[p_idx] <= gap_hi;
-            // O(log N) check for any non-empty obstacle overlapping `(gap_lo, gap_hi)`.
+            let (gap_lo, gap_hi) = (cur_hi, m.lo);
+            // Any point obstacle in `[gap_lo, gap_hi]`.
+            let p_idx = points.partition_point(|&p| p < gap_lo);
+            let point_between = p_idx < points.len() && points[p_idx] <= gap_hi;
+            // Any interval obstacle overlapping `(gap_lo, gap_hi)`.
             let s_idx = span_obstacles.partition_point(|&(_, hi)| hi <= gap_lo);
             let span_between = s_idx < span_obstacles.len() && span_obstacles[s_idx].0 < gap_hi;
-            let bytes_ok = if !point_between && !span_between {
-                let lo = usize::try_from(gap_lo).unwrap_or(usize::MAX);
-                let hi = usize::try_from(gap_hi).unwrap_or(usize::MAX);
-                hi <= file_bytes.len() && is_only_ws_and_comments(&file_bytes[lo..hi])
-            } else {
-                false
-            };
-            !point_between && !span_between && bytes_ok
+            !point_between && !span_between
         };
-
         if merges {
             cur_hi = cur_hi.max(m.hi);
             cur_keys.insert(m.key);
@@ -4069,7 +4129,6 @@ fn compute_stayer_runs(
             runs.push(StayerRun { lo: cur_lo, hi: cur_hi, keys: cur_keys.into_iter().collect() });
             cur_lo = m.lo;
             cur_hi = m.hi;
-            cur_is_include = next_is_include;
             cur_keys = BTreeSet::new();
             cur_keys.insert(m.key);
         }
@@ -4078,39 +4137,19 @@ fn compute_stayer_runs(
     runs
 }
 
-/// Returns `true` iff `slice` consists solely of ASCII whitespace and C++ comments.
-pub fn is_only_ws_and_comments(slice: &[u8]) -> bool {
-    let mut i = 0;
-    while i < slice.len() {
-        match slice[i] {
-            b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c => {
-                i += 1;
-            }
-            b'/' if i + 1 < slice.len() && slice[i + 1] == b'/' => {
-                i += 2;
-                while i < slice.len() && slice[i] != b'\n' {
-                    i += 1;
-                }
-            }
-            b'/' if i + 1 < slice.len() && slice[i + 1] == b'*' => {
-                i += 2;
-                let mut closed = false;
-                while i + 1 < slice.len() {
-                    if slice[i] == b'*' && slice[i + 1] == b'/' {
-                        i += 2;
-                        closed = true;
-                        break;
-                    }
-                    i += 1;
-                }
-                if !closed {
-                    return false;
-                }
-            }
-            _ => return false,
+/// Merges sorted intervals that overlap or touch into disjoint ones.
+fn merge_spans(sorted: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    let mut out: Vec<(u64, u64)> = Vec::with_capacity(sorted.len());
+    for (lo, hi) in sorted {
+        if let Some(last) = out.last_mut()
+            && lo <= last.1
+        {
+            last.1 = last.1.max(hi);
+        } else {
+            out.push((lo, hi));
         }
     }
-    true
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -4210,7 +4249,7 @@ pub fn verify_basis_with_prior(
     prior_bases: &BTreeMap<Digest, (&BasisRoot, &dyn BasisPartLoader)>,
     shards: &dyn Shards,
     blobs: &dyn BlobStore,
-    files: &dyn FileSource,
+    _files: &dyn FileSource,
     options: &mut FoldOptions,
 ) -> Result<BasisCheckOutcome, FoldError> {
     validate_options(options)?;
@@ -4387,7 +4426,7 @@ pub fn verify_basis_with_prior(
         total_blob_refs,
         shard_opens,
     };
-    let folded = fold_from_summary(summary, blobs, files, options)?;
+    let folded = fold_from_summary(summary, blobs, options)?;
 
     // Check (a): compare folded basis with expected basis.
     if folded.root_digest == expected_id {

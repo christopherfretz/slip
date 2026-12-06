@@ -421,7 +421,7 @@ fn render(case: &Case, ran: &Ran) -> String {
             pieces.join(" "),
             tier_names(c.tiers),
             c.votes,
-            reason_name(c.reason),
+            c.reason.name(),
         );
         if !c.subjects.is_empty() {
             let subs: Vec<String> = c.subjects.iter().map(short).collect();
@@ -677,43 +677,6 @@ fn selection(e: &Edits) -> Option<BTreeSet<Digest>> {
         s.of.iter().any(|o| selected.contains(o)) && !s.of.iter().all(|o| selected.contains(o))
     });
     if mixed { None } else { Some(selected) }
-}
-
-/// The wire name of a reason (`spec/edits.md` §4.2).
-fn reason_name(r: Reason) -> &'static str {
-    match r {
-        Reason::None => "none",
-        Reason::MacroBody => "macro_body",
-        Reason::Pasted => "pasted",
-        Reason::Crossing => "crossing",
-        Reason::NotAFile => "not_a_file",
-        Reason::NotOwned => "not_owned",
-        Reason::Rebuilt => "rebuilt",
-        Reason::FileRecoded => "file_recoded",
-        Reason::NotPlain => "not_plain",
-        Reason::MixedSet => "mixed_set",
-        Reason::MixedInstances => "mixed_instances",
-        Reason::Directive => "directive",
-        Reason::Instantiated => "instantiated",
-        Reason::CapturedAtInstance => "captured_at_instance",
-        Reason::UnsupportedRole => "unsupported_role",
-        Reason::OutcomeOnly => "outcome_only",
-        Reason::IncludeSplit => "include_split",
-        Reason::NestedOpening => "nested_opening",
-        Reason::UnkeyedUnit => "unkeyed_unit",
-        Reason::InlineMismatch => "inline_mismatch",
-        Reason::ToAmbiguous => "to_ambiguous",
-        Reason::StayNotHonoured => "stay_not_honoured",
-        Reason::RouteUnseen => "route_unseen",
-        Reason::FoundSplit => "found_split",
-        Reason::ViewSplit => "view_split",
-        Reason::TagDeclares => "tag_declares",
-        Reason::SpellRejected => "spell_rejected",
-        Reason::InlineView => "inline_view",
-        Reason::UnnamedView => "unnamed_view",
-        Reason::ShadowDeclined => "shadow_declined",
-        Reason::CommentInName => "comment_in_name",
-    }
 }
 
 /// Whether the directory's `expect.txt` is marked `# pending`.
@@ -1424,7 +1387,7 @@ fn end_to_end_kind(
             let reason = if x.reason == Reason::None {
                 String::new()
             } else {
-                format!(" {}", reason_name(x.reason))
+                format!(" {}", x.reason.name())
             };
             match &x.subject {
                 Some(id) => format!("{:?}{reason} {}", x.cause, display(id)),

@@ -1,10 +1,10 @@
 # Side A triggers ClassPartialAmbiguity on a::X<a::S, a::S>; side B does not.
-# WP-267 (moved from `equal`): both partials match `<a::S, a::S>` before the
-# ambiguity fails the probe, and Kiln commits a `PartialMatch` key for each
-# match (WP-153 §3.11), so side A has their substitution units and side B,
-# which never probes, has none. Every other unit is equal. A substitution unit
-# one image only has is no finding (WP-153 §3.9): the pair verifies
-# (`tests/subst_partial_match.rs` `one_sided_units_verify`).
+# WP-267: both partials match before deduction fails, leaving two one-sided
+# PartialMatch keys. WP-4530 also publishes the discarded probe's missing
+# lookup on side A. That separate operand unit refuses the pair.
 exact derived
 derived-removed bindings in the match of a::X<type-parameter-0-0, a::S> for <a::S, a::S>
 derived-removed bindings in the match of a::X<a::S, type-parameter-0-0> for <a::S, a::S>
+# Kiln WP-4530 records lookup reached during the discarded deduction.
+indeterminate-a template <class> typename X<type-parameter-0-0, S>::t a::probe(type-parameter-0-0)::<operands> (unsupported kiln/spec-row-miss)
+derived-removed template <class> typename X<type-parameter-0-0, S>::t a::probe(type-parameter-0-0)::<operands>
