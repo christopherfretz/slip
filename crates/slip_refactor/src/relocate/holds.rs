@@ -1427,21 +1427,26 @@ mod tests {
     fn wp319_definition_time_routes_require_a_record() {
         use slip_kiln::kiln::ast::written_refs::{FoundDecl, REF_DEPENDENT};
 
-        let err = run_hand_built_entry(
-            RefRole::Expr,
-            RefLookup::Unqualified,
-            REF_DEPENDENT,
-            |_, refs, _, function, id| {
-                let found = FoundDecl { decl: function, found: function };
-                let set = refs.intern_found(&[found], RefLookup::Unqualified, 0);
-                refs.set_found(id, set);
-            },
-        )
-        .expect_err("missing Ordinary route must refuse");
-        assert_eq!(
-            err,
-            "ordinary_lookup_unknown: None: definition candidate has no ordinary route record"
-        );
+        // Spec §2.2 kind 35 and WP-321: calls and operators require the same
+        // definition-time route evidence.
+        for role in [RefRole::Expr, RefRole::Operator] {
+            let err = run_hand_built_entry(
+                role,
+                RefLookup::Unqualified,
+                REF_DEPENDENT,
+                |_, refs, _, function, id| {
+                    let found = FoundDecl { decl: function, found: function };
+                    let set = refs.intern_found(&[found], RefLookup::Unqualified, 0);
+                    refs.set_found(id, set);
+                },
+            )
+            .expect_err("missing Ordinary route must refuse");
+            assert_eq!(
+                err,
+                "ordinary_lookup_unknown: None: definition candidate has no ordinary route record",
+                "{role:?}"
+            );
+        }
     }
 
     #[test]
