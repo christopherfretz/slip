@@ -4,6 +4,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_kiln::Unit;
+use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::RefRole;
@@ -140,7 +141,7 @@ fn added_directive<'a>(
     path: &'a [Symbol],
     boundaries: Option<&BTreeMap<Loc, BoundarySide>>,
 ) -> Result<AddedUsingDirective<'a>, SplitSegmentRefusal> {
-    let site = unit.ast().decl_extents.get(decl).and_then(|ext| ext.semi()).map(|semi| semi.hi);
+    let site = unit.ast().decl_extents.get(decl).and_then(DeclExtent::semi).map(|semi| semi.hi);
     let loc = site.filter(|&loc| {
         unit.sm().offset_of(loc).is_some_and(|(f, offset)| f == file && u64::from(offset) == at)
     });
@@ -242,17 +243,14 @@ pub(super) fn session<'u>(
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/common/scratch.rs"]
-mod case_scratch;
-
-#[cfg(test)]
 mod tests {
     use slip_kiln::ParseOptions;
     use slip_kiln::kiln::ast::decl::DeclKind;
+    use slip_kiln::kiln::source::Span;
     use slip_kiln::tree::Tree;
 
-    use super::case_scratch::Scratch;
     use super::*;
+    use crate::case_scratch::Scratch;
     use crate::relocate::blocks::build_root_segments;
     use crate::relocate::wrap::WrapRun;
 
@@ -317,24 +315,7 @@ int last() { return 0; }
                     &[(other.decl, None), (root.decl, Some(&root_segments))],
                 )
                 .unwrap();
-                assert_eq!(projection.edited, [root.decl, inner.decl, other.decl]);
-                let mut expected = Vec::new();
-                for (start, end, side) in [
-                    (None, Some(range.lo), SplitSide::Moved),
-                    (Some(range.lo), Some(range.hi), SplitSide::Retained),
-                    (Some(range.hi), None, SplitSide::Moved),
-                ] {
-                    for opening in [root.decl, inner.decl] {
-                        expected.push(OpeningWrapSegment { opening, start, end, side });
-                    }
-                }
-                expected.push(OpeningWrapSegment {
-                    opening: other.decl,
-                    start: None,
-                    end: None,
-                    side: SplitSide::Moved,
-                });
-                assert_eq!(projection.segments, expected);
+                assert_tiling(&projection, [root.decl, inner.decl, other.decl], range);
                 let decl = members().find(|&d| ast.decls.get(d).kind() == DeclKind::UsingDirective);
                 let path = [mason];
                 let pair = added_directive(
@@ -363,25 +344,56 @@ int last() { return 0; }
                 check_coverage(&projection.edited, &projection.segments).unwrap();
                 project(&projection.segments).unwrap();
                 for omitted in [root.decl, inner.decl] {
-                    let mut missing = projection.segments.clone();
-                    missing.retain(|s| s.opening != omitted);
-                    assert_eq!(
-                        check_coverage(&projection.edited, &missing),
-                        Err(format!("split projection omits edited opening {omitted:?}"))
-                    );
-                    assert_eq!(
-                        project(&missing).unwrap_err(),
-                        SplitSegmentRefusal {
-                            segment: None,
-                            opening: Some(omitted),
-                            boundary: None,
-                            decl: None,
-                            reason: RequalReason::UnsupportedForm,
-                        }
-                    );
+                    assert_omission(&projection, omitted, |segments| {
+                        project(segments).unwrap_err()
+                    });
                 }
             })
             .unwrap();
         result.expect("Kiln parsed the projection fixture");
+    }
+
+    fn assert_tiling(projection: &Projection, [root, inner, other]: [DeclId; 3], range: Span) {
+        assert_eq!(projection.edited, [root, inner, other]);
+        let mut expected = Vec::new();
+        for (start, end, side) in [
+            (None, Some(range.lo), SplitSide::Moved),
+            (Some(range.lo), Some(range.hi), SplitSide::Retained),
+            (Some(range.hi), None, SplitSide::Moved),
+        ] {
+            for opening in [root, inner] {
+                expected.push(OpeningWrapSegment { opening, start, end, side });
+            }
+        }
+        expected.push(OpeningWrapSegment {
+            opening: other,
+            start: None,
+            end: None,
+            side: SplitSide::Moved,
+        });
+        assert_eq!(projection.segments, expected);
+    }
+
+    fn assert_omission(
+        projection: &Projection,
+        omitted: DeclId,
+        kiln_refusal: impl FnOnce(&[OpeningWrapSegment]) -> SplitSegmentRefusal,
+    ) {
+        let mut missing = projection.segments.clone();
+        missing.retain(|s| s.opening != omitted);
+        assert_eq!(
+            check_coverage(&projection.edited, &missing),
+            Err(format!("split projection omits edited opening {omitted:?}"))
+        );
+        assert_eq!(
+            kiln_refusal(&missing),
+            SplitSegmentRefusal {
+                segment: None,
+                opening: Some(omitted),
+                boundary: None,
+                decl: None,
+                reason: RequalReason::UnsupportedForm,
+            }
+        );
     }
 }
