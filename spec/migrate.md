@@ -3926,6 +3926,12 @@ pair can be removed by a stay. Without those pins it uses row 111 and leaves
 the image to verification. A refused opening, a namespace-alias respelling or
 a directive retarget prevents the projection.
 
+For an unqualified function redeclaration in a file-scope C language-linkage
+specification, a wrapped projection can leave the rooted query with no evidence
+and both shaped forms outside the declarator query. When the recorded route
+and the ordinary refusal pins give no cure, the writer keeps the row 111
+spelling and verify still judges the image.
+
 ### 11.8 Claims, votes and subjects
 
 One claim per claim site: refuse over replace over keep, pins unioned; two

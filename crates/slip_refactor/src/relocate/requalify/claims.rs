@@ -201,6 +201,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
 
     let mut claims: Vec<Claim> = Vec::new();
     let mut counters: BTreeMap<String, u64> = BTreeMap::new();
+    let mut linkage_fallbacks = Vec::new();
     for row in &rows {
         if matches!(row.proposal, Proposal::Prefix | Proposal::Tail) {
             continue;
@@ -264,18 +265,24 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             requal: requal.as_ref(),
                             retained: if wrapped_fallback { None } else { retained },
                             refuse_wrapped_retained: wrapped_fallback && !wrapped_cures.is_empty(),
+                            allow_wrapped_linkage_fallback: wrapped && wrapped_cures.is_empty(),
                             anchor: row.id,
                             terminal: row.terminal,
                             site,
                             qualifiers,
                         };
                         match spell::spell(&ask, keys, rung, view_side, view) {
-                            Ok(s) => Stance::Replace {
-                                pieces: s.pieces,
-                                rung: s.rung,
-                                unkeyed: s.unkeyed,
-                                pins: holder_and_found(&classifier, ast, keys, row, false),
-                            },
+                            Ok(s) => {
+                                if s.requires_no_curing_pin {
+                                    linkage_fallbacks.push(claims.len());
+                                }
+                                Stance::Replace {
+                                    pieces: s.pieces,
+                                    rung: s.rung,
+                                    unkeyed: s.unkeyed,
+                                    pins: holder_and_found(&classifier, ast, keys, row, false),
+                                }
+                            }
                             // R4 (WP-249 FR1, MF-1): the route the name binds
                             // through (an alias, a directive, a using-declaration)
                             // may move with the root, so the refusal pins every
@@ -364,6 +371,25 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         }
     }
 
+    let mut movers_by_name: Option<HashMap<Symbol, Vec<DeclId>>> = None;
+    for index in linkage_fallbacks {
+        let claim = &mut claims[index];
+        if let Stance::Replace { pins, .. } = &claim.stance
+            && !resolve_pins(
+                unit,
+                &mut world,
+                keys,
+                basis,
+                &mut file_cache,
+                pins,
+                &mut movers_by_name,
+            )?
+            .is_empty()
+        {
+            claim.stance =
+                Stance::Refuse { reason: Reason::DeclaratorPlacementUnknown, pins: pins.clone() };
+        }
+    }
     a_applied(unit, &sites, &mut file_cache, &classifier, keys, &rows, &mut claims, main);
 
     // WP-249 FR1 (review N, mutant `nospellcheck`): the "every `replace` sits at
@@ -385,7 +411,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         }
     }
 
-    let mut movers_by_name: Option<HashMap<Symbol, Vec<DeclId>>> = None;
     *counters.entry("m4.rq.uncertified".to_owned()).or_default() +=
         u64::from(judge == Judge::Deferred);
     for c in by_site.into_values() {
