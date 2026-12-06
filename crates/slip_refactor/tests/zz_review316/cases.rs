@@ -714,3 +714,193 @@ int main() { return legacy::adl_size(legacy::Box{}) == 7 ? legacy::unrelated() :
     );
     eprintln!("ZZ316 size_impl shadow stays: {:?}", done.reasons("legacy::adl_detail::size"));
 }
+
+// ---- 8dfbc7039 (RQ-1 fix) probes ----
+
+/// (4) Implicit class instance: the pinned class template is instantiated
+/// from a moving sibling in the same wrapped opening.
+#[test]
+fn zz316_rq1_implicit_class_instance() {
+    let src = r"
+namespace legacy {
+namespace detail { template <class T> struct Box { static constexpr int v = sizeof(T); }; }
+inline int other() { return 0; }
+template <class T> int boxed(T) { return detail::Box<T>::v; }
+}
+int main() { return legacy::boxed(1) + legacy::boxed('c') == 5 ? legacy::other() : 1; }
+";
+    zz_judge("zz316_rq1_implicit_class_instance", &[("m.cpp", src)], "stay legacy::detail::Box");
+}
+
+/// (4) Implicit function instance: the pinned function template is
+/// instantiated from a moving sibling in the same wrapped opening.
+#[test]
+fn zz316_rq1_implicit_function_instance() {
+    let src = r"
+namespace legacy {
+namespace detail { template <class T> constexpr int width(T) { return sizeof(T); } }
+inline int other() { return 0; }
+template <class T> int wide(T t) { return detail::width(t); }
+inline int direct() { return detail::width(2L); }
+}
+int main() { return legacy::wide(1) + legacy::direct() == 12 ? legacy::other() : 1; }
+";
+    zz_judge("zz316_rq1_implicit_function_instance", &[("m.cpp", src)], "stay legacy::detail::width");
+}
+
+/// Variable template pattern in one opening of the root, instantiated from
+/// a second (reopened) opening that also wraps.
+#[test]
+fn zz316_rq1_var_template_reopened() {
+    let src = r"
+namespace legacy {
+namespace detail { template <class T> static constexpr bool IsBig = sizeof(T) > 4; }
+inline int a() { return 0; }
+}
+namespace legacy {
+inline int b() { return 1; }
+template <class T> int big(T) { return detail::IsBig<T> ? 1 : 2; }
+inline int c() { return detail::IsBig<char> ? 5 : 0; }
+}
+int main() { return legacy::big(1L) + legacy::big(1) + legacy::c() == 3 ? legacy::a() : 1; }
+";
+    zz_judge("zz316_rq1_var_template_reopened", &[("m.cpp", src)], "stay legacy::detail::IsBig");
+}
+
+/// Same, with the reopening repeating `namespace detail`.
+#[test]
+fn zz316_rq1_var_template_reopened_detail() {
+    let src = r"
+namespace legacy {
+namespace detail { template <class T> static constexpr bool IsBig = sizeof(T) > 4; }
+inline int a() { return 0; }
+}
+namespace legacy {
+namespace detail { inline int pad() { return 0; } }
+inline int b() { return 1; }
+template <class T> int big(T) { return detail::IsBig<T> ? 1 : 2; }
+}
+int main() { return legacy::big(1L) + legacy::big(1) + legacy::detail::pad() == 3 ? legacy::a() : 1; }
+";
+    zz_judge("zz316_rq1_var_template_reopened_detail", &[("m.cpp", src)], "stay legacy::detail::IsBig");
+}
+
+/// Partial specialization written in another segment than the pinned
+/// primary; the instance comes from the partial specialization.
+#[test]
+fn zz316_rq1_var_template_partial_spec() {
+    let src = r"
+namespace legacy {
+template <class T> constexpr int Rank = 0;
+inline int a() { return 0; }
+template <class T> constexpr int Rank<T *> = 1 + Rank<T>;
+template <class T> int rank(T) { return Rank<T>; }
+}
+int main() { return legacy::rank((int **)nullptr) == 2 ? legacy::a() : 1; }
+";
+    zz_judge("zz316_rq1_var_template_partial_spec", &[("m.cpp", src)], "stay legacy::Rank");
+}
+
+/// Explicit specialization written in another segment than the pinned
+/// primary (it has text; the fix must not touch it).
+#[test]
+fn zz316_rq1_var_template_explicit_spec() {
+    let src = r"
+namespace legacy {
+template <class T> constexpr int Tag = 0;
+inline int a() { return 0; }
+template <> constexpr int Tag<char> = 3;
+template <class T> int tag(T) { return Tag<T>; }
+}
+int main() { return legacy::tag('c') + legacy::tag(1) == 3 ? legacy::a() : 1; }
+";
+    zz_judge("zz316_rq1_var_template_explicit_spec", &[("m.cpp", src)], "stay legacy::Tag");
+}
+
+/// A moving variable template whose implicit instance is used by a pinned
+/// caller (the mirror image: pattern M, use S).
+#[test]
+fn zz316_rq1_var_template_moving_pattern() {
+    let src = r"
+namespace legacy {
+namespace detail { template <class T> inline constexpr bool IsBig = sizeof(T) > 4; }
+inline int a() { return 0; }
+template <class T> int big(T) { return detail::IsBig<T> ? 1 : 2; }
+}
+int main() { return legacy::big(1L) + legacy::big(1) == 3 ? legacy::a() : 1; }
+";
+    zz_judge("zz316_rq1_var_template_moving_pattern", &[("m.cpp", src)], "stay legacy::big");
+}
+
+/// (4) Implicit function instances reaching H: the pinned function template
+/// is instantiated (from outside the root) while a sibling moves.
+#[test]
+fn zz316_rq1_implicit_function_instance_outside() {
+    let src = r"
+namespace legacy {
+namespace detail { template <class T> constexpr int width(T) { return sizeof(T); } }
+inline int other() { return 0; }
+}
+static_assert(legacy::detail::width(1) == 4);
+int main() { return legacy::detail::width(2L) + legacy::detail::width('c') == 9 ? legacy::other() : 1; }
+";
+    zz_judge("zz316_rq1_implicit_function_instance_outside", &[("m.cpp", src)], "stay legacy::detail::width");
+}
+
+/// (4) Implicit class instances reaching H, instantiated from outside.
+#[test]
+fn zz316_rq1_implicit_class_instance_outside() {
+    let src = r"
+namespace legacy {
+namespace detail { template <class T> struct Box { static constexpr int v = sizeof(T); }; }
+inline int other() { return 0; }
+}
+static_assert(legacy::detail::Box<int>::v == 4);
+int main() { return legacy::detail::Box<long>::v == 8 ? legacy::other() : 1; }
+";
+    zz_judge("zz316_rq1_implicit_class_instance_outside", &[("m.cpp", src)], "stay legacy::detail::Box");
+}
+
+/// A static data member of a class template (a Var with an implicit
+/// instantiation record, not a variable template), pinned with its class.
+#[test]
+fn zz316_rq1_static_member_instance() {
+    let src = r"
+namespace legacy {
+template <class T> struct Holder { static const int v; };
+inline int other() { return 0; }
+template <class T> const int Holder<T>::v = sizeof(T);
+}
+int main() { return legacy::Holder<long>::v == 8 ? legacy::other() : 1; }
+";
+    zz_judge("zz316_rq1_static_member_instance", &[("m.cpp", src)], "stay legacy::Holder");
+}
+
+/// Out-of-line static data member definition of a pinned class template,
+/// written in another segment, never instantiated.
+#[test]
+fn zz316_rq1_static_member_no_use() {
+    let src = r"
+namespace legacy {
+template <class T> struct Holder { static const int v; };
+inline int other() { return 0; }
+template <class T> const int Holder<T>::v = sizeof(T);
+}
+int main() { return legacy::other(); }
+";
+    zz_judge("zz316_rq1_static_member_no_use", &[("m.cpp", src)], "stay legacy::Holder");
+}
+
+/// Same, instantiated, with no segment between the class and the member.
+#[test]
+fn zz316_rq1_static_member_adjacent() {
+    let src = r"
+namespace legacy {
+inline int other() { return 0; }
+template <class T> struct Holder { static const int v; };
+template <class T> const int Holder<T>::v = sizeof(T);
+}
+int main() { return legacy::Holder<long>::v == 8 ? legacy::other() : 1; }
+";
+    zz_judge("zz316_rq1_static_member_adjacent", &[("m.cpp", src)], "stay legacy::Holder");
+}
