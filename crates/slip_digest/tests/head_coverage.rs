@@ -377,8 +377,8 @@ fn g1_controls_decided_by_rows() {
 /// an Alias key with an outstanding account for the NTTP type.
 #[test]
 fn k7_rejected_by_rows_since_kiln_wp4191() {
-    let alias = "nttp_type_alias";
     const ALIAS_BINDINGS: &str = "bindings in alias A<n::S, (void *)nullptr>";
+    let alias = "nttp_type_alias";
     pin_keyed_case(
         case(K7, alias),
         (1, 0),

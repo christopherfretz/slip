@@ -1024,7 +1024,7 @@ Edge   := 1, kind: uv, ref (target template), target discriminator digest
 ```
 
 A trace of the unit (`spec/verify.md` §6.1, `Trace::sections`) cuts its
-stream into three sections: `head` (`k`, `form`, `outcome`, `deduced`),
+stream into four sections: `head` (`k`, `form`, `outcome`, `deduced`),
 `slots`, `rows` and `edges`, each with the offset where it begins. The sections
 are trace only, not hashed; tests use them to say which section carries
 a difference (design 267r2 §3 step 6).
