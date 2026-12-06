@@ -145,3 +145,20 @@ fn zz323_t_owned_directive_stayer() {
 fn zz323_u_stayer_dep_directive_mover_type() {
     probe("zz323_u", "namespace legacy { struct R { int v = 7; }; struct Y { R get(); }; }\nR Y::get() { return R{}; }\nint main() { return Y{}.get().v - 7 + stays(); }\n", "stay legacy::stays\nstay legacy::Y");
 }
+
+const VFS: &str = "template <class T> struct Box { T v; };
+namespace legacy { namespace vfs { struct X { int v = 7; }; Box<int> f(); int g(); } }
+using namespace legacy;
+";
+
+/// The VirtualFileSystem.cpp shape: a staying namespace function of a
+/// namespace that also holds a mover, defined through the directive.
+#[test]
+fn zz323_v_stayer_ns_function_template_id_return() {
+    probe_owned("zz323_v", &format!("{VFS}Box<int> vfs::f() {{ return {{vfs::X{{}}.v}}; }}\nint vfs::g() {{ return 0; }}\nint main() {{ return vfs::f().v - 7 + vfs::g() + stays(); }}\n"), "stay legacy::stays\nstay legacy::vfs::f\nstay legacy::vfs::g");
+}
+
+#[test]
+fn zz323_w_stayer_member_alias_return() {
+    probe_owned("zz323_w", "namespace legacy { namespace vfs { struct X { int v = 7; }; struct Y { StringRef get(); }; } }\nusing namespace legacy;\nStringRef vfs::Y::get() { return vfs::X{}.v; }\nint main() { return vfs::Y{}.get() - 7 + stays(); }\n", "stay legacy::stays\nstay legacy::vfs::Y");
+}
