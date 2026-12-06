@@ -3904,10 +3904,21 @@ the selected openings at their written positions. Without an applicable
 certificate, the spelling refuses
 `declarator_placement_unknown` (WP-323). WP-4671's member query
 accepts cut-and-paste placements. An in-place class rename or wrap
-needs WP-4688. Retained declarators still take their root from row 111.
-The glued retained declarator fixtures fail both Clang and verify.
-Kiln WP-4694 supplies the exact-site boundary check and WP-4697 supplies
-the retained namespace view under a split.
+needs WP-4688.
+
+For a retained function or variable declarator that would acquire a leading
+`::`, WP-328 supplies Kiln's WP-4697 query with the plan's whole renamed
+openings and added using-directives. Kiln WP-4694 checks the exact declarator
+site. The writer can use a certified bare rooted, unrooted, or parenthesized
+form whose edit fits the recorded claim. This projection covers single-component
+roots, whole renamed openings, and added directives. A wrapped opening needs
+Kiln WP-4710's segment projection. If a retained declarator in a wrapped TU
+would acquire `::`, the renderer refuses and pins the movers of a paired
+directive on its recorded route when that pair can be removed by a stay.
+Without those pins it uses row 111 and leaves the image to verification.
+Plans involving a refused opening, a namespace-alias respelling, or a
+directive retarget also remain on row 111. The glued retained declarator
+fixtures fail both Clang and verify.
 
 ### 11.8 Claims, votes and subjects
 

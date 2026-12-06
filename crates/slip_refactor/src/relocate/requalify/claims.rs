@@ -28,6 +28,7 @@
 //! the looked-up names) as its subjects (§11.8; WP-295 D-A), so that the
 //! `contested` refusal a `keep` elsewhere makes of it pins them (§8.3, WD4).
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
 
 use slip_digest::query::Keys;
@@ -50,7 +51,7 @@ use super::propose::{self, Decision, Judge};
 use super::rows::{Cause, Classifier, Proposal, Row, RowClass, RowsOut};
 use super::spell::{self, Ask};
 use super::world::{Side, World};
-use super::{MAX_NS_DEPTH, udir};
+use super::{MAX_NS_DEPTH, retained, udir};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
 use crate::relocate::{FileCache, NsCache, namespace_scope_unit, unit_key};
 
@@ -70,6 +71,8 @@ struct At {
 struct Pins {
     units: Vec<DeclId>,
     names: Vec<Symbol>,
+    /// Movers already keyed by U1 for paired directives on this name's route.
+    paired_movers: Vec<(Digest, String)>,
     /// The route declarations [`route_pins`] leaves out because they are no unit
     /// (a namespace): the members fact keys no unit for them.
     non_units: Vec<DeclId>,
@@ -195,6 +198,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             &slip_kiln::kiln::ast::NsCounterfactual::NONE,
         )
     });
+    let retained_requal = OnceCell::new();
     let main = unit.main_file().ok_or("unit has no main file")?;
 
     let mut claims: Vec<Claim> = Vec::new();
@@ -229,12 +233,33 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             _ => (Side::S, ast.tu),
                         };
                         let qualifiers = qualifier_sets(&classifier, ast, row.id);
+                        let retained_declarator = view_side == Side::S
+                            && rung != spell::Rung::Reroot
+                            && spell::function_or_variable_declarator(ast, row.terminal);
+                        let wrapped = retained_declarator && world.has_wrapped_openings();
+                        let wrapped_cures = if wrapped {
+                            paired_route_movers(row, &after_image)
+                        } else {
+                            Vec::new()
+                        };
+                        let retained = if retained_declarator && !wrapped {
+                            retained_requal
+                                .get_or_init(|| {
+                                    retained::session(unit, rule, &world, &rows, &after_image)
+                                })
+                                .as_ref()
+                                .map(Result::as_ref)
+                        } else {
+                            None
+                        };
                         let ask = Ask {
                             unit,
                             rule,
                             sites: &sites,
                             world: &world,
                             requal: requal.as_ref(),
+                            retained,
+                            refuse_wrapped_retained: !wrapped_cures.is_empty(),
                             anchor: row.id,
                             terminal: row.terminal,
                             site,
@@ -255,6 +280,19 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 reason: Reason::InlineView,
                                 pins: route_pins(ast, keys, row),
                             },
+                            Err(reason @ Reason::DeclaratorPlacementUnknown)
+                                if retained_declarator =>
+                            {
+                                let pins = if wrapped {
+                                    Pins { paired_movers: wrapped_cures, ..Pins::default() }
+                                } else {
+                                    let mut pins =
+                                        holder_and_found(&classifier, ast, keys, row, false);
+                                    pins.paired_movers = paired_route_movers(row, &after_image);
+                                    pins
+                                };
+                                Stance::Refuse { reason, pins }
+                            }
                             Err(reason) => Stance::Refuse {
                                 reason,
                                 pins: holder_and_found(&classifier, ast, keys, row, false),
@@ -499,7 +537,7 @@ fn write_directive_edits(
                 )?;
                 *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
             }
-            udir::UdirEdit::Pair { file, at, semi_lo, pieces, subjects } => {
+            udir::UdirEdit::Pair { file, at, semi_lo, pieces, subjects, .. } => {
                 for (k, name) in subjects {
                     builder.ensure_subject(*k, name.clone());
                 }
@@ -538,6 +576,7 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
         (Stance::Refuse { pins: a, .. }, Stance::Refuse { pins: b, .. }) => {
             a.units.extend(b.units);
             a.names.extend(b.names);
+            a.paired_movers.extend(b.paired_movers);
             prev.x_arm |= c.x_arm;
         }
         (
@@ -632,7 +671,21 @@ fn route_pins(ast: &Ast, keys: &Keys<'_>, row: &Row) -> Pins {
     }
     let (units, non_units) =
         units.into_iter().partition(|&u| ast.decls.get(u).kind() != DeclKind::Namespace);
-    Pins { units, names: row_names(ast, row.id), non_units }
+    Pins { units, names: row_names(ast, row.id), non_units, paired_movers: Vec::new() }
+}
+
+/// Pin the movers of an actual paired directive on Kiln's recorded route.
+/// A later fold can drop the pair when those units stay.
+fn paired_route_movers(row: &Row, after_image: &udir::AfterImage) -> Vec<(Digest, String)> {
+    row.route_decls
+        .iter()
+        .filter_map(|decl| match &after_image.get(decl)?.edit {
+            udir::UdirEdit::Pair { subjects, .. } => Some(subjects),
+            _ => None,
+        })
+        .flatten()
+        .cloned()
+        .collect()
 }
 
 /// §11.9 (1): the holder's unit (unless `rooted`: 195-Ka §4, `mb1`) and the
@@ -654,7 +707,7 @@ fn holder_and_found(
     if !rooted && let Some(h) = r.enclosing {
         units.push(namespace_scope_unit(ast, keys, h));
     }
-    Pins { units, names: row_names(ast, row.id), non_units: Vec::new() }
+    Pins { units, names: row_names(ast, row.id), non_units: Vec::new(), paired_movers: Vec::new() }
 }
 
 /// The pin set of a refusal (§11.9, RQ-11): the movers among the units of (1);
@@ -671,7 +724,12 @@ fn resolve_pins<L: BasisPartLoader>(
     movers_by_name: &mut Option<HashMap<Symbol, Vec<DeclId>>>,
 ) -> Result<Vec<(Digest, String)>, String> {
     let ast = unit.ast();
-    let first = movers(unit, world, keys, basis, file_cache, pins.units.iter().copied())?;
+    let mut first = movers(unit, world, keys, basis, file_cache, pins.units.iter().copied())?;
+    if !pins.paired_movers.is_empty() {
+        first.extend(pins.paired_movers.iter().cloned());
+        first.sort_by_key(|(key, _)| *key);
+        first.dedup_by_key(|(key, _)| *key);
+    }
     if !first.is_empty() {
         return Ok(first);
     }

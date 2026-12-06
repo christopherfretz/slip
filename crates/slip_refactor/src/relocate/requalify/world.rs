@@ -308,6 +308,32 @@ impl<'u> World<'u> {
         self.roots.get(&d).map(|&p| if p == Planned::Renamed { Side::M } else { Side::S })
     }
 
+    pub(super) fn has_wrapped_openings(&self) -> bool {
+        !self.wrapped.is_empty()
+    }
+
+    /// The complete opening partition when the plan writes whole openings.
+    /// Kiln WP-4710 is needed for roots with W1 segments.
+    pub(super) fn retained_openings(&self) -> Option<Vec<DeclId>> {
+        if self.has_wrapped_openings() || !self.refused.is_empty() {
+            return None;
+        }
+        let mut openings: Vec<_> = self
+            .roots
+            .iter()
+            .filter_map(|(&root, &placement)| (placement == Planned::Renamed).then_some(root))
+            .collect();
+        openings.sort_unstable();
+        // `build` checks every opening edit against `roots`. Certify only
+        // a projection that includes each of those planned renames.
+        if self.roots.iter().any(|(root, placement)| {
+            *placement == Planned::Renamed && openings.binary_search(root).is_err()
+        }) {
+            return None;
+        }
+        (!openings.is_empty()).then_some(openings)
+    }
+
     /// Selected lexical root openings for Kiln's in-place declarator query.
     /// The query projects whole openings. A wrapped root that contains an
     /// opening of the owning namespace requires a different projection.
