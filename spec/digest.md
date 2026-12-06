@@ -1020,7 +1020,7 @@ conversion, an implicit step. The unit reads each for what it holds (design
 
 ```text
 stream := k: uv 1, form: uv 4, outcome: uv, deduced: list<ArgView>,
-          slots: list<Slot>, rows: list<Row>
+          slots: list<Slot>, rows: list<Row>, attempt when outcome is Failed
 Slot   := 0 not reached | 1 failed | 2 list<Root>
 Root   := 1 expression: the expression as a child (§6), operands
         | 2 type: the type's digest, operands
@@ -1034,13 +1034,13 @@ what   := 1, ref (the entity), then 0 or 1 and a ref (what lookup found,
              when it is not the entity: a using-shadow, a template)
         | 2   a built-in operator
         | 3   still dependent after the substitution
-        | 4   indeterminate (substitution/row-unresolved)
+        | 4   unsuccessful or indeterminate lookup (see below)
         | 5   indeterminate (substitution/row-namespace)
 ```
 
 A trace of the unit (`spec/verify.md` §6.1, `Trace::sections`) cuts its
-stream into three sections: `head` (`k`, `form`, `outcome`, `deduced`),
-`slots` and `rows`, each with the offset where it begins. The sections
+stream at `head` (`k`, `form`, `outcome`, `deduced`), `slots`, `rows`
+and, for failed matches, `attempt`. The sections
 are trace only, not hashed; tests use them to say which section carries
 a difference (design 267r2 §3 step 6).
 
@@ -1055,8 +1055,8 @@ entity and what lookup found are each a `ref` (§4), so a rule maps them as
 it maps any reference. A row whose entity is a namespace or a namespace
 alias is `what` 5 and makes the unit indeterminate
 (`substitution/row-namespace`): a dependent lookup names no namespace, so
-the record is not one this unit knows how to read. How lookup found the entity (`how`, `udir`, `adl`, the routes, the
-naming class) is not written, as for a specialisation's own row (§2.4).
+the record is not one this unit knows how to read. Completed matches
+omit the lookup provenance as for a specialisation's own row (§2.4).
 
 A real instantiation the match triggers is not the match's: its names are
 rows of its own specialisation and are read by that specialisation's units.
@@ -1070,8 +1070,23 @@ own written coordinates (`n8_alias_underlying`).
 §18.9.1: a name a match of `D` resolved has no row) makes every substitution
 unit of `D` indeterminate (`substitution/row-miss`), in addition to §2.3's
 handling of the miss. A row with no entity that is neither built-in nor
-still dependent is `substitution/row-unresolved`: a committed `PartialMatch`
-key has none (Kiln §18.14.2).
+still dependent is `substitution/row-unresolved`, except for the row at a
+failed match's recorded failure point.
+
+**Failed matches.** A committed `Failed` key has the same identity as a
+completed match on the same canonical arguments. Its stream records its
+distinct outcome and the failure point (`subst_fail`), not-reached entries
+and after-failure suffix, delegation identities and linked outcomes, and
+each reached row's lookup method, found declaration, naming class,
+using-directive, ADL set and routes (Kiln §18.14.12). References and child
+arguments use mapped entity keys. Region entries use the ordinal, kind
+and parameter position from `subst_region`. An entry outside the region
+refuses with `substitution/attempt-entry`. A missing failure point or a
+failed-child index without a linked key refuses with `substitution/failure`.
+`subst_diverged` refuses with `substitution/diverged`. The key and its
+linked delegations still require a complete account, and `SpecMiss`
+continues to refuse. Flag bit 3 marks the attempt for §4 step 3 of
+`spec/verify.md`.
 
 **What a root is read for.** Its result, slot by slot (canonical types and
 values), and its expressions: every `decltype` and `typeof` operand,
@@ -3050,7 +3065,8 @@ GroupClass  := declared = 0 | derived = 1 | tu = 2
 
 Unit        := key: digest, digest: digest, flags: uv      flags bit 0: indeterminate; bit 1: emitted
                                                              unreferenced (WP-155, below); bit 2: operand
-                                                             unit (WP-156, below); other bits must be 0
+                                                             unit (WP-156, below); bit 3: substitution
+                                                             attempt (WP-318); other bits must be 0
 ```
 
 For a determinate group `(class, file)` with non-empty alternates `alts`,
@@ -3442,6 +3458,10 @@ partial specialisation when its canonical arguments contain a converted
 value (`spec/digest-kinds.md` §4.4 rule 12). The qualifier preserves the
 written expression and its binding. No baseline of scheme 4 is recorded,
 so WP-315 retains that scheme.
+
+WP-318 compares the complete failed partial match (§2.5) and adds unit
+flag bit 3 so verify reports a missing attempt. No baseline of scheme 4
+is recorded, so WP-318 retains that scheme.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.

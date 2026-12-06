@@ -64,6 +64,8 @@ use crate::stream::{Hashed, Stream, UNIT_TAG};
 use crate::units::{Written, WrittenPart, empty_file, merge};
 use crate::walk::{FastMap, Walk};
 
+mod attempt;
+
 /// `k` of a partial specialisation's match (WP-153 §3.3).
 pub(crate) const PARTIAL_MATCH: u64 = 1;
 /// `k` of a sentinel (WP-153 §3.3, §6).
@@ -84,7 +86,7 @@ pub(crate) const MODULE_KEYS_LEFT_OUT: Cause =
 pub(crate) const INCOMPLETE: Cause = Cause::Unaccounted("substitution/incomplete");
 /// A key of a kind this stage does not read (§6.3, stage z).
 pub(crate) const KIND: Cause = Cause::Unaccounted("substitution/kind");
-/// Failed-attempt outcomes need the comparison in WP-318.
+/// Rejected deductions are outside this stage (WP-318).
 const OUTCOME: Cause = Cause::Unaccounted("substitution/outcome");
 /// A root slot of a tag the walk does not know (Kiln's `RootTag` is
 /// non-exhaustive), or not the tag the kind's slots have.
@@ -123,6 +125,8 @@ pub(crate) struct SubstPart {
     pub disc: Digest,
     /// Kiln's key (`None` for a sentinel).
     pub key: Option<SubstKeyId>,
+    /// Whether this unit describes a failed substitution attempt.
+    pub attempt: bool,
     /// The kind of `D`'s key, which names the unit (`None` for a
     /// sentinel, or when `D` has no key).
     pub parent_kind: Option<KeyKind>,
@@ -365,6 +369,7 @@ fn sentinel(
                 k: SENTINEL,
                 disc,
                 key: None,
+                attempt: false,
                 parent_kind: None,
                 root: true,
                 what: Some(what),
@@ -458,6 +463,7 @@ fn partial_match(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
                 k: PARTIAL_MATCH,
                 disc: disc.digest,
                 key: Some(id),
+                attempt: matches!(key.outcome, SubstOutcome::Failed | SubstOutcome::Rejected),
                 parent_kind,
                 root: owner.is_none(),
                 what: None,
@@ -487,7 +493,7 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
     match key.outcome {
         SubstOutcome::Substituted => s.uv(1),
         SubstOutcome::Unsatisfied => s.uv(2),
-        SubstOutcome::Failed => s.uv(3).indeterminate(OUTCOME),
+        SubstOutcome::Failed => s.uv(3),
         SubstOutcome::Rejected => s.uv(4).indeterminate(OUTCOME),
     };
     match key.deduced() {
@@ -531,6 +537,12 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
     evidence.bound = w.op_refs != refs;
     s.section("rows");
     write_rows(w, s, id, &mut evidence.rows);
+    if key.outcome == SubstOutcome::Failed {
+        attempt::write(w, s, id);
+    }
+    if w.ast.written_refs.subst_diverged(id) {
+        s.indeterminate(attempt::DIVERGED);
+    }
     // The key's account (Kiln §18.14.11) is local to its own rows and slots.
     // A linked delegation may still have unaccounted bindings.
     let account = key.unaccounted();
@@ -554,7 +566,9 @@ fn delegated_accounts_are_complete(ast: &Ast, root: SubstKeyId) -> bool {
         for &edge in refs.subst_delegations(id) {
             if let Some(target) = refs.subst_delegation_key(edge) {
                 if visited.insert(target) {
-                    if refs.subst_key(target).unaccounted() != Some(0) {
+                    if refs.subst_key(target).unaccounted() != Some(0)
+                        || refs.subst_diverged(target)
+                    {
                         return false;
                     }
                     pending.push(target);
@@ -591,6 +605,7 @@ fn head_has_operand(w: &mut Walk<'_>, template: DeclId) -> bool {
 fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Rows) {
     let ast = w.ast;
     let rows = ast.written_refs.subst_rows(id);
+    let failed_entry = ast.written_refs.subst_fail(id).and_then(|failure| failure.entry);
     let namespace = |d: DeclId| {
         matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
     };
@@ -623,6 +638,10 @@ fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Row
         } else if row.flags & SUBST_DEPENDENT != 0 {
             s.uv(3);
             counts.dependent += 1;
+        } else if failed_entry == Some(row.entry) {
+            // Kiln records the unresolved row at this failure point.
+            // The failed-attempt payload records the lookup that failed.
+            s.uv(4);
         } else {
             s.uv(4).indeterminate(ROW_UNRESOLVED);
         }
