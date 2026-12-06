@@ -46,17 +46,9 @@ fn d_changed(n: &str) -> Expect {
 /// The instantiation the `derived/*` and `demand/*` fixtures use.
 const G: &str = "g<int>()";
 
-// Kiln WP-4483 records both sides of the prospective destructor's
-// constraint. Its own completeness account still requires a refusal.
+// Kiln WP-4483 records both sides of the prospective destructor's constraint.
+// WP-4529 completes their accounts, so the typed binding groups can differ.
 const DTOR_SATISFACTION: &str = "bindings in the satisfaction of X<int>::~X() requires c<T><int>";
-const SATISFACTION_GAP: &str = "bindings in the satisfaction of X<int>::~X() requires c<T><int> (unaccounted substitution/unaccounted)";
-
-fn satisfaction_gaps() -> [Expect; 2] {
-    [
-        Expect::IndeterminateA(SATISFACTION_GAP.into()),
-        Expect::IndeterminateB(SATISFACTION_GAP.into()),
-    ]
-}
 
 fn ok(r: Result<Vec<String>, String>) -> Vec<String> {
     r.unwrap_or_else(|e| panic!("expected to hold: {e}"))
@@ -144,7 +136,7 @@ fn wp047_differ_derived_both_sides_changes() {
     let value = d_changed("c<int>::<value>");
     let definition = d_changed("c<int>::<definition>");
     for exact in [false, true] {
-        let mut both = set(&[
+        let both = set(&[
             base.clone(),
             value.clone(),
             definition.clone(),
@@ -152,7 +144,6 @@ fn wp047_differ_derived_both_sides_changes() {
             d_changed("X<int>::~X() requires c<T>"),
             d_changed(DTOR_SATISFACTION),
         ]);
-        both.extend(satisfaction_gaps());
         assert!(ok(judge_differ(&both, exact, &a, &b)).is_empty());
         for wrong in [d_added(x), d_removed(x)] {
             let mut lines = both.clone();
@@ -192,8 +183,7 @@ fn wp047_exact_derived_names_the_unnamed() {
         "expected but not seen: []\nseen but not expected: [DerivedRemoved(\"g<int>()\")]"
     );
     let (a, b) = sides("derived/changes");
-    let mut lines = set(&[changed("c")]);
-    lines.extend(satisfaction_gaps());
+    let lines = set(&[changed("c")]);
     let e = err(judge_differ(&lines, true, &a, &b));
     assert_eq!(
         e,
@@ -220,7 +210,7 @@ fn wp047_derived_changed_as_before() {
     assert!(judge_differ(&set(&[changed("f()"), d_changed(G)]), false, &a, &b).is_ok());
     // Content.
     let (a, b) = sides("derived/changes");
-    let mut lines = set(&[
+    let lines = set(&[
         changed("c"),
         d_changed("X<int>::~X()"),
         d_changed("X<int>::~X() requires c<T>"),
@@ -228,7 +218,6 @@ fn wp047_derived_changed_as_before() {
         d_changed("c<int>::<definition>"),
         d_changed("c<int>::<value>"),
     ]);
-    lines.extend(satisfaction_gaps());
     assert!(ok(judge_differ(&lines, false, &a, &b)).is_empty());
     // Neither.
     let (a, b) = sides("derived/equal");
@@ -241,26 +230,30 @@ fn wp047_derived_changed_as_before() {
 
 #[test]
 fn wp313_runner_refuses_unaccounted_satisfaction_on_each_side() {
-    let (a, b) = sides("derived/changes");
+    let dir =
+        common::manifest().join("tests/differ/ExprNode/CallExpr.bits-dependent-callee-lookup");
+    let a = common::digest_side(&dir, Side::A).unwrap();
+    let b = common::digest_side(&dir, Side::B).unwrap();
     for side in [&a, &b] {
-        for name in
-            ["digest.substitution.units.satisfaction", "digest.substitution.unaccounted.none"]
-        {
+        for name in ["digest.substitution.units.satisfaction", "digest.substitution.unaccounted"] {
             let count = side.output.counters.iter().find(|counter| counter.name == name);
             assert_eq!(count.map(|counter| counter.value), Some(1), "{name}");
         }
     }
-    let [gap_a, gap_b] = satisfaction_gaps();
+    let name = "template <class> int P<type-parameter-0-0 *>::call() requires (f(P<T *>::n) > 0)";
+    let [cause_a, cause_b] = ["f", "::f"].map(|callee| {
+        format!("bindings in the satisfaction of template <class> int P<Empty *>::call() requires ({callee}(P<T *>::n) > 0)<int> (unaccounted substitution/unaccounted)")
+    });
+    let gap_a = Expect::IndeterminateA(cause_a.clone());
+    let gap_b = Expect::IndeterminateB(cause_b.clone());
     assert_eq!(
-        err(judge_differ(&set(&[changed("c")]), false, &a, &b)),
-        format!(
-            "side A: indeterminate {SATISFACTION_GAP}\nside B: indeterminate {SATISFACTION_GAP}"
-        )
+        err(judge_differ(&set(&[changed(name)]), false, &a, &b)),
+        format!("side A: indeterminate {cause_a}\nside B: indeterminate {cause_b}")
     );
-    for (gap, other_side) in [(gap_a, "B"), (gap_b, "A")] {
+    for (gap, other_side, cause) in [(gap_a, "B", cause_b), (gap_b, "A", cause_a)] {
         assert_eq!(
-            err(judge_differ(&set(&[changed("c"), gap]), false, &a, &b)),
-            format!("side {other_side}: indeterminate {SATISFACTION_GAP}")
+            err(judge_differ(&set(&[changed(name), gap]), false, &a, &b)),
+            format!("side {other_side}: indeterminate {cause}")
         );
     }
 }

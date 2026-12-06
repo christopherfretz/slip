@@ -1,3 +1,1 @@
 changed c
-indeterminate-a bindings in the satisfaction of X<int>::~X() requires c<T><int> (unaccounted substitution/unaccounted)
-indeterminate-b bindings in the satisfaction of X<int>::~X() requires c<T><int> (unaccounted substitution/unaccounted)

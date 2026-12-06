@@ -11,7 +11,7 @@ use slip_kiln::kiln::ast::written_refs::{
     RootSlot, RootTag, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstKind,
     SubstOutcome, TokenLessRole,
 };
-use slip_kiln::kiln::ast::{Ast, DeclId};
+use slip_kiln::kiln::ast::{Ast, DeclId, RawId};
 use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use slip_model::Digest;
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
@@ -367,39 +367,76 @@ fn default_argument_parameter_positions_distinguish_units() {
     assert_eq!(changes(&pre, &wrong), [(DEFAULT_2, "rows")]);
 }
 
-/// Kiln WP-4651. The defaults inherited by a redeclaration have the
-/// same owner and prior arguments but different parameter handles.
+const INHERITED_DEFAULT: &str = "struct S { using X = int; };
+    template<class T, class U = typename T::X> struct Box;
+    using Before = Box<S>;
+    template<class T, class U> struct Box {};
+    using After = Box<S>;";
+
+/// Kiln WP-4651 assigns both uses of the inherited default one complete key.
 #[test]
-fn inherited_default_redeclaration_refuses_the_colliding_key() {
-    const SRC: &str = "struct S { using X = int; };
-        template<class T, class U = typename T::X> struct Box;
-        using Before = Box<S>;
-        template<class T, class U> struct Box {};
-        using After = Box<S>;";
+fn inherited_default_redeclaration_reuses_the_complete_key() {
+    let pre_text = format!("namespace n {{ {INHERITED_DEFAULT} }}");
+    let post_text = format!("namespace m {{ {INHERITED_DEFAULT} }}");
+    let (moved, _) = rules();
+    let pre = image(&pre_text, &RuleTable::empty(), false);
+    let post = image(&post_text, &moved, false);
+    for side in [&pre, &post] {
+        assert_eq!(
+            side.facts,
+            [fact(
+                SubstKind::DefaultArg,
+                Some("U"),
+                1,
+                SubstOutcome::Substituted,
+                &[RootTag::Args]
+            )]
+        );
+        side.assert_read("default_arg", 1, 1, 1);
+    }
+    assert_verdict(&pre, &post, VerdictKind::Verified, &[]);
+}
+
+/// Old Kiln records used two parameter handles for the same inherited default.
+#[test]
+fn inherited_default_redeclaration_refuses_a_duplicate_record() {
     const UNIT: &str = "bindings in default argument 2 of Box for <S>";
     let image = inspect(
-        SRC,
+        INHERITED_DEFAULT,
         &RuleTable::empty(),
         false,
         Some(&|ast| {
             let refs = &ast.written_refs;
             let keys: Vec<_> = refs.subst_keys().collect();
-            let [(first_id, first), (second_id, second)] = keys.as_slice() else {
-                panic!("expected the two pre-WP-4651 records: {keys:?}");
+            let [(id, key)] = keys.as_slice() else {
+                panic!("expected one committed default: {keys:?}");
             };
-            assert_eq!(first.kind, SubstKind::DefaultArg);
-            assert_eq!(first.kind, second.kind);
-            assert_eq!(first.template, second.template);
-            assert_eq!(first.args, second.args);
-            let first_param = first.parameter().expect("original parameter");
-            let second_param = second.parameter().expect("redeclared parameter");
-            assert_ne!(first_param, second_param);
-            assert_eq!(ast.template_parm(first_param).expect("parameter").index, 1);
-            assert_eq!(ast.template_parm(second_param).expect("parameter").index, 1);
-            assert_eq!((first.unaccounted(), second.unaccounted()), (Some(0), Some(0)));
-            assert_eq!(refs.subst_root(*first_id), refs.subst_root(*second_id));
-            assert_eq!(refs.subst_rows(*first_id).len(), 1);
-            assert_eq!(refs.subst_rows(*second_id).len(), 1);
+            let key = **key;
+            let parameter = key.parameter().expect("original parameter");
+            assert_eq!(ast.template_parm(parameter).expect("parameter").index, 1);
+            let duplicate = ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    d != parameter
+                        && ast.template_parm(d).is_some_and(|p| p.index == 1)
+                        && declaration_name(ast, d) == "U"
+                })
+                .expect("redeclared parameter");
+            let root = refs.subst_root(*id).to_vec();
+            let rows = refs.subst_rows(*id).to_vec();
+            ast.written_refs
+                .commit_subst_with_account(
+                    key.kind,
+                    key.outcome,
+                    key.template,
+                    key.args,
+                    duplicate.raw(),
+                    &rows,
+                    &root,
+                    SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                )
+                .expect("a second raw key identity");
         }),
     );
     assert_eq!(image.count("keys.default_arg"), 2);
