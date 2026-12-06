@@ -3308,13 +3308,13 @@ An unqualified declarator-id is class D like a qualified one (WP-249 fix
 round 4). Kiln WP-4215 records unqualified redeclarations as `redecl` rows
 (`void [f]() {}` after `void f();`). P0 reads such a row like any other
 (RQ-3). When its found declaration moves with it, P0 keeps it, and so the
-claim is `keep` (`rq_unqualified_redecl_with_its_declaration_kept`). For
-a function or variable, a proposed spelling that adds leading `::`
-requires the exact-site certificate in §11.5. For example, a moved
-`inline int cf(int)` that redeclares a dependency's `extern "C"`
-`legacy::cf` cannot be qualified as `inline int ::legacy::cf(int)`
-inside `namespace acme`. The plan refuses with
-`declarator_placement_unknown` (`rq_c1b_clinkage_unqualified_redecl_refused`).
+claim is `keep` (`rq_unqualified_redecl_with_its_declaration_kept`). A
+proposed spelling that adds leading `::` to a moving function or variable
+requires the exact-site certificate in §11.5. A retained declaration
+still uses the row 111 spelling. Clang 19 and verify reject the image of
+a moved `inline int cf(int)` that redeclares a dependency's retained
+`extern "C"` `legacy::cf`. The image is `inline int ::legacy::cf(int)`
+inside `namespace acme` (`rq_c1b_clinkage_unqualified_redecl_rejected`).
 
 Each row is classed by the table on its own; a written name then takes one
 class (RQ-14), in this order: L when its anchor is L (nothing of it is
@@ -3896,15 +3896,18 @@ The returned path admits only the written declarator-id at that site.
 Verification still compares the applied image's bindings, including calls
 through ADL and qualifications through the old path.
 
-Adding a leading `::` to a function or variable redeclaration or
-specialization target requires an exact-site placement certificate on
-either side. A type specifier and the new qualifier can parse as one
-qualified name. On the moving side, a namespace declarator uses the
-path that WP-4645 certifies for the selected openings at their written
+Adding a leading `::` to a moving function or variable redeclaration or
+specialization target requires an exact-site placement certificate. A
+type specifier and the new qualifier can parse as one qualified name.
+A moving namespace declarator uses the path that WP-4645 certifies for
+the selected openings at their written
 positions. Without an applicable certificate, the spelling refuses
 `declarator_placement_unknown` (WP-323). WP-4671's member query
 accepts cut-and-paste placements. An in-place class rename or wrap
-needs WP-4688. A retained namespace under a split needs WP-4694.
+needs WP-4688. Retained declarators still take their root from row 111.
+Clang and verify reject images where the result glues to the type.
+Kiln WP-4694 supplies the exact-site boundary check and WP-4697 supplies
+the retained namespace view under a split.
 
 ### 11.8 Claims, votes and subjects
 

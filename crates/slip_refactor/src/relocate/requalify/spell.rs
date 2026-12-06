@@ -192,11 +192,8 @@ pub(super) fn spell(
     let anchor = anchor_piece(ask, keys)?;
     only_tokens(ask, &components[..components.len() - 1], global, anchor.lo)?;
     let unqualified = components.len() == 1 && !global;
-    let needs_declarator_proof = !global && function_or_variable_declarator(ask);
+    let needs_declarator_proof = side == Side::M && !global && function_or_variable_declarator(ask);
     let exact_path = || {
-        if side != Side::M {
-            return Err(Reason::DeclaratorPlacementUnknown);
-        }
         in_place_path(ask, view).map_err(|reason| {
             if needs_declarator_proof { Reason::DeclaratorPlacementUnknown } else { reason }
         })
@@ -251,7 +248,7 @@ fn function_or_variable_declarator(ask: &Ask<'_>) -> bool {
     let refs = &ast.written_refs;
     let terminal = refs.get(ask.terminal);
     if matches!(terminal.role, RefRole::Redecl | RefRole::SpecTarget) {
-        return refs.declared(ask.terminal).or(terminal.entity).is_some_and(|definition| {
+        return refs.declared(ask.terminal).is_some_and(|definition| {
             let kind = ast.decls.get(definition).kind();
             kind.is_function()
                 || matches!(
