@@ -1,2 +1,3 @@
 changed template <class> int P<type-parameter-0-0 *>::call() requires (f(P<T *>::n) > 0)
-indeterminate <substitution kind satisfaction> (unaccounted substitution/kind)
+indeterminate-a bindings in the satisfaction of template <class> int P<Empty *>::call() requires (f(P<T *>::n) > 0)<int> (unaccounted substitution/unaccounted)
+indeterminate-b bindings in the satisfaction of template <class> int P<Empty *>::call() requires (::f(P<T *>::n) > 0)<int> (unaccounted substitution/unaccounted)

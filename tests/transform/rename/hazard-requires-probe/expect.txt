@@ -23,4 +23,4 @@ result <id>
 state not_verified
 finding changed u(): 1 observer(s), first a.cpp: a.cpp:6:18
 finding derived_changed template <class> requires requires (T t) { t.g(); } int pick(type-parameter-0-0)::<operands>: 1 observer(s), first a.cpp: a.cpp:5:5
-finding derived_indeterminate <substitution kind satisfaction>: 1 observer(s), first a.cpp
+finding derived_indeterminate bindings in the satisfaction of template <class> requires requires (T t) { t.g(); } int pick(type-parameter-0-0)<a::S>: 1 observer(s), first a.cpp: a.cpp:5:5
