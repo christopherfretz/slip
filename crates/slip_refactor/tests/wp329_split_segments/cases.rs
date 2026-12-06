@@ -1,6 +1,6 @@
 use super::{
     BlockDisposition, case_exits, clang_image_exit, converge, engine, engine_text, link_pair_dirs,
-    one, pair_verify, test_root, verify_cli, verify_target,
+    one, oracle, pair_verify, test_root, verify_cli, verify_target,
 };
 
 const MIXED_POLICY: &str = "stay legacy::vfs::f\nstay legacy::stays";
@@ -185,5 +185,94 @@ int main() { return ::legacy::vfs::g().value - 7 + legacy::read() + acme::other(
     assert_eq!(case_exits(&done, &["main.cpp"]), (Some(0), Some(0)));
     if verify_target() {
         assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// A C-linkage block can redeclare a retained namespace function or variable
+/// at file scope without a written qualifier. Keep the uncured spelling stage
+/// separate from verification of the resulting image.
+#[test]
+fn wp329_uncured_c_linkage_redeclarations_reach_verify() {
+    let cases = [
+        (
+            "c_linkage_variable",
+            r#"extern "C" { extern int c_var; }"#,
+            "legacy::c_var",
+            r#"extern "C" { int c_var = 1; }"#,
+            r#"extern "C" { int ::legacy::c_var = 1; }"#,
+            Some("finding changed 1 legacy::c_var"),
+        ),
+        (
+            "c_linkage_function_block",
+            r#"extern "C" int c_fn(int);"#,
+            "legacy::c_fn(1)",
+            "extern \"C\" {\nint c_fn(int x) { return x; }\n}",
+            "extern \"C\" {\nint ::legacy::c_fn(int x) { return x; }\n}",
+            Some("finding changed 1 legacy::c_fn(int)"),
+        ),
+        (
+            "internal_file_scope_function",
+            "int c_fn(int);",
+            "legacy::c_fn(1)",
+            "static int c_fn(int x) { return x; }\nint local() { return c_fn(1); }",
+            "static int c_fn(int x) { return x; }\nint local() { return c_fn(1); }",
+            None,
+        ),
+        (
+            "external_file_scope_function",
+            "int c_fn(int);",
+            "legacy::c_fn(1)",
+            "int c_fn(int x) { return 2 * x; }\nint local() { return c_fn(1); }",
+            "int c_fn(int x) { return 2 * x; }\nint local() { return c_fn(1); }",
+            None,
+        ),
+    ];
+    for (tag, decl, use_expr, definition, expected_definition, finding) in cases {
+        let main = format!(
+            r#"#include "dep/dep.h"
+namespace legacy {{
+struct M {{
+  unsigned long long v;
+}};
+{decl}
+namespace literals {{
+constexpr M operator""_m(unsigned long long v) {{ return {{v}}; }}
+}}
+}}
+using namespace legacy::literals;
+static_assert((5_m).v == 5);
+inline int k() {{ return {use_expr}; }}
+{definition}
+"#
+        );
+        let dep = format!("#pragma once\nnamespace legacy {{\n{decl}\n}}\n");
+        let tag = format!("wp329_{tag}");
+        let done = converge(&tag, &[("a.cpp", &main), ("dep/dep.h", &dep)], &one("a.cpp"), "");
+        let run = engine(&done);
+        assert_eq!(run.pin_none, 0, "{tag}: {:?}\n{}", run.refusals, done.summary());
+        assert!(run.accepted && run.edited && run.clang_ok, "{tag}: {}", done.summary());
+        assert!(done.dispositions("a.cpp").contains(&BlockDisposition::Mixed), "{tag}");
+        let image = engine_text(&done, "a.cpp");
+        assert!(image.ends_with(&format!("{expected_definition}\n")), "{tag}:\n{image}");
+        let pre = oracle::oracle()
+            .compile()
+            .args(["-std=c++20", "-fsyntax-only"])
+            .arg(done.fx.tree.root().join("a.cpp"))
+            .output()
+            .unwrap();
+        assert!(pre.status.success(), "{tag}: {}", String::from_utf8_lossy(&pre.stderr));
+        if verify_target() {
+            let verdict = &run.shared.as_ref().unwrap().outcome.as_ref().unwrap().0;
+            match (finding, verdict) {
+                (None, verify_cli::Outcome::Verified) => {}
+                (Some(finding), verify_cli::Outcome::Rejected(reject)) => {
+                    let findings: Vec<_> =
+                        reject.lines.iter().filter(|line| line.starts_with("finding ")).collect();
+                    assert_eq!(findings, [finding], "{tag}: {verdict:?}");
+                    assert!(reject.lines.iter().any(|line| line == "verdict not_verified"));
+                }
+                _ => panic!("{tag}: {verdict:?}"),
+            }
+        }
     }
 }

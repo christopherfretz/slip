@@ -297,7 +297,9 @@ fn unqualified_file_scope_c_redecl(ast: &Ast, id: WrittenRefId) -> bool {
     if row.role != RefRole::Redecl || row.qualifier.link() != QualLink::None {
         return false;
     }
-    let Some(decl) = refs.declared(id).filter(|&d| ast.decls.get(d).kind() == DeclKind::Function)
+    let Some(decl) = refs
+        .declared(id)
+        .filter(|&d| matches!(ast.decls.get(d).kind(), DeclKind::Function | DeclKind::Var))
     else {
         return false;
     };
