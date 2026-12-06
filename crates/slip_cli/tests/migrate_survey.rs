@@ -60,7 +60,7 @@ fn run_slip(args: &[OsString]) -> (i32, String, String) {
 #[test]
 fn wp4730_failed_alias_adl_refuses_without_a_route_set() {
     let root = test_root("failed-alias-adl-route");
-    let source = r#"
+    let source = r"
 template<class T> T* arg();
 template<class T> using adl_result = decltype(resolve(arg<T>()));
 template<class...> using void_t = void;
@@ -68,7 +68,7 @@ template<class T, class = void> struct has_result { static constexpr bool value 
 template<class T> struct has_result<T, void_t<adl_result<T>>> {
     static constexpr bool value = true;
 };
-"#;
+";
     for (file, declaration, check) in [
         ("missing.cpp", "", "!has_result<legacy::S>::value"),
         ("found.cpp", "int resolve(S*);", "has_result<legacy::S>::value"),

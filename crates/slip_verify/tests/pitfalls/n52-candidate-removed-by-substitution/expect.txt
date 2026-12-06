@@ -6,5 +6,5 @@
 # `size()` to `Mine` makes `measure<Mine>` beat `measure(...)` and
 # changes `legacy::use()` in the bad image.
 good: mismatch derived_indeterminate template <class> decltype(t.size()) legacy::measure(type-parameter-0-0)::<operands> @ mine.h:11
-good: mismatch derived_indeterminate <substitution kind alias>
+good: mismatch derived_indeterminate bindings in alias legacy::enable_if_t<false, int> @ dep/dep.h:6
 bad:  mismatch changed legacy::use() @ main.cpp:3
