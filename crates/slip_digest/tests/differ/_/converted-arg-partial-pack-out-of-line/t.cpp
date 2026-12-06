@@ -1,5 +1,5 @@
 #include "side.h"
-// WP-163 fix round 3: a partial specialisation of a variadic template, whose canonical list holds its pack converted (`T, {0}`), an out-of-line member through P<T, n::k> (n::j on side B, also flagged): the canonical 0 is inside the pack, which `holds_value` walks, so the unit is indeterminate under spelling/converted-argument (own_spelling `out_of_line_member`).
+// WP-315: the written qualifier of this member function of a variadic partial names a different same-valued constant in B.
 namespace n { constexpr int k = 0; constexpr int j = 0; constexpr int m = 0; }
 #ifdef B
 template <class, int...> struct P { void f(); };
