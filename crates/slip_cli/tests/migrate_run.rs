@@ -948,6 +948,59 @@ fn failed_round_map_keeps_a_refusal_and_cannot_be_refusal_free() {
 }
 
 #[test]
+fn wp4721_qualified_destructor_companion_refuses_only_its_observer() {
+    let root = test_root("wp4721-destructor-companion");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    // WP-4668 supplies two successors for the same qualifier. When Kiln
+    // WP-4721 supplies their link, this observer should map and be edited.
+    let destructor = src.join("destructor.cpp");
+    fs::write(
+        &destructor,
+        "namespace legacy::detail { struct Item { ~Item() {} }; }\n\
+         namespace legacy { struct Wrapper { detail::Item member; void destroy() { member.detail::Item::~Item(); } }; }\n\
+         int main() { legacy::Wrapper w; }\n",
+    )
+    .unwrap();
+    let healthy = src.join("healthy.cpp");
+    fs::write(
+        &healthy,
+        "namespace legacy { int f() { return 7; } }\nint main() { return legacy::f() - 7; }\n",
+    )
+    .unwrap();
+    assert_eq!(clang_runs_fixture(&destructor, &root.join("destructor"), None), 0);
+
+    let summary = run_migrate(&root, &src, &["destructor.cpp", "healthy.cpp"], None, None);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("map_incomplete"));
+    let [round] = rounds_of(&summary) else { panic!("expected one map round") };
+    assert_eq!(get_u64(round, "planned"), Some(1));
+    assert_eq!(get_u64(round, "unparsed"), Some(1));
+    assert_eq!(get_str(round, "edit_set_state"), Some("accepted"));
+
+    let failed = unit(&summary, "/destructor.cpp");
+    assert_eq!(get_str(failed, "round0_status"), Some("ok"));
+    assert_eq!(get_field(failed, "final_map_failed"), Some(&Value::Bool(true)));
+    assert_eq!(get_field(failed, "edited"), Some(&Value::Bool(false)));
+    assert_eq!(strs(failed, "final_refusal_reasons"), ["map_failed"]);
+    let Some(Value::Array(evidence)) = get_field(failed, "round_evidence") else {
+        panic!("missing map evidence")
+    };
+    let [first] = evidence.as_slice() else { panic!("expected one map record") };
+    let message = get_str(first, "map_failure").expect("missing destructor mapping failure");
+    assert!(message.starts_with("unclassified row (RQ-2): the qualifier chain forks"), "{message}");
+    assert!(message.ends_with("; RQ-14)"), "{message}");
+
+    let mapped = unit(&summary, "/healthy.cpp");
+    assert_eq!(get_field(mapped, "final_map_failed"), Some(&Value::Bool(false)));
+    assert_eq!(get_field(mapped, "edited"), Some(&Value::Bool(true)));
+    assert_eq!(strs(&summary, "changed_files"), [healthy.to_str().unwrap()]);
+    assert_eq!(
+        clang_runs_fixture(&healthy, &root.join("healthy"), Some(&root.join("vfs.json"))),
+        0
+    );
+}
+
+#[test]
 fn an_observer_edited_only_through_a_header_is_still_edited() {
     let root = test_root("s2");
     let src = root.join("src");
