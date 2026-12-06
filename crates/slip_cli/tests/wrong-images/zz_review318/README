@@ -13,7 +13,12 @@ p06-failed-default-arg           2 -> 1   function template default template arg
 p07-two-instantiations-swap     21 -> 12  has_probe<A> and has_probe<B> swap which one failed
 p08-same-kind-other-site         1 -> 1   both fail with the same kind (failed lookup) at a different site
 p09-two-partials-swap            1 -> 2   two partial specialisations swap which one failed
+p10-mismatch-site-only           1 -> 1   both fail on a type mismatch at a different argument (mutant b probe)
 c01..c05 controls                same      same failure (or success) on both sides; must verify
                                           (c03 is indeterminate: function default argument, not WP-318's reader)
 slip verify at b32ed17cb: every p* rejected (wrong 0); c01 c02 c04 c05 verified; c03 not_verified
 (derived_indeterminate `f::<operands>`).
+On main 7e1e4dc32 (Kiln c6788b772) every p* and c01/c03/c04/c05 is derived_indeterminate
+(`<operands>` kiln/spec-row-miss); c02 verifies.
+Mutant b (drop failure.entry from attempt::write) survives subst_partial_match, and p08/p10 stay
+rejected through the attempt unit: the failure site also shows in the reached rows / not-reached.

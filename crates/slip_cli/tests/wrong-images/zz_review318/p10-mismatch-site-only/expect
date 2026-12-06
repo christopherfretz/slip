@@ -1,0 +1,5 @@
+declare ok
+states mismatch
+finding changed legacy::X::a
+finding changed legacy::X::b
+finding derived_changed bindings in the match of M<type-parameter-0-0, typename type-parameter-0-0::a, typename type-parameter-0-0::b> for <legacy::X, int, int>
