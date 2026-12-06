@@ -1234,9 +1234,9 @@ const R2: &[Case] = &[
     ),
     r2!(
         "r2v9-fn-deduced-from-arg",
-        "template <class T, decltype(f(mk<T>())) N> constexpr int dd(T, W<N>) { return sizeof(N); }\n",
-        "constexpr int a = dd(n1::A{}, W<0>{}); constexpr int d = dd(n1::D{}, W<0>{}); constexpr int c = dd(n2::C{}, W<0>{});\n",
-        "constexpr int a = dd(n2::A{}, W<0>{}); constexpr int d = dd(n1::D{}, W<0>{}); constexpr int c = dd(n2::C{}, W<0>{});\n",
+        "template <class T, decltype(f(mk<T>())) N> constexpr int dd(T, int (&)[N]) { return sizeof(N); }\nint arr[3];\n",
+        "constexpr int a = dd(n1::A{}, arr); constexpr int d = dd(n1::D{}, arr); constexpr int c = dd(n2::C{}, arr);\n",
+        "constexpr int a = dd(n2::A{}, arr); constexpr int d = dd(n1::D{}, arr); constexpr int c = dd(n2::C{}, arr);\n",
         "a",
         true
     ),
