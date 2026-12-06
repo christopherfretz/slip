@@ -31,6 +31,8 @@ mod wp313_nttp_type;
 
 #[path = "verify/wp315_member_qualifier.rs"]
 mod wp315_member_qualifier;
+#[path = "verify/zz_review_313.rs"]
+mod zz_review_313;
 
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
