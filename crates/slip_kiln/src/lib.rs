@@ -87,7 +87,10 @@ pub mod kiln {
     pub use kiln_source as source;
 
     pub mod requal {
-        pub use kiln_driver::{RequalReason, RequalSession, respell_out_of_line_in_place};
+        pub use kiln_driver::{
+            MemberDeclaratorForm, RequalReason, RequalSession, respell_member_declarator_in_place,
+            respell_out_of_line_in_place,
+        };
     }
 }
 
