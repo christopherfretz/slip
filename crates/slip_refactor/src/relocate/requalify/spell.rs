@@ -249,6 +249,10 @@ fn require_member_placement(ask: &Ask<'_>) -> Result<(), Reason> {
     if matches!(terminal.role, RefRole::Redecl | RefRole::SpecTarget)
         && refs
             .declared(ask.terminal)
+            .filter(|&declaration| {
+                let kind = ast.decls.get(declaration).kind();
+                kind.is_function() || matches!(kind, DeclKind::FunctionTemplate | DeclKind::Var)
+            })
             .and_then(|declaration| ast.decls.get(declaration).ctx())
             .is_some_and(|owner| ast.decls.record(owner).is_some())
     {
