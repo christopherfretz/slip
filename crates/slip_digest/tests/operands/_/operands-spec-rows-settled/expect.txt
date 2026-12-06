@@ -1,7 +1,9 @@
 # WP-156 fix round 4 (ruling 1): two specialisation rows, one entry.
 operands C
 # Kiln WP-4483 records the two Satisfaction keys.
-indeterminate <substitution kind satisfaction> (unaccounted substitution/kind)
+count digest.substitution.keys.satisfaction 2
+count digest.substitution.units.satisfaction 2
+count digest.substitution.rows 2
 count digest.operands.names.spec 2
 count digest.operands.site.9 1
 count digest.operands.units 1

@@ -1,8 +1,10 @@
 //! Kiln WP-4282 records the operand binding of a substituted member-pointer
-//! qualifier. The verification groups include its change, alongside any
-//! unread substitution keys reported by the same case.
+//! qualifier. WP-313 reads the corresponding substitution keys. An
+//! unsatisfied check with an unresolved row still fails closed.
 
-use super::{Fixture, assert_verdict, groups, oracle, run_bounded, states, wp261_run};
+use super::{
+    Fixture, assert_verdict, get, groups, oracle, run_bounded, states, str_at, u64_at, wp261_run,
+};
 
 const SUBJECT: &str = "namespace n { struct S { struct X {}; }; }\n";
 const INHERITED_SUBJECT: &str = "struct Base { struct X {}; };\n\
@@ -11,18 +13,24 @@ const CONCEPT_FINDINGS: &[(&str, &str)] = &[
     ("changed", "b"),
     ("derived_changed", "HasMP::<operands>"),
     ("derived_changed", "b::<value>"),
-    ("derived_indeterminate", "<substitution kind satisfaction>"),
+    ("derived_indeterminate", "bindings in the satisfaction of HasMP<n::S>"),
 ];
 
 fn check(name: &str, subject: &str, body: &str, witnesses: [&str; 2], expected: &[(&str, &str)]) {
     let pre = format!("{subject}{body}");
     let post = pre.replacen("struct X {}; }; }\n", "struct h {}; }; }\n", 1);
     assert_ne!(pre, post);
+    let control = pre.replace("namespace n ", "namespace m ").replace("n::", "m::");
+    let control_witness = witnesses[0].replace("n::", "m::");
 
     // The independent witnesses establish the meaning of each image. The
     // declarations observed by Slip stay byte-for-byte as in the reduction.
     let proof = Fixture::scratch(&format!("{name}-clang"));
-    for (side, source, witness) in [("pre", &pre, witnesses[0]), ("post", &post, witnesses[1])] {
+    for (side, source, witness) in [
+        ("pre", &pre, witnesses[0]),
+        ("post", &post, witnesses[1]),
+        ("control", &control, control_witness.as_str()),
+    ] {
         let path = proof.join(format!("{side}.cpp"));
         std::fs::write(&path, format!("{source}static_assert({witness});\n")).unwrap();
         let mut clang = oracle::oracle().compile();
@@ -40,9 +48,32 @@ fn check(name: &str, subject: &str, body: &str, witnesses: [&str; 2], expected: 
     );
     assert_verdict(&out, &report, "not_verified");
     assert_eq!(states(&report), [0, 0, 1, 0, 0, 0, 0], "{name}: {out:?}");
+    assert_eq!(u64_at(&report, "observers.indeterminate_only"), 0, "{name}: {out:?}");
+    assert_eq!(u64_at(&report, "findings.total"), expected.len() as u64, "{name}: {out:?}");
     let actual = groups(&report);
     let actual: Vec<_> = actual.iter().map(|(kind, unit)| (kind.as_str(), unit.as_str())).collect();
     assert_eq!(actual, expected, "{name}: {out:?}");
+    if expected == CONCEPT_FINDINGS {
+        let satisfaction = get(&report, "findings.groups").as_array().unwrap().last().unwrap();
+        assert_eq!(str_at(satisfaction, "where.pre.what"), "", "{name}: {out:?}");
+        assert_eq!(
+            str_at(satisfaction, "where.post.what"),
+            "unaccounted substitution/row-unresolved",
+            "{name}: {out:?}"
+        );
+    }
+
+    let (out, report) = wp261_run(
+        &format!("{name}-control"),
+        &[("main.cpp", &pre, &control)],
+        &[("main.cpp", "-I. -Idep")],
+        "relocate n => :: m",
+        None,
+    );
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0], "{name}: {out:?}");
+    assert_eq!(u64_at(&report, "findings.total"), 0, "{name}: {out:?}");
+    assert!(groups(&report).is_empty(), "{name}: {out:?}");
 }
 
 #[test]
@@ -80,15 +111,14 @@ fn wp291_wp4282_variable_partial_member_pointer_is_refused() {
         ["b", "!b"],
         &[
             ("derived_changed", "b::<value>"),
+            // Kiln WP-4670 PR2 supplies the failed match in place of the
+            // WP-4530 operand miss. It shares the successful match's key.
+            (
+                "derived_changed",
+                "bindings in the match of v<type-parameter-0-0, decltype(void(sizeof(int T::X::*)))> for <n::S, void>",
+            ),
             ("derived_changed", "v<n::S, void>::<definition>"),
             ("derived_changed", "v<n::S, void>::<value>"),
-            // WP-4670 PR2 records a failed PartialMatch key in place of the
-            // WP-4530 reached-lookup miss on the pattern's operand unit.
-            (
-                "derived_indeterminate",
-                "bindings in the match of v<type-parameter-0-0, \
-                 decltype(void(sizeof(int T::X::*)))> for <n::S, void>",
-            ),
         ],
     );
 }
@@ -104,7 +134,7 @@ fn wp291_wp4282_class_default_member_pointer_is_refused() {
         &[
             ("changed", "Observed"),
             ("derived_changed", "C::<operands>"),
-            ("derived_indeterminate", "<substitution kind default_arg>"),
+            ("derived_changed", "bindings in default argument 2 of C for <n::S>"),
         ],
     );
 }

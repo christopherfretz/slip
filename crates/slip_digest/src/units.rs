@@ -3215,11 +3215,7 @@ CB<lib::X> cb;
                  template <class T> struct P<T, typename T::type> { static constexpr int v = 2; };\n\
                  int u() { return P<int>::v; }\n",
                 &[],
-                // WP-4670 PR2 puts the failed partial's lookup on its key.
-                &[(
-                    "bindings in the match of P<type-parameter-0-0, typename type-parameter-0-0::type> for <int, void>",
-                    crate::Cause::Unaccounted("substitution/outcome"),
-                )],
+                &[],
             ),
             (
                 "variable-template-partial-ambiguity",
@@ -3244,9 +3240,10 @@ CB<lib::X> cb;
                  int f(...);\n\
                  int u() { return f(1); }\n",
                 &[(DeclKind::Function, SubstFailedKind::FunctionSignature)],
+                // WP-4670 PR3 gives the failed alias lookup its own key.
                 &[(
-                    "template <class> typename enable_if<sizeof(T) == 100, int>::type f(type-parameter-0-0)::<operands>",
-                    SPEC_MISS,
+                    "bindings in alias enable_if_t<false, int>",
+                    crate::Cause::Unaccounted("substitution/outcome"),
                 )],
             ),
             (
@@ -3258,9 +3255,10 @@ CB<lib::X> cb;
                  int f(...);\n\
                  int u() { return f(1); }\n",
                 &[],
+                // WP-4670 PR3 also keys the failed alias in the default's type.
                 &[(
-                    "template <class, typename enable_if<sizeof(T) == 100, int>::type> int f(type-parameter-0-0)::<operands>",
-                    SPEC_MISS,
+                    "bindings in alias enable_if_t<false, int>",
+                    crate::Cause::Unaccounted("substitution/outcome"),
                 )],
             ),
         ]
@@ -3283,6 +3281,24 @@ CB<lib::X> cb;
             let (out, errors) = digest_src(src);
             assert_eq!(errors, 0, "{label}");
             assert_unit_causes(&out, label, causes);
+            if label == "class-template-partial-spec-no-match" {
+                // Kiln WP-4670 PR2 records the failed match in place of the
+                // WP-4530 operand miss. No failed declaration is created.
+                let attempts: Vec<_> = out
+                    .digests
+                    .groups
+                    .iter()
+                    .flat_map(|g| g.units.iter().flatten())
+                    .filter(|u| u.is_substitution_attempt())
+                    .map(|u| out.names.iter().find(|(k, _)| *k == u.key).unwrap().1.as_str())
+                    .collect();
+                assert_eq!(
+                    attempts,
+                    [
+                        "bindings in the match of P<type-parameter-0-0, typename type-parameter-0-0::type> for <int, void>"
+                    ]
+                );
+            }
             assert_eq!(counter(&out, "digest.invalid.unmarked"), 0, "{label}");
             assert_eq!(counter(&out, "digest.instantiated.unheld"), 0, "{label}");
             assert_eq!(counter(&out, "digest.emitted.unplaced"), 0, "{label}");

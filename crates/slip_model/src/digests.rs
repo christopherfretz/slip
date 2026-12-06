@@ -36,8 +36,8 @@ pub struct Unit {
     /// The entity's mapped `KeyId` (`spec/digest.md` §3.4).
     pub key: Digest,
     pub digest: Digest,
-    /// Bit 0: indeterminate. Bit 1: emitted unreferenced (WP-155). Other
-    /// bits are zero.
+    /// Bit 0: indeterminate. Bit 1: emitted unreferenced (WP-155). Bit 2:
+    /// operand. Bit 3: failed or rejected substitution attempt (WP-318).
     pub flags: u64,
 }
 
@@ -55,8 +55,11 @@ impl Unit {
     /// `spec/verify.md` §4 step 3 which one-sided derived keys are operand
     /// units, whose parent it then looks for.
     pub const OPERAND: u64 = 4;
+    /// An attempt whose absence from either image is a finding (WP-318).
+    pub const SUBSTITUTION_ATTEMPT: u64 = 8;
     /// Every flag bit a unit may carry.
-    pub const FLAGS: u64 = Unit::INDETERMINATE | Unit::EMITTED | Unit::OPERAND;
+    pub const FLAGS: u64 =
+        Unit::INDETERMINATE | Unit::EMITTED | Unit::OPERAND | Unit::SUBSTITUTION_ATTEMPT;
 
     pub fn is_indeterminate(&self) -> bool {
         self.flags & Unit::INDETERMINATE != 0
@@ -70,6 +73,11 @@ impl Unit {
     /// Whether the unit carries [`Unit::OPERAND`].
     pub fn is_operand(&self) -> bool {
         self.flags & Unit::OPERAND != 0
+    }
+
+    /// Whether the unit carries [`Unit::SUBSTITUTION_ATTEMPT`].
+    pub fn is_substitution_attempt(&self) -> bool {
+        self.flags & Unit::SUBSTITUTION_ATTEMPT != 0
     }
 }
 

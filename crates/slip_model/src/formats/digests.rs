@@ -151,10 +151,7 @@ pub(super) fn violation(d: &Digests, status_ok: bool) -> Option<(Loc, &'static s
     // 6c.
     for (i, _, units) in listed() {
         if let Some(j) = units.iter().position(|u| u.flags & !Unit::FLAGS != 0) {
-            return Some((
-                Loc::UnitFlags(i, j),
-                "unit flags have a bit other than bits 0, 1 and 2 set",
-            ));
+            return Some((Loc::UnitFlags(i, j), "unit flags have a bit above bit 3 set"));
         }
     }
     // 6d.

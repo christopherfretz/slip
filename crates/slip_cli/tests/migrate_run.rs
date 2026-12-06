@@ -444,9 +444,21 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     )
     .unwrap();
 
-    // 4. `clang_rejected`: WP-328 retains the existing rooted spelling for a
-    //    wrapped TU whose lookup route has no paired directive to pin. The
-    //    root joins the return type and Clang rejects the resulting declarator.
+    // 4. `clang_rejected`: WP-320 SF-3's first nested opening moves, while
+    //    the paired directive still names legacy before its first retained
+    //    opening. Keep a real Clang rejection and an emitted reroot here.
+    let clang_rej_tu = src.join("clang_rejected_tu.cpp");
+    fs::write(
+        &clang_rej_tu,
+        "namespace legacy::sys2 { constexpr int cr_nested() { return 7; } }\n\
+         using namespace legacy;\n\
+         namespace legacy { constexpr int cr_fn() { return 4; } }\n\
+         int cr_caller() { return cr_fn() + legacy::sys2::cr_nested() - 11; }\n",
+    )
+    .unwrap();
+
+    // 5. The old WP-328 rejection now compiles with WP-329's certified
+    //    unrooted declarator. Verify still detects the changed alias target.
     let lookup = src.join("lookup.h");
     let visibility = dep.join("visibility.h");
     let policy = root.join("policy");
@@ -467,16 +479,16 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     .unwrap();
     fs::write(&visibility, "using namespace legacy;\n").unwrap();
     fs::write(&policy, "stay legacy::vfs::f\nstay legacy::stays\n").unwrap();
-    let clang_rej_tu = src.join("clang_rejected_tu.cpp");
+    let certified_tu = src.join("certified_tu.cpp");
     fs::write(
-        &clang_rej_tu,
+        &certified_tu,
         "#include \"lookup.h\"\n#include \"dep/visibility.h\"\n\
          Box<int> route::f() { return {7}; }\n\
          int cr_caller() { return route::f().value - 7 + stays(); }\n",
     )
     .unwrap();
 
-    // 5. `verify_rejected`: the two-view ADL arrival (design 227r §0.4 P4, pending
+    // 6. `verify_rejected`: the two-view ADL arrival (design 227r §0.4 P4, pending
     //    WP-196; `relocate_render`'s `adl_hold_rv_p6`): a dependency's `acme` has a
     //    using-declaration of `ext::ops::operator|`, so once `S` moves into `acme`
     //    its member initializer's `ext::ex | ext::ey` finds that operator by ADL
@@ -507,6 +519,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         &unchanged_tu,
         &refused_tu,
         &clang_rej_tu,
+        &certified_tu,
         &verify_rej_tu,
     ];
     let pre_hashes: Vec<Digest> =
@@ -521,6 +534,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
             "unchanged_tu.cpp",
             "refused_tu.cpp",
             "clang_rejected_tu.cpp",
+            "certified_tu.cpp",
             "verify_rejected_tu.cpp",
         ],
     );
@@ -596,7 +610,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert!(patch_text.contains("acme"), "patch={patch_text}");
     assert!(!patch_text.contains("unchanged_tu.cpp"), "patch={patch_text}");
     assert!(!patch_text.contains("refused_tu.cpp"), "patch={patch_text}");
-    assert!(patch_text.contains("+Box<int> ::legacy::vfs::f()"), "patch={patch_text}");
+    assert!(patch_text.contains("+Box<int> legacy::vfs::f()"), "patch={patch_text}");
 
     let vfs_val = json::parse(&fs::read(&vfs_path).unwrap()).unwrap();
     assert_eq!(get_u64(&vfs_val, "version"), Some(0));
@@ -623,20 +637,28 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert_eq!(get_field(find_unit("unchanged_tu.cpp"), "edited"), Some(&Value::Bool(false)));
     assert_eq!(get_field(find_unit("refused_tu.cpp"), "edited"), Some(&Value::Bool(false)));
     assert_eq!(get_field(find_unit("clang_rejected_tu.cpp"), "edited"), Some(&Value::Bool(true)));
+    assert_eq!(get_field(find_unit("certified_tu.cpp"), "edited"), Some(&Value::Bool(true)));
     assert_eq!(get_field(find_unit("verify_rejected_tu.cpp"), "edited"), Some(&Value::Bool(true)));
     assert!(
-        !strs(find_unit("clang_rejected_tu.cpp"), "final_refusal_reasons")
+        !strs(find_unit("certified_tu.cpp"), "final_refusal_reasons")
             .iter()
             .any(|reason| reason == "rq_unemitted")
     );
-    let Some(Value::Array(rq_rounds)) =
-        get_field(find_unit("clang_rejected_tu.cpp"), "round_evidence")
+    let Some(Value::Array(rq_rounds)) = get_field(find_unit("certified_tu.cpp"), "round_evidence")
     else {
         panic!("missing requalification evidence");
     };
     let last = rq_rounds.last().unwrap();
     assert_eq!(get_u64(get_field(last, "rq_emitted").unwrap(), "spell_s"), Some(2));
     assert_eq!(get_u64(get_field(last, "rq_dropped").unwrap(), "spell_s"), None);
+    let Some(Value::Array(rq_rounds)) =
+        get_field(find_unit("clang_rejected_tu.cpp"), "round_evidence")
+    else {
+        panic!("missing requalification evidence for the rejected image");
+    };
+    let last = rq_rounds.last().unwrap();
+    assert_eq!(get_u64(get_field(last, "rq_emitted").unwrap(), "reroot"), Some(1));
+    assert_eq!(get_u64(get_field(last, "rq_dropped").unwrap(), "reroot"), None);
 
     let Value::Array(ref_reasons) =
         get_field(find_unit("refused_tu.cpp"), "refusal_reasons").unwrap()
@@ -655,27 +677,27 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert!(unch_reasons.is_empty(), "unchanged_tu must have no refusals: {unch_reasons:?}");
 
     // Judge edited units with real `clang++ -fsyntax-only -ivfsoverlay`.
-    let clang_exit = |tu: &Path| -> i32 {
-        clangxx
-            .compile()
-            .args(["-std=c++20", "-fsyntax-only"])
-            .arg(format!("-I{}", src.display()))
-            .arg("-ivfsoverlay")
-            .arg(&vfs_path)
-            .arg(tu)
-            .output()
-            .unwrap()
-            .status
-            .code()
-            .unwrap_or(-1)
+    let clang_check = |tu: &Path, post: bool| {
+        let mut cmd = clangxx.compile();
+        cmd.args(["-std=c++20", "-fsyntax-only"]).arg(format!("-I{}", src.display()));
+        if post {
+            cmd.arg("-ivfsoverlay").arg(&vfs_path);
+        }
+        let output = cmd.arg(tu).output().unwrap();
+        (output.status.code(), String::from_utf8_lossy(&output.stderr).into_owned())
     };
-    assert_eq!(clang_exit(&ok_tu), 0, "ok_tu must compile cleanly on post-image");
+    assert_eq!(clang_check(&ok_tu, true).0, Some(0), "ok_tu must compile cleanly on post-image");
+    assert_eq!(clang_check(&certified_tu, false).0, Some(0));
+    assert_eq!(clang_check(&certified_tu, true).0, Some(0), "WP-329's spelling must compile");
     assert_eq!(
-        clang_exit(&verify_rej_tu),
-        0,
+        clang_check(&verify_rej_tu, true).0,
+        Some(0),
         "verify_rejected_tu must compile cleanly (silent fallback)"
     );
-    assert_eq!(clang_exit(&clang_rej_tu), 1, "clang_rejected_tu must be rejected by clang");
+    assert_eq!(clang_check(&clang_rej_tu, false).0, Some(0));
+    let (status, diagnostic) = clang_check(&clang_rej_tu, true);
+    assert_eq!(status, Some(1), "{diagnostic}");
+    assert!(diagnostic.contains("error: expected namespace name"), "{diagnostic}");
 
     // Judge edited units with real `slip parse` + `slip verify --overlay`.
     let (p_code, p_out, p_err) = run_slip_env(
@@ -762,7 +784,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         strs(&rep, "accepting_observers"),
         [get_str(find_unit("ok_tu.cpp"), "observer").unwrap()]
     );
-    assert_eq!(get_u64(get_field(&rep, "observers").unwrap(), "selected"), Some(3));
+    assert_eq!(get_u64(get_field(&rep, "observers").unwrap(), "selected"), Some(4));
     let Value::Array(not_ver) = get_field(&rep, "not_verified").unwrap() else {
         panic!("missing not_verified in verify report");
     };
@@ -773,6 +795,17 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
             .and_then(|e| get_str(e, "state").map(str::to_owned))
     };
     assert_eq!(not_ver_state("ok_tu.cpp"), None, "ok_tu must verify cleanly");
+    assert_eq!(not_ver_state("certified_tu.cpp").as_deref(), Some("mismatch"));
+    let Some(Value::Array(findings)) = get_field(get_field(&rep, "findings").unwrap(), "groups")
+    else {
+        panic!("missing verify findings");
+    };
+    assert!(findings.iter().any(|finding| {
+        get_str(finding, "kind") == Some("changed")
+            && get_str(finding, "name") == Some("legacy::route")
+            && get_u64(finding, "observers") == Some(1)
+            && get_str(finding, "first").is_some_and(|file| file.ends_with("/certified_tu.cpp"))
+    }));
     assert_eq!(
         not_ver_state("verify_rejected_tu.cpp").as_deref(),
         Some("mismatch"),
@@ -968,6 +1001,112 @@ fn failed_round_map_keeps_a_refusal_and_cannot_be_refusal_free() {
     assert!(strs(b, "final_refusal_reasons").iter().any(|reason| reason == "unplanned_refusal"));
     let a = unit(&capped, "/a.cpp");
     assert_eq!(strs(a, "final_refusal_reasons"), ["stay_not_honoured"]);
+}
+
+#[test]
+fn wp4721_qualified_destructor_companion_refuses_only_its_observer() {
+    let root = test_root("wp4721-destructor-companion");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    // WP-4668 supplies two successors for the same qualifier. When Kiln
+    // WP-4721 supplies their link, this observer should map and be edited.
+    let destructor = src.join("destructor.cpp");
+    fs::write(
+        &destructor,
+        "namespace legacy::detail { struct Item { ~Item() {} }; }\n\
+         namespace legacy { struct Wrapper { detail::Item member; void destroy() { member.detail::Item::~Item(); } }; }\n\
+         int main() { legacy::Wrapper w; }\n",
+    )
+    .unwrap();
+    let healthy = src.join("healthy.cpp");
+    fs::write(
+        &healthy,
+        "namespace legacy { int f() { return 7; } }\nint main() { return legacy::f() - 7; }\n",
+    )
+    .unwrap();
+    assert_eq!(clang_runs_fixture(&destructor, &root.join("destructor"), None), 0);
+
+    let summary = run_migrate(&root, &src, &["destructor.cpp", "healthy.cpp"], None, None);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("map_incomplete"));
+    let [round] = rounds_of(&summary) else { panic!("expected one map round") };
+    assert_eq!(get_u64(round, "planned"), Some(1));
+    assert_eq!(get_u64(round, "unparsed"), Some(1));
+    assert_eq!(get_str(round, "edit_set_state"), Some("accepted"));
+
+    let failed = unit(&summary, "/destructor.cpp");
+    assert_eq!(get_str(failed, "round0_status"), Some("ok"));
+    assert_eq!(get_field(failed, "final_map_failed"), Some(&Value::Bool(true)));
+    assert_eq!(get_field(failed, "edited"), Some(&Value::Bool(false)));
+    assert_eq!(strs(failed, "final_refusal_reasons"), ["map_failed"]);
+    let Some(Value::Array(evidence)) = get_field(failed, "round_evidence") else {
+        panic!("missing map evidence")
+    };
+    let [first] = evidence.as_slice() else { panic!("expected one map record") };
+    let message = get_str(first, "map_failure").expect("missing destructor mapping failure");
+    assert!(message.starts_with("unclassified row (RQ-2): the qualifier chain forks"), "{message}");
+    assert!(message.ends_with("; RQ-14)"), "{message}");
+
+    let mapped = unit(&summary, "/healthy.cpp");
+    assert_eq!(get_field(mapped, "final_map_failed"), Some(&Value::Bool(false)));
+    assert_eq!(get_field(mapped, "edited"), Some(&Value::Bool(true)));
+    assert_eq!(strs(&summary, "changed_files"), [healthy.to_str().unwrap()]);
+    assert_eq!(
+        clang_runs_fixture(&healthy, &root.join("healthy"), Some(&root.join("vfs.json"))),
+        0
+    );
+}
+
+#[test]
+fn wp4721_unqualified_destructor_companion_pins_its_holder() {
+    const SOURCE: &str = "namespace legacy {
+struct StringRef {};
+}
+namespace legacy::json {
+struct Value {
+    void* storage;
+    template<class T> T& as() { return *static_cast<T*>(storage); }
+    void destroy() { as<StringRef>().~StringRef(); }
+};
+}
+";
+    let root = test_root("wp4721-unqualified-destructor");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    let file = src.join("value.cpp");
+    fs::write(&file, SOURCE).unwrap();
+    let clang = oracle::oracle()
+        .compile()
+        .args(["-std=c++20", "-fsyntax-only"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(clang.status.success(), "{}", String::from_utf8_lossy(&clang.stderr));
+
+    let summary = run_migrate(&root, &src, &["value.cpp"], Some("stay legacy::StringRef\n"), None);
+    let [first, last] = rounds_of(&summary) else { panic!("expected a pin and replan") };
+    assert_eq!(get_str(first, "stop_reason"), Some("continue"));
+    assert_eq!(get_u64(first, "movers"), Some(1));
+    assert_eq!(get_u64(first, "pins_added"), Some(1));
+    assert_eq!(site_fields(first), site_fields_of(&[("spell_rejected", 1)], &[], 0, [1, 0, 0]));
+    let lo = SOURCE.find("~StringRef").unwrap();
+    let hi = lo + "~StringRef".len();
+    let pins = fs::read_to_string(root.join("store/pins-explain.1")).unwrap();
+    let site = format!(
+        "site\tsite_refused\tspell_rejected\t{}\t{lo}\t{hi}\tlegacy::json::Value\tpins=1\tobs=1\tmacro=false",
+        file.display()
+    );
+    assert!(pins.lines().any(|line| line == site), "{pins}");
+
+    // WP-4721 should let Value move without writing the Type companion on
+    // its own. At this pin both units stay, and the reducer can finish.
+    assert_eq!(get_str(last, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(last, "movers"), Some(0));
+    assert_eq!(get_u64(last, "stayers"), Some(2));
+    assert_eq!(
+        get_field(unit(&summary, "/value.cpp"), "final_map_failed"),
+        Some(&Value::Bool(false))
+    );
+    assert!(strs(&summary, "changed_files").is_empty());
 }
 
 #[test]
@@ -1445,6 +1584,94 @@ fn migrate_run_writes_stay_explanation() {
     let lines: Vec<(usize, &str)> = pins.lines().map(|l| (kind(l), l)).collect();
     assert!(lines.windows(2).all(|w| w[0].0 <= w[1].0), "{pins}");
     assert!(lines.windows(2).all(|w| w[0].0 != w[1].0 || w[0].0 == 1 || w[0].1 < w[1].1), "{pins}");
+}
+
+/// WP-329 MF-4, `spec/migrate.md` §11.7. The round that cures a refused
+/// opening cannot yet certify the wrapped projection. Its pair's other
+/// movers must remain eligible for the next round's exact-site query.
+#[test]
+fn wp329_refused_opening_does_not_pin_other_paired_movers() {
+    const LOOKUP: &str = "#pragma once\nnamespace legacy {\nint outside() { return 0; }\n\
+        namespace sys {\nint moving() { return 0; }\nvoid run();\n\
+        int moving2() { return 0; }\n}\n}\n";
+    const PLAIN: &str = "namespace legacy {\nint formatv() { return 0; }\n}\n";
+    const MACRO: &str = "#define OPEN_LEGACY namespace legacy {\nOPEN_LEGACY\n\
+        int formatv() { return 0; }\n}\n";
+    const NESTED: &str = "namespace legacy {\nnamespace detail {\n\
+        #define STAYER int held() { return 0; }\nSTAYER\n\
+        int formatv() { return 0; }\n}\n}\n";
+    for (tag, here, other, reason) in [
+        ("plain", "", PLAIN, None),
+        ("separate", "", MACRO, Some("macro_body")),
+        ("same", MACRO, "", Some("macro_body")),
+        ("nested", "", NESTED, Some("stay_not_honoured")),
+    ] {
+        let nested = tag == "nested";
+        let root = test_root(tag);
+        let main = root.join("main.cpp");
+        let policy = root.join("policy");
+        let store = root.join("store");
+        let summary = root.join("summary.json");
+        let vfs = root.join("vfs.json");
+        fs::write(root.join("lookup.h"), format!("{LOOKUP}{here}")).unwrap();
+        fs::write(root.join("other.h"), other).unwrap();
+        let call = if nested { "detail::formatv() + detail::held()" } else { "formatv()" };
+        let source = format!(
+            "#include \"lookup.h\"\n#include \"other.h\"\nusing namespace legacy;\n\
+             void sys::run() {{}}\nint main() {{ sys::run();\n\
+             return outside() + sys::moving() + sys::moving2() + {call}; }}\n"
+        );
+        fs::write(&main, source).unwrap();
+        let extra_policy = if nested { "stay legacy::detail::held\n" } else { "" };
+        fs::write(&policy, format!("stay legacy::sys::run\n{extra_policy}")).unwrap();
+        let cdb = write_cdb(&root, oracle::oracle().as_command_word(), &["main.cpp"]);
+        let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+        for (flag, path) in [
+            ("--db", cdb.as_path()),
+            ("--owned", root.as_ref()),
+            ("--policy", &policy),
+            ("--store", &store),
+            ("--summary", &summary),
+            ("--vfs", &vfs),
+        ] {
+            args.extend([flag.into(), path.into()]);
+        }
+        let (code, out, err) = run_slip_env(&args, Some("1"));
+        assert_eq!(code, 0, "{tag}: {out}\n{err}");
+        let summary = json::parse(&fs::read(summary).unwrap()).unwrap();
+        let rounds = rounds_of(&summary);
+        let refused = reason.is_some();
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
+        assert_eq!(rounds.len(), if refused { 2 } else { 1 }, "{tag}: {summary:?}");
+        assert_eq!(
+            get_u64(&rounds[0], "pins_added"),
+            Some(u64::from(refused)),
+            "{tag}: {summary:?}"
+        );
+        if let Some(reason) = reason {
+            let sites = get_field(&rounds[0], "sites_by_reason").unwrap();
+            assert_eq!(get_u64(sites, reason), Some(1), "{tag}: {summary:?}");
+            assert_eq!(get_u64(sites, "declarator_placement_unknown"), None, "{tag}: {summary:?}");
+            assert_eq!(get_u64(&rounds[0], "pin_none_files"), Some(0), "{tag}: {summary:?}");
+        }
+        let stays =
+            fs::read_to_string(store.join(format!("stay-explain.{}", rounds.len()))).unwrap();
+        let stays = stays
+            .lines()
+            .map(|line| line.split('\t').take(3).collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        let mut want = vec![vec!["S3", "policy", "legacy::sys::run()"]];
+        if nested {
+            want.insert(0, vec!["S3", "policy", "legacy::detail::held()"]);
+        }
+        if refused {
+            let name = if nested { "legacy::detail::formatv()" } else { "legacy::formatv()" };
+            want.push(vec!["S6", "pin", name]);
+        }
+        assert_eq!(stays, want, "{tag}: {summary:?}");
+        assert_eq!(clang_runs_fixture(&main, &root.join("pre"), None), 0, "{tag}");
+        assert_eq!(clang_runs_fixture(&main, &root.join("post"), Some(&vfs)), 0, "{tag}");
+    }
 }
 
 #[path = "../../../tests/common/scratch.rs"]

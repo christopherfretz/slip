@@ -32,12 +32,12 @@
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::decl::{DeclKind, LinkageLang, ScopeData};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, RouteKind, WrittenRef, WrittenRefId};
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, resolve_ns_path};
 use slip_kiln::kiln::requal::{
-    MemberDeclaratorForm, RequalReason, RequalSession, respell_admissible,
+    MemberDeclaratorForm, RequalReason, RequalSession, SplitSegmentRefusal, respell_admissible,
     respell_member_declarator_admissible, respell_member_declarator_in_place,
     respell_namespace_declarator_admissible, respell_out_of_line_in_place,
 };
@@ -75,6 +75,7 @@ pub(super) struct Spelled {
     pub(super) rung: u8,
     /// The anchor carries no key (`Piece::Identifier` without one).
     pub(super) unkeyed: bool,
+    pub(super) requires_no_curing_pin: bool,
 }
 
 /// One namespace of a view's path, outermost first.
@@ -161,8 +162,9 @@ pub(super) struct Ask<'a> {
     pub(super) sites: &'a Sites<'a, 'a>,
     pub(super) world: &'a World<'a>,
     pub(super) requal: Option<&'a RequalSession<'a, 'static>>,
-    pub(super) retained: Option<Result<&'a RequalSession<'a, 'static>, &'a RequalReason>>,
+    pub(super) retained: Option<Result<&'a RequalSession<'a, 'static>, &'a SplitSegmentRefusal>>,
     pub(super) refuse_wrapped_retained: bool,
+    pub(super) allow_wrapped_linkage_fallback: bool,
     /// The anchor row.
     pub(super) anchor: WrittenRefId,
     /// The terminal row that identifies the entity being declared.
@@ -251,7 +253,10 @@ pub(super) fn spell(
         }
         if let Some(retained) = ask.retained {
             let session = retained.map_err(|_| Reason::DeclaratorPlacementUnknown)?;
-            return retained_declarator(ask, session, view, components.len() - 1, anchor);
+            let fallback = (ask.allow_wrapped_linkage_fallback
+                && unqualified_file_scope_c_redecl(ast, ask.terminal))
+            .then_some(path);
+            return retained_declarator(ask, session, view, components.len() - 1, anchor, fallback);
         }
     }
     let rung_n = match (rung, lead && !global) {
@@ -283,6 +288,28 @@ pub(super) fn function_or_variable_declarator(ast: &Ast, id: WrittenRefId) -> bo
     false
 }
 
+// WP-329: the shaped namespace queries require a written qualifier. A
+// file-scope C-linkage redeclaration can have a namespace owner with no
+// qualifier at its definition. Read the lexical linkage from Kiln.
+fn unqualified_file_scope_c_redecl(ast: &Ast, id: WrittenRefId) -> bool {
+    let refs = &ast.written_refs;
+    let row = refs.get(id);
+    if row.role != RefRole::Redecl || row.qualifier.link() != QualLink::None {
+        return false;
+    }
+    let Some(decl) = refs
+        .declared(id)
+        .filter(|&d| matches!(ast.decls.get(d).kind(), DeclKind::Function | DeclKind::Var))
+    else {
+        return false;
+    };
+    ast.decls.lexical_ctx(decl).is_some_and(|linkage| {
+        ast.decls.get(linkage).kind() == DeclKind::LinkageSpec
+            && ast.decls.lexical_ctx(linkage) == Some(ast.tu)
+            && ast.decls.scope(linkage).and_then(ScopeData::linkage_lang) == Some(LinkageLang::C)
+    })
+}
+
 /// Writes the path returned by the exact-site query. For a member anchor
 /// the untouched suffix, including the member, lies outside this claim.
 fn retained_declarator(
@@ -291,6 +318,7 @@ fn retained_declarator(
     view: DeclId,
     replaced: usize,
     anchor: AnchorPiece,
+    fallback: Option<Vec<Vec<u8>>>,
 ) -> Result<Spelled, Reason> {
     let refuse = Reason::DeclaratorPlacementUnknown;
     let ast = ask.unit.ast();
@@ -299,9 +327,10 @@ fn retained_declarator(
     let names = |prefix: Vec<Symbol>| {
         prefix.iter().map(|s| s.as_str(ast.symbols()).as_bytes().to_vec()).collect()
     };
-    if let Ok(prefix) = respell_admissible(session, ask.terminal, replaced, target, true) {
-        return Ok(spelled(true, names(prefix), anchor, 3));
-    }
+    let rooted = match respell_admissible(session, ask.terminal, replaced, target, true) {
+        Ok(prefix) => return Ok(spelled(true, names(prefix), anchor, 3)),
+        Err(reason) => reason,
+    };
     let declaration = ast.written_refs.declared(ask.terminal).ok_or(refuse)?;
     let member = ast.decls.get(declaration).ctx().is_some_and(|c| ast.decls.record(c).is_some());
     let query = |form| {
@@ -313,13 +342,17 @@ fn retained_declarator(
     };
     let (file, lo, hi) = ask.site;
     let sm = ask.unit.sm();
-    if let Ok(edit) = query(MemberDeclaratorForm::Unrooted)
+    let unrooted = query(MemberDeclaratorForm::Unrooted);
+    let unrooted_unsupported = matches!(unrooted, Err(RequalReason::DeclaratorId));
+    if let Ok(edit) = unrooted
         && sm.offset_of(edit.declarator_id.lo) == Some((file, lo))
         && sm.offset_of(edit.declarator_id.hi).is_some_and(|(f, end)| f == file && end >= hi)
     {
         return Ok(spelled(false, names(edit.namespace_prefix), anchor, 1));
     }
-    if let Ok(edit) = query(MemberDeclaratorForm::ParenthesizedRooted)
+    let parenthesized = query(MemberDeclaratorForm::ParenthesizedRooted);
+    let parenthesized_unsupported = matches!(parenthesized, Err(RequalReason::DeclaratorId));
+    if let Ok(edit) = parenthesized
         && sm.offset_of(edit.declarator_id.lo) == Some((file, lo))
         && sm.offset_of(edit.declarator_id.hi) == Some((file, hi))
     {
@@ -327,6 +360,17 @@ fn retained_declarator(
         let Some(Piece::Literal(leading)) = out.pieces.first_mut() else { return Err(refuse) };
         leading.insert(0, b'(');
         out.pieces.push(Piece::Literal(b")".to_vec()));
+        return Ok(out);
+    }
+    if rooted == RequalReason::NoEvidence
+        && unrooted_unsupported
+        && parenthesized_unsupported
+        && let Some(path) = fallback
+    {
+        // Preserve the earlier spelling only if the caller finds no curing
+        // pin. As before, verify judges the complete edit.
+        let mut out = spelled(true, path, anchor, 3);
+        out.requires_no_curing_pin = true;
         return Ok(out);
     }
     Err(refuse)
@@ -343,7 +387,7 @@ fn spelled(lead: bool, path: Vec<Vec<u8>>, anchor: AnchorPiece, rung: u8) -> Spe
     }
     let unkeyed = matches!(anchor.piece, Piece::Identifier { key: None, .. });
     pieces.push(anchor.piece);
-    Spelled { pieces, rung, unkeyed }
+    Spelled { pieces, rung, unkeyed, requires_no_curing_pin: false }
 }
 
 /// The whole-namespace view may need to move an unrelated reopening.

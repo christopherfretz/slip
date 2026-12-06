@@ -312,25 +312,22 @@ impl<'u> World<'u> {
         !self.wrapped.is_empty()
     }
 
-    /// The complete opening partition when the plan writes whole openings.
-    /// Kiln WP-4710 is needed for roots with W1 segments.
-    pub(super) fn retained_openings(&self) -> Option<Vec<DeclId>> {
-        if self.has_wrapped_openings() || !self.refused.is_empty() {
+    pub(super) fn has_refused_openings(&self) -> bool {
+        !self.refused.is_empty()
+    }
+
+    /// Every opening the plan renames, along with its W1 runs when it wraps.
+    /// A refused opening leaves the planned partition unknown.
+    pub(super) fn retained_openings(&self) -> Option<Vec<(DeclId, Option<&RootSegments>)>> {
+        if self.has_refused_openings() {
             return None;
         }
-        let mut openings: Vec<_> = self
+        let openings: Vec<_> = self
             .roots
             .iter()
-            .filter_map(|(&root, &placement)| (placement == Planned::Renamed).then_some(root))
+            .filter(|&(_, &placement)| placement == Planned::Renamed)
+            .map(|(&root, _)| (root, self.wrapped.get(&root)))
             .collect();
-        openings.sort_unstable();
-        // `build` checks every opening edit against `roots`. Certify only
-        // a projection that includes each of those planned renames.
-        if self.roots.iter().any(|(root, placement)| {
-            *placement == Planned::Renamed && openings.binary_search(root).is_err()
-        }) {
-            return None;
-        }
         (!openings.is_empty()).then_some(openings)
     }
 

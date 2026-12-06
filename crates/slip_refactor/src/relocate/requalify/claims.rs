@@ -40,9 +40,7 @@ use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
-use slip_model::edits::{
-    InsertClaim, InsertStance, MacroSite, Piece, Reason, Side as InsertSide, TokenRange, tiers,
-};
+use slip_model::edits::{InsertClaim, InsertStance, MacroSite, Piece, Reason, TokenRange, tiers};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule};
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, FileRef};
@@ -175,6 +173,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     let ast = unit.ast();
     // π from `plan_blocks`' claims, before any claim of ours is added (§11.2).
     let mut world = World::build(unit, rule, ownership, builder)?;
+    let has_refused_openings = world.has_refused_openings();
     let mut file_cache = FileCache::new(ownership, subject_path);
     let h = world.h_violations(unit, keys, basis, &mut file_cache)?;
     if !h.is_empty() {
@@ -203,6 +202,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
 
     let mut claims: Vec<Claim> = Vec::new();
     let mut counters: BTreeMap<String, u64> = BTreeMap::new();
+    let mut linkage_fallbacks = Vec::new();
     for row in &rows {
         if matches!(row.proposal, Proposal::Prefix | Proposal::Tail) {
             continue;
@@ -237,41 +237,53 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             && rung != spell::Rung::Reroot
                             && spell::function_or_variable_declarator(ast, row.terminal);
                         let wrapped = retained_declarator && world.has_wrapped_openings();
-                        let wrapped_cures = if wrapped {
+                        let wrapped_cures = if wrapped && !has_refused_openings {
                             paired_route_movers(row, &after_image)
                         } else {
                             Vec::new()
                         };
-                        let retained = if retained_declarator && !wrapped {
+                        let retained = if retained_declarator {
                             retained_requal
                                 .get_or_init(|| {
                                     retained::session(unit, rule, &world, &rows, &after_image)
                                 })
                                 .as_ref()
+                                .map_err(|defect| format!("requalify: {defect}"))?
+                                .as_ref()
                                 .map(Result::as_ref)
                         } else {
                             None
                         };
+                        // Refused openings must cure before the exact-site query.
+                        // Pinning a pair now could stop an unrelated mover in
+                        // every subsequent round.
+                        let wrapped_fallback = wrapped && !matches!(retained, Some(Ok(_)));
                         let ask = Ask {
                             unit,
                             rule,
                             sites: &sites,
                             world: &world,
                             requal: requal.as_ref(),
-                            retained,
-                            refuse_wrapped_retained: !wrapped_cures.is_empty(),
+                            retained: if wrapped_fallback { None } else { retained },
+                            refuse_wrapped_retained: wrapped_fallback && !wrapped_cures.is_empty(),
+                            allow_wrapped_linkage_fallback: wrapped && wrapped_cures.is_empty(),
                             anchor: row.id,
                             terminal: row.terminal,
                             site,
                             qualifiers,
                         };
                         match spell::spell(&ask, keys, rung, view_side, view) {
-                            Ok(s) => Stance::Replace {
-                                pieces: s.pieces,
-                                rung: s.rung,
-                                unkeyed: s.unkeyed,
-                                pins: holder_and_found(&classifier, ast, keys, row, false),
-                            },
+                            Ok(s) => {
+                                if s.requires_no_curing_pin {
+                                    linkage_fallbacks.push(claims.len());
+                                }
+                                Stance::Replace {
+                                    pieces: s.pieces,
+                                    rung: s.rung,
+                                    unkeyed: s.unkeyed,
+                                    pins: holder_and_found(&classifier, ast, keys, row, false),
+                                }
+                            }
                             // R4 (WP-249 FR1, MF-1): the route the name binds
                             // through (an alias, a directive, a using-declaration)
                             // may move with the root, so the refusal pins every
@@ -283,12 +295,22 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             Err(reason @ Reason::DeclaratorPlacementUnknown)
                                 if retained_declarator =>
                             {
-                                let pins = if wrapped {
+                                if wrapped && let Some(Err(refusal)) = retained {
+                                    builder.push_note(
+                                        file,
+                                        u64::from(lo),
+                                        u64::from(hi),
+                                        format!("split_projection: {refusal:?}").into_bytes(),
+                                    );
+                                }
+                                let pins = if wrapped && !wrapped_cures.is_empty() {
                                     Pins { paired_movers: wrapped_cures, ..Pins::default() }
                                 } else {
                                     let mut pins =
                                         holder_and_found(&classifier, ast, keys, row, false);
-                                    pins.paired_movers = paired_route_movers(row, &after_image);
+                                    if !has_refused_openings {
+                                        pins.paired_movers = paired_route_movers(row, &after_image);
+                                    }
                                     pins
                                 };
                                 Stance::Refuse { reason, pins }
@@ -352,6 +374,25 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         }
     }
 
+    let mut movers_by_name: Option<HashMap<Symbol, Vec<DeclId>>> = None;
+    for index in linkage_fallbacks {
+        let claim = &mut claims[index];
+        if let Stance::Replace { pins, .. } = &claim.stance
+            && !resolve_pins(
+                unit,
+                &mut world,
+                keys,
+                basis,
+                &mut file_cache,
+                pins,
+                &mut movers_by_name,
+            )?
+            .is_empty()
+        {
+            claim.stance =
+                Stance::Refuse { reason: Reason::DeclaratorPlacementUnknown, pins: pins.clone() };
+        }
+    }
     a_applied(unit, &sites, &mut file_cache, &classifier, keys, &rows, &mut claims, main);
 
     // WP-249 FR1 (review N, mutant `nospellcheck`): the "every `replace` sits at
@@ -373,7 +414,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         }
     }
 
-    let mut movers_by_name: Option<HashMap<Symbol, Vec<DeclId>>> = None;
     *counters.entry("m4.rq.uncertified".to_owned()).or_default() +=
         u64::from(judge == Judge::Deferred);
     for c in by_site.into_values() {
@@ -541,11 +581,12 @@ fn write_directive_edits(
                 for (k, name) in subjects {
                     builder.ensure_subject(*k, name.clone());
                 }
+                let (side, rank) = udir::PAIR_ORDER;
                 let claim = InsertClaim {
                     file: 0,
                     at: *at,
-                    side: InsertSide::After,
-                    rank: 2,
+                    side,
+                    rank,
                     stance: InsertStance::Insert,
                     token: Some(TokenRange { lo: *semi_lo, hi: *at }),
                     pieces: pieces.clone(),
