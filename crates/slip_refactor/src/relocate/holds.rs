@@ -352,7 +352,8 @@ fn collect_ordinary_definition(
     row: &WrittenRef,
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
 ) -> Result<(), String> {
-    if row.role != RefRole::Expr || row.qualifier != RefQualifier::NONE {
+    if !matches!(row.role, RefRole::Expr | RefRole::Operator) || row.qualifier != RefQualifier::NONE
+    {
         return Ok(());
     }
     let Some(found) = refs.found_at_definition(id).filter(|set| set.how == RefLookup::Unqualified)

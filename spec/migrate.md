@@ -1000,10 +1000,11 @@ The ordinary type and value routes supplied by WP-4536 stay with P0's written-na
 
 #### Kind 35 — `ordinary_lookup` (`FACT_KIND_ORDINARY_LOOKUP`, WP-316)
 
-For a dependent unqualified id-expression, Kiln's
+For a dependent unqualified id-expression or operator, Kiln's
 `found_at_definition` records the declarations visible to ordinary lookup
-at the pattern site. `pattern_ord_routes` identifies the route that found
-each declaration. For every non-member function with a direct ordinary
+at the pattern site, including candidates for rewritten operators
+(WP-321). `pattern_ord_routes` identifies the route that found each
+declaration. For every non-member function with a direct ordinary
 route in a namespace under `from`, the extract writes one pair of
 canonical namespace units, holder and candidate. A direct route has
 the same found declaration and no using-directive path. When it finds a
