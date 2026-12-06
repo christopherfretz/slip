@@ -8337,9 +8337,9 @@ fn render_wp221_adl_through_using_declaration_split() {
 /// holds `LLVM_MARK_AS_BITMASK_ENUM(B)`) compile. The body references
 /// `::legacy::BitmaskEnumDetail` are tier 2 (`09` §9.2), marked.
 ///
-/// The verifier reads keyed Alias and DefaultArg units in the real pre-image.
+/// The verifier reads keyed Alias and `DefaultArg` units in the real pre-image.
 /// Kiln WP-4651 gives the former unkeyed defaults individual keys. WP-4636
-/// accounts the dependent value lookups in the BitWidth and libstdc++ defaults.
+/// accounts the dependent value lookups in the `BitWidth` and libstdc++ defaults.
 #[test]
 fn render_wp221_llvm_bitmask_model_refuses_incomplete_default_arguments() {
     wp221_llvm_bitmask("none", "");
@@ -8352,7 +8352,7 @@ fn render_wp221_llvm_bitmask_model_refuses_incomplete_default_arguments() {
 /// becomes the built-in `|` on `unsigned`). WP-221 makes this TU extract (it refused
 /// `overlapping_members` before), so the finding now reaches LLVM.
 ///
-/// The verifier refuses the same named incomplete DefaultArg accounts as
+/// The verifier refuses the same named incomplete `DefaultArg` accounts as
 /// [`render_wp221_llvm_bitmask_model_refuses_incomplete_default_arguments`].
 #[test]
 fn render_wp221_llvm_bitmask_stay_enum_adl_split_refuses_incomplete_default_arguments() {
@@ -8362,6 +8362,13 @@ fn render_wp221_llvm_bitmask_stay_enum_adl_split_refuses_incomplete_default_argu
 /// Check the residual refusal on the real `BitmaskEnum` observer, using
 /// its original files and compile command.
 fn assert_bitmask_incomplete_default_arguments(fx: &Fixture) {
+    const BIT_WIDTH: &str =
+        "bindings in default argument 2 of legacy::BitWidth for <legacy::Flags>";
+    const LIBRARY_DEFAULTS: &[&str] = &[
+        "bindings in default argument 2 of std::",
+        "bindings in default argument 3 of std::",
+        "bindings in default argument 4 of std::",
+    ];
     let observer = fx.tree.observer("m.cpp", &fx.std, &[]);
     let ownership = fx.ownership.clone();
     let mut opts = ParseOptions::default();
@@ -8409,13 +8416,6 @@ fn assert_bitmask_incomplete_default_arguments(fx: &Fixture) {
     assert_eq!(counter("sentinels"), 0);
     assert_eq!(counter("unaccounted"), 30);
     assert_eq!(out.causes.len(), 30, "{:?}", out.causes);
-    const BIT_WIDTH: &str =
-        "bindings in default argument 2 of legacy::BitWidth for <legacy::Flags>";
-    const LIBRARY_DEFAULTS: &[&str] = &[
-        "bindings in default argument 2 of std::",
-        "bindings in default argument 3 of std::",
-        "bindings in default argument 4 of std::",
-    ];
     let mut bit_width = 0;
     for (key, cause) in &out.causes {
         assert_eq!(*cause, slip_digest::Cause::Unaccounted("substitution/unaccounted"));
