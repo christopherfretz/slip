@@ -85,6 +85,10 @@ pub mod kiln {
     pub use kiln_pp as pp;
     pub use kiln_snap as snap;
     pub use kiln_source as source;
+
+    pub mod requal {
+        pub use kiln_driver::{RequalReason, RequalSession, respell_out_of_line_in_place};
+    }
 }
 
 pub mod openings;

@@ -308,6 +308,26 @@ impl<'u> World<'u> {
         self.roots.get(&d).map(|&p| if p == Planned::Renamed { Side::M } else { Side::S })
     }
 
+    /// Selected lexical root openings for Kiln's in-place declarator query.
+    /// The query projects whole openings. A wrapped root that contains an
+    /// opening of the owning namespace requires a different projection.
+    pub(super) fn in_place_openings(&self, owner: DeclId) -> Option<Vec<DeclId>> {
+        let mut openings = Vec::new();
+        for opening in self.ast.redecls_of(self.ast.primary_context(owner)) {
+            let Some(root) = self.root_of(opening) else { continue };
+            if self.root_side(root) != Some(Side::M) {
+                continue;
+            }
+            if self.wrapped.contains_key(&root) || self.in_refused(opening) {
+                return None;
+            }
+            openings.push(root);
+        }
+        openings.sort_unstable();
+        openings.dedup();
+        Some(openings)
+    }
+
     /// π of declaration `d`: the side of the namespace-scope declaration that holds
     /// it lexically. A namespace opening's side is its own; any other declaration's
     /// is that of the opening its lexical context chain (through classes,
