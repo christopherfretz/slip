@@ -1298,7 +1298,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &167u32.to_le_bytes(), "expected current image format 167");
+        assert_eq!(&img.bytes[..4], &168u32.to_le_bytes(), "expected current image format 168");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1307,13 +1307,13 @@ mod tests {
             super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
         };
 
-        // WP-4658 carries dependent alias withholding in native BMI images.
+        // WP-4670 carries failed partial match evidence in native BMI images.
         let good = parse_with_pcm(&pcm);
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // The preceding Kiln batch (`f25c8a471`) used format 166.
-        img.bytes[..4].copy_from_slice(&166u32.to_le_bytes());
+        // The preceding Kiln batch (`c6788b772`) used format 167.
+        img.bytes[..4].copy_from_slice(&167u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);

@@ -444,23 +444,35 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     )
     .unwrap();
 
-    // 4. `clang_rejected`: the requalifier (WP-249) reroots the caller's
-    //    `legacy::cr_fn()` (emitted), and writes the moved unqualified
-    //    redeclaration of the dependency's C function qualified (class D, failing
-    //    closed: `spec/migrate.md` §11.3, `relocate_render`'s
-    //    `rq_c1b_clinkage_unqualified_redecl_rejected`), `inline int
-    //    ::legacy::cf(int)` inside `namespace acme`: clang exits 1, verify reports
-    //    `not_parsed`.
-    fs::write(dep.join("c.h"), "#pragma once\nnamespace legacy { extern \"C\" int cf(int); }\n")
-        .unwrap();
+    // 4. `clang_rejected`: WP-328 retains the existing rooted spelling for a
+    //    wrapped TU whose lookup route has no paired directive to pin. The
+    //    root joins the return type and Clang rejects the resulting declarator.
+    let lookup = src.join("lookup.h");
+    let visibility = dep.join("visibility.h");
+    let policy = root.join("policy");
+    fs::write(
+        &lookup,
+        "#pragma once\n\
+         template<class T> struct Box { T value; };\n\
+         namespace legacy {\n\
+         int outside() { return 0; }\n\
+         int stays() { return 0; }\n\
+         namespace vfs {\n\
+         int moving() { return 0; }\n\
+         Box<int> f();\n\
+         }\n\
+         namespace route = vfs;\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(&visibility, "using namespace legacy;\n").unwrap();
+    fs::write(&policy, "stay legacy::vfs::f\nstay legacy::stays\n").unwrap();
     let clang_rej_tu = src.join("clang_rejected_tu.cpp");
     fs::write(
         &clang_rej_tu,
-        "#include \"dep/c.h\"\nnamespace legacy {\nint cr_fn() { return 4; }\n}\n\
-         namespace legacy { extern \"C\" { inline int cf(int) { return 0; } } }\n\
-         int cf(long) { return 2; }\n\
-         namespace legacy { int g() { return cf(1); } }\n\
-         int cr_caller() { return legacy::cr_fn(); }\n",
+        "#include \"lookup.h\"\n#include \"dep/visibility.h\"\n\
+         Box<int> route::f() { return {7}; }\n\
+         int cr_caller() { return route::f().value - 7 + stays(); }\n",
     )
     .unwrap();
 
@@ -487,8 +499,16 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     .unwrap();
 
     // Record pre-image hashes to prove source tree is strictly untouched.
-    let tracked_files =
-        [&dep_keep, &ok_tu, &unchanged_tu, &refused_tu, &clang_rej_tu, &verify_rej_tu];
+    let tracked_files = [
+        &dep_keep,
+        &lookup,
+        &visibility,
+        &ok_tu,
+        &unchanged_tu,
+        &refused_tu,
+        &clang_rej_tu,
+        &verify_rej_tu,
+    ];
     let pre_hashes: Vec<Digest> =
         tracked_files.iter().map(|p| content_digest(&fs::read(p).unwrap())).collect();
 
@@ -519,6 +539,8 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
             src.clone().into(),
             "--readonly".into(),
             dep.clone().into(),
+            "--policy".into(),
+            policy.into(),
             "--store".into(),
             migrate_store.clone().into(),
             "--max-rounds".into(),
@@ -574,6 +596,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert!(patch_text.contains("acme"), "patch={patch_text}");
     assert!(!patch_text.contains("unchanged_tu.cpp"), "patch={patch_text}");
     assert!(!patch_text.contains("refused_tu.cpp"), "patch={patch_text}");
+    assert!(patch_text.contains("+Box<int> ::legacy::vfs::f()"), "patch={patch_text}");
 
     let vfs_val = json::parse(&fs::read(&vfs_path).unwrap()).unwrap();
     assert_eq!(get_u64(&vfs_val, "version"), Some(0));
@@ -612,8 +635,8 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         panic!("missing requalification evidence");
     };
     let last = rq_rounds.last().unwrap();
-    assert_eq!(get_u64(get_field(last, "rq_emitted").unwrap(), "reroot"), Some(1));
-    assert_eq!(get_u64(get_field(last, "rq_dropped").unwrap(), "reroot"), None);
+    assert_eq!(get_u64(get_field(last, "rq_emitted").unwrap(), "spell_s"), Some(2));
+    assert_eq!(get_u64(get_field(last, "rq_dropped").unwrap(), "spell_s"), None);
 
     let Value::Array(ref_reasons) =
         get_field(find_unit("refused_tu.cpp"), "refusal_reasons").unwrap()

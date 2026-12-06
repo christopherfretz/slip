@@ -2570,6 +2570,12 @@ mod tests {
     }
 
     fn assert_reached_miss(out: &crate::Output, label: &str, expected: Option<&str>) {
+        let expected: Vec<_> =
+            expected.map(|name| (name, crate::operands::SPEC_MISS)).into_iter().collect();
+        assert_unit_causes(out, label, &expected);
+    }
+
+    fn assert_unit_causes(out: &crate::Output, label: &str, expected: &[(&str, crate::Cause)]) {
         let actual: Vec<_> = out
             .causes
             .iter()
@@ -2578,8 +2584,6 @@ mod tests {
                 (name.1.as_str(), cause)
             })
             .collect();
-        let expected: Vec<_> =
-            expected.map(|name| (name, crate::operands::SPEC_MISS)).into_iter().collect();
         assert_eq!(actual, expected, "{label}");
     }
 
@@ -3135,10 +3139,11 @@ CB<lib::X> cb;
         &'static str,
         &'static str,
         &'static [(DeclKind, slip_kiln::kiln::ast::decl::SubstFailedKind)],
-        Option<&'static str>,
+        &'static [(&'static str, crate::Cause)],
     );
 
     const WP136_KIN_CASES: &[KinCase] = {
+        use crate::operands::SPEC_MISS;
         use slip_kiln::kiln::ast::decl::SubstFailedKind;
         &[
             (
@@ -3149,7 +3154,10 @@ CB<lib::X> cb;
                  };\n\
                  int u() { S<int> s; return s.m(1); }\n",
                 &[(DeclKind::CXXMethod, SubstFailedKind::FunctionSignature)],
-                Some("template <class> decltype(u.size()) S::m(type-parameter-1-0)::<operands>"),
+                &[(
+                    "template <class> decltype(u.size()) S::m(type-parameter-1-0)::<operands>",
+                    SPEC_MISS,
+                )],
             ),
             (
                 "constructor-template",
@@ -3159,7 +3167,10 @@ CB<lib::X> cb;
                  };\n\
                  int u() { R r(1); (void)r; return 0; }\n",
                 &[(DeclKind::CXXConstructor, SubstFailedKind::FunctionSignature)],
-                Some("template <class> R::R(type-parameter-0-0, decltype(F::tag) *)::<operands>"),
+                &[(
+                    "template <class> R::R(type-parameter-0-0, decltype(F::tag) *)::<operands>",
+                    SPEC_MISS,
+                )],
             ),
             (
                 "conversion-function-template-explicit",
@@ -3169,7 +3180,10 @@ CB<lib::X> cb;
                  };\n\
                  int u() { D d; return d; }\n",
                 &[(DeclKind::CXXConversion, SubstFailedKind::ExplicitSpecifier)],
-                Some("template <class> D::operator type-parameter-0-0() const::<operands>"),
+                &[(
+                    "template <class> D::operator type-parameter-0-0() const::<operands>",
+                    SPEC_MISS,
+                )],
             ),
             (
                 "conversion-function-template-default-targ",
@@ -3179,7 +3193,10 @@ CB<lib::X> cb;
                  };\n\
                  int u() { C c; return c; }\n",
                 &[],
-                Some("template <class, class> C::operator type-parameter-0-0() const::<operands>"),
+                &[(
+                    "template <class, class> C::operator type-parameter-0-0() const::<operands>",
+                    SPEC_MISS,
+                )],
             ),
             (
                 "deduction-guide",
@@ -3187,9 +3204,10 @@ CB<lib::X> cb;
                  template <class T> A(T) -> A<typename T::type>;\n\
                  A a(1);\n",
                 &[(DeclKind::CXXDeductionGuide, SubstFailedKind::FunctionSignature)],
-                Some(
+                &[(
                     "template <class> A<typename type-parameter-0-0::type> <deduction guide for A>(type-parameter-0-0)::<operands>",
-                ),
+                    SPEC_MISS,
+                )],
             ),
             (
                 "class-template-partial-spec-no-match",
@@ -3197,7 +3215,11 @@ CB<lib::X> cb;
                  template <class T> struct P<T, typename T::type> { static constexpr int v = 2; };\n\
                  int u() { return P<int>::v; }\n",
                 &[],
-                Some("P<type-parameter-0-0, typename type-parameter-0-0::type>::<operands>"),
+                // WP-4670 PR2 puts the failed partial's lookup on its key.
+                &[(
+                    "bindings in the match of P<type-parameter-0-0, typename type-parameter-0-0::type> for <int, void>",
+                    crate::Cause::Unaccounted("substitution/outcome"),
+                )],
             ),
             (
                 "variable-template-partial-ambiguity",
@@ -3211,7 +3233,7 @@ CB<lib::X> cb;
                     (DeclKind::Function, SubstFailedKind::FunctionSignature),
                     (DeclKind::Var, SubstFailedKind::VariablePartialAmbiguity),
                 ],
-                None,
+                &[],
             ),
             (
                 "alias-template-enable-if-in-return",
@@ -3222,9 +3244,10 @@ CB<lib::X> cb;
                  int f(...);\n\
                  int u() { return f(1); }\n",
                 &[(DeclKind::Function, SubstFailedKind::FunctionSignature)],
-                Some(
+                &[(
                     "template <class> typename enable_if<sizeof(T) == 100, int>::type f(type-parameter-0-0)::<operands>",
-                ),
+                    SPEC_MISS,
+                )],
             ),
             (
                 "alias-template-enable-if-in-default-targ",
@@ -3235,16 +3258,17 @@ CB<lib::X> cb;
                  int f(...);\n\
                  int u() { return f(1); }\n",
                 &[],
-                Some(
+                &[(
                     "template <class, typename enable_if<sizeof(T) == 100, int>::type> int f(type-parameter-0-0)::<operands>",
-                ),
+                    SPEC_MISS,
+                )],
             ),
         ]
     };
 
     #[test]
     fn wp136_its_kin_all_seven_cases() {
-        for &(label, src, want_marks, miss) in WP136_KIN_CASES {
+        for &(label, src, want_marks, causes) in WP136_KIN_CASES {
             with_walk(src, |w| {
                 let mut got: Vec<_> = w
                     .ast
@@ -3258,7 +3282,7 @@ CB<lib::X> cb;
             });
             let (out, errors) = digest_src(src);
             assert_eq!(errors, 0, "{label}");
-            assert_reached_miss(&out, label, miss);
+            assert_unit_causes(&out, label, causes);
             assert_eq!(counter(&out, "digest.invalid.unmarked"), 0, "{label}");
             assert_eq!(counter(&out, "digest.instantiated.unheld"), 0, "{label}");
             assert_eq!(counter(&out, "digest.emitted.unplaced"), 0, "{label}");
