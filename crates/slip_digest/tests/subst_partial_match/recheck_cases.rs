@@ -79,6 +79,16 @@ fn refused(
     }
 }
 
+/// WP-4636 counts the dependent-base lookup as a miss on the partial match.
+fn dependent_base_refusal(name: &str, source: &str, carried: &[Section]) -> Pair {
+    let [pre, wrong, control] = images(source, &proof_rename_rule());
+    for (_, table) in [&pre, &wrong, &control] {
+        assert_eq!(table.unaccounted, [Some(1)], "{name}: {table:?}");
+    }
+    refused_images(name, [&pre, &wrong, &control], "substitution/unaccounted", carried);
+    compare(&pre.0, &wrong.0)
+}
+
 fn unread_match(
     name: &str,
     source: &str,
@@ -145,11 +155,10 @@ fn enum_in_qualifier_arg() {
 /// `G<T>::X` reaches `n::S::X` through `using typename U::X`; the using
 /// declaration's own operand unit also rejects the wrong image.
 #[test]
-fn using_decl_dependent_base() {
-    let verdict = rejected(
+fn using_decl_dependent_base_refuses_after_wp4636() {
+    let verdict = dependent_base_refusal(
         "using_decl_dependent_base",
         r1!("using_decl_dependent_base"),
-        &proof_rename_rule(),
         &[Rows],
     );
     assert!(
@@ -237,14 +246,14 @@ fn rows_keep_their_order_image() {
 // ---- Step 5: re-check 2's bodies ----
 
 #[test]
-fn dependent_base() {
-    rejected("dependent_base", r2!("dependent_base"), &proof_rename_rule(), &[Slots, Rows]);
+fn dependent_base_refuses_after_wp4636() {
+    dependent_base_refusal("dependent_base", r2!("dependent_base"), &[Slots, Rows]);
 }
 
 #[test]
-fn dependent_base_template_member() {
+fn dependent_base_template_member_refuses_after_wp4636() {
     let source = r2!("dependent_base_template_member");
-    rejected("dependent_base_template_member", source, &proof_rename_rule(), &[Slots, Rows]);
+    dependent_base_refusal("dependent_base_template_member", source, &[Slots, Rows]);
 }
 
 #[test]
@@ -403,11 +412,24 @@ fn member_alias_of_class_template_refused_until_alias_units() {
     );
 }
 
+/// WP-4657 accounts for the member alias's enclosing class lookup.
 #[test]
 fn member_alias_dependent_outer_refused_until_alias_units() {
     let source = r2!("member_alias_dependent_outer");
-    let operands = Some("Tr<n::S>::<operands>");
-    refused("member_alias_dependent_outer", source, "substitution/unaccounted", &[Slots], operands);
+    let [pre, wrong, control] = images(source, &proof_rename_rule());
+    assert_unread_match(
+        "member_alias_dependent_outer",
+        [&pre, &wrong, &control],
+        SubstKind::Alias,
+        1,
+        1,
+        &[Slots],
+        &[
+            "Tr<n::S>::<operands>",
+            "bindings in the match of PP<type-parameter-0-0, void> for <n::S, void>",
+            "Tr<n::S>::R",
+        ],
+    );
 }
 
 /// Kiln WP-4456 supplies the missing row for the macro-written argument

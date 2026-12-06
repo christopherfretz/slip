@@ -1299,7 +1299,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &158u32.to_le_bytes(), "expected current image format 158");
+        assert_eq!(&img.bytes[..4], &165u32.to_le_bytes(), "expected current image format 165");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1308,14 +1308,14 @@ mod tests {
             super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
         };
 
-        // WP-4650 carries the selected partial's deduced arguments.
-        // WP-4651 keys inherited defaults by their written parameter.
+        // WP-4651 records fully bound definition-time defaults.
+        // WP-4655 records lexical scope for block using-directives.
         let good = parse_with_pcm(&pcm);
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // The previous Slip pin (`8b85e949b`) used format 156.
-        img.bytes[..4].copy_from_slice(&156u32.to_le_bytes());
+        // The previous Slip pin (`49fe159a6`) used format 158.
+        img.bytes[..4].copy_from_slice(&158u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);

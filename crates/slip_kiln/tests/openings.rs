@@ -814,3 +814,119 @@ fn standard_attribute_after_namespace_name_is_not_plain() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+/// WP-4671 accepts cut-and-paste positions. At the class's actual position
+/// the original opening is still legacy, so the member query cannot
+/// project the in-place rename that Slip plans.
+#[test]
+fn wp323_member_owner_in_place_is_outside_the_paste_query() {
+    use kiln_driver::{
+        MemberDeclaratorForm, RequalReason, RequalSession, respell_member_declarator_admissible,
+        respell_out_of_line_in_place,
+    };
+    use slip_kiln::kiln::ast::written_refs::RefRole;
+    use slip_kiln::kiln::ast::{NewNs, NsCounterfactual, NsRef};
+
+    let src = "using StringRef = int;
+namespace legacy { struct X { StringRef get(); }; }
+using namespace legacy;
+StringRef X::get() { return 7; }
+";
+    with_unit("member-in-place", &[("a.cpp", src.as_bytes())], "a.cpp", false, |unit| {
+        let ast = unit.ast();
+        let sm = unit.sm();
+        let pp = unit.pp_record().unwrap();
+        let [opening] = opening_ids(unit).try_into().unwrap();
+        let file = unit.main_file().unwrap();
+        let offset = u32::try_from(src.find("get() {").unwrap()).unwrap();
+        let (member, _) = ast
+            .written_refs
+            .iter()
+            .find(|(_, row)| {
+                row.role == RefRole::Redecl && sm.offset_of(row.range.lo) == Some((file, offset))
+            })
+            .unwrap();
+        let definition = ast.written_refs.declared(member).unwrap();
+        let owner = ast.decls.get(definition).ctx().unwrap();
+        let owner_at = ast.decl_extent(owner).unwrap().full.lo;
+        let name = ast.symbols().intern("mason");
+
+        let session = RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE);
+        assert_eq!(
+            respell_out_of_line_in_place(&session, member, &[opening], name),
+            Err(RequalReason::UnsupportedForm),
+        );
+
+        let destination = NsRef::New(0);
+        let cf = NsCounterfactual {
+            new_ns: &[NewNs { parent: NsRef::Real(ast.tu), name, inline: false }],
+            remove: &[(NsRef::Real(opening), owner)],
+            add: &[(destination, owner)],
+            ..NsCounterfactual::NONE
+        };
+        let places = [(owner, owner_at)];
+        assert_eq!(
+            RequalSession::with_placements(ast, sm, pp, &cf, &places).unwrap_err(),
+            RequalReason::NoEvidence,
+        );
+        let unplaced = RequalSession::new(ast, sm, pp, &cf);
+        assert_eq!(
+            respell_member_declarator_admissible(
+                &unplaced,
+                member,
+                0,
+                destination,
+                MemberDeclaratorForm::Unrooted,
+            )
+            .unwrap_err(),
+            RequalReason::NoEvidence,
+        );
+    });
+}
+
+/// A namespace projection can name the correct owner and still fail at the
+/// boundary between the return type and the newly rooted declarator.
+#[test]
+fn wp323_in_place_namespace_query_checks_the_root_boundary() {
+    use slip_kiln::kiln::ast::NsCounterfactual;
+    use slip_kiln::kiln::ast::written_refs::RefRole;
+    use slip_kiln::kiln::requal::{RequalReason, RequalSession, respell_out_of_line_in_place};
+
+    let src = "template<class T> struct Box { T n; };
+using Value = int;
+namespace legacy { namespace detail { Box<int> f(); Value g(); int h(); } }
+using namespace legacy;
+Box<int> detail::f() { return {7}; }
+Value detail::g() { return 7; }
+int detail::h() { return 7; }
+";
+    with_unit("namespace-root-boundary", &[("a.cpp", src.as_bytes())], "a.cpp", false, |unit| {
+        let ast = unit.ast();
+        let sm = unit.sm();
+        let pp = unit.pp_record().unwrap();
+        let [opening, _] = opening_ids(unit).try_into().unwrap();
+        let file = unit.main_file().unwrap();
+        let root = ast.symbols().intern("acme");
+        let session = RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE);
+        for (name, expected) in [
+            ("f() {", Err(RequalReason::QualifierGlues)),
+            ("g() {", Err(RequalReason::QualifierGlues)),
+            ("h() {", Ok(vec![root, ast.symbols().intern("detail")])),
+        ] {
+            let offset = u32::try_from(src.find(name).unwrap()).unwrap();
+            let (id, _) = ast
+                .written_refs
+                .iter()
+                .find(|(_, row)| {
+                    row.role == RefRole::Redecl
+                        && sm.offset_of(row.range.lo) == Some((file, offset))
+                })
+                .unwrap();
+            assert_eq!(
+                respell_out_of_line_in_place(&session, id, &[opening], root),
+                expected,
+                "{name}",
+            );
+        }
+    });
+}

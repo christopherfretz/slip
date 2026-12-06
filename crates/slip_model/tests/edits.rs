@@ -1264,6 +1264,7 @@ fn edits_reason_values() {
         (Reason::ShadowDeclined, 47, "shadow_declined"),
         (Reason::CommentInName, 48, "comment_in_name"),
         (Reason::DirectiveVisibilityUnknown, 49, "directive_visibility_unknown"),
+        (Reason::DeclaratorPlacementUnknown, 50, "declarator_placement_unknown"),
     ];
     for (reason, n, name) in all {
         assert_eq!(reason as u64, n, "{name}");
