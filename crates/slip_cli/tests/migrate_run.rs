@@ -1712,3 +1712,6 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
         .collect();
     assert_eq!(states, [(observer.as_str(), "not_parsed")], "{rep:?}");
 }
+
+#[path = "zz_review329r2.rs"]
+mod zz_review329r2;
