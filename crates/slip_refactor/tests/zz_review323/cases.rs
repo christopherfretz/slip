@@ -162,3 +162,17 @@ fn zz323_v_stayer_ns_function_template_id_return() {
 fn zz323_w_stayer_member_alias_return() {
     probe_owned("zz323_w", "namespace legacy { namespace vfs { struct X { int v = 7; }; struct Y { StringRef get(); }; } }\nusing namespace legacy;\nStringRef vfs::Y::get() { return vfs::X{}.v; }\nint main() { return vfs::Y{}.get() - 7 + stays(); }\n", "stay legacy::stays\nstay legacy::vfs::Y");
 }
+
+/// As v, with an unqualified use of a top-level mover so the plan adds a
+/// directive for the moved part (`using namespace ::acme;`).
+#[test]
+fn zz323_v2_stayer_ns_function_after_added_directive() {
+    probe_owned("zz323_v2", "template <class T> struct Box { T v; };
+namespace legacy { struct Z { int v = 0; }; namespace vfs { struct X { int v = 7; }; Box<int> f(); int g(); } }
+using namespace legacy;
+int z() { return Z{}.v; }
+Box<int> vfs::f() { return {vfs::X{}.v}; }
+StringRef vfs::g() { return 0; }
+int main() { return vfs::f().v - 7 + vfs::g() + z() + stays(); }
+", "stay legacy::stays\nstay legacy::vfs::f\nstay legacy::vfs::g");
+}

@@ -36,27 +36,3 @@ fn zz323_dump_flips() {
     dump("r_ttp_default_in_qualifier", src!("r_ttp_default_in_qualifier"));
 }
 
-/// Review-323: per-key accounts under `std::common_reference_t<T, T>`.
-#[test]
-fn zz323_common_ref_keys() {
-    let src = "#include <type_traits>\nusing T = void *const &;\nusing R = std::common_reference_t<T, T>;\n";
-    let _ = inspect_cpp(src, &RuleTable::empty(), &[], |ast| {
-        let refs = &ast.written_refs;
-        for (id, k) in refs.subst_keys() {
-            let name = ast.decls.get(k.template).name();
-            let text = name.as_ident().map_or_else(|| format!("{name:?}"), |s| ast.symbols().as_str(s).to_string());
-            if !["__match_cv_qualifiers", "__common_ref_impl", "__condres_cvref", "__copy_cv", "common_reference", "__common_ref"].iter().any(|n| text.contains(n)) {
-                continue;
-            }
-            let dels: Vec<String> = refs
-                .subst_delegations(id)
-                .iter()
-                .map(|d| format!("{:?}", refs.subst_delegation_key(*d).map(|t| (t, refs.subst_misses(t)))))
-                .collect();
-            eprintln!(
-                "ZZKEY {id:?} kind={:?} outcome={:?} template={text} misses={} rows={} delegations={dels:?}",
-                k.kind, k.outcome, refs.subst_misses(id), refs.subst_rows(id).len()
-            );
-        }
-    });
-}
