@@ -13185,6 +13185,12 @@ mod wp245_du1;
 #[path = "wp323_member_declarators/cases.rs"]
 mod wp323_member_declarators;
 
+#[path = "zz_review323r2/cases.rs"]
+mod zz_review323r2;
+
+#[path = "zz_review323/cases.rs"]
+mod zz_review323;
+
 /// WP-305 (U1): the fold-level `using namespace` decision and its fallbacks.
 #[path = "wp305_u1/cases.rs"]
 mod wp305_u1;
