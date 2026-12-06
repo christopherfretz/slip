@@ -2607,18 +2607,7 @@ fn wd4_readings_of_one_opening_share_its_close_brace_and_its_pins() {
 /// The fixtures whose run renders a refusal with `pin none`, each with the reason
 /// no stay set cures it (WD4's invariant). A `pin none` line absent from this
 /// table fails [`wd4_every_empty_pin_set_names_why_no_stay_cures_it`].
-const UNCURABLE: &[(&str, &str, &str)] = &[
-    (
-        "shape-s05-externc-udl",
-        "refuse(declarator_placement_unknown) a.cpp:14:16 pin none",
-        "The global C-linkage definition has no certified rooted declarator form.",
-    ),
-    (
-        "hazard-11-inline-anon-extern-c",
-        "refuse(declarator_placement_unknown) a.cpp:14:16 pin none",
-        "The global C-linkage definition has no certified rooted declarator form.",
-    ),
-];
+const UNCURABLE: &[(&str, &str, &str)] = &[];
 
 #[test]
 fn wd4_every_empty_pin_set_names_why_no_stay_cures_it() {
@@ -3610,7 +3599,7 @@ fn carried_to_wp_194_sf_e2_and_n_e1_record_today_s_behaviour() {
     for (i, oo) in o.iter().enumerate() {
         let lp = pin_loop(&format!("n-e1-decl-elsewhere-{i}"), &rule(), "", &files, Some(oo));
         // (WP-193 package K3: `include_split` at the root, was `contested` at 6:11.)
-        // WP-323 also refuses the uncertified rooted spelling of f's definition.
+        // WP-323 refuses the uncertified rooted spelling before the pin stays f.
         let r1 = BTreeSet::from([
             "refuse(include_split) a.cpp:6:1 pin legacy::f()".to_owned(),
             "refuse(declarator_placement_unknown) a.cpp:8:5 pin legacy::f()".to_owned(),

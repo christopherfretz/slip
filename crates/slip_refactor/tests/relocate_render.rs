@@ -13402,11 +13402,11 @@ fn rq_c1_clinkage_respelled_rooted() {
 /// 195-K c1b: the same C function is also declared by an owned opening that moves (one
 /// entity, two homes). Kiln WP-4215 records the moved unqualified redeclaration
 /// `inline int cf(int)` as a `redecl` row, which is class D (`spec/migrate.md` §11.3,
-/// WP-249 fix round 4). P0 proposes the dependency's `legacy::cf`. The new
-/// leading `::` would name a namespace that does not enclose the declarator.
-/// The writer now refuses that declarator at the plan (WP-323).
+/// WP-249 fix round 4). P0 proposes the dependency's `legacy::cf` for it, so the
+/// writer spells a qualified declarator-id that names a namespace not enclosing it;
+/// clang 19 rejects the image and the plan fails closed. Pinned: rejected, never kept.
 #[test]
-fn rq_c1b_clinkage_unqualified_redecl_refused() {
+fn rq_c1b_clinkage_unqualified_redecl_rejected() {
     let files = [
         ("dep/c.h", "namespace legacy { extern \"C\" int cf(int); }\n"),
         (
@@ -13421,20 +13421,21 @@ fn rq_c1b_clinkage_unqualified_redecl_refused() {
     // The dependency's declaration holds `g` (WP-234); the owned C declaration
     // moves. `cf(1)` finds the owned declaration (M) from a staying `g`: spelled
     // `::acme::cf`, the same C entity (clang 19: exit 0 either way). The moved
-    // `inline int cf(int)` is a `redecl` row (class D). Its proposed placement
-    // in `namespace acme` has no certificate for `inline int ::legacy::cf(int)`.
-    // `rq_unqualified_redecl_with_its_declaration_kept` is the keep control.
+    // `inline int cf(int)` is a `redecl` row (class D): P0, which reads no language
+    // linkage (RQ-3), proposes `legacy::cf`, and the writer emits `inline int
+    // ::legacy::cf(int)` inside `namespace acme`, ill-formed (acme does not enclose
+    // legacy). Every such edit of an unqualified declarator-id fails closed (§11.3);
+    // `rq_unqualified_redecl_with_its_declaration_kept` is the other side.
     let done = rq_case("rq_c1b", &files, &["m.cpp"]);
     let e = engine(&done);
-    assert!(!e.accepted && !e.edited, "{}", done.summary());
-    let lo = files[1].1.find("cf(int) {").unwrap();
-    assert_eq!(
-        e.refusals,
-        [format!("declarator_placement_unknown m.cpp+{lo}..{}", lo + 2)],
-        "{}",
-        done.summary(),
-    );
-    assert_eq!(case_exits(&done, &["m.cpp"]).0, Some(0));
+    assert!(e.accepted, "{:?}", e.refusals);
+    let m = engine_text(&done, "m.cpp");
+    assert!(m.contains("return cf(1);") || m.contains("return ::acme::cf(1);"), "{m}");
+    assert!(m.contains("inline int ::legacy::cf(int)"), "the redeclaration is not respelled:\n{m}");
+    assert!(!e.clang_ok, "rq_c1b: clang accepts the requalified declarator:\n{m}");
+    assert_ne!(e.verified, Some(true), "rq_c1b: verify accepts an image clang rejects");
+    let (pre, post) = case_exits(&done, &["m.cpp"]);
+    assert_eq!((pre, post), (Some(0), None), "rq_c1b: exits");
 }
 
 /// `spec/migrate.md` §11.3 (WP-249 fix round 4; re-check 3 probe

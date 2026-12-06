@@ -8,9 +8,7 @@ use std::path::Path;
 use slip_model::json::{self, Value};
 
 use crate::common::migrate_driver::{cases_for_package, migrate_fixtures_dir};
-use crate::wraps_driver::{
-    Variant, Views, observe, observe_terminal_refusal, observe_with_declare_failure, rule,
-};
+use crate::wraps_driver::{Variant, Views, observe, observe_with_declare_failure, rule};
 
 // Each row pins the planner rounds, image bytes, and available compiler and verifier outcomes.
 const EXPECTED: &str = include_str!("disk.tsv");
@@ -84,7 +82,7 @@ fn disk_policy(dir: &Path) -> String {
 fn disk_case(name: &str, dir: &Path, policy: &str) -> String {
     let pre = read_pre(&dir.join("pre"));
     let files: Vec<_> = pre.iter().map(|(name, source)| (name.as_str(), source.as_str())).collect();
-    let variant = Variant {
+    observe(&Variant {
         class: "M4-M1b",
         name,
         policy,
@@ -93,17 +91,7 @@ fn disk_case(name: &str, dir: &Path, policy: &str) -> String {
         include: &[],
         checks: &[],
         pre_ill_formed: false,
-    };
-    if name == "hazard-11-inline-anon-extern-c" {
-        // The global C-linkage definition has no certified rooted declarator form.
-        return observe_terminal_refusal(
-            &variant,
-            &rule(),
-            None,
-            "refuse(declarator_placement_unknown) a.cpp:14:16 pin none",
-        );
-    }
-    observe(&variant)
+    })
 }
 
 fn owner_variant<'a>(

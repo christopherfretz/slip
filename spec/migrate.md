@@ -3900,12 +3900,12 @@ Adding a leading `::` to a moving function or variable redeclaration or
 specialization target requires an exact-site placement certificate. A
 type specifier and the new qualifier can parse as one qualified name.
 A moving namespace declarator uses the path that WP-4645 certifies for
-the selected openings at their written
-positions. Without an applicable certificate, the spelling refuses
+the selected openings at their written positions. Without an applicable
+certificate, the spelling refuses
 `declarator_placement_unknown` (WP-323). WP-4671's member query
 accepts cut-and-paste placements. An in-place class rename or wrap
 needs WP-4688. Retained declarators still take their root from row 111.
-Clang and verify reject images where the result glues to the type.
+The glued retained declarator fixtures fail both Clang and verify.
 Kiln WP-4694 supplies the exact-site boundary check and WP-4697 supplies
 the retained namespace view under a split.
 
