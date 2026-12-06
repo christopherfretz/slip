@@ -1393,13 +1393,11 @@ fn destructor_spelling(w: &mut Walk<'_>, e: ExprId) -> Option<QualType> {
     if !templated_at(w, None) {
         return None;
     }
-    match w.ast.exprs.dtor_written_type(e) {
-        Some(q) => w.ast.types.has_written_exprs(q).then_some(q),
-        None => {
-            crate::operands::unkept_destructor_type(w);
-            None
-        }
-    }
+    let Some(q) = w.ast.exprs.dtor_written_type(e) else {
+        crate::operands::unkept_destructor_type(w);
+        return None;
+    };
+    w.ast.types.has_written_exprs(q).then_some(q)
 }
 
 /// Read a written destructor type in the full expression walk (rule 11).
