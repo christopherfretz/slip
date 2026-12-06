@@ -1001,6 +1001,59 @@ fn wp4721_qualified_destructor_companion_refuses_only_its_observer() {
 }
 
 #[test]
+fn wp4721_unqualified_destructor_companion_pins_its_holder() {
+    const SOURCE: &str = "namespace legacy {
+struct StringRef {};
+}
+namespace legacy::json {
+struct Value {
+    void* storage;
+    template<class T> T& as() { return *static_cast<T*>(storage); }
+    void destroy() { as<StringRef>().~StringRef(); }
+};
+}
+";
+    let root = test_root("wp4721-unqualified-destructor");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    let file = src.join("value.cpp");
+    fs::write(&file, SOURCE).unwrap();
+    let clang = oracle::oracle()
+        .compile()
+        .args(["-std=c++20", "-fsyntax-only"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(clang.status.success(), "{}", String::from_utf8_lossy(&clang.stderr));
+
+    let summary = run_migrate(&root, &src, &["value.cpp"], Some("stay legacy::StringRef\n"), None);
+    let [first, last] = rounds_of(&summary) else { panic!("expected a pin and replan") };
+    assert_eq!(get_str(first, "stop_reason"), Some("continue"));
+    assert_eq!(get_u64(first, "movers"), Some(1));
+    assert_eq!(get_u64(first, "pins_added"), Some(1));
+    assert_eq!(site_fields(first), site_fields_of(&[("spell_rejected", 1)], &[], 0, [1, 0, 0]));
+    let lo = SOURCE.find("~StringRef").unwrap();
+    let hi = lo + "~StringRef".len();
+    let pins = fs::read_to_string(root.join("store/pins-explain.1")).unwrap();
+    let site = format!(
+        "site\tsite_refused\tspell_rejected\t{}\t{lo}\t{hi}\tlegacy::json::Value\tpins=1\tobs=1\tmacro=false",
+        file.display()
+    );
+    assert!(pins.lines().any(|line| line == site), "{pins}");
+
+    // WP-4721 should let Value move without writing the Type companion on
+    // its own. At this pin both units stay, and the reducer can finish.
+    assert_eq!(get_str(last, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(last, "movers"), Some(0));
+    assert_eq!(get_u64(last, "stayers"), Some(2));
+    assert_eq!(
+        get_field(unit(&summary, "/value.cpp"), "final_map_failed"),
+        Some(&Value::Bool(false))
+    );
+    assert!(strs(&summary, "changed_files").is_empty());
+}
+
+#[test]
 fn an_observer_edited_only_through_a_header_is_still_edited() {
     let root = test_root("s2");
     let src = root.join("src");
