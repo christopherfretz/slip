@@ -1423,8 +1423,8 @@ fn s4_2_malformed_groups_are_rejected() {
         Group { digest: group_digest(&flagged), units: Some(flagged), ..good.clone() },
         |file, post| CompareError::UnitsNotAscending { class: Declared, file, post },
     );
-    // WP-155: bit 1 is the mark; bit 2 has no meaning.
-    let flags = vec![u(1, 1), Unit { flags: 8, ..u(2, 2) }];
+    // WP-318: the flag space ends at bit 3.
+    let flags = vec![u(1, 1), Unit { flags: 16, ..u(2, 2) }];
     check(
         Group { digest: group_digest(&flags), units: Some(flags), ..good.clone() },
         |file, post| CompareError::BadFlags { class: Declared, file, post },
