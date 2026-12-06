@@ -319,7 +319,7 @@ mod tests {
     /// The decision table of the module docs, one row per arm (WP-305 scope 2).
     #[test]
     fn u1_decide_table() {
-        use DirectiveAfter::{Keep, Pair, Retarget};
+        use DirectiveAfter::{Keep, Pair, RefuseVisibility, Retarget};
         let legacy = vec![b"legacy".to_vec()];
         let other = vec![b"legacy".to_vec(), b"sub".to_vec()];
         let stays = |x: &Digest| *x == k(9);
@@ -373,8 +373,14 @@ mod tests {
         s.has_more_before = true;
         assert_eq!(decide(&[s], false, &stays, &|_| (true, false)), Pair);
         assert_eq!(decide(&[s], false, &stays, &none_below), Retarget);
-        // A stayer in a nested namespace (never sampled) keeps the opening: pair.
-        assert_eq!(decide(&[seen(&legacy, &mv, &mv)], false, &stays, &|_| (false, true)), Pair);
+        // A corpus-wide nested stayer cannot prove this observer can see the opening.
+        let nested = |_: &[Vec<u8>]| (false, true);
+        assert_eq!(decide(&[seen(&legacy, &mv, &mv)], false, &stays, &nested), RefuseVisibility);
+        assert_eq!(decide(&[seen(&legacy, &mv, &both)], false, &stays, &nested), Pair);
+        // Reach alone cannot prove that the parent opening precedes this directive.
+        let mut s = seen(&legacy, &mv, &none);
+        s.nested_mover_without_prior_member = true;
+        assert_eq!(decide(&[s], false, &stays, &none_below), RefuseVisibility);
         // Reaches nothing: retarget when the sample shows movers only, else keep.
         assert_eq!(decide(&[seen(&legacy, &none, &mv)], false, &stays, &none_below), Retarget);
         assert_eq!(decide(&[seen(&legacy, &none, &both)], false, &stays, &none_below), Keep);

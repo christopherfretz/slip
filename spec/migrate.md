@@ -1006,10 +1006,13 @@ at the pattern site. `pattern_ord_routes` identifies the route that found
 each declaration. For every non-member function with a direct ordinary
 route in a namespace under `from`, the extract writes one pair of
 canonical namespace units, holder and candidate. A direct route has
-the same found declaration, no using-shadow and no using-directive path.
-A set can have one candidate. The producer's ADL flag permits additional
-candidates at instantiation and leaves these definition-time candidates
-in the set. ADL and directive routes keep their existing rules.
+the same found declaration and no using-directive path. When it finds a
+using-shadow, the candidate unit is the using-declaration Kiln records
+as introducing it (`Ast::shadow_using`, WP-319). A missing introducer
+refuses as `ordinary_lookup_unknown`. A set can have one candidate. The
+producer's ADL flag permits additional candidates at instantiation and
+leaves these definition-time candidates in the set. ADL and directive
+routes keep their existing rules.
 
 The payload uses `LookupHoldsFact` with class `h_dep`, a holder and exactly
 one `ord_ns` route per row. Rows are separate requirements, so every
