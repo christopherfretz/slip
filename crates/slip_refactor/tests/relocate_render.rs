@@ -13190,6 +13190,9 @@ mod wp245_du1;
 #[path = "wp323_member_declarators/cases.rs"]
 mod wp323_member_declarators;
 
+#[path = "wp329_split_segments/cases.rs"]
+mod wp329_split_segments;
+
 /// WP-305 (U1): the fold-level `using namespace` decision and its fallbacks.
 #[path = "wp305_u1/cases.rs"]
 mod wp305_u1;
