@@ -37,8 +37,9 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, RouteKind, WrittenRef, WrittenRefId};
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, resolve_ns_path};
 use slip_kiln::kiln::requal::{
-    MemberDeclaratorForm, RequalSession, respell_member_declarator_in_place,
-    respell_out_of_line_in_place,
+    MemberDeclaratorForm, RequalReason, RequalSession, respell_admissible,
+    respell_member_declarator_admissible, respell_member_declarator_in_place,
+    respell_namespace_declarator_admissible, respell_out_of_line_in_place,
 };
 use slip_kiln::kiln::source::Span;
 use slip_kiln::kiln::source::symbol::Symbol;
@@ -160,6 +161,8 @@ pub(super) struct Ask<'a> {
     pub(super) sites: &'a Sites<'a, 'a>,
     pub(super) world: &'a World<'a>,
     pub(super) requal: Option<&'a RequalSession<'a, 'static>>,
+    pub(super) retained: Option<Result<&'a RequalSession<'a, 'static>, &'a RequalReason>>,
+    pub(super) refuse_wrapped_retained: bool,
     /// The anchor row.
     pub(super) anchor: WrittenRefId,
     /// The terminal row that identifies the entity being declared.
@@ -195,7 +198,8 @@ pub(super) fn spell(
     let anchor = anchor_piece(ask, keys)?;
     only_tokens(ask, &components[..components.len() - 1], global, anchor.lo)?;
     let unqualified = components.len() == 1 && !global;
-    let needs_declarator_proof = side == Side::M && !global && function_or_variable_declarator(ask);
+    let needs_declarator_proof =
+        side == Side::M && !global && function_or_variable_declarator(ast, ask.terminal);
     let exact_spelling = |anchor: AnchorPiece| {
         if needs_declarator_proof && ast.written_refs.get(ask.anchor).role == RefRole::Nns {
             return in_place_member_path(ask, view, &components, anchor.lo)
@@ -241,6 +245,15 @@ pub(super) fn spell(
     if lead && needs_declarator_proof {
         return exact_spelling(anchor);
     }
+    if lead && !global {
+        if ask.refuse_wrapped_retained {
+            return Err(Reason::DeclaratorPlacementUnknown);
+        }
+        if let Some(retained) = ask.retained {
+            let session = retained.map_err(|_| Reason::DeclaratorPlacementUnknown)?;
+            return retained_declarator(ask, session, view, components.len() - 1, anchor);
+        }
+    }
     let rung_n = match (rung, lead && !global) {
         (Rung::Reroot, _) | (Rung::Written, false) => 1,
         (Rung::Written, true) | (Rung::Full, _) => 3,
@@ -250,12 +263,11 @@ pub(super) fn spell(
 
 /// Adding a leading `::` to these declarators requires exact-site proof.
 /// Their type specifier can fuse with the new qualifier.
-fn function_or_variable_declarator(ask: &Ask<'_>) -> bool {
-    let ast = ask.unit.ast();
+pub(super) fn function_or_variable_declarator(ast: &Ast, id: WrittenRefId) -> bool {
     let refs = &ast.written_refs;
-    let terminal = refs.get(ask.terminal);
+    let terminal = refs.get(id);
     if matches!(terminal.role, RefRole::Redecl | RefRole::SpecTarget) {
-        return refs.declared(ask.terminal).is_some_and(|definition| {
+        return refs.declared(id).is_some_and(|definition| {
             let kind = ast.decls.get(definition).kind();
             kind.is_function()
                 || matches!(
@@ -269,6 +281,55 @@ fn function_or_variable_declarator(ask: &Ask<'_>) -> bool {
         });
     }
     false
+}
+
+/// Writes the path returned by the exact-site query. For a member anchor
+/// the untouched suffix, including the member, lies outside this claim.
+fn retained_declarator(
+    ask: &Ask<'_>,
+    session: &RequalSession<'_, '_>,
+    view: DeclId,
+    replaced: usize,
+    anchor: AnchorPiece,
+) -> Result<Spelled, Reason> {
+    let refuse = Reason::DeclaratorPlacementUnknown;
+    let ast = ask.unit.ast();
+    let replaced = u8::try_from(replaced).map_err(|_| refuse)?;
+    let target = NsRef::Real(ast.primary_context(view));
+    let names = |prefix: Vec<Symbol>| {
+        prefix.iter().map(|s| s.as_str(ast.symbols()).as_bytes().to_vec()).collect()
+    };
+    if let Ok(prefix) = respell_admissible(session, ask.terminal, replaced, target, true) {
+        return Ok(spelled(true, names(prefix), anchor, 3));
+    }
+    let declaration = ast.written_refs.declared(ask.terminal).ok_or(refuse)?;
+    let member = ast.decls.get(declaration).ctx().is_some_and(|c| ast.decls.record(c).is_some());
+    let query = |form| {
+        if member {
+            respell_member_declarator_admissible(session, ask.terminal, replaced, target, form)
+        } else {
+            respell_namespace_declarator_admissible(session, ask.terminal, replaced, target, form)
+        }
+    };
+    let (file, lo, hi) = ask.site;
+    let sm = ask.unit.sm();
+    if let Ok(edit) = query(MemberDeclaratorForm::Unrooted)
+        && sm.offset_of(edit.declarator_id.lo) == Some((file, lo))
+        && sm.offset_of(edit.declarator_id.hi).is_some_and(|(f, end)| f == file && end >= hi)
+    {
+        return Ok(spelled(false, names(edit.namespace_prefix), anchor, 1));
+    }
+    if let Ok(edit) = query(MemberDeclaratorForm::ParenthesizedRooted)
+        && sm.offset_of(edit.declarator_id.lo) == Some((file, lo))
+        && sm.offset_of(edit.declarator_id.hi) == Some((file, hi))
+    {
+        let mut out = spelled(true, names(edit.namespace_prefix), anchor, 3);
+        let Some(Piece::Literal(leading)) = out.pieces.first_mut() else { return Err(refuse) };
+        leading.insert(0, b'(');
+        out.pieces.push(Piece::Literal(b")".to_vec()));
+        return Ok(out);
+    }
+    Err(refuse)
 }
 
 fn spelled(lead: bool, path: Vec<Vec<u8>>, anchor: AnchorPiece, rung: u8) -> Spelled {

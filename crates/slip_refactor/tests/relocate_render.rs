@@ -1556,6 +1556,8 @@ struct EngineRun {
     accepted: bool,
     /// The set's refusals, `<reason> <rel>+<lo>..<hi>`.
     refusals: Vec<String>,
+    /// Requalifier refusals that had no mover to pin.
+    pin_none: u64,
     /// Every observer's main compiles.
     clang_ok: bool,
     /// `Some(true)` when `slip verify` accepts the image (verify target only).
@@ -1652,12 +1654,12 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         }
     }
     let rq = |n: &str| img.counters.get(n).copied().unwrap_or(0);
+    let pin_none = rq("m4.rq.pin_none");
     let counts = format!(
-        "rung1={} rung3={} keep={} pin_none={}",
+        "rung1={} rung3={} keep={} pin_none={pin_none}",
         rq("m4.rq.edits.rung1"),
         rq("m4.rq.edits.rung3"),
         rq("m4.rq.keep"),
-        rq("m4.rq.pin_none")
     );
     let mut refusals = img.refusals.clone();
     for w in &mut refusals {
@@ -1670,6 +1672,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
             dir,
             accepted: false,
             refusals,
+            pin_none,
             clang_ok: false,
             verified: None,
             shared: None,
@@ -1706,6 +1709,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
             dir,
             accepted: true,
             refusals,
+            pin_none,
             clang_ok,
             verified: None,
             shared: None,
@@ -1825,6 +1829,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         dir,
         accepted: true,
         refusals,
+        pin_none,
         clang_ok,
         verified,
         shared: Some(shared),
@@ -13424,8 +13429,8 @@ fn rq_c1_clinkage_respelled_rooted() {
 /// entity, two homes). Kiln WP-4215 records the moved unqualified redeclaration
 /// `inline int cf(int)` as a `redecl` row, which is class D (`spec/migrate.md` §11.3,
 /// WP-249 fix round 4). P0 proposes the dependency's `legacy::cf` for it, so the
-/// writer spells a qualified declarator-id that names a namespace not enclosing it;
-/// clang 19 rejects the image and the plan fails closed. Pinned: rejected, never kept.
+/// candidate names a namespace that does not enclose the definition. The
+/// exact-site query cannot certify that candidate in the moved opening.
 #[test]
 fn rq_c1b_clinkage_unqualified_redecl_rejected() {
     let files = [
@@ -13439,24 +13444,14 @@ fn rq_c1b_clinkage_unqualified_redecl_rejected() {
              int main() { return legacy::g(); }\n",
         ),
     ];
-    // The dependency's declaration holds `g` (WP-234); the owned C declaration
-    // moves. `cf(1)` finds the owned declaration (M) from a staying `g`: spelled
-    // `::acme::cf`, the same C entity (clang 19: exit 0 either way). The moved
-    // `inline int cf(int)` is a `redecl` row (class D): P0, which reads no language
-    // linkage (RQ-3), proposes `legacy::cf`, and the writer emits `inline int
-    // ::legacy::cf(int)` inside `namespace acme`, ill-formed (acme does not enclose
-    // legacy). Every such edit of an unqualified declarator-id fails closed (§11.3);
-    // `rq_unqualified_redecl_with_its_declaration_kept` is the other side.
+    // WP-328 pins the mover instead of writing the old ill-formed
+    // `inline int ::legacy::cf(int)` in the renamed opening.
     let done = rq_case("rq_c1b", &files, &["m.cpp"]);
     let e = engine(&done);
-    assert!(e.accepted, "{:?}", e.refusals);
-    let m = engine_text(&done, "m.cpp");
-    assert!(m.contains("return cf(1);") || m.contains("return ::acme::cf(1);"), "{m}");
-    assert!(m.contains("inline int ::legacy::cf(int)"), "the redeclaration is not respelled:\n{m}");
-    assert!(!e.clang_ok, "rq_c1b: clang accepts the requalified declarator:\n{m}");
-    assert_ne!(e.verified, Some(true), "rq_c1b: verify accepts an image clang rejects");
-    let (pre, post) = case_exits(&done, &["m.cpp"]);
-    assert_eq!((pre, post), (Some(0), None), "rq_c1b: exits");
+    assert!(!e.accepted && !e.edited, "{}", done.summary());
+    assert_eq!(e.refusals, ["declarator_placement_unknown m.cpp+58..60"]);
+    assert_eq!(e.pin_none, 0, "{}", done.summary());
+    assert_eq!(case_exits(&done, &["m.cpp"]).0, Some(0));
 }
 
 /// `spec/migrate.md` §11.3 (WP-249 fix round 4; re-check 3 probe
