@@ -648,6 +648,13 @@ that holds its holder (for a declarator group's shared entry, each
 declaration's); one the translation unit holds, or a declaration no
 unit holds (a parameter of a function type), belongs to `<order>`.
 
+**A written destructor type** (WP-325, Kiln §18.4) has a `Type`
+entry at the tilde, separate from the selected destructor's `Member`
+or `Expr` entry. Its resolved type name is the operand unit's at site
+9, including scalar pseudo-destructor names and the resolved rows of
+a dependent destructor's specialisations. The type name can bind to
+an alias even when the selected destructor is unchanged.
+
 **A friend-form row** (WP-238, FD-1, design 232r §2.3 & §6.4). A resolved
 friend-form row (`FriendTarget::Decl`, not `DEPENDENT`) has already selected
 its target entity: it reads its written `qualifier` and template `args` into
@@ -3442,6 +3449,13 @@ partial specialisation when its canonical arguments contain a converted
 value (`spec/digest-kinds.md` §4.4 rule 12). The qualifier preserves the
 written expression and its binding. No baseline of scheme 4 is recorded,
 so WP-315 retains that scheme.
+
+WP-325 reads the destroyed type as written of a destructor call (Kiln
+WP-4668). The ordinary stream continues to compare the selected destructor.
+Rule 11 reads the type's expression operands, which Kiln records with
+written references on and off. The written type name's tilde `Type` row
+is compared at operand site 9. No baseline of scheme 4 is recorded, so
+WP-325 retains that scheme.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.

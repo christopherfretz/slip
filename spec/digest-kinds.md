@@ -1559,9 +1559,6 @@ The rest of profile mode:
      - a qualified pseudo-destructor whose qualifier Kiln did not keep
        (neither `expr_nns` nor `pseudo_dtor_first`):
        `spelling/pseudo-destructor-qualifier`;
-     - a destructor named by member access (`q->~X<..>()`): Kiln keeps
-       the destructor, not the name as written: `spelling/destructor-name`,
-       in the full walk and in rule 1's reading;
      - a friend whose written form Kiln does not carry (`Ast::friend_form(fd)`
        answers `FriendFormAnswer::NotCarried`, from a module image, Kiln
        `spec/ast.md` §23.5): `spelling/friend-name`. Otherwise
@@ -4900,7 +4897,7 @@ One element of `ColdExprData` `use_imm` (Kiln WP-3278, `expr.rs:1706`).
 | `union_field` | entity | in | ref |  |
 | `cast_written-unresolved-construct` | type | in | type? | on a `CXXUnresolvedConstructExpr`: the type as written, which instantiation and mangling use |
 | `cast_written-cast` | type | in | type? | on an explicit cast: the type as written, with the qualifiers and the reference the node's type drops. Partial ordering, the search for unexpanded packs and the normal form of a constraint read it. On a `CXXNewExpr` Kiln keeps the type as written before a placeholder or class template argument deduction when it holds expressions (`new C<f(1L)> auto(0)`, Kiln WP-3784): it is not written there (the row is absent, the deduced allocated type is written) and its names are site-9 entries under T4, as a placeholder variable's `written_decl_type` (WP-218) |
-| `dtor_written_type` | written | out | - | the destroyed type as written of a destructor `MemberExpr` (`p->~X<f(1L)>()`), recorded only when it holds a written expression (Kiln WP-3784, `kiln_ast/src/expr.rs:1578`): the destructor the member names is the fact; the expressions written in the name are read by no stream (parity with the old pin, where Kiln kept none) |
+| `dtor_written_type` | written | in | type? | the destroyed type as written of a destructor `MemberExpr` (`p->~X<f(1L)>()`, Kiln WP-3784/WP-4668). Rule 11 reads expression-bearing types in templated streams. Kiln keeps those types with written-reference recording on and off. The tilde `Type` entry carries the written type name to operand site 9, separate from the selected destructor in the expression stream. A missing written type in templated code with recording on fails closed in the operand unit (`spelling/destructor-name`) |
 | `compound_literal_written` | written | out | - | the type a compound literal wrote when its node's type is not it (Kiln WP-3589, `expr.rs:1559`): `(T[]){1, 2}`, whose node type is `T[2]`. The node's type is what code generation reads; reading the written type is `docs/wp/WP-156.md`'s (operand units) |
 | `offsetof_pattern-type` | type | in | type? | a value-dependent `OffsetOfExpr`: the operand type |
 | `offsetof_pattern-components` | name | in | enum OffsetofComponent* | its designator as written |

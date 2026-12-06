@@ -29,6 +29,9 @@ mod wp291_member_pointer;
 #[path = "verify/wp315_member_qualifier.rs"]
 mod wp315_member_qualifier;
 
+#[path = "verify/wp325_destructor.rs"]
+mod wp325_destructor;
+
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};

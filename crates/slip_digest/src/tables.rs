@@ -4268,7 +4268,7 @@ pub(crate) mod cold_expr_data {
         ("union_field", Decision::In),
         ("cast_written-unresolved-construct", Decision::In),
         ("cast_written-cast", Decision::In),
-        ("dtor_written_type", Decision::Out),
+        ("dtor_written_type", Decision::In),
         ("compound_literal_written", Decision::Out),
         ("offsetof_pattern-type", Decision::In),
         ("offsetof_pattern-components", Decision::In),

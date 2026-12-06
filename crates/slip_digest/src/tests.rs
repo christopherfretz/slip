@@ -812,3 +812,83 @@ fn wp140_a_view_unit_only_where_its_key_differs() {
     let (views, _) = view_units_of(&files, &[], &moved);
     assert!(views.is_empty(), "every file owned: one view");
 }
+
+/// Test only: edit one producer record in an otherwise identical AST.
+fn walk_hiding_record(
+    src: &str,
+    hide: impl FnOnce(&mut slip_kiln::kiln::ast::Ast, &slip_kiln::kiln::source::SourceManager),
+) -> Output {
+    use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+    let files = [("main.cpp", src)];
+    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+    parse_with_tables(&snippet, &Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        let bytes = slip_kiln::kiln::snap::to_bytes(p.ast);
+        let mut ast: slip_kiln::kiln::ast::Ast = slip_kiln::kiln::snap::from_bytes(&bytes).unwrap();
+        ast.written_refs = p.ast.written_refs.clone();
+        ast.decl_extents = p.ast.decl_extents.clone();
+        hide(&mut ast, p.sm);
+        let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+        let input =
+            Input { ast: &ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+        crate::digest(
+            &input,
+            &Options {
+                rules: &RuleTable::empty(),
+                read_only: crate::ReadOnly::NO_FILE,
+                existing: &[],
+                existing_local: &[],
+                existing_openings: &[],
+                detail: Detail::All,
+                names: true,
+                rule_use: false,
+                reach_net: false,
+                owned_lists: false,
+            },
+        )
+    })
+    .unwrap()
+}
+
+/// A removed producer record invalidates the affected operand unit. The
+/// remaining tilde Type entry alone cannot account for type operands.
+#[test]
+fn wp325_missing_written_destructor_type_refuses_its_operand_unit() {
+    use slip_kiln::kiln::ast::expr::ExprKind;
+    use slip_kiln::kiln::ast::written_refs::RefRole;
+
+    let src = "\
+struct Impl { ~Impl() {} };
+using Alias = Impl;
+template<class T> void release(Impl *p) { p->~Alias(); }
+template<class T> void control(Impl *p) { p->~Alias(); }
+";
+    let output = walk_hiding_record(src, |ast, sm| {
+        let refs = &ast.written_refs;
+        let (row, _) = refs
+            .iter()
+            .find(|(_, r)| {
+                r.role == RefRole::Member && sm.line_col(r.range.lo).is_some_and(|at| at.line == 3)
+            })
+            .expect("member call");
+        let at = refs.tilde(row).expect("tilde of destructor call");
+        assert!(refs.iter().any(|(r, row)| row.role == RefRole::Type && refs.tilde(r) == Some(at)));
+        let destructor = ast
+            .exprs
+            .cold
+            .dtor_written_type
+            .iter()
+            .map(|(id, _)| id)
+            .find(|&id| {
+                let e = ast.exprs.get(id);
+                e.kind() == ExprKind::MemberExpr && e.loc() == at
+            })
+            .expect("written destructor type");
+        assert!(ast.exprs.cold.dtor_written_type.remove(destructor).is_some());
+    });
+    let cause = Cause::Unaccounted("spelling/destructor-name");
+    let causes: Vec<_> = output.causes.iter().filter(|(_, c)| *c == cause).collect();
+    let release = key_of(&output, "template <class> void release(Impl *)::<operands>");
+    assert_eq!(causes, [&(release, cause)], "{:?}", output.names);
+}

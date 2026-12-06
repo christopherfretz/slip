@@ -927,8 +927,8 @@ fn cold(w: &Walk<'_>, e: ExprId, n: &Node, tail: Tail, out: &mut Vec<Item>) {
         let member = if tail == Tail::Member { DeclId::try_new(n.b) } else { None };
         crate::expr_core::decl_ref_extra(w, member, None, out);
     }
-    // A destructor named by member access (rule 11): Kiln keeps the
-    // destructor, not the name as written (`~X<..>`).
+    // A destructor named by member access (rule 11) can carry written
+    // expression operands in its destroyed type.
     if tail == Tail::Member
         && DeclId::try_new(n.b).is_some_and(|d| crate::own_spelling::is_destructor(w, d))
     {

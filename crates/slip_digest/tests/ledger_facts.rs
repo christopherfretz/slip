@@ -378,9 +378,10 @@ fn x2_destructor_template_id() {
 }
 
 /// Kiln §5.11 and §18.11.1. A resolved destructor's member row joins at
-/// its tilde. WP-4668 must also carry the written type of the member alias.
+/// its tilde. WP-4668 carries the member alias's binding separately.
 #[test]
-fn wp325_destructor_member_alias_lacks_the_written_type() {
+fn wp325_destructor_member_and_type_share_the_tilde() {
+    use slip_kiln::kiln::ast::decl::DeclKind;
     use slip_kiln::kiln::ast::written_refs::RefRole;
     use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 
@@ -396,6 +397,9 @@ template <class T> struct E {
 template <int N> struct X {};
 int f(int);
 template <class T> void g(T t, X<8> *q) { q->~X<sizeof(sizeof(f(t)))>(); }
+namespace helper { using Shadow = Impl; }
+using helper::Shadow;
+template <class T> void release(Impl *p) { p->~Shadow(); }
 ",
     )];
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++17" };
@@ -421,25 +425,50 @@ template <class T> void g(T t, X<8> *q) { q->~X<sizeof(sizeof(f(t)))>(); }
         for id in calls {
             let at = ast.exprs.get(id).loc();
             let decl = ast.exprs.decl(id);
-            let rows: Vec<_> = refs.iter().filter(|(id, _)| refs.tilde(*id) == Some(at)).collect();
-            if let [(_, row)] = rows.as_slice() {
-                assert_eq!(row.role, RefRole::Member);
-                assert_eq!(row.entity, Some(decl));
-                assert_eq!(row.found, None);
-                facts.push((
-                    p.sm.line_col(at).unwrap().line,
-                    p.sm.span_text(row.range).unwrap(),
-                    name(ast, row.entity),
-                    ast.exprs.dtor_written_type(id).is_some(),
-                ));
+            if ast.decls.get(decl).kind() != DeclKind::CXXDestructor {
+                continue;
             }
+            let rows: Vec<_> = refs.iter().filter(|(id, _)| refs.tilde(*id) == Some(at)).collect();
+            let [(member_id, member), (type_id, ty)] = rows.as_slice() else {
+                panic!("expected Member and Type rows at {:?}: {rows:?}", p.sm.line_col(at));
+            };
+            assert_eq!(member.role, RefRole::Member);
+            assert_eq!(member.entity, Some(decl));
+            assert_eq!(member.found, None);
+            assert_eq!(ty.role, RefRole::Type);
+            assert_eq!(ty.range, member.range);
+            assert_eq!(refs.mark_of(*member_id), refs.mark_of(*type_id));
+            let q = ast.exprs.dtor_written_type(id).expect("destroyed type as written");
+            facts.push((
+                p.sm.line_col(at).unwrap().line,
+                p.sm.span_text(member.range).unwrap(),
+                name(ast, member.entity),
+                name(ast, ty.entity),
+                ast.types.has_written_exprs(q),
+                ty.found.map(|d| ast.decls.get(d).kind()),
+            ));
         }
-        facts.sort_unstable();
+        facts.sort_unstable_by_key(|fact| fact.0);
         assert_eq!(
             facts,
             [
-                (5, "error_type", "CXXDestructor Impl::~Impl()".into(), false),
-                (9, "X", "CXXDestructor X<8>::~X()".into(), true),
+                (
+                    5,
+                    "error_type",
+                    "CXXDestructor Impl::~Impl()".into(),
+                    "TypeAlias E::error_type".into(),
+                    false,
+                    None
+                ),
+                (9, "X", "CXXDestructor X<8>::~X()".into(), "ClassTemplate X".into(), true, None),
+                (
+                    12,
+                    "Shadow",
+                    "CXXDestructor Impl::~Impl()".into(),
+                    "TypeAlias helper::Shadow".into(),
+                    false,
+                    Some(DeclKind::UsingShadow)
+                ),
             ],
         );
     })
@@ -703,3 +732,70 @@ struct C { friend constexpr int ::acme::g<>(C); private: int p = 1; };
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+/// A qualified base destructor on a derived receiver still has both
+/// tilde rows at WP-4668, but lacks the written type on its MemberExpr.
+#[test]
+fn wp325_qualified_base_destructor_lacks_the_written_type() {
+    use slip_kiln::kiln::ast::decl::DeclKind;
+    use slip_kiln::kiln::ast::written_refs::RefRole;
+    use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+    let files = [(
+        "main.cpp",
+        "\
+struct Base { ~Base() {} };
+struct Derived : Base { ~Derived() {} };
+template<class T> void mixed(Derived *p) { p->Base::~Base(); }
+template<class T> void derived(Derived *p) { p->Derived::~Derived(); }
+template<class T> void base(Base *p) { p->Base::~Base(); }
+template<class T> void plain(Base *p) { p->~Base(); }
+",
+    )];
+    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++17" };
+    parse_with_tables(&snippet, &Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        let ast = p.ast;
+        let refs = &ast.written_refs;
+        let options = slip_kiln::kiln::ast::dump::DumpOptions {
+            sources: Some(p.sm),
+            main_file: Some(p.main_file),
+            ..Default::default()
+        };
+        let mut facts = Vec::new();
+        slip_kiln::kiln::ast::dump::for_each_written_expr(ast, &options, |id, _| {
+            let expr = ast.exprs.get(id);
+            if expr.kind() != ExprKind::MemberExpr {
+                return;
+            }
+            let decl = ast.exprs.decl(id);
+            if ast.decls.get(decl).kind() != DeclKind::CXXDestructor {
+                return;
+            }
+            let at = expr.loc();
+            let rows: Vec<_> = refs.iter().filter(|(r, _)| refs.tilde(*r) == Some(at)).collect();
+            let [(_, member), (_, ty)] = rows.as_slice() else {
+                panic!("expected Member and Type rows at {:?}: {rows:?}", p.sm.line_col(at));
+            };
+            assert_eq!((member.role, ty.role), (RefRole::Member, RefRole::Type));
+            assert_eq!(member.entity, Some(decl));
+            assert_eq!(ty.range, member.range);
+            facts.push((
+                p.sm.line_col(at).unwrap().line,
+                name(ast, ty.entity),
+                ast.exprs.dtor_written_type(id).is_some(),
+            ));
+        });
+        facts.sort_unstable();
+        facts.dedup();
+        assert_eq!(
+            facts,
+            [
+                (3, "CXXRecord Base".into(), false),
+                (4, "CXXRecord Derived".into(), true),
+                (5, "CXXRecord Base".into(), true),
+                (6, "CXXRecord Base".into(), true),
+            ],
+        );
+    })
+    .unwrap();
+}

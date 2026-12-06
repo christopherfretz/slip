@@ -1544,6 +1544,14 @@ fn target<'w>(w: &'w mut Walk<'_>) -> &'w mut Vec<Op> {
     }
 }
 
+/// Refuse a missing written type in the operand unit, where a recording
+/// difference is allowed. With recording off, `<order>` already refuses.
+pub(crate) fn unkept_destructor_type(w: &mut Walk<'_>) {
+    if collecting(w) && w.ast.written_refs.is_on() {
+        target(w).push(Op::Unkept(crate::own_spelling::DESTRUCTOR_NAME));
+    }
+}
+
 /// The hook of `expr::write_node`: the holders of expression `e`, met in
 /// a unit's own stream.
 pub(crate) fn expr_node(w: &mut Walk<'_>, e: ExprId) {
@@ -1752,10 +1760,12 @@ fn holder_rows(w: &mut Walk<'_>, e: ExprId, ef: u8, sink: &mut Vec<Op>, depth: u
         reason = "qualifier/arg-only kinds kept separate from inert expression kinds"
     )]
     match n.kind() {
-        K::DeclRefExpr
-        | K::MemberExpr
-        | K::ConceptSpecializationExpr
-        | K::DependentScopeDeclRefExpr => {}
+        K::DeclRefExpr | K::ConceptSpecializationExpr | K::DependentScopeDeclRefExpr => {}
+        K::MemberExpr => {
+            if let Some(t) = x.dtor_written_type(e) {
+                scan(w, t, sink, depth);
+            }
+        }
         K::CStyleCastExpr
         | K::CXXFunctionalCastExpr
         | K::CXXStaticCastExpr
