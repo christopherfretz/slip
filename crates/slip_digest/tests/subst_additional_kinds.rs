@@ -1,4 +1,4 @@
-//! WP-313 reads the concrete `Alias`, `DefaultArg`, and `Satisfaction` keys.
+//! WP-313 reads committed `Alias`, `DefaultArg`, and `Satisfaction` keys.
 //! Each fixture pins Kiln's records independently of the digest and verdict.
 
 use std::collections::BTreeMap;
@@ -309,6 +309,60 @@ fn alias_compares_each_binding_once() {
         ],
     );
     assert_eq!(changes(&pre, &wrong), [(ALIAS_UNIT, "rows"), (ALIAS_UNIT, "slots")]);
+}
+
+/// WP-4658 records the settled selection even when the unused first argument
+/// is still dependent. The mapped digest compares the binding by alias key.
+#[test]
+fn settled_dependent_alias_compares_its_binding() {
+    const BODY: &str = "template<class T, class U> using R = typename U::X;
+        template<class T> struct Holder { R<T, NS::S> v; };";
+    let [pre, wrong, control] = mapped_binding(BODY);
+    for i in [&pre, &wrong, &control] {
+        assert_eq!(
+            i.facts,
+            [fact(SubstKind::Alias, None, 1, SubstOutcome::Substituted, &[RootTag::Type])]
+        );
+        assert_eq!(i.count("unkeyed.alias"), 0);
+        i.assert_read("alias", 1, 1, 0);
+    }
+    const UNIT: &str = "bindings in alias R<type-parameter-0-0, n::S>";
+    assert_verdict(
+        &pre,
+        &wrong,
+        VerdictKind::Mismatch,
+        &[
+            (FindingKind::Changed, "Holder::v"),
+            (FindingKind::DerivedChanged, UNIT),
+            (FindingKind::DerivedChanged, "R::<operands>"),
+        ],
+    );
+    assert_eq!(changes(&pre, &wrong), [(UNIT, "rows"), (UNIT, "slots")]);
+}
+
+/// Adding a lookup that still needs the first argument keeps the Alias mark.
+#[test]
+fn partially_dependent_alias_retains_unkeyed_refusal() {
+    const UNIT: &str = "<substitution unkeyed alias>";
+    let pattern = format!(
+        "{HEAD}template<class, class> struct Pair;
+            template<class T, class U> using R = Pair<typename U::X, typename T::Y>;
+            template<class T> struct Holder {{ R<T, NS::S>* v; }};"
+    );
+    let before =
+        image(&pattern.replace("NS", "n").replace("MEMBER", "X"), &RuleTable::empty(), false);
+    let after = image(&pattern.replace("NS", "m").replace("MEMBER", "X"), &rules().0, false);
+    for i in [&before, &after] {
+        assert_eq!(i.count("keys.alias"), 0);
+        assert_eq!(i.count("unkeyed.alias"), 1);
+        assert_eq!(named_causes(i), [(UNIT, Cause::Unaccounted("substitution/unkeyed"))]);
+    }
+    assert_verdict(
+        &before,
+        &after,
+        VerdictKind::Mismatch,
+        &[(FindingKind::DerivedIndeterminate, UNIT)],
+    );
 }
 
 #[test]
