@@ -18,7 +18,7 @@ mod wp222_oracle;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use slip_digest::{Cause, Detail, Options, ReadOnly, ReadOnlyFiles};
+use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
@@ -246,13 +246,7 @@ fn digest(tree: &Tree, main: &str, rules: &RuleTable) -> slip_digest::Output {
         .unwrap()
 }
 
-fn check_all_move(
-    name: &str,
-    c: &Case,
-    files: &[(&str, &str)],
-    observers: &[&str],
-    expected_causes: [&[(&str, Cause)]; 2],
-) {
+fn check_all_move(name: &str, c: &Case, files: &[(&str, &str)], observers: &[&str]) {
     let out = c.fold.as_ref().unwrap_or_else(|e| panic!("{name}: fold: {e}"));
     assert!(out.stay_set.entries.is_empty(), "{name}: stay set {:?}", out.stay_set.entries);
     for (f, fp) in &out.file_parts {
@@ -285,9 +279,7 @@ fn check_all_move(
         check_clang(post_t.root(), m, &format!("{name} post"));
         let a = digest(&pre_t, m, &RuleTable::empty());
         let b = digest(&post_t, m, &vr);
-        for (side, digest, expected) in
-            [("pre", &a, expected_causes[0]), ("post", &b, expected_causes[1])]
-        {
+        for (side, digest) in [("pre", &a), ("post", &b)] {
             let causes: Vec<_> = digest
                 .causes
                 .iter()
@@ -296,25 +288,16 @@ fn check_all_move(
                     (unit.1.as_str(), *cause)
                 })
                 .collect();
-            assert_eq!(causes, expected, "{name} {m} {side}");
+            assert!(causes.is_empty(), "{name} {m} {side}: {causes:?}");
         }
         assert_eq!(a.digests.tu, b.digests.tu, "{name} {m}: digest equality");
     }
 }
 
 fn all_move(name: &str, files: &[(&str, &str)], observers: &[&str]) {
-    all_move_with_causes(name, files, observers, [&[], &[]]);
-}
-
-fn all_move_with_causes(
-    name: &str,
-    files: &[(&str, &str)],
-    observers: &[&str],
-    expected_causes: [&[(&str, Cause)]; 2],
-) {
     let c = run(name, "legacy", "acme", files, observers, "");
     check_oracle(name, &c);
-    check_all_move(name, &c, files, observers, expected_causes);
+    check_all_move(name, &c, files, observers);
 }
 
 // ---------------------------------------------------------------------------
@@ -322,9 +305,9 @@ fn all_move_with_causes(
 
 #[test]
 fn wp222_oracle_p1_requires_clauses() {
-    // Kiln WP-4483 records the satisfaction keys. The instantiated hidden
-    // friend's operator== key has no account and still refuses.
-    all_move_with_causes(
+    // Kiln WP-4483 records the satisfaction keys. WP-4529 completes the
+    // instantiated non-template friend's trailing constraint account.
+    all_move(
         "o222_p1",
         &[(
             "t.cpp",
@@ -343,18 +326,6 @@ int use() { return f(legacy::a, 1) + f(legacy::b, 2.0) + f(legacy::c, 'x') + (le
 ",
         )],
         &["t.cpp"],
-        [
-            &[(
-                "bindings in the satisfaction of legacy::Q<int>::friend legacy::operator==\
-                 (const legacy::Q<int> &, const legacy::Q<int> &) requires Small<T><int>",
-                Cause::Unaccounted("substitution/unaccounted"),
-            )],
-            &[(
-                "bindings in the satisfaction of acme::Q<int>::friend acme::operator==\
-                 (const acme::Q<int> &, const acme::Q<int> &) requires Small<T><int>",
-                Cause::Unaccounted("substitution/unaccounted"),
-            )],
-        ],
     );
 }
 

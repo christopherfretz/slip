@@ -1014,7 +1014,7 @@ Al<acme::S> a;
 /// defined inside a class template, out-of-line member template, and member
 /// class / alias / var / fn templates) now emit per-specialisation `SpecRef`
 /// rows. Each wrong image still has a changed operand alongside any changed
-/// DefaultArg unit (WP-4481) or incomplete Alias account (WP-4479).
+/// `DefaultArg` unit (WP-4481) or incomplete Alias account (WP-4479).
 #[test]
 fn wp231_wp3919_member_templates_reject_changed_bindings() {
     let rename_x = rename_member_rule("n", "S", "h", "X");
