@@ -3308,15 +3308,13 @@ An unqualified declarator-id is class D like a qualified one (WP-249 fix
 round 4). Kiln WP-4215 records unqualified redeclarations as `redecl` rows
 (`void [f]() {}` after `void f();`). P0 reads such a row like any other
 (RQ-3). When its found declaration moves with it, P0 keeps it, and so the
-claim is `keep` (`rq_unqualified_redecl_with_its_declaration_kept`). When P0
-proposes a spelling, the `replace` writes a qualified declarator-id. That id
-names a namespace that does not enclose the declaration, which is
-ill-formed, so clang 19 rejects the image and the plan fails closed (J0,
-§11.4). An example is a moved `inline int cf(int)` that redeclares a
-dependency's `extern "C"` `legacy::cf`: the image is `inline int
-::legacy::cf(int)` inside `namespace acme`
-(`rq_c1b_clinkage_unqualified_redecl_rejected`). No unqualified `redecl`
-edit is ever accepted silently.
+claim is `keep` (`rq_unqualified_redecl_with_its_declaration_kept`). A
+proposed spelling that adds leading `::` to a moving function or variable
+requires the exact-site certificate in §11.5. A retained declaration
+still uses the row 111 spelling. Clang 19 and verify reject the image of
+a moved `inline int cf(int)` that redeclares a dependency's retained
+`extern "C"` `legacy::cf`. The image is `inline int ::legacy::cf(int)`
+inside `namespace acme` (`rq_c1b_clinkage_unqualified_redecl_rejected`).
 
 Each row is classed by the table on its own; a written name then takes one
 class (RQ-14), in this order: L when its anchor is L (nothing of it is
@@ -3898,6 +3896,23 @@ The returned path admits only the written declarator-id at that site.
 Verification still compares the applied image's bindings, including calls
 through ADL and qualifications through the old path.
 
+Adding a leading `::` to a moving function or variable redeclaration or
+specialization target requires an exact-site placement certificate. A
+type specifier and the new qualifier can parse as one qualified name.
+A moving namespace declarator uses the path that WP-4645 certifies for
+the selected openings at their written positions. Without an applicable
+certificate, the spelling refuses `declarator_placement_unknown`
+(WP-323). A member declarator whose class moves in a whole opening
+rename uses WP-4688's `respell_member_declarator_in_place`. Its
+unrooted certificate supplies the namespace path and the range before
+the class name. The renderer requires that range to match its claim
+prefix and preserves the class name, member name and return form.
+Wrapped and refused openings still lack an applicable projection in
+Slip. Retained declarators still take their root from row 111.
+The glued retained declarator fixtures fail both Clang and verify.
+Kiln WP-4694 supplies the exact-site boundary check and WP-4697 supplies
+the retained namespace view under a split.
+
 ### 11.8 Claims, votes and subjects
 
 One claim per claim site: refuse over replace over keep, pins unioned; two
@@ -3919,10 +3934,10 @@ SF-3).
 
 ### 11.9 Reasons and pins
 
-Reasons 40 to 49 (`spec/edits.md` §4.2): `route_unseen`, `found_split`,
+Reasons 40 to 50 (`spec/edits.md` §4.2): `route_unseen`, `found_split`,
 `view_split`, `tag_declares`, `spell_rejected`, `inline_view`,
 `unnamed_view`, `shadow_declined`, `comment_in_name`,
-`directive_visibility_unknown`.
+`directive_visibility_unknown`, `declarator_placement_unknown`.
 
 - **RQ-11** A refusal pins by 11.9 in order; `pin none` is reported with the verdict.
 

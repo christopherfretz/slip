@@ -152,6 +152,7 @@ fn kind_index(kind: SubstKind) -> usize {
         SubstKind::Satisfaction => 2,
         SubstKind::DefaultArg => 3,
         SubstKind::Alias => 4,
+        SubstKind::Deduction => 5,
     }
 }
 
