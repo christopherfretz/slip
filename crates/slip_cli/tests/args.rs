@@ -204,6 +204,7 @@ fn s8_4_worker_options() {
             findings: DEFAULT_FINDINGS,
             locate: DEFAULT_LOCATE,
             survey_from: None,
+            survey_cover_records: false,
             survey_to: None,
             migrate_basis: None,
             migrate_transform: None,
@@ -218,6 +219,7 @@ fn s8_4_worker_options() {
             findings: DEFAULT_FINDINGS,
             locate: DEFAULT_LOCATE,
             survey_from: None,
+            survey_cover_records: false,
             survey_to: None,
             migrate_basis: None,
             migrate_transform: None,
@@ -232,6 +234,7 @@ fn s8_4_worker_options() {
             findings: 3,
             locate: 0,
             survey_from: None,
+            survey_cover_records: false,
             survey_to: None,
             migrate_basis: None,
             migrate_transform: None,
@@ -246,6 +249,7 @@ fn s8_4_worker_options() {
             findings: 0,
             locate: 100,
             survey_from: None,
+            survey_cover_records: false,
             survey_to: None,
             migrate_basis: None,
             migrate_transform: None,
@@ -269,6 +273,23 @@ fn s8_4_worker_options() {
         usage_error(&["__worker", "--findings", "1", "--findings", "2"]).contains("more than once")
     );
     assert!(usage_error(&["__worker", "--findings", "x"]).contains("not a number"));
+}
+
+#[test]
+fn wp322_cover_records_option_belongs_to_survey_workers() {
+    assert!(parse(&["__worker", "--survey-cover-records"]).is_err());
+    let worker = parse(&[
+        "__worker",
+        "--survey-from",
+        "legacy",
+        "--survey-to",
+        "acme",
+        "--survey-cover-records",
+    ]);
+    assert!(matches!(
+        worker,
+        Ok(Invocation::Worker(WorkerArgs { survey_cover_records: true, .. }))
+    ));
 }
 
 // §8: a value is the next argument even when it starts with `-`; `--`

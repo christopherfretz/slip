@@ -4,6 +4,7 @@
 //! ```text
 //! MadeBy := tool:  digest   content digest of the image of the process that wrote the shard
 //!           files: digest   content id of the `Ownership` blob the map job carried
+//!           cover_records: optional digest of the pre-image record blob, absent if unrequested
 //! ```
 //!
 //! Written by the worker, in the same publish as section 40 (`facts`), from its own
@@ -39,18 +40,24 @@ impl Loc {
 
 /// Section 65's invariants: phase `map`, then `facts` present.
 pub(super) fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
-    s.made_by.as_ref()?;
+    let made_by = s.made_by.as_ref()?;
     if s.phase != Phase::Map {
         return Some((Loc::Section, "a made_by section in a shard whose phase is not map"));
     }
     if s.facts.is_none() {
         return Some((Loc::Section, "a made_by section in a shard with no facts section"));
     }
+    if made_by.cover_records.is_some() && (s.round != 0 || s.outcome.status != crate::Status::Ok) {
+        return Some((Loc::Section, "cover records require an ok round-0 map shard"));
+    }
     None
 }
 
 pub(super) fn encode(e: &mut Encoder, x: &MadeBy) {
     e.digest(&x.tool).digest(&x.files);
+    if let Some(records) = x.cover_records {
+        e.digest(&records);
+    }
 }
 
 /// File offsets of what an invariant can name.
@@ -71,17 +78,30 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(MadeBy, Offsets)> {
     let o = Offsets { section: d.offset() };
     let tool = d.digest()?;
     let files = d.digest()?;
-    Ok((MadeBy { tool, files }, o))
+    let cover_records = (d.remaining() != 0).then(|| d.digest()).transpose()?;
+    Ok((MadeBy { tool, files, cover_records }, o))
 }
 
 pub(super) fn render(x: &MadeBy) -> Value {
-    object(vec![("tool", json_digest(&x.tool)), ("files", json_digest(&x.files))])
+    let mut members = vec![("tool", json_digest(&x.tool)), ("files", json_digest(&x.files))];
+    if let Some(records) = x.cover_records {
+        members.push(("cover_records", json_digest(&records)));
+    }
+    object(members)
 }
 
 pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<MadeBy> {
-    let [tool, files] = read_record(v, at, ["tool", "files"])?;
+    let has_records = v.as_object().is_some_and(|members| members.len() == 3);
+    let (tool, files, cover_records) = if has_records {
+        let [tool, files, records] = read_record(v, at, ["tool", "files", "cover_records"])?;
+        (tool, files, Some(read_digest(records, &at.key("cover_records"))?))
+    } else {
+        let [tool, files] = read_record(v, at, ["tool", "files"])?;
+        (tool, files, None)
+    };
     Ok(MadeBy {
         tool: read_digest(tool, &at.key("tool"))?,
         files: read_digest(files, &at.key("files"))?,
+        cover_records,
     })
 }
