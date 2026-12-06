@@ -311,9 +311,9 @@ fn alias_ctad_sites_rejected_by_rows_since_kiln_wp4189() {
                 (DerivedChanged, ORDER_OPERANDS),
                 (DerivedChanged, "bindings in default argument 2 of H<int>::GA3 for <n::S>"),
             ],
-            "g1_return" | "g1_new" | "g1_functional_cast" | "g1_local"
-            | "g1_namespace" | "g1_static_member" | "g1_fn_template" | "g1_ttp"
-            | "g1_cxx17_extension" | "g1_macro_whole" | "g1_macro_name" => {
+            "g1_return" | "g1_new" | "g1_functional_cast" | "g1_local" | "g1_namespace"
+            | "g1_static_member" | "g1_fn_template" | "g1_ttp" | "g1_cxx17_extension"
+            | "g1_macro_whole" | "g1_macro_name" => {
                 &[(DerivedChanged, ORDER_OPERANDS), (DerivedChanged, GA3_DEFAULT)]
             }
             name => panic!("no Alias CTAD site pin for {name}"),
