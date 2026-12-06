@@ -159,7 +159,7 @@ pub(super) struct Ask<'a> {
     pub(super) requal: Option<&'a RequalSession<'a, 'static>>,
     /// The anchor row.
     pub(super) anchor: WrittenRefId,
-    /// The terminal row, beyond the anchor for a member declarator.
+    /// The terminal row that identifies the entity being declared.
     pub(super) terminal: WrittenRefId,
     /// Its claim site (the whole written name, R12).
     pub(super) site: Site,
@@ -192,17 +192,22 @@ pub(super) fn spell(
     let anchor = anchor_piece(ask, keys)?;
     only_tokens(ask, &components[..components.len() - 1], global, anchor.lo)?;
     let unqualified = components.len() == 1 && !global;
+    let needs_declarator_proof = !global && function_or_variable_declarator(ask);
+    let exact_path = || {
+        if side != Side::M {
+            return Err(Reason::DeclaratorPlacementUnknown);
+        }
+        in_place_path(ask, view).map_err(|reason| {
+            if needs_declarator_proof { Reason::DeclaratorPlacementUnknown } else { reason }
+        })
+    };
     let (lead, path): (bool, Vec<Vec<u8>>) = match rung {
         Rung::Reroot => reroot(ask, global)?,
         Rung::Written | Rung::Full => {
             let image = match image_path(ask, side, view) {
                 Ok(image) => image,
                 Err(Reason::SpellRejected) if side == Side::M => {
-                    if !global {
-                        require_member_placement(ask)?;
-                    }
-                    let path = in_place_path(ask, view)?;
-                    return Ok(spelled(true, path, anchor, 3));
+                    return Ok(spelled(true, exact_path()?, anchor, 3));
                 }
                 Err(reason) => return Err(reason),
             };
@@ -229,8 +234,8 @@ pub(super) fn spell(
             (lead, names[dropped..].to_vec())
         }
     };
-    if side == Side::M && lead && !global {
-        require_member_placement(ask)?;
+    if lead && needs_declarator_proof {
+        return Ok(spelled(true, exact_path()?, anchor, 3));
     }
     let rung_n = match (rung, lead && !global) {
         (Rung::Reroot, _) | (Rung::Written, false) => 1,
@@ -239,26 +244,27 @@ pub(super) fn spell(
     Ok(spelled(lead, path, anchor, rung_n))
 }
 
-/// Adding a leading `::` to this declarator requires the exact-site
-/// member query. WP-4671 represents a cut and paste, while this plan
-/// renames the owning opening or wraps a stayer in place.
-fn require_member_placement(ask: &Ask<'_>) -> Result<(), Reason> {
+/// Adding a leading `::` to these declarators requires exact-site proof.
+/// Their type specifier can fuse with the new qualifier.
+fn function_or_variable_declarator(ask: &Ask<'_>) -> bool {
     let ast = ask.unit.ast();
     let refs = &ast.written_refs;
     let terminal = refs.get(ask.terminal);
-    if matches!(terminal.role, RefRole::Redecl | RefRole::SpecTarget)
-        && refs
-            .declared(ask.terminal)
-            .filter(|&declaration| {
-                let kind = ast.decls.get(declaration).kind();
-                kind.is_function() || matches!(kind, DeclKind::FunctionTemplate | DeclKind::Var)
-            })
-            .and_then(|declaration| ast.decls.get(declaration).ctx())
-            .is_some_and(|owner| ast.decls.record(owner).is_some())
-    {
-        return Err(Reason::MemberDeclaratorPlacementUnknown);
+    if matches!(terminal.role, RefRole::Redecl | RefRole::SpecTarget) {
+        return refs.declared(ask.terminal).or(terminal.entity).is_some_and(|definition| {
+            let kind = ast.decls.get(definition).kind();
+            kind.is_function()
+                || matches!(
+                    kind,
+                    DeclKind::FunctionTemplate
+                        | DeclKind::Var
+                        | DeclKind::VarTemplate
+                        | DeclKind::VarTemplateSpecialization
+                        | DeclKind::VarTemplatePartialSpecialization
+                )
+        });
     }
-    Ok(())
+    false
 }
 
 fn spelled(lead: bool, path: Vec<Vec<u8>>, anchor: AnchorPiece, rung: u8) -> Spelled {

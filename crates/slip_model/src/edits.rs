@@ -224,9 +224,9 @@ pub enum Reason {
     /// A using-directive needs evidence about prior lexical openings of its
     /// nominated namespace, beyond the observer's direct-member sample (WP-319).
     DirectiveVisibilityUnknown = 49,
-    /// Adding a leading global qualifier to a moving class's member
-    /// declarator needs an exact-site in-place placement query (WP-323).
-    MemberDeclaratorPlacementUnknown = 50,
+    /// A new leading global qualifier on a function or variable declarator
+    /// lacks exact-site placement evidence (WP-323).
+    DeclaratorPlacementUnknown = 50,
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.

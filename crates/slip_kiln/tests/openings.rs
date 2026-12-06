@@ -868,3 +868,50 @@ StringRef X::get() { return 7; }
         );
     });
 }
+
+/// A namespace projection can name the correct owner and still fail at the
+/// boundary between the return type and the newly rooted declarator.
+#[test]
+fn wp323_in_place_namespace_query_checks_the_root_boundary() {
+    use slip_kiln::kiln::ast::NsCounterfactual;
+    use slip_kiln::kiln::ast::written_refs::RefRole;
+    use slip_kiln::kiln::requal::{RequalReason, RequalSession, respell_out_of_line_in_place};
+
+    let src = "template<class T> struct Box { T n; };
+using Value = int;
+namespace legacy { namespace detail { Box<int> f(); Value g(); int h(); } }
+using namespace legacy;
+Box<int> detail::f() { return {7}; }
+Value detail::g() { return 7; }
+int detail::h() { return 7; }
+";
+    with_unit("namespace-root-boundary", &[("a.cpp", src.as_bytes())], "a.cpp", false, |unit| {
+        let ast = unit.ast();
+        let sm = unit.sm();
+        let pp = unit.pp_record().unwrap();
+        let [opening, _] = opening_ids(unit).try_into().unwrap();
+        let file = unit.main_file().unwrap();
+        let root = ast.symbols().intern("acme");
+        let session = RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE);
+        for (name, expected) in [
+            ("f() {", Err(RequalReason::QualifierGlues)),
+            ("g() {", Err(RequalReason::QualifierGlues)),
+            ("h() {", Ok(vec![root, ast.symbols().intern("detail")])),
+        ] {
+            let offset = u32::try_from(src.find(name).unwrap()).unwrap();
+            let (id, _) = ast
+                .written_refs
+                .iter()
+                .find(|(_, row)| {
+                    row.role == RefRole::Redecl
+                        && sm.offset_of(row.range.lo) == Some((file, offset))
+                })
+                .unwrap();
+            assert_eq!(
+                respell_out_of_line_in_place(&session, id, &[opening], root),
+                expected,
+                "{name}",
+            );
+        }
+    });
+}

@@ -3898,13 +3898,15 @@ The returned path admits only the written declarator-id at that site.
 Verification still compares the applied image's bindings, including calls
 through ADL and qualifications through the old path.
 
-Adding a leading `::` to the out-of-line declarator of a moving class
-member requires an exact-site query. A return type and the new
-qualifier can otherwise be parsed as one qualified name. Kiln
-WP-4671 accepts cut-and-paste placements. A class that moves through
-an in-place namespace rename or wrap has a different placement.
-Until Kiln can certify it, this spelling refuses
-`member_declarator_placement_unknown` (WP-323).
+Adding a leading `::` to a function or variable redeclaration or
+specialization target requires an exact-site placement certificate on
+either side. A type specifier and the new qualifier can parse as one
+qualified name. On the moving side, a namespace declarator uses the
+path that WP-4645 certifies for the selected openings at their written
+positions. Without an applicable certificate, the spelling refuses
+`declarator_placement_unknown` (WP-323). WP-4671's member query
+accepts cut-and-paste placements. An in-place class rename or wrap
+needs WP-4688. A retained namespace under a split needs WP-4694.
 
 ### 11.8 Claims, votes and subjects
 
@@ -3930,7 +3932,7 @@ SF-3).
 Reasons 40 to 50 (`spec/edits.md` §4.2): `route_unseen`, `found_split`,
 `view_split`, `tag_declares`, `spell_rejected`, `inline_view`,
 `unnamed_view`, `shadow_declined`, `comment_in_name`,
-`directive_visibility_unknown`, `member_declarator_placement_unknown`.
+`directive_visibility_unknown`, `declarator_placement_unknown`.
 
 - **RQ-11** A refusal pins by 11.9 in order; `pin none` is reported with the verdict.
 
