@@ -1228,7 +1228,7 @@ mod tests {
         assert!(e.starts_with("cannot read "), "{e}");
     }
 
-    // WP-324: Kiln WP-4658 carries dependent alias withholding in snapshots.
+    // WP-4668 changes the C++ producer identity without a snapshot schema change.
     #[test]
     fn wp291_pch_snapshot_header() {
         let base = test_dir("pch-264");
@@ -1252,6 +1252,8 @@ mod tests {
         let header = &bytes[offset + marker.len()..];
         assert_eq!(&header[..4], &264u32.to_le_bytes());
         assert_eq!(&header[4..12], &0xf7a7_9cc3_39fd_ed8cu64.to_le_bytes());
+        let policy = b"destructor written types";
+        assert!(header.windows(policy.len()).any(|window| window == policy));
     }
 
     // spec/model.md §8.4 (WP-173 item 4): a module declaration image at the
@@ -1298,7 +1300,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &168u32.to_le_bytes(), "expected current image format 168");
+        assert_eq!(&img.bytes[..4], &169u32.to_le_bytes(), "expected current image format 169");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1307,13 +1309,13 @@ mod tests {
             super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
         };
 
-        // WP-4670 carries failed partial match evidence in native BMI images.
+        // WP-4668 carries the written destructor type and its tilde/type row.
         let good = parse_with_pcm(&pcm);
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // The preceding Kiln batch (`c6788b772`) used format 167.
-        img.bytes[..4].copy_from_slice(&167u32.to_le_bytes());
+        // Kiln batch 59k (`8ec2e6ed3`) used format 168.
+        img.bytes[..4].copy_from_slice(&168u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);
