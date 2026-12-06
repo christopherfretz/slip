@@ -19,16 +19,16 @@ use slip_model::migrate::{
     BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DefinedFact,
     DestinationExtension, DestinationFact, DestinationKind, DestinationPrefix, ExistingEntry,
     ExistingFact, FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING,
-    FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS,
-    FACT_KIND_PRIMARIES, FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow,
-    FileBasisPart, HoldClass, HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier,
-    MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OpeningRole, OwnershipFact, PinsPart,
-    Policy, PolicyEntry, PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap,
-    RootMoverSet, RootMovers, RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, UnitRef,
-    UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key,
-    consult_pin_key, consult_resident_key, consult_resident_local_key, consult_root_ext_key,
-    consult_stay_key, is_wildcard_target, local_unit_key, normalise_signature,
-    parse_namespace_path,
+    FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNERSHIP,
+    FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
+    FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass, HoldRoute, HoldRow,
+    LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
+    NamespaceOpening, OpeningRole, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind,
+    PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RootMoverSet, RootMovers, RouteKind,
+    StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit,
+    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
+    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
+    is_wildcard_target, local_unit_key, normalise_signature, parse_namespace_path,
 };
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::unit_ref::{self, Resolution};
@@ -1154,6 +1154,8 @@ fn fold_from_summary(
     let mut residents: BTreeMap<Digest, ExistingEntry> = BTreeMap::new();
     let mut local_residents: BTreeMap<(Digest, Vec<u8>), ExistingEntry> = BTreeMap::new();
     let mut all_lookup_holds: Vec<(Vec<u8>, HoldRow)> = Vec::new();
+    let mut ordinary_edges = BTreeMap::<Digest, BTreeSet<Digest>>::new();
+    let mut ordinary_seeds = BTreeMap::new();
     let mut touched_files: BTreeSet<Vec<u8>> = BTreeSet::new();
     // WP-193 FR2: the destination's namespaces (depth -> (inline, non-inline)) and the
     // least declaration at a prefix of `--to` that is not a namespace.
@@ -1575,6 +1577,31 @@ fn fold_from_summary(
                         all_lookup_holds.push((blob.file.clone(), hold_row));
                     }
                 }
+                FACT_KIND_ORDINARY_LOOKUP => {
+                    let fact =
+                        LookupHoldsFact::from_ordinary_lookup_bytes(&row.payload).map_err(|e| {
+                            FoldError::BadBlob {
+                                blob: blob_id,
+                                detail: format!("ordinary_lookup row: {e}"),
+                            }
+                        })?;
+                    for hold in fact.rows {
+                        let holder = hold.holder.expect("ordinary route has a holder");
+                        let found = hold.routes[0].found;
+                        match (holder, found) {
+                            (UnitRef::Keyed(a), UnitRef::Keyed(b)) if a != b => {
+                                ordinary_edges.entry(a).or_default().insert(b);
+                                ordinary_edges.entry(b).or_default().insert(a);
+                            }
+                            (UnitRef::Keyed(key), UnitRef::Pinned | UnitRef::Fixed)
+                            | (UnitRef::Pinned | UnitRef::Fixed, UnitRef::Keyed(key)) => {
+                                ordinary_seeds.entry(key).or_insert((blob.file.clone(), hold.site));
+                            }
+                            _ => {}
+                        }
+                        all_lookup_holds.push((blob.file.clone(), hold));
+                    }
+                }
                 FACT_KIND_DESTINATION => {
                     let fact = DestinationFact::from_bytes(&row.payload).map_err(|e| {
                         FoldError::BadBlob {
@@ -1895,6 +1922,15 @@ fn fold_from_summary(
         prov.entry((*key, StayReason::S6Pin)).or_insert_with(|| Prov::arm("pin"));
     }
 
+    for (key, at) in ordinary_seeds {
+        if stay_set.entry(key).or_default().insert(StayReason::S6Pin) {
+            prov.insert(
+                (key, StayReason::S6Pin),
+                Prov { at: Some(at), ..Prov::arm("ordinary_lookup") },
+            );
+        }
+    }
+
     // A pair annotated in any observer is physical in both directions.
     let edge_reason = |from, to, s7_arm| {
         if !physical_friends.is_empty() && physical_friends.contains(&unordered_link(from, to)) {
@@ -1935,6 +1971,17 @@ fn fold_from_summary(
                     if !stay_set.contains_key(&prim) {
                         let (reason, arm) = edge_reason(node, prim, "dependent_to_primary");
                         additions.push((prim, reason, Came::Edge(node, arm)));
+                    }
+                }
+            }
+            if let Some(neighbors) = ordinary_edges.get(&node) {
+                for &other in neighbors {
+                    if !stay_set.contains_key(&other) {
+                        additions.push((
+                            other,
+                            StayReason::S6Pin,
+                            Came::Edge(node, "ordinary_lookup"),
+                        ));
                     }
                 }
             }

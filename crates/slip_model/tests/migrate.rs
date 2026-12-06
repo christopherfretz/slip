@@ -15,15 +15,16 @@ use slip_model::migrate::{
     DefinedFact, DestinationDecl, DestinationExtension, DestinationFact, DestinationKind,
     DestinationOpening, DestinationPrefix, ExistingEntry, ExistingFact, FACT_BLOB_FORMAT,
     FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_LOOKUP_HOLDS,
-    FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES,
-    FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, Facts, FileBasisPart,
-    HoldClass, HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit,
-    MembersFact, MigrateRule, NamespaceOpening, OpeningRole, OwnershipEntry, OwnershipFact,
-    PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink, ReadInstance,
-    ReadingFact, ResidentsPart, RoleGap, RouteKind, StayEntry, StayReason, StaySetPart, StayerRun,
-    UnitRef, UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact, consult_block_key,
-    consult_file_ext_key, consult_pin_key, consult_resident_key, consult_resident_local_key,
-    consult_root_ext_key, consult_stay_key, local_unit_key, normalise_signature, policy_name,
+    FACT_KIND_MEMBERS, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS,
+    FACT_KIND_PRIMARIES, FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, Facts,
+    FileBasisPart, HoldClass, HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier,
+    MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OpeningRole, OwnershipEntry,
+    OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink,
+    ReadInstance, ReadingFact, ResidentsPart, RoleGap, RouteKind, StayEntry, StayReason,
+    StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact,
+    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
+    consult_resident_local_key, consult_root_ext_key, consult_stay_key, local_unit_key,
+    normalise_signature, policy_name,
 };
 use slip_model::unit_ref::{self, Resolution};
 use slip_model::wire::{Encoder, ErrorKind};
@@ -1399,6 +1400,40 @@ fn lookup_holds_round_trip_and_reader_guards() {
     let mut e = Encoder::new();
     e.uv(1).bytes(b"/src/a.h").count(1).uv(FACT_KIND_LOOKUP_HOLDS).bytes(bad_payload.as_bytes());
     assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+}
+
+#[test]
+fn ordinary_lookup_accepts_only_single_direct_dependent_routes() {
+    let direct = HoldRoute { found: UnitRef::Keyed(d(2)), kind: RouteKind::OrdNs };
+    let another = HoldRoute { found: UnitRef::Keyed(d(3)), kind: RouteKind::OrdNs };
+    let indirect = HoldRoute {
+        found: UnitRef::Keyed(d(2)),
+        kind: RouteKind::OrdUdir { directives: vec![UnitRef::Pinned] },
+    };
+    for (class, routes, accepted) in [
+        (HoldClass::HDep, vec![direct.clone()], true),
+        (HoldClass::HOp, vec![direct.clone()], false),
+        (HoldClass::HDep, vec![direct, another], false),
+        (HoldClass::HDep, vec![indirect], false),
+    ] {
+        let fact = LookupHoldsFact::from_rows(vec![HoldRow {
+            class,
+            site: 7,
+            holder: Some(UnitRef::Keyed(d(1))),
+            routes,
+        }])
+        .unwrap();
+        let row = fact.into_ordinary_lookup_row();
+        assert_eq!(row.kind, FACT_KIND_ORDINARY_LOOKUP);
+        let mut e = Encoder::new();
+        e.uv(1).bytes(b"/src/a.h").count(1).uv(row.kind).bytes(&row.payload);
+        let decoded = FactBlob::from_bytes(e.as_bytes());
+        if accepted {
+            assert_eq!(decoded.unwrap().row(row.kind), Some(row.payload.as_slice()));
+        } else {
+            assert_eq!(decoded.unwrap_err().kind, ErrorKind::Malformed);
+        }
+    }
 }
 
 /// WP-226 FR1 F3: total orders on `UnitRef`, `Option<UnitRef>`, `RouteKind`, `HoldRoute`,
