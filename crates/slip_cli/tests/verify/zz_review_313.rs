@@ -1119,3 +1119,168 @@ fn zz313_wrong_image_twins() {
     }
     assert!(bad.is_empty(), "WRONG IMAGES VERIFIED:\n{}", bad.join("\n"));
 }
+
+// ---------------------------------------------------------------------------
+// Review 313r2: NTTP types that depend on substitution in other constructs.
+// Frame of p11: n1::A moves to n2, so ADL for f(A) rebinds n1::f -> n2::f.
+// ---------------------------------------------------------------------------
+
+const R2_HEAD_PRE: &str = "struct Base0 {};\ntemplate <class T> T mk();\n\
+template <class U> struct Id { using type = U; };\n\
+template <unsigned long N> struct W { static constexpr int n = (int)N; };\n\
+namespace n1 { struct A : Base0 {}; struct D : Base0 {}; int f(Base0); }\n\
+namespace n2 { struct C : Base0 {}; int f(Base0); }\n";
+const R2_HEAD_POST: &str = "struct Base0 {};\ntemplate <class T> T mk();\n\
+template <class U> struct Id { using type = U; };\n\
+template <unsigned long N> struct W { static constexpr int n = (int)N; };\n\
+namespace n1 { struct D : Base0 {}; int f(Base0); }\n\
+namespace n2 { struct A : Base0 {}; struct C : Base0 {}; int f(Base0); }\n";
+
+macro_rules! r2 {
+    ($name:literal, $tmpl:literal, $pre_use:literal, $post_use:literal, $witness:literal, $wrong:literal) => {
+        Case {
+            name: $name,
+            dep: None,
+            pre: concat!(
+                "struct Base0 {};\ntemplate <class T> T mk();\n",
+                "template <class U> struct Id { using type = U; };\n",
+                "template <unsigned long N> struct W { static constexpr int n = (int)N; };\n",
+                "namespace n1 { struct A : Base0 {}; struct D : Base0 {}; int f(Base0); }\n",
+                "namespace n2 { struct C : Base0 {}; int f(Base0); }\n",
+                $tmpl,
+                $pre_use
+            ),
+            post: concat!(
+                "struct Base0 {};\ntemplate <class T> T mk();\n",
+                "template <class U> struct Id { using type = U; };\n",
+                "template <unsigned long N> struct W { static constexpr int n = (int)N; };\n",
+                "namespace n1 { struct D : Base0 {}; int f(Base0); }\n",
+                "namespace n2 { struct A : Base0 {}; struct C : Base0 {}; int f(Base0); }\n",
+                $tmpl,
+                $post_use
+            ),
+            rule: "relocate n1::A => n2 :: A",
+            proof: PLAIN_PROOF,
+            witness: $witness,
+            wrong: $wrong,
+        }
+    };
+}
+
+const R2: &[Case] = &[
+    r2!(
+        "r2v1-fn-template-nttp",
+        "template <class T, decltype(f(mk<T>())) N> constexpr int nt() { return sizeof(N); }\n",
+        "constexpr int a = nt<n1::A, 0>(); constexpr int d = nt<n1::D, 0>(); constexpr int c = nt<n2::C, 0>();\n",
+        "constexpr int a = nt<n2::A, 0>(); constexpr int d = nt<n1::D, 0>(); constexpr int c = nt<n2::C, 0>();\n",
+        "a",
+        true
+    ),
+    r2!(
+        "r2v2-var-template-nttp",
+        "template <class T, decltype(f(mk<T>())) N> constexpr int vt = sizeof(N);\n",
+        "constexpr int a = vt<n1::A, 0>; constexpr int d = vt<n1::D, 0>; constexpr int c = vt<n2::C, 0>;\n",
+        "constexpr int a = vt<n2::A, 0>; constexpr int d = vt<n1::D, 0>; constexpr int c = vt<n2::C, 0>;\n",
+        "a",
+        true
+    ),
+    r2!(
+        "r2v3-alias-template-nttp",
+        "template <class T, decltype(f(mk<T>())) N> using AT = W<sizeof(N)>;\n",
+        "AT<n1::A, 0> a; AT<n1::D, 0> d; AT<n2::C, 0> c;\n",
+        "AT<n2::A, 0> a; AT<n1::D, 0> d; AT<n2::C, 0> c;\n",
+        "a.n",
+        true
+    ),
+    r2!(
+        "r2v4-pointer-nttp",
+        "template <class T, decltype(f(mk<T>())) *P> struct PT { static constexpr int n = sizeof(*P); };\n",
+        "PT<n1::A, nullptr> a; PT<n1::D, nullptr> d; PT<n2::C, nullptr> c;\n",
+        "PT<n2::A, nullptr> a; PT<n1::D, nullptr> d; PT<n2::C, nullptr> c;\n",
+        "a.n",
+        true
+    ),
+    r2!(
+        "r2v5-trait-member-nttp",
+        "template <class T, typename Id<decltype(f(mk<T>()))>::type N> struct TT { static constexpr int n = sizeof(N); };\n",
+        "TT<n1::A, 0> a; TT<n1::D, 0> d; TT<n2::C, 0> c;\n",
+        "TT<n2::A, 0> a; TT<n1::D, 0> d; TT<n2::C, 0> c;\n",
+        "a.n",
+        true
+    ),
+    r2!(
+        "r2v6-member-template-nttp",
+        "template <class T> struct O { template <decltype(f(mk<T>())) N> struct I { static constexpr int n = sizeof(N); }; };\n",
+        "O<n1::A>::I<0> a; O<n1::D>::I<0> d; O<n2::C>::I<0> c;\n",
+        "O<n2::A>::I<0> a; O<n1::D>::I<0> d; O<n2::C>::I<0> c;\n",
+        "a.n",
+        true
+    ),
+    r2!(
+        "r2v7-defaulted-nttp",
+        "template <class T, decltype(f(mk<T>())) N = 0> struct ND { static constexpr int n = sizeof(N); };\n",
+        "ND<n1::A> a; ND<n1::D> d; ND<n2::C> c;\n",
+        "ND<n2::A> a; ND<n1::D> d; ND<n2::C> c;\n",
+        "a.n",
+        true
+    ),
+    r2!(
+        "r2v8-pack-nttp",
+        "template <class T, decltype(f(mk<T>()))... Ns> struct NP { static constexpr int n = (0 + ... + sizeof(Ns)); };\n",
+        "NP<n1::A, 0> a; NP<n1::D, 0> d; NP<n2::C, 0> c;\n",
+        "NP<n2::A, 0> a; NP<n1::D, 0> d; NP<n2::C, 0> c;\n",
+        "a.n",
+        true
+    ),
+    r2!(
+        "r2v9-fn-deduced-from-arg",
+        "template <class T, decltype(f(mk<T>())) N> constexpr int dd(T, W<N>) { return sizeof(N); }\n",
+        "constexpr int a = dd(n1::A{}, W<0>{}); constexpr int d = dd(n1::D{}, W<0>{}); constexpr int c = dd(n2::C{}, W<0>{});\n",
+        "constexpr int a = dd(n2::A{}, W<0>{}); constexpr int d = dd(n1::D{}, W<0>{}); constexpr int c = dd(n2::C{}, W<0>{});\n",
+        "a",
+        true
+    ),
+    // Controls: the NTTP type's call binds the same function before and after.
+    r2!(
+        "r2c1-qualified-call-no-rebind",
+        "template <class T, decltype(n2::f(mk<T>())) N> struct QT { static constexpr int n = sizeof(N); };\n",
+        "QT<n1::A, 0> a; QT<n1::D, 0> d; QT<n2::C, 0> c;\n",
+        "QT<n2::A, 0> a; QT<n1::D, 0> d; QT<n2::C, 0> c;\n",
+        "a.n",
+        false
+    ),
+    r2!(
+        "r2c2-nondependent-nttp-type",
+        "template <class T, decltype(f(mk<n1::D>())) N> struct DT { static constexpr int n = sizeof(N); };\n",
+        "DT<n1::A, 0> a; DT<n1::D, 0> d; DT<n2::C, 0> c;\n",
+        "DT<n2::A, 0> a; DT<n1::D, 0> d; DT<n2::C, 0> c;\n",
+        "a.n",
+        false
+    ),
+];
+
+#[test]
+fn zz313r2_nttp_variants() {
+    let _ = (R2_HEAD_PRE, R2_HEAD_POST);
+    let only = std::env::var("ZZ313_ONLY").ok();
+    let mut lines = Vec::new();
+    for case in R2 {
+        if only.as_deref().is_some_and(|o| !case.name.starts_with(o)) {
+            continue;
+        }
+        lines.push((case, run_case(case)));
+    }
+    let mut bad = Vec::new();
+    for (case, line) in &lines {
+        if case.wrong && line.contains(" verdict=verified ") {
+            bad.push(line.clone());
+        }
+        if !line.contains("proved=true") {
+            bad.push(format!("UNPROVED {line}"));
+        }
+    }
+    for (_, line) in &lines {
+        println!("{line}");
+    }
+    assert!(bad.is_empty(), "R2 FAILURES:\n{}", bad.join("\n"));
+}
