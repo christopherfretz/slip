@@ -93,10 +93,10 @@ fn wp306_overloaded_operator_declarator_follows_selected_route_through_directive
     }
 }
 
-/// A declared-only stayer in a nested namespace leaves the first directive's
-/// old view unproved (WP-319). The engine refuses before writing the operator.
+/// With both directives owned and a declared-only old view, the engine
+/// reroots the operator. Verify conservatively rejects the directive bindings.
 #[test]
-fn wp306_owned_directives_with_unproved_old_view_refuse_placement() {
+fn wp306_owned_directives_with_old_view_refuse_verification() {
     let source = format!(
         "namespace legacy::detail {{ int stays(); }}\n{INDIRECT_OPERATOR_DECLARATIONS}\
          {LOOKUP_DIRECTIVES}{INDIRECT_OPERATOR_BODY}"
@@ -104,15 +104,29 @@ fn wp306_owned_directives_with_unproved_old_view_refuse_placement() {
     let tag = "wp306_owned_directives";
     let done = rq_case(tag, &[("m.cpp", &source)], &["m.cpp"]);
     let e = engine(&done);
-    assert!(!e.accepted && !e.edited, "{}", done.summary());
-    let lo = source.find("using namespace legacy;").unwrap();
-    let hi = lo + "using".len();
-    assert_eq!(e.refusals, [format!("directive_visibility_unknown m.cpp+{lo}..{hi}")]);
-    let root = done.fx.tree.root();
-    assert_eq!(
-        clang_image_exit(&root.join("zz_epre"), &root.join("old-view-objects"), &one("m.cpp")),
-        Some(0)
-    );
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    let image = engine_text(&done, "m.cpp");
+    assert!(image.contains("::acme::detail::operator+="), "{image}");
+    assert!(image.contains(LOOKUP_DIRECTIVES), "{image}");
+    assert_eq!(rq_same_exit(tag, &done, &["m.cpp"]), Some(0));
+    if verify_target() {
+        let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref());
+        let Some((verify_cli::Outcome::Rejected(rejection), _)) = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(
+            rejection.lines,
+            [
+                "finding added 1 <using_directive legacy (the part the rule moves)>",
+                "finding added 1 <using_directive legacy::detail (the part the rule moves)>",
+                "finding removed 1 <using_directive legacy::detail>",
+                "finding removed 1 <using_directive legacy>",
+                "observers mismatch=1",
+                "verdict not_verified",
+            ],
+            "{rejection:?}"
+        );
+    }
 }
 
 /// Optional.cpp's explicitly qualified operator declarator reroots.

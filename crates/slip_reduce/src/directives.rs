@@ -16,8 +16,8 @@
 //!   movers' view exists there in the image). A stayer's view before it is
 //!   `before_unkeyed`, a stayer in `before_sample`, or, where the sample does not
 //!   tell (`has_more_before`), any stayer declared directly in the nominated
-//!   namespace (the stay set). A nested stayer is not a witness that this observer
-//!   reaches a prior opening. A directive that
+//!   namespace (the stay set). An observer's earlier nested member can also
+//!   witness the old view if it stays. A directive that
 //!   reaches nothing is retargeted under the same rules: kept, it could name a
 //!   namespace the image no longer declares.
 //! - `pair` when some reached unit moves and a stayer is reached or has a view
@@ -28,7 +28,9 @@
 //! - `refuse_visibility` for a namespace-scope directive that reaches movers only
 //!   and lacks independent evidence of a prior stayer view, when a pair would rely
 //!   on a corpus-wide nested stayer or the observer reaches a nested mover but has
-//!   no prior direct member recorded. The reached moving keys are the refusal pins.
+//!   no prior direct member recorded. The nested sample is capped independently;
+//!   a truncated sample without a stayer cannot establish the old view.
+//!   The reached moving keys are the refusal pins.
 //! - A reached or sampled key the fold does not know counts as a stayer.
 //! - `keep` otherwise, and whenever observers disagree on the nominated namespace, or
 //!   the destination already holds entities (a resident could be found through the
@@ -54,6 +56,9 @@ struct Seen {
     has_more_before: bool,
     reached_unkeyed: bool,
     before_unkeyed: bool,
+    before_nested_sample: Vec<Digest>,
+    has_more_before_nested: bool,
+    before_nested_unkeyed: bool,
     block: bool,
 }
 
@@ -98,6 +103,9 @@ pub fn decide(
     let mut before_unkeyed = false;
     let mut view = true;
     let mut sample_stay = false;
+    let mut nested_stayer_seen = false;
+    let mut prior_stayer_in_all = true;
+    let mut missing_nested_view = false;
     let (direct, nested) = ns_stays(first.nominated);
     for s in seen {
         for k in s.reached {
@@ -111,21 +119,28 @@ pub fn decide(
         before_unkeyed |= s.before_unkeyed;
         // The movers' view: some member declared before the directive moves.
         view &= s.before_sample.iter().any(|k| !stays(k));
-        sample_stay |= s.before_sample.iter().any(stays) || (s.has_more_before && direct);
+        let sampled_direct_stayer = s.before_sample.iter().any(stays);
+        sample_stay |= sampled_direct_stayer || (s.has_more_before && direct);
+        let nested_stayer = s.before_nested_unkeyed || s.before_nested_sample.iter().any(stays);
+        let prior_stayer = s.before_unkeyed || sampled_direct_stayer || nested_stayer;
+        nested_stayer_seen |= nested_stayer;
+        prior_stayer_in_all &= prior_stayer;
+        missing_nested_view |=
+            !prior_stayer && (s.nested_mover_without_prior_member || s.has_more_before_nested);
     }
     let block = seen.iter().any(|s| s.block);
     let stayer_seen = stay || before_unkeyed || sample_stay;
     if moves
         && !block
         && !stayer_seen
-        && ((view && nested) || (!view && seen.iter().any(|s| s.nested_mover_without_prior_member)))
+        && ((view && nested && !prior_stayer_in_all) || (!view && missing_nested_view))
     {
         return DirectiveAfter::RefuseVisibility;
     }
     if !view {
         return DirectiveAfter::Keep;
     }
-    match (moves, stayer_seen || nested) {
+    match (moves, stayer_seen || nested_stayer_seen || nested) {
         // A pair adds a statement to a block, which verify reads as a changed body.
         (true, true) if block => DirectiveAfter::Keep,
         (true, true) => DirectiveAfter::Pair,
@@ -145,6 +160,9 @@ pub struct SeenDirective<'a> {
     pub has_more_before: bool,
     pub reached_unkeyed: bool,
     pub before_unkeyed: bool,
+    pub before_nested_sample: &'a [Digest],
+    pub has_more_before_nested: bool,
+    pub before_nested_unkeyed: bool,
     /// The directive is at block scope.
     pub block: bool,
     /// This observer reaches a moving unit below the nominee, with no direct
@@ -187,6 +205,9 @@ impl FoldRule for U1Directives {
                 has_more_before: e.has_more_before,
                 reached_unkeyed: e.reached_unkeyed,
                 before_unkeyed: e.before_unkeyed,
+                before_nested_sample: e.before_nested_sample,
+                has_more_before_nested: e.has_more_before_nested,
+                before_nested_unkeyed: e.before_nested_unkeyed,
                 block: matches!(e.scope, DirectiveScope::Block { .. }),
             });
         }
@@ -247,6 +268,9 @@ impl FoldRule for U1Directives {
                     has_more_before: s.has_more_before,
                     reached_unkeyed: s.reached_unkeyed,
                     before_unkeyed: s.before_unkeyed,
+                    before_nested_sample: &s.before_nested_sample,
+                    has_more_before_nested: s.has_more_before_nested,
+                    before_nested_unkeyed: s.before_nested_unkeyed,
                     block: s.block,
                     nested_mover_without_prior_member: s.before_sample.is_empty()
                         && !s.before_unkeyed
@@ -311,9 +335,36 @@ mod tests {
             has_more_before: false,
             reached_unkeyed: false,
             before_unkeyed: false,
+            before_nested_sample: &[],
+            has_more_before_nested: false,
+            before_nested_unkeyed: false,
             block: false,
             nested_mover_without_prior_member: false,
         }
+    }
+
+    #[test]
+    fn wp320_nested_prior_view_is_observer_local() {
+        use DirectiveAfter::{Keep, Pair, RefuseVisibility};
+
+        let legacy = vec![b"legacy".to_vec()];
+        let movers = [k(1)];
+        let prior_stayers = [k(9)];
+        let stays = |key: &Digest| *key == k(9);
+        let nested = |_: &[Vec<u8>]| (false, true);
+        let missing = seen(&legacy, &movers, &movers);
+        let mut known = missing;
+        known.before_nested_sample = &prior_stayers;
+        assert_eq!(decide(&[known], false, &stays, &nested), Pair);
+        assert_eq!(decide(&[known, missing], false, &stays, &nested), RefuseVisibility);
+
+        let mut truncated = seen(&legacy, &movers, &[]);
+        let first_eight = [k(1), k(2), k(3), k(4), k(5), k(6), k(7), k(8)];
+        truncated.before_nested_sample = &first_eight;
+        truncated.has_more_before_nested = true;
+        assert_eq!(decide(&[truncated], false, &stays, &nested), RefuseVisibility);
+        truncated.before_nested_unkeyed = true;
+        assert_eq!(decide(&[truncated], false, &stays, &nested), Keep);
     }
 
     /// The decision table of the module docs, one row per arm (WP-305 scope 2).

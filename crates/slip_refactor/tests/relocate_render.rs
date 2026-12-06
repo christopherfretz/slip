@@ -15431,6 +15431,133 @@ static_assert(mover() == 7);
     wp319_assert_directive_visibility_refused(&done, source);
 }
 
+/// WP-319 review: the observer's own earlier nested stayer opens `legacy`
+/// even though its directive only finds a unit that moves.
+#[test]
+fn wp320_directive_uses_an_earlier_nested_stayer_in_its_observer() {
+    let source = "namespace legacy::sys { int stays(); }
+namespace legacy::sys2 { constexpr int mover() { return 7; } }
+using namespace legacy;
+static_assert(sys2::mover() == 7);
+int main() { return sys2::mover() == 7 ? 0 : 1; }
+";
+    let done = converge(
+        "wp320_earlier_nested_stayer",
+        &[("use.cpp", source)],
+        &one("use.cpp"),
+        "stay legacy::sys::stays",
+    );
+    assert!(done.stays("legacy::sys::stays"), "{}", done.summary());
+    assert!(!done.stays("legacy::sys2::mover()"), "{}", done.summary());
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    let image = engine_text(&done, "use.cpp");
+    assert!(image.contains("using namespace legacy;"), "{image}");
+    assert!(image.contains("::acme::sys2::mover()"), "{image}");
+    assert_eq!(case_exits(&done, &["use.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        let outcome = e.shared.as_ref().and_then(|shared| shared.outcome.as_ref());
+        let Some((verify_cli::Outcome::Rejected(rejection), _)) = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(
+            rejection.lines,
+            [
+                "finding added 1 <using_directive legacy (the part the rule moves)>",
+                "finding removed 1 <using_directive legacy>",
+                "observers mismatch=1",
+                "verdict not_verified",
+            ],
+            "{rejection:?}"
+        );
+    }
+}
+
+#[test]
+fn wp320_directive_cannot_use_a_nested_stayer_declared_later() {
+    let source = "namespace legacy::sys2 { constexpr int mover() { return 7; } }
+using namespace legacy;
+namespace legacy::sys { int stays(); }
+static_assert(sys2::mover() == 7);
+";
+    let done = converge(
+        "wp320_late_nested_stayer",
+        &[("use.cpp", source)],
+        &one("use.cpp"),
+        "stay legacy::sys::stays",
+    );
+    assert!(done.stays("legacy::sys::stays"), "{}", done.summary());
+    assert!(!done.stays("legacy::sys2::mover()"), "{}", done.summary());
+    wp319_assert_directive_visibility_refused(&done, source);
+}
+
+#[test]
+fn wp320_directive_cannot_use_a_stayer_beyond_the_nested_sample() {
+    use std::fmt::Write as _;
+
+    let mut source = String::from("namespace legacy::sys2 {\n");
+    for i in 0..8 {
+        writeln!(source, "constexpr int mover{i}() {{ return {i}; }}").unwrap();
+    }
+    source.push_str(
+        "}\nnamespace legacy::sys { int stays(); }\nusing namespace legacy;\n\
+         static_assert(sys2::mover7() == 7);\n",
+    );
+    let done = converge(
+        "wp320_nested_sample_limit",
+        &[("use.cpp", &source)],
+        &one("use.cpp"),
+        "stay legacy::sys::stays",
+    );
+    assert!(done.stays("legacy::sys::stays"), "{}", done.summary());
+    assert!(!done.stays("legacy::sys2::mover7()"), "{}", done.summary());
+    wp319_assert_directive_visibility_refused(&done, &source);
+}
+
+#[test]
+fn wp320_block_directive_keeps_the_earlier_nested_stayer() {
+    let source = "namespace legacy::sys { int stays(); }
+namespace legacy::sys2 { constexpr int mover() { return 7; } }
+int main() { using namespace legacy; return sys2::mover() - 7; }
+";
+    let done = converge(
+        "wp320_block_nested_stayer",
+        &[("use.cpp", source)],
+        &one("use.cpp"),
+        "stay legacy::sys::stays",
+    );
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    let image = engine_text(&done, "use.cpp");
+    assert!(image.contains("using namespace legacy;"), "{image}");
+    assert!(image.contains("::acme::sys2::mover()"), "{image}");
+    assert_eq!(case_exits(&done, &["use.cpp"]), (Some(0), Some(0)));
+}
+
+/// The observer sees the opening before the macro invocation, even though the
+/// replacement list was defined before either namespace declaration.
+#[test]
+fn wp320_macro_directive_uses_expansion_order_for_the_stayer() {
+    let source = "#define USE_ROOT using namespace legacy
+namespace legacy::sys { int stays(); }
+namespace legacy::sys2 { constexpr int mover() { return 7; } }
+USE_ROOT;
+int main() { return sys2::mover() - 7; }
+";
+    let done = converge(
+        "wp320_macro_nested_stayer",
+        &[("use.cpp", source)],
+        &one("use.cpp"),
+        "stay legacy::sys::stays",
+    );
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    let image = engine_text(&done, "use.cpp");
+    assert!(image.contains("#define USE_ROOT using namespace legacy"), "{image}");
+    assert!(image.contains("::acme::sys2::mover()"), "{image}");
+    assert_eq!(case_exits(&done, &["use.cpp"]), (Some(0), Some(0)));
+}
+
 /// ADL selects Box's function in the instance. The ordinary shadow in the
 /// pattern still comes from the using-declaration in the retained namespace.
 #[test]
