@@ -15514,6 +15514,29 @@ fn wp320_directive_cannot_use_a_stayer_beyond_the_nested_sample() {
     wp319_assert_directive_visibility_refused(&done, &source);
 }
 
+/// Nine earlier nested movers fill the sample without witnessing an old
+/// opening. The direct mover is declared after the directive.
+#[test]
+fn wp320_truncated_nested_view_refuses_without_a_prior_stayer() {
+    let source = "namespace legacy::sys2 {
+constexpr int mover0() { return 0; }
+constexpr int mover1() { return 1; }
+constexpr int mover2() { return 2; }
+constexpr int mover3() { return 3; }
+constexpr int mover4() { return 4; }
+constexpr int mover5() { return 5; }
+constexpr int mover6() { return 6; }
+constexpr int mover7() { return 7; }
+constexpr int mover8() { return 8; }
+}
+using namespace legacy;
+namespace legacy { constexpr int f() { return 7; } }
+int main() { return f() == 7 && legacy::sys2::mover8() == 8 ? 0 : 1; }
+";
+    let done = converge("wp320_truncated_nested_view", &[("use.cpp", source)], &one("use.cpp"), "");
+    wp319_assert_directive_visibility_refused(&done, source);
+}
+
 #[test]
 fn wp320_block_directive_keeps_the_earlier_nested_stayer() {
     let source = "namespace legacy::sys { int stays(); }
