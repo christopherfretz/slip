@@ -8,8 +8,8 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::types::TemplateArg;
 use slip_kiln::kiln::ast::written_refs::{
-    RootSlot, RootTag, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstKind,
-    SubstOutcome, TokenLessRole,
+    DeductionExtra, DeductionStep, FailReason, RootSlot, RootTag, SpecUnkeyedKind,
+    SubstAccountCommit, SubstDelegation, SubstFail, SubstKind, SubstOutcome, TokenLessRole,
 };
 use slip_kiln::kiln::ast::{Ast, DeclId, RawId};
 use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
@@ -678,19 +678,45 @@ fn named_causes(i: &Image) -> Vec<(&str, Cause)> {
     causes
 }
 
+/// Review p11. The unchanged specialization sets come with six typed
+/// unkeyed NTTP rows on each side and no substitution keys to associate them
+/// with individual instantiations. The CLI verifies the same source pair.
 #[test]
-fn each_new_unkeyed_mark_refuses_even_on_identical_images() {
-    const UNKEYED: Cause = Cause::Unaccounted("substitution/unkeyed");
-    for (pattern, kind, unit, word) in [
-        (ALIAS, SpecUnkeyedKind::Alias, "<substitution unkeyed alias>", "alias"),
-        (DEFAULT, SpecUnkeyedKind::DefaultArg, "<substitution unkeyed default_arg>", "default_arg"),
-        (
-            SATISFACTION,
-            SpecUnkeyedKind::Satisfaction,
-            "<substitution unkeyed satisfaction>",
-            "satisfaction",
-        ),
+fn adl_in_an_nttp_type_has_unkeyed_rows_without_keys() {
+    for source in [
+        include_str!("subst_additional_kinds/nttp_type_pre.cpp"),
+        include_str!("subst_additional_kinds/nttp_type_post.cpp"),
     ] {
+        let files = [("main.cpp", source)];
+        let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+        parse_with_tables(&snippet, &Extra::default(), |parsed| {
+            assert_eq!(parsed.errors, 0, "{}", parsed.diagnostics);
+            let refs = &parsed.ast.written_refs;
+            assert_eq!(refs.subst_keys().count(), 0);
+            assert_eq!(
+                SpecUnkeyedKind::ALL
+                    .map(|kind| refs.specs().filter(|(_, row)| row.was_unkeyed(kind)).count()),
+                [0, 0, 0, 6]
+            );
+        })
+        .expect("parse the p11 source with Kiln's written-reference table");
+    }
+}
+
+#[test]
+fn each_unkeyed_mark_refuses_even_on_identical_images() {
+    const UNKEYED: Cause = Cause::Unaccounted("substitution/unkeyed");
+    for kind in SpecUnkeyedKind::ALL {
+        let (pattern, unit, word) = match kind {
+            SpecUnkeyedKind::Alias => (ALIAS, "<substitution unkeyed alias>", "alias"),
+            SpecUnkeyedKind::DefaultArg => {
+                (DEFAULT, "<substitution unkeyed default_arg>", "default_arg")
+            }
+            SpecUnkeyedKind::Satisfaction => {
+                (SATISFACTION, "<substitution unkeyed satisfaction>", "satisfaction")
+            }
+            SpecUnkeyedKind::NttpType => (ALIAS, "<substitution unkeyed nttp_type>", "nttp_type"),
+        };
         let src = format!("{HEAD}{pattern}").replace("NS", "n").replace("MEMBER", "X");
         let rules = RuleTable::empty();
         let unmarked = image(&src, &rules, false);
@@ -727,6 +753,99 @@ fn each_new_unkeyed_mark_refuses_even_on_identical_images() {
             VerdictKind::Mismatch,
             &[(FindingKind::DerivedIndeterminate, unit)],
         );
+    }
+}
+
+/// A zero account is insufficient for these new outcomes at this reader
+/// stage. Each injected record has a distinct, real template owner.
+#[test]
+fn wp313_new_variants_fail_closed() {
+    const SRC: &str = "template<int N> struct Box {};
+        template<class T> using R = Box<sizeof(T)>;
+        template<class T> using Other = Box<sizeof(T)>;
+        template<class T> void candidate(T);
+        R<int> r;";
+    let rules = RuleTable::empty();
+    let control = image(SRC, &rules, false);
+    control.assert_read("alias", 1, 0, 0);
+    for (kind, outcome, owner_kind, owner_name, unit, cause) in [
+        (
+            SubstKind::Alias,
+            SubstOutcome::Failed,
+            DeclKind::TypeAliasTemplate,
+            "Other",
+            "bindings in alias Other<int>",
+            Cause::Unaccounted("substitution/outcome"),
+        ),
+        (
+            SubstKind::Deduction,
+            SubstOutcome::Rejected,
+            DeclKind::FunctionTemplate,
+            "candidate",
+            "<substitution kind deduction>",
+            Cause::Unaccounted("substitution/kind"),
+        ),
+    ] {
+        let injected = inspect(
+            SRC,
+            &rules,
+            false,
+            Some(&|ast| {
+                let owner = ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        ast.decls.get(d).kind() == owner_kind
+                            && declaration_name(ast, d) == owner_name
+                    })
+                    .expect("injection target");
+                let refs = &mut ast.written_refs;
+                let (id, key) = refs.subst_keys().next().expect("complete R key");
+                let args = key.args;
+                let mut account =
+                    SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() };
+                let (extra, roots) = if kind == SubstKind::Alias {
+                    account.failure = Some(SubstFail {
+                        entry: None,
+                        child: SubstFail::NO_CHILD,
+                        reason: FailReason::MISMATCH,
+                    });
+                    (0, refs.subst_root(id).to_vec())
+                } else {
+                    (DeductionExtra::new(DeductionStep::Post, 0, 0).encode(), Vec::new())
+                };
+                refs.commit_subst_with_account(
+                    kind,
+                    outcome,
+                    owner,
+                    args,
+                    extra,
+                    &[],
+                    &roots,
+                    account,
+                )
+                .expect("new record");
+            }),
+        );
+        assert_eq!(injected.facts.len(), 2);
+        assert!(
+            injected
+                .facts
+                .iter()
+                .any(|f| { f.kind == kind && f.outcome == outcome && f.account == Some(0) })
+        );
+        assert_eq!(named_causes(&injected), [(unit, cause)]);
+        assert_verdict(
+            &injected,
+            &injected,
+            VerdictKind::Mismatch,
+            &[(FindingKind::DerivedIndeterminate, unit)],
+        );
+        if kind == SubstKind::Deduction {
+            assert_eq!(injected.count("keys.deduction"), 1);
+            assert_eq!(injected.count("unread.deduction"), 1);
+            assert_eq!(injected.count("units.deduction"), 0);
+        }
     }
 }
 

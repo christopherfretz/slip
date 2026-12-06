@@ -53,6 +53,9 @@ const GA3_DEFAULT: &str = "bindings in default argument 2 of GA3 for <n::S>";
 const GA3_OPERANDS_AND_DEFAULT: &[(FindingKind, &str)] =
     &[(DerivedChanged, GA3_DEFAULT), (DerivedChanged, "GA3::<operands>")];
 
+const NTTP_UNKEYED: (&str, Cause) =
+    ("<substitution unkeyed nttp_type>", Cause::Unaccounted("substitution/unkeyed"));
+
 type KeyedAccount = (SubstKind, usize, Option<u16>);
 const ALIAS_EMPTY: KeyedAccount = (Alias, 0, Some(0));
 const DEFAULT_ROW: KeyedAccount = (DefaultArg, 1, Some(0));
@@ -374,7 +377,8 @@ fn g1_controls_decided_by_rows() {
 /// Kiln never substituted these heads and the wrong image verified. Kiln
 /// WP-4191 (pin `d3d1d6964`, WP-270) substitutes them and records the row:
 /// each wrong image is a Mismatch by that row. Batch 56 also records
-/// an Alias key with an outstanding account for the NTTP type.
+/// an Alias key with an outstanding account for the NTTP type. WP-313
+/// also refuses the producer's unkeyed NTTP type marks.
 #[test]
 fn k7_rejected_by_rows_since_kiln_wp4191() {
     const ALIAS_BINDINGS: &str = "bindings in alias A<n::S, (void *)nullptr>";
@@ -382,8 +386,12 @@ fn k7_rejected_by_rows_since_kiln_wp4191() {
     pin_keyed_case(
         case(K7, alias),
         (1, 0),
-        &[(DerivedChanged, "A::<operands>"), (DerivedIndeterminate, ALIAS_BINDINGS)],
-        &[(ALIAS_BINDINGS, Cause::Unaccounted("substitution/unaccounted"))],
+        &[
+            (DerivedChanged, "A::<operands>"),
+            (DerivedIndeterminate, NTTP_UNKEYED.0),
+            (DerivedIndeterminate, ALIAS_BINDINGS),
+        ],
+        &[NTTP_UNKEYED, (ALIAS_BINDINGS, Cause::Unaccounted("substitution/unaccounted"))],
         &[(Alias, 0, Some(1))],
     );
     for c in K7.iter().filter(|c| c.name != alias) {
@@ -394,7 +402,11 @@ fn k7_rejected_by_rows_since_kiln_wp4191() {
             "{}: Kiln WP-4191's row decides it: {p:#?}",
             c.name
         );
-        assert!(p.pre_causes.is_empty(), "{}: decided by the row: {p:#?}", c.name);
+        let marked = matches!(
+            c.name,
+            "dc_nttp_default" | "nttp_type_class_explicit" | "nttp_type_var" | "nttp_type_concept"
+        );
+        assert_nttp_unkeyed(c.name, &p, marked);
     }
 }
 
@@ -558,14 +570,25 @@ fn k7_partial_neighbour_bindings_are_compared() {
     }
 }
 
-/// The raw spellings of the K7 shapes are substituted: Mismatch by row.
+fn assert_nttp_unkeyed(name: &str, pair: &Pair, marked: bool) {
+    let expected = marked.then_some(NTTP_UNKEYED);
+    for (side, actual) in [("pre", &pair.pre_causes), ("post", &pair.post_causes)] {
+        assert!(
+            actual.iter().map(|(name, cause)| (name.as_str(), *cause)).eq(expected),
+            "{name} {side}: {pair:#?}"
+        );
+    }
+}
+
+/// The raw K7 controls still record the changed row. The class default
+/// additionally records an unkeyed NTTP type occurrence.
 #[test]
 fn k7_raw_controls_mismatch_by_row() {
     for c in K7_CONTROLS {
         let p = pair(c);
         assert!(p.facts.x_rows >= 1, "{}: Kiln records the row: {p:#?}", c.name);
         assert_eq!(p.verdict, VerdictKind::Mismatch, "{}: rejected: {p:#?}", c.name);
-        assert!(p.pre_causes.is_empty(), "{}: decided by the row: {p:#?}", c.name);
+        assert_nttp_unkeyed(c.name, &p, c.name == "dc_nttp_default_raw");
     }
 }
 

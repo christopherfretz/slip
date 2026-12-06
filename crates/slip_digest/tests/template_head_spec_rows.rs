@@ -196,11 +196,20 @@ fn assert_substitution_causes(
     pre: Option<(&str, Cause)>,
     post: Option<(&str, Cause)>,
 ) {
+    assert_substitution_cause_lists(case, got, pre.as_slice(), post.as_slice());
+}
+
+fn assert_substitution_cause_lists(
+    case: &str,
+    got: &PairResult,
+    pre: &[(&str, Cause)],
+    post: &[(&str, Cause)],
+) {
     for (side, actual, expected) in
         [("pre", &got.pre_causes, pre), ("post", &got.post_causes, post)]
     {
         assert!(
-            actual.iter().map(|(name, cause)| (name.as_str(), *cause)).eq(expected),
+            actual.iter().map(|(name, cause)| (name.as_str(), *cause)).eq(expected.iter().copied()),
             "{case} {side}: expected {expected:?}, got {got:?}"
         );
     }
@@ -213,10 +222,10 @@ fn assert_substitution_causes(
         .map(|(kind, name)| (*kind, name.as_str()))
         .collect();
     findings.sort_unstable_by_key(|&(_, name)| name);
-    let mut expected: Vec<_> = [pre, post]
-        .into_iter()
-        .flatten()
-        .map(|(name, _)| (FindingKind::DerivedIndeterminate, name))
+    let mut expected: Vec<_> = pre
+        .iter()
+        .chain(post)
+        .map(|&(name, _)| (FindingKind::DerivedIndeterminate, name))
         .collect();
     expected.sort_unstable_by_key(|&(_, name)| name);
     expected.dedup();
@@ -1015,8 +1024,12 @@ Al<acme::S> a;
 /// class / alias / var / fn templates) now emit per-specialisation `SpecRef`
 /// rows. Each wrong image still has a changed operand alongside any changed
 /// `DefaultArg` unit (WP-4481) or incomplete Alias account (WP-4479).
+/// Class, alias and variable member NTTPs also carry WP-313's unkeyed
+/// NTTP type refusal.
 #[test]
 fn wp231_wp3919_member_templates_reject_changed_bindings() {
+    const NTTP_UNKEYED: (&str, Cause) =
+        ("<substitution unkeyed nttp_type>", Cause::Unaccounted("substitution/unkeyed"));
     let rename_x = rename_member_rule("n", "S", "h", "X");
     let rename_z = rename_member_template_rule("n", "S", "h", "Z");
 
@@ -1185,16 +1198,26 @@ fn wp231_wp3919_member_templates_reject_changed_bindings() {
         let res =
             compare_pair(&[("main.cpp", &pre)], &[("main.cpp", &post)], "main.cpp", rules, &[]);
         assert_eq!(res.verdict_kind, VerdictKind::Mismatch, "{name}: {res:?}");
-        if name == "M5_member_alias_nttp" {
-            let cause = Cause::Unaccounted("substitution/unaccounted");
-            assert_substitution_causes(
-                name,
-                &res,
-                Some(("bindings in alias M5<int>::Inner<n::S, (n::S::X *)nullptr>", cause)),
-                Some(("bindings in alias M5<int>::Inner<n::S, (Base::X *)nullptr>", cause)),
-            );
-        } else {
-            assert_substitution_causes(name, &res, None, None);
+        match name {
+            "M4_member_class_nttp" | "M6_member_var_nttp" => {
+                assert_substitution_causes(name, &res, Some(NTTP_UNKEYED), Some(NTTP_UNKEYED));
+            }
+            "M5_member_alias_nttp" => {
+                let cause = Cause::Unaccounted("substitution/unaccounted");
+                assert_substitution_cause_lists(
+                    name,
+                    &res,
+                    &[
+                        NTTP_UNKEYED,
+                        ("bindings in alias M5<int>::Inner<n::S, (n::S::X *)nullptr>", cause),
+                    ],
+                    &[
+                        NTTP_UNKEYED,
+                        ("bindings in alias M5<int>::Inner<n::S, (Base::X *)nullptr>", cause),
+                    ],
+                );
+            }
+            _ => assert_substitution_causes(name, &res, None, None),
         }
         let default = match name {
             "MDC_member_class_default" => {

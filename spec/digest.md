@@ -847,12 +847,15 @@ such as libstdc++'s `std::aligned_storage_t` contributes nothing). The
 cases not covered are named limits:
 
 - `spec-row-unkeyed`: Kiln marks a legacy `specs()` row reached outside a
-  key scope at least once. A positive mark for Alias, DefaultArg or
-  Satisfaction refuses the observer through `substitution/unkeyed`
+  key scope at least once. A positive mark for Alias, DefaultArg,
+  Satisfaction or NttpType refuses the observer through `substitution/unkeyed`
   (§2.5). The legacy table still compares a set over the template's
   substitutions. The substitution units compare the same bindings per
   concrete key, including plain and delegated uses (Kiln WP-4479/4480,
-  WP-4481 and WP-4483).
+  WP-4481 and WP-4483). A non-type template parameter's type can
+  produce a marked row with no committed key. Kiln also uses NttpType
+  for its template-template parameter region. The table's set cannot
+  prove which instantiation selected each binding.
 - `partial-match-args-unrowed`: a dependent name in a partial's written
   argument list for which Kiln notes a miss instead of a keyed row. A
   qualified template name in a dependent qualifier now has the three
@@ -1116,13 +1119,16 @@ expression as substituted, not the converted value; the value is in
 | `Unrecorded::ModuleKeys` | `substitution/module-keys` | file |
 | `Unrecorded::ModuleKeysLeftOut` | `substitution/module-keys-left-out` | module |
 | `subst_keys_complete()` false and none of the three | `substitution/incomplete` | image |
-| a `specs()` row marked as reached without an Alias, DefaultArg or Satisfaction key scope | `substitution/unkeyed` | marked kind |
+| a `specs()` row marked Alias, DefaultArg, Satisfaction or NttpType as reached without a key scope | `substitution/unkeyed` | marked kind |
+| an unread Deduction key | `substitution/kind` | kind |
 | a key whose `D` is local | `substitution/local` | image |
 
-The reader handles all four kinds at this pin. Its exhaustive kind
-dispatch requires a reader decision when Kiln adds a kind. A pin move
-checks per-kind committed keys and units against Kiln's counts and
-checks the positive unkeyed marks on the corpus.
+The reader handles PartialMatch, Alias, DefaultArg and Satisfaction
+keys and checks all four `SpecUnkeyedKind` marks. NttpType's sentinel
+subject is 6, distinct from the committed Deduction kind (5).
+The exhaustive dispatches require a reader decision when Kiln adds a
+kind. A pin move checks per-kind committed keys and units against Kiln's
+counts and checks the positive unkeyed marks on the corpus.
 
 A keyed table gap makes the table "not whole" for two other readers
 (WP-267 review N-2):
@@ -3620,7 +3626,7 @@ comparison of unit sets (`verify.md`).
 | `digest.indeterminate.pending.<area>` | of the `pending` ones, by area. Goes with `Cause::Pending` |
 | `digest.substitution.keys`, `.keys.<kind>` | keys read from Kiln's substitution table (§2.5), by kind (`partial_match`, `satisfaction`, `default_arg`, `alias`, `unknown`). Present only when not 0, as each `digest.substitution` counter |
 | `digest.substitution.units`, `.units.<kind>` | substitution units written |
-| `digest.substitution.unkeyed.<kind>` | rows marked as reached without a key scope (one `substitution/unkeyed` sentinel per marked kind) |
+| `digest.substitution.unkeyed.<kind>` | rows marked as reached without a key scope, by kind (`alias`, `default_arg`, `satisfaction`, `nttp_type`). One `substitution/unkeyed` sentinel per marked kind |
 | `digest.substitution.empty` | substitution units whose root bound nothing |
 | `digest.substitution.local` | keys of a local template, not written (WP-153 §6.4) |
 | `digest.substitution.sentinels` | sentinel units (§2.5 "What fails closed") |

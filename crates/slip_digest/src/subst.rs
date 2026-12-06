@@ -38,7 +38,7 @@
 //! What the walk cannot read fails closed (§6): the table or its keys off
 //! (`substitution/off`), the gaps Kiln reports (`substitution/prefix-keys`,
 //! `/module-keys`, `/module-keys-left-out`, `/incomplete`), a positive
-//! unkeyed mark for an alias, default or satisfaction row
+//! unkeyed mark for an alias, default, satisfaction or NTTP type row
 //! (`substitution/unkeyed`), and a local owner (`substitution/local`).
 
 use std::collections::HashSet;
@@ -64,6 +64,8 @@ use crate::walk::{FastMap, Walk};
 pub(crate) const SENTINEL: u64 = 7;
 /// `form` 5: roots, rows and mapped delegation identities (267r2 §4.1).
 const FORM_B: u64 = 5;
+/// Sentinel subject for a non-type parameter's type, which has no `SubstKind`.
+const NTTP_TYPE_SLOT: usize = 6;
 
 /// An image without the table or its keys (WP-153 §6.2).
 pub(crate) const OFF: Cause = Cause::Unaccounted("substitution/off");
@@ -143,7 +145,7 @@ pub(crate) struct Counts {
     /// reference).
     empty: u64,
     /// Rows seen outside the key scope, by kind.
-    unkeyed: [u64; 6],
+    unkeyed: [u64; NTTP_TYPE_SLOT + 1],
     /// Keys of a kind this stage does not read, by kind.
     unread: [u64; 6],
     /// Keys of a local `D` (§6.4).
@@ -208,6 +210,17 @@ fn slot_of(kind: SubstKind) -> usize {
     }
 }
 
+/// Subjects of unkeyed sentinels. Keep the existing subjects for marked
+/// kinds which also have a committed-key kind.
+fn unkeyed_slot(mark: SpecUnkeyedKind) -> usize {
+    match mark {
+        SpecUnkeyedKind::Alias => slot_of(SubstKind::Alias),
+        SpecUnkeyedKind::DefaultArg => slot_of(SubstKind::DefaultArg),
+        SpecUnkeyedKind::Satisfaction => slot_of(SubstKind::Satisfaction),
+        SpecUnkeyedKind::NttpType => NTTP_TYPE_SLOT,
+    }
+}
+
 /// The counter word of kind index `i`.
 fn kind_word(i: usize) -> &'static str {
     match i {
@@ -216,6 +229,7 @@ fn kind_word(i: usize) -> &'static str {
         3 => "default_arg",
         4 => "alias",
         5 => "deduction",
+        NTTP_TYPE_SLOT => "nttp_type",
         _ => "unknown",
     }
 }
@@ -273,15 +287,11 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
     let keys: Vec<(SubstKeyId, SubstKind, DeclId)> =
         w.ast.written_refs.subst_keys().map(|(id, k)| (id, k.kind, k.template)).collect();
     let misses: HashSet<_> = refs.spec_misses().iter().map(|miss| miss.spec).collect();
-    let mut unkeyed = [0; 6];
+    let mut unkeyed = [0; NTTP_TYPE_SLOT + 1];
     for (_, row) in refs.specs() {
         if row.unkeyed != 0 {
-            for (kind, mark) in [
-                (SubstKind::Satisfaction, SpecUnkeyedKind::Satisfaction),
-                (SubstKind::DefaultArg, SpecUnkeyedKind::DefaultArg),
-                (SubstKind::Alias, SpecUnkeyedKind::Alias),
-            ] {
-                unkeyed[slot_of(kind)] += u64::from(row.was_unkeyed(mark));
+            for mark in SpecUnkeyedKind::ALL {
+                unkeyed[unkeyed_slot(mark)] += u64::from(row.was_unkeyed(mark));
             }
         }
     }
@@ -834,6 +844,7 @@ pub(crate) fn counters(w: &Walk<'_>, out: &mut Vec<slip_model::Counter>) {
         push(format!("unkeyed.{}", kind_word(i)), c.unkeyed[i]);
         push(format!("unread.{}", kind_word(i)), c.unread[i]);
     }
+    push("unkeyed.nttp_type".to_owned(), c.unkeyed[NTTP_TYPE_SLOT]);
     push("empty".to_owned(), c.empty);
     push("local".to_owned(), c.local);
     push("sentinels".to_owned(), c.sentinels);
