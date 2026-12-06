@@ -733,7 +733,7 @@ struct C { friend constexpr int ::acme::g<>(C); private: int p = 1; };
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
 /// A qualified base destructor on a derived receiver still has both
-/// tilde rows at WP-4668, but lacks the written type on its MemberExpr.
+/// tilde rows at WP-4668, but lacks the written type on its `MemberExpr`.
 #[test]
 fn wp325_qualified_base_destructor_lacks_the_written_type() {
     use slip_kiln::kiln::ast::decl::DeclKind;
