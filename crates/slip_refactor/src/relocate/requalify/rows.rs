@@ -43,8 +43,9 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
-    QualLink, QualStep, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS, RefLookup, RefRole,
-    RefUdirPath, Route, RouteKind, RouteState, WrittenRef, WrittenRefId, WrittenRefs,
+    DependentLookupKind, QualLink, QualStep, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS,
+    RefLookup, RefRole, RefUdirPath, Route, RouteKind, RouteState, WrittenRef, WrittenRefId,
+    WrittenRefs,
 };
 use slip_kiln::kiln::source::{FileId, Span};
 use slip_kiln::ranges::{self, Tier};
@@ -740,6 +741,33 @@ impl<'u, 'c> Classifier<'u, 'c> {
         // has a `need`).
         let last = anchor.unwrap_or(chain.len() - 1);
         let or = wr.get(chain[last]);
+        // The qualifier's operand has separate written rows. Kiln can certify
+        // the member lookup scope even though this pattern has no entity yet.
+        if anchor == Some(0)
+            && or.qualifier.link() == QualLink::Specifier
+            && or.dependent_lookup_kind() == Some(DependentLookupKind::TypeMember)
+            && route_set_unseen(
+                wr.route_state(chain[last]) == RouteState::Incomplete,
+                wr.route_flags(chain[last]) & ROUTES_AMBIGUOUS != 0,
+            )
+            .is_none()
+        {
+            return Ok(Named {
+                classes,
+                last,
+                outcome: Outcome {
+                    proposal: Proposal::Keep,
+                    unseen: None,
+                    died_at_directive: None,
+                },
+                demanded: Vec::new(),
+                site: None,
+                class: RowClass::L,
+                hold_gap: false,
+                through: Vec::new(),
+                route_decls: Vec::new(),
+            });
+        }
         let fail = |NoHolder| RowsError::NoHolder { id: chain[last], at: self.describe(or) };
         let start = match wr.get(chain[0]).qualifier.link() {
             QualLink::Global => Start::Global,

@@ -1,2 +1,4 @@
 # `make_l()` is unchanged; only `u()` changes.
 changed u()
+# Kiln WP-4530 records lookup reached during the discarded deduction.
+indeterminate-a make_l()::<operands> (unsupported kiln/spec-row-miss)

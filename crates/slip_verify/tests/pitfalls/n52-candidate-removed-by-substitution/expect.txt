@@ -1,8 +1,10 @@
 # N52 (WP-136; N47 before WP-156 merged): a candidate that substitution removes (`spec/digest.md` §2.1,
 # §8). A relocation beside `enable_if` overloads and a `decltype` trailing
-# return whose substitution fails verifies (`good`): failed specialisations
-# are no units. An edit that makes the other overload win (`bad`: adding
-# `size()` to `Mine`, so `measure<Mine>` succeeds and beats `measure(...)`)
-# changes `legacy::use()`.
-good: verified
+# return whose substitution fails has no failed-specialisation units.
+# Kiln WP-4530 records both reached lookup misses on the template patterns,
+# which makes this otherwise correct relocation indeterminate. Adding
+# `size()` to `Mine` makes `measure<Mine>` beat `measure(...)` and
+# changes `legacy::use()` in the bad image.
+good: mismatch derived_indeterminate template <class> decltype(t.size()) legacy::measure(type-parameter-0-0)::<operands> @ mine.h:11
+good: mismatch derived_indeterminate template <class> typename enable_if<sizeof(T) == 100, int>::type legacy::pick(type-parameter-0-0)::<operands> @ mine.h:7
 bad:  mismatch changed legacy::use() @ main.cpp:3

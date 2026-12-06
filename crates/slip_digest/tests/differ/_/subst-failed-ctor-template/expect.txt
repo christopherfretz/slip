@@ -2,3 +2,5 @@ added Trait<long>::type
 changed Trait<long>
 changed u()
 derived-added R::R<long>(long, int *)
+# Kiln WP-4530 records lookup reached during the discarded deduction.
+indeterminate-a template <class> R::R(type-parameter-0-0, typename Trait<type-parameter-0-0>::type *)::<operands> (unsupported kiln/spec-row-miss)

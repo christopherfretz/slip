@@ -351,3 +351,24 @@ int main() { return !decltype(legacy::get((int *)nullptr))::value; }
     let image = verified_image("wp306_type_qualifier", source);
     assert!(image.contains("!decltype(acme::get((int *)nullptr))::value"), "{image}");
 }
+
+#[test]
+fn wp306_dependent_type_qualifier_keeps_the_member_spelling() {
+    let source = r"
+namespace legacy {
+template<bool B> struct Flag { static constexpr bool value = B; };
+template<class T> struct CopyAssignable {
+    template<class U>
+    static auto test(U*) -> decltype(*static_cast<U*>(nullptr) = *static_cast<const U*>(nullptr), Flag<true>{}) {
+        return {};
+    }
+    static Flag<false> test(...) { return {}; }
+    static constexpr bool value = decltype(test((T*)nullptr))::value;
+};
+}
+int main() { return !legacy::CopyAssignable<int>::value; }
+";
+    let image = verified_image("wp306_dependent_type_qualifier", source);
+    assert!(image.contains("= decltype(test((T*)nullptr))::value;"), "{image}");
+    assert!(image.contains("!acme::CopyAssignable<int>::value"), "{image}");
+}

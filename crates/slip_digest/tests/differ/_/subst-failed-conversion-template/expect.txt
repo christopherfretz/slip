@@ -3,3 +3,5 @@ changed <order>
 changed Trait<int>
 changed u(C)
 derived-added C::operator int<int>() const
+# Kiln WP-4530 records lookup reached during the discarded deduction.
+indeterminate-a template <class> C::operator type-parameter-0-0() const::<operands> (unsupported kiln/spec-row-miss)

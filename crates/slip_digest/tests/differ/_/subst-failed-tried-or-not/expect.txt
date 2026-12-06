@@ -1,0 +1,4 @@
+# Only the side trying the candidate records the reached lookup miss (Kiln WP-4530).
+exact derived
+indeterminate-a template <class> decltype(t.size()) a::g(type-parameter-0-0)::<operands> (unsupported kiln/spec-row-miss)
+derived-changed template <class> decltype(t.size()) a::g(type-parameter-0-0)::<operands>
