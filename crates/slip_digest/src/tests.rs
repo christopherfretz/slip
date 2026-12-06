@@ -892,3 +892,28 @@ template<class T> void control(Impl *p) { p->~Alias(); }
     let release = key_of(&output, "template <class> void release(Impl *)::<operands>");
     assert_eq!(causes, [&(release, cause)], "{:?}", output.names);
 }
+
+/// WP-315 review SF-1: the fallback is observable when only Kiln's
+/// written qualifier is missing from the out-of-line partial member.
+#[test]
+fn wp315_missing_written_member_qualifier_refuses_its_unit() {
+    let src = "\
+namespace n { constexpr bool yes = true; }
+template<class T, bool B> struct P;
+template<class T> struct P<T, true> { int f(); };
+template<class T> int P<T, n::yes>::f() { return 1; }
+";
+    let output = walk_hiding_record(src, |ast, _| {
+        let member = {
+            let mut qualifiers = ast.decls.cold.decl_qualifier.iter();
+            let (member, _) = qualifiers.next().expect("the written qualifier");
+            assert!(qualifiers.next().is_none(), "only the out-of-line member is qualified");
+            member
+        };
+        assert!(ast.decls.cold.decl_qualifier.remove(member).is_some());
+    });
+    let name = "P<type-parameter-0-0, true>::f()";
+    let member = key_of(&output, name);
+    let cause = Cause::Unaccounted("spelling/converted-argument");
+    assert!(output.causes.contains(&(member, cause)), "{name}: {:?}", output.causes);
+}
