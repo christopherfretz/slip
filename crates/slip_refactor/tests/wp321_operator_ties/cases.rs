@@ -254,33 +254,51 @@ int main() {
     assert_verified_edit(&done, "m.cpp");
 }
 
-/// Kiln records the unnamed prototype parameter and its namespace context.
-/// Keep its writing span and its ordinary candidate until Kiln supplies its owner.
-#[test]
-fn wp321_unowned_prototype_parameter_keeps_its_span_and_operator() {
-    let files = [
-        (
-            "h.h",
-            "#pragma once
+const PROTOTYPE_HOLDER_HEADER: &str = "#pragma once
 namespace helper { template<class T> T value(); }
-namespace legacy { struct Num {}; constexpr int operator*(Num) { return 5; } }
+namespace legacy { struct Num {}; }
+namespace legacy { constexpr int operator*(Num) { return 5; } }
 namespace legacy {
 template<class T, class Pred = bool (*)(const decltype(*::helper::value<T>()) &)>
 bool has() { return true; }
 }
 namespace legacy { inline int unrelated() { return 0; } }
-",
-        ),
+";
+
+/// Kiln records the prototype parameter's text owner as the `has` pattern.
+/// A stay on either declaration retains the other through S6.
+#[test]
+fn wp321_retained_prototype_owner_and_operator_keep_each_other() {
+    let files = [
+        ("h.h", PROTOTYPE_HOLDER_HEADER),
         ("m.cpp", "#include \"h.h\"\nint main() { return legacy::unrelated(); }\n"),
         (
             "client.cpp",
             "#include \"h.h\"\nint main() { return legacy::has<legacy::Num>() ? 0 : 1; }\n",
         ),
     ];
-    let done = converge("wp321_prototype_holder", &files, &one("m.cpp"), "stay legacy::Num");
-    assert!(done.refused(0, "h.h", BlockRefusalKind::UnkeyedUnit), "{}", done.summary());
-    assert!(done.stays("legacy::has"), "{}", done.summary());
-    assert_eq!(done.reasons("legacy::operator*"), [StayReason::S6Pin], "{}", done.summary());
-    assert!(!done.stays("legacy::unrelated()"), "{}", done.summary());
-    assert_verified_edit(&done, "client.cpp");
+    for (tag, stays, tied) in [
+        ("wp321_stay_prototype_holder", "legacy::has", "legacy::operator*"),
+        ("wp321_stay_prototype_operator", "legacy::operator*", "legacy::has"),
+    ] {
+        let policy = format!("stay legacy::Num\nstay {stays}");
+        let done = converge(tag, &files, &one("m.cpp"), &policy);
+        assert!(!done.refused(0, "h.h", BlockRefusalKind::UnkeyedUnit), "{}", done.summary());
+        assert_eq!(done.reasons(tied), [StayReason::S6Pin], "{}", done.summary());
+        assert!(!done.stays("legacy::unrelated()"), "{}", done.summary());
+        assert_verified_edit(&done, "client.cpp");
+    }
+}
+
+#[test]
+fn wp321_moving_prototype_owner_and_operator_move_together() {
+    let files = [
+        ("h.h", PROTOTYPE_HOLDER_HEADER),
+        ("m.cpp", "#include \"h.h\"\nint main() { return legacy::unrelated(); }\n"),
+    ];
+    let done = converge("wp321_move_prototype_holder", &files, &one("m.cpp"), "");
+    assert!(!done.refused(0, "h.h", BlockRefusalKind::UnkeyedUnit), "{}", done.summary());
+    assert!(!done.stays("legacy::has"), "{}", done.summary());
+    assert!(!done.stays("legacy::operator*"), "{}", done.summary());
+    assert_verified_edit(&done, "m.cpp");
 }

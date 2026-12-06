@@ -1025,10 +1025,12 @@ The payload uses `LookupHoldsFact` with class `h_dep`, a holder and exactly
 one `ord_ns` route per row. Rows are separate requirements, so every
 recorded pair must stay on one side. An unavailable route record or
 canonical endpoint for an applicable candidate fails closed as
-`ordinary_lookup_unknown`. For an operator held by an unnamed prototype
-parameter recorded in a namespace under `from` with no canonical holder,
-the existing unkeyed-site rule protects the member span and the pair's
-holder is pinned (WP-321, Kiln workaround 119).
+`ordinary_lookup_unknown`. For an operator held by a function-prototype
+parameter, the extract uses the canonical text owner from Kiln's
+`WrittenRefs::text_owner` (WP-4702). When Kiln supplies no owner, a written
+unnamed prototype parameter in a namespace under `from` can still use the
+existing unkeyed-site rule. It protects the member span and pins the pair's
+holder (WP-321, Kiln workaround 119).
 The extract reads Kiln's facts without
 performing lookup or comparing names. The fold checks the units and
 enforces the pairs in S6 (§4.3).

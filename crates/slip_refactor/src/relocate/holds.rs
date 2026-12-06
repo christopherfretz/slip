@@ -395,17 +395,18 @@ fn collect_ordinary_definition(
     let holder_units = holders
         .iter()
         .map(|&decl| {
-            let holder = holder_of(ast, keys, params, Some(decl));
+            let owner = if row.role == RefRole::Operator { refs.text_owner(decl) } else { decl };
+            let holder = holder_of(ast, keys, params, Some(owner));
             match resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, &holder) {
                 ResolvedUnit::Ref(unit) => Ok(unit),
                 ResolvedUnit::Text
                     if row.role == RefRole::Operator
+                        && owner == decl
                         && row.range.lo.is_valid()
                         && unnamed_namespace_prototype_parameter(ast, ns_cache, decl) =>
                 {
-                    // Kiln records this prototype parameter with its parse context;
-                    // no function adopts it. Hold the member span containing the
-                    // use through the same unkeyed-site pin as kind 7.
+                    // No declaration claims this prototype. Hold the member span
+                    // containing the use through the kind-7 unkeyed-site pin.
                     ties.unkeyed_at.push((
                         row.range.lo,
                         "<operator>".to_owned(),
@@ -1475,6 +1476,94 @@ mod tests {
                 "{role:?}"
             );
         }
+    }
+
+    #[test]
+    fn wp321_definition_time_operator_without_a_prototype_owner_fails_closed() {
+        use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+        let source = "namespace helper { template<class T> T value(); }
+namespace legacy {
+struct Num {};
+int operator*(Num);
+template<class T, class F = bool (*)(decltype(*::helper::value<T>()))> bool unnamed();
+template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool named();
+}
+";
+        let snippet =
+            Snippet { files: &[("m.cpp", source)], main: "m.cpp", include: &[], std: "c++20" };
+        parse_with_tables(&snippet, &Extra::default(), |parsed| {
+            assert_eq!(parsed.errors, 0, "{}", parsed.diagnostics);
+            let ast = parsed.ast;
+            let sm = parsed.sm;
+            let recorded = &ast.written_refs;
+            let operators: Vec<_> = recorded
+                .iter()
+                .filter(|(_, row)| row.role == RefRole::Operator)
+                .filter_map(|(id, row)| {
+                    recorded.found_at_definition(id).map(|found| (id, row, found))
+                })
+                .collect();
+            assert_eq!(operators.len(), 2);
+            let path = b"/src/m.cpp";
+            let subject_path = |f| if f == parsed.main_file { path.to_vec() } else { Vec::new() };
+            let input =
+                slip_digest::Input { ast, sm, subject_path: &subject_path, inclusions: None };
+            let rule = MigrateRule::parse("legacy", "acme").unwrap();
+            let ownership =
+                Ownership { owned: vec![path.to_vec()], readonly: vec![], rebuilt: vec![] };
+            for (id, row, found) in operators {
+                let param = row.enclosing.expect("prototype parameter");
+                assert!(recorded.prototype_param_owner(param).is_some());
+                // Keep the producer's operator row and routes but withhold the owner link.
+                let mut refs = WrittenRefs::default();
+                refs.set_on(true);
+                let entry = refs.push(*row).unwrap();
+                let set = refs.intern_found(found.decls, found.how, found.flags);
+                refs.set_found(entry, set);
+                for candidate in found.decls {
+                    let routes = recorded.pattern_ord_routes(id, candidate.decl).unwrap();
+                    let route_set = refs.intern_routes(&[], routes, ROUTES_COMPLETE);
+                    refs.note_pattern_ord_routes(entry, candidate.decl, route_set);
+                }
+                let mut keys = Keys::new(&input);
+                let mut ns = NsCache::new(&rule);
+                let mut files = FileCache::new(&ownership, &subject_path);
+                let mut ties = FriendTies::default();
+                let mut out = BTreeMap::new();
+                let got = collect_ordinary_definition(
+                    ast,
+                    sm,
+                    &refs,
+                    Some(path),
+                    &mut keys,
+                    &mut ns,
+                    &mut files,
+                    &mut None,
+                    &mut ties,
+                    entry,
+                    row,
+                    &mut out,
+                );
+                if ast.decls.get(param).name().is_empty() {
+                    got.expect("unnamed unowned prototype uses the member-span pin");
+                    let cause = "ordinary operator lookup in an unowned function prototype";
+                    assert_eq!(
+                        ties.unkeyed_at,
+                        [(row.range.lo, "<operator>".into(), cause.into())]
+                    );
+                    assert_eq!(out[path.as_slice()][0].holder, Some(UnitRef::Pinned));
+                } else {
+                    let err = got.expect_err("named unowned prototype must refuse");
+                    let cause = "definition lookup endpoint has no canonical namespace unit";
+                    let loc = sm.line_col(row.range.lo);
+                    assert_eq!(err, format!("ordinary_lookup_unknown: {loc:?}: {cause}"));
+                    assert!(ties.unkeyed_at.is_empty());
+                    assert!(out.is_empty());
+                }
+            }
+        })
+        .unwrap();
     }
 
     #[test]
