@@ -3,3 +3,5 @@ changed <order>
 changed Trait<int>
 changed s
 derived-added S::S<int>(int)
+# Kiln WP-4530 records lookup reached during the discarded deduction.
+indeterminate-a template <class> S::S(type-parameter-0-0)::<operands> (unsupported kiln/spec-row-miss)

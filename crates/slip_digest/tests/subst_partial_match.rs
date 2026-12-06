@@ -33,7 +33,7 @@ use slip_kiln::kiln::ast::written_refs::{
 };
 use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use slip_model::Digest;
-use slip_model::digests::Group;
+use slip_model::digests::{Group, GroupClass, group_digest, tu_digest};
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::verdict::{FindingKind, VerdictKind};
 use slip_verify::compare::{Exemptions, compare_groups, verdict};
@@ -924,12 +924,12 @@ fn local_argument_has_unit() {
     assert_eq!(unit_names(&pre).len(), 1, "{:?}", unit_names(&pre));
 }
 
-/// A substitution unit one image only has is no finding (WP-153 §3.9):
-/// an ambiguous probe commits a key per matched partial on the side that
-/// probes, and the pairs `differ/_/subst-failed-class-partial-ambiguity*`
-/// (moved from `equal` by WP-267) still verify.
+/// One-sided complete substitution units alone are no finding (WP-153
+/// §3.9). Kiln WP-4530 also records a separate operand miss for the
+/// discarded deduction. Both that refusal and the one-sided comparison
+/// rule apply with or without the later explicit specialisation.
 #[test]
-fn one_sided_units_verify() {
+fn one_sided_units_only_refuse_on_the_reached_lookup_miss() {
     let head = "namespace a {\n\
         struct S {};\n\
         template <class T, class U> struct X {};\n\
@@ -944,12 +944,50 @@ fn one_sided_units_verify() {
     ] {
         let side = |call: &str| format!("{head}int u() {{ return {call}(a::S{{}}); }}\n{tail}");
         let empty = RuleTable::empty();
-        let (pre, _) = digest_cpp(&side("probe"), &empty, &[]);
+        let (mut pre, _) = digest_cpp(&side("probe"), &empty, &[]);
         let (post, _) = digest_cpp(&side("::probe"), &empty, &[]);
-        assert_eq!(unit_names(&pre).len(), 2, "{:?}", unit_names(&pre));
+        let mut units = unit_names(&pre);
+        units.sort_unstable();
+        assert_eq!(
+            units,
+            [
+                "bindings in the match of a::X<a::S, type-parameter-0-0> for <a::S, a::S>",
+                "bindings in the match of a::X<type-parameter-0-0, a::S> for <a::S, a::S>",
+            ]
+        );
         assert!(unit_names(&post).is_empty(), "{:?}", unit_names(&post));
+        let operand = "template <class> typename X<type-parameter-0-0, S>::t a::probe(type-parameter-0-0)::<operands>";
+        assert_eq!(causes(&pre), [(operand.to_owned(), Cause::Unsupported("kiln/spec-row-miss"))]);
+        assert!(post.causes.is_empty(), "{:?}", post.causes);
         let pair = compare(&pre, &post);
-        assert_eq!(pair.kind, VerdictKind::Verified, "{tail}: {:?}", pair.findings);
+        assert_eq!(pair.kind, VerdictKind::Mismatch, "{tail}: {:?}", pair.findings);
+        assert_eq!(pair.findings, [(FindingKind::DerivedIndeterminate, operand.to_owned())]);
+
+        // Compare the exact same groups with just the independently pinned
+        // operand miss removed. The two one-sided PartialMatch units remain.
+        let key = pre.causes[0].0;
+        let group = pre
+            .digests
+            .groups
+            .iter_mut()
+            .find(|g| g.class == GroupClass::Derived && g.indeterminate == 1)
+            .expect("derived group with the sole operand miss");
+        let units = group.units.as_mut().expect("detailed derived group");
+        assert!(units.iter().any(|u| u.key == key && u.is_operand() && u.is_indeterminate()));
+        units.retain(|u| u.key != key);
+        assert_eq!(units.len() as u64 + 1, group.count);
+        group.count -= 1;
+        group.indeterminate = 0;
+        group.digest = group_digest(units);
+        pre.digests.tu = tu_digest(&pre.digests.groups);
+        let partials_only = compare(&pre, &post);
+        assert_eq!(
+            partials_only.kind,
+            VerdictKind::Verified,
+            "{tail}: {:?}",
+            partials_only.findings
+        );
+        assert!(partials_only.findings.is_empty(), "{:?}", partials_only.findings);
     }
 }
 

@@ -1,3 +1,5 @@
 added Trait<int>::type
 changed Trait<int>
 changed a
+# Kiln WP-4530 records lookup reached during the discarded deduction.
+indeterminate-a template <class> A<typename Trait<type-parameter-0-0>::type> <deduction guide for A>(type-parameter-0-0)::<operands> (unsupported kiln/spec-row-miss)
