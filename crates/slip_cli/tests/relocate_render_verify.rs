@@ -181,6 +181,27 @@ fn wp326_static_assert_keeps_qualified_call_binding() {
     wp326_assertion_findings(wp326_verify("wp326-overload", &pre, &wrong));
 }
 
+/// The associated class admits ADL, but this ordinary resolved call has
+/// one selected callee and no instantiation-time choice.
+#[test]
+fn wp326_resolved_class_argument_keeps_its_binding() {
+    let pre = "namespace legacy {
+        struct Arg {};
+        constexpr int f(Arg*) { return 7; }
+        struct Small { int go() { Arg x; return f(&x); } };
+    }
+    int main() { return legacy::Small{}.go() == 7 ? 0 : 1; }\n";
+    let post = "namespace acme {
+        struct Arg {};
+        constexpr int f(Arg*) { return 7; }
+    }
+    namespace legacy {
+        struct Small { int go() { ::acme::Arg x; return ::acme::f(&x); } };
+    }
+    int main() { return legacy::Small{}.go() == 7 ? 0 : 1; }\n";
+    assert_eq!(wp326_verify("wp326-resolved-class-argument", pre, post), Outcome::Verified);
+}
+
 /// The observer sees an uninstantiated class assertion. Its dependent
 /// argument can find a better overload later, as the independent client does.
 #[test]

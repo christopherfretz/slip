@@ -1,2 +1,4 @@
 # Kiln WP-4703: the assertion has no ABI signature, but qualification closes ADL.
 changed Claim
+added Claim::<static_assert>
+removed Claim::<static_assert>

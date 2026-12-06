@@ -7,8 +7,8 @@ use slip_kiln::kiln::abi::{
     CallSpellingContext, call_spelling_is_adl_open, call_spelling_uses_dependent_lookup_in,
 };
 use slip_kiln::kiln::ast::expr::{
-    BinaryOp, CastKind, CharKind, DeclRefExtra, ExprFlags, NonOdrUse, Radix, StorageDuration,
-    StringKind, UnaryOp,
+    BinaryOp, CastKind, CharKind, DeclRefExtra, ExprDeps, ExprFlags, NonOdrUse, Radix,
+    StorageDuration, StringKind, UnaryOp,
 };
 use slip_kiln::kiln::ast::names::OverloadedOperator;
 use slip_kiln::kiln::ast::types::TypeNames;
@@ -414,7 +414,7 @@ pub(crate) fn call(w: &Walk<'_>, s: &mut Stream, e: ExprId, n: &Node, out: &mut 
     child_list(w, s, out, n.b, Cause::Unaccounted("ExprNode/CallExpr.b"));
 }
 
-/// ABI participation and semantic ADL openness are separate Kiln facts.
+/// ABI participation and ADL open at instantiation are separate Kiln facts.
 /// Shared types and keys cannot use the declaration that first reads them.
 pub(crate) fn call_flags(w: &Walk<'_>, e: ExprId) -> FlagWord {
     let ast = w.ast;
@@ -431,7 +431,7 @@ pub(crate) fn call_flags(w: &Walk<'_>, e: ExprId) -> FlagWord {
     FlagWord::new()
         .bit(n.has(ExprFlags::ASSUME_IGNORED))
         .bit(call_spelling_uses_dependent_lookup_in(ast, e, context, ast.clang_compat()))
-        .bit(call_spelling_is_adl_open(ast, e))
+        .bit(n.deps().contains(ExprDeps::INSTANTIATION) && call_spelling_is_adl_open(ast, e))
 }
 
 /// `CXXMemberCallExpr`: `a` the callee, `b` the arguments.
