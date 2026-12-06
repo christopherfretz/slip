@@ -399,44 +399,63 @@ namespace legacy::detail { template<class T> int use(T x) { return hash_value(x)
 int main() { return legacy::detail::use(legacy::detail::Number{7}) == 7 ? 0 : 1; }
 "#;
 
-fn wp317_assert_dependent_adl_rejected(tag: &str, source: &str) {
+const WP317_ADL_AT_INSTANTIATION: &str = r#"#include "dep/lookup.h"
+namespace legacy { int hash_value(...) { return -1; } }
+namespace legacy::detail { template<class T> int use(T x) { return hash_value(x); } }
+namespace legacy::detail { int hash_value(Number); }
+int detail::hash_value(Number a) { return a.n; }
+int main() { return legacy::detail::use(legacy::detail::Number{7}) == 7 ? 0 : 1; }
+"#;
+
+fn wp317_assert_dependent_declarator_kept(tag: &str, source: &str, reason: StayReason) {
     let done = converge(
         tag,
         &[("m.cpp", source), ("dep/lookup.h", WP317_GUARDED_DEPENDENCY)],
         &one("m.cpp"),
         "stay legacy::detail::use\nstay legacy::hash_value\n",
     );
+    assert_eq!(done.reasons("legacy::detail::hash_value(legacy::detail::Number)"), [reason]);
     let e = engine(&done);
-    assert!(e.accepted && e.edited && e.clang_ok, "{:?}\n{}", e.refusals, done.summary());
-    let image = engine_text(&done, "m.cpp");
-    assert!(
-        image.contains("int ::acme::detail::hash_value(::legacy::detail::Number a)"),
-        "{image}"
+    assert!(!e.accepted && !e.edited, "{}", done.summary());
+    assert_eq!(e.refusals, ["no_edit +0..0"]);
+    let root = done.fx.tree.root();
+    assert_eq!(
+        clang_image_exit(&root.join("zz_epre"), &root.join("pre-objects"), &one("m.cpp")),
+        Some(0)
     );
-    assert!(image.contains("return hash_value(x);"), "{image}");
-    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(1)));
-    if verify_target() {
-        let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref());
-        let Some((verify_cli::Outcome::Rejected(rejection), _)) = outcome else {
-            panic!("{outcome:?}");
-        };
-        assert!(
-            rejection.lines.iter().any(|line| line == WP317_CHANGED_USE_TEMPLATE),
-            "{rejection:?}"
-        );
-    }
 }
 
+/// P15 through the engine after WP-316. Definition-time ordinary lookup
+/// ties the selected overload to the retained template before spelling.
 #[test]
-fn wp317_p15_guarded_dependent_reopening_uses_declarator_admission() {
+fn wp317_p15_guarded_dependent_reopening_keeps_definition_time_overload() {
     let source = WP317_RETAINED_ADL
         .replace("#include \"dep/lookup.h\"\n", "#include \"dep/lookup.h\"\n#include <cstdio>\n");
-    wp317_assert_dependent_adl_rejected("wp317_p15_guarded_dependent", &source);
+    wp317_assert_dependent_declarator_kept(
+        "wp317_p15_guarded_dependent",
+        &source,
+        StayReason::S6Pin,
+    );
 }
 
 #[test]
-fn wp317_guarded_declarator_with_only_a_dependent_adl_use_is_not_a_verdict() {
-    wp317_assert_dependent_adl_rejected("wp317_guarded_adl_only", WP317_RETAINED_ADL);
+fn wp317_guarded_declarator_with_only_a_dependent_adl_use_stays() {
+    wp317_assert_dependent_declarator_kept(
+        "wp317_guarded_adl_only",
+        WP317_RETAINED_ADL,
+        StayReason::S6Pin,
+    );
+}
+
+/// Declaring the overload after the template leaves it outside ordinary
+/// lookup at definition. Instantiation's ADL still keeps it.
+#[test]
+fn wp317_instantiation_adl_keeps_the_later_declarator() {
+    wp317_assert_dependent_declarator_kept(
+        "wp317_instantiation_adl",
+        WP317_ADL_AT_INSTANTIATION,
+        StayReason::S4Adl,
+    );
 }
 
 fn wp317_assert_wrapped_declarator_refused(tag: &str, source: &str, stay: &str) {
