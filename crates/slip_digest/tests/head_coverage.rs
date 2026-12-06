@@ -300,13 +300,14 @@ fn alias_ctad_sites_rejected_by_rows_since_kiln_wp4189() {
             }
             name => panic!("no Alias CTAD site pin for {name}"),
         };
-        pin_keyed_case(
-            c,
-            (1, 0),
-            &[(DerivedChanged, changed)],
-            UNREAD_ALIAS_DEFAULT,
-            DEFAULT_ALIAS,
-        );
+        let accounts = if c.name == "g1_nttp" {
+            // WP-4670 PR3 adds a complete failed default for GA3<G3<n::S>>.
+            // The separate GA3<n::S> default and alias still succeed.
+            &[DEFAULT_ROW, DEFAULT_ROW, ALIAS_EMPTY][..]
+        } else {
+            DEFAULT_ALIAS
+        };
+        pin_keyed_case(c, (1, 0), &[(DerivedChanged, changed)], UNREAD_ALIAS_DEFAULT, accounts);
     }
 }
 

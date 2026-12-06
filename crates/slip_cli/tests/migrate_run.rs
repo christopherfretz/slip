@@ -444,9 +444,21 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     )
     .unwrap();
 
-    // 4. `clang_rejected`: WP-328 retains the existing rooted spelling for a
-    //    wrapped TU whose lookup route has no paired directive to pin. The
-    //    root joins the return type and Clang rejects the resulting declarator.
+    // 4. `clang_rejected`: WP-320 SF-3's first nested opening moves, while
+    //    the paired directive still names legacy before its first retained
+    //    opening. Keep a real Clang rejection and an emitted reroot here.
+    let clang_rej_tu = src.join("clang_rejected_tu.cpp");
+    fs::write(
+        &clang_rej_tu,
+        "namespace legacy::sys2 { constexpr int cr_nested() { return 7; } }\n\
+         using namespace legacy;\n\
+         namespace legacy { constexpr int cr_fn() { return 4; } }\n\
+         int cr_caller() { return cr_fn() + legacy::sys2::cr_nested() - 11; }\n",
+    )
+    .unwrap();
+
+    // 5. The old WP-328 rejection now compiles with WP-329's certified
+    //    unrooted declarator. Verify still detects the changed alias target.
     let lookup = src.join("lookup.h");
     let visibility = dep.join("visibility.h");
     let policy = root.join("policy");
@@ -467,16 +479,16 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     .unwrap();
     fs::write(&visibility, "using namespace legacy;\n").unwrap();
     fs::write(&policy, "stay legacy::vfs::f\nstay legacy::stays\n").unwrap();
-    let clang_rej_tu = src.join("clang_rejected_tu.cpp");
+    let certified_tu = src.join("certified_tu.cpp");
     fs::write(
-        &clang_rej_tu,
+        &certified_tu,
         "#include \"lookup.h\"\n#include \"dep/visibility.h\"\n\
          Box<int> route::f() { return {7}; }\n\
          int cr_caller() { return route::f().value - 7 + stays(); }\n",
     )
     .unwrap();
 
-    // 5. `verify_rejected`: the two-view ADL arrival (design 227r §0.4 P4, pending
+    // 6. `verify_rejected`: the two-view ADL arrival (design 227r §0.4 P4, pending
     //    WP-196; `relocate_render`'s `adl_hold_rv_p6`): a dependency's `acme` has a
     //    using-declaration of `ext::ops::operator|`, so once `S` moves into `acme`
     //    its member initializer's `ext::ex | ext::ey` finds that operator by ADL
@@ -507,6 +519,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         &unchanged_tu,
         &refused_tu,
         &clang_rej_tu,
+        &certified_tu,
         &verify_rej_tu,
     ];
     let pre_hashes: Vec<Digest> =
@@ -521,6 +534,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
             "unchanged_tu.cpp",
             "refused_tu.cpp",
             "clang_rejected_tu.cpp",
+            "certified_tu.cpp",
             "verify_rejected_tu.cpp",
         ],
     );
@@ -596,7 +610,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert!(patch_text.contains("acme"), "patch={patch_text}");
     assert!(!patch_text.contains("unchanged_tu.cpp"), "patch={patch_text}");
     assert!(!patch_text.contains("refused_tu.cpp"), "patch={patch_text}");
-    assert!(patch_text.contains("+Box<int> ::legacy::vfs::f()"), "patch={patch_text}");
+    assert!(patch_text.contains("+Box<int> legacy::vfs::f()"), "patch={patch_text}");
 
     let vfs_val = json::parse(&fs::read(&vfs_path).unwrap()).unwrap();
     assert_eq!(get_u64(&vfs_val, "version"), Some(0));
@@ -623,20 +637,28 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert_eq!(get_field(find_unit("unchanged_tu.cpp"), "edited"), Some(&Value::Bool(false)));
     assert_eq!(get_field(find_unit("refused_tu.cpp"), "edited"), Some(&Value::Bool(false)));
     assert_eq!(get_field(find_unit("clang_rejected_tu.cpp"), "edited"), Some(&Value::Bool(true)));
+    assert_eq!(get_field(find_unit("certified_tu.cpp"), "edited"), Some(&Value::Bool(true)));
     assert_eq!(get_field(find_unit("verify_rejected_tu.cpp"), "edited"), Some(&Value::Bool(true)));
     assert!(
-        !strs(find_unit("clang_rejected_tu.cpp"), "final_refusal_reasons")
+        !strs(find_unit("certified_tu.cpp"), "final_refusal_reasons")
             .iter()
             .any(|reason| reason == "rq_unemitted")
     );
-    let Some(Value::Array(rq_rounds)) =
-        get_field(find_unit("clang_rejected_tu.cpp"), "round_evidence")
+    let Some(Value::Array(rq_rounds)) = get_field(find_unit("certified_tu.cpp"), "round_evidence")
     else {
         panic!("missing requalification evidence");
     };
     let last = rq_rounds.last().unwrap();
     assert_eq!(get_u64(get_field(last, "rq_emitted").unwrap(), "spell_s"), Some(2));
     assert_eq!(get_u64(get_field(last, "rq_dropped").unwrap(), "spell_s"), None);
+    let Some(Value::Array(rq_rounds)) =
+        get_field(find_unit("clang_rejected_tu.cpp"), "round_evidence")
+    else {
+        panic!("missing requalification evidence for the rejected image");
+    };
+    let last = rq_rounds.last().unwrap();
+    assert_eq!(get_u64(get_field(last, "rq_emitted").unwrap(), "reroot"), Some(1));
+    assert_eq!(get_u64(get_field(last, "rq_dropped").unwrap(), "reroot"), None);
 
     let Value::Array(ref_reasons) =
         get_field(find_unit("refused_tu.cpp"), "refusal_reasons").unwrap()
@@ -655,27 +677,27 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert!(unch_reasons.is_empty(), "unchanged_tu must have no refusals: {unch_reasons:?}");
 
     // Judge edited units with real `clang++ -fsyntax-only -ivfsoverlay`.
-    let clang_exit = |tu: &Path| -> i32 {
-        clangxx
-            .compile()
-            .args(["-std=c++20", "-fsyntax-only"])
-            .arg(format!("-I{}", src.display()))
-            .arg("-ivfsoverlay")
-            .arg(&vfs_path)
-            .arg(tu)
-            .output()
-            .unwrap()
-            .status
-            .code()
-            .unwrap_or(-1)
+    let clang_check = |tu: &Path, post: bool| {
+        let mut cmd = clangxx.compile();
+        cmd.args(["-std=c++20", "-fsyntax-only"]).arg(format!("-I{}", src.display()));
+        if post {
+            cmd.arg("-ivfsoverlay").arg(&vfs_path);
+        }
+        let output = cmd.arg(tu).output().unwrap();
+        (output.status.code(), String::from_utf8_lossy(&output.stderr).into_owned())
     };
-    assert_eq!(clang_exit(&ok_tu), 0, "ok_tu must compile cleanly on post-image");
+    assert_eq!(clang_check(&ok_tu, true).0, Some(0), "ok_tu must compile cleanly on post-image");
+    assert_eq!(clang_check(&certified_tu, false).0, Some(0));
+    assert_eq!(clang_check(&certified_tu, true).0, Some(0), "WP-329's spelling must compile");
     assert_eq!(
-        clang_exit(&verify_rej_tu),
-        0,
+        clang_check(&verify_rej_tu, true).0,
+        Some(0),
         "verify_rejected_tu must compile cleanly (silent fallback)"
     );
-    assert_eq!(clang_exit(&clang_rej_tu), 1, "clang_rejected_tu must be rejected by clang");
+    assert_eq!(clang_check(&clang_rej_tu, false).0, Some(0));
+    let (status, diagnostic) = clang_check(&clang_rej_tu, true);
+    assert_eq!(status, Some(1), "{diagnostic}");
+    assert!(diagnostic.contains("error: expected namespace name"), "{diagnostic}");
 
     // Judge edited units with real `slip parse` + `slip verify --overlay`.
     let (p_code, p_out, p_err) = run_slip_env(
@@ -762,7 +784,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         strs(&rep, "accepting_observers"),
         [get_str(find_unit("ok_tu.cpp"), "observer").unwrap()]
     );
-    assert_eq!(get_u64(get_field(&rep, "observers").unwrap(), "selected"), Some(3));
+    assert_eq!(get_u64(get_field(&rep, "observers").unwrap(), "selected"), Some(4));
     let Value::Array(not_ver) = get_field(&rep, "not_verified").unwrap() else {
         panic!("missing not_verified in verify report");
     };
@@ -773,6 +795,17 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
             .and_then(|e| get_str(e, "state").map(str::to_owned))
     };
     assert_eq!(not_ver_state("ok_tu.cpp"), None, "ok_tu must verify cleanly");
+    assert_eq!(not_ver_state("certified_tu.cpp").as_deref(), Some("mismatch"));
+    let Some(Value::Array(findings)) = get_field(get_field(&rep, "findings").unwrap(), "groups")
+    else {
+        panic!("missing verify findings");
+    };
+    assert!(findings.iter().any(|finding| {
+        get_str(finding, "kind") == Some("changed")
+            && get_str(finding, "name") == Some("legacy::route")
+            && get_u64(finding, "observers") == Some(1)
+            && get_str(finding, "first").is_some_and(|file| file.ends_with("/certified_tu.cpp"))
+    }));
     assert_eq!(
         not_ver_state("verify_rejected_tu.cpp").as_deref(),
         Some("mismatch"),

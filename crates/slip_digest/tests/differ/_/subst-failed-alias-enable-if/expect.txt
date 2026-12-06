@@ -1,6 +1,8 @@
 changed Trait<int>::ok
 changed u()
 derived-added f<int>(int)
+# WP-4670 PR3 accounts for the failed alias with its own key on side A.
+indeterminate-a <substitution kind alias> (unaccounted substitution/kind)
 indeterminate-b <substitution kind alias> (unaccounted substitution/kind)
-# Kiln WP-4530 records lookup reached during the discarded deduction.
+# The discarded deduction still has a separate operand lookup miss.
 indeterminate-a template <class> typename enable_if<Trait<T>::ok, int>::type f(type-parameter-0-0)::<operands> (unsupported kiln/spec-row-miss)
