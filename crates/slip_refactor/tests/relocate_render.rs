@@ -15373,3 +15373,60 @@ static_assert($(legacy::detail::mask)<$(legacy::Bits)>() == 7);
     );
     assert!(!got.stays("legacy::unrelated"), "{}", got.summary());
 }
+
+fn wp319_assert_directive_visibility_refused(done: &Done, source: &str) {
+    let lo = source.find("using namespace ").unwrap();
+    let e = engine(done);
+    assert!(!e.accepted && !e.edited, "{}", done.summary());
+    assert_eq!(
+        e.refusals,
+        [format!("directive_visibility_unknown use.cpp+{lo}..{}", lo + "using".len())],
+        "{}",
+        done.summary()
+    );
+    let cc = oracle::oracle();
+    let pre = done.fx.tree.root().join("zz_epre");
+    for (main, flags) in &done.fx.observers {
+        let flags: Vec<_> = flags.iter().map(String::as_str).collect();
+        let (ok, stderr) = clang(cc, &pre, main, &flags);
+        assert!(ok, "{main}: {stderr}");
+    }
+}
+
+/// DeltaAlgorithm: the other observer's nested stayer cannot witness this
+/// directive's old view.
+#[test]
+fn wp319_directive_refuses_a_nested_stayer_in_another_observer() {
+    let source = "#include \"shared.h\"\nusing namespace legacy;\nstatic_assert(task() == 7);\n";
+    let files = [
+        ("shared.h", "#pragma once\nnamespace legacy { constexpr int task() { return 7; } }\n"),
+        ("use.cpp", source),
+        ("other.cpp", "namespace legacy::other { int stays() { return 8; } }\n"),
+    ];
+    let done = converge(
+        "wp319_unseen_stayer",
+        &files,
+        &[("use.cpp", &[]), ("other.cpp", &[])],
+        "stay legacy::other::stays",
+    );
+    assert!(done.stays("legacy::other::stays"));
+    assert!(!done.stays("legacy::task()"));
+    wp319_assert_directive_visibility_refused(&done, source);
+}
+
+/// AMDGPUMetadata: finding a unit below the nominated parent does not say
+/// which openings the observer reaches before the directive.
+#[test]
+fn wp319_directive_refuses_an_unproved_parent_view() {
+    let source = "namespace legacy::Parent::Child {
+constexpr int mover() { return 7; }
+}
+using namespace legacy::Parent;
+using namespace legacy::Parent::Child;
+static_assert(Child::mover() == 7);
+static_assert(mover() == 7);
+";
+    let done = converge("wp319_nested_mover", &[("use.cpp", source)], &[("use.cpp", &[])], "");
+    assert!(!done.stays("legacy::Parent::Child::mover()"));
+    wp319_assert_directive_visibility_refused(&done, source);
+}

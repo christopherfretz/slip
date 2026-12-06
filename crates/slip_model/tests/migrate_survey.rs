@@ -1357,6 +1357,11 @@ fn basis_ext_21_directive_decisions_round_trip_and_guards() {
                 after: DirectiveAfter::Pair,
                 subjects: vec![(d(1), "legacy::S".to_owned()), (d(2), "legacy::f()".to_owned())],
             },
+            DirectiveDecision {
+                file_offset: 45,
+                after: DirectiveAfter::RefuseVisibility,
+                subjects: vec![(d(2), "legacy::f()".to_owned())],
+            },
         ],
     };
     dec.validate().unwrap();
@@ -1383,6 +1388,7 @@ fn basis_ext_21_directive_decisions_round_trip_and_guards() {
     assert_eq!(bad(&[(1, 9, &[])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(5, 1, &[]), (5, 1, &[])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 2, &[])]), ErrorKind::Malformed);
+    assert_eq!(bad(&[(1, 3, &[])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 1, &[1])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 2, &[2, 1])]), ErrorKind::Malformed);
 }

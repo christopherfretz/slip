@@ -15,10 +15,9 @@
 //!   before it, and every observer shows a moving member declared before it (the
 //!   movers' view exists there in the image). A stayer's view before it is
 //!   `before_unkeyed`, a stayer in `before_sample`, or, where the sample does not
-//!   tell (`has_more_before`, or a nested namespace, which the sample leaves out),
-//!   any stayer declared in the nominated namespace or below it (the stay set):
-//!   the namespace is still opened in the image, so the directive must still name
-//!   it (`spec/migrate.md` §2.2 U1; review-245 probes s6, t3). A directive that
+//!   tell (`has_more_before`), any stayer declared directly in the nominated
+//!   namespace (the stay set). A nested stayer is not a witness that this observer
+//!   reaches a prior opening. A directive that
 //!   reaches nothing is retargeted under the same rules: kept, it could name a
 //!   namespace the image no longer declares.
 //! - `pair` when some reached unit moves and a stayer is reached or has a view
@@ -26,6 +25,10 @@
 //!   at block scope (a pair there adds a statement to the function body, which
 //!   verify reads as a changed body: `keep`, per-use). Its subjects are the
 //!   moving units reached through it (the image directive serves them).
+//! - `refuse_visibility` for a namespace-scope directive that reaches movers only
+//!   and lacks independent evidence of a prior stayer view, when a pair would rely
+//!   on a corpus-wide nested stayer or the observer reaches a nested mover but has
+//!   no prior direct member recorded. The reached moving keys are the refusal pins.
 //! - A reached or sampled key the fold does not know counts as a stayer.
 //! - `keep` otherwise, and whenever observers disagree on the nominated namespace, or
 //!   the destination already holds entities (a resident could be found through the
@@ -62,9 +65,9 @@ pub struct U1Directives {
     /// The namespace paths stayers are declared in (the converged stay set and
     /// dependency entities), made once per fold at the first `finish_file`.
     stayer_paths: Option<BTreeSet<Vec<Vec<u8>>>>,
-    /// The scoped keys (`local_unit_key`) of the internal-linkage units the fold
-    /// knows, made with `stayer_paths`.
-    local_keys: Option<BTreeSet<Digest>>,
+    /// The namespaces of internal-linkage units, keyed by their scoped keys
+    /// (`local_unit_key`) and made with `stayer_paths`.
+    local_paths: Option<BTreeMap<Digest, Vec<Vec<u8>>>>,
 }
 
 impl U1Directives {
@@ -110,12 +113,21 @@ pub fn decide(
         view &= s.before_sample.iter().any(|k| !stays(k));
         sample_stay |= s.before_sample.iter().any(stays) || (s.has_more_before && direct);
     }
+    let block = seen.iter().any(|s| s.block);
+    let stayer_seen = stay || before_unkeyed || sample_stay;
+    if moves
+        && !block
+        && !stayer_seen
+        && ((view && nested) || (!view && seen.iter().any(|s| s.nested_mover_without_prior_member)))
+    {
+        return DirectiveAfter::RefuseVisibility;
+    }
     if !view {
         return DirectiveAfter::Keep;
     }
-    match (moves, stay || before_unkeyed || sample_stay || nested) {
+    match (moves, stayer_seen || nested) {
         // A pair adds a statement to a block, which verify reads as a changed body.
-        (true, true) if seen.iter().any(|s| s.block) => DirectiveAfter::Keep,
+        (true, true) if block => DirectiveAfter::Keep,
         (true, true) => DirectiveAfter::Pair,
         // Movers only, or reaches nothing and the image lacks the stayers' view.
         (_, false) => DirectiveAfter::Retarget,
@@ -135,6 +147,9 @@ pub struct SeenDirective<'a> {
     pub before_unkeyed: bool,
     /// The directive is at block scope.
     pub block: bool,
+    /// This observer reaches a moving unit below the nominee, with no direct
+    /// prior member in its record. This does not prove a prior opening.
+    pub nested_mover_without_prior_member: bool,
 }
 
 impl FoldRule for U1Directives {
@@ -149,7 +164,7 @@ impl FoldRule for U1Directives {
     fn reset(&mut self) {
         self.seen.clear();
         self.stayer_paths = None;
-        self.local_keys = None;
+        self.local_paths = None;
     }
 
     fn ingest(
@@ -185,15 +200,18 @@ impl FoldRule for U1Directives {
     fn finish_file(&mut self, file: &[u8], ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> {
         let Some(by_offset) = self.seen.get(file) else { return Ok(Vec::new()) };
         let residents = !ctx.residents.is_empty() || !ctx.local_residents.is_empty();
-        let local_keys = self.local_keys.get_or_insert_with(|| {
-            ctx.local_entities.keys().map(|(k, f)| local_unit_key(k, f)).collect()
+        let local_paths = self.local_paths.get_or_insert_with(|| {
+            ctx.local_entities
+                .iter()
+                .map(|((k, f), e)| (local_unit_key(k, f), e.namespace_path.clone()))
+                .collect()
         });
         // A key the fold does not know (no members fact declares it; e.g. a C-linkage
         // function declared in a dependency's namespace) is never shown to move: it
         // counts as a stayer (fail closed, as the fold's WA3).
         let stays = |k: &Digest| {
             ctx.stay_set.contains_key(k)
-                || !(ctx.entities.contains_key(k) || local_keys.contains(k))
+                || !(ctx.entities.contains_key(k) || local_paths.contains_key(k))
         };
         let paths = self.stayer_paths.get_or_insert_with(|| {
             let local = ctx.local_entities.iter().map(|((k, _), e)| (k, e));
@@ -230,14 +248,28 @@ impl FoldRule for U1Directives {
                     reached_unkeyed: s.reached_unkeyed,
                     before_unkeyed: s.before_unkeyed,
                     block: s.block,
+                    nested_mover_without_prior_member: s.before_sample.is_empty()
+                        && !s.before_unkeyed
+                        && s.reached.iter().any(|key| {
+                            !stays(key)
+                                && ctx
+                                    .entities
+                                    .get(key)
+                                    .map(|e| &e.namespace_path)
+                                    .or_else(|| local_paths.get(key))
+                                    .is_some_and(|path| {
+                                        path.len() > s.nominated.len()
+                                            && path.starts_with(&s.nominated)
+                                    })
+                        }),
                 })
                 .collect();
             let after = decide(&views, residents, &stays, &ns_stays);
             if after == DirectiveAfter::Keep {
                 continue;
             }
-            // A pair's image directive serves the moving units reached through it.
-            let subjects: Vec<(Digest, String)> = if after == DirectiveAfter::Pair {
+            // Both a pair and a refusal name the moving units reached through it.
+            let subjects: Vec<(Digest, String)> = if after.needs_subjects() {
                 let movers: BTreeSet<&Digest> =
                     seen.iter().flat_map(|s| &s.reached).filter(|k| !stays(k)).collect();
                 movers
@@ -280,6 +312,7 @@ mod tests {
             reached_unkeyed: false,
             before_unkeyed: false,
             block: false,
+            nested_mover_without_prior_member: false,
         }
     }
 
