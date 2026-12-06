@@ -162,12 +162,11 @@ fn wp326_assertion_findings(outcome: Outcome) {
     );
 }
 
-/// Spec/digest.md §3.3. The template pattern's content key and enclosing
-/// class digest change when WP-4544's unknown-owner ABI answer changes.
-/// Both images call the same mapped function and produce the same result.
+/// The class-template assertion contributes no ABI signature bytes and
+/// the unsigned argument cannot contribute ADL candidates (Kiln WP-4703).
 #[test]
 fn wp326_static_assert_call_without_abi_owner() {
-    wp326_assertion_findings(wp326_verify("wp326-unknown-owner", WP326_PRE, WP326_MOVED));
+    assert_eq!(wp326_verify("wp326-static-assert", WP326_PRE, WP326_MOVED), Outcome::Verified);
 }
 
 /// Spec/digest.md §3.3. Both calls are qualified. Rerooting preserves the
@@ -180,6 +179,51 @@ fn wp326_static_assert_keeps_qualified_call_binding() {
     let wrong = correct.replace("::acme::isPow2(N)", "::alt::isPow2(N)");
     assert_eq!(wp326_verify("wp326-qualified", &pre, &correct), Outcome::Verified);
     wp326_assertion_findings(wp326_verify("wp326-overload", &pre, &wrong));
+}
+
+/// The observer sees an uninstantiated class assertion. Its dependent
+/// argument can find a better overload later, as the independent client does.
+#[test]
+fn wp326_static_assert_keeps_dependent_adl() {
+    let common = "namespace assoc {
+        struct Arg { constexpr operator int() const { return 4; } };
+        constexpr bool check(Arg) { return true; }
+    }
+    struct Base { static constexpr assoc::Arg arg{}; };
+    int main() { return 0; }\n";
+    let check = "constexpr bool check(int) { return false; }";
+    for (name, base, arg, instantiation) in [
+        ("dependent-base", " : Base, T", "Small::arg", "Empty"),
+        ("dependent-type", "", "T{}", "assoc::Arg"),
+    ] {
+        let assertion = |call: &str| {
+            format!("template<class T> struct Small{base} {{ static_assert({call}({arg})); }};")
+        };
+        let pre = format!("{common}namespace legacy {{ {check}\n{} }}\n", assertion("check"));
+        let post = format!(
+            "{common}namespace acme {{ {check} }}\nnamespace legacy {{ {} }}\n",
+            assertion("::acme::check")
+        );
+        wp326_assertion_findings(wp326_verify(name, &pre, &post));
+
+        let client = format!(
+            "#include \"a.cpp\"\nstruct Empty {{}};\nlegacy::Small<{instantiation}> instantiate;\n"
+        );
+        let root = trees(
+            &format!("wp326-{name}-client"),
+            &[("a.cpp", &pre), ("client.cpp", &client)],
+            &[("a.cpp", &post), ("client.cpp", &client)],
+        );
+        let (pre_ok, pre_stderr) = cases::clang_main_syntax(&root.join("pre"), "client.cpp");
+        assert!(pre_ok, "{name}: {pre_stderr}");
+        let (post_ok, post_stderr) = cases::clang_main_syntax(&root.join("post"), "client.cpp");
+        assert!(
+            !post_ok
+                && post_stderr.contains("static assertion failed")
+                && post_stderr.contains("::acme::check"),
+            "{name}: {post_stderr}"
+        );
+    }
 }
 
 /// The hook sees a plain mismatch.

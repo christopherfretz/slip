@@ -3443,6 +3443,13 @@ value (`spec/digest-kinds.md` §4.4 rule 12). The qualifier preserves the
 written expression and its binding. No baseline of scheme 4 is recorded,
 so WP-315 retains that scheme.
 
+WP-326 writes Kiln's ABI participation and semantic ADL openness as
+separate call flags (`spec/digest-kinds.md` §7). A call in an assertion
+can keep its content key across a binding-preserving respelling when
+Kiln reports no ADL candidates. A qualification that suppresses possible
+ADL remains a semantic difference. No scheme-4 baseline is recorded, so
+WP-326 retains scheme 4.
+
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
 

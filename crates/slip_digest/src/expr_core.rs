@@ -3,6 +3,9 @@
 //! here writes nothing to the stream except a cause; what it puts in
 //! `out` is written in order once the common rows are.
 
+use slip_kiln::kiln::abi::{
+    CallSpellingContext, call_spelling_is_adl_open, call_spelling_uses_dependent_lookup_in,
+};
 use slip_kiln::kiln::ast::expr::{
     BinaryOp, CastKind, CharKind, DeclRefExtra, ExprFlags, NonOdrUse, Radix, StorageDuration,
     StringKind, UnaryOp,
@@ -411,21 +414,24 @@ pub(crate) fn call(w: &Walk<'_>, s: &mut Stream, e: ExprId, n: &Node, out: &mut 
     child_list(w, s, out, n.b, Cause::Unaccounted("ExprNode/CallExpr.b"));
 }
 
-/// Call flags shared by the digest and the tree. A type is memoised across
-/// units, so its call cannot use the holder of the stream that first reads it.
+/// ABI participation and semantic ADL openness are separate Kiln facts.
+/// Shared types and keys cannot use the declaration that first reads them.
 pub(crate) fn call_flags(w: &Walk<'_>, e: ExprId) -> FlagWord {
     let ast = w.ast;
     let n = ast.exprs.get(e);
-    let flags = FlagWord::new().bit(n.has(ExprFlags::ASSUME_IGNORED));
-    let dependent = n.has(ExprFlags::DEPENDENT_CALLEE_LOOKUP) && {
-        let owner = w.unit.local.holder.filter(|_| w.type_nesting == 0 && w.in_key == 0);
-        let owner = owner.and_then(|d| {
-            let d = ast.template_info(d).and_then(|info| info.pattern).unwrap_or(d);
-            ast.decls.get(d).kind().is_function().then_some(d)
-        });
-        slip_kiln::kiln::abi::call_spelling_uses_dependent_lookup(ast, e, owner, ast.clang_compat())
+    let context = if w.type_nesting == 0 && w.in_key == 0 {
+        w.unit
+            .local
+            .call_owner
+            .or(w.unit.local.holder)
+            .map_or(CallSpellingContext::Unknown, CallSpellingContext::Owner)
+    } else {
+        CallSpellingContext::Unknown
     };
-    flags.bit(dependent)
+    FlagWord::new()
+        .bit(n.has(ExprFlags::ASSUME_IGNORED))
+        .bit(call_spelling_uses_dependent_lookup_in(ast, e, context, ast.clang_compat()))
+        .bit(call_spelling_is_adl_open(ast, e))
 }
 
 /// `CXXMemberCallExpr`: `a` the callee, `b` the arguments.
