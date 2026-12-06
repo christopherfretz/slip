@@ -28,6 +28,8 @@ mod wp291_member_pointer;
 
 #[path = "verify/wp315_member_qualifier.rs"]
 mod wp315_member_qualifier;
+#[path = "verify/zz_review_313.rs"]
+mod zz_review_313;
 
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
