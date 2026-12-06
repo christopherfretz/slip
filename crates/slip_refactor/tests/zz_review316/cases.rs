@@ -1,0 +1,566 @@
+//! Review-316 probes (not for landing as-is): end-to-end WA hunt over WP-316's
+//! definition-time ordinary candidate rule. Each case is converged by the
+//! engine, its image built by Clang 19 pre and post and run, and (verify
+//! target) checked by `slip verify`. A case fails only on a wrong answer: an
+//! image verify accepts whose build fails or whose exit differs from the pre
+//! image's.
+
+use super::*;
+
+fn zz_judge(tag: &str, files: &[(&str, &str)], policy: &str) -> Done {
+    let obs: Vec<(&str, &[&str])> = vec![("m.cpp", &[][..])];
+    let done = converge(tag, files, &obs, policy);
+    let e = engine(&done);
+    let image = engine_text(&done, "m.cpp");
+    let others: Vec<String> = files
+        .iter()
+        .filter(|(rel, _)| *rel != "m.cpp")
+        .map(|(rel, _)| format!("--- {rel}\n{}", engine_text(&done, rel)))
+        .collect();
+    let (pre, post) = case_exits(&done, &["m.cpp"]);
+    let verified = e.verified;
+    let rejection =
+        e.shared.as_ref().and_then(|s| s.outcome.as_ref()).map(|(o, _)| format!("{o:?}"));
+    eprintln!(
+        "ZZ316 {tag}: accepted={} edited={} clang_ok={} verified={verified:?} pre={pre:?} post={post:?}\n  refusals={:?}\n  verify={rejection:?}\n{}\n--- image m.cpp\n{image}\n{}\n---",
+        e.accepted,
+        e.edited,
+        e.clang_ok,
+        e.refusals,
+        done.summary(),
+        others.join("\n")
+    );
+    assert!(pre.is_some(), "{tag}: pre image does not build");
+    if e.edited && verified == Some(true) {
+        assert!(e.clang_ok, "WA {tag}: verify accepts an image clang rejects\n{image}");
+        assert_eq!(post, pre, "WA {tag}: verify accepts an image that exits differently\n{image}");
+    }
+    done
+}
+
+/// Q1a: the SwapByteOrder shape. The enum overload is pinned by policy; the
+/// scalar overloads and the dependent caller must stay with it.
+#[test]
+fn zz316_swap_enum_pinned() {
+    let src = r"
+namespace legacy { namespace sys {
+enum class Code { A = 7 };
+inline int swapped(int v) { return v + 1; }
+inline long swapped(long v) { return v + 2; }
+template<class T> T swapped(T v, decltype(T::A) * = nullptr) { return v; }
+template<class T> T swap(T v) { return swapped(v); }
+} }
+int main() {
+    int r = legacy::sys::swap(1) + int(legacy::sys::swap(1L));
+    return r == 5 && legacy::sys::swap(legacy::sys::Code::A) == legacy::sys::Code::A ? 0 : 1;
+}
+";
+    zz_judge("zz316_swap_enum_pinned", &[("m.cpp", src)], "stay legacy::sys::Code");
+}
+
+/// Q1a': one scalar overload pinned by signature; the other overload, the
+/// caller and nothing else follow.
+#[test]
+fn zz316_swap_one_overload_pinned() {
+    let src = r"
+namespace legacy { namespace sys {
+inline int swapped(int v) { return v + 1; }
+inline long swapped(long v) { return v + 20; }
+template<class T> T swap(T v) { return swapped(v); }
+} }
+int main() { return legacy::sys::swap(1) + int(legacy::sys::swap(short(1))) == 4 ? 0 : 1; }
+";
+    zz_judge("zz316_swap_one_overload_pinned", &[("m.cpp", src)], "stay legacy::sys::swapped(long)");
+}
+
+/// Q1b: a candidate reached through a using-declaration in the holder's
+/// namespace; the target of the using-declaration is pinned.
+#[test]
+fn zz316_using_declaration_candidate() {
+    let src = r"
+namespace legacy {
+namespace impl { inline int f(int) { return 1; } }
+namespace api {
+using impl::f;
+inline int f(long) { return 2; }
+template<class T> int g(T t) { return f(t); }
+}
+}
+int main() { return legacy::api::g(1) == 1 && legacy::api::g(1L) == 2 ? 0 : 1; }
+";
+    zz_judge("zz316_using_declaration_candidate", &[("m.cpp", src)], "stay legacy::impl::f");
+}
+
+/// Q1b': the holder is pinned; the using-declaration (no direct route) and
+/// the direct overload must stay visible from it.
+#[test]
+fn zz316_using_declaration_holder_pinned() {
+    let src = r"
+namespace legacy {
+namespace impl { inline int f(int) { return 1; } }
+namespace api {
+using impl::f;
+inline int f(long) { return 2; }
+template<class T> int g(T t) { return f(t); }
+}
+}
+int main() { return legacy::api::g(1) == 1 && legacy::api::g(1L) == 2 ? 0 : 1; }
+";
+    zz_judge("zz316_using_declaration_holder_pinned", &[("m.cpp", src)], "stay legacy::api::g");
+}
+
+/// Q1b'': the using-declaration's target lives in a read-only dependency.
+#[test]
+fn zz316_using_declaration_from_dependency() {
+    let dep = "namespace legacy { namespace impl { inline int f(int) { return 1; } } }\n";
+    let src = r#"
+#include "dep/old.h"
+namespace legacy { namespace api {
+using impl::f;
+inline int f(long) { return 2; }
+template<class T> int g(T t) { return f(t); }
+} }
+int main() { return legacy::api::g(1) == 1 && legacy::api::g(1L) == 2 ? 0 : 1; }
+"#;
+    zz_judge("zz316_using_declaration_from_dependency", &[("m.cpp", src), ("dep/old.h", dep)], "");
+}
+
+/// Q1c: a function template and a non-template in one set, the template pinned.
+#[test]
+fn zz316_template_and_nontemplate() {
+    let src = r"
+namespace legacy {
+inline int h(int) { return 1; }
+template<class T> int h(T *) { return 2; }
+template<class T> int call(T t) { return h(t); }
+}
+int main() { int x = 0; return legacy::call(1) == 1 && legacy::call(&x) == 2 ? 0 : 1; }
+";
+    zz_judge("zz316_template_and_nontemplate", &[("m.cpp", src)], "stay legacy::h");
+}
+
+/// Q1c': as above with the non-template pinned by signature.
+#[test]
+fn zz316_template_and_nontemplate_plain_pinned() {
+    let src = r"
+namespace legacy {
+inline int h(int) { return 1; }
+template<class T> int h(T) { return 2; }
+template<class T> int call(T t) { return h(t); }
+}
+int main() { return legacy::call(1) == 1 && legacy::call(1L) == 2 ? 0 : 1; }
+";
+    zz_judge("zz316_template_and_nontemplate_plain_pinned", &[("m.cpp", src)], "stay legacy::h(int)");
+}
+
+/// Q1d: ADL would find a moved candidate anyway (the argument's class moves);
+/// a staying overload pins the set.
+#[test]
+fn zz316_adl_finds_moved_candidate() {
+    let src = r"
+namespace legacy {
+struct S { int n; };
+inline int f(S s) { return s.n; }
+inline int f(int v) { return v + 100; }
+template<class T> int g(T t) { return f(t); }
+}
+int main() { return legacy::g(legacy::S{3}) == 3 && legacy::g(1) == 101 ? 0 : 1; }
+";
+    zz_judge("zz316_adl_finds_moved_candidate", &[("m.cpp", src)], "stay legacy::f(int)");
+}
+
+/// Q1e: the call is in a class template member defined out of line.
+#[test]
+fn zz316_out_of_line_member() {
+    let src = r"
+namespace legacy {
+inline int h(int) { return 1; }
+inline int h(long) { return 2; }
+template<class T> struct C { int m(T); };
+template<class T> int C<T>::m(T t) { return h(t); }
+}
+int main() { return legacy::C<int>().m(1) == 1 && legacy::C<long>().m(1L) == 2 ? 0 : 1; }
+";
+    zz_judge("zz316_out_of_line_member", &[("m.cpp", src)], "stay legacy::h(long)");
+}
+
+/// Q1e': the out-of-line member's class is pinned.
+#[test]
+fn zz316_out_of_line_member_class_pinned() {
+    let src = r"
+namespace legacy {
+inline int h(int) { return 1; }
+inline int h(long) { return 2; }
+template<class T> struct C { int m(T); };
+template<class T> int C<T>::m(T t) { return h(t); }
+}
+int main() { return legacy::C<int>().m(1) == 1 && legacy::C<long>().m(1L) == 2 ? 0 : 1; }
+";
+    zz_judge("zz316_out_of_line_member_class_pinned", &[("m.cpp", src)], "stay legacy::C");
+}
+
+/// Q1f: the holder is owned and moves; one candidate is declared in a
+/// read-only dependency header and stays.
+#[test]
+fn zz316_candidate_in_dependency() {
+    let dep = "namespace legacy { inline int f(int) { return 1; } }\n";
+    let src = r#"
+#include "dep/old.h"
+namespace legacy {
+inline int f(long) { return 2; }
+template<class T> int g(T t) { return f(t); }
+}
+int main() { return legacy::g(1) == 1 && legacy::g(1L) == 2 ? 0 : 1; }
+"#;
+    zz_judge("zz316_candidate_in_dependency", &[("m.cpp", src), ("dep/old.h", dep)], "");
+}
+
+/// Q1f': the sole candidate is in the dependency.
+#[test]
+fn zz316_sole_candidate_in_dependency() {
+    let dep = "namespace legacy { inline int f(int v) { return v + 6; } }\n";
+    let src = r#"
+#include "dep/old.h"
+namespace legacy { template<class T> int g(T t) { return f(t); } }
+int main() { return legacy::g(1) == 7 ? 0 : 1; }
+"#;
+    zz_judge("zz316_sole_candidate_in_dependency", &[("m.cpp", src), ("dep/old.h", dep)], "");
+}
+
+/// Q1g (my own): a dependent OPERATOR whose definition-time candidate is
+/// pinned. Kiln records the set (role Operator); without it the instantiation
+/// falls back to the built-in `+` on the promoted enum: a silent meaning change.
+#[test]
+fn zz316_dependent_operator_candidate_pinned() {
+    let src = r"
+namespace other { enum E { e1 = 1 }; }
+namespace legacy {
+inline int operator+(other::E, int) { return 40; }
+template<class T> int g(T t) { return t + 1; }
+}
+int main() { return legacy::g(other::e1) == 40 ? 0 : 1; }
+";
+    zz_judge("zz316_dependent_operator_candidate_pinned", &[("m.cpp", src)], "stay legacy::operator+");
+}
+
+/// Q1g': the same with the holder pinned and the operator free to move.
+#[test]
+fn zz316_dependent_operator_holder_pinned() {
+    let src = r"
+namespace other { enum E { e1 = 1 }; }
+namespace legacy {
+inline int operator+(other::E, int) { return 40; }
+template<class T> int g(T t) { return t + 1; }
+}
+int main() { return legacy::g(other::e1) == 40 ? 0 : 1; }
+";
+    zz_judge("zz316_dependent_operator_holder_pinned", &[("m.cpp", src)], "stay legacy::g");
+}
+
+/// Q1h: a candidate reached through a using-directive, its namespace pinned.
+#[test]
+fn zz316_using_directive_candidate() {
+    let src = r"
+namespace legacy {
+namespace impl { inline int f(int) { return 1; } }
+using namespace impl;
+namespace api {
+inline int f(long) { return 2; }
+template<class T> int g(T t) { return f(t); }
+}
+}
+int main() { return legacy::api::g(1) == 2 ? 0 : 1; }
+";
+    zz_judge("zz316_using_directive_candidate", &[("m.cpp", src)], "stay legacy::impl::f");
+}
+
+/// Q1i: a three-link chain of distinct holders pinned at the far end.
+#[test]
+fn zz316_chain_fixed_point() {
+    let src = r"
+namespace legacy {
+namespace a { template<class T> int w(T) { return 1; } }
+namespace b { using legacy::a::w; }
+inline int w(long) { return 5; }
+template<class T> int r(T t) { return w(t); }
+namespace c { template<class T> int q(T t) { return r(t) + 1; } }
+template<class T> int p(T t) { return c::q(t); }
+}
+int main() { return legacy::p(1L) == 6 ? 0 : 1; }
+";
+    zz_judge("zz316_chain_fixed_point", &[("m.cpp", src)], "stay legacy::w(long)");
+}
+
+/// Q2: a non-dependent unqualified call and a qualified dependent call must not
+/// propagate: pinning `f(long)` keeps neither `g` nor `k` nor `f(int)`.
+#[test]
+fn zz316_no_propagation_nondependent_or_qualified() {
+    let src = r"
+namespace legacy {
+inline int f(int) { return 1; }
+inline int f(long) { return 2; }
+inline int g() { return f(1); }
+template<class T> int k(T t) { return legacy::f(t); }
+}
+int main() { return legacy::g() == 1 && legacy::k(1) == 1 && legacy::k(1L) == 2 ? 0 : 1; }
+";
+    let done = zz_judge("zz316_no_propagation", &[("m.cpp", src)], "stay legacy::f(long)");
+    for n in ["legacy::g", "legacy::k", "legacy::f(int)"] {
+        eprintln!("ZZ316 no_propagation {n}: {:?}", done.reasons(n));
+    }
+}
+
+/// Q1b''': the using-declaration itself is in a read-only dependency (it stays in
+/// `legacy`); the owned holder and a direct overload would move. The shadow has
+/// no direct route, so kind 35 skips it.
+#[test]
+fn zz316_using_declaration_in_dependency() {
+    let dep = "namespace legacy { namespace impl { inline int f(int) { return 1; } } using impl::f; }\n";
+    let src = r#"
+#include "dep/old.h"
+namespace legacy {
+inline int f(long) { return 2; }
+template<class T> int g(T t) { return f(t); }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::g(1) == 1 && legacy::g(1L) == 2 ? legacy::unrelated() : 1; }
+"#;
+    zz_judge("zz316_using_declaration_in_dependency", &[("m.cpp", src), ("dep/old.h", dep)], "");
+}
+
+/// Q1b'''': as above, the only candidate reached through the dependency's
+/// using-declaration, and the template never instantiated in the observer
+/// (no per-specialization row): only the definition-time set knows.
+#[test]
+fn zz316_using_declaration_in_dependency_uninstantiated() {
+    let dep = "namespace legacy { namespace impl { inline int f(int) { return 1; } } using impl::f; }\n";
+    let src = r#"
+#include "dep/old.h"
+namespace legacy {
+template<class T> int g(T t) { return f(t); }
+inline int unrelated() { return 0; }
+}
+template<class T> int h(T t) { return legacy::g(t); }
+int main() { return legacy::unrelated(); }
+"#;
+    zz_judge(
+        "zz316_using_declaration_in_dependency_uninstantiated",
+        &[("m.cpp", src), ("dep/old.h", dep)],
+        "",
+    );
+}
+
+/// Q1h': a candidate reached through a using-directive in the holder's own
+/// namespace, its namespace pinned; another direct overload.
+#[test]
+fn zz316_using_directive_candidate_in_set() {
+    let src = r"
+namespace legacy {
+namespace impl { inline int f(int) { return 1; } }
+using namespace impl;
+inline int f(long) { return 2; }
+template<class T> int g(T t) { return f(t); }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::g(1) == 1 && legacy::g(1L) == 2 ? legacy::unrelated() : 1; }
+";
+    zz_judge("zz316_using_directive_candidate_in_set", &[("m.cpp", src)], "stay legacy::impl::f");
+}
+
+/// Q1h'': the directive and its namespace in a read-only dependency.
+#[test]
+fn zz316_using_directive_in_dependency() {
+    let dep = "namespace legacy { namespace impl { inline int f(int) { return 1; } } using namespace impl; }\n";
+    let src = r#"
+#include "dep/old.h"
+namespace legacy {
+inline int f(long) { return 2; }
+template<class T> int g(T t) { return f(t); }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::g(1) == 1 && legacy::g(1L) == 2 ? legacy::unrelated() : 1; }
+"#;
+    zz_judge("zz316_using_directive_in_dependency", &[("m.cpp", src), ("dep/old.h", dep)], "");
+}
+
+/// Q1 extra: candidates in the enclosing namespace, holder nested, one pinned;
+/// an unrelated mover forces an edit.
+#[test]
+fn zz316_enclosing_candidates_split() {
+    let src = r"
+namespace legacy {
+inline int f(int) { return 1; }
+inline int f(long) { return 2; }
+namespace x { template<class T> int g(T t) { return f(t); } }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::x::g(1) == 1 && legacy::x::g(1L) == 2 ? legacy::unrelated() : 1; }
+";
+    zz_judge("zz316_enclosing_candidates_split", &[("m.cpp", src)], "stay legacy::f(long)");
+}
+
+/// Q1c'': template and non-template, an unrelated mover forces an edit.
+#[test]
+fn zz316_template_and_nontemplate_edited() {
+    let src = r"
+namespace legacy {
+inline int h(int) { return 1; }
+template<class T> int h(T) { return 2; }
+template<class T> int call(T t) { return h(t); }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::call(1) == 1 && legacy::call(1L) == 2 ? legacy::unrelated() : 1; }
+";
+    zz_judge("zz316_template_and_nontemplate_edited", &[("m.cpp", src)], "stay legacy::h(int)");
+}
+
+/// Q1e'': out-of-line member, an unrelated mover forces an edit.
+#[test]
+fn zz316_out_of_line_member_edited() {
+    let src = r"
+namespace legacy {
+inline int h(int) { return 1; }
+inline int h(long) { return 2; }
+template<class T> struct C { int m(T); };
+template<class T> int C<T>::m(T t) { return h(t); }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::C<int>().m(1) == 1 && legacy::C<long>().m(1L) == 2 ? legacy::unrelated() : 1; }
+";
+    zz_judge("zz316_out_of_line_member_edited", &[("m.cpp", src)], "stay legacy::h(long)");
+}
+
+/// Q1e''': the out-of-line member definition is in a different namespace block
+/// (a later reopening) from its class.
+#[test]
+fn zz316_out_of_line_member_other_block() {
+    let src = r"
+namespace legacy {
+inline int h(int) { return 1; }
+template<class T> struct C { int m(T); };
+}
+namespace legacy {
+inline int h(long) { return 2; }
+template<class T> int C<T>::m(T t) { return h(t); }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::C<int>().m(1) == 1 && legacy::C<long>().m(1L) == 2 ? legacy::unrelated() : 1; }
+";
+    zz_judge("zz316_out_of_line_member_other_block", &[("m.cpp", src)], "stay legacy::h(int)");
+}
+
+/// Q1a'': the SwapByteOrder shape with the scalar overloads in a read-only
+/// dependency and the enum wrapper owned.
+#[test]
+fn zz316_swap_scalars_in_dependency() {
+    let dep = "namespace legacy { namespace sys { inline int swapped(int v) { return v + 1; } inline long swapped(long v) { return v + 2; } } }\n";
+    let src = r#"
+#include "dep/old.h"
+namespace legacy { namespace sys {
+enum class Code { A = 7 };
+template<class T> T swapped(T v, decltype(T::A) * = nullptr) { return v; }
+template<class T> T swap(T v) { return swapped(v); }
+inline int unrelated() { return 0; }
+} }
+int main() {
+    int r = legacy::sys::swap(1) + int(legacy::sys::swap(1L));
+    return r == 5 && legacy::sys::swap(legacy::sys::Code::A) == legacy::sys::Code::A ? legacy::sys::unrelated() : 1;
+}
+"#;
+    zz_judge("zz316_swap_scalars_in_dependency", &[("m.cpp", src), ("dep/old.h", dep)], "");
+}
+
+/// Q1 extra: a parenthesized dependent call `(f)(t)` (no ADL; closed set).
+#[test]
+fn zz316_parenthesized_call_split() {
+    let src = r"
+namespace legacy {
+inline int f(int) { return 1; }
+inline int f(long) { return 2; }
+template<class T> int g(T t) { return (f)(t); }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::g(1) == 1 && legacy::g(1L) == 2 ? legacy::unrelated() : 1; }
+";
+    zz_judge("zz316_parenthesized_call_split", &[("m.cpp", src)], "stay legacy::f(long)");
+}
+
+/// Q2: the YAMLTraits `IO` shape. Clang's definition-time set of `yamlize` in
+/// the in-class member template body is EMPTY (declared after the class).
+/// Any S6 stay of `IO` from this call is an over-pin.
+#[test]
+fn zz316_yaml_io_member_set_is_empty() {
+    let src = r"
+namespace legacy { namespace yaml {
+struct EmptyContext {};
+class IO {
+public:
+  template <typename T> void process(T &Val) { EmptyContext Ctx; yamlize(*this, Val, true, Ctx); }
+};
+template <typename T> void yamlize(IO &, T &Val, bool, EmptyContext &) { Val += 1; }
+inline int unrelated() { return 0; }
+} }
+int main() { return legacy::yaml::unrelated(); }
+";
+    let done = zz_judge("zz316_yaml_io_member_set_is_empty", &[("m.cpp", src)], "stay legacy::yaml::yamlize");
+    eprintln!("ZZ316 yaml IO reasons: {:?}", done.reasons("legacy::yaml::IO"));
+}
+
+/// Q2': as above, with an earlier declaration of `yamlize` before `IO` so the
+/// definition-time set is real.
+#[test]
+fn zz316_yaml_io_member_set_declared_before() {
+    let src = r"
+namespace legacy { namespace yaml {
+struct EmptyContext {};
+class IO;
+template <typename T> void yamlize(IO &, T &Val, bool, EmptyContext &);
+class IO {
+public:
+  template <typename T> void process(T &Val) { EmptyContext Ctx; yamlize(*this, Val, true, Ctx); }
+};
+template <typename T> void yamlize(IO &, T &Val, bool, EmptyContext &) { Val += 1; }
+inline int unrelated() { return 0; }
+} }
+int main() { return legacy::yaml::unrelated(); }
+";
+    let done = zz_judge("zz316_yaml_io_member_set_declared_before", &[("m.cpp", src)], "stay legacy::yaml::yamlize");
+    eprintln!("ZZ316 yaml IO reasons (declared before): {:?}", done.reasons("legacy::yaml::IO"));
+}
+
+/// Q2 guard (kills M2): a non-dependent unqualified call does not propagate.
+#[test]
+fn zz316_guard_nondependent_call_does_not_propagate() {
+    let src = r"
+namespace legacy {
+inline int f(int) { return 1; }
+inline int f(long) { return 2; }
+inline int g() { return f(1); }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::g() == 1 ? legacy::unrelated() : 1; }
+";
+    let done = zz_judge("zz316_guard_nondependent", &[("m.cpp", src)], "stay legacy::f(int)");
+    assert!(!done.stays("legacy::g"), "non-dependent call propagated\n{}", done.summary());
+    assert!(!done.stays("legacy::f(long)"), "non-dependent call propagated\n{}", done.summary());
+}
+
+/// Q2 guard (kills M4): a qualified dependent call does not propagate (its split
+/// set is the existing `found_split` refusal's business).
+#[test]
+fn zz316_guard_qualified_dependent_call_does_not_propagate() {
+    let src = r"
+namespace legacy {
+inline int f(int) { return 1; }
+inline int f(long) { return 2; }
+template<class T> int k(T t) { return legacy::f(t); }
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::k(1) == 1 ? legacy::unrelated() : 1; }
+";
+    let obs: Vec<(&str, &[&str])> = vec![("m.cpp", &[][..])];
+    let done = converge("zz316_guard_qualified", &[("m.cpp", src)], &obs, "stay legacy::f(long)");
+    eprintln!("ZZ316 guard_qualified\n{}", done.summary());
+    assert!(!done.stays("legacy::k"), "qualified call propagated\n{}", done.summary());
+    assert!(!done.stays("legacy::f(int)"), "qualified call propagated\n{}", done.summary());
+}
