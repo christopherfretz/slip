@@ -44,6 +44,8 @@ mod recheck_cases;
 mod review_cases;
 #[path = "subst_partial_match/subst_keyed.rs"]
 mod subst_keyed;
+#[path = "subst_partial_match/zz_review323_dump.rs"]
+mod zz_review323_dump;
 
 /// `Base::X` exists; `NS::S` declares `MEMBER` (`X` in the pre, `h` in
 /// the wrong image's post).
