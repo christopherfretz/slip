@@ -83,7 +83,6 @@ fn run_once(
 }
 
 #[test]
-#[ignore = "Kiln digest depends on -fkiln-written-refs, batch 56+"]
 fn wp067_written_changes_only_the_ledger_cause() {
     let dir = case_scratch::Scratch::from_root(common::work_root, "written-on-off").unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -166,12 +165,38 @@ fn wp067_written_changes_only_the_ledger_cause() {
         "the standard headers' partial matches have units"
     );
     assert!(off_digest.names.iter().all(|(_, s)| !s.starts_with(SUBST)), "no unit without keys");
+    // These are the keyed kinds this reader has yet to compare. Recording
+    // them adds only their named fail-closed sentinels to this fixture.
+    let unread_names = [
+        "<substitution kind alias>",
+        "<substitution kind default_arg>",
+        "<substitution kind satisfaction>",
+    ];
+    let mut unread: Vec<_> = on_digest
+        .names
+        .iter()
+        .filter(|(_, name)| name.starts_with("<substitution kind "))
+        .map(|(key, name)| {
+            assert!(
+                on_digest
+                    .causes
+                    .contains(&(*key, slip_digest::Cause::Unaccounted("substitution/kind"))),
+                "{name} lacks its substitution/kind cause",
+            );
+            name.as_str()
+        })
+        .collect();
+    unread.sort_unstable();
+    assert_eq!(unread, unread_names);
     assert!(
         on_digest
             .names
             .iter()
             .filter(|(_, s)| {
-                !s.ends_with("::<operands>") && !s.starts_with(SUBST) && !added.contains(s)
+                !s.ends_with("::<operands>")
+                    && !s.starts_with(SUBST)
+                    && !unread_names.contains(&s.as_str())
+                    && !added.contains(s)
             })
             .all(|n| off_digest.names.contains(n)),
         "the names"

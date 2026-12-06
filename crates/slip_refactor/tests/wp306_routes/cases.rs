@@ -176,8 +176,8 @@ int main() { return (legacy::S{} << 2) - 2; }
     );
 }
 
-/// The image's namespace proof also covers an unrelated reopening of the
-/// same view. A conditional in the read-only reopening blocks that proof.
+/// The in-place query bypasses the guarded read-only reopening for the
+/// two declarators. The ordinary uses still lack a namespace-view proof.
 #[test]
 fn wp306_conditional_reopening_refuses_the_shared_view_path() {
     let source = r#"
@@ -211,14 +211,11 @@ int main() { Number a{1}; return detail::hash_value(a += 3L) - 4; }
     );
     let e = engine(&done);
     assert!(!e.accepted && !e.edited, "{}", done.summary());
-    // The exact sites are the return type, the operator declarator, the
-    // hash_value declarator, the local type and the hash_value call.
+    // The return type, local type and hash_value use still refuse.
     assert_eq!(
         e.refusals,
         [
             "spell_rejected m.cpp+140..146",
-            "spell_rejected m.cpp+148..166",
-            "spell_rejected m.cpp+219..237",
             "spell_rejected m.cpp+277..283",
             "spell_rejected m.cpp+297..315",
         ]
@@ -228,6 +225,156 @@ int main() { Number a{1}; return detail::hash_value(a += 3L) - 4; }
         clang_image_exit(&root.join("zz_epre"), &root.join("pre-objects"), &one("m.cpp")),
         Some(0)
     );
+}
+
+#[test]
+fn wp317_guarded_reopening_allows_only_the_moving_declarators() {
+    let source = r#"
+#include "dep/lookup.h"
+struct Number { int n; };
+namespace legacy::detail {
+Number &operator+=(Number &, long);
+int hash_value(Number);
+}
+Number &detail::operator+=(Number &a, long b) { a.n += int(b); return a; }
+int detail::hash_value(Number a) { return a.n; }
+int main() { return legacy::detail::fixed(); }
+"#;
+    let guarded = format!(
+        "namespace legacy::detail {{\n#if 1\ninline int fixed() {{ return 0; }}\n#endif\n}}\n{LOOKUP_DIRECTIVES}"
+    );
+    let done =
+        verified_run("wp317_guarded_reopening", &[("m.cpp", source), ("dep/lookup.h", &guarded)]);
+    let image = engine_text(&done, "m.cpp");
+    assert!(image.contains("Number &::acme::detail::operator+="), "{image}");
+    assert!(image.contains("int ::acme::detail::hash_value"), "{image}");
+    assert!(image.contains("return legacy::detail::fixed();"), "{image}");
+}
+
+/// WP-4645 review P15: a correct declarator edit can still change ADL in
+/// a retained reopening. The second case puts the call in a template.
+#[test]
+fn wp317_declarator_admission_leaves_use_site_adl_to_verify() {
+    use slip_kiln::kiln::ast::NsCounterfactual;
+    use slip_kiln::kiln::ast::written_refs::RefRole;
+    use slip_kiln::kiln::requal::{RequalSession, respell_out_of_line_in_place};
+
+    const HEADER: &str = "namespace legacy::detail { struct Number { int n; }; }
+using namespace legacy;
+using namespace detail;
+";
+    const PRE: &str = r#"#include "lookup.h"
+#include <cstdio>
+namespace legacy::detail { int hash_value(Number); }
+int detail::hash_value(Number a) { return a.n; }
+namespace legacy { int hash_value(...) { return -1; } }
+namespace legacy::detail { inline int use() { Number x{7}; return hash_value(x); } }
+int main() { std::printf("%d\n", legacy::detail::use()); }
+"#;
+    let owner = "namespace legacy::detail { int hash_value(Number); }";
+    let declaration = "int detail::hash_value(Number a)";
+    assert_eq!(PRE.matches(owner).count(), 1);
+    assert_eq!(PRE.matches(declaration).count(), 1);
+    let post = |s: &str| {
+        s.replace(owner, "namespace acme::detail { int hash_value(Number); }")
+            .replace(declaration, "int ::acme::detail::hash_value(Number a)")
+    };
+    let dependent = PRE
+        .replace(
+            "inline int use() { Number x{7}; return hash_value(x); }",
+            "template<class T> int use(T x) { return hash_value(x); }",
+        )
+        .replace("legacy::detail::use()", "legacy::detail::use(legacy::detail::Number{7})");
+    let scratch =
+        case_scratch::Scratch::from_root(common::work_root, "wp317-use-site-adl").unwrap();
+    for (tag, source) in [("p15", PRE), ("dependent", dependent.as_str())] {
+        let post_source = post(source);
+        let tree = |name: &str, src: &str| {
+            Tree::new(
+                &scratch,
+                name,
+                &[("m.cpp", src.as_bytes()), ("dep/lookup.h", HEADER.as_bytes())],
+            )
+            .unwrap()
+        };
+        let pre = tree(&format!("{tag}-pre"), source);
+        let post = tree(&format!("{tag}-post"), &post_source);
+        let observer = pre.observer("m.cpp", "c++20", &[]);
+        let mut options = ParseOptions::default();
+        options.written = true;
+        options.pp_record = true;
+        let (shard, checked) = pre
+            .parse(&observer, &options, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let selected = ast
+                    .namespace_defs()
+                    .find(|opening| {
+                        unit.sm().offset_of(opening.namespace_kw)
+                            == Some((unit.main_file().unwrap(), source.find(owner).unwrap() as u32))
+                    })
+                    .unwrap();
+                let name_offset =
+                    source.find(declaration).unwrap() + declaration.find("hash_value").unwrap();
+                let (terminal, _) = ast
+                    .written_refs
+                    .iter()
+                    .find(|(_, row)| {
+                        row.role == RefRole::Redecl
+                            && unit.sm().offset_of(row.range.lo)
+                                == Some((unit.main_file().unwrap(), name_offset as u32))
+                    })
+                    .unwrap();
+                let session = RequalSession::new(
+                    ast,
+                    unit.sm(),
+                    unit.pp_record().unwrap(),
+                    &NsCounterfactual::NONE,
+                );
+                let root = ast.symbols().intern("acme");
+                let detail = ast.symbols().intern("detail");
+                assert_eq!(
+                    respell_out_of_line_in_place(&session, terminal, &[selected.decl], root),
+                    Ok(vec![root, detail]),
+                );
+            })
+            .unwrap();
+        assert_eq!(shard.outcome.status, slip_model::Status::Ok);
+        assert_eq!(checked, Some(()));
+
+        let observers = one("m.cpp");
+        let cc = oracle::oracle();
+        for (image, expected) in [(&pre, b"7\n".as_slice()), (&post, b"-1\n".as_slice())] {
+            let dir = image.root();
+            let objs = ensure_objects(cc, dir, dir, &owned_observers(&observers), &[0]).unwrap();
+            let exe = dir.join("app");
+            let link = cc.link().args(objs).arg("-o").arg(&exe).output().unwrap();
+            assert!(link.status.success(), "{:?}", String::from_utf8_lossy(&link.stderr));
+            let output = proc::built(&exe).output().unwrap();
+            assert!(output.status.success());
+            assert_eq!(output.stdout, expected, "{tag}");
+        }
+
+        if verify_target() {
+            let img = verify_cli::Image {
+                pre: pre.root(),
+                post: post.root(),
+                observers: &observers,
+                declared: "relocate legacy => :: acme\n",
+                kept_keys: &[],
+                stays: &["legacy::detail::use", "legacy::hash_value"],
+                std: "c++20",
+            };
+            let outcome = verify_cli::verify_image(&scratch.join(format!("{tag}-verify")), &img);
+            let verify_cli::Outcome::Rejected(rejection) = outcome else {
+                panic!("{tag}: {outcome:?}");
+            };
+            assert!(
+                rejection.lines.iter().any(|line| line.contains("changed") && line.contains("use")),
+                "{tag}: {rejection:?}",
+            );
+        }
+    }
 }
 
 /// Inside the enclosing namespace, the operator redeclaration keeps its

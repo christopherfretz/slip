@@ -36,6 +36,7 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, RouteKind, WrittenRef, WrittenRefId};
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, resolve_ns_path};
+use slip_kiln::kiln::requal::{RequalSession, respell_out_of_line_in_place};
 use slip_kiln::kiln::source::Span;
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::ranges::{Tier, file_range_of_span_in, token_range_or_why};
@@ -44,7 +45,7 @@ use slip_model::edits::{Piece, Reason, tiers};
 use slip_model::migrate::MigrateRule;
 
 use super::rows::Site;
-use super::world::Side;
+use super::world::{Side, World};
 
 /// Bound on a namespace's depth and on a qualifier chain's length.
 const MAX_DEPTH: usize = 256;
@@ -154,6 +155,8 @@ pub(super) struct Ask<'a> {
     pub(super) unit: &'a Unit<'a>,
     pub(super) rule: &'a MigrateRule,
     pub(super) sites: &'a Sites<'a, 'a>,
+    pub(super) world: &'a World<'a>,
+    pub(super) requal: Option<&'a RequalSession<'a, 'static>>,
     /// The anchor row.
     pub(super) anchor: WrittenRefId,
     /// Its claim site (the whole written name, R12).
@@ -190,7 +193,14 @@ pub(super) fn spell(
     let (lead, path): (bool, Vec<Vec<u8>>) = match rung {
         Rung::Reroot => reroot(ask, global)?,
         Rung::Written | Rung::Full => {
-            let image = image_path(ask, side, view)?;
+            let image = match image_path(ask, side, view) {
+                Ok(image) => image,
+                Err(Reason::SpellRejected) if side == Side::M => {
+                    let path = in_place_path(ask, view)?;
+                    return Ok(spelled(true, path, anchor, 3));
+                }
+                Err(reason) => return Err(reason),
+            };
             let names: Vec<Vec<u8>> = image.iter().map(|c| c.text.clone()).collect();
             let (lead, dropped) = if rung == Rung::Full || unqualified || global {
                 (true, 0)
@@ -218,6 +228,10 @@ pub(super) fn spell(
         (Rung::Reroot, _) | (Rung::Written, false) => 1,
         (Rung::Written, true) | (Rung::Full, _) => 3,
     };
+    Ok(spelled(lead, path, anchor, rung_n))
+}
+
+fn spelled(lead: bool, path: Vec<Vec<u8>>, anchor: AnchorPiece, rung: u8) -> Spelled {
     let mut pieces = Vec::with_capacity(path.len() * 2 + 2);
     if lead {
         pieces.push(Piece::Literal(b"::".to_vec()));
@@ -228,7 +242,42 @@ pub(super) fn spell(
     }
     let unkeyed = matches!(anchor.piece, Piece::Identifier { key: None, .. });
     pieces.push(anchor.piece);
-    Ok(Spelled { pieces, rung: rung_n, unkeyed })
+    Spelled { pieces, rung, unkeyed }
+}
+
+/// The whole-namespace view may need to move an unrelated reopening.
+/// Kiln can instead check the declarator at its written position using
+/// exactly the lexical openings that the plan renames in place.
+fn in_place_path(ask: &Ask<'_>, view: DeclId) -> Result<Vec<Vec<u8>>, Reason> {
+    let ast = ask.unit.ast();
+    let refs = &ast.written_refs;
+    let ([_], [new_root]) = (ask.rule.from.as_slice(), ask.rule.to.as_slice()) else {
+        return Err(Reason::SpellRejected);
+    };
+    if refs.get(ask.anchor).role != RefRole::Redecl {
+        return Err(Reason::SpellRejected);
+    }
+    let definition = refs.declared(ask.anchor).ok_or(Reason::SpellRejected)?;
+    let decl = ast.decls.get(definition);
+    if ast.decls.lexical_ctx(definition) != Some(ast.tu)
+        || decl.ctx().is_none_or(|owner| {
+            ast.decls.get(owner).kind() != DeclKind::Namespace
+                || ast.primary_context(owner) != ast.primary_context(view)
+        })
+    {
+        return Err(Reason::SpellRejected);
+    }
+    let openings = ask.world.in_place_openings(view).ok_or(Reason::SpellRejected)?;
+    if openings.is_empty() {
+        return Err(Reason::SpellRejected);
+    }
+    let session = ask.requal.ok_or(Reason::SpellRejected)?;
+    let name = std::str::from_utf8(new_root).map_err(|_| Reason::SpellRejected)?;
+    respell_out_of_line_in_place(session, ask.anchor, &openings, ast.symbols().intern(name))
+        .map(|path| {
+            path.into_iter().map(|part| ast.symbols().as_str(part).as_bytes().to_vec()).collect()
+        })
+        .map_err(|_| Reason::SpellRejected)
 }
 
 /// The anchor's piece and the byte where it starts inside the claim.
