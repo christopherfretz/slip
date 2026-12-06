@@ -29,6 +29,7 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::source::{FileId, SourceManager};
 use slip_kiln::sites::{Located, Sites};
 use slip_model::edits::{Stance, tiers};
@@ -396,6 +397,16 @@ impl<'u> World<'u> {
     }
 
     fn compute_side(&self, d: DeclId) -> Side {
+        // Kiln lists an implicit variable-template instance among the
+        // opening's members. Its written pattern owns the placement.
+        let d = if self.ast.decls.get(d).kind() == DeclKind::Var
+            && let Some((_, spec)) = self.ast.spec_info(d)
+            && spec.kind == SpecKind::ImplicitInstantiation
+        {
+            spec.from
+        } else {
+            d
+        };
         let Some(r) = self.root_of(d) else { return Side::Out };
         let Some(side) = self.root_side(r) else { return Side::Out };
         match self.wrapped.get(&r) {

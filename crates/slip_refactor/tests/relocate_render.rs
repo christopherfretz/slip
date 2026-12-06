@@ -15240,6 +15240,35 @@ static_assert($(legacy::sys::swap)($(legacy::sys::Code)::A) == $(legacy::sys::Co
     }
 }
 
+/// The variable-template instantiation has no text of its own. Its
+/// written pattern is in the stayer segment and supplies its placement.
+#[test]
+fn wp316_wrapped_variable_template_places_its_implicit_instance() {
+    let src = "namespace legacy {
+namespace detail { template<class T> static constexpr bool trait = true; }
+int other() { return 7; }
+}
+static_assert(legacy::detail::trait<int>);
+";
+    let got = run(
+        "wp316_wrapped_variable_template",
+        &[("t.cpp", src)],
+        &[("t.cpp", &[])],
+        "stay legacy::detail::trait",
+    );
+    assert!(engine(&got).accepted && engine(&got).clang_ok, "{}", got.summary());
+    assert!(!got.stays("legacy::other()"), "{}", got.summary());
+    assert!(post_of(&got, "t.cpp").contains("static_assert(legacy::detail::trait<int>);"));
+    if verify_target() {
+        let verdict = engine(&got)
+            .shared
+            .as_ref()
+            .and_then(|outcome| outcome.outcome.as_ref())
+            .map(|(verdict, _)| verdict);
+        assert!(matches!(verdict, Some(verify_cli::Outcome::Verified)), "{verdict:?}");
+    }
+}
+
 /// A dependent template-id without function arguments still has ordinary
 /// lookup. A pin propagates in either direction through both callers.
 #[test]
