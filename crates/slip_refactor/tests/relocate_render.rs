@@ -2128,6 +2128,9 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         }
         // WP-4483 records Cb's nested requirement through a lambda default argument.
         "I_satisfaction_unit" => (I, "I: indeterminate: unread Satisfaction key (WP-267 §4)"),
+        "I_reached_deduction_lookup" => {
+            (I, "I: indeterminate: reached lookup during discarded deduction (Kiln WP-4530)")
+        }
         // `namespace L = ::legacy;` (`changed legacy::L`) and `using namespace legacy;`
         // (`<using_directive legacy>` removed, `… (the part the rule moves)` added) are
         // what `09` U3 and U1 ask for (an alias whose referents are mixed keeps the
