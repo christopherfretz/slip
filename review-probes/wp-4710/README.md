@@ -47,10 +47,51 @@ directives and the reference in `main` as written.
 | `auto ::legacy::vfs::f() -> Box<int>` | Admit the trailing return when `Box<int>` keeps its binding at the new site. Builds and runs with exit 0. |
 | `::legacy::vfs::f()` in `main` | Retains the original `f` binding after the paired directive. The three accepted images call it and return 0. |
 
+A fresh `slip parse` on the pre-image followed by `slip verify --root
+<pre> --post <candidate>` used the same `migrate run` DECL for all
+five candidates. Verify rejects the two Clang errors and accepts the
+full unrooted, parenthesized and trailing-return images.
+
 Run `./check.sh` here to replay those Clang 19 outcomes. The check uses
 the original and emitted images and makes each candidate in a temporary
-copy. The typed `with_retained_openings` comparison will follow at the
-merged Kiln pin.
+copy.
+
+## Typed query at the merged Kiln pin
+
+Kiln main `8ec2e6ed397ef24fdb78878f2ea58d03a4449b4e` contains both
+WP-4694 and WP-4697. `typed.rs.txt` runs with C++17 and
+`-fclang-compat=19`. It adds a separate, wholly moved `other_mover`
+opening so `mason` exists in both projections. Both sessions admit the
+added directive at `main.cpp` byte 43.
+
+| Requested declarator | Omit the mixed opening | Select the mixed opening |
+| --- | --- | --- |
+| Keep `vfs::f` | `Ok([])` | `NoEvidence` |
+| Bare rooted `::legacy::vfs::f` | `QualifierGlues` | `QualifierGlues` |
+| Full unrooted `legacy::vfs::f` | `Ok([legacy, vfs])` | `NoEvidence` |
+| Parenthesized rooted | `Ok([legacy, vfs])` | `NoEvidence` |
+| Trailing return | `Ok([legacy, vfs])` | `NoEvidence` |
+
+The three accepted edits cover the declarator-id `[53,59)`. The
+trailing-return form also moves the return type `[44,52)` to offset 61.
+In the actual split image, Clang rejects the short name as ambiguous.
+Omitting the mixed opening leaves `mason::vfs` absent from that opening,
+so the short name passes under the supplied projection. Selecting it
+moves the retained declaration of `f` too. Neither input represents
+W1's split. Adding the wholly moved marker to the Clang inputs gives
+the same two errors and three successful executions as the original
+fixture.
+
+In a fresh checkout of this probe branch, run the asserted Rust replay
+with the merged Kiln pin in the submodule.
+
+```sh
+git submodule update --init kiln
+git -C kiln fetch origin main
+git -C kiln switch --detach 8ec2e6ed397ef24fdb78878f2ea58d03a4449b4e
+cat review-probes/wp-4710/typed.rs.txt >> crates/slip_kiln/tests/openings.rs
+cargo test -p slip_kiln --test openings wp4710_whole_openings_do_not_project_retained_w1_segments -- --exact
+```
 
 ## A paired directive at a wrap boundary
 
@@ -68,5 +109,6 @@ both insertions at that byte.
 Slip writes After before Before. The paired directive belongs to
 `mason`, the namespace before the wrap lead. The new `legacy`
 opening starts with `read`. Clang 19 builds both original and emitted
-images and they exit 0. The projection needs the actual ordering if
-it accepts an added directive at a wrap boundary.
+images and they exit 0. Slip verifies the emitted image using the
+same run's DECL. The projection needs the actual ordering if it
+accepts an added directive at a wrap boundary.

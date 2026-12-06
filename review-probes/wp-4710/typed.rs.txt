@@ -1,0 +1,125 @@
+#[test]
+fn wp4710_whole_openings_do_not_project_retained_w1_segments() {
+    use kiln_driver::{
+        AddedUsingDirective, MemberDeclaratorForm, RequalReason, RequalSession, respell_admissible,
+        respell_namespace_declarator_admissible,
+    };
+    use slip_kiln::kiln::ast::ns_lookup::NsRef;
+    use slip_kiln::kiln::ast::written_refs::RefRole;
+
+    const HEADER: &str = include_str!("../../../review-probes/wp-4710/pre/lookup.h");
+    const MAIN: &[u8] = include_bytes!("../../../review-probes/wp-4710/pre/main.cpp");
+    // An independently moved opening keeps `mason` present when the experiment
+    // omits the mixed opening from the projection.
+    let header = format!("{HEADER}namespace legacy {{ int other_mover() {{ return 0; }} }}\n");
+    let files = [("lookup.h", header.as_bytes()), ("main.cpp", MAIN)];
+    let scratch = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&scratch, "wp4710-wrapped-lookup", &files).unwrap();
+    let observer = tree.observer("main.cpp", "c++17", &["-fclang-compat=19"]);
+    let mut options = ParseOptions::default();
+    options.pp_record = true;
+    options.written = true;
+    let (shard, result) =
+        slip_kiln::parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+            let ast = unit.ast();
+            let legacy = ast.symbols().intern("legacy");
+            let mason = ast.symbols().intern("mason");
+            let opening_at = |offset| {
+                ast.namespace_defs()
+                    .find(|def| {
+                        def.parent == ast.tu
+                            && ast.decls.get(def.decl).name().as_ident() == Some(legacy)
+                            && unit
+                                .sm()
+                                .offset_of(def.namespace_kw)
+                                .is_some_and(|(_, at)| at == offset)
+                    })
+                    .unwrap_or_else(|| panic!("missing outer opening at header offset {offset}"))
+                    .decl
+            };
+            let mixed = opening_at(56);
+            let whole = opening_at(u32::try_from(HEADER.len()).unwrap());
+            let main = unit.main_file().unwrap();
+            let (terminal, declaration) = ast
+                .written_refs
+                .iter()
+                .find_map(|(id, row)| {
+                    (row.role == RefRole::Redecl
+                        && unit.sm().offset_of(row.range.lo) == Some((main, 58)))
+                    .then(|| (id, ast.written_refs.declared(id).unwrap()))
+                })
+                .expect("retained f's exact declarator row");
+            let old_owner = ast.decls.get(declaration).ctx().unwrap();
+            let old_view = NsRef::Real(ast.primary_context(old_owner));
+            let name = [mason];
+            let added = [AddedUsingDirective {
+                at: unit.sm().loc(main, 43),
+                written: &name,
+                rooted: true,
+                target: &name,
+            }];
+            for selected_mixed in [false, true] {
+                let mut selected = vec![whole];
+                if selected_mixed {
+                    selected.push(mixed);
+                }
+                let session = RequalSession::with_retained_openings(
+                    ast,
+                    unit.sm(),
+                    unit.pp_record().unwrap(),
+                    &selected,
+                    mason,
+                    &added,
+                )
+                .unwrap();
+                let short = respell_admissible(&session, terminal, 0, NsRef::Real(ast.tu), false);
+                assert_eq!(
+                    respell_admissible(&session, terminal, 1, old_view, true),
+                    Err(RequalReason::QualifierGlues)
+                );
+                let shaped = |form| {
+                    respell_namespace_declarator_admissible(&session, terminal, 1, old_view, form)
+                        .map(|edit| {
+                            let span = |s: slip_kiln::kiln::source::Span| {
+                                (
+                                    unit.sm().offset_of(s.lo).unwrap().1,
+                                    unit.sm().offset_of(s.hi).unwrap().1,
+                                )
+                            };
+                            let trailing = edit
+                                .trailing_return
+                                .map(|(ty, at)| (span(ty), unit.sm().offset_of(at).unwrap().1));
+                            let path = edit
+                                .namespace_prefix
+                                .iter()
+                                .map(|&word| ast.symbols().as_str(word))
+                                .collect::<Vec<_>>();
+                            (path, span(edit.declarator_id), trailing)
+                        })
+                };
+                let full = shaped(MemberDeclaratorForm::Unrooted);
+                let parenthesized = shaped(MemberDeclaratorForm::ParenthesizedRooted);
+                let trailing = shaped(MemberDeclaratorForm::TrailingReturn);
+                if selected_mixed {
+                    // Moving the whole opening moves the declaration of f away.
+                    assert_eq!(short, Err(RequalReason::NoEvidence));
+                    assert_eq!(full, Err(RequalReason::NoEvidence));
+                    assert_eq!(parenthesized, Err(RequalReason::NoEvidence));
+                    assert_eq!(trailing, Err(RequalReason::NoEvidence));
+                } else {
+                    // This view gives mason no vfs from the mixed opening.
+                    // check.sh rejects this same short name in the actual split image.
+                    assert_eq!(short, Ok(vec![]));
+                    assert_eq!(full, Ok((vec!["legacy", "vfs"], (53, 59), None)));
+                    assert_eq!(parenthesized, full);
+                    assert_eq!(
+                        trailing,
+                        Ok((vec!["legacy", "vfs"], (53, 59), Some(((44, 52), 61))))
+                    );
+                }
+            }
+        })
+        .unwrap();
+    assert_eq!(shard.outcome.errors, 0, "{}", shard.outcome.message);
+    result.unwrap();
+}
