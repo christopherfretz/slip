@@ -211,23 +211,18 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     )
     .unwrap();
 
-    // 4. `clang_rejected`: the requalifier (WP-249) reroots the caller's
-    //    `legacy::cr_fn()` (emitted), and writes the moved unqualified
-    //    redeclaration of the dependency's C function qualified (class D, failing
-    //    closed: `spec/migrate.md` §11.3, `relocate_render`'s
-    //    `rq_c1b_clinkage_unqualified_redecl_rejected`), `inline int
-    //    ::legacy::cf(int)` inside `namespace acme`: clang exits 1, verify reports
-    //    `not_parsed`.
-    fs::write(dep.join("c.h"), "#pragma once\nnamespace legacy { extern \"C\" int cf(int); }\n")
-        .unwrap();
+    // 4. `clang_rejected`: the first nested opening moves, while the paired
+    //    directive still names `legacy` before its first retained opening
+    //    (`zz320_c2_nested_movers_before_direct_mover_after`, WP-320 SF-3).
+    //    The explicit call to the nested mover still tests emitted reroot
+    //    evidence. Clang exits 1 and verify reports `not_parsed`.
     let clang_rej_tu = src.join("clang_rejected_tu.cpp");
     fs::write(
         &clang_rej_tu,
-        "#include \"dep/c.h\"\nnamespace legacy {\nint cr_fn() { return 4; }\n}\n\
-         namespace legacy { extern \"C\" { inline int cf(int) { return 0; } } }\n\
-         int cf(long) { return 2; }\n\
-         namespace legacy { int g() { return cf(1); } }\n\
-         int cr_caller() { return legacy::cr_fn(); }\n",
+        "namespace legacy::sys2 { constexpr int cr_nested() { return 7; } }\n\
+         using namespace legacy;\n\
+         namespace legacy { constexpr int cr_fn() { return 4; } }\n\
+         int cr_caller() { return cr_fn() + legacy::sys2::cr_nested() - 11; }\n",
     )
     .unwrap();
 
@@ -399,8 +394,8 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert!(unch_reasons.is_empty(), "unchanged_tu must have no refusals: {unch_reasons:?}");
 
     // Judge edited units with real `clang++ -fsyntax-only -ivfsoverlay`.
-    let clang_exit = |tu: &Path| -> i32 {
-        clangxx
+    let clang_check = |tu: &Path| {
+        let output = clangxx
             .compile()
             .args(["-std=c++20", "-fsyntax-only"])
             .arg(format!("-I{}", src.display()))
@@ -408,18 +403,18 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
             .arg(&vfs_path)
             .arg(tu)
             .output()
-            .unwrap()
-            .status
-            .code()
-            .unwrap_or(-1)
+            .unwrap();
+        (output.status.code(), String::from_utf8_lossy(&output.stderr).into_owned())
     };
-    assert_eq!(clang_exit(&ok_tu), 0, "ok_tu must compile cleanly on post-image");
+    assert_eq!(clang_check(&ok_tu).0, Some(0), "ok_tu must compile cleanly on post-image");
     assert_eq!(
-        clang_exit(&verify_rej_tu),
-        0,
+        clang_check(&verify_rej_tu).0,
+        Some(0),
         "verify_rejected_tu must compile cleanly (silent fallback)"
     );
-    assert_eq!(clang_exit(&clang_rej_tu), 1, "clang_rejected_tu must be rejected by clang");
+    let (status, diagnostic) = clang_check(&clang_rej_tu);
+    assert_eq!(status, Some(1), "{diagnostic}");
+    assert!(diagnostic.contains("error: expected namespace name"), "{diagnostic}");
 
     // Judge edited units with real `slip parse` + `slip verify --overlay`.
     let (p_code, p_out, p_err) = run_slip_env(
