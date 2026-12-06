@@ -288,6 +288,8 @@ fn adl_hold_r1_defaulted_eq() {
 
 /// R-2 (TL): `co_await legacy::fx` selects `ext::operator co_await` via token-less
 /// `OperatorCoAwait` through `using ::ext::operator co_await;`.
+/// Kiln WP-4636 counts two default-argument misses under the library's
+/// `__common_ref_impl` match. The P1 pin records the transitive refusal.
 #[test]
 fn adl_hold_r2_co_await() {
     let x = format!(
