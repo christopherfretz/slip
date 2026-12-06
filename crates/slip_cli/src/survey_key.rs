@@ -24,6 +24,8 @@ use slip_model::hash::content_digest;
 use slip_model::migrate::MigrateRule;
 use slip_model::{Digest, Observer, Phase, Plan, RunRecord, Shard, Status};
 
+use crate::commands::{Failure, Result as CommandResult};
+
 /// The content digest of the image this process runs, read once per process (design
 /// 254r2 §1.2): `/proc/self/exe` where that exists (the running inode, even after the
 /// path was replaced), else `std::env::current_exe()`. `None` when neither can be read.
@@ -34,6 +36,14 @@ pub(crate) fn running_image() -> Option<Digest> {
             .or_else(|_| std::env::current_exe().and_then(fs::read))
             .ok()?;
         Some(content_digest(&bytes))
+    })
+}
+
+pub(crate) fn require_running_image(command: &str) -> CommandResult<Digest> {
+    running_image().ok_or_else(|| {
+        Failure::Input(format!(
+            "{command}: cannot read the running slip image (/proc/self/exe), which keys round 0"
+        ))
     })
 }
 

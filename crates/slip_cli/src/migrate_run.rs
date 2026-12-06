@@ -243,13 +243,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         rule: rule.clone(),
         files: files_id,
         cover_records: a.declared.is_some(),
-        tool: survey_key::running_image().ok_or_else(|| {
-            Failure::Input(
-                "migrate run: cannot read the running slip image (/proc/self/exe), which keys \
-                 round 0"
-                    .to_owned(),
-            )
-        })?,
+        tool: survey_key::require_running_image("migrate run")?,
     };
 
     // ----- Phase 1: round-0 survey -------------------------------------------
