@@ -3901,10 +3901,14 @@ specialization target requires an exact-site placement certificate. A
 type specifier and the new qualifier can parse as one qualified name.
 A moving namespace declarator uses the path that WP-4645 certifies for
 the selected openings at their written positions. Without an applicable
-certificate, the spelling refuses
-`declarator_placement_unknown` (WP-323). WP-4671's member query
-accepts cut-and-paste placements. An in-place class rename or wrap
-needs WP-4688.
+certificate, the spelling refuses `declarator_placement_unknown`
+(WP-323). A member declarator whose class moves in a whole opening
+rename uses WP-4688's `respell_member_declarator_in_place`. Its
+unrooted certificate supplies the namespace path and the range before
+the class name. The renderer requires that range to match its claim
+prefix and preserves the class name, member name and return form.
+Wrapped and refused openings still lack an applicable projection in
+Slip.
 
 For a retained function or variable declarator that would acquire a leading
 `::`, WP-328 supplies Kiln's WP-4697 query with the plan's whole renamed

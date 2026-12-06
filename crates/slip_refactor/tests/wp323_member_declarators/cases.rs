@@ -1,6 +1,6 @@
 use super::{
     BlockDisposition, Done, case_exits, clang_image_exit, converge, engine, engine_text,
-    link_pair_dirs, one, pair_verify, test_root, verify_cli, verify_target,
+    link_pair_dirs, link_pair_policy, one, pair_verify, test_root, verify_cli, verify_target,
 };
 
 const HEADER: &str = "using StringRef = int;
@@ -13,24 +13,43 @@ namespace legacy { struct X { StringRef get(); }; }
 ";
 
 #[test]
-fn wp323_new_rooted_member_declarator_needs_in_place_evidence() {
+fn wp324_member_declarator_uses_the_certified_unrooted_path() {
     let source = format!(
         "{PREFIX}StringRef X::get() {{ return 7; }}\n\
          int main() {{ return X{{}}.get() - 7 + stays(); }}\n"
     );
     let files = [("m.cpp", source.as_str()), ("dep/lookup.h", "using namespace legacy;\n")];
-    let done =
-        converge("wp323_member_without_placement", &files, &one("m.cpp"), "stay legacy::stays");
+    let done = converge("wp324_member_unrooted", &files, &one("m.cpp"), "stay legacy::stays");
     let e = engine(&done);
-    assert!(!e.accepted && !e.edited, "{}", done.summary());
-    let lo = source.find("X::get").unwrap();
-    assert_eq!(
-        e.refusals,
-        [format!("declarator_placement_unknown m.cpp+{lo}..{}", lo + 1)],
-        "{}",
-        done.summary(),
-    );
-    assert_eq!(case_exits(&done, &["m.cpp"]).0, Some(0));
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    let image = engine_text(&done, "m.cpp");
+    assert!(image.contains("StringRef acme::X::get()"), "{image}");
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", done.summary());
+    }
+
+    // Keep the admitted declarator and change what the method returns.
+    // The declaration spelling certificate is local to the declarator-id.
+    assert_eq!(image.matches("return 7;").count(), 1);
+    let wrong = image.replace("return 7;", "return 8;");
+    let root = e.dir.parent().unwrap();
+    let post = [("m.cpp", wrong.as_str())];
+    let tag = "wp324_wrong_member_body";
+    let policy = "stay legacy::stays";
+    let (_, pre_exit, post_exit) =
+        link_pair_policy(root, &(tag, &files, &post, &["m.cpp"]), policy);
+    assert_eq!((pre_exit, post_exit), (Some(0), Some(1)));
+    if verify_target() {
+        let outcome = pair_verify(root, tag, &["m.cpp"], policy);
+        let Some(verify_cli::Outcome::Rejected(rejection)) = outcome else {
+            panic!("expected rejection of the changed member body: {outcome:?}");
+        };
+        assert_eq!(
+            rejection.lines,
+            ["finding changed 1 legacy::X::get()", "observers mismatch=1", "verdict not_verified"],
+        );
+    }
 }
 
 #[test]
@@ -52,7 +71,7 @@ fn wp323_written_namespace_can_reroot_without_a_new_leading_qualifier() {
 }
 
 #[test]
-fn wp323_static_data_declarator_needs_in_place_evidence() {
+fn wp324_static_data_declarator_uses_the_certified_unrooted_path() {
     let source = "using Value = int;
 namespace legacy { inline int stays() { return 0; } }
 #include \"lookup.h\"
@@ -61,22 +80,102 @@ Value X::value = 7;
 int main() { return X::value - 7 + stays(); }
 ";
     let files = [("m.cpp", source), ("dep/lookup.h", "using namespace legacy;\n")];
+    let done =
+        converge("wp324_static_member_unrooted", &files, &one("m.cpp"), "stay legacy::stays");
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    let image = engine_text(&done, "m.cpp");
+    assert!(image.contains("Value acme::X::value = 7;"), "{image}");
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// WP-4688 certifies the class qualifier. The existing return form and
+/// the constructor, destructor and conversion names stay in their slots.
+#[test]
+fn wp324_member_definitions_keep_their_return_forms() {
+    let source = format!(
+        "{HEADER}#include \"lookup.h\"
+namespace legacy {{ struct X {{
+    int value;
+    X();
+    ~X();
+    void reset();
+    auto get() const -> StringRef;
+    operator int() const;
+}}; }}
+X::X() : value(0) {{}}
+X::~X() {{}}
+void X::reset() {{ value = 7; }}
+auto X::get() const -> StringRef {{ return value; }}
+X::operator int() const {{ return value; }}
+int main() {{ X x; x.reset(); return x.get() + static_cast<int>(x) - 14 + stays(); }}
+"
+    );
     let done = converge(
-        "wp323_static_member_without_placement",
-        &files,
+        "wp324_member_return_forms",
+        &[("m.cpp", &source), ("dep/lookup.h", "using namespace legacy;\n")],
         &one("m.cpp"),
         "stay legacy::stays",
     );
     let e = engine(&done);
-    assert!(!e.accepted && !e.edited, "{}", done.summary());
-    let lo = source.find("X::value").unwrap();
-    assert_eq!(
-        e.refusals,
-        [format!("declarator_placement_unknown m.cpp+{lo}..{}", lo + 1)],
-        "{}",
-        done.summary(),
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    let image = engine_text(&done, "m.cpp");
+    for form in [
+        "acme::X::X() : value(0)",
+        "acme::X::~X()",
+        "void acme::X::reset()",
+        "auto acme::X::get() const -> StringRef",
+        "acme::X::operator int() const",
+    ] {
+        assert!(image.contains(form), "missing {form}:\n{image}");
+    }
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// The certificate for an unrooted class qualifier does not cover lookup
+/// in a conversion type-id (Kiln WP-4692).
+#[test]
+fn wp324_conversion_to_class_type_still_needs_lookup_evidence() {
+    assert_declarator_refusal(
+        "wp324_conversion_to_class_type",
+        "struct Result { int value; };
+namespace legacy { struct X { operator Result() const; }; }
+X::operator Result() const { return {7}; }
+int main() { return static_cast<Result>(X{}).value - 7 + stays(); }
+",
+        "stay legacy::stays",
+        true,
+        &[("X::operator Result", 1)],
     );
-    assert_eq!(case_exits(&done, &["m.cpp"]).0, Some(0));
+}
+
+/// WP-4688 certifies the class prefix and preserves the member operator-id.
+#[test]
+fn wp324_member_operator_keeps_its_declarator_id() {
+    let source = format!(
+        "{HEADER}#include \"lookup.h\"
+namespace legacy {{ struct X {{ StringRef operator+(int) const; }}; }}
+StringRef X::operator+(int v) const {{ return v; }}
+int main() {{ return (X{{}} + 7) - 7 + stays(); }}
+"
+    );
+    let files = [("m.cpp", source.as_str()), ("dep/lookup.h", "using namespace legacy;\n")];
+    let done =
+        converge("wp324_member_operator_declarator", &files, &one("m.cpp"), "stay legacy::stays");
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    let image = engine_text(&done, "m.cpp");
+    assert!(image.contains("StringRef acme::X::operator+(int v) const"), "{image}");
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", done.summary());
+    }
 }
 
 #[test]
@@ -554,14 +653,6 @@ const StringRef detail::v = 7;
 int main() { return detail::v - 7 + stays(); }
 ",
             ("detail::v =", 9),
-        ),
-        (
-            "wp323_operator_declarator",
-            "namespace legacy { struct X { StringRef operator+(int) const; }; }
-StringRef X::operator+(int v) const { return v; }
-int main() { return (X{} + 7) - 7 + stays(); }
-",
-            ("X::operator+", 1),
         ),
         (
             "wp323_variable_template_declarator",
