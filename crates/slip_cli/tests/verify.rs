@@ -26,6 +26,9 @@ mod wp268_neighbours;
 #[path = "verify/wp291_member_pointer.rs"]
 mod wp291_member_pointer;
 
+#[path = "verify/wp315_member_qualifier.rs"]
+mod wp315_member_qualifier;
+
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};

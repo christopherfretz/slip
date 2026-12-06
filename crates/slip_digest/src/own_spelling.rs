@@ -1918,17 +1918,16 @@ pub(crate) fn explicit_specialisation(w: &mut Walk<'_>, s: &mut Stream, d: DeclI
     }
 }
 
-/// Rule 12 at a qualifier Kiln does not keep: declaration `d` written
+/// Rule 12 at the qualifier of a declaration `d` written
 /// outside a partial specialisation it is a member of (an out-of-line
 /// member function, static data member or nested class, or a member of
 /// one, `template<class T> void P<T, n::k>::f() {}`), whose canonical
-/// arguments hold a converted value. The qualifier's template-id named
-/// the partial specialisation by its written arguments, which Kiln keeps
-/// nowhere on `d` (only a using-declaration's qualifier is kept), so
-/// which entity a written argument named is not known: the unit is
-/// indeterminate (`CONVERTED_ARGUMENT`), never equal. The semantic chain
-/// is walked up to the first class `d` is written in: a qualifier above
-/// it was written by that class's declaration, and is its unit's.
+/// arguments hold a converted value. Kiln WP-3721 retains the qualifier's
+/// as-written type and arguments on the declaration. Read those spellings
+/// as for any other dependent template-id (rule 12). A missing type-valued
+/// qualifier still gives `CONVERTED_ARGUMENT`. The semantic chain stops
+/// at the first class `d` is written in: a qualifier above it was written
+/// by that class's declaration and is its unit's.
 pub(crate) fn out_of_line_member(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let ast = w.ast;
     let decls = &ast.decls;
@@ -1955,7 +1954,13 @@ pub(crate) fn out_of_line_member(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         if let Some((_, info)) = info
             && holds_value(w, info.canonical)
         {
-            lost_form(w, s, CONVERTED_ARGUMENT);
+            if let Some(qualifier) =
+                ast.decl_qualifier(d).filter(|&q| nns_has_type_component(ast, q))
+            {
+                nns(w, s, qualifier);
+            } else {
+                lost_form(w, s, CONVERTED_ARGUMENT);
+            }
             return;
         }
         x = decls.get(c).ctx();
