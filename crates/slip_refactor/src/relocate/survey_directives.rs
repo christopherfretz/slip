@@ -107,6 +107,49 @@ impl ReachAcc {
     }
 }
 
+#[derive(Default)]
+struct PriorMembers {
+    keyed: Vec<(Loc, Digest)>,
+    earliest_unkeyed: Option<Loc>,
+}
+
+impl PriorMembers {
+    fn record(&mut self, sm: &SourceManager, loc: Loc, key: Option<Digest>) {
+        if let Some(key) = key {
+            self.keyed.push((loc, key));
+        } else if loc.is_valid()
+            && self.earliest_unkeyed.is_none_or(|first| unit_order(sm, loc, first).is_lt())
+        {
+            self.earliest_unkeyed = Some(loc);
+        }
+    }
+
+    fn sort(&mut self, sm: &SourceManager) {
+        self.keyed.sort_by(|(a, ka), (b, kb)| unit_order(sm, *a, *b).then_with(|| ka.cmp(kb)));
+    }
+
+    fn before(&self, sm: &SourceManager, loc: Loc) -> (Vec<Digest>, bool, bool) {
+        let cut = self.keyed.partition_point(|(mloc, _)| unit_order(sm, *mloc, loc).is_lt());
+        let mut keys = BTreeSet::new();
+        let mut has_more = false;
+        for &(_, key) in &self.keyed[..cut] {
+            if keys.len() == DIRECTIVE_BEFORE_SAMPLE_MAX && !keys.contains(&key) {
+                has_more = true;
+                break;
+            }
+            keys.insert(key);
+        }
+        let unkeyed = self.earliest_unkeyed.is_some_and(|first| unit_order(sm, first, loc).is_lt());
+        (keys.into_iter().collect(), has_more, unkeyed)
+    }
+}
+
+#[derive(Default)]
+struct NamespacePriorMembers {
+    direct: PriorMembers,
+    nested: PriorMembers,
+}
+
 /// # Errors
 ///
 /// `lookup_unknown` when the unit writes an owned using-directive nominating a namespace
@@ -365,7 +408,7 @@ pub(super) fn collect(
     //     `NamespaceAlias` declarations targeting `--from`.
     let mut udir_decls: Vec<UdirDeclEntry> = Vec::new();
     let mut alias_decls: Vec<(DeclId, DeclId, Vec<u8>)> = Vec::new();
-    let mut nominated_paths: HashSet<Vec<Vec<u8>>> = HashSet::new();
+    let mut prior_members: HashMap<Vec<Vec<u8>>, NamespacePriorMembers> = HashMap::new();
 
     for d in ast.decls.ids() {
         if is_synthetic_or_invalid(ast, d) {
@@ -389,7 +432,7 @@ pub(super) fn collect(
                     let target_path = ns_cache
                         .canonical_path(ast, target)
                         .unwrap_or_else(|| ns_cache.path_with_anon(ast, target));
-                    nominated_paths.insert(target_path.clone());
+                    prior_members.entry(target_path.clone()).or_default();
                     udir_decls.push((d, target_path, file, off));
                 }
             }
@@ -407,13 +450,10 @@ pub(super) fn collect(
         }
     }
 
-    // 3b. Only when the unit contains at least one owned `using namespace` directive
-    //     under `--from`, index members of the nominated namespaces keyed by canonical
-    //     namespace path (O(1) via `NsCache` — never walking `prev_redecl` chains).
-    //     Walks through transparent `LinkageSpec`/`Export` blocks (WA2) and tracks the
-    //     earliest unkeyed member per nominated namespace for `before_unkeyed` (WA3).
-    let mut ns_members: HashMap<Vec<Vec<u8>>, Vec<(Loc, Digest)>> = HashMap::new();
-    let mut earliest_unkeyed: HashMap<Vec<Vec<u8>>, Loc> = HashMap::new();
+    // 3b. Use Kiln's canonical namespace paths and unit order for the members
+    //     directly in and strictly below each nominee. Keep their samples separate
+    //     so nested members cannot displace a direct mover in the existing view.
+    //     `immediate_namespace` walks through LinkageSpec/Export (WA2).
     if !udir_decls.is_empty() {
         for d in ast.decls.ids() {
             if is_synthetic_or_invalid(ast, d) {
@@ -451,28 +491,27 @@ pub(super) fn collect(
             let ctx_path = ns_cache
                 .canonical_path(ast, ctx)
                 .unwrap_or_else(|| ns_cache.path_with_anon(ast, ctx));
-            if !nominated_paths.contains(&ctx_path) {
+            if !(1..=ctx_path.len()).any(|depth| prior_members.contains_key(&ctx_path[..depth])) {
                 continue;
             }
-            let mloc = node.loc();
-            match unit_holding(ast, keys, &mut params, d) {
+            let key = match unit_holding(ast, keys, &mut params, d) {
                 Holder::Unit(u) => match unit_key_why(ast, sm, keys, file_cache, u) {
-                    Ok(k) => {
-                        ns_members.entry(ctx_path).or_default().push((mloc, k));
-                    }
-                    Err(Some(_)) => {
-                        record_earliest_loc(sm, &mut earliest_unkeyed, ctx_path, mloc);
-                    }
-                    Err(None) => {}
+                    Ok(key) => Some(key),
+                    Err(Some(_)) => None,
+                    Err(None) => continue,
                 },
-                Holder::Text | Holder::Outside => {
-                    record_earliest_loc(sm, &mut earliest_unkeyed, ctx_path, mloc);
-                }
+                Holder::Text | Holder::Outside => None,
+            };
+            for depth in 1..=ctx_path.len() {
+                let Some(prior) = prior_members.get_mut(&ctx_path[..depth]) else { continue };
+                let members =
+                    if depth == ctx_path.len() { &mut prior.direct } else { &mut prior.nested };
+                members.record(sm, node.loc(), key);
             }
         }
-        // Sort each nominated namespace's member list once in unit order.
-        for members in ns_members.values_mut() {
-            members.sort_by(|(a, ka), (b, kb)| unit_order(sm, *a, *b).then_with(|| ka.cmp(kb)));
+        for prior in prior_members.values_mut() {
+            prior.direct.sort(sm);
+            prior.nested.sort(sm);
         }
     }
 
@@ -505,26 +544,10 @@ pub(super) fn collect(
             None => (Vec::new(), false),
         };
 
-        // Up to 8 distinct keys of members of `nominated` declared before this directive.
-        let mut before_set: BTreeSet<Digest> = BTreeSet::new();
-        let mut has_more_before = false;
-        if let Some(members) = ns_members.get(&target_path) {
-            let cut = members.partition_point(|(mloc, _)| unit_order(sm, *mloc, loc).is_lt());
-            for &(_, k) in &members[..cut] {
-                if before_set.contains(&k) {
-                    continue;
-                }
-                if before_set.len() < DIRECTIVE_BEFORE_SAMPLE_MAX {
-                    before_set.insert(k);
-                } else {
-                    has_more_before = true;
-                    break;
-                }
-            }
-        }
-        let before_unkeyed = earliest_unkeyed
-            .get(&target_path)
-            .is_some_and(|&uloc| unit_order(sm, uloc, loc).is_lt());
+        let prior = &prior_members[&target_path];
+        let (before_sample, has_more_before, before_unkeyed) = prior.direct.before(sm, loc);
+        let (before_nested_sample, has_more_before_nested, before_nested_unkeyed) =
+            prior.nested.before(sm, loc);
 
         dirs_by_file.entry(file).or_default().entry((file_offset, unit_pos)).or_insert(
             DirectiveEntry {
@@ -533,10 +556,13 @@ pub(super) fn collect(
                 scope,
                 nominated,
                 reached,
-                before_sample: before_set.into_iter().collect(),
+                before_sample,
                 has_more_before,
                 reached_unkeyed,
                 before_unkeyed,
+                before_nested_sample,
+                has_more_before_nested,
+                before_nested_unkeyed,
             },
         );
     }
@@ -614,24 +640,6 @@ fn push_unique(map: &mut HashMap<DeclId, Vec<DeclId>>, key: DeclId, val: DeclId)
     if !list.contains(&val) {
         list.push(val);
     }
-}
-
-fn record_earliest_loc(
-    sm: &SourceManager,
-    map: &mut HashMap<Vec<Vec<u8>>, Loc>,
-    path: Vec<Vec<u8>>,
-    loc: Loc,
-) {
-    if !loc.is_valid() {
-        return;
-    }
-    map.entry(path)
-        .and_modify(|cur| {
-            if unit_order(sm, loc, *cur).is_lt() {
-                *cur = loc;
-            }
-        })
-        .or_insert(loc);
 }
 
 /// Walks the qualifier chain of `start_id` and invokes `on_alias(redecls.canon(alias))`

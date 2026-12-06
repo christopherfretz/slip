@@ -979,6 +979,7 @@ pub enum DirectiveScope {
 
 /// One owned `using namespace` directive nominating a namespace under `--from`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[allow(clippy::struct_excessive_bools, reason = "independent directive fact flags on the wire")]
 pub struct DirectiveEntry {
     /// Byte offset of the directive in its owned file.
     pub file_offset: u64,
@@ -999,6 +1000,12 @@ pub struct DirectiveEntry {
     /// `true` iff any member of `nominated` declared before this directive has no unit key
     /// (WP-192 WA3, `spec/migrate.md` §4.4; rules out U1 retargeting).
     pub before_unkeyed: bool,
+    /// Up to 8 keys of earlier members strictly below `nominated` (strictly ascending).
+    pub before_nested_sample: Vec<Digest>,
+    /// More than 8 distinct earlier keys strictly below `nominated`.
+    pub has_more_before_nested: bool,
+    /// An earlier keyless member strictly below `nominated`.
+    pub before_nested_unkeyed: bool,
 }
 
 /// Fact kind 21 (`FACT_KIND_DIRECTIVES`).
@@ -1041,6 +1048,7 @@ impl DirectivesFact {
             if !is_strictly_ascending(&e.before_sample) {
                 return Err("DirectiveEntry before_sample keys are not strictly ascending");
             }
+            validate_nested_directive_sample(&e.before_nested_sample, e.has_more_before_nested)?;
             if i > 0
                 && (self.entries[i - 1].file_offset, self.entries[i - 1].unit_pos)
                     >= (e.file_offset, e.unit_pos)
@@ -1074,6 +1082,11 @@ impl DirectivesFact {
             encode_bool(&mut enc, e.has_more_before);
             encode_bool(&mut enc, e.reached_unkeyed);
             encode_bool(&mut enc, e.before_unkeyed);
+        }
+        for e in &self.entries {
+            encode_digests(&mut enc, &e.before_nested_sample);
+            encode_bool(&mut enc, e.has_more_before_nested);
+            encode_bool(&mut enc, e.before_nested_unkeyed);
         }
         enc.into_bytes()
     }
@@ -1147,7 +1160,24 @@ impl DirectivesFact {
                 has_more_before,
                 reached_unkeyed,
                 before_unkeyed,
+                before_nested_sample: Vec::new(),
+                has_more_before_nested: false,
+                before_nested_unkeyed: false,
             });
+        }
+        for entry in &mut entries {
+            let nested_at = d.offset();
+            let before_nested_sample = decode_strict_digests(
+                &mut d,
+                "DirectiveEntry before_nested_sample keys are not strictly ascending",
+            )?;
+            let has_more_before_nested = decode_bool(&mut d)?;
+            validate_nested_directive_sample(&before_nested_sample, has_more_before_nested)
+                .map_err(|message| malformed(nested_at, message))?;
+            let before_nested_unkeyed = decode_bool(&mut d)?;
+            entry.before_nested_sample = before_nested_sample;
+            entry.has_more_before_nested = has_more_before_nested;
+            entry.before_nested_unkeyed = before_nested_unkeyed;
         }
         d.finish()?;
         Ok(DirectivesFact { entries })
@@ -1156,6 +1186,19 @@ impl DirectivesFact {
     pub fn into_row(&self) -> FactRow {
         FactRow { kind: FACT_KIND_DIRECTIVES, payload: self.to_bytes() }
     }
+}
+
+fn validate_nested_directive_sample(sample: &[Digest], has_more: bool) -> Result<(), &'static str> {
+    if sample.len() > DIRECTIVE_BEFORE_SAMPLE_MAX {
+        return Err("DirectiveEntry before_nested_sample exceeds 8 keys");
+    }
+    if has_more && sample.len() < DIRECTIVE_BEFORE_SAMPLE_MAX {
+        return Err("DirectiveEntry has_more_before_nested set with fewer than 8 sample keys");
+    }
+    if !is_strictly_ascending(sample) {
+        return Err("DirectiveEntry before_nested_sample keys are not strictly ascending");
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
