@@ -3308,15 +3308,13 @@ An unqualified declarator-id is class D like a qualified one (WP-249 fix
 round 4). Kiln WP-4215 records unqualified redeclarations as `redecl` rows
 (`void [f]() {}` after `void f();`). P0 reads such a row like any other
 (RQ-3). When its found declaration moves with it, P0 keeps it, and so the
-claim is `keep` (`rq_unqualified_redecl_with_its_declaration_kept`). When P0
-proposes a spelling, the `replace` writes a qualified declarator-id. That id
-names a namespace that does not enclose the declaration, which is
-ill-formed, so clang 19 rejects the image and the plan fails closed (J0,
-§11.4). An example is a moved `inline int cf(int)` that redeclares a
-dependency's `extern "C"` `legacy::cf`: the image is `inline int
-::legacy::cf(int)` inside `namespace acme`
-(`rq_c1b_clinkage_unqualified_redecl_rejected`). No unqualified `redecl`
-edit is ever accepted silently.
+claim is `keep` (`rq_unqualified_redecl_with_its_declaration_kept`). For
+a function or variable, a proposed spelling that adds leading `::`
+requires the exact-site certificate in §11.5. For example, a moved
+`inline int cf(int)` that redeclares a dependency's `extern "C"`
+`legacy::cf` cannot be qualified as `inline int ::legacy::cf(int)`
+inside `namespace acme`. The plan refuses with
+`declarator_placement_unknown` (`rq_c1b_clinkage_unqualified_redecl_refused`).
 
 Each row is classed by the table on its own; a written name then takes one
 class (RQ-14), in this order: L when its anchor is L (nothing of it is
