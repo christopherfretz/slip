@@ -832,7 +832,7 @@ pub(crate) fn counters(w: &Walk<'_>, out: &mut Vec<slip_model::Counter>) {
         push(format!("keys.{}", kind_word(i)), c.keys[i]);
         push(format!("units.{}", kind_word(i)), c.units[i]);
         push(format!("unkeyed.{}", kind_word(i)), c.unkeyed[i]);
-         push(format!("unread.{}", kind_word(i)), c.unread[i]);
+        push(format!("unread.{}", kind_word(i)), c.unread[i]);
     }
     push("empty".to_owned(), c.empty);
     push("local".to_owned(), c.local);

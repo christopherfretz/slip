@@ -218,8 +218,12 @@ fn assert_equal_without_a_set(res: &PairResult, needles: &[&str], label: &str) {
 /// Kiln WP-4483 records these keys. Both images read the same mapped
 /// Satisfaction units and compare without a finding.
 fn assert_satisfaction_equal(res: &PairResult, expected: &[&str]) {
-    const PREFIX: &str = "bindings in the satisfaction of ";
     assert!(res.findings().is_empty(), "{:?}", res.findings());
+    assert_satisfaction_keys(res, expected);
+}
+
+fn assert_satisfaction_keys(res: &PairResult, expected: &[&str]) -> BTreeSet<Digest> {
+    const PREFIX: &str = "bindings in the satisfaction of ";
     let keys = |out: &Output| {
         out.names
             .iter()
@@ -245,6 +249,7 @@ fn assert_satisfaction_equal(res: &PairResult, expected: &[&str]) {
             expected.len() as u64
         );
     }
+    keys(&res.pre_out)
 }
 
 /// The keys whose display name (in either image) contains `needle`.
@@ -3880,13 +3885,12 @@ fn assert_clang19_syntax_ok(tag: &str, files: &[(&str, &str)]) {
 /// `requires`-clause, a trailing `requires`-clause, `||`, mixed `&&`/`||`, and
 /// `concept` definitions. Kiln performs no operator lookup on the constraint
 /// normalization spine ([temp.constr.op]; Kiln `spec/ast.md` §8.5), so these
-/// units have no set site and verify equal through the strict path; no
-/// `constraint_spine` interim is needed or emitted. The condition-2 pair (a
-/// global `::operator&&` exposed by an edited include) is equal for the same
-/// reason: no `operator&&` is ever selected on the spine. The six recorded
-/// satisfaction checks compare equal.
+/// units have no set site. The six recorded Satisfaction checks have
+/// incomplete accounts under WP-4629. The condition-2 pair (a global
+/// `::operator&&` exposed by an edited include) still verifies: no
+/// `operator&&` is ever selected on the spine.
 #[test]
-fn opt_a_retired_spine_pairs_are_equal_with_recorded_satisfaction() {
+fn opt_a_retired_spine_pairs_preserve_the_operator_and_satisfaction_evidence() {
     let dep_h = r"
         namespace acme {
             struct D {};
@@ -3942,7 +3946,7 @@ fn opt_a_retired_spine_pairs_are_equal_with_recorded_satisfaction() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    assert_satisfaction_equal(
+    let incomplete = assert_satisfaction_keys(
         &res,
         &[
             "legacy::BothFlags<int>",
@@ -3953,12 +3957,35 @@ fn opt_a_retired_spine_pairs_are_equal_with_recorded_satisfaction() {
             "template <class> int legacy::trail_and(type-parameter-0-0) requires flag1<T> && flag2<T><int>",
         ],
     );
+    // WP-4629 counts the reached flag template's dependent initializer.
+    // The six Satisfaction units are the only findings in this pair.
+    assert_eq!(res.findings().len(), incomplete.len());
+    let found: BTreeSet<_> = res
+        .findings()
+        .iter()
+        .map(|f| {
+            assert_eq!(f.kind, FindingKind::DerivedIndeterminate);
+            assert_eq!(f.pre, f.post);
+            f.key.expect("keyed Satisfaction refusal")
+        })
+        .collect();
+    assert_eq!(found, incomplete);
+    for out in [&res.pre_out, &res.post_out] {
+        let causes: BTreeSet<_> = out
+            .causes
+            .iter()
+            .map(|(id, cause)| {
+                assert_eq!(*cause, slip_digest::Cause::Unaccounted("substitution/unaccounted"));
+                *id
+            })
+            .collect();
+        assert_eq!(causes, incomplete);
+        assert!(out.relaxed.is_empty(), "unexpected operator lookup: {:?}", out.relaxed);
+        for c in RETIRED_COUNTERS {
+            assert!(!out.counters.iter().any(|counter| counter.name == c), "{c}");
+        }
+    }
     assert!(res.accepted().is_empty(), "nothing to accept: {:?}", accepted_names(&res));
-    assert_equal_without_a_set(
-        &res,
-        &["head_and", "trail_and", "head_or", "mixed_and_or", "BothFlags", "EitherFlag"],
-        "Option A positive",
-    );
     assert_eq!(PairResult::counter(&res.post_out, "digest.relax.sites.not_admitted"), 0);
 
     // The former condition-2 pair: an edited include exposes a global

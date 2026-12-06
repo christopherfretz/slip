@@ -404,13 +404,15 @@ fn member_alias_of_class_template() {
 /// WP-4657 accounts for the member alias's enclosing class lookup.
 #[test]
 fn member_alias_dependent_outer_tracks_enclosing_binding() {
-    keyed_proof(
+    let [pre, wrong, control] = images(r2!("member_alias_dependent_outer"), &proof_rename_rule());
+    assert_substitution_proof(
         "member_alias_dependent_outer",
-        r2!("member_alias_dependent_outer"),
+        [&pre, &wrong, &control],
         [0, 1, 0, 0, 1],
-        1,
-        &[Slots],
+        (1, 2),
+        &[Slots, Rows],
         &[
+            "bindings in alias Tr<n::S>::R<int>",
             "Tr<n::S>::<operands>",
             "bindings in the match of PP<type-parameter-0-0, void> for <n::S, void>",
             "Tr<n::S>::R",

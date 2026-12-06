@@ -995,10 +995,10 @@ fn implicit_range_targets_refuse_in_both_default_and_satisfaction_roots() {
             (&wrong, ["n2::A", "n1::D", "n2::C"]),
         ] {
             assert_eq!(i.range_rows, [3, 3]);
-            assert_eq!(
-                i.facts,
-                vec![fact(key, parameter, rows, SubstOutcome::Substituted, &[root]); 3],
-            );
+            // WP-4635 counts callable constant evaluation in the account.
+            let mut expected = fact(key, parameter, rows, SubstOutcome::Substituted, &[root]);
+            expected.account = Some(1);
+            assert_eq!(i.facts, vec![expected; 3]);
             assert_eq!(i.count(&format!("keys.{word}")), 3);
             assert_eq!(i.count(&format!("units.{word}")), 3);
             assert_eq!(i.count("rows"), (3 * rows) as u64);
@@ -1019,11 +1019,10 @@ fn implicit_range_targets_refuse_in_both_default_and_satisfaction_roots() {
     }
 }
 
-/// A previously supplied template argument can still be dependent after
-/// another argument has made a default's member lookup concrete. Those
-/// rows remain marked until Kiln gives the dependent occurrence a key.
+/// WP-4651 supplies a key when the default's lookups settle under a
+/// dependent prior argument. The dependent and concrete moves both verify.
 #[test]
-fn partially_dependent_defaults_refuse_the_marked_class_rows() {
+fn settled_default_lookups_are_keyed_with_dependent_prior_arguments() {
     const SELECT: &str = "struct List { static constexpr unsigned size = 4; };
         template<unsigned N, class L, bool Enabled = (N <= L::size)> struct Select {};
         template<unsigned N> struct Uses : Select<PRIOR, List> {};";
@@ -1031,46 +1030,102 @@ fn partially_dependent_defaults_refuse_the_marked_class_rows() {
         template<> struct Flag<void> { static constexpr bool value = true; };
         template<class A, class R, bool Enabled = Flag<R>::value> struct Impl {};
         template<class A> struct Uses : Impl<PRIOR, void> {};";
-    for (source, dependent, concrete, marks) in [(SELECT, "N", "1", 2), (INVOCABLE, "A", "int", 1)]
+    let (moved, _) = rules();
+    for (source, dependent, concrete, dependent_rows) in
+        [(SELECT, "N", "1", 2), (INVOCABLE, "A", "int", 1)]
     {
-        let rules = RuleTable::empty();
-        let provisional = image(&source.replace("PRIOR", dependent), &rules, false);
-        assert_eq!(provisional.count("keys.default_arg"), 0);
-        assert_eq!(provisional.count("unkeyed.default_arg"), marks);
-        assert_only_unkeyed_default(&provisional);
-
-        let complete = image(&source.replace("PRIOR", concrete), &rules, false);
-        assert_eq!(complete.count("keys.default_arg"), 1);
-        assert_eq!(complete.count("unkeyed.default_arg"), 0);
-        assert_verdict(&complete, &complete, VerdictKind::Verified, &[]);
+        for prior in [dependent, concrete] {
+            let source = source.replace("PRIOR", prior);
+            let pre = image(&format!("namespace n {{ {source} }}"), &RuleTable::empty(), true);
+            let control = image(&format!("namespace m {{ {source} }}"), &moved, true);
+            for i in [&pre, &control] {
+                assert_eq!(i.count("unkeyed.default_arg"), 0);
+                assert_eq!(i.count("keys.default_arg"), 1);
+                if prior == dependent {
+                    assert_eq!(
+                        i.facts,
+                        [fact(
+                            SubstKind::DefaultArg,
+                            Some("Enabled"),
+                            dependent_rows,
+                            SubstOutcome::Substituted,
+                            &[RootTag::Args]
+                        )]
+                    );
+                }
+            }
+            assert_verdict(&pre, &control, VerdictKind::Verified, &[]);
+            assert_eq!(changes(&pre, &control), []);
+        }
     }
 }
 
-/// The same marked `B::n` selection can come from a settled default, or
-/// from one that also has a still-dependent `A::n`. The marks cover the
-/// selection, and Kiln WP-4651 tracks the occurrence's completeness.
+/// WP-4651 keys the settled `B::n` lookup. An evaluation miss keeps that
+/// key incomplete, and adding a still-dependent `A::n` keeps the unkeyed mark.
 #[test]
-fn partially_dependent_member_alias_defaults_refuse_even_with_a_settled_row() {
+fn member_alias_defaults_distinguish_incomplete_key_and_unkeyed_occurrence() {
     const PREFIX: &str = "template<int V> struct Ratio { static constexpr int n = V; };
         template<class Period> struct Duration {
           template<class A, class B, int V = DEFAULT> using Divide = Ratio<V>;";
-    for default in ["B::n", "A::n + B::n"] {
-        let member = "template<class Other> using Harmonic = Divide<Other, Period>;
-            }; Duration<Ratio<2>> instance;";
-        let source = format!("{}{member}", PREFIX.replace("DEFAULT", default));
-        let provisional = image(&source, &RuleTable::empty(), false);
-        assert_eq!(provisional.count("keys.default_arg"), 0);
-        assert_eq!(provisional.count("unkeyed.default_arg"), 1);
-        assert_only_unkeyed_default(&provisional);
-    }
-    let source = format!(
-        "{}}}; using Concrete = Duration<Ratio<2>>::Divide<Ratio<1>, Ratio<2>>;",
-        PREFIX.replace("DEFAULT", "A::n + B::n")
+    const MEMBER: &str = "template<class Other> using Harmonic = Divide<Other, Period>;
+        }; Duration<Ratio<2>> instance;";
+    const SETTLED: &str = "bindings in default argument 3 of Duration<Ratio<2>>::Divide for <type-parameter-0-0, Ratio<2>>";
+    const CONCRETE: &str =
+        "bindings in default argument 3 of Duration<Ratio<2>>::Divide for <Ratio<1>, Ratio<2>>";
+    let settled = format!("{}{MEMBER}", PREFIX.replace("DEFAULT", "B::n"));
+    let settled = image(&settled, &RuleTable::empty(), false);
+    let mut expected =
+        fact(SubstKind::DefaultArg, Some("V"), 1, SubstOutcome::Substituted, &[RootTag::Args]);
+    expected.account = Some(1);
+    assert_eq!(settled.facts, [expected.clone()]);
+    assert_eq!(settled.count("keys.default_arg"), 1);
+    assert_eq!(settled.count("unkeyed.default_arg"), 0);
+    assert_eq!(named_causes(&settled), [(SETTLED, Cause::Unaccounted("substitution/unaccounted"))]);
+    assert_verdict(
+        &settled,
+        &settled,
+        VerdictKind::Mismatch,
+        &[(FindingKind::DerivedIndeterminate, SETTLED)],
     );
-    let complete = image(&source, &RuleTable::empty(), false);
-    assert_eq!(complete.count("keys.default_arg"), 1);
-    assert_eq!(complete.count("unkeyed.default_arg"), 0);
-    assert_verdict(&complete, &complete, VerdictKind::Verified, &[]);
+
+    let deferred = format!("{}{MEMBER}", PREFIX.replace("DEFAULT", "A::n + B::n"));
+    let deferred = image(&deferred, &RuleTable::empty(), false);
+    assert_eq!(deferred.count("keys.default_arg"), 0);
+    assert_eq!(deferred.count("unkeyed.default_arg"), 1);
+    assert_only_unkeyed_default(&deferred);
+
+    let concrete = |default| {
+        format!(
+            "{}}}; using Concrete = Duration<Ratio<2>>::Divide<Ratio<1>, Ratio<2>>;",
+            PREFIX.replace("DEFAULT", default),
+        )
+    };
+    // Both member lookups are concrete here. WP-4636 records both
+    // value-dependent evaluations as misses on the one DefaultArg key.
+    let complete_args = image(&concrete("A::n + B::n"), &RuleTable::empty(), false);
+    expected.rows = 3;
+    expected.account = Some(2);
+    assert_eq!(
+        complete_args.facts,
+        [expected, fact(SubstKind::Alias, None, 0, SubstOutcome::Substituted, &[RootTag::Type]),]
+    );
+    assert_eq!(complete_args.count("keys.default_arg"), 1);
+    assert_eq!(complete_args.count("unkeyed.default_arg"), 0);
+    assert_eq!(
+        named_causes(&complete_args),
+        [(CONCRETE, Cause::Unaccounted("substitution/unaccounted"))]
+    );
+    assert_verdict(
+        &complete_args,
+        &complete_args,
+        VerdictKind::Mismatch,
+        &[(FindingKind::DerivedIndeterminate, CONCRETE)],
+    );
+
+    let literal = image(&concrete("3"), &RuleTable::empty(), false);
+    assert_eq!(literal.count("unkeyed.default_arg"), 0);
+    assert_eq!(literal.count("keys.default_arg"), 0);
+    assert_verdict(&literal, &literal, VerdictKind::Verified, &[]);
 }
 
 fn assert_only_unkeyed_default(image: &Image) {

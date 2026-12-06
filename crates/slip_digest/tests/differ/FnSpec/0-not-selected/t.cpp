@@ -10,3 +10,4 @@ template <class T> constexpr bool c = sizeof(T) == 4;
 #endif
 template <class T> struct X { ~X() requires c<T>; ~X(); };
 X<int> x;
+// Kiln WP-4629 counts the dependent initializer when evaluating `c<int>`.
