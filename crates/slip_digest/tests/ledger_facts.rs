@@ -377,6 +377,75 @@ fn x2_destructor_template_id() {
     assert_eq!(j.role.as_deref(), Some("Member"), "{f:#?}");
 }
 
+/// Kiln §5.11 and §18.11.1. A resolved destructor's member row joins at
+/// its tilde. WP-4668 must also carry the written type of the member alias.
+#[test]
+fn wp325_destructor_member_alias_lacks_the_written_type() {
+    use slip_kiln::kiln::ast::written_refs::RefRole;
+    use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+    let files = [(
+        "main.cpp",
+        "\
+struct Impl { ~Impl(); };
+template <class T> struct E {
+  using error_type = Impl;
+  error_type *get();
+  ~E() { get()->~error_type(); }
+};
+template <int N> struct X {};
+int f(int);
+template <class T> void g(T t, X<8> *q) { q->~X<sizeof(sizeof(f(t)))>(); }
+",
+    )];
+    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++17" };
+    parse_with_tables(&snippet, &Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        let ast = p.ast;
+        let refs = &ast.written_refs;
+        let mut calls = Vec::new();
+        let options = slip_kiln::kiln::ast::dump::DumpOptions {
+            sources: Some(p.sm),
+            main_file: Some(p.main_file),
+            ..Default::default()
+        };
+        slip_kiln::kiln::ast::dump::for_each_written_expr(ast, &options, |id, _| {
+            let expr = ast.exprs.get(id);
+            if expr.kind() == ExprKind::MemberExpr {
+                calls.push(id);
+            }
+        });
+        calls.sort_unstable();
+        calls.dedup();
+        let mut facts = Vec::new();
+        for id in calls {
+            let at = ast.exprs.get(id).loc();
+            let decl = ast.exprs.decl(id);
+            let rows: Vec<_> = refs.iter().filter(|(id, _)| refs.tilde(*id) == Some(at)).collect();
+            if let [(_, row)] = rows.as_slice() {
+                assert_eq!(row.role, RefRole::Member);
+                assert_eq!(row.entity, Some(decl));
+                assert_eq!(row.found, None);
+                facts.push((
+                    p.sm.line_col(at).unwrap().line,
+                    p.sm.span_text(row.range).unwrap(),
+                    name(ast, row.entity),
+                    ast.exprs.dtor_written_type(id).is_some(),
+                ));
+            }
+        }
+        facts.sort_unstable();
+        assert_eq!(
+            facts,
+            [
+                (5, "error_type", "CXXDestructor Impl::~Impl()".into(), false),
+                (9, "X", "CXXDestructor X<8>::~X()".into(), true),
+            ],
+        );
+    })
+    .unwrap();
+}
+
 /// G01's c10: a destructor named by `decltype`; its operand's names have
 /// entries held by the function.
 #[test]
