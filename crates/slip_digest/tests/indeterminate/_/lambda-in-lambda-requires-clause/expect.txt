@@ -1,4 +1,4 @@
 indeterminate f()
 indeterminate f()::local(0)::operator()<int>(int) const
 indeterminate f()::local(0)::operator()<int>(int) const::<definition>
-indeterminate <substitution kind satisfaction>
+indeterminate <substitution local>

@@ -49,10 +49,12 @@ use slip_model::verdict::FindingKind::{self, Changed, DerivedChanged, DerivedInd
 use slip_model::verdict::VerdictKind;
 use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
-const UNREAD_ALIAS: &str = "<substitution kind alias>";
-const UNREAD_DEFAULT: &str = "<substitution kind default_arg>";
-const UNREAD_SATISFACTION: &str = "<substitution kind satisfaction>";
-const UNREAD_ALIAS_DEFAULT: &[&str] = &[UNREAD_ALIAS, UNREAD_DEFAULT];
+const GA3_DEFAULT: &str = "bindings in default argument 2 of GA3 for <n::S>";
+const GA3_OPERANDS_AND_DEFAULT: &[(FindingKind, &str)] =
+    &[(DerivedChanged, GA3_DEFAULT), (DerivedChanged, "GA3::<operands>")];
+
+const NTTP_UNKEYED: (&str, Cause) =
+    ("<substitution unkeyed nttp_type>", Cause::Unaccounted("substitution/unkeyed"));
 
 type KeyedAccount = (SubstKind, usize, Option<u16>);
 const ALIAS_EMPTY: KeyedAccount = (Alias, 0, Some(0));
@@ -175,13 +177,13 @@ fn expansion_stmt_rows_are_keyed_since_kiln_wp4313() {
     assert_eq!(facts(templ), (0, 0, 1, false), "the control: a row, no miss");
 }
 
-/// Pin the entire verdict and the named unread causes on both images.
+/// Pin the entire verdict and the named indeterminate causes on both images.
 fn pin_keyed_comparison(
     name: &str,
     pre: &Output,
     post: &Output,
-    changed: &[(FindingKind, &str)],
-    unread: &[&str],
+    expected: &[(FindingKind, &str)],
+    expected_causes: &[(&str, Cause)],
 ) {
     let pre_groups: Vec<_> = pre.digests.groups.iter().collect();
     let post_groups: Vec<_> = post.digests.groups.iter().collect();
@@ -203,32 +205,25 @@ fn pin_keyed_comparison(
             (finding.kind, name)
         })
         .collect();
-    let expected: Vec<_> = changed
-        .iter()
-        .copied()
-        .chain(unread.iter().map(|&unit| (DerivedIndeterminate, unit)))
-        .collect();
-    assert_eq!(actual.total, expected.len() as u64, "{name}: finding count");
+    assert_eq!(actual.total, expected.len() as u64, "{name}: finding count: {findings:?}");
     assert_eq!(findings, expected, "{name}: verdict groups");
-    let unread_causes: Vec<_> = unread
-        .iter()
-        .map(|&unit| (unit.to_owned(), Cause::Unaccounted("substitution/kind")))
-        .collect();
-    assert_eq!(causes(pre), unread_causes, "{name}: pre causes");
-    assert_eq!(causes(post), unread_causes, "{name}: post causes");
+    let expected_causes: Vec<_> =
+        expected_causes.iter().map(|&(unit, cause)| (unit.to_owned(), cause)).collect();
+    assert_eq!(causes(pre), expected_causes, "{name}: pre causes");
+    assert_eq!(causes(post), expected_causes, "{name}: post causes");
 }
 
 fn pin_keyed_case(
     c: &Case<'_>,
     legacy: (usize, usize),
-    changed: &[(FindingKind, &str)],
-    unread: &[&str],
+    expected: &[(FindingKind, &str)],
+    expected_causes: &[(&str, Cause)],
     accounts: &[KeyedAccount],
 ) {
     let (pre, facts) = head231r::digest_side(c, false, &RuleTable::empty());
     let (post, _) = head231r::digest_side(c, true, &head231r::rename_x());
     assert_eq!((facts.x_rows, facts.misses), legacy, "{}: legacy rows and misses", c.name);
-    pin_keyed_comparison(c.name, &pre, &post, changed, unread);
+    pin_keyed_comparison(c.name, &pre, &post, expected, expected_causes);
     for b in [false, true] {
         assert_eq!(head231r::keyed_accounts(c, b), accounts, "{} B={b}: keyed accounts", c.name);
     }
@@ -242,10 +237,17 @@ const UNINSTANTIATED: &str = "g1_uninstantiated";
 
 /// The seven V1/row-78 shapes retain their WP-4189 row. Batch 56 also
 /// records Alias (WP-4479/WP-4480), `DefaultArg` (WP-4481), and
-/// Satisfaction (WP-4483) keys. Slip refuses those unread kinds.
+/// Satisfaction (WP-4483) keys. Form 5 compares the selected bindings.
 #[test]
 fn alias_ctad_rejected_by_rows_since_kiln_wp4189() {
-    const ORDER: &[(FindingKind, &str)] = &[(DerivedChanged, ORDER_OPERANDS)];
+    const ORDER_DEFAULT: &[(FindingKind, &str)] =
+        &[(DerivedChanged, ORDER_OPERANDS), (DerivedChanged, GA3_DEFAULT)];
+    const ORDER_SATISFACTION: &[(FindingKind, &str)] = &[
+        (DerivedChanged, ORDER_OPERANDS),
+        (DerivedChanged, "bindings in the satisfaction of GA3<n::S>"),
+    ];
+    const ORDER_ALIAS: &[(FindingKind, &str)] =
+        &[(DerivedChanged, ORDER_OPERANDS), (DerivedChanged, "bindings in alias GA4<n::S>")];
     const CONCRETE_GUIDE: &[(FindingKind, &str)] = &[
         (DerivedChanged, "<deduction guide for GA5><int>(n::S, int, void *)::<operands>"),
         (
@@ -261,53 +263,62 @@ fn alias_ctad_rejected_by_rows_since_kiln_wp4189() {
         ),
         (DerivedChanged, "GA5::<operands>"),
     ];
-    const ALIAS_ONLY: &[&str] = &[UNREAD_ALIAS];
 
     for c in ALIAS_CTAD_CASES {
-        let (changed, unread, accounts) = match c.name {
-            "bg_alias_default" | "bg_ag2_nttp_default" => {
-                (ORDER, UNREAD_ALIAS_DEFAULT, DEFAULT_ALIAS)
+        let (findings, accounts) = match c.name {
+            "bg_alias_default" | "bg_ag2_nttp_default" => (ORDER_DEFAULT, DEFAULT_ALIAS),
+            "bg_ag1_requires" => {
+                (ORDER_SATISFACTION, &[(Satisfaction, 1, Some(0)), ALIAS_EMPTY][..])
             }
-            "bg_ag1_requires" => (
-                ORDER,
-                &[UNREAD_SATISFACTION, UNREAD_ALIAS][..],
-                &[(Satisfaction, 1, Some(0)), ALIAS_EMPTY][..],
-            ),
             "bg_ag4_alias_of_alias" => {
-                (ORDER, UNREAD_ALIAS_DEFAULT, &[DEFAULT_ROW, ALIAS_EMPTY, ALIAS_EMPTY][..])
+                (ORDER_DEFAULT, &[DEFAULT_ROW, ALIAS_EMPTY, ALIAS_EMPTY][..])
             }
-            "bg_ag6_rhs" => (ORDER, ALIAS_ONLY, &[(Alias, 1, Some(0))][..]),
-            "bg_alias_concrete_guide" => (CONCRETE_GUIDE, ALIAS_ONLY, &[ALIAS_EMPTY][..]),
-            "row78_alias_explicit" => (EXPLICIT, ALIAS_ONLY, &[ALIAS_EMPTY][..]),
+            "bg_ag6_rhs" => (ORDER_ALIAS, &[(Alias, 1, Some(0))][..]),
+            "bg_alias_concrete_guide" => (CONCRETE_GUIDE, &[ALIAS_EMPTY][..]),
+            "row78_alias_explicit" => (EXPLICIT, &[ALIAS_EMPTY][..]),
             name => panic!("no Alias CTAD pin for {name}"),
         };
-        pin_keyed_case(c, (1, 0), changed, unread, accounts);
+        pin_keyed_case(c, (1, 0), findings, &[], accounts);
     }
 }
 
 /// Alias CTAD at every placeholder site, including a C++17 extension
 /// and macro uses. The instantiated sites retain the WP-4189 row
-/// beside the unread Alias and `DefaultArg` records.
+/// beside the Alias and `DefaultArg` keys.
 #[test]
 fn alias_ctad_sites_rejected_by_rows_since_kiln_wp4189() {
+    const FAILED_DEFAULT: &str = "bindings in default argument 2 of GA3 for <G3<n::S>>";
     for c in ALIAS_CTAD_SITES.iter().filter(|c| c.name != UNINSTANTIATED) {
-        let changed = match c.name {
-            "g1_user_guide" => "GA3::<operands>",
-            "g1_return" | "g1_new" | "g1_functional_cast" | "g1_nttp" | "g1_local"
+        if c.name == "g1_nttp" {
+            // WP-4670 PR3 records the failed default in addition to the
+            // successful GA3<n::S> default and its alias.
+            pin_keyed_case(
+                c,
+                (1, 0),
+                &[
+                    (DerivedChanged, ORDER_OPERANDS),
+                    (DerivedChanged, GA3_DEFAULT),
+                    (DerivedIndeterminate, FAILED_DEFAULT),
+                ],
+                &[(FAILED_DEFAULT, Cause::Unaccounted("substitution/outcome"))],
+                &[DEFAULT_ROW, DEFAULT_ROW, ALIAS_EMPTY],
+            );
+            continue;
+        }
+        let findings = match c.name {
+            "g1_user_guide" => GA3_OPERANDS_AND_DEFAULT,
+            "g1_member_alias" => &[
+                (DerivedChanged, ORDER_OPERANDS),
+                (DerivedChanged, "bindings in default argument 2 of H<int>::GA3 for <n::S>"),
+            ],
+            "g1_return" | "g1_new" | "g1_functional_cast" | "g1_local"
             | "g1_namespace" | "g1_static_member" | "g1_fn_template" | "g1_ttp"
-            | "g1_member_alias" | "g1_cxx17_extension" | "g1_macro_whole" | "g1_macro_name" => {
-                ORDER_OPERANDS
+            | "g1_cxx17_extension" | "g1_macro_whole" | "g1_macro_name" => {
+                &[(DerivedChanged, ORDER_OPERANDS), (DerivedChanged, GA3_DEFAULT)]
             }
             name => panic!("no Alias CTAD site pin for {name}"),
         };
-        let accounts = if c.name == "g1_nttp" {
-            // WP-4670 PR3 adds a complete failed default for GA3<G3<n::S>>.
-            // The separate GA3<n::S> default and alias still succeed.
-            &[DEFAULT_ROW, DEFAULT_ROW, ALIAS_EMPTY][..]
-        } else {
-            DEFAULT_ALIAS
-        };
-        pin_keyed_case(c, (1, 0), &[(DerivedChanged, changed)], UNREAD_ALIAS_DEFAULT, accounts);
+        pin_keyed_case(c, (1, 0), findings, &[], DEFAULT_ALIAS);
     }
 }
 
@@ -356,13 +367,7 @@ fn g1_controls_decided_by_rows() {
     const WITH_MISS: &[&str] = &["bg_nested_implicit_outer", "ex1", "ex4"];
     for c in ALIAS_CONTROLS {
         if matches!(c.name, "inst_alias_explicit_ag8" | "g1_cxx17_none") {
-            pin_keyed_case(
-                c,
-                (1, 0),
-                &[(DerivedChanged, "GA3::<operands>")],
-                UNREAD_ALIAS_DEFAULT,
-                DEFAULT_ALIAS,
-            );
+            pin_keyed_case(c, (1, 0), GA3_OPERANDS_AND_DEFAULT, &[], DEFAULT_ALIAS);
             continue;
         }
         let p = pair(c);
@@ -389,15 +394,21 @@ fn g1_controls_decided_by_rows() {
 /// Kiln never substituted these heads and the wrong image verified. Kiln
 /// WP-4191 (pin `d3d1d6964`, WP-270) substitutes them and records the row:
 /// each wrong image is a Mismatch by that row. Batch 56 also records
-/// an unread Alias key for the NTTP type in the alias-template head.
+/// an Alias key with an outstanding account for the NTTP type. WP-313
+/// also refuses the producer's unkeyed NTTP type marks.
 #[test]
 fn k7_rejected_by_rows_since_kiln_wp4191() {
+    const ALIAS_BINDINGS: &str = "bindings in alias A<n::S, (void *)nullptr>";
     let alias = "nttp_type_alias";
     pin_keyed_case(
         case(K7, alias),
         (1, 0),
-        &[(DerivedChanged, "A::<operands>")],
-        &[UNREAD_ALIAS],
+        &[
+            (DerivedChanged, "A::<operands>"),
+            (DerivedIndeterminate, NTTP_UNKEYED.0),
+            (DerivedIndeterminate, ALIAS_BINDINGS),
+        ],
+        &[NTTP_UNKEYED, (ALIAS_BINDINGS, Cause::Unaccounted("substitution/unaccounted"))],
         &[(Alias, 0, Some(1))],
     );
     for c in K7.iter().filter(|c| c.name != alias) {
@@ -408,7 +419,11 @@ fn k7_rejected_by_rows_since_kiln_wp4191() {
             "{}: Kiln WP-4191's row decides it: {p:#?}",
             c.name
         );
-        assert!(p.pre_causes.is_empty(), "{}: decided by the row: {p:#?}", c.name);
+        let marked = matches!(
+            c.name,
+            "dc_nttp_default" | "nttp_type_class_explicit" | "nttp_type_var" | "nttp_type_concept"
+        );
+        assert_nttp_unkeyed(c.name, &p, marked);
     }
 }
 
@@ -572,14 +587,25 @@ fn k7_partial_neighbour_bindings_are_compared() {
     }
 }
 
-/// The raw spellings of the K7 shapes are substituted: Mismatch by row.
+fn assert_nttp_unkeyed(name: &str, pair: &Pair, marked: bool) {
+    let expected = marked.then_some(NTTP_UNKEYED);
+    for (side, actual) in [("pre", &pair.pre_causes), ("post", &pair.post_causes)] {
+        assert!(
+            actual.iter().map(|(name, cause)| (name.as_str(), *cause)).eq(expected),
+            "{name} {side}: {pair:#?}"
+        );
+    }
+}
+
+/// The raw K7 controls still record the changed row. The class default
+/// additionally records an unkeyed NTTP type occurrence.
 #[test]
 fn k7_raw_controls_mismatch_by_row() {
     for c in K7_CONTROLS {
         let p = pair(c);
         assert!(p.facts.x_rows >= 1, "{}: Kiln records the row: {p:#?}", c.name);
         assert_eq!(p.verdict, VerdictKind::Mismatch, "{}: rejected: {p:#?}", c.name);
-        assert!(p.pre_causes.is_empty(), "{}: decided by the row: {p:#?}", c.name);
+        assert_nttp_unkeyed(c.name, &p, c.name == "dc_nttp_default_raw");
     }
 }
 
@@ -657,10 +683,10 @@ fn ns(n: &str) -> slip_model::Digest {
 
 /// Relocating `n1::A` and `n2::B` exchanges which `f` each `R<...>` calls
 /// (Clang 19 with `-DPROOF`). The legacy row set stays the same. Kiln
-/// WP-4479/WP-4480 records distinct Alias keys, and the unread Alias
-/// kind refuses the swap while Slip still lacks binding comparison.
+/// WP-4479/WP-4480 records distinct Alias keys. Each key's changed binding
+/// is a separate finding under form 5.
 #[test]
-fn lset_swap_refused_by_unread_alias_keys() {
+fn lset_swap_rejected_by_both_alias_keys() {
     let moved = |from: &str, to: &str, cls: &str| Rule {
         parent: Parent::Unit(ns(to)),
         kind: KeyKind::Class,
@@ -693,7 +719,16 @@ fn lset_swap_refused_by_unread_alias_keys() {
     };
     let pre = side(SWAP_PRE, &RuleTable::empty());
     let post = side(SWAP_POST, &rules);
-    pin_keyed_comparison("lset_swap", &pre, &post, &[], &[UNREAD_ALIAS]);
+    pin_keyed_comparison(
+        "lset_swap",
+        &pre,
+        &post,
+        &[
+            (DerivedChanged, "bindings in alias R<n1::A>"),
+            (DerivedChanged, "bindings in alias R<n2::B>"),
+        ],
+        &[],
+    );
 }
 
 // ---------------------------------------------------------------------

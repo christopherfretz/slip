@@ -3245,7 +3245,10 @@ CB<lib::X> cb;
                  int u() { return f(1); }\n",
                 &[(DeclKind::Function, SubstFailedKind::FunctionSignature)],
                 // WP-4670 PR3 gives the failed alias lookup its own key.
-                &[("<substitution kind alias>", crate::Cause::Unaccounted("substitution/kind"))],
+                &[(
+                    "bindings in alias enable_if_t<false, int>",
+                    crate::Cause::Unaccounted("substitution/outcome"),
+                )],
             ),
             (
                 "alias-template-enable-if-in-default-targ",
@@ -3257,7 +3260,10 @@ CB<lib::X> cb;
                  int u() { return f(1); }\n",
                 &[],
                 // WP-4670 PR3 also keys the failed alias in the default's type.
-                &[("<substitution kind alias>", crate::Cause::Unaccounted("substitution/kind"))],
+                &[(
+                    "bindings in alias enable_if_t<false, int>",
+                    crate::Cause::Unaccounted("substitution/outcome"),
+                )],
             ),
         ]
     };
