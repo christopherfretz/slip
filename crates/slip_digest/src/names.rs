@@ -515,6 +515,7 @@ impl<'n, 'w> Names<'n, 'w> {
                         format!("bindings in default argument {number} of {d} for {args}")
                     }
                     SubstKind::Alias => format!("bindings in alias {d}{args}"),
+                    SubstKind::Deduction => format!("bindings in deduction of {d}{args}"),
                 }
             }
             _ => format!("<substitution {}>", part.what.as_deref().unwrap_or("")),

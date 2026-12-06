@@ -155,6 +155,7 @@ fn kind_index(kind: SubstKind) -> usize {
         SubstKind::Satisfaction => 2,
         SubstKind::DefaultArg => 3,
         SubstKind::Alias => 4,
+        SubstKind::Deduction => 5,
     }
 }
 
@@ -198,6 +199,7 @@ fn inspect_std(
         let refs = &p.ast.written_refs;
         let mut t = Table::default();
         for (id, k) in refs.subst_keys() {
+            assert_ne!(k.kind, SubstKind::Deduction, "the fixture records no deduction attempts");
             t.keys[kind_index(k.kind)] += 1;
             t.all_rows += refs.subst_rows(id).len();
             if k.kind == SubstKind::PartialMatch {

@@ -36,7 +36,10 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, RouteKind, WrittenRef, WrittenRefId};
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, resolve_ns_path};
-use slip_kiln::kiln::requal::{RequalSession, respell_out_of_line_in_place};
+use slip_kiln::kiln::requal::{
+    MemberDeclaratorForm, RequalSession, respell_member_declarator_in_place,
+    respell_out_of_line_in_place,
+};
 use slip_kiln::kiln::source::Span;
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::ranges::{Tier, file_range_of_span_in, token_range_or_why};
@@ -193,8 +196,12 @@ pub(super) fn spell(
     only_tokens(ask, &components[..components.len() - 1], global, anchor.lo)?;
     let unqualified = components.len() == 1 && !global;
     let needs_declarator_proof = side == Side::M && !global && function_or_variable_declarator(ask);
-    let exact_path = || {
-        in_place_path(ask, view).map_err(|reason| {
+    let exact_spelling = |anchor: AnchorPiece| {
+        if needs_declarator_proof && ast.written_refs.get(ask.anchor).role == RefRole::Nns {
+            return in_place_member_path(ask, view, &components, anchor.lo)
+                .map(|path| spelled(false, path, anchor, 1));
+        }
+        in_place_path(ask, view).map(|path| spelled(true, path, anchor, 3)).map_err(|reason| {
             if needs_declarator_proof { Reason::DeclaratorPlacementUnknown } else { reason }
         })
     };
@@ -204,7 +211,7 @@ pub(super) fn spell(
             let image = match image_path(ask, side, view) {
                 Ok(image) => image,
                 Err(Reason::SpellRejected) if side == Side::M => {
-                    return Ok(spelled(true, exact_path()?, anchor, 3));
+                    return exact_spelling(anchor);
                 }
                 Err(reason) => return Err(reason),
             };
@@ -232,7 +239,7 @@ pub(super) fn spell(
         }
     };
     if lead && needs_declarator_proof {
-        return Ok(spelled(true, exact_path()?, anchor, 3));
+        return exact_spelling(anchor);
     }
     let rung_n = match (rung, lead && !global) {
         (Rung::Reroot, _) | (Rung::Written, false) => 1,
@@ -311,6 +318,52 @@ fn in_place_path(ask: &Ask<'_>, view: DeclId) -> Result<Vec<Vec<u8>>, Reason> {
             path.into_iter().map(|part| ast.symbols().as_str(part).as_bytes().to_vec()).collect()
         })
         .map_err(|_| Reason::SpellRejected)
+}
+
+/// A class-name anchor can replace the certified namespace prefix while
+/// leaving the rest of the declarator verbatim. Kiln certifies the terminal
+/// redeclaration from its original scope under the selected root openings.
+fn in_place_member_path(
+    ask: &Ask<'_>,
+    view: DeclId,
+    components: &[WrittenRefId],
+    anchor_lo: u32,
+) -> Result<Vec<Vec<u8>>, Reason> {
+    let refusal = Reason::DeclaratorPlacementUnknown;
+    let ast = ask.unit.ast();
+    let refs = &ast.written_refs;
+    let ([_], [new_root]) = (ask.rule.from.as_slice(), ask.rule.to.as_slice()) else {
+        return Err(refusal);
+    };
+    let session = ask.requal.ok_or(refusal)?;
+    let openings = ask.world.in_place_openings(view).ok_or(refusal)?;
+    let name = std::str::from_utf8(new_root).map_err(|_| refusal)?;
+    let edit = respell_member_declarator_in_place(
+        session,
+        ask.terminal,
+        &openings,
+        ast.symbols().intern(name),
+        MemberDeclaratorForm::Unrooted,
+    )
+    .map_err(|_| refusal)?;
+
+    let prefix = edit.replace_namespace;
+    let (file, lo, _) = ask.site;
+    let first = refs.get(*components.first().ok_or(refusal)?);
+    let class = refs.get(ask.anchor);
+    if prefix.lo != first.range.lo
+        || prefix.hi != class.range.lo
+        || ask.unit.sm().offset_of(prefix.lo) != Some((file, lo))
+        || ask.unit.sm().offset_of(prefix.hi) != Some((file, anchor_lo))
+    {
+        return Err(refusal);
+    }
+    Ok(edit
+        .declarator
+        .namespace_prefix
+        .into_iter()
+        .map(|part| ast.symbols().as_str(part).as_bytes().to_vec())
+        .collect())
 }
 
 /// The anchor's piece and the byte where it starts inside the claim.
