@@ -1033,13 +1033,16 @@ impl<'u, 'c> Classifier<'u, 'c> {
                         DirectiveAfter::Pair => route.push(Event::EnterPair {
                             home: (unqualified && side != Side::Out).then_some(side),
                         }),
-                        DirectiveAfter::Retarget | DirectiveAfter::Keep => {
+                        DirectiveAfter::Retarget => {
                             // C4 mirrored: a directive placed `S` whose image nominates
                             // `M` makes its names appear in another namespace.
                             if unqualified && side == Side::S {
                                 route.push(Event::Shift);
                             }
                             route.push(Event::Enter(View::after_image()));
+                        }
+                        DirectiveAfter::Keep | DirectiveAfter::RefuseVisibility => {
+                            route.push(Event::Enter(t));
                         }
                     }
                 }

@@ -1178,6 +1178,8 @@ pub enum DirectiveAfter {
     /// Kept, and the image directive (the nominee under `--to`) is written after it:
     /// it reaches entities on both sides.
     Pair,
+    /// The observer's prior namespace openings are needed to choose the image.
+    RefuseVisibility,
 }
 
 impl DirectiveAfter {
@@ -1187,6 +1189,7 @@ impl DirectiveAfter {
             DirectiveAfter::Keep => 0,
             DirectiveAfter::Retarget => 1,
             DirectiveAfter::Pair => 2,
+            DirectiveAfter::RefuseVisibility => 3,
         }
     }
 
@@ -1196,8 +1199,14 @@ impl DirectiveAfter {
             0 => Some(DirectiveAfter::Keep),
             1 => Some(DirectiveAfter::Retarget),
             2 => Some(DirectiveAfter::Pair),
+            3 => Some(DirectiveAfter::RefuseVisibility),
             _ => None,
         }
+    }
+
+    /// Whether the decision carries the moving units reached by the directive.
+    pub const fn needs_subjects(self) -> bool {
+        matches!(self, Self::Pair | Self::RefuseVisibility)
     }
 
     /// The lower-case name used in counters and reports.
@@ -1206,15 +1215,16 @@ impl DirectiveAfter {
             DirectiveAfter::Keep => "keep",
             DirectiveAfter::Retarget => "retarget",
             DirectiveAfter::Pair => "pair",
+            DirectiveAfter::RefuseVisibility => "refuse_visibility",
         }
     }
 }
 
 /// One directive's decision: its byte offset in the owned file (the
 /// [`DirectiveEntry::file_offset`] every observer reports), what the image does,
-/// and, for `Pair`, the subjects its image directive serves: the moving units
-/// reached through it (non-empty, strictly ascending by key; empty otherwise), so
-/// every observer writes the same insertion claim.
+/// and, for `Pair` and `RefuseVisibility`, the moving units reached through it
+/// (non-empty, strictly ascending by key; empty otherwise), so every observer
+/// writes the same insertion or refusal claim.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DirectiveDecision {
     pub file_offset: u64,
@@ -1241,8 +1251,8 @@ impl DirectiveDecisions {
             if i > 0 && self.entries[i - 1].file_offset >= e.file_offset {
                 return Err("DirectiveDecisions entries are not strictly ascending by file_offset");
             }
-            if (e.after == DirectiveAfter::Pair) == e.subjects.is_empty() {
-                return Err("DirectiveDecisions: a Pair entry has no subjects or another has some");
+            if e.after.needs_subjects() == e.subjects.is_empty() {
+                return Err("DirectiveDecisions: subjects do not match the decision");
             }
             if e.subjects.windows(2).any(|w| w[0].0 >= w[1].0) {
                 return Err("DirectiveDecisions subjects are not strictly ascending by key");
@@ -1302,10 +1312,10 @@ impl DirectiveDecisions {
                 }
                 subjects.push((key, name));
             }
-            if (after == DirectiveAfter::Pair) == subjects.is_empty() {
+            if after.needs_subjects() == subjects.is_empty() {
                 return Err(malformed(
                     subjects_at,
-                    "DirectiveDecisions: a Pair entry has no subjects or another has some",
+                    "DirectiveDecisions: subjects do not match the decision",
                 ));
             }
             entries.push(DirectiveDecision { file_offset, after, subjects });

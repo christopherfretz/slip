@@ -725,7 +725,15 @@ keyless name. `09` §7:
   as a stayer's view of the nominated namespace declared before the
   directive; either one rules out retargeting, so the old directive is
   kept, and paired when some reached unit moves. Neither makes the
-  movers' view declared before the directive.
+  movers' view declared before the directive. WP-319 refuses a namespace-scope directive
+  that reaches only movers and has no independent evidence of a prior
+  stayer view in either of two cases. A pair would depend on the
+  corpus-wide existence of a nested stayer, or the observer reaches a
+  nested mover and its record has no prior direct member. The per-file
+  directive decision is `refuse_visibility` (code 3), with the reached
+  moving units as subjects. P0 records `directive_visibility_unknown`
+  at the directive's token and pins those units. An exact-site opening
+  census from Kiln would let U1 choose the spelling.
 
 Decided from the reached keys alone, U3 is wrong in three shapes, each with
 a `_dep` variant where a dependency declares `acme::in::rf` and the post
@@ -998,10 +1006,13 @@ at the pattern site. `pattern_ord_routes` identifies the route that found
 each declaration. For every non-member function with a direct ordinary
 route in a namespace under `from`, the extract writes one pair of
 canonical namespace units, holder and candidate. A direct route has
-the same found declaration, no using-shadow and no using-directive path.
-A set can have one candidate. The producer's ADL flag permits additional
-candidates at instantiation and leaves these definition-time candidates
-in the set. ADL and directive routes keep their existing rules.
+the same found declaration and no using-directive path. When it finds a
+using-shadow, the candidate unit is the using-declaration Kiln records
+as introducing it (`Ast::shadow_using`, WP-319). A missing introducer
+refuses as `ordinary_lookup_unknown`. A set can have one candidate. The
+producer's ADL flag permits additional candidates at instantiation and
+leaves these definition-time candidates in the set. ADL and directive
+routes keep their existing rules.
 
 The payload uses `LookupHoldsFact` with class `h_dep`, a holder and exactly
 one `ord_ns` route per row. Rows are separate requirements, so every
@@ -3897,9 +3908,10 @@ SF-3).
 
 ### 11.9 Reasons and pins
 
-Reasons 40 to 48 (`spec/edits.md` §4.2): `route_unseen`, `found_split`,
+Reasons 40 to 49 (`spec/edits.md` §4.2): `route_unseen`, `found_split`,
 `view_split`, `tag_declares`, `spell_rejected`, `inline_view`,
-`unnamed_view`, `shadow_declined`, `comment_in_name`.
+`unnamed_view`, `shadow_declined`, `comment_in_name`,
+`directive_visibility_unknown`.
 
 - **RQ-11** A refusal pins by 11.9 in order; `pin none` is reported with the verdict.
 

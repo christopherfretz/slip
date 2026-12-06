@@ -546,7 +546,7 @@ Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4
         | stay_not_honoured = 31
         | route_unseen = 40 | found_split = 41 | view_split = 42 | tag_declares = 43
         | spell_rejected = 44 | inline_view = 45 | unnamed_view = 46 | shadow_declined = 47
-        | comment_in_name = 48
+        | comment_in_name = 48 | directive_visibility_unknown = 49
           29 is reserved (inline_unknown, WP-193 K1 to WP-298), never reused
           30 is reserved (content_key_split, WP-232 fix rounds 1-2), never reused
 
@@ -628,7 +628,9 @@ using-declaration whose own claim the plan declines). 48, `comment_in_name`
 recorded tokens are not separated by exactly two bytes each (a comment, a
 blank or a line break would be dropped by the respelling).
 32 to 39 are left to WP-194's wraps. Added without a change of shard format
-version.
+version. Code 49, `directive_visibility_unknown`, is WP-319's refusal
+at a using-directive whose observer facts do not establish the prior openings
+needed to choose an image (`migrate.md` §2.2 U1).
 
 **Pieces** are those of `api.md` §7.1, and mean what it says:
 

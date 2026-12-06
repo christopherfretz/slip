@@ -360,11 +360,10 @@ fn collect_ordinary_definition(
         return Ok(());
     };
     let refuses =
-        |cause| format!("ordinary_lookup_unknown: {:?}: {cause}", sm.line_col(row.range.lo));
+        |cause: &str| format!("ordinary_lookup_unknown: {:?}: {cause}", sm.line_col(row.range.lo));
     let mut candidates = Vec::new();
     for candidate in found.decls {
         if !is_non_member_function(ast, candidate.decl)
-            || is_using_shadow(ast, candidate.found)
             || !ns_cache.under_from(ast, candidate.found)
         {
             continue;
@@ -404,8 +403,9 @@ fn collect_ordinary_definition(
         })
         .collect::<Result<Vec<_>, _>>()?;
     for candidate in candidates {
-        let found =
-            unit(resolve_decl_unit(ast, sm, keys, ns_cache, file_cache, params, ties, candidate))?;
+        // A using-shadow's unit is the using-declaration that introduced it.
+        let found = resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, candidate)
+            .map_err(|cause| refuses(&cause))?;
         for &holder in &holder_units {
             if holder != found && !(is_constant(holder) && is_constant(found)) {
                 out.entry(file.clone()).or_default().push(HoldRow {
@@ -1187,8 +1187,9 @@ mod tests {
     fn run_hand_built_entry(
         role: RefRole,
         how: RefLookup,
-        configure: impl FnOnce(&mut WrittenRefs, DeclId, DeclId, WrittenRefId),
-    ) -> Result<BTreeMap<Vec<u8>, LookupHoldsFact>, String> {
+        flags: u8,
+        configure: impl FnOnce(&mut Ast, &mut WrittenRefs, DeclId, DeclId, WrittenRefId),
+    ) -> Result<LookupFacts, String> {
         let interner = Arc::new(Interner::new());
         let leg_sym = interner.intern("legacy");
         let f_sym = interner.intern("f");
@@ -1217,13 +1218,13 @@ mod tests {
                 enclosing: Some(tu),
                 qualifier: RefQualifier::NONE,
                 role,
-                flags: 0,
+                flags,
                 // Kiln WP-3933 (`would-be-dep`, #1090): none in these rows.
                 extra_flags: 0,
                 how,
             })
             .expect("push written ref");
-        configure(&mut refs, legacy_ns, f_decl, id);
+        configure(&mut ast, &mut refs, legacy_ns, f_decl, id);
 
         let sm = SourceManager::new();
         let sp = |_: FileId| Vec::new();
@@ -1245,7 +1246,6 @@ mod tests {
             &mut file_cache,
             &mut ties,
         )
-        .map(|facts| facts.holds)
     }
 
     /// Design 227r §5 mutant 13 ("2.6 rule 2 skipped | a unit test on a hand-built table"):
@@ -1254,7 +1254,7 @@ mod tests {
     #[test]
     fn adl_hold_rule2_how_adl_or_both_without_routes_fails_closed() {
         for how in [RefLookup::Adl, RefLookup::Both] {
-            let err = run_hand_built_entry(RefRole::Expr, how, |_, _, _, _| {})
+            let err = run_hand_built_entry(RefRole::Expr, how, 0, |_, _, _, _, _| {})
                 .expect_err("rule 2 must fail closed");
             assert!(
                 err.starts_with("lookup_unknown:"),
@@ -1268,12 +1268,16 @@ mod tests {
     /// `lookup_unknown` via rule 1.
     #[test]
     fn adl_hold_incomplete_routes_hand_built_fails_closed() {
-        let err =
-            run_hand_built_entry(RefRole::Expr, RefLookup::Unqualified, |refs, _ns, _f, id| {
+        let err = run_hand_built_entry(
+            RefRole::Expr,
+            RefLookup::Unqualified,
+            0,
+            |_, refs, _ns, _f, id| {
                 let rs = refs.intern_routes(&[], &[], 0);
                 refs.set_routes(id, rs);
-            })
-            .expect_err("rule 1 must fail closed on incomplete route set");
+            },
+        )
+        .expect_err("rule 1 must fail closed on incomplete route set");
         assert!(
             err.starts_with("lookup_unknown:") && err.contains("ROUTES_COMPLETE"),
             "rule 1 must report lookup_unknown: {err}"
@@ -1285,15 +1289,20 @@ mod tests {
     /// - rule 4: `role = Operator`, non-member function, `how = Unqualified`, no route set -> `lookup_unknown`.
     #[test]
     fn adl_hold_rules_3_and_4_hand_built_fail_closed() {
-        let err3 =
-            run_hand_built_entry(RefRole::Expr, RefLookup::Unqualified, |refs, ns, _f, id| {
+        let err3 = run_hand_built_entry(
+            RefRole::Expr,
+            RefLookup::Unqualified,
+            0,
+            |_, refs, ns, _f, id| {
                 refs.set_adl(id, AdlSet::new(&[ns], &[], &[]));
-            })
-            .expect_err("rule 3 must fail closed");
+            },
+        )
+        .expect_err("rule 3 must fail closed");
         assert!(err3.starts_with("lookup_unknown:"), "rule 3: {err3}");
 
-        let err4 = run_hand_built_entry(RefRole::Operator, RefLookup::Unqualified, |_, _, _, _| {})
-            .expect_err("rule 4 must fail closed");
+        let err4 =
+            run_hand_built_entry(RefRole::Operator, RefLookup::Unqualified, 0, |_, _, _, _, _| {})
+                .expect_err("rule 4 must fail closed");
         assert!(err4.starts_with("lookup_unknown:"), "rule 4: {err4}");
     }
 
@@ -1407,6 +1416,77 @@ mod tests {
             err.starts_with("lookup_unknown:") && err.contains("not a declaration of entity"),
             "F8 must report lookup_unknown for mismatched found/entity: {err}"
         );
+    }
+
+    #[test]
+    fn wp319_definition_time_routes_require_a_record() {
+        use slip_kiln::kiln::ast::written_refs::{FoundDecl, REF_DEPENDENT};
+
+        let err = run_hand_built_entry(
+            RefRole::Expr,
+            RefLookup::Unqualified,
+            REF_DEPENDENT,
+            |_, refs, _, function, id| {
+                let found = FoundDecl { decl: function, found: function };
+                let set = refs.intern_found(&[found], RefLookup::Unqualified, 0);
+                refs.set_found(id, set);
+            },
+        )
+        .expect_err("missing Ordinary route must refuse");
+        assert_eq!(
+            err,
+            "ordinary_lookup_unknown: None: definition candidate has no ordinary route record"
+        );
+    }
+
+    #[test]
+    fn wp319_definition_time_candidate_without_a_direct_route_adds_no_edge() {
+        use slip_kiln::kiln::ast::written_refs::{FoundDecl, REF_DEPENDENT};
+
+        let got = run_hand_built_entry(
+            RefRole::Expr,
+            RefLookup::Unqualified,
+            REF_DEPENDENT,
+            |_, refs, _, function, id| {
+                let found = FoundDecl { decl: function, found: function };
+                let set = refs.intern_found(&[found], RefLookup::Unqualified, 0);
+                refs.set_found(id, set);
+                let routes = refs.intern_routes(&[], &[], ROUTES_COMPLETE);
+                refs.note_pattern_ord_routes(id, function, routes);
+            },
+        )
+        .expect("recorded candidate without a direct route is outside the rule");
+        assert!(got.ordinary.is_empty());
+    }
+
+    #[test]
+    fn wp319_definition_time_shadow_without_a_using_declaration_refuses() {
+        use slip_kiln::kiln::ast::written_refs::{FoundDecl, REF_DEPENDENT};
+
+        let err = run_hand_built_entry(
+            RefRole::Expr,
+            RefLookup::Unqualified,
+            REF_DEPENDENT,
+            |ast, refs, namespace, function, id| {
+                let name = ast.decls.get(function).name();
+                let shadow = AstBuilder::new(ast).using_shadow(
+                    DeclHead::new(namespace, name, Loc::INVALID),
+                    function,
+                    None,
+                );
+                let found = FoundDecl { decl: function, found: shadow };
+                let set = refs.intern_found(&[found], RefLookup::Unqualified, 0);
+                refs.set_found(id, set);
+                let kind =
+                    KilnRouteKind::Ordinary { scope: namespace, udir: None, path: QualPath::EMPTY };
+                let routes =
+                    refs.intern_routes(&[], &[KilnRoute { kind, found: shadow }], ROUTES_COMPLETE);
+                refs.note_pattern_ord_routes(id, function, routes);
+            },
+        )
+        .expect_err("shadow without its introducer must refuse");
+        assert!(err.starts_with("ordinary_lookup_unknown: None:"), "{err}");
+        assert!(err.contains("has no using-declaration in Kiln"), "{err}");
     }
 
     /// WP-234 MR2: even when `scope` passes `scope_passes_bold_test` (e.g. rule

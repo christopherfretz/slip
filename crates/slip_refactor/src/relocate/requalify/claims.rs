@@ -479,6 +479,25 @@ fn write_directive_edits(
                 )?;
                 *counters.entry("m4.rq.udir.edits.retarget".to_owned()).or_default() += 1;
             }
+            udir::UdirEdit::RefuseVisibility { file, lo, hi, subjects } => {
+                for (key, name) in subjects {
+                    builder.ensure_subject(*key, name.clone());
+                }
+                let pins: Vec<_> = subjects.iter().map(|(key, _)| *key).collect();
+                let reason = Reason::DirectiveVisibilityUnknown;
+                builder.push_refuse(
+                    *file,
+                    *lo,
+                    *hi,
+                    reason,
+                    pins.clone(),
+                    pins,
+                    tiers::T0,
+                    None,
+                    files,
+                )?;
+                *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
+            }
             udir::UdirEdit::Pair { file, at, semi_lo, pieces, subjects } => {
                 for (k, name) in subjects {
                     builder.ensure_subject(*k, name.clone());
