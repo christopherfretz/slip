@@ -315,6 +315,7 @@ fn alias_compares_each_binding_once() {
 /// is still dependent. The mapped digest compares the binding by alias key.
 #[test]
 fn settled_dependent_alias_compares_its_binding() {
+    const UNIT: &str = "bindings in alias R<type-parameter-0-0, n::S>";
     const BODY: &str = "template<class T, class U> using R = typename U::X;
         template<class T> struct Holder { R<T, NS::S> v; };";
     let [pre, wrong, control] = mapped_binding(BODY);
@@ -326,7 +327,6 @@ fn settled_dependent_alias_compares_its_binding() {
         assert_eq!(i.count("unkeyed.alias"), 0);
         i.assert_read("alias", 1, 1, 0);
     }
-    const UNIT: &str = "bindings in alias R<type-parameter-0-0, n::S>";
     assert_verdict(
         &pre,
         &wrong,
@@ -1112,6 +1112,55 @@ fn settled_default_lookups_are_keyed_with_dependent_prior_arguments() {
             assert_eq!(changes(&pre, &control), []);
         }
     }
+}
+
+/// The libstdc++ `__match_cv_qualifiers` shape from the LLVM sample.
+/// WP-4636 records the inherited, value-dependent trait initializer as a miss.
+#[test]
+fn default_trait_value_counts_the_inherited_initializer() {
+    const BODY: &str = "
+        template<bool B> struct Constant { static constexpr bool value = B; };
+        template<class T> struct IsConst : Constant<false> {};
+        template<class T> struct IsConst<const T> : Constant<true> {};
+        template<class T, bool B = DEFAULT> struct Qualifier { static constexpr bool flag = B; };
+        static_assert(Qualifier<const int>::flag);";
+    let (moved, _) = rules();
+    let inherited = BODY.replace("DEFAULT", "IsConst<T>::value");
+    let pre = image(&format!("namespace n {{ {inherited} }}"), &RuleTable::empty(), false);
+    let post = image(&format!("namespace m {{ {inherited} }}"), &moved, false);
+    let mut expected =
+        fact(SubstKind::DefaultArg, Some("B"), 1, SubstOutcome::Substituted, &[RootTag::Args]);
+    expected.account = Some(1);
+    for (draft, ns) in [(&pre, "n"), (&post, "m")] {
+        assert_eq!(
+            draft.facts,
+            [
+                fact(SubstKind::PartialMatch, None, 0, SubstOutcome::Substituted, &[RootTag::Args]),
+                expected.clone(),
+            ]
+        );
+        assert_eq!(draft.count("unkeyed.default_arg"), 0);
+        let unit = format!("bindings in default argument 2 of {ns}::Qualifier for <const int>");
+        assert_eq!(
+            named_causes(draft),
+            [(unit.as_str(), Cause::Unaccounted("substitution/unaccounted"))]
+        );
+    }
+    assert_verdict(
+        &pre,
+        &post,
+        VerdictKind::Mismatch,
+        &[(
+            FindingKind::DerivedIndeterminate,
+            "bindings in default argument 2 of n::Qualifier for <const int>",
+        )],
+    );
+
+    let literal = BODY.replace("DEFAULT", "true");
+    let pre = image(&format!("namespace n {{ {literal} }}"), &RuleTable::empty(), false);
+    let post = image(&format!("namespace m {{ {literal} }}"), &moved, false);
+    assert_eq!((pre.count("keys.default_arg"), post.count("keys.default_arg")), (0, 0));
+    assert_verdict(&pre, &post, VerdictKind::Verified, &[]);
 }
 
 /// WP-4651 keys the settled `B::n` lookup. An evaluation miss keeps that
