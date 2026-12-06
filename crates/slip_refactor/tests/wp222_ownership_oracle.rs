@@ -246,13 +246,7 @@ fn digest(tree: &Tree, main: &str, rules: &RuleTable) -> slip_digest::Output {
         .unwrap()
 }
 
-fn check_all_move(
-    name: &str,
-    c: &Case,
-    files: &[(&str, &str)],
-    observers: &[&str],
-    unread: Option<&str>,
-) {
+fn check_all_move(name: &str, c: &Case, files: &[(&str, &str)], observers: &[&str]) {
     let out = c.fold.as_ref().unwrap_or_else(|e| panic!("{name}: fold: {e}"));
     assert!(out.stay_set.entries.is_empty(), "{name}: stay set {:?}", out.stay_set.entries);
     for (f, fp) in &out.file_parts {
@@ -285,10 +279,6 @@ fn check_all_move(
         check_clang(post_t.root(), m, &format!("{name} post"));
         let a = digest(&pre_t, m, &RuleTable::empty());
         let b = digest(&post_t, m, &vr);
-        let expected: Vec<_> = unread
-            .into_iter()
-            .map(|name| (name, slip_digest::Cause::Unaccounted("substitution/kind")))
-            .collect();
         for (side, digest) in [("pre", &a), ("post", &b)] {
             let causes: Vec<_> = digest
                 .causes
@@ -298,25 +288,16 @@ fn check_all_move(
                     (unit.1.as_str(), *cause)
                 })
                 .collect();
-            assert_eq!(causes, expected, "{name} {m} {side}");
+            assert!(causes.is_empty(), "{name} {m} {side}: {causes:?}");
         }
         assert_eq!(a.digests.tu, b.digests.tu, "{name} {m}: digest equality");
     }
 }
 
 fn all_move(name: &str, files: &[(&str, &str)], observers: &[&str]) {
-    all_move_with_unread_kind(name, files, observers, None);
-}
-
-fn all_move_with_unread_kind(
-    name: &str,
-    files: &[(&str, &str)],
-    observers: &[&str],
-    unread: Option<&str>,
-) {
     let c = run(name, "legacy", "acme", files, observers, "");
     check_oracle(name, &c);
-    check_all_move(name, &c, files, observers, unread);
+    check_all_move(name, &c, files, observers);
 }
 
 // ---------------------------------------------------------------------------
@@ -324,8 +305,9 @@ fn all_move_with_unread_kind(
 
 #[test]
 fn wp222_oracle_p1_requires_clauses() {
-    // Kiln WP-4483 records the satisfaction keys. Slip still refuses this kind.
-    all_move_with_unread_kind(
+    // Kiln WP-4483 records the satisfaction keys. WP-4529 completes the
+    // instantiated non-template friend's trailing constraint account.
+    all_move(
         "o222_p1",
         &[(
             "t.cpp",
@@ -344,7 +326,6 @@ int use() { return f(legacy::a, 1) + f(legacy::b, 2.0) + f(legacy::c, 'x') + (le
 ",
         )],
         &["t.cpp"],
-        Some("<substitution kind satisfaction>"),
     );
 }
 
@@ -479,8 +460,8 @@ int use() { return legacy::g(legacy::S{}, 1); }
 
 #[test]
 fn wp222_oracle_p7_inline_namespace_and_other_kinds() {
-    // Kiln WP-4479 records the alias keys. Slip still refuses this kind.
-    all_move_with_unread_kind(
+    // WP-313 compares the Alias keys Kiln WP-4479 records.
+    all_move(
         "o222_p7",
         &[(
             "t.cpp",
@@ -505,7 +486,6 @@ int use() { return f(legacy::a, 1) + f(legacy::b, 1) + g(legacy::a) + g(legacy::
 ",
         )],
         &["t.cpp"],
-        Some("<substitution kind alias>"),
     );
 }
 

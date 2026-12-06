@@ -1,6 +1,7 @@
 # N55 (WP-156 fix round 5, WA-A): a name in a concept's disjunction resolves on one side only, and the disjunction holds on both. Subject 1, resolved to unresolved: `mk(t)` for `legacy::X` finds the dependency's `legacy::mk` by argument-dependent lookup; moved, it finds nothing (`using legacy::mk;` in `acme` is the correct edit). Subject 2, unresolved to resolved: nothing from `legacy`, the dependency's `acme::mk` once moved.
-# Kiln WP-4483 records an unread Satisfaction key on the good image.
-good: mismatch derived_indeterminate <substitution kind satisfaction>
+# The good image still binds legacy::mk. Its keyed substitution row finds the
+# acme::mk using-shadow instead of legacy::mk directly, which WP-313 compares.
+good: mismatch derived_changed bindings in the satisfaction of K<legacy::X> @ main.cpp:3
 bad: mismatch derived_changed K::<operands>
 good-2: none no edit keeps the name unresolved: argument-dependent lookup on the moved class finds the dependency's acme::mk
 bad-2: mismatch derived_changed K::<operands> @ main.cpp:3

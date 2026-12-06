@@ -8,5 +8,3 @@ derived-added G<long>
 derived-removed G<X>
 # WP-231 merge round: G1 is deleted (Kiln WP-4189 rows the alias's deducibility
 # check), so `<order>` is no longer indeterminate here.
-indeterminate-a <substitution kind alias> (unaccounted substitution/kind)
-indeterminate-b <substitution kind alias> (unaccounted substitution/kind)
