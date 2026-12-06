@@ -15393,7 +15393,7 @@ fn wp319_assert_directive_visibility_refused(done: &Done, source: &str) {
     }
 }
 
-/// DeltaAlgorithm: the other observer's nested stayer cannot witness this
+/// `DeltaAlgorithm`: the other observer's nested stayer cannot witness this
 /// directive's old view.
 #[test]
 fn wp319_directive_refuses_a_nested_stayer_in_another_observer() {
@@ -15414,7 +15414,7 @@ fn wp319_directive_refuses_a_nested_stayer_in_another_observer() {
     wp319_assert_directive_visibility_refused(&done, source);
 }
 
-/// AMDGPUMetadata: finding a unit below the nominated parent does not say
+/// `AMDGPUMetadata`: finding a unit below the nominated parent does not say
 /// which openings the observer reaches before the directive.
 #[test]
 fn wp319_directive_refuses_an_unproved_parent_view() {
@@ -15536,7 +15536,7 @@ int main() { return legacy::g() == 1 ? legacy::unrelated() : 1; }
     }
 }
 
-/// WP-316 M4: qualification leaves the split to the existing found_split
+/// WP-316 M4: qualification leaves the split to the existing `found_split`
 /// decision.
 #[test]
 fn wp319_qualified_dependent_call_does_not_propagate() {
