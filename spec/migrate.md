@@ -3853,7 +3853,8 @@ read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
   dropped component (195-K §2.5 R4);
 - a path `resolve_ns_path` does not resolve to the view (counterfactually for
   a moved view: `--to` and the names below the root) is
-  `refuse(spell_rejected)`;
+  `refuse(spell_rejected)` unless the out-of-line declarator query below
+  admits it;
 - an identifier anchor must be the file token `Sites::name_token` locates
   at tier 0. A namespace operator redeclaration can instead use a
   selected `Qualified` route (WP-306). Its recorded range starts at the
@@ -3875,6 +3876,16 @@ read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
 
 Candidate spellings come from Kiln records. The operator check compares
 the recorded source extent to the canonical name to validate the edit.
+
+For an out-of-line namespace definition at file scope, a moving view with
+single-component source and destination roots may use Kiln's
+`respell_out_of_line_in_place` after whole-namespace spelling refuses
+(Kiln WP-4645, WP-317). The planned whole renames of the owning namespace's
+lexical root openings supply the query. A wrapped or refused opening in
+that moved view, or a rejected query, leaves `refuse(spell_rejected)`.
+The returned path admits only the written declarator-id at that site.
+Verification still compares the applied image's bindings, including calls
+through ADL and qualifications through the old path.
 
 ### 11.8 Claims, votes and subjects
 

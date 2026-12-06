@@ -187,6 +187,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     let (classifier, RowsOut { rows, .. }, after_image, udir_counters) =
         udir::classify(unit, rule, basis, &mut world, &mut file_cache, &mut ns_cache)?;
     let sites = Sites::new(unit, ownership);
+    let requal = unit.pp_record().map(|pp| {
+        slip_kiln::kiln::requal::RequalSession::new(
+            ast,
+            unit.sm(),
+            pp,
+            &slip_kiln::kiln::ast::NsCounterfactual::NONE,
+        )
+    });
     let main = unit.main_file().ok_or("unit has no main file")?;
 
     let mut claims: Vec<Claim> = Vec::new();
@@ -221,8 +229,16 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             _ => (Side::S, ast.tu),
                         };
                         let qualifiers = qualifier_sets(&classifier, ast, row.id);
-                        let ask =
-                            Ask { unit, rule, sites: &sites, anchor: row.id, site, qualifiers };
+                        let ask = Ask {
+                            unit,
+                            rule,
+                            sites: &sites,
+                            world: &world,
+                            requal: requal.as_ref(),
+                            anchor: row.id,
+                            site,
+                            qualifiers,
+                        };
                         match spell::spell(&ask, keys, rung, view_side, view) {
                             Ok(s) => Stance::Replace {
                                 pieces: s.pieces,
