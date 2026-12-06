@@ -19,7 +19,7 @@ use slip_kiln::ranges::{Tier, file_range_of_span};
 use slip_kiln::sites::{Located, Reason, Sites};
 use slip_kiln::snippet::{self, Extra, Snippet};
 use slip_kiln::tree::Tree;
-use slip_kiln::written::{decl_names, written_refs};
+use slip_kiln::written::{Role, decl_names, written_refs};
 use slip_kiln::{ParseOptions, Unit};
 use slip_model::edits::tiers::{T0, T1, T2, T3, X};
 use slip_model::transform::{FileClass, Ownership};
@@ -532,16 +532,41 @@ fn forms(
 #[test]
 fn names_of_a_destructor() {
     let src = "struct S { ~S(); };\nS::~S() {}\nvoid g(S *p) { p->~S(); }\n";
-    for ctx in ["{ ~S(); }", "~S() {}", "p->~S()"] {
+    for ctx in ["{ ~S(); }", "~S() {}"] {
         let lo = off(src, ctx, "S");
         let (_scratch, _tree, (decls, refs)) = forms("dtor", src, ctx, "S");
         let want = vec![("S".to_owned(), at("main.cpp", lo, "S", T0, None))];
         match ctx {
-            "p->~S()" => assert_eq!((decls, refs), (vec![], want), "{ctx}"),
             "~S() {}" => assert_eq!((decls, refs), (want.clone(), want), "{ctx}"),
             _ => assert_eq!((decls, refs), (want, vec![]), "{ctx}"),
         }
     }
+
+    // Kiln WP-4668 also records the destructor's as-written type. Both names
+    // link to the same tilde and occupy the same identifier range.
+    let lo = off(src, "p->~S()", "S");
+    let (_scratch, _tree, ()) =
+        with_tree("dtor-call", &[("main.cpp", src.as_bytes())], &[], |u, s, root| {
+            let at_name = |sp: Span| u.sm().offset_of(sp.lo).is_some_and(|(_, o)| o as usize == lo);
+            assert!(decl_names(u).iter().all(|d| !at_name(d.name)));
+            let rows: Vec<_> = written_refs(u)
+                .into_iter()
+                .filter(|r| at_name(r.name))
+                .map(|r| {
+                    let site = describe(u, s, root, r.name, "S");
+                    let tilde = r
+                        .tilde
+                        .and_then(|at| u.sm().offset_of(at))
+                        .map(|(_, offset)| offset as usize);
+                    (r.role, site, tilde)
+                })
+                .collect();
+            let want = at("main.cpp", lo, "S", T0, None);
+            assert_eq!(
+                rows,
+                [(Role::Member, want.clone(), Some(lo - 1)), (Role::Type, want, Some(lo - 1))]
+            );
+        });
 }
 
 #[test]
