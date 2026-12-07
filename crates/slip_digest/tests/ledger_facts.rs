@@ -377,8 +377,9 @@ fn x2_destructor_template_id() {
     assert_eq!(j.role.as_deref(), Some("Member"), "{f:#?}");
 }
 
-/// Kiln §5.11 and §18.11.1. A resolved destructor's member row joins at
-/// its tilde. WP-4668 carries the member alias's binding separately.
+/// Kiln §5.11, §18.4 and §18.11.1. A resolved destructor's member row
+/// joins at its tilde. WP-4668 carries the member alias's binding in a
+/// companion Type row, and WP-4721 links that row to its primary.
 #[test]
 fn wp325_destructor_member_and_type_share_the_tilde() {
     use slip_kiln::kiln::ast::decl::DeclKind;
@@ -437,6 +438,8 @@ template <class T> void release(Impl *p) { p->~Shadow(); }
             assert_eq!(member.found, None);
             assert_eq!(ty.role, RefRole::Type);
             assert_eq!(ty.range, member.range);
+            assert_eq!(refs.dtor_companion(*member_id), Some(*type_id));
+            assert_eq!(refs.dtor_primary(*type_id), Some(*member_id));
             assert_eq!(refs.mark_of(*member_id), refs.mark_of(*type_id));
             let q = ast.exprs.dtor_written_type(id).expect("destroyed type as written");
             facts.push((
@@ -778,7 +781,8 @@ template<class T> void plain(Base *p) { p->~Base(); }
             };
             assert_eq!((member.role, ty.role), (RefRole::Member, RefRole::Type));
             assert!(!refs.is_dtor_companion(*member_id));
-            assert!(refs.is_dtor_companion(*type_id));
+            assert_eq!(refs.dtor_companion(*member_id), Some(*type_id));
+            assert_eq!(refs.dtor_primary(*type_id), Some(*member_id));
             assert_eq!(member.entity, Some(decl));
             assert_eq!(ty.range, member.range);
             facts.push((

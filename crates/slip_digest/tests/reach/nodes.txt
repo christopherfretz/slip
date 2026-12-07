@@ -1789,6 +1789,8 @@ read_elsewhere sema_resolved_lookup differ/_/wp218-site9-tmpl-dmi (A) main.cpp:1
 read_elsewhere sema_resolved_lookup differ/_/wp218-site9-tmpl-dmi (B) main.cpp:11:11 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/wp238-friend-spec-resolved-winner-arrival (A) main.cpp:20:26 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/wp238-friend-spec-resolved-winner-arrival (B) main.cpp:20:26 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp325-dependent-qualified-destructor-alias (A) main.cpp:13:21 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp325-dependent-qualified-destructor-alias (B) main.cpp:13:21 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/wp3775-concept-def-parenthesised-spine (A) main.cpp:23:21 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/wp3775-concept-def-parenthesised-spine (B) main.cpp:23:21 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/auto-deduced-specialization (A) main.cpp:4:10 UnresolvedLookupExpr

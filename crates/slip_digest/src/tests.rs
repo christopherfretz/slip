@@ -873,7 +873,8 @@ template<class T> void control(Impl *p) { p->~Alias(); }
             })
             .expect("member call");
         let at = refs.tilde(row).expect("tilde of destructor call");
-        assert!(refs.iter().any(|(r, row)| row.role == RefRole::Type && refs.tilde(r) == Some(at)));
+        let companion = refs.dtor_companion(row).expect("WP-4721 companion of the member call");
+        assert_eq!(refs.get(companion).role, RefRole::Type);
         let destructor = ast
             .exprs
             .cold

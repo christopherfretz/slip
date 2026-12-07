@@ -76,6 +76,61 @@ template<class T> void release(Impl *p) { p->~First(); }
     );
 }
 
+/// Kiln §18.4 (WP-4668, WP-4721): a qualified destructor name keeps its
+/// alias binding in the companion Type row, whether it resolves at the
+/// definition or only in the specialisation.
+#[test]
+fn wp325_qualified_destructor_alias_is_a_difference() {
+    let pre = "\
+namespace legacy {
+struct Impl { ~Impl() {} using First = Impl; using Second = Impl; };
+template<class T> void plain(Impl *p) { p->Impl::~First(); }
+template<class T> void dependent(T *p) { p->T::~First(); }
+void use(Impl *p) { plain<int>(p); dependent(p); }
+}
+";
+    let moved = pre.replace("namespace legacy", "namespace mason");
+    let plain = moved.replace("p->Impl::~First()", "p->Impl::~Second()");
+    let dependent = moved.replace("p->T::~First()", "p->T::~Second()");
+    clang_accepts("wp325-qualified-clang", &[pre, &moved, &plain, &dependent]);
+    let (out, report) = wp261_run("wp325-qualified", &[("main.cpp", pre, &moved)], TUS, RULE, None);
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
+    assert!(groups(&report).is_empty(), "{out:?}");
+
+    for (name, wrong, expect) in [
+        (
+            "wp325-qualified-plain",
+            &plain,
+            &[(
+                "derived_changed",
+                "template <class> void legacy::plain(legacy::Impl *)::<operands>",
+            )][..],
+        ),
+        (
+            "wp325-qualified-dependent",
+            &dependent,
+            &[
+                ("changed", "template <class> void legacy::dependent(type-parameter-0-0 *)"),
+                (
+                    "derived_changed",
+                    "legacy::dependent<legacy::Impl>(legacy::Impl *)::<definition>::<operands>",
+                ),
+            ][..],
+        ),
+    ] {
+        let (out, report) = wp261_run(name, &[("main.cpp", pre, wrong)], TUS, RULE, None);
+        assert_verdict(&out, &report, "not_verified");
+        assert_eq!(states(&report), [0, 0, 1, 0, 0, 0, 0]);
+        let findings = groups(&report);
+        assert_eq!(
+            findings.iter().map(|(kind, name)| (kind.as_str(), name.as_str())).collect::<Vec<_>>(),
+            expect,
+            "{name}: {out:?}"
+        );
+    }
+}
+
 /// Kiln WP-4715 preserves the written type across the derived-to-base cast.
 /// The changed selected destructor is an independent finding.
 #[test]
