@@ -1,0 +1,1 @@
+changed template <class> void g(S, type-parameter-0-0)

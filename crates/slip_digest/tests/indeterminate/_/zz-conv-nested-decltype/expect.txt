@@ -1,0 +1,2 @@
+indeterminate template <class> void observe(S)
+indeterminate template <class> void observe(S)::<operands>
