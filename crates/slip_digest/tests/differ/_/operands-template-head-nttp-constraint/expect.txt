@@ -2,6 +2,5 @@
 # (keyed by `constraint_spec_key(template)` = the pattern, like `ctf`/`KC`/`vc`).
 exact derived
 derived-changed template <class, C<typename type-parameter-0-0::X> auto> int ntf()::<operands>
-indeterminate-a <substitution unkeyed satisfaction> (unaccounted substitution/unkeyed)
-indeterminate-b <substitution unkeyed satisfaction> (unaccounted substitution/unkeyed)
+# Kiln WP-4670 PR4 records the placeholder binding during deduction.
 derived-changed bindings in the satisfaction of template <class, C<typename type-parameter-0-0::X> auto> int ntf()<n::S, 1>

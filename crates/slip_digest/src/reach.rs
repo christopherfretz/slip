@@ -1392,6 +1392,9 @@ impl ExprOwnerMap {
             let x = &ast.exprs;
             let n = *x.get(e);
             stack.extend(x.children(e, &ast.lists));
+            if let Some(q) = x.conv_written_type(e) {
+                self.walk_type(ast, d, q, 0);
+            }
             if let Some(q) = ast.templates.expr_nns.get(e).copied() {
                 self.walk_nns(ast, d, q, 0);
             }

@@ -205,7 +205,7 @@ fn pin_keyed_comparison(
             (finding.kind, name)
         })
         .collect();
-    assert_eq!(actual.total, expected.len() as u64, "{name}: finding count");
+    assert_eq!(actual.total, expected.len() as u64, "{name}: finding count: {findings:?}");
     assert_eq!(findings, expected, "{name}: verdict groups");
     let expected_causes: Vec<_> =
         expected_causes.iter().map(|&(unit, cause)| (unit.to_owned(), cause)).collect();
@@ -287,16 +287,33 @@ fn alias_ctad_rejected_by_rows_since_kiln_wp4189() {
 /// beside the Alias and `DefaultArg` keys.
 #[test]
 fn alias_ctad_sites_rejected_by_rows_since_kiln_wp4189() {
+    const FAILED_DEFAULT: &str = "bindings in default argument 2 of GA3 for <G3<n::S>>";
     for c in ALIAS_CTAD_SITES.iter().filter(|c| c.name != UNINSTANTIATED) {
+        if c.name == "g1_nttp" {
+            // WP-4670 PR3 records the failed default in addition to the
+            // successful GA3<n::S> default and its alias.
+            pin_keyed_case(
+                c,
+                (1, 0),
+                &[
+                    (DerivedChanged, ORDER_OPERANDS),
+                    (DerivedChanged, GA3_DEFAULT),
+                    (DerivedIndeterminate, FAILED_DEFAULT),
+                ],
+                &[(FAILED_DEFAULT, Cause::Unaccounted("substitution/outcome"))],
+                &[DEFAULT_ROW, DEFAULT_ROW, ALIAS_EMPTY],
+            );
+            continue;
+        }
         let findings = match c.name {
             "g1_user_guide" => GA3_OPERANDS_AND_DEFAULT,
             "g1_member_alias" => &[
                 (DerivedChanged, ORDER_OPERANDS),
                 (DerivedChanged, "bindings in default argument 2 of H<int>::GA3 for <n::S>"),
             ],
-            "g1_return" | "g1_new" | "g1_functional_cast" | "g1_nttp" | "g1_local"
-            | "g1_namespace" | "g1_static_member" | "g1_fn_template" | "g1_ttp"
-            | "g1_cxx17_extension" | "g1_macro_whole" | "g1_macro_name" => {
+            "g1_return" | "g1_new" | "g1_functional_cast" | "g1_local" | "g1_namespace"
+            | "g1_static_member" | "g1_fn_template" | "g1_ttp" | "g1_cxx17_extension"
+            | "g1_macro_whole" | "g1_macro_name" => {
                 &[(DerivedChanged, ORDER_OPERANDS), (DerivedChanged, GA3_DEFAULT)]
             }
             name => panic!("no Alias CTAD site pin for {name}"),

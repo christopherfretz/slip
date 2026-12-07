@@ -277,7 +277,7 @@ bool use() { return result<NS::X, void>; }";
 }
 
 #[test]
-fn failed_child_without_a_link_remains_indeterminate() {
+fn failed_child_is_linked_after_kiln_wp4670_pr3() {
     let text = "
 template<bool, class T> struct Enable {};
 template<class T> struct Enable<true, T> { using type = T; };
@@ -289,16 +289,18 @@ bool use() { return Select<X, void>::value; }";
     let (out, _) = inspect_cpp(text, &RuleTable::empty(), &[], |ast| {
         let refs = &ast.written_refs;
         let id = failed_match(ast);
-        assert_eq!(refs.subst_misses(id), 1);
+        assert_eq!(refs.subst_misses(id), 0);
         let [edge] = refs.subst_delegations(id) else { panic!("expected one alias edge") };
         assert_eq!(edge.kind, SubstKind::Alias);
-        assert!(refs.subst_delegation_key(*edge).is_none());
-        assert_eq!(refs.subst_key(id).unaccounted(), Some(2));
+        let child = refs.subst_delegation_key(*edge).expect("recorded failed alias key");
+        assert_eq!(refs.subst_key(child).outcome, SubstOutcome::Failed);
+        assert_eq!(refs.subst_key(child).unaccounted(), Some(0));
+        assert_eq!(refs.subst_key(id).unaccounted(), Some(0));
     });
     let got = substitution_causes(&out);
     assert!(
         matches!(got.as_slice(), [(name, Cause::Unaccounted("substitution/outcome"))]
-        if name.starts_with(UNIT_NAME)),
+        if name == "bindings in alias En<false>"),
         "{got:?}"
     );
     let pair = compare(&out, &out);

@@ -4255,6 +4255,7 @@ pub(crate) mod cold_expr_data {
 
     pub(crate) const ROWS: &[(&str, Decision)] = &[
         ("end_loc", Decision::Out),
+        ("conv_written_type", Decision::In),
         ("member_extra-qualified", Decision::In),
         ("member_extra-record", Decision::In),
         ("member_overload", Decision::In),
@@ -6582,9 +6583,9 @@ pin!(kiln::ast::expr::ArrayTraitExtra, 0xe03b_651d_742e_8ada);
 pin!(kiln::ast::expr::SrcLocRole, 0xa177_b0c9_ef6c_de38);
 pin!(kiln::ast::expr::StringMaker, 0xf35e_ebfd_45c9_39ec);
 pin!(kiln::ast::expr::UseImmediate, 0x09a1_7e71_61c2_3487);
-pin!(kiln::ast::expr::ColdExprData, 0xd8f4_0a9f_bbf1_65d6);
+pin!(kiln::ast::expr::ColdExprData, 0x0468_1799_9671_8f32);
 pin!(kiln::ast::expr::OverloadedMember, 0xa94f_e1b6_63fc_3207);
-pin!(kiln::ast::expr::ExprArena, 0xf6f3_3ff8_445c_6da4);
+pin!(kiln::ast::expr::ExprArena, 0xc2f3_b540_2056_edf0);
 pin!(kiln::ast::consts::ValueKind, 0x2233_5045_68a4_f599);
 pin!(kiln::ast::consts::FloatKind, 0x80a3_def2_2ff1_8578);
 pin!(kiln::ast::consts::NullKind, 0x4647_d412_c4c3_0e95);
@@ -6666,7 +6667,7 @@ pin!(kiln::ast::modules::UnitKind, 0x543e_2228_e73a_14b9);
 pin!(kiln::ast::reflect::Reflectee, 0xa074_c3ec_bac7_39a6);
 pin!(kiln::ast::reflect::DmsDesc, 0x85e8_b3e6_0c93_3925);
 pin!(kiln::ast::reflect::ReflectionTable, 0x7320_84d8_1d3e_3d36);
-pin!(kiln::ast::ast::Ast, 0x3c3c_92f0_3042_bce9);
+pin!(kiln::ast::ast::Ast, 0x4dcf_1f77_5b75_7111);
 pin!(kiln::ast::decl_extents::DeclExtents, 0x87ee_ca39_3a9c_50e6);
 pin!(kiln::ast::decl_extents::DeclExtent, 0xcb1f_faf8_1d30_8082);
 pin!(kiln::ast::clause_extents::ClauseExtents, 0x18d9_450b_3d42_c89b);
