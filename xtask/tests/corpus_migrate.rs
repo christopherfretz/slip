@@ -3393,6 +3393,42 @@ fn design_11_corpus_judges_failed_map_that_reads_changed_header() {
 }
 
 #[test]
+fn wp334_corpus_reports_the_first_freeze_and_final_s8_count() {
+    let fx = MigrateFixture::new(false);
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    *edit_field(&mut summary, "plan_state") = Value::Str("partial".into());
+    *edit_field(&mut summary, "stop_reason") = Value::Str("refusal_free".into());
+    let file = "unchanged_tu.cpp";
+    let unit = edit_summary_unit(&mut summary, file);
+    *edit_field(unit, "frozen") = Value::Bool(true);
+    *edit_field(unit, "round_evidence") = Value::Array(vec![
+        object(&[("map_failure", Value::Str("first map failure".into()))]),
+        object(&[("map_failure", Value::Str("second map failure".into()))]),
+    ]);
+    let evidence = Value::Array(vec![object(&[("first_failed_round", Value::Int(1))])]);
+    let Value::Object(fields) = &mut summary else { panic!("expected summary object") };
+    fields.push(("frozen_observers".into(), evidence.clone()));
+    let Value::Array(rounds) = edit_field(&mut summary, "rounds") else {
+        panic!("expected rounds")
+    };
+    let Value::Object(last) = rounds.last_mut().unwrap() else { panic!("expected round object") };
+    last.push(("s8_units".into(), Value::Int(3)));
+    write_json(&path, &summary);
+
+    assert!(run_fixture(&fx, &fx.env()).unwrap());
+    let result = fixture_result(&fx);
+    assert_eq!(get_u64(&result, "s8_units"), Some(3));
+    assert_eq!(get_field(&result, "frozen_observers"), Some(&evidence));
+    let frozen = row_named(&result, "main", file);
+    assert_eq!(get_field(frozen, "outcome").and_then(Value::as_str), Some("frozen"));
+    assert_eq!(get_field(frozen, "cause").and_then(Value::as_str), Some("first map failure"));
+    let history = fs::read_to_string(history_path(&fx.repo, "mini")).unwrap();
+    let point = json::parse(history.lines().last().unwrap().as_bytes()).unwrap();
+    assert_eq!(get_u64(&point, "s8_units"), Some(3));
+}
+
+#[test]
 fn design_11_judges_unknown_round_zero_inputs_without_an_overlay() {
     let fx = MigrateFixture::with_options(FixtureEdits::None, "corpora", false, None);
     let path = fx.stage.join("summary.json");

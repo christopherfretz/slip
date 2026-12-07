@@ -3179,7 +3179,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             s.indeterminate(Cause::Unaccounted("ExprNode/bits-object-kind"));
         }
         s.tag(object_kind::row(&words.object_kind()));
-        write_expr_deps(&mut s, words.deps());
+        crate::expr::write_deps(&mut s, words.deps());
 
         let dependent = words.deps().contains(ExprDeps::INSTANTIATION);
         if dependent {
@@ -4717,22 +4717,6 @@ fn resolve_call_callee(ast: &Ast, mut e: ExprId) -> Option<DeclId> {
         }
     }
     None
-}
-
-fn write_expr_deps(s: &mut Stream, d: ExprDeps) {
-    s.flags(
-        FlagWord::new()
-            .bit(d.contains(ExprDeps::TYPE))
-            .bit(d.contains(ExprDeps::VALUE))
-            .bit(d.contains(ExprDeps::INSTANTIATION))
-            .bit(d.contains(ExprDeps::UNEXPANDED_PACK)),
-    );
-    if d.contains(ExprDeps::ERROR) {
-        s.indeterminate(Cause::Error);
-    }
-    if d.bits() & !0x1F != 0 {
-        s.indeterminate(Cause::Unaccounted("ExprDeps/0"));
-    }
 }
 
 fn write_non_odr(s: &mut Stream, aux: u8, cause: &'static str) {

@@ -202,11 +202,11 @@ fn wp326_resolved_class_argument_keeps_its_binding() {
     assert_eq!(wp326_verify("wp326-resolved-class-argument", pre, post), Outcome::Verified);
 }
 
-/// The `StringRef` shape from the LLVM replay. Kiln marks the call in the
-/// member-template pattern instantiation-dependent when it reads an unsigned
-/// parameter. The other argument is the same fixed class in both images.
+/// The `StringRef` shape from the LLVM replay. Kiln WP-4734 records the
+/// parameter reference as local remapping. Both argument types are fixed
+/// at template definition and the qualified spelling preserves the callee.
 #[test]
-fn wp326_member_template_fixed_argument_pins_adl_refusal() {
+fn wp326_member_template_fixed_argument_verifies() {
     let pre = "namespace legacy {
         struct Small;
         constexpr int f(const Small&, unsigned) { return 7; }
@@ -223,21 +223,28 @@ fn wp326_member_template_fixed_argument_pins_adl_refusal() {
         };
     }
     int main() { return legacy::Small{}.get<int>(0) == 7 ? 0 : 1; }\n";
-    let outcome = wp326_verify("wp326-member-template-fixed-argument", pre, post);
-    assert_eq!(
-        rejected(outcome).lines,
-        sig(&[
-            "finding changed 1 template <class> int legacy::Small::get(unsigned int) const",
-            "observers mismatch=1",
-            "verdict not_verified",
-        ])
-        .lines
-    );
+    assert_eq!(wp326_verify("wp326-member-template-fixed-argument", pre, post), Outcome::Verified);
     let literal_pre = pre.replace("*this, radix", "*this, 0u");
     let literal_post = post.replace("*this, radix", "*this, 0u");
     assert_eq!(
         wp326_verify("wp326-member-template-fixed-literal", &literal_pre, &literal_post),
         Outcome::Verified
+    );
+
+    let decoy = "namespace legacy { struct Small; }
+        namespace alt { constexpr int f(const legacy::Small&, unsigned) { return 7; } }\n";
+    let wrong_pre = format!("{decoy}{pre}");
+    let wrong_post = format!("{decoy}{}", post.replace("::acme::f", "::alt::f"));
+    let outcome = wp326_verify("wp326-member-template-rebound", &wrong_pre, &wrong_post);
+    assert_eq!(
+        rejected(outcome).lines,
+        sig(&[
+            "finding changed 1 template <class> int legacy::Small::get(unsigned int) const",
+            "finding derived_changed 1 legacy::Small::get<int>(unsigned int) const::<definition>",
+            "observers mismatch=1",
+            "verdict not_verified",
+        ])
+        .lines
     );
 }
 

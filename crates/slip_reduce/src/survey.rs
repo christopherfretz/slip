@@ -683,6 +683,7 @@ pub struct StaySetSection {
     pub s5_list: Option<Vec<String>>,
     pub s6_count: u64,
     pub s7_count: u64,
+    pub s8_count: u64,
     pub physical_friend_count: u64,
     pub s1g_list: Vec<String>,
     pub s2_list: Vec<String>,
@@ -970,6 +971,7 @@ pub fn build_report(
     let mut s3_count = 0u64;
     let mut s6_count = 0u64;
     let mut s7_count = 0u64;
+    let mut s8_count = 0u64;
     let mut physical_friend_count = 0u64;
     let mut gen_list: BTreeSet<String> = BTreeSet::new();
     let mut s2_list: BTreeSet<String> = BTreeSet::new();
@@ -1003,6 +1005,7 @@ pub fn build_report(
                     s7_count += 1;
                     s7_list.insert(nm.clone());
                 }
+                StayReason::S8Frozen => s8_count += 1,
                 StayReason::PhysicalFriend => {
                     physical_friend_count += 1;
                     physical_friend_list.insert(nm.clone());
@@ -1023,6 +1026,7 @@ pub fn build_report(
         s5_list: (!s5_set.is_empty()).then(|| s5_set.into_iter().collect()),
         s6_count,
         s7_count,
+        s8_count,
         physical_friend_count,
         s1g_list: gen_list,
         s2_list: s2_list.into_iter().collect(),
@@ -1575,6 +1579,9 @@ impl SurveyReport {
                 let _ = writeln!(s, "  {name}");
             }
         }
+        if self.stay_set.s8_count > 0 {
+            let _ = writeln!(s, "S8Frozen: {}", self.stay_set.s8_count);
+        }
         if !self.policy_bindings.is_empty() {
             let _ = writeln!(s, "policy bindings:");
             for b in &self.policy_bindings {
@@ -1898,6 +1905,9 @@ impl SurveyReport {
                 ("physical_friend".to_owned(), ju64(self.stay_set.physical_friend_count)),
                 ("physical_friend_list".to_owned(), str_arr(&self.stay_set.physical_friend_list)),
             ]);
+        }
+        if self.stay_set.s8_count > 0 {
+            stay_fields.push(("s8_frozen".to_owned(), ju64(self.stay_set.s8_count)));
         }
         let stay_val = Value::Object(stay_fields);
 

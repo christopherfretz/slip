@@ -42,7 +42,7 @@ use head231r::{ORDER_OPERANDS, Pair, SPEC_MISS, causes, order_traced, pair, run}
 use slip_digest::{Cause, Output, digest};
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::written_refs::SubstKind::{
-    self, Alias, DefaultArg, PartialMatch, Satisfaction,
+    self, Alias, DefaultArg, NttpType, PartialMatch, Satisfaction,
 };
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::verdict::FindingKind::{self, Changed, DerivedChanged, DerivedIndeterminate};
@@ -53,8 +53,8 @@ const GA3_DEFAULT: &str = "bindings in default argument 2 of GA3 for <n::S>";
 const GA3_OPERANDS_AND_DEFAULT: &[(FindingKind, &str)] =
     &[(DerivedChanged, GA3_DEFAULT), (DerivedChanged, "GA3::<operands>")];
 
-const NTTP_UNKEYED: (&str, Cause) =
-    ("<substitution unkeyed nttp_type>", Cause::Unaccounted("substitution/unkeyed"));
+const NTTP_UNREAD: (&str, Cause) =
+    ("<substitution kind nttp_type>", Cause::Unaccounted("substitution/kind"));
 
 type KeyedAccount = (SubstKind, usize, Option<u16>);
 const ALIAS_EMPTY: KeyedAccount = (Alias, 0, Some(0));
@@ -388,23 +388,18 @@ fn g1_controls_decided_by_rows() {
 /// K7 (CWG 1558 heads): expected-wrong pins to Kiln `89a60edbe`, where
 /// Kiln never substituted these heads and the wrong image verified. Kiln
 /// WP-4191 (pin `d3d1d6964`, WP-270) substitutes them and records the row:
-/// each wrong image is a Mismatch by that row. Batch 56 also records
-/// an Alias key with an outstanding account for the NTTP type. WP-313
-/// also refuses the producer's unkeyed NTTP type marks.
+/// each wrong image is a Mismatch by that row. WP-4720 records the
+/// NTTP type in a complete key, replacing its unkeyed mark and the
+/// outstanding Alias account. The keyed NTTP type still refuses by kind.
 #[test]
 fn k7_rejected_by_rows_since_kiln_wp4191() {
-    const ALIAS_BINDINGS: &str = "bindings in alias A<n::S, (void *)nullptr>";
     let alias = "nttp_type_alias";
     pin_keyed_case(
         case(K7, alias),
         (1, 0),
-        &[
-            (DerivedChanged, "A::<operands>"),
-            (DerivedIndeterminate, NTTP_UNKEYED.0),
-            (DerivedIndeterminate, ALIAS_BINDINGS),
-        ],
-        &[NTTP_UNKEYED, (ALIAS_BINDINGS, Cause::Unaccounted("substitution/unaccounted"))],
-        &[(Alias, 0, Some(1))],
+        &[(DerivedChanged, "A::<operands>"), (DerivedIndeterminate, NTTP_UNREAD.0)],
+        &[NTTP_UNREAD],
+        &[(NttpType, 1, Some(0))],
     );
     for c in K7.iter().filter(|c| c.name != alias) {
         let p = pair(c);
@@ -414,11 +409,11 @@ fn k7_rejected_by_rows_since_kiln_wp4191() {
             "{}: Kiln WP-4191's row decides it: {p:#?}",
             c.name
         );
-        let marked = matches!(
+        let keyed = matches!(
             c.name,
             "dc_nttp_default" | "nttp_type_class_explicit" | "nttp_type_var" | "nttp_type_concept"
         );
-        assert_nttp_unkeyed(c.name, &p, marked);
+        assert_nttp_kind(c.name, &p, keyed);
     }
 }
 
@@ -582,8 +577,8 @@ fn k7_partial_neighbour_bindings_are_compared() {
     }
 }
 
-fn assert_nttp_unkeyed(name: &str, pair: &Pair, marked: bool) {
-    let expected = marked.then_some(NTTP_UNKEYED);
+fn assert_nttp_kind(name: &str, pair: &Pair, keyed: bool) {
+    let expected = keyed.then_some(NTTP_UNREAD);
     for (side, actual) in [("pre", &pair.pre_causes), ("post", &pair.post_causes)] {
         assert!(
             actual.iter().map(|(name, cause)| (name.as_str(), *cause)).eq(expected),
@@ -593,14 +588,14 @@ fn assert_nttp_unkeyed(name: &str, pair: &Pair, marked: bool) {
 }
 
 /// The raw K7 controls still record the changed row. The class default
-/// additionally records an unkeyed NTTP type occurrence.
+/// additionally records an NTTP type key (WP-4720).
 #[test]
 fn k7_raw_controls_mismatch_by_row() {
     for c in K7_CONTROLS {
         let p = pair(c);
         assert!(p.facts.x_rows >= 1, "{}: Kiln records the row: {p:#?}", c.name);
         assert_eq!(p.verdict, VerdictKind::Mismatch, "{}: rejected: {p:#?}", c.name);
-        assert_nttp_unkeyed(c.name, &p, c.name == "dc_nttp_default_raw");
+        assert_nttp_kind(c.name, &p, c.name == "dc_nttp_default_raw");
     }
 }
 

@@ -534,6 +534,22 @@ impl<'u> World<'u> {
         None
     }
 
+    fn explicit_instantiation_opening_mismatch(
+        &self,
+        unit: &Unit<'_>,
+        d: DeclId,
+    ) -> Option<(FileId, FileId)> {
+        let ast = self.ast;
+        let (_, spec) = ast.spec_info(d)?;
+        if spec.kind != SpecKind::ExplicitInstantiationDefinition {
+            return None;
+        }
+        let (written, _, _) = file_span_offsets(self.sm, ast.decl_extents.get(d)?.full)?;
+        let opening = self.opening_of(d)?;
+        let (recorded, _) = opening_start(self.sm, ast.decl_extents.get(opening)?.full)?;
+        (unit.real_path(written)? != unit.real_path(recorded)?).then_some((written, recorded))
+    }
+
     /// The breaks of H (`spec/migrate.md` §11.2): for every root opening in an
     /// owned file that the plan renames or keeps, every member of its subtree
     /// (nested openings, linkage and `export` blocks included; the units of
@@ -542,7 +558,8 @@ impl<'u> World<'u> {
     ///
     /// # Errors
     ///
-    /// A basis part that fails to load.
+    /// A basis part that fails to load or an explicit instantiation definition
+    /// whose placement disagrees with its recorded opening in another file.
     pub(in crate::relocate) fn h_violations<L: BasisPartLoader>(
         &mut self,
         unit: &Unit<'_>,
@@ -587,8 +604,20 @@ impl<'u> World<'u> {
                     let sigma = if basis.is_stay(&k)? { Side::S } else { Side::M };
                     let pi = self.side(member);
                     if pi != sigma {
+                        let name = slip_digest::display_name(ast, unit_ent);
+                        // Kiln may retain the extern template's opening on a definition
+                        // written in another file. Its written lexical placement is missing.
+                        if let Some((written, recorded)) =
+                            self.explicit_instantiation_opening_mismatch(unit, member)
+                        {
+                            return Err(format!(
+                                "explicit_instantiation_opening_unknown: {name} ({k}): definition file {} differs from recorded opening file {}",
+                                sm.file_name(written),
+                                sm.file_name(recorded),
+                            ));
+                        }
                         out.push(HViolation {
-                            unit: slip_digest::display_name(ast, unit_ent),
+                            unit: name,
                             decl: member,
                             entity: unit_ent,
                             pi,
