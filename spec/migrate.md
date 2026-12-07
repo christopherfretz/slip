@@ -1663,7 +1663,7 @@ specialisation pins its template's family.
 `stay` and `moves` entry (`form` is `Key`, `Wildcard`, `Name`, or `Label`;
 `units` are the distinct bound unit ids in ascending order).
 
-### 4.3 Stay set fixed point (S1, S1g, S2, S3, S6, S7, physical friends and pluggable rules)
+### 4.3 Stay set fixed point (S1, S1g, S2, S3, S6, S7, S8, physical friends and pluggable rules)
 
 `FoldOptions::derived: Derived` (`Derived::Unwired | Derived::Wired`, with no
 `Default`: every caller chooses explicitly; WP-254, OWN-G3) controls whether
@@ -1738,10 +1738,32 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
      `incomplete == true` (per-observer incompleteness, never pooled across
      observers; `09` §4 S2), and neither `member` nor `unit` is matched by
      policy `moves`. A class member itself is never a unit in the stay set.
-3. **S3 (`S3Policy`)**: every entity matched by policy `stay` (including
+4. **S3 (`S3Policy`)**: every entity matched by policy `stay` (including
    `stay <namespace>::*`) stays.
-4. **S6 (`S6Pin`)**: every entity in `pins` stays.
-5. **Fixed-point loop**: bounded by `FoldOptions::max_fixed_point_steps`
+5. **S6 (`S6Pin`)**: every entity in `pins` stays.
+6. **S8 (`S8Frozen`, Design 11 §1)**: the fold takes a frozen set of selected
+   observer IDs and their first failed maps through `FoldOptions::frozen`. It
+   uses the canonical owned input paths of the round-zero survey shards to
+   find the selected readers of each file. An owned file is unvouched when it
+   has at least one selected reader and every selected reader is frozen.
+   - **S8a:** seed each unit declared by an unvouched file from kind 1
+     (`entities` and `local`) of a frozen reader's blobs for that file.
+     Use a local unit's file-scoped key. An entry with a covering `unit`
+     seeds that recorded key.
+   - **S8b:** seed each unit the unvouched file names from the same reader's
+     kind-29 `owned_refs` blobs, including any recorded namespace witness.
+     An incomplete blob contributes its keys and is listed in the explanation.
+   - A mapped reader vouches for its whole file. Neither arm seeds units
+     from a vouched file. Policy `moves` overrides S2 alone. The fixed point
+     propagates S8 seeds through the existing ties and lookup rules.
+   - The counter `m4.fold.s8_units` counts units whose only stay reason is S8.
+     The `frozen-explain.<round>` store report lists frozen observers by
+     decreasing marginal count (then by observer ID). For each observer it
+     records the main file, first failed round and map cause, unvouched files,
+     incomplete blob IDs and the directly pinned unit keys and ownership
+     names. Its marginal count counts keys that only this observer directly
+     pins. The totals give the fold's movers, stayers and S8-only stayers.
+7. **Fixed-point loop**: bounded by `FoldOptions::max_fixed_point_steps`
    (default `10_000`; exceeding it fails closed with `FixedPointLimit`),
    repeatedly apply:
    - **S6 ordinary definition-time lookup (`S6Pin`)**: validate and read
@@ -2314,7 +2336,7 @@ StayEntry   := key:     digest
 StayReason  := s1_dependency = 1 | s2_declared_only = 2 | s3_policy = 3
              | s4_adl = 4 | s5_collision = 5 | s6_pin = 6 | s7_primary = 7
              | s1g_generated = 8
-             | physical_friend = 9
+             | physical_friend = 9 | s8_frozen = 10
 ```
 
 `StaySetPart.kept` (and `local_kept`) is the planner's single-source kept export
@@ -4047,6 +4069,7 @@ requalifier is to call.
   membership and missing-section-46 enforcement when section 41 is present.
 - `crates/slip_reduce/tests/fold.rs` — fold engine unit tests, fixed-point S7
   chains, `S4Adl` and `adl_hold` post-fixpoint guard tests (`adl_hold_*`),
+  S8 declaration and reference seeds and shared-file vouching (Design 11 T5),
   pluggable `FoldRule` extensibility, `basis_stale` checks, consulted-entry
   negative-lookup remapping, and the 2,400-shard / 3,000-blob cost-guide
   benchmark plus lazy per-file part loading verification.

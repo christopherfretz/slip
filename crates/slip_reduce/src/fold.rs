@@ -3,8 +3,8 @@
 //!
 //! Pure over model types: no Kiln dependency. Streams map shards one at a time,
 //! counts fact-blob multiplicities, reads each distinct blob once in sorted
-//! content-digest order, runs the fixed-point stay-set loop (S1, S2, S3, S6,
-//! S7 plus pluggable [`FoldRule`]s), computes block dispositions (M1–M3) and
+//! content-digest order, seeds and propagates the stay set (S1–S8 and pluggable
+//! [`FoldRule`]s), computes block dispositions (M1–M3) and
 //! file-byte stayer runs, and emits the canonical content-addressed basis.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -19,13 +19,13 @@ use slip_model::migrate::{
     BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DefinedFact,
     DestinationExtension, DestinationFact, DestinationKind, DestinationPrefix, ExistingEntry,
     ExistingFact, FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING,
-    FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNERSHIP,
-    FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
+    FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS,
+    FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
     FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass, HoldRoute, HoldRow,
     LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
-    NamespaceOpening, OpeningRole, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind,
-    PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RootMoverSet, RootMovers, RouteKind,
-    StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit,
+    NamespaceOpening, OpeningRole, OwnedRefsFact, OwnershipFact, PinsPart, Policy, PolicyEntry,
+    PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RootMoverSet, RootMovers,
+    RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit,
     UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
     consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
     is_wildcard_target, local_unit_key, normalise_signature, parse_namespace_path,
@@ -36,6 +36,11 @@ use slip_model::{Counter, Phase, Shard, Status};
 
 use crate::Shards;
 use crate::directives::U1Directives;
+
+mod frozen;
+
+use frozen::{BlobSeeds, explain_observer, unvouched_files};
+pub use frozen::{FrozenExplain, FrozenFile, FrozenMapFailure, FrozenObserver};
 
 /// Default maximum number of iterations permitted for the stay-set fixed-point
 /// loop before failing closed with [`FoldError::FixedPointLimit`].
@@ -224,6 +229,8 @@ pub struct FoldOptions {
     pub policy: Policy,
     /// Pinned entity keys from refusals of earlier rounds (S6).
     pub pins: Vec<Digest>,
+    /// Sticky map failures of selected observers, supplied by the caller (S8).
+    pub frozen: BTreeMap<Digest, FrozenMapFailure>,
     /// Pluggable rules for later packages (S4, S5, …).
     pub rules: Vec<Box<dyn FoldRule>>,
     /// Maximum fixed-point iterations before failing closed (`DEFAULT_MAX_FIXED_POINT_STEPS`).
@@ -253,6 +260,7 @@ impl fmt::Debug for FoldOptions {
             .field("rule", &self.rule)
             .field("policy", &self.policy)
             .field("pins", &self.pins)
+            .field("frozen", &self.frozen)
             .field("rules", &names)
             .field("max_fixed_point_steps", &self.max_fixed_point_steps)
             .field("ownership", &self.ownership)
@@ -265,13 +273,15 @@ impl fmt::Debug for FoldOptions {
 
 impl FoldOptions {
     /// Creates options for the run's `rule`, `ownership`, `wraps` mode and `derived` mode,
-    /// with no policy, no pins, strict unlisted-file checking (`unlisted_readonly: false`)
+    /// with no policy, no pins or frozen observers, strict unlisted-file checking
+    /// (`unlisted_readonly: false`)
     /// and the default built-in rules ([`S4Adl`], [`U1Directives`]).
     pub fn new(rule: MigrateRule, ownership: Ownership, wraps: Wraps, derived: Derived) -> Self {
         FoldOptions {
             rule,
             policy: Policy::empty(),
             pins: Vec::new(),
+            frozen: BTreeMap::new(),
             rules: vec![Box::new(S4Adl::new()), Box::new(U1Directives::new())],
             max_fixed_point_steps: DEFAULT_MAX_FIXED_POINT_STEPS,
             ownership,
@@ -729,6 +739,8 @@ pub struct FoldOutput {
     pub stay_why: Vec<StayWhy>,
     /// WP-295: the files whose use record (`used_declared_only`) is incomplete, sorted.
     pub incomplete_use_files: Vec<Vec<u8>>,
+    /// Design 11 §1.7: frozen observers and their direct S8 evidence.
+    pub frozen_explain: FrozenExplain,
 }
 
 // ---------------------------------------------------------------------------
@@ -1109,6 +1121,14 @@ fn fold_from_summary(
         shard_opens,
     } = summary;
 
+    if let Some(observer) = options.frozen.keys().find(|id| !observers.contains(*id)) {
+        return Err(FoldError::InvalidOptions(format!(
+            "frozen observer {observer} is absent from the round-zero facts"
+        )));
+    }
+    let unvouched = unvouched_files(&observer_ids, &owned_inputs, &options.frozen);
+    let mut frozen_blobs = HashMap::new();
+
     // Reset per-fold state on every registered rule so reusing `FoldOptions` never leaks rows.
     for rule in &mut options.rules {
         rule.reset();
@@ -1197,6 +1217,9 @@ fn fold_from_summary(
         blob_decodes += 1;
         let blob = FactBlob::from_bytes(&bytes)
             .map_err(|e| FoldError::BadBlob { blob: blob_id, detail: e.to_string() })?;
+        let mut frozen_blob = unvouched
+            .get(blob.file.as_slice())
+            .map(|&file| BlobSeeds { file, ..BlobSeeds::default() });
         touched_files.insert(blob.file.clone());
         // WP-193 K2: a blob that records an opening carries the file's readings,
         // decoded first so its openings can be checked against its role rows (K3).
@@ -1251,6 +1274,9 @@ fn fold_from_summary(
                     let fact = OwnershipFact::from_bytes(&row.payload).map_err(|e| {
                         FoldError::BadBlob { blob: blob_id, detail: format!("ownership row: {e}") }
                     })?;
+                    if let Some(seeds) = &mut frozen_blob {
+                        seeds.declares(&fact);
+                    }
                     if (!fact.entities.is_empty() || !fact.local.is_empty())
                         && !options.ownership.is_listed(&blob.file)
                     {
@@ -1577,6 +1603,17 @@ fn fold_from_summary(
                         all_lookup_holds.push((blob.file.clone(), hold_row));
                     }
                 }
+                FACT_KIND_OWNED_REFS => {
+                    if let Some(seeds) = &mut frozen_blob {
+                        let fact = OwnedRefsFact::from_bytes(&row.payload).map_err(|e| {
+                            FoldError::BadBlob {
+                                blob: blob_id,
+                                detail: format!("owned_refs row: {e}"),
+                            }
+                        })?;
+                        seeds.names(blob_id, fact);
+                    }
+                }
                 FACT_KIND_ORDINARY_LOOKUP => {
                     let fact =
                         LookupHoldsFact::from_ordinary_lookup_bytes(&row.payload).map_err(|e| {
@@ -1670,6 +1707,9 @@ fn fold_from_summary(
                 }
             }
         }
+        if let Some(seeds) = frozen_blob {
+            frozen_blobs.insert(blob_idx, seeds);
+        }
     }
 
     // SF2' (`09` §4 S2): an observer with an incomplete use record counts as using
@@ -1711,6 +1751,18 @@ fn fold_from_summary(
             }
         }
     }
+    let mut frozen_observers = Vec::new();
+    let mut direct_pins = BTreeMap::<Digest, usize>::new();
+    for ((&id, inputs), blobs) in observer_ids.iter().zip(&owned_inputs).zip(&observer_blobs) {
+        if let Some(failure) = options.frozen.get(&id) {
+            let entry = explain_observer(id, failure, inputs, blobs, &frozen_blobs);
+            for &key in entry.units.keys() {
+                *direct_pins.entry(key).or_default() += 1;
+            }
+            frozen_observers.push(entry);
+        }
+    }
+    drop(frozen_blobs);
     drop(observer_blobs);
     drop(reading_blob_file);
     drop(blob_doms);
@@ -1929,6 +1981,12 @@ fn fold_from_summary(
                 Prov { at: Some(at), ..Prov::arm("ordinary_lookup") },
             );
         }
+    }
+
+    // S8: seed only from unvouched files. Explicit `moves` can override S2 alone.
+    for &key in direct_pins.keys() {
+        stay_set.entry(key).or_default().insert(StayReason::S8Frozen);
+        prov.entry((key, StayReason::S8Frozen)).or_insert_with(|| Prov::arm("frozen"));
     }
 
     // A pair annotated in any observer is physical in both directions.
@@ -3047,6 +3105,19 @@ fn fold_from_summary(
             .map(|i| i.name.clone())
             .unwrap_or_default()
     };
+    for entry in &mut frozen_observers {
+        for (key, name) in &mut entry.units {
+            *name = name_of(key);
+            entry.marginal_units += usize::from(direct_pins.get(key) == Some(&1));
+        }
+    }
+    frozen_observers.sort_by(|a, b| {
+        b.marginal_units.cmp(&a.marginal_units).then_with(|| a.observer.cmp(&b.observer))
+    });
+    let s8_units = direct_pins
+        .keys()
+        .filter(|key| stay_set.get(*key).is_some_and(|reasons| reasons.len() == 1))
+        .count() as u64;
     let stay_why: Vec<StayWhy> = stay_part
         .entries
         .iter()
@@ -3091,6 +3162,7 @@ fn fold_from_summary(
         unlisted_root_files,
         stay_why,
         incomplete_use_files: incomplete_use_files.into_iter().collect(),
+        frozen_explain: FrozenExplain { observers: frozen_observers, movers, stayers, s8_units },
         counters: [
             Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },
             Counter { name: "m4.fold.opaque_reading".to_owned(), value: opaque_blocks },
@@ -3107,6 +3179,7 @@ fn fold_from_summary(
             Counter { name: "m4.fold.mixed_roots".to_owned(), value: mixed_roots },
             Counter { name: "m4.fold.movers".to_owned(), value: movers },
             Counter { name: "m4.fold.stayers".to_owned(), value: stayers },
+            Counter { name: "m4.fold.s8_units".to_owned(), value: s8_units },
         ]
         .into_iter()
         .chain((physical_friend_links > 0).then(|| Counter {

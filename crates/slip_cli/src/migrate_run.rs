@@ -413,6 +413,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &format!("stay-explain.{round}"),
             stay_explain_text(&fold_out).as_bytes(),
         )?;
+        write_store_file_atomic(
+            &store,
+            &format!("frozen-explain.{round}"),
+            fold_out.frozen_explain.to_text().as_bytes(),
+        )?;
 
         // Scratch directory for per-observer requalify site proposals (`ContestTally`).
         let sites_dir =
@@ -1001,6 +1006,7 @@ const fn stay_rule_name(r: slip_model::migrate::StayReason) -> &'static str {
         StayReason::S7Primary => "S7",
         StayReason::S1gGenerated => "S1g",
         StayReason::PhysicalFriend => "PhysicalFriend",
+        StayReason::S8Frozen => "S8",
     }
 }
 
