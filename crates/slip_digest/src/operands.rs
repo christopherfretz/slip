@@ -2312,7 +2312,8 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
                     // which stream would meet it is not known.
                     let why = triggers
                         .covers(ranges, refs, row)
-                        .or_else(|| row.spec.map(|_| NameWhy::Unjoined));
+                        .or_else(|| row.spec.map(|_| NameWhy::Unjoined))
+                        .or_else(|| prototype_name_trigger(w, row));
                     if let Some(why) = why {
                         write_row(w, count.then_some(why), row, &mut out);
                     }
@@ -2450,9 +2451,10 @@ enum Keyed {
 /// of fix rounds 1 and 2.
 ///
 /// - **T1**: the unit is a namespace's (or `<order>`'s,
-///   [`order_names`]): every entry. What a namespace or the translation
-///   unit holds directly declares nothing (an explicit instantiation of
-///   a function or variable).
+///   [`order_names`]): every entry. Prototype parameters with those
+///   lexical contexts keep T1 when their entries follow a recorded text
+///   owner. What a namespace or the translation unit holds directly
+///   declares nothing (an explicit instantiation of a function or variable).
 /// - **T1b**: a class one of whose members is named by an explicit
 ///   instantiation of its own: every entry the class itself holds.
 /// - **T2**: a declaration whose `Redecl` entry has a qualifier chain
@@ -2562,6 +2564,23 @@ impl Triggers {
 fn friend_specialisation(ast: &Ast, d: DeclId) -> bool {
     ast.decls.get(d).kind() == DeclKind::Friend
         && matches!(ast.friend_form(d), FriendFormAnswer::Row(v) if v.kind() == FriendFormKind::Specialization)
+}
+
+/// Preserve T1 for a namespace or translation-unit parameter context and
+/// T5 for a befriending class context or a specialized friend text owner.
+/// Kiln WP-4702 can place these rows on a different unit.
+fn prototype_name_trigger(w: &Walk<'_>, row: &ledger::Row) -> Option<NameWhy> {
+    let ast = w.ast;
+    let param = row.holder.filter(|&d| ast.decls.get(d).kind() == DeclKind::ParmVar)?;
+    let owner = ast.written_refs.prototype_param_owner(param)?;
+    let ctx = ast.redecl_context(ast.decls.get(param).ctx()?);
+    if matches!(ast.decls.get(ctx).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+        Some(NameWhy::T1)
+    } else if friend_specialisation(ast, owner) || befriends_specialisation(w, ctx) {
+        Some(NameWhy::T5)
+    } else {
+        None
+    }
 }
 
 /// T5 ([`Triggers`]), the friend's parameters: whether `d` is a prototype
