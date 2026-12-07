@@ -1412,3 +1412,57 @@ fn assert_only_unkeyed_default(image: &Image) {
         &[(FindingKind::DerivedIndeterminate, UNIT)],
     );
 }
+
+/// A trivial `NttpType` delegation records its parameter position, as for
+/// `DefaultArg` (`spec/digest.md` §2.5, "Delegations" and the `NttpType`
+/// paragraph). `S<T, 0, 1>` substitutes the parameter types `T` of `V` and
+/// `W` at the prior arguments `<int>` and `<int, 0>`. Neither is a
+/// non-trivial dependent type (Kiln §18.14.1), so no `NttpType` key
+/// commits and both of the alias key's delegations are trivial (Kiln
+/// `is_delegation_trivial`). Each edge is tag 2, the kind, the template
+/// and the parameter's index. The two edges differ only by that index, so
+/// both survive deduplication.
+#[test]
+fn trivial_nttp_type_edge_records_the_parameter_position() {
+    const SRC: &str = "template<class T, T V, T W> struct S {};
+        template<class T> using A = S<T, 0, 1>;
+        A<int> a;";
+    let audit = |ast: &mut Ast| {
+        let refs = &ast.written_refs;
+        let [(id, key)] = refs.subst_keys().collect::<Vec<_>>()[..] else {
+            panic!("expected exactly one committed key");
+        };
+        assert_eq!(key.kind, SubstKind::Alias);
+        let mut parameters: Vec<_> = refs
+            .subst_delegations(id)
+            .iter()
+            .map(|edge| {
+                assert_eq!(edge.kind, SubstKind::NttpType);
+                assert_eq!(declaration_name(ast, edge.template), "S");
+                assert!(refs.subst_delegation_key(*edge).is_none());
+                assert!(refs.is_delegation_trivial(ast, *edge));
+                declaration_name(ast, edge.parameter().expect("a parameter"))
+            })
+            .collect();
+        parameters.sort_unstable();
+        assert_eq!(parameters, ["V", "W"]);
+    };
+    let image = inspect(SRC, &RuleTable::empty(), true, Some(&audit));
+    image.assert_read("alias", 1, 0, 0);
+    assert_eq!(image.count("edges"), 2);
+    assert_eq!(image.count("edges.trivial.nttp_type"), 2);
+    assert_eq!(image.count("edges.key.nttp_type"), 0);
+    assert_eq!(image.count("edges.unlinked.nttp_type"), 0);
+    assert_eq!(image.count("account_disagree"), 0);
+    let sections = image.sections.values().next().expect("the sole alias unit trace");
+    let edges = &sections["edges"];
+    assert_eq!(edges[0], 2, "deduplicated edge count: {edges:?}");
+    let (first, second) = edges[1..].split_at((edges.len() - 1) / 2);
+    let kind = SubstKind::NttpType as u8;
+    for (edge, index) in [(first, 1), (second, 2)] {
+        assert_eq!(edge[..2], [2, kind], "tag and kind: {edges:?}");
+        assert_eq!(edge.last(), Some(&index), "parameter index: {edges:?}");
+    }
+    assert_eq!(first[..first.len() - 1], second[..second.len() - 1], "{edges:?}");
+    assert_verdict(&image, &image, VerdictKind::Verified, &[]);
+}
