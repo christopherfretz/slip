@@ -1,4 +1,9 @@
-# Kiln WP-4703: the assertion has no ABI signature, but qualification closes ADL.
+# Kiln WP-4703: the assertions have no ABI signature. Qualification closes
+# ADL: Kiln WP-4734 defers `Typed`'s call (`CallExpr.bits-adl-open`), and
+# binds `Claim`'s at definition, so its selected callee changes.
 changed Claim
 added Claim::<static_assert>
 removed Claim::<static_assert>
+changed Typed
+added Typed::<static_assert>
+removed Typed::<static_assert>
