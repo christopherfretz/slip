@@ -1697,6 +1697,10 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 #[cfg(test)]
+#[path = "zz_unvouched_insertion.rs"]
+mod zz_unvouched_insertion;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
