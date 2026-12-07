@@ -286,7 +286,7 @@ impl Cause {
 /// What [`Classifier::rows`] returns.
 #[derive(Clone, Debug, Default)]
 pub(in crate::relocate) struct RowsOut {
-    /// Every row, in `WrittenRefId` order.
+    /// The independent spelling rows, in `WrittenRefId` order.
     pub(in crate::relocate) rows: Vec<Row>,
     /// Written names (one per terminal row).
     pub(in crate::relocate) names: u64,
@@ -529,7 +529,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         Classifier { unit, ast, rule, tokens: unit.tokens(), spec_adl, targets, declarators, udirs }
     }
 
-    /// Every row of the unit, in `WrittenRefId` order, classified and proposed,
+    /// The independent spelling rows, in `WrittenRefId` order, classified and proposed,
     /// the number of written names (RQ-14) and of hold gaps (253r §4).
     ///
     /// # Errors
@@ -545,10 +545,13 @@ impl<'u, 'c> Classifier<'u, 'c> {
     ) -> Result<RowsOut, RowsError> {
         let wr = &self.ast.written_refs;
         let n = wr.len();
+        // Kiln links the written Type companion to the destructor's primary
+        // row. It supplies type evidence, but has no separate spelling.
+        let names_in = || wr.iter().filter(|&(id, _)| !wr.is_dtor_companion(id));
         // Each row's successors: the rows whose `qualifier` is an entry link to it.
         // A row with two is a fork (§11.3: a written name is one chain).
         let mut succ = vec![0u8; n];
-        for (_, r) in wr.iter() {
+        for (_, r) in names_in() {
             if let QualLink::Entry(q) = r.qualifier.link() {
                 let s = &mut succ[q.index()];
                 if *s != 0 {
@@ -576,7 +579,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             applied: Vec::new(),
             demote: BTreeSet::new(),
         };
-        for (terminal, _) in wr.iter() {
+        for (terminal, _) in names_in() {
             if succ[terminal.index()] != 0 {
                 continue;
             }
@@ -590,7 +593,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             }
         }
         let mut out = Vec::with_capacity(n);
-        for (id, r) in wr.iter() {
+        for (id, r) in names_in() {
             // A row on no chain that ends in a name (a cycle of qualifier links).
             let Some(row) = slots[id.index()].take() else {
                 return Err(RowsError::Chain {

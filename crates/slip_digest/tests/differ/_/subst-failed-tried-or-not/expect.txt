@@ -1,4 +1,4 @@
-# Only the side trying the candidate records the reached lookup miss (Kiln WP-4530).
+# Kiln WP-4670 PR4 keys the discarded deduction. Slip refuses the unread key.
 exact derived
-indeterminate-a template <class> decltype(t.size()) a::g(type-parameter-0-0)::<operands> (unsupported kiln/spec-row-miss)
-derived-changed template <class> decltype(t.size()) a::g(type-parameter-0-0)::<operands>
+indeterminate-a <substitution kind deduction> (unaccounted substitution/kind)
+derived-removed <substitution kind deduction>

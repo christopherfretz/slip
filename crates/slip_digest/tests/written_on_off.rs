@@ -179,13 +179,16 @@ fn assert_substitution_presence(off_digest: &slip_digest::Output, on_digest: &sl
         assert!(on_digest.names.iter().any(|(_, s)| s.starts_with(prefix)), "{prefix}");
         assert!(off_digest.names.iter().all(|(_, s)| !s.starts_with(prefix)), "{prefix}");
     }
-    assert!(
-        on_digest
-            .causes
-            .iter()
-            .all(|(_, cause)| *cause != slip_digest::Cause::Unaccounted("substitution/kind")),
-        "all recorded substitution kinds are read"
-    );
+    // Kiln WP-4670 PR4 starts producing deduction keys. Keep the refusal
+    // exact until Slip can compare their entry identities (WP-332).
+    let unread_kind = slip_digest::Cause::Unaccounted("substitution/kind");
+    let unread: Vec<_> = on_digest
+        .causes
+        .iter()
+        .filter(|(_, cause)| *cause == unread_kind)
+        .map(|(key, _)| on_digest.names.iter().find(|(k, _)| k == key).unwrap().1.as_str())
+        .collect();
+    assert_eq!(unread, ["<substitution kind deduction>"]);
 }
 
 /// The names of typed substitution units (`spec/digest.md` §2.5).

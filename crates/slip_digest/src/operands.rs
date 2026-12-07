@@ -1677,6 +1677,9 @@ fn holder_rows(w: &mut Walk<'_>, e: ExprId, ef: u8, sink: &mut Vec<Op>, depth: u
             "walk/fast-path: operands::holders of {e:?}: its presence mask hides a side-table row"
         );
     }
+    if let Some(q) = x.conv_written_type(e) {
+        scan(w, q, sink, depth);
+    }
     match n.kind() {
         K::DeclRefExpr | K::MemberExpr => {
             if let Some(r) = x.decl_ref_extra(e) {

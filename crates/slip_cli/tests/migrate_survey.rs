@@ -58,6 +58,68 @@ fn run_slip(args: &[OsString]) -> (i32, String, String) {
 }
 
 #[test]
+fn wp4730_failed_alias_adl_surveys_with_its_route_set() {
+    let root = test_root("failed-alias-adl-route");
+    let source = r"
+template<class T> T* arg();
+template<class T> using adl_result = decltype(resolve(arg<T>()));
+template<class...> using void_t = void;
+template<class T, class = void> struct has_result { static constexpr bool value = false; };
+template<class T> struct has_result<T, void_t<adl_result<T>>> {
+    static constexpr bool value = true;
+};
+";
+    for (file, declaration, check) in [
+        ("missing.cpp", "", "!has_result<legacy::S>::value"),
+        ("found.cpp", "int resolve(S*);", "has_result<legacy::S>::value"),
+    ] {
+        let path = root.join(file);
+        fs::write(
+            &path,
+            format!("namespace legacy {{ struct S {{}}; {declaration} }}\n{source}\nstatic_assert({check});\n"),
+        )
+        .unwrap();
+        clang_syntax_only(&root, &path);
+    }
+
+    let db = write_cdb(&root, &["missing.cpp", "found.cpp"]);
+    let store_dir = root.join("store");
+    let (code, _, err) = run_slip(&[
+        "migrate".into(),
+        "survey".into(),
+        "--db".into(),
+        db.into(),
+        "--owned".into(),
+        root.to_path_buf().into(),
+        "--from".into(),
+        "legacy".into(),
+        "--to".into(),
+        "acme".into(),
+        "--store".into(),
+        store_dir.clone().into(),
+        "-j".into(),
+        "1".into(),
+    ]);
+    // WP-4730 records a complete empty set for the miss and the selected
+    // route for the successful substitution. Both observers can be folded.
+    assert_eq!(code, 0, "{err}");
+    assert!(store_dir.join("basis.0").is_file());
+
+    let store = Store::open(&store_dir, Access::Shared).unwrap();
+    let plan_id = store.find_plan("").unwrap()[0];
+    let plan = Plan::from_bytes(&store.read_plan(&plan_id).unwrap().unwrap()).unwrap();
+    assert_eq!(plan.observers.len(), 2);
+    for observer in &plan.observers {
+        let bytes = store.read_shard(&plan_id, Phase::Map, 0, &observer.id).unwrap().unwrap();
+        let shard = Shard::from_bytes(&bytes).unwrap();
+        assert_eq!(shard.outcome.status, slip_model::Status::Ok);
+        assert_eq!(shard.outcome.errors, 0);
+        assert!(shard.outcome.message.is_empty());
+        assert!(shard.facts.is_some());
+    }
+}
+
+#[test]
 fn cli_survey_end_to_end_artifacts_counters_json_and_policy_reuse() {
     let root = test_root("e2e");
     let src = root.join("src");

@@ -1234,9 +1234,9 @@ fn settled_default_lookups_are_keyed_with_dependent_prior_arguments() {
 }
 
 /// The libstdc++ `__match_cv_qualifiers` shape from the LLVM sample.
-/// WP-4636 records the inherited, value-dependent trait initializer as a miss.
+/// WP-4696 accounts for the inherited pure trait initializer.
 #[test]
-fn default_trait_value_counts_the_inherited_initializer() {
+fn default_trait_value_accounts_for_the_inherited_initializer() {
     const BODY: &str = "
         template<bool B> struct Constant { static constexpr bool value = B; };
         template<class T> struct IsConst : Constant<false> {};
@@ -1247,10 +1247,9 @@ fn default_trait_value_counts_the_inherited_initializer() {
     let inherited = BODY.replace("DEFAULT", "IsConst<T>::value");
     let pre = image(&format!("namespace n {{ {inherited} }}"), &RuleTable::empty(), false);
     let post = image(&format!("namespace m {{ {inherited} }}"), &moved, false);
-    let mut expected =
+    let expected =
         fact(SubstKind::DefaultArg, Some("B"), 1, SubstOutcome::Substituted, &[RootTag::Args]);
-    expected.account = Some(1);
-    for (draft, ns) in [(&pre, "n"), (&post, "m")] {
+    for draft in [&pre, &post] {
         assert_eq!(
             draft.facts,
             [
@@ -1259,21 +1258,9 @@ fn default_trait_value_counts_the_inherited_initializer() {
             ]
         );
         assert_eq!(draft.count("unkeyed.default_arg"), 0);
-        let unit = format!("bindings in default argument 2 of {ns}::Qualifier for <const int>");
-        assert_eq!(
-            named_causes(draft),
-            [(unit.as_str(), Cause::Unaccounted("substitution/unaccounted"))]
-        );
+        assert!(named_causes(draft).is_empty());
     }
-    assert_verdict(
-        &pre,
-        &post,
-        VerdictKind::Mismatch,
-        &[(
-            FindingKind::DerivedIndeterminate,
-            "bindings in default argument 2 of n::Qualifier for <const int>",
-        )],
-    );
+    assert_verdict(&pre, &post, VerdictKind::Verified, &[]);
 
     let literal = BODY.replace("DEFAULT", "true");
     let pre = image(&format!("namespace n {{ {literal} }}"), &RuleTable::empty(), false);
@@ -1282,33 +1269,24 @@ fn default_trait_value_counts_the_inherited_initializer() {
     assert_verdict(&pre, &post, VerdictKind::Verified, &[]);
 }
 
-/// WP-4651 keys the settled `B::n` lookup. An evaluation miss keeps that
-/// key incomplete, and adding a still-dependent `A::n` keeps the unkeyed mark.
+/// WP-4651 keys the settled `B::n` lookup; WP-4696 completes its account.
+/// A still-dependent `A::n` keeps the unkeyed mark.
 #[test]
-fn member_alias_defaults_distinguish_incomplete_key_and_unkeyed_occurrence() {
+fn member_alias_defaults_distinguish_complete_key_and_unkeyed_occurrence() {
     const PREFIX: &str = "template<int V> struct Ratio { static constexpr int n = V; };
         template<class Period> struct Duration {
           template<class A, class B, int V = DEFAULT> using Divide = Ratio<V>;";
     const MEMBER: &str = "template<class Other> using Harmonic = Divide<Other, Period>;
         }; Duration<Ratio<2>> instance;";
-    const SETTLED: &str = "bindings in default argument 3 of Duration<Ratio<2>>::Divide for <type-parameter-0-0, Ratio<2>>";
-    const CONCRETE: &str =
-        "bindings in default argument 3 of Duration<Ratio<2>>::Divide for <Ratio<1>, Ratio<2>>";
     let settled = format!("{}{MEMBER}", PREFIX.replace("DEFAULT", "B::n"));
     let settled = image(&settled, &RuleTable::empty(), false);
     let mut expected =
         fact(SubstKind::DefaultArg, Some("V"), 1, SubstOutcome::Substituted, &[RootTag::Args]);
-    expected.account = Some(1);
     assert_eq!(settled.facts, [expected.clone()]);
     assert_eq!(settled.count("keys.default_arg"), 1);
     assert_eq!(settled.count("unkeyed.default_arg"), 0);
-    assert_eq!(named_causes(&settled), [(SETTLED, Cause::Unaccounted("substitution/unaccounted"))]);
-    assert_verdict(
-        &settled,
-        &settled,
-        VerdictKind::Mismatch,
-        &[(FindingKind::DerivedIndeterminate, SETTLED)],
-    );
+    assert!(named_causes(&settled).is_empty());
+    assert_verdict(&settled, &settled, VerdictKind::Verified, &[]);
 
     let deferred = format!("{}{MEMBER}", PREFIX.replace("DEFAULT", "A::n + B::n"));
     let deferred = image(&deferred, &RuleTable::empty(), false);
@@ -1322,27 +1300,17 @@ fn member_alias_defaults_distinguish_incomplete_key_and_unkeyed_occurrence() {
             PREFIX.replace("DEFAULT", default),
         )
     };
-    // Both member lookups are concrete here. WP-4636 records both
-    // value-dependent evaluations as misses on the one DefaultArg key.
+    // Both lookups settle; WP-4696 accounts for their pure initializers.
     let complete_args = image(&concrete("A::n + B::n"), &RuleTable::empty(), false);
     expected.rows = 3;
-    expected.account = Some(2);
     assert_eq!(
         complete_args.facts,
         [expected, fact(SubstKind::Alias, None, 0, SubstOutcome::Substituted, &[RootTag::Type]),]
     );
     assert_eq!(complete_args.count("keys.default_arg"), 1);
     assert_eq!(complete_args.count("unkeyed.default_arg"), 0);
-    assert_eq!(
-        named_causes(&complete_args),
-        [(CONCRETE, Cause::Unaccounted("substitution/unaccounted"))]
-    );
-    assert_verdict(
-        &complete_args,
-        &complete_args,
-        VerdictKind::Mismatch,
-        &[(FindingKind::DerivedIndeterminate, CONCRETE)],
-    );
+    assert!(named_causes(&complete_args).is_empty());
+    assert_verdict(&complete_args, &complete_args, VerdictKind::Verified, &[]);
 
     let literal = image(&concrete("3"), &RuleTable::empty(), false);
     assert_eq!(literal.count("unkeyed.default_arg"), 0);

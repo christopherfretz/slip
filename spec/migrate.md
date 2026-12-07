@@ -3063,7 +3063,9 @@ Normative rules of this section:
   rows; they are counted (`m4.rq.token_less`).
 - **Written name.** One qualifier chain of rows, from its leader to its
   terminal (the row no other row qualifies), linked by `qualifier` entry
-  links (RQ-14). Its text runs from the start of the terminal's qualifier
+  links (RQ-14). A Type row linked as a destructor companion (Kiln WP-4721)
+  supplies written-type evidence and does not add an independent qualifier
+  chain or requalification claim. The name's text runs from the start of the terminal's qualifier
   (`::` when written) to the end of its last token (Kiln `qualified_lo` to
   `range.hi`); a row's own text is its prefix of the chain. An edit of a row
   covers its whole written name (R12). A row that two rows qualify (a fork),

@@ -867,6 +867,10 @@ fn a_applied(
     let wr = &ast.written_refs;
     // Each using-declaration's declarator anchors: the anchor of every name whose
     // terminal row is a `using-decl` the declaration holds.
+    let proposal_of = |id| {
+        let i = rows.binary_search_by_key(&id, |row| row.id).expect("classified qualifier row");
+        rows[i].proposal
+    };
     let mut declarator_of: HashMap<WrittenRefId, DeclId> = HashMap::new();
     for row in rows {
         let r = wr.get(row.id);
@@ -876,7 +880,7 @@ fn a_applied(
         let Some(u) = r.enclosing else { continue };
         let mut cur = row.id;
         for _ in 0..MAX_NS_DEPTH {
-            if rows[cur.index()].proposal != Proposal::Tail {
+            if proposal_of(cur) != Proposal::Tail {
                 break;
             }
             match wr.get(cur).qualifier.link() {
@@ -884,7 +888,7 @@ fn a_applied(
                 QualLink::None | QualLink::Global | QualLink::Specifier => break,
             }
         }
-        if rows[cur.index()].proposal != Proposal::Prefix {
+        if proposal_of(cur) != Proposal::Prefix {
             declarator_of.insert(cur, u);
         }
     }
