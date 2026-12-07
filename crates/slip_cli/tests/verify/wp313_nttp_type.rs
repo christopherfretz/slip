@@ -1,5 +1,6 @@
-//! WP-313 review p11: an unkeyed specialization row cannot prove which
-//! argument made an NTTP's written type select a binding.
+//! WP-313 review p11: a specialization row alone cannot prove which
+//! argument made an NTTP's written type select a binding. WP-4720 supplies
+//! committed keys and the verifier refuses until it can read them.
 
 use super::{Fixture, assert_verdict, groups, oracle, proc, run_bounded, states, wp261_run};
 
@@ -10,7 +11,7 @@ const WRONG_POST: &str =
     include_str!("../../../slip_digest/tests/subst_additional_kinds/nttp_type_post.cpp");
 
 const RULE: &str = "relocate n1::A => n2 :: A";
-const UNKEYED: &str = "<substitution unkeyed nttp_type>";
+const UNREAD: &str = "<substitution kind nttp_type>";
 
 fn overload_witness(src: &str) -> String {
     src.replace("struct D : Base0 {}; int f(Base0);", "struct D : Base0 {}; char f(Base0);")
@@ -61,7 +62,7 @@ fn wp313_nttp_type_rebinding_is_refused() {
         WRONG_PRE,
         WRONG_POST,
         RULE,
-        &[("derived_indeterminate", UNKEYED)],
+        &[("derived_indeterminate", UNREAD)],
     );
 }
 
@@ -75,7 +76,7 @@ fn wp313_nttp_type_rebinding_controls() {
         WRONG_PRE,
         &staying_adl,
         "relocate n1::A => n1 :: B",
-        &[("derived_indeterminate", UNKEYED)],
+        &[("derived_indeterminate", UNREAD)],
     );
 
     let [pre, post] = [WRONG_PRE, WRONG_POST].map(|s| s.replace("decltype(f(mk<T>()))", "int"));
@@ -110,7 +111,7 @@ fn wp313_nttp_type_variant_probes() {
             label: "direct_decltype",
             parameter: "template<class T, decltype(f(T{})) N>",
             applications: APPLICATIONS,
-            findings: &[("derived_indeterminate", UNKEYED)],
+            findings: &[("derived_indeterminate", UNREAD)],
         },
         Variant {
             label: "auto_deduction",
@@ -123,7 +124,10 @@ fn wp313_nttp_type_variant_probes() {
             parameter: "template<class T> using Arg = decltype(f(mk<T>()));\n
                         template<class T, Arg<T> N>",
             applications: APPLICATIONS,
-            findings: &[("derived_changed", "bindings in alias Arg<n1::A>")],
+            findings: &[
+                ("derived_changed", "bindings in alias Arg<n1::A>"),
+                ("derived_indeterminate", UNREAD),
+            ],
         },
         Variant {
             label: "within_class_partial",

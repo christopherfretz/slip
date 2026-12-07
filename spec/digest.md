@@ -1160,12 +1160,16 @@ expression as substituted, not the converted value; the value is in
 | `subst_keys_complete()` false and none of the three | `substitution/incomplete` | image |
 | a rejected `Deduction` key | `substitution/outcome` | image |
 | another `Deduction` key | `substitution/kind` | kind |
+| an `NttpType` key | `substitution/kind` | kind |
 | a `specs()` row marked Alias, DefaultArg, Satisfaction or NttpType as reached without a key scope | `substitution/unkeyed` | marked kind |
 | a key whose `D` is local | `substitution/local` | image |
 
 The reader handles PartialMatch, Alias, DefaultArg and Satisfaction
-keys and checks all four `SpecUnkeyedKind` marks. NttpType's sentinel
-subject is 6, distinct from the committed Deduction kind (5).
+keys and checks all four `SpecUnkeyedKind` marks. The `NttpType` key and
+unkeyed mark share subject 6, with separate causes. A delegation to a
+committed `NttpType` key makes its parent unit indeterminate for
+`substitution/kind`. A delegation Kiln certifies as trivial records its
+parameter position, as for `DefaultArg`.
 The exhaustive dispatches require a reader decision when Kiln adds a
 kind. A pin move checks per-kind committed keys and units against Kiln's
 counts and checks the positive unkeyed marks on the corpus.
@@ -3692,8 +3696,9 @@ comparison of unit sets (`verify.md`).
 | `digest.bytes` | bytes of unit, type and key streams hashed |
 | `digest.indeterminate.<cause>` | indeterminate keys whose first cause is of this kind: `error`, `unsupported`, `unaccounted`, `collision`, `undeclared_local`, `visibility_by_use`, and `pending` while the walk has areas not yet written. Present only when not 0 |
 | `digest.indeterminate.pending.<area>` | of the `pending` ones, by area. Goes with `Cause::Pending` |
-| `digest.substitution.keys`, `.keys.<kind>` | keys read from Kiln's substitution table (§2.5), by kind (`partial_match`, `satisfaction`, `default_arg`, `alias`, `unknown`). Present only when not 0, as each `digest.substitution` counter |
+| `digest.substitution.keys`, `.keys.<kind>` | keys from Kiln's substitution table (§2.5), by kind (`partial_match`, `satisfaction`, `default_arg`, `alias`, `deduction`, `nttp_type`). Present only when not 0, as each `digest.substitution` counter |
 | `digest.substitution.units`, `.units.<kind>` | substitution units written |
+| `digest.substitution.unread.<kind>` | committed keys of a kind this reader does not handle (`deduction`, `nttp_type`) |
 | `digest.substitution.unkeyed.<kind>` | rows marked as reached without a key scope, by kind (`alias`, `default_arg`, `satisfaction`, `nttp_type`). One `substitution/unkeyed` sentinel per marked kind |
 | `digest.substitution.empty` | substitution units whose root bound nothing |
 | `digest.substitution.local` | keys of a local template, not written (WP-153 §6.4) |

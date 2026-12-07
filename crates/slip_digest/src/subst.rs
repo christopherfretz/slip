@@ -40,7 +40,8 @@
 //! (`substitution/off`), the gaps Kiln reports (`substitution/prefix-keys`,
 //! `/module-keys`, `/module-keys-left-out`, `/incomplete`), a positive
 //! unkeyed mark for an alias, default, satisfaction or NTTP type row
-//! (`substitution/unkeyed`), and a local owner (`substitution/local`).
+//! (`substitution/unkeyed`), a committed key of an unread kind
+//! (`substitution/kind`), and a local owner (`substitution/local`).
 
 use std::collections::HashSet;
 
@@ -67,8 +68,8 @@ mod attempt;
 pub(crate) const SENTINEL: u64 = 7;
 /// `form` 5: roots, rows and mapped delegation identities (267r2 §4.1).
 const FORM_B: u64 = 5;
-/// Sentinel subject for a non-type parameter's type, which has no `SubstKind`.
-const NTTP_TYPE_SLOT: usize = 6;
+/// Counter slots for the known kinds and slot 0 for an unknown kind.
+const KIND_SLOTS: usize = SubstKind::ALL.len() + 1;
 
 /// An image without the table or its keys (WP-153 §6.2).
 pub(crate) const OFF: Cause = Cause::Unaccounted("substitution/off");
@@ -143,16 +144,16 @@ pub(crate) struct SubstPart {
 pub(crate) struct Counts {
     /// Keys read, by Kiln's kind (index: the kind's number; 0 an unknown
     /// kind).
-    keys: [u64; 6],
+    keys: [u64; KIND_SLOTS],
     /// Units written, by kind.
-    units: [u64; 6],
+    units: [u64; KIND_SLOTS],
     /// Units of a substitution that bound nothing (no root holds a
     /// reference).
     empty: u64,
     /// Rows seen outside the key scope, by kind.
-    unkeyed: [u64; NTTP_TYPE_SLOT + 1],
+    unkeyed: [u64; KIND_SLOTS],
     /// Keys of a kind this stage does not read, by kind.
-    unread: [u64; 6],
+    unread: [u64; KIND_SLOTS],
     /// Keys of a local `D` (§6.4).
     local: u64,
     /// Units of §6.1 to §6.3.
@@ -169,7 +170,7 @@ pub(crate) struct Counts {
     account_disagree: u64,
 }
 
-type Edges = [[u64; 6]; 3];
+type Edges = [[u64; KIND_SLOTS]; 3];
 
 #[derive(Debug, Default)]
 struct Rows {
@@ -212,6 +213,7 @@ fn slot_of(kind: SubstKind) -> usize {
         SubstKind::DefaultArg => 3,
         SubstKind::Alias => 4,
         SubstKind::Deduction => 5,
+        SubstKind::NttpType => 6,
     }
 }
 
@@ -222,7 +224,7 @@ fn unkeyed_slot(mark: SpecUnkeyedKind) -> usize {
         SpecUnkeyedKind::Alias => slot_of(SubstKind::Alias),
         SpecUnkeyedKind::DefaultArg => slot_of(SubstKind::DefaultArg),
         SpecUnkeyedKind::Satisfaction => slot_of(SubstKind::Satisfaction),
-        SpecUnkeyedKind::NttpType => NTTP_TYPE_SLOT,
+        SpecUnkeyedKind::NttpType => slot_of(SubstKind::NttpType),
     }
 }
 
@@ -234,7 +236,7 @@ fn kind_word(i: usize) -> &'static str {
         3 => "default_arg",
         4 => "alias",
         5 => "deduction",
-        NTTP_TYPE_SLOT => "nttp_type",
+        6 => "nttp_type",
         _ => "unknown",
     }
 }
@@ -292,9 +294,9 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
     let keys: Vec<(SubstKeyId, SubstKind, DeclId)> =
         w.ast.written_refs.subst_keys().map(|(id, k)| (id, k.kind, k.template)).collect();
     let misses: HashSet<_> = refs.spec_misses().iter().map(|miss| miss.spec).collect();
-    let mut unread_deduction = false;
+    let mut unread = [false; KIND_SLOTS];
     let mut rejected_deduction = false;
-    let mut unkeyed = [0; NTTP_TYPE_SLOT + 1];
+    let mut unkeyed = [0; KIND_SLOTS];
     for (_, row) in refs.specs() {
         if row.unkeyed != 0 {
             for mark in SpecUnkeyedKind::ALL {
@@ -308,12 +310,13 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
     for (id, kind, template) in keys {
         let i = slot_of(kind);
         w.subst_counts.keys[i] += 1;
-        if kind == SubstKind::Deduction {
+        if matches!(kind, SubstKind::Deduction | SubstKind::NttpType) {
             w.subst_counts.unread[i] += 1;
-            if refs.subst_key(id).outcome == SubstOutcome::Rejected {
+            if kind == SubstKind::Deduction && refs.subst_key(id).outcome == SubstOutcome::Rejected
+            {
                 rejected_deduction = true;
             } else {
-                unread_deduction = true;
+                unread[i] = true;
             }
             continue;
         }
@@ -334,8 +337,10 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
         let subject = Subject::Uv(deduction as u64);
         written.push(sentinel(w, OUTCOME, "outcome", &subject, empty_file()));
     }
-    if unread_deduction {
-        written.push(sentinel(w, KIND, "kind", &Subject::Uv(deduction as u64), empty_file()));
+    for (i, unread) in unread.into_iter().enumerate() {
+        if unread {
+            written.push(sentinel(w, KIND, "kind", &Subject::Uv(i as u64), empty_file()));
+        }
     }
     for (i, count) in unkeyed.into_iter().enumerate() {
         if count != 0 {
@@ -687,9 +692,13 @@ fn write_edges(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Ed
         one.uv(tag as u64).uv(edge.kind as u64);
         w.write_ref(&mut one, w.entity(edge.template));
         if let Some(target) = target {
-            let identity = disc(w, *refs.subst_key(target));
-            one.digest(&identity.digest).absorb(identity.cause);
-        } else if tag == 2 && edge.kind == SubstKind::DefaultArg {
+            if edge.kind == SubstKind::NttpType {
+                one.indeterminate(KIND);
+            } else {
+                let identity = disc(w, *refs.subst_key(target));
+                one.digest(&identity.digest).absorb(identity.cause);
+            }
+        } else if tag == 2 && matches!(edge.kind, SubstKind::DefaultArg | SubstKind::NttpType) {
             write_default_index(w.ast, &mut one, edge.parameter());
         } else if tag == 3 {
             one.indeterminate(DELEGATION_UNLINKED);
@@ -895,7 +904,6 @@ pub(crate) fn counters(w: &Walk<'_>, out: &mut Vec<slip_model::Counter>) {
         push(format!("unkeyed.{}", kind_word(i)), c.unkeyed[i]);
         push(format!("unread.{}", kind_word(i)), c.unread[i]);
     }
-    push("unkeyed.nttp_type".to_owned(), c.unkeyed[NTTP_TYPE_SLOT]);
     push("empty".to_owned(), c.empty);
     push("local".to_owned(), c.local);
     push("sentinels".to_owned(), c.sentinels);

@@ -3344,6 +3344,7 @@ pub(crate) mod expr_deps {
         ("0-instantiation", Decision::In),
         ("0-unexpanded-pack", Decision::In),
         ("0-error", Decision::Unsupported),
+        ("0-local", Decision::Out),
     ];
 }
 
@@ -6544,11 +6545,11 @@ pin!(kiln::ast::fp::FpRound, 0x9a97_05b7_af33_6f9e);
 pin!(kiln::ast::fp::FpEval, 0xdede_a355_6a8e_ab29);
 pin!(kiln::ast::fp::FpExcept, 0x708c_ca47_869f_912e);
 pin!(kiln::ast::expr::ExprKind, 0xef35_095f_4f9e_8c31);
-pin!(kiln::ast::expr::ExprNode, 0xb30d_0e24_e241_3edc);
+pin!(kiln::ast::expr::ExprNode, 0x2df9_ccf6_a5c6_c02a);
 pin!(kiln::ast::expr::ValueCategory, 0xe700_7ed0_bbe5_8571);
 pin!(kiln::ast::expr::ObjectKind, 0x9d38_77b8_f57f_c8dd);
 pin!(kiln::ast::expr::ExprFlags, 0xafbe_c258_5956_d459);
-pin!(kiln::ast::expr::ExprDeps, 0x0be4_fb02_7ce7_7c5c);
+pin!(kiln::ast::expr::ExprDeps, 0x87a4_4118_83eb_6417);
 pin!(kiln::ast::expr::UnaryOp, 0x9602_681c_71c2_5b14);
 pin!(kiln::ast::expr::BinaryOp, 0xc3ba_89bd_4f26_1d42);
 pin!(kiln::ast::expr::CastKind, 0x2c04_de89_8dd5_702c);
@@ -6585,7 +6586,7 @@ pin!(kiln::ast::expr::StringMaker, 0xf35e_ebfd_45c9_39ec);
 pin!(kiln::ast::expr::UseImmediate, 0x09a1_7e71_61c2_3487);
 pin!(kiln::ast::expr::ColdExprData, 0x0468_1799_9671_8f32);
 pin!(kiln::ast::expr::OverloadedMember, 0xa94f_e1b6_63fc_3207);
-pin!(kiln::ast::expr::ExprArena, 0xc2f3_b540_2056_edf0);
+pin!(kiln::ast::expr::ExprArena, 0x1f35_e3a1_655d_febf);
 pin!(kiln::ast::consts::ValueKind, 0x2233_5045_68a4_f599);
 pin!(kiln::ast::consts::FloatKind, 0x80a3_def2_2ff1_8578);
 pin!(kiln::ast::consts::NullKind, 0x4647_d412_c4c3_0e95);
@@ -6667,7 +6668,7 @@ pin!(kiln::ast::modules::UnitKind, 0x543e_2228_e73a_14b9);
 pin!(kiln::ast::reflect::Reflectee, 0xa074_c3ec_bac7_39a6);
 pin!(kiln::ast::reflect::DmsDesc, 0x85e8_b3e6_0c93_3925);
 pin!(kiln::ast::reflect::ReflectionTable, 0x7320_84d8_1d3e_3d36);
-pin!(kiln::ast::ast::Ast, 0x4dcf_1f77_5b75_7111);
+pin!(kiln::ast::ast::Ast, 0x201f_d60d_dbf9_9d85);
 pin!(kiln::ast::decl_extents::DeclExtents, 0x87ee_ca39_3a9c_50e6);
 pin!(kiln::ast::decl_extents::DeclExtent, 0xcb1f_faf8_1d30_8082);
 pin!(kiln::ast::clause_extents::ClauseExtents, 0x18d9_450b_3d42_c89b);

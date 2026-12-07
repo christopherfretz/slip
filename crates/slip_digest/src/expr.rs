@@ -471,7 +471,7 @@ fn write_node(
         s.indeterminate(Cause::Unaccounted("ExprNode/bits-object-kind"));
     }
     s.tag(object_kind_row(words.object_kind()));
-    deps(s, words.deps());
+    write_deps(s, words.deps());
     // Counted before the kind's rows are decided: `CXXThisExpr` reads it.
     let dependent = words.deps().contains(ExprDeps::INSTANTIATION);
     if dependent {
@@ -719,7 +719,7 @@ fn object_kind_row(v: ObjectKind) -> Row {
 
 /// `record ExprDeps` (§7.1): its four `in` bits; the error bit makes the
 /// unit indeterminate (digest §10).
-fn deps(s: &mut Stream, d: ExprDeps) {
+pub(crate) fn write_deps(s: &mut Stream, d: ExprDeps) {
     s.flags(
         FlagWord::new()
             .bit(d.contains(ExprDeps::TYPE))
@@ -730,7 +730,9 @@ fn deps(s: &mut Stream, d: ExprDeps) {
     if d.contains(ExprDeps::ERROR) {
         s.indeterminate(Cause::Error);
     }
-    if d.bits() & !0x1F != 0 {
+    // Kiln rebuilds local references to remap their declaration. The
+    // reference's stream already names that declaration.
+    if d.bits() & !(0x1F | ExprDeps::LOCAL.bits()) != 0 {
         s.indeterminate(Cause::Unaccounted("ExprDeps/0"));
     }
 }

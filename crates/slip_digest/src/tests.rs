@@ -43,6 +43,33 @@ fn walk(files: &[(&str, &str)]) -> Output {
     walk_with(files, &RuleTable::empty(), Detail::All)
 }
 
+#[test]
+fn wp4734_local_remapping_flag_keeps_the_parameter_binding() {
+    use slip_kiln::kiln::ast::decl::DeclKind;
+    use slip_kiln::kiln::ast::expr::{ExprDeps, ExprKind};
+    use slip_kiln::kiln::ast::{ExprId, RawId};
+
+    let check = |parameter: &str| {
+        let src = format!(
+            "template<class T> struct C {{ int f(int x, int y) {{ return {parameter}; }} }};"
+        );
+        with_walk(&src, |w| {
+            let selected = decls_named(w, parameter, DeclKind::ParmVar)[0];
+            let exprs = &w.ast.exprs;
+            let reference = (1..=exprs.len())
+                .map(|id| exprs.get(ExprId::new(u32::try_from(id).expect("small fixture"))))
+                .find(|n| n.kind() == ExprKind::DeclRefExpr && n.a() == selected.raw())
+                .expect("the selected parameter is named in the body");
+            assert!(reference.deps().contains(ExprDeps::LOCAL));
+            assert!(!reference.deps().contains(ExprDeps::INSTANTIATION));
+        });
+        let image = walk(&[("main.cpp", &src)]);
+        assert!(image.causes.is_empty(), "{:?}", image.causes);
+        by_name(&image)
+    };
+    assert_ne!(check("x"), check("y"));
+}
+
 /// Every unit by name: (class, file, digest, flags).
 fn by_name(o: &Output) -> BTreeMap<String, Vec<(GroupClass, String, Digest, u64)>> {
     let names: BTreeMap<Digest, String> = o.names.iter().cloned().collect();

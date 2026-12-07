@@ -1,6 +1,5 @@
 # Kiln WP-3743 now records SpecRef rows for this template-head / guide explicit-specifier position.
+# WP-4720 puts the constrained NTTP type under its own key and completes the Satisfaction and Alias accounts.
 derived-changed AT::<operands>
-indeterminate-a bindings in alias AT<n::S, 1> (unaccounted substitution/unaccounted)
-indeterminate-a <substitution unkeyed satisfaction> (unaccounted substitution/unkeyed)
-indeterminate-b bindings in alias AT<n::S, 1> (unaccounted substitution/unaccounted)
-indeterminate-b <substitution unkeyed satisfaction> (unaccounted substitution/unkeyed)
+indeterminate-a <substitution kind nttp_type> (unaccounted substitution/kind)
+indeterminate-b <substitution kind nttp_type> (unaccounted substitution/kind)
