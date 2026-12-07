@@ -4050,7 +4050,8 @@ Rules the rows refer to:
 | `CallExpr.bits-member-syntax` | location | out | - | bit 4: call of an explicit-object member function written with member syntax (`s.f(x)`, `p->f(x)`; Kiln WP-3691, `kiln_ast/src/expr.rs:302`); read only by `Ast::begin_loc` and `WrittenExtents`, not code generation or Oven |
 | `CallExpr.bits-adl` | bookkeeping | out | - | bit 5: found by argument-dependent lookup; the callee is the fact (digest §6). Only Kiln's dump reads it, not instantiation or code generation |
 | `CallExpr.bits-assume-ignored` | flag | in | bit | bit 6 |
-| `CallExpr.bits-dependent-callee-lookup` | flag | in | bit | bit 7, normalized through `kiln_abi::call_spelling_uses_dependent_lookup` (WP-4544). Uses the current function or template pattern when known, or Kiln's conservative unknown-owner answer for a shared type or key. |
+| `CallExpr.bits-dependent-callee-lookup` | flag | in | bit | Bit 7's ABI effect from `kiln_abi::call_spelling_uses_dependent_lookup_in` (WP-4703). Pass the innermost recorded declaration for its own stream. Shared types and keys take Kiln's conservative unknown-owner answer. |
+| `CallExpr.bits-adl-open` | flag | in | bit | For calls Kiln marks instantiation-dependent, semantic ADL openness from `kiln_abi::call_spelling_is_adl_open` (WP-4703). Other calls write zero and compare the selected callee and any separately recorded substitution evidence. |
 | `CallExpr.a` | child | in | child | the callee |
 | `CallExpr.b` | child | in | child* |  |
 | `CXXMemberCallExpr.a` | child | in | child | the callee: a `MemberExpr` or a pointer-to-member operator |
@@ -7902,7 +7903,8 @@ when the unit has written names no stream walked: each is `uv 9` and
 the reference to the entry's entity (§4.1), in the parent's state; no
 role, spelling or location. `<order>`'s operand unit holds the entries
 the translation unit holds (trigger T1), and those of a declaration no
-unit holds (a parameter of a function type).
+unit holds. A function-prototype parameter's entry follows Kiln's
+recorded text owner (digest §2.4).
 
 | Site | Holder in a written type | Written when |
 |---|---|---|

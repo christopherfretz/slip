@@ -1228,7 +1228,7 @@ mod tests {
         assert!(e.starts_with("cannot read "), "{e}");
     }
 
-    // WP-4702 carries prototype parameter text-owner links in the snapshot.
+    // WP-4702 carries prototype parameter text owners in the snapshot.
     #[test]
     fn wp291_pch_snapshot_header() {
         let base = test_dir("pch-265");
@@ -1309,12 +1309,12 @@ mod tests {
             super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
         };
 
-        // WP-4702 carries prototype parameter text-owner links.
+        // WP-4702 carries prototype parameter text owners.
         let good = parse_with_pcm(&pcm);
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // Kiln batch 59m (`cde78532c`) used format 169.
+        // Kiln WP-4668 (`4b77266ca`) used format 169.
         img.bytes[..4].copy_from_slice(&169u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);

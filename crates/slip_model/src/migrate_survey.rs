@@ -1,4 +1,4 @@
-//! Survey raw fact payloads (fact kinds 16–28, `spec/migrate.md` §2.3,
+//! Survey raw fact payloads (fact kinds 16–29, `spec/migrate.md` §2.3,
 //! `docs/design/09-namespace-migration.md` §3.3, work package WP-192).
 //!
 //! Each type here is a pure raw fact payload carried inside a [`FactBlob`]
@@ -37,6 +37,8 @@ pub const FACT_KIND_STRINGS_RTTI: u64 = 26;
 pub const FACT_KIND_READONLY_REFS: u64 = 27;
 /// Fact kind 28: rebuilt file classification input (generated section, §10 & §11.1).
 pub const FACT_KIND_GENERATED: u64 = 28;
+/// Fact kind 29: units named by owned-file text under `--from` (Design 11 §1.3).
+pub const FACT_KIND_OWNED_REFS: u64 = 29;
 
 /// Maximum number of pre-directive member keys sampled per directive (`09` §3.3).
 pub const DIRECTIVE_BEFORE_SAMPLE_MAX: usize = 8;
@@ -2401,7 +2403,53 @@ impl GeneratedFact {
     }
 }
 
-/// Validates built-in WP-192 survey fact rows (`16..=28`).
+/// Fact kind 29 (`FACT_KIND_OWNED_REFS`): per owned file, units named in
+/// its text, with Kiln's incomplete written-reference evidence.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct OwnedRefsFact {
+    pub incomplete: bool,
+    /// Strictly ascending program-wide or TU-local unit keys.
+    pub units: Vec<Digest>,
+}
+
+impl OwnedRefsFact {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !self.incomplete && self.units.is_empty() {
+            return Err("complete OwnedRefsFact has no units");
+        }
+        if !is_strictly_ascending(&self.units) {
+            return Err("OwnedRefsFact units are not strictly ascending");
+        }
+        Ok(())
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        debug_assert!(self.validate().is_ok());
+        let mut enc = Encoder::new();
+        encode_bool(&mut enc, self.incomplete);
+        encode_digests(&mut enc, &self.units);
+        enc.into_bytes()
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut d = Decoder::new(bytes);
+        let incomplete = decode_bool(&mut d)?;
+        let at = d.offset();
+        let units =
+            decode_strict_digests(&mut d, "OwnedRefsFact units are not strictly ascending")?;
+        if !incomplete && units.is_empty() {
+            return Err(malformed(at, "complete OwnedRefsFact has no units"));
+        }
+        d.finish()?;
+        Ok(Self { incomplete, units })
+    }
+
+    pub fn into_row(&self) -> FactRow {
+        FactRow { kind: FACT_KIND_OWNED_REFS, payload: self.to_bytes() }
+    }
+}
+
+/// Validates built-in survey fact rows (`16..=29`).
 pub(crate) fn validate_survey_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error> {
     match kind {
         FACT_KIND_SIGNATURES => {
@@ -2442,6 +2490,9 @@ pub(crate) fn validate_survey_fact_row_wire(kind: u64, payload: &[u8]) -> Result
         }
         FACT_KIND_GENERATED => {
             GeneratedFact::from_bytes(payload)?;
+        }
+        FACT_KIND_OWNED_REFS => {
+            OwnedRefsFact::from_bytes(payload)?;
         }
         _ => {}
     }

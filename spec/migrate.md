@@ -62,8 +62,8 @@ Invariants checked by `FactBlob::from_bytes` and `FactBlob::validate`:
 | 3 | `rows` is non-empty | `Malformed` |
 | 4 | Every `row.kind >= 1` | `Malformed` |
 | 5 | `rows` are strictly ascending by `kind` | `Malformed` |
-| 6 | For built-in kinds `1..=7`, `16..=28` and `32..=35`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
-| 7 | For other kinds (`8..=15`, `29..=31` and `>= 36`), `row.payload` is accepted verbatim | — |
+| 6 | For built-in kinds `1..=7`, `16..=29` and `32..=35`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
+| 7 | For other kinds (`8..=15`, `30..=31` and `>= 36`), `row.payload` is accepted verbatim | — |
 
 Rule 7 guarantees forward extensibility: later packages add new fact kinds in
 the same shard section and the same `FactBlob` format (`format = 1`) with no
@@ -78,7 +78,7 @@ payload; a fix-round-2 reader rejects such a row as `Malformed` under rule 6,
 which fails closed. Kind 32 has not been released, so the format number is not
 bumped.)
 
-### 2.2 Built-in fact kinds (`1..=7`, `16..=28`, `32..=35`)
+### 2.2 Built-in fact kinds (`1..=7`, `16..=29`, `32..=35`)
 
 #### Kind 1 — `ownership` (`FACT_KIND_OWNERSHIP`)
 
@@ -1192,10 +1192,10 @@ index`, `uv count`, `uv path`, `u8` name tag (0 none, 1 then `uv lo`, `uv
 file: everything comes from Kiln's records (`slip_kiln::readings`, the
 declaration extents, `NsCache` paths).
 
-### 2.3 Survey raw fact kinds (`16..=28`, WP-192)
+### 2.3 Survey raw fact kinds (`16..=29`)
 
-WP-192 reserves fact kinds `16..=31` and defines kinds `16..=28` (leaving
-`29..=31` spare). Every row is a pure raw function of one translation unit, the
+WP-192 reserves fact kinds `16..=31` and defines kinds `16..=28`. Design 11
+defines kind `29`, leaving `30..=31` spare. Every row is a pure raw function of one translation unit, the
 migration rule and the file ownership classes; none is ever filtered by a stay
 set or policy in map. All rows live in per-file `FactBlob`s referenced by shard
 section 40 (`facts`), with the per-TU directive table (kind `22`) stored in the
@@ -1493,6 +1493,35 @@ GeneratedFact := opens_root: bool, included_in_root: bool,
                  referenced_keys: list<digest> (strictly ascending)
 ```
 
+#### Kind 29 — `owned_refs` (`FACT_KIND_OWNED_REFS`, Design 11 §1.3)
+
+Each owned file's row lists the units under `from` that its text names.
+Units use the same program-wide or TU-local keys as kind 1. The survey reads
+every role and lookup kind in Kiln's main written-reference table. For a
+resolved reference it takes the entity's unit and, if different, the found
+declaration's unit, using Kiln's using-shadow record to reach its declaration.
+A using-declarator contributes every target and named shadow recorded on its
+enclosing using-declaration, including overloads beyond the row's first target.
+A dependent reference contributes the units from its recorded definition-time
+found set. A using-directive or namespace alias naming a namespace under
+`from` contributes one witness, the first keyed unit from the namespace in
+Kiln's declaration order that precedes the reference. If Kiln cannot order
+the first keyed declaration relative to the reference, mark the reference's
+known owned files incomplete.
+
+File each reference under its owned expansion and token spelling files. Kiln
+provides both locations. Each valid range stays within one location entry,
+whose tokens have a single expansion file and a single spelling file. A spec
+miss, `REF_INEXACT` row or faulty range marks its known owned files incomplete.
+Kind 7 continues to cover references from the per-specialisation tables.
+
+```
+OwnedRefsFact := incomplete: bool, units: list<digest> (strictly ascending)
+```
+
+An empty list requires `incomplete`. The survey counts the encoded kind-29
+payload bytes per observer in `m4.survey.owned_refs_bytes`.
+
 ## 3. Shard section 40 (`facts`)
 
 Section id **40** (`facts`) of a `SHRD` container (`spec/model.md` §8) carries
@@ -1643,7 +1672,7 @@ specialisation pins its template's family.
 `stay` and `moves` entry (`form` is `Key`, `Wildcard`, `Name`, or `Label`;
 `units` are the distinct bound unit ids in ascending order).
 
-### 4.3 Stay set fixed point (S1, S1g, S2, S3, S6, S7, physical friends and pluggable rules)
+### 4.3 Stay set fixed point (S1, S1g, S2, S3, S6, S7, S8, physical friends and pluggable rules)
 
 `FoldOptions::derived: Derived` (`Derived::Unwired | Derived::Wired`, with no
 `Default`: every caller chooses explicitly; WP-254, OWN-G3) controls whether
@@ -1718,10 +1747,32 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
      `incomplete == true` (per-observer incompleteness, never pooled across
      observers; `09` §4 S2), and neither `member` nor `unit` is matched by
      policy `moves`. A class member itself is never a unit in the stay set.
-3. **S3 (`S3Policy`)**: every entity matched by policy `stay` (including
+4. **S3 (`S3Policy`)**: every entity matched by policy `stay` (including
    `stay <namespace>::*`) stays.
-4. **S6 (`S6Pin`)**: every entity in `pins` stays.
-5. **Fixed-point loop**: bounded by `FoldOptions::max_fixed_point_steps`
+5. **S6 (`S6Pin`)**: every entity in `pins` stays.
+6. **S8 (`S8Frozen`, Design 11 §1)**: the fold takes a frozen set of selected
+   observer IDs and their first failed maps through `FoldOptions::frozen`. It
+   uses the canonical owned input paths of the round-zero survey shards to
+   find the selected readers of each file. An owned file is unvouched when it
+   has at least one selected reader and every selected reader is frozen.
+   - **S8a:** seed each unit declared by an unvouched file from kind 1
+     (`entities` and `local`) of a frozen reader's blobs for that file.
+     Use a local unit's file-scoped key. An entry with a covering `unit`
+     seeds that recorded key.
+   - **S8b:** seed each unit the unvouched file names from the same reader's
+     kind-29 `owned_refs` blobs, including any recorded namespace witness.
+     An incomplete blob contributes its keys and is listed in the explanation.
+   - A mapped reader vouches for its whole file. Neither arm seeds units
+     from a vouched file. Policy `moves` overrides S2 alone. The fixed point
+     propagates S8 seeds through the existing ties and lookup rules.
+   - The counter `m4.fold.s8_units` counts units whose only stay reason is S8.
+     The `frozen-explain.<round>` store report lists frozen observers by
+     decreasing marginal count (then by observer ID). For each observer it
+     records the main file, first failed round and map cause, unvouched files,
+     incomplete blob IDs and the directly pinned unit keys and ownership
+     names. Its marginal count counts keys that only this observer directly
+     pins. The totals give the fold's movers, stayers and S8-only stayers.
+7. **Fixed-point loop**: bounded by `FoldOptions::max_fixed_point_steps`
    (default `10_000`; exceeding it fails closed with `FixedPointLimit`),
    repeatedly apply:
    - **S6 ordinary definition-time lookup (`S6Pin`)**: validate and read
@@ -2294,7 +2345,7 @@ StayEntry   := key:     digest
 StayReason  := s1_dependency = 1 | s2_declared_only = 2 | s3_policy = 3
              | s4_adl = 4 | s5_collision = 5 | s6_pin = 6 | s7_primary = 7
              | s1g_generated = 8
-             | physical_friend = 9
+             | physical_friend = 9 | s8_frozen = 10
 ```
 
 `StaySetPart.kept` (and `local_kept`) is the planner's single-source kept export
@@ -2377,6 +2428,13 @@ yields **no edit set** (`BasisCheckOutcome::Stale`) when any of:
    (`ConsultedBasisMismatch`).
 4. **Content difference**: `folded.root_digest != expected.root_digest()`
    (`basis_stale: <first differing entry>`).
+
+The migration harness uses `verify_basis_with_surveys` for a round with
+failed or missing maps. Each such observer supplies its identified
+round-zero shard, with complete preprocessing, to reproduce the basis. The
+other observers supply their successful plans and their section 41 evidence.
+The round-zero shard supplies facts and inputs alone. Every selected observer
+still contributes to the basis check, and only plans contribute edit claims.
 
 ### 6.2 Shard section 41 (`consulted`)
 
@@ -2600,6 +2658,15 @@ combines their pin sets per site as a commutative, associative join:
 
 A `pin none` site does not end the pin loop while other sites of the round
 still offer new pins (WP-295, R-loop; design 09 §11.3).
+
+For `slip migrate run` (Design 11 U4), each fold uses the sticky set of
+observers whose maps failed in earlier rounds (§4.3, S8). After the map,
+join its newly failed observers and new pins before the next fold. Every
+observer is mapped again, even after it freezes. A round may finish
+`refusal_free` with failed maps when they are all represented in the frozen
+set of its basis. A last round with a newly failed map stops
+`map_incomplete`. The final edit set must have no replacement or insertion
+in an unvouched file when all of its readers still fail to map.
 
 ## 9. Map-phase block dispositions and renames (M1–M6)
 
@@ -2967,13 +3034,15 @@ slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
    no store-level record, epoch or override: `survey.<plan>.meta` is neither
    read nor written (a store that has one loses it, by its exact path).
 3. Otherwise runs `Phase::Map` round 0 in parallel workers, extracting raw facts
-   (`1..=6`, `16..=28`, `32` and `33`) in the same closure as the semantic digest walk,
+   (`1..=6`, `16..=29`, `32` and `33`) in the same closure as the semantic digest walk,
    publishing content-addressed `FactBlob`s, and writing shard section 40
-   (`facts`) plus two counters:
+   (`facts`) plus the survey counters:
    - `m4.s0.fact_bytes`: total encoded payload bytes of fact kinds `16..=28`
      emitted for the observer,
    - `m4.s0.directive_table_passes`: number of passes made to build the TU's
-     directive table (always `1`).
+     directive table (always `1`),
+   - `m4.survey.owned_refs_bytes`: total encoded payload bytes of kind `29`
+     emitted for the observer.
 4. Streams round-0 shards to write `<store>/census.json` (`format: "slip.census.v1"`,
    matching WP-166), folds raw facts with `SurveyCollector` (passing
    `Derived::Unwired`) into `<store>/basis.0`
@@ -4028,6 +4097,7 @@ requalifier is to call.
   membership and missing-section-46 enforcement when section 41 is present.
 - `crates/slip_reduce/tests/fold.rs` — fold engine unit tests, fixed-point S7
   chains, `S4Adl` and `adl_hold` post-fixpoint guard tests (`adl_hold_*`),
+  S8 declaration and reference seeds and shared-file vouching (Design 11 T5),
   pluggable `FoldRule` extensibility, `basis_stale` checks, consulted-entry
   negative-lookup remapping, and the 2,400-shard / 3,000-blob cost-guide
   benchmark plus lazy per-file part loading verification.

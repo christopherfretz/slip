@@ -91,13 +91,13 @@ pub use crate::migrate_survey::{
     DirectiveAfter, DirectiveDecision, DirectiveDecisions, DirectiveEntry, DirectiveScope,
     DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectivesFact,
     FACT_KIND_ADL_USES, FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES,
-    FACT_KIND_GENERATED, FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_READONLY_REFS,
-    FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI,
-    FACT_KIND_UNCOVERED, GeneratedFact, MacroBodyToken, MacroExpansionObs, MacroNameEntry,
-    MacroNamesFact, NamesFact, ReadOnlyRefEntry, ReadOnlyRefsFact, RootEntitiesFact,
-    RootEntityEntry, ShadowEntry, ShadowScopeKind, ShadowsFact, SignatureEntry, SignaturesFact,
-    StringsRttiEntry, StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact,
-    UncoveredRange, WrittenIdent,
+    FACT_KIND_GENERATED, FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_OWNED_REFS,
+    FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES,
+    FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED, GeneratedFact, MacroBodyToken, MacroExpansionObs,
+    MacroNameEntry, MacroNamesFact, NamesFact, OwnedRefsFact, ReadOnlyRefEntry, ReadOnlyRefsFact,
+    RootEntitiesFact, RootEntityEntry, ShadowEntry, ShadowScopeKind, ShadowsFact, SignatureEntry,
+    SignaturesFact, StringsRttiEntry, StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause,
+    UncoveredFact, UncoveredRange, WrittenIdent,
 };
 
 fn malformed(offset: usize, what: &'static str) -> Error {
@@ -850,7 +850,7 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_ORDINARY_LOOKUP => {
             LookupHoldsFact::from_ordinary_lookup_bytes(payload)?;
         }
-        FACT_KIND_SIGNATURES..=FACT_KIND_GENERATED => {
+        FACT_KIND_SIGNATURES..=FACT_KIND_OWNED_REFS => {
             crate::migrate_survey::validate_survey_fact_row_wire(kind, payload)?;
         }
         FACT_KIND_DESTINATION => {
@@ -859,7 +859,7 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_READING => {
             ReadingFact::from_bytes(payload)?;
         }
-        // Unknown future fact kinds (`8..=15`, `29..=31`, `35..`) are admitted without error
+        // Unknown future fact kinds (`8..=15`, `30..=31`, `36..`) are admitted without error
         // so later packages never require a FactBlob version change.
         _ => {}
     }
@@ -3393,6 +3393,8 @@ pub enum StayReason {
     S1gGenerated = 8,
     /// The entity and the class that physically writes its friend declaration stay together.
     PhysicalFriend = 9,
+    /// Unit declared or named by an unvouched owned file (Design 11 §1.1).
+    S8Frozen = 10,
 }
 
 impl StayReason {
@@ -3411,6 +3413,7 @@ impl StayReason {
             7 => Some(StayReason::S7Primary),
             8 => Some(StayReason::S1gGenerated),
             9 => Some(StayReason::PhysicalFriend),
+            10 => Some(StayReason::S8Frozen),
             _ => None,
         }
     }
