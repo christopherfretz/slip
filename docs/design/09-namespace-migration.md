@@ -911,8 +911,10 @@ far the codebase is from migratable.
 7. **Frozen observers**: main file, first failed map round, map cause,
    unvouched files and any incomplete fact blobs, and the names and keys
    of directly pinned units. `frozen-explain.<round>` records the fold
-   evidence. The final summary ranks observers by decreasing marginal
-   units, with ties ordered by observer ID. A marginal unit is a direct
+   evidence. Rank the Kiln repair list by decreasing marginal units and
+   break ties by corpus-relative main path. List configurations together
+   when both the count and path match. The saved fold explanation uses
+   host-specific observer IDs for its own ties. A marginal unit is a direct
    pin exclusive to that observer, even if another stay rule also holds
    it. Use this ranking to prioritize cures. To measure S8's effect on
    movers, compare folds with the same survey facts, policy, ownership
@@ -936,22 +938,32 @@ state `accepted` means reduce found no blocking refusal. A `complete` or
 `partial` plan is a candidate for verification. `partial` includes frozen
 observers, and every selected observer that reads a changed file still
 needs a successful judge result. Unknown round-zero inputs are treated
-as potentially changed. A frozen observer that a judge rejects is
-`broken`. A frozen observer that passes the judges or reads no changed
-file is counted as `frozen`, separately from `verified`. An `incomplete`
-plan's patch and overlay are for diagnosis. See [Design 11 §2](11-unmapped-observers.md#2-the-state-model).
+as potentially changed. The harness applies Design 11 §3.2 precedence.
+It classifies a Clang rejection with verify acceptance as `wrong` first.
+The following `broken` rule covers judge rejections of any unmapped
+observer, including failed final maps, frozen observers and round-zero
+failures. A frozen observer counts as `frozen` if it passes both judges
+or has known unchanged inputs and requires neither judge. An `incomplete`
+plan's patch and overlay are for diagnosis.
+[Design 11 §2](11-unmapped-observers.md#2-the-state-model),
+[Design 11 §3.2](11-unmapped-observers.md#32-classify_unit-precedence)
 
 The LLVM `lib/Support` run in WP-335 reached a `partial` plan with 320
 changed files and one frozen reader, `DynamicAPInt.cpp`. That reader's
 two unvouched files stayed unedited. Its 16 edited shared headers still
-put it in the judge set. Clang passed and verify found a mismatch, so
-the run classified it as `broken` and the candidate failed judgment.
-The freeze report ranks it first with 70 marginal keys. With the same
+put it in the judge set. It passed Clang and failed verify with the same
+34 definite `SmallVector.h` changes as the mapped `SlowDynamicAPInt.cpp`.
+The shared verification failure made the frozen observer `broken`.
+The `refusal_free` plan fell short of Design 11's `broken=0` check.
+On this image, repairing the failed map alone would give
+`verify_rejected`. The ranking gives Kiln WP-4721 priority for that map
+failure. The verification evidence gives no indication of an L1 or L2
+case that needs per-site vouching. The freeze report ranks the observer
+first with 70 marginal keys. With the same
 final facts and ordinary pins, the replay gave 1,476 movers with an
 empty frozen set and 1,460 with that reader frozen. The difference
 was 13 direct stays and three physical friends of `llvm::hash_code`.
-Both full runs started at 2,761 movers. The ranked report identifies
-Kiln WP-4721 as the repair for that reader's failed map.
+Both full runs started at 2,761 movers.
 [WP-335](../wp/WP-335.md#llvm-run)
 
 `<file>` is the path relative to the root of the source tree (the
