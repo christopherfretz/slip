@@ -3468,6 +3468,13 @@ WP-318 compares the complete failed partial match (§2.5) and adds unit
 flag bit 3 so verify reports a missing attempt. No baseline of scheme 4
 is recorded, so WP-318 retains that scheme.
 
+WP-326 writes Kiln's ABI participation and semantic ADL openness as
+separate call flags (`spec/digest-kinds.md` §7). A call in an assertion
+can keep its content key across a binding-preserving respelling when
+Kiln reports no ADL candidates. A qualification that suppresses ADL for an
+instantiation-dependent call remains a semantic difference. No scheme-4
+baseline is recorded, so WP-326 retains scheme 4.
+
 WP-313 changes substitution streams to form 5 (267r2 §4). No baseline
 of scheme 4 is recorded, so `scheme` stays **4** under the rule above.
 
