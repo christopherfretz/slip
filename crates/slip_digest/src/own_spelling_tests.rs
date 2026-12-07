@@ -1408,3 +1408,84 @@ fn dependent_coawait_oper_lookups_not_duplicated_in_own_spelling() {
         assert!(saw_coawait_with_oper > 0, "expected DependentCoawaitExpr with oper_lookups entry");
     });
 }
+
+/// Substitution checks the alias argument even though the instantiated
+/// conversion type is always `void*`. An observer that never instantiates
+/// the overload still has to distinguish the two template signatures.
+#[test]
+fn wp329_conversion_id_digest_keeps_the_written_alias_argument() {
+    let source = "template<class...> using void_t = void;\n\
+        struct S { operator void*(); };\n\
+        template<class T> auto select(S s, T, int) -> decltype(s.operator void_t<typename T::conv>*(), 1);\n\
+        template<class T> int select(S, T, long);\n";
+    let source_units = units(source);
+    let changed = units(&source.replace("typename T::conv", "typename T::missing"));
+    let renamed = units(&source.replace("class T", "class U").replace(" T", " U"));
+    let name =
+        "template <class> decltype(s.operator void *() , 1) select(S, type-parameter-0-0, int)";
+    assert_eq!(source_units[name].key, changed[name].key);
+    assert_ne!(source_units[name].digest, changed[name].digest);
+    assert_eq!(source_units[name], renamed[name]);
+    assert!(source_units[name].causes.is_empty(), "{:?}", source_units[name]);
+    assert!(changed[name].causes.is_empty(), "{:?}", changed[name]);
+}
+
+/// The written target records a dependent call. Its canonical profile does
+/// not account for the definition-time lookup set in the template argument.
+#[test]
+fn wp329_conversion_id_with_an_incomplete_argument_fails_closed() {
+    let source = "template<int> using A = void;\n\
+        struct S { operator void*(); };\n\
+        int f(int);\n\
+        template<class T> void observe(S s) { (void)s.operator A<f(T{})>*(); }\n";
+    let units = units(source);
+    let name = "template <class> void observe(S)";
+    assert!(
+        units[name].causes.contains(&Cause::Unaccounted("spelling/conversion-name")),
+        "{:?}",
+        units[name]
+    );
+}
+
+/// A conversion named through a qualified address or a dependent receiver
+/// can have the same canonical target while its written type uses another
+/// member of the dependent argument.
+#[test]
+fn wp329_conversion_id_keeps_qualified_and_dependent_targets() {
+    let prelude = "template<class...> using void_t = void;\nstruct S { operator void*(); };\n";
+    for (written, name) in [
+        (
+            "template<class T> auto observe() { return &S::operator void_t<typename T::conv>*; }",
+            "template <class> auto observe()",
+        ),
+        (
+            "template<class T> void observe(T t) { (void)t.operator void_t<typename T::conv>*(); }",
+            "template <class> void observe(type-parameter-0-0)",
+        ),
+    ] {
+        let source = format!("{prelude}{written}\n");
+        let left = units(&source);
+        let right = units(&source.replace("T::conv", "T::missing"));
+        assert_eq!(left[name].key, right[name].key, "{written}");
+        assert_ne!(left[name].digest, right[name].digest, "{written}");
+        assert!(left[name].causes.is_empty(), "{written}: {:?}", left[name]);
+        assert!(right[name].causes.is_empty(), "{written}: {:?}", right[name]);
+    }
+}
+
+/// The canonical profile treats a GNU choice as opaque. A conversion
+/// operand below it cannot be silently dropped when no own spelling is read.
+#[test]
+fn wp329_conversion_id_inside_an_opaque_profile_fails_closed() {
+    let source = "template<class...> using void_t = void;\n\
+        struct S { operator void*(); };\n\
+        template<class T> auto observe(S s) -> decltype(__builtin_choose_expr(true,\n\
+            s.operator void_t<typename T::conv>*(), static_cast<void*>(nullptr)));\n";
+    let units = units(source);
+    assert!(
+        units.iter().any(|(name, unit)| {
+            name.contains("observe") && unit.causes.contains(&Cause::Unaccounted("spelling/full"))
+        }),
+        "{units:?}"
+    );
+}

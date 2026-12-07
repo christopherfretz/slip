@@ -3136,7 +3136,17 @@ Normative rules of this section:
   rows; they are counted (`m4.rq.token_less`).
 - **Written name.** One qualifier chain of rows, from its leader to its
   terminal (the row no other row qualifies), linked by `qualifier` entry
-  links (RQ-14). Its text runs from the start of the terminal's qualifier
+  links (RQ-14). A Type row linked as a destructor companion (Kiln WP-4721)
+  contributes the binding of the written destructor type. The primary row
+  owns the spelling of their common qualifier. Walk the companion's
+  recorded lexical or namespace-qualified lookup. A lexical lookup must
+  keep finding the name as written. A qualified lookup with a separate
+  anchor must agree with the primary qualifier's proposal. If the binding
+  would require an independent spelling, refuse `spell_rejected`, with
+  curing pins from its holder and found declarations, including the primary
+  anchor for a qualifier disagreement. Kiln's injected-class and member
+  finds carry no independent namespace binding. The name's text runs from
+  the start of the terminal's qualifier
   (`::` when written) to the end of its last token (Kiln `qualified_lo` to
   `range.hi`); a row's own text is its prefix of the chain. An edit of a row
   covers its whole written name (R12). A row that two rows qualify (a fork),

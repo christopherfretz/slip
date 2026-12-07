@@ -3491,6 +3491,10 @@ WP-327 uses Kiln's recorded prototype parameter text owner to place
 site-9 entries under their declaration (§2.4). No baseline of scheme 4
 is recorded, so WP-327 retains that scheme.
 
+WP-336 reads the instantiation-dependent type written in a
+conversion-function-id from Kiln WP-4704's `conv_written_type` record.
+No baseline of scheme 4 is recorded, so WP-336 retains that scheme.
+
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
 

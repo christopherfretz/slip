@@ -3885,9 +3885,9 @@ fn assert_clang19_syntax_ok(tag: &str, files: &[(&str, &str)]) {
 /// `requires`-clause, a trailing `requires`-clause, `||`, mixed `&&`/`||`, and
 /// `concept` definitions. Kiln performs no operator lookup on the constraint
 /// normalization spine ([temp.constr.op]; Kiln `spec/ast.md` §8.5), so these
-/// units have no set site. The six recorded Satisfaction checks have
-/// incomplete accounts under WP-4629. The condition-2 pair (a global
-/// `::operator&&` exposed by an edited include) still verifies: no
+/// units have no set site. WP-4712 completes the six Satisfaction accounts
+/// for the pure `sizeof` and `alignof` variable initializers. The condition-2
+/// pair (a global `::operator&&` exposed by an edited include) still verifies: no
 /// `operator&&` is ever selected on the spine.
 #[test]
 fn opt_a_retired_spine_pairs_preserve_the_operator_and_satisfaction_evidence() {
@@ -3946,7 +3946,7 @@ fn opt_a_retired_spine_pairs_preserve_the_operator_and_satisfaction_evidence() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    let incomplete = assert_satisfaction_keys(
+    assert_satisfaction_equal(
         &res,
         &[
             "legacy::BothFlags<int>",
@@ -3957,29 +3957,8 @@ fn opt_a_retired_spine_pairs_preserve_the_operator_and_satisfaction_evidence() {
             "template <class> int legacy::trail_and(type-parameter-0-0) requires flag1<T> && flag2<T><int>",
         ],
     );
-    // WP-4629 counts the reached flag template's dependent initializer.
-    // The six Satisfaction units are the only findings in this pair.
-    assert_eq!(res.findings().len(), incomplete.len());
-    let found: BTreeSet<_> = res
-        .findings()
-        .iter()
-        .map(|f| {
-            assert_eq!(f.kind, FindingKind::DerivedIndeterminate);
-            assert_eq!(f.pre, f.post);
-            f.key.expect("keyed Satisfaction refusal")
-        })
-        .collect();
-    assert_eq!(found, incomplete);
     for out in [&res.pre_out, &res.post_out] {
-        let causes: BTreeSet<_> = out
-            .causes
-            .iter()
-            .map(|(id, cause)| {
-                assert_eq!(*cause, slip_digest::Cause::Unaccounted("substitution/unaccounted"));
-                *id
-            })
-            .collect();
-        assert_eq!(causes, incomplete);
+        assert!(out.causes.is_empty(), "unexpected indeterminate units: {:?}", out.causes);
         assert!(out.relaxed.is_empty(), "unexpected operator lookup: {:?}", out.relaxed);
         for c in RETIRED_COUNTERS {
             assert!(!out.counters.iter().any(|counter| counter.name == c), "{c}");

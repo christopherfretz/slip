@@ -1447,7 +1447,7 @@ The rest of profile mode:
      written once, after the unit stream (`UnitState::facts`,
      `units::write`, `Walk::content_hash`): `count`, then per entry
      `uv` kind (`1` `Found`, `2` `Oper`, `3` `Alias`, `4` `Chosen`,
-     `5` `Profile`, `6` `Round`, `7` `Redecl`) and its payload: `ref*sorted` (sorted by
+     `5` `Profile`, `6` `Round`, `7` `Redecl`, `8` `Conversion`) and its payload: `ref*sorted` (sorted by
      the `Ref`'s bytes, duplicates removed, a using-shadow written as its
      target, as the full walk writes an `UnresolvedLookupExpr`) for `Found`
      and `Oper`, `ref` for `Alias`, `count` and `ref?` each (allocation
@@ -1457,9 +1457,10 @@ The rest of profile mode:
      `FpRound`, and for `Redecl` `count` and `bytes` each (the encoded
      fact list of each distinct non-defining redeclaration of a templated
      entity whose spellings differ from the defining declaration's, sorted
-     and deduplicated, rule 13). The list is written only when an entry is due: a non-empty
-     set, a chosen function, an alias, a profile, a rounding, a differing
-     redeclaration. A unit with no
+     and deduplicated, rule 13). For `Conversion`, write `uv` the reading's
+     ordinal, `count`, then each node's pre-order ordinal and the digest
+     of its written conversion target. The list is written when an entry
+     is due, including a written conversion target. A unit with no
      such entry writes nothing more, so its bytes are those it had before
      spellings were written. The trigger is the unit's own spelling, not
      the mark: a unit whose own spelling found declarations where the
@@ -4887,6 +4888,7 @@ One element of `ColdExprData` `use_imm` (Kiln WP-3278, `expr.rs:1706`).
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
 | `end_loc` | location | out | - |  |
+| `conv_written_type` | type | in | type? | the instantiation-dependent target type written in a conversion-function-id expression (Kiln WP-4704, `spec/ast.md` §5.11). This field precedes the other cold rows in full unit walks. In a canonical profile its bytes are omitted; the written occurrence records its digest in the unit’s own-spelling list (§4.4). The optional field belongs to conversion names and reflection expressions. Write the digest of the type as written, including alias identity and template arguments, type qualifiers, pointee and referent types, and the dependent name and its qualifier. A shape without a complete encoding carries `spelling/conversion-name`. The conversion declaration name remains canonical. |
 | `member_extra-qualified` | flag | in | bool | a `MemberExpr` whose `DeclRefExtra` has a qualifier and whose member is a virtual function: a qualified name suppresses virtual dispatch (digest §6); a qualifier on any other member is not a fact |
 | `member_extra-record` | written | in | record DeclRefExtra | no entry is written as a record with nothing present |
 | `member_overload` | entity | in | record OverloadedMember? | an overloaded `MemberExpr`: the names overload resolution reads (§7, "Overloaded member access") |
