@@ -941,6 +941,19 @@ as potentially changed. A frozen observer that a judge rejects is
 file is counted as `frozen`, separately from `verified`. An `incomplete`
 plan's patch and overlay are for diagnosis. See [Design 11 §2](11-unmapped-observers.md#2-the-state-model).
 
+The LLVM `lib/Support` run in WP-335 reached a `partial` plan with 320
+changed files and one frozen reader, `DynamicAPInt.cpp`. That reader's
+two unvouched files stayed unedited. Its 16 edited shared headers still
+put it in the judge set. Clang passed and verify found a mismatch, so
+the run classified it as `broken` and the candidate failed judgment.
+The freeze report ranks it first with 70 marginal keys. With the same
+final facts and ordinary pins, the replay gave 1,476 movers with an
+empty frozen set and 1,460 with that reader frozen. The difference
+was 13 direct stays and three physical friends of `llvm::hash_code`.
+Both full runs started at 2,761 movers. The ranked report identifies
+Kiln WP-4721 as the repair for that reader's failed map.
+[WP-335](../wp/WP-335.md#llvm-run)
+
 `<file>` is the path relative to the root of the source tree (the
 directory the plan's files are under), with `/` separators, so that
 the lines are the same on every host.
