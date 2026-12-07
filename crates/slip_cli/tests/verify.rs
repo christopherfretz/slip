@@ -4646,6 +4646,18 @@ fn wp291_unaccounted_attr(out: &Out, report: &Value, unit: &str) {
     wp291_expect_unaccounted_attr(out, report, &[("indeterminate", unit)]).unwrap();
 }
 
+/// A located side whose first cause is `unaccounted AttrNode/kind` and
+/// whose other causes, which `what` lists after it (WP-341), are the
+/// attribute's own.
+fn attr_kind_first(line: &str) -> bool {
+    line.split_once(" unaccounted AttrNode/kind").is_some_and(|(_, rest)| {
+        rest.is_empty()
+            || rest.strip_prefix("; ").is_some_and(|rest| {
+                rest.split("; ").all(|cause| cause.starts_with("unaccounted AttrNode/"))
+            })
+    })
+}
+
 fn wp291_expect_unaccounted_attr(
     out: &Out,
     report: &Value,
@@ -4660,7 +4672,7 @@ fn wp291_expect_unaccounted_attr(
             .iter()
             .map(|(kind, name)| (kind.as_str(), name.as_str()))
             .eq(expected.iter().copied())
-        && out.stdout.lines().any(|line| line.ends_with(" unaccounted AttrNode/kind"))
+        && out.stdout.lines().any(attr_kind_first)
     {
         Ok(())
     } else {

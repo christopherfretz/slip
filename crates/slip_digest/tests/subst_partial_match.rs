@@ -1581,6 +1581,87 @@ fn fail_closed_row_unresolved() {
     assert!(has(&causes, "substitution/row-unresolved"), "{causes:?}");
 }
 
+/// Every cause of each substitution unit, in the unit's order (WP-341).
+fn every_substitution_cause(o: &Output) -> Vec<(String, Vec<Cause>)> {
+    let names: BTreeMap<Digest, &str> = o.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
+    o.all_causes
+        .iter()
+        .map(|(k, c)| ((*names.get(k).unwrap_or(&"?")).to_owned(), c.clone()))
+        .filter(|(n, _)| is_substitution_unit(n) || n.starts_with("<substitution"))
+        .collect()
+}
+
+/// The V3 key's row as unresolved (`substitution/row-unresolved`) under a
+/// `SpecMiss` naming its template (`substitution/row-miss`).
+fn row_miss_and_unresolved(a: &mut Ast, account: u16) {
+    let (id, key) = a.written_refs.subst_keys().next().expect("a key");
+    let mut row = a.written_refs.subst_rows(id)[0];
+    let miss = SpecMiss { spec: key.template, at: a.written_refs.get(row.entry).range.lo };
+    let root = a.written_refs.subst_root(id).to_vec();
+    row.entity = None;
+    row.found = None;
+    row.flags = 0;
+    commit_primary_with_account(
+        a,
+        &root,
+        &[row],
+        true,
+        SubstAccountCommit { unaccounted: account, ..SubstAccountCommit::default() },
+    );
+    a.written_refs.note_spec_miss(miss);
+}
+
+/// WP-341 masking: a waivable first cause (`row-miss`, design
+/// verified-by-outcome W1) used to hide a row Slip could not read. The
+/// unit keeps both, the waivable one first; the first-cause report is
+/// unchanged.
+#[test]
+fn row_miss_keeps_the_unresolved_row_behind_it() {
+    let out = digest_after_edit(V3_FAIL_CLOSED_BODY, &|a, _| row_miss_and_unresolved(a, 0));
+    let first = substitution_causes(&out);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(first[0].1, Cause::Unaccounted("substitution/row-miss"), "{first:?}");
+    let every = every_substitution_cause(&out);
+    assert_eq!(every.len(), 1, "{every:?}");
+    assert_eq!(
+        every[0].1,
+        [
+            Cause::Unaccounted("substitution/row-miss"),
+            Cause::Unaccounted("substitution/row-unresolved"),
+        ],
+        "{every:?}"
+    );
+    let shard = slip_digest::map::counters(&out);
+    let count = |name: &str| shard.iter().find(|c| c.name == name).map_or(0, |c| c.value);
+    assert_eq!(count("digest.cause.unaccounted.substitution.row_unresolved"), 0);
+    assert_eq!(count("digest.causes.unaccounted.substitution.row_unresolved"), 1);
+    assert_eq!(count("digest.causes.unaccounted.substitution.row_miss"), 1);
+}
+
+/// WP-341 masking: behind a waivable first cause, an account of `None`
+/// (`substitution/no-account`, never waivable) and a positive account
+/// (`substitution/unaccounted`, waivable) are each kept after the row
+/// causes.
+#[test]
+fn row_miss_keeps_the_account_behind_it() {
+    for (account, last) in [
+        (SUBST_NO_ACCOUNT, Some("substitution/no-account")),
+        (1, Some("substitution/unaccounted")),
+        (0, None),
+    ] {
+        let out =
+            digest_after_edit(V3_FAIL_CLOSED_BODY, &|a, _| row_miss_and_unresolved(a, account));
+        let every = every_substitution_cause(&out);
+        let mut want = vec![
+            Cause::Unaccounted("substitution/row-miss"),
+            Cause::Unaccounted("substitution/row-unresolved"),
+        ];
+        want.extend(last.map(Cause::Unaccounted));
+        assert_eq!(every.len(), 1, "{account}: {every:?}");
+        assert_eq!(every[0].1, want, "{account}: {every:?}");
+    }
+}
+
 /// A committed row whose entity is a namespace (design 267r2 step 10): no
 /// dependent lookup names one, so the row is not skipped but refused
 /// (`what` 5, `substitution/row-namespace`). The neighbour, the same row

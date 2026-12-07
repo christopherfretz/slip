@@ -4000,6 +4000,16 @@ true by mechanism, not by review alone.
 - **Format**: the `digests` section round-trips, and every malformed
   encoding is rejected (`crates/slip_model/tests/`).
 - **Completeness**: obligations 4 and 5 of §13.
+- **Every cause** (WP-341, §10 "Every cause is kept"): every runner that
+  digests a side of a test directory checks that the keys of the side
+  with more than one cause are exactly the lines
+  `crates/slip_digest/tests/every-cause.txt` holds for the directory and
+  side. A line is `<dir>`, `<side>`, `<name>` and every cause of the key
+  in its order joined by `; `, separated by tabs. A cause that a first
+  cause hid therefore fails a test until a line names it, and so does a
+  line that no longer holds. `subst_partial_match.rs` covers a waivable
+  first cause (`substitution/row-miss`) with a row Slip could not read
+  and each form of the account behind it.
 
 ### 14.1 What a pair test's `expect.txt` says
 
