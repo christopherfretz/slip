@@ -7,7 +7,6 @@ use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclKind, TemplLinkKind};
-use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
     REF_INEXACT, RefLookup, RefRole, WrittenRef, range_fault,
@@ -17,6 +16,7 @@ use slip_model::Digest;
 use slip_model::migrate::OwnedRefsFact;
 
 use super::keyless::{Holder, unit_holding};
+use super::witness_order::{NamespaceWitness, Site, Witness, first_before, position_order};
 use super::{FileCache, NsCache, is_synthetic_or_invalid, unit_key};
 
 #[derive(Default)]
@@ -56,7 +56,7 @@ pub(super) fn collect(
         if starts == [None, None] && ends == [None, None] {
             continue;
         }
-        let incomplete = row.flags & REF_INEXACT != 0 || range_fault(sm, row.range).is_some();
+        let incomplete = incomplete_range(sm, row);
         units.clear();
         let incomplete = reader.record_named(row, &mut units) || incomplete;
         if let Some(set) = refs.found_at_definition(id) {
@@ -104,6 +104,10 @@ pub(super) fn collect(
         .collect()
 }
 
+fn incomplete_range(sm: &SourceManager, row: &WrittenRef) -> bool {
+    row.flags & REF_INEXACT != 0 || range_fault(sm, row.range).is_some()
+}
+
 /// An exact range stays in one Kiln location entry. Every token in
 /// that entry has the same expansion file and the same spelling file
 /// (`SourceManager::same_entry_distance`), so the first loc gives both.
@@ -125,13 +129,7 @@ struct Reader<'u, 'c, 'k, 'n, 'f> {
     files: &'c mut FileCache<'f>,
     params: Option<HashMap<DeclId, DeclId>>,
     named: HashMap<DeclId, Option<Digest>>,
-    witnesses: HashMap<DeclId, Option<(Loc, Digest)>>,
-}
-
-enum NamespaceWitness {
-    Missing,
-    Key(Digest),
-    Unordered,
+    witnesses: HashMap<DeclId, Vec<Witness>>,
 }
 
 impl Reader<'_, '_, '_, '_, '_> {
@@ -155,7 +153,7 @@ impl Reader<'_, '_, '_, '_, '_> {
                 let Some(decl) = entity else {
                     return false;
                 };
-                match self.namespace_witness(decl, row.range.lo) {
+                match self.namespace_witness(decl, row) {
                     NamespaceWitness::Missing => {}
                     NamespaceWitness::Key(key) => units.push(key),
                     NamespaceWitness::Unordered => return true,
@@ -214,38 +212,27 @@ impl Reader<'_, '_, '_, '_, '_> {
         key
     }
 
-    fn namespace_witness(&mut self, decl: DeclId, use_at: Loc) -> NamespaceWitness {
+    fn namespace_witness(&mut self, decl: DeclId, row: &WrittenRef) -> NamespaceWitness {
         let ast = self.ast;
         let namespace = ast.resolve_alias(decl);
-        if ast.decls.get(namespace).kind() != DeclKind::Namespace
-            || !self.ns.under_from(ast, namespace)
+        let candidates = if ast.decls.get(namespace).kind() == DeclKind::Namespace
+            && self.ns.under_from(ast, namespace)
         {
-            return NamespaceWitness::Missing;
-        }
-        let first = if let Some(&first) = self.witnesses.get(&namespace) {
-            first
+            if !self.witnesses.contains_key(&namespace) {
+                let candidates = self.namespace_units(namespace);
+                self.witnesses.insert(namespace, candidates);
+            }
+            self.witnesses[&namespace].as_slice()
         } else {
-            let first = self.first_namespace_unit(namespace);
-            self.witnesses.insert(namespace, first);
-            first
+            &[]
         };
-        let Some((decl_at, key)) = first else {
-            return NamespaceWitness::Missing;
-        };
-        if before(self.sm, decl_at, use_at) {
-            NamespaceWitness::Key(key)
-        } else if before(self.sm, use_at, decl_at) {
-            NamespaceWitness::Missing
-        } else {
-            // An argument and body token can share the same expansion position.
-            NamespaceWitness::Unordered
-        }
+        first_before(&position_order(self.sm), candidates, Site::at(row.range.lo))
     }
 
-    fn first_namespace_unit(&mut self, namespace: DeclId) -> Option<(Loc, Digest)> {
+    fn namespace_units(&mut self, namespace: DeclId) -> Vec<Witness> {
         let ast = self.ast;
         let mut openings: Vec<_> = ast.redecls_of(namespace).collect();
-        let mut first = None;
+        let mut witnesses = Vec::new();
         // Follow lexical members. A unit in a nested opening also keeps
         // the outer namespace open, while an out-of-line declaration does not.
         while let Some(opening) = openings.pop() {
@@ -264,19 +251,45 @@ impl Reader<'_, '_, '_, '_, '_> {
                 if matches!(ast.templ_link(d).get(), Some((TemplLinkKind::Pattern, _))) {
                     continue;
                 }
-                let at = node.loc();
-                if at.is_valid()
-                    && first.is_none_or(|(earliest, _)| before(self.sm, at, earliest))
-                    && let Some(key) = self.named_unit(d)
-                {
-                    first = Some((at, key));
+                if let Some(key) = self.named_unit(d) {
+                    witnesses.push(Witness::new(node.loc(), key));
                 }
             }
         }
-        first
+        witnesses
     }
 }
 
-fn before(sm: &SourceManager, a: Loc, b: Loc) -> bool {
-    sm.same_entry_distance(a, b).is_some_and(|distance| distance != 0) || is_before_in_tu(sm, a, b)
+#[cfg(test)]
+mod tests {
+    use slip_kiln::kiln::ast::written_refs::{RangeFault, RefQualifier};
+    use slip_kiln::kiln::source::Span;
+
+    use super::*;
+
+    #[test]
+    fn wp333_faulty_written_range_without_an_inexact_flag_is_incomplete() {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("name.h", "int name;\n".into()).unwrap();
+        let at = sm.loc(file, 4);
+        let mut row = WrittenRef {
+            role: RefRole::Expr,
+            range: Span::new(at, at),
+            entity: None,
+            found: None,
+            enclosing: None,
+            qualifier: RefQualifier::NONE,
+            flags: 0,
+            extra_flags: 0,
+            how: RefLookup::Unqualified,
+        };
+        assert_eq!(range_fault(&sm, row.range), Some(RangeFault::Empty));
+        assert!(incomplete_range(&sm, &row));
+
+        row.range = Span::new(at, at.with_offset(4));
+        assert_eq!(range_fault(&sm, row.range), None);
+        assert!(!incomplete_range(&sm, &row));
+        row.flags = REF_INEXACT;
+        assert!(incomplete_range(&sm, &row));
+    }
 }

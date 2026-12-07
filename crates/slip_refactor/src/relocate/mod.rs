@@ -24,6 +24,7 @@ mod survey_directives;
 mod survey_names;
 mod survey_owned_refs;
 mod survey_pp;
+mod witness_order;
 mod wrap;
 
 pub use blocks::{
