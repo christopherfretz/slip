@@ -2,8 +2,11 @@ use std::collections::BTreeSet;
 
 use slip_kiln::ParseOptions;
 use slip_kiln::Unit;
+use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
-use slip_kiln::kiln::ast::written_refs::{REF_INEXACT, RefRole, range_fault};
+use slip_kiln::kiln::ast::written_refs::{
+    REF_INEXACT, RefRole, SubstKind, SubstOutcome, range_fault,
+};
 use slip_kiln::kiln::source::ExpansionKind;
 use slip_model::Digest;
 use slip_model::migrate::{
@@ -244,9 +247,45 @@ fn wp331_owned_refs_uses_local_unit_ids_and_counts_kind_29_bytes() {
 
 #[test]
 fn wp331_owned_refs_marks_a_spec_miss_without_a_named_unit() {
-    // The rejected template deduction produces Kiln's old spec miss.
     let survey = SurveyFixture::build(
         "owned-refs-spec-miss",
+        &[
+            (
+                "api.h",
+                "#define M(T) typename T::X\nstruct A { using X = int; };\n\
+                 template <class T> int f(M(T) *, M(T) *) { return 0; }\n",
+            ),
+            ("main.cpp", "#include \"api.h\"\nint u = f<A>(nullptr, nullptr);\n"),
+        ],
+        &[("main.cpp", &[])],
+        false,
+    );
+    super::check_clang_syntax(survey.tree.root(), "main.cpp", &[]);
+    read_kiln(&survey, |unit| {
+        let ast = unit.ast();
+        let sm = unit.sm();
+        let misses = ast.written_refs.spec_misses();
+        assert_eq!(misses.len(), 2);
+        for kind in [DeclKind::FunctionTemplate, DeclKind::Function] {
+            let miss = misses.iter().find(|miss| ast.decls.get(miss.spec).kind() == kind).unwrap();
+            let spelling = sm.line_col(sm.spelling_loc(miss.at)).unwrap();
+            let expansion = sm.line_col(sm.expansion_loc(miss.at)).unwrap();
+            assert!(sm.file_name(spelling.file).ends_with("/api.h"));
+            assert_eq!(spelling.file, expansion.file);
+            assert_eq!((spelling.line, spelling.col), (1, 26));
+            assert_eq!((expansion.line, expansion.col), (3, 26));
+        }
+    });
+    assert_eq!(owned_refs(&survey, 0, "api.h"), OwnedRefsFact { incomplete: true, units: vec![] });
+    assert_eq!(survey.row_payload(0, "main.cpp", FACT_KIND_OWNED_REFS), None);
+}
+
+#[test]
+fn wp336_owned_refs_complete_failed_deduction_has_no_spec_miss() {
+    // Kiln WP-4670 PR4 accounts for this reached lookup with a Failed
+    // Deduction key. It used to publish a raw SpecMiss at the member name.
+    let survey = SurveyFixture::build(
+        "owned-refs-deduction-key",
         &[
             ("api.h", "template<class T> auto size(T t) -> decltype(t.size());\nint size(...);\n"),
             ("main.cpp", "#include \"api.h\"\nint run() { return size(1); }\n"),
@@ -254,14 +293,31 @@ fn wp331_owned_refs_marks_a_spec_miss_without_a_named_unit() {
         &[("main.cpp", &[])],
         false,
     );
-    let affected: Vec<_> = ["api.h", "main.cpp"]
-        .into_iter()
-        .filter_map(|file| {
-            let payload = survey.row_payload(0, file, FACT_KIND_OWNED_REFS)?;
-            Some((file, OwnedRefsFact::from_bytes(&payload).unwrap()))
-        })
-        .collect();
-    assert_eq!(affected, [("api.h", OwnedRefsFact { incomplete: true, units: vec![] })]);
+    super::check_clang_syntax(survey.tree.root(), "main.cpp", &[]);
+    read_kiln(&survey, |unit| {
+        let ast = unit.ast();
+        let refs = &ast.written_refs;
+        assert!(refs.spec_misses().is_empty());
+        let keys: Vec<_> = refs.subst_keys().collect();
+        let [(id, key)] = keys.as_slice() else { panic!("expected one Deduction key: {keys:?}") };
+        assert_eq!(key.kind, SubstKind::Deduction);
+        assert_eq!(key.outcome, SubstOutcome::Failed);
+        assert_eq!(ast.decls.get(key.template).kind(), DeclKind::FunctionTemplate);
+        assert_eq!(key.unaccounted(), Some(0));
+        assert_eq!(refs.subst_misses(*id), 0);
+        assert_eq!(refs.subst_rows(*id).len(), 1);
+        let fail = refs.subst_fail(*id).expect("recorded deduction failure");
+        assert_eq!(fail.reason.spelling(), "sema_member_reference_struct_union");
+        let entry = refs.get(fail.entry.expect("failed member lookup"));
+        assert_eq!(entry.role, RefRole::Member);
+        let sm = unit.sm();
+        let at = sm.line_col(entry.range.lo).unwrap();
+        assert!(sm.file_name(at.file).ends_with("/api.h"));
+        assert_eq!((at.line, at.col), (1, 48));
+    });
+    for file in ["api.h", "main.cpp"] {
+        assert_eq!(survey.row_payload(0, file, FACT_KIND_OWNED_REFS), None);
+    }
 }
 
 #[test]

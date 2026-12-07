@@ -69,6 +69,146 @@ impl Walk<'_> {
         }
     }
 
+    /// A conversion-function-id is resolved by its canonical type, but
+    /// substitution also reads the structure Kiln preserves as written
+    /// (WP-4704). In particular, alias arguments must survive even when the
+    /// alias's result is independent of them.
+    pub(crate) fn write_conversion_written_type(&mut self, s: &mut Stream, q: QualType) {
+        if !self.enter() {
+            s.indeterminate(TOO_DEEP);
+            return;
+        }
+        let quals = Quals::from_bits(q.quals_bits());
+        s.flags(
+            FlagWord::new().bit(quals.is_const()).bit(quals.is_volatile()).bit(quals.is_restrict()),
+        );
+        let types = &self.ast.types;
+        match types.view(q.ty()) {
+            TypeView::Pointer(target) => {
+                s.tag(type_view::POINTER);
+                self.write_conversion_written_type(s, target);
+            }
+            TypeView::LValueRef(target) => {
+                s.tag(type_view::L_VALUE_REF);
+                self.write_conversion_written_type(s, target);
+            }
+            TypeView::RValueRef(target) => {
+                s.tag(type_view::R_VALUE_REF);
+                self.write_conversion_written_type(s, target);
+            }
+            TypeView::Elaborated { nns, named, .. } => {
+                s.tag(type_view::ELABORATED);
+                self.write_conversion_nns(s, nns);
+                self.write_conversion_written_type(s, named);
+            }
+            TypeView::TemplateSpecialization { name, args, underlying: _, alias } => {
+                s.tag(type_view::TEMPLATE_SPECIALIZATION).bool(alias);
+                self.write_template_name(s, name);
+                self.write_conversion_args(s, args);
+            }
+            TypeView::DependentTemplateSpecialization { keyword, nns, name, args } => {
+                s.tag(type_view::DEPENDENT_TEMPLATE_SPECIALIZATION).tag(tag_keyword::row(&keyword));
+                self.write_conversion_nns(s, Some(nns));
+                self.write_sym(s, name);
+                self.write_conversion_args(s, args);
+            }
+            TypeView::DependentName { keyword, nns, name } => {
+                s.tag(type_view::DEPENDENT_NAME).tag(tag_keyword::row(&keyword));
+                self.write_conversion_nns(s, Some(nns));
+                self.write_sym(s, name);
+            }
+            TypeView::Typedef { decl, underlying } => {
+                s.tag(type_view::TYPEDEF);
+                self.write_ref(s, decl);
+                self.write_conversion_written_type(s, underlying);
+            }
+            TypeView::Using { shadow, underlying } => {
+                s.tag(type_view::USING);
+                self.write_ref(s, self.ast.strip_shadow(shadow));
+                self.write_conversion_written_type(s, underlying);
+            }
+            TypeView::Builtin(_)
+            | TypeView::Record(_)
+            | TypeView::Enum(_)
+            | TypeView::CanonTemplateTypeParm { .. }
+            | TypeView::TemplateTypeParm(_) => {
+                s.uv(0);
+                self.write_type(s, q);
+            }
+            _ => {
+                s.uv(0);
+                self.write_type(s, q);
+                s.indeterminate(Cause::Unaccounted("spelling/conversion-name"));
+            }
+        }
+        self.leave();
+    }
+
+    fn write_conversion_args(&mut self, s: &mut Stream, args: ArgListId) {
+        if !self.enter() {
+            s.indeterminate(TOO_DEEP);
+            return;
+        }
+        let args = self.ast.types.args(args);
+        s.count(args.len());
+        for arg in args {
+            match arg.view() {
+                ArgView::Type(q) => {
+                    s.tag(arg_view::TYPE);
+                    self.write_conversion_written_type(s, q);
+                }
+                ArgView::Value { ty, value } => {
+                    s.tag(arg_view::VALUE);
+                    self.write_conversion_written_type(s, ty);
+                    crate::value::value(self, s, value);
+                }
+                ArgView::Pack(pack) => {
+                    s.tag(arg_view::PACK);
+                    self.write_conversion_args(s, pack);
+                }
+                other => {
+                    let left_out = self.left_out;
+                    self.write_arg(s, other);
+                    if self.left_out != left_out {
+                        s.indeterminate(Cause::Unaccounted("spelling/conversion-name"));
+                    }
+                }
+            }
+        }
+        self.leave();
+    }
+
+    fn write_conversion_nns(&mut self, s: &mut Stream, qualifier: Option<NnsId>) {
+        if !self.enter() {
+            s.indeterminate(TOO_DEEP);
+            return;
+        }
+        // Global and namespace qualification is already represented by the
+        // bound name. Only a type or a dependent qualifier brings operands
+        // of its own to substitution.
+        let view = qualifier.map(|id| self.ast.types.nns_view(id));
+        match view {
+            Some(Nns::Type { prefix, ty, .. }) => {
+                s.opt(true).tag(nns::TYPE);
+                self.write_conversion_written_type(s, ty);
+                self.write_conversion_nns(s, prefix);
+            }
+            Some(Nns::Identifier { prefix, name }) => {
+                s.opt(true).tag(nns::IDENTIFIER);
+                self.write_sym(s, name);
+                self.write_conversion_nns(s, prefix);
+            }
+            Some(Nns::Splice(_)) => {
+                s.opt(true).tag(nns::SPLICE);
+                s.indeterminate(Cause::Unaccounted("spelling/conversion-name"));
+            }
+            None | Some(Nns::Global | Nns::Namespace { .. } | Nns::NamespaceAlias { .. }) => {
+                s.opt(false);
+            }
+        }
+        self.leave();
+    }
+
     /// `type?`.
     pub(crate) fn write_type_opt(&mut self, s: &mut Stream, q: Option<QualType>) {
         s.opt(q.is_some());

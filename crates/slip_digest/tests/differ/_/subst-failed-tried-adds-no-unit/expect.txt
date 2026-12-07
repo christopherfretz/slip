@@ -1,5 +1,5 @@
-# Kiln WP-4530 records the attempted lookup on the existing template.
+# Kiln WP-4670 PR4 keys the discarded deduction. Slip refuses the unread key.
 exact derived
 added u()
-indeterminate-b template <class> decltype(t.size()) g(type-parameter-0-0)::<operands> (unsupported kiln/spec-row-miss)
-derived-changed template <class> decltype(t.size()) g(type-parameter-0-0)::<operands>
+indeterminate-b <substitution kind deduction> (unaccounted substitution/kind)
+derived-added <substitution kind deduction>

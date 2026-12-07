@@ -478,7 +478,8 @@ fn process_row(
         }
         RouteState::Complete => {
             if row.routes.is_empty() {
-                // Complete, empty route set: member function or built-in (Kiln C1).
+                // Member, builtin, or a complete lookup miss (Kiln WP-4730).
+                // An empty complete set has no route to constrain.
                 return Ok(());
             }
             row.routes

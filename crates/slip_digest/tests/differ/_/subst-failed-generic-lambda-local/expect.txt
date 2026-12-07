@@ -1,4 +1,5 @@
 # `make_l()` is unchanged; only `u()` changes.
 changed u()
-# Kiln WP-4530 records lookup reached during the discarded deduction.
-indeterminate-a make_l()::<operands> (unsupported kiln/spec-row-miss)
+# Kiln WP-4670 PR4 keys the discarded deduction. Slip refuses the unread key.
+indeterminate-a <substitution kind deduction> (unaccounted substitution/kind)
+derived-removed <substitution kind deduction>

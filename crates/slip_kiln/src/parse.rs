@@ -1228,10 +1228,10 @@ mod tests {
         assert!(e.starts_with("cannot read "), "{e}");
     }
 
-    // WP-4702 carries prototype parameter text owners in the snapshot.
+    // Kiln WP-4704 records the written conversion type in snapshots.
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-265");
+        let base = test_dir("pch-267");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1250,14 +1250,14 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &265u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0xaace_b1ec_becc_7f3du64.to_le_bytes());
+        assert_eq!(&header[..4], &267u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0xb462_b793_d149_0f9eu64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
 
     // spec/model.md §8.4 (WP-173 item 4): a module declaration image at the
-    // previous pin's format version is refused, and the current format imports.
+    // preceding incompatible format is refused, and the current format imports.
     #[test]
     fn wp173_old_module_image_version_is_refused() {
         use std::io;
@@ -1300,7 +1300,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &170u32.to_le_bytes(), "expected current image format 170");
+        assert_eq!(&img.bytes[..4], &175u32.to_le_bytes(), "expected current image format 175");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1309,13 +1309,13 @@ mod tests {
             super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
         };
 
-        // WP-4702 carries prototype parameter text owners.
+        // Kiln WP-4704 carries the written conversion type in native BMI images.
         let good = parse_with_pcm(&pcm);
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // Kiln WP-4668 (`4b77266ca`) used format 169.
-        img.bytes[..4].copy_from_slice(&169u32.to_le_bytes());
+        // WP-4696 and WP-4712 used image format 174 before WP-4704.
+        img.bytes[..4].copy_from_slice(&174u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);

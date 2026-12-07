@@ -1266,12 +1266,12 @@ fn wp334_no_edit_without_freezing_keeps_the_reducer_verdict() {
 }
 
 #[test]
-fn wp4721_qualified_destructor_companion_refuses_only_its_observer() {
+fn wp4721_qualified_destructor_companion_shares_the_primary_spelling() {
     let root = test_root("wp4721-destructor-companion");
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
-    // WP-4668 supplies two successors for the same qualifier. When Kiln
-    // WP-4721 supplies their link, this observer should map and be edited.
+    // WP-4721 identifies the Type companion of the primary destructor row.
+    // Only the primary row owns the common qualifier's spelling.
     let destructor = src.join("destructor.cpp");
     fs::write(
         &destructor,
@@ -1290,38 +1290,26 @@ fn wp4721_qualified_destructor_companion_refuses_only_its_observer() {
 
     let summary = run_migrate(&root, &src, &["destructor.cpp", "healthy.cpp"], None, None);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
-    let [initial, round] = rounds_of(&summary) else { panic!("expected two map rounds") };
-    assert_eq!(get_u64(initial, "planned"), Some(1));
-    assert_eq!(get_u64(initial, "unparsed"), Some(1));
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"));
+    let [round] = rounds_of(&summary) else { panic!("expected one map round") };
+    assert_eq!(get_u64(round, "planned"), Some(2));
+    assert_eq!(get_u64(round, "unparsed"), Some(0));
+    assert_eq!(get_u64(round, "pins_added"), Some(0));
     assert_eq!(get_str(round, "edit_set_state"), Some("accepted"));
 
-    let failed = unit(&summary, "/destructor.cpp");
-    assert_eq!(get_str(failed, "round0_status"), Some("ok"));
-    assert_eq!(get_field(failed, "frozen"), Some(&Value::Bool(true)));
-    assert_eq!(get_u64(failed, "frozen_round"), Some(2));
-    assert_eq!(get_field(failed, "edited"), Some(&Value::Bool(false)));
-    assert_eq!(strs(failed, "refusal_reasons"), ["map_failed"]);
-    let Some(Value::Array(evidence)) = get_field(failed, "round_evidence") else {
-        panic!("missing map evidence")
-    };
-    let [first, _] = evidence.as_slice() else { panic!("expected two map records") };
-    let message = get_str(first, "map_failure").expect("missing destructor mapping failure");
-    assert!(message.starts_with("unclassified row (RQ-2): the qualifier chain forks"), "{message}");
-    assert!(message.ends_with("; RQ-14)"), "{message}");
-
-    let mapped = unit(&summary, "/healthy.cpp");
-    assert_eq!(get_field(mapped, "final_map_failed"), Some(&Value::Bool(false)));
-    assert_eq!(get_field(mapped, "edited"), Some(&Value::Bool(true)));
-    assert_eq!(strs(&summary, "changed_files"), [healthy.to_str().unwrap()]);
-    assert_eq!(
-        clang_runs_fixture(&healthy, &root.join("healthy"), Some(&root.join("vfs.json"))),
-        0
-    );
+    for (name, file) in [("/destructor.cpp", destructor), ("/healthy.cpp", healthy)] {
+        let mapped = unit(&summary, name);
+        assert_eq!(get_field(mapped, "final_map_failed"), Some(&Value::Bool(false)));
+        assert_eq!(get_field(mapped, "edited"), Some(&Value::Bool(true)));
+        assert!(strs(mapped, "final_refusal_reasons").is_empty());
+        let binary = root.join(file.file_stem().unwrap()).with_extension("post");
+        assert_eq!(clang_runs_fixture(&file, &binary, Some(&root.join("vfs.json"))), 0);
+    }
+    assert_eq!(strs(&summary, "changed_files").len(), 2);
 }
 
 #[test]
-fn wp4721_unqualified_destructor_companion_pins_its_holder() {
+fn wp4721_unqualified_destructor_companion_does_not_pin_its_holder() {
     const SOURCE: &str = "namespace legacy {
 struct StringRef {};
 }
@@ -1347,30 +1335,153 @@ struct Value {
     assert!(clang.status.success(), "{}", String::from_utf8_lossy(&clang.stderr));
 
     let summary = run_migrate(&root, &src, &["value.cpp"], Some("stay legacy::StringRef\n"), None);
-    let [first, last] = rounds_of(&summary) else { panic!("expected a pin and replan") };
-    assert_eq!(get_str(first, "stop_reason"), Some("continue"));
-    assert_eq!(get_u64(first, "movers"), Some(1));
-    assert_eq!(get_u64(first, "pins_added"), Some(1));
-    assert_eq!(site_fields(first), site_fields_of(&[("spell_rejected", 1)], &[], 0, [1, 0, 0]));
-    let lo = SOURCE.find("~StringRef").unwrap();
-    let hi = lo + "~StringRef".len();
-    let pins = fs::read_to_string(root.join("store/pins-explain.1")).unwrap();
-    let site = format!(
-        "site\tsite_refused\tspell_rejected\t{}\t{lo}\t{hi}\tlegacy::json::Value\tpins=1\tobs=1\tmacro=false",
-        file.display()
-    );
-    assert!(pins.lines().any(|line| line == site), "{pins}");
+    let [round] = rounds_of(&summary) else { panic!("expected one map round") };
+    assert_eq!(get_str(round, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(round, "movers"), Some(1));
+    assert_eq!(get_u64(round, "stayers"), Some(1));
+    assert_eq!(get_u64(round, "pins_added"), Some(0));
+    assert_eq!(site_fields(round), site_fields_of(&[], &[], 0, [0, 0, 0]));
+    let mapped = unit(&summary, "/value.cpp");
+    assert_eq!(get_field(mapped, "final_map_failed"), Some(&Value::Bool(false)));
+    assert_eq!(get_field(mapped, "edited"), Some(&Value::Bool(true)));
+    assert_eq!(strs(&summary, "changed_files"), [file.to_str().unwrap()]);
+    let clang = oracle::oracle()
+        .compile()
+        .args(["-std=c++20", "-fsyntax-only", "-ivfsoverlay"])
+        .arg(root.join("vfs.json"))
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(clang.status.success(), "{}", String::from_utf8_lossy(&clang.stderr));
+}
 
-    // WP-4721 should let Value move without writing the Type companion on
-    // its own. At this pin both units stay, and the reducer can finish.
-    assert_eq!(get_str(last, "stop_reason"), Some("refusal_free"));
-    assert_eq!(get_u64(last, "movers"), Some(0));
-    assert_eq!(get_u64(last, "stayers"), Some(2));
+fn wp336_destructor_alias_case(name: &str, source: &str, policy: &str, expect_pin: bool) {
+    let root = test_root(name);
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    let file = src.join("value.cpp");
+    fs::write(&file, source).unwrap();
+    let pre = oracle::oracle()
+        .compile()
+        .args(["-std=c++20", "-fsyntax-only"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(pre.status.success(), "pre: {}", String::from_utf8_lossy(&pre.stderr));
+    let summary = run_migrate(&root, &src, &["value.cpp"], Some(policy), None);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let rounds = rounds_of(&summary);
+    assert!(rounds.iter().all(|round| get_u64(round, "unparsed") == Some(0)));
     assert_eq!(
-        get_field(unit(&summary, "/value.cpp"), "final_map_failed"),
-        Some(&Value::Bool(false))
+        rounds.iter().any(|round| get_u64(round, "pins_added").unwrap_or(0) > 0),
+        expect_pin,
+        "{summary:?}"
     );
-    assert!(strs(&summary, "changed_files").is_empty());
+    let mapped = unit(&summary, "/value.cpp");
+    assert_eq!(get_field(mapped, "final_map_failed"), Some(&Value::Bool(false)));
+    if expect_pin {
+        assert!(
+            strs(mapped, "refusal_reasons").iter().any(|reason| reason == "spell_rejected"),
+            "{summary:?}"
+        );
+    }
+    let vfs = root.join("vfs.json");
+    let mut clang = oracle::oracle().compile();
+    clang.args(["-std=c++20", "-fsyntax-only"]);
+    if vfs.exists() {
+        clang.arg("-ivfsoverlay").arg(&vfs);
+    }
+    let post = clang.arg(&file).output().unwrap();
+    assert!(
+        post.status.success(),
+        "the migrated image must compile: {}",
+        String::from_utf8_lossy(&post.stderr)
+    );
+}
+
+/// The destructor name `~Alias` is a typedef in the moved namespace; only the
+/// companion Type row names it. The staying holder must keep finding it.
+#[test]
+fn wp336_destructor_alias_typedef_moves_away_from_staying_holder() {
+    wp336_destructor_alias_case(
+        "wp336-dtor-typedef-stay-holder",
+        "namespace legacy { struct Impl { ~Impl() {} }; using Alias = Impl; }\n\
+         namespace legacy { struct Holder { void destroy(Impl* p) { p->~Alias(); } }; }\n",
+        "stay legacy::Holder\n",
+        true,
+    );
+}
+
+/// As above with the typedef staying and the holder moving.
+#[test]
+fn wp336_destructor_alias_typedef_stays_holder_moves() {
+    wp336_destructor_alias_case(
+        "wp336-dtor-typedef-stay-alias",
+        "namespace legacy { struct Impl { ~Impl() {} }; using Alias = Impl; }\n\
+         namespace legacy { void destroy(Impl* p) { p->~Alias(); } }\n",
+        "stay legacy::Alias\n",
+        true,
+    );
+}
+
+/// The qualified form: the companion `~Alias` after a shared qualifier.
+#[test]
+fn wp336_destructor_alias_qualified_typedef_stays_holder_moves() {
+    wp336_destructor_alias_case(
+        "wp336-dtor-qualified-typedef",
+        "namespace legacy { struct Impl { ~Impl() {} }; using Alias = Impl; }\n\
+         namespace legacy { void destroy(Impl* p) { p->Impl::~Alias(); } }\n",
+        "stay legacy::Alias\n",
+        true,
+    );
+}
+
+#[test]
+fn wp336_destructor_alias_preserves_a_template_alias() {
+    wp336_destructor_alias_case(
+        "wp336-dtor-alias-template",
+        "namespace legacy { template<class T> struct Impl { ~Impl() {} }; \
+         template<class T> using Alias = Impl<T>; }\n\
+         namespace legacy { void destroy(Impl<int>* p) { p->~Alias<int>(); } }\n",
+        "stay legacy::Alias\n",
+        true,
+    );
+}
+
+#[test]
+fn wp336_destructor_alias_preserves_the_found_using_shadow() {
+    wp336_destructor_alias_case(
+        "wp336-dtor-using-shadow",
+        "namespace external { struct Impl { ~Impl() {} }; typedef Impl Alias; }\n\
+         namespace legacy { using external::Alias; }\n\
+         namespace legacy { void destroy(external::Impl* p) { p->~Alias(); } }\n",
+        "stay legacy::destroy\n",
+        true,
+    );
+}
+
+#[test]
+fn wp336_destructor_alias_and_class_share_the_nested_qualifier() {
+    const SOURCE: &str = "namespace legacy::detail { struct Impl { ~Impl() {} }; typedef Impl Alias; }\n\
+         namespace legacy { void destroy(detail::Impl* p) { p->detail::Impl::~Alias(); } }\n";
+    wp336_destructor_alias_case(
+        "wp336-dtor-nested-prefix",
+        SOURCE,
+        "stay legacy::detail::Alias\n",
+        true,
+    );
+    wp336_destructor_alias_case("wp336-dtor-nested-prefix-moves", SOURCE, "", false);
+}
+
+#[test]
+fn wp336_destructor_alias_in_the_object_class_needs_no_separate_placement() {
+    wp336_destructor_alias_case(
+        "wp336-dtor-member-alias",
+        "namespace legacy { struct Impl { ~Impl() {} using Alias = Impl; }; }\n\
+         namespace legacy { void destroy(Impl* p) { p->Impl::~Alias(); } }\n",
+        "stay legacy::Impl\n",
+        false,
+    );
 }
 
 #[test]

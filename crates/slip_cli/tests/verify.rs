@@ -33,6 +33,8 @@ mod wp313_nttp_type;
 mod wp315_member_qualifier;
 #[path = "verify/wp327_namespace_operands.rs"]
 mod wp327_namespace_operands;
+#[path = "verify/wp336_conversion_name.rs"]
+mod wp336_conversion_name;
 
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
@@ -3309,65 +3311,10 @@ fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
     assert!(!refused, "<ranges> refused by row 80: {}", out.stdout);
 }
 
-/// GCC 14 `<type_traits>` defaults keyed by WP-4651. WP-4636 counts
-/// the evaluations of dependent member values in those accounts.
-const TYPE_TRAITS_INCOMPLETE_DEFAULTS: [&str; 29] = [
-    "2 of std::__make_signed_selector for <unsigned char>",
-    "2 of std::__make_signed_selector for <unsigned int>",
-    "2 of std::__make_signed_selector for <unsigned short>",
-    "2 of std::__make_unsigned_selector for <char16_t>",
-    "2 of std::__make_unsigned_selector for <char32_t>",
-    "2 of std::__make_unsigned_selector for <char8_t>",
-    "2 of std::__make_unsigned_selector for <wchar_t>",
-    "3 of std::__is_invocable_impl for <std::__invoke_result<type-parameter-0-0, type-parameter-0-1...>, void>",
-    "3 of std::__make_unsigned_selector_base::__select for <1, std::__make_unsigned_selector_base::_List<unsigned char, unsigned short, unsigned int, unsigned long, unsigned long long>>",
-    "3 of std::__make_unsigned_selector_base::__select for <2, std::__make_unsigned_selector_base::_List<unsigned char, unsigned short, unsigned int, unsigned long, unsigned long long>>",
-    "3 of std::__make_unsigned_selector_base::__select for <2, std::__make_unsigned_selector_base::_List<unsigned short, unsigned int, unsigned long, unsigned long long>>",
-    "3 of std::__make_unsigned_selector_base::__select for <4, std::__make_unsigned_selector_base::_List<unsigned char, unsigned short, unsigned int, unsigned long, unsigned long long>>",
-    "3 of std::__make_unsigned_selector_base::__select for <4, std::__make_unsigned_selector_base::_List<unsigned int, unsigned long, unsigned long long>>",
-    "3 of std::__make_unsigned_selector_base::__select for <4, std::__make_unsigned_selector_base::_List<unsigned short, unsigned int, unsigned long, unsigned long long>>",
-    "3 of std::__make_unsigned_selector_base::__select for <sizeof(_Tp), std::__make_unsigned_selector_base::_List<unsigned char, unsigned short, unsigned int, unsigned long, unsigned long long>>",
-    "3 of std::__match_cv_qualifiers for <char16_t, unsigned short>",
-    "3 of std::__match_cv_qualifiers for <char32_t, unsigned int>",
-    "3 of std::__match_cv_qualifiers for <char8_t, unsigned char>",
-    "3 of std::__match_cv_qualifiers for <unsigned char, signed char>",
-    "3 of std::__match_cv_qualifiers for <unsigned int, int>",
-    "3 of std::__match_cv_qualifiers for <unsigned short, short>",
-    "3 of std::__match_cv_qualifiers for <wchar_t, unsigned int>",
-    "4 of std::__match_cv_qualifiers for <char16_t, unsigned short, false>",
-    "4 of std::__match_cv_qualifiers for <char32_t, unsigned int, false>",
-    "4 of std::__match_cv_qualifiers for <char8_t, unsigned char, false>",
-    "4 of std::__match_cv_qualifiers for <unsigned char, signed char, false>",
-    "4 of std::__match_cv_qualifiers for <unsigned int, int, false>",
-    "4 of std::__match_cv_qualifiers for <unsigned short, short, false>",
-    "4 of std::__match_cv_qualifiers for <wchar_t, unsigned int, false>",
-];
-
-fn assert_incomplete_type_traits_defaults(report: &Value) {
-    let mut actual = Vec::new();
-    for group in get(report, "findings.groups").as_array().unwrap() {
-        if str_at(group, "kind") != "derived_indeterminate" {
-            continue;
-        }
-        let name = str_at(group, "name");
-        assert_eq!(str_at(group, "pre"), str_at(group, "post"), "{name}");
-        for side in ["pre", "post"] {
-            assert_eq!(
-                str_at(group, &format!("where.{side}.what")),
-                "unaccounted substitution/unaccounted",
-                "{name}: {side}",
-            );
-        }
-        actual.push(name.strip_prefix("bindings in default argument ").expect(name));
-    }
-    actual.sort_unstable();
-    assert_eq!(actual, TYPE_TRAITS_INCOMPLETE_DEFAULTS);
-}
-
-/// WP-220 re-check d (N1): only incomplete `DefaultArg` units are findings
-/// when the program leaves `aligned_storage_t` unused.
+/// WP-220 re-check d (N1): WP-4696 and WP-4712 complete the 29
+/// libstdc++ `DefaultArg` accounts. This move now verifies.
 #[test]
-fn wp231_type_traits_repro_names_incomplete_default_arguments() {
+fn wp231_type_traits_repro_verifies_complete_default_arguments() {
     let f = Fixture::new("wp231-type-traits");
     f.write(
         "s/a.cpp",
@@ -3403,11 +3350,10 @@ fn wp231_type_traits_repro_names_incomplete_default_arguments() {
     let mut args = img.clone();
     args.extend(["--declared", "d.decl", "--locate", "64"]);
     let (out, rep) = f.verify_report(&plan, &args);
-    assert_verdict(&out, &rep, "not_verified");
-    assert_eq!(states(&rep), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
-    assert_eq!(u64_at(&rep, "observers.indeterminate_only"), 1, "{out:?}");
-    assert_eq!(u64_at(&rep, "findings.total"), 29, "{out:?}");
-    assert_incomplete_type_traits_defaults(&rep);
+    assert_verdict(&out, &rep, "verified");
+    assert_eq!(states(&rep), [1, 0, 0, 0, 0, 0, 0], "{out:?}");
+    assert_eq!(u64_at(&rep, "findings.total"), 0, "{out:?}");
+    assert!(groups(&rep).is_empty(), "{out:?}");
 }
 
 /// WP-231: an unused alias template with a dependent default argument verifies
@@ -4260,9 +4206,9 @@ fn wp261_libstdcxx_relocate_std_initializer_list() {
     assert!(groups(&report).is_empty(), "{out:?}");
 }
 
-/// WP-261 r2 (design s-r2): the same with `<compare>`. The three
-/// `spelling/using-enum` indeterminates and incomplete `DefaultArg` units
-/// are the complete set of findings.
+/// WP-261 r2 (design s-r2): the same with `<compare>`. After WP-4696
+/// and WP-4712 complete the 29 `DefaultArg` accounts, the three
+/// `spelling/using-enum` indeterminates are the remaining findings.
 #[test]
 fn wp261_libstdcxx_relocate_std_compare() {
     let pre = "#include <compare>\nnamespace std { int mine(); }\nusing namespace std;\n\
@@ -4279,24 +4225,13 @@ fn wp261_libstdcxx_relocate_std_compare() {
     assert_verdict(&out, &report, "not_verified");
     assert_eq!(states(&report), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
     assert_eq!(u64_at(&report, "observers.indeterminate_only"), 1, "{out:?}");
-    assert_eq!(u64_at(&report, "findings.total"), 32, "{out:?}");
-    assert_incomplete_type_traits_defaults(&report);
+    assert_eq!(u64_at(&report, "findings.total"), 3, "{out:?}");
     for group in get(&report, "findings.groups").as_array().unwrap() {
-        if str_at(group, "kind") == "indeterminate" {
-            assert_eq!(
-                str_at(group, "where.pre.what"),
-                "unaccounted spelling/using-enum",
-                "{out:?}"
-            );
-            assert_eq!(
-                str_at(group, "where.post.what"),
-                "unaccounted spelling/using-enum",
-                "{out:?}"
-            );
-        }
+        assert_eq!(str_at(group, "kind"), "indeterminate", "{out:?}");
+        assert_eq!(str_at(group, "where.pre.what"), "unaccounted spelling/using-enum", "{out:?}");
+        assert_eq!(str_at(group, "where.post.what"), "unaccounted spelling/using-enum", "{out:?}");
     }
     let mut got = groups(&report);
-    got.retain(|(kind, _)| kind == "indeterminate");
     got.sort();
     let want: Vec<(String, String)> = [
         (

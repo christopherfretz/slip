@@ -646,6 +646,9 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
             tag(s, k);
             nns_opt(w, s, NnsId::try_new(n.a()));
             crate::expr_dep::name_of(w, s, n.b());
+            if crate::expr_dep::is_conversion_name(w, n.b()) {
+                raise_unlisted(w);
+            }
             push_args(w, s, ast.templates.expr_targs.get(e).copied(), stack);
         }
         K::CXXDependentScopeMemberExpr => {
@@ -661,6 +664,9 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
             tag(s, k);
             s.flags(FlagWord::new().bit(base.is_some() && aux & 1 != 0).bit(spelled.is_some()));
             crate::expr_dep::name_of(w, s, n.b());
+            if crate::expr_dep::is_conversion_name(w, n.b()) {
+                raise_unlisted(w);
+            }
             nns_opt(w, s, if spelled.is_some() { None } else { nns });
             push_args(w, s, ast.templates.expr_targs.get(e).copied(), stack);
             if let Some(q) = spelled {
