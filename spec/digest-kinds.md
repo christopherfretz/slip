@@ -7903,7 +7903,8 @@ when the unit has written names no stream walked: each is `uv 9` and
 the reference to the entry's entity (§4.1), in the parent's state; no
 role, spelling or location. `<order>`'s operand unit holds the entries
 the translation unit holds (trigger T1), and those of a declaration no
-unit holds (a parameter of a function type).
+unit holds. A function-prototype parameter's entry follows Kiln's
+recorded text owner (digest §2.4).
 
 | Site | Holder in a written type | Written when |
 |---|---|---|
