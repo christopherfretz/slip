@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 
 use slip_exec::store::{Access, Store};
 use slip_model::json;
-use slip_model::migrate::{BasisRoot, BlockDisposition, FileBasisPart};
+use slip_model::migrate::{
+    BasisRoot, BlockDisposition, FACT_KIND_OWNED_REFS, FactBlob, FileBasisPart,
+};
 use slip_model::{Phase, Plan, Shard};
 use slip_reduce::survey::{CENSUS_JSON_FORMAT, SURVEY_JSON_FORMAT};
 
@@ -270,7 +272,7 @@ fn assert_round0_shard_counters(store_dir: &Path) -> (PathBuf, std::time::System
     let shard_mtime_1 = fs::metadata(&shard_path).unwrap().modified().unwrap();
     let shard_bytes_1 = store.read_shard(&plan_ids[0], Phase::Map, 0, &obs_id).unwrap().unwrap();
     let shard1 = Shard::from_bytes(&shard_bytes_1).unwrap();
-    assert!(shard1.facts.is_some());
+    let facts = shard1.facts.as_ref().expect("round-0 raw facts");
     assert_eq!(
         shard1.counters.iter().find(|c| c.name == "m4.s0.directive_table_passes").map(|c| c.value),
         Some(1),
@@ -280,6 +282,17 @@ fn assert_round0_shard_counters(store_dir: &Path) -> (PathBuf, std::time::System
     assert!(
         shard1.counters.iter().find(|c| c.name == "m4.s0.fact_bytes").is_some_and(|c| c.value > 0),
         "m4.s0.fact_bytes must be > 0"
+    );
+    let owned_refs_bytes = facts
+        .blobs
+        .iter()
+        .map(|id| FactBlob::from_bytes(&store.read_blob(id).unwrap().unwrap()).unwrap())
+        .filter_map(|blob| blob.row(FACT_KIND_OWNED_REFS).map(<[u8]>::len))
+        .sum::<usize>();
+    assert!(owned_refs_bytes > 0);
+    assert_eq!(
+        shard1.counters.iter().find(|c| c.name == "m4.survey.owned_refs_bytes").map(|c| c.value),
+        Some(u64::try_from(owned_refs_bytes).unwrap()),
     );
     (shard_path, shard_mtime_1)
 }
@@ -972,9 +985,7 @@ fn poison_facts(shard: &mut Shard, store: &Store) {
     let facts = shard.facts.as_mut().expect("shard facts");
     let mut blobs = Vec::with_capacity(facts.blobs.len());
     for id in &facts.blobs {
-        let mut blob =
-            slip_model::migrate::FactBlob::from_bytes(&fs::read(store.blob_path(id)).unwrap())
-                .unwrap();
+        let mut blob = FactBlob::from_bytes(&fs::read(store.blob_path(id)).unwrap()).unwrap();
         let mut changed = false;
         for row in &mut blob.rows {
             if row.kind == slip_model::migrate::FACT_KIND_OWNERSHIP {

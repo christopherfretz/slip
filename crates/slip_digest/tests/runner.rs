@@ -47,7 +47,7 @@ fn d_changed(n: &str) -> Expect {
 const G: &str = "g<int>()";
 
 // Kiln WP-4483 records both sides of the prospective destructor's constraint.
-// WP-4629 counts the dependent initializer of c<T> in each key's account.
+// Kiln WP-4712 accounts for the pure dependent initializer of c<T>.
 const DTOR_SATISFACTION: &str = "bindings in the satisfaction of X<int>::~X() requires c<T><int>";
 const DTOR_DERIVED_CHANGES: &[&str] = &[
     "X<int>::~X()",
@@ -226,19 +226,21 @@ fn wp047_derived_changed_as_before() {
 }
 
 #[test]
-fn wp313_prospective_destructor_satisfaction_refuses_both_sides() {
+fn wp313_prospective_destructor_satisfaction_compares_both_sides() {
     let (a, b) = sides("derived/changes");
     let mut lines = set(&[changed("c")]);
     lines.extend(DTOR_DERIVED_CHANGES.iter().map(|name| d_changed(name)));
     let cause = format!("{DTOR_SATISFACTION} (unaccounted substitution/unaccounted)");
-    let mut with_account = lines.clone();
-    with_account.insert(Expect::Indeterminate(cause.clone()));
+    let mut with_old_refusal = lines.clone();
+    with_old_refusal.insert(Expect::Indeterminate(cause.clone()));
     for exact in [false, true] {
+        assert!(ok(judge_differ(&lines, exact, &a, &b)).is_empty());
         assert_eq!(
-            err(judge_differ(&lines, exact, &a, &b)),
-            format!("side A: indeterminate {cause}\nside B: indeterminate {cause}")
+            err(judge_differ(&with_old_refusal, exact, &a, &b)),
+            format!(
+                "side A: `indeterminate {cause}` names no unit flagged\nside B: `indeterminate {cause}` names no unit flagged"
+            )
         );
-        assert!(ok(judge_differ(&with_account, exact, &a, &b)).is_empty());
     }
 }
 
