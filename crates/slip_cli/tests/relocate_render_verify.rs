@@ -202,6 +202,45 @@ fn wp326_resolved_class_argument_keeps_its_binding() {
     assert_eq!(wp326_verify("wp326-resolved-class-argument", pre, post), Outcome::Verified);
 }
 
+/// The `StringRef` shape from the LLVM replay. Kiln marks the call in the
+/// member-template pattern instantiation-dependent when it reads an unsigned
+/// parameter. The other argument is the same fixed class in both images.
+#[test]
+fn wp326_member_template_fixed_argument_pins_adl_refusal() {
+    let pre = "namespace legacy {
+        struct Small;
+        constexpr int f(const Small&, unsigned) { return 7; }
+        struct Small {
+            template<class T> constexpr int get(unsigned radix) const { return f(*this, radix); }
+        };
+    }
+    int main() { return legacy::Small{}.get<int>(0) == 7 ? 0 : 1; }\n";
+    let post = "namespace legacy { struct Small; }
+    namespace acme { constexpr int f(const legacy::Small&, unsigned) { return 7; } }
+    namespace legacy {
+        struct Small {
+            template<class T> constexpr int get(unsigned radix) const { return ::acme::f(*this, radix); }
+        };
+    }
+    int main() { return legacy::Small{}.get<int>(0) == 7 ? 0 : 1; }\n";
+    let outcome = wp326_verify("wp326-member-template-fixed-argument", pre, post);
+    assert_eq!(
+        rejected(outcome).lines,
+        sig(&[
+            "finding changed 1 template <class> int legacy::Small::get(unsigned int) const",
+            "observers mismatch=1",
+            "verdict not_verified",
+        ])
+        .lines
+    );
+    let literal_pre = pre.replace("*this, radix", "*this, 0u");
+    let literal_post = post.replace("*this, radix", "*this, 0u");
+    assert_eq!(
+        wp326_verify("wp326-member-template-fixed-literal", &literal_pre, &literal_post),
+        Outcome::Verified
+    );
+}
+
 /// The observer sees an uninstantiated class assertion. Its dependent
 /// argument can find a better overload later, as the independent client does.
 #[test]
