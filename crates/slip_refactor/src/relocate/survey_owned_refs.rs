@@ -106,7 +106,7 @@ pub(super) fn collect(
 
 /// An exact range stays in one Kiln location entry. Every token in
 /// that entry has the same expansion file and the same spelling file
-/// (SourceManager::same_entry_distance), so the first loc gives both.
+/// (`SourceManager::same_entry_distance`), so the first loc gives both.
 /// For a faulty crossing the caller also records the known end's files.
 fn owned_locations(sm: &SourceManager, files: &mut FileCache<'_>, at: Loc) -> [Option<FileId>; 2] {
     let owned = |files: &mut FileCache<'_>, loc| {
