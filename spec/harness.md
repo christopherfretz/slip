@@ -1916,19 +1916,23 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   `--max-rounds`, default `8`, so that a run reaches its fixed point): fold, the product `plan_unit` claim builder with
   `requalify::survey` attached, `verify_basis`, `reduce`, refusal-pin collection, and
   the next round (R-loop, WP-295; design 09 §11.3):
-  - a round with blocking refusals joins every pin set its refusals offer and
-    runs again;
+  - a round with new pins or newly failed maps joins both sets and runs again
+    within the round and pin limits;
   - it stops with `pin_none` when the round's refusals include a `pin none`
-    site and the round offers no pin that is not already in force;
-  - it stops with `stuck` when no refusal is `pin none` and no pin is new;
+    site and the round offers neither a new pin nor a new freeze;
+  - it stops with `stuck` when no refusal is `pin none` and there is neither
+    a new pin nor a new freeze;
   - it stops with `max_pins` when `--max-pins <n>` is given and the new pins
     would take the pins in force past `n`, and with `max_rounds` in round
     `--max-rounds`;
+  - the last round with a newly failed map stops `map_incomplete`;
   - a set with a blocking refusal is never applied.
 
   It writes each round's JSON record plus the final round's unified patch,
   clang VFS overlay JSON (in §6.5's shape), `DECL` container, and summary
   JSON. Each round records `pins_added`, `pins_total` (the pins in force),
+  `frozen_added` and `frozen_total` (after joining any new failures),
+  `s8_units` (S8-only stayers in the round's basis),
   `movers` and `stayers` (the owned units under `--from` its basis moves and
   keeps, the fold's `m4.fold.movers` and `m4.fold.stayers`) and
   `stay_seeds_by_rule` (the stay set's entries, each counted once under its
@@ -2087,22 +2091,30 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   `complete` or `partial` plan must never classify a clang rejection as
   `refused`.
 
-- **Failed planning.** A missing or failed round map prevents a
-  `refusal_free` stop. A round with unparsed maps stops with
-  `stop_reason: "map_incomplete"` when no blocking refusal calls for a pin.
+- **Failed planning.** A missing or failed map freezes its observer from the
+  next fold (S8). Each following round maps the frozen observer again and
+  retains its S8 constraints. A `refusal_free` stop with failed maps requires
+  every failed observer to have been frozen in that round's basis.
   Per-round `edit_set_state` reports reduce's verdict about the edit set.
   The summary's `plan_state` is `refused` if reduce refused the final set or
-  the fold failed. It is `incomplete` for any other stop besides
+  the fold failed. A `refusal_free` run with frozen observers and only the
+  reducer's `no_edit` sentinel still reports `partial`. The raw
+  `edit_set_state` preserves the reducer's verdict for that empty set.
+  The plan is `incomplete` for any other stop besides
   `refusal_free` or if a selected observer's round-0 parse failed. An
   incomplete plan's overlay and patch are diagnostic. A `refusal_free`
-  run with all observers parsed is `complete`. `partial` is reserved for
-  plans with frozen observers, and each observer's `frozen` field is
-  currently false. Only `complete` and `partial` claim that no selected
+  run with all round-zero surveys parsed is `partial` with frozen observers
+  and `complete` with an empty frozen set. An observer's `frozen_round` gives
+  the first fold affected by its failure, or null. The `frozen_observers`
+  report records the first failed round and cause, the unvouched files and
+  incomplete blobs, and the units each observer pins. Only `complete` and
+  `partial` claim that no selected
   observer is broken.
   The per-unit `map_incomplete` cause identifies an observer whose map
   failed or was missing in its last planning round. This
-  applies to unedited units as well. `basis_verified` records whether that
-  round's complete map passed basis verification. `rq_unemitted` identifies
+  applies to unedited units as well. `basis_verified` records whether the
+  successful maps and failed observers' round-zero survey facts reproduced
+  the basis. `rq_unemitted` identifies
   a requalification proposal with no claim writer output. `final_map_failed`
   and `final_refusal_reasons` describe the last planning round for an
   observer. The final reasons must appear in the cumulative `refusal_reasons`,
@@ -2160,7 +2172,7 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     measurement, not a result) and the command does not fail on it. `peak_rss`
     retains the individual process maximum for existing plots. Failed runs
     record `status: "error"` and exit nonzero. History also records
-    `plan_state`, `clang_failed`, and `s8_units` (currently zero). The plot
+    `plan_state`, `clang_failed`, and `s8_units` from the final fold. The plot
     validates the sum of all nine totals. Older entries have zero `broken`,
     `frozen`, `clang_failed` and `s8_units` with no `plan_state`. It omits
     failed runs with no observer denominator, and `unfinished` runs (not a

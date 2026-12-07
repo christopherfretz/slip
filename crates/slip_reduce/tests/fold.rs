@@ -13,18 +13,18 @@ use slip_model::migrate::{
     DeclaredOnlyMember, DefinedFact, ExistingEntry, ExistingFact, FACT_KIND_MEMBERS,
     FACT_KIND_READING, FactBlob, FactRow, Facts, HoldClass, HoldRoute, HoldRow, LocalResident,
     LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening,
-    OpeningRole, OwnershipEntry, OwnershipFact, Policy, PolicyEntry, PolicyKind, PrimariesFact,
-    PrimaryLink, ReadInstance, ReadingFact, RoleGap, RouteKind, StayReason, UnitRef, UnkeyedUnit,
-    UsedDeclaredOnlyFact, local_unit_key,
+    OpeningRole, OwnedRefsFact, OwnershipEntry, OwnershipFact, Policy, PolicyEntry, PolicyKind,
+    PrimariesFact, PrimaryLink, ReadInstance, ReadingFact, RoleGap, RouteKind, StayReason, UnitRef,
+    UnkeyedUnit, UsedDeclaredOnlyFact, local_unit_key,
 };
 use slip_model::wire::{Decoder, Encoder};
 use slip_model::{Digest, FileRef, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
 use slip_reduce::fold::{
-    BasisCheckOutcome, BasisStale, Derived, FileSource, FoldContext, FoldError, FoldOptions,
-    FoldOutput, FoldRule, NoFiles, ObserverError, PolicyBinding, PolicyMatch, PolicyTargetForm,
-    S4Adl, Wraps, check_holds, check_ties, fold, observers_to_remap, verify_basis,
-    verify_basis_with_prior,
+    BasisCheckOutcome, BasisStale, Derived, FailedMapSurveys, FileSource, FoldContext, FoldError,
+    FoldOptions, FoldOutput, FoldRule, FrozenMapFailure, NoFiles, ObserverError, PolicyBinding,
+    PolicyMatch, PolicyTargetForm, S4Adl, Wraps, check_holds, check_ties, fold, observers_to_remap,
+    verify_basis, verify_basis_with_prior, verify_basis_with_surveys,
 };
 
 fn d(n: u8) -> Digest {
@@ -718,6 +718,42 @@ fn basis_stale_content() {
         }
         other => panic!("expected ContentDiffers stale, got {other:?}"),
     }
+}
+
+#[test]
+fn wp334_failed_map_falls_back_to_survey_but_success_still_needs_consulted() {
+    let good = d(0x10);
+    let failed = d(0x20);
+    let survey = |id| {
+        let mut shard = Shard::from_bytes(&make_shard(id, true, vec![])).unwrap();
+        shard.round = 0;
+        shard.to_bytes()
+    };
+    let surveys =
+        VecShards { items: vec![(good, Some(survey(good))), (failed, Some(survey(failed)))] };
+    let blobs = BTreeMap::new();
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    let basis = fold(&surveys, &blobs, &NoFiles, &mut opts).unwrap();
+    let failed = BTreeSet::from([failed]);
+    let check = |planned: &VecShards, opts: &mut FoldOptions| {
+        verify_basis_with_surveys(
+            &basis.basis,
+            &basis.parts_bytes,
+            planned,
+            FailedMapSurveys { shards: &surveys, failed: &failed },
+            &blobs,
+            opts,
+        )
+        .unwrap()
+    };
+    let mut planned =
+        VecShards { items: vec![(good, Some(make_shard(good, true, vec![]))), (d(0x20), None)] };
+    assert!(matches!(
+        check(&planned, &mut opts),
+        BasisCheckOutcome::Stale(BasisStale::ConsultedMissing { observer }) if observer == good
+    ));
+    planned.items[0].1 = Some(make_shard_consulted(good, true, vec![], basis.root_digest, vec![]));
+    assert!(matches!(check(&planned, &mut opts), BasisCheckOutcome::Fresh(_)));
 }
 
 #[test]
@@ -7544,6 +7580,132 @@ fn src_owned() -> slip_model::transform::Ownership {
         readonly: Vec::new(),
         rebuilt: Vec::new(),
     }
+}
+
+fn freeze_test_blob(
+    store: &mut BTreeMap<Digest, Vec<u8>>,
+    path: &[u8],
+    ownership: &OwnershipFact,
+    members: &[Digest],
+    refs: &OwnedRefsFact,
+    extra: Option<FactRow>,
+) -> Digest {
+    let mut rows = vec![ownership.into_row(), members_row(members)];
+    rows.extend(extra);
+    rows.push(refs.into_row());
+    put_blob(store, &FactBlob::new(path.to_vec(), rows))
+}
+
+fn freeze_test_failure(main_file: &[u8], round: u64) -> FrozenMapFailure {
+    FrozenMapFailure { main_file: main_file.to_vec(), round, cause: "map refused".to_owned() }
+}
+
+/// Design 11 T5 (§4.3): an observer shares its header with a mapped reader.
+/// Its own file declares a unit and a member, and names a call and a namespace
+/// witness. Policy moves cannot override S8. S7 propagates from the call.
+#[test]
+fn wp333_frozen_readers_seed_only_unvouched_files() {
+    let mut store = BTreeMap::new();
+    let (decl, class, call, witness, header_ref, header_decl, tied, member, raw) =
+        (d(1), d(2), d(3), d(4), d(5), d(6), d(7), d(8), d(9));
+    let local_a = local_unit_key(&raw, b"/src/a.cpp");
+    let local_b = local_unit_key(&raw, b"/src/b.cpp");
+    let named = |id, name| owned(id, KeyKind::Function, name, false);
+    let a = freeze_test_blob(
+        &mut store,
+        b"/src/a.cpp",
+        &OwnershipFact {
+            entities: vec![
+                named(decl, "legacy::decl()"),
+                OwnershipEntry {
+                    is_unit: false,
+                    unit: Some(class),
+                    ..named(member, "legacy::Class::member()")
+                },
+            ],
+            local: vec![named(raw, "legacy::local()")],
+        },
+        &[decl, local_a],
+        &OwnedRefsFact { units: vec![call, witness], incomplete: true },
+        None,
+    );
+    let b = freeze_test_blob(
+        &mut store,
+        b"/src/b.cpp",
+        &OwnershipFact { entities: Vec::new(), local: vec![named(raw, "legacy::local()")] },
+        &[local_b],
+        &OwnedRefsFact { units: vec![call], incomplete: false },
+        None,
+    );
+    let header = freeze_test_blob(
+        &mut store,
+        b"/src/shared.h",
+        &OwnershipFact {
+            entities: vec![
+                owned(class, KeyKind::Class, "legacy::Class", false),
+                named(call, "legacy::call()"),
+                named(witness, "legacy::detail::first()"),
+                named(header_ref, "legacy::header_ref()"),
+                named(header_decl, "legacy::header_decl()"),
+                named(tied, "legacy::tied()"),
+            ],
+            local: Vec::new(),
+        },
+        &[class, call, witness, header_ref, header_decl, tied],
+        &OwnedRefsFact { units: vec![header_ref], incomplete: false },
+        Some(
+            PrimariesFact { links: vec![PrimaryLink { dependent: tied, primary: call }] }
+                .into_row(),
+        ),
+    );
+    let (first, second) = (d(0x10), d(0x20));
+    let shard = |id, file, blob| {
+        (id, Some(shard_with_inputs(id, vec![blob, header], Some(vec![file, "/src/shared.h"]))))
+    };
+    let mut shards =
+        VecShards { items: vec![shard(first, "/src/a.cpp", a), shard(second, "/src/b.cpp", b)] };
+    let mut opts = FoldOptions::new(rule(), src_owned(), Wraps::Wired, Derived::Wired);
+    opts.policy = Policy::parse(&format!("moves @{decl}\n")).unwrap();
+    let control = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
+    assert_eq!(counter(&control, "m4.fold.movers"), 9);
+    assert_eq!(counter(&control, "m4.fold.s8_units"), 0);
+    opts.frozen.insert(first, freeze_test_failure(b"/src/a.cpp", 2));
+    let frozen = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
+    for unit in [decl, class, call, witness, local_a] {
+        assert_eq!(frozen.stay_set.get(&unit), Some(&[StayReason::S8Frozen][..]), "{unit}");
+    }
+    assert_ne!(frozen.stay_set.get(&member), Some(&[StayReason::S8Frozen][..]));
+    assert_eq!(frozen.stay_set.get(&tied), Some(&[StayReason::S7Primary][..]));
+    for unit in [header_decl, header_ref, local_b] {
+        assert!(!frozen.stay_set.contains(&unit), "{unit} has a mapped reader");
+    }
+    assert_eq!(counter(&frozen, "m4.fold.movers"), 3);
+    assert_eq!(counter(&frozen, "m4.fold.s8_units"), 5);
+    let entry = &frozen.frozen_explain.observers[0];
+    assert_eq!(entry.units[&witness], "legacy::detail::first()");
+    assert_eq!(entry.files.len(), 1);
+    assert_eq!(entry.files[0].path, b"/src/a.cpp");
+    assert_eq!(entry.files[0].incomplete_blobs, BTreeSet::from([a]));
+    assert_eq!(entry.marginal_units, 5);
+    let explanation = frozen.frozen_explain.to_text();
+    assert!(explanation.contains("first_failed=2\tcause=\"map refused\"\tunits=5\tmarginal=5"));
+    assert!(explanation.ends_with("totals\tmovers=3\tstayers=6\ts8_units=5\n"));
+
+    // A successful later map does not remove the first failure from the input.
+    // Change only the arrival order of the same survey shards.
+    shards.items.reverse();
+    let reordered = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
+    assert_eq!(frozen.root_digest, reordered.root_digest);
+    assert_eq!(frozen.frozen_explain, reordered.frozen_explain);
+
+    // If the remaining reader freezes, the shared header also becomes unvouched.
+    opts.frozen.insert(second, freeze_test_failure(b"/src/b.cpp", 3));
+    let both = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
+    assert_eq!(counter(&both, "m4.fold.movers"), 0);
+    assert_eq!(counter(&both, "m4.fold.s8_units"), 9);
+    assert_eq!(both.frozen_explain.observers[0].observer, first);
+    assert_eq!(both.frozen_explain.observers[0].marginal_units, 2);
+    assert_eq!(both.frozen_explain.observers[1].marginal_units, 1);
 }
 
 /// Completeness: every owned input of a shard has a blob with a reading, or the

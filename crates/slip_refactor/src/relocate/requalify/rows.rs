@@ -288,6 +288,8 @@ impl Cause {
 pub(in crate::relocate) struct RowsOut {
     /// The independent spelling rows, in `WrittenRefId` order.
     pub(in crate::relocate) rows: Vec<Row>,
+    /// A linked destructor type binding that the primary spelling cannot carry.
+    pub(super) dtor_conflicts: Vec<DtorBindingConflict>,
     /// Written names (one per terminal row).
     pub(in crate::relocate) names: u64,
     /// Written names with an unqualified component whose using-directive link
@@ -298,6 +300,14 @@ pub(in crate::relocate) struct RowsOut {
     /// could not be walked through in the image (ambiguous or missing there); the
     /// caller walks again with them kept.
     pub(in crate::relocate) demote: Vec<DeclId>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DtorBindingConflict {
+    pub(super) companion: WrittenRefId,
+    /// For a qualified lookup, keeping the primary qualifier's anchor may
+    /// cure the disagreement even when the alias and the holder already stay.
+    pub(super) qualifier_anchor: Option<WrittenRefId>,
 }
 
 /// A row that fits no class (RQ-2): the work stops.
@@ -566,6 +576,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
         let mut slots: Vec<Option<Row>> = vec![None; n];
         let mut names = 0u64;
+        let mut dtor_conflicts = Vec::new();
         let mut hold_gap_udir = 0u64;
         let mut cx = WalkCx {
             world,
@@ -587,6 +598,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             let chain = self.chain_of(terminal)?;
             let (rows, hold_gap) = self.name(&chain, &mut cx)?;
             hold_gap_udir += u64::from(hold_gap);
+            dtor_conflicts.extend(self.dtor_binding_conflict(terminal, &rows, &mut cx)?);
             for row in rows {
                 let slot = row.id.index();
                 slots[slot] = Some(row);
@@ -604,7 +616,54 @@ impl<'u, 'c> Classifier<'u, 'c> {
             };
             out.push(row);
         }
-        Ok(RowsOut { rows: out, names, hold_gap_udir, demote: cx.demote.into_iter().collect() })
+        Ok(RowsOut {
+            rows: out,
+            dtor_conflicts,
+            names,
+            hold_gap_udir,
+            demote: cx.demote.into_iter().collect(),
+        })
+    }
+
+    /// Check the companion's actual lookup route (Kiln §18.4). A lexical
+    /// lookup after a written qualifier has no qualifier on the Type row.
+    /// A class lookup carried by the primary chain has the same anchor.
+    /// A namespace-qualified lookup must agree with the primary spelling
+    /// at their shared qualifier. Only the primary chain owns an edit.
+    fn dtor_binding_conflict(
+        &self,
+        primary: WrittenRefId,
+        rows: &[Row],
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) -> Result<Option<DtorBindingConflict>, RowsError> {
+        let wr = &self.ast.written_refs;
+        let Some(companion) = wr.dtor_companion(primary) else { return Ok(None) };
+        let r = wr.get(companion);
+        if !matches!(r.how, RefLookup::Unqualified | RefLookup::Qualified) {
+            return Ok(None);
+        }
+
+        let chain = self.chain_of(companion)?;
+        let binding = self.name_outcome(&chain, cx)?;
+        if binding.class == RowClass::L {
+            return Ok(None);
+        }
+        let proposal = binding.outcome.proposal;
+        if r.how == RefLookup::Unqualified {
+            return Ok((proposal != Proposal::Keep)
+                .then_some(DtorBindingConflict { companion, qualifier_anchor: None }));
+        }
+
+        let anchor =
+            rows.iter().find(|row| !matches!(row.proposal, Proposal::Prefix | Proposal::Tail));
+        let carried = anchor.is_some_and(|row| {
+            row.id == chain[binding.last]
+                || (proposal == row.proposal && carries(proposal, row.site.is_some()))
+        });
+        Ok((!carried).then_some(DtorBindingConflict {
+            companion,
+            qualifier_anchor: anchor.map(|row| row.id),
+        }))
     }
 
     /// The written name ending at `terminal`, from its leader (RQ-14).
@@ -1325,10 +1384,19 @@ impl<'u, 'c> Classifier<'u, 'c> {
         file_cache: &mut FileCache<'_>,
     ) -> Option<Site> {
         let whole = Span::new(self.ast.written_refs.qualified_lo(id), r.range.hi);
-        if r.flags & REF_INEXACT != 0 || whole.lo.is_macro() || whole.hi.is_macro() {
+        self.editable_span(whole, r, file_cache)
+    }
+
+    pub(super) fn editable_span(
+        &self,
+        span: Span,
+        row: &WrittenRef,
+        file_cache: &mut FileCache<'_>,
+    ) -> Option<Site> {
+        if row.flags & REF_INEXACT != 0 || span.lo.is_macro() || span.hi.is_macro() {
             return None;
         }
-        match ranges::file_range_or_why_in(&self.tokens, whole) {
+        match ranges::file_range_or_why_in(&self.tokens, span) {
             Ok(fr) if fr.tier == Tier::File && file_cache.class(fr.file) == FileClass::Owned => {
                 Some((fr.file, fr.lo, fr.hi))
             }

@@ -2651,16 +2651,22 @@ fn own_g_ownership_rebuilt_opening_wire_and_s1g_reason() {
     let decoded = OwnershipFact::from_bytes(old.as_bytes()).unwrap();
     assert!(!decoded.entities[0].rebuilt_opening);
 
-    // The generated-root and physical-friend reasons round-trip; code 10 is unlisted.
+    // The generated-root, physical-friend and frozen reasons preserve wire order.
     assert_eq!(StayReason::S1gGenerated.code(), 8);
     assert_eq!(StayReason::from_code(8), Some(StayReason::S1gGenerated));
     assert_eq!(StayReason::PhysicalFriend.code(), 9);
     assert_eq!(StayReason::from_code(9), Some(StayReason::PhysicalFriend));
-    assert_eq!(StayReason::from_code(10), None);
+    assert_eq!(StayReason::S8Frozen.code(), 10);
+    assert_eq!(StayReason::from_code(10), Some(StayReason::S8Frozen));
+    assert_eq!(StayReason::from_code(11), None);
     let stay = StaySetPart {
         entries: vec![StayEntry {
             key: d(1),
-            reasons: vec![StayReason::S1gGenerated, StayReason::PhysicalFriend],
+            reasons: vec![
+                StayReason::S1gGenerated,
+                StayReason::PhysicalFriend,
+                StayReason::S8Frozen,
+            ],
         }],
         kept: vec![d(1)],
         local_kept: Vec::new(),

@@ -942,7 +942,7 @@ fn unit<'a>(summary: &'a Value, suffix: &str) -> &'a Value {
 }
 
 #[test]
-fn failed_round_map_keeps_a_refusal_and_cannot_be_refusal_free() {
+fn failed_round_map_can_finish_after_its_freeze() {
     let root = test_root("s1");
     let src = root.join("src");
     fs::create_dir_all(&src).unwrap();
@@ -972,10 +972,8 @@ fn failed_round_map_keeps_a_refusal_and_cannot_be_refusal_free() {
     let b = unit(&summary, "/b.cpp");
     assert!(unparsed_any, "precondition: b.cpp failed its round-N map");
     assert!(strs(b, "refusal_reasons").iter().any(|reason| reason == "unplanned_refusal"));
-    for round in rs.iter().filter(|r| get_u64(r, "unparsed").unwrap() > 0) {
-        assert_ne!(get_str(round, "stop_reason"), Some("refusal_free"));
-        assert_eq!(get_field(round, "basis_verified"), Some(&Value::Bool(false)));
-    }
+    assert_eq!(get_u64(&rs[0], "frozen_added"), Some(1));
+    assert!(rs.iter().all(|r| get_field(r, "basis_verified") == Some(&Value::Bool(true))));
     let Some(Value::Array(evidence)) = get_field(b, "round_evidence") else {
         panic!("missing evidence")
     };
@@ -985,11 +983,20 @@ fn failed_round_map_keeps_a_refusal_and_cannot_be_refusal_free() {
             .filter_map(|round| get_str(round, "map_failure"))
             .any(|message| message.contains("include_split"))
     );
-    assert_eq!(get_field(b, "final_map_failed"), Some(&Value::Bool(true)));
+    assert_eq!(get_field(b, "frozen"), Some(&Value::Bool(true)));
+    assert_eq!(get_u64(b, "frozen_round"), Some(2));
 
-    // The first round's pin resolves a.cpp's refusal in the second round.
-    // b.cpp's map still fails, so its final failure is retained.
-    assert_eq!(get_u64(&summary, "rounds_run"), Some(2));
+    // The first pin repairs b.cpp's map. A further pin takes the loop to
+    // round three, where b.cpp remains frozen despite both maps succeeding.
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(3));
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    for round in &rs[1..] {
+        assert_eq!(get_u64(round, "unparsed"), Some(0));
+        assert_eq!(get_u64(round, "frozen_total"), Some(1));
+        assert_eq!(get_u64(round, "s8_units"), Some(1));
+    }
+    assert_eq!(get_field(b, "final_map_failed"), Some(&Value::Bool(false)));
     let a = unit(&summary, "/a.cpp");
     assert_eq!(strs(a, "refusal_reasons"), ["stay_not_honoured"]);
     assert_eq!(get_field(a, "final_refusal_reasons"), Some(&Value::Array(vec![])));
@@ -997,8 +1004,10 @@ fn failed_round_map_keeps_a_refusal_and_cannot_be_refusal_free() {
 
     let capped = run_migrate(&root, &src, &["a.cpp", "b.cpp"], policy, Some(1));
     assert_eq!(get_u64(&capped, "rounds_run"), Some(1));
+    assert_eq!(get_str(&capped, "stop_reason"), Some("map_incomplete"));
     let b = unit(&capped, "/b.cpp");
     assert_eq!(get_field(b, "final_map_failed"), Some(&Value::Bool(true)));
+    assert_eq!(get_field(b, "frozen"), Some(&Value::Bool(false)));
     assert!(strs(b, "final_refusal_reasons").iter().any(|reason| reason == "unplanned_refusal"));
     let a = unit(&capped, "/a.cpp");
     assert_eq!(strs(a, "final_refusal_reasons"), ["stay_not_honoured"]);
@@ -1029,8 +1038,7 @@ fn design_11_instantiation_files(root: &Path) -> PathBuf {
 }
 
 // Design 11 T1, reduced by the WP-321 reviewer. The map of definition.cpp
-// fails while the other observer renames a declaration in the shared header.
-// S8 changes this to a partial plan whose post-images both compile.
+// fails in round one. The unvouched use keeps its referent in the shared header.
 #[test]
 fn design_11_explicit_instantiation_with_shared_header() {
     let root = test_root("design-11-explicit-instantiation");
@@ -1050,46 +1058,52 @@ fn design_11_explicit_instantiation_with_shared_header() {
         Some(DESIGN_11_INSTANTIATION_STAYS),
         None,
     );
-    assert_eq!(get_str(&summary, "plan_state"), Some("incomplete"));
-    assert_eq!(get_str(&summary, "stop_reason"), Some("map_incomplete"));
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    let [first, last] = rounds_of(&summary) else { panic!("expected a freeze round: {summary:?}") };
+    assert_eq!(get_u64(first, "frozen_added"), Some(1));
+    assert_eq!(get_u64(last, "frozen_total"), Some(1));
+    assert_eq!(get_field(last, "basis_verified"), Some(&Value::Bool(true)));
+    let frozen = fs::read_to_string(root.join("store/frozen-explain.2")).unwrap();
+    assert!(frozen.contains("\"legacy::unrelated()\""), "{frozen}");
+    let stays = fs::read_to_string(root.join("store/stay-explain.2")).unwrap();
+    assert!(stays.contains("S8\tfrozen\tlegacy::unrelated()\t"), "{stays}");
     let failed = unit(&summary, "/definition.cpp");
     assert_eq!(get_str(failed, "round0_status"), Some("ok"));
-    assert_eq!(get_field(failed, "final_map_failed"), Some(&Value::Bool(true)));
-    assert_eq!(get_field(failed, "frozen"), Some(&Value::Bool(false)));
+    assert_eq!(get_field(failed, "frozen"), Some(&Value::Bool(true)));
+    assert_eq!(get_u64(failed, "frozen_round"), Some(2));
     assert_eq!(get_field(failed, "edited"), Some(&Value::Bool(true)));
     assert_eq!(
         strs(&summary, "changed_files"),
         [src.join("declarations.h").to_str().unwrap(), user.to_str().unwrap()]
     );
+    let overlay = json::parse(&fs::read(root.join("vfs.json")).unwrap()).unwrap();
+    let Some(Value::Array(directories)) = get_field(&overlay, "roots") else {
+        panic!("missing overlay roots");
+    };
+    let header = directories
+        .iter()
+        .filter_map(|dir| match get_field(dir, "contents") {
+            Some(Value::Array(files)) => Some(files),
+            _ => None,
+        })
+        .flatten()
+        .find(|file| get_str(file, "name") == Some("declarations.h"))
+        .expect("split shared header");
+    let header = fs::read_to_string(get_str(header, "external-contents").unwrap()).unwrap();
+    assert!(header.contains("namespace legacy") && header.contains("namespace acme"), "{header}");
 
-    let vfs = root.join("vfs.json");
-    for (source, overlay, expected) in [
-        (&definition, None, 0),
-        (&user, None, 0),
-        (&definition, Some(&vfs), 1),
-        (&user, Some(&vfs), 0),
-    ] {
-        let mut clang = oracle::oracle().compile();
-        clang.args(["-std=c++20", "-fsyntax-only"]);
-        if let Some(overlay) = overlay {
-            clang.arg("-ivfsoverlay").arg(overlay);
-        }
-        let output = clang.arg(source).output().unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(expected), "{stderr}");
-        if expected == 1 {
-            assert!(
-                stderr.contains(
-                    "definition.cpp:3:42: error: no member named 'unrelated' in namespace 'legacy'"
-                ),
-                "{stderr}"
-            );
+    let driver = root.join("user-main.cpp");
+    fs::write(&driver, "#include \"src/user.cpp\"\nint main() { return use(); }\n").unwrap();
+    for source in [&definition, &driver] {
+        for overlay in [None, Some(root.join("vfs.json"))] {
+            assert_eq!(clang_runs_fixture(source, &root.join("program"), overlay.as_deref()), 0);
         }
     }
 }
 
 // Design 11 T2. Both failed maps read only unchanged inputs, and the
-// successful observer's new image compiles. The plan is still incomplete.
+// successful observer's new image compiles. The partial plan holds both maps.
 #[test]
 fn known_limit_wp321_explicit_instantiation_opening_disagrees_with_extent() {
     let root = test_root("design-11-instantiation-control");
@@ -1110,13 +1124,15 @@ fn known_limit_wp321_explicit_instantiation_opening_disagrees_with_extent() {
         Some(DESIGN_11_INSTANTIATION_STAYS),
         None,
     );
-    assert_eq!(get_str(&summary, "plan_state"), Some("incomplete"));
-    assert_eq!(get_str(&summary, "stop_reason"), Some("map_incomplete"));
-    let [round] = rounds_of(&summary) else { panic!("expected one map round") };
-    assert_eq!(get_u64(round, "unparsed"), Some(2));
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    let [first, round] = rounds_of(&summary) else { panic!("expected two map rounds") };
+    assert_eq!(get_u64(first, "unparsed"), Some(2));
+    assert_eq!(get_u64(round, "frozen_total"), Some(2));
     for source in ["/definition.cpp", "/second.cpp"] {
         let failed = unit(&summary, source);
-        assert_eq!(get_field(failed, "final_map_failed"), Some(&Value::Bool(true)));
+        assert_eq!(get_field(failed, "frozen"), Some(&Value::Bool(true)));
+        assert_eq!(get_u64(failed, "frozen_round"), Some(2));
         assert_eq!(get_field(failed, "edited"), Some(&Value::Bool(false)));
     }
     assert_eq!(strs(&summary, "changed_files"), [healthy.to_str().unwrap()]);
@@ -1127,6 +1143,182 @@ fn known_limit_wp321_explicit_instantiation_opening_disagrees_with_extent() {
             0
         );
     }
+}
+
+// Design 11 T6. The macro pins Box in round one. Its out-of-line explicit
+// instantiation first disagrees with the new basis in round two.
+#[test]
+fn wp334_late_map_failure_freezes_the_third_round() {
+    let root = test_root("design-11-late-map-failure");
+    let src = design_11_instantiation_files(&root);
+    fs::write(
+        src.join("user.cpp"),
+        "#include \"declarations.h\"\n#define BOX legacy::cl::Box\nint main() { return BOX<int>{legacy::cl::sibling()}.value; }\n",
+    )
+    .unwrap();
+    let files = ["definition.cpp", "user.cpp"];
+    let policy = "stay legacy::cl::before\nstay legacy::cl::after\n";
+    let summary = run_migrate(&root, &src, &files, Some(policy), None);
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    let [first, second, third] = rounds_of(&summary) else { panic!("expected three rounds") };
+    assert_eq!(get_u64(first, "unparsed"), Some(0));
+    assert_eq!(get_u64(first, "pins_added"), Some(1));
+    assert_eq!(get_u64(second, "unparsed"), Some(1));
+    assert_eq!(get_u64(second, "pins_added"), Some(0));
+    assert_eq!(get_u64(second, "frozen_added"), Some(1));
+    assert_eq!(get_u64(third, "frozen_total"), Some(1));
+    assert_eq!(get_u64(third, "s8_units"), Some(1));
+    assert_eq!(get_field(third, "basis_verified"), Some(&Value::Bool(true)));
+    let frozen = unit(&summary, "/definition.cpp");
+    assert_eq!(get_u64(frozen, "frozen_round"), Some(3));
+    assert_eq!(get_field(frozen, "final_map_failed"), Some(&Value::Bool(true)));
+    let overlay = root.join("vfs.json");
+    for file in files {
+        for vfs in [None, Some(overlay.as_path())] {
+            assert_eq!(clang_runs_fixture(&src.join(file), &root.join("program"), vfs), 0);
+        }
+    }
+}
+
+// Design 11 T7. Only the unqualified function name is written in the
+// unvouched source. The associated class follows via the existing ADL hold.
+#[test]
+fn wp334_frozen_adl_call_holds_its_associated_class() {
+    let root = test_root("design-11-frozen-adl");
+    let src = design_11_instantiation_files(&root);
+    let definition = src.join("definition.cpp");
+    fs::write(
+        &definition,
+        "#include \"declarations.h\"\n#include \"adl.h\"\nnamespace legacy { namespace cl { template class Box<int>; } }\nint main() { return g(make()) - 7; }\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("adl.h"),
+        "namespace legacy { struct Arg {}; inline int g(Arg) { return 7; } }\ninline legacy::Arg make() { return {}; }\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("user.cpp"),
+        "#include \"declarations.h\"\n#include \"adl.h\"\nint main() { return legacy::cl::sibling() + g(make()) - 7; }\n",
+    )
+    .unwrap();
+    let summary = run_migrate(
+        &root,
+        &src,
+        &["definition.cpp", "user.cpp"],
+        Some(DESIGN_11_INSTANTIATION_STAYS),
+        None,
+    );
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
+    let stays = fs::read_to_string(root.join("store/stay-explain.2")).unwrap();
+    assert!(
+        stays.lines().any(|line| line.starts_with("S4\t") && line.contains("\tlegacy::Arg\t")),
+        "{stays}"
+    );
+    assert!(stays.contains("S8\tfrozen\tlegacy::g("), "{stays}");
+    let overlay = root.join("vfs.json");
+    for file in ["definition.cpp", "user.cpp"] {
+        for vfs in [None, Some(overlay.as_path())] {
+            assert_eq!(clang_runs_fixture(&src.join(file), &root.join("program"), vfs), 0);
+        }
+    }
+}
+
+// Design 11 T8, limit L1. The mapped reader vouches for the file. Its
+// preprocessor never visits the frozen reader's conditional reference.
+#[test]
+fn known_limit_wp334_frozen_conditional_in_shared_header_is_broken() {
+    let root = test_root("design-11-frozen-conditional");
+    let src = design_11_instantiation_files(&root);
+    let definition = src.join("definition.cpp");
+    fs::write(
+        &definition,
+        "#define FROZEN_READER\n#include \"declarations.h\"\n#include \"read_two_ways.h\"\nnamespace legacy { namespace cl { template class Box<int>; } }\nint main() { return blind(); }\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("read_two_ways.h"),
+        "namespace legacy { inline int only_mover() { return 0; } }\n#ifdef FROZEN_READER\ninline int blind() { return legacy::only_mover(); }\n#endif\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("user.cpp"),
+        "#include \"declarations.h\"\n#include \"read_two_ways.h\"\nint main() { return legacy::only_mover() + legacy::cl::sibling(); }\n",
+    )
+    .unwrap();
+    let summary = run_migrate(
+        &root,
+        &src,
+        &["definition.cpp", "user.cpp"],
+        Some(DESIGN_11_INSTANTIATION_STAYS),
+        None,
+    );
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
+    assert_eq!(get_field(unit(&summary, "/definition.cpp"), "frozen"), Some(&Value::Bool(true)));
+    assert_eq!(clang_runs_fixture(&definition, &root.join("program"), None), 0);
+    let output = oracle::oracle()
+        .compile()
+        .args(["-std=c++20", "-fsyntax-only", "-ivfsoverlay"])
+        .arg(root.join("vfs.json"))
+        .arg(&definition)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("only_mover") && stderr.contains("error:"), "{stderr}");
+    assert_eq!(
+        clang_runs_fixture(
+            &src.join("user.cpp"),
+            &root.join("program"),
+            Some(&root.join("vfs.json"))
+        ),
+        0,
+    );
+}
+
+// Design 11 T10. Both readers hit the shared explicit-instantiation guard.
+#[test]
+fn wp334_shared_map_failure_freezes_every_reader() {
+    let root = test_root("design-11-all-frozen");
+    let src = design_11_instantiation_files(&root);
+    fs::write(src.join("second.cpp"), "#include \"definition.cpp\"\n").unwrap();
+    let files = ["definition.cpp", "second.cpp"];
+    let summary = run_migrate(&root, &src, &files, Some(DESIGN_11_INSTANTIATION_STAYS), None);
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    let [first, last] = rounds_of(&summary) else { panic!("expected one freeze and replan") };
+    assert_eq!(get_u64(first, "frozen_added"), Some(2));
+    assert_eq!(get_u64(last, "frozen_total"), Some(2));
+    assert_eq!(get_u64(last, "edits"), Some(0));
+    assert_eq!(get_str(last, "edit_set_state"), Some("refused"));
+    assert!(strs(&summary, "changed_files").is_empty());
+    for file in files {
+        let observer = unit(&summary, &format!("/{file}"));
+        assert_eq!(get_field(observer, "frozen"), Some(&Value::Bool(true)));
+        assert_eq!(
+            clang_runs_fixture(
+                &src.join(file),
+                &root.join("program"),
+                Some(&root.join("vfs.json"))
+            ),
+            0,
+        );
+    }
+}
+
+#[test]
+fn wp334_no_edit_without_freezing_keeps_the_reducer_verdict() {
+    let root = test_root("design-11-no-edit");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("main.cpp"), "int main() { return 0; }\n").unwrap();
+    let summary = run_migrate(&root, &src, &["main.cpp"], None, None);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_str(&summary, "plan_state"), Some("refused"));
+    let [round] = rounds_of(&summary) else { panic!("expected one round") };
+    assert_eq!(get_str(round, "edit_set_state"), Some("refused"));
+    assert_eq!(get_u64(round, "frozen_total"), Some(0));
 }
 
 #[test]
@@ -1154,6 +1346,7 @@ fn wp4721_qualified_destructor_companion_shares_the_primary_spelling() {
 
     let summary = run_migrate(&root, &src, &["destructor.cpp", "healthy.cpp"], None, None);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"));
     let [round] = rounds_of(&summary) else { panic!("expected one map round") };
     assert_eq!(get_u64(round, "planned"), Some(2));
     assert_eq!(get_u64(round, "unparsed"), Some(0));
@@ -1216,6 +1409,135 @@ struct Value {
         .output()
         .unwrap();
     assert!(clang.status.success(), "{}", String::from_utf8_lossy(&clang.stderr));
+}
+
+fn wp336_destructor_alias_case(name: &str, source: &str, policy: &str, expect_pin: bool) {
+    let root = test_root(name);
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    let file = src.join("value.cpp");
+    fs::write(&file, source).unwrap();
+    let pre = oracle::oracle()
+        .compile()
+        .args(["-std=c++20", "-fsyntax-only"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(pre.status.success(), "pre: {}", String::from_utf8_lossy(&pre.stderr));
+    let summary = run_migrate(&root, &src, &["value.cpp"], Some(policy), None);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let rounds = rounds_of(&summary);
+    assert!(rounds.iter().all(|round| get_u64(round, "unparsed") == Some(0)));
+    assert_eq!(
+        rounds.iter().any(|round| get_u64(round, "pins_added").unwrap_or(0) > 0),
+        expect_pin,
+        "{summary:?}"
+    );
+    let mapped = unit(&summary, "/value.cpp");
+    assert_eq!(get_field(mapped, "final_map_failed"), Some(&Value::Bool(false)));
+    if expect_pin {
+        assert!(
+            strs(mapped, "refusal_reasons").iter().any(|reason| reason == "spell_rejected"),
+            "{summary:?}"
+        );
+    }
+    let vfs = root.join("vfs.json");
+    let mut clang = oracle::oracle().compile();
+    clang.args(["-std=c++20", "-fsyntax-only"]);
+    if vfs.exists() {
+        clang.arg("-ivfsoverlay").arg(&vfs);
+    }
+    let post = clang.arg(&file).output().unwrap();
+    assert!(
+        post.status.success(),
+        "the migrated image must compile: {}",
+        String::from_utf8_lossy(&post.stderr)
+    );
+}
+
+/// The destructor name `~Alias` is a typedef in the moved namespace; only the
+/// companion Type row names it. The staying holder must keep finding it.
+#[test]
+fn wp336_destructor_alias_typedef_moves_away_from_staying_holder() {
+    wp336_destructor_alias_case(
+        "wp336-dtor-typedef-stay-holder",
+        "namespace legacy { struct Impl { ~Impl() {} }; using Alias = Impl; }\n\
+         namespace legacy { struct Holder { void destroy(Impl* p) { p->~Alias(); } }; }\n",
+        "stay legacy::Holder\n",
+        true,
+    );
+}
+
+/// As above with the typedef staying and the holder moving.
+#[test]
+fn wp336_destructor_alias_typedef_stays_holder_moves() {
+    wp336_destructor_alias_case(
+        "wp336-dtor-typedef-stay-alias",
+        "namespace legacy { struct Impl { ~Impl() {} }; using Alias = Impl; }\n\
+         namespace legacy { void destroy(Impl* p) { p->~Alias(); } }\n",
+        "stay legacy::Alias\n",
+        true,
+    );
+}
+
+/// The qualified form: the companion `~Alias` after a shared qualifier.
+#[test]
+fn wp336_destructor_alias_qualified_typedef_stays_holder_moves() {
+    wp336_destructor_alias_case(
+        "wp336-dtor-qualified-typedef",
+        "namespace legacy { struct Impl { ~Impl() {} }; using Alias = Impl; }\n\
+         namespace legacy { void destroy(Impl* p) { p->Impl::~Alias(); } }\n",
+        "stay legacy::Alias\n",
+        true,
+    );
+}
+
+#[test]
+fn wp336_destructor_alias_preserves_a_template_alias() {
+    wp336_destructor_alias_case(
+        "wp336-dtor-alias-template",
+        "namespace legacy { template<class T> struct Impl { ~Impl() {} }; \
+         template<class T> using Alias = Impl<T>; }\n\
+         namespace legacy { void destroy(Impl<int>* p) { p->~Alias<int>(); } }\n",
+        "stay legacy::Alias\n",
+        true,
+    );
+}
+
+#[test]
+fn wp336_destructor_alias_preserves_the_found_using_shadow() {
+    wp336_destructor_alias_case(
+        "wp336-dtor-using-shadow",
+        "namespace external { struct Impl { ~Impl() {} }; typedef Impl Alias; }\n\
+         namespace legacy { using external::Alias; }\n\
+         namespace legacy { void destroy(external::Impl* p) { p->~Alias(); } }\n",
+        "stay legacy::destroy\n",
+        true,
+    );
+}
+
+#[test]
+fn wp336_destructor_alias_and_class_share_the_nested_qualifier() {
+    const SOURCE: &str = "namespace legacy::detail { struct Impl { ~Impl() {} }; typedef Impl Alias; }\n\
+         namespace legacy { void destroy(detail::Impl* p) { p->detail::Impl::~Alias(); } }\n";
+    wp336_destructor_alias_case(
+        "wp336-dtor-nested-prefix",
+        SOURCE,
+        "stay legacy::detail::Alias\n",
+        true,
+    );
+    wp336_destructor_alias_case("wp336-dtor-nested-prefix-moves", SOURCE, "", false);
+}
+
+#[test]
+fn wp336_destructor_alias_in_the_object_class_needs_no_separate_placement() {
+    wp336_destructor_alias_case(
+        "wp336-dtor-member-alias",
+        "namespace legacy { struct Impl { ~Impl() {} using Alias = Impl; }; }\n\
+         namespace legacy { void destroy(Impl* p) { p->Impl::~Alias(); } }\n",
+        "stay legacy::Impl\n",
+        false,
+    );
 }
 
 #[test]
