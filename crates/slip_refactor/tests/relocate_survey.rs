@@ -16,6 +16,10 @@
 mod common;
 #[path = "relocate_survey/owned_refs.rs"]
 mod owned_refs;
+#[path = "relocate_survey/zz_review_exempt_regions.rs"]
+mod zz_review_exempt_regions;
+#[path = "relocate_survey/zz_review_r2_witness_variants.rs"]
+mod zz_review_r2_witness_variants;
 
 use common::{oracle, proc};
 
