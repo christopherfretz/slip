@@ -7637,14 +7637,6 @@ fn wp333_frozen_readers_seed_only_unvouched_files() {
         &OwnedRefsFact { units: vec![call], incomplete: false },
         None,
     );
-    let stray_ref = d(0x30);
-    let stray = put_blob(
-        &mut store,
-        &FactBlob::new(
-            b"/src/b.cpp".to_vec(),
-            vec![OwnedRefsFact { units: vec![stray_ref], incomplete: true }.into_row()],
-        ),
-    );
     let header = freeze_test_blob(
         &mut store,
         b"/src/shared.h",
@@ -7668,12 +7660,7 @@ fn wp333_frozen_readers_seed_only_unvouched_files() {
     );
     let (first, second) = (d(0x10), d(0x20));
     let shard = |id, file, blob| {
-        let mut blobs = vec![blob, header];
-        if id == first {
-            // A blob can arrive without its file being this observer's owned input.
-            blobs.push(stray);
-        }
-        (id, Some(shard_with_inputs(id, blobs, Some(vec![file, "/src/shared.h"]))))
+        (id, Some(shard_with_inputs(id, vec![blob, header], Some(vec![file, "/src/shared.h"]))))
     };
     let mut shards =
         VecShards { items: vec![shard(first, "/src/a.cpp", a), shard(second, "/src/b.cpp", b)] };
@@ -7715,13 +7702,57 @@ fn wp333_frozen_readers_seed_only_unvouched_files() {
     let both = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
     assert_eq!(counter(&both, "m4.fold.movers"), 0);
     assert_eq!(counter(&both, "m4.fold.s8_units"), 9);
-    assert_eq!(both.frozen_explain.observers[0].observer, first);
-    assert!(!both.stay_set.contains(&stray_ref));
-    assert!(!both.frozen_explain.observers[0].units.contains_key(&local_b));
-    assert!(both.frozen_explain.observers[0].files.iter().all(|file| file.path != b"/src/b.cpp"));
-    assert!(both.frozen_explain.observers[1].units.contains_key(&local_b));
     assert_eq!(both.frozen_explain.observers[0].marginal_units, 2);
     assert_eq!(both.frozen_explain.observers[1].marginal_units, 1);
+}
+
+#[test]
+fn wp333_frozen_reader_does_not_seed_from_another_readers_input() {
+    let mut store = BTreeMap::new();
+    let mut owned_blob = |file, key, name| {
+        freeze_test_blob(
+            &mut store,
+            file,
+            &OwnershipFact {
+                entities: vec![owned(key, KeyKind::Function, name, false)],
+                local: Vec::new(),
+            },
+            &[key],
+            &OwnedRefsFact { units: vec![key], incomplete: false },
+            None,
+        )
+    };
+    let (first, second, mapped) = (d(1), d(2), d(3));
+    let (a_key, b_key, c_key) = (d(0x10), d(0x20), d(0x30));
+    let a = owned_blob(b"/src/a.cpp", a_key, "legacy::a()");
+    let b = owned_blob(b"/src/b.cpp", b_key, "legacy::b()");
+    let c = owned_blob(b"/src/c.cpp", c_key, "legacy::c()");
+    let extra = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/b.cpp".to_vec(),
+            vec![OwnedRefsFact { units: vec![c_key], incomplete: true }.into_row()],
+        ),
+    );
+    let shard = |id, file, blobs| (id, Some(shard_with_inputs(id, blobs, Some(vec![file]))));
+    let shards = VecShards {
+        items: vec![
+            shard(first, "/src/a.cpp", vec![a, extra]),
+            shard(second, "/src/b.cpp", vec![b]),
+            shard(mapped, "/src/c.cpp", vec![c]),
+        ],
+    };
+    let mut opts = FoldOptions::new(rule(), src_owned(), Wraps::Wired, Derived::Wired);
+    opts.frozen.insert(first, freeze_test_failure(b"/src/a.cpp", 1));
+    opts.frozen.insert(second, freeze_test_failure(b"/src/b.cpp", 1));
+    let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
+    assert!(!out.stay_set.contains(&c_key), "a non-owned input must not seed S8");
+    assert_eq!(out.stay_set.get(&a_key), Some(&[StayReason::S8Frozen][..]));
+    assert_eq!(out.stay_set.get(&b_key), Some(&[StayReason::S8Frozen][..]));
+    let example = |id| out.frozen_explain.observers.iter().find(|e| e.observer == id).unwrap();
+    assert!(example(first).files.iter().all(|file| file.path != b"/src/b.cpp"));
+    assert!(example(second).files.iter().any(|file| file.path == b"/src/b.cpp"));
+    assert_eq!(counter(&out, "m4.fold.movers"), 1);
 }
 
 /// Completeness: every owned input of a shard has a blob with a reading, or the
