@@ -111,6 +111,7 @@ struct Table {
     /// `Satisfaction` 2, `DefaultArg` 3, `Alias` 4), compared with the
     /// digest's `digest.substitution.keys.<kind>` ([`assert_keys`]).
     keys: [usize; 5],
+    nttp_types: usize,
     /// WP-4670 PR4's discarded deductions, counted separately from matches.
     deductions: Vec<SubstOutcome>,
     /// Each substitution unit's traced stream, by section.
@@ -162,6 +163,7 @@ fn kind_index(kind: SubstKind) -> usize {
         SubstKind::DefaultArg => 3,
         SubstKind::Alias => 4,
         SubstKind::Deduction => 5,
+        SubstKind::NttpType => 6,
     }
 }
 
@@ -207,6 +209,8 @@ fn inspect_std(
         for (id, k) in refs.subst_keys() {
             if k.kind == SubstKind::Deduction {
                 t.deductions.push(k.outcome);
+            } else if k.kind == SubstKind::NttpType {
+                t.nttp_types += 1;
             } else {
                 t.keys[kind_index(k.kind)] += 1;
             }
@@ -310,6 +314,7 @@ fn assert_keys(out: &Output, table: &Table) {
         );
     }
     assert_eq!(counter(out, "digest.substitution.keys.deduction"), table.deductions.len() as u64);
+    assert_eq!(counter(out, "digest.substitution.keys.nttp_type"), table.nttp_types as u64);
 }
 
 fn source(body: &str, ns: &str, member: &str) -> String {

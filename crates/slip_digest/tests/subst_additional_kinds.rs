@@ -678,11 +678,11 @@ fn named_causes(i: &Image) -> Vec<(&str, Cause)> {
     causes
 }
 
-/// Review p11. The unchanged specialization sets come with six typed
-/// unkeyed NTTP rows on each side and no substitution keys to associate them
-/// with individual instantiations. The CLI verifies the same source pair.
+/// Review p11. WP-4720 associates the same six rows with three
+/// complete keys. The reader still refuses those keys by kind.
 #[test]
-fn adl_in_an_nttp_type_has_unkeyed_rows_without_keys() {
+fn adl_in_an_nttp_type_has_complete_unread_keys() {
+    const KIND: Cause = Cause::Unaccounted("substitution/kind");
     for source in [
         include_str!("subst_additional_kinds/nttp_type_pre.cpp"),
         include_str!("subst_additional_kinds/nttp_type_post.cpp"),
@@ -692,14 +692,31 @@ fn adl_in_an_nttp_type_has_unkeyed_rows_without_keys() {
         parse_with_tables(&snippet, &Extra::default(), |parsed| {
             assert_eq!(parsed.errors, 0, "{}", parsed.diagnostics);
             let refs = &parsed.ast.written_refs;
-            assert_eq!(refs.subst_keys().count(), 0);
+            assert_eq!(refs.subst_keys().count(), 3);
+            for (id, key) in refs.subst_keys() {
+                assert_eq!(key.kind, SubstKind::NttpType);
+                assert_eq!(key.outcome, SubstOutcome::Substituted);
+                assert_eq!(key.unaccounted(), Some(0));
+                assert_eq!(refs.subst_rows(id).len(), 2);
+            }
             assert_eq!(
                 SpecUnkeyedKind::ALL
                     .map(|kind| refs.specs().filter(|(_, row)| row.was_unkeyed(kind)).count()),
-                [0, 0, 0, 6]
+                [0, 0, 0, 0]
             );
         })
         .expect("parse the p11 source with Kiln's written-reference table");
+        let image = image(source, &RuleTable::empty(), false);
+        assert_eq!(image.count("keys.nttp_type"), 3);
+        assert_eq!(image.count("unread.nttp_type"), 3);
+        assert_eq!(image.count("units.nttp_type"), 0);
+        assert_eq!(named_causes(&image), [("<substitution kind nttp_type>", KIND)]);
+        assert_verdict(
+            &image,
+            &image,
+            VerdictKind::Mismatch,
+            &[(FindingKind::DerivedIndeterminate, "<substitution kind nttp_type>")],
+        );
     }
 }
 

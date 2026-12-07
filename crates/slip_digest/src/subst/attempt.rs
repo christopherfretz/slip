@@ -85,7 +85,7 @@ fn delegation(w: &mut Walk<'_>, s: &mut Stream, edge: SubstDelegation) {
     let args = super::argument_disc(w, edge.args, |_| {});
     s.digest(&args.digest).absorb(args.cause);
     match edge.kind {
-        SubstKind::DefaultArg => w.write_ref_opt(s, edge.parameter()),
+        SubstKind::DefaultArg | SubstKind::NttpType => w.write_ref_opt(s, edge.parameter()),
         SubstKind::Deduction => {
             if let Some(extra) = edge.deduction() {
                 s.uv(u64::from(extra.encode()));
