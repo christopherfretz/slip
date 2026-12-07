@@ -4270,6 +4270,7 @@ Dependence is written: it decides what instantiation does with the node.
 | `0-instantiation` | flag | in | bit |  |
 | `0-unexpanded-pack` | flag | in | bit |  |
 | `0-error` | flag | unsupported | - | the expression holds an error: digest §10 |
+| `0-local` | bookkeeping | out | - | Kiln WP-4734 marks a non-dependent template-local reference for remapping during instantiation. The reference already carries the binding. |
 
 ### 7.2 Enumerations stored in `aux`
 

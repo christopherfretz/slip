@@ -607,7 +607,7 @@ fn admit_moved(
     let rehome: Vec<(DeclId, NsRef)> =
         path.get(root_len).map(|child| vec![(child.ns, to_ref)]).unwrap_or_default();
     let expected = if path.len() == root_len { to_ref } else { target };
-    let cf = NsCounterfactual { new_ns: &new_ns, rehome_ns: &rehome, add: &[], remove: &[] };
+    let cf = NsCounterfactual { new_ns: &new_ns, rehome_ns: &rehome, ..NsCounterfactual::NONE };
     match resolve_ns_path(ast, &cf, tu, image) {
         Ok(Some(got)) if got == expected => Ok(()),
         _ => Err(Reason::SpellRejected),

@@ -1153,12 +1153,16 @@ expression as substituted, not the converted value; the value is in
 | `subst_keys_complete()` false and none of the three | `substitution/incomplete` | image |
 | a rejected `Deduction` key | `substitution/outcome` | image |
 | another `Deduction` key | `substitution/kind` | kind |
+| an `NttpType` key | `substitution/kind` | kind |
 | a `specs()` row marked Alias, DefaultArg, Satisfaction or NttpType as reached without a key scope | `substitution/unkeyed` | marked kind |
 | a key whose `D` is local | `substitution/local` | image |
 
 The reader handles PartialMatch, Alias, DefaultArg and Satisfaction
-keys and checks all four `SpecUnkeyedKind` marks. NttpType's sentinel
-subject is 6, distinct from the committed Deduction kind (5).
+keys and checks all four `SpecUnkeyedKind` marks. The `NttpType` key and
+unkeyed mark share subject 6, with separate causes. A delegation to a
+committed `NttpType` key makes its parent unit indeterminate for
+`substitution/kind`. A delegation Kiln certifies as trivial records its
+parameter position, as for `DefaultArg`.
 The exhaustive dispatches require a reader decision when Kiln adds a
 kind. A pin move checks per-kind committed keys and units against Kiln's
 counts and checks the positive unkeyed marks on the corpus.

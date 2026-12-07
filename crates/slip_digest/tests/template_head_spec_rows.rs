@@ -1021,12 +1021,12 @@ Al<acme::S> a;
 /// class / alias / var / fn templates) now emit per-specialisation `SpecRef`
 /// rows. Each wrong image still has a changed operand alongside any changed
 /// `DefaultArg` unit (WP-4481) or incomplete Alias account (WP-4479).
-/// Class, alias and variable member NTTPs also carry WP-313's unkeyed
-/// NTTP type refusal.
+/// WP-4720 gives class, alias and variable member NTTPs a complete type
+/// substitution key. The verifier refuses that kind until it has a reader.
 #[test]
 fn wp231_wp3919_member_templates_reject_changed_bindings() {
-    const NTTP_UNKEYED: (&str, Cause) =
-        ("<substitution unkeyed nttp_type>", Cause::Unaccounted("substitution/unkeyed"));
+    const NTTP_UNREAD: (&str, Cause) =
+        ("<substitution kind nttp_type>", Cause::Unaccounted("substitution/kind"));
     let rename_x = rename_member_rule("n", "S", "h", "X");
     let rename_z = rename_member_template_rule("n", "S", "h", "Z");
 
@@ -1196,23 +1196,8 @@ fn wp231_wp3919_member_templates_reject_changed_bindings() {
             compare_pair(&[("main.cpp", &pre)], &[("main.cpp", &post)], "main.cpp", rules, &[]);
         assert_eq!(res.verdict_kind, VerdictKind::Mismatch, "{name}: {res:?}");
         match name {
-            "M4_member_class_nttp" | "M6_member_var_nttp" => {
-                assert_substitution_causes(name, &res, Some(NTTP_UNKEYED), Some(NTTP_UNKEYED));
-            }
-            "M5_member_alias_nttp" => {
-                let cause = Cause::Unaccounted("substitution/unaccounted");
-                assert_substitution_cause_lists(
-                    name,
-                    &res,
-                    &[
-                        NTTP_UNKEYED,
-                        ("bindings in alias M5<int>::Inner<n::S, (n::S::X *)nullptr>", cause),
-                    ],
-                    &[
-                        NTTP_UNKEYED,
-                        ("bindings in alias M5<int>::Inner<n::S, (Base::X *)nullptr>", cause),
-                    ],
-                );
+            "M4_member_class_nttp" | "M5_member_alias_nttp" | "M6_member_var_nttp" => {
+                assert_substitution_causes(name, &res, Some(NTTP_UNREAD), Some(NTTP_UNREAD));
             }
             _ => assert_substitution_causes(name, &res, None, None),
         }
