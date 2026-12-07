@@ -438,7 +438,9 @@ fn ctad_set(ast: &Ast) -> CtadSet {
 /// L2: the rows of the translation unit. An entry's unit is the unit that
 /// holds the declaration that holds it (`units::holding_unit`), for each
 /// declaration of its declarator group when it is `REF_GROUP` (Kiln
-/// §18.3.1); an entry held by the translation unit, or by a declaration
+/// §18.3.1). A prototype parameter's unit follows Kiln's recorded text
+/// owner (§18.3.2); the row retains its original holder. An entry held
+/// by the translation unit, or by a declaration
 /// no unit holds, is `<order>`'s. A per-specialisation row's unit is the
 /// unit that holds its specialisation (Kiln §18.9.2's key: a class,
 /// function or variable template specialisation, a member of one, and
@@ -487,7 +489,7 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
         {
             return DeclId::try_new(cached);
         }
-        let u = crate::units::holding_unit(w, d).map(|u| w.entity(u));
+        let u = crate::units::holding_unit(w, refs.text_owner(d)).map(|u| w.entity(u));
         if let Some(slot) = unit_cache.get_mut(idx) {
             *slot = u.map_or(0, RawId::raw);
         }
@@ -525,7 +527,10 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
         let state = RowState::new(joined, Claim::Open);
         let row =
             |unit, holder| Row { unit, entry: s.entry, spec: Some(sid), holder, entity, state };
-        let mut members = refs.holders(s.entry).iter().filter_map(|&h| spec_holder(ast, s.spec, h));
+        let mut members = refs
+            .holders(s.entry)
+            .iter()
+            .filter_map(|&h| spec_holder(ast, s.spec, refs.text_owner(h)));
         let Some(first) = members.next() else {
             // A specialisation of a guide Kiln synthesized from a
             // constructor (WP-3794 records the names its `explicit`
@@ -942,6 +947,105 @@ mod tests {
     #[test]
     fn row_is_compact() {
         assert_eq!(size_of::<Row>(), 24);
+    }
+
+    #[test]
+    fn wp327_prototype_rows_use_the_recorded_text_owners() {
+        use slip_kiln::kiln::ast::decl::DeclKind;
+        use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+        let files = [(
+            "main.cpp",
+            "namespace N {
+                using Value = int;
+                struct Wrapper { void (*callback)(Value); };
+                template<class> struct Traits;
+                template<class R> struct Traits<R (*)(Value)> {};
+                template<class P = void (*)(Value)> void defaulted(P);
+                void nested(void (*)(Value));
+                void ordinary(Value);
+            }",
+        )];
+        let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+        parse_with_tables(&snippet, &Extra::default(), |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let ast = p.ast;
+            let refs = &ast.written_refs;
+            let path = |_| Vec::new();
+            let input =
+                Input { ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+            let rules = RuleTable::empty();
+            let mut walk = Walk::new(&input, &rules);
+            let ledger = build(&mut walk);
+            let mut owners = Vec::new();
+            let mut ordinary = false;
+            for row in &ledger.rows {
+                let Some(param) = row.holder.filter(|&h| ast.decls.param(h).is_some()) else {
+                    continue;
+                };
+                if let Some(owner) = refs.prototype_param_owner(param) {
+                    let expected = crate::units::holding_unit(&mut walk, owner);
+                    assert_eq!(row.unit, expected, "{row:?}");
+                    assert_ne!(
+                        expected.map(|d| ast.decls.get(d).kind()),
+                        Some(DeclKind::Namespace)
+                    );
+                    owners.push(ast.decls.get(owner).kind());
+                } else {
+                    let ctx = ast.decls.get(param).ctx().expect("ordinary function parent");
+                    assert_eq!(ast.decls.get(ctx).kind(), DeclKind::Function);
+                    assert_eq!(row.unit, Some(walk.entity(ctx)));
+                    ordinary = true;
+                }
+            }
+            assert_eq!(
+                owners,
+                [DeclKind::Field, DeclKind::CXXRecord, DeclKind::Function, DeclKind::Function]
+            );
+            assert!(ordinary);
+        })
+        .expect("parse");
+    }
+
+    #[test]
+    fn wp327_specialized_prototype_row_follows_its_instantiated_member() {
+        use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+        let files = [(
+            "main.cpp",
+            "struct Value { using Type = int; };
+             template<class T> struct Wrapper { using Callback = void (*)(typename T::Type); };
+             Wrapper<Value>::Callback callback;",
+        )];
+        let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+        parse_with_tables(&snippet, &Extra::default(), |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let ast = p.ast;
+            let refs = &ast.written_refs;
+            let path = |_| Vec::new();
+            let input =
+                Input { ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+            let rules = RuleTable::empty();
+            let mut walk = Walk::new(&input, &rules);
+            let ledger = build(&mut walk);
+            let mut seen = 0;
+            for row in &ledger.rows {
+                let Some(sid) = row.spec else { continue };
+                let entry = refs.spec(sid);
+                for owner in
+                    refs.holders(entry.entry).iter().filter_map(|&p| refs.prototype_param_owner(p))
+                {
+                    let Some(member) = ast.templates.find_member(entry.spec, owner) else {
+                        continue;
+                    };
+                    assert_eq!(row.holder, Some(member), "{row:?}");
+                    assert_eq!(row.unit, crate::units::holding_unit(&mut walk, member));
+                    seen += 1;
+                }
+            }
+            assert!(seen > 0, "the specialized prototype must reach the member map");
+        })
+        .expect("parse");
     }
 
     /// Note 3 (WP-210 fix round 2): a default argument's index round-trips
