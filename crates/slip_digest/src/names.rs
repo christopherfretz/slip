@@ -59,6 +59,7 @@ use slip_kiln::kiln::ast::types::{BuiltinType, RefQual, TypeNames, TypeView};
 use slip_kiln::kiln::ast::types::{
     PrintOptions, print_type, write_arg_list_scoped, write_nns, write_template_arg,
 };
+use slip_kiln::kiln::ast::written_refs::SubstKind;
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_model::Digest;
 use slip_model::keys::KeyKind;
@@ -494,10 +495,8 @@ impl<'n, 'w> Names<'n, 'w> {
         }
     }
 
-    /// The name of substitution unit `u` (WP-153 §3.3): `bindings in the
-    /// match of D for <args>`, `D` named as its own unit is and the key's
-    /// canonical arguments scoped; a sentinel is `<substitution S>`, `S`
-    /// its cause's word and subject.
+    /// Name the substituted pattern and its arguments (WP-153 §3.3),
+    /// or the sentinel's cause and subject.
     pub(crate) fn substitution(&self, u: &Written, part: &crate::subst::SubstPart) -> String {
         let ast = self.ast;
         match (u.entity, part.key) {
@@ -507,7 +506,17 @@ impl<'n, 'w> Names<'n, 'w> {
                 let key = ast.written_refs.subst_key(id);
                 let mut args = String::new();
                 write_arg_list_scoped(&ast.types, &self.printer(), key.args, &mut args);
-                format!("bindings in the match of {d} for {args}")
+                match key.kind {
+                    SubstKind::PartialMatch => format!("bindings in the match of {d} for {args}"),
+                    SubstKind::Satisfaction => format!("bindings in the satisfaction of {d}{args}"),
+                    SubstKind::DefaultArg => {
+                        let number = crate::subst::default_index(ast, key.parameter())
+                            .map_or_else(|| "?".to_owned(), |i| (u32::from(i) + 1).to_string());
+                        format!("bindings in default argument {number} of {d} for {args}")
+                    }
+                    SubstKind::Alias => format!("bindings in alias {d}{args}"),
+                    SubstKind::Deduction => format!("bindings in deduction of {d}{args}"),
+                }
             }
             _ => format!("<substitution {}>", part.what.as_deref().unwrap_or("")),
         }

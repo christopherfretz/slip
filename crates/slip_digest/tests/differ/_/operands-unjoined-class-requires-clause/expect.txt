@@ -1,5 +1,4 @@
 exact derived
 # WP-156 fix round 6 (n6): `typename T::X` in a class template's requires-clause, checked for `RQ<n::S>`; the row is joined by no mark and in no trigger slot, and is written as `unjoined`.
 derived-changed RQ::<operands>
-indeterminate-a <substitution kind satisfaction> (unaccounted substitution/kind)
-indeterminate-b <substitution kind satisfaction> (unaccounted substitution/kind)
+derived-changed bindings in the satisfaction of RQ<n::S>

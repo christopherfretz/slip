@@ -1,7 +1,8 @@
 # The pre-image calls f(1) on the overload set {f, f}: deduction made a specialisation of the
 # unconstrained template too, which the post-image, calling g(1), does not make (a derived unit
 # only one side has, spec/digest.md §2.2): the edit changed what is demanded, not what is.
-# Kiln WP-4483 also records unread constraint satisfaction.
+# The call to f('c') no longer checks the renamed constrained overload.
+# The one-sided key is changed demand too (WP-153 §3.9).
 exact derived
-indeterminate <substitution kind satisfaction>
+derived-removed bindings in the satisfaction of template <acme::C> int f(type-parameter-0-0)<char>
 derived-removed f<int>(int)

@@ -5,5 +5,4 @@ removed template <class> int acme::operator+(type-parameter-0-0, type-parameter-
 # The default argument's row is keyed by the template: `builtin` on side A, the dependency's operator on side B.
 derived-changed D::<operands>
 derived-added acme::operator+<acme::E>(acme::E, acme::E)
-indeterminate-a <substitution kind default_arg> (unaccounted substitution/kind)
-indeterminate-b <substitution kind default_arg> (unaccounted substitution/kind)
+derived-changed bindings in default argument 2 of D for <legacy::E>

@@ -1,15 +1,13 @@
 // std: c++20
 #include "side.h"
-// WP-047: an instantiation both sides have that changes (the prospective
-// destructor selected; differ/FnSpec/0-not-selected). The constraint names
-// `c<T>`, so the destructors keep their keys (WP-036: a trailing
-// requires-clause is in the key, §3.3) and `c` changes. The class is
-// completed and its destructor not used, so no destructor's exception
-// specification is resolved on one side only (digest-kinds §11.2).
+// WP-047: both sides instantiate the same templates, but their definitions
+// and evaluated variable values differ.
 #ifdef B
-template <class T> constexpr bool c = sizeof(T) == 8;
+#define VALUE 2
 #else
-template <class T> constexpr bool c = sizeof(T) == 4;
+#define VALUE 1
 #endif
-template <class T> struct X { ~X() requires c<T>; ~X(); };
-static_assert(sizeof(X<int>) == 1);
+template <class T> constexpr int x = VALUE;
+template <class T> constexpr int y = VALUE;
+template <class T> constexpr int g() { return VALUE; }
+static_assert(x<int> > 0 && y<int> > 0 && g<int>() > 0);
