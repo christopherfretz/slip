@@ -1,6 +1,5 @@
 changed Trait<int>::ok
 changed u()
 derived-added f<int>(int)
-indeterminate-b <substitution kind alias> (unaccounted substitution/kind)
 # Kiln WP-4530 records lookup reached during the discarded deduction.
 indeterminate-a template <class> typename enable_if<Trait<T>::ok, int>::type f(type-parameter-0-0)::<operands> (unsupported kiln/spec-row-miss)

@@ -137,21 +137,19 @@ binding_proof!(mf2_second_name_differs, "mf2_second_name_differs", [Rows], Type,
 fn head_nttp_type() {
     const PRE: &str =
         "bindings in the match of PP<type-parameter-0-0 *, P> for <n::S *, (void *)nullptr>";
-    const CONTROL: &str =
-        "bindings in the match of PP<type-parameter-0-0 *, P> for <m::S *, (void *)nullptr>";
     let source = include_str!("../../../../docs/design/notes/267r-cxx/r_head_nttp_type.cpp");
     let pre = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
         assert_bound_row(ast, RefRole::Type, &["n", "S", "X"]);
     });
     let wrong = proof_image(source, "B", &proof_rename_rule());
     let control = proof_image(source, "n=m", &relocate_rule());
-    assert_head_type_refusal(
+    assert_substitution_proof(
         "head_nttp_type",
-        [pre, wrong, control],
-        [&[PRE], &[PRE], &[CONTROL]],
-        (1, 0),
-        &[Rows],
-        [&[], &[]],
+        [&pre, &wrong, &control],
+        [0, 1, 0, 0, 0],
+        (1, 1),
+        &[Slots, Rows],
+        &[PRE],
     );
 }
 
@@ -167,9 +165,9 @@ fn r_designator_rows_since_kiln_wp4256() {
 }
 
 /// Kiln WP-4465 links the concrete default and WP-4651 also records the
-/// settled definition-time default. WP-267 §4 must read both keys.
+/// settled definition-time default. The bound control verifies with both keys.
 #[test]
-fn r_ttp_default_in_qualifier_refused_until_default_arg_units() {
+fn r_ttp_default_in_qualifier_tracks_linked_default() {
     let source =
         include_str!("../../../../docs/design/notes/267r-cxx/r_ttp_default_in_qualifier.cpp");
     let pre = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
@@ -177,13 +175,12 @@ fn r_ttp_default_in_qualifier_refused_until_default_arg_units() {
     });
     let wrong = proof_image(source, "B", &proof_rename_rule());
     let control = proof_image(source, "n=m", &relocate_rule());
-    assert_unread_match(
+    assert_substitution_proof(
         "r_ttp_default_in_qualifier",
         [&pre, &wrong, &control],
-        SubstKind::DefaultArg,
-        2,
-        3,
-        &[Rows],
+        [0, 1, 0, 2, 0],
+        (3, 3),
+        &[Rows, Edges],
         &[
             "bindings in the match of PP<type-parameter-0-0, typename FD<type-parameter-0-0::X::template Z, typename type-parameter-0-0::X::template Z<int>>::type> for <n::S, void>",
         ],
@@ -206,7 +203,7 @@ fn head_nttp_type_value() {
         "head_nttp_type_value",
         [&pre, &post, &control],
         "substitution/head-operand",
-        &[Rows],
+        &[Slots, Rows],
     );
 }
 
@@ -256,9 +253,8 @@ fn rows_still_dependent() {
     assert_eq!(binding_causes[0].1, Cause::Unsupported("local/closure-owner"));
 }
 
-/// WP-4432 links `A1`'s type-id to an Alias key. Form A refuses the
-/// unread key on every image, including the relocation, and `A1`'s
-/// operand unit also rejects the wrong image.
+/// WP-4432 links `A1`'s type-id to an Alias key. Its keyed row and the
+/// ordinary operand unit both reject the wrong image.
 #[test]
 fn n8_alias_underlying() {
     let source = include_str!("../../../../docs/design/notes/267r-cxx/n8_alias_underlying.cpp");
@@ -266,14 +262,13 @@ fn n8_alias_underlying() {
     assert_eq!(counter(&pre.0, "digest.substitution.rows.expanded"), 0);
     let wrong = proof_image(source, "B", &proof_rename_rule());
     let control = proof_image(source, "n=m", &relocate_rule());
-    assert_unread_match(
+    assert_substitution_proof(
         "n8_alias_underlying",
         [&pre, &wrong, &control],
-        SubstKind::Alias,
-        1,
-        0,
-        &[],
-        &["A1::<operands>"],
+        [0, 1, 0, 0, 1],
+        (0, 2),
+        &[Rows],
+        &["A1::<operands>", "bindings in alias A1<n::S>"],
     );
 }
 
@@ -315,7 +310,21 @@ fn match_refuses_a_default_account_reached_through_an_alias() {
         causes.contains(&((*unit).to_owned(), Cause::Unaccounted("substitution/unaccounted"))),
         "the match must fail closed through its delegated default: {causes:?}"
     );
-    assert_eq!(counter(&out, "digest.substitution.unaccounted"), 1);
+    assert_eq!(causes.len(), 3, "{causes:?}");
+    for prefix in ["bindings in alias A1<", "bindings in default argument 2 of "] {
+        assert_eq!(
+            causes
+                .iter()
+                .filter(|(name, cause)| {
+                    name.starts_with(prefix)
+                        && *cause == Cause::Unaccounted("substitution/unaccounted")
+                })
+                .count(),
+            1,
+            "{prefix}: {causes:?}"
+        );
+    }
+    assert_eq!(counter(&out, "digest.substitution.unaccounted"), 3);
     assert_eq!(counter(&out, "digest.substitution.unaccounted.none"), 0);
 }
 
@@ -421,7 +430,7 @@ fn rows_role_nns() {
 }
 #[test]
 fn rows_role_template() {
-    role_case("typename T::template Z<int>", RefRole::Template, Some("Z"), &[Rows]);
+    role_case("typename T::template Z<int>", RefRole::Template, Some("Z"), &[Rows, Edges]);
 }
 #[test]
 fn rows_role_expr() {
@@ -511,7 +520,13 @@ fn rows_keep_their_order() {
         let key = names.iter().find(|(_, candidate)| candidate == name).expect(name).0;
         rows.uv(entry as u64).uv(RefRole::Type as u64).uv(0).uv(1).uv(1).digest(&key).uv(0);
     }
-    assert!(trace.stream.ends_with(rows.as_bytes()), "encoded rows differ: {trace:?}");
+    let rows_start = trace.sections.iter().find(|(label, _)| *label == "rows").unwrap().1;
+    let rows_end = trace.sections.iter().find(|(label, _)| *label == "edges").unwrap().1;
+    assert_eq!(
+        &trace.stream[usize::try_from(rows_start).unwrap()..usize::try_from(rows_end).unwrap()],
+        rows.as_bytes(),
+        "{trace:?}"
+    );
 }
 
 /// The typedef qualifier's argument is bound in the match: a row of the

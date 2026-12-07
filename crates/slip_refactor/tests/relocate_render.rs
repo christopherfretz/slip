@@ -2113,21 +2113,22 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         "I_operands" => (I, "I: indeterminate: `<operands>` reaching a keyless unit"),
         "I_friend" => (I, "I: indeterminate: a friend of a keyless class template"),
         "I_class" => (I, "I: indeterminate: a keyless class template and its members"),
-        // WP-221's LLVM `BitmaskEnum.h` model includes `<type_traits>`: verify reports
-        // `std::aligned_storage_t::<operands>` derived indeterminate (a standard library
-        // alias template the plan does not touch). Joined the verify target with main's
-        // WP-221 cases (WP-220 fix round 3's merge); a case to open.
-        // Kiln now records keys in the library headers of these TUs.
-        // `adl_hold_r2` reports unread Alias, DefaultArg and Satisfaction
-        // keys, and `adl_hold_r7` reports Alias and DefaultArg (WP-291).
-        "I_std_operands" => {
-            (I, "I: indeterminate: `<operands>` of a standard library alias template")
+        // WP-234's coroutine and rewritten-operator cases hold their ADL bindings.
+        // WP-4651 gives the library defaults individual keys. Their incomplete
+        // accounts and the existing Strong_order findings still refuse both
+        // images. Coroutine comparison also exposes incomplete Alias,
+        // PartialMatch and Satisfaction accounts.
+        "I_std_substitution" => {
+            (I, "I: indeterminate: libstdc++ default argument coverage and constraint bindings")
         }
-        "I_alias_default_units" => {
-            (I, "I: indeterminate: unread Alias and DefaultArg substitution keys (WP-267 §4)")
+        "I_bitmask_default_arguments" => {
+            (I, "I: indeterminate: incomplete DefaultArg records for BitWidth and libstdc++")
         }
-        // WP-4483 records Cb's nested requirement through a lambda default argument.
-        "I_satisfaction_unit" => (I, "I: indeterminate: unread Satisfaction key (WP-267 §4)"),
+        // Kiln's Satisfaction key for Cb's nested requirement leaves one call
+        // in the lambda default argument unaccounted (WP-4483).
+        "I_satisfaction_unit" => {
+            (I, "I: indeterminate: a Satisfaction key with an unaccounted lambda call")
+        }
         "I_reached_deduction_lookup" => {
             (I, "I: indeterminate: reached lookup during discarded deduction (Kiln WP-4530)")
         }
@@ -2177,7 +2178,7 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // WP-221 F1 tie keeps and whose using-shadow was in no `kept` list, is retired by
         // fix round 4's Part B: the extract keeps each shadow with its using-declaration,
         // design 220r2 §4. Of its 13 pins, 11 verify; `wp221_f1_inline_stay_S` is
-        // `stay_target_no_unit` and `wp221_llvm_bitmask_stay_fpclasstest` `I_std_operands`.)
+        // `stay_target_no_unit`. The two BitmaskEnum pins now name unkeyed DefaultArg.)
         // (`requalified_dependent_friend` (4 pins) and `requalified_friend_spelling` (2 pins)
         // were retired by WP-238 / FD-1, design 232r §2.3 & §6.4: friend-form rows now write
         // by referent rather than qualifier spelling. The 3 same-namespace images
@@ -8336,11 +8337,11 @@ fn render_wp221_adl_through_using_declaration_split() {
 /// holds `LLVM_MARK_AS_BITMASK_ENUM(B)`) compile. The body references
 /// `::legacy::BitmaskEnumDetail` are tier 2 (`09` §9.2), marked.
 ///
-/// The image refuses until WP-267 §4's Alias and `DefaultArg` units read
-/// the recorded keys. The real pre image and the verifier pin witness
-/// both causes.
+/// The verifier reads keyed Alias and `DefaultArg` units in the real pre-image.
+/// Kiln WP-4651 gives the former unkeyed defaults individual keys. WP-4636
+/// accounts the dependent value lookups in the `BitWidth` and libstdc++ defaults.
 #[test]
-fn render_wp221_llvm_bitmask_model_refused_until_alias_units() {
+fn render_wp221_llvm_bitmask_model_refuses_incomplete_default_arguments() {
     wp221_llvm_bitmask("none", "");
 }
 
@@ -8351,22 +8352,29 @@ fn render_wp221_llvm_bitmask_model_refused_until_alias_units() {
 /// becomes the built-in `|` on `unsigned`). WP-221 makes this TU extract (it refused
 /// `overlapping_members` before), so the finding now reaches LLVM.
 ///
-/// Refused like [`render_wp221_llvm_bitmask_model_refused_until_alias_units`],
-/// until WP-267 §4's Alias and `DefaultArg` units.
+/// The verifier refuses the same named incomplete `DefaultArg` accounts as
+/// [`render_wp221_llvm_bitmask_model_refuses_incomplete_default_arguments`].
 #[test]
-fn render_wp221_llvm_bitmask_stay_enum_adl_split_refused_until_alias_units() {
+fn render_wp221_llvm_bitmask_stay_enum_adl_split_refuses_incomplete_default_arguments() {
     wp221_llvm_bitmask("stay_fpclasstest", "stay legacy::FPClassTest\n");
 }
 
-/// Check the recorded unread-kind causes in the actual `BitmaskEnum`
-/// observer, using its original files and compile command.
-fn assert_bitmask_match_refused_until_alias_units(fx: &Fixture) {
+/// Check the residual refusal on the real `BitmaskEnum` observer, using
+/// its original files and compile command.
+fn assert_bitmask_incomplete_default_arguments(fx: &Fixture) {
+    const BIT_WIDTH: &str =
+        "bindings in default argument 2 of legacy::BitWidth for <legacy::Flags>";
+    const LIBRARY_DEFAULTS: &[&str] = &[
+        "bindings in default argument 2 of std::",
+        "bindings in default argument 3 of std::",
+        "bindings in default argument 4 of std::",
+    ];
     let observer = fx.tree.observer("m.cpp", &fx.std, &[]);
     let ownership = fx.ownership.clone();
     let mut opts = ParseOptions::default();
     opts.pp_record = true;
     opts.written = true;
-    let (_, causes) = std::thread::Builder::new()
+    let (_, out) = std::thread::Builder::new()
         .stack_size(slip_digest::STACK_SIZE)
         .spawn(move || {
             slip_kiln::parse_observer_with(&observer, slip_model::Phase::Map, 1, opts, |unit| {
@@ -8387,26 +8395,39 @@ fn assert_bitmask_match_refused_until_alias_units(fx: &Fixture) {
                     rule_use: false,
                     ..slip_refactor::relocate::digest_options(&rules, &ro)
                 };
-                let out = slip_digest::digest(&input, &options);
-                let names: BTreeMap<_, _> = out.names.into_iter().collect();
-                out.causes
-                    .into_iter()
-                    .filter_map(|(key, cause)| names.get(&key).map(|name| (name.clone(), cause)))
-                    .collect::<Vec<_>>()
+                slip_digest::digest(&input, &options)
             })
         })
         .expect("spawn the bitmask observer")
         .join()
         .expect("join the bitmask observer")
         .expect("parse the bitmask observer");
-    let mut kinds: Vec<_> = causes
-        .expect("the real bitmask pre image parses")
-        .into_iter()
-        .filter(|(_, cause)| *cause == slip_digest::Cause::Unaccounted("substitution/kind"))
-        .map(|(name, _)| name)
-        .collect();
-    kinds.sort_unstable();
-    assert_eq!(kinds, ["<substitution kind alias>", "<substitution kind default_arg>"]);
+    let out = out.expect("the real bitmask pre image parses");
+    let counter = |suffix: &str| {
+        let name = format!("digest.substitution.{suffix}");
+        out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
+    };
+    for kind in ["alias", "default_arg"] {
+        let keys = counter(&format!("keys.{kind}"));
+        assert!(keys > 0, "no {kind} keys: {:?}", out.counters);
+        assert_eq!(counter(&format!("units.{kind}")), keys, "{kind}");
+    }
+    assert_eq!(counter("unkeyed.default_arg"), 0);
+    assert_eq!(counter("sentinels"), 0);
+    assert_eq!(counter("unaccounted"), 30);
+    assert_eq!(out.causes.len(), 30, "{:?}", out.causes);
+    let mut bit_width = 0;
+    for (key, cause) in &out.causes {
+        assert_eq!(*cause, slip_digest::Cause::Unaccounted("substitution/unaccounted"));
+        let name = out.names.iter().find_map(|(k, name)| (k == key).then_some(name.as_str()));
+        let name = name.expect("an incomplete default has a name");
+        if name == BIT_WIDTH {
+            bit_width += 1;
+        } else {
+            assert!(LIBRARY_DEFAULTS.iter().any(|prefix| name.starts_with(prefix)), "{name}");
+        }
+    }
+    assert_eq!(bit_width, 1);
 }
 
 fn wp221_llvm_bitmask(pn: &str, pol: &str) {
@@ -8509,7 +8530,7 @@ fn wp221_llvm_bitmask(pn: &str, pol: &str) {
     {
         let tag = format!("wp221_llvm_bitmask_{pn}");
         let r = run(&tag, &[("bm.h", &bm), ("fp.h", fp), ("m.cpp", m)], &one("m.cpp"), pol);
-        assert_bitmask_match_refused_until_alias_units(&r.fx);
+        assert_bitmask_incomplete_default_arguments(&r.fx);
         let s = r.summary();
         for (rel, whole) in [
             ("bm.h", "LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE();"),

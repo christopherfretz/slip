@@ -1,3 +1,2 @@
 indeterminate f()
 indeterminate std::meta::info::<operands>
-indeterminate <substitution kind default_arg>

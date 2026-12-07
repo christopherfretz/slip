@@ -13,9 +13,4 @@ derived-added make<lib::X>(lib::X)
 # WP-156 fix round 4 (ruling 1): the own rows (Kiln §18.9) of `make` in the default template arguments are site-9 entries of the alias template's and of the function template specialisation's operand units.
 derived-changed D::<operands>
 derived-changed fd<lib::X, Wr<int> *>(lib::X)::<operands>
-indeterminate-a <substitution kind satisfaction> (unaccounted substitution/kind)
-indeterminate-a <substitution kind alias> (unaccounted substitution/kind)
-indeterminate-a <substitution kind default_arg> (unaccounted substitution/kind)
-indeterminate-b <substitution kind satisfaction> (unaccounted substitution/kind)
-indeterminate-b <substitution kind alias> (unaccounted substitution/kind)
-indeterminate-b <substitution kind default_arg> (unaccounted substitution/kind)
+derived-changed bindings in default argument 2 of D for <lib::X>
