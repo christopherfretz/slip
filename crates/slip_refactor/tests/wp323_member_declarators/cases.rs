@@ -471,3 +471,44 @@ int main() {{ return X{{}}.get() - 7 + stays(); }}
         assert_eq!(e.verified, Some(true), "{}", done.summary());
     }
 }
+
+#[test]
+fn known_limit_qualified_friend_after_template_id_needs_site_certificate() {
+    // A friend's Elaborated row does not reach the retained declarator query.
+    let source = format!(
+        "{HEADER}template<class T> struct Box {{ T v; }};\n\
+         namespace legacy {{ namespace vfs {{ Box<int> f() {{ return {{7}}; }} }} }}\n\
+         namespace legacy {{ struct Z {{ int n = 0; }}; }}\n\
+         namespace legacy {{ namespace vfs {{ struct M {{ int n = 3; }}; }} }}\n\
+         using namespace legacy;\n\
+         struct F {{ friend Box<int> vfs::f(); }};\n\
+         int main() {{ return vfs::f().v - 7 + vfs::M{{}}.n - 3 + Z{{}}.n + stays(); }}\n"
+    );
+    let done = converge(
+        "qualified_friend_after_template_id",
+        &[("m.cpp", &source)],
+        &one("m.cpp"),
+        "stay legacy::stays\nstay legacy::vfs::f",
+    );
+    let e = engine(&done);
+    let image = engine_text(&done, "m.cpp");
+    let bad_declarator = "friend Box<int> ::legacy::vfs::f()";
+    assert_eq!(image.matches(bad_declarator).count(), 1, "{image}");
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), None));
+    if verify_target() {
+        assert_eq!(e.verified, Some(false), "{}", done.summary());
+    }
+
+    let corrected = image.replace(bad_declarator, "friend Box<int> legacy::vfs::f()");
+    let tag = "qualified_friend_unrooted_control";
+    let pre = [("m.cpp", source.as_str())];
+    let post = [("m.cpp", corrected.as_str())];
+    let root = e.dir.parent().unwrap();
+    let policy = "stay legacy::stays\nstay legacy::vfs::f";
+    let (_, pre_exit, post_exit) = link_pair_policy(root, &(tag, &pre, &post, &["m.cpp"]), policy);
+    assert_eq!((pre_exit, post_exit), (Some(0), Some(0)));
+    if verify_target() {
+        let outcome = pair_verify(root, tag, &["m.cpp"], policy);
+        assert!(matches!(outcome, Some(verify_cli::Outcome::Verified)), "{outcome:?}");
+    }
+}
