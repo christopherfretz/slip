@@ -709,9 +709,11 @@ pub(crate) fn encode_site_proposals(
             .uv(u64::from(s.lo))
             .uv(u64::from(s.hi))
             .str(&s.proposal)
-            .u8(u8::from(s.found_breaks_h))
-            .u8(u8::from(s.found_refused))
-            .count(s.found.len());
+            .u8(u8::from(s.retained_spelling.is_some()));
+        if let Some(key) = s.retained_spelling {
+            e.digest(&key);
+        }
+        e.u8(u8::from(s.found_breaks_h)).u8(u8::from(s.found_refused)).count(s.found.len());
         for (key, side) in &s.found {
             match key {
                 Some(k) => {
@@ -744,6 +746,11 @@ pub(crate) fn decode_site_proposals(
         let lo = u32::try_from(lo_u64).map_err(|_| "site lo exceeds u32".to_owned())?;
         let hi = u32::try_from(hi_u64).map_err(|_| "site hi exceeds u32".to_owned())?;
         let proposal = d.str().map_err(|e| e.to_string())?.to_owned();
+        let retained_spelling = match d.u8().map_err(|e| e.to_string())? {
+            0 => None,
+            1 => Some(d.digest().map_err(|e| e.to_string())?),
+            _ => return Err("invalid retained spelling tag".to_owned()),
+        };
         let found_breaks_h = d.u8().map_err(|e| e.to_string())? != 0;
         let found_refused = d.u8().map_err(|e| e.to_string())? != 0;
         let found_len = d.count().map_err(|e| e.to_string())?;
@@ -764,6 +771,7 @@ pub(crate) fn decode_site_proposals(
             lo,
             hi,
             proposal,
+            retained_spelling,
             found_breaks_h,
             found,
             found_refused,
