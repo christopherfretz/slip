@@ -74,14 +74,15 @@ fn zz_case(tag: &str, files: &[(&str, &str)], tus: &[&str], policy: &str) -> Str
         eprintln!("ZZ {tag} round: {r:?}");
     }
     for n in 1..=rounds {
-        let pins =
-            fs::read_to_string(store_path.join(format!("pins-explain.{n}"))).unwrap_or_default();
+        let pins = fs::read_to_string(store_path.join(format!("pins-explain.{n}"))).unwrap_or_default();
         eprintln!("ZZ {tag} pins-explain.{n}:\n{pins}");
     }
     let stays =
         fs::read_to_string(store_path.join(format!("stay-explain.{rounds}"))).unwrap_or_default();
-    let stays: Vec<String> =
-        stays.lines().map(|l| l.split('\t').take(3).collect::<Vec<_>>().join(" ")).collect();
+    let stays: Vec<String> = stays
+        .lines()
+        .map(|l| l.split('\t').take(3).collect::<Vec<_>>().join(" "))
+        .collect();
     let p = fs::read_to_string(&patch).unwrap_or_default();
     eprintln!("ZZ {tag} patch:\n{p}");
     let post = clang_try(&tu_paths, &root.join("post"), Some(&vfs));
@@ -138,8 +139,8 @@ fn summarize(out: &[String]) {
     );
 }
 
-const LOOKUP_G: &str = "#pragma once\nnamespace legacy {\nnamespace sys {\nint moving() { return 0; }\nint g(int);\nint g(double);\nint moving2() { return 0; }\n}\n}\n";
-const OTHER: &str = "#pragma once\nnamespace legacy {\nint formatv() { return 0; }\n}\n";
+const LOOKUP_G: &str = "#pragma once\nnamespace legacy {\nnamespace sys {\ninline int moving() { return 0; }\nint g(int);\nint g(double);\ninline int moving2() { return 0; }\n}\n}\n";
+const OTHER: &str = "#pragma once\nnamespace legacy {\ninline int formatv() { return 0; }\n}\n";
 
 /// MF-A across TUs: the overload split's curing refusal sits in another TU
 /// than the retained declarator with the paired directive. The per-TU
@@ -205,64 +206,24 @@ const LOOKUP_V: &str = "#pragma once\nnamespace legacy {\nint outside() { return
 fn zz_r329r3_b_c_linkage_contexts() {
     let mut out = Vec::new();
     let cases: &[(&str, &str, &str, Option<(&str, &str)>)] = &[
-        (
-            "named-ns",
-            LOOKUP_C,
-            "namespace other { extern \"C\" int c_fn(int x) { return x; } }\n",
-            None,
-        ),
-        (
-            "in-legacy",
-            LOOKUP_C,
-            "namespace legacy { extern \"C\" int c_fn(int x) { return x; } }\n",
-            None,
-        ),
-        (
-            "macro-name",
-            LOOKUP_C,
-            "#define CFN c_fn\nextern \"C\" { int CFN(int x) { return x; } }\n",
-            None,
-        ),
-        (
-            "in-header",
-            LOOKUP_C,
-            "#include \"impl.h\"\n",
-            Some((
-                "impl.h",
-                "#pragma once\nextern \"C\" { inline int c_fn(int x) { return x; } }\n",
-            )),
-        ),
-        (
-            "decl-and-def",
-            LOOKUP_C,
-            "extern \"C\" int c_fn(int);\nextern \"C\" int c_fn(int x) { return x; }\n",
-            None,
-        ),
-        (
-            "cxx-anon-c",
-            LOOKUP_C,
-            "extern \"C++\" { namespace { extern \"C\" int c_fn(int x) { return x; } } }\n",
-            None,
-        ),
+        ("named-ns", LOOKUP_C, "namespace other { extern \"C\" int c_fn(int x) { return x; } }\n", None),
+        ("in-legacy", LOOKUP_C, "namespace legacy { extern \"C\" int c_fn(int x) { return x; } }\n", None),
+        ("macro-name", LOOKUP_C, "#define CFN c_fn\nextern \"C\" { int CFN(int x) { return x; } }\n", None),
+        ("in-header", LOOKUP_C, "#include \"impl.h\"\n", Some(("impl.h", "#pragma once\nextern \"C\" { inline int c_fn(int x) { return x; } }\n"))),
+        ("decl-and-def", LOOKUP_C, "extern \"C\" int c_fn(int);\nextern \"C\" int c_fn(int x) { return x; }\n", None),
+        ("cxx-anon-c", LOOKUP_C, "extern \"C++\" { namespace { extern \"C\" int c_fn(int x) { return x; } } }\n", None),
         ("var-block", LOOKUP_V, "extern \"C\" { int c_var = 0; }\n", None),
         ("var-anon", LOOKUP_V, "namespace { extern \"C\" int c_var = 0; }\n", None),
         ("var-nested", LOOKUP_V, "extern \"C\" { extern \"C\" { int c_var = 0; } }\n", None),
     ];
     for &(tag, lookup, defn, extra) in cases {
         let call = if lookup == LOOKUP_V { "sys::c_var" } else { "sys::c_fn(0)" };
-        let main = format!(
-            "#include \"lookup.h\"\nusing namespace legacy;\nvoid sys::run() {{}}\n{defn}int main() {{ sys::run(); return {call} + outside() + sys::moving() + sys::moving2(); }}\n"
-        );
+        let main = format!("#include \"lookup.h\"\nusing namespace legacy;\nvoid sys::run() {{}}\n{defn}int main() {{ sys::run(); return {call} + outside() + sys::moving() + sys::moving2(); }}\n");
         let mut files = vec![("lookup.h", lookup), ("main.cpp", main.as_str())];
         if let Some(e) = extra {
             files.push(e);
         }
-        out.push(zz_case(
-            &format!("zz-r329r3-b-{tag}"),
-            &files,
-            &["main.cpp"],
-            "stay legacy::sys::run\n",
-        ));
+        out.push(zz_case(&format!("zz-r329r3-b-{tag}"), &files, &["main.cpp"], "stay legacy::sys::run\n"));
     }
     summarize(&out);
 }
@@ -274,22 +235,12 @@ fn zz_r329r3_c_unwrapped_c_linkage() {
     for (tag, decl, defn) in [
         ("fn", "extern \"C\" int c_fn(int);", "extern \"C\" {\nint c_fn(int x) { return x; }\n}\n"),
         ("var", "extern \"C\" int c_var;", "extern \"C\" { int c_var = 0; }\n"),
-        (
-            "fn-anon",
-            "extern \"C\" int c_fn(int);",
-            "namespace { extern \"C\" int c_fn(int x) { return x; } }\n",
-        ),
-        (
-            "fn-cxx-c",
-            "extern \"C\" int c_fn(int);",
-            "extern \"C++\" { extern \"C\" int c_fn(int x) { return x; } }\n",
-        ),
+        ("fn-anon", "extern \"C\" int c_fn(int);", "namespace { extern \"C\" int c_fn(int x) { return x; } }\n"),
+        ("fn-cxx-c", "extern \"C\" int c_fn(int);", "extern \"C++\" { extern \"C\" int c_fn(int x) { return x; } }\n"),
     ] {
         let call = if tag == "var" { "legacy::c_var" } else { "legacy::c_fn(0)" };
         let stay = format!("#pragma once\nnamespace legacy {{\n{decl}\n}}\n");
-        let main = format!(
-            "#include \"lookup.h\"\n#include \"stay.h\"\nusing namespace legacy;\n{defn}int main() {{ return {call} + moving(); }}\n"
-        );
+        let main = format!("#include \"lookup.h\"\n#include \"stay.h\"\nusing namespace legacy;\n{defn}int main() {{ return {call} + moving(); }}\n");
         let files = [
             ("lookup.h", "#pragma once\nnamespace legacy {\nint moving() { return 0; }\n}\n"),
             ("stay.h", stay.as_str()),
