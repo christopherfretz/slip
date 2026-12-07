@@ -1,7 +1,6 @@
 # WP-156 fix round 1 (S4).
-# WP-156 fix round 3 (L5): a site-9 entry in the operand unit of the unit that holds the name and walks it in no stream (a friend's holder; `<order>` for a parameter of a function type, which no unit holds).
+# WP-327 (Kiln WP-4702): prototype parameter rows follow their recorded declarations. FT and fp retain the findings and the duplicate <order> finding is gone.
 exact derived
 changed gp
-derived-changed <order>::<operands>
 derived-changed FT::<operands>
 derived-changed fp::<operands>
