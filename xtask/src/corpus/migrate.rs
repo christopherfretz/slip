@@ -12,11 +12,9 @@
 //! ```
 //!
 //! Strictly read-only on the corpus source tree (`src/`). Zero string
-//! manipulation of C++. Every selected TU receives **exactly one** of seven
-//! mutually exclusive outcomes: `verified`, `refused`, `verify_rejected`,
-//! `clang_rejected`, `wrong`, `unchanged`, `indeterminate`. Any `wrong > 0`
-//! (`verify` accepts while `clang` rejects) is printed first and fails the
-//! command.
+//! manipulation of C++. Every selected TU receives exactly one of nine
+//! outcomes (`spec/harness.md` §6.6). A `wrong` outcome always fails the run.
+//! A `broken` observer fails a run whose plan is complete or partial.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -121,6 +119,8 @@ pub enum Failure {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum UnitOutcome {
     Wrong,
+    Broken,
+    Frozen,
     Verified,
     Refused,
     VerifyRejected,
@@ -133,6 +133,8 @@ impl UnitOutcome {
     pub const fn name(self) -> &'static str {
         match self {
             UnitOutcome::Wrong => "wrong",
+            UnitOutcome::Broken => "broken",
+            UnitOutcome::Frozen => "frozen",
             UnitOutcome::Verified => "verified",
             UnitOutcome::Refused => "refused",
             UnitOutcome::VerifyRejected => "verify_rejected",
@@ -148,6 +150,8 @@ impl UnitOutcome {
 pub struct OutcomeTotals {
     pub total: u64,
     pub wrong: u64,
+    pub broken: u64,
+    pub frozen: u64,
     pub verified: u64,
     pub refused: u64,
     pub verify_rejected: u64,
@@ -157,9 +161,11 @@ pub struct OutcomeTotals {
 }
 
 impl OutcomeTotals {
-    /// Sum of the seven outcome buckets. Always equals `total` when tallied by [`tally_outcomes`].
+    /// Sum of the nine outcome buckets. Always equals `total` when tallied by [`tally_outcomes`].
     pub const fn sum(&self) -> u64 {
         self.wrong
+            + self.broken
+            + self.frozen
             + self.verified
             + self.refused
             + self.verify_rejected
@@ -198,20 +204,50 @@ pub enum VerifyVerdict {
 pub struct UnitEvidence<'a> {
     pub edited: bool,
     pub final_map_failed: bool,
+    pub frozen: bool,
+    pub frozen_map_cause: Option<&'a str>,
     pub round0_status: &'a str,
     pub refusal_reasons: &'a [String],
     pub clang: Option<&'a ClangVerdict>,
     pub verify: Option<&'a VerifyVerdict>,
 }
 
-/// Classifies one selected TU into **exactly one** of the seven mutually
+/// Classifies one selected TU into **exactly one** of the nine mutually
 /// exclusive outcomes (`spec/harness.md` §6.6).
 pub fn classify_unit(ev: &UnitEvidence<'_>) -> (UnitOutcome, Option<String>) {
-    if ev.edited
-        && let (Some(ClangVerdict::Rejected { detail }), Some(VerifyVerdict::Accepted)) =
-            (ev.clang, ev.verify)
+    if let (Some(ClangVerdict::Rejected { detail }), Some(VerifyVerdict::Accepted)) =
+        (ev.clang, ev.verify)
     {
         return (UnitOutcome::Wrong, Some(clang_detail(detail)));
+    }
+    let needs_judges = needs_judges(ev.edited, ev.round0_status);
+    if ev.final_map_failed || ev.frozen || ev.round0_status != "ok" {
+        if let Some(ClangVerdict::Rejected { detail }) = ev.clang {
+            return (UnitOutcome::Broken, Some(format!("clang:{}", clang_detail(detail))));
+        }
+        if let Some(VerifyVerdict::Rejected { cause }) = ev.verify {
+            return (UnitOutcome::Broken, Some(format!("verify:{cause}")));
+        }
+        if ev.frozen
+            && ((!needs_judges && ev.clang.is_none() && ev.verify.is_none())
+                || matches!(
+                    (ev.clang, ev.verify),
+                    (Some(ClangVerdict::Accepted), Some(VerifyVerdict::Accepted))
+                ))
+        {
+            return (UnitOutcome::Frozen, ev.frozen_map_cause.map(str::to_owned));
+        }
+        if needs_judges {
+            let cause = match (ev.clang, ev.verify) {
+                (_, None) => Some("verify_report"),
+                (None, _) => Some("clang_report"),
+                (_, Some(VerifyVerdict::Indeterminate { cause })) => Some(cause.as_str()),
+                _ => None,
+            };
+            if let Some(cause) = cause {
+                return (UnitOutcome::Indeterminate, Some(cause.to_owned()));
+            }
+        }
     }
     if ev.final_map_failed {
         return (UnitOutcome::Refused, Some("map_incomplete".to_owned()));
@@ -247,6 +283,10 @@ pub fn classify_unit(ev: &UnitEvidence<'_>) -> (UnitOutcome, Option<String>) {
     }
 }
 
+fn needs_judges(edited: bool, round0_status: &str) -> bool {
+    edited || round0_status != "ok"
+}
+
 fn clang_detail(detail: &str) -> String {
     if detail.is_empty() { "clang_exit_1".to_owned() } else { detail.to_owned() }
 }
@@ -266,6 +306,8 @@ pub fn tally_outcomes(units: &[UnitResult]) -> Result<OutcomeTotals, String> {
         totals.total += 1;
         match u.outcome {
             UnitOutcome::Wrong => totals.wrong += 1,
+            UnitOutcome::Broken => totals.broken += 1,
+            UnitOutcome::Frozen => totals.frozen += 1,
             UnitOutcome::Verified => totals.verified += 1,
             UnitOutcome::Refused => totals.refused += 1,
             UnitOutcome::VerifyRejected => totals.verify_rejected += 1,
@@ -463,9 +505,8 @@ pub fn main(repo: &Path, args: &[String]) -> ExitCode {
 
 /// Runs `corpus migrate` with injectable `env` and `out`.
 ///
-/// Returns `Ok(true)` iff `wrong == 0` and all checks completed normally;
-/// returns `Ok(false)` when `wrong > 0` (after printing `WRONG` first and
-/// recording the result & history).
+/// Returns the measured pass/fail verdict after recording the result and
+/// history. Invalid or missing evidence for the run itself returns an error.
 #[allow(clippy::too_many_lines)]
 pub fn run(repo: &Path, args: &[String], env: &Env, out: &mut dyn Write) -> Result<bool, Failure> {
     let total_start = Instant::now();
@@ -529,6 +570,9 @@ pub fn run(repo: &Path, args: &[String], env: &Env, out: &mut dyn Write) -> Resu
             let point = vec![
                 ("rounds", u64_val(0)),
                 ("stop_reason", Value::Str("error".to_owned())),
+                ("plan_state", Value::Null),
+                ("clang_failed", u64_val(0)),
+                ("s8_units", u64_val(0)),
                 ("status", Value::Str("error".to_owned())),
                 ("totals", totals_json(&OutcomeTotals::default())),
                 ("top_causes", Value::Array(Vec::new())),
@@ -736,9 +780,10 @@ fn execute_run(
     say(
         out,
         &format!(
-            "step migrate: done ({} round(s), {}, {} changed file(s), {} unit(s))",
+            "step migrate: done ({} round(s), {}, plan {}, {} changed file(s), {} unit(s))",
             summary.rounds_run,
             summary.stop_reason,
+            summary.plan_state,
             summary.changed_files.len(),
             summary.units.len()
         ),
@@ -762,9 +807,9 @@ fn execute_run(
             .into());
     }
 
-    let edited_units: Vec<&SummaryUnit> = summary.units.iter().filter(|u| u.edited).collect();
-
-    if !edited_units.is_empty() && summary.overlay_id.is_none() {
+    let judged_units: Vec<&SummaryUnit> =
+        summary.units.iter().filter(|u| needs_judges(u.edited, &u.round0_status)).collect();
+    if summary.overlay_id.is_none() && judged_units.iter().any(|u| u.edited) {
         return Err("migration summary marks units edited without an overlay".to_owned().into());
     }
 
@@ -772,11 +817,11 @@ fn execute_run(
     let clang_start = Instant::now();
     let mut clang_verdicts = BTreeMap::new();
     let mut clang_rss = RssPeaks::default();
-    if !edited_units.is_empty() && summary.overlay_id.is_some() {
-        // Only the drivers of edited units are resolved and identified
+    if !judged_units.is_empty() {
+        // Only the drivers of units being judged are resolved and identified
         // (`corpus::judge`, the rule `corpus rename --accept` follows too).
-        let mut edited_obs = Vec::with_capacity(edited_units.len());
-        for u in &edited_units {
+        let mut judged_obs = Vec::with_capacity(judged_units.len());
+        for u in &judged_units {
             let obs = obs_by_id
                 .get(&u.observer)
                 .ok_or_else(|| format!("observer {} missing from plan", u.observer))?;
@@ -785,11 +830,11 @@ fn execute_run(
             } else {
                 c.cxx_compiler.as_str()
             };
-            edited_obs.push((*u, *obs, name));
+            judged_obs.push((*u, *obs, name));
         }
         let drivers =
-            judge::resolve_drivers(edited_obs.iter().map(|e| e.2), repo, env.path.as_deref())?;
-        let jobs_list: Vec<ClangJob> = edited_obs
+            judge::resolve_drivers(judged_obs.iter().map(|e| e.2), repo, env.path.as_deref())?;
+        let jobs_list: Vec<ClangJob> = judged_obs
             .iter()
             .map(|(u, obs, name)| ClangJob {
                 observer: u.observer.clone(),
@@ -821,7 +866,7 @@ fn execute_run(
         say(
             out,
             &format!(
-                "step clang: started ({} edited unit(s), at most {max_jobs} at once)",
+                "step clang: started ({} unit(s), at most {max_jobs} at once)",
                 jobs_list.len()
             ),
         );
@@ -837,12 +882,12 @@ fn execute_run(
     let verify_start = Instant::now();
     let mut verify_verdicts: BTreeMap<String, VerifyVerdict> = BTreeMap::new();
     let mut verify_rss = RssPeaks::default();
-    if !edited_units.is_empty()
+    if !judged_units.is_empty()
         && let Some(ov_hex) = &summary.overlay_id
     {
         let ov_id =
             Digest::from_hex(ov_hex).ok_or_else(|| format!("invalid overlay digest: {ov_hex}"))?;
-        say(out, &format!("step verify: started ({} edited unit(s))", edited_units.len()));
+        say(out, &format!("step verify: started ({} unit(s))", judged_units.len()));
 
         // Run `slip parse` into a clean verify-store (RuleTable::empty pre-image).
         let mut parse_args: Vec<OsString> = vec![
@@ -896,14 +941,14 @@ fn execute_run(
         // Run `slip verify --declared <decl> --overlay <ov_id> --report <rep.json>`.
         let verify_selection = work_dir.join("verify-observers");
         let mut selection = String::new();
-        for unit in &edited_units {
+        for unit in &judged_units {
             selection.push_str(&unit.observer);
             selection.push('\n');
         }
         fs::write(&verify_selection, selection)
             .map_err(|e| format!("cannot write verify selection: {e}"))?;
         let verify_selected =
-            edited_units.iter().map(|unit| obs_by_id[&unit.observer].id).collect();
+            judged_units.iter().map(|unit| obs_by_id[&unit.observer].id).collect();
         let verify_round = 1_u64;
         let decl_bytes =
             fs::read(&decl_path).map_err(|error| format!("cannot read migration DECL: {error}"))?;
@@ -957,7 +1002,7 @@ fn execute_run(
             .map_err(|error| format!("cannot read slip verify report: {error}"))?;
         if let Ok(report) = json::parse(&report_bytes) {
             let verdicts =
-                parse_verify_verdicts(&report, &edited_units, verify_plan, verify_round, ov_id)?;
+                parse_verify_verdicts(&report, &judged_units, verify_plan, verify_round, ov_id)?;
             check_verify_report_binding(
                 &report,
                 &checked_verify.reported_path,
@@ -979,22 +1024,36 @@ fn execute_run(
     // says "wrong 0 of <judged> judged"): clang returned a verdict and verify accepted
     // or rejected. A verify-indeterminate unit is not judged.
     let mut judged = 0u64;
+    let mut clang_failed = 0u64;
+    let sound_plan = matches!(summary.plan_state.as_str(), "complete" | "partial");
     for u in &summary.units {
         let ev = UnitEvidence {
             edited: u.edited,
             final_map_failed: u.final_map_failed,
+            frozen: u.frozen,
+            frozen_map_cause: members(&u.round_evidence)
+                .and_then(|rounds| rounds.iter().rev().find_map(|r| get_str(r, "map_failure"))),
             round0_status: &u.round0_status,
             refusal_reasons: if u.edited { &u.final_refusal_reasons } else { &u.refusal_reasons },
             clang: clang_verdicts.get(&u.observer),
             verify: verify_verdicts.get(&u.observer),
         };
-        if ev.edited
-            && ev.clang.is_some()
+        if ev.clang.is_some()
             && matches!(ev.verify, Some(VerifyVerdict::Accepted | VerifyVerdict::Rejected { .. }))
         {
             judged += 1;
         }
         let (outcome, cause) = classify_unit(&ev);
+        if matches!(ev.clang, Some(ClangVerdict::Rejected { .. })) {
+            clang_failed += 1;
+            if sound_plan && outcome == UnitOutcome::Refused {
+                return Err(format!(
+                    "a {} plan classified clang-rejected {} as refused",
+                    summary.plan_state, u.main_path
+                )
+                .into());
+            }
+        }
         let cause = cause.map(|c| strip_prefixes(&c, &prefixes));
         unit_results.push(UnitResult {
             observer: u.observer.clone(),
@@ -1016,19 +1075,25 @@ fn execute_run(
                 totals.wrong
             ),
         );
-        for u in unit_results.iter().filter(|u| u.outcome == UnitOutcome::Wrong).take(20) {
-            let detail = u.cause.as_deref().unwrap_or("clang rejected");
-            say(out, &format!("  WRONG {}: {detail}", u.main));
-        }
     }
-
+    say(out, &format!("BROKEN: {} unit(s)", totals.broken));
+    for u in unit_results.iter().filter(|u| u.outcome == UnitOutcome::Wrong).take(20) {
+        let detail = u.cause.as_deref().unwrap_or("clang rejected");
+        say(out, &format!("  WRONG {}: {detail}", u.main));
+    }
+    for u in unit_results.iter().filter(|u| u.outcome == UnitOutcome::Broken).take(20) {
+        let detail = u.cause.as_deref().unwrap_or("");
+        say(out, &format!("  BROKEN {}: {detail}", u.main));
+    }
     say(
         out,
         &format!(
-            "outcomes (total={}): wrong={} verified={} refused={} verify_rejected={} \
-             clang_rejected={} unchanged={} indeterminate={}",
+            "outcomes (total={}): wrong={} broken={} frozen={} verified={} refused={} verify_rejected={} \
+             clang_rejected={} unchanged={} indeterminate={} clang_failed={clang_failed}",
             totals.total,
             totals.wrong,
+            totals.broken,
+            totals.frozen,
             totals.verified,
             totals.refused,
             totals.verify_rejected,
@@ -1055,7 +1120,8 @@ fn execute_run(
         summary.units.iter().map(|unit| (unit.observer.as_str(), unit)).collect();
     // A run stopped by `max_rounds` did not reach its fixed point: a measurement, not
     // a result (WP-295, conv-plan-2 §2).
-    let status = if fold_failed || totals.wrong > 0 {
+    let broken_plan = sound_plan && totals.broken > 0;
+    let status = if fold_failed || totals.wrong > 0 || broken_plan {
         "error"
     } else if summary.stop_reason == "max_rounds" {
         "unfinished"
@@ -1075,6 +1141,9 @@ fn execute_run(
         ("blocked_by_fold", u64_val(if fold_failed { totals.total } else { 0 })),
         ("rounds_run", u64_val(summary.rounds_run)),
         ("stop_reason", Value::Str(summary.stop_reason.clone())),
+        ("plan_state", Value::Str(summary.plan_state.clone())),
+        ("clang_failed", u64_val(clang_failed)),
+        ("s8_units", u64_val(0)),
         (
             "ft1_unbound_pattern_fallback",
             summary.ft1_unbound_pattern_fallback.map_or(Value::Null, u64_val),
@@ -1112,6 +1181,7 @@ fn execute_run(
                             ("observer", Value::Str(u.observer.clone())),
                             ("round_evidence", relative_json(&evidence.round_evidence, &prefixes)),
                             ("final_map_failed", Value::Bool(evidence.final_map_failed)),
+                            ("frozen", Value::Bool(evidence.frozen)),
                             (
                                 "final_refusal_reasons",
                                 relative_json(
@@ -1156,6 +1226,9 @@ fn execute_run(
     let mut history = vec![
         ("rounds", u64_val(summary.rounds_run)),
         ("stop_reason", Value::Str(summary.stop_reason)),
+        ("plan_state", Value::Str(summary.plan_state)),
+        ("clang_failed", u64_val(clang_failed)),
+        ("s8_units", u64_val(0)),
         (
             "ft1_unbound_pattern_fallback",
             summary.ft1_unbound_pattern_fallback.map_or(Value::Null, u64_val),
@@ -1176,6 +1249,8 @@ fn execute_run(
         say(out, "corpus migrate: FAILED (fold_error)");
     } else if totals.wrong > 0 {
         say(out, &format!("corpus migrate: FAILED (wrong={})", totals.wrong));
+    } else if broken_plan {
+        say(out, &format!("corpus migrate: FAILED (broken={})", totals.broken));
     } else if status == "unfinished" {
         say(out, "corpus migrate: unfinished (max_rounds; not a result)");
     } else {
@@ -1650,6 +1725,7 @@ fn parse_report_outcomes(
 #[derive(Debug, Clone)]
 pub struct SummaryUnit {
     pub observer: String,
+    pub frozen: bool,
     pub main_path: String,
     pub round0_status: String,
     pub edited: bool,
@@ -1685,6 +1761,7 @@ struct MigrateSummary {
     plan_id: String,
     rounds_run: u64,
     stop_reason: String,
+    plan_state: String,
     ft1_unbound_pattern_fallback: Option<u64>,
     /// WP-295 (D-C): the pins every round added, the run's pin budget (design 09
     /// §11.3) and whether the pins passed it; the last round's movers, stayers and
@@ -1869,6 +1946,10 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
     let plan_id = summary_string(v, "plan")?.to_owned();
     let rounds_run = summary_number(v, "rounds_run")?;
     let stop_reason = summary_string(v, "stop_reason")?.to_owned();
+    let plan_state = summary_string(v, "plan_state")?;
+    if !matches!(plan_state, "refused" | "incomplete" | "partial" | "complete") {
+        return Err(format!("unknown migration summary plan_state {plan_state:?}"));
+    }
     let ft1_unbound_pattern_fallback = get_field(v, "ft1_unbound_pattern_fallback")
         .map(|_| summary_number(v, "ft1_unbound_pattern_fallback"))
         .transpose()?;
@@ -1927,6 +2008,7 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
         }
         units.push(SummaryUnit {
             observer,
+            frozen: summary_bool(unit, "frozen")?,
             main_path: summary_string(unit, "main_path")?.to_owned(),
             round0_status: summary_string(unit, "round0_status")?.to_owned(),
             edited: summary_bool(unit, "edited")?,
@@ -1941,6 +2023,7 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
         plan_id,
         rounds_run,
         stop_reason,
+        plan_state: plan_state.to_owned(),
         ft1_unbound_pattern_fallback,
         pins,
         overlay_id,
@@ -2041,6 +2124,8 @@ fn totals_json(t: &OutcomeTotals) -> Value {
     obj(vec![
         ("total", u64_val(t.total)),
         ("wrong", u64_val(t.wrong)),
+        ("broken", u64_val(t.broken)),
+        ("frozen", u64_val(t.frozen)),
         ("verified", u64_val(t.verified)),
         ("refused", u64_val(t.refused)),
         ("verify_rejected", u64_val(t.verify_rejected)),
@@ -2051,7 +2136,15 @@ fn totals_json(t: &OutcomeTotals) -> Value {
 }
 
 fn causes_json(causes: &BTreeMap<&'static str, BTreeMap<String, u64>>) -> Value {
-    let keys = ["wrong", "refused", "verify_rejected", "clang_rejected", "indeterminate"];
+    let keys = [
+        "wrong",
+        "broken",
+        "frozen",
+        "refused",
+        "verify_rejected",
+        "clang_rejected",
+        "indeterminate",
+    ];
     obj(keys
         .into_iter()
         .map(|k| {
