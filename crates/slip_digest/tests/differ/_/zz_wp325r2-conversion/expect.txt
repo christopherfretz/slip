@@ -1,0 +1,4 @@
+exact derived
+changed D
+added D::operator int() const
+derived-changed f(X<8> *)::<operands>
