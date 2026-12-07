@@ -18,6 +18,8 @@ mod common;
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
 mod proc;
+#[path = "verify/zz_wp327_owner_probes.rs"]
+mod zz_wp327_owner_probes;
 
 #[path = "verify/wp268_attributes.rs"]
 mod wp268_attributes;
