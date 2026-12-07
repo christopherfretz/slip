@@ -2,7 +2,7 @@
 //! `spec/migrate.md` §10, work package WP-192).
 //!
 //! Runs round 0 alone: parses the selected observers, extracts raw facts
-//! (`1..=6`, `16..=28`, `32`, `33`) into content-addressed `FactBlob`s in shard section 40,
+//! (`1..=6`, `16..=29`, `32`, `33`) into content-addressed `FactBlob`s in shard section 40,
 //! folds to `<store>/basis.0`, writes the WP-166 census record
 //! `<store>/census.json`, and prints the 12-section survey report in text or
 //! `--format json`.
