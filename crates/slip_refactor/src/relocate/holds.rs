@@ -352,7 +352,8 @@ fn collect_ordinary_definition(
     row: &WrittenRef,
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
 ) -> Result<(), String> {
-    if row.role != RefRole::Expr || row.qualifier != RefQualifier::NONE {
+    if !matches!(row.role, RefRole::Expr | RefRole::Operator) || row.qualifier != RefQualifier::NONE
+    {
         return Ok(());
     }
     let Some(found) = refs.found_at_definition(id).filter(|set| set.how == RefLookup::Unqualified)
@@ -391,15 +392,15 @@ fn collect_ordinary_definition(
     }
     let (file, site) = resolve_site(sm, main_file, file_cache, row.range.lo)
         .map_err(|_| refuses("definition lookup has no file location"))?;
-    let unit = |resolved| match resolved {
-        ResolvedUnit::Ref(unit) => Ok(unit),
-        _ => Err(refuses("definition lookup endpoint has no canonical namespace unit")),
-    };
     let holder_units = holders
         .iter()
         .map(|&decl| {
-            let holder = holder_of(ast, keys, params, Some(decl));
-            unit(resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, &holder))
+            let owner = if row.role == RefRole::Operator { refs.text_owner(decl) } else { decl };
+            let holder = holder_of(ast, keys, params, Some(owner));
+            match resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, &holder) {
+                ResolvedUnit::Ref(unit) => Ok(unit),
+                _ => Err(refuses("definition lookup endpoint has no canonical namespace unit")),
+            }
         })
         .collect::<Result<Vec<_>, _>>()?;
     for candidate in candidates {
@@ -1427,21 +1428,104 @@ mod tests {
     fn wp319_definition_time_routes_require_a_record() {
         use slip_kiln::kiln::ast::written_refs::{FoundDecl, REF_DEPENDENT};
 
-        let err = run_hand_built_entry(
-            RefRole::Expr,
-            RefLookup::Unqualified,
-            REF_DEPENDENT,
-            |_, refs, _, function, id| {
-                let found = FoundDecl { decl: function, found: function };
-                let set = refs.intern_found(&[found], RefLookup::Unqualified, 0);
-                refs.set_found(id, set);
-            },
-        )
-        .expect_err("missing Ordinary route must refuse");
-        assert_eq!(
-            err,
-            "ordinary_lookup_unknown: None: definition candidate has no ordinary route record"
-        );
+        // Spec §2.2 kind 35 and WP-321: calls and operators require the same
+        // definition-time route evidence.
+        for role in [RefRole::Expr, RefRole::Operator] {
+            let err = run_hand_built_entry(
+                role,
+                RefLookup::Unqualified,
+                REF_DEPENDENT,
+                |_, refs, _, function, id| {
+                    let found = FoundDecl { decl: function, found: function };
+                    let set = refs.intern_found(&[found], RefLookup::Unqualified, 0);
+                    refs.set_found(id, set);
+                },
+            )
+            .expect_err("missing Ordinary route must refuse");
+            assert_eq!(
+                err,
+                "ordinary_lookup_unknown: None: definition candidate has no ordinary route record",
+                "{role:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn wp321_definition_time_operator_without_a_prototype_owner_fails_closed() {
+        use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+        let source = "namespace helper { template<class T> T value(); }
+namespace legacy {
+struct Num {};
+int operator*(Num);
+template<class T, class F = bool (*)(decltype(*::helper::value<T>()))> bool unnamed();
+template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool named();
+}
+";
+        let snippet =
+            Snippet { files: &[("m.cpp", source)], main: "m.cpp", include: &[], std: "c++20" };
+        parse_with_tables(&snippet, &Extra::default(), |parsed| {
+            assert_eq!(parsed.errors, 0, "{}", parsed.diagnostics);
+            let ast = parsed.ast;
+            let sm = parsed.sm;
+            let recorded = &ast.written_refs;
+            let operators: Vec<_> = recorded
+                .iter()
+                .filter(|(_, row)| row.role == RefRole::Operator)
+                .filter_map(|(id, row)| {
+                    recorded.found_at_definition(id).map(|found| (id, row, found))
+                })
+                .collect();
+            assert_eq!(operators.len(), 2);
+            let path = b"/src/m.cpp";
+            let subject_path = |f| if f == parsed.main_file { path.to_vec() } else { Vec::new() };
+            let input =
+                slip_digest::Input { ast, sm, subject_path: &subject_path, inclusions: None };
+            let rule = MigrateRule::parse("legacy", "acme").unwrap();
+            let ownership =
+                Ownership { owned: vec![path.to_vec()], readonly: vec![], rebuilt: vec![] };
+            for (id, row, found) in operators {
+                let param = row.enclosing.expect("prototype parameter");
+                assert!(recorded.prototype_param_owner(param).is_some());
+                // Keep the producer's operator row and routes but withhold the owner link.
+                let mut refs = WrittenRefs::default();
+                refs.set_on(true);
+                let entry = refs.push(*row).unwrap();
+                let set = refs.intern_found(found.decls, found.how, found.flags);
+                refs.set_found(entry, set);
+                for candidate in found.decls {
+                    let routes = recorded.pattern_ord_routes(id, candidate.decl).unwrap();
+                    let route_set = refs.intern_routes(&[], routes, ROUTES_COMPLETE);
+                    refs.note_pattern_ord_routes(entry, candidate.decl, route_set);
+                }
+                let mut keys = Keys::new(&input);
+                let mut ns = NsCache::new(&rule);
+                let mut files = FileCache::new(&ownership, &subject_path);
+                let mut ties = FriendTies::default();
+                let mut out = BTreeMap::new();
+                let got = collect_ordinary_definition(
+                    ast,
+                    sm,
+                    &refs,
+                    Some(path),
+                    &mut keys,
+                    &mut ns,
+                    &mut files,
+                    &mut None,
+                    &mut ties,
+                    entry,
+                    row,
+                    &mut out,
+                );
+                let err = got.expect_err("an unowned prototype must refuse");
+                let cause = "definition lookup endpoint has no canonical namespace unit";
+                let loc = sm.line_col(row.range.lo);
+                assert_eq!(err, format!("ordinary_lookup_unknown: {loc:?}: {cause}"));
+                assert!(ties.unkeyed_at.is_empty());
+                assert!(out.is_empty());
+            }
+        })
+        .unwrap();
     }
 
     #[test]
