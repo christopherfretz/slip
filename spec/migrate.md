@@ -3992,12 +3992,36 @@ certificate, the spelling refuses `declarator_placement_unknown`
 rename uses WP-4688's `respell_member_declarator_in_place`. Its
 unrooted certificate supplies the namespace path and the range before
 the class name. The renderer requires that range to match its claim
-prefix and preserves the class name, member name and return form.
-Wrapped and refused openings still lack an applicable projection in
-Slip. Retained declarators still take their root from row 111.
-The glued retained declarator fixtures fail both Clang and verify.
-Kiln WP-4694 supplies the exact-site boundary check and WP-4697 supplies
-the retained namespace view under a split.
+prefix and preserves the class name, member name and return form. The
+moved-member query applies to whole opening renames.
+
+For a retained function or variable declarator that would acquire a leading
+`::` in a single-component migration, Slip uses Kiln's whole-opening
+query when W1 writes no wraps (WP-328). When W1 wraps an opening, Slip
+supplies Kiln's WP-4710 query with every edited opening, including each
+wrap's reopen chain, the member-boundary segments, and U1's added
+using-directives (WP-329). At a shared offset a U1 pair belongs to the
+segment selected by insertion side and rank. Missing segment coverage is
+a map error. Kiln WP-4694 checks the exact declarator site in the projection.
+The writer can use a certified bare rooted, unrooted, or parenthesized
+form whose edit fits the recorded claim.
+
+When a wrapped plan cannot supply a projection, the renderer refuses and pins
+the movers of a paired directive on the declarator's recorded route when that
+pair can be removed by a stay. Without those pins it uses row 111 and leaves
+the image to verification. A refused opening defers the declarator's projection
+and its paired-mover pins until the opening's own refusal is cured. When
+another site in the observer can already cure the round, defer paired-mover
+pins and keep any independent pins at the declarator. A
+namespace-alias respelling or a directive retarget also prevents the projection.
+
+Kiln WP-4731 can certify that an unqualified function or variable
+redeclaration with C language linkage denotes the same entity in the
+projection. The writer keeps the identifier when the certificate's
+declarator-id exactly matches the claim and the identifier has an original
+binding key. `migrate run` counts it as `rq_retained` and carries that key
+as a spelling obligation at the identifier's post-image range. The keep
+emits no replacement.
 
 ### 11.8 Claims, votes and subjects
 

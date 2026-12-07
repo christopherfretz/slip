@@ -290,7 +290,7 @@ namespace a { int f(int x) { return x; } }
 namespace c { int f(int x) { return x; } }
 namespace b { using a::f; int u() { return f(1) + c::f(2); } }
 ";
-        let work_dir = super::case_scratch::Scratch::in_test_root_or("refs-using-decl", || {
+        let work_dir = crate::case_scratch::Scratch::in_test_root_or("refs-using-decl", || {
             std::env::current_exe().unwrap().parent().unwrap().to_path_buf()
         })
         .unwrap();
@@ -396,7 +396,3 @@ namespace b { using a::f; int u() { return f(1) + c::f(2); } }
         r.expect("parsed");
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/common/scratch.rs"]
-mod case_scratch;

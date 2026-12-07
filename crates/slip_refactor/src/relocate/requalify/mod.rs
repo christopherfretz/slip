@@ -8,6 +8,7 @@
 
 pub mod claims;
 pub mod propose;
+mod retained;
 pub mod rows;
 mod spell;
 mod udir;
@@ -82,6 +83,8 @@ pub struct SiteProposal {
     /// `spell_<side> <namespace path>` with the path's inline and unnamed
     /// components removed.
     pub proposal: String,
+    /// The original binding of an emitted identifier keep.
+    pub retained_spelling: Option<Digest>,
     /// Whether a declaration P0 found here breaks H in this observer (its π is
     /// not its unit's σ): a contest at such a site is a broken basis, counted as
     /// `m4.rq.contested_h`.
@@ -364,6 +367,7 @@ fn claim_sites(
             lo,
             hi,
             proposal,
+            retained_spelling: None,
             found_breaks_h,
             found,
             found_refused,
@@ -917,6 +921,7 @@ mod tests {
             lo,
             hi: lo + 1,
             proposal: proposal.to_owned(),
+            retained_spelling: None,
             found_breaks_h,
             found: Vec::new(),
             found_refused: false,

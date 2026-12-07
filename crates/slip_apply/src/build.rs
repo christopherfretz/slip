@@ -2,7 +2,10 @@
 //! lengths and landing computation to [`slip_model::landings`], then builds
 //! post-images in layout order.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use slip_model::Digest;
+use slip_model::edits::Place;
 use slip_model::editset::EditSet;
 use slip_model::formats;
 use slip_model::hash::content_digest;
@@ -82,6 +85,23 @@ pub fn build_into(
     files: &dyn Files,
     sink: &mut dyn FnMut(&OverlayFile, &[u8]) -> std::io::Result<()>,
 ) -> Result<Overlay, ApplyError> {
+    build_into_with_kept_spellings(set, set_id, files, &[], sink)
+}
+
+/// Builds an overlay with binding obligations on unchanged identifier ranges.
+/// Each place must be a keep in the reduced set. The expected key is in the
+/// pre-image key space, as for a spelled replacement.
+///
+/// # Errors
+/// The errors of [`build_into`], or a retained spelling whose bytes are edited
+/// or whose range is not kept by the accepted set.
+pub fn build_into_with_kept_spellings(
+    set: &EditSet,
+    set_id: Digest,
+    files: &dyn Files,
+    kept_spellings: &[(Place, Digest)],
+    sink: &mut dyn FnMut(&OverlayFile, &[u8]) -> std::io::Result<()>,
+) -> Result<Overlay, ApplyError> {
     let lay = layout(set)?;
     match formats::content_id(&set.to_bytes()) {
         Ok(id) if id == set_id => {}
@@ -92,19 +112,32 @@ pub fn build_into(
         }
     }
     one_name_per_file(set, files)?;
+    let mut kept_by_file = BTreeMap::<u64, BTreeSet<(Place, Digest)>>::new();
+    for &(place, key) in kept_spellings {
+        if place.lo >= place.hi || set.kept.binary_search(&place).is_err() {
+            return Err(ApplyError::Invalid(format!("spelling site {place:?} was not kept")));
+        }
+        kept_by_file.entry(place.file).or_default().insert((place, key));
+    }
     let mut work = Work::new(&lay);
     let mut out_files = Vec::new();
     let has_inserts = !set.insertions.edits.is_empty();
     let mut overlay_index = vec![None; set.files.len()];
     let mut spellings = Vec::new();
     for (f, slot) in overlay_index.iter_mut().enumerate() {
-        let Some(planned_size) = lay.post_sizes[f] else { continue };
-        let (post, spells, spans) = work.post_image(f, files)?;
+        let kept = kept_by_file.get(&(f as u64));
+        let (post, spells, spans) = if lay.post_sizes[f].is_some() {
+            work.post_image(f, files)?
+        } else if kept.is_some() {
+            (read_checked(set, f, files)?, Vec::new(), Vec::new())
+        } else {
+            continue;
+        };
         let size = post.len() as u64;
         if size > POST_MAX {
             return Err(ApplyError::TooLarge(set.files[f].path.clone()));
         }
-        if !has_inserts {
+        if let Some(planned_size) = lay.post_sizes[f].filter(|_| !has_inserts) {
             assert_eq!(size, planned_size, "a post-image has the length plan computed");
         }
         let file = &set.files[f];
@@ -117,6 +150,12 @@ pub fn build_into(
         sink(&entry, &post).map_err(|e| ApplyError::Io(file.path.clone(), e.to_string()))?;
         let ofile = out_files.len() as u64;
         *slot = Some(ofile);
+        if let Some(kept) = kept {
+            for &(place, key) in kept {
+                let (lo, hi) = kept_post_range(&entry, place)?;
+                spellings.push(Obligation { file: ofile, lo, hi, key });
+            }
+        }
         out_files.push(entry);
         if has_inserts {
             spellings.extend(spells.into_iter().map(|(lo, hi, key)| Obligation {
@@ -147,6 +186,20 @@ pub fn build_into(
     let overlay = Overlay { edits: set_id, files: out_files, spellings };
     debug_assert_eq!(overlay.validate(), Ok(()), "build makes a valid overlay");
     Ok(overlay)
+}
+
+/// Locate unchanged bytes using the last applied edit before the keep.
+fn kept_post_range(file: &OverlayFile, place: Place) -> Result<(u64, u64), ApplyError> {
+    let bad = || ApplyError::Invalid(format!("retained spelling {place:?} meets an edit"));
+    let at = file.spans.partition_point(|span| span.pre_hi <= place.lo);
+    if place.hi > file.pre.size || file.spans.get(at).is_some_and(|span| span.pre_lo < place.hi) {
+        return Err(bad());
+    }
+    let Some(prior) = at.checked_sub(1).and_then(|i| file.spans.get(i)) else {
+        return Ok((place.lo, place.hi));
+    };
+    let post = |pre| prior.post_hi.checked_add(pre - prior.pre_hi).ok_or_else(bad);
+    Ok((post(place.lo)?, post(place.hi)?))
 }
 
 /// Reads one file of the pre-image and checks it against its `FileRef`.
