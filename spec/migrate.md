@@ -1498,7 +1498,9 @@ enclosing using-declaration, including overloads beyond the row's first target.
 A dependent reference contributes the units from its recorded definition-time
 found set. A using-directive or namespace alias naming a namespace under
 `from` contributes one witness, the first keyed unit from the namespace in
-Kiln's declaration order that precedes the reference.
+Kiln's declaration order that precedes the reference. If Kiln cannot order
+the first keyed declaration relative to the reference, mark the reference's
+known owned files incomplete.
 
 File each reference under its owned expansion and token spelling files. Kiln
 provides both locations. Each valid range stays within one location entry,
