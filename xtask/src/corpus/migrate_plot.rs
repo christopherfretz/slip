@@ -267,9 +267,9 @@ pub fn render_svg(corpus: &str, points: &[HistoryPoint]) -> String {
     ];
 
     // Legend row for Panel 1.
-    for (idx, (label, color, _)) in series_pct.iter().enumerate() {
-        let lx = left + 220.0 + (idx as f64) * 108.0;
-        let ly = p1_top - 8.0;
+    let mut lx = left + 202.0;
+    let ly = p1_top - 8.0;
+    for (label, color, _) in &series_pct {
         let _ = writeln!(
             s,
             "  <rect x=\"{lx:.1}\" y=\"{:.1}\" width=\"10\" height=\"10\" fill=\"{color}\"/>",
@@ -280,6 +280,7 @@ pub fn render_svg(corpus: &str, points: &[HistoryPoint]) -> String {
             "  <text x=\"{:.1}\" y=\"{ly:.1}\" fill=\"#111827\">{label}</text>",
             lx + 14.0
         );
+        lx += 28.0 + (label.len() as f64) * 7.0;
     }
 
     for (_, color, extractor) in series_pct {
