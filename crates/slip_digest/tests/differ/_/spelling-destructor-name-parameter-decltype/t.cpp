@@ -1,9 +1,10 @@
 // std: c++20
 #include "side.h"
 // WP-325, rule 11: read the destroyed type through a parameter's decltype.
-// No default argument: the tree builder also reads the converted
-// parameter type of a default argument in that expression's node, for
-// any written expression in the type (a separate tree follow-up).
+// No default argument here, because of the default-argument placement bug:
+// the tree builder also reads the converted parameter type of a default
+// argument in that expression's node, for any written expression in the
+// type. Follow-up DIGEST-DEFARG-TYPE fixes it and restores `= nullptr`.
 template<int N> struct Q { using I = int; enum E { e1 }; };
 template<int N> struct X { };
 template<int N> struct Bk { };
