@@ -1853,40 +1853,6 @@ mod tests {
         assert_eq!(next_step(&two, &none, false, false, false, Some(2)), Step::Continue(both));
     }
 
-    /// Design 11 T6. Round 1 adds a pin. The first failed map is in round 2.
-    /// When the round 3 map succeeds, the first failure stays in force.
-    #[test]
-    fn wp334_joins_a_late_failure_and_keeps_it_after_recovery() {
-        let mut observer = track();
-        let mut pins = BTreeSet::new();
-        let mut frozen = BTreeMap::new();
-        assert_eq!(join_failed_maps(&mut frozen, &[observer.clone()], 1), 0);
-        let blocked = refusals(true, false, &[b"repair"]);
-        let Step::Continue(additions) = next_step(&blocked, &pins, false, false, false, None)
-        else {
-            panic!("expected round 1 pin")
-        };
-        pins.extend(additions);
-
-        observer.rounds.push(UnitRound { round: 2, ..UnitRound::default() });
-        observer.map_failed("map_failed", "first failed map".to_owned());
-        let free = refusals(false, false, &[]);
-        assert_eq!(next_step(&free, &pins, true, false, false, None), Step::Continue(vec![]));
-        assert_eq!(join_failed_maps(&mut frozen, &[observer.clone()], 2), 1);
-        assert_eq!(get_frozen_round(&observer, &frozen), Value::Int(3));
-
-        observer.rounds.push(UnitRound { round: 3, ..UnitRound::default() });
-        assert_eq!(join_failed_maps(&mut frozen, &[observer.clone()], 3), 0);
-        assert_eq!(next_step(&free, &pins, false, false, true, None), Step::Stop("refusal_free"));
-        assert_eq!(get_frozen_round(&observer, &frozen), Value::Int(3));
-        assert_eq!(frozen[&observer.observer].cause, "first failed map");
-        assert_eq!(plan_state("refusal_free", None, 0, !frozen.is_empty()), "partial");
-    }
-
-    fn get_frozen_round(t: &UnitTrack, frozen: &BTreeMap<Digest, FrozenMapFailure>) -> Value {
-        unit_summary_json(t, true, frozen.get(&t.observer)).get("frozen_round").unwrap().clone()
-    }
-
     /// D-C (WP-295): the budget is 2% of round 1's movers, rounded up; over it
     /// only when the pins added pass it.
     #[test]

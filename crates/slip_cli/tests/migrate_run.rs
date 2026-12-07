@@ -1089,6 +1089,42 @@ fn known_limit_wp321_explicit_instantiation_opening_disagrees_with_extent() {
     }
 }
 
+// Design 11 T6. The macro pins Box in round one. Its out-of-line explicit
+// instantiation first disagrees with the new basis in round two.
+#[test]
+fn wp334_late_map_failure_freezes_the_third_round() {
+    let root = test_root("design-11-late-map-failure");
+    let src = design_11_instantiation_files(&root);
+    fs::write(
+        src.join("user.cpp"),
+        "#include \"declarations.h\"\n#define BOX legacy::cl::Box\nint main() { return BOX<int>{legacy::cl::sibling()}.value; }\n",
+    )
+    .unwrap();
+    let files = ["definition.cpp", "user.cpp"];
+    let policy = "stay legacy::cl::before\nstay legacy::cl::after\n";
+    let summary = run_migrate(&root, &src, &files, Some(policy), None);
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    let [first, second, third] = rounds_of(&summary) else { panic!("expected three rounds") };
+    assert_eq!(get_u64(first, "unparsed"), Some(0));
+    assert_eq!(get_u64(first, "pins_added"), Some(1));
+    assert_eq!(get_u64(second, "unparsed"), Some(1));
+    assert_eq!(get_u64(second, "pins_added"), Some(0));
+    assert_eq!(get_u64(second, "frozen_added"), Some(1));
+    assert_eq!(get_u64(third, "frozen_total"), Some(1));
+    assert_eq!(get_u64(third, "s8_units"), Some(1));
+    assert_eq!(get_field(third, "basis_verified"), Some(&Value::Bool(true)));
+    let frozen = unit(&summary, "/definition.cpp");
+    assert_eq!(get_u64(frozen, "frozen_round"), Some(3));
+    assert_eq!(get_field(frozen, "final_map_failed"), Some(&Value::Bool(true)));
+    let overlay = root.join("vfs.json");
+    for file in files {
+        for vfs in [None, Some(overlay.as_path())] {
+            assert_eq!(clang_runs_fixture(&src.join(file), &root.join("program"), vfs), 0);
+        }
+    }
+}
+
 // Design 11 T7. Only the unqualified function name is written in the
 // unvouched source. The associated class follows via the existing ADL hold.
 #[test]

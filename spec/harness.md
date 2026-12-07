@@ -2172,7 +2172,7 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     measurement, not a result) and the command does not fail on it. `peak_rss`
     retains the individual process maximum for existing plots. Failed runs
     record `status: "error"` and exit nonzero. History also records
-    `plan_state`, `clang_failed`, and `s8_units` (currently zero). The plot
+    `plan_state`, `clang_failed`, and `s8_units` from the final fold. The plot
     validates the sum of all nine totals. Older entries have zero `broken`,
     `frozen`, `clang_failed` and `s8_units` with no `plan_state`. It omits
     failed runs with no observer denominator, and `unfinished` runs (not a

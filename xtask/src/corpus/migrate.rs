@@ -1993,44 +1993,8 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
         Ok(PhaseMetrics { wall_ns: summary_number(p, "wall_ns")?, rss: RssPeaks { max, sum } })
     };
 
-    let mut units = Vec::new();
-    for unit in summary_array(v, "units")? {
-        let digest_counts = required(
-            get_field(unit, "survey_digest_indeterminate").filter(|counts| {
-                matches!(counts, Value::Object(fields) if fields.iter().all(|(_, count)| {
-                    matches!(count, Value::Int(n) if u64::try_from(*n).is_ok())
-                }))
-            }),
-            "survey_digest_indeterminate",
-            "an object of non-negative counts",
-        )?;
-        let observer = summary_string(unit, "observer")?.to_owned();
-        let final_map_failed = summary_bool(unit, "final_map_failed")?;
-        let refusal_reasons = summary_strings(unit, "refusal_reasons")?;
-        let final_refusal_reasons = summary_strings(unit, "final_refusal_reasons")?;
-        if final_map_failed && final_refusal_reasons.is_empty() {
-            return Err(format!(
-                "migration summary observer {observer} has `final_map_failed` with empty `final_refusal_reasons`"
-            ));
-        }
-        if final_refusal_reasons.iter().any(|reason| !refusal_reasons.contains(reason)) {
-            return Err(format!(
-                "migration summary observer {observer} has `final_refusal_reasons` outside `refusal_reasons`"
-            ));
-        }
-        units.push(SummaryUnit {
-            observer,
-            frozen: summary_bool(unit, "frozen")?,
-            main_path: summary_string(unit, "main_path")?.to_owned(),
-            round0_status: summary_string(unit, "round0_status")?.to_owned(),
-            edited: summary_bool(unit, "edited")?,
-            final_map_failed,
-            refusal_reasons,
-            final_refusal_reasons,
-            round_evidence: summary_records(unit, "round_evidence")?,
-            survey_digest_indeterminate: digest_counts.clone(),
-        });
-    }
+    let units =
+        summary_array(v, "units")?.iter().map(parse_summary_unit).collect::<Result<_, _>>()?;
     Ok(MigrateSummary {
         plan_id,
         rounds_run,
@@ -2048,6 +2012,44 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
         apply: phase("apply")?,
         coordinator: phase("coordinator")?,
         units,
+    })
+}
+
+fn parse_summary_unit(unit: &Value) -> Result<SummaryUnit, String> {
+    let digest_counts = required(
+        get_field(unit, "survey_digest_indeterminate").filter(|counts| {
+            matches!(counts, Value::Object(fields) if fields.iter().all(|(_, count)| {
+                matches!(count, Value::Int(n) if u64::try_from(*n).is_ok())
+            }))
+        }),
+        "survey_digest_indeterminate",
+        "an object of non-negative counts",
+    )?;
+    let observer = summary_string(unit, "observer")?.to_owned();
+    let final_map_failed = summary_bool(unit, "final_map_failed")?;
+    let refusal_reasons = summary_strings(unit, "refusal_reasons")?;
+    let final_refusal_reasons = summary_strings(unit, "final_refusal_reasons")?;
+    if final_map_failed && final_refusal_reasons.is_empty() {
+        return Err(format!(
+            "migration summary observer {observer} has `final_map_failed` with empty `final_refusal_reasons`"
+        ));
+    }
+    if final_refusal_reasons.iter().any(|reason| !refusal_reasons.contains(reason)) {
+        return Err(format!(
+            "migration summary observer {observer} has `final_refusal_reasons` outside `refusal_reasons`"
+        ));
+    }
+    Ok(SummaryUnit {
+        observer,
+        frozen: summary_bool(unit, "frozen")?,
+        main_path: summary_string(unit, "main_path")?.to_owned(),
+        round0_status: summary_string(unit, "round0_status")?.to_owned(),
+        edited: summary_bool(unit, "edited")?,
+        final_map_failed,
+        refusal_reasons,
+        final_refusal_reasons,
+        round_evidence: summary_records(unit, "round_evidence")?,
+        survey_digest_indeterminate: digest_counts.clone(),
     })
 }
 

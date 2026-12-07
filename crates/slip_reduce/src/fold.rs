@@ -4325,6 +4325,7 @@ pub fn verify_basis_with_prior(
 }
 
 /// Raw survey evidence for observers whose current plans supplied no claims.
+#[derive(Clone, Copy)]
 pub struct FailedMapSurveys<'a> {
     /// Round-zero shards in the same selected observer order as the plans.
     pub shards: &'a dyn Shards,
@@ -4395,7 +4396,7 @@ fn verify_basis_evidence(
 
     for i in 0..shards.len() {
         let obs = shards.observer(i);
-        let survey = surveys.as_ref().filter(|s| s.failed.contains(&obs));
+        let survey = surveys.filter(|s| s.failed.contains(&obs));
         let source = if let Some(survey) = survey {
             if i >= survey.shards.len() || survey.shards.observer(i) != obs {
                 return Err(FoldError::BadShard {
