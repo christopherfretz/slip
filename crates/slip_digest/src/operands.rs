@@ -1718,6 +1718,15 @@ fn holder_rows(w: &mut Walk<'_>, e: ExprId, ef: u8, sink: &mut Vec<Op>, depth: u
             for l in lists[..n_lists].iter().flatten() {
                 args(w, *l, sink, depth);
             }
+            // A destructor name's type as written (`p->~X<C(0).v>()`): its
+            // expression arguments are operands of this site like any
+            // written type's (`spec/digest-kinds.md` `dtor_written_type`).
+            // This arm returns, so the scan must happen here.
+            if n.kind() == K::MemberExpr
+                && let Some(t) = x.dtor_written_type(e)
+            {
+                scan(w, t, sink, depth);
+            }
             return;
         }
         K::ConceptSpecializationExpr => {
@@ -1763,12 +1772,11 @@ fn holder_rows(w: &mut Walk<'_>, e: ExprId, ef: u8, sink: &mut Vec<Op>, depth: u
         reason = "qualifier/arg-only kinds kept separate from inert expression kinds"
     )]
     match n.kind() {
-        K::DeclRefExpr | K::ConceptSpecializationExpr | K::DependentScopeDeclRefExpr => {}
-        K::MemberExpr => {
-            if let Some(t) = x.dtor_written_type(e) {
-                scan(w, t, sink, depth);
-            }
-        }
+        // These kinds returned in the first `match`.
+        K::DeclRefExpr
+        | K::MemberExpr
+        | K::ConceptSpecializationExpr
+        | K::DependentScopeDeclRefExpr => {}
         K::CStyleCastExpr
         | K::CXXFunctionalCastExpr
         | K::CXXStaticCastExpr
