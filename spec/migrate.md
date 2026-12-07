@@ -1767,11 +1767,12 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
      propagates S8 seeds through the existing ties and lookup rules.
    - The counter `m4.fold.s8_units` counts units whose only stay reason is S8.
      The `frozen-explain.<round>` store report lists frozen observers by
-     decreasing marginal count (then by observer ID). For each observer it
-     records the main file, first failed round and map cause, unvouched files,
-     incomplete blob IDs and the directly pinned unit keys and ownership
-     names. Its marginal count counts keys that only this observer directly
-     pins. The totals give the fold's movers, stayers and S8-only stayers.
+     decreasing marginal count (then by main path). For each observer it
+     records the main file, first failed round and map cause, all unvouched
+     owned inputs from the selected readers' survey shards, incomplete blob
+     IDs, and the directly pinned unit keys and ownership names. Its marginal
+     count counts keys that only this observer directly pins. The totals give
+     the fold's movers, stayers and S8-only stayers.
      The U5 report supplies movers before S8 from the control run.
 7. **Fixed-point loop**: bounded by `FoldOptions::max_fixed_point_steps`
    (default `10_000`; exceeding it fails closed with `FixedPointLimit`),

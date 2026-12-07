@@ -34,7 +34,7 @@ pub struct FrozenObserver {
     pub marginal_units: usize,
 }
 
-/// Round explanation, ordered by descending marginal units, then observer id.
+/// Round explanation, ordered by descending marginal units, then main path.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FrozenExplain {
     pub observers: Vec<FrozenObserver>,
@@ -126,23 +126,27 @@ impl BlobSeeds<'_> {
     }
 }
 
-/// Attribute blobs to their referencing observers, retaining each canonical file
-/// and unit only once per observer. The union of these same units seeds S8.
+/// List the observer's unvouched owned inputs and attach any S8 evidence.
+/// The union of these units seeds S8.
 pub(super) fn explain_observer(
     observer: Digest,
     failure: &FrozenMapFailure,
     owned_inputs: &[Vec<u8>],
+    unvouched: &BTreeSet<&[u8]>,
     blob_ids: &[u32],
     blobs: &HashMap<u32, BlobSeeds<'_>>,
 ) -> FrozenObserver {
-    let mut files: BTreeMap<&[u8], BTreeSet<Digest>> = BTreeMap::new();
+    let mut files: BTreeMap<&[u8], BTreeSet<Digest>> = owned_inputs
+        .iter()
+        .map(Vec::as_slice)
+        .filter(|path| unvouched.contains(path))
+        .map(|path| (path, BTreeSet::new()))
+        .collect();
     let mut units = BTreeMap::new();
     for id in blob_ids {
         let Some(blob) = blobs.get(id) else { continue };
-        if owned_inputs.binary_search_by(|path| path.as_slice().cmp(blob.file)).is_err() {
-            continue;
-        }
-        files.entry(blob.file).or_default().extend(blob.incomplete);
+        let Some(incomplete) = files.get_mut(blob.file) else { continue };
+        incomplete.extend(blob.incomplete);
         units.extend(blob.units.iter().map(|k| (*k, String::new())));
     }
     FrozenObserver {
