@@ -62,8 +62,8 @@ Invariants checked by `FactBlob::from_bytes` and `FactBlob::validate`:
 | 3 | `rows` is non-empty | `Malformed` |
 | 4 | Every `row.kind >= 1` | `Malformed` |
 | 5 | `rows` are strictly ascending by `kind` | `Malformed` |
-| 6 | For built-in kinds `1..=7`, `16..=28` and `32..=35`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
-| 7 | For other kinds (`8..=15`, `29..=31` and `>= 36`), `row.payload` is accepted verbatim | — |
+| 6 | For built-in kinds `1..=7`, `16..=29` and `32..=35`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
+| 7 | For other kinds (`8..=15`, `30..=31` and `>= 36`), `row.payload` is accepted verbatim | — |
 
 Rule 7 guarantees forward extensibility: later packages add new fact kinds in
 the same shard section and the same `FactBlob` format (`format = 1`) with no
@@ -78,7 +78,7 @@ payload; a fix-round-2 reader rejects such a row as `Malformed` under rule 6,
 which fails closed. Kind 32 has not been released, so the format number is not
 bumped.)
 
-### 2.2 Built-in fact kinds (`1..=7`, `16..=28`, `32..=35`)
+### 2.2 Built-in fact kinds (`1..=7`, `16..=29`, `32..=35`)
 
 #### Kind 1 — `ownership` (`FACT_KIND_OWNERSHIP`)
 
@@ -1185,10 +1185,10 @@ index`, `uv count`, `uv path`, `u8` name tag (0 none, 1 then `uv lo`, `uv
 file: everything comes from Kiln's records (`slip_kiln::readings`, the
 declaration extents, `NsCache` paths).
 
-### 2.3 Survey raw fact kinds (`16..=28`, WP-192)
+### 2.3 Survey raw fact kinds (`16..=29`)
 
-WP-192 reserves fact kinds `16..=31` and defines kinds `16..=28` (leaving
-`29..=31` spare). Every row is a pure raw function of one translation unit, the
+WP-192 reserves fact kinds `16..=31` and defines kinds `16..=28`. Design 11
+defines kind `29`, leaving `30..=31` spare. Every row is a pure raw function of one translation unit, the
 migration rule and the file ownership classes; none is ever filtered by a stay
 set or policy in map. All rows live in per-file `FactBlob`s referenced by shard
 section 40 (`facts`), with the per-TU directive table (kind `22`) stored in the
@@ -1485,6 +1485,33 @@ GeneratedFact := opens_root: bool, included_in_root: bool,
                  mentions_root_qualifier: bool,
                  referenced_keys: list<digest> (strictly ascending)
 ```
+
+#### Kind 29 — `owned_refs` (`FACT_KIND_OWNED_REFS`, Design 11 §1.3)
+
+Each owned file's row lists the units under `from` that its text names.
+Units use the same program-wide or TU-local keys as kind 1. The survey reads
+every role and lookup kind in Kiln's main written-reference table. For a
+resolved reference it takes the entity's unit and, if different, the found
+declaration's unit, using Kiln's using-shadow record to reach its declaration.
+A using-declarator contributes every target and named shadow recorded on its
+enclosing using-declaration, including overloads beyond the row's first target.
+A dependent reference contributes the units from its recorded definition-time
+found set. A using-directive or namespace alias naming a namespace under
+`from` contributes one witness, the first keyed unit from the namespace in
+Kiln's declaration order that precedes the reference.
+
+File each reference under its owned expansion and token spelling files. Kiln
+provides both locations. Each valid range stays within one location entry,
+whose tokens have a single expansion file and a single spelling file. A spec
+miss, `REF_INEXACT` row or faulty range marks its known owned files incomplete.
+Kind 7 continues to cover references from the per-specialisation tables.
+
+```
+OwnedRefsFact := incomplete: bool, units: list<digest> (strictly ascending)
+```
+
+An empty list requires `incomplete`. The survey counts the encoded kind-29
+payload bytes per observer in `m4.survey.owned_refs_bytes`.
 
 ## 3. Shard section 40 (`facts`)
 
@@ -2960,13 +2987,15 @@ slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
    no store-level record, epoch or override: `survey.<plan>.meta` is neither
    read nor written (a store that has one loses it, by its exact path).
 3. Otherwise runs `Phase::Map` round 0 in parallel workers, extracting raw facts
-   (`1..=6`, `16..=28`, `32` and `33`) in the same closure as the semantic digest walk,
+   (`1..=6`, `16..=29`, `32` and `33`) in the same closure as the semantic digest walk,
    publishing content-addressed `FactBlob`s, and writing shard section 40
-   (`facts`) plus two counters:
+   (`facts`) plus the survey counters:
    - `m4.s0.fact_bytes`: total encoded payload bytes of fact kinds `16..=28`
      emitted for the observer,
    - `m4.s0.directive_table_passes`: number of passes made to build the TU's
-     directive table (always `1`).
+     directive table (always `1`),
+   - `m4.survey.owned_refs_bytes`: total encoded payload bytes of kind `29`
+     emitted for the observer.
 4. Streams round-0 shards to write `<store>/census.json` (`format: "slip.census.v1"`,
    matching WP-166), folds raw facts with `SurveyCollector` (passing
    `Derived::Unwired`) into `<store>/basis.0`

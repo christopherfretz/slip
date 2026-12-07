@@ -1981,11 +1981,13 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   `target/tmp/corpus-migrate/<corpus>/`) and removed on completion unless
   `--keep` is passed. Each invocation creates a fresh scratch directory,
   including when an earlier run's directory was kept.
-- **Judges on the final image.** For each selected TU whose inputs include a
-  file changed in the final overlay:
-  - **(a) `clang`:** resolves the drivers the edited TUs use (the corpus's
-    `c_compiler` for C, `cxx_compiler` otherwise; a driver no edited TU
-    uses is not looked up) to absolute paths (`resolve_clang_path`), asks
+- **Judges on the final image.** The judges cover every selected TU whose
+  inputs include a changed file, including a TU whose main file was unedited.
+  If the round-0 parse failed, the harness treats the inputs as unknown and
+  runs the judges even without a known changed input. Clang also runs for
+  such an observer if planning emitted no overlay.
+  - **(a) `clang`:** resolves the drivers those TUs use (the corpus's
+    `c_compiler` for C, `cxx_compiler` otherwise) to absolute paths (`resolve_clang_path`), asks
     Kiln once (`slip toolchain --json` with `PATH` set to the one the
     drivers were found in), verifies every distinct judge compiler's
     canonical path equals Kiln's selected `clang++`
@@ -2011,7 +2013,7 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   - **(b) `verify`:** parses pre-image round 0 into a separate verify store,
     copies the final `OVLY` and its changed blobs into that store, and runs
     `slip verify --declared <decl> --overlay <id> --report <file>`. It
-    passes the exact edited observer IDs via the harness-only
+    passes the exact observer IDs being judged via the harness-only
     `--harness-selection <file>` (one hex ID per line). A parsed report must
     be an object with tag `slip.verify.v1`. Its plan, round, overlay and
     declared container id must match the judge invocation, its
@@ -2034,8 +2036,8 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     exactly the observers selected from that plan by the parse invocation
     (respecting `--only`), including unsuccessful attempts and allowing
     retries. The verify record must name the plan and round
-    passed to verify (round 1). Its jobs must cover exactly the edited
-    observers sent to that invocation, under the same attempt rules.
+    passed to verify (round 1). Its jobs must cover exactly the observers
+    sent to that invocation, under the same attempt rules.
     Each path must resolve beneath
     `<verify-store>/runs/<plan>/`, and the record's start time must be at
     least the wall-clock sample taken immediately before the child was
@@ -2052,29 +2054,51 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     counts as verified if the other checks pass. The derived rules id, image
     mappings, presentation limits, finding details and unused diagnostic
     counters also remain the producer's responsibility.
-- **Mutually exclusive outcomes.** Every selected TU receives **exactly one**
-  of seven outcomes (their sum equals the selected TU count):
-  - `verified`: `clang` and `verify` accept, and this unit's final map
-    completed;
-  - `refused`: planning failed, refused, or withheld edits, or a judge
-    rejected an image whose plan had a known gap such as an unemitted
-    requalification proposal. A unit with a failed or missing final map is
-    `refused:map_incomplete` even when both judges accept. `wrong` still
-    takes precedence. A unit held unedited by a pin that resolved a prior
-    refusal reports that refusal;
+- **Mutually exclusive outcomes.** Every selected TU receives exactly one
+  of nine outcomes, whose sum equals the selected TU count. An unmapped
+  TU has a failed or missing final map, a failed round-0 parse, or belongs
+  to the final frozen set. The map state never exempts a TU from a judge.
+  - `wrong`: `verify` accepts and `clang` rejects. Printed first. Any
+    nonzero count fails the command with exit 1.
+  - `broken`: an unmapped TU has an image that `clang` rejects (cause
+    `clang:<detail>`) or that `verify` rejects (cause `verify:<cause>`).
+    Printed second on every run. A nonzero count fails the command with
+    exit 1 when `plan_state` is `complete` or `partial`.
+  - `frozen`: a TU in the final frozen set reads no changed file and
+    needs no judges, or both judges accept. Its cause is its map failure.
+  - `verified`: both judges accept and the final map completed without
+    freezing the observer.
+  - `refused`: planning refused or withheld edits, a judge rejected a
+    mapped TU's image with a known planning gap, or the TU has an unfrozen
+    failed final map (`map_incomplete`) and either both judges accept or
+    neither was due to run. A unit held unedited by a pin that resolved a
+    prior refusal reports that refusal.
   - `verify_rejected`: `clang` accepts and `verify` rejects (with verify's
-    cause);
+    cause).
   - `clang_rejected`: `verify` did not accept and `clang` rejects an image
-    whose plan claimed completeness;
-  - `wrong`: **`verify` accepts and `clang` rejects** — must be `0`; any
-    non-zero `wrong` count is printed **first** and fails the command (exit 1);
-  - `unchanged`: unedited with no refusal and clean round-0 parse;
-  - `indeterminate`: verify's own indeterminate result, or
-    `verify_report` when the report cannot establish a verdict for the unit.
-    Digest `unaccounted` and `unsupported` stay as diagnostic counts.
-- **Failed planning.** A missing or failed round map records a refusal and
-  prevents a `refusal_free` stop. A round with unparsed maps stops with
+    whose plan claimed completeness.
+  - `unchanged`: unedited with no refusal and clean round-0 parse.
+  - `indeterminate`: an unmapped TU needed judging and a verdict is missing
+    or indeterminate, or a mapped TU has an indeterminate verdict. Causes
+    include `clang_report`, `verify_report` and verify's own indeterminate
+    cause. Digest `unaccounted` and `unsupported` stay as diagnostic counts.
+
+  `clang_failed` counts every TU `clang` rejected, across all outcomes. A
+  `complete` or `partial` plan must never classify a clang rejection as
+  `refused`.
+
+- **Failed planning.** A missing or failed round map prevents a
+  `refusal_free` stop. A round with unparsed maps stops with
   `stop_reason: "map_incomplete"` when no blocking refusal calls for a pin.
+  Per-round `edit_set_state` reports reduce's verdict about the edit set.
+  The summary's `plan_state` is `refused` if reduce refused the final set or
+  the fold failed. It is `incomplete` for any other stop besides
+  `refusal_free` or if a selected observer's round-0 parse failed. An
+  incomplete plan's overlay and patch are diagnostic. A `refusal_free`
+  run with all observers parsed is `complete`. `partial` is reserved for
+  plans with frozen observers, and each observer's `frozen` field is
+  currently false. Only `complete` and `partial` claim that no selected
+  observer is broken.
   The per-unit `map_incomplete` cause identifies an observer whose map
   failed or was missing in its last planning round. This
   applies to unedited units as well. `basis_verified` records whether that
@@ -2121,7 +2145,7 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `stay_seeds_by_rule` of the last round and the summary's `pins_added`,
     `pin_budget` and `pins_over_budget`, and a summary missing any of them is
     a failed run. From WP-295 (conv-plan-2 §2) a completed point also carries
-    `judged` (the edited units whose final image both judges decided: clang
+    `judged` (the units whose final image both judges decided: clang
     returned a verdict and verify accepted or rejected it; a unit verify
     leaves indeterminate is not judged. A report says "wrong 0 of `judged`
     judged"),
@@ -2135,14 +2159,17 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     reach its fixed point: its point records `status: "unfinished"` (a
     measurement, not a result) and the command does not fail on it. `peak_rss`
     retains the individual process maximum for existing plots. Failed runs
-    record `status: "error"` and exit nonzero. The plot requires every total
-    and rejects counts whose sum differs from the denominator. It omits
+    record `status: "error"` and exit nonzero. History also records
+    `plan_state`, `clang_failed`, and `s8_units` (currently zero). The plot
+    validates the sum of all nine totals. Older entries have zero `broken`,
+    `frozen`, `clang_failed` and `s8_units` with no `plan_state`. It omits
     failed runs with no observer denominator, and `unfinished` runs (not a
     result: their totals are wherever the cap cut the loop).
   - `cargo xtask corpus migrate-plot <corpus>` reads the history JSONL, writes
     a hand-written self-contained SVG (no third-party plotting crates, §3.1) to
     `bench/results/<corpus>.migrate.history.svg` showing `% verified`,
-    `% refused`, `% verify_rejected`, `% clang_rejected`, `wrong` count, wall
+    `% broken`, `% frozen`, `% refused`, `% verify_rejected`,
+    `% clang_rejected`, `wrong` count, wall
     time, and peak RSS over time, and prints a plain-text table on stdout.
 
 ## 7. Performance records

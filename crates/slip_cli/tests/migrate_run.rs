@@ -157,6 +157,7 @@ fn wp322_declared_cover(
     assert_eq!(code, 0, "migrate: out={out} err={err}");
     let summary = json::parse(&fs::read(summary).unwrap()).unwrap();
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"));
     let plan = get_str(&summary, "plan").unwrap();
     let rounds = get_u64(&summary, "rounds_run").unwrap();
     let basis =
@@ -947,6 +948,131 @@ fn failed_round_map_keeps_a_refusal_and_cannot_be_refusal_free() {
     assert_eq!(strs(a, "final_refusal_reasons"), ["stay_not_honoured"]);
 }
 
+const DESIGN_11_INSTANTIATION_STAYS: &str =
+    "stay legacy::cl::before\nstay legacy::cl::Box\nstay legacy::cl::after\n";
+
+fn design_11_instantiation_files(root: &Path) -> PathBuf {
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(
+        src.join("declarations.h"),
+        "namespace legacy {\nnamespace cl {\nint before() { return 0; }\n\
+         template<class T> struct Box { T value; };\nextern template class Box<int>;\n\
+         int after() { return 0; }\nint sibling() { return 0; }\n}\n\
+         int unrelated() { return 0; }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("definition.cpp"),
+        "#include \"declarations.h\"\n\
+         namespace legacy { namespace cl { template class Box<int>; } }\n\
+         int main() { return legacy::cl::Box<int>{legacy::unrelated()}.value; }\n",
+    )
+    .unwrap();
+    src
+}
+
+// Design 11 T1, reduced by the WP-321 reviewer. The map of definition.cpp
+// fails while the other observer renames a declaration in the shared header.
+// S8 changes this to a partial plan whose post-images both compile.
+#[test]
+fn design_11_explicit_instantiation_with_shared_header() {
+    let root = test_root("design-11-explicit-instantiation");
+    let src = design_11_instantiation_files(&root);
+    let definition = src.join("definition.cpp");
+    let user = src.join("user.cpp");
+    fs::write(
+        &user,
+        "#include \"declarations.h\"\n\
+         int use() { return legacy::cl::Box<int>{0}.value + legacy::cl::sibling() + legacy::cl::before(); }\n",
+    )
+    .unwrap();
+    let summary = run_migrate(
+        &root,
+        &src,
+        &["definition.cpp", "user.cpp"],
+        Some(DESIGN_11_INSTANTIATION_STAYS),
+        None,
+    );
+    assert_eq!(get_str(&summary, "plan_state"), Some("incomplete"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("map_incomplete"));
+    let failed = unit(&summary, "/definition.cpp");
+    assert_eq!(get_str(failed, "round0_status"), Some("ok"));
+    assert_eq!(get_field(failed, "final_map_failed"), Some(&Value::Bool(true)));
+    assert_eq!(get_field(failed, "frozen"), Some(&Value::Bool(false)));
+    assert_eq!(get_field(failed, "edited"), Some(&Value::Bool(true)));
+    assert_eq!(
+        strs(&summary, "changed_files"),
+        [src.join("declarations.h").to_str().unwrap(), user.to_str().unwrap()]
+    );
+
+    let vfs = root.join("vfs.json");
+    for (source, overlay, expected) in [
+        (&definition, None, 0),
+        (&user, None, 0),
+        (&definition, Some(&vfs), 1),
+        (&user, Some(&vfs), 0),
+    ] {
+        let mut clang = oracle::oracle().compile();
+        clang.args(["-std=c++20", "-fsyntax-only"]);
+        if let Some(overlay) = overlay {
+            clang.arg("-ivfsoverlay").arg(overlay);
+        }
+        let output = clang.arg(source).output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(expected), "{stderr}");
+        if expected == 1 {
+            assert!(
+                stderr.contains(
+                    "definition.cpp:3:42: error: no member named 'unrelated' in namespace 'legacy'"
+                ),
+                "{stderr}"
+            );
+        }
+    }
+}
+
+// Design 11 T2. Both failed maps read only unchanged inputs, and the
+// successful observer's new image compiles. The plan is still incomplete.
+#[test]
+fn known_limit_wp321_explicit_instantiation_opening_disagrees_with_extent() {
+    let root = test_root("design-11-instantiation-control");
+    let src = design_11_instantiation_files(&root);
+    let second = src.join("second.cpp");
+    fs::write(&second, "#include \"definition.cpp\"\n").unwrap();
+    let healthy = src.join("healthy.cpp");
+    fs::write(
+        &healthy,
+        "namespace legacy { int f() { return 7; } }\nint main() { return legacy::f() - 7; }\n",
+    )
+    .unwrap();
+
+    let summary = run_migrate(
+        &root,
+        &src,
+        &["definition.cpp", "second.cpp", "healthy.cpp"],
+        Some(DESIGN_11_INSTANTIATION_STAYS),
+        None,
+    );
+    assert_eq!(get_str(&summary, "plan_state"), Some("incomplete"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("map_incomplete"));
+    let [round] = rounds_of(&summary) else { panic!("expected one map round") };
+    assert_eq!(get_u64(round, "unparsed"), Some(2));
+    for source in ["/definition.cpp", "/second.cpp"] {
+        let failed = unit(&summary, source);
+        assert_eq!(get_field(failed, "final_map_failed"), Some(&Value::Bool(true)));
+        assert_eq!(get_field(failed, "edited"), Some(&Value::Bool(false)));
+    }
+    assert_eq!(strs(&summary, "changed_files"), [healthy.to_str().unwrap()]);
+    let vfs = root.join("vfs.json");
+    for source in ["definition.cpp", "second.cpp", "healthy.cpp"] {
+        assert_eq!(
+            clang_runs_fixture(&src.join(source), &root.join(format!("{source}.out")), Some(&vfs)),
+            0
+        );
+    }
+}
+
 #[test]
 fn wp4721_qualified_destructor_companion_shares_the_primary_spelling() {
     let root = test_root("wp4721-destructor-companion");
@@ -1164,6 +1290,7 @@ fn migration_run_distinguishes_unlisted_declarations_from_other_fold_errors() {
         } else {
             let report = json::parse(&fs::read(&summary).unwrap()).unwrap();
             assert_eq!(get_str(&report, "stop_reason"), Some("fold_error"));
+            assert_eq!(get_str(&report, "plan_state"), Some("refused"));
             let Some(Value::Array(rounds)) = get_field(&report, "rounds") else {
                 panic!("missing rounds")
             };
@@ -1343,6 +1470,7 @@ fn loop_pin_none_without_new_pins_stops() {
     assert_eq!(get_str(&rounds[0], "stop_reason"), Some("pin_none"));
     assert_eq!(get_u64(&rounds[0], "pins_added"), Some(0));
     assert_eq!(get_str(summary, "stop_reason"), Some("pin_none"));
+    assert_eq!(get_str(summary, "plan_state"), Some("refused"));
 }
 
 /// R-loop (WP-295): a set with a blocking refusal is never applied, after either

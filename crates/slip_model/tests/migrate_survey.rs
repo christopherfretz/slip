@@ -1,4 +1,4 @@
-//! Reader guards and canonical round trips for WP-192 survey fact kinds 16–28
+//! Reader guards and canonical round trips for survey fact kinds 16–29
 //! (`spec/migrate.md` §2.3, `docs/wp/WP-192.md`).
 //!
 //! Every new field of every new fact kind has at least one round-trip check and
@@ -12,13 +12,13 @@ use slip_model::migrate::{
     DestChainWrite, DestClosureEdge, DestDecl, DestDeclKind, DirectiveEntry, DirectiveScope,
     DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectivesFact, FACT_BLOB_FORMAT,
     FACT_KIND_ADL_USES, FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES,
-    FACT_KIND_GENERATED, FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_READONLY_REFS,
-    FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI,
-    FACT_KIND_UNCOVERED, FactBlob, FactRow, GeneratedFact, MacroBodyToken, MacroExpansionObs,
-    MacroNameEntry, MacroNamesFact, NamesFact, ReadOnlyRefEntry, ReadOnlyRefsFact,
-    RootEntitiesFact, RootEntityEntry, ShadowEntry, ShadowScopeKind, ShadowsFact, SignatureEntry,
-    SignaturesFact, StringsRttiEntry, StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause,
-    UncoveredFact, UncoveredRange, WrittenIdent,
+    FACT_KIND_GENERATED, FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_OWNED_REFS,
+    FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES,
+    FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED, FactBlob, FactRow, GeneratedFact, MacroBodyToken,
+    MacroExpansionObs, MacroNameEntry, MacroNamesFact, NamesFact, OwnedRefsFact, ReadOnlyRefEntry,
+    ReadOnlyRefsFact, RootEntitiesFact, RootEntityEntry, ShadowEntry, ShadowScopeKind, ShadowsFact,
+    SignatureEntry, SignaturesFact, StringsRttiEntry, StringsRttiFact, StringsRttiKind, TokenTier,
+    UncoveredCause, UncoveredFact, UncoveredRange, WrittenIdent,
 };
 use slip_model::wire::{Encoder, ErrorKind};
 
@@ -369,7 +369,8 @@ fn all_survey_facts_round_trip_in_fact_blob_with_future_kinds_admitted() {
         sample_strings_rtti().into_row(),
         sample_readonly_refs().into_row(),
         sample_generated().into_row(),
-        FactRow { kind: 29, payload: b"future-29".to_vec() },
+        OwnedRefsFact { incomplete: false, units: vec![d(1), d(2)] }.into_row(),
+        FactRow { kind: 30, payload: b"future-30".to_vec() },
     ];
     let blob = FactBlob::new(b"/src/a.h".to_vec(), rows);
     assert_eq!(blob.format, FACT_BLOB_FORMAT);
@@ -427,12 +428,20 @@ fn all_survey_facts_round_trip_in_fact_blob_with_future_kinds_admitted() {
         sample_generated()
     );
     assert_eq!(back.row(8), Some(b"reserved-8".as_slice()));
-    assert_eq!(back.row(29), Some(b"future-29".as_slice()));
+    assert_eq!(back.row(30), Some(b"future-30".as_slice()));
+    let mut expected = vec![0, 2];
+    expected.extend([1; 32]);
+    expected.extend([2; 32]);
+    assert_eq!(back.row(FACT_KIND_OWNED_REFS), Some(expected.as_slice()));
+    assert_eq!(
+        OwnedRefsFact::from_bytes(&expected).unwrap(),
+        OwnedRefsFact { incomplete: false, units: vec![d(1), d(2)] }
+    );
 }
 
 #[test]
-fn fact_blob_rejects_malformed_survey_row_for_every_kind_16_to_28() {
-    for kind in FACT_KIND_SIGNATURES..=FACT_KIND_GENERATED {
+fn fact_blob_rejects_malformed_survey_row_for_every_kind_16_to_29() {
+    for kind in FACT_KIND_SIGNATURES..=FACT_KIND_OWNED_REFS {
         let mut enc = Encoder::new();
         enc.uv(FACT_BLOB_FORMAT).bytes(b"/src/a.h").count(1).uv(kind).bytes(&[0xff, 0xff]);
         let err = FactBlob::from_bytes(&enc.into_bytes()).unwrap_err();
@@ -440,6 +449,22 @@ fn fact_blob_rejects_malformed_survey_row_for_every_kind_16_to_28() {
             matches!(err.kind, ErrorKind::Malformed | ErrorKind::Truncated),
             "kind {kind}: expected malformed/truncated, got {err}"
         );
+    }
+}
+
+#[test]
+fn reader_guards_kind_29_owned_refs() {
+    let empty = OwnedRefsFact { incomplete: true, units: vec![] };
+    assert_eq!(empty.to_bytes(), [1, 0]);
+    assert_eq!(OwnedRefsFact::from_bytes(&[1, 0]).unwrap(), empty);
+
+    let mut descending = vec![1, 2];
+    descending.extend([2; 32]);
+    descending.extend([1; 32]);
+    let mut duplicate = descending.clone();
+    duplicate[34..].fill(2);
+    for payload in [vec![0, 0], vec![2, 0], vec![1, 0, 0], descending, duplicate] {
+        assert_eq!(OwnedRefsFact::from_bytes(&payload).unwrap_err().kind, ErrorKind::Malformed);
     }
 }
 
