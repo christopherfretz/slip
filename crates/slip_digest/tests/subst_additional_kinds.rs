@@ -689,7 +689,7 @@ fn named_causes(i: &Image) -> Vec<(&str, Cause)> {
     causes
 }
 
-/// Kiln WP-4720 commits a complete `Substituted` NttpType key per
+/// Kiln WP-4720 commits a complete `Substituted` `NttpType` key per
 /// application, with one `Type` root slot (Kiln §18.14.1, §18.14.10).
 /// WP-332 reads it as a substitution unit (`spec/digest.md` §2.5).
 #[test]
@@ -728,13 +728,13 @@ fn adl_in_an_nttp_type_compares_complete_keys() {
     }
 }
 
-/// Kiln marks an NttpType key incomplete by a positive account or by
+/// Kiln marks an `NttpType` key incomplete by a positive account or by
 /// divergence (Kiln §18.14.11, §18.14.12). Each refuses by name, even on
 /// identical images. Nothing else about a complete key is refused.
 #[test]
 fn incomplete_nttp_type_keys_refuse() {
-    let source = include_str!("subst_additional_kinds/nttp_type_pre.cpp");
     type Edit = fn(&mut Ast, slip_kiln::kiln::ast::written_refs::SubstKeyId);
+    let source = include_str!("subst_additional_kinds/nttp_type_pre.cpp");
     let edits: [(Edit, Cause); 2] = [
         (
             |ast, id| ast.written_refs.note_subst_missing_delegations(id, 1),

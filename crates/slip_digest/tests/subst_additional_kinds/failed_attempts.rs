@@ -35,7 +35,7 @@ fn attempt_source(kind: SubstKind, ns: &str, base: &str, member: &str) -> String
         .replace("RESULT", result)
 }
 
-/// Complete failed Alias, DefaultArg and NttpType attempts (Kiln §18.14.12)
+/// Complete failed `Alias`, `DefaultArg` and `NttpType` attempts (Kiln §18.14.12)
 /// compare under a move, a rebound lookup and a later success. An
 /// incomplete account refuses the attempt and its parent.
 #[test]
