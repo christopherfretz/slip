@@ -3393,6 +3393,8 @@ pub enum StayReason {
     S1gGenerated = 8,
     /// The entity and the class that physically writes its friend declaration stay together.
     PhysicalFriend = 9,
+    /// Unit declared or named by an unvouched owned file (Design 11 §1.1).
+    S8Frozen = 10,
 }
 
 impl StayReason {
@@ -3411,6 +3413,7 @@ impl StayReason {
             7 => Some(StayReason::S7Primary),
             8 => Some(StayReason::S1gGenerated),
             9 => Some(StayReason::PhysicalFriend),
+            10 => Some(StayReason::S8Frozen),
             _ => None,
         }
     }
