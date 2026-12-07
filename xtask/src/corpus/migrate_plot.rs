@@ -25,6 +25,9 @@ pub struct HistoryPoint {
     pub to: String,
     pub rounds: u64,
     pub totals: OutcomeTotals,
+    pub plan_state: Option<String>,
+    pub clang_failed: u64,
+    pub s8_units: u64,
     pub wall_ns: u64,
     pub peak_rss: u64,
 }
@@ -78,9 +81,14 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
                 format!("history line {}: missing or invalid `totals.{key}`", idx + 1)
             })
         };
+        let added_total = |key| {
+            if get_field(totals_v, key).is_some() { required(key) } else { Ok(0) }
+        };
         let totals = OutcomeTotals {
             total: required("total")?,
             wrong: required("wrong")?,
+            broken: added_total("broken")?,
+            frozen: added_total("frozen")?,
             verified: required("verified")?,
             refused: required("refused")?,
             verify_rejected: required("verify_rejected")?,
@@ -90,6 +98,8 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
         };
         let sum = [
             totals.wrong,
+            totals.broken,
+            totals.frozen,
             totals.verified,
             totals.refused,
             totals.verify_rejected,
@@ -123,6 +133,9 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
             to,
             rounds,
             totals,
+            plan_state: get_str(&val, "plan_state").map(str::to_owned),
+            clang_failed: get_u64(&val, "clang_failed").unwrap_or(0),
+            s8_units: get_u64(&val, "s8_units").unwrap_or(0),
             wall_ns,
             peak_rss,
         });
@@ -136,12 +149,14 @@ pub fn render_table(corpus: &str, points: &[HistoryPoint]) -> String {
     let _ = writeln!(out, "corpus: {corpus} ({} run(s))", points.len());
     let _ = writeln!(
         out,
-        "{:<20} {:<10} {:>3} {:>6} {:>5} {:>6} {:>6} {:>6} {:>6} {:>5} {:>5} {:>8} {:>8}",
+        "{:<20} {:<10} {:>3} {:>6} {:>5} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>5} {:>5} {:>8} {:>8}",
         "date",
         "commit",
         "rnd",
         "total",
         "wrong",
+        "brk%",
+        "frz%",
         "ver%",
         "ref%",
         "vrej%",
@@ -155,12 +170,14 @@ pub fn render_table(corpus: &str, points: &[HistoryPoint]) -> String {
         let short_commit: String = p.commit.chars().take(10).collect();
         let _ = writeln!(
             out,
-            "{:<20} {:<10} {:>3} {:>6} {:>5} {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5} {:>5} {:>8.2} {:>8.1}",
+            "{:<20} {:<10} {:>3} {:>6} {:>5} {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5} {:>5} {:>8.2} {:>8.1}",
             p.date,
             short_commit,
             p.rounds,
             p.totals.total,
             p.totals.wrong,
+            p.pct(p.totals.broken),
+            p.pct(p.totals.frozen),
             p.pct(p.totals.verified),
             p.pct(p.totals.refused),
             p.pct(p.totals.verify_rejected),
@@ -175,7 +192,8 @@ pub fn render_table(corpus: &str, points: &[HistoryPoint]) -> String {
 }
 
 /// Renders a hand-written, self-contained 3-panel SVG chart showing over time:
-/// - Panel 1: `% verified`, `% refused`, `% verify_rejected`, `% clang_rejected`,
+/// - Panel 1: `% broken`, `% frozen`, `% verified`, `% refused`,
+///   `% verify_rejected`, `% clang_rejected`,
 ///   plus per-run `wrong` count annotation.
 /// - Panel 2: wall time (seconds).
 /// - Panel 3: peak RSS (MiB).
@@ -239,7 +257,9 @@ pub fn render_svg(corpus: &str, points: &[HistoryPoint]) -> String {
         );
     }
 
-    let series_pct: [PctSeries; 4] = [
+    let series_pct: [PctSeries; 6] = [
+        ("broken%", "#b91c1c", |p| p.pct(p.totals.broken)),
+        ("frozen%", "#0891b2", |p| p.pct(p.totals.frozen)),
         ("verified%", "#16a34a", |p| p.pct(p.totals.verified)),
         ("refused%", "#d97706", |p| p.pct(p.totals.refused)),
         ("verify_rejected%", "#2563eb", |p| p.pct(p.totals.verify_rejected)),
@@ -248,7 +268,7 @@ pub fn render_svg(corpus: &str, points: &[HistoryPoint]) -> String {
 
     // Legend row for Panel 1.
     for (idx, (label, color, _)) in series_pct.iter().enumerate() {
-        let lx = left + 220.0 + (idx as f64) * 145.0;
+        let lx = left + 220.0 + (idx as f64) * 108.0;
         let ly = p1_top - 8.0;
         let _ = writeln!(
             s,
