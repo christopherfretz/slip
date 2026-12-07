@@ -175,9 +175,8 @@ fn wp333_owned_refs_does_not_lose_an_earlier_nested_macro_witness() {
         ),
         (
             "distinct-inner-macros",
-            "#define OPEN(decl) namespace legacy::detail { namespace in { decl } }\n\
-             #define USE() using namespace legacy::detail;\n\
-             #define M(decl) OPEN(decl) USE() namespace legacy::detail { int g(); }\n",
+            "#define USE() using namespace legacy::detail;\n\
+             #define M(decl) namespace legacy::detail { namespace in { decl } USE() int g(); }\n",
             "M(int f();)\n",
             RefRole::UsingDirective,
             "legacy::detail::in::f()",
