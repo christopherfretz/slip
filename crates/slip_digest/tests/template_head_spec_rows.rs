@@ -1022,11 +1022,10 @@ Al<acme::S> a;
 /// rows. Each wrong image still has a changed operand alongside any changed
 /// `DefaultArg` unit (WP-4481) or incomplete Alias account (WP-4479).
 /// WP-4720 gives class, alias and variable member NTTPs a complete type
-/// substitution key. The verifier refuses that kind until it has a reader.
+/// substitution key (Kiln §18.14.1). WP-332 reads it, so the changed
+/// binding is also a change of that unit (`spec/digest.md` §2.5).
 #[test]
 fn wp231_wp3919_member_templates_reject_changed_bindings() {
-    const NTTP_UNREAD: (&str, Cause) =
-        ("<substitution kind nttp_type>", Cause::Unaccounted("substitution/kind"));
     let rename_x = rename_member_rule("n", "S", "h", "X");
     let rename_z = rename_member_template_rule("n", "S", "h", "Z");
 
@@ -1195,12 +1194,16 @@ fn wp231_wp3919_member_templates_reject_changed_bindings() {
         let res =
             compare_pair(&[("main.cpp", &pre)], &[("main.cpp", &post)], "main.cpp", rules, &[]);
         assert_eq!(res.verdict_kind, VerdictKind::Mismatch, "{name}: {res:?}");
-        match name {
-            "M4_member_class_nttp" | "M5_member_alias_nttp" | "M6_member_var_nttp" => {
-                assert_substitution_causes(name, &res, Some(NTTP_UNREAD), Some(NTTP_UNREAD));
-            }
-            _ => assert_substitution_causes(name, &res, None, None),
-        }
+        assert_substitution_causes(name, &res, None, None);
+        let nttp_type = res.finding_kinds.iter().any(|(kind, unit)| {
+            *kind == FindingKind::DerivedChanged
+                && unit.starts_with("bindings in a non-type parameter type of ")
+        });
+        assert_eq!(
+            nttp_type,
+            matches!(name, "M4_member_class_nttp" | "M5_member_alias_nttp" | "M6_member_var_nttp"),
+            "{name}: {res:?}"
+        );
         let default = match name {
             "MDC_member_class_default" => {
                 Some("bindings in default argument 2 of MDC<int>::Inner for <n::S>")

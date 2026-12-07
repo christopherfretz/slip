@@ -1,4 +1,3 @@
-# Kiln WP-4670 PR4 keys the discarded deduction. Slip refuses the unread key.
+# Only the side trying the candidate has the failed deduction record (Kiln WP-4670 PR4).
 exact derived
-indeterminate-a <substitution kind deduction> (unaccounted substitution/kind)
-derived-removed <substitution kind deduction>
+derived-removed bindings in deduction of template <class> decltype(t.size()) a::g(type-parameter-0-0)<a::S>
