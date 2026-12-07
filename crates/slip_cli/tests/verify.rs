@@ -33,6 +33,8 @@ mod wp313_nttp_type;
 mod wp315_member_qualifier;
 #[path = "verify/wp327_namespace_operands.rs"]
 mod wp327_namespace_operands;
+#[path = "verify/wp336_conversion_name.rs"]
+mod wp336_conversion_name;
 
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
