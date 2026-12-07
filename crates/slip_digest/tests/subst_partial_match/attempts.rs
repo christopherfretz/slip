@@ -297,17 +297,13 @@ bool use() { return Select<X, void>::value; }";
         assert_eq!(refs.subst_key(child).unaccounted(), Some(0));
         assert_eq!(refs.subst_key(id).unaccounted(), Some(0));
     });
-    let got = substitution_causes(&out);
-    assert!(
-        matches!(got.as_slice(), [(name, Cause::Unaccounted("substitution/outcome"))]
-        if name == "bindings in alias En<false>"),
-        "{got:?}"
-    );
+    assert!(substitution_causes(&out).is_empty(), "{:?}", causes(&out));
     let pair = compare(&out, &out);
-    assert_eq!(pair.kind, VerdictKind::Mismatch, "{pair:?}");
+    assert_eq!(pair.kind, VerdictKind::Verified, "{pair:?}");
 }
 
-/// PR2 exposes the typed table API. Kiln's Deduction producer arrives in PR4.
+/// A rejected attempt needs a zero account and a successful deduction
+/// must still come through Kiln's ordinary specialization rows.
 #[test]
 fn rejected_deduction_refuses_with_the_outcome_cause() {
     use slip_kiln::kiln::ast::decl::DeclKind;
@@ -340,25 +336,27 @@ fn rejected_deduction_refuses_with_the_outcome_cause() {
                         DeductionExtra::new(step, 0, 0).encode(),
                         &[],
                         &[],
-                        SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                        SubstAccountCommit {
+                            unaccounted: u16::from(outcome == SubstOutcome::Rejected),
+                            ..SubstAccountCommit::default()
+                        },
                     )
                     .expect("deduction record");
                 assert_eq!(refs.subst_key(id).outcome, outcome);
             }
         });
         got.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
-        let outcome = (
-            "<substitution outcome deduction>".to_owned(),
-            Cause::Unaccounted("substitution/outcome"),
-        );
+        let outcome = got.last().expect("rejected deduction unit");
+        assert!(outcome.0.starts_with("bindings in deduction of "), "{outcome:?}");
+        assert_eq!(outcome.1, Cause::Unaccounted("substitution/outcome"));
         if include_success {
             let kind = (
                 "<substitution kind deduction>".to_owned(),
                 Cause::Unaccounted("substitution/kind"),
             );
-            assert_eq!(got, [kind, outcome]);
+            assert_eq!(got[..got.len() - 1], [kind]);
         } else {
-            assert_eq!(got, [outcome]);
+            assert_eq!(got.len(), 1);
         }
     }
 }

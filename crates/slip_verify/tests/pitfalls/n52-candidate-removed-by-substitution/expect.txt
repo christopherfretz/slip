@@ -1,10 +1,10 @@
 # N52 (WP-136; N47 before WP-156 merged): a candidate that substitution removes (`spec/digest.md` §2.1,
 # §8). A relocation beside `enable_if` overloads and a `decltype` trailing
 # return whose substitution fails has no failed-specialisation units.
-# Kiln WP-4670 PR3 records the failed enable_if_t alias. PR4 accounts for
-# the reached lookups with Deduction keys. Slip still refuses both records.
+# WP-332 compares the complete WP-4670 PR3 enable_if_t attempt and the
+# PR4 measure deduction, whose reached lookup Kiln WP-4742 places in the
+# pattern (Kiln §18.14.12). Clang 19 accepts all three images.
 # Adding `size()` to `Mine` makes `measure<Mine>` beat `measure(...)` and
 # changes `legacy::use()` in the bad image.
-good: mismatch derived_indeterminate <substitution kind deduction>
-good: mismatch derived_indeterminate bindings in alias legacy::enable_if_t<false, int> @ dep/dep.h:6
+good: verified
 bad:  mismatch changed legacy::use() @ main.cpp:3

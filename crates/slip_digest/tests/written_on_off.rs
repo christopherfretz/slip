@@ -179,24 +179,39 @@ fn assert_substitution_presence(off_digest: &slip_digest::Output, on_digest: &sl
         assert!(on_digest.names.iter().any(|(_, s)| s.starts_with(prefix)), "{prefix}");
         assert!(off_digest.names.iter().all(|(_, s)| !s.starts_with(prefix)), "{prefix}");
     }
-    // Kiln WP-4670 PR4 starts producing deduction keys. Keep the refusal
-    // exact until Slip can compare their entry identities (WP-332).
+    // WP-332 reads discarded deductions written by Kiln WP-4670 PR4.
+    // Their units still carry any individual gaps. Kiln WP-4742 supplies
+    // the pattern coordinates of their entries.
     let unread_kind = slip_digest::Cause::Unaccounted("substitution/kind");
-    let unread: Vec<_> = on_digest
-        .causes
-        .iter()
-        .filter(|(_, cause)| *cause == unread_kind)
-        .map(|(key, _)| on_digest.names.iter().find(|(k, _)| k == key).unwrap().1.as_str())
-        .collect();
-    assert_eq!(unread, ["<substitution kind deduction>"]);
+    assert!(
+        on_digest.causes.iter().all(|(_, cause)| *cause != unread_kind),
+        "{:?}",
+        on_digest.causes
+    );
+    for (key, name) in &on_digest.names {
+        if name.starts_with(DEDUCTION_UNIT) {
+            assert!(
+                on_digest
+                    .digests
+                    .groups
+                    .iter()
+                    .flat_map(|g| g.units.iter().flatten())
+                    .any(|u| u.key == *key && u.is_substitution_attempt()),
+                "{name}"
+            );
+        }
+    }
 }
 
+const DEDUCTION_UNIT: &str = "bindings in deduction of ";
+
 /// The names of typed substitution units (`spec/digest.md` §2.5).
-const SUBSTITUTION_UNITS: [&str; 4] = [
+const SUBSTITUTION_UNITS: [&str; 5] = [
     "bindings in the match of ",
     "bindings in alias ",
     "bindings in default argument ",
     "bindings in the satisfaction of ",
+    DEDUCTION_UNIT,
 ];
 
 fn is_substitution(name: &str) -> bool {
