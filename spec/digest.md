@@ -994,18 +994,20 @@ asks for the written-reference table; a key adds no `specs()` row
 rows. Its kind is `substitution`, its parent is the unit of Kiln's
 `SubstKey::template` (`D`), and its name is `substitution(k)` for Kiln's
 kind number: 1 PartialMatch, 2 Satisfaction, 3 DefaultArg, 4 Alias,
-5 Deduction.
+5 Deduction, 6 NttpType.
 The discriminator writes the key's canonical arguments as a
-specialisation's (`digest-kinds.md` §3.3). A DefaultArg discriminator
-first writes the zero-based parameter position from Kiln's parameter
-record. Its arguments are the prior arguments. A Deduction discriminator
+specialisation's (`digest-kinds.md` §3.3). A DefaultArg or NttpType
+discriminator first writes the zero-based parameter position from Kiln's
+parameter record: the defaulted parameter, or the non-type parameter
+whose written type was substituted (Kiln §18.14.1). Its arguments are
+the prior arguments. A Deduction discriminator
 first writes `SubstKey::deduction()`'s encoded step, explicit count and
 parameter index. Its arguments are those known at that step. The unit's
 file is `D`'s. It
 inherits `D`'s key cause and the discriminator's cause, and goes with
 its owner when keys collide (`units::mark_part_collisions`). A report
-names the partial match, satisfaction check, default argument, alias or deduction
-with its arguments, and numbers default parameters from one.
+names the partial match, satisfaction check, default argument, alias,
+deduction or non-type parameter type with its arguments, and numbers default parameters from one.
 
 **The stream walks the key's root, rows and delegations.** Kiln keeps
 two records of what a completed substitution bound (Kiln `spec/ast.md` §18.14.2,
@@ -1036,7 +1038,7 @@ what   := 1, ref (the entity), then 0 or 1 and a ref (what lookup found,
         | 4   unsuccessful or indeterminate lookup (see below)
         | 5   indeterminate (substitution/row-namespace)
 Edge   := 1, kind: uv, ref (target template), target discriminator digest
-        | 2, kind: uv, ref (target template), [parameter position for k=3]
+        | 2, kind: uv, ref (target template), [parameter position for k=3 or 6]
         | 3, kind: uv, ref (target template), indeterminate (substitution/delegation-unlinked)
 ```
 
@@ -1076,8 +1078,8 @@ still dependent is `substitution/row-unresolved`, except for the row at a
 failed attempt's recorded failure point.
 
 **Failed and rejected attempts.** A committed `Failed` key's identity
-is independent of outcome. PartialMatch, Alias, DefaultArg and Deduction
-can have this outcome. Deduction can also be `Rejected`, after reaching
+is independent of outcome. PartialMatch, Alias, DefaultArg, NttpType and
+Deduction can have this outcome. Deduction can also be `Rejected`, after reaching
 substituted evidence before rejection. The stream records the outcome,
 the failure point for `Failed` (`subst_fail`), not-reached entries and
 after-failure suffix, delegation identities and linked outcomes, and
@@ -1123,8 +1125,10 @@ type and at a deduced type), so the written arguments of an alias
 specialisation in a slot (`void_t<typename T::X>`) are read: the
 binding of `T::X` is in the unit even though the slot's canonical type
 is `void`. A Type or Expr slot holds one root. An alias has one Type
-slot. A default has one Args slot with its converted argument. A failed
-alias or default and every deduction attempt have an empty root. A
+slot. A non-type parameter type has one Type slot, the substituted and
+checked type (Kiln §18.14.10). A default has one Args slot with its
+converted argument. A failed alias, default or non-type parameter type
+and every deduction attempt have an empty root (Kiln §18.14.12). A
 satisfaction check has the ordered expression slots of the atom checks,
 including failed substitutions and short-circuited atoms. Its answer
 (`Substituted` or `Unsatisfied`) belongs in the stream.
@@ -1164,17 +1168,25 @@ expression as substituted, not the converted value; the value is in
 | `Unrecorded::ModuleKeysLeftOut` | `substitution/module-keys-left-out` | module |
 | `subst_keys_complete()` false and none of the three | `substitution/incomplete` | image |
 | a `Deduction` key with a completed outcome | `substitution/kind` | kind |
-| an `NttpType` key | `substitution/kind` | kind |
 | a `specs()` row marked Alias, DefaultArg, Satisfaction or NttpType as reached without a key scope | `substitution/unkeyed` | marked kind |
 | a key whose `D` is local | `substitution/local` | image |
 
-The reader handles PartialMatch, Alias, DefaultArg and Satisfaction
-keys, and Deduction keys with a `Failed` or `Rejected` outcome. It checks
+The reader reads every outcome Kiln's `SubstOutcome::allows` permits for
+a kind (Kiln §18.14.3): PartialMatch, Alias, DefaultArg and NttpType keys
+that are `Substituted` or `Failed`, Satisfaction keys that are
+`Substituted` or `Unsatisfied`, and Deduction keys that are `Failed` or
+`Rejected`. Kiln commits no key for a successful deduction, so a
+completed Deduction key is the one kind it refuses. An NttpType key
+(Kiln WP-4720, §18.14.1) is the substitution of a non-trivial dependent
+non-type parameter type at a template's prior arguments. A key or
+delegation Kiln marks incomplete still refuses, through the account
+(`substitution/unaccounted`, `substitution/outcome`) or its divergence
+mark (`substitution/diverged`, Kiln §18.14.11 and §18.14.12). It checks
 all four `SpecUnkeyedKind` marks. The `NttpType` key and unkeyed mark
 share subject 6, with separate causes. A delegation to a committed
-`NttpType` key makes its parent unit indeterminate for
-`substitution/kind`. A delegation Kiln certifies as trivial records its
-parameter position, as for `DefaultArg`.
+`NttpType` key writes that key's discriminator, as any linked target.
+A delegation Kiln certifies as trivial records its parameter position,
+as for `DefaultArg`.
 The exhaustive dispatches require a reader decision when Kiln adds a
 kind. A pin move checks per-kind committed keys and units against Kiln's
 counts and checks the positive unkeyed marks on the corpus.
@@ -1196,7 +1208,7 @@ ids below that count): one sentinel per such file, by its path.
 
 Inside a unit, these make the unit indeterminate:
 - a root slot of an unknown tag or a root count that disagrees with the
-  Alias, DefaultArg or Deduction contract (`substitution/root-tag`);
+  Alias, DefaultArg, NttpType or Deduction contract (`substitution/root-tag`);
 - an argument a root cannot hold, including a DefaultArg Args slot with
   other than one argument (`substitution/root-argument`);
 - a DefaultArg parameter without a recorded position (`substitution/parameter`);
@@ -3701,7 +3713,7 @@ comparison of unit sets (`verify.md`).
 | `digest.indeterminate.pending.<area>` | of the `pending` ones, by area. Goes with `Cause::Pending` |
 | `digest.substitution.keys`, `.keys.<kind>` | keys from Kiln's substitution table (§2.5), by kind (`partial_match`, `satisfaction`, `default_arg`, `alias`, `deduction`, `nttp_type`). Present only when not 0, as each `digest.substitution` counter |
 | `digest.substitution.units`, `.units.<kind>` | substitution units written |
-| `digest.substitution.unread.<kind>` | committed keys this reader does not handle: a completed `deduction` and every `nttp_type` |
+| `digest.substitution.unread.<kind>` | committed keys this reader does not handle: a completed `deduction` |
 | `digest.substitution.unkeyed.<kind>` | rows marked as reached without a key scope, by kind (`alias`, `default_arg`, `satisfaction`, `nttp_type`). One `substitution/unkeyed` sentinel per marked kind |
 | `digest.substitution.empty` | substitution units whose root bound nothing |
 | `digest.substitution.local` | keys of a local template, not written (WP-153 §6.4) |

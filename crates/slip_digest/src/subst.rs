@@ -34,15 +34,15 @@
 //!
 //! `D` is Kiln's `SubstKey::template`. The discriminator is the key's
 //! canonical arguments as `spec_key` writes them, prefixed by the parameter
-//! index for `DefaultArg` or the typed step, count and index for
-//! `Deduction`. A reached slot is written as a list of roots.
+//! index for `DefaultArg` and `NttpType` or the typed step, count and
+//! index for `Deduction`. A reached slot is written as a list of roots.
 //!
 //! What the walk cannot read fails closed (§6): the table or its keys off
 //! (`substitution/off`), the gaps Kiln reports (`substitution/prefix-keys`,
 //! `/module-keys`, `/module-keys-left-out`, `/incomplete`), a positive
 //! unkeyed mark for an alias, default, satisfaction or NTTP type row
-//! (`substitution/unkeyed`), a committed key of an unread kind
-//! (`substitution/kind`), and a local owner (`substitution/local`).
+//! (`substitution/unkeyed`), a completed Deduction key, which Kiln does
+//! not commit (`substitution/kind`), and a local owner (`substitution/local`).
 
 use std::collections::HashSet;
 
@@ -308,17 +308,17 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
     for (id, key) in refs.subst_keys() {
         let i = slot_of(key.kind);
         w.subst_counts.keys[i] += 1;
-        // Failed and rejected Deduction attempts are read (Kiln §18.14.12).
-        // A committed NttpType key has no reader yet (WP-338).
+        // Failed and rejected Deduction attempts are read (Kiln §18.14.12);
+        // a successful deduction commits no key (§18.14.3).
         let read = match key.kind {
             SubstKind::Deduction => {
                 matches!(key.outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
             }
-            SubstKind::NttpType => false,
             SubstKind::PartialMatch
             | SubstKind::Satisfaction
             | SubstKind::DefaultArg
-            | SubstKind::Alias => true,
+            | SubstKind::Alias
+            | SubstKind::NttpType => true,
         };
         if !read {
             w.subst_counts.unread[i] += 1;
@@ -610,7 +610,9 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
     s.section("slots");
     s.count(slots.len());
     match key.kind {
-        SubstKind::Alias | SubstKind::DefaultArg if slots.len() != usize::from(!attempt) => {
+        SubstKind::Alias | SubstKind::DefaultArg | SubstKind::NttpType
+            if slots.len() != usize::from(!attempt) =>
+        {
             s.indeterminate(ROOT_TAG);
         }
         SubstKind::Deduction if !slots.is_empty() => {
@@ -706,12 +708,8 @@ fn write_edges(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Ed
         one.uv(tag as u64).uv(edge.kind as u64);
         w.write_ref(&mut one, w.entity(edge.template));
         if let Some(target) = target {
-            if edge.kind == SubstKind::NttpType {
-                one.indeterminate(KIND);
-            } else {
-                let identity = disc(w, *refs.subst_key(target));
-                one.digest(&identity.digest).absorb(identity.cause);
-            }
+            let identity = disc(w, *refs.subst_key(target));
+            one.digest(&identity.digest).absorb(identity.cause);
         } else if tag == 2 && matches!(edge.kind, SubstKind::DefaultArg | SubstKind::NttpType) {
             write_default_index(w.ast, &mut one, edge.parameter());
         } else if tag == 3 {

@@ -45,16 +45,13 @@ use slip_kiln::kiln::ast::written_refs::SubstKind::{
     self, Alias, DefaultArg, NttpType, PartialMatch, Satisfaction,
 };
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
-use slip_model::verdict::FindingKind::{self, Changed, DerivedChanged, DerivedIndeterminate};
+use slip_model::verdict::FindingKind::{self, Changed, DerivedChanged};
 use slip_model::verdict::VerdictKind;
 use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
 const GA3_DEFAULT: &str = "bindings in default argument 2 of GA3 for <n::S>";
 const GA3_OPERANDS_AND_DEFAULT: &[(FindingKind, &str)] =
     &[(DerivedChanged, GA3_DEFAULT), (DerivedChanged, "GA3::<operands>")];
-
-const NTTP_UNREAD: (&str, Cause) =
-    ("<substitution kind nttp_type>", Cause::Unaccounted("substitution/kind"));
 
 type KeyedAccount = (SubstKind, usize, Option<u16>);
 const ALIAS_EMPTY: KeyedAccount = (Alias, 0, Some(0));
@@ -390,15 +387,19 @@ fn g1_controls_decided_by_rows() {
 /// WP-4191 (pin `d3d1d6964`, WP-270) substitutes them and records the row:
 /// each wrong image is a Mismatch by that row. WP-4720 records the
 /// NTTP type in a complete key, replacing its unkeyed mark and the
-/// outstanding Alias account. The keyed NTTP type still refuses by kind.
+/// outstanding Alias account. WP-332 reads that key: the changed binding
+/// is a change of the NTTP type unit, with no refusal.
 #[test]
 fn k7_rejected_by_rows_since_kiln_wp4191() {
     let alias = "nttp_type_alias";
     pin_keyed_case(
         case(K7, alias),
         (1, 0),
-        &[(DerivedChanged, "A::<operands>"), (DerivedIndeterminate, NTTP_UNREAD.0)],
-        &[NTTP_UNREAD],
+        &[
+            (DerivedChanged, "A::<operands>"),
+            (DerivedChanged, "bindings in a non-type parameter type of A<n::S>"),
+        ],
+        &[],
         &[(NttpType, 1, Some(0))],
     );
     for c in K7.iter().filter(|c| c.name != alias) {
@@ -577,14 +578,12 @@ fn k7_partial_neighbour_bindings_are_compared() {
     }
 }
 
+/// A keyed NTTP type is read without a refusal, and the changed binding
+/// changes its unit (Kiln §18.14.1, `spec/digest.md` §2.5).
 fn assert_nttp_kind(name: &str, pair: &Pair, keyed: bool) {
-    let expected = keyed.then_some(NTTP_UNREAD);
-    for (side, actual) in [("pre", &pair.pre_causes), ("post", &pair.post_causes)] {
-        assert!(
-            actual.iter().map(|(name, cause)| (name.as_str(), *cause)).eq(expected),
-            "{name} {side}: {pair:#?}"
-        );
-    }
+    assert!(pair.pre_causes.is_empty(), "{name} pre: {pair:#?}");
+    assert!(pair.post_causes.is_empty(), "{name} post: {pair:#?}");
+    assert_eq!(pair.nttp_type_changed, keyed, "{name}: {pair:#?}");
 }
 
 /// The raw K7 controls still record the changed row. The class default

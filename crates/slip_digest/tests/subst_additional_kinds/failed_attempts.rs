@@ -21,6 +21,10 @@ fn attempt_source(kind: SubstKind, ns: &str, base: &str, member: &str) -> String
             "template<class T, class U = Void<typename T::first, typename T::first::missing>> struct Try {};",
             "Void<Try<T>>",
         ),
+        SubstKind::NttpType => (
+            "template<class T, Void<typename T::first, typename T::first::missing>* N> struct Try {};",
+            "Void<Try<T, nullptr>>",
+        ),
         _ => panic!("unexpected test kind {kind:?}"),
     };
     SOURCE
@@ -31,13 +35,18 @@ fn attempt_source(kind: SubstKind, ns: &str, base: &str, member: &str) -> String
         .replace("RESULT", result)
 }
 
+/// Complete failed Alias, DefaultArg and NttpType attempts (Kiln §18.14.12)
+/// compare under a move, a rebound lookup and a later success. An
+/// incomplete account refuses the attempt and its parent.
 #[test]
-fn complete_failed_alias_and_default_are_compared() {
+fn complete_failed_alias_default_and_nttp_type_are_compared() {
     let moved = rules().0;
     let empty = RuleTable::empty();
     for (kind, name) in [
         (SubstKind::Alias, "bindings in alias n::Try<n::S>"),
         (SubstKind::DefaultArg, "bindings in default argument 2 of n::Try for <n::S>"),
+        // Kiln §18.14.12 (WP-4720): a failed NTTP type substitution.
+        (SubstKind::NttpType, "bindings in a non-type parameter type of n::Try<n::S>"),
     ] {
         let parse = |ns, base, member, rules, outcome| {
             let source = attempt_source(kind, ns, base, member);

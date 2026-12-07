@@ -1,6 +1,7 @@
 //! WP-313 review p11: a specialization row alone cannot prove which
-//! argument made an NTTP's written type select a binding. WP-4720 supplies
-//! committed keys and the verifier refuses until it can read them.
+//! argument made an NTTP's written type select a binding. WP-4720 commits an
+//! `NttpType` key for that substitution (Kiln spec/ast.md §18.14.1) and the
+//! digest compares it as a unit (spec/digest.md §2.5).
 
 use super::{Fixture, assert_verdict, groups, oracle, proc, run_bounded, states, wp261_run};
 
@@ -11,7 +12,7 @@ const WRONG_POST: &str =
     include_str!("../../../slip_digest/tests/subst_additional_kinds/nttp_type_post.cpp");
 
 const RULE: &str = "relocate n1::A => n2 :: A";
-const UNREAD: &str = "<substitution kind nttp_type>";
+const NTTP: &str = "bindings in a non-type parameter type of NT<n1::A>";
 
 fn overload_witness(src: &str) -> String {
     src.replace("struct D : Base0 {}; int f(Base0);", "struct D : Base0 {}; char f(Base0);")
@@ -57,27 +58,17 @@ fn wp313_nttp_type_rebinding_is_refused() {
     assert_eq!(clang_result(&proof, "new_plain", WRONG_POST), 4);
     assert_eq!(clang_result(&proof, "old_proof", &overload_witness(WRONG_PRE)), 1);
     assert_eq!(clang_result(&proof, "new_proof", &overload_witness(WRONG_POST)), 8);
-    check_verify(
-        "wp313-nttp-adl",
-        WRONG_PRE,
-        WRONG_POST,
-        RULE,
-        &[("derived_indeterminate", UNREAD)],
-    );
+    check_verify("wp313-nttp-adl", WRONG_PRE, WRONG_POST, RULE, &[("derived_changed", NTTP)]);
 }
 
+/// A move that keeps the overload Clang selects leaves the committed
+/// `Substituted` key's bindings equal, so the image verifies.
 #[test]
 fn wp313_nttp_type_rebinding_controls() {
     let proof = Fixture::new("wp313-nttp-adl-controls");
     let staying_adl = WRONG_PRE.replace("struct A ", "struct B ").replace("n1::A", "n1::B");
     assert_eq!(clang_result(&proof, "same_overload", &overload_witness(&staying_adl)), 1);
-    check_verify(
-        "wp313-nttp-same-adl",
-        WRONG_PRE,
-        &staying_adl,
-        "relocate n1::A => n1 :: B",
-        &[("derived_indeterminate", UNREAD)],
-    );
+    check_verify("wp313-nttp-same-adl", WRONG_PRE, &staying_adl, "relocate n1::A => n1 :: B", &[]);
 
     let [pre, post] = [WRONG_PRE, WRONG_POST].map(|s| s.replace("decltype(f(mk<T>()))", "int"));
     for (label, src) in [("plain_type_old", &pre), ("plain_type_new", &post)] {
@@ -111,7 +102,7 @@ fn wp313_nttp_type_variant_probes() {
             label: "direct_decltype",
             parameter: "template<class T, decltype(f(T{})) N>",
             applications: APPLICATIONS,
-            findings: &[("derived_indeterminate", UNREAD)],
+            findings: &[("derived_changed", NTTP)],
         },
         Variant {
             label: "auto_deduction",
@@ -124,10 +115,9 @@ fn wp313_nttp_type_variant_probes() {
             parameter: "template<class T> using Arg = decltype(f(mk<T>()));\n
                         template<class T, Arg<T> N>",
             applications: APPLICATIONS,
-            findings: &[
-                ("derived_changed", "bindings in alias Arg<n1::A>"),
-                ("derived_indeterminate", UNREAD),
-            ],
+            // The NttpType key delegates to the alias key (Kiln §18.14.1), so
+            // the rebinding is reported once, on the alias unit.
+            findings: &[("derived_changed", "bindings in alias Arg<n1::A>")],
         },
         Variant {
             label: "within_class_partial",

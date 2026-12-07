@@ -689,11 +689,11 @@ fn named_causes(i: &Image) -> Vec<(&str, Cause)> {
     causes
 }
 
-/// Review p11. WP-4720 associates the same six rows with three
-/// complete keys. The reader still refuses those keys by kind.
+/// Kiln WP-4720 commits a complete `Substituted` NttpType key per
+/// application, with one `Type` root slot (Kiln §18.14.1, §18.14.10).
+/// WP-332 reads it as a substitution unit (`spec/digest.md` §2.5).
 #[test]
-fn adl_in_an_nttp_type_has_complete_unread_keys() {
-    const KIND: Cause = Cause::Unaccounted("substitution/kind");
+fn adl_in_an_nttp_type_compares_complete_keys() {
     for source in [
         include_str!("subst_additional_kinds/nttp_type_pre.cpp"),
         include_str!("subst_additional_kinds/nttp_type_post.cpp"),
@@ -709,6 +709,8 @@ fn adl_in_an_nttp_type_has_complete_unread_keys() {
                 assert_eq!(key.outcome, SubstOutcome::Substituted);
                 assert_eq!(key.unaccounted(), Some(0));
                 assert_eq!(refs.subst_rows(id).len(), 2);
+                let slots: Vec<_> = refs.subst_root(id).iter().map(|slot| slot.tag).collect();
+                assert_eq!(slots, [RootTag::Type]);
             }
             assert_eq!(
                 SpecUnkeyedKind::ALL
@@ -719,14 +721,50 @@ fn adl_in_an_nttp_type_has_complete_unread_keys() {
         .expect("parse the p11 source with Kiln's written-reference table");
         let image = image(source, &RuleTable::empty(), false);
         assert_eq!(image.count("keys.nttp_type"), 3);
-        assert_eq!(image.count("unread.nttp_type"), 3);
-        assert_eq!(image.count("units.nttp_type"), 0);
-        assert_eq!(named_causes(&image), [("<substitution kind nttp_type>", KIND)]);
+        assert_eq!(image.count("unread.nttp_type"), 0);
+        assert_eq!(image.count("units.nttp_type"), 3);
+        assert!(named_causes(&image).is_empty(), "{:?}", named_causes(&image));
+        assert_verdict(&image, &image, VerdictKind::Verified, &[]);
+    }
+}
+
+/// Kiln marks an NttpType key incomplete by a positive account or by
+/// divergence (Kiln §18.14.11, §18.14.12). Each refuses by name, even on
+/// identical images. Nothing else about a complete key is refused.
+#[test]
+fn incomplete_nttp_type_keys_refuse() {
+    let source = include_str!("subst_additional_kinds/nttp_type_pre.cpp");
+    type Edit = fn(&mut Ast, slip_kiln::kiln::ast::written_refs::SubstKeyId);
+    let edits: [(Edit, Cause); 2] = [
+        (
+            |ast, id| ast.written_refs.note_subst_missing_delegations(id, 1),
+            Cause::Unaccounted("substitution/unaccounted"),
+        ),
+        (
+            |ast, id| ast.written_refs.mark_subst_diverged(id),
+            Cause::Unaccounted("substitution/diverged"),
+        ),
+    ];
+    for (edit, cause) in edits {
+        let image = inspect(
+            source,
+            &RuleTable::empty(),
+            false,
+            Some(&|ast| {
+                let (id, key) = ast.written_refs.subst_keys().next().expect("an NTTP type key");
+                assert_eq!(key.kind, SubstKind::NttpType);
+                edit(ast, id);
+            }),
+        );
+        let causes = named_causes(&image);
+        assert_eq!(causes.len(), 1, "{causes:?}");
+        assert!(causes[0].0.starts_with("bindings in a non-type parameter type of "), "{causes:?}");
+        assert_eq!(causes[0].1, cause);
         assert_verdict(
             &image,
             &image,
             VerdictKind::Mismatch,
-            &[(FindingKind::DerivedIndeterminate, "<substitution kind nttp_type>")],
+            &[(FindingKind::DerivedIndeterminate, causes[0].0)],
         );
     }
 }
