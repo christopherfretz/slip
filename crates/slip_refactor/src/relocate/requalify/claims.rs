@@ -184,7 +184,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     let mut ns_cache = NsCache::new(rule);
     // U1 (WP-305): the rows are walked with the after-image directive set, whose
     // edits are written last (an insertion after every claim of the world's).
-    let (classifier, RowsOut { rows, .. }, after_image, udir_counters) =
+    let (classifier, RowsOut { rows, dtor_conflicts, .. }, after_image, udir_counters) =
         udir::classify(unit, rule, basis, &mut world, &mut file_cache, &mut ns_cache)?;
     let sites = Sites::new(unit, ownership);
     let requal = unit.pp_record().map(|pp| {
@@ -245,7 +245,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 pieces: s.pieces,
                                 rung: s.rung,
                                 unkeyed: s.unkeyed,
-                                pins: holder_and_found(&classifier, ast, keys, row, false),
+                                pins: holder_and_found(&classifier, ast, keys, row.id, false),
                             },
                             // R4 (WP-249 FR1, MF-1): the route the name binds
                             // through (an alias, a directive, a using-declaration)
@@ -257,7 +257,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             },
                             Err(reason) => Stance::Refuse {
                                 reason,
-                                pins: holder_and_found(&classifier, ast, keys, row, false),
+                                pins: holder_and_found(&classifier, ast, keys, row.id, false),
                             },
                         }
                     }
@@ -268,7 +268,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             Some(Cause::ShadowDead | Cause::StepDisagree) => {
                                 route_pins(ast, keys, row)
                             }
-                            _ => holder_and_found(&classifier, ast, keys, row, false),
+                            _ => holder_and_found(&classifier, ast, keys, row.id, false),
                         };
                         Stance::Refuse { reason, pins }
                     }
@@ -285,7 +285,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     continue;
                 };
                 let rooted = classifier.rooted(row.id, &mut ns_cache);
-                let pins = holder_and_found(&classifier, ast, keys, row, rooted);
+                let pins = holder_and_found(&classifier, ast, keys, row.id, rooted);
                 claims.push(Claim {
                     anchor: row.id,
                     at,
@@ -301,7 +301,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 else {
                     continue;
                 };
-                let pins = holder_and_found(&classifier, ast, keys, row, false);
+                let pins = holder_and_found(&classifier, ast, keys, row.id, false);
                 claims.push(Claim {
                     anchor: row.id,
                     at,
@@ -312,6 +312,26 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             // Never edited, never voted under J0: the judge is clang and verify.
             RowClass::L | RowClass::O | RowClass::A => {}
         }
+    }
+
+    for binding in dtor_conflicts {
+        let id = binding.companion;
+        let r = ast.written_refs.get(id);
+        let at =
+            classifier.editable_span(r.range, r, &mut file_cache).map(plain_at).or_else(|| {
+                x_arm(unit, &sites, &mut file_cache, &classifier, id, main).map(|(at, _)| at)
+            });
+        let Some(at) = at else { continue };
+        let mut pins = holder_and_found(&classifier, ast, keys, id, false);
+        if let Some(anchor) = binding.qualifier_anchor {
+            pins.units.extend(holder_and_found(&classifier, ast, keys, anchor, false).units);
+        }
+        claims.push(Claim {
+            anchor: id,
+            at,
+            stance: Stance::Refuse { reason: Reason::SpellRejected, pins },
+            x_arm: false,
+        });
     }
 
     a_applied(unit, &sites, &mut file_cache, &classifier, keys, &rows, &mut claims, main);
@@ -641,12 +661,12 @@ fn holder_and_found(
     classifier: &Classifier<'_, '_>,
     ast: &Ast,
     keys: &Keys<'_>,
-    row: &Row,
+    id: WrittenRefId,
     rooted: bool,
 ) -> Pins {
-    let r = ast.written_refs.get(row.id);
+    let r = ast.written_refs.get(id);
     let mut units: Vec<DeclId> = classifier
-        .found(row.id, r)
+        .found(id, r)
         .unwrap_or_default()
         .iter()
         .map(|&d| namespace_scope_unit(ast, keys, d))
@@ -654,7 +674,7 @@ fn holder_and_found(
     if !rooted && let Some(h) = r.enclosing {
         units.push(namespace_scope_unit(ast, keys, h));
     }
-    Pins { units, names: row_names(ast, row.id), non_units: Vec::new() }
+    Pins { units, names: row_names(ast, id), non_units: Vec::new() }
 }
 
 /// The pin set of a refusal (§11.9, RQ-11): the movers among the units of (1);
@@ -835,17 +855,14 @@ fn refusal_at(
     main: FileId,
 ) -> Option<At> {
     let r = unit.ast().written_refs.get(anchor);
-    if let Some((file, lo, hi)) = classifier.editable(anchor, r, file_cache) {
-        return Some(At {
-            file,
-            lo: u64::from(lo),
-            hi: u64::from(hi),
-            tier: tiers::T0,
-            macro_site: None,
-        });
-    }
-    let (at, _) = x_arm(unit, sites, file_cache, classifier, anchor, main)?;
-    Some(at)
+    classifier
+        .editable(anchor, r, file_cache)
+        .map(plain_at)
+        .or_else(|| x_arm(unit, sites, file_cache, classifier, anchor, main).map(|(at, _)| at))
+}
+
+fn plain_at((file, lo, hi): super::rows::Site) -> At {
+    At { file, lo: u64::from(lo), hi: u64::from(hi), tier: tiers::T0, macro_site: None }
 }
 
 /// A-applied (253r3 §4, RQ-24; WP-249 item 9): every name that trusted a
@@ -924,7 +941,7 @@ fn a_applied(
             }
             // Pins: the units of the declined using-declarations and their
             // declarators' pins, the holder and the found declarations.
-            let mut pins = holder_and_found(classifier, ast, keys, row, false);
+            let mut pins = holder_and_found(classifier, ast, keys, row.id, false);
             for u in &row.through {
                 if let Some(dp) = declined.get(u) {
                     pins.units.insert(0, namespace_scope_unit(ast, keys, *u));

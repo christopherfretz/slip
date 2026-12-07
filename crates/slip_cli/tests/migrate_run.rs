@@ -1355,6 +1355,135 @@ struct Value {
     assert!(clang.status.success(), "{}", String::from_utf8_lossy(&clang.stderr));
 }
 
+fn wp336_destructor_alias_case(name: &str, source: &str, policy: &str, expect_pin: bool) {
+    let root = test_root(name);
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    let file = src.join("value.cpp");
+    fs::write(&file, source).unwrap();
+    let pre = oracle::oracle()
+        .compile()
+        .args(["-std=c++20", "-fsyntax-only"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(pre.status.success(), "pre: {}", String::from_utf8_lossy(&pre.stderr));
+    let summary = run_migrate(&root, &src, &["value.cpp"], Some(policy), None);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let rounds = rounds_of(&summary);
+    assert!(rounds.iter().all(|round| get_u64(round, "unparsed") == Some(0)));
+    assert_eq!(
+        rounds.iter().any(|round| get_u64(round, "pins_added").unwrap_or(0) > 0),
+        expect_pin,
+        "{summary:?}"
+    );
+    let mapped = unit(&summary, "/value.cpp");
+    assert_eq!(get_field(mapped, "final_map_failed"), Some(&Value::Bool(false)));
+    if expect_pin {
+        assert!(
+            strs(mapped, "refusal_reasons").iter().any(|reason| reason == "spell_rejected"),
+            "{summary:?}"
+        );
+    }
+    let vfs = root.join("vfs.json");
+    let mut clang = oracle::oracle().compile();
+    clang.args(["-std=c++20", "-fsyntax-only"]);
+    if vfs.exists() {
+        clang.arg("-ivfsoverlay").arg(&vfs);
+    }
+    let post = clang.arg(&file).output().unwrap();
+    assert!(
+        post.status.success(),
+        "the migrated image must compile: {}",
+        String::from_utf8_lossy(&post.stderr)
+    );
+}
+
+/// The destructor name `~Alias` is a typedef in the moved namespace; only the
+/// companion Type row names it. The staying holder must keep finding it.
+#[test]
+fn wp336_destructor_alias_typedef_moves_away_from_staying_holder() {
+    wp336_destructor_alias_case(
+        "wp336-dtor-typedef-stay-holder",
+        "namespace legacy { struct Impl { ~Impl() {} }; using Alias = Impl; }\n\
+         namespace legacy { struct Holder { void destroy(Impl* p) { p->~Alias(); } }; }\n",
+        "stay legacy::Holder\n",
+        true,
+    );
+}
+
+/// As above with the typedef staying and the holder moving.
+#[test]
+fn wp336_destructor_alias_typedef_stays_holder_moves() {
+    wp336_destructor_alias_case(
+        "wp336-dtor-typedef-stay-alias",
+        "namespace legacy { struct Impl { ~Impl() {} }; using Alias = Impl; }\n\
+         namespace legacy { void destroy(Impl* p) { p->~Alias(); } }\n",
+        "stay legacy::Alias\n",
+        true,
+    );
+}
+
+/// The qualified form: the companion `~Alias` after a shared qualifier.
+#[test]
+fn wp336_destructor_alias_qualified_typedef_stays_holder_moves() {
+    wp336_destructor_alias_case(
+        "wp336-dtor-qualified-typedef",
+        "namespace legacy { struct Impl { ~Impl() {} }; using Alias = Impl; }\n\
+         namespace legacy { void destroy(Impl* p) { p->Impl::~Alias(); } }\n",
+        "stay legacy::Alias\n",
+        true,
+    );
+}
+
+#[test]
+fn wp336_destructor_alias_preserves_a_template_alias() {
+    wp336_destructor_alias_case(
+        "wp336-dtor-alias-template",
+        "namespace legacy { template<class T> struct Impl { ~Impl() {} }; \
+         template<class T> using Alias = Impl<T>; }\n\
+         namespace legacy { void destroy(Impl<int>* p) { p->~Alias<int>(); } }\n",
+        "stay legacy::Alias\n",
+        true,
+    );
+}
+
+#[test]
+fn wp336_destructor_alias_preserves_the_found_using_shadow() {
+    wp336_destructor_alias_case(
+        "wp336-dtor-using-shadow",
+        "namespace external { struct Impl { ~Impl() {} }; typedef Impl Alias; }\n\
+         namespace legacy { using external::Alias; }\n\
+         namespace legacy { void destroy(external::Impl* p) { p->~Alias(); } }\n",
+        "stay legacy::destroy\n",
+        true,
+    );
+}
+
+#[test]
+fn wp336_destructor_alias_and_class_share_the_nested_qualifier() {
+    const SOURCE: &str = "namespace legacy::detail { struct Impl { ~Impl() {} }; typedef Impl Alias; }\n\
+         namespace legacy { void destroy(detail::Impl* p) { p->detail::Impl::~Alias(); } }\n";
+    wp336_destructor_alias_case(
+        "wp336-dtor-nested-prefix",
+        SOURCE,
+        "stay legacy::detail::Alias\n",
+        true,
+    );
+    wp336_destructor_alias_case("wp336-dtor-nested-prefix-moves", SOURCE, "", false);
+}
+
+#[test]
+fn wp336_destructor_alias_in_the_object_class_needs_no_separate_placement() {
+    wp336_destructor_alias_case(
+        "wp336-dtor-member-alias",
+        "namespace legacy { struct Impl { ~Impl() {} using Alias = Impl; }; }\n\
+         namespace legacy { void destroy(Impl* p) { p->Impl::~Alias(); } }\n",
+        "stay legacy::Impl\n",
+        false,
+    );
+}
+
 #[test]
 fn an_observer_edited_only_through_a_header_is_still_edited() {
     let root = test_root("s2");

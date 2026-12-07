@@ -4,7 +4,9 @@ use slip_kiln::ParseOptions;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
-use slip_kiln::kiln::ast::written_refs::{REF_INEXACT, RefRole, SubstKind, SubstOutcome, range_fault};
+use slip_kiln::kiln::ast::written_refs::{
+    REF_INEXACT, RefRole, SubstKind, SubstOutcome, range_fault,
+};
 use slip_kiln::kiln::source::ExpansionKind;
 use slip_model::Digest;
 use slip_model::migrate::{
