@@ -81,7 +81,7 @@ pub struct MapTask {
     /// The last job's `Ownership` blob, kept while `job.files` is the same.
     kept_files: Option<(Digest, Ownership)>,
     /// When set, the map job runs the M4-S0 migration survey under this rule
-    /// (`spec/migrate.md` §10, WP-192): raw facts (`1..=6`, `16..=28`, `32`, `33`) are
+    /// (`spec/migrate.md` §10, WP-192): raw facts (`1..=6`, `16..=29`, `32`, `33`) are
     /// published as content-addressed `FactBlob`s and referenced by shard
     /// section 40 (`facts`).
     survey_rule: Option<MigrateRule>,
@@ -545,12 +545,21 @@ impl BlobSink for StoreBlobSink<'_> {
     }
 }
 
+fn survey_counters(facts: &ObserverFacts) -> [Counter; 3] {
+    [
+        ("m4.s0.fact_bytes", facts.survey_fact_bytes),
+        ("m4.s0.directive_table_passes", facts.directive_table_passes),
+        ("m4.survey.owned_refs_bytes", facts.owned_refs_bytes),
+    ]
+    .map(|(name, value)| Counter { name: name.to_owned(), value })
+}
+
 /// Map job for `slip migrate survey` (round 0, WP-192): parses one observer
 /// with `lookups`, `written`, and `pp_record`, runs the semantic digest walk
 /// once under `rule` and `ownership`, extracts all raw facts (`1..=6`,
-/// `16..=28`, `32`, `33`) reusing that digest output, publishes content-addressed
+/// `16..=29`, `32`, `33`) reusing that digest output, publishes content-addressed
 /// `FactBlob`s to `store`, and writes section 40 (`facts`), `digests`,
-/// `names`, and `m4.s0.*` counters on an `ok` shard, with section 65 (`made_by`):
+/// `names`, and the survey counters on an `ok` shard, with section 65 (`made_by`):
 /// this process's own image and the job's `Ownership` blob `files_id` (design 254r2
 /// §1.2; no `made_by` when the image cannot be read, and such a shard is never reused).
 /// A DECL request reuses this parse for the additional unruled cover records walk.
@@ -636,14 +645,7 @@ fn map_shard_survey(
             files: files_id,
             cover_records,
         });
-        shard.counters.push(Counter {
-            name: "m4.s0.fact_bytes".to_owned(),
-            value: obs_facts.survey_fact_bytes,
-        });
-        shard.counters.push(Counter {
-            name: "m4.s0.directive_table_passes".to_owned(),
-            value: obs_facts.directive_table_passes,
-        });
+        shard.counters.extend(survey_counters(&obs_facts));
         if obs_facts.bqual_unattributed > 0 {
             shard.counters.push(Counter {
                 name: "m4.own.bqual_unattributed".to_owned(),
@@ -880,8 +882,7 @@ fn map_shard_migrate_plan(
         for c in rq.counters {
             by_name.insert(c.name, c.value);
         }
-        by_name.insert("m4.s0.fact_bytes".to_owned(), obs_facts.survey_fact_bytes);
-        by_name.insert("m4.s0.directive_table_passes".to_owned(), obs_facts.directive_table_passes);
+        by_name.extend(survey_counters(&obs_facts).map(|Counter { name, value }| (name, value)));
         if obs_facts.bqual_unattributed > 0 {
             by_name.insert("m4.own.bqual_unattributed".to_owned(), obs_facts.bqual_unattributed);
         }

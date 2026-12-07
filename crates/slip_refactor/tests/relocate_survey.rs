@@ -14,6 +14,8 @@
 //!   row-level mutants (O1–O6).
 
 mod common;
+#[path = "relocate_survey/owned_refs.rs"]
+mod owned_refs;
 
 use common::{oracle, proc};
 
