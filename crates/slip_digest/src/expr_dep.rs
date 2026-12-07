@@ -22,7 +22,7 @@
 use std::collections::HashMap;
 
 use slip_kiln::kiln::ast::decl::DeclKind;
-use slip_kiln::kiln::ast::expr::{BinaryOp, ExprFlags};
+use slip_kiln::kiln::ast::expr::{BinaryOp, ExprFlags, ExprKind};
 use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
 use slip_kiln::kiln::ast::stmt::ExpansionForm;
 use slip_kiln::kiln::ast::templates::Requirement;
@@ -135,6 +135,55 @@ pub(crate) fn decl_name(w: &mut Walk<'_>, raw: u32) -> Option<(Name, Option<Caus
         }
         DeclNameView::DeductionGuide(_) => (Name::DeductionGuide, None),
     })
+}
+
+/// The optional conversion operand belongs only to a conversion name.
+pub(crate) fn carries_conversion_operand(w: &Walk<'_>, e: ExprId) -> bool {
+    let ast = w.ast;
+    let expr = ast.exprs.get(e);
+    match expr.kind() {
+        ExprKind::DeclRefExpr => declaration_is_conversion(w, expr.a()),
+        ExprKind::MemberExpr => declaration_is_conversion(w, expr.b()),
+        ExprKind::CXXDependentScopeMemberExpr | ExprKind::DependentScopeDeclRefExpr => {
+            is_conversion_name(w, expr.b())
+        }
+        ExprKind::UnresolvedLookupExpr => is_conversion_name(w, expr.a()),
+        ExprKind::CXXReflectExpr => true,
+        _ => false,
+    }
+}
+
+fn declaration_is_conversion(w: &Walk<'_>, word: u32) -> bool {
+    DeclId::try_new(word).is_some_and(|d| {
+        let ast = w.ast;
+        let name = ast.decls.get(ast.strip_shadow(d)).name();
+        matches!(ast.names.view(name), DeclNameView::Conversion(_))
+    })
+}
+
+/// Encodes the written target independently of its canonical conversion name.
+pub(crate) fn conversion_type_digest(
+    w: &mut Walk<'_>,
+    q: slip_kiln::kiln::ast::QualType,
+) -> crate::stream::Hashed {
+    let mut operand = Stream::scratch();
+    w.write_conversion_written_type(&mut operand, q);
+    operand.finish(crate::stream::TYPE_TAG)
+}
+
+/// The full unit walk can write the type at its original expression.
+pub(crate) fn conversion_operand(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
+    let written = w.ast.exprs.conv_written_type(e);
+    s.opt(written.is_some());
+    if let Some(q) = written {
+        let hashed = conversion_type_digest(w, q);
+        s.digest(&hashed.digest).absorb(hashed.cause);
+    }
+}
+
+pub(crate) fn is_conversion_name(w: &Walk<'_>, word: u32) -> bool {
+    DeclName::from_raw(word)
+        .is_some_and(|name| matches!(w.ast.names.view(name), DeclNameView::Conversion(_)))
 }
 
 /// `name` of a raw `DeclName`; `Name::Anonymous` and `cause` for a word

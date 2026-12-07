@@ -34,12 +34,11 @@ use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::ast::linkage::LanguageLinkage;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, RouteKind, WrittenRef, WrittenRefId};
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, resolve_ns_path};
 use slip_kiln::kiln::requal::{
-    MemberDeclaratorForm, RequalReason, RequalSession, SplitSegmentRefusal, respell_admissible,
-    respell_member_declarator_admissible, respell_member_declarator_in_place,
+    MemberDeclaratorForm, RequalSession, SplitSegmentRefusal, UnchangedDeclarator,
+    respell_admissible, respell_member_declarator_admissible, respell_member_declarator_in_place,
     respell_namespace_declarator_admissible, respell_out_of_line_in_place,
 };
 use slip_kiln::kiln::source::Span;
@@ -73,7 +72,7 @@ pub(super) enum Rung {
 /// be written absolutely is counted as rung 3).
 pub(super) enum Spelled {
     Replace(Replacement),
-    KeepUncured(Digest),
+    KeepCertified(Digest),
 }
 
 pub(super) struct Replacement {
@@ -169,7 +168,6 @@ pub(super) struct Ask<'a> {
     pub(super) requal: Option<&'a RequalSession<'a, 'static>>,
     pub(super) retained: Option<Result<&'a RequalSession<'a, 'static>, &'a SplitSegmentRefusal>>,
     pub(super) refuse_wrapped_retained: bool,
-    pub(super) allow_wrapped_linkage_fallback: bool,
     /// The anchor row.
     pub(super) anchor: WrittenRefId,
     /// The terminal row that identifies the entity being declared.
@@ -260,9 +258,7 @@ pub(super) fn spell(
         }
         if let Some(retained) = ask.retained {
             let session = retained.map_err(|_| Reason::DeclaratorPlacementUnknown)?;
-            let fallback =
-                ask.allow_wrapped_linkage_fallback && unqualified_c_redecl(ast, ask.terminal);
-            return retained_declarator(ask, session, view, components.len() - 1, anchor, fallback);
+            return retained_declarator(ask, session, view, components.len() - 1, anchor);
         }
     }
     let rung_n = match (rung, lead && !global) {
@@ -294,23 +290,6 @@ pub(super) fn function_or_variable_declarator(ast: &Ast, id: WrittenRefId) -> bo
     false
 }
 
-// WP-329: the shaped namespace queries require a written qualifier. Use
-// Kiln's entity linkage until WP-4731 certifies these exact sites directly.
-fn unqualified_c_redecl(ast: &Ast, id: WrittenRefId) -> bool {
-    let refs = &ast.written_refs;
-    let row = refs.get(id);
-    if row.role != RefRole::Redecl || row.qualifier.link() != QualLink::None {
-        return false;
-    }
-    let Some(decl) = refs
-        .declared(id)
-        .filter(|&d| matches!(ast.decls.get(d).kind(), DeclKind::Function | DeclKind::Var))
-    else {
-        return false;
-    };
-    ast.language_linkage(decl) == LanguageLinkage::C
-}
-
 /// Writes the path returned by the exact-site query. For a member anchor
 /// the untouched suffix, including the member, lies outside this claim.
 fn retained_declarator(
@@ -319,7 +298,6 @@ fn retained_declarator(
     view: DeclId,
     replaced: usize,
     anchor: AnchorPiece,
-    keep_uncured: bool,
 ) -> Result<Spelled, Reason> {
     let refuse = Reason::DeclaratorPlacementUnknown;
     let ast = ask.unit.ast();
@@ -327,10 +305,6 @@ fn retained_declarator(
     let target = NsRef::Real(ast.primary_context(view));
     let names = |prefix: Vec<Symbol>| {
         prefix.iter().map(|s| s.as_str(ast.symbols()).as_bytes().to_vec()).collect()
-    };
-    let rooted = match respell_admissible(session, ask.terminal, replaced, target, true) {
-        Ok(prefix) => return Ok(Spelled::Replace(spelled(true, names(prefix), anchor, 3))),
-        Err(reason) => reason,
     };
     let declaration = ast.written_refs.declared(ask.terminal).ok_or(refuse)?;
     let member = ast.decls.get(declaration).ctx().is_some_and(|c| ast.decls.record(c).is_some());
@@ -344,16 +318,33 @@ fn retained_declarator(
     let (file, lo, hi) = ask.site;
     let sm = ask.unit.sm();
     let unrooted = query(MemberDeclaratorForm::Unrooted);
-    let unrooted_unsupported = matches!(unrooted, Err(RequalReason::DeclaratorId));
+    if let Ok(edit) = &unrooted
+        && let Some(UnchangedDeclarator::CLanguageLinkage(_)) = edit.unchanged
+    {
+        // Kiln WP-4731 certifies the written declarator-id. Keep its
+        // original binding obligation at that exact site without an edit.
+        return match anchor.piece {
+            Piece::Spelled { key, .. }
+                if anchor.lo == lo
+                    && sm.offset_of(edit.declarator_id.lo) == Some((file, lo))
+                    && sm.offset_of(edit.declarator_id.hi) == Some((file, hi)) =>
+            {
+                Ok(Spelled::KeepCertified(key))
+            }
+            _ => Err(refuse),
+        };
+    }
+    if let Ok(prefix) = respell_admissible(session, ask.terminal, replaced, target, true) {
+        return Ok(Spelled::Replace(spelled(true, names(prefix), anchor, 3)));
+    }
     if let Ok(edit) = unrooted
         && sm.offset_of(edit.declarator_id.lo) == Some((file, lo))
         && sm.offset_of(edit.declarator_id.hi).is_some_and(|(f, end)| f == file && end >= hi)
     {
         return Ok(Spelled::Replace(spelled(false, names(edit.namespace_prefix), anchor, 1)));
     }
-    let parenthesized = query(MemberDeclaratorForm::ParenthesizedRooted);
-    let parenthesized_unsupported = matches!(parenthesized, Err(RequalReason::DeclaratorId));
-    if let Ok(edit) = parenthesized
+    if let Ok(edit) = query(MemberDeclaratorForm::ParenthesizedRooted)
+        && !edit.is_unchanged()
         && sm.offset_of(edit.declarator_id.lo) == Some((file, lo))
         && sm.offset_of(edit.declarator_id.hi) == Some((file, hi))
     {
@@ -362,15 +353,6 @@ fn retained_declarator(
         leading.insert(0, b'(');
         out.pieces.push(Piece::Literal(b")".to_vec()));
         return Ok(Spelled::Replace(out));
-    }
-    if rooted == RequalReason::NoEvidence
-        && unrooted_unsupported
-        && parenthesized_unsupported
-        && keep_uncured
-        && anchor.lo == lo
-        && let Piece::Spelled { key, .. } = anchor.piece
-    {
-        return Ok(Spelled::KeepUncured(key));
     }
     Err(refuse)
 }

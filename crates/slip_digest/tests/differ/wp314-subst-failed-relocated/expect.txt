@@ -1,2 +1,2 @@
-# Both sides reach the same failed lookup (Kiln WP-4530).
-indeterminate template <class> decltype(t.size()) old_ns::g(type-parameter-0-0)::<operands> (unsupported kiln/spec-row-miss)
+# Kiln WP-4670 PR4 writes both reached failures as Deduction keys.
+indeterminate <substitution kind deduction> (unaccounted substitution/kind)

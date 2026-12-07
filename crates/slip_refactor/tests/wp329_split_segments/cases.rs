@@ -192,7 +192,7 @@ int main() { return ::legacy::vfs::g().value - 7 + legacy::read() + acme::other(
 /// without a written qualifier. Preserve the exact definition and verify the
 /// resulting image. Internal and external C++ definitions are controls.
 #[test]
-fn wp329_uncured_c_linkage_redeclarations_reach_verify() {
+fn wp329_certified_c_linkage_redeclarations_reach_verify() {
     let cases = [
         (
             "c_linkage_variable",
@@ -223,6 +223,12 @@ fn wp329_uncured_c_linkage_redeclarations_reach_verify() {
             r#"extern "C" int c_fn(int);"#,
             "legacy::c_fn(1)",
             r#"extern "C++" { extern "C" int c_fn(int x) { return x; } }"#,
+        ),
+        (
+            "c_linkage_void_function",
+            r#"extern "C" void c_fn(int);"#,
+            "(legacy::c_fn(1), 0)",
+            r#"namespace { extern "C" void c_fn(int) {} }"#,
         ),
         (
             "internal_file_scope_function",

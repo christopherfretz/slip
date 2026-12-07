@@ -58,7 +58,7 @@ fn run_slip(args: &[OsString]) -> (i32, String, String) {
 }
 
 #[test]
-fn wp4730_failed_alias_adl_refuses_without_a_route_set() {
+fn wp4730_failed_alias_adl_surveys_with_its_route_set() {
     let root = test_root("failed-alias-adl-route");
     let source = r"
 template<class T> T* arg();
@@ -100,12 +100,10 @@ template<class T> struct has_result<T, void_t<adl_result<T>>> {
         "-j".into(),
         "1".into(),
     ]);
-    // WP-4670 PR3 records the failed alias. WP-4730 supplies its missing route set.
-    let reason = "lookup_unknown: <expr> was found by Adl with no route set \
-                  (`spec/migrate.md` §2.2, kind 7)";
-    assert_eq!(code, 3, "{err}");
-    assert!(err.contains(reason), "{err}");
-    assert!(!store_dir.join("basis.0").exists());
+    // WP-4730 records a complete empty set for the miss and the selected
+    // route for the successful substitution. Both observers can be folded.
+    assert_eq!(code, 0, "{err}");
+    assert!(store_dir.join("basis.0").is_file());
 
     let store = Store::open(&store_dir, Access::Shared).unwrap();
     let plan_id = store.find_plan("").unwrap()[0];
@@ -114,15 +112,10 @@ template<class T> struct has_result<T, void_t<adl_result<T>>> {
     for observer in &plan.observers {
         let bytes = store.read_shard(&plan_id, Phase::Map, 0, &observer.id).unwrap().unwrap();
         let shard = Shard::from_bytes(&bytes).unwrap();
+        assert_eq!(shard.outcome.status, slip_model::Status::Ok);
         assert_eq!(shard.outcome.errors, 0);
-        if observer.main.path.ends_with(b"/missing.cpp") {
-            assert_eq!(shard.outcome.message, reason);
-            assert!(shard.facts.is_none());
-        } else {
-            assert!(observer.main.path.ends_with(b"/found.cpp"));
-            assert!(shard.outcome.message.is_empty());
-            assert!(shard.facts.is_some());
-        }
+        assert!(shard.outcome.message.is_empty());
+        assert!(shard.facts.is_some());
     }
 }
 

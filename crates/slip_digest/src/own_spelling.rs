@@ -78,6 +78,8 @@ pub(crate) enum Fact {
     /// expression's position among the expressions the unit reads, then
     /// each node's position in that expression's reading and its mode.
     Round(u64, Vec<(u64, FpRound)>),
+    /// Written conversion target digests, at their positions in an expression.
+    Conversion(u64, Vec<(u64, slip_model::Digest)>),
     /// The own-spelling facts of non-defining redeclarations of a templated
     /// entity whose spellings differ from the defining declaration's
     /// (digest-kinds §4.4 "Spellings", rule 13, WP-122): each element is the
@@ -94,6 +96,7 @@ pub(crate) const FACT_CHOSEN: u64 = 4;
 pub(crate) const FACT_PROFILE: u64 = 5;
 pub(crate) const FACT_ROUND: u64 = 6;
 pub(crate) const FACT_REDECL: u64 = 7;
+pub(crate) const FACT_CONVERSION: u64 = 8;
 
 impl Fact {
     /// Whether the fact makes a list due: a non-empty set, or an alias
@@ -102,7 +105,7 @@ impl Fact {
         match self {
             Fact::Found(_, ds, _) | Fact::Oper(_, ds, _) => !ds.is_empty(),
             Fact::Chosen(ds) => ds.iter().any(Option::is_some),
-            Fact::Alias(_) | Fact::Profile(_) | Fact::Round(_, _) => true,
+            Fact::Alias(_) | Fact::Profile(_) | Fact::Round(_, _) | Fact::Conversion(_, _) => true,
             Fact::Redecl(bs) => !bs.is_empty(),
         }
     }
@@ -389,6 +392,12 @@ fn encode_facts(
                             s.uv(at).tag(crate::tables::fp_round::row(&mode));
                         }
                     }
+                    Fact::Conversion(root, targets) => {
+                        s.uv(FACT_CONVERSION).uv(root).count(targets.len());
+                        for (at, target) in targets {
+                            s.uv(at).digest(&target);
+                        }
+                    }
                     Fact::Redecl(blobs) => {
                         s.uv(FACT_REDECL).count(blobs.len());
                         for b in blobs {
@@ -512,8 +521,12 @@ fn record_pending_undue_list(w: &mut Walk<'_>, facts: &[Fact]) {
                 }
                 pending.push(crate::relax::PendingFact::Raw(e.into_bytes()));
             }
-            Fact::Alias(_) | Fact::Profile(_) | Fact::Round(_, _) | Fact::Redecl(_) => {
-                unreachable!("due == false excludes Alias, Profile, Round and Redecl")
+            Fact::Alias(_)
+            | Fact::Profile(_)
+            | Fact::Round(_, _)
+            | Fact::Conversion(_, _)
+            | Fact::Redecl(_) => {
+                unreachable!("due == false excludes Alias, Profile, Round, Conversion and Redecl")
             }
         }
     }
@@ -549,6 +562,7 @@ fn write_relaxed_undue_list(w: &mut Walk<'_>, s: &Stream, facts: &[Fact]) {
             | Fact::Alias(_)
             | Fact::Profile(_)
             | Fact::Round(_, _)
+            | Fact::Conversion(_, _)
             | Fact::Redecl(_) => false,
         };
         any_site |= hit;
@@ -585,8 +599,12 @@ fn write_relaxed_undue_list(w: &mut Walk<'_>, s: &Stream, facts: &[Fact]) {
                     lp.uv(crate::refs::REF_NONE);
                 }
             }
-            Fact::Alias(_) | Fact::Profile(_) | Fact::Round(_, _) | Fact::Redecl(_) => {
-                unreachable!("due == false excludes Alias, Profile, Round and Redecl")
+            Fact::Alias(_)
+            | Fact::Profile(_)
+            | Fact::Round(_, _)
+            | Fact::Conversion(_, _)
+            | Fact::Redecl(_) => {
+                unreachable!("due == false excludes Alias, Profile, Round, Conversion and Redecl")
             }
         }
     }
@@ -2151,11 +2169,17 @@ fn expr(w: &mut Walk<'_>, s: &mut Stream, root: ExprId, ctx: Ctx) {
     w.unit.roots += 1;
     let mut nodes = 0u64;
     let mut modes = Vec::new();
+    let mut conversions = Vec::new();
     let mut stack = vec![I::E(root)];
     while let Some(i) = stack.pop() {
         match i {
             I::E(e) => {
                 nodes += 1;
+                if let Some(q) = w.ast.exprs.conv_written_type(e) {
+                    let hashed = crate::expr_dep::conversion_type_digest(w, q);
+                    s.absorb(hashed.cause);
+                    conversions.push((nodes, hashed.digest));
+                }
                 if let Some(r) = w.ast.exprs.fp_round(e).filter(|&r| r != FpRound::Dynamic) {
                     modes.push((nodes, r));
                 }
@@ -2171,6 +2195,9 @@ fn expr(w: &mut Walk<'_>, s: &mut Stream, root: ExprId, ctx: Ctx) {
     }
     if !modes.is_empty() {
         push(w, Fact::Round(at, modes));
+    }
+    if !conversions.is_empty() {
+        push(w, Fact::Conversion(at, conversions));
     }
     w.leave_node();
 }

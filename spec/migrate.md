@@ -3063,7 +3063,9 @@ Normative rules of this section:
   rows; they are counted (`m4.rq.token_less`).
 - **Written name.** One qualifier chain of rows, from its leader to its
   terminal (the row no other row qualifies), linked by `qualifier` entry
-  links (RQ-14). Its text runs from the start of the terminal's qualifier
+  links (RQ-14). A Type row linked as a destructor companion (Kiln WP-4721)
+  supplies written-type evidence and does not add an independent qualifier
+  chain or requalification claim. The name's text runs from the start of the terminal's qualifier
   (`::` when written) to the end of its last token (Kiln `qualified_lo` to
   `range.hi`); a row's own text is its prefix of the chain. An edit of a row
   covers its whole written name (R12). A row that two rows qualify (a fork),
@@ -3929,14 +3931,13 @@ another site in the observer can already cure the round, defer paired-mover
 pins and keep any independent pins at the declarator. A
 namespace-alias respelling or a directive retarget also prevents the projection.
 
-For an unqualified function or variable redeclaration with Kiln-recorded C
-language linkage, a wrapped projection can leave the rooted
-query with no evidence and both shaped forms outside the declarator query.
-When the recorded route and the ordinary refusal pins give no cure, the
-writer keeps the written identifier. `migrate run` counts this proposal
-as `rq_retained` and carries the original key as a spelling obligation
-at the identifier's post-image range. The keep emits no replacement.
-Kiln WP-4731 is the exact-site query for this case.
+Kiln WP-4731 can certify that an unqualified function or variable
+redeclaration with C language linkage denotes the same entity in the
+projection. The writer keeps the identifier when the certificate's
+declarator-id exactly matches the claim and the identifier has an original
+binding key. `migrate run` counts it as `rq_retained` and carries that key
+as a spelling obligation at the identifier's post-image range. The keep
+emits no replacement.
 
 ### 11.8 Claims, votes and subjects
 

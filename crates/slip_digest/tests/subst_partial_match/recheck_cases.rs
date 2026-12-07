@@ -79,14 +79,23 @@ fn refused(
     }
 }
 
-/// WP-4636 counts the dependent-base lookup as a miss on the partial match.
-fn dependent_base_refusal(name: &str, source: &str, carried: &[Section]) -> Pair {
+/// WP-4696 accounts for the pure dependent base of the partial match.
+fn dependent_base_match(
+    name: &str,
+    source: &str,
+    rows: usize,
+    carried: &[Section],
+    wrong_names: &[&str],
+) {
     let [pre, wrong, control] = images(source, &proof_rename_rule());
-    for (_, table) in [&pre, &wrong, &control] {
-        assert_eq!(table.unaccounted, [Some(1)], "{name}: {table:?}");
-    }
-    refused_images(name, [&pre, &wrong, &control], "substitution/unaccounted", carried);
-    compare(&pre.0, &wrong.0)
+    assert_substitution_proof(
+        name,
+        [&pre, &wrong, &control],
+        [0, 1, 0, 0, 0],
+        (rows, rows),
+        carried,
+        wrong_names,
+    );
 }
 
 fn keyed_proof(
@@ -162,15 +171,16 @@ fn enum_in_qualifier_arg() {
 /// `G<T>::X` reaches `n::S::X` through `using typename U::X`; the using
 /// declaration's own operand unit also rejects the wrong image.
 #[test]
-fn using_decl_dependent_base_refuses_after_wp4636() {
-    let verdict = dependent_base_refusal(
+fn using_decl_dependent_base_compares_after_wp4696() {
+    dependent_base_match(
         "using_decl_dependent_base",
         r1!("using_decl_dependent_base"),
+        2,
         &[Rows],
-    );
-    assert!(
-        verdict.findings.iter().any(|(_, name)| name == "G<n::S>::<using S::X>::<operands>"),
-        "{verdict:?}"
+        &[
+            "bindings in the match of PP<type-parameter-0-0, typename F<typename G<type-parameter-0-0>::X>::type> for <n::S, void>",
+            "G<n::S>::<using S::X>::<operands>",
+        ],
     );
 }
 
@@ -252,15 +262,29 @@ fn rows_keep_their_order_image() {
 
 // ---- Step 5: re-check 2's bodies ----
 
+const DEPENDENT_BASE_UNIT: &str =
+    "bindings in the match of PP<type-parameter-0-0, void> for <n::S, void>";
+
 #[test]
-fn dependent_base_refuses_after_wp4636() {
-    dependent_base_refusal("dependent_base", r2!("dependent_base"), &[Slots, Rows]);
+fn dependent_base_compares_after_wp4696() {
+    dependent_base_match(
+        "dependent_base",
+        r2!("dependent_base"),
+        1,
+        &[Slots, Rows],
+        &[DEPENDENT_BASE_UNIT],
+    );
 }
 
 #[test]
-fn dependent_base_template_member_refuses_after_wp4636() {
-    let source = r2!("dependent_base_template_member");
-    dependent_base_refusal("dependent_base_template_member", source, &[Slots, Rows]);
+fn dependent_base_template_member_compares_after_wp4696() {
+    dependent_base_match(
+        "dependent_base_template_member",
+        r2!("dependent_base_template_member"),
+        2,
+        &[Slots, Rows],
+        &[DEPENDENT_BASE_UNIT],
+    );
 }
 
 #[test]
