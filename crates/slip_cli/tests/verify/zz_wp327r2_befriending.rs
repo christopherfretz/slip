@@ -91,4 +91,6 @@ probes! {
     doubly_nested_field: "struct FN", "int (*(*cb)(L))(int);", "inline int (*pick(int))(int) { return one; }", "legacy::FN f{legacy::pick}; return f.cb(0)(0) != 1;", "(*cb)(L)" => "(*cb)(R)";
     anon_union_field: "struct FN", "union { int (*cb)(L); long pad; };", "", "legacy::FN f{{one}}; return f.cb(0) != 1;", "(*cb)(L)" => "(*cb)(R)";
     anon_struct_field: "struct FN", "struct { int (*cb)(L); } s;", "", "legacy::FN f{{one}}; return f.s.cb(0) != 1;", "(*cb)(L)" => "(*cb)(R)";
+    qualified_friend_nested: "struct FN", "friend void legacy::ftn<>(void (*)(int (*)(L)));", "", "return 0;", "(*)(L)" => "(*)(R)";
+    friend_spec_nested_changed: "struct FN", "friend void ftn<>(void (*)(int (*)(L)));", "", "return 0;", "(*)(L)" => "(*)(R)";
 }
