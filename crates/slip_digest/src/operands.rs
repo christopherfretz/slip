@@ -2056,7 +2056,7 @@ fn write_name_entry(w: &mut Walk<'_>, gs: &mut Stream, scratch: &mut Stream, op:
             if scratch.cause() == Some(Cause::UndeclaredLocal) {
                 gs.uv(u64::from(NAME)).indeterminate(UNWALKED_LOCAL);
             } else {
-                gs.uv(u64::from(NAME)).raw(scratch.as_bytes()).absorb_stream(&scratch);
+                gs.uv(u64::from(NAME)).raw(scratch.as_bytes()).absorb_stream(scratch);
             }
             if counting(w) {
                 w.op_counts.sites[usize::from(NAME)] += 1;
@@ -3017,12 +3017,7 @@ pub(crate) fn write_inline(w: &mut Walk<'_>, ops: Vec<Op>, s: &mut Stream) {
 /// stream is `h`: key `operands` / `Parent::Unit(parent.key)` /
 /// `operands`, no discriminator; derived, in the derived group of the
 /// parent's file (none for a namespace's); the parent's cause.
-pub(crate) fn unit(
-    w: &mut Walk<'_>,
-    e: DeclId,
-    parent: &Written,
-    h: (Hashed, Causes),
-) -> Written {
+pub(crate) fn unit(w: &mut Walk<'_>, e: DeclId, parent: &Written, h: (Hashed, Causes)) -> Written {
     unit_of(w, Some(e), parent, h)
 }
 
@@ -3280,7 +3275,10 @@ mod tests {
         inherit_causes(&mut units);
         assert_eq!(units[1].cause(), Some(taint), "the parent's cause is inherited");
         assert_eq!(units[3].cause(), Some(Cause::Unaccounted("x")), "no parent cause: its own");
-        assert_eq!(units[4].cause(), Some(crate::units::merge(Some(taint), Cause::Unaccounted("own"))));
+        assert_eq!(
+            units[4].cause(),
+            Some(crate::units::merge(Some(taint), Cause::Unaccounted("own")))
+        );
         // Its own cause is kept after the parent's (WP-341).
         assert_eq!(units[4].causes(), [taint, Cause::Unaccounted("own")]);
         assert_eq!(units[0].cause(), Some(taint), "a parent is left as it is");

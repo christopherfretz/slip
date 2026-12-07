@@ -5,7 +5,6 @@
 # exactly these lines. A line is the masking audit's record that the first
 # cause, the one the census and the `indeterminate` lines show, does not
 # hide the causes after it.
-differ/_/subst-failed-alias-enable-if	A	bindings in alias enable_if_t<false, int>	unaccounted substitution/outcome; unaccounted substitution/root-tag
 differ/_/subst-failed-closure-default-arg	A	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
 differ/_/subst-failed-closure-default-arg	A	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body; unsupported kiln/spec-row-miss
 differ/_/subst-failed-closure-default-arg	B	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle

@@ -967,6 +967,7 @@ impl std::fmt::Debug for Walk<'_> {
 }
 
 impl<'a> Walk<'a> {
+    #[allow(clippy::too_many_lines, reason = "one initialiser for each field of the walk")]
     pub(crate) fn new(input: &Input<'a>, rules: &'a RuleTable) -> Walk<'a> {
         Walk {
             ast: input.ast,

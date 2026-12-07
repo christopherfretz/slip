@@ -137,7 +137,8 @@ pub fn every_cause_file() -> &'static BTreeMap<(String, String), BTreeSet<String
 /// The keys of `output` with more than one cause, each as `<name>`, a tab
 /// and its causes in order joined by `; ` (what verify's `what` prints).
 pub fn every_cause_lines(output: &Output) -> BTreeSet<String> {
-    let names: BTreeMap<Digest, &str> = output.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
+    let names: BTreeMap<Digest, &str> =
+        output.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
     output
         .all_causes
         .iter()
@@ -161,7 +162,15 @@ fn check_every_cause(dir: &Path, side: Side, output: &Output) -> Result<(), Stri
     let key = (rel(dir), format!("{side:?}"));
     if let Some(path) = std::env::var_os("SLIP_EVERY_CAUSE_OUT") {
         use std::io::Write as _;
-        let text: String = got.iter().map(|l| format!("{}\t{}\t{l}\n", key.0, key.1)).collect();
+        let mut text = String::new();
+        for l in &got {
+            text.push_str(&key.0);
+            text.push('\t');
+            text.push_str(&key.1);
+            text.push('\t');
+            text.push_str(l);
+            text.push('\n');
+        }
         let mut f = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -504,6 +513,7 @@ fn zero(output: &Output, side: Side, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(clippy::too_many_lines, reason = "the parse, the walk and the checks of one side")]
 fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Digested, String> {
     let (list, head) = side_files(&files(dir)?, side)?;
     // `// module:` (WP-048): each file is another file of the snippet.

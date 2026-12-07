@@ -18,6 +18,9 @@ use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::verdict::{FindingKind, VerdictKind};
 use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
+#[path = "subst_additional_kinds/failed_attempts.rs"]
+mod failed_attempts;
+
 const HEAD: &str = "struct Base { struct X { int m; }; struct Y { int m; }; };\n\
     namespace NS { struct S : Base { struct MEMBER { int m; }; }; }\n";
 
@@ -191,10 +194,18 @@ fn traced(input: &Input<'_>, opts: &Options<'_>, o: &Output) -> BTreeMap<Digest,
         .traces
         .iter()
         .map(|t| {
-            assert_eq!(
-                t.sections.iter().map(|&(label, _)| label).collect::<Vec<_>>(),
-                ["head", "slots", "rows", "edges"]
-            );
+            let expected = if o
+                .digests
+                .groups
+                .iter()
+                .flat_map(|g| g.units.iter().flatten())
+                .any(|u| u.key == t.key && u.is_substitution_attempt())
+            {
+                &["head", "slots", "rows", "edges", "attempt"][..]
+            } else {
+                &["head", "slots", "rows", "edges"][..]
+            };
+            assert_eq!(t.sections.iter().map(|&(label, _)| label).collect::<Vec<_>>(), expected);
             let sections = t
                 .sections
                 .iter()
@@ -678,11 +689,11 @@ fn named_causes(i: &Image) -> Vec<(&str, Cause)> {
     causes
 }
 
-/// Review p11. WP-4720 associates the same six rows with three
-/// complete keys. The reader still refuses those keys by kind.
+/// Kiln WP-4720 commits a complete `Substituted` `NttpType` key per
+/// application, with one `Type` root slot (Kiln §18.14.1, §18.14.10).
+/// WP-332 reads it as a substitution unit (`spec/digest.md` §2.5).
 #[test]
-fn adl_in_an_nttp_type_has_complete_unread_keys() {
-    const KIND: Cause = Cause::Unaccounted("substitution/kind");
+fn adl_in_an_nttp_type_compares_complete_keys() {
     for source in [
         include_str!("subst_additional_kinds/nttp_type_pre.cpp"),
         include_str!("subst_additional_kinds/nttp_type_post.cpp"),
@@ -698,6 +709,8 @@ fn adl_in_an_nttp_type_has_complete_unread_keys() {
                 assert_eq!(key.outcome, SubstOutcome::Substituted);
                 assert_eq!(key.unaccounted(), Some(0));
                 assert_eq!(refs.subst_rows(id).len(), 2);
+                let slots: Vec<_> = refs.subst_root(id).iter().map(|slot| slot.tag).collect();
+                assert_eq!(slots, [RootTag::Type]);
             }
             assert_eq!(
                 SpecUnkeyedKind::ALL
@@ -708,14 +721,50 @@ fn adl_in_an_nttp_type_has_complete_unread_keys() {
         .expect("parse the p11 source with Kiln's written-reference table");
         let image = image(source, &RuleTable::empty(), false);
         assert_eq!(image.count("keys.nttp_type"), 3);
-        assert_eq!(image.count("unread.nttp_type"), 3);
-        assert_eq!(image.count("units.nttp_type"), 0);
-        assert_eq!(named_causes(&image), [("<substitution kind nttp_type>", KIND)]);
+        assert_eq!(image.count("unread.nttp_type"), 0);
+        assert_eq!(image.count("units.nttp_type"), 3);
+        assert!(named_causes(&image).is_empty(), "{:?}", named_causes(&image));
+        assert_verdict(&image, &image, VerdictKind::Verified, &[]);
+    }
+}
+
+/// Kiln marks an `NttpType` key incomplete by a positive account or by
+/// divergence (Kiln §18.14.11, §18.14.12). Each refuses by name, even on
+/// identical images. Nothing else about a complete key is refused.
+#[test]
+fn incomplete_nttp_type_keys_refuse() {
+    type Edit = fn(&mut Ast, slip_kiln::kiln::ast::written_refs::SubstKeyId);
+    let source = include_str!("subst_additional_kinds/nttp_type_pre.cpp");
+    let edits: [(Edit, Cause); 2] = [
+        (
+            |ast, id| ast.written_refs.note_subst_missing_delegations(id, 1),
+            Cause::Unaccounted("substitution/unaccounted"),
+        ),
+        (
+            |ast, id| ast.written_refs.mark_subst_diverged(id),
+            Cause::Unaccounted("substitution/diverged"),
+        ),
+    ];
+    for (edit, cause) in edits {
+        let image = inspect(
+            source,
+            &RuleTable::empty(),
+            false,
+            Some(&|ast| {
+                let (id, key) = ast.written_refs.subst_keys().next().expect("an NTTP type key");
+                assert_eq!(key.kind, SubstKind::NttpType);
+                edit(ast, id);
+            }),
+        );
+        let causes = named_causes(&image);
+        assert_eq!(causes.len(), 1, "{causes:?}");
+        assert!(causes[0].0.starts_with("bindings in a non-type parameter type of "), "{causes:?}");
+        assert_eq!(causes[0].1, cause);
         assert_verdict(
             &image,
             &image,
             VerdictKind::Mismatch,
-            &[(FindingKind::DerivedIndeterminate, "<substitution kind nttp_type>")],
+            &[(FindingKind::DerivedIndeterminate, causes[0].0)],
         );
     }
 }
@@ -773,8 +822,9 @@ fn each_unkeyed_mark_refuses_even_on_identical_images() {
     }
 }
 
-/// A zero account is insufficient for these new outcomes at this reader
-/// stage. Each injected record has a distinct, real template owner.
+/// Nonzero attempt accounts refuse for every readable kind, as
+/// `substitution/unaccounted` (WP-341). Each injected record has a
+/// distinct, real template owner.
 #[test]
 fn wp313_new_variants_fail_closed() {
     const SRC: &str = "template<int N> struct Box {};
@@ -792,15 +842,15 @@ fn wp313_new_variants_fail_closed() {
             DeclKind::TypeAliasTemplate,
             "Other",
             "bindings in alias Other<int>",
-            Cause::Unaccounted("substitution/outcome"),
+            Cause::Unaccounted("substitution/unaccounted"),
         ),
         (
             SubstKind::Deduction,
             SubstOutcome::Rejected,
             DeclKind::FunctionTemplate,
             "candidate",
-            "<substitution outcome deduction>",
-            Cause::Unaccounted("substitution/outcome"),
+            "bindings in deduction of ",
+            Cause::Unaccounted("substitution/unaccounted"),
         ),
     ] {
         let injected = inspect(
@@ -817,19 +867,19 @@ fn wp313_new_variants_fail_closed() {
                     })
                     .expect("injection target");
                 let refs = &mut ast.written_refs;
-                let (id, key) = refs.subst_keys().next().expect("complete R key");
+                let (_, key) = refs.subst_keys().next().expect("complete R key");
                 let args = key.args;
                 let mut account =
-                    SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() };
-                let (extra, roots) = if kind == SubstKind::Alias {
+                    SubstAccountCommit { unaccounted: 1, ..SubstAccountCommit::default() };
+                let extra = if kind == SubstKind::Alias {
                     account.failure = Some(SubstFail {
                         entry: None,
                         child: SubstFail::NO_CHILD,
                         reason: FailReason::MISMATCH,
                     });
-                    (0, refs.subst_root(id).to_vec())
+                    0
                 } else {
-                    (DeductionExtra::new(DeductionStep::Post, 0, 0).encode(), Vec::new())
+                    DeductionExtra::new(DeductionStep::Post, 0, 0).encode()
                 };
                 refs.commit_subst_with_account(
                     kind,
@@ -838,7 +888,7 @@ fn wp313_new_variants_fail_closed() {
                     args,
                     extra,
                     &[],
-                    &roots,
+                    &[],
                     account,
                 )
                 .expect("new record");
@@ -849,19 +899,22 @@ fn wp313_new_variants_fail_closed() {
             injected
                 .facts
                 .iter()
-                .any(|f| { f.kind == kind && f.outcome == outcome && f.account == Some(0) })
+                .any(|f| { f.kind == kind && f.outcome == outcome && f.account == Some(1) })
         );
-        assert_eq!(named_causes(&injected), [(unit, cause)]);
+        let causes = named_causes(&injected);
+        let [(name, actual)] = causes.as_slice() else { panic!("{causes:?}") };
+        assert!(name.starts_with(unit), "{causes:?}");
+        assert_eq!(*actual, cause);
         assert_verdict(
             &injected,
             &injected,
             VerdictKind::Mismatch,
-            &[(FindingKind::DerivedIndeterminate, unit)],
+            &[(FindingKind::DerivedIndeterminate, name)],
         );
         if kind == SubstKind::Deduction {
             assert_eq!(injected.count("keys.deduction"), 1);
-            assert_eq!(injected.count("unread.deduction"), 1);
-            assert_eq!(injected.count("units.deduction"), 0);
+            assert_eq!(injected.count("unread.deduction"), 0);
+            assert_eq!(injected.count("units.deduction"), 1);
         }
     }
 }
@@ -1275,9 +1328,24 @@ fn default_trait_value_accounts_for_the_inherited_initializer() {
             ]
         );
         assert_eq!(draft.count("unkeyed.default_arg"), 0);
-        assert!(named_causes(draft).is_empty());
+        assert!(named_causes(draft).is_empty(), "{:?}", named_causes(draft));
     }
     assert_verdict(&pre, &post, VerdictKind::Verified, &[]);
+    let rebound = inherited.replace(
+        "template<class T> struct IsConst<const T> : Constant<true> {};",
+        "struct Alternative { static constexpr bool value = true; };
+        template<class T> struct IsConst<const T> : Alternative {};",
+    );
+    let wrong = image(&format!("namespace m {{ {rebound} }}"), &moved, false);
+    let (verdict, findings) = compare(&pre, &wrong);
+    assert_eq!(verdict, VerdictKind::Mismatch, "{findings:?}");
+    assert!(
+        findings.contains(&(
+            FindingKind::DerivedChanged,
+            "bindings in default argument 2 of n::Qualifier for <const int>".to_owned(),
+        )),
+        "{findings:?}"
+    );
 
     let literal = BODY.replace("DEFAULT", "true");
     let pre = image(&format!("namespace n {{ {literal} }}"), &RuleTable::empty(), false);
@@ -1344,4 +1412,58 @@ fn assert_only_unkeyed_default(image: &Image) {
         VerdictKind::Mismatch,
         &[(FindingKind::DerivedIndeterminate, UNIT)],
     );
+}
+
+/// A trivial `NttpType` delegation records its parameter position, as for
+/// `DefaultArg` (`spec/digest.md` §2.5, "Delegations" and the `NttpType`
+/// paragraph). `S<T, 0, 1>` substitutes the parameter types `T` of `V` and
+/// `W` at the prior arguments `<int>` and `<int, 0>`. Neither is a
+/// non-trivial dependent type (Kiln §18.14.1), so no `NttpType` key
+/// commits and both of the alias key's delegations are trivial (Kiln
+/// `is_delegation_trivial`). Each edge is tag 2, the kind, the template
+/// and the parameter's index. The two edges differ only by that index, so
+/// both survive deduplication.
+#[test]
+fn trivial_nttp_type_edge_records_the_parameter_position() {
+    const SRC: &str = "template<class T, T V, T W> struct S {};
+        template<class T> using A = S<T, 0, 1>;
+        A<int> a;";
+    let audit = |ast: &mut Ast| {
+        let refs = &ast.written_refs;
+        let [(id, key)] = refs.subst_keys().collect::<Vec<_>>()[..] else {
+            panic!("expected exactly one committed key");
+        };
+        assert_eq!(key.kind, SubstKind::Alias);
+        let mut parameters: Vec<_> = refs
+            .subst_delegations(id)
+            .iter()
+            .map(|edge| {
+                assert_eq!(edge.kind, SubstKind::NttpType);
+                assert_eq!(declaration_name(ast, edge.template), "S");
+                assert!(refs.subst_delegation_key(*edge).is_none());
+                assert!(refs.is_delegation_trivial(ast, *edge));
+                declaration_name(ast, edge.parameter().expect("a parameter"))
+            })
+            .collect();
+        parameters.sort_unstable();
+        assert_eq!(parameters, ["V", "W"]);
+    };
+    let image = inspect(SRC, &RuleTable::empty(), true, Some(&audit));
+    image.assert_read("alias", 1, 0, 0);
+    assert_eq!(image.count("edges"), 2);
+    assert_eq!(image.count("edges.trivial.nttp_type"), 2);
+    assert_eq!(image.count("edges.key.nttp_type"), 0);
+    assert_eq!(image.count("edges.unlinked.nttp_type"), 0);
+    assert_eq!(image.count("account_disagree"), 0);
+    let sections = image.sections.values().next().expect("the sole alias unit trace");
+    let edges = &sections["edges"];
+    assert_eq!(edges[0], 2, "deduplicated edge count: {edges:?}");
+    let (first, second) = edges[1..].split_at((edges.len() - 1) / 2);
+    let kind = SubstKind::NttpType as u8;
+    for (edge, index) in [(first, 1), (second, 2)] {
+        assert_eq!(edge[..2], [2, kind], "tag and kind: {edges:?}");
+        assert_eq!(edge.last(), Some(&index), "parameter index: {edges:?}");
+    }
+    assert_eq!(first[..first.len() - 1], second[..second.len() - 1], "{edges:?}");
+    assert_verdict(&image, &image, VerdictKind::Verified, &[]);
 }

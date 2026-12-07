@@ -339,7 +339,13 @@ impl Stream {
     /// for the unit's stream. Used for conversion operands and slow-path
     /// checks (`walk::same_as_slow`).
     pub(crate) fn scratch() -> Stream {
-        Stream { enc: take_stream_enc(), causes: Causes::default(), id: next_id(), nodes: 0, rec: None }
+        Stream {
+            enc: take_stream_enc(),
+            causes: Causes::default(),
+            id: next_id(),
+            nodes: 0,
+            rec: None,
+        }
     }
 
     /// A stream that records (WP-054, "The recorder" above): for the
