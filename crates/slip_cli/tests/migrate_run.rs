@@ -981,6 +981,35 @@ fn design_11_instantiation_files(root: &Path) -> PathBuf {
     src
 }
 
+fn explicit_instantiation_map_key<'a>(
+    observer: &'a Value,
+    definition: &Path,
+    header: &Path,
+) -> &'a str {
+    let Some(Value::Array(evidence)) = get_field(observer, "round_evidence") else {
+        panic!("missing explicit-instantiation map evidence")
+    };
+    let message = evidence
+        .first()
+        .and_then(|round| get_str(round, "map_failure"))
+        .expect("round one must record the inconsistent instantiation opening");
+    let (key, details) = message
+        .strip_prefix("explicit_instantiation_opening_unknown: legacy::cl::Box (")
+        .and_then(|body| body.split_once("): "))
+        .unwrap_or_else(|| panic!("unexpected failure: {message}"));
+    assert_eq!(key.len(), 64, "{message}");
+    assert!(key.bytes().all(|b| b.is_ascii_hexdigit()), "{message}");
+    assert_eq!(
+        details,
+        format!(
+            "definition file {} differs from recorded opening file {}",
+            definition.display(),
+            header.display()
+        )
+    );
+    key
+}
+
 // Design 11 T1, reduced by the WP-321 reviewer. The map of definition.cpp
 // fails in round one. The unvouched use keeps its referent in the shared header.
 #[test]
@@ -1005,6 +1034,7 @@ fn design_11_explicit_instantiation_with_shared_header() {
     assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     let [first, last] = rounds_of(&summary) else { panic!("expected a freeze round: {summary:?}") };
+    assert_eq!(get_u64(first, "unparsed"), Some(1));
     assert_eq!(get_u64(first, "frozen_added"), Some(1));
     assert_eq!(get_u64(last, "frozen_total"), Some(1));
     assert_eq!(get_field(last, "basis_verified"), Some(&Value::Bool(true)));
@@ -1014,6 +1044,7 @@ fn design_11_explicit_instantiation_with_shared_header() {
     assert!(stays.contains("S8\tfrozen\tlegacy::unrelated()\t"), "{stays}");
     let failed = unit(&summary, "/definition.cpp");
     assert_eq!(get_str(failed, "round0_status"), Some("ok"));
+    explicit_instantiation_map_key(failed, &definition, &src.join("declarations.h"));
     assert_eq!(get_field(failed, "frozen"), Some(&Value::Bool(true)));
     assert_eq!(get_u64(failed, "frozen_round"), Some(2));
     assert_eq!(get_field(failed, "edited"), Some(&Value::Bool(true)));
@@ -1073,12 +1104,19 @@ fn known_limit_wp321_explicit_instantiation_opening_disagrees_with_extent() {
     let [first, round] = rounds_of(&summary) else { panic!("expected two map rounds") };
     assert_eq!(get_u64(first, "unparsed"), Some(2));
     assert_eq!(get_u64(round, "frozen_total"), Some(2));
-    for source in ["/definition.cpp", "/second.cpp"] {
+    let keys = ["/definition.cpp", "/second.cpp"].map(|source| {
         let failed = unit(&summary, source);
+        assert_eq!(get_str(failed, "round0_status"), Some("ok"));
         assert_eq!(get_field(failed, "frozen"), Some(&Value::Bool(true)));
         assert_eq!(get_u64(failed, "frozen_round"), Some(2));
         assert_eq!(get_field(failed, "edited"), Some(&Value::Bool(false)));
-    }
+        explicit_instantiation_map_key(
+            failed,
+            &src.join("definition.cpp"),
+            &src.join("declarations.h"),
+        )
+    });
+    assert_eq!(keys[0], keys[1]);
     assert_eq!(strs(&summary, "changed_files"), [healthy.to_str().unwrap()]);
     let vfs = root.join("vfs.json");
     for source in ["definition.cpp", "second.cpp", "healthy.cpp"] {

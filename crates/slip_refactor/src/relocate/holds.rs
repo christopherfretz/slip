@@ -399,21 +399,6 @@ fn collect_ordinary_definition(
             let holder = holder_of(ast, keys, params, Some(owner));
             match resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, &holder) {
                 ResolvedUnit::Ref(unit) => Ok(unit),
-                ResolvedUnit::Text
-                    if row.role == RefRole::Operator
-                        && owner == decl
-                        && row.range.lo.is_valid()
-                        && unnamed_namespace_prototype_parameter(ast, ns_cache, decl) =>
-                {
-                    // No declaration claims this prototype. Hold the member span
-                    // containing the use through the kind-7 unkeyed-site pin.
-                    ties.unkeyed_at.push((
-                        row.range.lo,
-                        "<operator>".to_owned(),
-                        "ordinary operator lookup in an unowned function prototype".to_owned(),
-                    ));
-                    Ok(UnitRef::Pinned)
-                }
                 _ => Err(refuses("definition lookup endpoint has no canonical namespace unit")),
             }
         })
@@ -434,20 +419,6 @@ fn collect_ordinary_definition(
         }
     }
     Ok(())
-}
-
-fn unnamed_namespace_prototype_parameter(
-    ast: &Ast,
-    ns_cache: &mut NsCache<'_>,
-    decl: DeclId,
-) -> bool {
-    let node = ast.decls.get(decl);
-    node.kind() == DeclKind::ParmVar
-        && node.name().is_empty()
-        && !super::is_synthetic_or_invalid(ast, decl)
-        && node.ctx().is_some_and(|ctx| {
-            ast.decls.get(ctx).kind() == DeclKind::Namespace && ns_cache.under_from(ast, ctx)
-        })
 }
 
 #[allow(
@@ -1545,22 +1516,12 @@ template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool 
                     row,
                     &mut out,
                 );
-                if ast.decls.get(param).name().is_empty() {
-                    got.expect("unnamed unowned prototype uses the member-span pin");
-                    let cause = "ordinary operator lookup in an unowned function prototype";
-                    assert_eq!(
-                        ties.unkeyed_at,
-                        [(row.range.lo, "<operator>".into(), cause.into())]
-                    );
-                    assert_eq!(out[path.as_slice()][0].holder, Some(UnitRef::Pinned));
-                } else {
-                    let err = got.expect_err("named unowned prototype must refuse");
-                    let cause = "definition lookup endpoint has no canonical namespace unit";
-                    let loc = sm.line_col(row.range.lo);
-                    assert_eq!(err, format!("ordinary_lookup_unknown: {loc:?}: {cause}"));
-                    assert!(ties.unkeyed_at.is_empty());
-                    assert!(out.is_empty());
-                }
+                let err = got.expect_err("an unowned prototype must refuse");
+                let cause = "definition lookup endpoint has no canonical namespace unit";
+                let loc = sm.line_col(row.range.lo);
+                assert_eq!(err, format!("ordinary_lookup_unknown: {loc:?}: {cause}"));
+                assert!(ties.unkeyed_at.is_empty());
+                assert!(out.is_empty());
             }
         })
         .unwrap();
