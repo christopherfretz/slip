@@ -1,7 +1,10 @@
 //! `spec/migrate.md` §2.2 kind 35 and §4.3: preserve the ordinary
 //! definition-time lookup Kiln records for dependent operators.
 
-use super::{BlockRefusalKind, Done, StayReason, case_exits, converge, engine, one, verify_target};
+use super::{
+    BlockRefusalKind, Done, StayReason, case_exits, converge, engine, engine_text, one,
+    verify_target,
+};
 
 fn assert_verified_edit(done: &Done, main: &str) {
     let e = engine(done);
@@ -10,6 +13,99 @@ fn assert_verified_edit(done: &Done, main: &str) {
     if verify_target() {
         assert_eq!(e.verified, Some(true), "{}", done.summary());
     }
+}
+
+#[test]
+fn wp321_injected_base_mem_initializer_uses_class_lookup() {
+    let cases = [
+        ("both_retained", "Base", true, true, "Base"),
+        ("base_retained", "Base", true, false, "Base"),
+        ("holder_retained", "Base", false, true, "Base"),
+        (
+            "qualified_base_moving",
+            "detail::Base<Derived>",
+            false,
+            true,
+            "::acme::detail::Base<Derived>",
+        ),
+        (
+            "qualified_base_retained",
+            "detail::Base<Derived>",
+            true,
+            false,
+            "::legacy::detail::Base<Derived>",
+        ),
+        ("qualified_injected_base", "Derived::Base", true, false, "Derived::Base"),
+        ("both_moving", "Base", false, false, "Base"),
+    ];
+    let main =
+        "#include \"h.h\"\nint main() { legacy::Derived obj{0}; return legacy::unrelated(); }\n";
+    for (tag, before, stay_base, stay_derived, after) in cases {
+        let header = format!(
+            "namespace legacy {{
+namespace detail {{ template<typename T> struct Base {{ Base(int) {{}} }}; }}
+struct Derived : detail::Base<Derived> {{
+  Derived(int n) : {before}(n) {{}}
+}};
+int unrelated() {{ return 0; }}
+}}
+"
+        );
+        let mut policy = String::new();
+        if stay_base {
+            policy.push_str("stay legacy::detail::Base\n");
+        }
+        if stay_derived {
+            policy.push_str("stay legacy::Derived\n");
+        }
+        let done = converge(
+            &format!("wp321_meminit_{tag}"),
+            &[("h.h", &header), ("m.cpp", main)],
+            &one("m.cpp"),
+            &policy,
+        );
+        assert_eq!(done.stays("legacy::detail::Base"), stay_base, "{}", done.summary());
+        assert_eq!(done.stays("legacy::Derived"), stay_derived, "{}", done.summary());
+        assert_verified_edit(&done, "m.cpp");
+        let image = engine_text(&done, "h.h");
+        assert!(image.contains(&format!("Derived(int n) : {after}(n)")), "{tag}:\n{image}");
+    }
+}
+
+/// The position can differ even while the inherited injected name stays valid.
+/// Qualifying it by namespace would lose the specialization's arguments.
+#[test]
+fn wp321_moving_element_count_keeps_its_injected_initializer() {
+    let header = "namespace legacy {
+namespace details {
+template<class Leaf> struct Quantity {
+  explicit Quantity(int n = 0) : value(n) {}
+  int value;
+};
+}
+struct ElementCount : details::Quantity<ElementCount> {
+  ElementCount() : Quantity() {}
+  explicit ElementCount(int n) : Quantity(n) {}
+};
+}
+";
+    let main = "#include \"h.h\"\nint main() { return legacy::ElementCount(7).value + legacy::ElementCount().value - 7; }\n";
+    let done = converge(
+        "wp321_moving_element_count",
+        &[("h.h", header), ("m.cpp", main)],
+        &one("m.cpp"),
+        "stay legacy::details::Quantity",
+    );
+    assert!(done.stays("legacy::details::Quantity"), "{}", done.summary());
+    assert!(!done.stays("legacy::ElementCount"), "{}", done.summary());
+    assert_verified_edit(&done, "m.cpp");
+    let image = engine_text(&done, "h.h");
+    assert!(image.contains("ElementCount() : Quantity()"), "{image}");
+    assert!(image.contains("ElementCount(int n) : Quantity(n)"), "{image}");
+    assert!(
+        image.contains("struct ElementCount : ::legacy::details::Quantity<ElementCount>"),
+        "{image}"
+    );
 }
 
 /// The observer leaves isEqual uninstantiated. An external client's

@@ -948,6 +948,97 @@ fn failed_round_map_keeps_a_refusal_and_cannot_be_refusal_free() {
 }
 
 #[test]
+fn known_limit_wp321_explicit_instantiation_opening_disagrees_with_extent() {
+    let root = test_root("wp321-explicit-instantiation-opening");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    let header = src.join("declarations.h");
+    fs::write(
+        &header,
+        "namespace legacy {
+namespace cl {
+int before() { return 0; }
+template<class T> struct Box { T value; };
+extern template class Box<int>;
+int after() { return 0; }
+int sibling() { return 0; }
+}
+int unrelated() { return 0; }
+}
+",
+    )
+    .unwrap();
+    let problem = src.join("definition.cpp");
+    fs::write(
+        &problem,
+        "#include \"declarations.h\"
+namespace legacy { namespace cl { template class Box<int>; } }
+int main() { return legacy::cl::Box<int>{legacy::unrelated()}.value; }
+",
+    )
+    .unwrap();
+    let second = src.join("second.cpp");
+    fs::write(&second, "#include \"definition.cpp\"\n").unwrap();
+    let healthy = src.join("healthy.cpp");
+    fs::write(
+        &healthy,
+        "namespace legacy { int f() { return 7; } }\nint main() { return legacy::f() - 7; }\n",
+    )
+    .unwrap();
+    for (file, exe) in [(&problem, "pre-definition"), (&second, "pre-second")] {
+        assert_eq!(clang_runs_fixture(file, &root.join(exe), None), 0);
+    }
+
+    // When Kiln records the written opening of the explicit definition,
+    // both observers should map and the source can be edited.
+    let summary = run_migrate(
+        &root,
+        &src,
+        &["definition.cpp", "second.cpp", "healthy.cpp"],
+        Some("stay legacy::cl::before\nstay legacy::cl::Box\nstay legacy::cl::after\n"),
+        None,
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("map_incomplete"));
+    let [round] = rounds_of(&summary) else { panic!("expected one map round") };
+    assert_eq!(get_u64(round, "planned"), Some(1));
+    assert_eq!(get_u64(round, "unparsed"), Some(2));
+    assert_eq!(get_str(round, "edit_set_state"), Some("accepted"));
+    let mut keys = Vec::new();
+    for observer in ["/definition.cpp", "/second.cpp"] {
+        let failed = unit(&summary, observer);
+        assert_eq!(get_str(failed, "round0_status"), Some("ok"));
+        assert_eq!(get_field(failed, "final_map_failed"), Some(&Value::Bool(true)));
+        assert_eq!(get_field(failed, "edited"), Some(&Value::Bool(false)));
+        let Some(Value::Array(evidence)) = get_field(failed, "round_evidence") else {
+            panic!("missing map evidence")
+        };
+        let [first] = evidence.as_slice() else { panic!("expected one map record") };
+        let message = get_str(first, "map_failure").expect("missing instantiation mapping failure");
+        let (key, details) = message
+            .strip_prefix("explicit_instantiation_opening_unknown: legacy::cl::Box (")
+            .and_then(|body| body.split_once("): "))
+            .unwrap_or_else(|| panic!("unexpected failure: {message}"));
+        assert_eq!(key.len(), 64, "{message}");
+        assert!(key.bytes().all(|b| b.is_ascii_hexdigit()), "{message}");
+        keys.push(key);
+        assert_eq!(
+            details,
+            format!(
+                "definition file {} differs from recorded opening file {}",
+                problem.display(),
+                header.display()
+            )
+        );
+    }
+    assert_eq!(keys[0], keys[1]);
+    assert_eq!(strs(&summary, "changed_files"), [healthy.to_str().unwrap()]);
+    assert_eq!(
+        clang_runs_fixture(&healthy, &root.join("post-healthy"), Some(&root.join("vfs.json"))),
+        0
+    );
+}
+
+#[test]
 fn wp4721_qualified_destructor_companion_refuses_only_its_observer() {
     let root = test_root("wp4721-destructor-companion");
     let src = root.join("src");

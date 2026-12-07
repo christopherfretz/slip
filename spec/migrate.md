@@ -3360,6 +3360,9 @@ command.
 **P0** (RQ-15; design 253r §2), computed for every written name and counted,
 never written by K1. It is read once per name, at the row that carries the
 name's outcome: its anchor, or the terminal of a name with no anchor.
+For an unqualified bound `mem-init` marked `Injected`, Kiln's `how` record
+identifies class lookup (`kiln/spec/ast.md` §18.7.2). P0 reads it as a
+member route with no namespace placement requirement.
 
 **The walk** `W(name, root_side) → Alive(used_root) | Dead | Unseen(cause)`,
 with `root_side ∈ {S, M}`, over the components from the leader through the
