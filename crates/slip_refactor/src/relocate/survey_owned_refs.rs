@@ -58,7 +58,7 @@ pub(super) fn collect(
         }
         let incomplete = row.flags & REF_INEXACT != 0 || range_fault(sm, row.range).is_some();
         units.clear();
-        reader.record_named(row, &mut units);
+        let incomplete = reader.record_named(row, &mut units) || incomplete;
         if let Some(set) = refs.found_at_definition(id) {
             for candidate in set.decls {
                 units.extend(reader.named_unit(candidate.decl));
@@ -128,8 +128,15 @@ struct Reader<'u, 'c, 'k, 'n, 'f> {
     witnesses: HashMap<DeclId, Option<(Loc, Digest)>>,
 }
 
+enum NamespaceWitness {
+    Missing,
+    Key(Digest),
+    Unordered,
+}
+
 impl Reader<'_, '_, '_, '_, '_> {
-    fn record_named(&mut self, row: &WrittenRef, units: &mut Vec<Digest>) {
+    /// Returns whether a namespace witness has no recorded order relative to the use.
+    fn record_named(&mut self, row: &WrittenRef, units: &mut Vec<Digest>) -> bool {
         // All lookup kinds consume Kiln's entity and found records.
         let entity = match row.how {
             RefLookup::None
@@ -145,7 +152,14 @@ impl Reader<'_, '_, '_, '_, '_> {
         units.extend(row.found.filter(|&d| Some(d) != entity).and_then(|d| self.named_unit(d)));
         match row.role {
             RefRole::UsingDirective | RefRole::NamespaceAlias => {
-                units.extend(entity.and_then(|d| self.namespace_witness(d, row.range.lo)));
+                let Some(decl) = entity else {
+                    return false;
+                };
+                match self.namespace_witness(decl, row.range.lo) {
+                    NamespaceWitness::Missing => {}
+                    NamespaceWitness::Key(key) => units.push(key),
+                    NamespaceWitness::Unordered => return true,
+                }
             }
             RefRole::UsingDecl => self.record_using(row, units),
             RefRole::Expr
@@ -164,6 +178,7 @@ impl Reader<'_, '_, '_, '_, '_> {
             | RefRole::UdSuffix
             | RefRole::Label => {}
         }
+        false
     }
 
     fn record_using(&mut self, row: &WrittenRef, units: &mut Vec<Digest>) {
@@ -199,13 +214,13 @@ impl Reader<'_, '_, '_, '_, '_> {
         key
     }
 
-    fn namespace_witness(&mut self, decl: DeclId, use_at: Loc) -> Option<Digest> {
+    fn namespace_witness(&mut self, decl: DeclId, use_at: Loc) -> NamespaceWitness {
         let ast = self.ast;
         let namespace = ast.resolve_alias(decl);
         if ast.decls.get(namespace).kind() != DeclKind::Namespace
             || !self.ns.under_from(ast, namespace)
         {
-            return None;
+            return NamespaceWitness::Missing;
         }
         let first = if let Some(&first) = self.witnesses.get(&namespace) {
             first
@@ -214,8 +229,17 @@ impl Reader<'_, '_, '_, '_, '_> {
             self.witnesses.insert(namespace, first);
             first
         };
-        let (decl_at, key) = first?;
-        before(self.sm, decl_at, use_at).then_some(key)
+        let Some((decl_at, key)) = first else {
+            return NamespaceWitness::Missing;
+        };
+        if before(self.sm, decl_at, use_at) {
+            NamespaceWitness::Key(key)
+        } else if before(self.sm, use_at, decl_at) {
+            NamespaceWitness::Missing
+        } else {
+            // An argument and body token can share the same expansion position.
+            NamespaceWitness::Unordered
+        }
     }
 
     fn first_namespace_unit(&mut self, namespace: DeclId) -> Option<(Loc, Digest)> {

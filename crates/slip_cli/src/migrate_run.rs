@@ -7,9 +7,7 @@
 //! 1. Round 0 survey map (`migrate_survey::round0_shards`), collecting raw facts.
 //! 2. Round loop (`1..=max_rounds`): fold -> publish basis -> map with
 //!    `slip_refactor::relocate::harness::plan_unit_for_harness` -> `verify_basis`
-//!    -> `reduce_round` -> collect refusal pins -> next round until refusal-free, or
-//!    a round that offers no new pin (`pin none` when one of its refusals has none,
-//!    else fixed-point stuck), `--max-pins` or `max_rounds` (R-loop, WP-295).
+//!    -> `reduce_round` -> join refusal pins and newly failed maps, then replan.
 //! 3. Writes per-round JSON records (when `--rounds-dir` is set), final round's
 //!    unified patch (`--patch`), clang VFS overlay JSON (`--vfs`), `DECL`
 //!    container (`--declared`), and run summary JSON (`--summary`).
@@ -39,7 +37,8 @@ use slip_model::migrate::{BasisPartLoader, MigrateRule, Policy, local_unit_key};
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Digest, Observer, Phase, Shard, Status};
 use slip_reduce::fold::{
-    BasisCheckOutcome, Derived, FoldOptions, FoldOutput, Wraps, fold, verify_basis,
+    BasisCheckOutcome, Derived, FailedMapSurveys, FoldOptions, FoldOutput, FrozenExplain,
+    FrozenMapFailure, Wraps, fold, verify_basis_with_surveys,
 };
 use slip_refactor::relocate::harness::{
     RefusalPins, collect_refusal_pins, count_edit_set_refusals, require_harness_gate,
@@ -93,6 +92,11 @@ struct RoundSummary {
     pins_added: u64,
     /// The pins in force after this round (WP-295, D-C).
     pins_total: u64,
+    /// Observers added to the frozen set after this round, and its resulting size.
+    frozen_added: u64,
+    frozen_total: u64,
+    /// S8-only stayers in this round's basis, before joining new failures.
+    s8_units: u64,
     /// Owned units under `--from` the round's basis moves, resp. keeps
     /// (`m4.fold.movers`, `m4.fold.stayers`; WP-295, D-C).
     movers: u64,
@@ -164,6 +168,10 @@ impl UnitTrack {
 
     fn final_refusal_reasons(&self) -> Option<&BTreeSet<String>> {
         self.rounds.last().map(|round| &round.refusal_reasons)
+    }
+
+    fn final_map_failure(&self) -> Option<&str> {
+        self.rounds.last()?.map_failure.as_deref()
     }
 
     fn mark_withheld_edits(&mut self, cause: &str) {
@@ -317,6 +325,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let plan_start = Instant::now();
     let mut plan_peaks = WorkerPeaks::default();
     let mut pins: BTreeSet<Digest> = BTreeSet::new();
+    let mut frozen = BTreeMap::new();
     let mut rounds: Vec<RoundSummary> = Vec::new();
     let mut final_stop_reason = "no_rounds".to_owned();
     let mut final_edit_set: Option<(Digest, EditSet)> = None;
@@ -336,6 +345,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         fold_opts.unlisted_readonly = a.unlisted_readonly;
         fold_opts.policy = policy.clone();
         fold_opts.pins = pins.iter().copied().collect();
+        fold_opts.frozen.clone_from(&frozen);
 
         let fold_out = match fold(&survey_shards, &blob_store, &file_source, &mut fold_opts) {
             Ok(fo) => fo,
@@ -360,6 +370,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     stay_set_size: 0,
                     pins_added: 0,
                     pins_total: pins.len() as u64,
+                    frozen_added: 0,
+                    frozen_total: frozen.len() as u64,
+                    s8_units: 0,
                     movers: 0,
                     stayers: 0,
                     physical_friend_links: 0,
@@ -390,6 +403,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 rounds.push(rs);
                 "fold_error".clone_into(&mut final_stop_reason);
                 final_edit_set = None;
+                final_fold = None;
                 break;
             }
         };
@@ -412,6 +426,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &store,
             &format!("stay-explain.{round}"),
             stay_explain_text(&fold_out).as_bytes(),
+        )?;
+        write_store_file_atomic(
+            &store,
+            &format!("frozen-explain.{round}"),
+            fold_out.frozen_explain.to_text().as_bytes(),
         )?;
 
         // Scratch directory for per-observer requalify site proposals (`ContestTally`).
@@ -527,33 +546,31 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
         let _ = fs::remove_dir_all(&sites_dir);
 
-        // Verify basis consistency across planned shards when all selected observers parsed ok.
-        if unparsed == 0 {
-            let round_shards = StoreShards::new(&store, plan_id, &plan, round, &sel_indices);
-            let mut verify_opts =
-                FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
-            verify_opts.unlisted_readonly = a.unlisted_readonly;
-            verify_opts.policy = policy.clone();
-            verify_opts.pins = pins.iter().copied().collect();
-            match verify_basis(
-                &fold_out.basis,
-                &part_loader,
-                &round_shards,
-                &blob_store,
-                &file_source,
-                &mut verify_opts,
-            ) {
-                Ok(BasisCheckOutcome::Fresh(_)) => {}
-                Ok(BasisCheckOutcome::Stale(detail)) => {
-                    return Err(Failure::Input(format!(
-                        "migrate run: round {round} basis stale: {detail}"
-                    )));
-                }
-                Err(e) => {
-                    return Err(Failure::Input(format!(
-                        "migrate run: round {round} verify_basis: {e}"
-                    )));
-                }
+        let failed: BTreeSet<_> = tracks
+            .iter()
+            .filter(|track| track.final_map_failure().is_some())
+            .map(|track| track.observer)
+            .collect();
+        let newly_failed = failed.iter().any(|id| !frozen.contains_key(id));
+        let round_shards = StoreShards::new(&store, plan_id, &plan, round, &sel_indices);
+        match verify_basis_with_surveys(
+            &fold_out.basis,
+            &part_loader,
+            &round_shards,
+            FailedMapSurveys { shards: &survey_shards, failed: &failed },
+            &blob_store,
+            &mut fold_opts,
+        ) {
+            Ok(BasisCheckOutcome::Fresh(_)) => {}
+            Ok(BasisCheckOutcome::Stale(detail)) => {
+                return Err(Failure::Input(format!(
+                    "migrate run: round {round} basis stale: {detail}"
+                )));
+            }
+            Err(e) => {
+                return Err(Failure::Input(format!(
+                    "migrate run: round {round} verify_basis: {e}"
+                )));
             }
         }
 
@@ -594,10 +611,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             pins_explain_text(&edit_set, &by_class).as_bytes(),
         )?;
         let mut pins_added = 0u64;
+        let mut frozen_added = 0u64;
         let step = next_step(
             &refusal_pins,
             &pins,
-            unparsed,
+            newly_failed,
             counts.requalify_refusals.contains_key("rq_unemitted"),
             round == a.max_rounds,
             a.max_pins,
@@ -607,6 +625,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             Step::Continue(new_pins) => {
                 pins_added = new_pins.len() as u64;
                 pins.extend(new_pins);
+                frozen_added = join_failed_maps(&mut frozen, &tracks, round);
                 "continue".to_owned()
             }
         };
@@ -622,10 +641,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             edit_set_state: Some(edit_set.state.name().to_owned()),
             edit_set_id: Some(edit_set_id.to_string()),
             basis_id: Some(basis_id.to_string()),
-            basis_verified: unparsed == 0,
+            basis_verified: true,
             stay_set_size: fold_out.stay_set.entries.len() as u64,
             pins_added,
             pins_total: pins.len() as u64,
+            frozen_added,
+            frozen_total: frozen.len() as u64,
+            s8_units: fold_out.frozen_explain.s8_units,
             movers: fold_count("m4.fold.movers"),
             stayers: fold_count("m4.fold.stayers"),
             physical_friend_links: fold_out.physical_friend_links,
@@ -675,6 +697,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     if let Some((set_id, edit_set)) = &final_edit_set {
         if edit_set.state == SetState::Accepted {
+            if let Some(fold) = &final_fold
+                && let Some(file) = unvouched_edit(edit_set, &fold.frozen_explain, &tracks)
+            {
+                let file = String::from_utf8_lossy(file);
+                let _ = writeln!(
+                    err,
+                    "slip: migrate run: internal error: edit in unvouched file {file} whose readers failed their maps"
+                );
+                return Ok(status::USAGE);
+            }
             let declared = a
                 .declared
                 .as_ref()
@@ -751,13 +783,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         .iter()
         .filter(|t| {
             t.round0_status != Status::Ok
-                || t.rounds.last().is_some_and(|round| round.map_failure.is_some())
+                || (t.final_map_failure().is_some() && !frozen.contains_key(&t.observer))
         })
         .count();
     let plan_state = plan_state(
         &final_stop_reason,
-        final_edit_set.as_ref().map(|(_, set)| set.state),
+        final_edit_set.as_ref().map(|(_, set)| set),
         unfrozen_failed,
+        !frozen.is_empty(),
     );
     if let Some(summary_path) = &a.summary {
         let coordinator_peak = self_hwm();
@@ -780,6 +813,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &apply_metrics,
             &coordinator_metrics,
             &tracks,
+            &frozen,
+            final_fold.as_ref().map(|fold| &fold.frozen_explain),
         );
         let text = json::write_pretty(&doc)
             .map_err(|e| Failure::Input(format!("migrate run: summary json: {e}")))?;
@@ -788,18 +823,42 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let _ = writeln!(
         out,
-        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), 0 frozen, {unfrozen_failed} unfrozen-failed",
+        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} frozen, {unfrozen_failed} unfrozen-failed",
         rounds.len(),
-        changed_files.len()
+        changed_files.len(),
+        frozen.len(),
     );
     Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
 }
 
-fn plan_state(stop: &str, final_set: Option<SetState>, unfrozen_failed: usize) -> &'static str {
-    if stop == "fold_error" || final_set == Some(SetState::Refused) {
+fn plan_state(
+    stop: &str,
+    final_set: Option<&EditSet>,
+    unfrozen_failed: usize,
+    has_frozen: bool,
+) -> &'static str {
+    let reducer_refused = final_set.is_some_and(|set| {
+        if set.state != SetState::Refused {
+            return false;
+        }
+        // Reduce represents an empty edit set with one NoEdit sentinel.
+        // A refusal-free freeze may leave no files to edit.
+        let mut causes = set
+            .refusals
+            .iter()
+            .map(|r| r.cause)
+            .chain(set.insertions.refusals.iter().map(|r| r.cause));
+        !(has_frozen
+            && stop == "refusal_free"
+            && causes.next() == Some(Cause::NoEdit)
+            && causes.next().is_none())
+    });
+    if stop == "fold_error" || reducer_refused {
         "refused"
     } else if stop != "refusal_free" || unfrozen_failed != 0 {
         "incomplete"
+    } else if has_frozen {
+        "partial"
     } else {
         "complete"
     }
@@ -824,31 +883,81 @@ enum Step {
 fn next_step(
     refusal_pins: &RefusalPins,
     pins: &BTreeSet<Digest>,
-    unparsed: u64,
+    newly_failed: bool,
     rq_unemitted: bool,
     last_round: bool,
     max_pins: Option<u64>,
 ) -> Step {
-    if !refusal_pins.has_blocking_refusal {
-        return Step::Stop(if unparsed > 0 {
-            "map_incomplete"
-        } else if rq_unemitted {
-            "rq_unemitted"
-        } else {
-            "refusal_free"
-        });
+    if newly_failed && last_round {
+        return Step::Stop("map_incomplete");
     }
     let new_pins: Vec<Digest> = refusal_pins.pin_keys.difference(pins).copied().collect();
+    if !new_pins.is_empty() && max_pins.is_some_and(|m| (pins.len() + new_pins.len()) as u64 > m) {
+        return Step::Stop("max_pins");
+    }
+    if newly_failed {
+        return Step::Continue(new_pins);
+    }
+    if !refusal_pins.has_blocking_refusal {
+        return Step::Stop(if rq_unemitted { "rq_unemitted" } else { "refusal_free" });
+    }
     if new_pins.is_empty() {
         return Step::Stop(if refusal_pins.has_pin_none { "pin_none" } else { "stuck" });
-    }
-    if max_pins.is_some_and(|m| (pins.len() + new_pins.len()) as u64 > m) {
-        return Step::Stop("max_pins");
     }
     if last_round {
         return Step::Stop("max_rounds");
     }
     Step::Continue(new_pins)
+}
+
+fn join_failed_maps(
+    frozen: &mut BTreeMap<Digest, FrozenMapFailure>,
+    tracks: &[UnitTrack],
+    round: u64,
+) -> u64 {
+    let before = frozen.len();
+    for track in tracks {
+        if let Some(cause) = track.final_map_failure() {
+            frozen.entry(track.observer).or_insert_with(|| FrozenMapFailure {
+                main_file: track.main_path.clone(),
+                round,
+                cause: cause.to_owned(),
+            });
+        }
+    }
+    (frozen.len() - before) as u64
+}
+
+/// Every reader of each listed file is in the final fold's frozen set.
+/// A recovered map may contribute claims there. A file read only by failed
+/// maps has no legitimate claimant.
+fn unvouched_edit<'a>(
+    set: &'a EditSet,
+    explanation: &FrozenExplain,
+    tracks: &[UnitTrack],
+) -> Option<&'a [u8]> {
+    if explanation.observers.is_empty() {
+        return None;
+    }
+    let mapped: BTreeSet<_> =
+        tracks.iter().filter(|t| t.final_map_failure().is_none()).map(|t| t.observer).collect();
+    let all: BTreeSet<_> = explanation
+        .observers
+        .iter()
+        .flat_map(|observer| observer.files.iter().map(|f| f.path.as_slice()))
+        .collect();
+    let vouched: BTreeSet<_> = explanation
+        .observers
+        .iter()
+        .filter(|observer| mapped.contains(&observer.observer))
+        .flat_map(|observer| observer.files.iter().map(|f| f.path.as_slice()))
+        .collect();
+    set.edits
+        .iter()
+        .map(|edit| edit.file)
+        .chain(set.insertions.edits.iter().map(|edit| edit.file))
+        .map(|file| set.files[file as usize].path.as_slice())
+        .find(|path| all.contains(path) && !vouched.contains(path))
 }
 
 /// The pin budget of a run (design 09 §11.3: `--max-pins` defaults to 2% of the
@@ -1024,6 +1133,7 @@ const fn stay_rule_name(r: slip_model::migrate::StayReason) -> &'static str {
         StayReason::S7Primary => "S7",
         StayReason::S1gGenerated => "S1g",
         StayReason::PhysicalFriend => "PhysicalFriend",
+        StayReason::S8Frozen => "S8",
     }
 }
 
@@ -1333,6 +1443,9 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("stay_set_size", json_u64(rs.stay_set_size)),
         ("pins_added", json_u64(rs.pins_added)),
         ("pins_total", json_u64(rs.pins_total)),
+        ("frozen_added", json_u64(rs.frozen_added)),
+        ("frozen_total", json_u64(rs.frozen_total)),
+        ("s8_units", json_u64(rs.s8_units)),
         ("movers", json_u64(rs.movers)),
         ("stayers", json_u64(rs.stayers)),
         ("stay_seeds_by_rule", map_to_json(&rs.stay_seeds_by_rule)),
@@ -1378,6 +1491,8 @@ fn render_summary_json(
     apply: &PhaseMetrics,
     coordinator: &PhaseMetrics,
     tracks: &[UnitTrack],
+    frozen: &BTreeMap<Digest, FrozenMapFailure>,
+    frozen_explain: Option<&FrozenExplain>,
 ) -> Value {
     let changed_json: Vec<Value> =
         changed_files.iter().map(|p| Value::Str(String::from_utf8_lossy(p).into_owned())).collect();
@@ -1385,7 +1500,7 @@ fn render_summary_json(
         .iter()
         .map(|t| {
             let edited = overlay_id.is_some() && t.inputs.iter().any(|p| changed_files.contains(p));
-            unit_summary_json(t, edited)
+            unit_summary_json(t, edited, frozen.get(&t.observer))
         })
         .collect();
 
@@ -1408,6 +1523,7 @@ fn render_summary_json(
         ("rounds_run", json_u64(rounds.len() as u64)),
         ("stop_reason", Value::Str(stop_reason.to_owned())),
         ("plan_state", Value::Str(plan_state.to_owned())),
+        ("frozen_observers", frozen_observers_json(frozen_explain)),
         ("pins_added", json_u64(budget.pins_added)),
         ("pin_budget", json_u64(budget.budget)),
         ("pins_over_budget", Value::Bool(budget.over())),
@@ -1427,13 +1543,68 @@ fn render_summary_json(
     ])
 }
 
-fn unit_summary_json(t: &UnitTrack, edited: bool) -> Value {
+fn frozen_observers_json(explain: Option<&FrozenExplain>) -> Value {
+    let Some(explain) = explain else { return Value::Array(Vec::new()) };
+    Value::Array(
+        explain
+            .observers
+            .iter()
+            .map(|observer| {
+                let files = observer
+                    .files
+                    .iter()
+                    .map(|file| {
+                        json_obj(vec![
+                            ("path", Value::Str(String::from_utf8_lossy(&file.path).into_owned())),
+                            (
+                                "incomplete_blobs",
+                                Value::Array(
+                                    file.incomplete_blobs
+                                        .iter()
+                                        .map(|id| Value::Str(id.to_string()))
+                                        .collect(),
+                                ),
+                            ),
+                        ])
+                    })
+                    .collect();
+                let units = observer
+                    .units
+                    .iter()
+                    .map(|(key, name)| {
+                        json_obj(vec![
+                            ("key", Value::Str(key.to_string())),
+                            ("name", Value::Str(name.clone())),
+                        ])
+                    })
+                    .collect();
+                json_obj(vec![
+                    ("observer", Value::Str(observer.observer.to_string())),
+                    (
+                        "main_path",
+                        Value::Str(
+                            String::from_utf8_lossy(&observer.failure.main_file).into_owned(),
+                        ),
+                    ),
+                    ("first_failed_round", json_u64(observer.failure.round)),
+                    ("cause", Value::Str(observer.failure.cause.clone())),
+                    ("unvouched_files", Value::Array(files)),
+                    ("pins", Value::Array(units)),
+                    ("marginal_units", json_u64(observer.marginal_units as u64)),
+                ])
+            })
+            .collect(),
+    )
+}
+
+fn unit_summary_json(t: &UnitTrack, edited: bool, frozen: Option<&FrozenMapFailure>) -> Value {
     json_obj(vec![
         ("observer", Value::Str(t.observer.to_string())),
         ("main_path", Value::Str(String::from_utf8_lossy(&t.main_path).into_owned())),
         ("round0_status", Value::Str(status_name(t.round0_status).to_owned())),
         ("edited", Value::Bool(edited)),
-        ("frozen", Value::Bool(false)),
+        ("frozen", Value::Bool(frozen.is_some())),
+        ("frozen_round", frozen.map_or(Value::Null, |failure| json_u64(failure.round + 1))),
         (
             "refusal_reasons",
             Value::Array(t.refusal_reasons.iter().cloned().map(Value::Str).collect()),
@@ -1444,10 +1615,7 @@ fn unit_summary_json(t: &UnitTrack, edited: bool) -> Value {
                 t.final_refusal_reasons().into_iter().flatten().cloned().map(Value::Str).collect(),
             ),
         ),
-        (
-            "final_map_failed",
-            Value::Bool(t.rounds.last().is_some_and(|round| round.map_failure.is_some())),
-        ),
+        ("final_map_failed", Value::Bool(t.final_map_failure().is_some())),
         ("survey_digest_indeterminate", map_to_json(&t.survey_indeterminate)),
         ("round_evidence", Value::Array(t.rounds.iter().map(unit_round_json).collect())),
     ])
@@ -1572,7 +1740,7 @@ mod tests {
     fn missing_plan_shard_records_a_final_map_failure() {
         let mut missing = track();
         assert!(missing.decode_plan_shard(1, None).unwrap().is_none());
-        let report = unit_summary_json(&missing, false);
+        let report = unit_summary_json(&missing, false, None);
         assert_eq!(report.get("final_map_failed"), Some(&Value::Bool(true)));
         let reasons = Value::Array(vec![Value::Str("map_missing".to_owned())]);
         assert_eq!(report.get("refusal_reasons"), Some(&reasons));
@@ -1591,11 +1759,11 @@ mod tests {
     fn unit_summary_distinguishes_resolved_map_failure_and_final_withheld_edits() {
         let mut track = track();
         track.map_failed("unplanned_refusal", "refuse(include_split)".to_owned());
-        let failed = unit_summary_json(&track, false);
+        let failed = unit_summary_json(&track, false, None);
         assert_eq!(failed.get("final_map_failed").unwrap(), &Value::Bool(true));
 
         track.rounds.push(UnitRound { round: 2, ..UnitRound::default() });
-        let recovered = unit_summary_json(&track, true);
+        let recovered = unit_summary_json(&track, true, None);
         assert_eq!(recovered.get("final_map_failed").unwrap(), &Value::Bool(false));
         assert_eq!(recovered.get("final_refusal_reasons").unwrap(), &Value::Array(vec![]));
         assert_eq!(
@@ -1610,7 +1778,7 @@ mod tests {
         {
             unit.proposed_edits_last_round = true;
             unit.mark_withheld_edits("contested");
-            let summary = unit_summary_json(unit, false);
+            let summary = unit_summary_json(unit, false, None);
             assert_eq!(summary.get("final_map_failed").unwrap(), &Value::Bool(false));
             assert_eq!(
                 summary.get("final_refusal_reasons").unwrap(),
@@ -1641,7 +1809,7 @@ mod tests {
         let pins: BTreeSet<Digest> = [content_digest(b"m")].into_iter().collect();
         let r = refusals(true, true, &[b"m", b"n"]);
         assert_eq!(
-            next_step(&r, &pins, 0, false, false, None),
+            next_step(&r, &pins, false, false, false, None),
             Step::Continue(vec![content_digest(b"n")])
         );
     }
@@ -1652,15 +1820,15 @@ mod tests {
     fn next_step_stops_pin_none_or_stuck_without_new_pins() {
         let pins: BTreeSet<Digest> = [content_digest(b"m")].into_iter().collect();
         assert_eq!(
-            next_step(&refusals(true, true, &[b"m"]), &pins, 0, false, false, None),
+            next_step(&refusals(true, true, &[b"m"]), &pins, false, false, false, None),
             Step::Stop("pin_none")
         );
         assert_eq!(
-            next_step(&refusals(true, true, &[]), &pins, 0, false, false, None),
+            next_step(&refusals(true, true, &[]), &pins, false, false, false, None),
             Step::Stop("pin_none")
         );
         assert_eq!(
-            next_step(&refusals(true, false, &[b"m"]), &pins, 0, false, false, None),
+            next_step(&refusals(true, false, &[b"m"]), &pins, false, false, false, None),
             Step::Stop("stuck")
         );
     }
@@ -1671,15 +1839,18 @@ mod tests {
     fn next_step_other_stops() {
         let none = BTreeSet::new();
         let free = refusals(false, false, &[]);
-        assert_eq!(next_step(&free, &none, 1, true, false, None), Step::Stop("map_incomplete"));
-        assert_eq!(next_step(&free, &none, 0, true, false, None), Step::Stop("rq_unemitted"));
-        assert_eq!(next_step(&free, &none, 0, false, true, Some(0)), Step::Stop("refusal_free"));
+        assert_eq!(next_step(&free, &none, true, false, true, None), Step::Stop("map_incomplete"));
+        assert_eq!(next_step(&free, &none, false, true, false, None), Step::Stop("rq_unemitted"));
+        assert_eq!(
+            next_step(&free, &none, false, false, true, Some(0)),
+            Step::Stop("refusal_free")
+        );
         let two = refusals(true, false, &[b"a", b"b"]);
-        assert_eq!(next_step(&two, &none, 0, false, true, None), Step::Stop("max_rounds"));
-        assert_eq!(next_step(&two, &none, 0, false, false, Some(1)), Step::Stop("max_pins"));
+        assert_eq!(next_step(&two, &none, false, false, true, None), Step::Stop("max_rounds"));
+        assert_eq!(next_step(&two, &none, false, false, false, Some(1)), Step::Stop("max_pins"));
         let mut both = vec![content_digest(b"a"), content_digest(b"b")];
         both.sort();
-        assert_eq!(next_step(&two, &none, 0, false, false, Some(2)), Step::Continue(both));
+        assert_eq!(next_step(&two, &none, false, false, false, Some(2)), Step::Continue(both));
     }
 
     /// D-C (WP-295): the budget is 2% of round 1's movers, rounded up; over it

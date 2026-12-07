@@ -3,7 +3,8 @@ use std::collections::BTreeSet;
 use slip_kiln::ParseOptions;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::DeclKind;
-use slip_kiln::kiln::ast::written_refs::{RefRole, SubstKind, SubstOutcome};
+use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
+use slip_kiln::kiln::ast::written_refs::{REF_INEXACT, RefRole, SubstKind, SubstOutcome, range_fault};
 use slip_kiln::kiln::source::ExpansionKind;
 use slip_model::Digest;
 use slip_model::migrate::{
@@ -71,6 +72,83 @@ fn wp331_owned_refs_keeps_the_first_namespace_witness_at_the_use() {
         );
     }
     assert_eq!(survey.row_payload(0, "early.h", FACT_KIND_OWNED_REFS), None);
+}
+
+#[test]
+fn wp333_owned_refs_marks_unordered_macro_namespace_witnesses() {
+    for (name, macros, uses, role, ordered) in [
+        (
+            "same-macro",
+            "#define OPEN_AND_USE(decl) namespace legacy::detail { decl } using namespace legacy::detail;\n",
+            "OPEN_AND_USE(int f();)\n",
+            RefRole::UsingDirective,
+            false,
+        ),
+        (
+            "nested-macro",
+            "#define OPEN_AND_USE(decl) namespace legacy::detail { decl } using namespace legacy::detail;\n\
+             #define OUTER(decl) OPEN_AND_USE(decl)\n",
+            "OUTER(int f();)\n",
+            RefRole::UsingDirective,
+            false,
+        ),
+        (
+            "separate-macros",
+            "#define OPEN(decl) namespace legacy::detail { decl }\n\
+             #define USE() using namespace legacy::detail;\n",
+            "OPEN(int f();)\nUSE()\n",
+            RefRole::UsingDirective,
+            true,
+        ),
+        (
+            "namespace-alias",
+            "#define OPEN_AND_ALIAS(decl) namespace legacy::detail { decl } namespace alias = legacy::detail;\n",
+            "OPEN_AND_ALIAS(int f();)\n",
+            RefRole::NamespaceAlias,
+            false,
+        ),
+    ] {
+        let survey = SurveyFixture::build(
+            name,
+            &[
+                ("api.h", "namespace legacy { namespace detail {} }\n"),
+                ("mac.h", macros),
+                ("use.h", uses),
+                ("main.cpp", "#include \"api.h\"\n#include \"mac.h\"\n#include \"use.h\"\n"),
+            ],
+            &[("main.cpp", &[])],
+            false,
+        );
+        read_kiln(&survey, |unit| {
+            let ast = unit.ast();
+            let sm = unit.sm();
+            let row = ast.written_refs.iter().find(|(_, row)| row.role == role).unwrap().1;
+            let namespace = ast.resolve_alias(row.entity.unwrap());
+            let decl = ast
+                .redecls_of(namespace)
+                .flat_map(|opening| ast.members(opening))
+                .find(|&decl| slip_digest::display_name(ast, decl) == "legacy::detail::f()")
+                .unwrap();
+            let decl_at = ast.decls.get(decl).loc();
+            assert_ne!(decl_at, row.range.lo, "{name}");
+            assert_eq!(sm.same_entry_distance(decl_at, row.range.lo), None, "{name}");
+            assert_eq!(sm.same_entry_distance(row.range.lo, decl_at), None, "{name}");
+            assert_eq!(is_before_in_tu(sm, decl_at, row.range.lo), ordered, "{name}");
+            assert!(!is_before_in_tu(sm, row.range.lo, decl_at), "{name}");
+            assert_eq!(sm.expansion_loc(decl_at) == sm.expansion_loc(row.range.lo), !ordered);
+            assert_eq!(row.flags & REF_INEXACT, 0, "{name}");
+            assert_eq!(range_fault(sm, row.range), None, "{name}");
+            assert!(ast.written_refs.spec_misses().is_empty(), "{name}");
+        });
+        let witness = unit(&survey, 0, "use.h", "legacy::detail::f()");
+        let expected = OwnedRefsFact {
+            incomplete: !ordered,
+            units: if ordered { vec![witness] } else { vec![] },
+        };
+        for file in ["mac.h", "use.h"] {
+            assert_eq!(owned_refs(&survey, 0, file), expected, "{name}: {file}");
+        }
+    }
 }
 
 #[test]
@@ -241,6 +319,53 @@ fn wp336_owned_refs_complete_failed_deduction_has_no_spec_miss() {
 }
 
 #[test]
+fn wp333_owned_refs_marks_inexact_written_operator_names() {
+    for (name, spelling, incomplete) in [
+        ("reordered-macro-arguments", "OP(+, operator)", true),
+        ("nested-reordered-macro-arguments", "NEST(+, operator)", true),
+        ("direct-operator-name", "operator+", false),
+    ] {
+        let use_header = format!(
+            "inline int u() {{ return legacy::{spelling}(legacy::S{{}}, legacy::S{{}}); }}\n"
+        );
+        let survey = SurveyFixture::build(
+            name,
+            &[
+                (
+                    "api.h",
+                    "namespace legacy { struct S {}; int operator+(S, S); }\n\
+                     #define OP(x, y) y x\n#define NEST(x, y) OP(x, y)\n",
+                ),
+                ("use.h", &use_header),
+                ("main.cpp", "#include \"api.h\"\n#include \"use.h\"\n"),
+            ],
+            &[("main.cpp", &[])],
+            false,
+        );
+        read_kiln(&survey, |unit| {
+            let ast = unit.ast();
+            let refs = &ast.written_refs;
+            let (_, row) = refs
+                .iter()
+                .find(|(_, row)| {
+                    row.entity.is_some_and(|decl| {
+                        slip_digest::display_name(ast, decl)
+                            == "legacy::operator+(legacy::S, legacy::S)"
+                    })
+                })
+                .unwrap();
+            assert_eq!(row.flags & REF_INEXACT != 0, incomplete, "{name}");
+            assert_eq!(range_fault(unit.sm(), row.range), None, "{name}");
+            assert!(refs.spec_misses().is_empty(), "{name}");
+        });
+        let fact = owned_refs(&survey, 0, "use.h");
+        assert_eq!(fact.incomplete, incomplete, "{name}");
+        let operator = unit(&survey, 0, "api.h", "legacy::operator+(legacy::S, legacy::S)");
+        assert!(fact.units.contains(&operator), "{name}: {fact:?}");
+    }
+}
+
+#[test]
 fn wp331_owned_refs_keeps_dependent_candidates_and_the_using_shadow_owner() {
     let survey = SurveyFixture::build(
         "owned-refs-found-set",
@@ -357,7 +482,12 @@ int legacy::run() {
     assert_eq!(missing, [], "fixture must exercise every role");
 
     let fact = owned_refs(&survey, 0, "use.h");
-    for name in ["legacy::run()", "legacy::Aggregate"] {
+    for name in [
+        "legacy::run()",
+        "legacy::Aggregate",
+        "legacy::operator+(legacy::Aggregate, legacy::Aggregate)",
+        "legacy::Accepts",
+    ] {
         assert!(fact.units.contains(&unit(&survey, 0, "api.h", name)), "{name}: {fact:?}");
     }
     assert!(owned_refs(&survey, 0, "api.h").units.contains(&unit(

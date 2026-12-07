@@ -27,10 +27,10 @@ fixture package WP-178 found two readings; §20 lists them.
 
 | | Decision | Where |
 |---|---|---|
-| D1 | The user runs **`slip migrate`**: a native transform in `slip_refactor`, driven in **rounds**. Round 0 surveys and edits nothing; round 1 plans under a **basis**; later rounds exist only to take in pins. | §3 |
-| D2 | **Basis-proved planning.** Everything a map job cannot know alone is a fold of per-observer **raw facts**: facts never depend on a decision (the stay set, the policy); the fold applies S1–S7 to them. The result is frozen in a content-addressed basis, sharded by file, that lists the observers folded. Map jobs write **definite claims** under a named basis; reduce recomputes the fold from the round's own shards and refuses the round (`basis_stale`) if it differs or an observer is missing. No guard is resolved in reduce on the native path. | §3.3 |
+| D1 | The user runs **`slip migrate`**, a native transform in `slip_refactor` driven in **rounds**. Round 0 surveys and edits nothing. Round 1 plans under a **basis**. Later rounds incorporate pins and newly frozen observers. | §3 |
+| D2 | **Basis-proved planning.** Per-observer **raw facts** are independent of the stay set and policy. The fold applies S1–S8 and records its result in a content-addressed basis, sharded by file, that lists the observers folded. Map jobs write **definite claims** under a named basis. The run checks the basis against successful map shards and the round-zero surveys of failed maps before it reduces the round. A changed basis or missing required shard fails that check. | §3.3 |
 | D3 | **The unit that moves or stays is a namespace-scope member declaration.** Members of a class go with the class. | §4 |
-| D4 | **What stays** is computed, never matched by text: dependency entities over every observer (S1), entities never defined in the plan (S2), the user's list (S3), functions ADL would lose (S4), collisions with the destination (S5), pins (S6), and what is tied to a staying primary (S7). | §4 |
+| D4 | **What stays** is computed from records of dependency entities over every observer (S1), entities never defined in the plan (S2), the user's list (S3), functions ADL would lose (S4), collisions with the destination (S5), pins (S6), what is tied to a staying primary (S7), and units declared or named by unvouched files (S8). | §4 |
 | D5 | **A block is split in place.** The block's name token is renamed; each run of staying members is wrapped where it stands with a close and a reopening. No declaration's bytes move. | §5 |
 | D6 | **Insertion** enters the edits format as a claim kind (M4 needs it for the wraps and the paired directive). One format, shared with 08. | §5.4 |
 | D7 | **One rule set, R1–R12 and U1–U4,** for what is written at a use. It builds on 08 revision 2's R1–R9, corrects them, and takes in every rule finding of 08's second review (§15 lists each). | §6, §7 |
@@ -172,6 +172,13 @@ facts are raw (§3.3).
 
 `spec/edits.md` §8 has rounds (`map.<r>`); this is their first use with
 more than one.
+
+[Design 11](11-unmapped-observers.md) extends the pin rounds to handle an
+observer whose survey succeeded and whose map later fails. The run keeps
+the first map failure and freezes that observer for subsequent rounds. The
+fold uses its round-zero facts with the successful readers' facts. Rule S8
+holds the units declared or named by files for which every selected reader
+is frozen. A round-zero failure still leaves the plan incomplete.
 
 ### 3.3 Facts and the basis
 
@@ -327,8 +334,13 @@ base's definition:
 
 The **`kept` list** the run declares (§12.1) is the stay set minus the
 entities that are dependency entities in *every* observer that declares
-them: S2 to S7, and the S1 entities that some observer sees only
+them: S2 to S8, and the S1 entities that some observer sees only
 through owned declarations.
+
+S8 adds stays for an owned file if all its selected round-zero readers
+are frozen. The fold uses the recorded units declared or named by that
+file, then propagates the stays through the existing rules. See
+`spec/migrate.md` §4.3 and [Design 11 §1](11-unmapped-observers.md#1-the-planner-rule-freeze-s8).
 
 Members stay with their unit. A stayer nested in a namespace that
 otherwise moves (`legacy::detail::X`) stays in `legacy::detail`: views
@@ -896,6 +908,19 @@ far the codebase is from migratable.
    stringised strings (G-str), name-derived strings (WP-112).
 6. After verify: findings by entity, joined to the edit that touches
    the entity where there is one.
+7. **Frozen observers**: main file, first failed map round, map cause,
+   unvouched files and any incomplete fact blobs, and the names and keys
+   of directly pinned units. `frozen-explain.<round>` records the fold
+   evidence. Rank the Kiln repair list by decreasing marginal units and
+   break ties by corpus-relative main path. List configurations together
+   when both the count and path match. The saved fold explanation uses
+   host-specific observer IDs for its own ties. A marginal unit is a direct
+   pin exclusive to that observer, even if another stay rule also holds
+   it. Use this ranking to prioritize cures. To measure S8's effect on
+   movers, compare folds with the same survey facts, policy, ownership
+   and ordinary pins, changing only the frozen set. Report the curve's
+   first and final mover counts separately, since ordinary pins can also
+   change across rounds.
 
 `--format json` gives the same as a document under `spec/`'s report
 conventions; the text form is for a person.
@@ -907,6 +932,39 @@ per rejected site, and these lines are normative:
 - `state <state>`: the state of `spec/edits.md` §8.5;
 - `refuse(<reason>) <file>:<line>:<column> pin <e1>, <e2>, …` or
   `… pin none`, for each refused, `divergent` or `contested` site.
+
+The migration summary also reports `plan_state`. A final reduce set in
+state `accepted` means reduce found no blocking refusal. A `complete` or
+`partial` plan is a candidate for verification. `partial` includes frozen
+observers, and every selected observer that reads a changed file still
+needs a successful judge result. Unknown round-zero inputs are treated
+as potentially changed. The harness applies Design 11 §3.2 precedence.
+It classifies a Clang rejection with verify acceptance as `wrong` first.
+The following `broken` rule covers judge rejections of any unmapped
+observer, including failed final maps, frozen observers and round-zero
+failures. A frozen observer counts as `frozen` if it passes both judges
+or has known unchanged inputs and requires neither judge. An `incomplete`
+plan's patch and overlay are for diagnosis.
+[Design 11 §2](11-unmapped-observers.md#2-the-state-model),
+[Design 11 §3.2](11-unmapped-observers.md#32-classify_unit-precedence)
+
+The LLVM `lib/Support` run in WP-335 reached a `partial` plan with 320
+changed files and one frozen reader, `DynamicAPInt.cpp`. That reader's
+two unvouched files stayed unedited. Its 16 edited shared headers still
+put it in the judge set. It passed Clang and failed verify with the same
+34 definite `SmallVector.h` changes as the mapped `SlowDynamicAPInt.cpp`.
+The shared verification failure made the frozen observer `broken`.
+The `refusal_free` plan fell short of Design 11's `broken=0` check.
+On this image, repairing the failed map alone would give
+`verify_rejected`. The ranking gives Kiln WP-4721 priority for that map
+failure. The verification evidence gives no indication of an L1 or L2
+case that needs per-site vouching. The freeze report ranks the observer
+first with 70 marginal keys. With the same
+final facts and ordinary pins, the replay gave 1,476 movers with an
+empty frozen set and 1,460 with that reader frozen. The difference
+was 13 direct stays and three physical friends of `llvm::hash_code`.
+Both full runs started at 2,761 movers.
+[WP-335](../wp/WP-335.md#llvm-run)
 
 `<file>` is the path relative to the root of the source tree (the
 directory the plan's files are under), with `/` separators, so that
@@ -952,6 +1010,12 @@ A refused site leaves the run in one of two states, by `--on-refusal`:
   already in the stay set. It stops with `stuck` when no refusal is
   `pin none` and no pin is new. A set with a blocking refusal is never
   applied (WP-295, R-loop).
+
+For a partial result, keep the frozen-observer report with the candidate
+patch. Fix the recorded cause and rerun, migrate the affected file by
+hand, or drop it from the selection and rerun. The corpus history records
+the plan state, the `frozen` and `broken` outcomes, Clang rejections and
+the final count of units held solely by S8.
 
 **The pin set** of a refusal is the smallest set of units whose staying
 makes the site **need no edit, or an edit the rules can write**
