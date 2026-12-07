@@ -1,5 +1,4 @@
-# Kiln WP-4670 PR4 records the deduction. Its entry coordinate waits on WP-4742.
+# Kiln WP-4670 PR4 records the one-sided deduction. WP-4742 places its entries.
 exact derived
 added u()
-indeterminate-b bindings in deduction of template <class> decltype(t.size()) g(type-parameter-0-0)<int> (unaccounted substitution/attempt-entry)
 derived-added bindings in deduction of template <class> decltype(t.size()) g(type-parameter-0-0)<int>

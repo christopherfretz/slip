@@ -1,10 +1,10 @@
 # N52 (WP-136; N47 before WP-156 merged): a candidate that substitution removes (`spec/digest.md` §2.1,
 # §8). A relocation beside `enable_if` overloads and a `decltype` trailing
 # return whose substitution fails has no failed-specialisation units.
-# WP-332 compares the complete WP-4670 PR3 enable_if_t attempt. The
-# reached lookup in PR4's measure deduction still needs its typed entry
-# coordinate (Kiln WP-4742).
+# WP-332 compares the complete WP-4670 PR3 enable_if_t attempt and the
+# PR4 measure deduction, whose reached lookup Kiln WP-4742 places in the
+# pattern (Kiln §18.14.12). Clang 19 accepts all three images.
 # Adding `size()` to `Mine` makes `measure<Mine>` beat `measure(...)` and
 # changes `legacy::use()` in the bad image.
-good: mismatch derived_indeterminate bindings in deduction of template <class> decltype(t.size()) legacy::measure(type-parameter-0-0)<legacy::Mine> @ mine.h:11
+good: verified
 bad:  mismatch changed legacy::use() @ main.cpp:3

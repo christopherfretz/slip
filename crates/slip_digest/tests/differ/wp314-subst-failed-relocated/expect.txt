@@ -1,3 +1,2 @@
-# Both sides reach the same failed deduction (Kiln WP-4670 PR4).
-indeterminate-a bindings in deduction of template <class> decltype(t.size()) old_ns::g(type-parameter-0-0)<old_ns::S> (unaccounted substitution/attempt-entry)
-indeterminate-b bindings in deduction of template <class> decltype(t.size()) new_ns::g(type-parameter-0-0)<new_ns::S> (unaccounted substitution/attempt-entry)
+# Both sides reach the same failed deduction (Kiln WP-4670 PR4). With
+# its WP-4742 pattern coordinates it compares equal under the relocation.

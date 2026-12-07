@@ -180,7 +180,8 @@ fn assert_substitution_presence(off_digest: &slip_digest::Output, on_digest: &sl
         assert!(off_digest.names.iter().all(|(_, s)| !s.starts_with(prefix)), "{prefix}");
     }
     // WP-332 reads discarded deductions written by Kiln WP-4670 PR4.
-    // Their units still carry any individual gaps, including WP-4742.
+    // Their units still carry any individual gaps. Kiln WP-4742 supplies
+    // the pattern coordinates of their entries.
     let unread_kind = slip_digest::Cause::Unaccounted("substitution/kind");
     assert!(
         on_digest.causes.iter().all(|(_, cause)| *cause != unread_kind),

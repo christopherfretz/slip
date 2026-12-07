@@ -916,7 +916,9 @@ fn local_argument_has_unit() {
 
 /// One-sided completed matches alone are no finding (WP-153 §3.9).
 /// WP-4670 PR4 records the failed deduction that reached the ambiguity.
-/// It still refuses while its typed entry coordinate is missing (WP-4742).
+/// Kiln WP-4742 places its entries in the pattern (Kiln §18.14.12), so the
+/// one-sided attempt is a determinate `derived_changed` finding
+/// (`spec/digest.md` §2.5 "Comparing").
 #[test]
 fn one_sided_completed_matches_do_not_supersede_the_failed_deduction() {
     let head = "namespace a {\n\
@@ -952,34 +954,33 @@ fn one_sided_completed_matches_do_not_supersede_the_failed_deduction() {
             ]
         );
         assert!(unit_names(&post).is_empty(), "{:?}", unit_names(&post));
-        assert_eq!(
-            causes(&pre),
-            [(attempt.to_owned(), Cause::Unaccounted("substitution/attempt-entry"))]
-        );
+        assert!(pre.causes.is_empty(), "{:?}", causes(&pre));
         assert!(post.causes.is_empty(), "{:?}", post.causes);
         let pair = compare(&pre, &post);
         assert_eq!(pair.kind, VerdictKind::Mismatch, "{tail}: {:?}", pair.findings);
-        assert_eq!(pair.findings, [(FindingKind::DerivedIndeterminate, attempt.to_owned())]);
+        assert_eq!(pair.findings, [(FindingKind::DerivedChanged, attempt.to_owned())]);
 
         // Compare the exact same groups with just the independently pinned
         // attempt removed. The two one-sided PartialMatch units remain.
-        let key = pre.causes[0].0;
+        let key = pre.names.iter().find(|(_, n)| n == attempt).expect("named attempt").0;
         let group = pre
             .digests
             .groups
             .iter_mut()
-            .find(|g| g.class == GroupClass::Derived && g.indeterminate == 1)
-            .expect("derived group with the sole indeterminate attempt");
+            .find(|g| {
+                g.class == GroupClass::Derived && g.units.iter().flatten().any(|u| u.key == key)
+            })
+            .expect("derived group with the attempt");
         let units = group.units.as_mut().expect("detailed derived group");
         assert!(
             units
                 .iter()
-                .any(|u| u.key == key && u.is_substitution_attempt() && u.is_indeterminate())
+                .any(|u| u.key == key && u.is_substitution_attempt() && !u.is_indeterminate())
         );
+        assert_eq!(group.indeterminate, 0);
         units.retain(|u| u.key != key);
         assert_eq!(units.len() as u64 + 1, group.count);
         group.count -= 1;
-        group.indeterminate = 0;
         group.digest = group_digest(units);
         pre.digests.tu = tu_digest(&pre.digests.groups);
         let partials_only = compare(&pre, &post);

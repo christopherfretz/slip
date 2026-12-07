@@ -200,48 +200,179 @@ fn deduction_changes(pre: &Image, post: &Image) -> usize {
     findings.len()
 }
 
-/// Kiln WP-4742 is the missing typed coordinate for reached and failing
-/// occurrences in deduction. A numeric zero does not supply that identity.
+const FAILED_DEDUCTION: &str = "namespace NS {
+struct A { struct first { MEMBER }; };
+struct B { struct first {}; };
+struct S : BASE {};
+template<class T> typename T::first::missing pick(T);
+long pick(...);
+long use() { return pick(S{}); }
+}";
+
+const REJECTED_DEDUCTION: &str = "namespace NS {
+template<class T> struct Strip { using type = T; };
+template<class T> struct Strip<T&> { using type = T; };
+template<class T> T&& forward(typename Strip<T>::type& x) {
+    return static_cast<T&&>(x);
+}
+template<class T> T&& forward(typename Strip<T>::type&& x) {
+    return static_cast<T&&>(x);
+}
+struct X {};
+X& use(X& x) { return forward<X&>(x); }
+}";
+
+/// The attempt units of `outcome`'s Deduction keys whose lookup rows Kiln
+/// places in the function template's declaration pattern (Kiln §18.14.12,
+/// WP-4742: `subst_region` covers every Deduction key).
+fn deduction_attempt(source: &str, rules: &RuleTable, outcome: SubstOutcome) -> Image {
+    inspect(
+        source,
+        rules,
+        true,
+        Some(&|ast| {
+            let refs = &ast.written_refs;
+            let (id, key) = refs
+                .subst_keys()
+                .find(|(_, key)| key.kind == SubstKind::Deduction && key.outcome == outcome)
+                .expect("PR4 deduction attempt with a reached lookup");
+            assert_eq!(key.unaccounted(), Some(0));
+            assert!(!refs.subst_diverged(id));
+            let region: Vec<_> = refs.subst_region(ast, id).map(|(entry, ..)| entry).collect();
+            assert!(!region.is_empty(), "WP-4742 pattern coordinates");
+            let rows = refs.subst_rows(id);
+            assert!(!rows.is_empty());
+            assert!(rows.iter().all(|row| region.contains(&row.entry)), "rows in the region");
+            let failure = refs.subst_fail(id);
+            assert_eq!(failure.is_some(), outcome == SubstOutcome::Failed);
+            if let Some(entry) = failure.and_then(|failure| failure.entry) {
+                assert!(region.contains(&entry), "failure entry in the region");
+            }
+            // Kiln keeps Deduction's not-reached lists empty (§18.14.12).
+            assert!(refs.subst_not_reached(id).is_empty());
+        }),
+    )
+}
+
+fn deduction_name(image: &Image) -> &str {
+    let names: Vec<_> = image
+        .output
+        .names
+        .iter()
+        .map(|(_, name)| name.as_str())
+        .filter(|name| name.starts_with("bindings in deduction of "))
+        .collect();
+    let &[name] = names.as_slice() else { panic!("one deduction attempt: {names:?}") };
+    name
+}
+
+/// Kiln WP-4742 gives each reached and failing occurrence of a Deduction
+/// attempt its pattern-relative coordinate (Kiln §18.14.12). Verify compares
+/// the failed and the rejected attempt as any other attempt (`spec/digest.md`
+/// §2.5 "Failed and rejected attempts"): an equal move verifies, and no
+/// `substitution/attempt-entry` refusal remains.
 #[test]
-fn known_limit_deduction_lookup_has_no_attempt_coordinate() {
-    const FAILED: &str = "struct X {};
-        template<class T> typename T::member pick(T) { return 1; }
-        long pick(...) { return 0; }
-        int use() { return pick(X{}); }";
-    const REJECTED: &str = "template<class T> struct Strip { using type = T; };
-        template<class T> struct Strip<T&> { using type = T; };
-        template<class T> T&& forward(typename Strip<T>::type& x) {
-            return static_cast<T&&>(x);
-        }
-        template<class T> T&& forward(typename Strip<T>::type&& x) {
-            return static_cast<T&&>(x);
-        }
-        struct X {};
-        X& use(X& x) { return forward<X&>(x); }";
-    let rules = RuleTable::empty();
-    for (source, outcome) in [(FAILED, SubstOutcome::Failed), (REJECTED, SubstOutcome::Rejected)] {
-        let image = inspect(
-            source,
-            &rules,
-            false,
-            Some(&|ast| {
-                let refs = &ast.written_refs;
-                let (id, key) = refs
-                    .subst_keys()
-                    .find(|(_, key)| key.kind == SubstKind::Deduction && key.outcome == outcome)
-                    .expect("PR4 deduction attempt with a reached lookup");
-                assert_eq!(key.unaccounted(), Some(0));
-                assert_eq!(refs.subst_fail(id).is_some(), outcome == SubstOutcome::Failed);
-                assert!(!refs.subst_rows(id).is_empty());
-                assert_eq!(refs.subst_region(ast, id).count(), 0);
-            }),
-        );
-        let causes = named_causes(&image);
-        assert!(
-            causes.iter().any(|(name, cause)| name.starts_with("bindings in deduction of ")
-                && *cause == Cause::Unaccounted("substitution/attempt-entry")),
-            "{outcome:?}: {causes:?}"
-        );
-        assert_eq!(compare(&image, &image).0, VerdictKind::Mismatch);
+fn deduction_lookup_compares_at_its_pattern_coordinate() {
+    let moved = rules().0;
+    let empty = RuleTable::empty();
+    for (source, outcome) in
+        [(FAILED_DEDUCTION, SubstOutcome::Failed), (REJECTED_DEDUCTION, SubstOutcome::Rejected)]
+    {
+        let source = source.replace("BASE", "A").replace("MEMBER", "");
+        let pre = deduction_attempt(&source.replace("NS", "n"), &empty, outcome);
+        let relocated =
+            deduction_attempt(&format!("\n\n{}", source.replace("NS", "m")), &moved, outcome);
+        assert_eq!(pre.count("units.deduction"), 1, "{outcome:?}");
+        assert!(named_causes(&pre).is_empty(), "{outcome:?}: {:?}", named_causes(&pre));
+        assert_verdict(&pre, &pre, VerdictKind::Verified, &[]);
+        assert_verdict(&pre, &relocated, VerdictKind::Verified, &[]);
+        assert_eq!(changes(&pre, &relocated), []);
     }
+}
+
+/// A Deduction attempt that reaches a different binding before it fails,
+/// or that succeeds after the move, changes the attempt (Kiln §18.14.12,
+/// WP-4742; `spec/digest.md` §2.5). Successful deductions commit no key.
+#[test]
+fn deduction_attempt_rebinding_or_success_is_a_finding() {
+    let moved = rules().0;
+    let source = |ns: &str, base, member| {
+        FAILED_DEDUCTION.replace("NS", ns).replace("BASE", base).replace("MEMBER", member)
+    };
+    let pre = deduction_attempt(&source("n", "A", ""), &RuleTable::empty(), SubstOutcome::Failed);
+    let name = deduction_name(&pre);
+    let rebound = deduction_attempt(&source("m", "B", ""), &moved, SubstOutcome::Failed);
+    assert!(changes(&pre, &rebound).contains(&(name, "attempt")));
+    let success = image(&source("m", "A", "using missing = long;"), &moved, false);
+    assert_eq!(success.count("keys.deduction"), 0, "a successful deduction commits no key");
+    for post in [&rebound, &success] {
+        let (verdict, findings) = compare(&pre, post);
+        assert_eq!(verdict, VerdictKind::Mismatch, "{findings:?}");
+        assert!(findings.contains(&(FindingKind::DerivedChanged, name.to_owned())), "{findings:?}");
+    }
+}
+
+/// A Deduction failure entry outside the function template's declaration
+/// pattern has no coordinate in `subst_region` (Kiln §18.14.12, WP-4742).
+/// It refuses by name (`spec/digest.md` §2.5 "Failed and rejected
+/// attempts"), even on identical images.
+#[test]
+fn deduction_entry_outside_the_pattern_refuses() {
+    const SRC: &str = "template<class T> struct Box { using type = typename T::type; };
+        struct S { using type = int; };
+        template<class T> using R = typename Box<T>::type;
+        template<class T> void candidate(T);
+        R<S> r;";
+    let image = inspect(
+        SRC,
+        &RuleTable::empty(),
+        false,
+        Some(&|ast| {
+            let template = ast
+                .decls
+                .ids()
+                .find(|&d| ast.decls.get(d).kind() == DeclKind::FunctionTemplate)
+                .expect("candidate");
+            let refs = &ast.written_refs;
+            let (alias, key) = refs.subst_keys().next().expect("committed alias substitution");
+            let args = key.args;
+            let pattern: Vec<_> = refs.subst_region_for(template, SubstKind::Deduction).collect();
+            let (foreign, ..) = refs
+                .subst_region(ast, alias)
+                .find(|(entry, ..)| pattern.iter().all(|(own, ..)| own != entry))
+                .expect("an entry of the alias pattern");
+            let id = ast
+                .written_refs
+                .commit_subst_with_account(
+                    SubstKind::Deduction,
+                    SubstOutcome::Failed,
+                    template,
+                    args,
+                    DeductionExtra::new(DeductionStep::Signature, 0, 0).encode(),
+                    &[],
+                    &[],
+                    SubstAccountCommit {
+                        unaccounted: 0,
+                        failure: Some(SubstFail {
+                            entry: Some(foreign),
+                            child: SubstFail::NO_CHILD,
+                            reason: FailReason::MISMATCH,
+                        }),
+                        ..SubstAccountCommit::default()
+                    },
+                )
+                .expect("attempt with a foreign failure entry");
+            assert!(ast.written_refs.subst_region(ast, id).all(|(entry, ..)| entry != foreign));
+        }),
+    );
+    let causes = named_causes(&image);
+    let [(name, cause)] = causes.as_slice() else { panic!("{causes:?}") };
+    assert!(name.starts_with("bindings in deduction of "), "{causes:?}");
+    assert_eq!(*cause, Cause::Unaccounted("substitution/attempt-entry"));
+    assert_verdict(
+        &image,
+        &image,
+        VerdictKind::Mismatch,
+        &[(FindingKind::DerivedIndeterminate, name)],
+    );
 }

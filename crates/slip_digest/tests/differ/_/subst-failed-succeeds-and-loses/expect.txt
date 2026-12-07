@@ -4,6 +4,5 @@ changed Trait<int *>
 derived-added g<int *>(int *)
 # WP-156 fix round 6 (ruling 1, option (b)): the new specialisation's row of `Trait<T>::type` in its return type is joined by no mark and in no trigger's range, so it is written as `unjoined`, an operand unit added with its parent.
 derived-added g<int *>(int *)::<operands>
-# Kiln WP-4670 PR4 records the deduction. Its entry coordinate waits on WP-4742.
-indeterminate-a bindings in deduction of template <class> typename Trait<type-parameter-0-0>::type g(type-parameter-0-0)<int *> (unaccounted substitution/attempt-entry)
+# Kiln WP-4670 PR4 records the one-sided deduction. WP-4742 places its entries.
 derived-removed bindings in deduction of template <class> typename Trait<type-parameter-0-0>::type g(type-parameter-0-0)<int *>

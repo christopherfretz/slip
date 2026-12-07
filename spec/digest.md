@@ -1090,9 +1090,13 @@ failed-child index without a linked key refuses with `substitution/failure`.
 `Rejected` has no failure point. `subst_diverged` refuses with
 `substitution/diverged`. The key and its
 linked delegations still require a complete account, and `SpecMiss`
-continues to refuse. A Deduction row, skipped entry or failure entry with
-no coordinate in Kiln's `subst_region` still refuses with
-`substitution/attempt-entry`. Flag bit 3 marks the attempt for §4 step 3
+continues to refuse. For a Deduction key, `subst_region` gives the
+function template's declaration-pattern coordinates: template-head
+parameter parts, `Explicit`, `ReturnType`, `ParamType` by parameter
+position and `Noexcept` (Kiln §18.14.11 and §18.14.12, WP-4742). A
+Deduction row or failure entry outside them still refuses with
+`substitution/attempt-entry`. Kiln leaves a Deduction key's not-reached
+and after-failure lists empty. Flag bit 3 marks the attempt for §4 step 3
 of `spec/verify.md`.
 
 **What a root is read for.** Its result, slot by slot (canonical types and

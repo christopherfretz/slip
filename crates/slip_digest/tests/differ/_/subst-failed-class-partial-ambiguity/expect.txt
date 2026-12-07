@@ -1,9 +1,8 @@
 # Side A triggers ClassPartialAmbiguity on a::X<a::S, a::S>; side B does not.
 # WP-267: both partials match before deduction fails, leaving two one-sided
-# PartialMatch keys. The failed Deduction record itself refuses the pair.
+# PartialMatch keys. The one-sided failed Deduction attempt also differs.
 exact derived
 derived-removed bindings in the match of a::X<type-parameter-0-0, a::S> for <a::S, a::S>
 derived-removed bindings in the match of a::X<a::S, type-parameter-0-0> for <a::S, a::S>
-# Kiln WP-4670 PR4 records the deduction. Its entry coordinate waits on WP-4742.
-indeterminate-a bindings in deduction of template <class> typename X<type-parameter-0-0, S>::t a::probe(type-parameter-0-0)<a::S> (unaccounted substitution/attempt-entry)
+# Kiln WP-4670 PR4 records the one-sided deduction. WP-4742 places its entries.
 derived-removed bindings in deduction of template <class> typename X<type-parameter-0-0, S>::t a::probe(type-parameter-0-0)<a::S>
