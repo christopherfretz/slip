@@ -21,10 +21,10 @@ use slip_model::wire::{Decoder, Encoder};
 use slip_model::{Digest, FileRef, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
 use slip_reduce::fold::{
-    BasisCheckOutcome, BasisStale, Derived, FileSource, FoldContext, FoldError, FoldOptions,
-    FoldOutput, FoldRule, FrozenMapFailure, NoFiles, ObserverError, PolicyBinding, PolicyMatch,
-    PolicyTargetForm, S4Adl, Wraps, check_holds, check_ties, fold, observers_to_remap,
-    verify_basis, verify_basis_with_prior,
+    BasisCheckOutcome, BasisStale, Derived, FailedMapSurveys, FileSource, FoldContext, FoldError,
+    FoldOptions, FoldOutput, FoldRule, FrozenMapFailure, NoFiles, ObserverError, PolicyBinding,
+    PolicyMatch, PolicyTargetForm, S4Adl, Wraps, check_holds, check_ties, fold, observers_to_remap,
+    verify_basis, verify_basis_with_prior, verify_basis_with_surveys,
 };
 
 fn d(n: u8) -> Digest {
@@ -718,6 +718,42 @@ fn basis_stale_content() {
         }
         other => panic!("expected ContentDiffers stale, got {other:?}"),
     }
+}
+
+#[test]
+fn wp334_failed_map_falls_back_to_survey_but_success_still_needs_consulted() {
+    let good = d(0x10);
+    let failed = d(0x20);
+    let survey = |id| {
+        let mut shard = Shard::from_bytes(&make_shard(id, true, vec![])).unwrap();
+        shard.round = 0;
+        shard.to_bytes()
+    };
+    let surveys =
+        VecShards { items: vec![(good, Some(survey(good))), (failed, Some(survey(failed)))] };
+    let blobs = BTreeMap::new();
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    let basis = fold(&surveys, &blobs, &NoFiles, &mut opts).unwrap();
+    let failed = BTreeSet::from([failed]);
+    let check = |planned: &VecShards, opts: &mut FoldOptions| {
+        verify_basis_with_surveys(
+            &basis.basis,
+            &basis.parts_bytes,
+            planned,
+            FailedMapSurveys { shards: &surveys, failed: &failed },
+            &blobs,
+            opts,
+        )
+        .unwrap()
+    };
+    let mut planned =
+        VecShards { items: vec![(good, Some(make_shard(good, true, vec![]))), (d(0x20), None)] };
+    assert!(matches!(
+        check(&planned, &mut opts),
+        BasisCheckOutcome::Stale(BasisStale::ConsultedMissing { observer }) if observer == good
+    ));
+    planned.items[0].1 = Some(make_shard_consulted(good, true, vec![], basis.root_digest, vec![]));
+    assert!(matches!(check(&planned, &mut opts), BasisCheckOutcome::Fresh(_)));
 }
 
 #[test]

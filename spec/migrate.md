@@ -2422,6 +2422,13 @@ yields **no edit set** (`BasisCheckOutcome::Stale`) when any of:
 4. **Content difference**: `folded.root_digest != expected.root_digest()`
    (`basis_stale: <first differing entry>`).
 
+The migration harness uses `verify_basis_with_surveys` for a round with
+failed or missing maps. Each such observer supplies its identified
+round-zero shard, with complete preprocessing, to reproduce the basis. The
+other observers supply their successful plans and their section 41 evidence.
+The round-zero shard supplies facts and inputs alone. Every selected observer
+still contributes to the basis check, and only plans contribute edit claims.
+
 ### 6.2 Shard section 41 (`consulted`)
 
 Section id **41** (`consulted`) of a map shard (`spec/model.md` §8) records the
@@ -2644,6 +2651,15 @@ combines their pin sets per site as a commutative, associative join:
 
 A `pin none` site does not end the pin loop while other sites of the round
 still offer new pins (WP-295, R-loop; design 09 §11.3).
+
+For `slip migrate run` (Design 11 U4), each fold uses the sticky set of
+observers whose maps failed in earlier rounds (§4.3, S8). After the map,
+join its newly failed observers and new pins before the next fold. Every
+observer is mapped again, even after it freezes. A round may finish
+`refusal_free` with failed maps when they are all represented in the frozen
+set of its basis. A last round with a newly failed map stops
+`map_incomplete`. The final edit set must have no replacement or insertion
+in an unvouched file when all of its readers still fail to map.
 
 ## 9. Map-phase block dispositions and renames (M1–M6)
 
