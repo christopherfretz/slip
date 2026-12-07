@@ -1032,7 +1032,7 @@ fn execute_run(
             final_map_failed: u.final_map_failed,
             frozen: u.frozen,
             frozen_map_cause: members(&u.round_evidence)
-                .and_then(|rounds| rounds.iter().rev().find_map(|r| get_str(r, "map_failure"))),
+                .and_then(|rounds| rounds.iter().find_map(|r| get_str(r, "map_failure"))),
             round0_status: &u.round0_status,
             refusal_reasons: if u.edited { &u.final_refusal_reasons } else { &u.refusal_reasons },
             clang: clang_verdicts.get(&u.observer),
@@ -1143,7 +1143,8 @@ fn execute_run(
         ("stop_reason", Value::Str(summary.stop_reason.clone())),
         ("plan_state", Value::Str(summary.plan_state.clone())),
         ("clang_failed", u64_val(clang_failed)),
-        ("s8_units", u64_val(0)),
+        ("s8_units", u64_val(summary.s8_units)),
+        ("frozen_observers", relative_json(&summary.frozen_observers, &prefixes)),
         (
             "ft1_unbound_pattern_fallback",
             summary.ft1_unbound_pattern_fallback.map_or(Value::Null, u64_val),
@@ -1228,7 +1229,7 @@ fn execute_run(
         ("stop_reason", Value::Str(summary.stop_reason)),
         ("plan_state", Value::Str(summary.plan_state)),
         ("clang_failed", u64_val(clang_failed)),
-        ("s8_units", u64_val(0)),
+        ("s8_units", u64_val(summary.s8_units)),
         (
             "ft1_unbound_pattern_fallback",
             summary.ft1_unbound_pattern_fallback.map_or(Value::Null, u64_val),
@@ -1762,6 +1763,8 @@ struct MigrateSummary {
     rounds_run: u64,
     stop_reason: String,
     plan_state: String,
+    s8_units: u64,
+    frozen_observers: Value,
     ft1_unbound_pattern_fallback: Option<u64>,
     /// WP-295 (D-C): the pins every round added, the run's pin budget (design 09
     /// §11.3) and whether the pins passed it; the last round's movers, stayers and
@@ -1964,6 +1967,15 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
         return Err("migration summary `rounds_run` does not match `rounds`".to_owned());
     }
     let pins = PinRecord::parse(v, members(&rounds_raw).unwrap_or(&[]))?;
+    let s8_units = members(&rounds_raw)
+        .and_then(|rounds| rounds.last())
+        .filter(|round| get_field(round, "s8_units").is_some())
+        .map_or(Ok(0), |round| summary_number(round, "s8_units"))?;
+    let frozen_observers = if get_field(v, "frozen_observers").is_some() {
+        summary_records(v, "frozen_observers")?
+    } else {
+        Value::Array(Vec::new())
+    };
     let phases = required(
         get_field(v, "phases").filter(|value| matches!(value, Value::Object(_))),
         "phases",
@@ -2024,6 +2036,8 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
         rounds_run,
         stop_reason,
         plan_state: plan_state.to_owned(),
+        s8_units,
+        frozen_observers,
         ft1_unbound_pattern_fallback,
         pins,
         overlay_id,
