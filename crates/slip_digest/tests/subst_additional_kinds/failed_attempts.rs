@@ -64,6 +64,37 @@ fn complete_failed_alias_and_default_are_compared() {
         let relocated = parse("m", "A", "", &moved, SubstOutcome::Failed);
         assert_verdict(&pre, &relocated, VerdictKind::Verified, &[]);
 
+        let source = attempt_source(kind, "n", "A", "");
+        let incomplete = inspect(
+            &source,
+            &empty,
+            false,
+            Some(&|ast| {
+                let refs = &mut ast.written_refs;
+                let (id, key) = refs
+                    .subst_keys()
+                    .find(|(_, key)| key.kind == kind && key.outcome == SubstOutcome::Failed)
+                    .expect("failed attempt");
+                assert_eq!(key.unaccounted(), Some(0));
+                refs.note_subst_missing_delegations(id, 1);
+                assert_eq!(refs.subst_key(id).unaccounted(), Some(1));
+            }),
+        );
+        // The parent partial match depends on the failed child's account.
+        let parent = "bindings in the match of n::pick<type-parameter-0-0, void> for <n::S, void>";
+        let cause = Cause::Unaccounted("substitution/outcome");
+        assert_eq!(named_causes(&incomplete), [(name, cause), (parent, cause)]);
+        let (verdict, mut findings) = compare(&incomplete, &incomplete);
+        assert_eq!(verdict, VerdictKind::Mismatch);
+        findings.sort_unstable_by(|(_, a), (_, b)| a.cmp(b));
+        assert_eq!(
+            findings,
+            [
+                (FindingKind::DerivedIndeterminate, name.to_owned()),
+                (FindingKind::DerivedIndeterminate, parent.to_owned()),
+            ]
+        );
+
         let rebound = parse("m", "B", "", &moved, SubstOutcome::Failed);
         let sections = changes(&pre, &rebound);
         assert!(sections.contains(&(name, "attempt")), "{sections:?}");
@@ -86,7 +117,7 @@ fn deduction_attempt_compares_its_typed_step_and_outcome() {
         template<class T> void candidate(T);
         R<int> r;";
     let rules = RuleTable::empty();
-    let attempted = |step, outcome| {
+    let attempted = |step, outcome, unaccounted| {
         inspect(
             SRC,
             &rules,
@@ -119,19 +150,19 @@ fn deduction_attempt_compares_its_typed_step_and_outcome() {
                     &[],
                     &[],
                     SubstAccountCommit {
-                        unaccounted: 0,
+                        unaccounted,
                         delegations: &[edge],
                         failure,
                         ..SubstAccountCommit::default()
                     },
                 )
-                .expect("attempt with a complete delegation and no standalone lookup rows");
+                .expect("attempt with a linked delegation and no standalone lookup rows");
             }),
         )
     };
-    let rejected = attempted(DeductionStep::Deduce, SubstOutcome::Rejected);
-    let failed = attempted(DeductionStep::Deduce, SubstOutcome::Failed);
-    let different_step = attempted(DeductionStep::Post, SubstOutcome::Rejected);
+    let rejected = attempted(DeductionStep::Deduce, SubstOutcome::Rejected, 0);
+    let failed = attempted(DeductionStep::Deduce, SubstOutcome::Failed, 0);
+    let different_step = attempted(DeductionStep::Post, SubstOutcome::Rejected, 0);
     let success = image(SRC, &rules, false);
     for image in [&rejected, &failed, &different_step] {
         assert_eq!(image.count("units.deduction"), 1);
@@ -142,6 +173,20 @@ fn deduction_attempt_compares_its_typed_step_and_outcome() {
     }
     assert_eq!(deduction_changes(&rejected, &failed), 1, "same identity, changed outcome");
     assert_eq!(deduction_changes(&rejected, &different_step), 2, "distinct step identities");
+
+    for outcome in [SubstOutcome::Failed, SubstOutcome::Rejected] {
+        let incomplete = attempted(DeductionStep::Deduce, outcome, 1);
+        let causes = named_causes(&incomplete);
+        let [(name, cause)] = causes.as_slice() else { panic!("{causes:?}") };
+        assert!(name.starts_with("bindings in deduction of "), "{causes:?}");
+        assert_eq!(*cause, Cause::Unaccounted("substitution/outcome"));
+        assert_verdict(
+            &incomplete,
+            &incomplete,
+            VerdictKind::Mismatch,
+            &[(FindingKind::DerivedIndeterminate, name)],
+        );
+    }
 }
 
 fn deduction_changes(pre: &Image, post: &Image) -> usize {
