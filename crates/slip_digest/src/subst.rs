@@ -27,9 +27,10 @@
 //! ```
 //!
 //! The key's account (Kiln §18.14.11) decides whether the rows and the
-//! root are all the match bound: a unit whose key has no account, or a
-//! positive one, is indeterminate (`substitution/unaccounted`; design
-//! 267r2 §2 I-whole). Traces mark `head`, `slots`, `rows`, `edges` and,
+//! root are all the match bound: a unit whose key has a positive one is
+//! indeterminate (`substitution/unaccounted`; design 267r2 §2 I-whole), and
+//! one whose key has none at all is too (`substitution/no-account`,
+//! WP-341). Traces mark `head`, `slots`, `rows`, `edges` and,
 //! for a failed partial match, `attempt` (`Trace::sections`).
 //!
 //! `D` is Kiln's `SubstKey::template`. The discriminator is the key's
@@ -58,8 +59,8 @@ use slip_model::keys::{DISC_TAG, Key, KeyKind, Name, Parent};
 
 use crate::Cause;
 use crate::keys::KeyRes;
-use crate::stream::{Hashed, Stream, UNIT_TAG};
-use crate::units::{Written, WrittenPart, empty_file, merge};
+use crate::stream::{Causes, Hashed, Stream, UNIT_TAG};
+use crate::units::{Written, WrittenPart, empty_file};
 use crate::walk::{FastMap, Walk};
 
 mod attempt;
@@ -86,7 +87,11 @@ pub(crate) const INCOMPLETE: Cause = Cause::Unaccounted("substitution/incomplete
 const UNKEYED: Cause = Cause::Unaccounted("substitution/unkeyed");
 /// A key of a kind this stage does not read (§6.3, stage z).
 pub(crate) const KIND: Cause = Cause::Unaccounted("substitution/kind");
-/// A rejected deduction or a failed match whose account is incomplete (WP-318).
+/// An outcome this reader does not read on the key's kind (WP-318,
+/// WP-341): a failed key of a kind other than `PartialMatch` (whose
+/// failure is not compared as an outcome; `Satisfaction` cannot fail), a
+/// rejected key, and a rejected `Deduction` (a sentinel). Not a statement
+/// about Kiln's account: that is [`UNACCOUNTED`] and [`NO_ACCOUNT`].
 const OUTCOME: Cause = Cause::Unaccounted("substitution/outcome");
 /// A root slot of a tag the walk does not know (Kiln's `RootTag` is
 /// non-exhaustive), or not the tag the kind's slots have.
@@ -109,7 +114,16 @@ const ROW_MISS: Cause = Cause::Unaccounted("substitution/row-miss");
 const ROW_UNRESOLVED: Cause = Cause::Unaccounted("substitution/row-unresolved");
 const FOLDED: Cause = Cause::Unaccounted("substitution/folded");
 const HEAD_OPERAND: Cause = Cause::Unaccounted("substitution/head-operand");
+/// Kiln declares bindings of the match it did not record (§18.14.11): the
+/// key's own account is positive, or a key it delegates to (transitively)
+/// has a positive account or diverged, or one of those delegations is
+/// neither linked to a key nor trivial. Whatever the outcome (WP-341:
+/// before, a failed match's was named [`OUTCOME`]).
 const UNACCOUNTED: Cause = Cause::Unaccounted("substitution/unaccounted");
+/// The key, or a key it delegates to (transitively), has no account at
+/// all (`unaccounted=?`, Kiln's `SUBST_NO_ACCOUNT`): not a count of what
+/// Kiln did not record, so not [`UNACCOUNTED`] (WP-341).
+const NO_ACCOUNT: Cause = Cause::Unaccounted("substitution/no-account");
 const DELEGATION_UNLINKED: Cause = Cause::Unaccounted("substitution/delegation-unlinked");
 /// A keyed row whose entity is a namespace or a namespace alias (design
 /// 267r2 §3 step 10): no dependent lookup names one, so the record is not
@@ -421,7 +435,7 @@ fn sentinel(
                 what: Some(what),
             }),
         })),
-        cold: Written::make_cold(Some(cause), None),
+        cold: Written::make_cold(Causes::of(cause), None),
     }
 }
 
@@ -479,7 +493,7 @@ fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
     let evidence = stream(w, &mut s, id, row_miss);
     crate::own_spelling::write_unit_list(w, &mut s);
     let templated = w.unit.has_templated_stream;
-    let finished = s.finish(UNIT_TAG);
+    let (finished, mut causes) = s.finish_unit(UNIT_TAG);
     w.restore_unit(saved);
     let hashed = w.hashed(finished);
     let unit_key = Key {
@@ -492,9 +506,8 @@ fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
     let key_id = w.key_id(&unit_key);
     // The unit inherits what is wrong with its key (§3.3): `D`'s key, or
     // a key the arguments name.
-    let mut cause = hashed.cause;
     for more in [key_cause, disc.cause].into_iter().flatten() {
-        cause = Some(merge(cause, more));
+        causes.add(more);
     }
     w.subst_counts.units[slot_of(key.kind)] += 1;
     w.subst_counts.rows.add(&evidence.rows);
@@ -545,29 +558,32 @@ fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
                 what: None,
             }),
         })),
-        cold: Written::make_cold(cause, None),
+        cold: Written::make_cold(causes, None),
     }
 }
 
 /// Writes the stream in the fresh unit state prepared by the caller.
 fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> Evidence {
     let key = *w.ast.written_refs.subst_key(id);
-    let account = key.unaccounted();
+    let account = Account::of(w.ast, id);
     let mut evidence = Evidence {
-        unaccounted: account != Some(0) || !delegated_accounts_are_complete(w.ast, id),
-        unaccounted_none: account.is_none(),
+        unaccounted: account.incomplete(),
+        unaccounted_none: account.own.is_none(),
         ..Evidence::default()
     };
     let failed = key.outcome == SubstOutcome::Failed;
     let failed_attempt = failed && key.kind == SubstKind::PartialMatch;
     let diverged = w.ast.written_refs.subst_diverged(id);
     // An incomplete failed match cannot be compared as an outcome. Name
-    // that condition before a row miss while retaining explicit divergence.
+    // that condition first, before a row miss, while retaining explicit
+    // divergence: the unit's first cause. The others follow at the end.
     if failed {
         if diverged {
             s.indeterminate(attempt::DIVERGED);
-        } else if !failed_attempt || evidence.unaccounted {
+        } else if !failed_attempt {
             s.indeterminate(OUTCOME);
+        } else {
+            account.write(s);
         }
     }
     if row_miss {
@@ -623,13 +639,53 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
     write_edges(w, s, id, &mut evidence.edges);
     // The key's account (Kiln §18.14.11) is local to its own rows and slots.
     // A linked delegation may still have unaccounted bindings.
-    evidence.account_disagree = account == Some(0) && evidence.edges[2].iter().any(|&n| n != 0);
+    evidence.account_disagree = account.own == Some(0) && evidence.edges[2].iter().any(|&n| n != 0);
     if failed_attempt {
         attempt::write(w, s, id);
-    } else if !failed && evidence.unaccounted {
-        s.indeterminate(UNACCOUNTED);
     }
+    // Every fact its own cause (WP-341): the outcome and the account even
+    // where a cause named first above stood for them.
+    if failed && !failed_attempt {
+        s.indeterminate(OUTCOME);
+    }
+    account.write(s);
     evidence
+}
+
+/// The account of a key's match (Kiln §18.14.11), its own and its
+/// delegations' (WP-341).
+struct Account {
+    /// The key's own `SubstKey::unaccounted`.
+    own: Option<u16>,
+    /// A key it delegates to, transitively, has no account.
+    delegated_none: bool,
+    /// A key it delegates to, transitively, has a positive account or
+    /// diverged, or a delegation is neither linked nor trivial.
+    delegated_positive: bool,
+}
+
+impl Account {
+    fn of(ast: &Ast, id: SubstKeyId) -> Account {
+        let (delegated_none, delegated_positive) = delegated_accounts(ast, id);
+        Account { own: ast.written_refs.subst_key(id).unaccounted(), delegated_none, delegated_positive }
+    }
+
+    /// Whether the rows and the root may not be all the match bound
+    /// (design 267r2 §2 I-whole).
+    fn incomplete(&self) -> bool {
+        self.own != Some(0) || self.delegated_none || self.delegated_positive
+    }
+
+    /// The causes of an incomplete account: [`NO_ACCOUNT`] for an absent
+    /// one, [`UNACCOUNTED`] for a positive one.
+    fn write(&self, s: &mut Stream) {
+        if self.own.is_none() || self.delegated_none {
+            s.indeterminate(NO_ACCOUNT);
+        }
+        if self.own.is_some_and(|n| n > 0) || self.delegated_positive {
+            s.indeterminate(UNACCOUNTED);
+        }
+    }
 }
 
 /// Read each root by its tag, including the partial's template-head type slots.
@@ -703,7 +759,7 @@ fn write_edges(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Ed
         } else if tag == 3 {
             one.indeterminate(DELEGATION_UNLINKED);
         }
-        s.absorb(one.cause());
+        s.absorb_stream(&one);
         encoded.push((one.as_bytes().to_vec(), tag, edge.kind));
     }
     encoded.sort_unstable_by(|a, b| a.0.cmp(&b.0));
@@ -715,11 +771,14 @@ fn write_edges(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Ed
     }
 }
 
-/// Follow the recorded delegation keys, including links from those keys.
-fn delegated_accounts_are_complete(ast: &Ast, root: SubstKeyId) -> bool {
+/// Follow the recorded delegation keys, including links from those keys:
+/// whether one has no account, and whether one has a positive account,
+/// diverged or is neither linked nor trivial ([`Account`]).
+fn delegated_accounts(ast: &Ast, root: SubstKeyId) -> (bool, bool) {
     let refs = &ast.written_refs;
+    let (mut none, mut positive) = (false, false);
     if refs.subst_delegations(root).is_empty() {
-        return true;
+        return (none, positive);
     }
     let mut visited = HashSet::from([root]);
     let mut pending = vec![root];
@@ -727,19 +786,20 @@ fn delegated_accounts_are_complete(ast: &Ast, root: SubstKeyId) -> bool {
         for &edge in refs.subst_delegations(id) {
             if let Some(target) = refs.subst_delegation_key(edge) {
                 if visited.insert(target) {
-                    if refs.subst_key(target).unaccounted() != Some(0)
-                        || refs.subst_diverged(target)
-                    {
-                        return false;
+                    match refs.subst_key(target).unaccounted() {
+                        None => none = true,
+                        Some(0) => {}
+                        Some(_) => positive = true,
                     }
+                    positive |= refs.subst_diverged(target);
                     pending.push(target);
                 }
             } else if !refs.is_delegation_trivial(ast, edge) {
-                return false;
+                positive = true;
             }
         }
     }
-    true
+    (none, positive)
 }
 
 /// The match substitutes these types without returning their expression

@@ -1030,7 +1030,7 @@ fn content_side_channels_do_not_depend_on_the_deep_depth() {
                 assert_eq!(at_0.cause, Some(TOO_DEEP), "never clean");
                 (
                     at_0,
-                    w.content_operands.get(&sa).copied(),
+                    w.content_operands.get(&sa).cloned(),
                     w.content_emits.get(&sa).cloned(),
                     w.content_templated.contains(&sa),
                 )
@@ -1156,7 +1156,7 @@ fn content_operands_are_kept_from_depth_0_only() {
                         w.depth = 0;
                         w.max_depth = 0;
                     }
-                    (last, w.content_operands.get(&sa).copied())
+                    (last, w.content_operands.get(&sa).cloned())
                 };
                 let cold = seen(&[0]);
                 assert!(cold.1.is_some(), "m={m}: the depth-0 computation keeps its operands");

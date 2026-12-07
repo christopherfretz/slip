@@ -109,7 +109,7 @@ impl Walk<'_> {
         let stream_templated = self.unit.has_templated_stream;
         // The unit's stream ends before its operand unit's begins (an
         // armed stream module records one stream at a time, `trace.rs`).
-        let h = s.finish(UNIT_TAG);
+        let (h, causes) = s.finish_unit(UNIT_TAG);
         // Its operand unit (`operands.rs`), read when the unit is written.
         let operands = crate::operands::finish(self);
         // The operand unit, the emits and the templated mark are kept only
@@ -145,6 +145,9 @@ impl Walk<'_> {
         }
         if kept && !emits.is_empty() {
             self.content_emits.insert(e, emits);
+        }
+        if kept && causes.as_slice().len() > 1 {
+            self.content_causes.insert(e, (h.digest, causes));
         }
         if kept && stream_templated {
             self.content_templated.insert(e);

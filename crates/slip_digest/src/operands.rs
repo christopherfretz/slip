@@ -75,8 +75,8 @@ use slip_model::digests::GroupClass;
 use slip_model::keys::{Key, KeyKind, Name, Parent};
 
 use crate::Cause;
-use crate::stream::{Hashed, Stream, UNIT_TAG};
-use crate::units::{Written, WrittenPart, empty_file, merge};
+use crate::stream::{Causes, Hashed, Stream, UNIT_TAG};
+use crate::units::{Written, WrittenPart, empty_file};
 use crate::walk::Walk;
 use ledger::{Claim, FastMap, Range, Trigger};
 
@@ -2056,7 +2056,7 @@ fn write_name_entry(w: &mut Walk<'_>, gs: &mut Stream, scratch: &mut Stream, op:
             if scratch.cause() == Some(Cause::UndeclaredLocal) {
                 gs.uv(u64::from(NAME)).indeterminate(UNWALKED_LOCAL);
             } else {
-                gs.uv(u64::from(NAME)).raw(scratch.as_bytes()).absorb(scratch.cause());
+                gs.uv(u64::from(NAME)).raw(scratch.as_bytes()).absorb_stream(&scratch);
             }
             if counting(w) {
                 w.op_counts.sites[usize::from(NAME)] += 1;
@@ -2080,7 +2080,7 @@ fn write_name_entry(w: &mut Walk<'_>, gs: &mut Stream, scratch: &mut Stream, op:
         Op::Expr(..) | Op::Alias(_) => {
             let (es, written, _) = entry(w, op);
             if written {
-                gs.raw(es.as_bytes()).absorb(es.cause());
+                gs.raw(es.as_bytes()).absorb_stream(&es);
             }
             written
         }
@@ -2091,7 +2091,7 @@ fn write_name_entry(w: &mut Walk<'_>, gs: &mut Stream, scratch: &mut Stream, op:
 /// finished and whose state is still live: writes its groups (the module
 /// documentation) and returns its hashed stream, or `None` when no
 /// operand is written.
-pub(crate) fn finish(w: &mut Walk<'_>) -> Option<Hashed> {
+pub(crate) fn finish(w: &mut Walk<'_>) -> Option<(Hashed, Causes)> {
     if !w.unit.operands.on {
         return None;
     }
@@ -2132,12 +2132,12 @@ pub(crate) fn finish(w: &mut Walk<'_>) -> Option<Hashed> {
                 }
                 if written {
                     count += 1;
-                    gs.raw(es.as_bytes()).absorb(es.cause());
+                    gs.raw(es.as_bytes()).absorb_stream(&es);
                 }
             }
             if count > 0 {
                 s.count(count);
-                s.raw(gs.as_bytes()).absorb(gs.cause());
+                s.raw(gs.as_bytes()).absorb_stream(&gs);
                 total += count;
             }
         };
@@ -2181,15 +2181,15 @@ pub(crate) fn finish(w: &mut Walk<'_>) -> Option<Hashed> {
             for (ahead, loc) in at {
                 s.mark_name(ahead, loc);
             }
-            s.raw(gs.as_bytes()).absorb(gs.cause());
+            s.raw(gs.as_bytes()).absorb_stream(&gs);
             total += count;
         }
     }
     w.unit.operands.on = false;
     let h = if total > 0 {
         crate::own_spelling::write_unit_list(w, &mut s);
-        let h = s.finish(UNIT_TAG);
-        Some(w.hashed(h))
+        let (h, causes) = s.finish_unit(UNIT_TAG);
+        Some((w.hashed(h), causes))
     } else {
         None
     };
@@ -2759,7 +2759,7 @@ pub(crate) fn order_names(w: &mut Walk<'_>) {
             marks.push((ahead, w.ast.written_refs.name_lo(r)));
             site9_reached(w, r, None);
         }
-        stream.raw(es.as_bytes()).absorb(es.cause());
+        stream.raw(es.as_bytes()).absorb_stream(&es);
     }
     w.unit = saved;
     w.order_names = Some(Names { count: marks.len(), stream, marks });
@@ -2907,7 +2907,7 @@ fn entry(w: &mut Walk<'_>, op: Op) -> (Stream, bool, Vec<Op>) {
                     es.indeterminate(UNWALKED_LOCAL);
                 }
             } else {
-                es.raw(ns.as_bytes()).absorb(ns.cause());
+                es.raw(ns.as_bytes()).absorb_stream(&ns);
             }
             NAME
         }
@@ -3006,18 +3006,23 @@ pub(crate) fn write_inline(w: &mut Walk<'_>, ops: Vec<Op>, s: &mut Stream) {
         }
         if written {
             count += 1;
-            gs.raw(es.as_bytes()).absorb(es.cause());
+            gs.raw(es.as_bytes()).absorb_stream(&es);
         }
     }
     s.count(count);
-    s.raw(gs.as_bytes()).absorb(gs.cause());
+    s.raw(gs.as_bytes()).absorb_stream(&gs);
 }
 
 /// The operand unit of `parent` (a unit of entity `e`, written), whose
 /// stream is `h`: key `operands` / `Parent::Unit(parent.key)` /
 /// `operands`, no discriminator; derived, in the derived group of the
 /// parent's file (none for a namespace's); the parent's cause.
-pub(crate) fn unit(w: &mut Walk<'_>, e: DeclId, parent: &Written, h: Hashed) -> Written {
+pub(crate) fn unit(
+    w: &mut Walk<'_>,
+    e: DeclId,
+    parent: &Written,
+    h: (Hashed, Causes),
+) -> Written {
     unit_of(w, Some(e), parent, h)
 }
 
@@ -3049,9 +3054,9 @@ pub(crate) fn order(w: &mut Walk<'_>, parent: &Written) -> Option<Written> {
     if order_stream(w, &mut s, not_recorded, &order_gaps, names, unclaimed) == 0 {
         return None;
     }
-    let h = s.finish(UNIT_TAG);
+    let (h, causes) = s.finish_unit(UNIT_TAG);
     let h = w.hashed(h);
-    Some(unit_of(w, None, parent, h))
+    Some(unit_of(w, None, parent, (h, causes)))
 }
 
 /// The second writing of `<order>`'s operand unit (the trace, §6.1): its
@@ -3082,13 +3087,13 @@ fn order_stream(
     if not_recorded {
         let (es, _, _) = entry(w, Op::Unkept(NOT_RECORDED));
         s.count(1);
-        s.raw(es.as_bytes()).absorb(es.cause());
+        s.raw(es.as_bytes()).absorb_stream(&es);
         total += 1;
     }
     for &cause in order_gaps {
         let (es, _, _) = entry(w, Op::Unkept(cause));
         s.count(1);
-        s.raw(es.as_bytes()).absorb(es.cause());
+        s.raw(es.as_bytes()).absorb_stream(&es);
         total += 1;
     }
     if let Some(n) = names
@@ -3104,13 +3109,18 @@ fn order_stream(
     if unclaimed > 0 {
         let (es, _, _) = entry(w, Op::Unkept(UNCLAIMED));
         s.count(1);
-        s.raw(es.as_bytes()).absorb(es.cause());
+        s.raw(es.as_bytes()).absorb_stream(&es);
         total += 1;
     }
     total
 }
 
-fn unit_of(w: &mut Walk<'_>, e: Option<DeclId>, parent: &Written, h: Hashed) -> Written {
+fn unit_of(
+    w: &mut Walk<'_>,
+    e: Option<DeclId>,
+    parent: &Written,
+    (h, own): (Hashed, Causes),
+) -> Written {
     let key = Key {
         kind: KeyKind::Operands,
         parent: Parent::Unit(parent.key),
@@ -3130,11 +3140,10 @@ fn unit_of(w: &mut Walk<'_>, e: Option<DeclId>, parent: &Written, h: Hashed) -> 
             }
         }
     };
-    // The parent's cause first: an operand unit inherits it.
-    let cause = match (parent.cause(), h.cause) {
-        (Some(p), Some(own)) => Some(merge(Some(p), own)),
-        (p, own) => p.or(own),
-    };
+    // The parent's causes first: an operand unit inherits them.
+    let mut causes = Causes::default();
+    causes.extend(parent.causes());
+    causes.extend(own.as_slice());
     Written {
         entity: e,
         read: parent.read,
@@ -3155,7 +3164,7 @@ fn unit_of(w: &mut Walk<'_>, e: Option<DeclId>, parent: &Written, h: Hashed) -> 
             default_argument: parent.default_argument(),
             substitution: None,
         })),
-        cold: Written::make_cold(cause, None),
+        cold: Written::make_cold(causes, None),
     }
 }
 
@@ -3171,22 +3180,19 @@ fn unit_of(w: &mut Walk<'_>, e: Option<DeclId>, parent: &Written, h: Hashed) -> 
 pub(crate) fn inherit_causes(written: &mut [Written]) {
     // By key: every non-operand unit that actually has a cause gives it
     // (a key two entities share is a collision of both).
-    let mut causes: FastMap<Digest, Cause> = FastMap::default();
+    // Every cause of each (WP-341), first causes first.
+    let mut causes: FastMap<Digest, Causes> = FastMap::default();
     for p in written.iter().filter(|p| p.operands.is_none()) {
-        if let Some(pc) = p.cause() {
-            causes.entry(p.key).and_modify(|c| *c = merge(Some(*c), pc)).or_insert(pc);
+        if !p.causes().is_empty() {
+            causes.entry(p.key).or_default().extend(p.causes());
         }
     }
     if causes.is_empty() {
         return;
     }
     for u in written.iter_mut().filter(|u| u.operands.is_some()) {
-        if let Some(&c) = u.owner().and_then(|k| causes.get(&k)) {
-            let next = match u.cause() {
-                Some(own) => merge(Some(c), own),
-                None => c,
-            };
-            u.set_cause(Some(next));
+        if let Some(c) = u.owner().and_then(|k| causes.get(&k)) {
+            u.put_causes_first(c.as_slice());
         }
     }
 }
@@ -3248,7 +3254,7 @@ mod tests {
                     substitution: None,
                 })
             }),
-            cold: Written::make_cold(cause, None),
+            cold: Written::make_cold(cause.map(Causes::of).unwrap_or_default(), None),
         }
     }
 
@@ -3274,7 +3280,9 @@ mod tests {
         inherit_causes(&mut units);
         assert_eq!(units[1].cause(), Some(taint), "the parent's cause is inherited");
         assert_eq!(units[3].cause(), Some(Cause::Unaccounted("x")), "no parent cause: its own");
-        assert_eq!(units[4].cause(), Some(merge(Some(taint), Cause::Unaccounted("own"))));
+        assert_eq!(units[4].cause(), Some(crate::units::merge(Some(taint), Cause::Unaccounted("own"))));
+        // Its own cause is kept after the parent's (WP-341).
+        assert_eq!(units[4].causes(), [taint, Cause::Unaccounted("own")]);
         assert_eq!(units[0].cause(), Some(taint), "a parent is left as it is");
     }
 

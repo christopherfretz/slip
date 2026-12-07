@@ -52,8 +52,8 @@ pub struct Side {
     units: Vec<UnitAt>,
     /// Sorted by `(key, digest)`, as `trace` gives them.
     traces: Vec<Trace>,
-    /// The cause of each indeterminate wanted key as the walk prints it,
-    /// sorted by key.
+    /// The causes of each indeterminate wanted key as the walk prints
+    /// them, first cause first, joined by `; ` (WP-341), sorted by key.
     causes: Vec<(Digest, String)>,
     /// Informational notes per wanted key from `Output::namespace_openings`
     /// (WP-143 F3) and `Output::namespace_parts` (WP-141), sorted by key.
@@ -110,7 +110,7 @@ impl Side {
             .map(|i| &self.traces[i])
     }
 
-    /// The cause of the indeterminate key `key`, as the walk prints it.
+    /// The causes of the indeterminate key `key`, as the walk prints them.
     fn cause(&self, key: &Digest) -> &str {
         self.causes.binary_search_by(|(k, _)| k.cmp(key)).map_or("", |i| self.causes[i].1.as_str())
     }
@@ -193,23 +193,21 @@ pub fn take(
         output.names.into_iter().filter(|(k, _)| shown.binary_search(k).is_ok()).collect();
     names.sort();
     let skipped_group_opener = output.skipped_group_opener.clone();
+    let shown = |c: &slip_digest::Cause| match (c, &skipped_group_opener) {
+        (
+            slip_digest::Cause::Unsupported(
+                "ownership/skipped-group-in-tainted-file"
+                | "ownership/skipped-group-reads-owned-macro",
+            ),
+            Some((file, line, _)),
+        ) => format!("{c} ({}:{line})", String::from_utf8_lossy(file)),
+        _ => c.to_string(),
+    };
     let causes = output
-        .causes
+        .all_causes
         .iter()
         .filter(|(k, _)| wanted(k))
-        .map(|(k, c)| {
-            let text = match (c, &skipped_group_opener) {
-                (
-                    slip_digest::Cause::Unsupported(
-                        "ownership/skipped-group-in-tainted-file"
-                        | "ownership/skipped-group-reads-owned-macro",
-                    ),
-                    Some((file, line, _)),
-                ) => format!("{c} ({}:{line})", String::from_utf8_lossy(file)),
-                _ => c.to_string(),
-            };
-            (*k, text)
-        })
+        .map(|(k, every)| (*k, every.iter().map(shown).collect::<Vec<_>>().join("; ")))
         .collect();
     // WP-143 SF3 & WP-141 F6: carry `Output::namespace_openings` and
     // `Output::namespace_parts` notes into `Where.post.what` for wanted keys.
@@ -339,7 +337,7 @@ fn place(f: &Finding, key: &Digest, pre: Option<&Side>, post: &Side) -> Option<W
                 }
                 let mut site = first_of_least(s, key, |u| u.indeterminate)?;
                 let cause = s.cause(key);
-                cause.clone_into(&mut site.what);
+                cut(cause).clone_into(&mut site.what);
                 if site.file.is_empty()
                     && (cause.starts_with("unsupported ownership/skipped-group-in-tainted-file")
                         || cause

@@ -1248,7 +1248,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         for &d in ds {
             let mut one = Stream::new();
             self.write_tree_ref(&mut one, d);
-            s.absorb(one.cause());
+            s.absorb_stream(&one);
             encoded.push(one.as_bytes().to_vec());
         }
         encoded.sort();
