@@ -504,7 +504,7 @@ no other row takes it. Which key kind each `DeclKind` has is in §5.2.
 | 13 | `property` | `uv`: a resolved property (§11.1) |
 | 14 | `order` | |
 | 15 | `parameter` | `uv`: the parameter's index (a default argument unit) |
-| 16 | `substitution` | `uv`: the key's kind `k` (1 `PartialMatch`; 2 `Satisfaction`; 3 `DefaultArg`; 4 `Alias`; 7 a sentinel, digest §2.5) |
+| 16 | `substitution` | `uv`: the key's kind `k` (1 `PartialMatch`; 2 `Satisfaction`; 3 `DefaultArg`; 4 `Alias`; 5 `Deduction`; 7 a sentinel, digest §2.5) |
 | 17 | `operands` | nothing (an operand unit, §11.11) |
 
 A class's constructors and destructor are named `constructor` and
@@ -524,7 +524,7 @@ parent key and nothing else.
 | `partial_specialisation` | the template head, then the argument pattern (`enum ArgView*`) |
 | `using_declaration` | the key of the scope its qualifier names; for a dependent one, the qualifier by structure (`enum Nns`) |
 | `using_shadow` | the key of the entity the name stands for |
-| `substitution` | the key's canonical arguments (`enum ArgView*`), as a `specialisation`'s, preceded by the zero-based parameter position (`uv`) for `DefaultArg`; for a sentinel, the cause's word (`bytes`) then the path of the file, the module, or the kind it stands for (digest §2.5) |
+| `substitution` | the key's canonical arguments (`enum ArgView*`), as a `specialisation`'s, preceded by the zero-based parameter position (`uv`) for `DefaultArg` or the encoded `DeductionExtra` (`uv`) for `Deduction`; for a sentinel, the cause's word (`bytes`) then the path of the file, the module, or the kind it stands for (digest §2.5) |
 | every content-keyed kind, `template_param_object` | the unit's own stream |
 | every other kind | absent |
 

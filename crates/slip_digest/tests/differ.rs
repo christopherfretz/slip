@@ -23,11 +23,11 @@ fn differ() {
     outcome.finish();
 }
 
-/// Kiln WP-4670 PR4 records both discarded deductions as keys. Until
-/// Slip can read their entry identities, both sides fail closed for the
-/// same unread kind, with no other declared, derived, or name findings.
+/// Kiln WP-4670 PR4 records the discarded deduction on both sides. Under
+/// the relocation rule that is one aligned attempt, with no other declared,
+/// derived or name findings. WP-4742 supplies its missing entry coordinate.
 #[test]
-fn wp314_relocated_failed_substitution_has_the_same_unread_deduction_kind() {
+fn wp314_relocated_failed_substitution_retains_the_same_deduction_attempt() {
     let dir = common::manifest().join("tests/differ/wp314-subst-failed-relocated");
     let expect = common::expect(&dir).unwrap();
     let before = common::digest_side(&dir, common::Side::A).unwrap();

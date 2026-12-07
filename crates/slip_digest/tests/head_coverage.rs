@@ -287,20 +287,15 @@ fn alias_ctad_rejected_by_rows_since_kiln_wp4189() {
 /// beside the Alias and `DefaultArg` keys.
 #[test]
 fn alias_ctad_sites_rejected_by_rows_since_kiln_wp4189() {
-    const FAILED_DEFAULT: &str = "bindings in default argument 2 of GA3 for <G3<n::S>>";
     for c in ALIAS_CTAD_SITES.iter().filter(|c| c.name != UNINSTANTIATED) {
         if c.name == "g1_nttp" {
-            // WP-4670 PR3 records the failed default in addition to the
-            // successful GA3<n::S> default and its alias.
+            // WP-332 compares the same complete WP-4670 PR3 attempt on
+            // both sides. The successful default still changes.
             pin_keyed_case(
                 c,
                 (1, 0),
-                &[
-                    (DerivedChanged, ORDER_OPERANDS),
-                    (DerivedChanged, GA3_DEFAULT),
-                    (DerivedIndeterminate, FAILED_DEFAULT),
-                ],
-                &[(FAILED_DEFAULT, Cause::Unaccounted("substitution/outcome"))],
+                &[(DerivedChanged, ORDER_OPERANDS), (DerivedChanged, GA3_DEFAULT)],
+                &[],
                 &[DEFAULT_ROW, DEFAULT_ROW, ALIAS_EMPTY],
             );
             continue;

@@ -2,6 +2,5 @@ added Trait<long>::type
 changed Trait<long>
 changed u()
 derived-added R::R<long>(long, int *)
-# Kiln WP-4670 PR4 keys the discarded deduction. Slip refuses the unread key.
-indeterminate-a <substitution kind deduction> (unaccounted substitution/kind)
-derived-removed <substitution kind deduction>
+# Kiln WP-4670 PR4 records the deduction. Its entry coordinate waits on WP-4742.
+indeterminate-a bindings in deduction of template <class> R::R(type-parameter-0-0, typename Trait<type-parameter-0-0>::type *)<long> (unaccounted substitution/attempt-entry)

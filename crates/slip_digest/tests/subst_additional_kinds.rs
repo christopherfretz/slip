@@ -18,6 +18,9 @@ use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::verdict::{FindingKind, VerdictKind};
 use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
+#[path = "subst_additional_kinds/failed_attempts.rs"]
+mod failed_attempts;
+
 const HEAD: &str = "struct Base { struct X { int m; }; struct Y { int m; }; };\n\
     namespace NS { struct S : Base { struct MEMBER { int m; }; }; }\n";
 
@@ -191,10 +194,18 @@ fn traced(input: &Input<'_>, opts: &Options<'_>, o: &Output) -> BTreeMap<Digest,
         .traces
         .iter()
         .map(|t| {
-            assert_eq!(
-                t.sections.iter().map(|&(label, _)| label).collect::<Vec<_>>(),
-                ["head", "slots", "rows", "edges"]
-            );
+            let expected = if o
+                .digests
+                .groups
+                .iter()
+                .flat_map(|g| g.units.iter().flatten())
+                .any(|u| u.key == t.key && u.is_substitution_attempt())
+            {
+                &["head", "slots", "rows", "edges", "attempt"][..]
+            } else {
+                &["head", "slots", "rows", "edges"][..]
+            };
+            assert_eq!(t.sections.iter().map(|&(label, _)| label).collect::<Vec<_>>(), expected);
             let sections = t
                 .sections
                 .iter()
@@ -756,8 +767,8 @@ fn each_unkeyed_mark_refuses_even_on_identical_images() {
     }
 }
 
-/// A zero account is insufficient for these new outcomes at this reader
-/// stage. Each injected record has a distinct, real template owner.
+/// Nonzero attempt accounts refuse for every readable kind. Each injected
+/// record has a distinct, real template owner.
 #[test]
 fn wp313_new_variants_fail_closed() {
     const SRC: &str = "template<int N> struct Box {};
@@ -782,7 +793,7 @@ fn wp313_new_variants_fail_closed() {
             SubstOutcome::Rejected,
             DeclKind::FunctionTemplate,
             "candidate",
-            "<substitution outcome deduction>",
+            "bindings in deduction of ",
             Cause::Unaccounted("substitution/outcome"),
         ),
     ] {
@@ -800,19 +811,19 @@ fn wp313_new_variants_fail_closed() {
                     })
                     .expect("injection target");
                 let refs = &mut ast.written_refs;
-                let (id, key) = refs.subst_keys().next().expect("complete R key");
+                let (_, key) = refs.subst_keys().next().expect("complete R key");
                 let args = key.args;
                 let mut account =
-                    SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() };
-                let (extra, roots) = if kind == SubstKind::Alias {
+                    SubstAccountCommit { unaccounted: 1, ..SubstAccountCommit::default() };
+                let extra = if kind == SubstKind::Alias {
                     account.failure = Some(SubstFail {
                         entry: None,
                         child: SubstFail::NO_CHILD,
                         reason: FailReason::MISMATCH,
                     });
-                    (0, refs.subst_root(id).to_vec())
+                    0
                 } else {
-                    (DeductionExtra::new(DeductionStep::Post, 0, 0).encode(), Vec::new())
+                    DeductionExtra::new(DeductionStep::Post, 0, 0).encode()
                 };
                 refs.commit_subst_with_account(
                     kind,
@@ -821,7 +832,7 @@ fn wp313_new_variants_fail_closed() {
                     args,
                     extra,
                     &[],
-                    &roots,
+                    &[],
                     account,
                 )
                 .expect("new record");
@@ -832,19 +843,22 @@ fn wp313_new_variants_fail_closed() {
             injected
                 .facts
                 .iter()
-                .any(|f| { f.kind == kind && f.outcome == outcome && f.account == Some(0) })
+                .any(|f| { f.kind == kind && f.outcome == outcome && f.account == Some(1) })
         );
-        assert_eq!(named_causes(&injected), [(unit, cause)]);
+        let causes = named_causes(&injected);
+        let [(name, actual)] = causes.as_slice() else { panic!("{causes:?}") };
+        assert!(name.starts_with(unit), "{causes:?}");
+        assert_eq!(*actual, cause);
         assert_verdict(
             &injected,
             &injected,
             VerdictKind::Mismatch,
-            &[(FindingKind::DerivedIndeterminate, unit)],
+            &[(FindingKind::DerivedIndeterminate, name)],
         );
         if kind == SubstKind::Deduction {
             assert_eq!(injected.count("keys.deduction"), 1);
-            assert_eq!(injected.count("unread.deduction"), 1);
-            assert_eq!(injected.count("units.deduction"), 0);
+            assert_eq!(injected.count("unread.deduction"), 0);
+            assert_eq!(injected.count("units.deduction"), 1);
         }
     }
 }
@@ -1258,9 +1272,24 @@ fn default_trait_value_accounts_for_the_inherited_initializer() {
             ]
         );
         assert_eq!(draft.count("unkeyed.default_arg"), 0);
-        assert!(named_causes(draft).is_empty());
+        assert!(named_causes(draft).is_empty(), "{:?}", named_causes(draft));
     }
     assert_verdict(&pre, &post, VerdictKind::Verified, &[]);
+    let rebound = inherited.replace(
+        "template<class T> struct IsConst<const T> : Constant<true> {};",
+        "struct Alternative { static constexpr bool value = true; };
+        template<class T> struct IsConst<const T> : Alternative {};",
+    );
+    let wrong = image(&format!("namespace m {{ {rebound} }}"), &moved, false);
+    let (verdict, findings) = compare(&pre, &wrong);
+    assert_eq!(verdict, VerdictKind::Mismatch, "{findings:?}");
+    assert!(
+        findings.contains(&(
+            FindingKind::DerivedChanged,
+            "bindings in default argument 2 of n::Qualifier for <const int>".to_owned(),
+        )),
+        "{findings:?}"
+    );
 
     let literal = BODY.replace("DEFAULT", "true");
     let pre = image(&format!("namespace n {{ {literal} }}"), &RuleTable::empty(), false);

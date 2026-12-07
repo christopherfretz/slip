@@ -3,6 +3,5 @@ changed <order>
 changed Trait<int>
 changed u(C)
 derived-added C::operator int<int>() const
-# Kiln WP-4670 PR4 keys the discarded deduction. Slip refuses the unread key.
-indeterminate-a <substitution kind deduction> (unaccounted substitution/kind)
-derived-removed <substitution kind deduction>
+# Kiln WP-4670 PR4 records the deduction. Its entry coordinate waits on WP-4742.
+indeterminate-a bindings in deduction of template <class> C::operator type-parameter-0-0() const<int> (unaccounted substitution/attempt-entry)

@@ -993,14 +993,18 @@ asks for the written-reference table; a key adds no `specs()` row
 **The unit.** One derived unit per committed key, including keys with no
 rows. Its kind is `substitution`, its parent is the unit of Kiln's
 `SubstKey::template` (`D`), and its name is `substitution(k)` for Kiln's
-kind number: 1 PartialMatch, 2 Satisfaction, 3 DefaultArg, 4 Alias.
+kind number: 1 PartialMatch, 2 Satisfaction, 3 DefaultArg, 4 Alias,
+5 Deduction.
 The discriminator writes the key's canonical arguments as a
 specialisation's (`digest-kinds.md` §3.3). A DefaultArg discriminator
 first writes the zero-based parameter position from Kiln's parameter
-record. Its arguments are the prior arguments. Its file is `D`'s. It
+record. Its arguments are the prior arguments. A Deduction discriminator
+first writes `SubstKey::deduction()`'s encoded step, explicit count and
+parameter index. Its arguments are those known at that step. The unit's
+file is `D`'s. It
 inherits `D`'s key cause and the discriminator's cause, and goes with
 its owner when keys collide (`units::mark_part_collisions`). A report
-names the partial match, satisfaction check, default argument or alias
+names the partial match, satisfaction check, default argument, alias or deduction
 with its arguments, and numbers default parameters from one.
 
 **The stream walks the key's root, rows and delegations.** Kiln keeps
@@ -1015,7 +1019,7 @@ conversion, an implicit step. The unit reads each for what it holds (design
 ```text
 stream := k: uv, form: uv 5, outcome: uv, [deduced: list<ArgView> for k=1],
           slots: list<Slot>, rows: list<Row>, edges: list<Edge>,
-          attempt when k=1 and outcome is Failed
+          attempt when outcome is Failed or Rejected
 Slot   := 0 not reached | 1 failed | 2 list<Root>
 Root   := 1 expression: the expression as a child (§6), operands
         | 2 type: the type's digest, operands
@@ -1038,7 +1042,7 @@ Edge   := 1, kind: uv, ref (target template), target discriminator digest
 
 A trace of the unit (`spec/verify.md` §6.1, `Trace::sections`) cuts its
 stream at `head` (`k`, `form`, `outcome`, `deduced`), `slots`, `rows`
-and `edges`. It also marks `attempt` for a failed partial match. The sections
+and `edges`. It also marks `attempt` for a failed or rejected substitution. The sections
 are trace only, not hashed; tests use them to say which section carries
 a difference (design 267r2 §3 step 6).
 
@@ -1069,22 +1073,27 @@ own written coordinates (`n8_alias_underlying`).
 unit of `D` indeterminate (`substitution/row-miss`), in addition to §2.3's
 handling of the miss. A row with no entity that is neither built-in nor
 still dependent is `substitution/row-unresolved`, except for the row at a
-failed match's recorded failure point.
+failed attempt's recorded failure point.
 
-**Failed matches.** A committed `Failed` key has the same identity as a
-completed match on the same canonical arguments. Its stream records its
-distinct outcome and the failure point (`subst_fail`), not-reached entries
-and after-failure suffix, delegation identities and linked outcomes, and
+**Failed and rejected attempts.** A committed `Failed` key's identity
+is independent of outcome. PartialMatch, Alias, DefaultArg and Deduction
+can have this outcome. Deduction can also be `Rejected`, after reaching
+substituted evidence before rejection. The stream records the outcome,
+the failure point for `Failed` (`subst_fail`), not-reached entries and
+after-failure suffix, delegation identities and linked outcomes, and
 each reached row's lookup method, found declaration, naming class,
 using-directive, ADL set and routes (Kiln §18.14.12). References and child
 arguments use mapped entity keys. Region entries use the ordinal, kind
 and parameter position from `subst_region`. An entry outside the region
 refuses with `substitution/attempt-entry`. A missing failure point or a
 failed-child index without a linked key refuses with `substitution/failure`.
-`subst_diverged` refuses with `substitution/diverged`. The key and its
+`Rejected` has no failure point. `subst_diverged` refuses with
+`substitution/diverged`. The key and its
 linked delegations still require a complete account, and `SpecMiss`
-continues to refuse. Flag bit 3 marks the attempt for §4 step 3 of
-`spec/verify.md`.
+continues to refuse. A Deduction row, skipped entry or failure entry with
+no coordinate in Kiln's `subst_region` still refuses with
+`substitution/attempt-entry`. Flag bit 3 marks the attempt for §4 step 3
+of `spec/verify.md`.
 
 **What a root is read for.** Its result, slot by slot (canonical types and
 values), and its expressions: every `decltype` and `typeof` operand,
@@ -1110,7 +1119,8 @@ type and at a deduced type), so the written arguments of an alias
 specialisation in a slot (`void_t<typename T::X>`) are read: the
 binding of `T::X` is in the unit even though the slot's canonical type
 is `void`. A Type or Expr slot holds one root. An alias has one Type
-slot. A default has one Args slot with its converted argument. A
+slot. A default has one Args slot with its converted argument. A failed
+alias or default and every deduction attempt have an empty root. A
 satisfaction check has the ordered expression slots of the atom checks,
 including failed substitutions and short-circuited atoms. Its answer
 (`Substituted` or `Unsatisfied`) belongs in the stream.
@@ -1126,12 +1136,10 @@ key and on every key reached through recorded delegations (Kiln
 `SubstKey::unaccounted()`, §18.14.11). A positive or absent account
 makes it indeterminate (`substitution/unaccounted`).
 A delegation without a key refuses unless Kiln reports it as trivial.
-A failed partial match with an incomplete account reports
+A failed or rejected attempt with an incomplete account reports
 `substitution/outcome` ahead of a `SpecMiss` on the same template.
-An explicitly divergent match reports `substitution/diverged`. An
-account-complete failed partial match with a `SpecMiss` reports
-`substitution/row-miss`. Other failed kinds refuse with
-`substitution/outcome`.
+An explicitly divergent attempt reports `substitution/diverged`. An
+account-complete attempt with a `SpecMiss` reports `substitution/row-miss`.
 A zero own account with an unlinked direct edge increments
 `digest.substitution.account_disagree`.
 
@@ -1151,13 +1159,11 @@ expression as substituted, not the converted value; the value is in
 | `Unrecorded::ModuleKeys` | `substitution/module-keys` | file |
 | `Unrecorded::ModuleKeysLeftOut` | `substitution/module-keys-left-out` | module |
 | `subst_keys_complete()` false and none of the three | `substitution/incomplete` | image |
-| a rejected `Deduction` key | `substitution/outcome` | image |
-| another `Deduction` key | `substitution/kind` | kind |
+| a `Deduction` key with a completed outcome | `substitution/kind` | kind |
 | a `specs()` row marked Alias, DefaultArg, Satisfaction or NttpType as reached without a key scope | `substitution/unkeyed` | marked kind |
 | a key whose `D` is local | `substitution/local` | image |
 
-The reader handles PartialMatch, Alias, DefaultArg and Satisfaction
-keys and checks all four `SpecUnkeyedKind` marks. NttpType's sentinel
+The reader also checks all four `SpecUnkeyedKind` marks. NttpType's sentinel
 subject is 6, distinct from the committed Deduction kind (5).
 The exhaustive dispatches require a reader decision when Kiln adds a
 kind. A pin move checks per-kind committed keys and units against Kiln's
@@ -1179,11 +1185,12 @@ A `PrefixKeys` gap names how many files the prefix holds (Kiln's file
 ids below that count): one sentinel per such file, by its path.
 
 Inside a unit, these make the unit indeterminate:
-- a root slot of an unknown tag, or a missing or extra root slot on an
-  Alias or DefaultArg key (`substitution/root-tag`);
+- a root slot of an unknown tag or a root count that disagrees with the
+  Alias, DefaultArg or Deduction contract (`substitution/root-tag`);
 - an argument a root cannot hold, including a DefaultArg Args slot with
   other than one argument (`substitution/root-argument`);
 - a DefaultArg parameter without a recorded position (`substitution/parameter`);
+- an unreadable typed Deduction identity (`substitution/deduction-key`);
 - a root element that is a pack (`substitution/pack-root`). Kiln writes
   a pack expansion's elements flat in the slot's list, so none occurs at
   the pin.
@@ -1192,7 +1199,7 @@ Inside a unit, these make the unit indeterminate:
   (`substitution/row-unresolved`);
 - a row whose entity is a namespace or a namespace alias
   (`substitution/row-namespace`);
-- an incomplete account (`substitution/outcome` for a failed match,
+- an incomplete account (`substitution/outcome` for an attempt,
   `substitution/unaccounted` otherwise);
 - a value in a root whose expression Kiln did not keep (`substitution/folded`);
 - an expression operand in a non-type parameter type of `D` that the match
@@ -1208,11 +1215,11 @@ key cycle) is written under the root. It carries the cause of `D`'s key,
 and `substitution/parent` when there is none.
 
 **Comparing.** As any derived unit: on both sides, unequal is a
-`derived_changed` finding of the substitution unit. On one side only it
-is no finding of its own (WP-153 §3.9): the match that one image made
-and the other did not changes the outcome, which a unit both images
-have holds. A failed match commits no key and has no unit (WP-153
-§3.10, design 231r row 9).
+`derived_changed` finding of the substitution unit. A failed or rejected
+attempt on one side only is a `derived_changed` finding, as is a key that
+changes outcome with the same identity. A completed key on one side only
+has no finding of its own (WP-153 §3.9). Successful deductions commit no
+Deduction key. Their bindings still go through the specialization rows.
 
 An ambiguous probe can complete two partial matches and commit both
 keys on one side only. The keys alone give no finding. Since Kiln
@@ -3477,6 +3484,10 @@ WP-318 compares the complete failed partial match (§2.5) and adds unit
 flag bit 3 so verify reports a missing attempt. No baseline of scheme 4
 is recorded, so WP-318 retains that scheme.
 
+WP-332 extends the WP-318 stream to failed alias and default argument
+substitutions and to deduction attempts (§2.5). No baseline of scheme 4
+is recorded, so WP-332 retains that scheme.
+
 WP-326 writes Kiln's ABI participation and semantic ADL openness as
 separate call flags (`spec/digest-kinds.md` §7). A call in an assertion
 can keep its content key across a binding-preserving respelling when
@@ -3678,7 +3689,7 @@ comparison of unit sets (`verify.md`).
 | `digest.bytes` | bytes of unit, type and key streams hashed |
 | `digest.indeterminate.<cause>` | indeterminate keys whose first cause is of this kind: `error`, `unsupported`, `unaccounted`, `collision`, `undeclared_local`, `visibility_by_use`, and `pending` while the walk has areas not yet written. Present only when not 0 |
 | `digest.indeterminate.pending.<area>` | of the `pending` ones, by area. Goes with `Cause::Pending` |
-| `digest.substitution.keys`, `.keys.<kind>` | keys read from Kiln's substitution table (§2.5), by kind (`partial_match`, `satisfaction`, `default_arg`, `alias`, `unknown`). Present only when not 0, as each `digest.substitution` counter |
+| `digest.substitution.keys`, `.keys.<kind>` | keys read from Kiln's substitution table (§2.5), by kind (`partial_match`, `satisfaction`, `default_arg`, `alias`, `deduction`, `unknown`). Present only when not 0, as each `digest.substitution` counter |
 | `digest.substitution.units`, `.units.<kind>` | substitution units written |
 | `digest.substitution.unkeyed.<kind>` | rows marked as reached without a key scope, by kind (`alias`, `default_arg`, `satisfaction`, `nttp_type`). One `substitution/unkeyed` sentinel per marked kind |
 | `digest.substitution.empty` | substitution units whose root bound nothing |

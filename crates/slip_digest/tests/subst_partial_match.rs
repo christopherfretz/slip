@@ -334,6 +334,7 @@ fn is_substitution_unit(name: &str) -> bool {
         || name.starts_with("bindings in alias ")
         || name.starts_with("bindings in default argument ")
         || name.starts_with("bindings in the satisfaction of ")
+        || name.starts_with("bindings in deduction of ")
 }
 
 fn causes(o: &Output) -> Vec<(String, Cause)> {
@@ -908,12 +909,11 @@ fn local_argument_has_unit() {
     assert_eq!(unit_names(&pre).len(), 1, "{:?}", unit_names(&pre));
 }
 
-/// One-sided complete substitution units alone are no finding (WP-153
-/// §3.9). Kiln WP-4670 PR4 records the discarded deduction, and Slip
-/// refuses the unread kind. Both rules apply with or without the later
-/// explicit specialisation.
+/// One-sided completed matches alone are no finding (WP-153 §3.9).
+/// WP-4670 PR4 records the failed deduction that reached the ambiguity.
+/// It still refuses while its typed entry coordinate is missing (WP-4742).
 #[test]
-fn one_sided_matches_only_refuse_on_the_unread_deduction() {
+fn one_sided_completed_matches_do_not_supersede_the_failed_deduction() {
     let head = "namespace a {\n\
         struct S {};\n\
         template <class T, class U> struct X {};\n\
@@ -938,6 +938,7 @@ fn one_sided_matches_only_refuse_on_the_unread_deduction() {
         assert_keys(&post, &post_table);
         let mut units = unit_names(&pre);
         units.sort_unstable();
+        let attempt = "bindings in deduction of template <class> typename X<type-parameter-0-0, S>::t a::probe(type-parameter-0-0)<a::S>";
         assert_eq!(
             units,
             [
@@ -946,24 +947,30 @@ fn one_sided_matches_only_refuse_on_the_unread_deduction() {
             ]
         );
         assert!(unit_names(&post).is_empty(), "{:?}", unit_names(&post));
-        let unread = "<substitution kind deduction>".to_owned();
-        assert_eq!(causes(&pre), [(unread.clone(), Cause::Unaccounted("substitution/kind"))]);
+        assert_eq!(
+            causes(&pre),
+            [(attempt.to_owned(), Cause::Unaccounted("substitution/attempt-entry"))]
+        );
         assert!(post.causes.is_empty(), "{:?}", post.causes);
         let pair = compare(&pre, &post);
         assert_eq!(pair.kind, VerdictKind::Mismatch, "{tail}: {:?}", pair.findings);
-        assert_eq!(pair.findings, [(FindingKind::DerivedIndeterminate, unread)]);
+        assert_eq!(pair.findings, [(FindingKind::DerivedIndeterminate, attempt.to_owned())]);
 
         // Compare the exact same groups with just the independently pinned
-        // Deduction refusal removed. The two one-sided PartialMatch units remain.
+        // attempt removed. The two one-sided PartialMatch units remain.
         let key = pre.causes[0].0;
         let group = pre
             .digests
             .groups
             .iter_mut()
             .find(|g| g.class == GroupClass::Derived && g.indeterminate == 1)
-            .expect("derived group with the sole deduction refusal");
+            .expect("derived group with the sole indeterminate attempt");
         let units = group.units.as_mut().expect("detailed derived group");
-        assert!(units.iter().any(|u| u.key == key && u.is_indeterminate() && !u.is_operand()));
+        assert!(
+            units
+                .iter()
+                .any(|u| u.key == key && u.is_substitution_attempt() && u.is_indeterminate())
+        );
         units.retain(|u| u.key != key);
         assert_eq!(units.len() as u64 + 1, group.count);
         group.count -= 1;

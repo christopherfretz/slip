@@ -1,8 +1,7 @@
 changed Trait<int>::ok
 changed u()
 derived-added f<int>(int)
-# WP-4670 PR3 accounts for the failed alias with its own key on side A.
-indeterminate-a bindings in alias enable_if_t<false, int> (unaccounted substitution/outcome)
-# Kiln WP-4670 PR4 keys the discarded deduction. Slip refuses the unread key.
-indeterminate-a <substitution kind deduction> (unaccounted substitution/kind)
-derived-removed <substitution kind deduction>
+# WP-332 reads the complete WP-4670 PR3 alias attempt, present only on side A.
+derived-removed bindings in alias enable_if_t<false, int>
+# Kiln WP-4670 PR4 records the deduction. Its entry coordinate waits on WP-4742.
+indeterminate-a bindings in deduction of template <class> typename enable_if<Trait<T>::ok, int>::type f(type-parameter-0-0)<int> (unaccounted substitution/attempt-entry)

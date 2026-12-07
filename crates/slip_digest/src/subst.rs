@@ -14,7 +14,7 @@
 //! key    := kind 34 substitution, parent Unit(key of D), name 16 substitution(k), disc
 //! stream := k: uv, form: uv 5, outcome: uv, [deduced: list<ArgView> for k=1],
 //!           slots: list<Slot>, rows: list<Row>, edges: list<Edge>,
-//!           attempt when a partial match Failed (WP-318)
+//!           attempt for Failed or Rejected
 //! Slot   := 0 not reached | 1 failed | 2 list<Root>
 //! Root   := 1 expression: child, operands
 //!         | 2 type: the type's digest, operands
@@ -30,11 +30,12 @@
 //! root are all the match bound: a unit whose key has no account, or a
 //! positive one, is indeterminate (`substitution/unaccounted`; design
 //! 267r2 §2 I-whole). Traces mark `head`, `slots`, `rows`, `edges` and,
-//! for a failed partial match, `attempt` (`Trace::sections`).
+//! for a failed or rejected attempt, `attempt` (`Trace::sections`).
 //!
 //! `D` is Kiln's `SubstKey::template`. The discriminator is the key's
 //! canonical arguments as `spec_key` writes them, prefixed by the parameter
-//! index for `DefaultArg`. A reached slot is written as a list of roots.
+//! index for `DefaultArg` or the typed step, count and index for
+//! `Deduction`. A reached slot is written as a list of roots.
 //!
 //! What the walk cannot read fails closed (§6): the table or its keys off
 //! (`substitution/off`), the gaps Kiln reports (`substitution/prefix-keys`,
@@ -85,7 +86,7 @@ pub(crate) const INCOMPLETE: Cause = Cause::Unaccounted("substitution/incomplete
 const UNKEYED: Cause = Cause::Unaccounted("substitution/unkeyed");
 /// A key of a kind this stage does not read (§6.3, stage z).
 pub(crate) const KIND: Cause = Cause::Unaccounted("substitution/kind");
-/// A rejected deduction or a failed match whose account is incomplete (WP-318).
+/// An attempt without a complete account, or an outcome unexpected for its kind.
 const OUTCOME: Cause = Cause::Unaccounted("substitution/outcome");
 /// A root slot of a tag the walk does not know (Kiln's `RootTag` is
 /// non-exhaustive), or not the tag the kind's slots have.
@@ -94,6 +95,7 @@ pub(crate) const ROOT_TAG: Cause = Cause::Unaccounted("substitution/root-tag");
 /// handle, a `PartialMatch` key without its deduced arguments).
 pub(crate) const ROOT_ARG: Cause = Cause::Unaccounted("substitution/root-argument");
 const DEFAULT_PARAMETER: Cause = Cause::Unaccounted("substitution/parameter");
+const DEDUCTION_KEY: Cause = Cause::Unaccounted("substitution/deduction-key");
 /// `D` has no key and is not local (WP-153 §3.3: it always has one).
 pub(crate) const NO_PARENT: Cause = Cause::Unaccounted("substitution/parent");
 /// A root element that is a pack (`ArgView::Pack`): Kiln writes a pack
@@ -289,11 +291,8 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
     if !gaps.is_empty() && !keyed_gap {
         written.push(sentinel(w, INCOMPLETE, "incomplete", &Subject::None, empty_file()));
     }
-    let keys: Vec<(SubstKeyId, SubstKind, DeclId)> =
-        w.ast.written_refs.subst_keys().map(|(id, k)| (id, k.kind, k.template)).collect();
     let misses: HashSet<_> = refs.spec_misses().iter().map(|miss| miss.spec).collect();
     let mut unread_deduction = false;
-    let mut rejected_deduction = false;
     let mut unkeyed = [0; NTTP_TYPE_SLOT + 1];
     for (_, row) in refs.specs() {
         if row.unkeyed != 0 {
@@ -305,34 +304,28 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
     w.subst_counts.unkeyed = unkeyed;
     let mut local = false;
     let deduction = slot_of(SubstKind::Deduction);
-    for (id, kind, template) in keys {
-        let i = slot_of(kind);
+    for (id, key) in refs.subst_keys() {
+        let i = slot_of(key.kind);
         w.subst_counts.keys[i] += 1;
-        if kind == SubstKind::Deduction {
+        if key.kind == SubstKind::Deduction
+            && !matches!(key.outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
+        {
             w.subst_counts.unread[i] += 1;
-            if refs.subst_key(id).outcome == SubstOutcome::Rejected {
-                rejected_deduction = true;
-            } else {
-                unread_deduction = true;
-            }
+            unread_deduction = true;
             continue;
         }
         // §6.4: a local `D` has no key to be the parent; counted, and the
         // translation unit fails closed (one sentinel), since what its
         // match bound is not read. Not expected: no partial is local.
-        if w.is_local(template) {
+        if w.is_local(key.template) {
             w.subst_counts.local += 1;
             local = true;
             continue;
         }
-        written.push(write_key(w, id, misses.contains(&template)));
+        written.push(write_key(w, id, misses.contains(&key.template)));
     }
     if local {
         written.push(sentinel(w, LOCAL, "local", &Subject::None, empty_file()));
-    }
-    if rejected_deduction {
-        let subject = Subject::Uv(deduction as u64);
-        written.push(sentinel(w, OUTCOME, "outcome", &subject, empty_file()));
     }
     if unread_deduction {
         written.push(sentinel(w, KIND, "kind", &Subject::Uv(deduction as u64), empty_file()));
@@ -425,10 +418,16 @@ fn sentinel(
 /// the unit and type state put aside, each reference by its mapped key).
 fn disc(w: &mut Walk<'_>, key: SubstKey) -> Hashed {
     let ast = w.ast;
-    argument_disc(w, key.args, |s| {
-        if key.kind == SubstKind::DefaultArg {
-            write_default_index(ast, s, key.parameter());
+    argument_disc(w, key.args, |s| match key.kind {
+        SubstKind::DefaultArg => write_default_index(ast, s, key.parameter()),
+        SubstKind::Deduction => {
+            if let Some(extra) = key.deduction() {
+                s.uv(u64::from(extra.encode()));
+            } else {
+                s.uv(0).indeterminate(DEDUCTION_KEY);
+            }
         }
+        SubstKind::PartialMatch | SubstKind::Satisfaction | SubstKind::Alias => {}
     })
 }
 
@@ -553,15 +552,14 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
         unaccounted_none: account.is_none(),
         ..Evidence::default()
     };
-    let failed = key.outcome == SubstOutcome::Failed;
-    let failed_attempt = failed && key.kind == SubstKind::PartialMatch;
+    let attempt = matches!(key.outcome, SubstOutcome::Failed | SubstOutcome::Rejected);
     let diverged = w.ast.written_refs.subst_diverged(id);
-    // An incomplete failed match cannot be compared as an outcome. Name
+    // An incomplete attempt cannot be compared as an outcome. Name
     // that condition before a row miss while retaining explicit divergence.
-    if failed {
+    if attempt {
         if diverged {
             s.indeterminate(attempt::DIVERGED);
-        } else if !failed_attempt || evidence.unaccounted {
+        } else if evidence.unaccounted || !key.outcome.allows(key.kind) {
             s.indeterminate(OUTCOME);
         }
     }
@@ -583,7 +581,7 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
         SubstOutcome::Substituted => s.uv(1),
         SubstOutcome::Unsatisfied => s.uv(2),
         SubstOutcome::Failed => s.uv(3),
-        SubstOutcome::Rejected => s.uv(4).indeterminate(OUTCOME),
+        SubstOutcome::Rejected => s.uv(4),
     };
     if key.kind == SubstKind::PartialMatch {
         match key.deduced() {
@@ -596,8 +594,14 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
     let slots = w.ast.written_refs.subst_root(id).to_vec();
     s.section("slots");
     s.count(slots.len());
-    if matches!(key.kind, SubstKind::Alias | SubstKind::DefaultArg) && slots.len() != 1 {
-        s.indeterminate(ROOT_TAG);
+    match key.kind {
+        SubstKind::Alias | SubstKind::DefaultArg if slots.len() != usize::from(!attempt) => {
+            s.indeterminate(ROOT_TAG);
+        }
+        SubstKind::Deduction if !slots.is_empty() => {
+            s.indeterminate(ROOT_TAG);
+        }
+        _ => {}
     }
     let was_root = std::mem::replace(&mut w.in_root, true);
     for slot in slots {
@@ -611,7 +615,7 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
     evidence.bound = w.op_refs != refs;
     s.section("rows");
     write_rows(w, s, id, &mut evidence.rows);
-    if !failed && diverged {
+    if !attempt && diverged {
         s.indeterminate(attempt::DIVERGED);
     }
     s.section("edges");
@@ -619,9 +623,9 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
     // The key's account (Kiln §18.14.11) is local to its own rows and slots.
     // A linked delegation may still have unaccounted bindings.
     evidence.account_disagree = account == Some(0) && evidence.edges[2].iter().any(|&n| n != 0);
-    if failed_attempt {
+    if attempt {
         attempt::write(w, s, id);
-    } else if !failed && evidence.unaccounted {
+    } else if evidence.unaccounted {
         s.indeterminate(UNACCOUNTED);
     }
     evidence

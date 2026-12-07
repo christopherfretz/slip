@@ -2,6 +2,5 @@ added Trait<int>::type
 changed Trait<int>
 changed u()
 derived-added S<int>::m<int>(int)
-# Kiln WP-4670 PR4 keys the discarded deduction. Slip refuses the unread key.
-indeterminate-a <substitution kind deduction> (unaccounted substitution/kind)
-derived-removed <substitution kind deduction>
+# Kiln WP-4670 PR4 records the deduction. Its entry coordinate waits on WP-4742.
+indeterminate-a bindings in deduction of template <class> typename Trait<type-parameter-0-0>::type S<int>::m(type-parameter-0-0)<int> (unaccounted substitution/attempt-entry)
