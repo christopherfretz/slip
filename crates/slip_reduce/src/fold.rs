@@ -4312,10 +4312,6 @@ pub fn verify_basis(
 /// — or any shard lacking section 41 — is rejected (`BasisCheckOutcome::Stale`).
 ///
 /// Opens each shard in `shards` at most once.
-#[allow(
-    clippy::too_many_lines,
-    reason = "single-pass shard check covering observer set, preprocessing, section 41 and fold"
-)]
 pub fn verify_basis_with_prior(
     expected: &BasisRoot,
     expected_loader: &dyn BasisPartLoader,
@@ -4323,6 +4319,60 @@ pub fn verify_basis_with_prior(
     shards: &dyn Shards,
     blobs: &dyn BlobStore,
     _files: &dyn FileSource,
+    options: &mut FoldOptions,
+) -> Result<BasisCheckOutcome, FoldError> {
+    verify_basis_evidence(expected, expected_loader, prior_bases, shards, None, blobs, options)
+}
+
+/// Raw survey evidence for observers whose current plans supplied no claims.
+#[derive(Clone, Copy)]
+pub struct FailedMapSurveys<'a> {
+    /// Round-zero shards in the same selected observer order as the plans.
+    pub shards: &'a dyn Shards,
+    pub failed: &'a BTreeSet<Digest>,
+}
+
+impl fmt::Debug for FailedMapSurveys<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FailedMapSurveys")
+            .field("survey_count", &self.shards.len())
+            .field("failed", self.failed)
+            .finish()
+    }
+}
+
+/// Verify every observer's contribution to the basis. A failed map supplies
+/// round-zero facts and inputs. Only successful maps have consulted-entry evidence.
+pub fn verify_basis_with_surveys(
+    expected: &BasisRoot,
+    expected_loader: &dyn BasisPartLoader,
+    shards: &dyn Shards,
+    surveys: FailedMapSurveys<'_>,
+    blobs: &dyn BlobStore,
+    options: &mut FoldOptions,
+) -> Result<BasisCheckOutcome, FoldError> {
+    verify_basis_evidence(
+        expected,
+        expected_loader,
+        &BTreeMap::new(),
+        shards,
+        Some(surveys),
+        blobs,
+        options,
+    )
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "single-pass shard check covering observer set, preprocessing, section 41 and fold"
+)]
+fn verify_basis_evidence(
+    expected: &BasisRoot,
+    expected_loader: &dyn BasisPartLoader,
+    prior_bases: &BTreeMap<Digest, (&BasisRoot, &dyn BasisPartLoader)>,
+    shards: &dyn Shards,
+    surveys: Option<FailedMapSurveys<'_>>,
+    blobs: &dyn BlobStore,
     options: &mut FoldOptions,
 ) -> Result<BasisCheckOutcome, FoldError> {
     validate_options(options)?;
@@ -4346,8 +4396,21 @@ pub fn verify_basis_with_prior(
 
     for i in 0..shards.len() {
         let obs = shards.observer(i);
+        let survey = surveys.filter(|s| s.failed.contains(&obs));
+        let source = if let Some(survey) = survey {
+            if i >= survey.shards.len() || survey.shards.observer(i) != obs {
+                return Err(FoldError::BadShard {
+                    observer: obs,
+                    detail: "round-zero survey fallback does not match the selected observer"
+                        .to_owned(),
+                });
+            }
+            survey.shards
+        } else {
+            shards
+        };
         shard_opens += 1;
-        let raw = shards.open(i).map_err(|detail| FoldError::BadShard { observer: obs, detail })?;
+        let raw = source.open(i).map_err(|detail| FoldError::BadShard { observer: obs, detail })?;
         let Some(bytes) = raw else {
             if expected.observers.binary_search(&obs).is_ok() {
                 return Ok(BasisCheckOutcome::Stale(BasisStale::ObserverMissing { observer: obs }));
@@ -4369,6 +4432,12 @@ pub fn verify_basis_with_prior(
             return Err(FoldError::BadShard {
                 observer: obs,
                 detail: "shard phase is not map".to_owned(),
+            });
+        }
+        if survey.is_some() && shard.round != 0 {
+            return Err(FoldError::BadShard {
+                observer: obs,
+                detail: "survey fallback is not a round-zero shard".to_owned(),
             });
         }
         if shard.outcome.status != Status::Ok || shard.outcome.errors > 0 {
@@ -4399,7 +4468,9 @@ pub fn verify_basis_with_prior(
                 detail: "duplicate observer in shard list".to_owned(),
             });
         }
-        if facts.pp_complete {
+        if !facts.pp_complete {
+            incomplete_observers.insert(obs);
+        } else if survey.is_none() {
             // Check section 41 (`consulted`) and `consulted.basis` (SF5).
             match shard.consulted {
                 None => {
@@ -4434,8 +4505,6 @@ pub fn verify_basis_with_prior(
                     }
                 }
             }
-        } else {
-            incomplete_observers.insert(obs);
         }
         let mut obs_ids = Vec::with_capacity(facts.blobs.len());
         for b in facts.blobs {
