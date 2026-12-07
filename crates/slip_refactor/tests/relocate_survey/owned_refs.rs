@@ -77,8 +77,8 @@ fn wp331_owned_refs_keeps_the_first_namespace_witness_at_the_use() {
 }
 
 #[test]
-fn wp333_owned_refs_marks_unordered_macro_namespace_witnesses() {
-    for (name, macros, uses, role, ordered) in [
+fn wp333_owned_refs_uses_only_certified_order_for_macro_namespace_witnesses() {
+    for (name, macros, uses, role, source_ordered) in [
         (
             "same-macro",
             "#define OPEN_AND_USE(decl) namespace legacy::detail { decl } using namespace legacy::detail;\n",
@@ -135,22 +135,238 @@ fn wp333_owned_refs_marks_unordered_macro_namespace_witnesses() {
             assert_ne!(decl_at, row.range.lo, "{name}");
             assert_eq!(sm.same_entry_distance(decl_at, row.range.lo), None, "{name}");
             assert_eq!(sm.same_entry_distance(row.range.lo, decl_at), None, "{name}");
-            assert_eq!(is_before_in_tu(sm, decl_at, row.range.lo), ordered, "{name}");
+            assert_eq!(is_before_in_tu(sm, decl_at, row.range.lo), source_ordered, "{name}");
             assert!(!is_before_in_tu(sm, row.range.lo, decl_at), "{name}");
-            assert_eq!(sm.expansion_loc(decl_at) == sm.expansion_loc(row.range.lo), !ordered);
+            assert_eq!(
+                sm.expansion_loc(decl_at) == sm.expansion_loc(row.range.lo),
+                !source_ordered
+            );
             assert_eq!(row.flags & REF_INEXACT, 0, "{name}");
             assert_eq!(range_fault(sm, row.range), None, "{name}");
             assert!(ast.written_refs.spec_misses().is_empty(), "{name}");
         });
-        let witness = unit(&survey, 0, "use.h", "legacy::detail::f()");
-        let expected = OwnedRefsFact {
-            incomplete: !ordered,
-            units: if ordered { vec![witness] } else { vec![] },
+        let expected = if source_ordered {
+            let witness = unit(&survey, 0, "use.h", "legacy::detail::f()");
+            OwnedRefsFact { incomplete: false, units: vec![witness] }
+        } else {
+            OwnedRefsFact { incomplete: true, units: vec![] }
         };
         for file in ["mac.h", "use.h"] {
             assert_eq!(owned_refs(&survey, 0, file), expected, "{name}: {file}");
         }
     }
+}
+
+#[test]
+fn wp333_owned_refs_keeps_the_witness_when_kiln_orders_one_macro_body_entry() {
+    let survey = macro_witness_survey(
+        "one-macro-body-entry",
+        "#define M() namespace legacy::detail { int f(); } using namespace legacy::detail;\n",
+        "M()\n",
+    );
+    read_kiln(&survey, |unit| {
+        let ast = unit.ast();
+        let sm = unit.sm();
+        let use_row =
+            ast.written_refs.iter().find(|(_, r)| r.role == RefRole::UsingDirective).unwrap().1;
+        let decl = ast
+            .decls
+            .ids()
+            .find(|&d| slip_digest::display_name(ast, d) == "legacy::detail::f()")
+            .unwrap();
+        let decl_at = ast.decls.get(decl).loc();
+        assert_eq!(sm.expansion_loc(decl_at), sm.expansion_loc(use_row.range.lo));
+        assert!(sm.same_entry_distance(decl_at, use_row.range.lo).is_some_and(|n| n > 0));
+        assert_eq!(sm.same_entry_distance(use_row.range.lo, decl_at), None);
+    });
+    let witness = unit(&survey, 0, "use.h", "legacy::detail::f()");
+    for file in ["mac.h", "use.h"] {
+        assert_eq!(
+            owned_refs(&survey, 0, file),
+            OwnedRefsFact { incomplete: false, units: vec![witness] },
+            "{file}"
+        );
+    }
+}
+
+fn assert_unordered_macro_witness(survey: &SurveyFixture, name: &str) {
+    for file in ["mac.h", "use.h"] {
+        let payload = survey
+            .row_payload(0, file, FACT_KIND_OWNED_REFS)
+            .unwrap_or_else(|| panic!("{name}: missing kind 29 owned_refs for `{file}`"));
+        let fact = OwnedRefsFact::from_bytes(&payload).unwrap();
+        assert!(fact.incomplete, "{name}: {file}: {fact:?}");
+    }
+}
+
+#[test]
+fn wp333_owned_refs_does_not_lose_an_earlier_nested_macro_witness() {
+    for (name, macros, uses) in [
+        (
+            "nested-first",
+            "#define M(decl) namespace legacy::detail { namespace in { decl } \
+             using namespace legacy::detail; int g(); }\n",
+            "M(int f();)\n",
+        ),
+        (
+            "two-arguments",
+            "#define M(a, b) namespace legacy::detail { namespace in { a } \
+             using namespace legacy::detail; b }\n",
+            "M(int f();, int g();)\n",
+        ),
+        (
+            "distinct-inner-macros",
+            "#define USE() using namespace legacy::detail;\n\
+             #define M(decl) namespace legacy::detail { namespace in { decl } USE() int g(); }\n",
+            "M(int f();)\n",
+        ),
+        (
+            "three-openings-alias",
+            "#define M(decl) namespace legacy::detail { namespace in { namespace deep { decl } } \
+             namespace alias = legacy::detail; int g(); }\n",
+            "M(int f();)\n",
+        ),
+        (
+            "two-candidates",
+            "#define M2(a, b) namespace legacy::detail { b a } using namespace legacy::detail;\n",
+            "M2(int f();, int g();)\n",
+        ),
+        (
+            "linkage-wrapper",
+            "#define M(decl) namespace legacy::detail { extern \"C++\" { decl } } \
+             using namespace legacy::detail;\n",
+            "M(int f();)\n",
+        ),
+    ] {
+        let survey = macro_witness_survey(name, macros, uses);
+        assert_unordered_macro_witness(&survey, name);
+    }
+}
+
+#[test]
+fn wp333_owned_refs_requires_evidence_in_late_parsed_macro_regions() {
+    for (name, body, witness) in [
+        (
+            "enum-base",
+            "enum NAME : decltype([] { using namespace legacy::detail; return 0; }()) {};",
+            "E",
+        ),
+        (
+            "trailing-requires",
+            // The constrained template may lack a digest key. The ordinary
+            // overload gives an independently keyed candidate in the same expansion.
+            "template <class T> void NAME(T) requires requires { \
+             [] { using namespace legacy::detail; }; }; int NAME();",
+            "f",
+        ),
+        (
+            "nested-class",
+            "struct NAME { struct In { void m() { using namespace legacy::detail; } }; };",
+            "S",
+        ),
+        (
+            "default-argument",
+            "int NAME(int x = [] { using namespace legacy::detail; return 0; }());",
+            "f",
+        ),
+    ] {
+        let macros = format!("#define M(NAME) namespace legacy::detail {{ {body} }}\n");
+        let uses = format!("M({witness})\n");
+        let survey = macro_witness_survey(name, &macros, &uses);
+        assert_unordered_macro_witness(&survey, name);
+
+        if matches!(name, "enum-base" | "default-argument") {
+            let body = body.replace("NAME", witness);
+            let uses = format!("namespace legacy::detail {{ {body} }}\n");
+            let plain = macro_witness_survey(&format!("{name}-plain"), "", &uses);
+            let name =
+                if name == "enum-base" { "legacy::detail::E" } else { "legacy::detail::f(int)" };
+            let witness = unit(&plain, 0, "use.h", name);
+            // The plain default-argument control currently gets this witness
+            // by source position. Kiln locus_order will answer no witness
+            // there because the use lies inside that very declaration.
+            assert_eq!(
+                owned_refs(&plain, 0, "use.h"),
+                OwnedRefsFact { incomplete: false, units: vec![witness] },
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wp333_owned_refs_requires_evidence_at_a_macro_class_close() {
+    let close = "#define CLOSE(N) void m() { using namespace legacy::detail; } }; int N(); }\n";
+    let mixed = macro_witness_survey(
+        "class-close-from-macro",
+        close,
+        "namespace legacy::detail { struct S { CLOSE(f)\n",
+    );
+    let witness = unit(&mixed, 0, "use.h", "legacy::detail::S");
+    for file in ["mac.h", "use.h"] {
+        // The plain class head directly precedes both the use and the
+        // competing declaration, even though the macro closes the class.
+        assert_eq!(
+            owned_refs(&mixed, 0, file),
+            OwnedRefsFact { incomplete: false, units: vec![witness] },
+            "{file}"
+        );
+    }
+
+    let both = format!("{close}#define OPEN(N) namespace legacy::detail {{ struct N {{ CLOSE(f)\n");
+    let survey = macro_witness_survey("class-open-and-close-in-expansion", &both, "OPEN(S)\n");
+    assert_unordered_macro_witness(&survey, "class-open-and-close-in-expansion");
+}
+
+#[test]
+fn wp333_owned_refs_marks_a_macro_witness_unordered_at_a_late_parsed_use() {
+    for (name, close_in_macro, close_after_macro) in
+        [("real-closing-brace", "", "};\n"), ("macro-closing-brace", "};", "")]
+    {
+        let macros = format!(
+            "#define M(decl) namespace legacy::detail {{ namespace in {{ decl }} }} \
+             struct C {{ void run() {{ using namespace legacy::detail; }} {close_in_macro}\n"
+        );
+        let uses =
+            format!("M(int f();)\n{close_after_macro}namespace legacy::detail {{ int g(); }}\n");
+        let survey = macro_witness_survey(name, &macros, &uses);
+        read_kiln(&survey, |unit| {
+            let ast = unit.ast();
+            let sm = unit.sm();
+            let row =
+                ast.written_refs.iter().find(|(_, r)| r.role == RefRole::UsingDirective).unwrap().1;
+            let first = ast
+                .decls
+                .ids()
+                .find(|&d| slip_digest::display_name(ast, d) == "legacy::detail::in::f()")
+                .unwrap();
+            let first_at = ast.decls.get(first).loc();
+            assert!(!is_before_in_tu(sm, first_at, row.range.lo));
+            assert!(!is_before_in_tu(sm, row.range.lo, first_at));
+            assert_eq!(sm.same_entry_distance(first_at, row.range.lo), None);
+        });
+        for file in ["mac.h", "use.h"] {
+            assert_eq!(
+                owned_refs(&survey, 0, file),
+                OwnedRefsFact { incomplete: true, units: vec![] },
+                "{name}: {file}"
+            );
+        }
+    }
+}
+
+fn macro_witness_survey(name: &str, macros: &str, uses: &str) -> SurveyFixture {
+    SurveyFixture::build(
+        name,
+        &[
+            ("api.h", "namespace legacy { namespace detail {} }\n"),
+            ("mac.h", macros),
+            ("use.h", uses),
+            ("main.cpp", "#include \"api.h\"\n#include \"mac.h\"\n#include \"use.h\"\n"),
+        ],
+        &[("main.cpp", &[])],
+        false,
+    )
 }
 
 #[test]
