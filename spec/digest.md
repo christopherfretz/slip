@@ -1130,15 +1130,25 @@ unit owns its rows and roots, even when several keys name it.
 
 **The key's account.** The unit requires a present zero on its own
 key and on every key reached through recorded delegations (Kiln
-`SubstKey::unaccounted()`, §18.14.11). A positive or absent account
-makes it indeterminate (`substitution/unaccounted`).
-A delegation without a key refuses unless Kiln reports it as trivial.
-A failed partial match with an incomplete account reports
-`substitution/outcome` ahead of a `SpecMiss` on the same template.
-An explicitly divergent match reports `substitution/diverged`. An
+`SubstKey::unaccounted()`, §18.14.11). Two causes name what is missing
+(WP-341): a positive account, a delegated key that diverged, or a
+delegation without a key that Kiln does not report as trivial is
+`substitution/unaccounted` (Kiln declares bindings it did not record);
+an absent account (`unaccounted=?`, `SUBST_NO_ACCOUNT`) on the key or a
+delegated key is `substitution/no-account` (Kiln has no count at all).
+Both are raised whatever the outcome.
+`substitution/outcome` means one thing only: an outcome this reader does
+not read on the key's kind. A failed key of a kind other than
+`PartialMatch` (whose failure is not compared as an outcome), a rejected
+key, and a rejected `Deduction` (the sentinel below) raise it.
+The first cause of a failed key stays where it was: an explicitly
+divergent match's is `substitution/diverged`; another failed kind's is
+`substitution/outcome`; a failed partial match with an incomplete
+account names the account first, ahead of a `SpecMiss` on the same
+template (until WP-341 it said `substitution/outcome` there). An
 account-complete failed partial match with a `SpecMiss` reports
-`substitution/row-miss`. Other failed kinds refuse with
-`substitution/outcome`.
+`substitution/row-miss`. The other causes follow (§10 "Every cause is
+kept").
 A zero own account with an unlinked direct edge increments
 `digest.substitution.account_disagree`.
 
@@ -1203,8 +1213,16 @@ Inside a unit, these make the unit indeterminate:
   (`substitution/row-unresolved`);
 - a row whose entity is a namespace or a namespace alias
   (`substitution/row-namespace`);
-- an incomplete account (`substitution/outcome` for a failed match,
-  `substitution/unaccounted` otherwise);
+- an incomplete account (`substitution/unaccounted`, or
+  `substitution/no-account` when there is none; "The key's account"
+  above);
+- an outcome the reader does not read on the kind
+  (`substitution/outcome`; "The key's account" above);
+- an explicitly divergent match (`substitution/diverged`);
+- a failed partial match's evidence that cannot be read
+  (`substitution/failure`: no failure record, a failing child without a
+  key, a deduction edge without its step; `substitution/attempt-entry`:
+  an entry from another pattern);
 - a value in a root whose expression Kiln did not keep (`substitution/folded`);
 - an expression operand in a non-type parameter type of `D` that the match
   substitutes (`substitution/head-operand`).
@@ -1240,8 +1258,9 @@ explicit specialisation does not erase the earlier lookup record.
   indeterminate.
 - `substitution-delegations-unkeyed`: a delegation without a key or
   Kiln's trivial-target proof refuses through `substitution/delegation-unlinked`.
-  A linked target with a missing or nonzero account still gives
-  `substitution/unaccounted`.
+  A linked target with a nonzero account still gives
+  `substitution/unaccounted`, and one with a missing account
+  `substitution/no-account`.
 - `substitution-rows-not-read-by-relocate`: relocate's class-A test
   (`requalify/rows.rs` `is_adl`) reads `specs()` rows and not a key's
   rows (`SubstRef`). A name found by argument-dependent lookup only in a
@@ -3041,6 +3060,22 @@ collision is never `verified`. The per-unit "unchanged" of a referrer is
 then one line of a report that already fails; it is not a claim Slip
 makes on its own.
 
+**Every cause is kept (WP-341).** A unit keeps every cause its stream
+met, each once: in the order met, except that `pending` comes after
+every other cause. Its **first cause** is the one the walk kept alone
+before WP-341 (the first met; another replaces `pending`), so a
+report's first cause did not change; the others are the causes the
+first used to hide, such as a `substitution/row-miss` behind a
+`substitution/diverged`. A unit takes the causes of what it writes: of
+a nested stream written into it, every cause; of a digest it writes
+(a type, a key, a discriminator, a memoised part), that digest's first
+cause, as before; of its key, the key's first cause. An operand unit
+puts its parent's causes before its own. A key's causes
+(`Output::all_causes`) are those of its indeterminate units in
+`(key, digest)` order, so its first is `Output::causes`'. Causes write
+no bytes: no digest and no verdict depend on which, or how many, a unit
+has.
+
 Its digest is still computed and recorded, with the `indeterminate` flag.
 Verification treats an indeterminate unit as different from every unit.
 The number of indeterminate units is a counter (§12) that the corpus
@@ -3725,10 +3760,11 @@ comparison of unit sets (`verify.md`).
 | `digest.operands.names.role.<role>`, `digest.operands.names.holder.<kind>` | site-9 entries by the entry's role and by its holder's declaration kind (`none`: no holder), each as a word (`ud_suffix`, `cxx_record`) |
 | `digest.operands.names.unmet.<role>.<kind>` | the unmet site-9 entries by role and holder kind: the shapes of the names no stream walks, for the corpus run |
 | `digest.cause.<cause>.<word>` | for the causes that carry a text (`unsupported`, `unaccounted`): indeterminate keys whose first cause has this text. The word's form and the function that makes it (`slip_digest::map::cause_word`) are `spec/model.md` §8.5 |
+| `digest.causes.<cause>`, `digest.causes.<cause>.<word>`, `digest.causes.pending.<area>` | indeterminate keys that have this cause among their causes, first or not (§10 "Every cause is kept", WP-341): `.<word>` for a cause with a text, as `digest.cause.*`; `.<area>` for `pending`; the bare name for the others (`error`, `collision`, `undeclared_local`, `visibility_by_use`). A key counts once per counter. `slip_digest::map::every_cause_name` makes the name |
 | `digest.relax.sites.sets`, `.strings`, `.not_admitted`, `digest.relax.no_tables`, `digest.relax.no_tables.<cause>` | relaxed-pair walk counts (§8.1, WP-187, WP-189): set sites admitted, string sites admitted, candidates refused by the site predicate or S6/join checks, candidates kept strict because a required recording input was absent, and the per-cause breakdown (`written_refs`, `pattern_nodes`, `spec_rows`, `pp_record`); each present only when not 0 |
 
 These three count keys, each once, under the first cause the walk met
-for it; `digest.indeterminate` counts units, so the
+for it (`digest.causes.*` counts each of a key's causes); `digest.indeterminate` counts units, so the
 `digest.indeterminate.<cause>` counters can add up to less than it.
 `digest.cause.unaccounted.walk.depth` is the number of keys cut off by
 the bounds of §12.1.

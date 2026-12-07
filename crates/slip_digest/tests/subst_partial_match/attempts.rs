@@ -164,8 +164,9 @@ fn failed_attempt_must_have_a_zero_account() {
         ast.written_refs.note_subst_missing_delegations(id, 1);
         assert_eq!(ast.written_refs.subst_key(id).unaccounted(), Some(1));
     });
+    // The incomplete account is named as such, not as an outcome (WP-341).
     assert!(
-        matches!(got.as_slice(), [(name, Cause::Unaccounted("substitution/outcome"))]
+        matches!(got.as_slice(), [(name, Cause::Unaccounted("substitution/unaccounted"))]
         if name.starts_with(UNIT_NAME)),
         "{got:?}"
     );

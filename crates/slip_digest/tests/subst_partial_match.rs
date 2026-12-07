@@ -1341,7 +1341,8 @@ fn fail_closed_incomplete() {
     assert!(has(&c, "substitution/incomplete"), "{c:?}");
 }
 
-/// Reading Satisfaction still requires Kiln to supply an account.
+/// Reading Satisfaction still requires Kiln to supply an account: an
+/// absent one is `substitution/no-account` (WP-341), not a count.
 #[test]
 fn satisfaction_without_account_refuses_its_own_unit() {
     let c = fail_closed(&|a, _| {
@@ -1362,7 +1363,7 @@ fn satisfaction_without_account_refuses_its_own_unit() {
         c,
         [(
             "bindings in the satisfaction of PS<type-parameter-0-0, void><n::S, void>".to_owned(),
-            Cause::Unaccounted("substitution/unaccounted"),
+            Cause::Unaccounted("substitution/no-account"),
         )]
     );
 }
@@ -1431,7 +1432,14 @@ fn fail_closed_unaccounted() {
         });
         let causes = substitution_causes(&out);
         assert_eq!(causes.len(), usize::from(refuses), "{account}: {causes:?}");
-        assert_eq!(has(&causes, "substitution/unaccounted"), refuses, "{account}: {causes:?}");
+        // A positive account and an absent one are two causes (WP-341).
+        let positive = refuses && account != SUBST_NO_ACCOUNT;
+        assert_eq!(has(&causes, "substitution/unaccounted"), positive, "{account}: {causes:?}");
+        assert_eq!(
+            has(&causes, "substitution/no-account"),
+            account == SUBST_NO_ACCOUNT,
+            "{account}: {causes:?}"
+        );
         assert_eq!(counter(&out, "digest.substitution.unaccounted"), u64::from(refuses));
         assert_eq!(
             counter(&out, "digest.substitution.unaccounted.none"),
@@ -1443,7 +1451,8 @@ fn fail_closed_unaccounted() {
 
 /// Kiln WP-4497. Replay a recorded `PartialMatch` → Alias → `DefaultArg` chain
 /// whose two local accounts were zero. The leaf's missing account still
-/// refuses the match. A numeric zero on that same leaf passes the account
+/// refuses the match, with `substitution/no-account` on each unit that
+/// reaches it (WP-341). A numeric zero on that same leaf passes the account
 /// check. The edited table reproduces the older account state.
 #[test]
 fn fail_closed_missing_account_reached_through_alias() {
@@ -1534,7 +1543,7 @@ fn fail_closed_missing_account_reached_through_alias() {
             "bindings in the match of Base::Z for <n::S, void>",
         ] {
             assert_eq!(
-                causes.contains(&(name.to_owned(), Cause::Unaccounted("substitution/unaccounted"))),
+                causes.contains(&(name.to_owned(), Cause::Unaccounted("substitution/no-account"))),
                 refuses,
                 "{name}: {causes:?}"
             );
