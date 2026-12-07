@@ -1,2 +1,2 @@
-# Kiln WP-4670 PR4 writes both reached failures as Deduction keys.
-indeterminate <substitution kind deduction> (unaccounted substitution/kind)
+# Both sides reach the same failed deduction (Kiln WP-4670 PR4). With
+# its WP-4742 pattern coordinates it compares equal under the relocation.

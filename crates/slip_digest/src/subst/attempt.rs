@@ -1,10 +1,10 @@
-//! Failed substitution evidence (Kiln §18.14.12, WP-318).
+//! Failed and rejected substitution evidence (Kiln §18.14.12, WP-318).
 
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
 use slip_kiln::kiln::ast::written_refs::{
     QualStep, RegionPart, Route, RouteKind, SubstDelegation, SubstFail, SubstKeyId, SubstKind,
-    SubstRef, WrittenRefId,
+    SubstOutcome, SubstRef, WrittenRefId,
 };
 use slip_kiln::kiln::ast::{DeclId, QualType};
 
@@ -18,7 +18,7 @@ pub(super) const DIVERGED: Cause = Cause::Unaccounted("substitution/diverged");
 
 type Entries = FastMap<WrittenRefId, (usize, RegionPart, u16)>;
 
-/// The remaining fields of a failed match, after its ordinary binding rows.
+/// The remaining fields of an attempt, after its ordinary binding rows.
 /// The region enumerates the dependent occurrences Kiln accounts for, so
 /// the same occurrence has the same ordinal when declarations elsewhere
 /// give it a different `WrittenRefId`.
@@ -32,7 +32,9 @@ pub(super) fn write(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId) {
         .collect::<Entries>();
     let edges = refs.subst_delegations(id);
     s.section("attempt");
-    if let Some(failure) = refs.subst_fail(id) {
+    let failed = refs.subst_key(id).outcome == SubstOutcome::Failed;
+    let failure = refs.subst_fail(id);
+    if let Some(failure) = failure.filter(|_| failed) {
         s.uv(u64::from(failure.reason.raw()));
         s.opt(failure.entry.is_some());
         if let Some(e) = failure.entry {
@@ -46,7 +48,7 @@ pub(super) fn write(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId) {
                 s.indeterminate(FAILURE);
             }
         }
-    } else {
+    } else if failed || failure.is_some() {
         s.uv(0).indeterminate(FAILURE);
     }
     let not_reached = refs.subst_not_reached(id);
@@ -85,7 +87,9 @@ fn delegation(w: &mut Walk<'_>, s: &mut Stream, edge: SubstDelegation) {
     let args = super::argument_disc(w, edge.args, |_| {});
     s.digest(&args.digest).absorb(args.cause);
     match edge.kind {
-        SubstKind::DefaultArg | SubstKind::NttpType => w.write_ref_opt(s, edge.parameter()),
+        SubstKind::DefaultArg | SubstKind::NttpType => {
+            super::write_default_index(ast, s, edge.parameter());
+        }
         SubstKind::Deduction => {
             if let Some(extra) = edge.deduction() {
                 s.uv(u64::from(extra.encode()));

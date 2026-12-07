@@ -1,5 +1,4 @@
 # `make_l()` is unchanged; only `u()` changes.
 changed u()
-# Kiln WP-4670 PR4 keys the discarded deduction. Slip refuses the unread key.
-indeterminate-a <substitution kind deduction> (unaccounted substitution/kind)
-derived-removed <substitution kind deduction>
+# WP-4670 PR4 keys the deduction, whose local template owner still refuses.
+indeterminate-a <substitution local> (unaccounted substitution/local)

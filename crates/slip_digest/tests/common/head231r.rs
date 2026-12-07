@@ -36,6 +36,8 @@ pub struct Facts {
 pub struct Pair {
     pub verdict: VerdictKind,
     pub substitution_finding: bool,
+    /// A changed NTTP type substitution unit (Kiln WP-4720).
+    pub nttp_type_changed: bool,
     pub pre_causes: Vec<(String, Cause)>,
     pub post_causes: Vec<(String, Cause)>,
     pub facts: Facts,
@@ -237,9 +239,18 @@ pub fn compare(pre: &Output, post: &Output, facts: Facts) -> Pair {
                     .any(|(id, name)| *id == key && name.starts_with("bindings in the match of"))
             })
     });
+    let nttp_type_changed = v.findings.iter().any(|finding| {
+        finding.kind == slip_model::verdict::FindingKind::DerivedChanged
+            && finding.key.is_some_and(|key| {
+                pre.names.iter().chain(&post.names).any(|(id, name)| {
+                    *id == key && name.starts_with("bindings in a non-type parameter type of ")
+                })
+            })
+    });
     Pair {
         verdict: v.kind,
         substitution_finding,
+        nttp_type_changed,
         pre_causes: causes(pre),
         post_causes: causes(post),
         facts,
