@@ -93,7 +93,7 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
     (
         "ColdExprData.dtor_written_type",
         "value",
-        Ledger("a destructor name's type as written (Kiln WP-3784); its names are entries"),
+        Read("holders: dtor_written_type on a destructor MemberExpr"),
     ),
     ("ColdExprData.conv_written_type", "value", Read("holders: conv_written_type")),
     ("ColdExprData.offsetof_pattern", "value", Read("holders: offsetof_pattern")),

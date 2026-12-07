@@ -654,6 +654,13 @@ keeps its existing unit. An entry held by the translation unit or a
 declaration no unit holds belongs to `<order>`. Namespace parts that
 share a mapped key still collide (§3.4).
 
+**A written destructor type** (WP-325, Kiln §18.4) has a `Type`
+entry at the tilde, separate from the selected destructor's `Member`
+or `Expr` entry. Its resolved type name is the operand unit's at site
+9, including scalar pseudo-destructor names and the resolved rows of
+a dependent destructor's specialisations. The type name can bind to
+an alias even when the selected destructor is unchanged.
+
 **A friend-form row** (WP-238, FD-1, design 232r §2.3 & §6.4). A resolved
 friend-form row (`FriendTarget::Decl`, not `DEPENDENT`) has already selected
 its target entity: it reads its written `qualifier` and template `args` into
@@ -3509,6 +3516,13 @@ is recorded, so WP-318 retains that scheme.
 WP-332 extends the WP-318 stream to failed alias and default argument
 substitutions and to deduction attempts (§2.5). No baseline of scheme 4
 is recorded, so WP-332 retains that scheme.
+
+WP-325 reads the destroyed type as written of a destructor call (Kiln
+WP-4668). The ordinary stream continues to compare the selected destructor.
+Rule 11 reads the type's expression operands, which Kiln records with
+written references on and off. The written type name's tilde `Type` row
+is compared at operand site 9. No baseline of scheme 4 is recorded, so
+WP-325 retains that scheme.
 
 WP-326 writes Kiln's ABI participation and semantic ADL openness as
 separate call flags (`spec/digest-kinds.md` §7). A call in an assertion

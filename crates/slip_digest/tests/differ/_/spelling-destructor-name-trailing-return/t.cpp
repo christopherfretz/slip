@@ -1,6 +1,6 @@
 // std: c++20
 #include "side.h"
-// §4.4 "Spellings", rule 11: a qualified destructor name with arguments, `q->X<8>::~X<..>()` (`spelling/destructor-name`).
+// WP-325, rule 11: read the destroyed type through a trailing return's decltype.
 template<int N> struct Q { using I = int; enum E { e1 }; };
 template<int N> struct X { };
 template<int N> struct Bk { };
@@ -10,4 +10,4 @@ int f(int);
 #ifdef B
 long f(long);
 #endif
-template<class T> auto g(T t) -> decltype(q->X<8>::~X<sizeof(sizeof(f(t)))>());
+template<class T> auto g(T t) -> decltype(q->~X<sizeof(sizeof(f(t)))>());

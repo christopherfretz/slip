@@ -1,1 +1,3 @@
 indeterminate template <class> requires requires { p->~I(); } void g()
+# Its tilde Type entry now has a site-9 operand unit (WP-325).
+indeterminate template <class> requires requires { p->~I(); } void g()::<operands>

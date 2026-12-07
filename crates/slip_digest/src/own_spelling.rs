@@ -1396,9 +1396,7 @@ fn templated_stream(w: &Walk<'_>) -> bool {
     w.unit.local.generic > 0 || templated(w, h)
 }
 
-/// A destructor named by member access as written (`q->~X<..>()`): Kiln
-/// resolves it to the destructor and keeps neither the type-name nor its
-/// arguments, which can hold an instantiation-dependent operand.
+/// A written destructor call whose destroyed type the producer did not keep.
 pub(crate) const DESTRUCTOR_NAME: Cause = Cause::Unaccounted("spelling/destructor-name");
 
 /// `d` is a destructor.
@@ -1406,16 +1404,27 @@ pub(crate) fn is_destructor(w: &Walk<'_>, d: DeclId) -> bool {
     w.ast.decls.get(d).kind() == DeclKind::CXXDestructor
 }
 
-/// A destructor named by member access in the full walk (rule 11), in a
-/// templated stream: in a unit stream `spelling/destructor-name`;
-/// elsewhere the mark.
-pub(crate) fn destructor_name(w: &mut Walk<'_>, s: &mut Stream, _: ExprId) {
+/// The member call's destroyed type can add expression operands to the
+/// own-spelling list. Kiln retains those with written refs off as well.
+/// The type name itself belongs to the tilde Type row at operand site 9.
+fn destructor_spelling(w: &mut Walk<'_>, e: ExprId) -> Option<QualType> {
     if !templated_at(w, None) {
-        return;
+        return None;
     }
+    let Some(q) = w.ast.exprs.dtor_written_type(e) else {
+        crate::operands::unkept_destructor_type(w);
+        return None;
+    };
+    w.ast.types.has_written_exprs(q).then_some(q)
+}
+
+/// Read a written destructor type in the full expression walk (rule 11).
+pub(crate) fn destructor_name(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     if w.unit_level() {
-        s.indeterminate(DESTRUCTOR_NAME);
-    } else {
+        if let Some(q) = destructor_spelling(w, e) {
+            ty(w, s, q, None);
+        }
+    } else if templated_at(w, None) {
         w.left_out += 1;
     }
 }
@@ -2266,11 +2275,8 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
                 kids.extend(m.qualifier.map(I::N));
                 kids.extend(m.template_args.map(I::A));
             }
-            if k == K::MemberExpr
-                && DeclId::try_new(n.b()).is_some_and(|d| is_destructor(w, d))
-                && templated_at(w, None)
-            {
-                s.indeterminate(DESTRUCTOR_NAME);
+            if k == K::MemberExpr && DeclId::try_new(n.b()).is_some_and(|d| is_destructor(w, d)) {
+                kids.extend(destructor_spelling(w, e).map(I::T));
             }
             if k == K::MemberExpr {
                 opt(kids, id(n.a()));
