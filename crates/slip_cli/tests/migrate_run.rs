@@ -1089,49 +1089,36 @@ fn instantiation_readers() -> &'static InstantiationReaders {
     })
 }
 
-fn explicit_instantiation_map_key<'a>(
-    observer: &'a Value,
-    definition: &Path,
-    header: &Path,
-) -> &'a str {
-    let Some(Value::Array(evidence)) = get_field(observer, "round_evidence") else {
-        panic!("missing explicit-instantiation map evidence")
+/// The image of `file` in `overlay` contains `needle`: the explicit
+/// instantiation definition, or the `extern template` in `legacy::cl`.
+fn assert_image_contains(overlay: &Path, file: &str, needle: &str) {
+    let overlay = json::parse(&fs::read(overlay).unwrap()).unwrap();
+    let Some(Value::Array(directories)) = get_field(&overlay, "roots") else {
+        panic!("missing overlay roots");
     };
-    let message = evidence
-        .first()
-        .and_then(|round| get_str(round, "map_failure"))
-        .expect("round one must record the inconsistent instantiation opening");
-    explicit_instantiation_failure_key(message, definition, header)
+    let image = directories
+        .iter()
+        .filter_map(|dir| match get_field(dir, "contents") {
+            Some(Value::Array(files)) => Some(files),
+            _ => None,
+        })
+        .flatten()
+        .find(|entry| get_str(entry, "name") == Some(file))
+        .unwrap_or_else(|| panic!("{file} is not in the overlay"));
+    let image = fs::read_to_string(get_str(image, "external-contents").unwrap()).unwrap();
+    assert!(image.contains(needle), "{file}: {image}");
 }
 
-// The key named by an `explicit_instantiation_opening_unknown` map failure
-// (ledger row 120), after checking the files the failure names.
-fn explicit_instantiation_failure_key<'a>(
-    message: &'a str,
-    definition: &Path,
-    header: &Path,
-) -> &'a str {
-    let (key, details) = message
-        .strip_prefix("explicit_instantiation_opening_unknown: legacy::cl::Box (")
-        .and_then(|body| body.split_once("): "))
-        .unwrap_or_else(|| panic!("unexpected failure: {message}"));
-    assert_eq!(key.len(), 64, "{message}");
-    assert!(key.bytes().all(|b| b.is_ascii_hexdigit()), "{message}");
-    assert_eq!(
-        details,
-        format!(
-            "definition file {} differs from recorded opening file {}",
-            definition.display(),
-            header.display()
-        )
-    );
-    key
-}
+const BOX_DEFINITION: &str = "namespace legacy { namespace cl { template class Box<int>; } }";
+const BOX_DECLARATION: &str = "} namespace legacy { namespace cl {\nint before() { return 0; }\n\
+     template<class T> struct Box { T value; };\nextern template class Box<int>;\n";
 
-// Design 11 T1, T7 and T8 share one plan. The ordinary frozen reader has two
-// held references. The other frozen reader sees the conditional use in L1.
+// Design 11 T1, T7 and T8 named their reader failures after the explicit
+// instantiation opening guard (ledger row 120). Since Kiln WP-4738 each
+// definition has the opening it is written in, so every reader maps in one
+// round, both definitions stay where they are written, and the conditional
+// reader's use in L1 is edited with the shared header.
 #[test]
-#[allow(clippy::too_many_lines, reason = "shared plan checks both frozen readers and their images")]
 fn design_11_explicit_instantiation_with_shared_header_and_adl() {
     let root = test_root("design-11-explicit-instantiation");
     let src = design_11_instantiation_files(&root);
@@ -1180,92 +1167,60 @@ fn design_11_explicit_instantiation_with_shared_header_and_adl() {
         Some(DESIGN_11_INSTANTIATION_STAYS),
         None,
     );
-    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-    let [first, last] = rounds_of(&summary) else { panic!("expected a freeze round: {summary:?}") };
-    // Both explicit instantiation definitions fail their map in round one
-    // (ledger row 120); the conditional reader is the second.
-    assert_eq!(get_u64(first, "unparsed"), Some(2));
-    assert_eq!(get_u64(first, "frozen_added"), Some(2));
-    assert_eq!(get_u64(last, "frozen_total"), Some(2));
-    assert_eq!(get_field(last, "basis_verified"), Some(&Value::Bool(true)));
-    let frozen = fs::read_to_string(root.join("store/frozen-explain.2")).unwrap();
-    assert!(frozen.contains("\"legacy::unrelated()\""), "{frozen}");
-    let stays = fs::read_to_string(root.join("store/stay-explain.2")).unwrap();
-    assert!(stays.contains("S8\tfrozen\tlegacy::unrelated()\t"), "{stays}");
-    assert!(
-        stays.lines().any(|line| line.starts_with("S4\t") && line.contains("\tlegacy::Arg\t")),
-        "{stays}"
-    );
-    assert!(stays.contains("S8\tfrozen\tlegacy::g("), "{stays}");
-    let failed = unit(&summary, "/definition.cpp");
-    assert_eq!(get_str(failed, "round0_status"), Some("ok"));
-    let definition_key =
-        explicit_instantiation_map_key(failed, &definition, &src.join("declarations.h"));
-    assert_eq!(get_field(failed, "frozen"), Some(&Value::Bool(true)));
-    assert_eq!(get_u64(failed, "frozen_round"), Some(2));
-    assert_eq!(get_field(failed, "edited"), Some(&Value::Bool(true)));
-    let header_reader = unit(&summary, "/header_only.cpp");
-    assert_eq!(
-        get_field(header_reader, "edited"),
-        Some(&Value::Bool(true)),
-        "header-only edit not seen"
-    );
-    assert_eq!(get_field(header_reader, "final_map_failed"), Some(&Value::Bool(false)));
-    let conditional_reader = unit(&summary, "/conditional.cpp");
-    assert_eq!(get_field(conditional_reader, "frozen"), Some(&Value::Bool(true)));
-    assert_eq!(
-        explicit_instantiation_map_key(
-            conditional_reader,
-            &conditional,
-            &src.join("declarations.h")
-        ),
-        definition_key
-    );
+    let [round] = rounds_of(&summary) else { panic!("expected one round: {summary:?}") };
+    assert_eq!(get_u64(round, "planned"), Some(4));
+    assert_eq!(get_u64(round, "unparsed"), Some(0));
+    assert_eq!(get_u64(round, "frozen_total"), Some(0));
+    assert_eq!(get_u64(round, "h_violation"), Some(0));
+    assert_eq!(get_str(round, "edit_set_state"), Some("accepted"));
+    assert_eq!(get_field(round, "basis_verified"), Some(&Value::Bool(true)));
+    for reader in ["/definition.cpp", "/user.cpp", "/header_only.cpp", "/conditional.cpp"] {
+        let observer = unit(&summary, reader);
+        assert_eq!(get_str(observer, "round0_status"), Some("ok"), "{reader}");
+        assert_eq!(get_field(observer, "frozen"), Some(&Value::Bool(false)), "{reader}");
+        assert_eq!(get_field(observer, "edited"), Some(&Value::Bool(true)), "{reader}");
+        assert_eq!(get_field(observer, "final_map_failed"), Some(&Value::Bool(false)), "{reader}");
+    }
     assert_eq!(
         strs(&summary, "changed_files"),
         [
+            src.join("adl.h").to_str().unwrap(),
             src.join("declarations.h").to_str().unwrap(),
+            definition.to_str().unwrap(),
             two_ways.to_str().unwrap(),
             user.to_str().unwrap()
         ]
     );
-    let overlay = json::parse(&fs::read(root.join("vfs.json")).unwrap()).unwrap();
-    let Some(Value::Array(directories)) = get_field(&overlay, "roots") else {
-        panic!("missing overlay roots");
-    };
-    let header = directories
-        .iter()
-        .filter_map(|dir| match get_field(dir, "contents") {
-            Some(Value::Array(files)) => Some(files),
-            _ => None,
-        })
-        .flatten()
-        .find(|file| get_str(file, "name") == Some("declarations.h"))
-        .expect("split shared header");
-    let header = fs::read_to_string(get_str(header, "external-contents").unwrap()).unwrap();
-    assert!(header.contains("namespace legacy") && header.contains("namespace acme"), "{header}");
+    let vfs = root.join("vfs.json");
+    assert_image_contains(&vfs, "definition.cpp", BOX_DEFINITION);
+    assert_image_contains(&vfs, "declarations.h", BOX_DECLARATION);
+    assert_image_contains(&vfs, "declarations.h", "namespace acme");
+    assert_image_contains(&vfs, "read_two_ways.h", "return acme::only_mover();");
 
     let driver = root.join("user-main.cpp");
     fs::write(&driver, "#include \"src/user.cpp\"\nint main() { return use(); }\n").unwrap();
-    for source in [&definition, &driver] {
-        for overlay in [None, Some(root.join("vfs.json"))] {
-            assert_eq!(clang_runs_fixture(source, &root.join("program"), overlay.as_deref()), 0);
+    for source in [&definition, &driver, &conditional] {
+        for overlay in [None, Some(vfs.as_path())] {
+            assert_eq!(clang_runs_fixture(source, &root.join("program"), overlay), 0);
         }
     }
-    assert_conditional_reader_breaks(&conditional, &root);
 }
 
-// Design 11 T2. Both failed maps read only unchanged inputs, and the
-// successful observer's new image compiles (T2). Reuse the same round-zero
-// inputs with that observer deselected to exercise the no-edit partial plan (T10).
+// Design 11 T2 and T10 named their two failed readers after ledger row 120.
+// Since Kiln WP-4738 both readers of the one explicit instantiation definition
+// map and are edited alongside the healthy observer. The same plan then reuses
+// its surveys for a selection of the two readers alone (T10), and T9 repeats
+// the no-edit outcome with the healthy observer.
 #[test]
-fn design_11_multi_reader_failure_with_and_without_a_healthy_observer() {
+fn design_11_explicit_instantiation_readers_map_with_a_healthy_observer() {
     let InstantiationReaders { root, src, db, store_lock } = instantiation_readers();
-    // The late-failure test uses the same store. Keep the output overlay around
+    // The other reader test uses the same store. Keep the output overlay around
     // until the assertions for this selection finish.
     let _store = store_lock.lock().unwrap();
     let healthy = src.join("healthy.cpp");
+    let definition = src.join("definition.cpp");
 
     let summary = run_migrate_plan(
         root,
@@ -1276,32 +1231,31 @@ fn design_11_multi_reader_failure_with_and_without_a_healthy_observer() {
         Some(DESIGN_11_INSTANTIATION_STAYS),
         None,
     );
-    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-    let [first, round] = rounds_of(&summary) else { panic!("expected two map rounds") };
-    assert_eq!(get_u64(first, "planned"), Some(1));
-    assert_eq!(get_u64(first, "unparsed"), Some(2));
-    assert_eq!(get_u64(round, "frozen_total"), Some(2));
+    let [round] = rounds_of(&summary) else { panic!("expected one map round") };
+    assert_eq!(get_u64(round, "planned"), Some(3));
+    assert_eq!(get_u64(round, "unparsed"), Some(0));
+    assert_eq!(get_u64(round, "frozen_total"), Some(0));
     assert_eq!(get_str(round, "edit_set_state"), Some("accepted"));
-    let keys = ["/definition.cpp", "/second.cpp"].map(|source| {
-        let failed = unit(&summary, source);
-        assert_eq!(get_str(failed, "round0_status"), Some("ok"));
-        assert_eq!(get_field(failed, "frozen"), Some(&Value::Bool(true)));
-        assert_eq!(get_u64(failed, "frozen_round"), Some(2));
-        assert_eq!(get_field(failed, "edited"), Some(&Value::Bool(false)));
-        assert_eq!(get_field(failed, "final_map_failed"), Some(&Value::Bool(false)));
-        explicit_instantiation_map_key(
-            failed,
-            &src.join("definition.cpp"),
-            &src.join("declarations.h"),
-        )
-    });
-    assert_eq!(keys[0], keys[1]);
-    let mapped = unit(&summary, "/healthy.cpp");
-    assert_eq!(get_field(mapped, "final_map_failed"), Some(&Value::Bool(false)));
-    assert_eq!(get_field(mapped, "edited"), Some(&Value::Bool(true)));
-    assert_eq!(strs(&summary, "changed_files"), [healthy.to_str().unwrap()]);
+    for source in ["/definition.cpp", "/second.cpp", "/healthy.cpp"] {
+        let mapped = unit(&summary, source);
+        assert_eq!(get_str(mapped, "round0_status"), Some("ok"), "{source}");
+        assert_eq!(get_field(mapped, "frozen"), Some(&Value::Bool(false)), "{source}");
+        assert_eq!(get_field(mapped, "edited"), Some(&Value::Bool(true)), "{source}");
+        assert_eq!(get_field(mapped, "final_map_failed"), Some(&Value::Bool(false)), "{source}");
+    }
+    assert_eq!(
+        strs(&summary, "changed_files"),
+        [
+            src.join("declarations.h").to_str().unwrap(),
+            definition.to_str().unwrap(),
+            healthy.to_str().unwrap()
+        ]
+    );
     let vfs = root.join("vfs.json");
+    assert_image_contains(&vfs, "definition.cpp", BOX_DEFINITION);
+    assert_image_contains(&vfs, "declarations.h", BOX_DECLARATION);
     for source in ["definition.cpp", "second.cpp", "healthy.cpp"] {
         assert_eq!(
             clang_runs_fixture(&src.join(source), &root.join(format!("{source}.out")), Some(&vfs)),
@@ -1319,7 +1273,7 @@ fn design_11_multi_reader_failure_with_and_without_a_healthy_observer() {
         RunRecord::from_bytes(&bytes).unwrap().run.started_unix_ns
     };
     let first_started = survey_started();
-    let all_frozen = run_migrate_plan(
+    let readers = run_migrate_plan(
         root,
         src,
         "--plan",
@@ -1328,25 +1282,28 @@ fn design_11_multi_reader_failure_with_and_without_a_healthy_observer() {
         Some(DESIGN_11_INSTANTIATION_STAYS),
         None,
     );
-    let survey = get_field(get_field(&all_frozen, "phases").unwrap(), "survey").unwrap();
+    let survey = get_field(get_field(&readers, "phases").unwrap(), "survey").unwrap();
     assert_eq!(get_u64(survey, "peak_rss_max"), Some(0), "both surveys are reused");
     assert_eq!(get_u64(survey, "peak_rss_sum"), Some(0));
     assert_eq!(survey_started(), first_started);
-    assert_eq!(get_str(&all_frozen, "plan_state"), Some("partial"));
-    assert_eq!(get_str(&all_frozen, "stop_reason"), Some("refusal_free"));
-    let [first, last] = rounds_of(&all_frozen) else { panic!("expected one freeze and replan") };
-    assert_eq!(get_u64(first, "frozen_added"), Some(2));
-    assert_eq!(get_u64(last, "frozen_total"), Some(2));
-    assert_eq!(get_u64(last, "edits"), Some(0));
-    assert_eq!(get_str(last, "edit_set_state"), Some("refused"));
-    assert!(strs(&all_frozen, "changed_files").is_empty());
+    assert_eq!(get_str(&readers, "plan_state"), Some("complete"));
+    assert_eq!(get_str(&readers, "stop_reason"), Some("refusal_free"));
+    let [round] = rounds_of(&readers) else { panic!("expected one map round") };
+    assert_eq!(get_u64(round, "frozen_total"), Some(0));
+    assert_eq!(get_str(round, "edit_set_state"), Some("accepted"));
+    assert_eq!(
+        strs(&readers, "changed_files"),
+        [src.join("declarations.h").to_str().unwrap(), definition.to_str().unwrap()]
+    );
+    assert_image_contains(&vfs, "definition.cpp", BOX_DEFINITION);
     for file in files {
-        let observer = unit(&all_frozen, &format!("/{file}"));
-        assert_eq!(get_field(observer, "frozen"), Some(&Value::Bool(true)));
-        assert_eq!(clang_runs_fixture(&src.join(file), &root.join("program"), Some(&vfs)), 0,);
+        let observer = unit(&readers, &format!("/{file}"));
+        assert_eq!(get_field(observer, "frozen"), Some(&Value::Bool(false)));
+        assert_eq!(get_field(observer, "edited"), Some(&Value::Bool(true)));
+        assert_eq!(clang_runs_fixture(&src.join(file), &root.join("program"), Some(&vfs)), 0);
     }
 
-    // T9 repeats the no-edit outcome with a successfully mapped observer and
+    // T9 gives the no-edit outcome with a successfully mapped observer and
     // no frozen readers. Select the healthy observer and keep its only mover.
     let no_edit = run_migrate_plan(
         root,
@@ -1365,77 +1322,47 @@ fn design_11_multi_reader_failure_with_and_without_a_healthy_observer() {
     assert_eq!(get_u64(round, "planned"), Some(1));
 }
 
-// Design 11 T6. The macro pins Box in round one. Its out-of-line explicit
-// instantiation first disagrees with the new basis in round two.
+// Design 11 T6. The macro pins Box in round one. Until Kiln WP-4738 its
+// out-of-line explicit instantiation then failed the round-two map (ledger
+// row 120). It now maps in both rounds and stays where it is written.
 #[test]
-fn wp334_late_map_failure_freezes_the_third_round() {
+fn wp334_macro_pin_then_explicit_instantiation_maps() {
     let InstantiationReaders { root, src, db, store_lock } = instantiation_readers();
     let _store = store_lock.lock().unwrap();
     let files = ["definition.cpp", "user.cpp"];
     let policy = "stay legacy::cl::before\nstay legacy::cl::after\n";
     let summary = run_migrate_plan(root, src, "--db", db.as_os_str(), &files, Some(policy), None);
-    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-    let [first, second, third] = rounds_of(&summary) else { panic!("expected three rounds") };
+    let [first, second] = rounds_of(&summary) else { panic!("expected two rounds") };
     assert_eq!(get_u64(first, "unparsed"), Some(0));
     assert_eq!(get_u64(first, "pins_added"), Some(1));
-    assert_eq!(get_u64(second, "unparsed"), Some(1));
+    assert_eq!(get_str(first, "edit_set_state"), Some("refused"));
+    assert_eq!(get_u64(second, "unparsed"), Some(0));
     assert_eq!(get_u64(second, "pins_added"), Some(0));
-    assert_eq!(get_u64(second, "frozen_added"), Some(1));
-    assert_eq!(get_u64(third, "frozen_total"), Some(1));
-    assert_eq!(get_u64(third, "s8_units"), Some(1));
-    assert_eq!(get_field(third, "basis_verified"), Some(&Value::Bool(true)));
-    let frozen = unit(&summary, "/definition.cpp");
-    assert_eq!(get_str(frozen, "round0_status"), Some("ok"));
-    assert_eq!(get_field(frozen, "frozen"), Some(&Value::Bool(true)));
-    assert_eq!(get_u64(frozen, "frozen_round"), Some(3));
-    assert_eq!(get_field(frozen, "edited"), Some(&Value::Bool(true)));
-    assert_eq!(strs(frozen, "refusal_reasons"), ["map_failed"]);
-    assert_eq!(get_field(frozen, "final_map_failed"), Some(&Value::Bool(true)));
-    assert_eq!(strs(frozen, "final_refusal_reasons"), ["map_failed"]);
-    // WP-4721 repaired the destructor companion's map. This late freeze
-    // still has two failing records, both from the explicit-instantiation
-    // opening guard (ledger row 120), and an independent successful reader.
-    let Some(Value::Array(evidence)) = get_field(frozen, "round_evidence") else {
-        panic!("missing map evidence");
-    };
-    let [initial, first, last] = evidence.as_slice() else { panic!("expected three map records") };
-    assert_eq!(get_u64(initial, "round"), Some(1));
-    assert_eq!(get_str(initial, "map_failure"), None);
-    for (round, record) in [(2, first), (3, last)] {
-        assert_eq!(get_u64(record, "round"), Some(round));
-        let message = get_str(record, "map_failure").expect("late map failure");
-        explicit_instantiation_failure_key(
-            message,
-            &src.join("definition.cpp"),
-            &src.join("declarations.h"),
-        );
+    assert_eq!(get_u64(second, "frozen_total"), Some(0));
+    assert_eq!(get_str(second, "edit_set_state"), Some("accepted"));
+    assert_eq!(get_field(second, "basis_verified"), Some(&Value::Bool(true)));
+    for file in files {
+        let mapped = unit(&summary, &format!("/{file}"));
+        assert_eq!(get_str(mapped, "round0_status"), Some("ok"), "{file}");
+        assert_eq!(get_field(mapped, "frozen"), Some(&Value::Bool(false)), "{file}");
+        assert_eq!(get_field(mapped, "edited"), Some(&Value::Bool(true)), "{file}");
+        assert_eq!(get_field(mapped, "final_map_failed"), Some(&Value::Bool(false)), "{file}");
+        let Some(Value::Array(evidence)) = get_field(mapped, "round_evidence") else {
+            panic!("missing map evidence");
+        };
+        assert_eq!(evidence.len(), 2, "{file}");
+        assert!(evidence.iter().all(|record| get_str(record, "map_failure").is_none()), "{file}");
     }
-    let mapped = unit(&summary, "/user.cpp");
-    assert_eq!(get_field(mapped, "final_map_failed"), Some(&Value::Bool(false)));
-    assert_eq!(get_field(mapped, "edited"), Some(&Value::Bool(true)));
     let overlay = root.join("vfs.json");
+    assert_image_contains(&overlay, "definition.cpp", BOX_DEFINITION);
+    assert_image_contains(&overlay, "declarations.h", BOX_DECLARATION);
     for file in files {
         for vfs in [None, Some(overlay.as_path())] {
             assert_eq!(clang_runs_fixture(&src.join(file), &root.join("program"), vfs), 0);
         }
     }
-}
-
-// Design 11 T8, limit L1. The mapped reader vouches for the edited header,
-// but its preprocessor never visits the frozen reader's conditional reference.
-fn assert_conditional_reader_breaks(source: &Path, root: &Path) {
-    assert_eq!(clang_runs_fixture(source, &root.join("conditional"), None), 0);
-    let output = oracle::oracle()
-        .compile()
-        .args(["-std=c++20", "-fsyntax-only", "-ivfsoverlay"])
-        .arg(root.join("vfs.json"))
-        .arg(source)
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{stderr}");
-    assert!(stderr.contains("only_mover") && stderr.contains("error:"), "{stderr}");
 }
 
 #[test]

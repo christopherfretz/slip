@@ -2509,7 +2509,8 @@ Further rules:
 | `0-access` | flag | in | enum Access | bits 0-1 |
 | `0-friend` | flag | in | enum FriendKind | bits 2-3; `Undeclared` only if every declaration of the entity is: the entity is then found by argument-dependent lookup alone |
 | `0-local-extern` | flag | in | bit | set only if every declaration of the entity is at block scope |
-| `0-reserved` | bookkeeping | out | - | bits 5-7, zero: they held the module ownership until Kiln WP-2477, which keeps a declaration's owner in `ModuleTable` (`points`, §13); a declaration with one of them set is `Unaccounted("DeclMisc/0-reserved")` |
+| `0-expl-inst-directive` | bookkeeping | out | - | bit 5 (Kiln WP-4738; bits 5-7 were zero from Kiln WP-2477): set on a declaration Kiln makes for one explicit instantiation directive of a function, variable or member, so the directive has its own opening, extent and written references. The specialisation's own rows write the explicit instantiation |
+| `0-expl-inst-dump-kind` | bookkeeping | out | - | bits 6-7 (Kiln WP-4738): which explicit instantiation kind `-fdump-ast` shows for a directive that has no effect after an explicit specialisation. A declaration whose field holds 3, which Kiln does not define, is `Unaccounted("DeclMisc/0-expl-inst-dump-kind")` |
 | `0-name-independent` | flag | in | bit |  |
 | `0-linkage-cache` | bookkeeping | demand | - | §11 |
 | `0-visibility-cache` | bookkeeping | demand | - | §11 |
