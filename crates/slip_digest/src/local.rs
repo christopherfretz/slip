@@ -180,6 +180,8 @@ pub(crate) struct UnitLocals {
     /// The content entity whose digest this stream is (`Walk::content_hash`),
     /// which has no holder: what `own_spelling::templated_at` asks of it.
     pub content: Option<DeclId>,
+    /// The innermost declaration being written, for Kiln's ABI call evidence.
+    pub call_owner: Option<DeclId>,
     /// The local types this stream declared: met again, `n` alone.
     written: crate::walk::FastSet<DeclId>,
     /// Per owner, the number the next local type it declares must have.
@@ -200,9 +202,11 @@ impl UnitLocals {
     /// The destructuring names every field, so one added to the struct
     /// fails to compile here until its reset is written.
     pub(crate) fn clear_for_pool(&mut self) {
-        let UnitLocals { holder, content, written, next, scopes, generic, detached } = self;
+        let UnitLocals { holder, content, call_owner, written, next, scopes, generic, detached } =
+            self;
         *holder = None;
         *content = None;
+        *call_owner = None;
         if written.capacity() > 64 {
             *written = crate::walk::FastSet::default();
         } else {

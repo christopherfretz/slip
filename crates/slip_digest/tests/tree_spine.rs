@@ -213,6 +213,24 @@ fn node_digest_shape_and_names() {
     assert_ne!(tree_orig.t_root, tree_callee.t_root);
 }
 
+#[test]
+fn wp326_local_assertion_uses_its_own_call_context() {
+    let pre = "constexpr bool check(int x) { return x == 7; }
+        struct Base { static constexpr int n = 7; };
+        template<class T> struct Host : Base, T {
+            static void f() { static_assert(check(Host::n)); }
+        };";
+    let post = pre.replace("static_assert(check(", "static_assert(::check(");
+    let tree = |source: &str| {
+        parse_cpp(source, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))))
+    };
+    let pre = tree(pre);
+    let post = tree(&post);
+    assert_eq!(pre.cause, None);
+    assert_eq!(post.cause, None);
+    assert_eq!(pre.t_root, post.t_root);
+}
+
 // ===========================================================================
 // 2. node-digest-local-by-place
 #[test]
