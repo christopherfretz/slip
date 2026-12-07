@@ -2313,7 +2313,7 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
                     let why = triggers
                         .covers(ranges, refs, row)
                         .or_else(|| row.spec.map(|_| NameWhy::Unjoined))
-                        .or_else(|| prototype_name_trigger(ast, row));
+                        .or_else(|| prototype_name_trigger(w, row));
                     if let Some(why) = why {
                         write_row(w, count.then_some(why), row, &mut out);
                     }
@@ -2566,16 +2566,17 @@ fn friend_specialisation(ast: &Ast, d: DeclId) -> bool {
         && matches!(ast.friend_form(d), FriendFormAnswer::Row(v) if v.kind() == FriendFormKind::Specialization)
 }
 
-/// Preserve T1 for names whose prototype parameter previously belonged to
-/// a namespace or `<order>`, and T5 for names of a specialized friend's
-/// prototype. Kiln WP-4702 gives both their actual text owners.
-fn prototype_name_trigger(ast: &Ast, row: &ledger::Row) -> Option<NameWhy> {
+/// Preserve T1 for a namespace or translation-unit parameter context and
+/// T5 for a befriending class context or a specialized friend text owner.
+/// Kiln WP-4702 can place these rows on a different unit.
+fn prototype_name_trigger(w: &Walk<'_>, row: &ledger::Row) -> Option<NameWhy> {
+    let ast = w.ast;
     let param = row.holder.filter(|&d| ast.decls.get(d).kind() == DeclKind::ParmVar)?;
     let owner = ast.written_refs.prototype_param_owner(param)?;
     let ctx = ast.redecl_context(ast.decls.get(param).ctx()?);
     if matches!(ast.decls.get(ctx).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
         Some(NameWhy::T1)
-    } else if friend_specialisation(ast, owner) {
+    } else if friend_specialisation(ast, owner) || befriends_specialisation(w, ctx) {
         Some(NameWhy::T5)
     } else {
         None

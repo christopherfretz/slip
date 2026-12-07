@@ -802,8 +802,9 @@ In a trigger's range a name of the unit is written by its entity, so
 a transform that changes which names are written there (a typedef
 replaced by its type) changes the operand unit; a rename or a
 relocation does not. T2, T4 and T5's ranges are a holder's, read once
-over the whole table. A prototype parameter whose recorded text owner
-is a friend specialisation keeps T5 in the friend's operand unit.
+over the whole table. A prototype parameter keeps T5 in its text owner's
+operand unit if the owner is a friend specialisation or the recorded
+parameter context is a befriending class.
 A specialisation's own row that no join takes is
 written whatever its slot (WP-156 fix round 6, the coordinator's
 ruling 1): which stream would meet a name a specialisation substituted

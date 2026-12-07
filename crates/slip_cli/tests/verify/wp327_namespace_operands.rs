@@ -104,13 +104,13 @@ int main() { return !(legacy::kept(7, positive) && legacy::moved<>(positive)); }
     assert_verified(&out, &report);
 }
 
-// Two more WP-4702 owner shapes from LLVM: a callback field and the function
-// type in a class-template partial specialization's argument.
+// Both namespace openings contribute a prototype ParmVar. Without WP-4702
+// their namespace operand parts collide after the split.
 #[test]
-fn wp327_split_namespace_callback_field_and_partial_prototypes_verify() {
+fn wp327_split_namespace_partial_specialization_prototypes_verify() {
     let dep = "namespace legacy {
         using Left = int;
-        struct FunctionRef { int (*callback)(Left); };
+        using Read = int (*)(Left);
     }";
     let pre = r#"#include "dep.h"
 namespace legacy {
@@ -120,8 +120,8 @@ namespace legacy {
 }
 int seven(int) { return 7; }
 int main() {
-    legacy::FunctionRef f{seven};
-    return f.callback(0) != legacy::Traits<int (*)(int)>::value;
+    legacy::Read f = seven;
+    return f(0) != legacy::Traits<int (*)(int)>::value;
 }
 "#;
     let post = pre
@@ -262,6 +262,159 @@ fn wp327_changed_prototype_operand_still_differs() {
     assert_eq!(u64_at(&report, "findings.total"), 1);
 }
 
+fn changed_prototype_binding(
+    name: &str,
+    pre: &str,
+    previous: &str,
+    replacement: &str,
+    operand: &str,
+) {
+    assert_eq!(pre.matches(previous).count(), 1);
+    let moved = pre.replace("legacy", "acme");
+    let (out, report) = verify_pair(name, "", pre, &moved);
+    assert_verified(&out, &report);
+    let changed = pre.replace(previous, replacement).replace("legacy", "acme");
+    let (out, report) = verify_pair(name, "", pre, &changed);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(states(&report), [0, 0, 1, 0, 0, 0, 0]);
+    assert_eq!(groups(&report), [("derived_changed".into(), operand.into())]);
+    assert_eq!(u64_at(&report, "findings.total"), 1);
+}
+
+// Digest §2.4 T5: the class context still triggers a prototype row whose
+// text owner is a field or method instead of the class.
+#[test]
+fn wp327_befriending_class_field_keeps_t5() {
+    let pre = "namespace legacy {
+        using L = int;
+        using R = int;
+        template<class T> void ftn(T) {}
+        struct FN { friend void ftn<>(int); int (*cb)(L); };
+    }
+    int one(int) { return 1; }
+    int main() { legacy::FN f{one}; return f.cb(0) != 1; }";
+    changed_prototype_binding(
+        "wp327-t5-field",
+        pre,
+        "(*cb)(L)",
+        "(*cb)(R)",
+        "legacy::FN::cb::<operands>",
+    );
+}
+
+#[test]
+fn wp327_befriending_class_method_keeps_t5() {
+    let pre = "namespace legacy {
+        using L = int;
+        using R = int;
+        template<class T> void ftn(T) {}
+        struct FN { friend void ftn<>(int); int m(int (*f)(L)) { return f(1); } };
+    }
+    int one(int) { return 1; }
+    int main() { legacy::FN f; return f.m(one) != 1; }";
+    changed_prototype_binding(
+        "wp327-t5-method",
+        pre,
+        "(*f)(L)",
+        "(*f)(R)",
+        "legacy::FN::m(int (*)(int))::<operands>",
+    );
+}
+
+#[test]
+fn wp327_befriending_nested_class_keeps_t5() {
+    let pre = "namespace legacy {
+        using L = int;
+        using R = int;
+        template<class T> void ftn(T) {}
+        struct Outer { struct FN { friend void ftn<>(int); int (*cb)(L); }; };
+    }
+    int one(int) { return 1; }
+    int main() { legacy::Outer::FN f{one}; return f.cb(0) != 1; }";
+    changed_prototype_binding(
+        "wp327-t5-nested",
+        pre,
+        "(*cb)(L)",
+        "(*cb)(R)",
+        "legacy::Outer::FN::cb::<operands>",
+    );
+}
+
+#[test]
+fn wp327_befriending_class_member_template_keeps_t5() {
+    let pre = "namespace legacy {
+        using L = int;
+        using R = int;
+        template<class T> void ftn(T) {}
+        struct FN {
+            friend void ftn<>(int);
+            template<class T> int m(int (*f)(L), T x) { return f(x); }
+        };
+    }
+    int one(int) { return 1; }
+    int main() { legacy::FN f; return f.m(one, 1) != 1; }";
+    changed_prototype_binding(
+        "wp327-t5-member-template",
+        pre,
+        "(*f)(L)",
+        "(*f)(R)",
+        "template <class> int legacy::FN::m(int (*)(int), type-parameter-0-0)::<operands>",
+    );
+}
+
+#[test]
+fn wp327_befriending_class_alias_prototype_keeps_t5() {
+    let pre = "namespace legacy {
+        using L = int;
+        using R = int;
+        template<class T> void ftn(T) {}
+        struct FN { friend void ftn<>(int); using Fn = int (*)(L); };
+    }
+    int one(int) { return 1; }
+    int main() { legacy::FN::Fn f = one; return f(0) != 1; }";
+    changed_prototype_binding(
+        "wp327-t5-alias",
+        pre,
+        "(*)(L)",
+        "(*)(R)",
+        "legacy::FN::Fn::<operands>",
+    );
+}
+
+// T5 checks the class recorded as the prototype parameter's context.
+#[test]
+fn wp327_base_friend_does_not_trigger_derived_prototype() {
+    let pre = "namespace legacy {
+        using L = int;
+        using R = int;
+        template<class T> void ftn(T) {}
+        struct Base { friend void ftn<>(int); };
+        struct Derived : Base { int (*cb)(L); };
+    }
+    int one(int) { return 1; }
+    int main() { legacy::Derived d{{}, one}; return d.cb(0) != 1; }";
+    let post = pre.replace("legacy", "acme").replace("(*cb)(L)", "(*cb)(R)");
+    let (out, report) = verify_pair("wp327-t5-base-only", "", pre, &post);
+    assert_verified(&out, &report);
+}
+
+// Digest §2.4 T1: the typedef's prototype parameter has TU context.
+#[test]
+fn wp327_global_typedef_prototype_keeps_t1() {
+    let pre = "namespace legacy { using L = int; using R = int; }
+    typedef int (*GF)(legacy::L);
+    int one(int) { return 1; }
+    int main() { GF f = one; return f(0) != 1; }";
+    changed_prototype_binding(
+        "wp327-t1-global",
+        pre,
+        "(legacy::L)",
+        "(legacy::R)",
+        "GF::<operands>",
+    );
+}
+
+// Control: the namespaces' fully qualified keys differ on both main and WP-327.
 #[test]
 fn wp327_same_namespace_name_under_different_parents_stays_distinct() {
     let dep = "namespace other::sub {
