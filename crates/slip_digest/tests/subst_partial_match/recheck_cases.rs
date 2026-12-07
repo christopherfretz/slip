@@ -89,16 +89,23 @@ fn dependent_base_refusal(name: &str, source: &str, carried: &[Section]) -> Pair
     compare(&pre.0, &wrong.0)
 }
 
-fn unread_match(
+fn keyed_proof(
     name: &str,
     source: &str,
-    kind: SubstKind,
-    count: usize,
+    keys: [usize; 5],
+    rows: usize,
     carried: &[Section],
-    wrong_witnesses: &[&str],
+    wrong: &[&str],
 ) {
-    let [pre, wrong, control] = images(source, &proof_rename_rule());
-    assert_unread_match(name, [&pre, &wrong, &control], kind, count, 0, carried, wrong_witnesses);
+    let [pre, wrong_image, control] = images(source, &proof_rename_rule());
+    assert_substitution_proof(
+        name,
+        [&pre, &wrong_image, &control],
+        keys,
+        (0, rows),
+        carried,
+        wrong,
+    );
 }
 
 /// No binding of the match changes (`-DB` is a no-op for it): both images
@@ -172,13 +179,13 @@ fn using_decl_dependent_base_refuses_after_wp4636() {
 /// `A1`'s operand unit independently rejects the wrong image.
 #[test]
 fn nested_alias_underlying() {
-    unread_match(
+    keyed_proof(
         "nested_alias_underlying",
         r1!("nested_alias_underlying"),
-        SubstKind::Alias,
+        [0, 1, 0, 0, 2],
         2,
-        &[],
-        &["A1::<operands>"],
+        &[Rows],
+        &["A1::<operands>", "bindings in alias A1<n::S>"],
     );
 }
 
@@ -288,17 +295,14 @@ fn macro_whole_partial() {
 
 #[test]
 fn macro_head_nttp() {
-    const PRE: &str =
-        "bindings in the match of PH<type-parameter-0-0 *, P> for <n::S *, (void *)nullptr>";
-    const CONTROL: &str =
-        "bindings in the match of PH<type-parameter-0-0 *, P> for <m::S *, (void *)nullptr>";
-    assert_head_type_refusal(
+    let [pre, wrong, control] = images(r2!("macro_head_nttp"), &proof_rename_rule());
+    assert_substitution_proof(
         "macro_head_nttp",
-        images(r2!("macro_head_nttp"), &proof_rename_rule()),
-        [&[PRE], &[PRE], &[CONTROL]],
-        (1, 0),
-        &[Rows],
-        [&[], &[]],
+        [&pre, &wrong, &control],
+        [0, 1, 0, 0, 0],
+        (1, 1),
+        &[Slots, Rows],
+        &["bindings in the match of PH<type-parameter-0-0 *, P> for <n::S *, (void *)nullptr>"],
     );
 }
 
@@ -314,98 +318,83 @@ fn bound_array_of_member() {
     rejected("bound_array_of_member", source, &proof_rename_rule(), &[Slots, Rows]);
 }
 
-/// The six that round 2 rejected only through an alias's operand unit: the
-/// account refuses them at this pin (design 267r2 step 5); the operand
-/// unit still rejects the wrong image.
+/// The legacy operand and the default's own bindings detect the change.
 #[test]
-fn alias_default_refused_until_default_arg_units() {
-    unread_match(
-        "alias_default",
-        r2!("alias_default"),
-        SubstKind::DefaultArg,
+fn alias_default() {
+    alias_default_proof("alias_default", r2!("alias_default"));
+}
+
+#[test]
+fn alias_default_in_void_t() {
+    alias_default_proof("alias_default_in_void_t", r2!("alias_default_in_void_t"));
+}
+
+#[test]
+fn alias_default_nested() {
+    alias_default_proof("alias_default_nested", r2!("alias_default_nested"));
+}
+
+fn alias_default_proof(name: &str, source: &str) {
+    keyed_proof(
+        name,
+        source,
+        [0, 1, 0, 1, 0],
         1,
-        &[],
-        &["ED::<operands>"],
+        &[Slots, Rows],
+        &["ED::<operands>", "bindings in default argument 2 of ED for <n::S>"],
     );
 }
 
 #[test]
-fn alias_default_in_void_t_refused_until_default_arg_units() {
-    unread_match(
-        "alias_default_in_void_t",
-        r2!("alias_default_in_void_t"),
-        SubstKind::DefaultArg,
-        1,
-        &[],
-        &["ED::<operands>"],
-    );
-}
-
-#[test]
-fn alias_default_nested_refused_until_default_arg_units() {
-    unread_match(
-        "alias_default_nested",
-        r2!("alias_default_nested"),
-        SubstKind::DefaultArg,
-        1,
-        &[],
-        &["ED::<operands>"],
-    );
-}
-
-#[test]
-fn head_alias_value_refused_until_alias_units() {
-    const PRE: &str = "bindings in the match of PH<type-parameter-0-0 *, P> for <n::S *, 0>";
-    const CONTROL: &str = "bindings in the match of PH<type-parameter-0-0 *, P> for <m::S *, 0>";
-    assert_head_type_refusal(
+fn head_alias_value() {
+    let [pre, wrong, control] = images(r2!("head_alias_value"), &proof_rename_rule());
+    assert_substitution_proof(
         "head_alias_value",
-        images(r2!("head_alias_value"), &proof_rename_rule()),
-        [&[PRE], &[PRE], &[CONTROL]],
+        [&pre, &wrong, &control],
+        [0, 1, 0, 0, 1],
         (0, 1),
-        &[],
-        [&[(FindingKind::DerivedChanged, "A::<operands>")], &[]],
+        &[Slots, Rows],
+        &["A::<operands>", "bindings in alias A<n::S>"],
     );
 }
 
 #[test]
-fn head_alias_type_refused_until_alias_units() {
-    const PRE: &str =
-        "bindings in the match of PH<type-parameter-0-0 *, P> for <n::S *, (void *)nullptr>";
-    const CONTROL: &str =
-        "bindings in the match of PH<type-parameter-0-0 *, P> for <m::S *, (void *)nullptr>";
-    assert_head_type_refusal(
+fn head_alias_type() {
+    let [pre, wrong, control] = images(r2!("head_alias_type"), &proof_rename_rule());
+    assert_substitution_proof(
         "head_alias_type",
-        images(r2!("head_alias_type"), &proof_rename_rule()),
-        [&[PRE], &[PRE], &[CONTROL]],
+        [&pre, &wrong, &control],
+        [0, 1, 0, 0, 1],
         (0, 1),
-        &[],
-        [&[(FindingKind::DerivedChanged, "VP::<operands>")], &[]],
+        &[Slots, Rows],
+        &["bindings in alias VP<n::S>", "VP::<operands>"],
     );
 }
 
 #[test]
-fn pack_in_alias_expansion_refused_until_alias_units() {
-    unread_match(
+fn pack_in_alias_expansion() {
+    keyed_proof(
         "pack_in_alias_expansion",
         r2!("pack_in_alias_expansion"),
-        SubstKind::Alias,
-        1,
-        &[],
-        &["VX::<operands>"],
+        [0, 1, 0, 0, 1],
+        2,
+        &[Slots, Rows],
+        &["bindings in alias VX<Base, n::S>", "VX::<operands>"],
     );
 }
 
 /// The slot holds the substituted alias. WP-4432 supplies the member
-/// alias key, which still needs the Alias substitution unit reader.
+/// alias key with the binding selected for the specialisation.
 #[test]
-fn member_alias_of_class_template_refused_until_alias_units() {
-    unread_match(
+fn member_alias_of_class_template() {
+    keyed_proof(
         "member_alias_of_class_template",
         r2!("member_alias_of_class_template"),
-        SubstKind::Alias,
+        [0, 1, 0, 0, 1],
         1,
-        &[Slots],
+        &[Slots, Rows],
         &[
+            "bindings in alias Tr<int>::R<n::S>",
             "bindings in the match of PP<type-parameter-0-0, void> for <n::S, void>",
             "Tr<int>::R::<operands>",
         ],
@@ -414,17 +403,16 @@ fn member_alias_of_class_template_refused_until_alias_units() {
 
 /// WP-4657 accounts for the member alias's enclosing class lookup.
 #[test]
-fn member_alias_dependent_outer_refused_until_alias_units() {
-    let source = r2!("member_alias_dependent_outer");
-    let [pre, wrong, control] = images(source, &proof_rename_rule());
-    assert_unread_match(
+fn member_alias_dependent_outer_tracks_enclosing_binding() {
+    let [pre, wrong, control] = images(r2!("member_alias_dependent_outer"), &proof_rename_rule());
+    assert_substitution_proof(
         "member_alias_dependent_outer",
         [&pre, &wrong, &control],
-        SubstKind::Alias,
-        1,
-        1,
-        &[Slots],
+        [0, 1, 0, 0, 1],
+        (1, 2),
+        &[Slots, Rows],
         &[
+            "bindings in alias Tr<n::S>::R<int>",
             "Tr<n::S>::<operands>",
             "bindings in the match of PP<type-parameter-0-0, void> for <n::S, void>",
             "Tr<n::S>::R",
@@ -468,7 +456,7 @@ fn macro_nested_template_id_rows_since_kiln_wp4456() {
 #[test]
 fn head_bound_operand_refused_until_kiln_kr267r2() {
     let source = r2!("head_bound_operand");
-    refused("head_bound_operand", source, "substitution/head-operand", &[Rows], None);
+    refused("head_bound_operand", source, "substitution/head-operand", &[Slots, Rows], None);
 }
 
 #[test]
@@ -505,17 +493,14 @@ fn head_literal_operand_verifies_once_kiln_kr267r2_lands() {
 /// The same shape without the literal now reaches a `Type` slot (WP-4246).
 #[test]
 fn head_no_literal() {
-    const PRE: &str =
-        "bindings in the match of PL<type-parameter-0-0, void, N> for <n::S, void, 0>";
-    const CONTROL: &str =
-        "bindings in the match of PL<type-parameter-0-0, void, N> for <m::S, void, 0>";
-    assert_head_type_refusal(
+    let [pre, wrong, control] = images(r2!("head_no_literal"), &proof_rename_rule());
+    assert_substitution_proof(
         "head_no_literal",
-        images(r2!("head_no_literal"), &proof_rename_rule()),
-        [&[PRE], &[PRE], &[CONTROL]],
-        (2, 0),
+        [&pre, &wrong, &control],
+        [0, 1, 0, 0, 0],
+        (2, 2),
         &[Rows],
-        [&[], &[]],
+        &["bindings in the match of PL<type-parameter-0-0, void, N> for <n::S, void, 0>"],
     );
 }
 

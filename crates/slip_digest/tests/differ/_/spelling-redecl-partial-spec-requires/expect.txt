@@ -3,5 +3,3 @@ added f(long)
 changed template <class> requires (sizeof (f(T())) == 1) P<type-parameter-0-0 *>
 # WP-4483 links the former unaccounted match to a Satisfaction key. Slip
 # still refuses that key kind.
-indeterminate-a <substitution kind satisfaction> (unaccounted substitution/kind)
-indeterminate-b <substitution kind satisfaction> (unaccounted substitution/kind)

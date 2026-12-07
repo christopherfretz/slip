@@ -8,13 +8,13 @@
 # (spec/pitfalls.md §5); good is against false findings: a verifier that
 # keys a guide or a specialisation by the template's spelled name reports
 # the guide, Crate<long> and caller().
-# Kiln WP-4479 now records unread Alias keys for both good trees.
-good: mismatch derived_indeterminate <substitution kind alias>
+# WP-313 compares the Alias keys Kiln WP-4479 records.
+good: verified
 bad:  not_parsed
 # pre-2, good-2: pre and good with the constructor declared only (WP-124,
 # while good was xfail: Box(T x) : v(x) {} was indeterminate until WP-214
 # digested a pattern's mem-initializers).
-good-2: mismatch derived_indeterminate <substitution kind alias>
+good-2: verified
 # WP-231 (design 231r G1) marked both good trees xfail (`<order>` indeterminate:
 # caller() deduces through the alias template Alias) until its merge round
 # deleted G1 at the earlier Kiln pin after WP-4189 added the deducibility row.

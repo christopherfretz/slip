@@ -3757,9 +3757,10 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
                 "macro shapes",
                 names_source(3),
                 // Kiln WP-4479 records the PairBox Alias accounts. WP-4544
-                // accounts for the macro-written ordinary calls.
-                "c8cdf52d66211a2e7e7f0267370df3908882e86f96ef1c9dfb2c0c02604dedb0",
-                "b4471556c86c3b8f2d1f279aebd90d3b65f0e4084a2b12f00ba979a42c5d7b7c",
+                // accounts for the macro-written ordinary calls. Form 5
+                // replaces its Alias sentinel with the three PairBox units.
+                "f344cd585fc26c99fc9e4f13dc782160514ed36ae13574f636a0a25040207c5b",
+                "30ebbe9331971e34e10f361fb64f42e2eb9911924ad83990f6f9114d6860d55a",
             ),
             (
                 "friend specialisation rows",
