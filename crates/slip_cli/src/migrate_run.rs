@@ -752,6 +752,18 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let apply_metrics =
         PhaseMetrics { wall_ns: elapsed_ns(apply_start), peaks: WorkerPeaks::default() };
 
+    let unfrozen_failed = tracks
+        .iter()
+        .filter(|t| {
+            t.round0_status != Status::Ok
+                || t.rounds.last().is_some_and(|round| round.map_failure.is_some())
+        })
+        .count();
+    let plan_state = plan_state(
+        &final_stop_reason,
+        final_edit_set.as_ref().map(|(_, set)| set.state),
+        unfrozen_failed,
+    );
     if let Some(summary_path) = &a.summary {
         let coordinator_peak = self_hwm();
         let coordinator_metrics = PhaseMetrics {
@@ -764,6 +776,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &rule,
             a.max_rounds,
             &final_stop_reason,
+            plan_state,
             overlay_id,
             &changed_files,
             &rounds,
@@ -780,11 +793,21 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let _ = writeln!(
         out,
-        "migrate run: {} round(s) ({final_stop_reason}), {} changed file(s)",
+        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), 0 frozen, {unfrozen_failed} unfrozen-failed",
         rounds.len(),
         changed_files.len()
     );
     Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
+}
+
+fn plan_state(stop: &str, final_set: Option<SetState>, unfrozen_failed: usize) -> &'static str {
+    if stop == "fold_error" || final_set == Some(SetState::Refused) {
+        "refused"
+    } else if stop != "refusal_free" || unfrozen_failed != 0 {
+        "incomplete"
+    } else {
+        "complete"
+    }
 }
 
 /// What the pin loop does after a round (design 09 §11.3, R-loop; WP-295).
@@ -1352,6 +1375,7 @@ fn render_summary_json(
     rule: &MigrateRule,
     max_rounds: u64,
     stop_reason: &str,
+    plan_state: &str,
     overlay_id: Option<Digest>,
     changed_files: &BTreeSet<Vec<u8>>,
     rounds: &[RoundSummary],
@@ -1389,6 +1413,7 @@ fn render_summary_json(
         ("max_rounds", json_u64(max_rounds)),
         ("rounds_run", json_u64(rounds.len() as u64)),
         ("stop_reason", Value::Str(stop_reason.to_owned())),
+        ("plan_state", Value::Str(plan_state.to_owned())),
         ("pins_added", json_u64(budget.pins_added)),
         ("pin_budget", json_u64(budget.budget)),
         ("pins_over_budget", Value::Bool(budget.over())),
@@ -1414,6 +1439,7 @@ fn unit_summary_json(t: &UnitTrack, edited: bool) -> Value {
         ("main_path", Value::Str(String::from_utf8_lossy(&t.main_path).into_owned())),
         ("round0_status", Value::Str(status_name(t.round0_status).to_owned())),
         ("edited", Value::Bool(edited)),
+        ("frozen", Value::Bool(false)),
         (
             "refusal_reasons",
             Value::Array(t.refusal_reasons.iter().cloned().map(Value::Str).collect()),
