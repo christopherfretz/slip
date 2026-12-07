@@ -1,0 +1,7 @@
+exact derived
+changed M
+added M::<friend It<type-parameter-0-0, 4UL>>
+added f(long)
+removed M::<friend It<type-parameter-0-0, 4UL>>
+derived-added M::<friend It<type-parameter-0-0, 4UL>>::<operands>
+derived-removed M::<friend It<type-parameter-0-0, 4UL>>::<operands>
