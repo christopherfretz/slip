@@ -1544,6 +1544,14 @@ fn target<'w>(w: &'w mut Walk<'_>) -> &'w mut Vec<Op> {
     }
 }
 
+/// Refuse a missing written type in the operand unit, where a recording
+/// difference is allowed. With recording off, `<order>` already refuses.
+pub(crate) fn unkept_destructor_type(w: &mut Walk<'_>) {
+    if collecting(w) && w.ast.written_refs.is_on() {
+        target(w).push(Op::Unkept(crate::own_spelling::DESTRUCTOR_NAME));
+    }
+}
+
 /// The hook of `expr::write_node`: the holders of expression `e`, met in
 /// a unit's own stream.
 pub(crate) fn expr_node(w: &mut Walk<'_>, e: ExprId) {
@@ -1710,6 +1718,15 @@ fn holder_rows(w: &mut Walk<'_>, e: ExprId, ef: u8, sink: &mut Vec<Op>, depth: u
             for l in lists[..n_lists].iter().flatten() {
                 args(w, *l, sink, depth);
             }
+            // A destructor name's type as written (`p->~X<C(0).v>()`): its
+            // expression arguments are operands of this site like any
+            // written type's (`spec/digest-kinds.md` `dtor_written_type`).
+            // This arm returns, so the scan must happen here.
+            if n.kind() == K::MemberExpr
+                && let Some(t) = x.dtor_written_type(e)
+            {
+                scan(w, t, sink, depth);
+            }
             return;
         }
         K::ConceptSpecializationExpr => {
@@ -1755,6 +1772,7 @@ fn holder_rows(w: &mut Walk<'_>, e: ExprId, ef: u8, sink: &mut Vec<Op>, depth: u
         reason = "qualifier/arg-only kinds kept separate from inert expression kinds"
     )]
     match n.kind() {
+        // These kinds returned in the first `match`.
         K::DeclRefExpr
         | K::MemberExpr
         | K::ConceptSpecializationExpr

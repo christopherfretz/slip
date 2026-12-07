@@ -588,7 +588,9 @@ const REACHED: &[&str] = &[
     "spelling/full",
     "spelling/using-enum",
     "spelling/pseudo-destructor-qualifier",
-    "spelling/destructor-name",
+    // WP-4668 and WP-4715 retain the written type in the source pairs.
+    // `wp325_missing_written_destructor_type_refuses_its_operand_unit`
+    // exercises the fallback by withholding that single record.
     // Not `spelling/friend-name`: WP-126 reads `Ast::friend_form` (Kiln
     // WP-3164), so `spelling/friend-name` is reached only for
     // `FriendFormAnswer::NotCarried` from a module image, which the snippet

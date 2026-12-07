@@ -15,7 +15,7 @@ use slip_kiln::kiln::ast::friend_form::{FriendFormAnswer, FriendFormFlags, Frien
 use slip_kiln::kiln::ast::types::{TemplateName, TypeView};
 use slip_kiln::kiln::ast::written_refs::{
     REF_DEPENDENT, REF_UNRESOLVED, RefRole, SPEC_BUILTIN, SpecRef, SpecRefId, WrittenRef,
-    WrittenRefId,
+    WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, QualType, RawId};
 use slip_kiln::kiln::source::Loc;
@@ -344,22 +344,25 @@ pub(crate) fn bare(r: &SpecRef) -> Bare {
 /// is not joined (WP-156 fix round 5, principle 6). A specialisation's
 /// row that names nothing ([`Bare`]) is joined whatever its role
 /// ([`build`]).
-pub(crate) fn joined(refs_r: &WrittenRef, qualified_lo: Loc, ctad: &CtadSet) -> bool {
-    match refs_r.role {
+fn joined(refs: &WrittenRefs, id: WrittenRefId, ctad: &CtadSet) -> bool {
+    let row = refs.get(id);
+    match row.role {
         RefRole::Expr
         | RefRole::Member
         | RefRole::Operator
         | RefRole::UdSuffix
         | RefRole::Concept => true,
         RefRole::Template => {
-            refs_r.entity.is_some_and(|d| ctad.binary_search(&(qualified_lo, d)).is_ok())
+            row.entity.is_some_and(|d| ctad.binary_search(&(refs.qualified_lo(id), d)).is_ok())
         }
+        // A destructor's written type has a tilde join (Kiln §18.4).
+        // The expression marks its selected destructor, so the separate
+        // type binding is written at site 9. Other types have no location.
+        RefRole::Type => refs.tilde(id).is_some(),
         // Not joined: no expression holds the name, so no stream's mark
         // can meet it (L4's triggers write it where a type does not).
-        // A type name: types are interned, with no location.
-        RefRole::Type
         // A qualifier component: a type or namespace, held by no expression.
-        | RefRole::Nns
+        RefRole::Nns
         // A base-specifier's class: a type of the class's bases list.
         | RefRole::Base
         // A mem-initializer-id: the initialiser's base or member, no
@@ -498,7 +501,7 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
     let mut rows = Vec::with_capacity(refs.len());
     for (id, r) in refs.iter() {
         let Some(entity) = takes_part(ast, r) else { continue };
-        let joined = joined(r, refs.qualified_lo(id), &ctad);
+        let joined = joined(refs, id, &ctad);
         let state = RowState::new(joined, Claim::Open);
         let row =
             |unit, holder| Row { unit, entry: id, spec: None, holder, entity: Some(entity), state };
@@ -520,10 +523,9 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
     drop(friends);
     for (sid, s) in refs.specs() {
         let Some(entity) = spec_takes_part(ast, s) else { continue };
-        let pattern = refs.get(s.entry);
         // A row that names nothing is decided as a joined entry is: met
         // by an expression at its location, deferred, or written.
-        let joined = entity.is_none() || joined(pattern, refs.qualified_lo(s.entry), &ctad);
+        let joined = entity.is_none() || joined(refs, s.entry, &ctad);
         let state = RowState::new(joined, Claim::Open);
         let row =
             |unit, holder| Row { unit, entry: s.entry, spec: Some(sid), holder, entity, state };

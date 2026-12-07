@@ -36,6 +36,9 @@ mod wp327_namespace_operands;
 #[path = "verify/wp336_conversion_name.rs"]
 mod wp336_conversion_name;
 
+#[path = "verify/wp325_destructor.rs"]
+mod wp325_destructor;
+
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
