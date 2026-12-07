@@ -7708,6 +7708,58 @@ fn wp333_frozen_readers_seed_only_unvouched_files() {
     assert_eq!(both.frozen_explain.observers[1].marginal_units, 1);
 }
 
+#[test]
+fn frozen_report_orders_tied_paths_and_lists_inputs_without_seed_blobs() {
+    let mut store = BTreeMap::new();
+    let declaring = |store: &mut BTreeMap<_, _>, file: &str, key, name| {
+        freeze_test_blob(
+            store,
+            file.as_bytes(),
+            &OwnershipFact {
+                entities: vec![owned(key, KeyKind::Function, name, false)],
+                local: Vec::new(),
+            },
+            &[key],
+            &OwnedRefsFact { units: vec![key], incomplete: false },
+            None,
+        )
+    };
+    let (z, a) = (d(0x10), d(0x20));
+    let z_file = "/src/z.cpp";
+    let a_file = "/src/a.cpp";
+    let empty_header = "/src/reading-only.h";
+    let z_blob = declaring(&mut store, z_file, d(1), "legacy::z()");
+    let a_blob = declaring(&mut store, a_file, d(2), "legacy::a()");
+    let header = put_raw(
+        &mut store,
+        &FactBlob::new(
+            empty_header.as_bytes().to_vec(),
+            vec![build_reading(&[], vec![inst(&[], &[])]).into_row()],
+        ),
+    );
+    let shards = VecShards {
+        items: vec![
+            (z, Some(shard_with_inputs(z, vec![z_blob], Some(vec![z_file])))),
+            (a, Some(shard_with_inputs(a, vec![a_blob, header], Some(vec![a_file, empty_header])))),
+        ],
+    };
+    let mut options = FoldOptions::new(rule(), src_owned(), Wraps::Wired, Derived::Wired);
+    options.frozen.insert(z, freeze_test_failure(z_file.as_bytes(), 1));
+    options.frozen.insert(a, freeze_test_failure(a_file.as_bytes(), 2));
+    let result = fold(&shards, &store, &NoFiles, &mut options).unwrap();
+    let choices = &result.frozen_explain.observers;
+    assert_eq!(
+        choices.iter().map(|choice| (choice.observer, choice.marginal_units)).collect::<Vec<_>>(),
+        [(a, 1), (z, 1)]
+    );
+    assert_eq!(
+        choices[0].files.iter().map(|file| file.path.as_slice()).collect::<Vec<_>>(),
+        [a_file.as_bytes(), empty_header.as_bytes()]
+    );
+    assert_eq!(choices[1].files[0].path, z_file.as_bytes());
+    assert!(choices[0].files[1].incomplete_blobs.is_empty());
+}
+
 /// Completeness: every owned input of a shard has a blob with a reading, or the
 /// fold fails `MissingReading` (a missing row would read as "did not read the
 /// file"). Kills "skip the completeness check" and "write no blob for a file
