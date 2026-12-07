@@ -7691,7 +7691,6 @@ fn wp333_frozen_readers_seed_only_unvouched_files() {
     assert!(explanation.contains("first_failed=2\tcause=\"map refused\"\tunits=5\tmarginal=5"));
     assert!(explanation.ends_with("totals\tmovers=3\tstayers=6\ts8_units=5\n"));
 
-    // A successful later map does not remove the first failure from the input.
     // Change only the arrival order of the same survey shards.
     shards.items.reverse();
     let reordered = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
@@ -7706,6 +7705,107 @@ fn wp333_frozen_readers_seed_only_unvouched_files() {
     assert_eq!(both.frozen_explain.observers[0].observer, first);
     assert_eq!(both.frozen_explain.observers[0].marginal_units, 2);
     assert_eq!(both.frozen_explain.observers[1].marginal_units, 1);
+}
+
+#[test]
+fn frozen_report_orders_tied_paths_and_lists_inputs_without_seed_blobs() {
+    let mut store = BTreeMap::new();
+    let declaring = |store: &mut BTreeMap<_, _>, file: &str, key, name| {
+        freeze_test_blob(
+            store,
+            file.as_bytes(),
+            &OwnershipFact {
+                entities: vec![owned(key, KeyKind::Function, name, false)],
+                local: Vec::new(),
+            },
+            &[key],
+            &OwnedRefsFact { units: vec![key], incomplete: false },
+            None,
+        )
+    };
+    let (z, a) = (d(0x10), d(0x20));
+    let z_file = "/src/z.cpp";
+    let a_file = "/src/a.cpp";
+    let empty_header = "/src/reading-only.h";
+    let z_blob = declaring(&mut store, z_file, d(1), "legacy::z()");
+    let a_blob = declaring(&mut store, a_file, d(2), "legacy::a()");
+    let header = put_raw(
+        &mut store,
+        &FactBlob::new(
+            empty_header.as_bytes().to_vec(),
+            vec![build_reading(&[], vec![inst(&[], &[])]).into_row()],
+        ),
+    );
+    let shards = VecShards {
+        items: vec![
+            (z, Some(shard_with_inputs(z, vec![z_blob], Some(vec![z_file])))),
+            (a, Some(shard_with_inputs(a, vec![a_blob, header], Some(vec![a_file, empty_header])))),
+        ],
+    };
+    let mut options = FoldOptions::new(rule(), src_owned(), Wraps::Wired, Derived::Wired);
+    options.frozen.insert(z, freeze_test_failure(z_file.as_bytes(), 1));
+    options.frozen.insert(a, freeze_test_failure(a_file.as_bytes(), 2));
+    let result = fold(&shards, &store, &NoFiles, &mut options).unwrap();
+    let choices = &result.frozen_explain.observers;
+    assert_eq!(
+        choices.iter().map(|choice| (choice.observer, choice.marginal_units)).collect::<Vec<_>>(),
+        [(a, 1), (z, 1)]
+    );
+    assert_eq!(
+        choices[0].files.iter().map(|file| file.path.as_slice()).collect::<Vec<_>>(),
+        [a_file.as_bytes(), empty_header.as_bytes()]
+    );
+    assert_eq!(choices[1].files[0].path, z_file.as_bytes());
+    assert!(choices[0].files[1].incomplete_blobs.is_empty());
+}
+
+#[test]
+fn wp333_frozen_reader_does_not_seed_from_another_readers_input() {
+    let mut store = BTreeMap::new();
+    let mut owned_blob = |file, key, name| {
+        freeze_test_blob(
+            &mut store,
+            file,
+            &OwnershipFact {
+                entities: vec![owned(key, KeyKind::Function, name, false)],
+                local: Vec::new(),
+            },
+            &[key],
+            &OwnedRefsFact { units: vec![key], incomplete: false },
+            None,
+        )
+    };
+    let (first, second, mapped) = (d(1), d(2), d(3));
+    let (a_key, b_key, c_key) = (d(0x10), d(0x20), d(0x30));
+    let a = owned_blob(b"/src/a.cpp", a_key, "legacy::a()");
+    let b = owned_blob(b"/src/b.cpp", b_key, "legacy::b()");
+    let c = owned_blob(b"/src/c.cpp", c_key, "legacy::c()");
+    let extra = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/b.cpp".to_vec(),
+            vec![OwnedRefsFact { units: vec![c_key], incomplete: true }.into_row()],
+        ),
+    );
+    let shard = |id, file, blobs| (id, Some(shard_with_inputs(id, blobs, Some(vec![file]))));
+    let shards = VecShards {
+        items: vec![
+            shard(first, "/src/a.cpp", vec![a, extra]),
+            shard(second, "/src/b.cpp", vec![b]),
+            shard(mapped, "/src/c.cpp", vec![c]),
+        ],
+    };
+    let mut opts = FoldOptions::new(rule(), src_owned(), Wraps::Wired, Derived::Wired);
+    opts.frozen.insert(first, freeze_test_failure(b"/src/a.cpp", 1));
+    opts.frozen.insert(second, freeze_test_failure(b"/src/b.cpp", 1));
+    let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
+    assert!(!out.stay_set.contains(&c_key), "a non-owned input must not seed S8");
+    assert_eq!(out.stay_set.get(&a_key), Some(&[StayReason::S8Frozen][..]));
+    assert_eq!(out.stay_set.get(&b_key), Some(&[StayReason::S8Frozen][..]));
+    let example = |id| out.frozen_explain.observers.iter().find(|e| e.observer == id).unwrap();
+    assert!(example(first).files.iter().all(|file| file.path != b"/src/b.cpp"));
+    assert!(example(second).files.iter().any(|file| file.path == b"/src/b.cpp"));
+    assert_eq!(counter(&out, "m4.fold.movers"), 1);
 }
 
 /// Completeness: every owned input of a shard has a blob with a reading, or the

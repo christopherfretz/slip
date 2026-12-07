@@ -103,6 +103,7 @@ struct MigrateFixture {
 #[derive(Clone, Copy)]
 enum FixtureEdits {
     BrokenMapShared,
+    SharedMismatch,
     All { planted_wrong: bool },
     OnlyOk,
     None,
@@ -176,13 +177,14 @@ impl MigrateFixture {
         unsupported_compiler: bool,
         c_name: Option<&str>,
     ) -> Self {
-        let broken_map = matches!(edits, FixtureEdits::BrokenMapShared);
+        let shared_mismatch = matches!(edits, FixtureEdits::SharedMismatch);
+        let broken_map = matches!(edits, FixtureEdits::BrokenMapShared) || shared_mismatch;
         let all_edits = matches!(edits, FixtureEdits::All { .. });
         let planted_wrong = matches!(edits, FixtureEdits::All { planted_wrong: true });
         let edited_count = match edits {
             FixtureEdits::All { .. } => 4,
             FixtureEdits::OnlyOk => 1,
-            FixtureEdits::BrokenMapShared => 2,
+            FixtureEdits::BrokenMapShared | FixtureEdits::SharedMismatch => 2,
             FixtureEdits::None => 0,
         };
         let fx = Fixture::new("corpus-migrate");
@@ -214,7 +216,11 @@ impl MigrateFixture {
         let (ok_pre, ok_post) = if broken_map {
             (
                 "#include \"shared.h\"\nint ok_fn() { return legacy::cr_fn(); }\n",
-                "#include \"shared.h\"\nint ok_fn() { return acme::cr_fn(); }\n",
+                if shared_mismatch {
+                    "#include \"shared.h\"\nint ok_fn() { return (legacy::cr_fn()); }\n"
+                } else {
+                    "#include \"shared.h\"\nint ok_fn() { return acme::cr_fn(); }\n"
+                },
             )
         } else {
             (
@@ -383,7 +389,11 @@ impl MigrateFixture {
             let clang_edit = if broken_map {
                 (
                     clang_rej_shared.as_path(),
-                    b"namespace acme { int cr_fn() { return 4; } }\n".as_slice(),
+                    if shared_mismatch {
+                        b"namespace legacy { int cr_fn() { return 9; } }\n".as_slice()
+                    } else {
+                        b"namespace acme { int cr_fn() { return 4; } }\n".as_slice()
+                    },
                 )
             } else {
                 (clang_rej_tu.as_path(), clang_rej_post.as_slice())
@@ -1062,6 +1072,13 @@ fn corpus_migrate_planted_wrong_prints_first_and_fails_command() {
         wrong_pos < outcomes_pos,
         "WRONG must be printed FIRST before the outcomes summary:\n{transcript}"
     );
+    let mut wrong_block = transcript[wrong_pos..].lines();
+    assert!(wrong_block.next().unwrap().starts_with("WRONG: 1 unit(s)"));
+    assert!(
+        wrong_block.next().unwrap().starts_with("  WRONG clang_rejected_tu.cpp:"),
+        "{transcript}"
+    );
+    assert_eq!(wrong_block.next(), Some("BROKEN: 0 unit(s)"), "{transcript}");
     assert!(
         transcript.contains("clang_rejected_tu.cpp"),
         "WRONG output must name offending unit:\n{transcript}"
@@ -3390,6 +3407,120 @@ fn design_11_corpus_judges_failed_map_that_reads_changed_header() {
     migrate_plot::run(&fx.repo, &strs(&["mini"]), &mut plot_out).unwrap();
     let svg = fs::read_to_string(svg_path(&fx.repo, "mini")).unwrap();
     assert!(svg.contains("broken%") && svg.contains("frozen%"), "{svg}");
+}
+
+#[test]
+fn frozen_and_mapped_readers_report_the_same_shared_header_mismatch() {
+    let fx = MigrateFixture::with_options(FixtureEdits::SharedMismatch, "corpora", false, None);
+    let summary_path = fx.stage.join("summary.json");
+    let mut summary = read_json(&summary_path);
+    *edit_field(&mut summary, "plan_state") = Value::Str("partial".into());
+    *edit_field(&mut summary, "stop_reason") = Value::Str("refusal_free".into());
+    let frozen = edit_summary_unit(&mut summary, "clang_rejected_tu.cpp");
+    *edit_field(frozen, "frozen") = Value::Bool(true);
+    *edit_field(frozen, "round_evidence") = Value::Array(vec![object(&[(
+        "map_failure",
+        Value::Str("first map: qualifier chain forks".into()),
+    )])]);
+    write_json(&summary_path, &summary);
+
+    let report_path = fx.stage.join("verify-report.json");
+    let original = read_json(&report_path);
+    let ids: Vec<_> = get_field(&original, "selected_observers")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    let message = "changed legacy::cr_fn @ shared.h:1";
+    let failures = ids
+        .iter()
+        .map(|id| {
+            object(&[
+                ("observer", Value::Str((*id).to_owned())),
+                ("state", Value::Str("mismatch".into())),
+                ("message", Value::Str(message.into())),
+                ("findings", Value::Int(1)),
+                ("indeterminate", Value::Int(0)),
+            ])
+        })
+        .collect();
+    let mut report = verify_report(&ids, 2, 0, "not_verified", false, failures);
+    copy_verify_report_identity(&original, &mut report);
+    let shared_group = object(&[
+        ("kind", Value::Str("changed".into())),
+        ("key", Value::Str(content_digest(b"legacy::cr_fn()").to_string())),
+        ("file", Value::Str("shared.h".into())),
+        ("observers", Value::Int(2)),
+    ]);
+    let Value::Object(fields) = &mut report else { panic!("expected report object") };
+    fields
+        .push(("findings".into(), object(&[("groups", Value::Array(vec![shared_group.clone()]))])));
+    write_json(&report_path, &report);
+
+    let mut args = fixture_args(&fx, "1");
+    args.push("--keep".into());
+    let mut out = Vec::new();
+    assert!(!migrate::run(&fx.repo, &args, &fx.env(), &mut out).unwrap());
+    let transcript = String::from_utf8(out).unwrap();
+    assert!(transcript.contains("step clang: done (2 unit(s))"), "{transcript}");
+    assert!(transcript.contains("step verify: done (2 unit(s))"), "{transcript}");
+    let selection = fs::read_to_string(fx.stage.join("verify-selection")).unwrap();
+    assert_eq!(
+        selection.lines().collect::<std::collections::BTreeSet<_>>(),
+        ids.into_iter().collect()
+    );
+    let result = fixture_result(&fx);
+    assert_eq!(get_u64(&result, "clang_failed"), Some(0));
+    for (file, outcome, cause) in [
+        ("ok_tu.cpp", "verify_rejected", format!("mismatch:{message}")),
+        ("clang_rejected_tu.cpp", "broken", format!("verify:mismatch:{message}")),
+    ] {
+        let reader = row_named(&result, "main", file);
+        assert_eq!(get_field(reader, "outcome").and_then(Value::as_str), Some(outcome));
+        assert_eq!(get_field(reader, "cause").and_then(Value::as_str), Some(cause.as_str()));
+    }
+    let kept = fs::read_dir(fx.layout.dir.join("migrate")).unwrap().next().unwrap().unwrap().path();
+    let report = read_json(&kept.join("verify-report.json"));
+    let findings = get_field(&report, "findings").unwrap();
+    assert_eq!(get_field(findings, "groups"), Some(&Value::Array(vec![shared_group])));
+}
+
+#[test]
+fn sound_plan_rejects_a_refused_clang_rejection() {
+    let fx = MigrateFixture::new(false);
+    let path = fx.stage.join("summary.json");
+    let original = read_json(&path);
+    for state in ["complete", "partial"] {
+        let mut summary = original.clone();
+        *edit_field(&mut summary, "plan_state") = Value::Str(state.into());
+        let unit = edit_summary_unit(&mut summary, "clang_rejected_tu.cpp");
+        for field in ["refusal_reasons", "final_refusal_reasons"] {
+            *edit_field(unit, field) = Value::Array(vec![Value::Str("rq_unemitted".into())]);
+        }
+        write_json(&path, &summary);
+        let error = run_fixture(&fx, &fx.env())
+            .expect_err("a complete or partial plan cannot classify a clang rejection as refused");
+        let text = format!("{error:?}");
+        assert!(text.contains(&format!("a {state} plan classified clang-rejected")), "{text}");
+        assert!(text.contains("clang_rejected_tu.cpp as refused"), "{text}");
+    }
+}
+
+#[test]
+fn clang_failed_counts_mapped_clang_rejections() {
+    let fx = MigrateFixture::new(false);
+    let mut out = Vec::new();
+    assert!(migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap());
+    let transcript = String::from_utf8(out).unwrap();
+    assert!(transcript.contains("broken=0"), "{transcript}");
+    assert!(transcript.contains("clang_rejected=1"), "{transcript}");
+    assert!(transcript.contains("clang_failed=1"), "{transcript}");
+    let result = fixture_result(&fx);
+    assert_eq!(get_u64(&result, "clang_failed"), Some(1));
+    let row = row_named(&result, "main", "clang_rejected_tu.cpp");
+    assert_eq!(get_field(row, "outcome").and_then(Value::as_str), Some("clang_rejected"));
 }
 
 #[test]

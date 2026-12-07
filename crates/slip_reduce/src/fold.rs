@@ -1755,7 +1755,7 @@ fn fold_from_summary(
     let mut direct_pins = BTreeMap::<Digest, usize>::new();
     for ((&id, inputs), blobs) in observer_ids.iter().zip(&owned_inputs).zip(&observer_blobs) {
         if let Some(failure) = options.frozen.get(&id) {
-            let entry = explain_observer(id, failure, inputs, blobs, &frozen_blobs);
+            let entry = explain_observer(id, failure, inputs, &unvouched, blobs, &frozen_blobs);
             for &key in entry.units.keys() {
                 *direct_pins.entry(key).or_default() += 1;
             }
@@ -3112,7 +3112,9 @@ fn fold_from_summary(
         }
     }
     frozen_observers.sort_by(|a, b| {
-        b.marginal_units.cmp(&a.marginal_units).then_with(|| a.observer.cmp(&b.observer))
+        b.marginal_units
+            .cmp(&a.marginal_units)
+            .then_with(|| a.failure.main_file.cmp(&b.failure.main_file))
     });
     let s8_units = direct_pins
         .keys()
