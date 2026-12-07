@@ -77,15 +77,25 @@ fn wp331_owned_refs_files_macro_body_and_argument_at_spelling_and_expansion() {
     let survey = SurveyFixture::build(
         "owned-refs-macros",
         &[
-            ("api.h", "namespace legacy { int in_body(); int in_argument(); int ordinary(); }\n"),
+            (
+                "api.h",
+                "namespace legacy { int in_body(); int in_argument(); int ordinary();\n\
+                 int in_owned_only(); int in_readonly_only(); }\n",
+            ),
             ("macro-body.h", "#define FROM_BODY() legacy::in_body()\n"),
             ("macro-argument.h", "#define FROM_ARGUMENT() PASS(legacy::in_argument())\n"),
-            ("dep/readonly.h", "inline int readonly() { return legacy::ordinary(); }\n"),
+            ("macro-owned.h", "#define FROM_OWNED() legacy::in_owned_only()\n"),
+            (
+                "dep/readonly.h",
+                "#define FROM_READONLY() legacy::in_readonly_only()\n\
+                 inline int readonly() { return legacy::ordinary() + FROM_OWNED(); }\n",
+            ),
             (
                 "main.cpp",
                 "#include \"api.h\"\n#include \"macro-body.h\"\n#include \"macro-argument.h\"\n\
-                 #include \"dep/readonly.h\"\n#define PASS(x) x\n\
-                 int run() { return FROM_BODY() + FROM_ARGUMENT() + legacy::ordinary(); }\n",
+                 #include \"macro-owned.h\"\n#include \"dep/readonly.h\"\n#define PASS(x) x\n\
+                 int run() { return FROM_BODY() + FROM_ARGUMENT() + FROM_READONLY()\n\
+                 + legacy::ordinary(); }\n",
             ),
         ],
         &[("main.cpp", &[])],
@@ -93,6 +103,8 @@ fn wp331_owned_refs_files_macro_body_and_argument_at_spelling_and_expansion() {
     );
     let body = unit(&survey, 0, "api.h", "legacy::in_body()");
     let argument = unit(&survey, 0, "api.h", "legacy::in_argument()");
+    let owned_only = unit(&survey, 0, "api.h", "legacy::in_owned_only()");
+    let readonly_only = unit(&survey, 0, "api.h", "legacy::in_readonly_only()");
     read_kiln(&survey, |unit| {
         let ast = unit.ast();
         let expansion_of = |name| {
@@ -108,10 +120,13 @@ fn wp331_owned_refs_files_macro_body_and_argument_at_spelling_and_expansion() {
     });
     assert_eq!(owned_refs(&survey, 0, "macro-body.h").units, [body]);
     assert_eq!(owned_refs(&survey, 0, "macro-argument.h").units, [argument]);
+    assert_eq!(owned_refs(&survey, 0, "macro-owned.h").units, [owned_only]);
     let expanded = owned_refs(&survey, 0, "main.cpp");
     assert!(expanded.units.contains(&argument), "macro argument expansion must be filed");
     assert!(expanded.units.contains(&body), "macro body expansion must be filed");
-    assert_eq!(expanded.units.len(), 3, "both macro paths and the plain call, deduplicated");
+    assert!(expanded.units.contains(&readonly_only), "read-only spelling still has an owned use");
+    assert!(!expanded.units.contains(&owned_only), "the owned body expands in the dependency");
+    assert_eq!(expanded.units.len(), 4, "macro paths and the plain call, deduplicated");
     assert_eq!(survey.row_payload(0, "dep/readonly.h", FACT_KIND_OWNED_REFS), None);
 }
 
