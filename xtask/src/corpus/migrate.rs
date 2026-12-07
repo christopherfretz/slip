@@ -1530,7 +1530,7 @@ fn copy_overlay_between_stores(
     let dst = Store::open(dst_dir, Access::Exclusive)
         .map_err(|e| format!("cannot open {}: {e}", dst_dir.display()))?;
     for f in &overlay.files {
-        if f.post.content != f.pre.content && !dst.blob_path(&f.post.content).is_file() {
+        if !dst.blob_path(&f.post.content).is_file() {
             let blob = src
                 .read_blob(&f.post.content)
                 .map_err(|e| format!("cannot read blob {}: {e}", f.post.content))?
