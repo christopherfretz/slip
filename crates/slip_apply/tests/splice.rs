@@ -4,9 +4,11 @@
 
 mod common;
 
-use common::{Mem, Rng, edit, lit, set, spell};
-use slip_apply::{ApplyError, build, splice};
+use common::{Mem, Rng, edit, id_of, key_id, lit, set, spell};
+use slip_apply::{ApplyError, build, build_into_with_kept_spellings, splice};
+use slip_model::edits::Place;
 use slip_model::hash::content_digest;
+use slip_model::overlay::Obligation;
 
 fn post(files: &[(&str, &[u8])], edits: Vec<slip_model::editset::Edit>) -> Vec<Vec<u8>> {
     let (s, id, mem) = set(files, edits);
@@ -116,6 +118,48 @@ fn s7_1_a_set_that_changes_nothing() {
     assert_eq!(built.overlay.files[0].pre, built.overlay.files[0].post);
     assert_eq!(built.blobs[0].1, b"keep");
     assert_eq!(built.overlay.edits, id);
+}
+
+// A kept identifier in an untouched file still reaches verify. One after
+// a length-changing edit follows that edit's recorded post-image boundary.
+#[test]
+fn wp329_kept_spellings_follow_applied_spans() {
+    let (mut set, _, mem) = set(
+        &[("/t/a", b"stay"), ("/t/b", b"x stay")],
+        vec![edit(0, 0, 4, vec![lit(b"stay")]), edit(1, 0, 2, vec![lit(b"before ")])],
+    );
+    set.edits.remove(0);
+    let unchanged = Place { file: 0, lo: 0, hi: 4 };
+    let shifted = Place { file: 1, lo: 2, hi: 6 };
+    set.kept = vec![unchanged, shifted];
+    let id = id_of(&set);
+    let mut bytes = Vec::new();
+    let overlay = build_into_with_kept_spellings(
+        &set,
+        id,
+        &mem,
+        &[(unchanged, key_id(1)), (shifted, key_id(2))],
+        &mut |_, image| {
+            bytes.push(image.to_vec());
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(bytes, [b"stay".to_vec(), b"before stay".to_vec()]);
+    assert_eq!(overlay.files[0].pre, overlay.files[0].post);
+    assert!(overlay.files[0].spans.is_empty());
+    assert_eq!(overlay.files[1].spans.len(), 1);
+    assert_eq!(
+        overlay.spellings,
+        [
+            Obligation { file: 0, lo: 0, hi: 4, key: key_id(1) },
+            Obligation { file: 1, lo: 7, hi: 11, key: key_id(2) },
+        ]
+    );
+    let unkept = Place { file: 1, lo: 1, hi: 6 };
+    let result =
+        build_into_with_kept_spellings(&set, id, &mem, &[(unkept, key_id(2))], &mut |_, _| Ok(()));
+    assert!(matches!(result, Err(ApplyError::Invalid(_))), "{result:?}");
 }
 
 // §7.4: build checks the id it is given, and refuses a refused set.

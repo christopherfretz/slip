@@ -75,7 +75,7 @@ pub fn plan_unit_for_harness<L: BasisPartLoader>(
     let mut builder = MigrateClaimBuilder::new();
     plan_blocks(unit, rule, ownership, &mut keys, &mut basis, &files, subject_path, &mut builder)?;
     let mut survey_basis = BasisLookup::new(basis_root, part_loader);
-    let rq = requalify::survey(
+    let mut rq = requalify::survey(
         unit,
         rule,
         ownership,
@@ -94,6 +94,18 @@ pub fn plan_unit_for_harness<L: BasisPartLoader>(
         subject_path,
         &mut builder,
     )?;
+    if !builder.retained_spellings.is_empty() {
+        let mut retained = BTreeMap::<Vec<u8>, BTreeMap<_, _>>::new();
+        for (&(file, lo, hi), &key) in &builder.retained_spellings {
+            retained.entry(subject_path(file)).or_default().insert((lo, hi), key);
+        }
+        for site in &mut rq.sites {
+            site.retained_spelling = retained
+                .get(&site.path)
+                .and_then(|keys| keys.get(&(u64::from(site.lo), u64::from(site.hi))))
+                .copied();
+        }
+    }
     Ok((finish_unit_plan(builder, transform_id, basis), rq))
 }
 

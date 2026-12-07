@@ -1006,10 +1006,11 @@ The ordinary type and value routes supplied by WP-4536 stay with P0's written-na
 
 #### Kind 35 — `ordinary_lookup` (`FACT_KIND_ORDINARY_LOOKUP`, WP-316)
 
-For a dependent unqualified id-expression, Kiln's
+For a dependent unqualified id-expression or operator, Kiln's
 `found_at_definition` records the declarations visible to ordinary lookup
-at the pattern site. `pattern_ord_routes` identifies the route that found
-each declaration. For every non-member function with a direct ordinary
+at the pattern site, including candidates for rewritten operators
+(WP-321). `pattern_ord_routes` identifies the route that found each
+declaration. For every non-member function with a direct ordinary
 route in a namespace under `from`, the extract writes one pair of
 canonical namespace units, holder and candidate. A direct route has
 the same found declaration and no using-directive path. When it finds a
@@ -1024,9 +1025,12 @@ The payload uses `LookupHoldsFact` with class `h_dep`, a holder and exactly
 one `ord_ns` route per row. Rows are separate requirements, so every
 recorded pair must stay on one side. An unavailable route record or
 canonical endpoint for an applicable candidate fails closed as
-`ordinary_lookup_unknown`. The extract reads Kiln's facts without
-performing lookup or comparing names. The fold checks the units and
-enforces the pairs in S6 (§4.3).
+`ordinary_lookup_unknown`. For an operator held by a function-prototype
+parameter, the extract uses the canonical text owner from Kiln's
+`WrittenRefs::text_owner` (WP-4702). A missing canonical endpoint uses the
+same `ordinary_lookup_unknown` refusal for every prototype parameter.
+The extract reads Kiln's facts without performing lookup or comparing
+names. The fold checks the units and enforces the pairs in S6 (§4.3).
 
 #### Kind 32 — `destination` (`FACT_KIND_DESTINATION`, WP-193 fix round 2)
 
@@ -3436,6 +3440,9 @@ command.
 **P0** (RQ-15; design 253r §2), computed for every written name and counted,
 never written by K1. It is read once per name, at the row that carries the
 name's outcome: its anchor, or the terminal of a name with no anchor.
+For an unqualified bound `mem-init` marked `Injected`, Kiln's `how` record
+identifies class lookup (`kiln/spec/ast.md` §18.7.2). P0 reads it as a
+member route with no namespace placement requirement.
 
 **The walk** `W(name, root_side) → Alive(used_root) | Dead | Unseen(cause)`,
 with `root_side ∈ {S, M}`, over the components from the leader through the
@@ -3989,12 +3996,36 @@ certificate, the spelling refuses `declarator_placement_unknown`
 rename uses WP-4688's `respell_member_declarator_in_place`. Its
 unrooted certificate supplies the namespace path and the range before
 the class name. The renderer requires that range to match its claim
-prefix and preserves the class name, member name and return form.
-Wrapped and refused openings still lack an applicable projection in
-Slip. Retained declarators still take their root from row 111.
-The glued retained declarator fixtures fail both Clang and verify.
-Kiln WP-4694 supplies the exact-site boundary check and WP-4697 supplies
-the retained namespace view under a split.
+prefix and preserves the class name, member name and return form. The
+moved-member query applies to whole opening renames.
+
+For a retained function or variable declarator that would acquire a leading
+`::` in a single-component migration, Slip uses Kiln's whole-opening
+query when W1 writes no wraps (WP-328). When W1 wraps an opening, Slip
+supplies Kiln's WP-4710 query with every edited opening, including each
+wrap's reopen chain, the member-boundary segments, and U1's added
+using-directives (WP-329). At a shared offset a U1 pair belongs to the
+segment selected by insertion side and rank. Missing segment coverage is
+a map error. Kiln WP-4694 checks the exact declarator site in the projection.
+The writer can use a certified bare rooted, unrooted, or parenthesized
+form whose edit fits the recorded claim.
+
+When a wrapped plan cannot supply a projection, the renderer refuses and pins
+the movers of a paired directive on the declarator's recorded route when that
+pair can be removed by a stay. Without those pins it uses row 111 and leaves
+the image to verification. A refused opening defers the declarator's projection
+and its paired-mover pins until the opening's own refusal is cured. When
+another site in the observer can already cure the round, defer paired-mover
+pins and keep any independent pins at the declarator. A
+namespace-alias respelling or a directive retarget also prevents the projection.
+
+Kiln WP-4731 can certify that an unqualified function or variable
+redeclaration with C language linkage denotes the same entity in the
+projection. The writer keeps the identifier when the certificate's
+declarator-id exactly matches the claim and the identifier has an original
+binding key. `migrate run` counts it as `rq_retained` and carries that key
+as a spelling obligation at the identifier's post-image range. The keep
+emits no replacement.
 
 ### 11.8 Claims, votes and subjects
 
