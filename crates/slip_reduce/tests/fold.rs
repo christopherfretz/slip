@@ -7702,6 +7702,7 @@ fn wp333_frozen_readers_seed_only_unvouched_files() {
     let both = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
     assert_eq!(counter(&both, "m4.fold.movers"), 0);
     assert_eq!(counter(&both, "m4.fold.s8_units"), 9);
+    assert_eq!(both.frozen_explain.observers[0].observer, first);
     assert_eq!(both.frozen_explain.observers[0].marginal_units, 2);
     assert_eq!(both.frozen_explain.observers[1].marginal_units, 1);
 }

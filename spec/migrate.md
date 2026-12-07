@@ -1497,14 +1497,13 @@ A using-declarator contributes every target and named shadow recorded on its
 enclosing using-declaration, including overloads beyond the row's first target.
 A dependent reference contributes the units from its recorded definition-time
 found set. A using-directive or namespace alias naming a namespace under
-`from` contributes one witness, the first keyed unit from the namespace in
-Kiln's declaration order that precedes the reference. Compare Kiln's
-source positions. Within one macro expansion those positions may be
-indistinct. If the two declarations belong to Kiln's ordered class
-(`spec/ast.md` §4.6), their recorded IDs decide the order. A complete witness
-must precede the reference and every other candidate that could be first.
-If those comparisons leave the first candidate uncertain, mark the
-reference's known owned files incomplete.
+`from` contributes one witness, the first keyed unit from the namespace
+that precedes the reference. Order comes from one Kiln-certified comparison.
+The comparison must certify that the witness precedes the reference and
+each other candidate whose position before the reference is still possible.
+When every candidate is certified at or after the reference, there is no
+witness. Where Kiln cannot certify the answer, the reference's known owned
+files are incomplete.
 
 File each reference under its owned expansion and token spelling files. Kiln
 provides both locations. Each valid range stays within one location entry,
