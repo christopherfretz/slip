@@ -1,12 +1,14 @@
 //! Survey fact kind 29 (Design 11 §1.3). The file's text names these
 //! migration units, as recorded by Kiln before planning.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclKind, TemplLinkKind};
+use slip_kiln::kiln::ast::decl_order::DeclOrder;
 use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
@@ -42,6 +44,7 @@ pub(super) fn collect(
         files,
         params: None,
         named: HashMap::new(),
+        decl_order: None,
         witnesses: HashMap::new(),
     };
     let mut by_id: HashMap<FileId, FileRefs> = HashMap::new();
@@ -56,7 +59,7 @@ pub(super) fn collect(
         if starts == [None, None] && ends == [None, None] {
             continue;
         }
-        let incomplete = row.flags & REF_INEXACT != 0 || range_fault(sm, row.range).is_some();
+        let incomplete = incomplete_range(sm, row);
         units.clear();
         let incomplete = reader.record_named(row, &mut units) || incomplete;
         if let Some(set) = refs.found_at_definition(id) {
@@ -104,6 +107,10 @@ pub(super) fn collect(
         .collect()
 }
 
+fn incomplete_range(sm: &SourceManager, row: &WrittenRef) -> bool {
+    row.flags & REF_INEXACT != 0 || range_fault(sm, row.range).is_some()
+}
+
 /// An exact range stays in one Kiln location entry. Every token in
 /// that entry has the same expansion file and the same spelling file
 /// (`SourceManager::same_entry_distance`), so the first loc gives both.
@@ -125,7 +132,20 @@ struct Reader<'u, 'c, 'k, 'n, 'f> {
     files: &'c mut FileCache<'f>,
     params: Option<HashMap<DeclId, DeclId>>,
     named: HashMap<DeclId, Option<Digest>>,
-    witnesses: HashMap<DeclId, Option<(Loc, Digest)>>,
+    decl_order: Option<DeclOrder<'u>>,
+    witnesses: HashMap<DeclId, Vec<Witness>>,
+}
+
+#[derive(Clone, Copy)]
+struct WitnessSite {
+    ordered_decl: Option<DeclId>,
+    at: Loc,
+}
+
+#[derive(Clone, Copy)]
+struct Witness {
+    site: WitnessSite,
+    key: Digest,
 }
 
 enum NamespaceWitness {
@@ -155,7 +175,7 @@ impl Reader<'_, '_, '_, '_, '_> {
                 let Some(decl) = entity else {
                     return false;
                 };
-                match self.namespace_witness(decl, row.range.lo) {
+                match self.namespace_witness(decl, row) {
                     NamespaceWitness::Missing => {}
                     NamespaceWitness::Key(key) => units.push(key),
                     NamespaceWitness::Unordered => return true,
@@ -214,7 +234,7 @@ impl Reader<'_, '_, '_, '_, '_> {
         key
     }
 
-    fn namespace_witness(&mut self, decl: DeclId, use_at: Loc) -> NamespaceWitness {
+    fn namespace_witness(&mut self, decl: DeclId, row: &WrittenRef) -> NamespaceWitness {
         let ast = self.ast;
         let namespace = ast.resolve_alias(decl);
         if ast.decls.get(namespace).kind() != DeclKind::Namespace
@@ -222,30 +242,36 @@ impl Reader<'_, '_, '_, '_, '_> {
         {
             return NamespaceWitness::Missing;
         }
-        let first = if let Some(&first) = self.witnesses.get(&namespace) {
-            first
-        } else {
-            let first = self.first_namespace_unit(namespace);
-            self.witnesses.insert(namespace, first);
-            first
-        };
-        let Some((decl_at, key)) = first else {
-            return NamespaceWitness::Missing;
-        };
-        if before(self.sm, decl_at, use_at) {
-            NamespaceWitness::Key(key)
-        } else if before(self.sm, use_at, decl_at) {
-            NamespaceWitness::Missing
-        } else {
-            // An argument and body token can share the same expansion position.
-            NamespaceWitness::Unordered
+        let use_decl = row.enclosing.filter(|&d| {
+            matches!(
+                (row.role, ast.decls.get(d).kind()),
+                (RefRole::UsingDirective, DeclKind::UsingDirective)
+                    | (RefRole::NamespaceAlias, DeclKind::NamespaceAlias)
+            )
+        });
+        let use_site = self.witness_site(use_decl, row.range.lo);
+        if let Some(candidates) = self.witnesses.get(&namespace) {
+            return first_witness(self.sm, candidates, use_site);
         }
+        let candidates = self.namespace_units(namespace);
+        let first = first_witness(self.sm, &candidates, use_site);
+        self.witnesses.insert(namespace, candidates);
+        first
     }
 
-    fn first_namespace_unit(&mut self, namespace: DeclId) -> Option<(Loc, Digest)> {
+    fn witness_site(&mut self, decl: Option<DeclId>, at: Loc) -> WitnessSite {
+        let ordered_decl = decl.filter(|&d| {
+            at.is_macro()
+                && !in_collapsed_class_region(self.ast, self.sm, d, at)
+                && self.decl_order.get_or_insert_with(|| self.ast.decl_order(self.sm)).contains(d)
+        });
+        WitnessSite { ordered_decl, at }
+    }
+
+    fn namespace_units(&mut self, namespace: DeclId) -> Vec<Witness> {
         let ast = self.ast;
         let mut openings: Vec<_> = ast.redecls_of(namespace).collect();
-        let mut first = None;
+        let mut witnesses = Vec::new();
         // Follow lexical members. A unit in a nested opening also keeps
         // the outer namespace open, while an out-of-line declaration does not.
         while let Some(opening) = openings.pop() {
@@ -266,17 +292,116 @@ impl Reader<'_, '_, '_, '_, '_> {
                 }
                 let at = node.loc();
                 if at.is_valid()
-                    && first.is_none_or(|(earliest, _)| before(self.sm, at, earliest))
                     && let Some(key) = self.named_unit(d)
                 {
-                    first = Some((at, key));
+                    witnesses.push(Witness { site: self.witness_site(Some(d), at), key });
                 }
             }
         }
-        first
+        witnesses
+    }
+}
+
+// Kiln §4.6 exempts class bodies. At this pin the exemption can disappear
+// when the expansion projection puts both recorded body boundaries at the
+// same position. Do not use DeclId order inside that recorded lexical region.
+fn in_collapsed_class_region(ast: &Ast, sm: &SourceManager, decl: DeclId, at: Loc) -> bool {
+    if !at.is_macro() {
+        return false;
+    }
+    let expansion = sm.expansion_loc(at);
+    let mut context = ast.decls.lexical_ctx(decl);
+    while let Some(d) = context {
+        if matches!(
+            ast.decls.get(d).kind(),
+            DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+        ) && let Some(extent) = ast.decl_extent(d)
+            && extent.body.lo.is_macro()
+            && extent.body.hi.is_macro()
+            && sm.expansion_loc(extent.body.lo) == expansion
+            && sm.expansion_loc(extent.body.hi) == expansion
+        {
+            return true;
+        }
+        context = ast.decls.lexical_ctx(d);
+    }
+    false
+}
+
+fn first_witness(
+    sm: &SourceManager,
+    candidates: &[Witness],
+    use_site: WitnessSite,
+) -> NamespaceWitness {
+    let compare = |a, b| compare_sites(sm, a, b);
+    let first =
+        candidates.iter().filter(|w| compare(w.site, use_site) == Some(Ordering::Less)).reduce(
+            |best, w| {
+                if compare(w.site, best.site) == Some(Ordering::Less) { w } else { best }
+            },
+        );
+    for w in candidates {
+        // A complete fact must exclude every other possible predecessor
+        // or prove that the chosen unit is earlier than it.
+        if !matches!(compare(w.site, use_site), Some(Ordering::Equal | Ordering::Greater))
+            && !first.is_some_and(|f| {
+                std::ptr::eq(f, w) || compare(f.site, w.site) == Some(Ordering::Less)
+            })
+        {
+            return NamespaceWitness::Unordered;
+        }
+    }
+    first.map_or(NamespaceWitness::Missing, |w| NamespaceWitness::Key(w.key))
+}
+
+fn compare_sites(sm: &SourceManager, a: WitnessSite, b: WitnessSite) -> Option<Ordering> {
+    if before(sm, a.at, b.at) {
+        Some(Ordering::Less)
+    } else if before(sm, b.at, a.at) {
+        Some(Ordering::Greater)
+    } else {
+        // Kiln spec/ast.md §4.6 guarantees locus order within this class,
+        // including argument and body tokens of the same macro expansion.
+        a.ordered_decl.zip(b.ordered_decl).map(|(a, b)| a.cmp(&b))
     }
 }
 
 fn before(sm: &SourceManager, a: Loc, b: Loc) -> bool {
     sm.same_entry_distance(a, b).is_some_and(|distance| distance != 0) || is_before_in_tu(sm, a, b)
+}
+
+#[cfg(test)]
+mod tests {
+    use slip_kiln::kiln::ast::written_refs::{RangeFault, RefQualifier};
+    use slip_kiln::kiln::source::Span;
+
+    use super::*;
+
+    #[test]
+    fn wp333_faulty_written_range_without_an_inexact_flag_is_incomplete() {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("name.h", "int name;\n".into()).unwrap();
+        let at = sm.loc(file, 4);
+        let mut row = WrittenRef {
+            role: RefRole::Expr,
+            range: Span::new(at, at),
+            entity: None,
+            found: None,
+            enclosing: None,
+            qualifier: RefQualifier::NONE,
+            flags: 0,
+            extra_flags: 0,
+            how: RefLookup::Unqualified,
+        };
+        assert_eq!(range_fault(&sm, row.range), Some(RangeFault::Empty));
+        assert!(incomplete_range(&sm, &row));
+
+        row.range = Span::new(at, at.with_offset(4));
+        assert_eq!(range_fault(&sm, row.range), None);
+        assert!(!incomplete_range(&sm, &row));
+        row.flags = REF_INEXACT;
+        assert!(incomplete_range(&sm, &row));
+    }
 }

@@ -7601,6 +7601,14 @@ fn wp333_frozen_readers_seed_only_unvouched_files() {
         &OwnedRefsFact { units: vec![call], incomplete: false },
         None,
     );
+    let stray_ref = d(0x30);
+    let stray = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/b.cpp".to_vec(),
+            vec![OwnedRefsFact { units: vec![stray_ref], incomplete: true }.into_row()],
+        ),
+    );
     let header = freeze_test_blob(
         &mut store,
         b"/src/shared.h",
@@ -7624,7 +7632,12 @@ fn wp333_frozen_readers_seed_only_unvouched_files() {
     );
     let (first, second) = (d(0x10), d(0x20));
     let shard = |id, file, blob| {
-        (id, Some(shard_with_inputs(id, vec![blob, header], Some(vec![file, "/src/shared.h"]))))
+        let mut blobs = vec![blob, header];
+        if id == first {
+            // A blob can arrive without its file being this observer's owned input.
+            blobs.push(stray);
+        }
+        (id, Some(shard_with_inputs(id, blobs, Some(vec![file, "/src/shared.h"]))))
     };
     let mut shards =
         VecShards { items: vec![shard(first, "/src/a.cpp", a), shard(second, "/src/b.cpp", b)] };
@@ -7655,7 +7668,6 @@ fn wp333_frozen_readers_seed_only_unvouched_files() {
     assert!(explanation.contains("first_failed=2\tcause=\"map refused\"\tunits=5\tmarginal=5"));
     assert!(explanation.ends_with("totals\tmovers=3\tstayers=6\ts8_units=5\n"));
 
-    // A successful later map does not remove the first failure from the input.
     // Change only the arrival order of the same survey shards.
     shards.items.reverse();
     let reordered = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
@@ -7668,6 +7680,10 @@ fn wp333_frozen_readers_seed_only_unvouched_files() {
     assert_eq!(counter(&both, "m4.fold.movers"), 0);
     assert_eq!(counter(&both, "m4.fold.s8_units"), 9);
     assert_eq!(both.frozen_explain.observers[0].observer, first);
+    assert!(!both.stay_set.contains(&stray_ref));
+    assert!(!both.frozen_explain.observers[0].units.contains_key(&local_b));
+    assert!(both.frozen_explain.observers[0].files.iter().all(|file| file.path != b"/src/b.cpp"));
+    assert!(both.frozen_explain.observers[1].units.contains_key(&local_b));
     assert_eq!(both.frozen_explain.observers[0].marginal_units, 2);
     assert_eq!(both.frozen_explain.observers[1].marginal_units, 1);
 }

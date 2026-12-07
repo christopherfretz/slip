@@ -74,8 +74,8 @@ fn wp331_owned_refs_keeps_the_first_namespace_witness_at_the_use() {
 }
 
 #[test]
-fn wp333_owned_refs_marks_unordered_macro_namespace_witnesses() {
-    for (name, macros, uses, role, ordered) in [
+fn wp333_owned_refs_uses_declaration_order_for_macro_namespace_witnesses() {
+    for (name, macros, uses, role, source_ordered) in [
         (
             "same-macro",
             "#define OPEN_AND_USE(decl) namespace legacy::detail { decl } using namespace legacy::detail;\n",
@@ -132,22 +132,146 @@ fn wp333_owned_refs_marks_unordered_macro_namespace_witnesses() {
             assert_ne!(decl_at, row.range.lo, "{name}");
             assert_eq!(sm.same_entry_distance(decl_at, row.range.lo), None, "{name}");
             assert_eq!(sm.same_entry_distance(row.range.lo, decl_at), None, "{name}");
-            assert_eq!(is_before_in_tu(sm, decl_at, row.range.lo), ordered, "{name}");
+            assert_eq!(is_before_in_tu(sm, decl_at, row.range.lo), source_ordered, "{name}");
             assert!(!is_before_in_tu(sm, row.range.lo, decl_at), "{name}");
-            assert_eq!(sm.expansion_loc(decl_at) == sm.expansion_loc(row.range.lo), !ordered);
+            assert_eq!(
+                sm.expansion_loc(decl_at) == sm.expansion_loc(row.range.lo),
+                !source_ordered
+            );
+            let use_decl = row.enclosing.unwrap();
+            let order = ast.decl_order(sm);
+            assert!(order.contains(decl) && order.contains(use_decl), "{name}");
+            assert!(decl < use_decl, "{name}");
             assert_eq!(row.flags & REF_INEXACT, 0, "{name}");
             assert_eq!(range_fault(sm, row.range), None, "{name}");
             assert!(ast.written_refs.spec_misses().is_empty(), "{name}");
         });
         let witness = unit(&survey, 0, "use.h", "legacy::detail::f()");
-        let expected = OwnedRefsFact {
-            incomplete: !ordered,
-            units: if ordered { vec![witness] } else { vec![] },
-        };
+        let expected = OwnedRefsFact { incomplete: false, units: vec![witness] };
         for file in ["mac.h", "use.h"] {
             assert_eq!(owned_refs(&survey, 0, file), expected, "{name}: {file}");
         }
     }
+}
+
+#[test]
+fn wp333_owned_refs_does_not_lose_an_earlier_nested_macro_witness() {
+    for (name, macros, uses, role, witness_name) in [
+        (
+            "nested-first",
+            "#define M(decl) namespace legacy::detail { namespace in { decl } \
+             using namespace legacy::detail; int g(); }\n",
+            "M(int f();)\n",
+            RefRole::UsingDirective,
+            "legacy::detail::in::f()",
+        ),
+        (
+            "two-arguments",
+            "#define M(a, b) namespace legacy::detail { namespace in { a } \
+             using namespace legacy::detail; b }\n",
+            "M(int f();, int g();)\n",
+            RefRole::UsingDirective,
+            "legacy::detail::in::f()",
+        ),
+        (
+            "distinct-inner-macros",
+            "#define OPEN(decl) namespace legacy::detail { namespace in { decl } }\n\
+             #define USE() using namespace legacy::detail;\n\
+             #define M(decl) OPEN(decl) USE() namespace legacy::detail { int g(); }\n",
+            "M(int f();)\n",
+            RefRole::UsingDirective,
+            "legacy::detail::in::f()",
+        ),
+        (
+            "three-openings-alias",
+            "#define M(decl) namespace legacy::detail { namespace in { namespace deep { decl } } \
+             namespace alias = legacy::detail; int g(); }\n",
+            "M(int f();)\n",
+            RefRole::NamespaceAlias,
+            "legacy::detail::in::deep::f()",
+        ),
+    ] {
+        let survey = macro_witness_survey(name, macros, uses);
+        read_kiln(&survey, |unit| {
+            let ast = unit.ast();
+            let order = ast.decl_order(unit.sm());
+            let use_decl =
+                ast.written_refs.iter().find(|(_, r)| r.role == role).unwrap().1.enclosing.unwrap();
+            let mut members = ast.decls.ids();
+            let first =
+                members.find(|&d| slip_digest::display_name(ast, d) == witness_name).unwrap();
+            let after = ast
+                .decls
+                .ids()
+                .find(|&d| slip_digest::display_name(ast, d) == "legacy::detail::g()")
+                .unwrap();
+            assert!([first, use_decl, after].into_iter().all(|d| order.contains(d)), "{name}");
+            assert!(first < use_decl && use_decl < after, "{name}");
+        });
+        let witness = unit(&survey, 0, "use.h", witness_name);
+        for file in ["mac.h", "use.h"] {
+            assert_eq!(
+                owned_refs(&survey, 0, file),
+                OwnedRefsFact { incomplete: false, units: vec![witness] },
+                "{name}: {file}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wp333_owned_refs_marks_a_macro_witness_unordered_at_a_late_parsed_use() {
+    for (name, close_in_macro, close_after_macro) in
+        [("real-closing-brace", "", "};\n"), ("macro-closing-brace", "};", "")]
+    {
+        let macros = format!(
+            "#define M(decl) namespace legacy::detail {{ namespace in {{ decl }} }} \
+             struct C {{ void run() {{ using namespace legacy::detail; }} {close_in_macro}\n"
+        );
+        let uses =
+            format!("M(int f();)\n{close_after_macro}namespace legacy::detail {{ int g(); }}\n");
+        let survey = macro_witness_survey(name, &macros, &uses);
+        read_kiln(&survey, |unit| {
+            let ast = unit.ast();
+            let sm = unit.sm();
+            let row =
+                ast.written_refs.iter().find(|(_, r)| r.role == RefRole::UsingDirective).unwrap().1;
+            let first = ast
+                .decls
+                .ids()
+                .find(|&d| slip_digest::display_name(ast, d) == "legacy::detail::in::f()")
+                .unwrap();
+            let order = ast.decl_order(sm);
+            // Kiln currently drops the class-body exemption if both braces
+            // project to the same macro invocation. Keep the fact incomplete.
+            assert_eq!(order.contains(row.enclosing.unwrap()), !close_in_macro.is_empty());
+            let first_at = ast.decls.get(first).loc();
+            assert!(!is_before_in_tu(sm, first_at, row.range.lo));
+            assert!(!is_before_in_tu(sm, row.range.lo, first_at));
+            assert_eq!(sm.same_entry_distance(first_at, row.range.lo), None);
+        });
+        for file in ["mac.h", "use.h"] {
+            assert_eq!(
+                owned_refs(&survey, 0, file),
+                OwnedRefsFact { incomplete: true, units: vec![] },
+                "{name}: {file}"
+            );
+        }
+    }
+}
+
+fn macro_witness_survey(name: &str, macros: &str, uses: &str) -> SurveyFixture {
+    SurveyFixture::build(
+        name,
+        &[
+            ("api.h", "namespace legacy { namespace detail {} }\n"),
+            ("mac.h", macros),
+            ("use.h", uses),
+            ("main.cpp", "#include \"api.h\"\n#include \"mac.h\"\n#include \"use.h\"\n"),
+        ],
+        &[("main.cpp", &[])],
+        false,
+    )
 }
 
 #[test]

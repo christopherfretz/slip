@@ -1498,9 +1498,13 @@ enclosing using-declaration, including overloads beyond the row's first target.
 A dependent reference contributes the units from its recorded definition-time
 found set. A using-directive or namespace alias naming a namespace under
 `from` contributes one witness, the first keyed unit from the namespace in
-Kiln's declaration order that precedes the reference. If Kiln cannot order
-the first keyed declaration relative to the reference, mark the reference's
-known owned files incomplete.
+Kiln's declaration order that precedes the reference. Compare Kiln's
+source positions. Within one macro expansion those positions may be
+indistinct. If the two declarations belong to Kiln's ordered class
+(`spec/ast.md` §4.6), their recorded IDs decide the order. A complete witness
+must precede the reference and every other candidate that could be first.
+If those comparisons leave the first candidate uncertain, mark the
+reference's known owned files incomplete.
 
 File each reference under its owned expansion and token spelling files. Kiln
 provides both locations. Each valid range stays within one location entry,
@@ -1765,6 +1769,7 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
      incomplete blob IDs and the directly pinned unit keys and ownership
      names. Its marginal count counts keys that only this observer directly
      pins. The totals give the fold's movers, stayers and S8-only stayers.
+     The U5 report supplies movers before S8 from the control run.
 7. **Fixed-point loop**: bounded by `FoldOptions::max_fixed_point_steps`
    (default `10_000`; exceeding it fails closed with `FixedPointLimit`),
    repeatedly apply:
