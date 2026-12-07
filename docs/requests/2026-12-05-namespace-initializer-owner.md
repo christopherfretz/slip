@@ -31,7 +31,15 @@ appears with one using-declaration for a function and one for an object.
 
 The permanent pairs are `expr-several-candidates` and
 `expr-found-through-using` under
-`crates/slip_digest/tests/differ/_/`. The dependent-base call in
+`crates/slip_digest/tests/equal/_/`. The dependent-base call in
 `differ/ExprNode/CallExpr.bits-dependent-callee-lookup/` is the
-ABI-changing control. Preserve that distinction when the initializer
-pairs become equal.
+ABI-changing control.
+
+## Resolved by Kiln WP-4703
+
+At `cde78532c`, `call_spelling_uses_dependent_lookup_in` accepts the
+recorded variable as `CallSpellingContext::Owner`. Kiln classifies the
+plain variable's initializer as contributing no signature bytes. Its
+separate ADL accessor also returns false for the scalar argument in both
+spellings. WP-326 verifies both initializer pairs and retains the
+dependent-base signature evidence.

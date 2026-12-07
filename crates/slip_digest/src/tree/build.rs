@@ -539,6 +539,7 @@ enum BuildTask {
         flags: NodeFlags,
         use_own: bool,
         child_count: usize,
+        call_owner: Option<DeclId>,
         /// When `Some(saved_in_constant)`, pops `self.w.unit.local.scopes` and
         /// restores `self.w.in_constant` (WA4).
         pop_local_scope: Option<u32>,
@@ -863,8 +864,10 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     flags,
                     use_own,
                     child_count,
+                    call_owner,
                     pop_local_scope,
                 } => {
+                    self.w.unit.local.call_owner = call_owner;
                     if let Some(saved_in_constant) = pop_local_scope {
                         self.w.unit.local.scopes.pop();
                         self.w.in_constant = saved_in_constant;
@@ -1377,6 +1380,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         tasks: &mut Vec<BuildTask>,
     ) {
         self.assert_no_pending_facts("a declaration's node");
+        let call_owner = self.w.unit.local.call_owner.replace(d);
         let ast = self.w.ast;
         let n = ast.decls.get(d);
         let kind = n.kind();
@@ -1546,6 +1550,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             flags,
             use_own,
             child_count,
+            call_owner,
             pop_local_scope,
         });
         for c in children.into_iter().rev() {
