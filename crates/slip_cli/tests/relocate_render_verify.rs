@@ -223,10 +223,7 @@ fn wp326_member_template_fixed_argument_verifies() {
         };
     }
     int main() { return legacy::Small{}.get<int>(0) == 7 ? 0 : 1; }\n";
-    assert_eq!(
-        wp326_verify("wp326-member-template-fixed-argument", pre, post),
-        Outcome::Verified
-    );
+    assert_eq!(wp326_verify("wp326-member-template-fixed-argument", pre, post), Outcome::Verified);
     let literal_pre = pre.replace("*this, radix", "*this, 0u");
     let literal_post = post.replace("*this, radix", "*this, 0u");
     assert_eq!(
