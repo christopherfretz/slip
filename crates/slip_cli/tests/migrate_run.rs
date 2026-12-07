@@ -2344,3 +2344,9 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
 
 #[path = "migrate_run/wp329_retained_spelling.rs"]
 mod wp329_retained_spelling;
+
+#[path = "zz_review329r2.rs"]
+mod zz_review329r2;
+
+#[path = "zz_review329r3.rs"]
+mod zz_review329r3;
