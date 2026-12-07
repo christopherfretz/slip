@@ -1089,6 +1089,45 @@ fn instantiation_readers() -> &'static InstantiationReaders {
     })
 }
 
+fn explicit_instantiation_map_key<'a>(
+    observer: &'a Value,
+    definition: &Path,
+    header: &Path,
+) -> &'a str {
+    let Some(Value::Array(evidence)) = get_field(observer, "round_evidence") else {
+        panic!("missing explicit-instantiation map evidence")
+    };
+    let message = evidence
+        .first()
+        .and_then(|round| get_str(round, "map_failure"))
+        .expect("round one must record the inconsistent instantiation opening");
+    explicit_instantiation_failure_key(message, definition, header)
+}
+
+// The key named by an `explicit_instantiation_opening_unknown` map failure
+// (ledger row 120), after checking the files the failure names.
+fn explicit_instantiation_failure_key<'a>(
+    message: &'a str,
+    definition: &Path,
+    header: &Path,
+) -> &'a str {
+    let (key, details) = message
+        .strip_prefix("explicit_instantiation_opening_unknown: legacy::cl::Box (")
+        .and_then(|body| body.split_once("): "))
+        .unwrap_or_else(|| panic!("unexpected failure: {message}"));
+    assert_eq!(key.len(), 64, "{message}");
+    assert!(key.bytes().all(|b| b.is_ascii_hexdigit()), "{message}");
+    assert_eq!(
+        details,
+        format!(
+            "definition file {} differs from recorded opening file {}",
+            definition.display(),
+            header.display()
+        )
+    );
+    key
+}
+
 // Design 11 T1, T7 and T8 share one plan. The ordinary frozen reader has two
 // held references. The other frozen reader sees the conditional use in L1.
 #[test]
@@ -1144,6 +1183,9 @@ fn design_11_explicit_instantiation_with_shared_header_and_adl() {
     assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     let [first, last] = rounds_of(&summary) else { panic!("expected a freeze round: {summary:?}") };
+    // Both explicit instantiation definitions fail their map in round one
+    // (ledger row 120); the conditional reader is the second.
+    assert_eq!(get_u64(first, "unparsed"), Some(2));
     assert_eq!(get_u64(first, "frozen_added"), Some(2));
     assert_eq!(get_u64(last, "frozen_total"), Some(2));
     assert_eq!(get_field(last, "basis_verified"), Some(&Value::Bool(true)));
@@ -1158,6 +1200,8 @@ fn design_11_explicit_instantiation_with_shared_header_and_adl() {
     assert!(stays.contains("S8\tfrozen\tlegacy::g("), "{stays}");
     let failed = unit(&summary, "/definition.cpp");
     assert_eq!(get_str(failed, "round0_status"), Some("ok"));
+    let definition_key =
+        explicit_instantiation_map_key(failed, &definition, &src.join("declarations.h"));
     assert_eq!(get_field(failed, "frozen"), Some(&Value::Bool(true)));
     assert_eq!(get_u64(failed, "frozen_round"), Some(2));
     assert_eq!(get_field(failed, "edited"), Some(&Value::Bool(true)));
@@ -1170,6 +1214,14 @@ fn design_11_explicit_instantiation_with_shared_header_and_adl() {
     assert_eq!(get_field(header_reader, "final_map_failed"), Some(&Value::Bool(false)));
     let conditional_reader = unit(&summary, "/conditional.cpp");
     assert_eq!(get_field(conditional_reader, "frozen"), Some(&Value::Bool(true)));
+    assert_eq!(
+        explicit_instantiation_map_key(
+            conditional_reader,
+            &conditional,
+            &src.join("declarations.h")
+        ),
+        definition_key
+    );
     assert_eq!(
         strs(&summary, "changed_files"),
         [
@@ -1231,13 +1283,20 @@ fn design_11_multi_reader_failure_with_and_without_a_healthy_observer() {
     assert_eq!(get_u64(first, "unparsed"), Some(2));
     assert_eq!(get_u64(round, "frozen_total"), Some(2));
     assert_eq!(get_str(round, "edit_set_state"), Some("accepted"));
-    for source in ["/definition.cpp", "/second.cpp"] {
+    let keys = ["/definition.cpp", "/second.cpp"].map(|source| {
         let failed = unit(&summary, source);
+        assert_eq!(get_str(failed, "round0_status"), Some("ok"));
         assert_eq!(get_field(failed, "frozen"), Some(&Value::Bool(true)));
         assert_eq!(get_u64(failed, "frozen_round"), Some(2));
         assert_eq!(get_field(failed, "edited"), Some(&Value::Bool(false)));
         assert_eq!(get_field(failed, "final_map_failed"), Some(&Value::Bool(false)));
-    }
+        explicit_instantiation_map_key(
+            failed,
+            &src.join("definition.cpp"),
+            &src.join("declarations.h"),
+        )
+    });
+    assert_eq!(keys[0], keys[1]);
     let mapped = unit(&summary, "/healthy.cpp");
     assert_eq!(get_field(mapped, "final_map_failed"), Some(&Value::Bool(false)));
     assert_eq!(get_field(mapped, "edited"), Some(&Value::Bool(true)));
@@ -1335,7 +1394,8 @@ fn wp334_late_map_failure_freezes_the_third_round() {
     assert_eq!(get_field(frozen, "final_map_failed"), Some(&Value::Bool(true)));
     assert_eq!(strs(frozen, "final_refusal_reasons"), ["map_failed"]);
     // WP-4721 repaired the destructor companion's map. This late freeze
-    // still has two failing records and an independent successful reader.
+    // still has two failing records, both from the explicit-instantiation
+    // opening guard (ledger row 120), and an independent successful reader.
     let Some(Value::Array(evidence)) = get_field(frozen, "round_evidence") else {
         panic!("missing map evidence");
     };
@@ -1344,9 +1404,11 @@ fn wp334_late_map_failure_freezes_the_third_round() {
     assert_eq!(get_str(initial, "map_failure"), None);
     for (round, record) in [(2, first), (3, last)] {
         assert_eq!(get_u64(record, "round"), Some(round));
-        assert_eq!(
-            get_str(record, "map_failure"),
-            Some("h_violation: broken basis (RQ-1): legacy::cl::Box (π m, σ s)")
+        let message = get_str(record, "map_failure").expect("late map failure");
+        explicit_instantiation_failure_key(
+            message,
+            &src.join("definition.cpp"),
+            &src.join("declarations.h"),
         );
     }
     let mapped = unit(&summary, "/user.cpp");

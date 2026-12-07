@@ -989,6 +989,15 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 exposure: exposure(false, paths),
             });
         }
+        // Kiln's spec/ast.md §18.7.2 records an unqualified mem-initializer's
+        // base or delegating class as an injected class name found in class scope.
+        if r.role == RefRole::MemInit
+            && r.how == RefLookup::Injected
+            && matches!(r.qualifier.link(), QualLink::None)
+            && let Some(found) = r.found.or(r.entity)
+        {
+            return Ok(Read::Member(vec![found]));
+        }
         let lookup = match r.qualifier.link() {
             QualLink::None => Lookup::Unqualified,
             QualLink::Global | QualLink::Entry(_) => Lookup::Namespace,

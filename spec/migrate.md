@@ -1006,10 +1006,11 @@ The ordinary type and value routes supplied by WP-4536 stay with P0's written-na
 
 #### Kind 35 — `ordinary_lookup` (`FACT_KIND_ORDINARY_LOOKUP`, WP-316)
 
-For a dependent unqualified id-expression, Kiln's
+For a dependent unqualified id-expression or operator, Kiln's
 `found_at_definition` records the declarations visible to ordinary lookup
-at the pattern site. `pattern_ord_routes` identifies the route that found
-each declaration. For every non-member function with a direct ordinary
+at the pattern site, including candidates for rewritten operators
+(WP-321). `pattern_ord_routes` identifies the route that found each
+declaration. For every non-member function with a direct ordinary
 route in a namespace under `from`, the extract writes one pair of
 canonical namespace units, holder and candidate. A direct route has
 the same found declaration and no using-directive path. When it finds a
@@ -1024,9 +1025,12 @@ The payload uses `LookupHoldsFact` with class `h_dep`, a holder and exactly
 one `ord_ns` route per row. Rows are separate requirements, so every
 recorded pair must stay on one side. An unavailable route record or
 canonical endpoint for an applicable candidate fails closed as
-`ordinary_lookup_unknown`. The extract reads Kiln's facts without
-performing lookup or comparing names. The fold checks the units and
-enforces the pairs in S6 (§4.3).
+`ordinary_lookup_unknown`. For an operator held by a function-prototype
+parameter, the extract uses the canonical text owner from Kiln's
+`WrittenRefs::text_owner` (WP-4702). A missing canonical endpoint uses the
+same `ordinary_lookup_unknown` refusal for every prototype parameter.
+The extract reads Kiln's facts without performing lookup or comparing
+names. The fold checks the units and enforces the pairs in S6 (§4.3).
 
 #### Kind 32 — `destination` (`FACT_KIND_DESTINATION`, WP-193 fix round 2)
 
@@ -3433,6 +3437,9 @@ command.
 **P0** (RQ-15; design 253r §2), computed for every written name and counted,
 never written by K1. It is read once per name, at the row that carries the
 name's outcome: its anchor, or the terminal of a name with no anchor.
+For an unqualified bound `mem-init` marked `Injected`, Kiln's `how` record
+identifies class lookup (`kiln/spec/ast.md` §18.7.2). P0 reads it as a
+member route with no namespace placement requirement.
 
 **The walk** `W(name, root_side) → Alive(used_root) | Dead | Unseen(cause)`,
 with `root_side ∈ {S, M}`, over the components from the leader through the
