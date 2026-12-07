@@ -27,8 +27,6 @@ use slip_model::verdict::{FindingKind, VerdictKind};
 use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
 const SPEC_MISS_CAUSE: Cause = Cause::Unsupported("kiln/spec-row-miss");
-const UNKEYED_SATISFACTION: (&str, Cause) =
-    ("<substitution unkeyed satisfaction>", Cause::Unaccounted("substitution/unkeyed"));
 const LOCAL_SATISFACTION: (&str, Cause) =
     ("<substitution local>", Cause::Unaccounted("substitution/local"));
 
@@ -844,11 +842,11 @@ fn wp231_every_head_kind_good_outcome_and_wrong_rejection() {
         let post = tmpl.replace("NS", "acme");
         let res =
             compare_pair(&[("main.cpp", &pre)], &[("main.cpp", &post)], "main.cpp", &move_ns, &[]);
-        let cause = (name == "nttp_placeholder_constraint").then_some(UNKEYED_SATISFACTION);
-        let verdict = if cause.is_some() { VerdictKind::Mismatch } else { VerdictKind::Verified };
-        assert_eq!(res.verdict_kind, verdict, "good/{name}: {res:?}");
-        assert_substitution_causes(name, &res, cause, cause);
-        assert_eq!(res.finding_kinds.len(), usize::from(cause.is_some()), "good/{name}: {res:?}");
+        // Kiln WP-4670 PR4's deduction scope leaves no unkeyed Satisfaction
+        // mark for the NTTP placeholder constraint.
+        assert_eq!(res.verdict_kind, VerdictKind::Verified, "good/{name}: {res:?}");
+        assert_substitution_causes(name, &res, None, None);
+        assert!(res.finding_kinds.is_empty(), "good/{name}: {res:?}");
     }
 
     // 2. Wrong images: renaming `n::S::X` -> `h` makes `typename T::X` silently
@@ -958,7 +956,6 @@ fn wp231_every_head_kind_good_outcome_and_wrong_rejection() {
         let post = tmpl.replace("MEMBER", "h");
         let res =
             compare_pair(&[("main.cpp", &pre)], &[("main.cpp", &post)], "main.cpp", &rename_x, &[]);
-        let cause = (name == "nttp_placeholder_constraint").then_some(UNKEYED_SATISFACTION);
         let keyed = match name {
             "nttp_placeholder_constraint" => Some(
                 "bindings in the satisfaction of template <class, C<typename type-parameter-0-0::X> auto> int ntf()<n::S, 1>",
@@ -971,7 +968,7 @@ fn wp231_every_head_kind_good_outcome_and_wrong_rejection() {
             _ => None,
         };
         assert_eq!(res.verdict_kind, VerdictKind::Mismatch, "wrong/{name}: {res:?}");
-        assert_substitution_causes(name, &res, cause, cause);
+        assert_substitution_causes(name, &res, None, None);
         if let Some(keyed) = keyed {
             assert!(
                 res.finding_kinds.contains(&(FindingKind::DerivedChanged, keyed.to_owned())),
