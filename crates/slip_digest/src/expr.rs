@@ -487,6 +487,18 @@ fn write_node(
     if let Some(start) = string_start {
         out.push(Item::EndStringCandidate(e, decayed, start));
     }
+    let conversion_type = ast.exprs.conv_written_type(e);
+    if w.unit_level() {
+        if conversion_type.is_some() {
+            out.push(Item::Exec(crate::expr_dep::conversion_operand, e));
+        } else if crate::expr_dep::carries_conversion_operand(w, e) {
+            out.push(Item::Opt(false));
+        }
+    } else if conversion_type.is_some() {
+        // A profile can walk an opaque expression in full. If its own
+        // spelling traversal cannot reach this operand, refuse that profile.
+        w.left_out += 1;
+    }
     let ef = w.expr_flags_of(e);
     let cold_empty = (ef & crate::walk::EXPR_COLD) == 0 && tail != Tail::Member;
     let templ_empty = (ef & crate::walk::EXPR_TEMPL) == 0

@@ -105,27 +105,31 @@ fn relocate_rule() -> RuleTable {
 struct Table {
     partial_keys: usize,
     keyed_rows: usize,
+    all_rows: usize,
     unaccounted: Vec<Option<u16>>,
     /// Committed keys by Kiln's kind (index: `PartialMatch` 1,
     /// `Satisfaction` 2, `DefaultArg` 3, `Alias` 4), compared with the
     /// digest's `digest.substitution.keys.<kind>` ([`assert_keys`]).
     keys: [usize; 5],
+    /// WP-4670 PR4's discarded deductions, counted separately from matches.
+    deductions: Vec<SubstOutcome>,
     /// Each substitution unit's traced stream, by section.
     streams: Streams,
 }
 
 /// A section of a substitution unit's stream (`spec/digest.md` §2.5,
 /// design 267r2 §3 step 6): `head` is `k`, `form`, `outcome` and
-/// `deduced`; `slots` the root; `rows` the keyed rows.
+/// `deduced`; `slots` the root; `rows` the keyed rows; `edges` the delegations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Section {
     Head,
     Slots,
     Rows,
+    Edges,
     Attempt,
 }
 
-use Section::{Head, Rows, Slots};
+use Section::{Edges, Head, Rows, Slots};
 
 impl Section {
     fn of(label: &str) -> Self {
@@ -133,6 +137,7 @@ impl Section {
             "head" => Head,
             "slots" => Slots,
             "rows" => Rows,
+            "edges" => Edges,
             "attempt" => Self::Attempt,
             other => panic!("unknown section {other}"),
         }
@@ -200,7 +205,12 @@ fn inspect_std(
         let refs = &p.ast.written_refs;
         let mut t = Table::default();
         for (id, k) in refs.subst_keys() {
-            t.keys[kind_index(k.kind)] += 1;
+            if k.kind == SubstKind::Deduction {
+                t.deductions.push(k.outcome);
+            } else {
+                t.keys[kind_index(k.kind)] += 1;
+            }
+            t.all_rows += refs.subst_rows(id).len();
             if k.kind == SubstKind::PartialMatch {
                 t.partial_keys += 1;
                 t.keyed_rows += refs.subst_rows(id).len();
@@ -235,7 +245,7 @@ fn inspect_std(
 /// cut at their sections.
 fn traced_units(input: &Input<'_>, opts: &Options<'_>, o: &Output) -> Streams {
     let keys: BTreeSet<Digest> =
-        o.names.iter().filter(|(_, n)| n.starts_with(UNIT_NAME)).map(|(k, _)| *k).collect();
+        o.names.iter().filter(|(_, n)| is_substitution_unit(n)).map(|(k, _)| *k).collect();
     let keys: Vec<Digest> = keys.into_iter().collect();
     let traced = slip_digest::trace::trace(input, opts, &keys);
     assert!(!traced.panicked, "the second writing panicked");
@@ -252,7 +262,7 @@ fn traced_units(input: &Input<'_>, opts: &Options<'_>, o: &Output) -> Streams {
         assert!(
             matches!(
                 labels.as_slice(),
-                [Head, Slots, Rows] | [Head, Slots, Rows, Section::Attempt]
+                [Head, Slots, Rows, Edges] | [Head, Slots, Rows, Edges, Section::Attempt]
             ),
             "a substitution unit's sections: {labels:?}"
         );
@@ -299,6 +309,7 @@ fn assert_keys(out: &Output, table: &Table) {
             "keys of kind {word}: {table:?}"
         );
     }
+    assert_eq!(counter(out, "digest.substitution.keys.deduction"), table.deductions.len() as u64);
 }
 
 fn source(body: &str, ns: &str, member: &str) -> String {
@@ -310,12 +321,19 @@ fn counter(o: &Output, name: &str) -> u64 {
 }
 
 fn assert_row_count(out: &Output, table: &Table) {
-    assert_eq!(counter(out, "digest.substitution.rows"), table.keyed_rows as u64);
+    assert_eq!(counter(out, "digest.substitution.rows"), table.all_rows as u64);
     assert_keys(out, table);
 }
 
 fn unit_names(o: &Output) -> Vec<&str> {
     o.names.iter().map(|(_, n)| n.as_str()).filter(|n| n.starts_with(UNIT_NAME)).collect()
+}
+
+fn is_substitution_unit(name: &str) -> bool {
+    name.starts_with(UNIT_NAME)
+        || name.starts_with("bindings in alias ")
+        || name.starts_with("bindings in default argument ")
+        || name.starts_with("bindings in the satisfaction of ")
 }
 
 fn causes(o: &Output) -> Vec<(String, Cause)> {
@@ -326,7 +344,7 @@ fn causes(o: &Output) -> Vec<(String, Cause)> {
 fn substitution_causes(o: &Output) -> Vec<(String, Cause)> {
     causes(o)
         .into_iter()
-        .filter(|(n, _)| n.starts_with(UNIT_NAME) || n.starts_with("<substitution"))
+        .filter(|(n, _)| is_substitution_unit(n) || n.starts_with("<substitution"))
         .collect()
 }
 
@@ -352,92 +370,32 @@ fn compare(pre: &Output, post: &Output) -> Pair {
     Pair { kind: v.kind, findings }
 }
 
-/// WP-4246 adds substituted NTTP `Type` slots. Pin their refused match
-/// units and any unread Alias key separately, including on the control.
-fn assert_head_type_refusal(
-    name: &str,
-    [pre, wrong, control]: [(Output, Table); 3],
-    roots: [&[&str]; 3],
-    (rows, alias_keys): (usize, usize),
-    carried: &[Section],
-    [wrong_other, control_other]: [&[(FindingKind, &str)]; 2],
-) {
-    const ALIAS: &str = "<substitution kind alias>";
-    let images = [("pre", &pre), ("wrong", &wrong), ("control", &control)];
-    for ((label, (out, table)), units) in images.into_iter().zip(roots) {
-        assert_eq!(table.keys, [0, units.len(), 0, 0, alias_keys], "{name} {label}: {table:?}");
-        assert_eq!(table.unaccounted, vec![Some(0); units.len()], "{name} {label}: {table:?}");
-        assert_eq!(table.keyed_rows, rows, "{name} {label}: {table:?}");
-        assert_eq!(counter(out, "digest.substitution.unread.alias"), alias_keys as u64);
-        assert_row_count(out, table);
-
-        let mut expected: Vec<_> = units
-            .iter()
-            .map(|&unit| (unit.to_owned(), Cause::Unaccounted("substitution/root-tag")))
-            .collect();
-        if alias_keys != 0 {
-            expected.push((ALIAS.to_owned(), Cause::Unaccounted("substitution/kind")));
-        }
-        let mut actual = causes(out);
-        expected.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        actual.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        assert_eq!(actual, expected, "{name} {label}");
-    }
-    assert_sections(name, &pre.1, &wrong.1, &control.1, carried);
-    for (label, (post, _), units, other) in
-        [("wrong", &wrong, roots[1], wrong_other), ("control", &control, roots[2], control_other)]
-    {
-        let mut expected: Vec<_> = other.to_vec();
-        if alias_keys != 0 {
-            expected.push((FindingKind::DerivedIndeterminate, ALIAS));
-        }
-        expected.extend(units.iter().map(|&unit| (FindingKind::DerivedIndeterminate, unit)));
-        let verdict = compare(&pre.0, post);
-        assert_eq!(verdict.kind, VerdictKind::Mismatch, "{name} {label}: {verdict:?}");
-        let actual: Vec<_> = verdict.findings.iter().map(|(k, unit)| (*k, unit.as_str())).collect();
-        assert_eq!(actual, expected, "{name} {label}");
-    }
-}
-
-/// A whole partial match can still refuse when its linked key kind is
-/// unread. Pin the key's own finding and the wrong image's binding witnesses.
-fn assert_unread_match(
+/// Pin producer counts, all changed units and a binding-preserving relocation.
+fn assert_substitution_proof(
     name: &str,
     [pre, wrong, control]: [&(Output, Table); 3],
-    kind: SubstKind,
-    count: usize,
-    rows: usize,
+    keys: [usize; 5],
+    (partial_rows, all_rows): (usize, usize),
     carried: &[Section],
-    wrong_witnesses: &[&str],
+    wrong_names: &[&str],
 ) {
-    let index = kind_index(kind);
-    let word = KIND_WORDS[index];
-    let unit = format!("<substitution kind {word}>");
-    let expected_causes = [(unit.clone(), Cause::Unaccounted("substitution/kind"))];
-    let mut keys = [0; KIND_WORDS.len()];
-    keys[kind_index(SubstKind::PartialMatch)] = 1;
-    keys[index] = count;
-    for (image, (out, table)) in [("pre", pre), ("wrong", wrong), ("control", control)] {
-        assert_eq!(table.keys, keys, "{name} {image}: {table:?}");
-        assert_eq!(table.unaccounted, [Some(0)], "{name} {image}: {table:?}");
-        assert_eq!(table.keyed_rows, rows, "{name} {image}: {table:?}");
+    for (label, (out, table)) in [("pre", pre), ("wrong", wrong), ("control", control)] {
+        assert_eq!(table.keys, keys, "{name} {label}: {table:?}");
+        assert_eq!(table.unaccounted, vec![Some(0); keys[kind_index(SubstKind::PartialMatch)]]);
+        assert_eq!((table.keyed_rows, table.all_rows), (partial_rows, all_rows));
+        assert_eq!(table.streams.0.len(), keys.iter().sum::<usize>(), "{name} {label}");
+        assert_eq!(causes(out), [], "{name} {label}");
         assert_row_count(out, table);
-        assert_eq!(counter(out, &format!("digest.substitution.unread.{word}")), count as u64);
-        assert_eq!(substitution_causes(out), expected_causes, "{name} {image}");
     }
     assert_sections(name, &pre.1, &wrong.1, &control.1, carried);
-    let finding = (FindingKind::DerivedIndeterminate, unit);
-    let mut expected_wrong: Vec<_> = wrong_witnesses
-        .iter()
-        .map(|unit| (FindingKind::DerivedChanged, (*unit).to_owned()))
-        .collect();
-    expected_wrong.push(finding.clone());
     let wrong = compare(&pre.0, &wrong.0);
-    let control = compare(&pre.0, &control.0);
     assert_eq!(wrong.kind, VerdictKind::Mismatch, "{name}: wrong {wrong:?}");
-    assert_eq!(wrong.findings, expected_wrong, "{name}: wrong {wrong:?}");
-    assert_eq!(control.kind, VerdictKind::Mismatch, "{name}: control {control:?}");
-    assert_eq!(control.findings, [finding], "{name}: control {control:?}");
+    let expected: Vec<_> =
+        wrong_names.iter().map(|unit| (FindingKind::DerivedChanged, (*unit).to_owned())).collect();
+    assert_eq!(wrong.findings, expected, "{name}: wrong {wrong:?}");
+    let control = compare(&pre.0, &control.0);
+    assert_eq!(control.kind, VerdictKind::Verified, "{name}: control {control:?}");
+    assert!(control.findings.is_empty(), "{name}: control {control:?}");
 }
 
 /// Runs the wrong image and the control of one case and checks both.
@@ -951,11 +909,11 @@ fn local_argument_has_unit() {
 }
 
 /// One-sided complete substitution units alone are no finding (WP-153
-/// §3.9). Kiln WP-4530 also records a separate operand miss for the
-/// discarded deduction. Both that refusal and the one-sided comparison
-/// rule apply with or without the later explicit specialisation.
+/// §3.9). Kiln WP-4670 PR4 records the discarded deduction, and Slip
+/// refuses the unread kind. Both rules apply with or without the later
+/// explicit specialisation.
 #[test]
-fn one_sided_units_only_refuse_on_the_reached_lookup_miss() {
+fn one_sided_matches_only_refuse_on_the_unread_deduction() {
     let head = "namespace a {\n\
         struct S {};\n\
         template <class T, class U> struct X {};\n\
@@ -970,8 +928,14 @@ fn one_sided_units_only_refuse_on_the_reached_lookup_miss() {
     ] {
         let side = |call: &str| format!("{head}int u() {{ return {call}(a::S{{}}); }}\n{tail}");
         let empty = RuleTable::empty();
-        let (mut pre, _) = digest_cpp(&side("probe"), &empty, &[]);
-        let (post, _) = digest_cpp(&side("::probe"), &empty, &[]);
+        let (mut pre, pre_table) = digest_cpp(&side("probe"), &empty, &[]);
+        let (post, post_table) = digest_cpp(&side("::probe"), &empty, &[]);
+        assert_eq!(pre_table.deductions, [SubstOutcome::Failed], "{pre_table:?}");
+        assert!(post_table.deductions.is_empty(), "{post_table:?}");
+        assert_eq!(pre_table.unaccounted, [Some(0), Some(0)], "{pre_table:?}");
+        assert!(post_table.unaccounted.is_empty(), "{post_table:?}");
+        assert_keys(&pre, &pre_table);
+        assert_keys(&post, &post_table);
         let mut units = unit_names(&pre);
         units.sort_unstable();
         assert_eq!(
@@ -982,24 +946,24 @@ fn one_sided_units_only_refuse_on_the_reached_lookup_miss() {
             ]
         );
         assert!(unit_names(&post).is_empty(), "{:?}", unit_names(&post));
-        let operand = "template <class> typename X<type-parameter-0-0, S>::t a::probe(type-parameter-0-0)::<operands>";
-        assert_eq!(causes(&pre), [(operand.to_owned(), Cause::Unsupported("kiln/spec-row-miss"))]);
+        let unread = "<substitution kind deduction>".to_owned();
+        assert_eq!(causes(&pre), [(unread.clone(), Cause::Unaccounted("substitution/kind"))]);
         assert!(post.causes.is_empty(), "{:?}", post.causes);
         let pair = compare(&pre, &post);
         assert_eq!(pair.kind, VerdictKind::Mismatch, "{tail}: {:?}", pair.findings);
-        assert_eq!(pair.findings, [(FindingKind::DerivedIndeterminate, operand.to_owned())]);
+        assert_eq!(pair.findings, [(FindingKind::DerivedIndeterminate, unread)]);
 
         // Compare the exact same groups with just the independently pinned
-        // operand miss removed. The two one-sided PartialMatch units remain.
+        // Deduction refusal removed. The two one-sided PartialMatch units remain.
         let key = pre.causes[0].0;
         let group = pre
             .digests
             .groups
             .iter_mut()
             .find(|g| g.class == GroupClass::Derived && g.indeterminate == 1)
-            .expect("derived group with the sole operand miss");
+            .expect("derived group with the sole deduction refusal");
         let units = group.units.as_mut().expect("detailed derived group");
-        assert!(units.iter().any(|u| u.key == key && u.is_operand() && u.is_indeterminate()));
+        assert!(units.iter().any(|u| u.key == key && u.is_indeterminate() && !u.is_operand()));
         units.retain(|u| u.key != key);
         assert_eq!(units.len() as u64 + 1, group.count);
         group.count -= 1;
@@ -1372,10 +1336,9 @@ fn fail_closed_incomplete() {
     assert!(has(&c, "substitution/incomplete"), "{c:?}");
 }
 
-/// A key of a kind this stage does not read (stage z, review N-1): any
-/// kind but `PartialMatch` fails the translation unit closed.
+/// Reading Satisfaction still requires Kiln to supply an account.
 #[test]
-fn fail_closed_kind() {
+fn satisfaction_without_account_refuses_its_own_unit() {
     let c = fail_closed(&|a, _| {
         let k = first_key(a);
         a.written_refs
@@ -1390,7 +1353,13 @@ fn fail_closed_kind() {
             )
             .expect("committed");
     });
-    assert!(has(&c, "substitution/kind"), "{c:?}");
+    assert_eq!(
+        c,
+        [(
+            "bindings in the satisfaction of PS<type-parameter-0-0, void><n::S, void>".to_owned(),
+            Cause::Unaccounted("substitution/unaccounted"),
+        )]
+    );
 }
 
 /// Commits a `PartialMatch` key under another `D` (a class template, so
@@ -1492,6 +1461,10 @@ fn fail_closed_missing_account_reached_through_alias() {
                 .ids()
                 .find(|&d| a.decls.get(d).kind() == DeclKind::TemplateTypeParm)
                 .expect("a type parameter");
+            let ty = a.decls.get(parameter).ty().expect("parameter type");
+            let alias_root = [RootSlot::ty(ty)];
+            let arg = a.types.args(key.args)[0];
+            let default_root = [RootSlot::args(a.types.arg_list(&[arg]))];
             let default = SubstDelegation {
                 kind: SubstKind::DefaultArg,
                 template: key.template,
@@ -1506,7 +1479,7 @@ fn fail_closed_missing_account_reached_through_alias() {
                     default.args,
                     default.extra,
                     &[],
-                    &[],
+                    &default_root,
                     SubstAccountCommit {
                         unaccounted: leaf_account,
                         ..SubstAccountCommit::default()
@@ -1527,7 +1500,7 @@ fn fail_closed_missing_account_reached_through_alias() {
                     alias.args,
                     alias.extra,
                     &[],
-                    &[],
+                    &alias_root,
                     SubstAccountCommit {
                         unaccounted: 0,
                         delegations: &[default],
@@ -1548,8 +1521,20 @@ fn fail_closed_missing_account_reached_through_alias() {
             );
         });
         let causes = substitution_causes(&out);
-        assert_eq!(has(&causes, "substitution/unaccounted"), refuses, "{leaf_account}: {causes:?}");
-        assert_eq!(counter(&out, "digest.substitution.unaccounted"), u64::from(refuses));
+        let expected_count = if refuses { 3 } else { 0 };
+        assert_eq!(causes.len(), expected_count, "{leaf_account}: {causes:?}");
+        for name in [
+            "bindings in alias void_t<n::S, void>",
+            "bindings in default argument 1 of PS<type-parameter-0-0, void> for <n::S, void>",
+            "bindings in the match of Base::Z for <n::S, void>",
+        ] {
+            assert_eq!(
+                causes.contains(&(name.to_owned(), Cause::Unaccounted("substitution/unaccounted"))),
+                refuses,
+                "{name}: {causes:?}"
+            );
+        }
+        assert_eq!(counter(&out, "digest.substitution.unaccounted"), expected_count as u64);
     }
 }
 
@@ -1632,22 +1617,33 @@ fn fail_closed_root_argument() {
     assert!(has(&c, "substitution/root-argument"), "{c:?}");
 }
 
-/// A `PartialMatch` slot of a tag its slots never have (a type, an
-/// expression: Kiln §18.14.10 gives a partial's match `Args` slots).
+/// An Alias key must have one root slot even when none of its rows bind a name.
 #[test]
-fn fail_closed_root_tag() {
+fn alias_without_root_refuses_its_own_unit() {
+    use slip_kiln::kiln::ast::decl::DeclKind;
     let c = fail_closed(&|a, _| {
-        let ty =
-            a.decls.ids().find_map(|d| a.decls.get(d).ty()).expect("a declaration with a type");
-        commit_under_primary(a, &[RootSlot::ty(ty)], true);
+        let key = first_key(a);
+        let alias = a
+            .decls
+            .ids()
+            .find(|&d| a.decls.get(d).kind() == DeclKind::TypeAliasTemplate)
+            .expect("the void_t template");
+        a.written_refs
+            .commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                alias,
+                key.args,
+                0,
+                &[],
+                &[],
+                SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+            )
+            .expect("committed");
     });
-    assert!(has(&c, "substitution/root-tag"), "{c:?}");
-    let c = fail_closed(&|a, _| {
-        let last = u32::try_from(a.exprs.len() - 1).expect("few expressions");
-        let e = slip_kiln::kiln::ast::ExprId::new(last);
-        commit_under_primary(a, &[RootSlot::expr(e)], true);
-    });
-    assert!(has(&c, "substitution/root-tag"), "{c:?}");
+    let [(name, reason)] = c.as_slice() else { panic!("expected one cause: {c:?}") };
+    assert_eq!(name, "bindings in alias void_t<n::S, void>");
+    assert_eq!(*reason, Cause::Unaccounted("substitution/root-tag"));
 }
 
 #[test]

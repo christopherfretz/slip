@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 
 use slip_exec::store::{Access, Store};
 use slip_model::json;
-use slip_model::migrate::{BasisRoot, BlockDisposition, FileBasisPart};
+use slip_model::migrate::{
+    BasisRoot, BlockDisposition, FACT_KIND_OWNED_REFS, FactBlob, FileBasisPart,
+};
 use slip_model::{Phase, Plan, Shard};
 use slip_reduce::survey::{CENSUS_JSON_FORMAT, SURVEY_JSON_FORMAT};
 
@@ -55,6 +57,68 @@ fn run_slip(args: &[OsString]) -> (i32, String, String) {
         String::from_utf8_lossy(&out.stdout).into_owned(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
     )
+}
+
+#[test]
+fn wp4730_failed_alias_adl_surveys_with_its_route_set() {
+    let root = test_root("failed-alias-adl-route");
+    let source = r"
+template<class T> T* arg();
+template<class T> using adl_result = decltype(resolve(arg<T>()));
+template<class...> using void_t = void;
+template<class T, class = void> struct has_result { static constexpr bool value = false; };
+template<class T> struct has_result<T, void_t<adl_result<T>>> {
+    static constexpr bool value = true;
+};
+";
+    for (file, declaration, check) in [
+        ("missing.cpp", "", "!has_result<legacy::S>::value"),
+        ("found.cpp", "int resolve(S*);", "has_result<legacy::S>::value"),
+    ] {
+        let path = root.join(file);
+        fs::write(
+            &path,
+            format!("namespace legacy {{ struct S {{}}; {declaration} }}\n{source}\nstatic_assert({check});\n"),
+        )
+        .unwrap();
+        clang_syntax_only(&root, &path);
+    }
+
+    let db = write_cdb(&root, &["missing.cpp", "found.cpp"]);
+    let store_dir = root.join("store");
+    let (code, _, err) = run_slip(&[
+        "migrate".into(),
+        "survey".into(),
+        "--db".into(),
+        db.into(),
+        "--owned".into(),
+        root.to_path_buf().into(),
+        "--from".into(),
+        "legacy".into(),
+        "--to".into(),
+        "acme".into(),
+        "--store".into(),
+        store_dir.clone().into(),
+        "-j".into(),
+        "1".into(),
+    ]);
+    // WP-4730 records a complete empty set for the miss and the selected
+    // route for the successful substitution. Both observers can be folded.
+    assert_eq!(code, 0, "{err}");
+    assert!(store_dir.join("basis.0").is_file());
+
+    let store = Store::open(&store_dir, Access::Shared).unwrap();
+    let plan_id = store.find_plan("").unwrap()[0];
+    let plan = Plan::from_bytes(&store.read_plan(&plan_id).unwrap().unwrap()).unwrap();
+    assert_eq!(plan.observers.len(), 2);
+    for observer in &plan.observers {
+        let bytes = store.read_shard(&plan_id, Phase::Map, 0, &observer.id).unwrap().unwrap();
+        let shard = Shard::from_bytes(&bytes).unwrap();
+        assert_eq!(shard.outcome.status, slip_model::Status::Ok);
+        assert_eq!(shard.outcome.errors, 0);
+        assert!(shard.outcome.message.is_empty());
+        assert!(shard.facts.is_some());
+    }
 }
 
 #[test]
@@ -208,7 +272,7 @@ fn assert_round0_shard_counters(store_dir: &Path) -> (PathBuf, std::time::System
     let shard_mtime_1 = fs::metadata(&shard_path).unwrap().modified().unwrap();
     let shard_bytes_1 = store.read_shard(&plan_ids[0], Phase::Map, 0, &obs_id).unwrap().unwrap();
     let shard1 = Shard::from_bytes(&shard_bytes_1).unwrap();
-    assert!(shard1.facts.is_some());
+    let facts = shard1.facts.as_ref().expect("round-0 raw facts");
     assert_eq!(
         shard1.counters.iter().find(|c| c.name == "m4.s0.directive_table_passes").map(|c| c.value),
         Some(1),
@@ -218,6 +282,17 @@ fn assert_round0_shard_counters(store_dir: &Path) -> (PathBuf, std::time::System
     assert!(
         shard1.counters.iter().find(|c| c.name == "m4.s0.fact_bytes").is_some_and(|c| c.value > 0),
         "m4.s0.fact_bytes must be > 0"
+    );
+    let owned_refs_bytes = facts
+        .blobs
+        .iter()
+        .map(|id| FactBlob::from_bytes(&store.read_blob(id).unwrap().unwrap()).unwrap())
+        .filter_map(|blob| blob.row(FACT_KIND_OWNED_REFS).map(<[u8]>::len))
+        .sum::<usize>();
+    assert!(owned_refs_bytes > 0);
+    assert_eq!(
+        shard1.counters.iter().find(|c| c.name == "m4.survey.owned_refs_bytes").map(|c| c.value),
+        Some(u64::try_from(owned_refs_bytes).unwrap()),
     );
     (shard_path, shard_mtime_1)
 }
@@ -910,9 +985,7 @@ fn poison_facts(shard: &mut Shard, store: &Store) {
     let facts = shard.facts.as_mut().expect("shard facts");
     let mut blobs = Vec::with_capacity(facts.blobs.len());
     for id in &facts.blobs {
-        let mut blob =
-            slip_model::migrate::FactBlob::from_bytes(&fs::read(store.blob_path(id)).unwrap())
-                .unwrap();
+        let mut blob = FactBlob::from_bytes(&fs::read(store.blob_path(id)).unwrap()).unwrap();
         let mut changed = false;
         for row in &mut blob.rows {
             if row.kind == slip_model::migrate::FACT_KIND_OWNERSHIP {

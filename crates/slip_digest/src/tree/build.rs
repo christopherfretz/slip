@@ -539,6 +539,7 @@ enum BuildTask {
         flags: NodeFlags,
         use_own: bool,
         child_count: usize,
+        call_owner: Option<DeclId>,
         /// When `Some(saved_in_constant)`, pops `self.w.unit.local.scopes` and
         /// restores `self.w.in_constant` (WA4).
         pop_local_scope: Option<u32>,
@@ -697,7 +698,11 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     matches!(owner, Owner::Decl(..)),
                     "a rule 13 fact lands in {owner:?}, not a declaration's node"
                 ),
-                Fact::Chosen(_) | Fact::Alias(_) | Fact::Profile(_) | Fact::Round(..) => {}
+                Fact::Chosen(_)
+                | Fact::Alias(_)
+                | Fact::Profile(_)
+                | Fact::Round(..)
+                | Fact::Conversion(..) => {}
             }
         }
     }
@@ -863,8 +868,10 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     flags,
                     use_own,
                     child_count,
+                    call_owner,
                     pop_local_scope,
                 } => {
+                    self.w.unit.local.call_owner = call_owner;
                     if let Some(saved_in_constant) = pop_local_scope {
                         self.w.unit.local.scopes.pop();
                         self.w.in_constant = saved_in_constant;
@@ -1377,6 +1384,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         tasks: &mut Vec<BuildTask>,
     ) {
         self.assert_no_pending_facts("a declaration's node");
+        let call_owner = self.w.unit.local.call_owner.replace(d);
         let ast = self.w.ast;
         let n = ast.decls.get(d);
         let kind = n.kind();
@@ -1546,6 +1554,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             flags,
             use_own,
             child_count,
+            call_owner,
             pop_local_scope,
         });
         for c in children.into_iter().rev() {
@@ -4367,6 +4376,12 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         }
 
         // Cold expression rows + template maps (attributed to this node).
+        if self.w.unit_level()
+            && (ast.exprs.conv_written_type(e).is_some()
+                || crate::expr_dep::carries_conversion_operand(self.w, e))
+        {
+            crate::expr_dep::conversion_operand(self.w, &mut s, e);
+        }
         self.write_expr_cold(&mut s, e, b, tail, &mut children);
         crate::templ::expr_maps(self.w, &mut s, e);
 

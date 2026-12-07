@@ -1,0 +1,1 @@
+# WP-313 reads the substitution records on both sides.

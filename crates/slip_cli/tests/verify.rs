@@ -26,8 +26,15 @@ mod wp268_neighbours;
 #[path = "verify/wp291_member_pointer.rs"]
 mod wp291_member_pointer;
 
+#[path = "verify/wp313_nttp_type.rs"]
+mod wp313_nttp_type;
+
 #[path = "verify/wp315_member_qualifier.rs"]
 mod wp315_member_qualifier;
+#[path = "verify/wp327_namespace_operands.rs"]
+mod wp327_namespace_operands;
+#[path = "verify/wp336_conversion_name.rs"]
+mod wp336_conversion_name;
 
 #[path = "verify/wp325_destructor.rs"]
 mod wp325_destructor;
@@ -3307,11 +3314,10 @@ fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
     assert!(!refused, "<ranges> refused by row 80: {}", out.stdout);
 }
 
-/// WP-231: the WP-220 re-check d (N1) `<type_traits>` repro (`aligned_storage_t`
-/// is unused) reaches only the Alias and `DefaultArg` keys now recorded by
-/// Kiln WP-4479 and WP-4481. The relocation itself has no changed group.
+/// WP-220 re-check d (N1): WP-4696 and WP-4712 complete the 29
+/// libstdc++ `DefaultArg` accounts. This move now verifies.
 #[test]
-fn wp231_type_traits_repro_refuses_unread_substitution_keys() {
+fn wp231_type_traits_repro_verifies_complete_default_arguments() {
     let f = Fixture::new("wp231-type-traits");
     f.write(
         "s/a.cpp",
@@ -3345,18 +3351,12 @@ fn wp231_type_traits_repro_refuses_unread_substitution_keys() {
     assert_eq!(dec.code(), Some(0), "{dec:?}");
 
     let mut args = img.clone();
-    args.extend(["--declared", "d.decl"]);
+    args.extend(["--declared", "d.decl", "--locate", "64"]);
     let (out, rep) = f.verify_report(&plan, &args);
-    assert_verdict(&out, &rep, "not_verified");
-    assert_eq!(states(&rep), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
-    assert_eq!(
-        groups(&rep),
-        [
-            ("derived_indeterminate".to_owned(), "<substitution kind alias>".to_owned()),
-            ("derived_indeterminate".to_owned(), "<substitution kind default_arg>".to_owned()),
-        ],
-        "{out:?}"
-    );
+    assert_verdict(&out, &rep, "verified");
+    assert_eq!(states(&rep), [1, 0, 0, 0, 0, 0, 0], "{out:?}");
+    assert_eq!(u64_at(&rep, "findings.total"), 0, "{out:?}");
+    assert!(groups(&rep).is_empty(), "{out:?}");
 }
 
 /// WP-231: an unused alias template with a dependent default argument verifies
@@ -3420,9 +3420,9 @@ template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
     }
 }
 
-/// WP-231: an alias template with a dependent default argument used with an
-/// owned type has unread Alias (Kiln WP-4479) and `DefaultArg` (Kiln WP-4481)
-/// substitutions. The wrong image also changes `Al::<operands>` determinately.
+/// WP-231: an alias template with a dependent default used with an owned
+/// type. WP-313 reads the default key (Kiln WP-4481), which detects the
+/// changed binding alongside `Al::<operands>`.
 #[test]
 fn wp231_used_alias_template_good_and_wrong() {
     let used_hdr = "\
@@ -3431,8 +3431,28 @@ struct Base { struct X { int m; }; };
 template <unsigned long N> struct W {};
 template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
 ";
-    let run_case = |tag: &str, pre_cpp: &str, post_cpp: &str, rule: &str| {
+    let run_case = |tag: &str, pre_cpp: &str, post_cpp: &str, rule: &str, binds_base: bool| {
         let f = Fixture::new(tag);
+        // Distinguish the two bindings in Clang, keeping their alignments
+        // equal in the images sent to Slip so the result type stays equal.
+        f.write(
+            "clang/al.h",
+            &used_hdr.replace("struct Base { struct X", "struct Base { struct alignas(64) X"),
+        );
+        for (side, source, uses_base) in [("pre", pre_cpp, false), ("post", post_cpp, binds_base)] {
+            let path = format!("clang/{side}.cpp");
+            f.write(
+                &path,
+                &format!("{source}static_assert(__is_same(decltype(a), W<64>) == {uses_base});\n"),
+            );
+            let mut clang = oracle::oracle().compile();
+            clang
+                .env("TMPDIR", f.path("clang"))
+                .args(["-std=c++20", "-fsyntax-only"])
+                .arg(f.path(&path));
+            let out = run_bounded(clang);
+            assert_eq!(out.code(), Some(0), "{tag}, {side}: {out:?}");
+        }
         f.both("al.h", used_hdr);
         f.write("s/a.cpp", pre_cpp);
         f.write("post/a.cpp", post_cpp);
@@ -3456,11 +3476,6 @@ template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
         args.extend(["--declared", "d.decl"]);
         f.verify_report(&plan, &args)
     };
-    let unread = [
-        ("derived_indeterminate", "<substitution kind alias>"),
-        ("derived_indeterminate", "<substitution kind default_arg>"),
-    ];
-
     // Good image
     let (out, rep) = run_case(
         "wp231-used-alias-good",
@@ -3471,15 +3486,12 @@ template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
          namespace acme { struct S : Base { struct X { int m; }; }; }\n\
          Al<acme::S> a;\n",
         "relocate legacy => :: acme\n",
+        false,
     );
-    assert_verdict(&out, &rep, "not_verified");
-    assert_eq!(states(&rep), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
-    assert_eq!(u64_at(&rep, "observers.indeterminate_only"), 1, "{out:?}");
-    assert_eq!(
-        groups(&rep),
-        unread.map(|(kind, name)| (kind.to_owned(), name.to_owned())),
-        "{out:?}"
-    );
+    assert_verdict(&out, &rep, "verified");
+    assert_eq!(states(&rep), [1, 0, 0, 0, 0, 0, 0], "{out:?}");
+    assert_eq!(u64_at(&rep, "findings.total"), 0, "{out:?}");
+    assert!(groups(&rep).is_empty(), "{out:?}");
 
     // Wrong image: `legacy::S::X` renamed to `h`, so `Al<legacy::S>` silently binds `Base::X`.
     let (out, rep) = run_case(
@@ -3491,11 +3503,16 @@ template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
          namespace legacy { struct S : Base { struct h { int m; }; }; }\n\
          Al<legacy::S> a;\n",
         "relocate legacy::S::X => legacy::S :: h\n",
+        true,
     );
     assert_verdict(&out, &rep, "not_verified");
     assert_eq!(states(&rep), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
     assert_eq!(u64_at(&rep, "observers.indeterminate_only"), 0, "{out:?}");
-    let expected = [("derived_changed", "Al::<operands>"), unread[0], unread[1]];
+    let expected = [
+        ("derived_changed", "Al::<operands>"),
+        ("derived_changed", "bindings in default argument 2 of Al for <legacy::S>"),
+    ];
+    assert_eq!(u64_at(&rep, "findings.total"), 2, "{out:?}");
     assert_eq!(
         groups(&rep),
         expected.map(|(kind, name)| (kind.to_owned(), name.to_owned())),
@@ -4075,7 +4092,7 @@ fn wp261_run(
     let decl_out = f.slip(&dargs);
     assert_eq!(decl_out.code(), Some(0), "declare failed for {name}: {decl_out:?}");
     let mut vargs = img;
-    vargs.extend(["--declared", "d.decl"]);
+    vargs.extend(["--declared", "d.decl", "--locate", "64"]);
     f.verify_report(&plan, &vargs)
 }
 
@@ -4192,11 +4209,9 @@ fn wp261_libstdcxx_relocate_std_initializer_list() {
     assert!(groups(&report).is_empty(), "{out:?}");
 }
 
-/// WP-261 r2 (design s-r2): the same with `<compare>`. No finding on a namespace: what is
-/// left is libstdc++'s three known `spelling/using-enum` indeterminates and the
-/// unread Alias and `DefaultArg` keys from Kiln WP-4479 and WP-4481. WP-231 removed
-/// `std::aligned_storage_t::<operands>` (the retired template-head guard on the unused
-/// alias template's dependent default, WP-231's own `<type_traits>` repro).
+/// WP-261 r2 (design s-r2): the same with `<compare>`. After WP-4696
+/// and WP-4712 complete the 29 `DefaultArg` accounts, the three
+/// `spelling/using-enum` indeterminates are the remaining findings.
 #[test]
 fn wp261_libstdcxx_relocate_std_compare() {
     let pre = "#include <compare>\nnamespace std { int mine(); }\nusing namespace std;\n\
@@ -4210,11 +4225,18 @@ fn wp261_libstdcxx_relocate_std_compare() {
         "relocate std => :: acme",
         None,
     );
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(states(&report), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
+    assert_eq!(u64_at(&report, "observers.indeterminate_only"), 1, "{out:?}");
+    assert_eq!(u64_at(&report, "findings.total"), 3, "{out:?}");
+    for group in get(&report, "findings.groups").as_array().unwrap() {
+        assert_eq!(str_at(group, "kind"), "indeterminate", "{out:?}");
+        assert_eq!(str_at(group, "where.pre.what"), "unaccounted spelling/using-enum", "{out:?}");
+        assert_eq!(str_at(group, "where.post.what"), "unaccounted spelling/using-enum", "{out:?}");
+    }
     let mut got = groups(&report);
     got.sort();
     let want: Vec<(String, String)> = [
-        ("derived_indeterminate", "<substitution kind alias>"),
-        ("derived_indeterminate", "<substitution kind default_arg>"),
         (
             "indeterminate",
             "template <class> auto std::__compare::_Strong_order::_S_fp_bits(type-parameter-0-0)",

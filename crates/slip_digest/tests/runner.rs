@@ -46,15 +46,32 @@ fn d_changed(n: &str) -> Expect {
 /// The instantiation the `derived/*` and `demand/*` fixtures use.
 const G: &str = "g<int>()";
 
-// Since Kiln WP-4483, the prospective destructor's constraint records
-// Satisfaction keys. Slip refuses this kind until it reads them.
-const SATISFACTION_GAP: &str = "<substitution kind satisfaction> (unaccounted substitution/kind)";
+// Kiln WP-4483 records both sides of the prospective destructor's constraint.
+// Kiln WP-4712 accounts for the pure dependent initializer of c<T>.
+const DTOR_SATISFACTION: &str = "bindings in the satisfaction of X<int>::~X() requires c<T><int>";
+const DTOR_DERIVED_CHANGES: &[&str] = &[
+    "X<int>::~X()",
+    "X<int>::~X() requires c<T>",
+    DTOR_SATISFACTION,
+    "c<int>::<definition>",
+    "c<int>::<value>",
+];
 
-fn satisfaction_gaps() -> [Expect; 2] {
-    [
-        Expect::IndeterminateA(SATISFACTION_GAP.into()),
-        Expect::IndeterminateB(SATISFACTION_GAP.into()),
-    ]
+const BODY_CHANGES: &str = "file/differ-report-changes";
+const CHANGED_TEMPLATE: &str = "template <class> int g()";
+const CHANGED_DEFINITION: &str = "g<int>()::<definition>";
+
+fn body_changes() -> BTreeSet<Expect> {
+    set(&[
+        changed(CHANGED_TEMPLATE),
+        changed("x"),
+        changed("y"),
+        d_changed(CHANGED_DEFINITION),
+        d_changed("x<int>::<definition>"),
+        d_changed("x<int>::<value>"),
+        d_changed("y<int>::<definition>"),
+        d_changed("y<int>::<value>"),
+    ])
 }
 
 fn ok(r: Result<Vec<String>, String>) -> Vec<String> {
@@ -79,12 +96,7 @@ fn wp047_derived_differences() {
     // defined and evaluated, on both sides (digest-kinds §11.3, §11.9).
     assert_eq!(
         common::derived_differences(&a, &b),
-        set(&[
-            d_changed("X<int>::~X()"),
-            d_changed("X<int>::~X() requires c<T>"),
-            d_changed("c<int>::<definition>"),
-            d_changed("c<int>::<value>"),
-        ])
+        DTOR_DERIVED_CHANGES.iter().map(|name| d_changed(name)).collect()
     );
     let (a, b) = sides("derived/equal");
     assert!(common::derived_differences(&a, &b).is_empty());
@@ -136,24 +148,14 @@ fn wp047_differ_derived_removed() {
 /// `derived-removed` do not.
 #[test]
 fn wp047_differ_derived_both_sides_changes() {
-    let (a, b) = sides("derived/changes");
-    let x = "X<int>::~X()";
-    let base = changed("c");
-    let value = d_changed("c<int>::<value>");
-    let definition = d_changed("c<int>::<definition>");
+    let (a, b) = sides(BODY_CHANGES);
+    let both = body_changes();
     for exact in [false, true] {
-        let mut both = set(&[
-            base.clone(),
-            value.clone(),
-            definition.clone(),
-            d_changed(x),
-            d_changed("X<int>::~X() requires c<T>"),
-        ]);
-        both.extend(satisfaction_gaps());
         assert!(ok(judge_differ(&both, exact, &a, &b)).is_empty());
-        for wrong in [d_added(x), d_removed(x)] {
-            let mut lines = set(&[base.clone(), value.clone(), definition.clone(), wrong]);
-            lines.extend(satisfaction_gaps());
+        for wrong in [d_added(CHANGED_DEFINITION), d_removed(CHANGED_DEFINITION)] {
+            let mut lines = both.clone();
+            assert!(lines.remove(&d_changed(CHANGED_DEFINITION)));
+            lines.insert(wrong);
             assert!(judge_differ(&lines, exact, &a, &b).is_err());
         }
     }
@@ -187,16 +189,14 @@ fn wp047_exact_derived_names_the_unnamed() {
         e,
         "expected but not seen: []\nseen but not expected: [DerivedRemoved(\"g<int>()\")]"
     );
-    let (a, b) = sides("derived/changes");
-    let mut lines = set(&[changed("c")]);
-    lines.extend(satisfaction_gaps());
+    let (a, b) = sides(BODY_CHANGES);
+    let lines = set(&[changed(CHANGED_TEMPLATE), changed("x"), changed("y")]);
     let e = err(judge_differ(&lines, true, &a, &b));
     assert_eq!(
         e,
-        "expected but not seen: []\nseen but not expected: [DerivedChanged(\"X<int>::~X()\"), \
-             DerivedChanged(\"X<int>::~X() requires c<T>\"), \
-             DerivedChanged(\"c<int>::<definition>\"), \
-             DerivedChanged(\"c<int>::<value>\")]"
+        "expected but not seen: []\nseen but not expected: [DerivedChanged(\"g<int>()::<definition>\"), \
+             DerivedChanged(\"x<int>::<definition>\"), DerivedChanged(\"x<int>::<value>\"), \
+             DerivedChanged(\"y<int>::<definition>\"), DerivedChanged(\"y<int>::<value>\")]"
     );
 }
 
@@ -214,16 +214,8 @@ fn wp047_derived_changed_as_before() {
     let (a, b) = sides("derived/disappears");
     assert!(judge_differ(&set(&[changed("f()"), d_changed(G)]), false, &a, &b).is_ok());
     // Content.
-    let (a, b) = sides("derived/changes");
-    let mut lines = set(&[
-        changed("c"),
-        d_changed("X<int>::~X()"),
-        d_changed("X<int>::~X() requires c<T>"),
-        d_changed("c<int>::<definition>"),
-        d_changed("c<int>::<value>"),
-    ]);
-    lines.extend(satisfaction_gaps());
-    assert!(ok(judge_differ(&lines, false, &a, &b)).is_empty());
+    let (a, b) = sides(BODY_CHANGES);
+    assert!(ok(judge_differ(&body_changes(), false, &a, &b)).is_empty());
     // Neither.
     let (a, b) = sides("derived/equal");
     let e = err(judge_differ(&set(&[added("z"), changed("<order>"), d_changed(G)]), false, &a, &b));
@@ -234,19 +226,50 @@ fn wp047_derived_changed_as_before() {
 }
 
 #[test]
-fn wp291_runner_refuses_unread_satisfaction_on_each_side() {
+fn wp313_prospective_destructor_satisfaction_compares_both_sides() {
     let (a, b) = sides("derived/changes");
-    let [gap_a, gap_b] = satisfaction_gaps();
-    assert_eq!(
-        err(judge_differ(&set(&[changed("c")]), false, &a, &b)),
-        format!(
-            "side A: indeterminate {SATISFACTION_GAP}\nside B: indeterminate {SATISFACTION_GAP}"
-        )
-    );
-    for (gap, other_side) in [(gap_a, "B"), (gap_b, "A")] {
+    let mut lines = set(&[changed("c")]);
+    lines.extend(DTOR_DERIVED_CHANGES.iter().map(|name| d_changed(name)));
+    let cause = format!("{DTOR_SATISFACTION} (unaccounted substitution/unaccounted)");
+    let mut with_old_refusal = lines.clone();
+    with_old_refusal.insert(Expect::Indeterminate(cause.clone()));
+    for exact in [false, true] {
+        assert!(ok(judge_differ(&lines, exact, &a, &b)).is_empty());
         assert_eq!(
-            err(judge_differ(&set(&[changed("c"), gap]), false, &a, &b)),
-            format!("side {other_side}: indeterminate {SATISFACTION_GAP}")
+            err(judge_differ(&with_old_refusal, exact, &a, &b)),
+            format!(
+                "side A: `indeterminate {cause}` names no unit flagged\nside B: `indeterminate {cause}` names no unit flagged"
+            )
+        );
+    }
+}
+
+#[test]
+fn wp313_runner_refuses_unaccounted_satisfaction_on_each_side() {
+    let dir =
+        common::manifest().join("tests/differ/ExprNode/CallExpr.bits-dependent-callee-lookup");
+    let a = common::digest_side(&dir, Side::A).unwrap();
+    let b = common::digest_side(&dir, Side::B).unwrap();
+    for side in [&a, &b] {
+        for name in ["digest.substitution.units.satisfaction", "digest.substitution.unaccounted"] {
+            let count = side.output.counters.iter().find(|counter| counter.name == name);
+            assert_eq!(count.map(|counter| counter.value), Some(1), "{name}");
+        }
+    }
+    let name = "template <class> int P<type-parameter-0-0 *>::call() requires (f(P<T *>::n) > 0)";
+    let [cause_a, cause_b] = ["f", "::f"].map(|callee| {
+        format!("bindings in the satisfaction of template <class> int P<Empty *>::call() requires ({callee}(P<T *>::n) > 0)<int> (unaccounted substitution/unaccounted)")
+    });
+    let gap_a = Expect::IndeterminateA(cause_a.clone());
+    let gap_b = Expect::IndeterminateB(cause_b.clone());
+    assert_eq!(
+        err(judge_differ(&set(&[changed(name)]), false, &a, &b)),
+        format!("side A: indeterminate {cause_a}\nside B: indeterminate {cause_b}")
+    );
+    for (gap, other_side, cause) in [(gap_a, "B", cause_b), (gap_b, "A", cause_a)] {
+        assert_eq!(
+            err(judge_differ(&set(&[changed(name), gap]), false, &a, &b)),
+            format!("side {other_side}: indeterminate {cause}")
         );
     }
 }
@@ -500,30 +523,28 @@ fn wp047_report_mode() {
     assert!(report_mode(Some(OsStr::new("report"))));
     assert!(!report_mode(None));
     assert!(!report_mode(Some(OsStr::new("1"))));
-    let dirs = [
-        fixture("file/differ-loose"),
-        fixture("file/differ-report-changes"),
-        fixture("file/differ-exact-ok"),
-    ];
+    let dirs =
+        [fixture("file/differ-loose"), fixture(BODY_CHANGES), fixture("file/differ-exact-ok")];
     let outcome = common::run_dirs("report", &dirs, 2, |d| differ_noted(d, true));
     let (text, failure) = outcome.report();
     assert_eq!(failure, None);
     assert_eq!(
         text,
         "runner/file/differ-loose: unnamed derived-added g<int>() (written derived-changed)\n\
-         runner/file/differ-report-changes: unnamed derived-changed X<int>::~X()\n\
-         runner/file/differ-report-changes: unnamed derived-changed X<int>::~X() requires c<T>\n\
-         runner/file/differ-report-changes: unnamed derived-changed c<int>::<definition>\n\
-         runner/file/differ-report-changes: unnamed derived-changed c<int>::<value>\n\
+         runner/file/differ-report-changes: unnamed derived-changed g<int>()::<definition>\n\
+         runner/file/differ-report-changes: unnamed derived-changed x<int>::<definition>\n\
+         runner/file/differ-report-changes: unnamed derived-changed x<int>::<value>\n\
+         runner/file/differ-report-changes: unnamed derived-changed y<int>::<definition>\n\
+         runner/file/differ-report-changes: unnamed derived-changed y<int>::<value>\n\
          report: 3 run, 0 skipped, 0 failed\n"
     );
     assert_eq!(
         report_summary(&outcome),
-        "SLIP_DIGEST_DERIVED=report: 5 unnamed derived differences in 2 directories\n\
+        "SLIP_DIGEST_DERIVED=report: 6 unnamed derived differences in 2 directories\n\
          \x20      1  derived-added (written derived-changed)\n\
-         \x20      4  derived-changed\n\
+         \x20      5  derived-changed\n\
          the directories with the most:\n\
-         \x20      4  runner/file/differ-report-changes\n\
+         \x20      5  runner/file/differ-report-changes\n\
          \x20      1  runner/file/differ-loose\n"
     );
     // Without report mode there are no notes.

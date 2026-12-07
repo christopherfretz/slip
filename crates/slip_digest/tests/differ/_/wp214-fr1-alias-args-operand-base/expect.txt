@@ -1,4 +1,4 @@
 exact derived
 derived-changed S::<operands>
-indeterminate-a <substitution kind alias> (unaccounted substitution/kind)
-indeterminate-b <substitution kind alias> (unaccounted substitution/kind)
+derived-added bindings in alias A<int, long>
+derived-removed bindings in alias A<int, int>

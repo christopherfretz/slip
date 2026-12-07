@@ -27,9 +27,8 @@ use slip_model::verdict::{FindingKind, VerdictKind};
 use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
 const SPEC_MISS_CAUSE: Cause = Cause::Unsupported("kiln/spec-row-miss");
-const UNREAD_ALIAS: &str = "<substitution kind alias>";
-const UNREAD_DEFAULT_ARG: &str = "<substitution kind default_arg>";
-const UNREAD_SATISFACTION: &str = "<substitution kind satisfaction>";
+const LOCAL_SATISFACTION: (&str, Cause) =
+    ("<substitution local>", Cause::Unaccounted("substitution/local"));
 
 fn rename_member_rule(ns: &str, cls: &str, post_member: &str, pre_member: &str) -> RuleTable {
     let ns_key = Key {
@@ -189,15 +188,30 @@ fn compare_pair(
     PairResult { verdict_kind: v.kind, finding_kinds, pre_causes, post_causes }
 }
 
-fn assert_unread_substitution_keys(case: &str, got: &PairResult, keys: &[&str]) {
-    let causes: Vec<_> = keys
-        .iter()
-        .map(|&name| (name.to_owned(), Cause::Unaccounted("substitution/kind")))
-        .collect();
-    assert_eq!(got.pre_causes, causes, "{case} pre: {got:?}");
-    assert_eq!(got.post_causes, causes, "{case} post: {got:?}");
+fn assert_substitution_causes(
+    case: &str,
+    got: &PairResult,
+    pre: Option<(&str, Cause)>,
+    post: Option<(&str, Cause)>,
+) {
+    assert_substitution_cause_lists(case, got, pre.as_slice(), post.as_slice());
+}
 
-    let findings: Vec<_> = got
+fn assert_substitution_cause_lists(
+    case: &str,
+    got: &PairResult,
+    pre: &[(&str, Cause)],
+    post: &[(&str, Cause)],
+) {
+    for (side, actual, expected) in
+        [("pre", &got.pre_causes, pre), ("post", &got.post_causes, post)]
+    {
+        assert!(
+            actual.iter().map(|(name, cause)| (name.as_str(), *cause)).eq(expected.iter().copied()),
+            "{case} {side}: expected {expected:?}, got {got:?}"
+        );
+    }
+    let mut findings: Vec<_> = got
         .finding_kinds
         .iter()
         .filter(|(kind, _)| {
@@ -205,8 +219,14 @@ fn assert_unread_substitution_keys(case: &str, got: &PairResult, keys: &[&str]) 
         })
         .map(|(kind, name)| (*kind, name.as_str()))
         .collect();
-    let expected: Vec<_> =
-        keys.iter().map(|&name| (FindingKind::DerivedIndeterminate, name)).collect();
+    findings.sort_unstable_by_key(|&(_, name)| name);
+    let mut expected: Vec<_> = pre
+        .iter()
+        .chain(post)
+        .map(|&(name, _)| (FindingKind::DerivedIndeterminate, name))
+        .collect();
+    expected.sort_unstable_by_key(|&(_, name)| name);
+    expected.dedup();
     assert_eq!(findings, expected, "{case}: {got:?}");
 }
 
@@ -743,10 +763,9 @@ int u() { return acme::m(); }
 /// Every head kind (NTTP type, NTTP placeholder constraint, TTP head's NTTP
 /// type, default template argument of class/alias/function templates, and
 /// guide/constructor `explicit(expr)`):
-/// - good relocation verifies unless Kiln records unread Alias (WP-4479),
-///   `DefaultArg` (WP-4481) or Satisfaction (WP-4483) keys;
+/// - good relocation verifies wherever Kiln accounts for the substitution;
 /// - the wrong image rebinds a dependent head entry and must keep its
-///   independent `DerivedChanged` operand finding beside any unread keys.
+///   independent `DerivedChanged` operand finding alongside the keyed result.
 ///
 /// Kills:
 /// - Mutant 1 (template-head spec rows skipped in the ledger);
@@ -823,16 +842,11 @@ fn wp231_every_head_kind_good_outcome_and_wrong_rejection() {
         let post = tmpl.replace("NS", "acme");
         let res =
             compare_pair(&[("main.cpp", &pre)], &[("main.cpp", &post)], "main.cpp", &move_ns, &[]);
-        let unread: &[&str] = match name {
-            "nttp_placeholder_constraint" => &[UNREAD_SATISFACTION],
-            "class_default_arg" => &[UNREAD_DEFAULT_ARG],
-            "alias_default_arg_owned_and_ro" => &[UNREAD_ALIAS, UNREAD_DEFAULT_ARG],
-            _ => &[],
-        };
-        let verdict = if unread.is_empty() { VerdictKind::Verified } else { VerdictKind::Mismatch };
-        assert_eq!(res.verdict_kind, verdict, "good/{name}: {res:?}");
-        assert_unread_substitution_keys(name, &res, unread);
-        assert_eq!(res.finding_kinds.len(), unread.len(), "good/{name}: {res:?}");
+        // Kiln WP-4670 PR4's deduction scope leaves no unkeyed Satisfaction
+        // mark for the NTTP placeholder constraint.
+        assert_eq!(res.verdict_kind, VerdictKind::Verified, "good/{name}: {res:?}");
+        assert_substitution_causes(name, &res, None, None);
+        assert!(res.finding_kinds.is_empty(), "good/{name}: {res:?}");
     }
 
     // 2. Wrong images: renaming `n::S::X` -> `h` makes `typename T::X` silently
@@ -942,14 +956,25 @@ fn wp231_every_head_kind_good_outcome_and_wrong_rejection() {
         let post = tmpl.replace("MEMBER", "h");
         let res =
             compare_pair(&[("main.cpp", &pre)], &[("main.cpp", &post)], "main.cpp", &rename_x, &[]);
-        let unread: &[&str] = match name {
-            "nttp_placeholder_constraint" => &[UNREAD_SATISFACTION],
-            "class_default_arg" | "alias_default_arg_same_canonical" => &[UNREAD_DEFAULT_ARG],
-            "alias_default_arg_alignof" => &[UNREAD_ALIAS, UNREAD_DEFAULT_ARG],
-            _ => &[],
+        let keyed = match name {
+            "nttp_placeholder_constraint" => Some(
+                "bindings in the satisfaction of template <class, C<typename type-parameter-0-0::X> auto> int ntf()<n::S, 1>",
+            ),
+            "class_default_arg" => Some("bindings in default argument 2 of DC for <n::S>"),
+            "alias_default_arg_same_canonical" => {
+                Some("bindings in default argument 2 of DA for <n::S>")
+            }
+            "alias_default_arg_alignof" => Some("bindings in default argument 2 of DAN for <n::S>"),
+            _ => None,
         };
         assert_eq!(res.verdict_kind, VerdictKind::Mismatch, "wrong/{name}: {res:?}");
-        assert_unread_substitution_keys(name, &res, unread);
+        assert_substitution_causes(name, &res, None, None);
+        if let Some(keyed) = keyed {
+            assert!(
+                res.finding_kinds.contains(&(FindingKind::DerivedChanged, keyed.to_owned())),
+                "wrong/{name}: missing `{keyed}`: {res:?}"
+            );
+        }
         assert!(
             res.finding_kinds.contains(&(FindingKind::DerivedChanged, operand.to_owned())),
             "wrong/{name}: expected DerivedChanged on `{operand}`, got {res:?}"
@@ -980,14 +1005,13 @@ Al<acme::S> a;
         &[],
     );
     assert_eq!(res_adl.verdict_kind, VerdictKind::Mismatch, "alias_adl wrong: {res_adl:?}");
-    assert_unread_substitution_keys("alias_adl", &res_adl, &[UNREAD_ALIAS, UNREAD_DEFAULT_ARG]);
-    assert!(
-        res_adl
-            .finding_kinds
-            .iter()
-            .any(|(k, u)| *k == FindingKind::DerivedChanged && u == "Al::<operands>"),
-        "expected DerivedChanged on Al::<operands>: {res_adl:?}"
-    );
+    assert_substitution_causes("alias_adl", &res_adl, None, None);
+    for unit in ["Al::<operands>", "bindings in default argument 2 of Al for <legacy::S>"] {
+        assert!(
+            res_adl.finding_kinds.contains(&(FindingKind::DerivedChanged, unit.to_owned())),
+            "alias_adl: missing `{unit}`: {res_adl:?}"
+        );
+    }
 }
 
 /// Kiln WP-3919 (in `ad39b2f43`): member templates enclosed by a templated
@@ -995,10 +1019,14 @@ Al<acme::S> a;
 /// class template, class template partial specialisation, friend template
 /// defined inside a class template, out-of-line member template, and member
 /// class / alias / var / fn templates) now emit per-specialisation `SpecRef`
-/// rows. Each wrong image still has a changed operand alongside any unread
-/// Alias (WP-4479) or `DefaultArg` (WP-4481) key.
+/// rows. Each wrong image still has a changed operand alongside any changed
+/// `DefaultArg` unit (WP-4481) or incomplete Alias account (WP-4479).
+/// Class, alias and variable member NTTPs also carry WP-313's unkeyed
+/// NTTP type refusal.
 #[test]
 fn wp231_wp3919_member_templates_reject_changed_bindings() {
+    const NTTP_UNKEYED: (&str, Cause) =
+        ("<substitution unkeyed nttp_type>", Cause::Unaccounted("substitution/unkeyed"));
     let rename_x = rename_member_rule("n", "S", "h", "X");
     let rename_z = rename_member_template_rule("n", "S", "h", "Z");
 
@@ -1166,13 +1194,43 @@ fn wp231_wp3919_member_templates_reject_changed_bindings() {
         let post = tmpl.replace("MEMBER", "h");
         let res =
             compare_pair(&[("main.cpp", &pre)], &[("main.cpp", &post)], "main.cpp", rules, &[]);
-        let unread: &[&str] = match name {
-            "M5_member_alias_nttp" => &[UNREAD_ALIAS],
-            "MDC_member_class_default" | "MDA_member_alias_default" => &[UNREAD_DEFAULT_ARG],
-            _ => &[],
-        };
         assert_eq!(res.verdict_kind, VerdictKind::Mismatch, "{name}: {res:?}");
-        assert_unread_substitution_keys(name, &res, unread);
+        match name {
+            "M4_member_class_nttp" | "M6_member_var_nttp" => {
+                assert_substitution_causes(name, &res, Some(NTTP_UNKEYED), Some(NTTP_UNKEYED));
+            }
+            "M5_member_alias_nttp" => {
+                let cause = Cause::Unaccounted("substitution/unaccounted");
+                assert_substitution_cause_lists(
+                    name,
+                    &res,
+                    &[
+                        NTTP_UNKEYED,
+                        ("bindings in alias M5<int>::Inner<n::S, (n::S::X *)nullptr>", cause),
+                    ],
+                    &[
+                        NTTP_UNKEYED,
+                        ("bindings in alias M5<int>::Inner<n::S, (Base::X *)nullptr>", cause),
+                    ],
+                );
+            }
+            _ => assert_substitution_causes(name, &res, None, None),
+        }
+        let default = match name {
+            "MDC_member_class_default" => {
+                Some("bindings in default argument 2 of MDC<int>::Inner for <n::S>")
+            }
+            "MDA_member_alias_default" => {
+                Some("bindings in default argument 2 of MDA<int>::Inner for <n::S>")
+            }
+            _ => None,
+        };
+        if let Some(unit) = default {
+            assert!(
+                res.finding_kinds.contains(&(FindingKind::DerivedChanged, unit.to_owned())),
+                "{name}: missing `{unit}`: {res:?}"
+            );
+        }
         assert!(
             res.finding_kinds.contains(&(FindingKind::DerivedChanged, operand.to_owned())),
             "{name}: expected DerivedChanged on `{operand}`, got {res:?}"
@@ -1184,7 +1242,7 @@ fn wp231_wp3919_member_templates_reject_changed_bindings() {
 /// return type, variable template, generic-lambda deduced return & local, and
 /// generic-lambda abbreviated `C<...> auto p` parameters) now emit `SpecRef`
 /// rows and keep the changed binding in the operand findings. Abbreviated
-/// parameters also emit unread Satisfaction keys since WP-4483.
+/// parameters also emit Satisfaction keys with local owners since WP-4483.
 #[test]
 fn wp231_wp3920_placeholder_constraint_and_generic_lambda() {
     let rename_x = rename_member_rule("n", "S", "h", "X");
@@ -1240,14 +1298,14 @@ fn wp231_wp3920_placeholder_constraint_and_generic_lambda() {
         let post = tmpl.replace("MEMBER", "h");
         let res =
             compare_pair(&[("main.cpp", &pre)], &[("main.cpp", &post)], "main.cpp", &rename_x, &[]);
-        let unread: &[&str] = match name {
+        let cause = match name {
             "generic_lambda_param_outer_t"
             | "generic_lambda_param_own_u"
-            | "generic_lambda_param_decltype" => &[UNREAD_SATISFACTION],
-            _ => &[],
+            | "generic_lambda_param_decltype" => Some(LOCAL_SATISFACTION),
+            _ => None,
         };
         assert_eq!(res.verdict_kind, VerdictKind::Mismatch, "{name}: {res:?}");
-        assert_unread_substitution_keys(name, &res, unread);
+        assert_substitution_causes(name, &res, cause, cause);
         assert!(
             res.finding_kinds.contains(&(FindingKind::DerivedChanged, operand.to_owned())),
             "{name}: expected DerivedChanged on `{operand}`, got {res:?}"
@@ -1283,7 +1341,7 @@ int u = fl<n::S>();
         "K2 must reject the changed binding in fl<n::S>()::<operands>: {k2_res:?}"
     );
 
-    // The right relocation also refuses the unread abbreviated-parameter Satisfaction key.
+    // The right relocation also refuses the local abbreviated-parameter Satisfaction key.
     let param_good = "\
 template <class T, class U> concept C = sizeof(U) > 0;
 template <class T> int fl() { auto g = [](C<typename T::X> auto p) -> int { return p; }; return g(0); }
@@ -1298,7 +1356,12 @@ int u = fl<NS::S>();
         &[],
     );
     assert_eq!(good.verdict_kind, VerdictKind::Mismatch, "generic lambda param good: {good:?}");
-    assert_unread_substitution_keys("generic lambda param good", &good, &[UNREAD_SATISFACTION]);
+    assert_substitution_causes(
+        "generic lambda param good",
+        &good,
+        Some(LOCAL_SATISFACTION),
+        Some(LOCAL_SATISFACTION),
+    );
     assert_eq!(good.finding_kinds.len(), 1, "{good:?}");
 }
 

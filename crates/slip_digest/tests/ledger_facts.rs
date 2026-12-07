@@ -732,10 +732,10 @@ struct C { friend constexpr int ::acme::g<>(C); private: int p = 1; };
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
-/// A qualified base destructor on a derived receiver still has both
-/// tilde rows at WP-4668, but lacks the written type on its `MemberExpr`.
+/// WP-4715 preserves the written type across the derived-to-base
+/// object conversion. WP-4721 identifies the companion Type row.
 #[test]
-fn wp325_qualified_base_destructor_lacks_the_written_type() {
+fn wp325_qualified_base_destructor_keeps_the_written_type() {
     use slip_kiln::kiln::ast::decl::DeclKind;
     use slip_kiln::kiln::ast::written_refs::RefRole;
     use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
@@ -773,10 +773,12 @@ template<class T> void plain(Base *p) { p->~Base(); }
             }
             let at = expr.loc();
             let rows: Vec<_> = refs.iter().filter(|(r, _)| refs.tilde(*r) == Some(at)).collect();
-            let [(_, member), (_, ty)] = rows.as_slice() else {
+            let [(member_id, member), (type_id, ty)] = rows.as_slice() else {
                 panic!("expected Member and Type rows at {:?}: {rows:?}", p.sm.line_col(at));
             };
             assert_eq!((member.role, ty.role), (RefRole::Member, RefRole::Type));
+            assert!(!refs.is_dtor_companion(*member_id));
+            assert!(refs.is_dtor_companion(*type_id));
             assert_eq!(member.entity, Some(decl));
             assert_eq!(ty.range, member.range);
             facts.push((
@@ -790,7 +792,7 @@ template<class T> void plain(Base *p) { p->~Base(); }
         assert_eq!(
             facts,
             [
-                (3, "CXXRecord Base".into(), false),
+                (3, "CXXRecord Base".into(), true),
                 (4, "CXXRecord Derived".into(), true),
                 (5, "CXXRecord Base".into(), true),
                 (6, "CXXRecord Base".into(), true),

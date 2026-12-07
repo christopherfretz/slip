@@ -102,6 +102,7 @@ struct MigrateFixture {
 
 #[derive(Clone, Copy)]
 enum FixtureEdits {
+    BrokenMapShared,
     All { planted_wrong: bool },
     OnlyOk,
     None,
@@ -175,11 +176,13 @@ impl MigrateFixture {
         unsupported_compiler: bool,
         c_name: Option<&str>,
     ) -> Self {
+        let broken_map = matches!(edits, FixtureEdits::BrokenMapShared);
         let all_edits = matches!(edits, FixtureEdits::All { .. });
         let planted_wrong = matches!(edits, FixtureEdits::All { planted_wrong: true });
         let edited_count = match edits {
             FixtureEdits::All { .. } => 4,
             FixtureEdits::OnlyOk => 1,
+            FixtureEdits::BrokenMapShared => 2,
             FixtureEdits::None => 0,
         };
         let fx = Fixture::new("corpus-migrate");
@@ -208,8 +211,19 @@ impl MigrateFixture {
         fs::write(&dep_keep, "#pragma once\nnamespace legacy { int dep_anchor(); }\n").unwrap();
 
         let ok_tu = layout.src.join("ok_tu.cpp");
-        fs::write(&ok_tu, "namespace legacy { int ok_fn() { return 1; } }\n").unwrap();
-        let ok_post = b"namespace acme { int ok_fn() { return 1; } }\n".to_vec();
+        let (ok_pre, ok_post) = if broken_map {
+            (
+                "#include \"shared.h\"\nint ok_fn() { return legacy::cr_fn(); }\n",
+                "#include \"shared.h\"\nint ok_fn() { return acme::cr_fn(); }\n",
+            )
+        } else {
+            (
+                "namespace legacy { int ok_fn() { return 1; } }\n",
+                "namespace acme { int ok_fn() { return 1; } }\n",
+            )
+        };
+        fs::write(&ok_tu, ok_pre).unwrap();
+        let ok_post = ok_post.as_bytes();
 
         let unchanged_tu = layout.src.join("unchanged_tu.cpp");
         fs::write(&unchanged_tu, "namespace other { int untouched() { return 2; } }\n").unwrap();
@@ -222,11 +236,15 @@ impl MigrateFixture {
         .unwrap();
 
         let clang_rej_tu = layout.src.join("clang_rejected_tu.cpp");
-        fs::write(
-            &clang_rej_tu,
-            "namespace legacy { int cr_fn() { return 4; } }\nint cr_call() { return legacy::cr_fn(); }\n",
-        )
-        .unwrap();
+        let clang_rej_pre = "namespace legacy { int cr_fn() { return 4; } }\n";
+        let clang_rej_shared = layout.src.join("shared.h");
+        let clang_rej_call = "int cr_call() { return legacy::cr_fn(); }\n";
+        if broken_map {
+            fs::write(&clang_rej_shared, clang_rej_pre).unwrap();
+            fs::write(&clang_rej_tu, format!("#include \"shared.h\"\n{clang_rej_call}")).unwrap();
+        } else {
+            fs::write(&clang_rej_tu, format!("{clang_rej_pre}{clang_rej_call}")).unwrap();
+        }
         // Renamed block without requalifying `legacy::cr_fn()` -> real clang++ exits 1!
         let clang_rej_post =
             b"namespace acme { int cr_fn() { return 4; } }\nint cr_call() { return legacy::cr_fn(); }\n"
@@ -257,11 +275,15 @@ impl MigrateFixture {
             ("indeterminate_tu.cpp", &indeterminate_tu),
         ];
 
+        let selected_tu =
+            |name: &str| !broken_map || matches!(name, "ok_tu.cpp" | "clang_rejected_tu.cpp");
+
         // Write real compile_commands.json.
         let src_s = layout.src.to_string_lossy();
         let cc_s = clangxx.to_string_lossy();
         let mut cdb_entries: Vec<_> = tu_list
             .iter()
+            .filter(|(name, _)| selected_tu(name))
             .map(|(_, file)| {
                 object(&[
                     ("directory", Value::Str(src_s.to_string())),
@@ -295,7 +317,7 @@ impl MigrateFixture {
 
         let mut observers: Vec<Observer> = Vec::new();
         let mut obs_ids: BTreeMap<&str, Digest> = BTreeMap::new();
-        for (idx, (name, path)) in tu_list.iter().enumerate() {
+        for (name, path) in tu_list {
             let p_bytes = fs::canonicalize(path).unwrap().into_os_string().into_encoded_bytes();
             let raw = fs::read(path).unwrap();
             let command = Cmd {
@@ -314,6 +336,9 @@ impl MigrateFixture {
             };
             let id = command.observer_id();
             obs_ids.insert(name, id);
+            if !selected_tu(name) {
+                continue;
+            }
             observers.push(Observer {
                 id,
                 main: FileRef {
@@ -321,14 +346,14 @@ impl MigrateFixture {
                     content: content_digest(&raw),
                     size: raw.len() as u64,
                 },
-                language: if c_name != clangxx_name && *name == "ok_tu.cpp" {
+                language: if c_name != clangxx_name && name == "ok_tu.cpp" {
                     Language::C
                 } else {
                     Language::Cxx
                 },
                 command,
                 cost_hint: 100,
-                origins: vec![Origin { configuration: 0, entry: idx as u64 }],
+                origins: vec![Origin { configuration: 0, entry: observers.len() as u64 }],
             });
         }
         observers.sort_by(|a, b| b.cost_hint.cmp(&a.cost_hint).then_with(|| a.id.cmp(&b.id)));
@@ -355,9 +380,17 @@ impl MigrateFixture {
         let (plan_id, ov_id, vfs_entries) = {
             let store = Store::open(&stage_store_dir, Access::Exclusive).unwrap();
             let pid = store.publish_plan(&plan_bytes).unwrap();
+            let clang_edit = if broken_map {
+                (
+                    clang_rej_shared.as_path(),
+                    b"namespace acme { int cr_fn() { return 4; } }\n".as_slice(),
+                )
+            } else {
+                (clang_rej_tu.as_path(), clang_rej_post.as_slice())
+            };
             let edited_specs: [(&Path, &[u8]); 4] = [
-                (&ok_tu, &ok_post),
-                (&clang_rej_tu, &clang_rej_post),
+                (&ok_tu, ok_post),
+                clang_edit,
                 (&verify_rej_tu, &verify_rej_post),
                 (&indeterminate_tu, indeterminate_post),
             ];
@@ -409,6 +442,7 @@ impl MigrateFixture {
                 ("main_path".to_owned(), Value::Str(real_p)),
                 ("round0_status".to_owned(), Value::Str(r0.to_owned())),
                 ("edited".to_owned(), Value::Bool(edited)),
+                ("frozen".to_owned(), Value::Bool(false)),
                 ("final_map_failed".to_owned(), Value::Bool(false)),
                 ("round_evidence".to_owned(), Value::Array(Vec::new())),
                 ("survey_digest_indeterminate".to_owned(), Value::Object(Vec::new())),
@@ -422,6 +456,24 @@ impl MigrateFixture {
                 ),
             ])
         };
+        let mut units = vec![make_unit("ok_tu.cpp", &ok_tu, "ok", edited_count != 0, &[])];
+        if broken_map {
+            let mut failed =
+                make_unit("clang_rejected_tu.cpp", &clang_rej_tu, "ok", true, &["map_failed"]);
+            *edit_field(&mut failed, "final_map_failed") = Value::Bool(true);
+            units.push(failed);
+        } else {
+            units.extend([
+                make_unit("unchanged_tu.cpp", &unchanged_tu, "ok", false, &[]),
+                make_unit("refused_tu.cpp", &refused_tu, "ok", false, &["stay_not_honoured"]),
+                make_unit("clang_rejected_tu.cpp", &clang_rej_tu, "ok", all_edits, &[]),
+                make_unit("verify_rejected_tu.cpp", &verify_rej_tu, "ok", all_edits, &[]),
+                make_unit("indeterminate_tu.cpp", &indeterminate_tu, "ok", all_edits, &[]),
+            ]);
+        }
+        let stop = if broken_map { "map_incomplete" } else { "refusal_free" };
+        let plan_state = if broken_map { "incomplete" } else { "complete" };
+        let clang_edit_path = if broken_map { &clang_rej_shared } else { &clang_rej_tu };
         let summary_doc = Value::Object(vec![
             ("plan".to_owned(), Value::Str(plan_id.to_string())),
             ("tool_slip".to_owned(), Value::Str("0.0.0".to_owned())),
@@ -430,7 +482,8 @@ impl MigrateFixture {
             ("to".to_owned(), Value::Str("acme".to_owned())),
             ("max_rounds".to_owned(), Value::Int(4)),
             ("rounds_run".to_owned(), Value::Int(2)),
-            ("stop_reason".to_owned(), Value::Str("refusal_free".to_owned())),
+            ("stop_reason".to_owned(), Value::Str(stop.to_owned())),
+            ("plan_state".to_owned(), Value::Str(plan_state.to_owned())),
             ("ft1_unbound_pattern_fallback".to_owned(), Value::Int(3)),
             ("pins_added".to_owned(), Value::Int(3)),
             ("pin_budget".to_owned(), Value::Int(1)),
@@ -439,7 +492,7 @@ impl MigrateFixture {
             (
                 "changed_files".to_owned(),
                 Value::Array(
-                    [&ok_tu, &clang_rej_tu, &verify_rej_tu, &indeterminate_tu]
+                    [&ok_tu, clang_edit_path, &verify_rej_tu, &indeterminate_tu]
                         .iter()
                         .take(edited_count)
                         .map(|p| {
@@ -516,7 +569,7 @@ impl MigrateFixture {
                     ]),
                     Value::Object(vec![
                         ("round".to_owned(), Value::Int(2)),
-                        ("stop_reason".to_owned(), Value::Str("refusal_free".to_owned())),
+                        ("stop_reason".to_owned(), Value::Str(stop.to_owned())),
                         ("stay_not_honoured".to_owned(), Value::Int(0)),
                         ("movers".to_owned(), Value::Int(37)),
                         ("stayers".to_owned(), Value::Int(5)),
@@ -536,17 +589,7 @@ impl MigrateFixture {
                     ]),
                 ]),
             ),
-            (
-                "units".to_owned(),
-                Value::Array(vec![
-                    make_unit("ok_tu.cpp", &ok_tu, "ok", edited_count != 0, &[]),
-                    make_unit("unchanged_tu.cpp", &unchanged_tu, "ok", false, &[]),
-                    make_unit("refused_tu.cpp", &refused_tu, "ok", false, &["stay_not_honoured"]),
-                    make_unit("clang_rejected_tu.cpp", &clang_rej_tu, "ok", all_edits, &[]),
-                    make_unit("verify_rejected_tu.cpp", &verify_rej_tu, "ok", all_edits, &[]),
-                    make_unit("indeterminate_tu.cpp", &indeterminate_tu, "ok", all_edits, &[]),
-                ]),
-            ),
+            ("units".to_owned(), Value::Array(units)),
         ]);
         fs::write(stage.join("summary.json"), json::write_pretty(&summary_doc).unwrap()).unwrap();
 
@@ -597,7 +640,12 @@ impl MigrateFixture {
             "indeterminate_tu.cpp",
         ]
         .map(|name| obs_ids[name].to_string());
-        let mut report_doc = if all_edits {
+        let mut report_doc = if broken_map {
+            not_verified.retain(|row| {
+                get_field(row, "observer").and_then(Value::as_str) == Some(ids[1].as_str())
+            });
+            verify_report(&[&ids[0], &ids[1]], 2, 1, "not_verified", false, not_verified)
+        } else if all_edits {
             verify_report(
                 &ids.iter().map(String::as_str).collect::<Vec<_>>(),
                 4,
@@ -811,7 +859,7 @@ esac
             stage = stage.display(),
             helper = std::env::current_exe().unwrap().display(),
             plan_id = plan_id,
-            verify_exit = usize::from(all_edits)
+            verify_exit = usize::from(all_edits || broken_map)
         );
         common::write_executable(&slip_path, script).unwrap();
 
@@ -1377,7 +1425,7 @@ fn tally_outcomes_enforces_mutually_exclusive_partition_and_rejects_double_count
 }
 
 #[test]
-fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
+fn classify_unit_covers_mapped_observer_outcomes() {
     let ok_c = ClangVerdict::Accepted;
     let rej_c = ClangVerdict::Rejected { detail: "undeclared identifier".into() };
     let ok_v = VerifyVerdict::Accepted;
@@ -1386,6 +1434,8 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
 
     assert_eq!(
         classify_unit(&UnitEvidence {
+            frozen: false,
+            frozen_map_cause: None,
             edited: true,
             final_map_failed: false,
             round0_status: "ok",
@@ -1398,6 +1448,8 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
     );
     assert_eq!(
         classify_unit(&UnitEvidence {
+            frozen: false,
+            frozen_map_cause: None,
             edited: true,
             final_map_failed: false,
             round0_status: "ok",
@@ -1410,6 +1462,8 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
     );
     assert_eq!(
         classify_unit(&UnitEvidence {
+            frozen: false,
+            frozen_map_cause: None,
             edited: true,
             final_map_failed: false,
             round0_status: "ok",
@@ -1422,6 +1476,8 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
     );
     assert_eq!(
         classify_unit(&UnitEvidence {
+            frozen: false,
+            frozen_map_cause: None,
             edited: true,
             final_map_failed: false,
             round0_status: "ok",
@@ -1434,6 +1490,8 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
     );
     assert_eq!(
         classify_unit(&UnitEvidence {
+            frozen: false,
+            frozen_map_cause: None,
             edited: true,
             final_map_failed: false,
             round0_status: "ok",
@@ -1446,6 +1504,8 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
     );
     assert_eq!(
         classify_unit(&UnitEvidence {
+            frozen: false,
+            frozen_map_cause: None,
             edited: false,
             final_map_failed: false,
             round0_status: "ok",
@@ -1458,6 +1518,8 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
     );
     assert_eq!(
         classify_unit(&UnitEvidence {
+            frozen: false,
+            frozen_map_cause: None,
             edited: false,
             final_map_failed: false,
             round0_status: "ok",
@@ -1470,15 +1532,16 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
     );
     assert_eq!(
         classify_unit(&UnitEvidence {
+            frozen: false,
+            frozen_map_cause: None,
             edited: false,
             final_map_failed: false,
             round0_status: "diagnosed",
             refusal_reasons: &[],
             clang: None,
             verify: None,
-        })
-        .0,
-        UnitOutcome::Refused
+        }),
+        (UnitOutcome::Indeterminate, Some("verify_report".into()))
     );
 
     let gap = ["rq_unemitted".to_owned()];
@@ -1488,6 +1551,8 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
         (&ok_c, &ok_v, UnitOutcome::Verified),
     ] {
         let evidence = UnitEvidence {
+            frozen: false,
+            frozen_map_cause: None,
             edited: true,
             final_map_failed: false,
             round0_status: "ok",
@@ -1555,6 +1620,8 @@ fn history_parser_handles_blank_lines_and_rejects_corrupt_jsonl() {
     assert_eq!(
         pts[0].totals,
         OutcomeTotals {
+            broken: 0,
+            frozen: 0,
             total: 10,
             wrong: 0,
             verified: 7,
@@ -1696,6 +1763,7 @@ fn parse_fixture_verdicts(
 
 fn summary_unit(observer: &str) -> migrate::SummaryUnit {
     migrate::SummaryUnit {
+        frozen: false,
         observer: observer.to_owned(),
         main_path: "a.cpp".to_owned(),
         round0_status: "ok".to_owned(),
@@ -1739,6 +1807,8 @@ fn verify_requires_positive_evidence_for_the_edited_set() {
     for report in reports {
         let verdicts = parse_fixture_verdicts(&report, &selected).unwrap_or_default();
         let evidence = UnitEvidence {
+            frozen: false,
+            frozen_map_cause: None,
             edited: true,
             final_map_failed: false,
             round0_status: "ok",
@@ -1848,6 +1918,9 @@ fn migration_records_relative_rounds_and_known_gaps() {
     let fx = MigrateFixture::new(false);
     let path = fx.stage.join("summary.json");
     let mut summary = read_json(&path);
+    *edit_field(&mut summary, "plan_state") = Value::Str("incomplete".into());
+    *edit_field(&mut summary, "stop_reason") = Value::Str("rq_unemitted".into());
+
     let detail = Value::Str(format!("map stalled at {}/dep/keep.h", fx.layout.src.display()));
     let Value::Array(rounds) = edit_field(&mut summary, "rounds") else { unreachable!() };
     *edit_field(&mut rounds[0], "fold_error") = detail.clone();
@@ -2183,6 +2256,10 @@ fn malformed_migration_summary_cannot_default_to_evidence() {
     let path = fx.stage.join("summary.json");
     let original = read_json(&path);
     for (file, key, value) in [
+        (None, "plan_state", None),
+        (None, "plan_state", Some(Value::Str("accepted".into()))),
+        (Some("clang_rejected_tu.cpp"), "frozen", None),
+        (Some("clang_rejected_tu.cpp"), "frozen", Some(Value::Str("true".into()))),
         (Some("clang_rejected_tu.cpp"), "edited", None),
         (Some("clang_rejected_tu.cpp"), "edited", Some(Value::Str("true".into()))),
         (Some("refused_tu.cpp"), "refusal_reasons", Some(Value::Array(vec![Value::Int(1)]))),
@@ -3155,8 +3232,195 @@ fn verify_timeout_bounds_both_judge_subprocesses() {
 }
 
 #[test]
+fn design_11_classifies_unmapped_observers_before_refusal() {
+    let refusal = ["map_failed".to_owned()];
+    let clang = ClangVerdict::Rejected { detail: "name missing".into() };
+    let verify = VerifyVerdict::Rejected { cause: "mismatch".into() };
+    let indeterminate = VerifyVerdict::Indeterminate { cause: "digest".into() };
+    let base = UnitEvidence {
+        edited: true,
+        final_map_failed: true,
+        frozen: true,
+        frozen_map_cause: Some("qualifier chain forks"),
+        round0_status: "ok",
+        refusal_reasons: &refusal,
+        clang: Some(&ClangVerdict::Accepted),
+        verify: Some(&VerifyVerdict::Accepted),
+    };
+    let cases = [
+        (UnitEvidence { clang: Some(&clang), ..base }, UnitOutcome::Wrong, Some("name missing")),
+        (
+            UnitEvidence { edited: false, round0_status: "diagnosed", clang: Some(&clang), ..base },
+            UnitOutcome::Wrong,
+            Some("name missing"),
+        ),
+        (
+            UnitEvidence { clang: Some(&clang), verify: Some(&verify), ..base },
+            UnitOutcome::Broken,
+            Some("clang:name missing"),
+        ),
+        (
+            UnitEvidence { edited: false, verify: Some(&verify), ..base },
+            UnitOutcome::Broken,
+            Some("verify:mismatch"),
+        ),
+        (base.clone(), UnitOutcome::Frozen, Some("qualifier chain forks")),
+        (
+            UnitEvidence { edited: false, clang: None, verify: None, ..base },
+            UnitOutcome::Frozen,
+            Some("qualifier chain forks"),
+        ),
+        (UnitEvidence { clang: None, ..base }, UnitOutcome::Indeterminate, Some("clang_report")),
+        (
+            UnitEvidence { frozen: false, verify: None, ..base },
+            UnitOutcome::Indeterminate,
+            Some("verify_report"),
+        ),
+        (
+            UnitEvidence { frozen: false, verify: Some(&indeterminate), ..base },
+            UnitOutcome::Indeterminate,
+            Some("digest"),
+        ),
+        (
+            UnitEvidence {
+                edited: false,
+                final_map_failed: false,
+                frozen: false,
+                round0_status: "diagnosed",
+                clang: Some(&clang),
+                verify: None,
+                ..base
+            },
+            UnitOutcome::Broken,
+            Some("clang:name missing"),
+        ),
+        (UnitEvidence { frozen: false, ..base }, UnitOutcome::Refused, Some("map_incomplete")),
+        (
+            UnitEvidence { final_map_failed: false, frozen: false, ..base },
+            UnitOutcome::Verified,
+            None,
+        ),
+    ];
+    for (evidence, outcome, cause) in cases {
+        assert_eq!(classify_unit(&evidence), (outcome, cause.map(str::to_owned)), "{evidence:?}");
+    }
+}
+
+#[test]
+fn design_11_corpus_judges_failed_map_that_reads_changed_header() {
+    let fx = MigrateFixture::with_options(FixtureEdits::BrokenMapShared, "corpora", false, None);
+    let path = fx.stage.join("summary.json");
+    let original = read_json(&path);
+    let history = history_path(&fx.repo, "mini");
+    let legacy_point = r#"{"totals":{"total":1,"wrong":0,"verified":1,"refused":0,"verify_rejected":0,"clang_rejected":0,"unchanged":0,"indeterminate":0}}"#;
+    fs::create_dir_all(history.parent().unwrap()).unwrap();
+    fs::write(&history, format!("{legacy_point}\n")).unwrap();
+
+    for (state, round0_status, expected_ok) in [
+        ("incomplete", "ok", true),
+        ("partial", "ok", false),
+        ("complete", "ok", false),
+        ("incomplete", "diagnosed", true),
+    ] {
+        let mut summary = original.clone();
+        *edit_field(&mut summary, "plan_state") = Value::Str(state.into());
+        if state == "partial" {
+            *edit_field(&mut summary, "stop_reason") = Value::Str("refusal_free".into());
+            let failed = edit_summary_unit(&mut summary, "clang_rejected_tu.cpp");
+            *edit_field(failed, "frozen") = Value::Bool(true);
+        }
+        if round0_status != "ok" {
+            let unknown = edit_summary_unit(&mut summary, "clang_rejected_tu.cpp");
+            *edit_field(unknown, "round0_status") = Value::Str(round0_status.into());
+            *edit_field(unknown, "edited") = Value::Bool(false);
+            *edit_field(unknown, "final_map_failed") = Value::Bool(false);
+        }
+        let changed = get_field(&summary, "changed_files").and_then(Value::as_array).unwrap();
+        assert!(changed.iter().any(|p| p.as_str().unwrap().ends_with("shared.h")));
+        assert!(!changed.iter().any(|p| p.as_str().unwrap().ends_with("clang_rejected_tu.cpp")));
+        write_json(&path, &summary);
+
+        let mut out = Vec::new();
+        let args = fixture_args(&fx, "1");
+        assert_eq!(migrate::run(&fx.repo, &args, &fx.env(), &mut out).unwrap(), expected_ok);
+        let transcript = String::from_utf8(out).unwrap();
+        assert!(transcript.contains("BROKEN: 1 unit(s)"), "{transcript}");
+        assert!(transcript.contains("wrong=0 broken=1"), "{transcript}");
+        assert!(transcript.contains("clang_failed=1"), "{transcript}");
+
+        let result = fixture_result(&fx);
+        assert_eq!(get_field(&result, "plan_state").and_then(Value::as_str), Some(state));
+        assert_eq!(
+            get_field(&result, "status").and_then(Value::as_str),
+            Some(if expected_ok { "ok" } else { "error" })
+        );
+        let broken = row_named(&result, "main", "clang_rejected_tu.cpp");
+        assert_eq!(get_field(broken, "outcome").and_then(Value::as_str), Some("broken"));
+        let detail = get_field(broken, "cause").and_then(Value::as_str).unwrap();
+        assert!(detail.starts_with("clang:") && detail.contains("legacy"), "{detail}");
+    }
+
+    let text = fs::read_to_string(&history).unwrap();
+    for line in text.lines().skip(1) {
+        let point = json::parse(line.as_bytes()).unwrap();
+        let totals = get_field(&point, "totals").unwrap();
+        for (key, expected) in [("total", 2), ("broken", 1), ("frozen", 0)] {
+            assert_eq!(get_u64(totals, key), Some(expected), "{line}");
+        }
+        assert_eq!(get_u64(&point, "clang_failed"), Some(1));
+        assert_eq!(get_u64(&point, "s8_units"), Some(0));
+    }
+    let points = parse_history_jsonl(&text).unwrap();
+    let [old, new @ ..] = points.as_slice() else { panic!("missing old history line") };
+    assert_eq!(old.totals.broken, 0);
+    assert_eq!(old.totals.frozen, 0);
+    assert_eq!(old.plan_state, None);
+    assert_eq!(old.clang_failed, 0);
+    assert_eq!(old.s8_units, 0);
+    assert_eq!(new.len(), 4);
+    for point in new {
+        assert_eq!(
+            point.totals,
+            OutcomeTotals { total: 2, broken: 1, verified: 1, ..OutcomeTotals::default() },
+        );
+        assert_eq!(point.clang_failed, 1);
+        assert_eq!(point.s8_units, 0);
+    }
+    let mut plot_out = Vec::new();
+    migrate_plot::run(&fx.repo, &strs(&["mini"]), &mut plot_out).unwrap();
+    let svg = fs::read_to_string(svg_path(&fx.repo, "mini")).unwrap();
+    assert!(svg.contains("broken%") && svg.contains("frozen%"), "{svg}");
+}
+
+#[test]
+fn design_11_judges_unknown_round_zero_inputs_without_an_overlay() {
+    let fx = MigrateFixture::with_options(FixtureEdits::None, "corpora", false, None);
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    *edit_field(&mut summary, "plan_state") = Value::Str("incomplete".into());
+    *edit_field(&mut summary, "stop_reason") = Value::Str("map_incomplete".into());
+    let unknown = edit_summary_unit(&mut summary, "unchanged_tu.cpp");
+    *edit_field(unknown, "round0_status") = Value::Str("diagnosed".into());
+    write_json(&path, &summary);
+
+    let mut out = Vec::new();
+    assert!(migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap());
+    let transcript = String::from_utf8(out).unwrap();
+    assert!(transcript.contains("step clang: done (1 unit(s))"), "{transcript}");
+    assert!(transcript.contains("BROKEN: 0 unit(s)"), "{transcript}");
+    assert!(!fx.stage.join("verify-selection").exists());
+
+    let result = fixture_result(&fx);
+    let row = row_named(&result, "main", "unchanged_tu.cpp");
+    assert_eq!(get_field(row, "outcome").and_then(Value::as_str), Some("indeterminate"));
+    assert_eq!(get_field(row, "cause").and_then(Value::as_str), Some("verify_report"));
+}
+
+#[test]
 fn unedited_final_map_failure_is_refused_as_incomplete() {
     let evidence = UnitEvidence {
+        frozen: false,
+        frozen_map_cause: None,
         edited: false,
         final_map_failed: true,
         round0_status: "ok",
@@ -3202,7 +3466,7 @@ fn unedited_pin_preserves_the_resolved_refusal_cause() {
 }
 
 #[test]
-fn edited_final_map_failures_refuse_even_with_two_accepting_judges() {
+fn final_map_failure_refuses_only_when_both_judges_accept() {
     for planted_wrong in [false, true] {
         let fx = MigrateFixture::new(planted_wrong);
         let path = fx.stage.join("summary.json");
@@ -3219,13 +3483,13 @@ fn edited_final_map_failures_refuse_even_with_two_accepting_judges() {
         *edit_field(earlier, "refusal_reasons") =
             Value::Array(vec![Value::Str("stay_not_honoured".to_owned())]);
         write_json(&path, &summary);
-        assert_eq!(run_fixture(&fx, &fx.env()).unwrap(), !planted_wrong);
+        assert!(!run_fixture(&fx, &fx.env()).unwrap());
         let res = fixture_result(&fx);
         let passed = row_named(&res, "main", "ok_tu.cpp");
         assert_eq!(get_field(passed, "outcome").and_then(Value::as_str), Some("refused"));
         assert_eq!(get_field(passed, "cause").and_then(Value::as_str), Some("map_incomplete"));
         let broken = row_named(&res, "main", "clang_rejected_tu.cpp");
-        let want = if planted_wrong { "wrong" } else { "refused" };
+        let want = if planted_wrong { "wrong" } else { "broken" };
         assert_eq!(get_field(broken, "outcome").and_then(Value::as_str), Some(want));
         let recovered = row_named(&res, "main", "verify_rejected_tu.cpp");
         assert_eq!(

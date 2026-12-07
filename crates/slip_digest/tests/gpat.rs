@@ -215,23 +215,41 @@ fn assert_equal_without_a_set(res: &PairResult, needles: &[&str], label: &str) {
     }
 }
 
-/// Kiln WP-4483 records Satisfaction for these fully resolved calls.
-fn assert_only_unread_satisfaction(res: &PairResult) {
-    let [finding] = res.findings() else {
-        panic!("expected only the unread Satisfaction group: {:?}", res.findings());
+/// Kiln WP-4483 records these keys. Both images read the same mapped
+/// Satisfaction units and compare without a finding.
+fn assert_satisfaction_equal(res: &PairResult, expected: &[&str]) {
+    assert!(res.findings().is_empty(), "{:?}", res.findings());
+    assert_satisfaction_keys(res, expected);
+}
+
+fn assert_satisfaction_keys(res: &PairResult, expected: &[&str]) -> BTreeSet<Digest> {
+    const PREFIX: &str = "bindings in the satisfaction of ";
+    let keys = |out: &Output| {
+        out.names
+            .iter()
+            .filter(|(_, n)| n.starts_with(PREFIX))
+            .map(|(k, _)| *k)
+            .collect::<BTreeSet<_>>()
     };
-    assert_eq!(finding.kind, FindingKind::DerivedIndeterminate);
-    let key = finding.key.expect("the Satisfaction group has a key");
-    for out in [&res.pre_out, &res.post_out] {
+    assert_eq!(keys(&res.pre_out), keys(&res.post_out));
+    for (out, ns) in [(&res.pre_out, "legacy"), (&res.post_out, "acme")] {
+        let mut actual: Vec<_> =
+            out.names.iter().filter_map(|(_, n)| n.strip_prefix(PREFIX)).collect();
+        actual.sort_unstable();
+        let mut expected: Vec<_> =
+            expected.iter().map(|name| name.replace("legacy::", &format!("{ns}::"))).collect();
+        expected.sort_unstable();
+        assert_eq!(actual, expected, "{ns} Satisfaction units");
         assert_eq!(
-            out.names.iter().find(|(k, _)| *k == key).map(|(_, n)| n.as_str()),
-            Some("<substitution kind satisfaction>")
+            PairResult::counter(out, "digest.substitution.keys.satisfaction"),
+            expected.len() as u64
         );
         assert_eq!(
-            out.causes.iter().filter(|(k, _)| *k == key).map(|(_, c)| *c).collect::<Vec<_>>(),
-            [slip_digest::Cause::Unaccounted("substitution/kind")]
+            PairResult::counter(out, "digest.substitution.units.satisfaction"),
+            expected.len() as u64
         );
     }
+    keys(&res.pre_out)
 }
 
 /// The keys whose display name (in either image) contains `needle`.
@@ -1948,9 +1966,9 @@ fn s6_2_s6_exclusions_lambda_requires_and_generic_lambda_unevaluated() {
 /// for them (`spec/ast.md` §8.5, WP-3717, WP-3775), so each verifies equal
 /// through the strict path, without a set site. `decltype(sizeof(T))` operands
 /// are recorded (conservatively) and join through `PatternNode::Oper`: the one
-/// accepted difference. The containing observer refuses WP-4483 Satisfaction.
+/// accepted difference. The fold constraint also compares its recorded satisfaction.
 #[test]
-fn opt2_retired_pairs_are_equal_except_unread_satisfaction() {
+fn opt2_retired_pairs_are_equal_with_recorded_satisfaction() {
     let dep_h = r"
         namespace acme {
             struct D {};
@@ -2021,7 +2039,12 @@ fn opt2_retired_pairs_are_equal_except_unread_satisfaction() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    assert_only_unread_satisfaction(&res);
+    assert_satisfaction_equal(
+        &res,
+        &[
+            "template <class...> requires (IsInt<Ts> && ...) int legacy::fold_concepts(type-parameter-0-0...)<int, int>",
+        ],
+    );
     assert_equal_without_a_set(
         &res,
         &[
@@ -3862,13 +3885,12 @@ fn assert_clang19_syntax_ok(tag: &str, files: &[(&str, &str)]) {
 /// `requires`-clause, a trailing `requires`-clause, `||`, mixed `&&`/`||`, and
 /// `concept` definitions. Kiln performs no operator lookup on the constraint
 /// normalization spine ([temp.constr.op]; Kiln `spec/ast.md` §8.5), so these
-/// units have no set site and verify equal through the strict path; no
-/// `constraint_spine` interim is needed or emitted. The condition-2 pair (a
-/// global `::operator&&` exposed by an edited include) is equal for the same
-/// reason: no `operator&&` is ever selected on the spine. The containing
-/// observer refuses WP-4483 Satisfaction.
+/// units have no set site. WP-4712 completes the six Satisfaction accounts
+/// for the pure `sizeof` and `alignof` variable initializers. The condition-2
+/// pair (a global `::operator&&` exposed by an edited include) still verifies: no
+/// `operator&&` is ever selected on the spine.
 #[test]
-fn opt_a_retired_spine_pairs_are_equal_except_unread_satisfaction() {
+fn opt_a_retired_spine_pairs_preserve_the_operator_and_satisfaction_evidence() {
     let dep_h = r"
         namespace acme {
             struct D {};
@@ -3924,13 +3946,25 @@ fn opt_a_retired_spine_pairs_are_equal_except_unread_satisfaction() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    assert_only_unread_satisfaction(&res);
-    assert!(res.accepted().is_empty(), "nothing to accept: {:?}", accepted_names(&res));
-    assert_equal_without_a_set(
+    assert_satisfaction_equal(
         &res,
-        &["head_and", "trail_and", "head_or", "mixed_and_or", "BothFlags", "EitherFlag"],
-        "Option A positive",
+        &[
+            "legacy::BothFlags<int>",
+            "legacy::EitherFlag<int>",
+            "template <class> requires flag1<T> && flag2<T> int legacy::head_and(type-parameter-0-0)<int>",
+            "template <class> requires flag1<T> || flag2<T> int legacy::head_or(type-parameter-0-0)<int>",
+            "template <class> requires flag1<T> && flag2<T> || flag3<T> int legacy::mixed_and_or(type-parameter-0-0)<int>",
+            "template <class> int legacy::trail_and(type-parameter-0-0) requires flag1<T> && flag2<T><int>",
+        ],
     );
+    for out in [&res.pre_out, &res.post_out] {
+        assert!(out.causes.is_empty(), "unexpected indeterminate units: {:?}", out.causes);
+        assert!(out.relaxed.is_empty(), "unexpected operator lookup: {:?}", out.relaxed);
+        for c in RETIRED_COUNTERS {
+            assert!(!out.counters.iter().any(|counter| counter.name == c), "{c}");
+        }
+    }
+    assert!(res.accepted().is_empty(), "nothing to accept: {:?}", accepted_names(&res));
     assert_eq!(PairResult::counter(&res.post_out, "digest.relax.sites.not_admitted"), 0);
 
     // The former condition-2 pair: an edited include exposes a global
@@ -4363,7 +4397,15 @@ fn opt_a_retired_negative_pairs_stay_strict() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    assert_only_unread_satisfaction(&res_fold_root);
+    assert_satisfaction_equal(
+        &res_fold_root,
+        &[
+            "template <class...> requires (flag1<Ts> && ...) int legacy::fold_root(type-parameter-0-0...)<int, int>",
+        ],
+    );
+    for out in [&res_fold_root.pre_out, &res_fold_root.post_out] {
+        assert_eq!(PairResult::counter(out, "digest.substitution.rows.builtin"), 1);
+    }
     assert!(
         accepted_names(&res_fold_root).iter().any(|n| n.contains("fold_root")),
         "root fold accepted through its joined set site"

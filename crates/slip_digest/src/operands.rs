@@ -1685,6 +1685,9 @@ fn holder_rows(w: &mut Walk<'_>, e: ExprId, ef: u8, sink: &mut Vec<Op>, depth: u
             "walk/fast-path: operands::holders of {e:?}: its presence mask hides a side-table row"
         );
     }
+    if let Some(q) = x.conv_written_type(e) {
+        scan(w, q, sink, depth);
+    }
     match n.kind() {
         K::DeclRefExpr | K::MemberExpr => {
             if let Some(r) = x.decl_ref_extra(e) {
@@ -2322,7 +2325,8 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
                     // which stream would meet it is not known.
                     let why = triggers
                         .covers(ranges, refs, row)
-                        .or_else(|| row.spec.map(|_| NameWhy::Unjoined));
+                        .or_else(|| row.spec.map(|_| NameWhy::Unjoined))
+                        .or_else(|| prototype_name_trigger(w, row));
                     if let Some(why) = why {
                         write_row(w, count.then_some(why), row, &mut out);
                     }
@@ -2460,9 +2464,10 @@ enum Keyed {
 /// of fix rounds 1 and 2.
 ///
 /// - **T1**: the unit is a namespace's (or `<order>`'s,
-///   [`order_names`]): every entry. What a namespace or the translation
-///   unit holds directly declares nothing (an explicit instantiation of
-///   a function or variable).
+///   [`order_names`]): every entry. Prototype parameters with those
+///   lexical contexts keep T1 when their entries follow a recorded text
+///   owner. What a namespace or the translation unit holds directly
+///   declares nothing (an explicit instantiation of a function or variable).
 /// - **T1b**: a class one of whose members is named by an explicit
 ///   instantiation of its own: every entry the class itself holds.
 /// - **T2**: a declaration whose `Redecl` entry has a qualifier chain
@@ -2572,6 +2577,23 @@ impl Triggers {
 fn friend_specialisation(ast: &Ast, d: DeclId) -> bool {
     ast.decls.get(d).kind() == DeclKind::Friend
         && matches!(ast.friend_form(d), FriendFormAnswer::Row(v) if v.kind() == FriendFormKind::Specialization)
+}
+
+/// Preserve T1 for a namespace or translation-unit parameter context and
+/// T5 for a befriending class context or a specialized friend text owner.
+/// Kiln WP-4702 can place these rows on a different unit.
+fn prototype_name_trigger(w: &Walk<'_>, row: &ledger::Row) -> Option<NameWhy> {
+    let ast = w.ast;
+    let param = row.holder.filter(|&d| ast.decls.get(d).kind() == DeclKind::ParmVar)?;
+    let owner = ast.written_refs.prototype_param_owner(param)?;
+    let ctx = ast.redecl_context(ast.decls.get(param).ctx()?);
+    if matches!(ast.decls.get(ctx).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+        Some(NameWhy::T1)
+    } else if friend_specialisation(ast, owner) || befriends_specialisation(w, ctx) {
+        Some(NameWhy::T5)
+    } else {
+        None
+    }
 }
 
 /// T5 ([`Triggers`]), the friend's parameters: whether `d` is a prototype
@@ -3749,9 +3771,10 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
                 "macro shapes",
                 names_source(3),
                 // Kiln WP-4479 records the PairBox Alias accounts. WP-4544
-                // accounts for the macro-written ordinary calls.
-                "c8cdf52d66211a2e7e7f0267370df3908882e86f96ef1c9dfb2c0c02604dedb0",
-                "b4471556c86c3b8f2d1f279aebd90d3b65f0e4084a2b12f00ba979a42c5d7b7c",
+                // accounts for the macro-written ordinary calls. Form 5
+                // replaces its Alias sentinel with the three PairBox units.
+                "f344cd585fc26c99fc9e4f13dc782160514ed36ae13574f636a0a25040207c5b",
+                "30ebbe9331971e34e10f361fb64f42e2eb9911924ad83990f6f9114d6860d55a",
             ),
             (
                 "friend specialisation rows",

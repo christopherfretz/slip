@@ -7,5 +7,4 @@ added n::S::h
 added n::S::h::m
 removed n::S::X
 removed n::S::X::m
-indeterminate-a <substitution kind satisfaction> (unaccounted substitution/kind)
-indeterminate-b <substitution kind satisfaction> (unaccounted substitution/kind)
+# Kiln WP-4670 PR4 records the placeholder binding during deduction.

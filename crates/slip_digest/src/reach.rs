@@ -1392,6 +1392,9 @@ impl ExprOwnerMap {
             let x = &ast.exprs;
             let n = *x.get(e);
             stack.extend(x.children(e, &ast.lists));
+            if let Some(q) = x.conv_written_type(e) {
+                self.walk_type(ast, d, q, 0);
+            }
             if let Some(q) = ast.templates.expr_nns.get(e).copied() {
                 self.walk_nns(ast, d, q, 0);
             }
@@ -5093,45 +5096,122 @@ template <class T> int g(T t) { return f(t); }\nnamespace b {\n#include \"h.inc\
         });
     }
 
-    // FR3 MF2 (reviewer's e12g, e12a): the converted template argument `f`
-    // in `X<f>` is a lookup Kiln holds nowhere (unowned) whose replacement
-    // is unowned too; side B's first declaration resolves it to `f(int)`,
-    // which only the redeclaration spelling (Rule 13) digests. With Rule 13
-    // off the net must refuse the template; with it on, nothing is refused.
-    // Kills P1's undoing (an unowned replacement alone accepted) and the
-    // site-9 proof's removal.
+    fn assert_uninstantiated_converted_lookup(source: &str, unit: &str, net: &Options<'_>) {
+        use slip_kiln::kiln::ast::written_refs::SubstKind;
+
+        parse_and_tables(source, |input| {
+            let refs = &input.ast.written_refs;
+            assert!(!refs.subst_keys().any(|(_, key)| key.kind == SubstKind::Satisfaction));
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
+            let without_rule_13 = crate::digest(input, net);
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
+            assert_eq!(
+                refused_names(&without_rule_13, SPELLING_UNREACHED),
+                [unit.to_owned(), format!("{unit}::<operands>")],
+            );
+            let with_rule_13 = crate::digest(input, net);
+            assert!(refused_names(&with_rule_13, SPELLING_UNREACHED).is_empty());
+        });
+    }
+
+    // FR3 MF2: without an instantiated constraint, only the redeclaration
+    // spelling (Rule 13) records the overload in the converted argument.
+    // A committed Satisfaction root can supply that evidence independently.
     #[test]
     fn fr3_mf2_converted_arg_lookup_refused_without_rule_13() {
-        let moved_req = "#define B 1\ntemplate <class U> void f(U);\n#ifdef B\nvoid f(int);\n#endif\n\
+        use slip_kiln::kiln::ast::written_refs::{RootTag, SubstKind, SubstOutcome};
+        use slip_model::verdict::FindingKind;
+        use slip_verify::compare::{Exemptions, compare_groups};
+
+        let moved_req = "template <class U> void f(U);\n#ifdef B\nvoid f(int);\n#endif\n\
 template <void (*p)(int)> struct X { static constexpr bool v = (p == &f<int>); };\n\
 template <class T> requires (X<f>::v) int h(T);\n#ifndef B\nvoid f(int);\n#endif\n\
 template <class T> char h(T);\nint u = sizeof(h(1));\n\
 template <class T> requires (X<f>::v) int h(T) { return 0; }\n";
-        let trailing_req = "#define B 1\nvoid f(long);\ntemplate <class U> void f(U);\n#ifdef B\nvoid f(int);\n#endif\n\
+        let trailing_req = "void f(long);\ntemplate <class U> void f(U);\n#ifdef B\nvoid f(int);\n#endif\n\
 template <void (*)(int)> struct X { static constexpr bool v = true; };\n\
 template <class T> void g(T) requires (sizeof(T) > 0 && X<f>::v);\nint u = (g(1), 0);\n\
 template <class T> void g(T) requires (sizeof(T) > 0 && X<f>::v) {}\n";
-        for (src, unit) in [
-            (moved_req, "template <class> requires (X<f>::v) int h(type-parameter-0-0)"),
+        for (src, invocation, unit, roots, outcome_b) in [
+            (
+                moved_req,
+                "int u = sizeof(h(1));\n",
+                "template <class> requires (X<f>::v) int h(type-parameter-0-0)",
+                1,
+                SubstOutcome::Unsatisfied,
+            ),
             (
                 trailing_req,
+                "int u = (g(1), 0);\n",
                 "template <class> void g(type-parameter-0-0) requires (sizeof(T) > 0 && X<f>::v)",
+                2,
+                SubstOutcome::Substituted,
             ),
         ] {
-            parse_and_tables(src, |input| {
-                let rules = RuleTable::empty();
-                crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
-                let on = crate::digest(input, &opts(&rules, true));
-                crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
-                let refused = refused_names(&on, SPELLING_UNREACHED);
-                assert!(
-                    refused.iter().any(|n| n == unit),
-                    "MF2: {unit} must be refused: {refused:?}"
+            let rules = RuleTable::empty();
+            let net = opts(&rules, true);
+            let side_b = format!("#define B 1\n{src}");
+            let no_invocation = side_b.replace(invocation, "");
+            assert_uninstantiated_converted_lookup(&no_invocation, unit, &net);
+            let with_satisfaction = |image: &str, outcome| {
+                parse_and_tables(image, |input| {
+                    let refs = &input.ast.written_refs;
+                    let keys: Vec<_> = refs
+                        .subst_keys()
+                        .filter(|(_, key)| key.kind == SubstKind::Satisfaction)
+                        .collect();
+                    let [(id, key)] = keys.as_slice() else { panic!("{keys:?}") };
+                    assert_eq!(key.outcome, outcome);
+                    assert_eq!(key.unaccounted(), Some(0));
+                    assert!(refs.subst_rows(*id).is_empty());
+                    assert_eq!(refs.subst_root(*id).len(), roots);
+                    assert!(refs.subst_root(*id).iter().all(|root| root.tag == RootTag::Expr));
+
+                    crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
+                    let trace = audit(input, &net);
+                    crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
+                    assert_eq!(trace.output.causes, []);
+                    let lookups: Vec<_> = trace
+                        .unreached
+                        .iter()
+                        .filter(|n| {
+                            n.kind == ExprKind::UnresolvedLookupExpr
+                                && n.unit_name.as_deref() == Some(unit)
+                        })
+                        .collect();
+                    assert_eq!(lookups.len(), 2);
+                    for node in lookups {
+                        assert_eq!(
+                            (node.class, node.construct),
+                            (Class::ReadElsewhere, Construct::SemaResolvedLookup)
+                        );
+                        assert_eq!(node.same_loc_reached, [ExprKind::DeclRefExpr]);
+                    }
+                    trace.output
+                })
+            };
+            let pre = with_satisfaction(src, SubstOutcome::Substituted);
+            let post = with_satisfaction(&side_b, outcome_b);
+            let pre_groups: Vec<_> = pre.digests.groups.iter().collect();
+            let post_groups: Vec<_> = post.digests.groups.iter().collect();
+            let comparison = compare_groups(&pre_groups, &post_groups, &Exemptions::default())
+                .expect("groups are comparable");
+            let names: HashMap<_, _> = pre.names.iter().chain(&post.names).cloned().collect();
+            let found: Vec<_> = comparison
+                .findings
+                .iter()
+                .map(|f| (f.kind, names[&f.key.expect("binding finding")].as_str()))
+                .collect();
+            assert_eq!(found[0..2], [(FindingKind::Changed, "u"), (FindingKind::Removed, unit)]);
+            if outcome_b == SubstOutcome::Unsatisfied {
+                let operands = format!("{unit}::<operands>");
+                assert_eq!(found[2..], [(FindingKind::DerivedChanged, operands.as_str())]);
+            } else {
+                assert_eq!(
+                    found[2..],
+                    [(FindingKind::Added, unit), (FindingKind::Added, "f(int)")]
                 );
-                audit(input, &opts(&rules, false)).check_accounted().expect("Rule 13 on accounts");
-                let on13 = crate::digest(input, &opts(&rules, true));
-                assert!(refused_names(&on13, SPELLING_UNREACHED).is_empty(), "MF2: Rule 13 on");
-            });
+            }
         }
     }
 

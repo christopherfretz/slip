@@ -504,7 +504,7 @@ no other row takes it. Which key kind each `DeclKind` has is in §5.2.
 | 13 | `property` | `uv`: a resolved property (§11.1) |
 | 14 | `order` | |
 | 15 | `parameter` | `uv`: the parameter's index (a default argument unit) |
-| 16 | `substitution` | `uv`: the key's kind `k` (1 `PartialMatch`; 7 a sentinel, digest §2.5) |
+| 16 | `substitution` | `uv`: the key's kind `k` (1 `PartialMatch`; 2 `Satisfaction`; 3 `DefaultArg`; 4 `Alias`; 7 a sentinel, digest §2.5) |
 | 17 | `operands` | nothing (an operand unit, §11.11) |
 
 A class's constructors and destructor are named `constructor` and
@@ -524,7 +524,7 @@ parent key and nothing else.
 | `partial_specialisation` | the template head, then the argument pattern (`enum ArgView*`) |
 | `using_declaration` | the key of the scope its qualifier names; for a dependent one, the qualifier by structure (`enum Nns`) |
 | `using_shadow` | the key of the entity the name stands for |
-| `substitution` | the key's canonical arguments (`enum ArgView*`), as a `specialisation`'s; for a sentinel, the cause's word (`bytes`) then the path of the file, the module, or the kind it stands for (digest §2.5) |
+| `substitution` | the key's canonical arguments (`enum ArgView*`), as a `specialisation`'s, preceded by the zero-based parameter position (`uv`) for `DefaultArg`; for a sentinel, the cause's word (`bytes`) then the path of the file, the module, or the kind it stands for (digest §2.5) |
 | every content-keyed kind, `template_param_object` | the unit's own stream |
 | every other kind | absent |
 
@@ -1447,7 +1447,7 @@ The rest of profile mode:
      written once, after the unit stream (`UnitState::facts`,
      `units::write`, `Walk::content_hash`): `count`, then per entry
      `uv` kind (`1` `Found`, `2` `Oper`, `3` `Alias`, `4` `Chosen`,
-     `5` `Profile`, `6` `Round`, `7` `Redecl`) and its payload: `ref*sorted` (sorted by
+     `5` `Profile`, `6` `Round`, `7` `Redecl`, `8` `Conversion`) and its payload: `ref*sorted` (sorted by
      the `Ref`'s bytes, duplicates removed, a using-shadow written as its
      target, as the full walk writes an `UnresolvedLookupExpr`) for `Found`
      and `Oper`, `ref` for `Alias`, `count` and `ref?` each (allocation
@@ -1457,9 +1457,10 @@ The rest of profile mode:
      `FpRound`, and for `Redecl` `count` and `bytes` each (the encoded
      fact list of each distinct non-defining redeclaration of a templated
      entity whose spellings differ from the defining declaration's, sorted
-     and deduplicated, rule 13). The list is written only when an entry is due: a non-empty
-     set, a chosen function, an alias, a profile, a rounding, a differing
-     redeclaration. A unit with no
+     and deduplicated, rule 13). For `Conversion`, write `uv` the reading's
+     ordinal, `count`, then each node's pre-order ordinal and the digest
+     of its written conversion target. The list is written when an entry
+     is due, including a written conversion target. A unit with no
      such entry writes nothing more, so its bytes are those it had before
      spellings were written. The trigger is the unit's own spelling, not
      the mark: a unit whose own spelling found declarations where the
@@ -4047,7 +4048,8 @@ Rules the rows refer to:
 | `CallExpr.bits-member-syntax` | location | out | - | bit 4: call of an explicit-object member function written with member syntax (`s.f(x)`, `p->f(x)`; Kiln WP-3691, `kiln_ast/src/expr.rs:302`); read only by `Ast::begin_loc` and `WrittenExtents`, not code generation or Oven |
 | `CallExpr.bits-adl` | bookkeeping | out | - | bit 5: found by argument-dependent lookup; the callee is the fact (digest §6). Only Kiln's dump reads it, not instantiation or code generation |
 | `CallExpr.bits-assume-ignored` | flag | in | bit | bit 6 |
-| `CallExpr.bits-dependent-callee-lookup` | flag | in | bit | bit 7, normalized through `kiln_abi::call_spelling_uses_dependent_lookup` (WP-4544). Uses the current function or template pattern when known, or Kiln's conservative unknown-owner answer for a shared type or key. |
+| `CallExpr.bits-dependent-callee-lookup` | flag | in | bit | Bit 7's ABI effect from `kiln_abi::call_spelling_uses_dependent_lookup_in` (WP-4703). Pass the innermost recorded declaration for its own stream. Shared types and keys take Kiln's conservative unknown-owner answer. |
+| `CallExpr.bits-adl-open` | flag | in | bit | For calls Kiln marks instantiation-dependent, semantic ADL openness from `kiln_abi::call_spelling_is_adl_open` (WP-4703). Other calls write zero and compare the selected callee and any separately recorded substitution evidence. |
 | `CallExpr.a` | child | in | child | the callee |
 | `CallExpr.b` | child | in | child* |  |
 | `CXXMemberCallExpr.a` | child | in | child | the callee: a `MemberExpr` or a pointer-to-member operator |
@@ -4883,6 +4885,7 @@ One element of `ColdExprData` `use_imm` (Kiln WP-3278, `expr.rs:1706`).
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
 | `end_loc` | location | out | - |  |
+| `conv_written_type` | type | in | type? | the instantiation-dependent target type written in a conversion-function-id expression (Kiln WP-4704, `spec/ast.md` §5.11). This field precedes the other cold rows in full unit walks. In a canonical profile its bytes are omitted; the written occurrence records its digest in the unit’s own-spelling list (§4.4). The optional field belongs to conversion names and reflection expressions. Write the digest of the type as written, including alias identity and template arguments, type qualifiers, pointee and referent types, and the dependent name and its qualifier. A shape without a complete encoding carries `spelling/conversion-name`. The conversion declaration name remains canonical. |
 | `member_extra-qualified` | flag | in | bool | a `MemberExpr` whose `DeclRefExtra` has a qualifier and whose member is a virtual function: a qualified name suppresses virtual dispatch (digest §6); a qualifier on any other member is not a fact |
 | `member_extra-record` | written | in | record DeclRefExtra | no entry is written as a record with nothing present |
 | `member_overload` | entity | in | record OverloadedMember? | an overloaded `MemberExpr`: the names overload resolution reads (§7, "Overloaded member access") |
@@ -7899,7 +7902,8 @@ when the unit has written names no stream walked: each is `uv 9` and
 the reference to the entry's entity (§4.1), in the parent's state; no
 role, spelling or location. `<order>`'s operand unit holds the entries
 the translation unit holds (trigger T1), and those of a declaration no
-unit holds (a parameter of a function type).
+unit holds. A function-prototype parameter's entry follows Kiln's
+recorded text owner (digest §2.4).
 
 | Site | Holder in a written type | Written when |
 |---|---|---|

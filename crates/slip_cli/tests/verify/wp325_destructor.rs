@@ -76,8 +76,8 @@ template<class T> void release(Impl *p) { p->~First(); }
     );
 }
 
-/// The base call on a derived receiver still has no written type at
-/// the WP-4668 pin. The changed selected destructor is an independent finding.
+/// Kiln WP-4715 preserves the written type across the derived-to-base cast.
+/// The changed selected destructor is an independent finding.
 #[test]
 fn wp325_another_selected_destructor_is_a_difference() {
     let pre = "\
@@ -94,10 +94,9 @@ template<class T> void release(Derived *p) { p->Base::~Base(); }
     let operands = "template <class> void legacy::release(legacy::Derived *)::<operands>";
     let (out, report) =
         wp261_run("wp325-base-receiver", &[("main.cpp", pre, &moved)], TUS, RULE, None);
-    assert_verdict(&out, &report, "not_verified");
-    assert_eq!(states(&report), [0, 0, 1, 0, 0, 0, 0]);
-    assert_eq!(groups(&report), [("derived_indeterminate".into(), operands.into())], "{out:?}");
-    assert!(out.stdout.contains("operands unaccounted spelling/destructor-name"), "{out:?}");
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
+    assert!(groups(&report).is_empty(), "{out:?}");
     let (out, report) = wp261_run("wp325-selected", &[("main.cpp", pre, &wrong)], TUS, RULE, None);
     assert_verdict(&out, &report, "not_verified");
     assert_eq!(states(&report), [0, 0, 1, 0, 0, 0, 0]);
@@ -106,16 +105,16 @@ template<class T> void release(Derived *p) { p->Base::~Base(); }
         findings.iter().map(|(kind, name)| (kind.as_str(), name.as_str())).collect::<Vec<_>>(),
         [
             ("changed", "template <class> void legacy::release(legacy::Derived *)"),
-            ("derived_indeterminate", operands),
+            ("derived_changed", operands),
         ],
         "{out:?}"
     );
 }
 
-/// Kiln also holds the alias template's written destructor type. The
-/// separate Alias substitution stays unread until WP-313.
+/// Kiln also holds the alias template's written destructor type. WP-313
+/// compares the separate Alias substitution record.
 #[test]
-fn wp325_alias_template_destructor_keeps_the_substitution_refusal() {
+fn wp325_alias_template_destructor_compares_its_substitution() {
     let pre = "\
 namespace legacy {
 template<class T> struct Wrap { ~Wrap() {} };
@@ -127,12 +126,7 @@ void release(Wrap<int> *w) { w->~Alias<int>(); }
     clang_accepts("wp325-alias-template-clang", &[pre, &post]);
     let (out, report) =
         wp261_run("wp325-alias-template", &[("main.cpp", pre, &post)], TUS, RULE, None);
-    assert_verdict(&out, &report, "not_verified");
-    assert_eq!(states(&report), [0, 0, 1, 0, 0, 0, 0]);
-    let findings = groups(&report);
-    assert_eq!(
-        findings,
-        [("derived_indeterminate".to_owned(), "<substitution kind alias>".to_owned())],
-        "{out:?}"
-    );
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
+    assert!(groups(&report).is_empty(), "{out:?}");
 }

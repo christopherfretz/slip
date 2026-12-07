@@ -22,6 +22,7 @@ pub mod requalify;
 mod survey_adl;
 mod survey_directives;
 mod survey_names;
+mod survey_owned_refs;
 mod survey_pp;
 mod wrap;
 
@@ -116,6 +117,8 @@ pub struct ObserverFacts {
     /// Total encoded payload bytes of WP-192's survey fact rows (`16..=28`) for
     /// this observer (`m4.s0.fact_bytes`).
     pub survey_fact_bytes: u64,
+    /// Encoded payload bytes of kind 29 (`m4.survey.owned_refs_bytes`).
+    pub owned_refs_bytes: u64,
     /// Number of token-table passes made to build the directive table for this
     /// translation unit (`m4.s0.directive_table_passes`, always 1).
     pub directive_table_passes: u64,
@@ -295,6 +298,13 @@ pub fn extract_facts_from_digest(
 
     let (survey_fact_bytes, directive_table_passes) =
         collect_survey_rows(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut by_file)?;
+    let mut owned_refs_bytes = 0u64;
+    for (file, fact) in survey_owned_refs::collect(unit, &mut keys, &mut ns_cache, &mut file_cache)
+    {
+        let row = fact.into_row();
+        owned_refs_bytes = owned_refs_bytes.saturating_add(row.payload.len() as u64);
+        by_file.entry(file).or_default().push(row);
+    }
     let (blobs, blob_rows) = build_fact_blobs(by_file)?;
 
     let work = ExtractWork {
@@ -307,6 +317,7 @@ pub fn extract_facts_from_digest(
         pp_complete,
         blobs,
         survey_fact_bytes,
+        owned_refs_bytes,
         directive_table_passes,
         used_unconfirmed,
         used_attributed,

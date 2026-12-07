@@ -10,7 +10,7 @@
 //! table (WP-156 fix round 3, L5), and without it the operand unit of
 //! `<order>` is indeterminate with `kiln/written-refs-not-recorded`; with
 //! the table Slip turns Kiln's substitution keys on (WP-267,
-//! `spec/digest.md` §2.5) and every committed partial match has a unit,
+//! `spec/digest.md` §2.5) and every committed key of a read kind has a unit,
 //! and without it one sentinel stands for them, indeterminate with
 //! `substitution/off`.
 //!
@@ -160,22 +160,13 @@ fn wp067_written_changes_only_the_ledger_cause() {
             .names
             .iter()
             .filter(|(_, s)| {
-                !s.ends_with("::<operands>")
-                    && !s.starts_with(SUBST)
-                    && !UNREAD_NAMES.contains(&s.as_str())
-                    && !added.contains(s)
+                !s.ends_with("::<operands>") && !is_substitution(s) && !added.contains(s)
             })
             .all(|n| off_digest.names.contains(n)),
         "the names"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
-
-const UNREAD_NAMES: [&str; 3] = [
-    "<substitution kind alias>",
-    "<substitution kind default_arg>",
-    "<substitution kind satisfaction>",
-];
 
 fn assert_substitution_presence(off_digest: &slip_digest::Output, on_digest: &slip_digest::Output) {
     // WP-267: the substitution units with the table, the sentinel without.
@@ -188,48 +179,44 @@ fn assert_substitution_presence(off_digest: &slip_digest::Output, on_digest: &sl
         "the sentinel's cause"
     );
     assert!(on_digest.causes.iter().all(|(_, c)| *c != off), "{:?}", on_digest.causes);
-    assert!(
-        on_digest.names.iter().any(|(_, s)| s.starts_with(SUBST)),
-        "the standard headers' partial matches have units"
-    );
-    assert!(off_digest.names.iter().all(|(_, s)| !s.starts_with(SUBST)), "no unit without keys");
-    // Kiln WP-4432 (alias), WP-4465/WP-4481 (default_arg), and WP-4483
-    // (satisfaction) add only their named fail-closed sentinels here.
-    let mut unread: Vec<_> = on_digest
-        .names
+    for prefix in SUBSTITUTION_UNITS {
+        assert!(on_digest.names.iter().any(|(_, s)| s.starts_with(prefix)), "{prefix}");
+        assert!(off_digest.names.iter().all(|(_, s)| !s.starts_with(prefix)), "{prefix}");
+    }
+    // Kiln WP-4670 PR4 starts producing deduction keys. Keep the refusal
+    // exact until Slip can compare their entry identities (WP-332).
+    let unread_kind = slip_digest::Cause::Unaccounted("substitution/kind");
+    let unread: Vec<_> = on_digest
+        .causes
         .iter()
-        .filter(|(_, name)| name.starts_with("<substitution kind "))
-        .map(|(key, name)| {
-            assert!(
-                on_digest
-                    .causes
-                    .contains(&(*key, slip_digest::Cause::Unaccounted("substitution/kind"))),
-                "{name} lacks its substitution/kind cause",
-            );
-            name.as_str()
-        })
+        .filter(|(_, cause)| *cause == unread_kind)
+        .map(|(key, _)| on_digest.names.iter().find(|(k, _)| k == key).unwrap().1.as_str())
         .collect();
-    unread.sort_unstable();
-    assert_eq!(unread, UNREAD_NAMES);
+    assert_eq!(unread, ["<substitution kind deduction>"]);
 }
 
-/// The name of a substitution unit (`spec/digest.md` §2.5).
-const SUBST: &str = "bindings in the match of";
+/// The names of typed substitution units (`spec/digest.md` §2.5).
+const SUBSTITUTION_UNITS: [&str; 4] = [
+    "bindings in the match of ",
+    "bindings in alias ",
+    "bindings in default argument ",
+    "bindings in the satisfaction of ",
+];
+
+fn is_substitution(name: &str) -> bool {
+    name.starts_with("<substitution")
+        || SUBSTITUTION_UNITS.iter().any(|&prefix| name.starts_with(prefix))
+}
 
 /// The (key, digest) of every unit of `o` that is no operand unit and no
 /// substitution unit or sentinel. The operand units: with the table, the
 /// ledger's site-9 entries (WP-156 fix round 3, L5); without it, none of
 /// those, and the operand unit of `<order>` with the ledger's cause (L0).
-/// The substitution units: with the table, one per partial match;
+/// The substitution units: with the table, one per committed key;
 /// without it, the sentinel `substitution/off` (WP-267).
 fn plain(o: &slip_digest::Output) -> Vec<([u8; 32], [u8; 32])> {
     let operands = |k: [u8; 32]| {
-        o.names.iter().any(|(n, s)| {
-            n.0 == k
-                && (s.ends_with("::<operands>")
-                    || s.starts_with(SUBST)
-                    || s.starts_with("<substitution"))
-        })
+        o.names.iter().any(|(n, s)| n.0 == k && (s.ends_with("::<operands>") || is_substitution(s)))
     };
     let mut v: Vec<([u8; 32], [u8; 32])> = o
         .digests

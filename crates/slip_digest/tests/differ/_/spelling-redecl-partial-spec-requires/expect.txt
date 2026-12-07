@@ -1,7 +1,3 @@
 # Un-pended at Kiln pin fba458ceb (Kiln WP-3740 / #972 + own_spelling::collect_decl_spelling).
 added f(long)
 changed template <class> requires (sizeof (f(T())) == 1) P<type-parameter-0-0 *>
-# WP-4483 links the former unaccounted match to a Satisfaction key. Slip
-# still refuses that key kind.
-indeterminate-a <substitution kind satisfaction> (unaccounted substitution/kind)
-indeterminate-b <substitution kind satisfaction> (unaccounted substitution/kind)

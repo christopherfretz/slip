@@ -354,7 +354,7 @@ const DECLARATION_ROWS: &[&str] = &[
 /// The test fails on such a pair not listed here, and on a listed pair
 /// whose classes are not these.
 const SITES_OUTSIDE: &[(&str, &[Outside])] = {
-    use Outside::{Elsewhere, EmptyBranch, First, Unplaced};
+    use Outside::{DeclarationRows, Elsewhere, EmptyBranch, First, Unplaced};
     &[
         // The class's implicit constructor changes (its own rows) and so
         // does the temporary that calls it, at the use.
@@ -367,6 +367,9 @@ const SITES_OUTSIDE: &[(&str, &[Outside])] = {
         // The branch adds a member to the class (its own rows; side A's
         // branch is empty) and the uses outside it change.
         ("differ/ExprNode/ArrayInitLoopExpr.b", &[First, EmptyBranch, Elsewhere]),
+        // The assertion's changed content key is recorded in Claim's
+        // declaration rows. The added and removed assertion units are separate.
+        ("differ/ExprNode/CallExpr.bits-adl-open", &[DeclarationRows]),
         ("differ/NewExtra/operator_delete", &[First, EmptyBranch, Elsewhere]),
         ("differ/NewExtra/operator_new", &[First, EmptyBranch, Elsewhere]),
         // The branch changes a declaration; the expression that uses it,
