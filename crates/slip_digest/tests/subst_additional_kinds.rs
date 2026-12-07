@@ -20,6 +20,8 @@ use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
 #[path = "subst_additional_kinds/failed_attempts.rs"]
 mod failed_attempts;
+#[path = "subst_additional_kinds/zz_review_72.rs"]
+mod zz_review_72;
 
 const HEAD: &str = "struct Base { struct X { int m; }; struct Y { int m; }; };\n\
     namespace NS { struct S : Base { struct MEMBER { int m; }; }; }\n";
