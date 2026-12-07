@@ -98,6 +98,27 @@ fn wrap_basic_exact_bytes() {
     );
 }
 
+/// WP-329: a nested cut would reopen the attributed ancestor.
+#[test]
+fn wp329_wrap_refuses_an_attributed_reopen_ancestor() {
+    let source = "namespace legacy {
+namespace [[deprecated]] outer {
+namespace inner {
+int m() { return 1; }
+int s() { return 2; }
+}
+}
+}
+";
+    let files = [("a.cpp", source)];
+    let c = run_checked(
+        &case("wp329-attributed-reopen-ancestor", "stay legacy::outer::inner::s\n", &files, None),
+        &rule(),
+    );
+    assert_refuses_once(&c, &["not_plain:attrs"], "legacy::outer::inner::m()");
+    assert_eq!(c.post_of("a.cpp"), source);
+}
+
 /// One brace per opening of the chain, outermost first.
 #[test]
 fn wrap_nested_chain() {

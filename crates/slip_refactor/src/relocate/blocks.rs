@@ -45,7 +45,7 @@ use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, FileRef};
 
 use super::requalify::Side as WorldSide;
-use super::wrap::{OpeningsAt, WrapPlan, WrapRoot, plan_root_wraps};
+use super::wrap::{OpeningsAt, WrapPlan, WrapRoot, WrapRun, plan_root_wraps};
 use super::{
     FileCache, FriendTies, NsCache, friend_ties, is_synthetic_or_invalid, namespace_scope_unit,
     unit_key,
@@ -70,9 +70,11 @@ pub struct RootSegments {
     pub body_lo: u64,
     pub body_hi: u64,
     pub segments: Vec<RootSegment>,
+    /// These runs also preserve W1's exact semantic placement for WP-329.
+    pub(super) wraps: Vec<WrapRun>,
 }
 
-/// Tiles `[body_lo, body_hi)` by the disjoint, ascending runs `s_runs` (`S`) and
+/// Tiles `[body_lo, body_hi)` by the disjoint, ascending wrap runs (`S`) and
 /// the gaps between them (`M`). A run outside the body is a broken plan.
 ///
 /// # Errors
@@ -83,13 +85,13 @@ pub(super) fn build_root_segments(
     file: FileId,
     body_lo: u64,
     body_hi: u64,
-    s_runs: &[(u64, u64)],
+    mut wraps: Vec<WrapRun>,
 ) -> Result<RootSegments, String> {
-    let mut sorted = s_runs.to_vec();
-    sorted.sort_unstable();
-    let mut segments = Vec::with_capacity(sorted.len() * 2 + 1);
+    wraps.sort_unstable_by_key(|r| (r.lo, r.hi));
+    let mut segments = Vec::with_capacity(wraps.len() * 2 + 1);
     let mut cursor = body_lo;
-    for (lo, hi) in sorted {
+    for run in &wraps {
+        let (lo, hi) = (run.lo, run.hi);
         if lo >= hi || lo < cursor || hi > body_hi {
             return Err(format!(
                 "plan_wraps: run {lo}..{hi} is empty, overlaps another or lies outside the \
@@ -105,7 +107,7 @@ pub(super) fn build_root_segments(
     if cursor < body_hi || segments.is_empty() {
         segments.push(RootSegment { lo: cursor, hi: body_hi, side: WorldSide::M });
     }
-    Ok(RootSegments { file, body_lo, body_hi, segments })
+    Ok(RootSegments { file, body_lo, body_hi, segments, wraps })
 }
 
 /// Result of planning one translation unit under a migration basis.
@@ -158,6 +160,8 @@ pub struct MigrateClaimBuilder {
     files: BTreeMap<FileId, FileRef>,
     subjects: BTreeMap<Digest, Subject>,
     claims: Vec<RawClaim>,
+    /// Exact identifier keeps whose binding still needs verification.
+    pub(super) retained_spellings: BTreeMap<(FileId, u64, u64), Digest>,
     insertions: Vec<RawInsertClaim>,
     pins: BTreeMap<RawPinSite, (BTreeSet<Digest>, BTreeSet<Reason>)>,
     counters: BTreeMap<String, u64>,
@@ -178,6 +182,7 @@ impl MigrateClaimBuilder {
             files: BTreeMap::new(),
             subjects: BTreeMap::new(),
             claims: Vec::new(),
+            retained_spellings: BTreeMap::new(),
             insertions: Vec::new(),
             pins: BTreeMap::new(),
             counters: BTreeMap::new(),
@@ -957,7 +962,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
                                     open_file,
                                     decision.body_lo,
                                     decision.body_hi,
-                                    &runs,
+                                    runs,
                                 )?;
                                 builder.set_root_segments(d, segs);
                             }

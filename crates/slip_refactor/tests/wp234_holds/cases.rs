@@ -288,8 +288,11 @@ fn adl_hold_r1_defaulted_eq() {
 
 /// R-2 (TL): `co_await legacy::fx` selects `ext::operator co_await` via token-less
 /// `OperatorCoAwait` through `using ::ext::operator co_await;`.
-/// Kiln WP-4636 counts two default-argument misses under the library's
-/// `__common_ref_impl` match. The P1 pin records the transitive refusal.
+/// Kiln WP-4712 accounts for the `__make_signed_selector`,
+/// `__make_unsigned_selector`, `__is_invocable_impl` and `__select` defaults.
+/// WP-4696 and WP-4712 account for the `__match_cv_qualifiers` defaults and
+/// clear their transitive refusals through `__copy_cv`, `__condres_cvref`
+/// and `__common_ref_impl`. The P1 pin retains the independent findings.
 #[test]
 fn adl_hold_r2_co_await() {
     let x = format!(
@@ -400,6 +403,8 @@ fn adl_hold_r4_r5_generic_lambda_and_member_template() {
 
 /// R-6 & R-7 (F1 §7 `rewritten`): `!=` rewritten to `using ::ext::operator==;` and
 /// `<` rewritten to `using ::ext::operator<=>;`.
+/// With the default accounts covered by Kiln WP-4696 and WP-4712, the R-7
+/// P1 pin retains the three independent `<compare>` findings.
 #[test]
 fn adl_hold_r6_r7_rewritten_ops() {
     let x6 = format!(

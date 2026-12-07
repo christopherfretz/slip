@@ -44,6 +44,10 @@ use super::is_synthetic_or_invalid;
 /// Bound on a walk along one conditional's chain of directives.
 const MAX_COND_CHAIN: usize = 4096;
 
+/// Insertion order of W1's leading and trailing close/reopen halves.
+pub(super) const LEAD_ORDER: (Side, u32) = (Side::Before, 0);
+pub(super) const TRAIL_ORDER: (Side, u32) = (Side::After, 0);
+
 /// The namespace openings of a unit by where they start, `(file, offset)` of
 /// their `ext.full` ([`opening_start`]): the key the basis' blocks are at.
 pub(super) struct OpeningsAt {
@@ -89,9 +93,18 @@ impl OpeningsAt {
 pub(super) enum WrapPlan {
     /// Every run certified: the halves to insert (in `FileId` space, `file` 0) and
     /// the runs `[lo, hi)` they wrap, in the root's file.
-    Wrap { halves: Vec<(FileId, InsertClaim)>, runs: Vec<(u64, u64)>, pins: Vec<Digest> },
+    Wrap { halves: Vec<(FileId, InsertClaim)>, runs: Vec<WrapRun>, pins: Vec<Digest> },
     /// The one refusal (§2.6): its cause note and the basis' root movers.
     Refuse { note: String, pins: Vec<Digest> },
+}
+
+/// The certified member boundaries and physical opening chain of a W1 run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct WrapRun {
+    pub(super) lo: u64,
+    pub(super) hi: u64,
+    pub(super) extent: Span,
+    pub(super) openings: Vec<DeclId>,
 }
 
 /// The root opening [`plan_root_wraps`] plans, as the caller found it.
@@ -192,6 +205,7 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
         }
         let lead_pieces = half_pieces(&groups, from_ident);
         let trail_pieces = half_pieces(&groups, to_ident);
+        let openings: Vec<_> = chain.iter().map(|p| p.def.decl).collect();
         for run in &decision.runs {
             let cert = match certify_run(unit, root.file, inner, run.lo, run.hi)? {
                 Ok(c) => c,
@@ -199,13 +213,18 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
             };
             halves.push((
                 root.file,
-                insert_claim(run.lo, Side::Before, cert.lead, &lead_pieces, &pins),
+                insert_claim(run.lo, LEAD_ORDER, cert.lead, &lead_pieces, &pins),
             ));
             halves.push((
                 root.file,
-                insert_claim(run.hi, Side::After, cert.trail, &trail_pieces, &pins),
+                insert_claim(run.hi, TRAIL_ORDER, cert.trail, &trail_pieces, &pins),
             ));
-            runs.push((run.lo, run.hi));
+            runs.push(WrapRun {
+                lo: run.lo,
+                hi: run.hi,
+                extent: cert.extent,
+                openings: openings.clone(),
+            });
         }
     }
     Ok(WrapPlan::Wrap { halves, runs, pins })
@@ -215,6 +234,7 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
 struct Certified {
     lead: TokenRange,
     trail: TokenRange,
+    extent: Span,
 }
 
 /// P-place and P-cond for one run `[lo, hi)` of `inner` in `file`; `Ok(Err(note))`
@@ -266,12 +286,14 @@ fn certify_run(
         return bound();
     }
     // P-cond: every conditional with a directive in the run has its whole chain in it.
-    if !conds_balanced(unit, Span::new(next.full.lo, prev.full.hi)) {
+    let extent = Span::new(next.full.lo, prev.full.hi);
+    if !conds_balanced(unit, extent) {
         return Ok(Err("cond_imbalance".to_owned()));
     }
     Ok(Ok(Certified {
         lead: TokenRange { lo, hi: u64::from(lead_hi.1) },
         trail: TokenRange { lo: hi - 1, hi },
+        extent,
     }))
 }
 
@@ -377,7 +399,7 @@ fn half_pieces(groups: &[Vec<Name>], root_ident: &[u8]) -> Vec<Piece> {
 /// An `insert` claim of one half (`file` 0: the builder remaps it).
 fn insert_claim(
     at: u64,
-    side: Side,
+    (side, rank): (Side, u32),
     token: TokenRange,
     pieces: &[Piece],
     subjects: &[Digest],
@@ -386,7 +408,7 @@ fn insert_claim(
         file: 0,
         at,
         side,
-        rank: 0,
+        rank,
         stance: InsertStance::Insert,
         token: Some(token),
         pieces: pieces.to_vec(),

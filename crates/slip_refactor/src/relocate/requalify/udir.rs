@@ -28,9 +28,10 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
 use slip_kiln::kiln::source::FileId;
+use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::ranges::{Tier, file_range, token_range_or_why};
 use slip_model::Digest;
-use slip_model::edits::Piece;
+use slip_model::edits::{Piece, Side as InsertSide};
 use slip_model::migrate::{
     BASIS_EXT_DIRECTIVES, BasisLookup, BasisPartLoader, DirectiveAfter, DirectiveDecisions,
     MigrateRule,
@@ -45,6 +46,9 @@ use crate::relocate::{FileCache, NsCache, is_synthetic_or_invalid};
 /// Bound on a target name's length.
 const MAX_CHAIN: usize = 256;
 
+/// Pairs bind after the original directive's semicolon at rank 2.
+pub(super) const PAIR_ORDER: (InsertSide, u32) = (InsertSide::After, 2);
+
 /// The edit that writes one directive's decision.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum UdirEdit {
@@ -58,6 +62,7 @@ pub(super) enum UdirEdit {
         at: u64,
         semi_lo: u64,
         pieces: Vec<Piece>,
+        path: Vec<Symbol>,
         subjects: Vec<(Digest, String)>,
     },
 }
@@ -313,10 +318,12 @@ fn pair_edit(
     let rest = path.strip_prefix(rule.from.as_slice())?;
     // Literal and identifier pieces alternate (two literals are never adjacent).
     let mut pieces = Vec::new();
+    let mut path = Vec::new();
     for (i, comp) in rule.to.iter().chain(rest).enumerate() {
         if comp.is_empty() {
             return None;
         }
+        path.push(ast.symbols().intern(std::str::from_utf8(comp).ok()?));
         let lead: &[u8] = if i == 0 { b"using namespace ::" } else { b"::" };
         pieces.push(Piece::Literal(lead.to_vec()));
         pieces.push(Piece::Identifier { text: comp.clone(), key: None });
@@ -330,6 +337,7 @@ fn pair_edit(
         at: u64::from(range.hi),
         semi_lo: u64::from(range.lo),
         pieces,
+        path,
         subjects: subjects.to_vec(),
     })
 }

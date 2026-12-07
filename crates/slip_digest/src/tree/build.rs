@@ -698,7 +698,11 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     matches!(owner, Owner::Decl(..)),
                     "a rule 13 fact lands in {owner:?}, not a declaration's node"
                 ),
-                Fact::Chosen(_) | Fact::Alias(_) | Fact::Profile(_) | Fact::Round(..) => {}
+                Fact::Chosen(_)
+                | Fact::Alias(_)
+                | Fact::Profile(_)
+                | Fact::Round(..)
+                | Fact::Conversion(..) => {}
             }
         }
     }
@@ -4372,6 +4376,12 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         }
 
         // Cold expression rows + template maps (attributed to this node).
+        if self.w.unit_level()
+            && (ast.exprs.conv_written_type(e).is_some()
+                || crate::expr_dep::carries_conversion_operand(self.w, e))
+        {
+            crate::expr_dep::conversion_operand(self.w, &mut s, e);
+        }
         self.write_expr_cold(&mut s, e, b, tail, &mut children);
         crate::templ::expr_maps(self.w, &mut s, e);
 

@@ -1556,6 +1556,8 @@ struct EngineRun {
     accepted: bool,
     /// The set's refusals, `<reason> <rel>+<lo>..<hi>`.
     refusals: Vec<String>,
+    /// Requalifier refusals that had no mover to pin.
+    pin_none: u64,
     /// Every observer's main compiles.
     clang_ok: bool,
     /// `Some(true)` when `slip verify` accepts the image (verify target only).
@@ -1652,12 +1654,12 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         }
     }
     let rq = |n: &str| img.counters.get(n).copied().unwrap_or(0);
+    let pin_none = rq("m4.rq.pin_none");
     let counts = format!(
-        "rung1={} rung3={} keep={} pin_none={}",
+        "rung1={} rung3={} keep={} pin_none={pin_none}",
         rq("m4.rq.edits.rung1"),
         rq("m4.rq.edits.rung3"),
         rq("m4.rq.keep"),
-        rq("m4.rq.pin_none")
     );
     let mut refusals = img.refusals.clone();
     for w in &mut refusals {
@@ -1670,6 +1672,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
             dir,
             accepted: false,
             refusals,
+            pin_none,
             clang_ok: false,
             verified: None,
             shared: None,
@@ -1706,6 +1709,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
             dir,
             accepted: true,
             refusals,
+            pin_none,
             clang_ok,
             verified: None,
             shared: None,
@@ -1825,6 +1829,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         dir,
         accepted: true,
         refusals,
+        pin_none,
         clang_ok,
         verified,
         shared: Some(shared),
@@ -2120,9 +2125,6 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // PartialMatch and Satisfaction accounts.
         "I_std_substitution" => {
             (I, "I: indeterminate: libstdc++ default argument coverage and constraint bindings")
-        }
-        "I_bitmask_default_arguments" => {
-            (I, "I: indeterminate: incomplete DefaultArg records for BitWidth and libstdc++")
         }
         // Kiln's Satisfaction key for Cb's nested requirement leaves one call
         // in the lambda default argument unaccounted (WP-4483).
@@ -8338,37 +8340,26 @@ fn render_wp221_adl_through_using_declaration_split() {
 /// `::legacy::BitmaskEnumDetail` are tier 2 (`09` §9.2), marked.
 ///
 /// The verifier reads keyed Alias and `DefaultArg` units in the real pre-image.
-/// Kiln WP-4651 gives the former unkeyed defaults individual keys. WP-4636
-/// accounts the dependent value lookups in the `BitWidth` and libstdc++ defaults.
+/// Kiln WP-4651 supplies the keys. WP-4696 and WP-4712 complete the
+/// dependent value lookups in the `BitWidth` and libstdc++ defaults.
 #[test]
-fn render_wp221_llvm_bitmask_model_refuses_incomplete_default_arguments() {
+fn render_wp221_llvm_bitmask_model_verifies_complete_default_arguments() {
     wp221_llvm_bitmask("none", "");
 }
 
-/// [`render_wp221_adl_through_using_declaration_split`]'s finding in LLVM's own shape:
-/// under `stay legacy::FPClassTest` the using-declarations that
-/// `LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE()` writes move to `acme` while `FPClassTest`
-/// stays, so ADL on `FPClassTest` no longer finds `any` or the operators (`fcNan | fcInf`
-/// becomes the built-in `|` on `unsigned`). WP-221 makes this TU extract (it refused
-/// `overlapping_members` before), so the finding now reaches LLVM.
-///
-/// The verifier refuses the same named incomplete `DefaultArg` accounts as
-/// [`render_wp221_llvm_bitmask_model_refuses_incomplete_default_arguments`].
+/// The `FPClassTest` stay policy exercises the macro buddy and ADL holds.
+/// The converged plan stays in place and verifies with the same complete
+/// default argument accounts as
+/// [`render_wp221_llvm_bitmask_model_verifies_complete_default_arguments`].
 #[test]
-fn render_wp221_llvm_bitmask_stay_enum_adl_split_refuses_incomplete_default_arguments() {
+fn render_wp221_llvm_bitmask_stay_enum_verifies_complete_default_arguments() {
     wp221_llvm_bitmask("stay_fpclasstest", "stay legacy::FPClassTest\n");
 }
 
-/// Check the residual refusal on the real `BitmaskEnum` observer, using
-/// its original files and compile command.
-fn assert_bitmask_incomplete_default_arguments(fx: &Fixture) {
+/// Check the complete accounts on the real `BitmaskEnum` observer.
+fn assert_bitmask_complete_default_arguments(fx: &Fixture) {
     const BIT_WIDTH: &str =
         "bindings in default argument 2 of legacy::BitWidth for <legacy::Flags>";
-    const LIBRARY_DEFAULTS: &[&str] = &[
-        "bindings in default argument 2 of std::",
-        "bindings in default argument 3 of std::",
-        "bindings in default argument 4 of std::",
-    ];
     let observer = fx.tree.observer("m.cpp", &fx.std, &[]);
     let ownership = fx.ownership.clone();
     let mut opts = ParseOptions::default();
@@ -8414,20 +8405,9 @@ fn assert_bitmask_incomplete_default_arguments(fx: &Fixture) {
     }
     assert_eq!(counter("unkeyed.default_arg"), 0);
     assert_eq!(counter("sentinels"), 0);
-    assert_eq!(counter("unaccounted"), 30);
-    assert_eq!(out.causes.len(), 30, "{:?}", out.causes);
-    let mut bit_width = 0;
-    for (key, cause) in &out.causes {
-        assert_eq!(*cause, slip_digest::Cause::Unaccounted("substitution/unaccounted"));
-        let name = out.names.iter().find_map(|(k, name)| (k == key).then_some(name.as_str()));
-        let name = name.expect("an incomplete default has a name");
-        if name == BIT_WIDTH {
-            bit_width += 1;
-        } else {
-            assert!(LIBRARY_DEFAULTS.iter().any(|prefix| name.starts_with(prefix)), "{name}");
-        }
-    }
-    assert_eq!(bit_width, 1);
+    assert_eq!(counter("unaccounted"), 0);
+    assert!(out.causes.is_empty(), "{:?}", out.causes);
+    assert!(out.names.iter().any(|(_, name)| name == BIT_WIDTH));
 }
 
 fn wp221_llvm_bitmask(pn: &str, pol: &str) {
@@ -8530,7 +8510,7 @@ fn wp221_llvm_bitmask(pn: &str, pol: &str) {
     {
         let tag = format!("wp221_llvm_bitmask_{pn}");
         let r = run(&tag, &[("bm.h", &bm), ("fp.h", fp), ("m.cpp", m)], &one("m.cpp"), pol);
-        assert_bitmask_incomplete_default_arguments(&r.fx);
+        assert_bitmask_complete_default_arguments(&r.fx);
         let s = r.summary();
         for (rel, whole) in [
             ("bm.h", "LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE();"),
@@ -13206,6 +13186,9 @@ mod wp245_du1;
 #[path = "wp323_member_declarators/cases.rs"]
 mod wp323_member_declarators;
 
+#[path = "wp329_split_segments/cases.rs"]
+mod wp329_split_segments;
+
 /// WP-305 (U1): the fold-level `using namespace` decision and its fallbacks.
 #[path = "wp305_u1/cases.rs"]
 mod wp305_u1;
@@ -13420,14 +13403,12 @@ fn rq_c1_clinkage_respelled_rooted() {
     assert_eq!(rq_same_exit("rq_c1", &done, &["m.cpp"]), Some(0));
 }
 
-/// 195-K c1b: the same C function is also declared by an owned opening that moves (one
-/// entity, two homes). Kiln WP-4215 records the moved unqualified redeclaration
-/// `inline int cf(int)` as a `redecl` row, which is class D (`spec/migrate.md` §11.3,
-/// WP-249 fix round 4). P0 proposes the dependency's `legacy::cf` for it, so the
-/// writer spells a qualified declarator-id that names a namespace not enclosing it;
-/// clang 19 rejects the image and the plan fails closed. Pinned: rejected, never kept.
+/// 195-K c1b: a C function has a declaration in a dependency and an owned
+/// unqualified redeclaration in a moving opening. Kiln WP-4215 records the
+/// redeclaration and WP-4731 certifies that its spelling is kept. Verify
+/// checks the kept definition alongside the respelled call.
 #[test]
-fn rq_c1b_clinkage_unqualified_redecl_rejected() {
+fn rq_c1b_clinkage_unqualified_redecl_kept() {
     let files = [
         ("dep/c.h", "namespace legacy { extern \"C\" int cf(int); }\n"),
         (
@@ -13439,24 +13420,21 @@ fn rq_c1b_clinkage_unqualified_redecl_rejected() {
              int main() { return legacy::g(); }\n",
         ),
     ];
-    // The dependency's declaration holds `g` (WP-234); the owned C declaration
-    // moves. `cf(1)` finds the owned declaration (M) from a staying `g`: spelled
-    // `::acme::cf`, the same C entity (clang 19: exit 0 either way). The moved
-    // `inline int cf(int)` is a `redecl` row (class D): P0, which reads no language
-    // linkage (RQ-3), proposes `legacy::cf`, and the writer emits `inline int
-    // ::legacy::cf(int)` inside `namespace acme`, ill-formed (acme does not enclose
-    // legacy). Every such edit of an unqualified declarator-id fails closed (§11.3);
-    // `rq_unqualified_redecl_with_its_declaration_kept` is the other side.
     let done = rq_case("rq_c1b", &files, &["m.cpp"]);
     let e = engine(&done);
-    assert!(e.accepted, "{:?}", e.refusals);
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    assert!(e.refusals.is_empty(), "{:?}", e.refusals);
+    assert_eq!(e.pin_none, 0, "{}", done.summary());
     let m = engine_text(&done, "m.cpp");
-    assert!(m.contains("return cf(1);") || m.contains("return ::acme::cf(1);"), "{m}");
-    assert!(m.contains("inline int ::legacy::cf(int)"), "the redeclaration is not respelled:\n{m}");
-    assert!(!e.clang_ok, "rq_c1b: clang accepts the requalified declarator:\n{m}");
-    assert_ne!(e.verified, Some(true), "rq_c1b: verify accepts an image clang rejects");
-    let (pre, post) = case_exits(&done, &["m.cpp"]);
-    assert_eq!((pre, post), (Some(0), None), "rq_c1b: exits");
+    assert!(
+        m.contains("namespace acme { extern \"C\" { inline int cf(int) { return 0; } } }"),
+        "{m}"
+    );
+    assert!(m.contains("return ::acme::cf(1);"), "{m}");
+    assert_eq!(rq_same_exit("rq_c1b", &done, &["m.cpp"]), Some(0));
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{m}");
+    }
 }
 
 /// `spec/migrate.md` §11.3 (WP-249 fix round 4; re-check 3 probe

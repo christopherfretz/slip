@@ -279,11 +279,9 @@ impl Stream {
         Stream::default()
     }
 
-    /// Debug builds: a stream that never records, whatever the module's
-    /// arming ([`Armed`]): what a check of a fast path writes its slow
-    /// path into (`walk::same_as_slow`), so the check cannot take the
-    /// recorder a unit's stream would.
-    #[cfg(debug_assertions)]
+    /// A nested stream that leaves the module's armed recorder available
+    /// for the unit's stream. Used for conversion operands and slow-path
+    /// checks (`walk::same_as_slow`).
     pub(crate) fn scratch() -> Stream {
         Stream { enc: take_stream_enc(), cause: None, id: next_id(), nodes: 0, rec: None }
     }

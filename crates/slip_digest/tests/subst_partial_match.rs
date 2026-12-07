@@ -111,6 +111,8 @@ struct Table {
     /// `Satisfaction` 2, `DefaultArg` 3, `Alias` 4), compared with the
     /// digest's `digest.substitution.keys.<kind>` ([`assert_keys`]).
     keys: [usize; 5],
+    /// WP-4670 PR4's discarded deductions, counted separately from matches.
+    deductions: Vec<SubstOutcome>,
     /// Each substitution unit's traced stream, by section.
     streams: Streams,
 }
@@ -203,8 +205,11 @@ fn inspect_std(
         let refs = &p.ast.written_refs;
         let mut t = Table::default();
         for (id, k) in refs.subst_keys() {
-            assert_ne!(k.kind, SubstKind::Deduction, "the fixture records no deduction attempts");
-            t.keys[kind_index(k.kind)] += 1;
+            if k.kind == SubstKind::Deduction {
+                t.deductions.push(k.outcome);
+            } else {
+                t.keys[kind_index(k.kind)] += 1;
+            }
             t.all_rows += refs.subst_rows(id).len();
             if k.kind == SubstKind::PartialMatch {
                 t.partial_keys += 1;
@@ -304,6 +309,7 @@ fn assert_keys(out: &Output, table: &Table) {
             "keys of kind {word}: {table:?}"
         );
     }
+    assert_eq!(counter(out, "digest.substitution.keys.deduction"), table.deductions.len() as u64);
 }
 
 fn source(body: &str, ns: &str, member: &str) -> String {
@@ -903,11 +909,11 @@ fn local_argument_has_unit() {
 }
 
 /// One-sided complete substitution units alone are no finding (WP-153
-/// §3.9). Kiln WP-4530 also records a separate operand miss for the
-/// discarded deduction. Both that refusal and the one-sided comparison
-/// rule apply with or without the later explicit specialisation.
+/// §3.9). Kiln WP-4670 PR4 records the discarded deduction, and Slip
+/// refuses the unread kind. Both rules apply with or without the later
+/// explicit specialisation.
 #[test]
-fn one_sided_units_only_refuse_on_the_reached_lookup_miss() {
+fn one_sided_matches_only_refuse_on_the_unread_deduction() {
     let head = "namespace a {\n\
         struct S {};\n\
         template <class T, class U> struct X {};\n\
@@ -922,8 +928,14 @@ fn one_sided_units_only_refuse_on_the_reached_lookup_miss() {
     ] {
         let side = |call: &str| format!("{head}int u() {{ return {call}(a::S{{}}); }}\n{tail}");
         let empty = RuleTable::empty();
-        let (mut pre, _) = digest_cpp(&side("probe"), &empty, &[]);
-        let (post, _) = digest_cpp(&side("::probe"), &empty, &[]);
+        let (mut pre, pre_table) = digest_cpp(&side("probe"), &empty, &[]);
+        let (post, post_table) = digest_cpp(&side("::probe"), &empty, &[]);
+        assert_eq!(pre_table.deductions, [SubstOutcome::Failed], "{pre_table:?}");
+        assert!(post_table.deductions.is_empty(), "{post_table:?}");
+        assert_eq!(pre_table.unaccounted, [Some(0), Some(0)], "{pre_table:?}");
+        assert!(post_table.unaccounted.is_empty(), "{post_table:?}");
+        assert_keys(&pre, &pre_table);
+        assert_keys(&post, &post_table);
         let mut units = unit_names(&pre);
         units.sort_unstable();
         assert_eq!(
@@ -934,24 +946,24 @@ fn one_sided_units_only_refuse_on_the_reached_lookup_miss() {
             ]
         );
         assert!(unit_names(&post).is_empty(), "{:?}", unit_names(&post));
-        let operand = "template <class> typename X<type-parameter-0-0, S>::t a::probe(type-parameter-0-0)::<operands>";
-        assert_eq!(causes(&pre), [(operand.to_owned(), Cause::Unsupported("kiln/spec-row-miss"))]);
+        let unread = "<substitution kind deduction>".to_owned();
+        assert_eq!(causes(&pre), [(unread.clone(), Cause::Unaccounted("substitution/kind"))]);
         assert!(post.causes.is_empty(), "{:?}", post.causes);
         let pair = compare(&pre, &post);
         assert_eq!(pair.kind, VerdictKind::Mismatch, "{tail}: {:?}", pair.findings);
-        assert_eq!(pair.findings, [(FindingKind::DerivedIndeterminate, operand.to_owned())]);
+        assert_eq!(pair.findings, [(FindingKind::DerivedIndeterminate, unread)]);
 
         // Compare the exact same groups with just the independently pinned
-        // operand miss removed. The two one-sided PartialMatch units remain.
+        // Deduction refusal removed. The two one-sided PartialMatch units remain.
         let key = pre.causes[0].0;
         let group = pre
             .digests
             .groups
             .iter_mut()
             .find(|g| g.class == GroupClass::Derived && g.indeterminate == 1)
-            .expect("derived group with the sole operand miss");
+            .expect("derived group with the sole deduction refusal");
         let units = group.units.as_mut().expect("detailed derived group");
-        assert!(units.iter().any(|u| u.key == key && u.is_operand() && u.is_indeterminate()));
+        assert!(units.iter().any(|u| u.key == key && u.is_indeterminate() && !u.is_operand()));
         units.retain(|u| u.key != key);
         assert_eq!(units.len() as u64 + 1, group.count);
         group.count -= 1;
