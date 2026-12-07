@@ -1747,6 +1747,82 @@ mod tests {
     }
 
     #[test]
+    fn unvouched_edit_requires_a_successful_final_reader() {
+        use slip_model::FileRef;
+        use slip_model::edits::{Piece, tiers};
+        use slip_model::editset::{Edit, SCHEME, SetInsertions};
+        use slip_reduce::fold::{FrozenFile, FrozenObserver};
+
+        let path = b"/src/reading-only.h";
+        let mut failed = track();
+        failed.inputs.insert(path.to_vec());
+        failed.map_failed("map_failed", "qualifier chain forks".to_owned());
+        let mut frozen = BTreeMap::new();
+        assert_eq!(join_failed_maps(&mut frozen, std::slice::from_ref(&failed), 2), 1);
+        let frozen_reader = FrozenObserver {
+            observer: failed.observer,
+            failure: frozen[&failed.observer].clone(),
+            files: vec![FrozenFile { path: path.to_vec(), incomplete_blobs: BTreeSet::new() }],
+            units: BTreeMap::new(),
+            marginal_units: 0,
+        };
+        let mut explanation =
+            FrozenExplain { observers: vec![frozen_reader.clone()], ..FrozenExplain::default() };
+        let key = content_digest(b"test");
+        let set = EditSet {
+            scheme: SCHEME,
+            plan: key,
+            round: 2,
+            transform: key,
+            basis: key,
+            state: SetState::Accepted,
+            files: vec![FileRef { path: path.to_vec(), size: 1, content: content_digest(b"x") }],
+            subjects: Vec::new(),
+            rules: Vec::new(),
+            edits: vec![Edit {
+                file: 0,
+                lo: 0,
+                hi: 1,
+                pieces: vec![Piece::Literal(b"y".to_vec())],
+                subjects: Vec::new(),
+                tiers: tiers::T0,
+                macro_site: None,
+                notes: Vec::new(),
+                observers: 1,
+                votes: 1,
+                first: vec![failed.observer],
+            }],
+            groups: Vec::new(),
+            changed: Vec::new(),
+            kept: Vec::new(),
+            unresolved: Vec::new(),
+            refusals: Vec::new(),
+            reports: Vec::new(),
+            failures: Vec::new(),
+            unparsed: vec![failed.observer],
+            counters: Vec::new(),
+            instances: Vec::new(),
+            unresolved_reasons: Vec::new(),
+            insertions: SetInsertions::default(),
+            pins: Vec::new(),
+        };
+        assert_eq!(
+            unvouched_edit(&set, &explanation, std::slice::from_ref(&failed)),
+            Some(&path[..])
+        );
+
+        let mut recovered = failed.clone();
+        recovered.rounds.push(UnitRound { round: 2, ..UnitRound::default() });
+        assert_eq!(unvouched_edit(&set, &explanation, std::slice::from_ref(&recovered)), None);
+
+        recovered.observer = content_digest(b"other reader");
+        explanation
+            .observers
+            .push(FrozenObserver { observer: recovered.observer, ..frozen_reader });
+        assert_eq!(unvouched_edit(&set, &explanation, &[failed, recovered]), None);
+    }
+
+    #[test]
     fn wp304_round_summary_reports_physical_friend_holds_separately() {
         use slip_model::migrate::{StayEntry, StayReason, StaySetPart};
 

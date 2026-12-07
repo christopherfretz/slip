@@ -120,7 +120,7 @@ fn wp322_declared_cover(
     main: &str,
     policy: &str,
     owner_names: &[&str],
-    wrong_image: Option<(&str, &str, i32)>,
+    wrong_image: (&str, &str, i32),
 ) {
     let root = test_root(name);
     let src = root.join("src");
@@ -234,9 +234,7 @@ fn wp322_declared_cover(
     assert!(out.lines().any(|line| line == "observer verified 1"), "{out}");
     assert!(out.lines().any(|line| line == "verdict verified"), "{out}");
 
-    let Some((old, new, expected)) = wrong_image else {
-        return;
-    };
+    let (old, new, expected) = wrong_image;
     assert_eq!(old.len(), new.len(), "keep the overlay's span coordinates");
     let wrong = root.join("wrong");
     fs::create_dir(&wrong).unwrap();
@@ -278,13 +276,14 @@ fn wp322_declared_cover(
     assert_eq!(code, 1, "wrong verify: out={out} err={err}");
     assert!(
         out.lines()
-            .any(|line| line.starts_with("finding changed ") && line.contains("Info<int>::v")),
+            .any(|line| line.starts_with("finding changed ")
+                && line.contains("legacy::Info<int>::v")),
         "{out}"
     );
 }
 
 #[test]
-fn wp322_keeps_the_specialization_and_hidden_friend_under_their_owners() {
+fn wp322_covers_specializations_and_hidden_friends_under_their_owners() {
     wp322_declared_cover(
         "cover-owners",
         "#pragma once
@@ -293,40 +292,35 @@ template<class T> struct Info { static int v() { return 0; } };
 template<> struct Info<int> { static int v() { return 1; } };
 struct S { int x; friend bool operator==(S a, S b) { return a.x == b.x; } };
 static int helper() { return 0; }
-inline int mv() { return 2; }
-}",
-        "#include \"h.h\"\nint main() { legacy::S a{1}, b{1};
-  return legacy::Info<int>::v() + legacy::Info<char>::v() + (a == b) + legacy::helper() + legacy::mv() - 4; }\n",
-        "stay legacy::Info\nstay legacy::S\nstay legacy::helper\n",
-        &["legacy::Info<int>"],
-        Some(("return 1;", "return 8;", 7)),
-    );
-}
-
-#[test]
-fn wp322_covers_defaulted_specializations_and_template_friends() {
-    wp322_declared_cover(
-        "cover-template-owners",
-        "#pragma once
-namespace legacy {
+inline int mv1() { return 2; }
 template<class T> struct Exp { T v; Exp(T x) : v(x) {} ~Exp<T>() {} };
-template<class T, class E = void> struct Info { static int v() { return 0; } };
-template<> struct Info<short> { static int v() { return 1; } };
+template<class T, class E = void> struct DefaultInfo { static int v() { return 0; } };
+template<> struct DefaultInfo<short> { static int v() { return (1); } };
 template<class T> struct R { T x; friend bool operator==(R a, R b) { return a.x == b.x; } friend int get(R a) { return 2; } };
 template<class T> struct Ref { const T *p; Ref(const T &o) : p(&o) {} };
 template<class T> Ref(const T &) -> Ref<T>;
-inline int mv() { return 3; }
+inline int mv2() { return 3; }
 }",
-        "#include \"h.h\"\nint main() { legacy::Exp<int> e(1); legacy::R<int> a{1}, b{1}; char c = 'c'; legacy::Ref r(c);
-  return e.v + legacy::Info<short>::v() + legacy::Info<int>::v() + (a == b) + get(a) + (*r.p == 'c') + legacy::mv() - 9; }\n",
-        "stay legacy::Exp\nstay legacy::Info\nstay legacy::R\nstay legacy::Ref\n",
+        "#include \"h.h\"
+int main() {
+    legacy::S a{1}, b{1};
+    int plain = legacy::Info<int>::v() + legacy::Info<char>::v() + (a == b) + legacy::helper() + legacy::mv1();
+    legacy::Exp<int> e(1); legacy::R<int> ra{1}, rb{1}; char c = 'c'; legacy::Ref r(c);
+    int templated = e.v + legacy::DefaultInfo<short>::v() + legacy::DefaultInfo<int>::v()
+        + (ra == rb) + get(ra) + (*r.p == 'c') + legacy::mv2();
+    if (templated != 9) return 1;
+    return plain - 4;
+}\n",
+        "stay legacy::Info\nstay legacy::S\nstay legacy::helper\n\
+         stay legacy::Exp\nstay legacy::DefaultInfo\nstay legacy::R\nstay legacy::Ref\n",
         &[
-            "legacy::Info<short, void>",
+            "legacy::Info<int>",
+            "legacy::DefaultInfo<short, void>",
             "legacy::R::friend legacy::get",
             "legacy::R::friend legacy::operator==",
             "<deduction guide for Ref><char>",
         ],
-        None,
+        ("return 1;", "return 8;", 7),
     );
 }
 
@@ -634,6 +628,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
             .find(|u| get_str(u, "main_path").is_some_and(|p| p.ends_with(suffix)))
             .unwrap_or_else(|| panic!("unit {suffix} not found in summary"))
     };
+    assert!(units.iter().all(|u| get_str(u, "round0_status") == Some("ok")));
     assert_eq!(get_field(find_unit("ok_tu.cpp"), "edited"), Some(&Value::Bool(true)));
     assert_eq!(get_field(find_unit("unchanged_tu.cpp"), "edited"), Some(&Value::Bool(false)));
     assert_eq!(get_field(find_unit("refused_tu.cpp"), "edited"), Some(&Value::Bool(false)));
@@ -700,7 +695,8 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert_eq!(status, Some(1), "{diagnostic}");
     assert!(diagnostic.contains("error: expected namespace name"), "{diagnostic}");
 
-    // Judge edited units with real `slip parse` + `slip verify --overlay`.
+    // Parse and verify the four edited observers. The migration survey already
+    // checked the two unedited pre-images.
     let (p_code, p_out, p_err) = run_slip_env(
         &[
             "parse".into(),
@@ -712,6 +708,14 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
             src.clone().into(),
             "--readonly".into(),
             dep.clone().into(),
+            "--only".into(),
+            "ok_tu.cpp".into(),
+            "--only".into(),
+            "clang_rejected_tu.cpp".into(),
+            "--only".into(),
+            "certified_tu.cpp".into(),
+            "--only".into(),
+            "verify_rejected_tu.cpp".into(),
             "-j".into(),
             "1".into(),
         ],
@@ -894,9 +898,24 @@ fn run_migrate(
     max_rounds: Option<u64>,
 ) -> Value {
     let cdb = write_cdb(src, oracle::oracle().as_command_word(), files);
+    run_migrate_plan(root, src, "--db", cdb.as_os_str(), &[], policy, max_rounds)
+}
+
+fn run_migrate_plan(
+    root: &Path,
+    src: &Path,
+    source_flag: &str,
+    source: &std::ffi::OsStr,
+    only: &[&str],
+    policy: Option<&str>,
+    max_rounds: Option<u64>,
+) -> Value {
     let summary = root.join("summary.json");
-    let mut args: Vec<OsString> = ["migrate", "run", "--db"].iter().map(OsString::from).collect();
-    args.push(cdb.into());
+    let mut args = os(&["migrate", "run", source_flag]);
+    args.push(source.into());
+    for file in only {
+        args.extend(os(&["--only", file]));
+    }
     for a in ["--from", "legacy", "--to", "acme", "--owned"] {
         args.push(a.into());
     }
@@ -1002,7 +1021,8 @@ fn failed_round_map_can_finish_after_its_freeze() {
     assert_eq!(get_field(a, "final_refusal_reasons"), Some(&Value::Array(vec![])));
     assert_eq!(get_field(a, "final_map_failed"), Some(&Value::Bool(false)));
 
-    let capped = run_migrate(&root, &src, &["a.cpp", "b.cpp"], policy, Some(1));
+    let same_plan = std::ffi::OsStr::new(get_str(&summary, "plan").unwrap());
+    let capped = run_migrate_plan(&root, &src, "--plan", same_plan, &[], policy, Some(1));
     assert_eq!(get_u64(&capped, "rounds_run"), Some(1));
     assert_eq!(get_str(&capped, "stop_reason"), Some("map_incomplete"));
     let b = unit(&capped, "/b.cpp");
@@ -1037,6 +1057,38 @@ fn design_11_instantiation_files(root: &Path) -> PathBuf {
     src
 }
 
+struct InstantiationReaders {
+    root: case_scratch::Scratch,
+    src: PathBuf,
+    db: PathBuf,
+    store_lock: std::sync::Mutex<()>,
+}
+
+fn instantiation_readers() -> &'static InstantiationReaders {
+    static READERS: std::sync::OnceLock<InstantiationReaders> = std::sync::OnceLock::new();
+    READERS.get_or_init(|| {
+        let root = test_root("design-11-instantiation-control");
+        let src = design_11_instantiation_files(&root);
+        fs::write(src.join("second.cpp"), "#include \"definition.cpp\"\n").unwrap();
+        fs::write(
+            src.join("healthy.cpp"),
+            "namespace legacy { int f() { return 7; } }\nint main() { return legacy::f() - 7; }\n",
+        )
+        .unwrap();
+        fs::write(
+            src.join("user.cpp"),
+            "#include \"declarations.h\"\n#define BOX legacy::cl::Box\nint main() { return BOX<int>{legacy::cl::sibling()}.value; }\n",
+        )
+        .unwrap();
+        let db = write_cdb(
+            &src,
+            oracle::oracle().as_command_word(),
+            &["definition.cpp", "second.cpp", "healthy.cpp", "user.cpp"],
+        );
+        InstantiationReaders { root, src, db, store_lock: std::sync::Mutex::new(()) }
+    })
+}
+
 fn explicit_instantiation_map_key<'a>(
     observer: &'a Value,
     definition: &Path,
@@ -1049,6 +1101,16 @@ fn explicit_instantiation_map_key<'a>(
         .first()
         .and_then(|round| get_str(round, "map_failure"))
         .expect("round one must record the inconsistent instantiation opening");
+    explicit_instantiation_failure_key(message, definition, header)
+}
+
+// The key named by an `explicit_instantiation_opening_unknown` map failure
+// (ledger row 120), after checking the files the failure names.
+fn explicit_instantiation_failure_key<'a>(
+    message: &'a str,
+    definition: &Path,
+    header: &Path,
+) -> &'a str {
     let (key, details) = message
         .strip_prefix("explicit_instantiation_opening_unknown: legacy::cl::Box (")
         .and_then(|body| body.split_once("): "))
@@ -1066,47 +1128,107 @@ fn explicit_instantiation_map_key<'a>(
     key
 }
 
-// Design 11 T1, reduced by the WP-321 reviewer. The map of definition.cpp
-// fails in round one. The unvouched use keeps its referent in the shared header.
+// Design 11 T1, T7 and T8 share one plan. The ordinary frozen reader has two
+// held references. The other frozen reader sees the conditional use in L1.
 #[test]
-fn design_11_explicit_instantiation_with_shared_header() {
+#[allow(clippy::too_many_lines, reason = "shared plan checks both frozen readers and their images")]
+fn design_11_explicit_instantiation_with_shared_header_and_adl() {
     let root = test_root("design-11-explicit-instantiation");
     let src = design_11_instantiation_files(&root);
     let definition = src.join("definition.cpp");
     let user = src.join("user.cpp");
+    let header_only = src.join("header_only.cpp");
+    let conditional = src.join("conditional.cpp");
+    let two_ways = src.join("read_two_ways.h");
+    fs::write(
+        &definition,
+        "#include \"declarations.h\"\n#include \"adl.h\"\n\
+         namespace legacy { namespace cl { template class Box<int>; } }\n\
+         int main() { return legacy::cl::Box<int>{legacy::unrelated()}.value + g(make()) - 7; }\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("adl.h"),
+        "namespace legacy { struct Arg {}; inline int g(Arg) { return 7; } }\n\
+         inline legacy::Arg make() { return {}; }\n",
+    )
+    .unwrap();
     fs::write(
         &user,
-        "#include \"declarations.h\"\n\
-         int use() { return legacy::cl::Box<int>{0}.value + legacy::cl::sibling() + legacy::cl::before(); }\n",
+        "#include \"declarations.h\"\n#include \"adl.h\"\n#include \"read_two_ways.h\"\n\
+         int use() { return legacy::cl::Box<int>{0}.value + legacy::cl::sibling() + legacy::cl::before() + g(make()) + legacy::only_mover() - 7; }\n",
+    )
+    .unwrap();
+    fs::write(&header_only, "#include \"declarations.h\"\nint g() { return 0; }\n").unwrap();
+    fs::write(
+        &conditional,
+        "#define FROZEN_READER\n#include \"declarations.h\"\n#include \"read_two_ways.h\"\n\
+         namespace legacy { namespace cl { template class Box<int>; } }\n\
+         int main() { return blind(); }\n",
+    )
+    .unwrap();
+    fs::write(
+        &two_ways,
+        "namespace legacy { inline int only_mover() { return 0; } }\n\
+         #ifdef FROZEN_READER\ninline int blind() { return legacy::only_mover(); }\n#endif\n",
     )
     .unwrap();
     let summary = run_migrate(
         &root,
         &src,
-        &["definition.cpp", "user.cpp"],
+        &["definition.cpp", "user.cpp", "header_only.cpp", "conditional.cpp"],
         Some(DESIGN_11_INSTANTIATION_STAYS),
         None,
     );
     assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     let [first, last] = rounds_of(&summary) else { panic!("expected a freeze round: {summary:?}") };
-    assert_eq!(get_u64(first, "unparsed"), Some(1));
-    assert_eq!(get_u64(first, "frozen_added"), Some(1));
-    assert_eq!(get_u64(last, "frozen_total"), Some(1));
+    // Both explicit instantiation definitions fail their map in round one
+    // (ledger row 120); the conditional reader is the second.
+    assert_eq!(get_u64(first, "unparsed"), Some(2));
+    assert_eq!(get_u64(first, "frozen_added"), Some(2));
+    assert_eq!(get_u64(last, "frozen_total"), Some(2));
     assert_eq!(get_field(last, "basis_verified"), Some(&Value::Bool(true)));
     let frozen = fs::read_to_string(root.join("store/frozen-explain.2")).unwrap();
     assert!(frozen.contains("\"legacy::unrelated()\""), "{frozen}");
     let stays = fs::read_to_string(root.join("store/stay-explain.2")).unwrap();
     assert!(stays.contains("S8\tfrozen\tlegacy::unrelated()\t"), "{stays}");
+    assert!(
+        stays.lines().any(|line| line.starts_with("S4\t") && line.contains("\tlegacy::Arg\t")),
+        "{stays}"
+    );
+    assert!(stays.contains("S8\tfrozen\tlegacy::g("), "{stays}");
     let failed = unit(&summary, "/definition.cpp");
     assert_eq!(get_str(failed, "round0_status"), Some("ok"));
-    explicit_instantiation_map_key(failed, &definition, &src.join("declarations.h"));
+    let definition_key =
+        explicit_instantiation_map_key(failed, &definition, &src.join("declarations.h"));
     assert_eq!(get_field(failed, "frozen"), Some(&Value::Bool(true)));
     assert_eq!(get_u64(failed, "frozen_round"), Some(2));
     assert_eq!(get_field(failed, "edited"), Some(&Value::Bool(true)));
+    let header_reader = unit(&summary, "/header_only.cpp");
+    assert_eq!(
+        get_field(header_reader, "edited"),
+        Some(&Value::Bool(true)),
+        "header-only edit not seen"
+    );
+    assert_eq!(get_field(header_reader, "final_map_failed"), Some(&Value::Bool(false)));
+    let conditional_reader = unit(&summary, "/conditional.cpp");
+    assert_eq!(get_field(conditional_reader, "frozen"), Some(&Value::Bool(true)));
+    assert_eq!(
+        explicit_instantiation_map_key(
+            conditional_reader,
+            &conditional,
+            &src.join("declarations.h")
+        ),
+        definition_key
+    );
     assert_eq!(
         strs(&summary, "changed_files"),
-        [src.join("declarations.h").to_str().unwrap(), user.to_str().unwrap()]
+        [
+            src.join("declarations.h").to_str().unwrap(),
+            two_ways.to_str().unwrap(),
+            user.to_str().unwrap()
+        ]
     );
     let overlay = json::parse(&fs::read(root.join("vfs.json")).unwrap()).unwrap();
     let Some(Value::Array(directories)) = get_field(&overlay, "roots") else {
@@ -1131,26 +1253,25 @@ fn design_11_explicit_instantiation_with_shared_header() {
             assert_eq!(clang_runs_fixture(source, &root.join("program"), overlay.as_deref()), 0);
         }
     }
+    assert_conditional_reader_breaks(&conditional, &root);
 }
 
 // Design 11 T2. Both failed maps read only unchanged inputs, and the
-// successful observer's new image compiles. The partial plan holds both maps.
+// successful observer's new image compiles (T2). Reuse the same round-zero
+// inputs with that observer deselected to exercise the no-edit partial plan (T10).
 #[test]
-fn known_limit_wp321_explicit_instantiation_opening_disagrees_with_extent() {
-    let root = test_root("design-11-instantiation-control");
-    let src = design_11_instantiation_files(&root);
-    let second = src.join("second.cpp");
-    fs::write(&second, "#include \"definition.cpp\"\n").unwrap();
+fn design_11_multi_reader_failure_with_and_without_a_healthy_observer() {
+    let InstantiationReaders { root, src, db, store_lock } = instantiation_readers();
+    // The late-failure test uses the same store. Keep the output overlay around
+    // until the assertions for this selection finish.
+    let _store = store_lock.lock().unwrap();
     let healthy = src.join("healthy.cpp");
-    fs::write(
-        &healthy,
-        "namespace legacy { int f() { return 7; } }\nint main() { return legacy::f() - 7; }\n",
-    )
-    .unwrap();
 
-    let summary = run_migrate(
-        &root,
-        &src,
+    let summary = run_migrate_plan(
+        root,
+        src,
+        "--db",
+        db.as_os_str(),
         &["definition.cpp", "second.cpp", "healthy.cpp"],
         Some(DESIGN_11_INSTANTIATION_STAYS),
         None,
@@ -1158,14 +1279,17 @@ fn known_limit_wp321_explicit_instantiation_opening_disagrees_with_extent() {
     assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     let [first, round] = rounds_of(&summary) else { panic!("expected two map rounds") };
+    assert_eq!(get_u64(first, "planned"), Some(1));
     assert_eq!(get_u64(first, "unparsed"), Some(2));
     assert_eq!(get_u64(round, "frozen_total"), Some(2));
+    assert_eq!(get_str(round, "edit_set_state"), Some("accepted"));
     let keys = ["/definition.cpp", "/second.cpp"].map(|source| {
         let failed = unit(&summary, source);
         assert_eq!(get_str(failed, "round0_status"), Some("ok"));
         assert_eq!(get_field(failed, "frozen"), Some(&Value::Bool(true)));
         assert_eq!(get_u64(failed, "frozen_round"), Some(2));
         assert_eq!(get_field(failed, "edited"), Some(&Value::Bool(false)));
+        assert_eq!(get_field(failed, "final_map_failed"), Some(&Value::Bool(false)));
         explicit_instantiation_map_key(
             failed,
             &src.join("definition.cpp"),
@@ -1173,6 +1297,9 @@ fn known_limit_wp321_explicit_instantiation_opening_disagrees_with_extent() {
         )
     });
     assert_eq!(keys[0], keys[1]);
+    let mapped = unit(&summary, "/healthy.cpp");
+    assert_eq!(get_field(mapped, "final_map_failed"), Some(&Value::Bool(false)));
+    assert_eq!(get_field(mapped, "edited"), Some(&Value::Bool(true)));
     assert_eq!(strs(&summary, "changed_files"), [healthy.to_str().unwrap()]);
     let vfs = root.join("vfs.json");
     for source in ["definition.cpp", "second.cpp", "healthy.cpp"] {
@@ -1181,22 +1308,72 @@ fn known_limit_wp321_explicit_instantiation_opening_disagrees_with_extent() {
             0
         );
     }
+
+    let files = ["definition.cpp", "second.cpp"];
+    let plan_hex = get_str(&summary, "plan").unwrap();
+    let same_plan = std::ffi::OsStr::new(plan_hex);
+    let plan_id = Digest::from_hex(plan_hex).unwrap();
+    let survey_started = || {
+        let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+        let bytes = store.latest_run_of_round(&plan_id, Phase::Map, 0).unwrap().unwrap();
+        RunRecord::from_bytes(&bytes).unwrap().run.started_unix_ns
+    };
+    let first_started = survey_started();
+    let all_frozen = run_migrate_plan(
+        root,
+        src,
+        "--plan",
+        same_plan,
+        &files,
+        Some(DESIGN_11_INSTANTIATION_STAYS),
+        None,
+    );
+    let survey = get_field(get_field(&all_frozen, "phases").unwrap(), "survey").unwrap();
+    assert_eq!(get_u64(survey, "peak_rss_max"), Some(0), "both surveys are reused");
+    assert_eq!(get_u64(survey, "peak_rss_sum"), Some(0));
+    assert_eq!(survey_started(), first_started);
+    assert_eq!(get_str(&all_frozen, "plan_state"), Some("partial"));
+    assert_eq!(get_str(&all_frozen, "stop_reason"), Some("refusal_free"));
+    let [first, last] = rounds_of(&all_frozen) else { panic!("expected one freeze and replan") };
+    assert_eq!(get_u64(first, "frozen_added"), Some(2));
+    assert_eq!(get_u64(last, "frozen_total"), Some(2));
+    assert_eq!(get_u64(last, "edits"), Some(0));
+    assert_eq!(get_str(last, "edit_set_state"), Some("refused"));
+    assert!(strs(&all_frozen, "changed_files").is_empty());
+    for file in files {
+        let observer = unit(&all_frozen, &format!("/{file}"));
+        assert_eq!(get_field(observer, "frozen"), Some(&Value::Bool(true)));
+        assert_eq!(clang_runs_fixture(&src.join(file), &root.join("program"), Some(&vfs)), 0,);
+    }
+
+    // T9 repeats the no-edit outcome with a successfully mapped observer and
+    // no frozen readers. Select the healthy observer and keep its only mover.
+    let no_edit = run_migrate_plan(
+        root,
+        src,
+        "--plan",
+        same_plan,
+        &["healthy.cpp"],
+        Some("stay legacy::f\n"),
+        None,
+    );
+    assert_eq!(get_str(&no_edit, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_str(&no_edit, "plan_state"), Some("refused"));
+    let [round] = rounds_of(&no_edit) else { panic!("expected one round") };
+    assert_eq!(get_str(round, "edit_set_state"), Some("refused"));
+    assert_eq!(get_u64(round, "frozen_total"), Some(0));
+    assert_eq!(get_u64(round, "planned"), Some(1));
 }
 
 // Design 11 T6. The macro pins Box in round one. Its out-of-line explicit
 // instantiation first disagrees with the new basis in round two.
 #[test]
 fn wp334_late_map_failure_freezes_the_third_round() {
-    let root = test_root("design-11-late-map-failure");
-    let src = design_11_instantiation_files(&root);
-    fs::write(
-        src.join("user.cpp"),
-        "#include \"declarations.h\"\n#define BOX legacy::cl::Box\nint main() { return BOX<int>{legacy::cl::sibling()}.value; }\n",
-    )
-    .unwrap();
+    let InstantiationReaders { root, src, db, store_lock } = instantiation_readers();
+    let _store = store_lock.lock().unwrap();
     let files = ["definition.cpp", "user.cpp"];
     let policy = "stay legacy::cl::before\nstay legacy::cl::after\n";
-    let summary = run_migrate(&root, &src, &files, Some(policy), None);
+    let summary = run_migrate_plan(root, src, "--db", db.as_os_str(), &files, Some(policy), None);
     assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     let [first, second, third] = rounds_of(&summary) else { panic!("expected three rounds") };
@@ -1209,8 +1386,34 @@ fn wp334_late_map_failure_freezes_the_third_round() {
     assert_eq!(get_u64(third, "s8_units"), Some(1));
     assert_eq!(get_field(third, "basis_verified"), Some(&Value::Bool(true)));
     let frozen = unit(&summary, "/definition.cpp");
+    assert_eq!(get_str(frozen, "round0_status"), Some("ok"));
+    assert_eq!(get_field(frozen, "frozen"), Some(&Value::Bool(true)));
     assert_eq!(get_u64(frozen, "frozen_round"), Some(3));
+    assert_eq!(get_field(frozen, "edited"), Some(&Value::Bool(true)));
+    assert_eq!(strs(frozen, "refusal_reasons"), ["map_failed"]);
     assert_eq!(get_field(frozen, "final_map_failed"), Some(&Value::Bool(true)));
+    assert_eq!(strs(frozen, "final_refusal_reasons"), ["map_failed"]);
+    // WP-4721 repaired the destructor companion's map. This late freeze
+    // still has two failing records, both from the explicit-instantiation
+    // opening guard (ledger row 120), and an independent successful reader.
+    let Some(Value::Array(evidence)) = get_field(frozen, "round_evidence") else {
+        panic!("missing map evidence");
+    };
+    let [initial, first, last] = evidence.as_slice() else { panic!("expected three map records") };
+    assert_eq!(get_u64(initial, "round"), Some(1));
+    assert_eq!(get_str(initial, "map_failure"), None);
+    for (round, record) in [(2, first), (3, last)] {
+        assert_eq!(get_u64(record, "round"), Some(round));
+        let message = get_str(record, "map_failure").expect("late map failure");
+        explicit_instantiation_failure_key(
+            message,
+            &src.join("definition.cpp"),
+            &src.join("declarations.h"),
+        );
+    }
+    let mapped = unit(&summary, "/user.cpp");
+    assert_eq!(get_field(mapped, "final_map_failed"), Some(&Value::Bool(false)));
+    assert_eq!(get_field(mapped, "edited"), Some(&Value::Bool(true)));
     let overlay = root.join("vfs.json");
     for file in files {
         for vfs in [None, Some(overlay.as_path())] {
@@ -1219,144 +1422,20 @@ fn wp334_late_map_failure_freezes_the_third_round() {
     }
 }
 
-// Design 11 T7. Only the unqualified function name is written in the
-// unvouched source. The associated class follows via the existing ADL hold.
-#[test]
-fn wp334_frozen_adl_call_holds_its_associated_class() {
-    let root = test_root("design-11-frozen-adl");
-    let src = design_11_instantiation_files(&root);
-    let definition = src.join("definition.cpp");
-    fs::write(
-        &definition,
-        "#include \"declarations.h\"\n#include \"adl.h\"\nnamespace legacy { namespace cl { template class Box<int>; } }\nint main() { return g(make()) - 7; }\n",
-    )
-    .unwrap();
-    fs::write(
-        src.join("adl.h"),
-        "namespace legacy { struct Arg {}; inline int g(Arg) { return 7; } }\ninline legacy::Arg make() { return {}; }\n",
-    )
-    .unwrap();
-    fs::write(
-        src.join("user.cpp"),
-        "#include \"declarations.h\"\n#include \"adl.h\"\nint main() { return legacy::cl::sibling() + g(make()) - 7; }\n",
-    )
-    .unwrap();
-    let summary = run_migrate(
-        &root,
-        &src,
-        &["definition.cpp", "user.cpp"],
-        Some(DESIGN_11_INSTANTIATION_STAYS),
-        None,
-    );
-    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
-    let stays = fs::read_to_string(root.join("store/stay-explain.2")).unwrap();
-    assert!(
-        stays.lines().any(|line| line.starts_with("S4\t") && line.contains("\tlegacy::Arg\t")),
-        "{stays}"
-    );
-    assert!(stays.contains("S8\tfrozen\tlegacy::g("), "{stays}");
-    let overlay = root.join("vfs.json");
-    for file in ["definition.cpp", "user.cpp"] {
-        for vfs in [None, Some(overlay.as_path())] {
-            assert_eq!(clang_runs_fixture(&src.join(file), &root.join("program"), vfs), 0);
-        }
-    }
-}
-
-// Design 11 T8, limit L1. The mapped reader vouches for the file. Its
-// preprocessor never visits the frozen reader's conditional reference.
-#[test]
-fn known_limit_wp334_frozen_conditional_in_shared_header_is_broken() {
-    let root = test_root("design-11-frozen-conditional");
-    let src = design_11_instantiation_files(&root);
-    let definition = src.join("definition.cpp");
-    fs::write(
-        &definition,
-        "#define FROZEN_READER\n#include \"declarations.h\"\n#include \"read_two_ways.h\"\nnamespace legacy { namespace cl { template class Box<int>; } }\nint main() { return blind(); }\n",
-    )
-    .unwrap();
-    fs::write(
-        src.join("read_two_ways.h"),
-        "namespace legacy { inline int only_mover() { return 0; } }\n#ifdef FROZEN_READER\ninline int blind() { return legacy::only_mover(); }\n#endif\n",
-    )
-    .unwrap();
-    fs::write(
-        src.join("user.cpp"),
-        "#include \"declarations.h\"\n#include \"read_two_ways.h\"\nint main() { return legacy::only_mover() + legacy::cl::sibling(); }\n",
-    )
-    .unwrap();
-    let summary = run_migrate(
-        &root,
-        &src,
-        &["definition.cpp", "user.cpp"],
-        Some(DESIGN_11_INSTANTIATION_STAYS),
-        None,
-    );
-    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
-    assert_eq!(get_field(unit(&summary, "/definition.cpp"), "frozen"), Some(&Value::Bool(true)));
-    assert_eq!(clang_runs_fixture(&definition, &root.join("program"), None), 0);
+// Design 11 T8, limit L1. The mapped reader vouches for the edited header,
+// but its preprocessor never visits the frozen reader's conditional reference.
+fn assert_conditional_reader_breaks(source: &Path, root: &Path) {
+    assert_eq!(clang_runs_fixture(source, &root.join("conditional"), None), 0);
     let output = oracle::oracle()
         .compile()
         .args(["-std=c++20", "-fsyntax-only", "-ivfsoverlay"])
         .arg(root.join("vfs.json"))
-        .arg(&definition)
+        .arg(source)
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("only_mover") && stderr.contains("error:"), "{stderr}");
-    assert_eq!(
-        clang_runs_fixture(
-            &src.join("user.cpp"),
-            &root.join("program"),
-            Some(&root.join("vfs.json"))
-        ),
-        0,
-    );
-}
-
-// Design 11 T10. Both readers hit the shared explicit-instantiation guard.
-#[test]
-fn wp334_shared_map_failure_freezes_every_reader() {
-    let root = test_root("design-11-all-frozen");
-    let src = design_11_instantiation_files(&root);
-    fs::write(src.join("second.cpp"), "#include \"definition.cpp\"\n").unwrap();
-    let files = ["definition.cpp", "second.cpp"];
-    let summary = run_migrate(&root, &src, &files, Some(DESIGN_11_INSTANTIATION_STAYS), None);
-    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-    let [first, last] = rounds_of(&summary) else { panic!("expected one freeze and replan") };
-    assert_eq!(get_u64(first, "frozen_added"), Some(2));
-    assert_eq!(get_u64(last, "frozen_total"), Some(2));
-    assert_eq!(get_u64(last, "edits"), Some(0));
-    assert_eq!(get_str(last, "edit_set_state"), Some("refused"));
-    assert!(strs(&summary, "changed_files").is_empty());
-    for file in files {
-        let observer = unit(&summary, &format!("/{file}"));
-        assert_eq!(get_field(observer, "frozen"), Some(&Value::Bool(true)));
-        assert_eq!(
-            clang_runs_fixture(
-                &src.join(file),
-                &root.join("program"),
-                Some(&root.join("vfs.json"))
-            ),
-            0,
-        );
-    }
-}
-
-#[test]
-fn wp334_no_edit_without_freezing_keeps_the_reducer_verdict() {
-    let root = test_root("design-11-no-edit");
-    let src = root.join("src");
-    fs::create_dir(&src).unwrap();
-    fs::write(src.join("main.cpp"), "int main() { return 0; }\n").unwrap();
-    let summary = run_migrate(&root, &src, &["main.cpp"], None, None);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-    assert_eq!(get_str(&summary, "plan_state"), Some("refused"));
-    let [round] = rounds_of(&summary) else { panic!("expected one round") };
-    assert_eq!(get_str(round, "edit_set_state"), Some("refused"));
-    assert_eq!(get_u64(round, "frozen_total"), Some(0));
 }
 
 #[test]
@@ -1579,24 +1658,6 @@ fn wp336_destructor_alias_in_the_object_class_needs_no_separate_placement() {
 }
 
 #[test]
-fn an_observer_edited_only_through_a_header_is_still_edited() {
-    let root = test_root("s2");
-    let src = root.join("src");
-    fs::create_dir_all(&src).unwrap();
-    fs::write(
-        src.join("h.h"),
-        "#pragma once\nnamespace legacy {\ninline int f() { return 1; }\n}\n",
-    )
-    .unwrap();
-    fs::write(src.join("d.cpp"), "#include \"h.h\"\nint g() { return 0; }\n").unwrap();
-    fs::write(src.join("e.cpp"), "#include \"h.h\"\nint e() { return legacy::f(); }\n").unwrap();
-    let summary = run_migrate(&root, &src, &["d.cpp", "e.cpp"], None, None);
-    let d = unit(&summary, "/d.cpp");
-    assert_eq!(get_field(d, "edited"), Some(&Value::Bool(true)), "header-only edit not seen");
-    assert_eq!(get_field(d, "final_map_failed"), Some(&Value::Bool(false)));
-}
-
-#[test]
 fn migration_phase_peaks_match_worker_runs() {
     let root = test_root("phase-peaks");
     let src = root.join("src");
@@ -1655,11 +1716,6 @@ fn migration_phase_peaks_match_worker_runs() {
     for phase in ["survey", "plan", "apply", "coordinator"] {
         assert!(get_u64(get_field(phases, phase).unwrap(), "wall_ns").unwrap() > 0);
     }
-
-    let warm = run_migrate(&root, &src, &["a.cpp"], None, None);
-    let warm_survey = get_field(get_field(&warm, "phases").unwrap(), "survey").unwrap();
-    assert_eq!(json_peaks(warm_survey), (0, 0));
-    assert_eq!(run_of(0).run.started_unix_ns, survey_run.run.started_unix_ns);
 }
 
 /// §6.6, selection. OWN-G2 is an input error; an ordinary fold error
@@ -1725,27 +1781,22 @@ fn migration_run_distinguishes_unlisted_declarations_from_other_fold_errors() {
 /// `inline_view` until Kiln's KR-5 (ledger row 111). `m()` pins `m`; `s()`
 /// reaches the staying `s`, nothing to pin (`pin none`). With `extra` staying `m`
 /// too, round 1 offers no pin at all.
-fn r_loop_case(root: &Path, extra: &str) -> (Value, Vec<(PathBuf, Vec<u8>)>, PathBuf) {
-    let src = root.join("src");
-    fs::create_dir_all(&src).unwrap();
-    let h = "#pragma once\ninline namespace legacy {\ninline int s() { return 0; }\n}\n";
-    let a = "#include \"h.h\"\nnamespace legacy {\ninline int m() { return 1; }\n}\n\
-             inline int u() { return m() + s(); }\n";
-    fs::write(src.join("h.h"), h).unwrap();
-    fs::write(src.join("a.cpp"), a).unwrap();
-    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
-    let tree: Vec<(PathBuf, Vec<u8>)> = ["h.h", "a.cpp", "compile_commands.json"]
-        .iter()
-        .map(|f| (src.join(f), fs::read(src.join(f)).unwrap()))
-        .collect();
+fn run_r_loop(
+    root: &Path,
+    source: (&str, &std::ffi::OsStr),
+    name: &str,
+    extra_policy: &str,
+    max_pins: Option<u64>,
+) -> (Value, PathBuf) {
+    let (source_flag, source) = source;
     let policy = root.join("policy.txt");
-    fs::write(&policy, format!("stay legacy::s()\n{extra}")).unwrap();
-    let summary = root.join("summary.json");
-    let patch = root.join("out.patch");
-    let mut args: Vec<OsString> = os(&["migrate", "run", "--db"]);
-    args.push(cdb.into());
+    fs::write(&policy, format!("stay legacy::s()\n{extra_policy}")).unwrap();
+    let summary = root.join(format!("{name}.json"));
+    let patch = root.join(format!("{name}.patch"));
+    let mut args = os(&["migrate", "run", source_flag]);
+    args.push(source.into());
     args.extend(os(&["--from", "legacy", "--to", "acme", "--owned"]));
-    args.push(src.into());
+    args.push(root.join("src").into());
     for (flag, path) in [
         ("--policy", policy),
         ("--store", root.join("store")),
@@ -1757,33 +1808,59 @@ fn r_loop_case(root: &Path, extra: &str) -> (Value, Vec<(PathBuf, Vec<u8>)>, Pat
         args.push(flag.into());
         args.push(path.into());
     }
+    if let Some(max_pins) = max_pins {
+        args.push("--max-pins".into());
+        args.push(max_pins.to_string().into());
+    }
     args.extend(os(&["-j", "1"]));
     let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
-    (json::parse(&fs::read(&summary).unwrap()).unwrap(), tree, patch)
+    (json::parse(&fs::read(summary).unwrap()).unwrap(), patch)
 }
 
-/// One R-loop run shared by every test that reads it (a run is never applied, so its
-/// tree, summary and patch are the same for each reader): the policy without
-/// `stay legacy::m()` (`stop` false, the loop continues) or with it (`stop` true).
-/// Running each case once keeps the binary's CPU within budget.
-/// The run's scratch is held beside it for the life of the binary.
-type RLoop = (Value, Vec<(PathBuf, Vec<u8>)>, PathBuf);
-fn r_loop_shared(stop: bool) -> &'static RLoop {
-    type Held = (RLoop, case_scratch::Scratch);
-    static CONTINUE: std::sync::OnceLock<Held> = std::sync::OnceLock::new();
-    static STOP: std::sync::OnceLock<Held> = std::sync::OnceLock::new();
-    let (lock, name, extra) = if stop {
-        (&STOP, "rloop-stop", "stay legacy::m()\n")
-    } else {
-        (&CONTINUE, "rloop-continue", "")
-    };
-    &lock
-        .get_or_init(|| {
-            let root = test_root(name);
-            (r_loop_case(&root, extra), root)
-        })
-        .0
+struct RLoop {
+    _root: case_scratch::Scratch,
+    tree: Vec<(PathBuf, Vec<u8>)>,
+    continuing: (Value, PathBuf),
+    stopping: (Value, PathBuf),
+    capped: Value,
+    continue_pin_explanations: [String; 2],
+}
+
+/// The three R-loop controls read the same sources and round-zero survey.
+/// Run them once in order, keeping each summary and the continued run's pin
+/// explanations before another command writes to the shared store.
+fn r_loop_shared() -> &'static RLoop {
+    static RUNS: std::sync::OnceLock<RLoop> = std::sync::OnceLock::new();
+    RUNS.get_or_init(|| {
+        let root = test_root("rloop");
+        let src = root.join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join("h.h"),
+            "#pragma once\ninline namespace legacy {\ninline int s() { return 0; }\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            src.join("a.cpp"),
+            "#include \"h.h\"\nnamespace legacy {\ninline int m() { return 1; }\n}\n\
+             inline int u() { return m() + s(); }\n",
+        )
+        .unwrap();
+        let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
+        let tree = ["h.h", "a.cpp", "compile_commands.json"]
+            .iter()
+            .map(|f| (src.join(f), fs::read(src.join(f)).unwrap()))
+            .collect();
+        let continuing = run_r_loop(&root, ("--db", cdb.as_os_str()), "continue", "", None);
+        let plan = std::ffi::OsStr::new(get_str(&continuing.0, "plan").unwrap());
+        let continue_pin_explanations = [1, 2].map(|round| {
+            fs::read_to_string(root.join(format!("store/pins-explain.{round}"))).unwrap()
+        });
+        let stopping = run_r_loop(&root, ("--plan", plan), "stop", "stay legacy::m()\n", None);
+        let (capped, _) = run_r_loop(&root, ("--plan", plan), "cap", "", Some(0));
+        RLoop { _root: root, tree, continuing, stopping, capped, continue_pin_explanations }
+    })
 }
 
 /// A round's site and pin-split fields (WP-295, conv-plan-2 §2), each `None` when
@@ -1820,7 +1897,8 @@ fn rounds_of(summary: &Value) -> &[Value] {
 /// before). Round 2 offers nothing new and stops `pin_none`.
 #[test]
 fn loop_pin_none_with_new_pins_continues() {
-    let (summary, _, _) = r_loop_shared(false);
+    let fixture = r_loop_shared();
+    let (summary, _) = &fixture.continuing;
     let rounds = rounds_of(summary);
     let stops: Vec<&str> = rounds.iter().filter_map(|r| get_str(r, "stop_reason")).collect();
     assert_eq!(stops, ["continue", "pin_none"], "{summary:?}");
@@ -1848,7 +1926,6 @@ fn loop_pin_none_with_new_pins_continues() {
         "{summary:?}"
     );
     // The pin dump has a line per refused site: cause, reason, file, pins.
-    let store = r_loop_shared(false).2.parent().unwrap().join("store");
     for (round, want) in [
         (
             1,
@@ -1860,7 +1937,7 @@ fn loop_pin_none_with_new_pins_continues() {
         ),
         (2, vec!["site_refused inline_view a.cpp pins=0", "site_refused inline_view a.cpp pins=0"]),
     ] {
-        let text = fs::read_to_string(store.join(format!("pins-explain.{round}"))).unwrap();
+        let text = &fixture.continue_pin_explanations[round - 1];
         let mut sites: Vec<String> = text
             .lines()
             .filter(|l| l.starts_with("site\t"))
@@ -1880,7 +1957,7 @@ fn loop_pin_none_with_new_pins_continues() {
 /// at once.
 #[test]
 fn loop_pin_none_without_new_pins_stops() {
-    let (summary, _, _) = r_loop_shared(true);
+    let (summary, _) = &r_loop_shared().stopping;
     let rounds = rounds_of(summary);
     assert_eq!(rounds.len(), 1, "{summary:?}");
     assert_eq!(get_str(&rounds[0], "stop_reason"), Some("pin_none"));
@@ -1893,13 +1970,14 @@ fn loop_pin_none_without_new_pins_stops() {
 /// stop: no overlay, no changed file, an empty patch, and the tree as it was.
 #[test]
 fn loop_never_applies_refused_set() {
-    for (tag, stop) in [("continue", false), ("stop", true)] {
-        let (summary, tree, patch) = r_loop_shared(stop);
+    let fixture = r_loop_shared();
+    for (tag, (summary, patch)) in [("continue", &fixture.continuing), ("stop", &fixture.stopping)]
+    {
         assert_eq!(get_str(summary, "stop_reason"), Some("pin_none"), "{tag}");
         assert_eq!(get_field(summary, "overlay"), Some(&Value::Null), "{tag}");
         assert_eq!(get_field(summary, "changed_files"), Some(&Value::Array(vec![])), "{tag}");
         assert_eq!(fs::read(patch).unwrap(), b"", "{tag}");
-        for (path, bytes) in tree {
+        for (path, bytes) in &fixture.tree {
             assert_eq!(
                 content_digest(&fs::read(path).unwrap()),
                 content_digest(bytes),
@@ -1918,8 +1996,8 @@ fn loop_never_applies_refused_set() {
 /// with `max_pins` before the pins in force pass it.
 #[test]
 fn migrate_run_records_movers_and_enforces_max_pins() {
-    let (summary, _, patch) = r_loop_shared(false);
-    let root = patch.parent().unwrap();
+    let fixture = r_loop_shared();
+    let (summary, _) = &fixture.continuing;
     let rounds = rounds_of(summary);
     // Round 1: `m` and `u`'s block... `s` stays by policy (S3), `m` moves.
     assert_eq!(get_u64(&rounds[0], "movers"), Some(1), "{summary:?}");
@@ -1936,27 +2014,10 @@ fn migrate_run_records_movers_and_enforces_max_pins() {
     assert_eq!(get_field(summary, "pins_over_budget"), Some(&Value::Bool(false)));
 
     // The same run with `--max-pins 0`: round 1's new pin passes it.
-    let capped = test_root("max-pins-0");
-    let src = root.join("src");
-    let mut args: Vec<OsString> = os(&["migrate", "run", "--db"]);
-    args.push(src.join("compile_commands.json").into());
-    args.extend(os(&["--from", "legacy", "--to", "acme", "--owned"]));
-    args.push(src.into());
-    for (flag, path) in [
-        ("--policy", root.join("policy.txt")),
-        ("--store", capped.join("store")),
-        ("--summary", capped.join("summary.json")),
-    ] {
-        args.push(flag.into());
-        args.push(path.into());
-    }
-    args.extend(os(&["--max-pins", "0", "-j", "1"]));
-    let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
-    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
-    let summary = json::parse(&fs::read(capped.join("summary.json")).unwrap()).unwrap();
-    assert_eq!(get_str(&summary, "stop_reason"), Some("max_pins"), "{summary:?}");
-    assert_eq!(get_u64(&summary, "rounds_run"), Some(1));
-    assert_eq!(get_field(&summary, "overlay"), Some(&Value::Null));
+    let summary = &fixture.capped;
+    assert_eq!(get_str(summary, "stop_reason"), Some("max_pins"), "{summary:?}");
+    assert_eq!(get_u64(summary, "rounds_run"), Some(1));
+    assert_eq!(get_field(summary, "overlay"), Some(&Value::Null));
 }
 
 /// The stay explanation (WP-295, `spec/harness.md` §6.6): each round writes

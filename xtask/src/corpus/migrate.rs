@@ -1076,11 +1076,11 @@ fn execute_run(
             ),
         );
     }
-    say(out, &format!("BROKEN: {} unit(s)", totals.broken));
     for u in unit_results.iter().filter(|u| u.outcome == UnitOutcome::Wrong).take(20) {
         let detail = u.cause.as_deref().unwrap_or("clang rejected");
         say(out, &format!("  WRONG {}: {detail}", u.main));
     }
+    say(out, &format!("BROKEN: {} unit(s)", totals.broken));
     for u in unit_results.iter().filter(|u| u.outcome == UnitOutcome::Broken).take(20) {
         let detail = u.cause.as_deref().unwrap_or("");
         say(out, &format!("  BROKEN {}: {detail}", u.main));
