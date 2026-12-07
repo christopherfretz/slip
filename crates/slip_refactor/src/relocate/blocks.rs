@@ -160,6 +160,8 @@ pub struct MigrateClaimBuilder {
     files: BTreeMap<FileId, FileRef>,
     subjects: BTreeMap<Digest, Subject>,
     claims: Vec<RawClaim>,
+    /// Exact identifier keeps whose binding still needs verification.
+    pub(super) retained_spellings: BTreeMap<(FileId, u64, u64), Digest>,
     insertions: Vec<RawInsertClaim>,
     pins: BTreeMap<RawPinSite, (BTreeSet<Digest>, BTreeSet<Reason>)>,
     counters: BTreeMap<String, u64>,
@@ -180,6 +182,7 @@ impl MigrateClaimBuilder {
             files: BTreeMap::new(),
             subjects: BTreeMap::new(),
             claims: Vec::new(),
+            retained_spellings: BTreeMap::new(),
             insertions: Vec::new(),
             pins: BTreeMap::new(),
             counters: BTreeMap::new(),

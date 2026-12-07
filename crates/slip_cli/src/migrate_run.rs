@@ -30,7 +30,7 @@ use slip_exec::process::{self, ProcSampler};
 use slip_exec::signals;
 use slip_exec::store::{Access, Object, Store};
 use slip_model::declared::{Declared, ExistingLocal};
-use slip_model::edits::Stance;
+use slip_model::edits::{Place, Stance};
 use slip_model::editset::{Cause, EditSet, SetState};
 use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
@@ -140,12 +140,15 @@ struct UnitTrack {
     rounds: Vec<UnitRound>,
 }
 
+type RetainedSpellings = BTreeSet<(Vec<u8>, u64, u64, Digest)>;
+
 #[derive(Clone, Debug, Default)]
 struct UnitRound {
     round: u64,
     refusal_reasons: BTreeSet<String>,
     map_failure: Option<String>,
     rq_emitted: BTreeMap<String, u64>,
+    rq_retained: BTreeMap<String, u64>,
     rq_dropped: BTreeMap<String, u64>,
     digest_indeterminate: BTreeMap<String, u64>,
     h_violation: u64,
@@ -321,6 +324,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut final_stop_reason = "no_rounds".to_owned();
     let mut final_edit_set: Option<(Digest, EditSet)> = None;
     let mut final_fold: Option<FoldOutput> = None;
+    let mut final_retained = RetainedSpellings::new();
 
     let blob_store = StoreFactBlobs(&store);
     let file_source = DiskFileSource;
@@ -447,6 +451,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         // Collect per-observer shards, requalify counters, indeterminate causes, and ContestTally.
         let mut tally = ContestTally::default();
+        let mut retained = RetainedSpellings::new();
         let mut planned = 0u64;
         let mut unparsed = 0u64;
         let mut h_violation = 0u64;
@@ -470,7 +475,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 let sites = crate::worker::decode_site_proposals(&raw).map_err(Failure::Input)?;
                 tally.add(&sites);
                 if let Some(evidence) = track.rounds.last_mut() {
-                    record_proposals(&sites, shard.edits.as_ref(), evidence);
+                    record_proposals(&sites, shard.edits.as_ref(), evidence, &mut retained);
                     let dropped = evidence.rq_dropped.values().sum::<u64>();
                     if dropped != 0 {
                         *requalify_refusals.entry("rq_unemitted".to_owned()).or_insert(0) +=
@@ -659,6 +664,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         final_edit_set = Some((edit_set_id, edit_set));
         final_fold = Some(fold_out);
+        final_retained = retained;
         final_stop_reason = stop_reason;
 
         if final_stop_reason != "continue" {
@@ -685,9 +691,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 })
                 .transpose()?;
             let blobs = StoreBlobs(&store);
-            let built = slip_apply::build_into(edit_set, *set_id, &DiskFiles, &mut |_, bytes| {
-                blobs.put(bytes).map(|_| ())
-            })
+            let kept = kept_spellings(edit_set, final_retained)?;
+            let built = slip_apply::build_into_with_kept_spellings(
+                edit_set,
+                *set_id,
+                &DiskFiles,
+                &kept,
+                &mut |_, bytes| blobs.put(bytes).map(|_| ()),
+            )
             .map_err(|e| Failure::Input(format!("migrate run: build overlay: {e:?}")))?;
             let ov_id = store
                 .publish_object(Object::Overlay, &built.to_bytes())
@@ -1214,17 +1225,17 @@ fn record_proposals(
     sites: &[SiteProposal],
     edits: Option<&slip_model::edits::Edits>,
     round: &mut UnitRound,
+    retained: &mut RetainedSpellings,
 ) {
-    let replacements: BTreeSet<_> = edits
+    let has_retained = sites.iter().any(|site| site.retained_spelling.is_some());
+    let claims: BTreeSet<_> = edits
         .into_iter()
         .flat_map(|edits| {
             edits.claims.iter().filter_map(|claim| {
                 let file = edits.files.get(claim.file as usize)?;
-                (claim.stance == Stance::Replace).then_some((
-                    file.path.as_slice(),
-                    claim.lo,
-                    claim.hi,
-                ))
+                let counts = claim.stance == Stance::Replace
+                    || (has_retained && claim.stance == Stance::Keep);
+                counts.then_some(((file.path.as_slice(), claim.lo, claim.hi), claim.stance))
             })
         })
         .collect();
@@ -1232,14 +1243,35 @@ fn record_proposals(
         let kind = site.proposal.split_whitespace().next().unwrap_or("");
         if kind == "reroot" || kind.starts_with("spell_") {
             let target = (site.path.as_slice(), u64::from(site.lo), u64::from(site.hi));
-            let counts = if replacements.contains(&target) {
+            let counts = if claims.contains(&(target, Stance::Replace)) {
                 &mut round.rq_emitted
+            } else if let Some(key) = site.retained_spelling
+                && kind.starts_with("spell_")
+                && claims.contains(&(target, Stance::Keep))
+            {
+                retained.insert((site.path.clone(), target.1, target.2, key));
+                &mut round.rq_retained
             } else {
                 &mut round.rq_dropped
             };
             *counts.entry(kind.to_owned()).or_insert(0) += 1;
         }
     }
+}
+
+fn kept_spellings(set: &EditSet, retained: RetainedSpellings) -> Result<Vec<(Place, Digest)>> {
+    retained
+        .into_iter()
+        .map(|(path, lo, hi, key)| {
+            let file = set.files.binary_search_by(|file| file.path.cmp(&path)).map_err(|_| {
+                Failure::Input(format!(
+                    "migrate run: retained spelling missing file {}",
+                    String::from_utf8_lossy(&path)
+                ))
+            })?;
+            Ok((Place { file: file as u64, lo, hi }, key))
+        })
+        .collect()
 }
 
 /// Formats clang's `-ivfsoverlay` JSON in the exact shape of `corpus rename`
@@ -1436,6 +1468,7 @@ fn unit_round_json(round: &UnitRound) -> Value {
         ),
         ("map_failure", opt_str(round.map_failure.as_deref())),
         ("rq_emitted", map_to_json(&round.rq_emitted)),
+        ("rq_retained", map_to_json(&round.rq_retained)),
         ("rq_dropped", map_to_json(&round.rq_dropped)),
         ("digest_indeterminate", map_to_json(&round.digest_indeterminate)),
         ("h_violation", json_u64(round.h_violation)),

@@ -80,6 +80,7 @@ struct Pins {
 #[derive(Clone, Debug)]
 enum Stance {
     Keep,
+    KeepSpelling(Digest),
     /// `pins`: what the claim names as its subjects, §11.9 (1) and (3) as for a
     /// refusal of the same name (spec/migrate.md §11.8; WP-295 D-A), so that a
     /// `contested` site pins them (§8.3).
@@ -273,16 +274,16 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             qualifiers,
                         };
                         match spell::spell(&ask, keys, rung, view_side, view) {
-                            Ok(s) => {
-                                if s.requires_no_curing_pin {
-                                    linkage_fallbacks.push(claims.len());
-                                }
-                                Stance::Replace {
-                                    pieces: s.pieces,
-                                    rung: s.rung,
-                                    unkeyed: s.unkeyed,
-                                    pins: holder_and_found(&classifier, ast, keys, row, false),
-                                }
+                            Ok(spell::Spelled::Replace(s)) => Stance::Replace {
+                                pieces: s.pieces,
+                                rung: s.rung,
+                                unkeyed: s.unkeyed,
+                                pins: holder_and_found(&classifier, ast, keys, row, false),
+                            },
+                            Ok(spell::Spelled::KeepUncured(key)) => {
+                                let pins = holder_and_found(&classifier, ast, keys, row, false);
+                                linkage_fallbacks.push((claims.len(), pins));
+                                Stance::KeepSpelling(key)
                             }
                             // R4 (WP-249 FR1, MF-1): the route the name binds
                             // through (an alias, a directive, a using-declaration)
@@ -375,22 +376,20 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     }
 
     let mut movers_by_name: Option<HashMap<Symbol, Vec<DeclId>>> = None;
-    for index in linkage_fallbacks {
-        let claim = &mut claims[index];
-        if let Stance::Replace { pins, .. } = &claim.stance
-            && !resolve_pins(
-                unit,
-                &mut world,
-                keys,
-                basis,
-                &mut file_cache,
-                pins,
-                &mut movers_by_name,
-            )?
-            .is_empty()
+    for (index, pins) in linkage_fallbacks {
+        if !resolve_pins(
+            unit,
+            &mut world,
+            keys,
+            basis,
+            &mut file_cache,
+            &pins,
+            &mut movers_by_name,
+        )?
+        .is_empty()
         {
-            claim.stance =
-                Stance::Refuse { reason: Reason::DeclaratorPlacementUnknown, pins: pins.clone() };
+            claims[index].stance =
+                Stance::Refuse { reason: Reason::DeclaratorPlacementUnknown, pins };
         }
     }
     a_applied(unit, &sites, &mut file_cache, &classifier, keys, &rows, &mut claims, main);
@@ -414,6 +413,51 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         }
     }
 
+    // A rejected round will query the retained declarator again after its
+    // independent cures. Pinning the paired directive now would carry those
+    // unrelated stayers into the next round.
+    let mut curing_sites = Vec::new();
+    if by_site
+        .values()
+        .any(|c| matches!(&c.stance, Stance::Refuse { pins, .. } if !pins.paired_movers.is_empty()))
+    {
+        for (&site, c) in &by_site {
+            let Stance::Refuse { pins, .. } = &c.stance else { continue };
+            if pins.units.is_empty() && pins.names.is_empty() {
+                continue;
+            }
+            let independent =
+                Pins { units: pins.units.clone(), names: pins.names.clone(), ..Pins::default() };
+            if !resolve_pins(
+                unit,
+                &mut world,
+                keys,
+                basis,
+                &mut file_cache,
+                &independent,
+                &mut movers_by_name,
+            )?
+            .is_empty()
+            {
+                curing_sites.push(site);
+                if curing_sites.len() == 2 {
+                    break;
+                }
+            }
+        }
+        for applied in after_image.values() {
+            if curing_sites.len() == 2 {
+                break;
+            }
+            if let udir::UdirEdit::RefuseVisibility { file, lo, hi, ref subjects } = applied.edit
+                && !subjects.is_empty()
+                && !curing_sites.contains(&(file, lo, hi))
+            {
+                curing_sites.push((file, lo, hi));
+            }
+        }
+    }
+
     *counters.entry("m4.rq.uncertified".to_owned()).or_default() +=
         u64::from(judge == Judge::Deferred);
     for c in by_site.into_values() {
@@ -422,11 +466,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         // refusal at): a keep there adds nothing.
         let taken = !builder.stances_at(file, lo, hi).is_empty();
         match c.stance {
-            Stance::Keep => {
+            Stance::Keep | Stance::KeepSpelling(_) => {
                 if taken {
                     continue;
                 }
                 builder.push_keep(file, lo, hi, tier, macro_site, files)?;
+                if let Stance::KeepSpelling(key) = c.stance {
+                    builder.retained_spellings.insert((file, lo, hi), key);
+                }
                 *counters.entry("m4.rq.keep".to_owned()).or_default() += 1;
             }
             Stance::Replace { pieces, rung, unkeyed, pins } => {
@@ -457,7 +504,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     *counters.entry("m4.rq.edits.unkeyed".to_owned()).or_default() += 1;
                 }
             }
-            Stance::Refuse { reason, pins } => {
+            Stance::Refuse { reason, mut pins } => {
+                let deferred = !pins.paired_movers.is_empty()
+                    && curing_sites.iter().any(|site| *site != (file, lo, hi));
+                if deferred {
+                    pins.paired_movers.clear();
+                }
                 let keys_pinned = resolve_pins(
                     unit,
                     &mut world,
@@ -467,6 +519,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     &pins,
                     &mut movers_by_name,
                 )?;
+                if deferred && keys_pinned.is_empty() {
+                    continue;
+                }
                 if keys_pinned.is_empty() {
                     // WP-300: a refusal whose only movers on its routes are no unit
                     // (a namespace) has no pin the fold can key; a named map error,
@@ -610,10 +665,17 @@ fn write_directive_edits(
 fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
     let rank = |s: &Stance| match s {
         Stance::Keep => 0,
-        Stance::Replace { .. } => 1,
-        Stance::Refuse { .. } => 2,
+        Stance::KeepSpelling(_) => 1,
+        Stance::Replace { .. } => 2,
+        Stance::Refuse { .. } => 3,
     };
     match (&mut prev.stance, c.stance) {
+        (Stance::KeepSpelling(a), Stance::KeepSpelling(b)) if *a != b => {
+            return Err(format!(
+                "requalify: two retained names at {:?}+{}..{} mean different entities",
+                prev.at.file, prev.at.lo, prev.at.hi
+            ));
+        }
         (Stance::Refuse { pins: a, .. }, Stance::Refuse { pins: b, .. }) => {
             a.units.extend(b.units);
             a.names.extend(b.names);

@@ -3924,14 +3924,19 @@ When a wrapped plan cannot supply a projection, the renderer refuses and pins
 the movers of a paired directive on the declarator's recorded route when that
 pair can be removed by a stay. Without those pins it uses row 111 and leaves
 the image to verification. A refused opening defers the declarator's projection
-and its paired-mover pins until the opening's own refusal is cured. A
+and its paired-mover pins until the opening's own refusal is cured. When
+another site in the observer can already cure the round, defer paired-mover
+pins and keep any independent pins at the declarator. A
 namespace-alias respelling or a directive retarget also prevents the projection.
 
-For an unqualified function or variable redeclaration in a file-scope C
-language-linkage specification, a wrapped projection can leave the rooted
+For an unqualified function or variable redeclaration with Kiln-recorded C
+language linkage, a wrapped projection can leave the rooted
 query with no evidence and both shaped forms outside the declarator query.
 When the recorded route and the ordinary refusal pins give no cure, the
-writer keeps the row 111 spelling and verify still judges the image.
+writer keeps the written identifier. `migrate run` counts this proposal
+as `rq_retained` and carries the original key as a spelling obligation
+at the identifier's post-image range. The keep emits no replacement.
+Kiln WP-4731 is the exact-site query for this case.
 
 ### 11.8 Claims, votes and subjects
 

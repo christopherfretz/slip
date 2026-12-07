@@ -1674,6 +1674,96 @@ fn wp329_refused_opening_does_not_pin_other_paired_movers() {
     }
 }
 
+/// The split overload's own cure must not take unrelated directive movers.
+#[test]
+fn wp329_overload_split_pins_only_the_curing_overloads() {
+    const G: &str = "int sys::g(double) { return 2; }\n";
+    const H: &str = "int sys::h(int) { return 3; }\nint sys::h(double) { return 4; }\n";
+    for (tag, separate, two) in
+        [("same-file", false, false), ("other-header", true, false), ("independent", false, true)]
+    {
+        let root = test_root(tag);
+        let src = root.join("src");
+        fs::create_dir(&src).unwrap();
+        let h_decls = if two { "int h(int);\nint h(double);\n" } else { "" };
+        fs::write(
+            src.join("lookup.h"),
+            format!(
+                "#pragma once\nnamespace legacy {{\nnamespace sys {{\nint moving() {{ return 0; }}\nint g(int);\nint g(double);\n{h_decls}int moving2() {{ return 0; }}\n}}\n}}\n"
+            ),
+        )
+        .unwrap();
+        fs::write(
+            src.join("other.h"),
+            "#pragma once\nnamespace legacy {\nint formatv() { return 0; }\n}\n",
+        )
+        .unwrap();
+        let g_def = if separate {
+            fs::write(src.join("cure.h"), G).unwrap();
+            "#include \"cure.h\"\n"
+        } else {
+            G
+        };
+        let (h_def, h_calls, policy) = if two {
+            (
+                H,
+                " + sys::h(1) + sys::h(1.0) - 7",
+                "stay legacy::sys::g(int)\nstay legacy::sys::h(int)\n",
+            )
+        } else {
+            ("", "", "stay legacy::sys::g(int)\n")
+        };
+        let main = src.join("main.cpp");
+        fs::write(
+            &main,
+            format!(
+                "#include \"lookup.h\"\n#include \"other.h\"\nusing namespace legacy;\nint sys::g(int) {{ return 1; }}\n{g_def}{h_def}int main() {{ return sys::g(1) + sys::g(1.0) - 3 + sys::moving() + sys::moving2() + formatv(){h_calls}; }}\n"
+            ),
+        )
+        .unwrap();
+        let summary = run_migrate(&root, &src, &["main.cpp"], Some(policy), None);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
+        let rounds = rounds_of(&summary);
+        assert_eq!(rounds.len(), 2, "{tag}: {summary:?}");
+        assert_eq!(
+            get_u64(&rounds[0], "pins_added"),
+            Some(if two { 2 } else { 1 }),
+            "{tag}: {summary:?}"
+        );
+        assert_eq!(get_u64(&rounds[0], "pin_none_files"), Some(0), "{tag}: {summary:?}");
+        let pins = fs::read_to_string(root.join("store/pins-explain.1")).unwrap();
+        assert!(pins.contains("legacy::sys::g(double)\tpins=1"), "{tag}: {pins}");
+        if separate {
+            assert!(
+                pins.lines().any(|line| line.contains("cure.h") && line.contains("g(double)")),
+                "{pins}"
+            );
+        }
+        if two {
+            assert!(pins.contains("legacy::sys::h(double)\tpins=1"), "{pins}");
+        }
+        let stays = fs::read_to_string(root.join("store/stay-explain.2")).unwrap();
+        let actual: Vec<_> = stays
+            .lines()
+            .filter_map(|row| row.strip_prefix("S6\tpin\t"))
+            .map(|row| row.split('\t').next().unwrap())
+            .collect();
+        let want = if two {
+            &["legacy::sys::g(double)", "legacy::sys::h(double)"][..]
+        } else {
+            &["legacy::sys::g(double)"][..]
+        };
+        assert_eq!(actual, want, "{tag}: {stays}");
+        assert!(get_u64(&rounds[1], "movers").is_some_and(|movers| movers >= 3), "{tag}");
+        assert_eq!(clang_runs_fixture(&main, &root.join("pre"), None), 0, "{tag}");
+        assert_eq!(
+            clang_runs_fixture(&main, &root.join("post"), Some(&root.join("vfs.json"))),
+            0,
+            "{tag}"
+        );
+    }
+}
+
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
 
@@ -1818,3 +1908,6 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
         .collect();
     assert_eq!(states, [(observer.as_str(), "not_parsed")], "{rep:?}");
 }
+
+#[path = "migrate_run/wp329_retained_spelling.rs"]
+mod wp329_retained_spelling;

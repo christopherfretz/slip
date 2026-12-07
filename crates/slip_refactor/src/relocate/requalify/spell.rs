@@ -32,8 +32,9 @@
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::decl::{DeclKind, LinkageLang, ScopeData};
+use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::linkage::LanguageLinkage;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, RouteKind, WrittenRef, WrittenRefId};
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, resolve_ns_path};
 use slip_kiln::kiln::requal::{
@@ -45,6 +46,7 @@ use slip_kiln::kiln::source::Span;
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::ranges::{Tier, file_range_of_span_in, token_range_or_why};
 use slip_kiln::sites::{Located, Sites};
+use slip_model::Digest;
 use slip_model::edits::{Piece, Reason, tiers};
 use slip_model::migrate::MigrateRule;
 
@@ -69,13 +71,16 @@ pub(super) enum Rung {
 
 /// What an edit wrote: its pieces and the rung it took (a rung 1 that can only
 /// be written absolutely is counted as rung 3).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Spelled {
+pub(super) enum Spelled {
+    Replace(Replacement),
+    KeepUncured(Digest),
+}
+
+pub(super) struct Replacement {
     pub(super) pieces: Vec<Piece>,
     pub(super) rung: u8,
     /// The anchor carries no key (`Piece::Identifier` without one).
     pub(super) unkeyed: bool,
-    pub(super) requires_no_curing_pin: bool,
 }
 
 /// One namespace of a view's path, outermost first.
@@ -205,11 +210,13 @@ pub(super) fn spell(
     let exact_spelling = |anchor: AnchorPiece| {
         if needs_declarator_proof && ast.written_refs.get(ask.anchor).role == RefRole::Nns {
             return in_place_member_path(ask, view, &components, anchor.lo)
-                .map(|path| spelled(false, path, anchor, 1));
+                .map(|path| Spelled::Replace(spelled(false, path, anchor, 1)));
         }
-        in_place_path(ask, view).map(|path| spelled(true, path, anchor, 3)).map_err(|reason| {
-            if needs_declarator_proof { Reason::DeclaratorPlacementUnknown } else { reason }
-        })
+        in_place_path(ask, view)
+            .map(|path| Spelled::Replace(spelled(true, path, anchor, 3)))
+            .map_err(|reason| {
+                if needs_declarator_proof { Reason::DeclaratorPlacementUnknown } else { reason }
+            })
     };
     let (lead, path): (bool, Vec<Vec<u8>>) = match rung {
         Rung::Reroot => reroot(ask, global)?,
@@ -253,9 +260,8 @@ pub(super) fn spell(
         }
         if let Some(retained) = ask.retained {
             let session = retained.map_err(|_| Reason::DeclaratorPlacementUnknown)?;
-            let fallback = (ask.allow_wrapped_linkage_fallback
-                && unqualified_file_scope_c_redecl(ast, ask.terminal))
-            .then_some(path);
+            let fallback =
+                ask.allow_wrapped_linkage_fallback && unqualified_c_redecl(ast, ask.terminal);
             return retained_declarator(ask, session, view, components.len() - 1, anchor, fallback);
         }
     }
@@ -263,7 +269,7 @@ pub(super) fn spell(
         (Rung::Reroot, _) | (Rung::Written, false) => 1,
         (Rung::Written, true) | (Rung::Full, _) => 3,
     };
-    Ok(spelled(lead, path, anchor, rung_n))
+    Ok(Spelled::Replace(spelled(lead, path, anchor, rung_n)))
 }
 
 /// Adding a leading `::` to these declarators requires exact-site proof.
@@ -288,10 +294,9 @@ pub(super) fn function_or_variable_declarator(ast: &Ast, id: WrittenRefId) -> bo
     false
 }
 
-// WP-329: the shaped namespace queries require a written qualifier. A
-// file-scope C-linkage redeclaration can have a namespace owner with no
-// qualifier at its definition. Read the lexical linkage from Kiln.
-fn unqualified_file_scope_c_redecl(ast: &Ast, id: WrittenRefId) -> bool {
+// WP-329: the shaped namespace queries require a written qualifier. Use
+// Kiln's entity linkage until WP-4731 certifies these exact sites directly.
+fn unqualified_c_redecl(ast: &Ast, id: WrittenRefId) -> bool {
     let refs = &ast.written_refs;
     let row = refs.get(id);
     if row.role != RefRole::Redecl || row.qualifier.link() != QualLink::None {
@@ -303,11 +308,7 @@ fn unqualified_file_scope_c_redecl(ast: &Ast, id: WrittenRefId) -> bool {
     else {
         return false;
     };
-    ast.decls.lexical_ctx(decl).is_some_and(|linkage| {
-        ast.decls.get(linkage).kind() == DeclKind::LinkageSpec
-            && ast.decls.lexical_ctx(linkage) == Some(ast.tu)
-            && ast.decls.scope(linkage).and_then(ScopeData::linkage_lang) == Some(LinkageLang::C)
-    })
+    ast.language_linkage(decl) == LanguageLinkage::C
 }
 
 /// Writes the path returned by the exact-site query. For a member anchor
@@ -318,7 +319,7 @@ fn retained_declarator(
     view: DeclId,
     replaced: usize,
     anchor: AnchorPiece,
-    fallback: Option<Vec<Vec<u8>>>,
+    keep_uncured: bool,
 ) -> Result<Spelled, Reason> {
     let refuse = Reason::DeclaratorPlacementUnknown;
     let ast = ask.unit.ast();
@@ -328,7 +329,7 @@ fn retained_declarator(
         prefix.iter().map(|s| s.as_str(ast.symbols()).as_bytes().to_vec()).collect()
     };
     let rooted = match respell_admissible(session, ask.terminal, replaced, target, true) {
-        Ok(prefix) => return Ok(spelled(true, names(prefix), anchor, 3)),
+        Ok(prefix) => return Ok(Spelled::Replace(spelled(true, names(prefix), anchor, 3))),
         Err(reason) => reason,
     };
     let declaration = ast.written_refs.declared(ask.terminal).ok_or(refuse)?;
@@ -348,7 +349,7 @@ fn retained_declarator(
         && sm.offset_of(edit.declarator_id.lo) == Some((file, lo))
         && sm.offset_of(edit.declarator_id.hi).is_some_and(|(f, end)| f == file && end >= hi)
     {
-        return Ok(spelled(false, names(edit.namespace_prefix), anchor, 1));
+        return Ok(Spelled::Replace(spelled(false, names(edit.namespace_prefix), anchor, 1)));
     }
     let parenthesized = query(MemberDeclaratorForm::ParenthesizedRooted);
     let parenthesized_unsupported = matches!(parenthesized, Err(RequalReason::DeclaratorId));
@@ -360,23 +361,21 @@ fn retained_declarator(
         let Some(Piece::Literal(leading)) = out.pieces.first_mut() else { return Err(refuse) };
         leading.insert(0, b'(');
         out.pieces.push(Piece::Literal(b")".to_vec()));
-        return Ok(out);
+        return Ok(Spelled::Replace(out));
     }
     if rooted == RequalReason::NoEvidence
         && unrooted_unsupported
         && parenthesized_unsupported
-        && let Some(path) = fallback
+        && keep_uncured
+        && anchor.lo == lo
+        && let Piece::Spelled { key, .. } = anchor.piece
     {
-        // Preserve the earlier spelling only if the caller finds no curing
-        // pin. As before, verify judges the complete edit.
-        let mut out = spelled(true, path, anchor, 3);
-        out.requires_no_curing_pin = true;
-        return Ok(out);
+        return Ok(Spelled::KeepUncured(key));
     }
     Err(refuse)
 }
 
-fn spelled(lead: bool, path: Vec<Vec<u8>>, anchor: AnchorPiece, rung: u8) -> Spelled {
+fn spelled(lead: bool, path: Vec<Vec<u8>>, anchor: AnchorPiece, rung: u8) -> Replacement {
     let mut pieces = Vec::with_capacity(path.len() * 2 + 2);
     if lead {
         pieces.push(Piece::Literal(b"::".to_vec()));
@@ -387,7 +386,7 @@ fn spelled(lead: bool, path: Vec<Vec<u8>>, anchor: AnchorPiece, rung: u8) -> Spe
     }
     let unkeyed = matches!(anchor.piece, Piece::Identifier { key: None, .. });
     pieces.push(anchor.piece);
-    Spelled { pieces, rung, unkeyed, requires_no_curing_pin: false }
+    Replacement { pieces, rung, unkeyed }
 }
 
 /// The whole-namespace view may need to move an unrelated reopening.
