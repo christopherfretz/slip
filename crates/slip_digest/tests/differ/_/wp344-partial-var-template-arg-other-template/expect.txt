@@ -1,0 +1,6 @@
+# WP-344: the key names the template the argument names; another template
+# is another partial specialisation.
+removed N::VIP<type-parameter-0-0, typename enable_if<IsNullable<T>, void>::type>
+removed N::VIP<type-parameter-0-0, typename enable_if<IsNullable<T>, void>::type>::U
+added N::VIP<type-parameter-0-0, typename enable_if< ::N::IsOther<T>, void>::type>
+added N::VIP<type-parameter-0-0, typename enable_if< ::N::IsOther<T>, void>::type>::U
