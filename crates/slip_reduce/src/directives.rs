@@ -326,32 +326,23 @@ impl FoldRule for U1Directives {
         for (&file_offset, seen) in by_offset {
             let views: Vec<SeenDirective<'_>> = seen
                 .iter()
-                .map(|s| SeenDirective {
-                    nominated: &s.nominated,
-                    reached: &s.reached,
-                    before_sample: &s.before_sample,
-                    has_more_before: s.has_more_before,
-                    reached_unkeyed: s.reached_unkeyed,
-                    before_unkeyed: s.before_unkeyed,
-                    before_nested_sample: &s.before_nested_sample,
-                    has_more_before_nested: s.has_more_before_nested,
-                    before_nested_unkeyed: s.before_nested_unkeyed,
-                    block: s.block,
-                    tu_scope: s.tu_scope,
-                    nested_mover_without_prior_member: s.before_sample.is_empty()
-                        && !s.before_unkeyed
-                        && s.reached.iter().any(|key| {
-                            !stays(key)
-                                && ctx
-                                    .entities
-                                    .get(key)
-                                    .map(|e| &e.namespace_path)
-                                    .or_else(|| local_paths.get(key))
-                                    .is_some_and(|path| {
-                                        path.len() > s.nominated.len()
-                                            && path.starts_with(&s.nominated)
-                                    })
-                        }),
+                .map(|s| {
+                    s.view(
+                        s.before_sample.is_empty()
+                            && !s.before_unkeyed
+                            && s.reached.iter().any(|key| {
+                                !stays(key)
+                                    && ctx
+                                        .entities
+                                        .get(key)
+                                        .map(|e| &e.namespace_path)
+                                        .or_else(|| local_paths.get(key))
+                                        .is_some_and(|path| {
+                                            path.len() > s.nominated.len()
+                                                && path.starts_with(&s.nominated)
+                                        })
+                            }),
+                    )
                 })
                 .collect();
             let below = views.first().map(|v| movers_below(v.nominated, PAIR_SUBJECTS_CAP));
@@ -360,32 +351,8 @@ impl FoldRule for U1Directives {
             if after == DirectiveAfter::Keep {
                 continue;
             }
-            // Both a pair and a refusal name the moving units reached through it. A
-            // pair that reaches none names the movers declared before it in the
-            // observers' samples, else the least movers declared in its nominee
-            // (WP-343): the image directive serves the movers' part as a whole.
-            let subjects: Vec<(Digest, String)> = if after.needs_subjects() {
-                let reached: BTreeSet<Digest> =
-                    seen.iter().flat_map(|s| &s.reached).filter(|k| !stays(k)).copied().collect();
-                let movers = if !reached.is_empty() || !after.is_pair() {
-                    reached
-                } else {
-                    let sampled: BTreeSet<Digest> = seen
-                        .iter()
-                        .flat_map(|s| s.before_sample.iter().chain(&s.before_nested_sample))
-                        .filter(|k| !stays(k))
-                        .copied()
-                        .collect();
-                    if sampled.is_empty() {
-                        below.unwrap_or_default().into_iter().collect()
-                    } else {
-                        sampled
-                    }
-                };
-                movers
-                    .into_iter()
-                    .map(|k| (k, ctx.entities.get(&k).map_or_else(String::new, |e| e.name.clone())))
-                    .collect()
+            let subjects = if after.needs_subjects() {
+                subjects_of(seen, after, below, &stays, ctx)
             } else {
                 Vec::new()
             };
@@ -402,6 +369,56 @@ impl FoldRule for U1Directives {
         decisions.validate().map_err(str::to_owned)?;
         Ok(vec![FactRow { kind: BASIS_EXT_DIRECTIVES, payload: decisions.to_bytes() }])
     }
+}
+
+impl Seen {
+    /// The decision's view of this observer.
+    fn view(&self, nested_mover_without_prior_member: bool) -> SeenDirective<'_> {
+        SeenDirective {
+            nominated: &self.nominated,
+            reached: &self.reached,
+            before_sample: &self.before_sample,
+            has_more_before: self.has_more_before,
+            reached_unkeyed: self.reached_unkeyed,
+            before_unkeyed: self.before_unkeyed,
+            before_nested_sample: &self.before_nested_sample,
+            has_more_before_nested: self.has_more_before_nested,
+            before_nested_unkeyed: self.before_nested_unkeyed,
+            block: self.block,
+            tu_scope: self.tu_scope,
+            nested_mover_without_prior_member,
+        }
+    }
+}
+
+/// The units a pair or a refusal names: the moving units reached through the
+/// directive. A pair that reaches none names the movers declared before it in the
+/// observers' samples, else `below`, the least movers declared in its nominee
+/// (WP-343): the image directive serves the movers' part as a whole.
+fn subjects_of(
+    seen: &[Seen],
+    after: DirectiveAfter,
+    below: Option<Vec<Digest>>,
+    stays: &impl Fn(&Digest) -> bool,
+    ctx: &FoldContext<'_>,
+) -> Vec<(Digest, String)> {
+    let reached: BTreeSet<Digest> =
+        seen.iter().flat_map(|s| &s.reached).filter(|k| !stays(k)).copied().collect();
+    let movers = if !reached.is_empty() || !after.is_pair() {
+        reached
+    } else {
+        let sampled: BTreeSet<Digest> = seen
+            .iter()
+            .flat_map(|s| s.before_sample.iter().chain(&s.before_nested_sample))
+            .filter(|k| !stays(k))
+            .copied()
+            .collect();
+        if sampled.is_empty() { below.unwrap_or_default().into_iter().collect() } else { sampled }
+    };
+    movers
+        .into_iter()
+        .map(|k| (k, ctx.entities.get(&k).map_or_else(String::new, |e| e.name.clone())))
+        .collect()
 }
 
 #[cfg(test)]

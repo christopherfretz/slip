@@ -1109,7 +1109,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                         DirectiveAfter::Pair | DirectiveAfter::PairGuarded => {
                             route.push(Event::EnterPair {
                                 home: (unqualified && side != Side::Out).then_some(side),
-                            })
+                            });
                         }
                         DirectiveAfter::Retarget => {
                             // C4 mirrored: a directive placed `S` whose image nominates

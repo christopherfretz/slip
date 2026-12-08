@@ -15437,7 +15437,9 @@ static_assert(mover() == 7);
 }
 
 /// WP-319 review: the observer's own earlier nested stayer opens `legacy`
-/// even though its directive only finds a unit that moves.
+/// even though its directive only finds a unit that moves. WP-343
+/// (`spec/landed/migrate/WP-343.md`): the directive is paired behind its guard,
+/// so the use through it is kept and verify sees both nominations.
 #[test]
 fn wp320_directive_uses_an_earlier_nested_stayer_in_its_observer() {
     let source = "namespace legacy::sys { int stays(); }
@@ -15457,24 +15459,15 @@ int main() { return sys2::mover() == 7 ? 0 : 1; }
     let e = engine(&done);
     assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
     let image = engine_text(&done, "use.cpp");
-    assert!(image.contains("using namespace legacy;"), "{image}");
-    assert!(image.contains("::acme::sys2::mover()"), "{image}");
+    assert!(
+        image.contains("using namespace legacy;\nnamespace acme { } using namespace ::acme;\n"),
+        "{image}"
+    );
+    assert!(image.contains("static_assert(sys2::mover() == 7);"), "{image}");
     assert_eq!(case_exits(&done, &["use.cpp"]), (Some(0), Some(0)));
     if verify_target() {
         let outcome = e.shared.as_ref().and_then(|shared| shared.outcome.as_ref());
-        let Some((verify_cli::Outcome::Rejected(rejection), _)) = outcome else {
-            panic!("{outcome:?}");
-        };
-        assert_eq!(
-            rejection.lines,
-            [
-                "finding added 1 <using_directive legacy (the part the rule moves)>",
-                "finding removed 1 <using_directive legacy>",
-                "observers mismatch=1",
-                "verdict not_verified",
-            ],
-            "{rejection:?}"
-        );
+        assert!(matches!(outcome, Some((verify_cli::Outcome::Verified, _))), "{outcome:?}");
     }
 }
 
