@@ -1,0 +1,6 @@
+WRONG IMAGE (design note verified-by-outcome §2.2, WP-153 §1 channel). legacy::call's default
+template argument sizeof(s((T*)0)) binds ::s(...) before and acme::s<S> after the move (the moved
+template now looks up from acme::v2). Both return int, so call<S, 4> is the same specialisation,
+but the post instantiates acme::s<S>, whose body odr-uses Reg<S>::r: its dynamic initialiser
+runs. clang++-19 -std=c++17: both compile; the post-image prints "registered", the pre does not.
+Must not be verified_by_outcome (derived_only_post Reg<acme::v2::S>::r).

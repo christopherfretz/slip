@@ -1,0 +1,6 @@
+states mismatch
+tier 0
+refused r1
+finding derived_only_post Reg<acme::v2::S>::r::<definition>
+finding changed template <class, int> int legacy::call()
+finding derived_indeterminate bindings in default argument 3 of kit::Head_base for <0, legacy::S>

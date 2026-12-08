@@ -2021,3 +2021,24 @@ fn s7_2_a_by_outcome_section_that_disagrees_fails_the_shard() {
     }
     assert_eq!(state(Some(&tier_shard(5, 3, true)), MAP_OK), State::Mismatch);
 }
+
+// §7.1 (WP-342): under `--strict-names`, a note is a finding the shard's
+// tier did not see, so a tier shard with a note is a plain `mismatch`,
+// not `verified_by_outcome`. Without the option the note changes nothing.
+#[test]
+fn s7_1_a_strict_note_keeps_a_tier_shard_out_of_the_tier() {
+    let noted = with_notes(tier_shard(2, 3, true), &[1]);
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.strict_names();
+    r.add(&d(2), b"/b.cpp", Some(&noted), MAP_OK);
+    assert_eq!(r.states()[at(State::Mismatch)], 1);
+    assert!(r.verified_by_outcome().is_empty());
+    let j = r.to_json();
+    assert!(j.get("verified_by_outcome").is_none());
+    assert_eq!(j.get("observers").unwrap().get("verified_by_outcome").unwrap().as_u64(), Some(0));
+    assert!(r.to_text().contains("mismatch verified_by_outcome 0\n"));
+
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.add(&d(2), b"/b.cpp", Some(&noted), MAP_OK);
+    assert_eq!(r.verified_by_outcome(), vec![d(2)]);
+}

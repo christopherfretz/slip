@@ -1,0 +1,6 @@
+states mismatch
+tier 0
+refused r1
+finding changed legacy::has_probe<type-parameter-0-0, void>
+finding derived_changed bindings in the match of legacy::has_probe<type-parameter-0-0, void> for <legacy::S, void>
+finding derived_indeterminate bindings in default argument 3 of kit::Head_base for <0, legacy::S>
