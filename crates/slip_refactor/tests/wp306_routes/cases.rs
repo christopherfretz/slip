@@ -254,7 +254,10 @@ int main() { return legacy::detail::fixed(); }
 /// WP-4645 review P15: a correct declarator edit can still change ADL in
 /// a retained reopening. The second case puts the call in a template.
 /// Since Kiln WP-4653 the in-place query sees that use site and refuses
-/// the respelling (`HiddenEntity`; `DependentName` in the template). The
+/// the respelling (`DependentName` in the template). Since Kiln WP-4780 it
+/// also checks the uses in selected openings and out-of-line bodies against
+/// retained declarations and directives, and refuses `p15` as
+/// `QualifierUnstable` (`HiddenEntity` before). The
 /// hand-written image that makes the edit anyway still prints `-1` for
 /// `7`, and `slip verify` still rejects it.
 #[test]
@@ -339,11 +342,12 @@ int main() { std::printf("%d\n", legacy::detail::use()); }
                 // Kiln WP-4653: the in-place query checks the use sites of
                 // the retained reopening. `hash_value(x)` would find
                 // `legacy::hash_value(...)` once the declarator names
-                // `::acme::detail`, so Kiln refuses the respelling: by ADL
-                // in `p15`, and as a dependent unqualified call naming the
-                // selected function in the template.
+                // `::acme::detail`, so Kiln refuses the respelling: as a
+                // dependent unqualified call naming the selected function
+                // in the template. Since Kiln WP-4780 `p15` is refused as
+                // `QualifierUnstable` (`HiddenEntity` before).
                 let refusal = if tag == "p15" {
-                    RequalReason::HiddenEntity
+                    RequalReason::QualifierUnstable
                 } else {
                     RequalReason::DependentName
                 };

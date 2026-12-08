@@ -19,11 +19,11 @@
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 
+use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::expr::{
     BinaryOp, CastKind, CharKind, ExprDeps, ExprKind, NonOdrUse, StorageDuration, StringKind,
     UnaryOp,
 };
-use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::fp::FpRound;
 use slip_kiln::kiln::ast::names::{DeclNameView, OverloadedOperator};
 use slip_kiln::kiln::ast::types::{PrintOptions, print_type};
