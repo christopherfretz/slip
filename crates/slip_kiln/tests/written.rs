@@ -640,7 +640,8 @@ fn s9_3_decl_names() {
 // Kiln finding K1, fixed by Kiln WP-2470: an explicit instantiation of a
 // function template or of a variable template has its row in the
 // declaration-extent table, as Kiln `spec/ast.md` §19.1 says (one of a
-// class template had its row before).
+// class template had its row before). Since Kiln WP-4738 a directive
+// that redeclares a specialisation is its own declaration with the row.
 #[test]
 fn s9_3_explicit_instantiation_of_function_and_variable_has_its_row() {
     let src = "\
@@ -681,8 +682,28 @@ template void t(short);
                     })
             })
             .collect();
-        assert_eq!(instantiated.len(), 5, "{instantiated:?}");
-        assert!(instantiated.iter().all(|&d| row(u, d) == Some(inst)));
+        // Since Kiln WP-4738 the `extern template` function, the variable and
+        // the member function directives are redeclarations of their
+        // specialisations (`DeclMisc::expl_inst_directive`), each with the
+        // directive's row; the specialisation itself has none. The two
+        // directives that first declare their function specialisation are
+        // that specialisation, with its row.
+        assert_eq!(instantiated.len(), 8, "{instantiated:?}");
+        let (written, bare): (Vec<DeclId>, Vec<DeclId>) =
+            instantiated.iter().partition(|&&d| row(u, d) == Some(inst));
+        assert_eq!(written.len(), 5, "one row per directive: {written:?}");
+        assert!(bare.iter().all(|&d| row(u, d).is_none()), "{bare:?}");
+        let directive = |d: DeclId| ast.decls.get(d).misc().expl_inst_directive();
+        for &d in &bare {
+            assert_eq!(ast.first(d), d, "{d:?}");
+            assert!(!directive(d), "{d:?}");
+            let redecls: Vec<DeclId> =
+                written.iter().copied().filter(|&w| w != d && ast.first(w) == d).collect();
+            assert_eq!(redecls.len(), 1, "{d:?}: {redecls:?}");
+            assert!(directive(redecls[0]), "{:?}", redecls[0]);
+        }
+        let firsts = written.iter().filter(|&&w| ast.first(w) == w && !directive(w)).count();
+        assert_eq!(firsts, 2, "{written:?}");
     });
 }
 
@@ -2120,7 +2141,8 @@ lbl:
 // twice — once with a written qualifier and once without — records both
 // explicit-instantiation qualifiers in source order via
 // `Ast::explicit_inst_qualifiers(d)`, while `Ast::decl_qualifier(d)` returns
-// `None` for the member specialisation (narrowed in WP-3721).
+// `None` for the member specialisation (narrowed in WP-3721). Kiln WP-4738's
+// per-directive redeclarations answer the same list through `Ast::first`.
 #[test]
 fn wp191_explicit_inst_qualifiers_in_order() {
     use slip_kiln::kiln::ast::ids::DeclId;
@@ -2139,15 +2161,25 @@ template void A::S<int>::f();
         // Find the `S<int>::f` member specialisation decl that carries the
         // explicit-instantiation qualifier list.
         let mut found = None;
+        let mut redecls = Vec::new();
         for i in 1..=ast.decls.len() {
             let d = DeclId::try_new(u32::try_from(i).unwrap()).unwrap();
             let quals: Vec<_> = ast.explicit_inst_qualifiers(d).collect();
-            if !quals.is_empty() {
-                assert!(found.is_none(), "expected one explicit-inst target, got another {d:?}");
-                found = Some((d, quals));
+            if quals.is_empty() {
+                continue;
             }
+            // Kiln WP-4738's directive redeclarations answer for their
+            // specialisation (`Ast::first`).
+            if ast.first(d) != d {
+                assert!(ast.decls.get(d).misc().expl_inst_directive(), "{d:?}");
+                redecls.push(ast.first(d));
+                continue;
+            }
+            assert!(found.is_none(), "expected one explicit-inst target, got another {d:?}");
+            found = Some((d, quals));
         }
         let (spec, quals) = found.expect("explicit_inst_qualifiers entry for S<int>::f");
+        assert!(!redecls.is_empty() && redecls.iter().all(|&d| d == spec), "{redecls:?}");
         assert_eq!(
             ast.decl_qualifier(spec),
             None,
@@ -2175,14 +2207,23 @@ template void g<int>(int);
         with_unit("wp191-explicit-inst-qualifiers-free", src2, |u2| {
             let ast2 = u2.ast();
             let mut found2 = None;
+            let mut redecls2 = Vec::new();
             for i in 1..=ast2.decls.len() {
                 let d = DeclId::try_new(u32::try_from(i).unwrap()).unwrap();
                 let q: Vec<_> = ast2.explicit_inst_qualifiers(d).collect();
-                if !q.is_empty() {
-                    found2 = Some((d, q));
+                if q.is_empty() {
+                    continue;
                 }
+                if ast2.first(d) != d {
+                    assert!(ast2.decls.get(d).misc().expl_inst_directive(), "{d:?}");
+                    redecls2.push(ast2.first(d));
+                    continue;
+                }
+                assert!(found2.is_none(), "expected one explicit-inst target, got another {d:?}");
+                found2 = Some((d, q));
             }
             let (spec2, q2) = found2.expect("explicit_inst_qualifiers entry for B::g<int>");
+            assert!(redecls2.iter().all(|&d| d == spec2), "{redecls2:?}");
             assert_eq!(ast2.decl_qualifier(spec2), None);
             assert_eq!(q2.len(), 2, "expected 2 explicit instantiations in order, got {q2:?}");
             assert!(q2[0].0.to_raw() < q2[1].0.to_raw(), "must be in source order");

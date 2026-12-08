@@ -854,7 +854,7 @@ pub(crate) fn instantiated_outside_class(w: &Walk<'_>, d: DeclId) -> bool {
 pub(crate) fn instantiated_out_of_line(w: &Walk<'_>, d: DeclId) -> bool {
     let ast = w.ast;
     let Some(sem) = ast.decls.get(d).ctx() else { return false };
-    if ast.decls.record(sem).is_none() {
+    if ast.decls.record(sem).is_none() || written_explicit_instantiation(w, d) {
         return false;
     }
     // A friend's lexical context is a class: only a namespace-scope
@@ -862,6 +862,22 @@ pub(crate) fn instantiated_out_of_line(w: &Walk<'_>, d: DeclId) -> bool {
     let lex = ast.decls.lexical_ctx(d);
     lex.is_some_and(|l| l != sem && ast.decls.record(l).is_none())
         && crate::templ::instantiated_declaration(w, d)
+}
+
+/// Declaration `d` is the specialisation an explicit instantiation directive
+/// of a member template declares first (`template void S<int>::g<int>();`).
+/// Since Kiln WP-4738 its lexical context is the opening the directive is
+/// written in (Kiln `spec/ast.md` §4.1), so a written directive, not an
+/// instantiation, puts it outside its class. A later directive's own
+/// redeclaration (`DeclMisc::expl_inst_directive`) is still left to the
+/// resolved unit `definition`, as Kiln's out-of-line declarations are.
+fn written_explicit_instantiation(w: &Walk<'_>, d: DeclId) -> bool {
+    w.ast.spec_info(d).is_some_and(|(_, i)| {
+        matches!(
+            i.kind,
+            SpecKind::ExplicitInstantiationDeclaration | SpecKind::ExplicitInstantiationDefinition
+        )
+    })
 }
 
 /// Declaration `d` names an entity outside the function whose body holds

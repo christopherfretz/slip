@@ -1300,7 +1300,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &178u32.to_le_bytes(), "expected current image format 178");
+        assert_eq!(&img.bytes[..4], &179u32.to_le_bytes(), "expected current image format 179");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1309,13 +1309,13 @@ mod tests {
             super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
         };
 
-        // Kiln WP-4742 carries pattern-relative deduction sites in native BMI images.
+        // Kiln WP-4687 carries each using-declaration's qualifier start in native BMI images.
         let good = parse_with_pcm(&pcm);
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // The previous Slip pin, WP-336, used image format 175.
-        img.bytes[..4].copy_from_slice(&175u32.to_le_bytes());
+        // The previous Slip pin, WP-338, used image format 178.
+        img.bytes[..4].copy_from_slice(&178u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);

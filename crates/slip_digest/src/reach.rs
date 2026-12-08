@@ -1719,6 +1719,16 @@ impl SemaLookupCtx<'_> {
     fn site9_written(&self, loc: Loc, owner: Option<(DeclId, usize)>) -> bool {
         let Some((owner_decl, _)) = owner else { return false };
         let ast = self.w.ast;
+        // Since Kiln WP-4738 an explicit instantiation of a member has the
+        // opening it is written in as its lexical context. The class its
+        // qualifier enters, whose unit holds the entry, is its semantic one.
+        if is_own_explicit_instantiation(self.w, owner_decl)
+            && let Some(class) = ast.decls.get(owner_decl).ctx()
+            && ast.decls.record(class).is_some()
+            && self.reach.site9_written(loc, Some(self.w.entity(class)))
+        {
+            return true;
+        }
         let mut cur = Some(owner_decl);
         for _ in 0..128 {
             let Some(d) = cur else { break };

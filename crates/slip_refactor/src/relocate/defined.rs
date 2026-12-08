@@ -95,6 +95,14 @@ pub(super) fn collect(
         if is_synthetic_or_invalid(ast, d) {
             continue;
         }
+        // Kiln WP-4738 gives a later explicit instantiation directive of a function,
+        // variable or member its own redeclaration, which records only where the
+        // directive is written. It declares nothing the specialisation's own
+        // declaration does not, and whether the specialisation is emitted here is
+        // that declaration's answer (`governing_explicit_inst`).
+        if node.misc().expl_inst_directive() {
+            continue;
+        }
         // Skip template patterns and declarations in dependent template contexts, except
         // (WP-175 FR9 item 8) the pattern of a namespace-scope function or variable
         // template: it is the template's declaration, so a template declared only (its
