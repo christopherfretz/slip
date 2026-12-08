@@ -223,7 +223,8 @@ fn rebuild_fn_spec(spec: FnSpec) -> FnSpec {
 /// `VarData` (§5.4), then the language linkage (§5.6).
 pub(crate) fn var_data(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let ast = w.ast;
-    let Some(&VarData { redecl: _, init, spec, eval: _, templ }) = ast.decls.var(d) else {
+    let Some(&VarData { redecl: _, init, spec, eval: _, templ, local_index: _ }) = ast.decls.var(d)
+    else {
         s.uv(0).indeterminate(NO_PAYLOAD);
         return;
     };

@@ -2718,6 +2718,7 @@ also the instantiated ones (§11.4).
 | `spec` | flag | in | record VarSpec |  |
 | `eval` | value | demand | - | §11.3: the `resolved` unit `value`; a block-scope variable's in place |
 | `templ` | entity | in | record TemplLink |  |
+| `local_index` | bookkeeping | out | - | the position among the enclosing function's local objects (Kiln WP-4833): a per-owner identity, not a property of the variable |
 
 A variable's stream also holds its language linkage (`ScopeData`,
 `aux-lang`).
