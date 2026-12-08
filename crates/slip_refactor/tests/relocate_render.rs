@@ -13208,6 +13208,10 @@ mod wp306_routes;
 #[path = "wp254_own_g/cases.rs"]
 mod wp254_own_g;
 
+/// WP-358: a lambda a kept declaration's text holds, its closure at namespace scope.
+#[path = "wp358_lambda_owner/cases.rs"]
+mod wp358_lambda_owner;
+
 /// WP-254 FR1 (MF2 / M9): a qualified TU-scope definition written directly in a `--rebuilt`
 /// file (no enclosing `--from` opening: the binding is the qualifier tokens, design 254r
 /// B-qual, `Bindings::qualifier_tokens`) stays as `S1gGenerated` and verifies cleanly under
@@ -15555,11 +15559,11 @@ int unrelated() { return 42; }
     }
 }
 
-/// WP-346 known limit: what a dependent template-id's arguments associate, and
-/// what a bare template parameter associates, is not a Kiln record. An operator
-/// template whose only tie to its namespace is `Box<T>` as the argument of a
-/// class template of another namespace gets no row and moves away from its
-/// staying class template.
+/// WP-346 known limit, lifted by Kiln WP-4808 (WP-352): Kiln's `AssocSet` for
+/// a dependent template-id now holds what its arguments associate
+/// (`[basic.lookup.argdep]/3`). An operator template whose only tie to its
+/// namespace is `Box<T>` as the argument of a class template of another
+/// namespace gets an ADL row from it and stays with its staying class template.
 #[test]
 fn wp346_known_limit_class_template_in_a_template_argument_is_not_a_bringer() {
     let src = "namespace other { template<class T> struct W { T v; }; }
@@ -15575,7 +15579,7 @@ int unrelated() { return 42; }
         &[("t.cpp", &[])],
         "stay legacy::Box",
     );
-    assert!(!got.stays("legacy::operator<"), "{}", got.summary());
+    assert_eq!(got.reasons("legacy::operator<"), [StayReason::S4Adl], "{}", got.summary());
 }
 
 /// WP-346: a parenthesized call has no argument-dependent lookup, and its route

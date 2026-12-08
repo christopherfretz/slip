@@ -2682,8 +2682,9 @@ same candidates and of the exact same kinds, and equal `sel`:
    (`count >= 1`), and each entry begins with its `uv` kind tag:
    - `FACT_FOUND (1)` or `FACT_OPER (2)`: deterministically followed by one
      site byte `b` (`0` + strict `ref*sorted`, or `1` + zero payload bytes);
-   - `FACT_ALIAS (3)`, `FACT_CHOSEN (4)`, `FACT_PROFILE (5)`, `FACT_ROUND (6)`:
-     followed by their exact self-delimiting strict payloads unchanged.
+   - `FACT_ALIAS (3)`, `FACT_CHOSEN (4)`, `FACT_PROFILE (5)`, `FACT_ROUND (6)`,
+     `FACT_REDECL (7)`, `FACT_CONVERSION (8)`, `FACT_OWNER (9)`: followed by
+     their exact self-delimiting strict payloads unchanged.
 8. **Nested streams and grammar-determined states excluded.**
    - **Distinct stream ids.** Any type digest (`type_nesting`), key (`in_key`),
      constant digest, candidate stream, sorted sub-stream, `dropped`, or `probe`
@@ -3576,6 +3577,16 @@ can keep its content key across a binding-preserving respelling when
 Kiln reports no ADL candidates. A qualification that suppresses ADL for an
 instantiation-dependent call remains a semantic difference. No scheme-4
 baseline is recorded, so WP-326 retains scheme 4.
+
+WP-340 writes that ADL flag from Kiln's per-call
+`Ast::call_lookup_deferred_to_instantiation` (Kiln `spec/ast.md` §20.1,
+WP-4734) instead of combining instantiation dependence with
+`kiln_abi::call_spelling_is_adl_open`. A call whose arguments are at most
+value-dependent binds at template definition and no longer differs when
+qualified. A call whose argument names a member through a class with a
+dependent base is deferred, as in Clang 19 (Kiln WP-4785,
+`docs/wp/WP-340.md`). No scheme-4 baseline is recorded, so WP-340
+retains scheme 4.
 
 WP-313 changes substitution streams to form 5 (267r2 §4). No baseline
 of scheme 4 is recorded, so `scheme` stays **4** under the rule above.

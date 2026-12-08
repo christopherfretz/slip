@@ -1624,6 +1624,10 @@ mod late_tests;
 mod backref_tests;
 
 #[cfg(test)]
+#[path = "outcome_keys_tests.rs"]
+mod outcome_keys_tests;
+
+#[cfg(test)]
 thread_local! {
     /// How many back-references [`Walk::back_ref`] gave on this thread
     /// (`backref_tests`).
@@ -2486,6 +2490,7 @@ fn build_expr_presence(ast: &Ast) -> Vec<u8> {
     mark_ids(&mut ef, &tt.pack_index_origin, EXPR_TEMPL);
     mark_ids(&mut ef, &tt.pseudo_dtor_name, EXPR_TEMPL);
     mark_ids(&mut ef, &tt.pseudo_dtor_first, EXPR_TEMPL);
+    mark_ids(&mut ef, &tt.dependent_using_owner, EXPR_TEMPL);
     ef
 }
 

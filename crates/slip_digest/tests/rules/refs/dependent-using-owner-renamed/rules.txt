@@ -1,0 +1,2 @@
+# WP-353: the owner of a dependent using-declaration is written by its key, so renaming it maps under the rule and the pattern that names it stays equal.
+relocate O::Mid => O :: Mid2
