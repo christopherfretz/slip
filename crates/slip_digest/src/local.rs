@@ -3179,3 +3179,7 @@ mod tests {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "zz_wp354_probe.rs"]
+mod zz_wp354_probe;
