@@ -860,3 +860,7 @@ fn wp348_deferred_calls_set_the_bit_and_keep_the_callee() {
     });
     assert_eq!(sides, 2);
 }
+
+/// Review probe (WP-340 round 1).
+#[path = "zz_review_340.rs"]
+mod zz_review_340;
