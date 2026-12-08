@@ -1628,7 +1628,7 @@ fn row_miss_and_unresolved(a: &mut Ast, account: u16) {
         .map(|(_, k)| k.template)
         .find(|&t| t != template)
         .expect("the committed key");
-    a.written_refs.note_spec_miss(SpecMiss { spec, at });
+    a.written_refs.note_spec_miss(SpecMiss { spec, at, frame: SpecMissFrame::Instantiation });
 }
 
 /// WP-341 masking: a waivable first cause (`row-miss`, design

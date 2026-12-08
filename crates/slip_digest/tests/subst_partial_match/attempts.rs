@@ -381,7 +381,11 @@ fn diverged_attempt_keeps_every_cause_behind_it() {
         refs.note_subst_missing_delegations(id, 1);
         let key = refs.subst_key(id);
         let entry = refs.subst_fail(id).and_then(|f| f.entry).expect("failure entry");
-        refs.note_spec_miss(SpecMiss { spec: key.template, at: refs.get(entry).range.lo });
+        refs.note_spec_miss(SpecMiss {
+            spec: key.template,
+            at: refs.get(entry).range.lo,
+            frame: SpecMissFrame::Instantiation,
+        });
     });
     let first = substitution_causes(&out);
     assert!(

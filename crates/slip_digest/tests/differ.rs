@@ -59,8 +59,8 @@ fn wp314_relocated_failed_substitution_retains_the_same_deduction_attempt() {
 /// differs in `g(S)`; `friend-first` resolves `h(1)` the same and is equal.
 #[test]
 fn wp349_out_row_fixtures_exercise_the_field() {
-    use slip_kiln::kiln::ast::names::DeclNameView;
     use common::Side::{A, B};
+    use slip_kiln::kiln::ast::names::DeclNameView;
     use slip_kiln::kiln::ast::{Ast, DeclId};
     fn name(ast: &Ast, d: DeclId) -> &str {
         match ast.names.view(ast.decls.get(d).name()) {
