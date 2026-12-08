@@ -13,6 +13,12 @@
 //!   its view follows the directives it is found through;
 //! - `pair`: the image directive `using namespace ::<to>::<rest>;` is inserted after
 //!   the directive's `;` (an insertion bound to that token, rank 2, design 09 §7).
+//! - `pair_guarded` (WP-343): a `pair` whose image directive is preceded by its
+//!   guard, the empty opening `namespace <to> { namespace <rest> {} }`, in the same
+//!   insertion. Written only for a directive whose semantic context is the
+//!   translation unit (through linkage specifications and `export`), and only when
+//!   no namespace of the nominee's path under `--from` is inline (an empty first
+//!   opening would make a later `inline` opening ill-formed): else `keep`.
 //! - `refuse_visibility`: decline the image at the directive's token, with its
 //!   reached movers as pins. This is never a view in the after-image walk.
 //!
@@ -24,7 +30,7 @@
 use std::collections::HashMap;
 
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
 use slip_kiln::kiln::source::FileId;
@@ -164,13 +170,18 @@ pub(super) fn after_image<L: BasisPartLoader>(
                 DirectiveAfter::Retarget => {
                     targets.get(&d).and_then(|&t| retarget_edit(unit, rule, t, ns_cache))
                 }
-                DirectiveAfter::Pair => {
+                DirectiveAfter::Pair | DirectiveAfter::PairGuarded => {
                     // The target's root must be spelled too: the kept directive keeps
                     // the stayers' view only when its own name does not follow another
                     // directive's image.
-                    targets.get(&d).and_then(|&t| retarget_edit(unit, rule, t, ns_cache)).and_then(
-                        |_| pair_edit(unit, rule, d, target, &decision.subjects, ns_cache),
-                    )
+                    let guard = after == DirectiveAfter::PairGuarded;
+                    targets
+                        .get(&d)
+                        .and_then(|&t| retarget_edit(unit, rule, t, ns_cache))
+                        .filter(|_| !guard || guardable(unit, rule, d, target))
+                        .and_then(|_| {
+                            pair_edit(unit, rule, d, target, &decision.subjects, guard, ns_cache)
+                        })
                 }
                 DirectiveAfter::Keep | DirectiveAfter::RefuseVisibility => None,
             }
@@ -296,16 +307,58 @@ fn retarget_edit(
     Some(UdirEdit::Retarget { file: file?, lo, hi: at, pieces })
 }
 
+/// Whether directive `d` nominating `target` can carry its guard (WP-343): its
+/// semantic context is the translation unit (Kiln's `ctx` links, through linkage
+/// specifications and `export`), and no namespace from `target` up to the `--from`
+/// root is inline (Kiln's first declaration of each).
+fn guardable(unit: &Unit<'_>, rule: &MigrateRule, d: DeclId, target: DeclId) -> bool {
+    let ast = unit.ast();
+    let mut cur = ast.decls.get(d).ctx();
+    let mut at_tu = false;
+    for _ in 0..MAX_CHAIN {
+        let Some(c) = cur else { break };
+        match ast.decls.get(c).kind() {
+            DeclKind::TranslationUnit => {
+                at_tu = true;
+                break;
+            }
+            DeclKind::LinkageSpec | DeclKind::Export => cur = ast.decls.get(c).ctx(),
+            _ => break,
+        }
+    }
+    if !at_tu {
+        return false;
+    }
+    let mut ns = Some(target);
+    for _ in 0..=rule.from.len().max(MAX_CHAIN) {
+        let Some(n) = ns else { return false };
+        let node = ast.decls.get(n);
+        match node.kind() {
+            DeclKind::TranslationUnit => return true,
+            DeclKind::Namespace => {
+                if ast.decls.namespace(ast.first(n)).is_some_and(NamespaceData::is_inline) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        ns = node.ctx();
+    }
+    false
+}
+
 /// The `pair` edit of directive `d` nominating `target`: `using namespace
 /// ::<to>::<rest>;` inserted after its `;`, where `<rest>` is the target's path
-/// under `--from` (Kiln's namespace names). `None` when the `;` is not plain tier-0
-/// text or the path has an unnamed component.
+/// under `--from` (Kiln's namespace names); with `guard`, preceded by the empty
+/// opening `namespace <to> { namespace <rest> {} }` (WP-343). `None` when the `;`
+/// is not plain tier-0 text or the path has an unnamed component.
 fn pair_edit(
     unit: &Unit<'_>,
     rule: &MigrateRule,
     d: DeclId,
     target: DeclId,
     subjects: &[(Digest, String)],
+    guard: bool,
     ns_cache: &mut NsCache<'_>,
 ) -> Option<UdirEdit> {
     let ast = unit.ast();
@@ -317,19 +370,32 @@ fn pair_edit(
     let path = ns_cache.canonical_path(ast, target)?;
     let rest = path.strip_prefix(rule.from.as_slice())?;
     // Literal and identifier pieces alternate (two literals are never adjacent).
+    let comps: Vec<&Vec<u8>> = rule.to.iter().chain(rest).collect();
+    if comps.is_empty() || comps.iter().any(|c| c.is_empty()) {
+        return None;
+    }
     let mut pieces = Vec::new();
     let mut path = Vec::new();
-    for (i, comp) in rule.to.iter().chain(rest).enumerate() {
-        if comp.is_empty() {
-            return None;
+    if guard {
+        // `namespace a { namespace b {} } ` then the directive: the closing braces
+        // and the directive's lead are one literal.
+        for comp in &comps {
+            let lead: &[u8] = if pieces.is_empty() { b"namespace " } else { b" { namespace " };
+            pieces.push(Piece::Literal(lead.to_vec()));
+            pieces.push(Piece::Identifier { text: (*comp).clone(), key: None });
         }
-        path.push(ast.symbols().intern(std::str::from_utf8(comp).ok()?));
-        let lead: &[u8] = if i == 0 { b"using namespace ::" } else { b"::" };
-        pieces.push(Piece::Literal(lead.to_vec()));
-        pieces.push(Piece::Identifier { text: comp.clone(), key: None });
+        let mut close = b" {".to_vec();
+        close.extend(std::iter::repeat_n(b" }".as_slice(), comps.len()).flatten());
+        close.extend_from_slice(b" using namespace ::");
+        pieces.push(Piece::Literal(close));
     }
-    if pieces.is_empty() {
-        return None;
+    for (i, comp) in comps.iter().enumerate() {
+        path.push(ast.symbols().intern(std::str::from_utf8(comp).ok()?));
+        if !(guard && i == 0) {
+            let lead: &[u8] = if i == 0 { b"using namespace ::" } else { b"::" };
+            pieces.push(Piece::Literal(lead.to_vec()));
+        }
+        pieces.push(Piece::Identifier { text: (*comp).clone(), key: None });
     }
     pieces.push(Piece::Literal(b";".to_vec()));
     Some(UdirEdit::Pair {
@@ -384,6 +450,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
                 ("m4.rq.udir.demoted", demoted),
                 ("m4.rq.udir.retarget", count(DirectiveAfter::Retarget)),
                 ("m4.rq.udir.pair", count(DirectiveAfter::Pair)),
+                ("m4.rq.udir.pair_guarded", count(DirectiveAfter::PairGuarded)),
             ];
             return Ok((classifier, out, set, counters));
         }

@@ -1225,6 +1225,11 @@ pub enum DirectiveAfter {
     Pair,
     /// The observer's prior namespace openings are needed to choose the image.
     RefuseVisibility,
+    /// A [`Self::Pair`] whose image directive is preceded by its **guard**, an empty
+    /// opening of the image nominee (`namespace <to> { namespace <rest> {} }`), so the
+    /// image directive names a declared namespace where no observer shows the movers'
+    /// view before it. Only for a directive at translation-unit scope (WP-343).
+    PairGuarded,
 }
 
 impl DirectiveAfter {
@@ -1235,6 +1240,7 @@ impl DirectiveAfter {
             DirectiveAfter::Retarget => 1,
             DirectiveAfter::Pair => 2,
             DirectiveAfter::RefuseVisibility => 3,
+            DirectiveAfter::PairGuarded => 4,
         }
     }
 
@@ -1245,13 +1251,20 @@ impl DirectiveAfter {
             1 => Some(DirectiveAfter::Retarget),
             2 => Some(DirectiveAfter::Pair),
             3 => Some(DirectiveAfter::RefuseVisibility),
+            4 => Some(DirectiveAfter::PairGuarded),
             _ => None,
         }
     }
 
     /// Whether the decision carries the moving units reached by the directive.
     pub const fn needs_subjects(self) -> bool {
-        matches!(self, Self::Pair | Self::RefuseVisibility)
+        matches!(self, Self::Pair | Self::PairGuarded | Self::RefuseVisibility)
+    }
+
+    /// Whether the image keeps the directive and writes its image directive after
+    /// it ([`Self::Pair`], [`Self::PairGuarded`]).
+    pub const fn is_pair(self) -> bool {
+        matches!(self, Self::Pair | Self::PairGuarded)
     }
 
     /// The lower-case name used in counters and reports.
@@ -1261,6 +1274,7 @@ impl DirectiveAfter {
             DirectiveAfter::Retarget => "retarget",
             DirectiveAfter::Pair => "pair",
             DirectiveAfter::RefuseVisibility => "refuse_visibility",
+            DirectiveAfter::PairGuarded => "pair_guarded",
         }
     }
 }

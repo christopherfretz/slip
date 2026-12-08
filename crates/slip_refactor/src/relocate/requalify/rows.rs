@@ -1106,9 +1106,11 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 Ok(t) if t.side() == Side::S && self.udirs.contains_key(&d) => {
                     cx.applied.push(d);
                     match self.udirs[&d] {
-                        DirectiveAfter::Pair => route.push(Event::EnterPair {
-                            home: (unqualified && side != Side::Out).then_some(side),
-                        }),
+                        DirectiveAfter::Pair | DirectiveAfter::PairGuarded => {
+                            route.push(Event::EnterPair {
+                                home: (unqualified && side != Side::Out).then_some(side),
+                            })
+                        }
                         DirectiveAfter::Retarget => {
                             // C4 mirrored: a directive placed `S` whose image nominates
                             // `M` makes its names appear in another namespace.

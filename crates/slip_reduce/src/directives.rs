@@ -20,11 +20,22 @@
 //!   witness the old view if it stays. A directive that
 //!   reaches nothing is retargeted under the same rules: kept, it could name a
 //!   namespace the image no longer declares.
-//! - `pair` when some reached unit moves and a stayer is reached or has a view
-//!   before it, with the movers' view in every observer, and the directive is not
-//!   at block scope (a pair there adds a statement to the function body, which
-//!   verify reads as a changed body: `keep`, per-use). Its subjects are the
-//!   moving units reached through it (the image directive serves them).
+//! - `pair` when a stayer is reached or has a view before it, with the movers'
+//!   view in every observer, and the directive is not at block scope (a pair there
+//!   adds a statement to the function body, which verify reads as a changed body:
+//!   `keep`, per-use). The movers' view before it is a movers' part of the
+//!   nominee, so it is paired whether or not a reached unit moves (WP-343): kept
+//!   alone, the directive would name only the stayers' part, which verify reports
+//!   as a dropped nomination (`spec/verify.md` §8). Its subjects are the moving
+//!   units reached through it (the image directive serves them), else the movers
+//!   of the observers' before-samples.
+//! - `pair_guarded` (WP-343) where `pair`'s view is missing: a directive at
+//!   translation-unit scope in every observer, not at block scope, with a stayers'
+//!   part as for `pair` and a movers' part (a reached mover, or a mover declared in
+//!   the nominee or below it, corpus-wide). The image directive is preceded by an
+//!   empty opening of its nominee (the guard), which declares the movers' view
+//!   there. Its subjects are as for `pair`, else the least eight movers declared in
+//!   the nominee or below it.
 //! - `refuse_visibility` for a namespace-scope directive that reaches movers only
 //!   and lacks independent evidence of a prior stayer view, when a pair would rely
 //!   on a corpus-wide nested stayer or the observer reaches a nested mover but has
@@ -32,8 +43,9 @@
 //!   a truncated sample without a stayer cannot establish the old view.
 //!   The reached moving keys are the refusal pins.
 //! - A reached or sampled key the fold does not know counts as a stayer.
-//! - `keep` otherwise, and whenever observers disagree on the nominated namespace, or
-//!   the destination already holds entities (a resident could be found through the
+//! - `keep` otherwise (no movers' view outside translation-unit scope, or no
+//!   stayers' part and no view to retarget into), and whenever observers disagree
+//!   on the nominated namespace, or the destination already holds entities (a resident could be found through the
 //!   image directive: a reach limit, `SF-1` of the WP-245 review).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,7 +72,12 @@ struct Seen {
     has_more_before_nested: bool,
     before_nested_unkeyed: bool,
     block: bool,
+    tu_scope: bool,
 }
+
+/// The most units a pair that reaches no mover names as its subjects from the
+/// nominee's movers (WP-343): any one of them still moving keeps the pair.
+const PAIR_SUBJECTS_CAP: usize = 8;
 
 /// Fold rule `u1-directives` (WP-305). Adds nothing to the stay set.
 #[derive(Clone, Debug, Default)]
@@ -73,6 +90,9 @@ pub struct U1Directives {
     /// The namespaces of internal-linkage units, keyed by their scoped keys
     /// (`local_unit_key`) and made with `stayer_paths`.
     local_paths: Option<BTreeMap<Digest, Vec<Vec<u8>>>>,
+    /// The moving units by the namespace path they are declared in (WP-343), made
+    /// with `stayer_paths`.
+    mover_paths: Option<BTreeMap<Vec<Vec<u8>>, BTreeSet<Digest>>>,
 }
 
 impl U1Directives {
@@ -88,9 +108,12 @@ pub type NsStays<'a> = dyn Fn(&[Vec<u8>]) -> (bool, bool) + 'a;
 
 /// The decision for one directive from its observers' records under `stays`
 /// (module docs). `residents`: the destination already holds entities.
+/// `movers_below`: some unit declared in the nominated namespace, or in one nested
+/// in it, moves (corpus-wide, the converged stay set).
 pub fn decide(
     seen: &[SeenDirective<'_>],
     residents: bool,
+    movers_below: bool,
     stays: &dyn Fn(&Digest) -> bool,
     ns_stays: &NsStays<'_>,
 ) -> DirectiveAfter {
@@ -137,16 +160,31 @@ pub fn decide(
     {
         return DirectiveAfter::RefuseVisibility;
     }
+    // WP-343: the stayers' part of the nominee is evidenced (the old directive keeps
+    // naming it) and so is a movers' part: the image must name both parts, or the
+    // post-image names less than the pre-image's directive did (`spec/verify.md`
+    // §8, "a nomination the pre-image had and the post-image dropped is a finding
+    // whether or not a parsed lookup needs it").
+    let stayers_part = stayer_seen || nested_stayer_seen || nested;
     if !view {
-        return DirectiveAfter::Keep;
+        // No observer-wide evidence that the movers' view precedes the directive:
+        // at translation-unit scope its guard declares it; elsewhere keep.
+        let tu_scope = seen.iter().all(|s| s.tu_scope);
+        return if !block && tu_scope && stayers_part && (moves || movers_below) {
+            DirectiveAfter::PairGuarded
+        } else {
+            DirectiveAfter::Keep
+        };
     }
-    match (moves, stayer_seen || nested_stayer_seen || nested) {
+    match (moves, stayers_part) {
         // A pair adds a statement to a block, which verify reads as a changed body.
-        (true, true) if block => DirectiveAfter::Keep,
-        (true, true) => DirectiveAfter::Pair,
+        (_, true) if block => DirectiveAfter::Keep,
+        // Some unit reached through it moves, or none does but the movers' view is
+        // declared before it (`view`: a moving member precedes it in every
+        // observer), so the nominee has a part on each side (WP-343).
+        (_, true) => DirectiveAfter::Pair,
         // Movers only, or reaches nothing and the image lacks the stayers' view.
         (_, false) => DirectiveAfter::Retarget,
-        (false, true) => DirectiveAfter::Keep,
     }
 }
 
@@ -165,6 +203,8 @@ pub struct SeenDirective<'a> {
     pub before_nested_unkeyed: bool,
     /// The directive is at block scope.
     pub block: bool,
+    /// The directive is at translation-unit scope (its guard can be written there).
+    pub tu_scope: bool,
     /// This observer reaches a moving unit below the nominee, with no direct
     /// prior member in its record. This does not prove a prior opening.
     pub nested_mover_without_prior_member: bool,
@@ -183,6 +223,7 @@ impl FoldRule for U1Directives {
         self.seen.clear();
         self.stayer_paths = None;
         self.local_paths = None;
+        self.mover_paths = None;
     }
 
     fn ingest(
@@ -209,6 +250,7 @@ impl FoldRule for U1Directives {
                 has_more_before_nested: e.has_more_before_nested,
                 before_nested_unkeyed: e.before_nested_unkeyed,
                 block: matches!(e.scope, DirectiveScope::Block { .. }),
+                tu_scope: matches!(&e.scope, DirectiveScope::Namespace(p) if p.is_empty()),
             });
         }
         Ok(())
@@ -244,6 +286,28 @@ impl FoldRule for U1Directives {
                 .map(|(_, e)| e.namespace_path.clone())
                 .collect()
         });
+        let movers = self.mover_paths.get_or_insert_with(|| {
+            let local = ctx.local_entities.iter().map(|((k, f), e)| (local_unit_key(k, f), e));
+            let mut out: BTreeMap<Vec<Vec<u8>>, BTreeSet<Digest>> = BTreeMap::new();
+            for (k, e) in ctx.entities.iter().map(|(k, e)| (*k, e)).chain(local) {
+                if !ctx.stay_set.contains_key(&k) && !e.ever_dependency {
+                    out.entry(e.namespace_path.clone()).or_default().insert(k);
+                }
+            }
+            out
+        });
+        // The moving units declared in `ns` or below it, least keys first, at most
+        // `cap` of them.
+        let movers_below = |ns: &[Vec<u8>], cap: usize| -> Vec<Digest> {
+            let mut out: BTreeSet<Digest> = BTreeSet::new();
+            for (_, keys) in movers.range(ns.to_vec()..).take_while(|(p, _)| p.starts_with(ns)) {
+                out.extend(keys.iter().copied());
+                while out.len() > cap {
+                    out.pop_last();
+                }
+            }
+            out.into_iter().collect()
+        };
         let ns_stays = |ns: &[Vec<u8>]| {
             let below = paths.range(ns.to_vec()..).take_while(|p| p.starts_with(ns));
             let mut direct = false;
@@ -272,6 +336,7 @@ impl FoldRule for U1Directives {
                     has_more_before_nested: s.has_more_before_nested,
                     before_nested_unkeyed: s.before_nested_unkeyed,
                     block: s.block,
+                    tu_scope: s.tu_scope,
                     nested_mover_without_prior_member: s.before_sample.is_empty()
                         && !s.before_unkeyed
                         && s.reached.iter().any(|key| {
@@ -288,21 +353,45 @@ impl FoldRule for U1Directives {
                         }),
                 })
                 .collect();
-            let after = decide(&views, residents, &stays, &ns_stays);
+            let below = views.first().map(|v| movers_below(v.nominated, PAIR_SUBJECTS_CAP));
+            let has_movers_below = below.as_ref().is_some_and(|b| !b.is_empty());
+            let after = decide(&views, residents, has_movers_below, &stays, &ns_stays);
             if after == DirectiveAfter::Keep {
                 continue;
             }
-            // Both a pair and a refusal name the moving units reached through it.
+            // Both a pair and a refusal name the moving units reached through it. A
+            // pair that reaches none names the movers declared before it in the
+            // observers' samples, else the least movers declared in its nominee
+            // (WP-343): the image directive serves the movers' part as a whole.
             let subjects: Vec<(Digest, String)> = if after.needs_subjects() {
-                let movers: BTreeSet<&Digest> =
-                    seen.iter().flat_map(|s| &s.reached).filter(|k| !stays(k)).collect();
+                let reached: BTreeSet<Digest> =
+                    seen.iter().flat_map(|s| &s.reached).filter(|k| !stays(k)).copied().collect();
+                let movers = if !reached.is_empty() || !after.is_pair() {
+                    reached
+                } else {
+                    let sampled: BTreeSet<Digest> = seen
+                        .iter()
+                        .flat_map(|s| s.before_sample.iter().chain(&s.before_nested_sample))
+                        .filter(|k| !stays(k))
+                        .copied()
+                        .collect();
+                    if sampled.is_empty() {
+                        below.unwrap_or_default().into_iter().collect()
+                    } else {
+                        sampled
+                    }
+                };
                 movers
                     .into_iter()
-                    .map(|k| (*k, ctx.entities.get(k).map_or_else(String::new, |e| e.name.clone())))
+                    .map(|k| (k, ctx.entities.get(&k).map_or_else(String::new, |e| e.name.clone())))
                     .collect()
             } else {
                 Vec::new()
             };
+            if after.needs_subjects() && subjects.is_empty() {
+                // A pair with no mover to serve writes nothing: keep.
+                continue;
+            }
             entries.push(DirectiveDecision { file_offset, after, subjects });
         }
         if entries.is_empty() {
@@ -339,6 +428,7 @@ mod tests {
             has_more_before_nested: false,
             before_nested_unkeyed: false,
             block: false,
+            tu_scope: false,
             nested_mover_without_prior_member: false,
         }
     }
@@ -355,16 +445,16 @@ mod tests {
         let missing = seen(&legacy, &movers, &movers);
         let mut known = missing;
         known.before_nested_sample = &prior_stayers;
-        assert_eq!(decide(&[known], false, &stays, &nested), Pair);
-        assert_eq!(decide(&[known, missing], false, &stays, &nested), RefuseVisibility);
+        assert_eq!(decide(&[known], false, false, &stays, &nested), Pair);
+        assert_eq!(decide(&[known, missing], false, false, &stays, &nested), RefuseVisibility);
 
         let mut truncated = seen(&legacy, &movers, &[]);
         let first_eight = [k(1), k(2), k(3), k(4), k(5), k(6), k(7), k(8)];
         truncated.before_nested_sample = &first_eight;
         truncated.has_more_before_nested = true;
-        assert_eq!(decide(&[truncated], false, &stays, &nested), RefuseVisibility);
+        assert_eq!(decide(&[truncated], false, false, &stays, &nested), RefuseVisibility);
         truncated.before_nested_unkeyed = true;
-        assert_eq!(decide(&[truncated], false, &stays, &nested), Keep);
+        assert_eq!(decide(&[truncated], false, false, &stays, &nested), Keep);
     }
 
     /// The decision table of the module docs, one row per arm (WP-305 scope 2).
@@ -378,14 +468,17 @@ mod tests {
         let (mv, st) = ([k(1)], [k(9)]);
         let both = [k(1), k(9)];
         let none: [Digest; 0] = [];
-        // Every reached unit moves: retarget; one stays: pair; all stay: keep.
-        assert_eq!(decide(&[seen(&legacy, &mv, &mv)], false, &stays, &none_below), Retarget);
-        assert_eq!(decide(&[seen(&legacy, &both, &both)], false, &stays, &none_below), Pair);
-        assert_eq!(decide(&[seen(&legacy, &st, &both)], false, &stays, &none_below), Keep);
+        // Every reached unit moves: retarget; one stays: pair. All stay, while a mover
+        // is declared before it: still pair, the nominee has a part on each side
+        // (WP-343).
+        assert_eq!(decide(&[seen(&legacy, &mv, &mv)], false, false, &stays, &none_below), Retarget);
+        assert_eq!(decide(&[seen(&legacy, &both, &both)], false, false, &stays, &none_below), Pair);
+        assert_eq!(decide(&[seen(&legacy, &st, &both)], false, false, &stays, &none_below), Pair);
         // The union over observers: one sees the mover, one the stayer.
         assert_eq!(
             decide(
                 &[seen(&legacy, &mv, &both), seen(&legacy, &st, &both)],
+                false,
                 false,
                 &stays,
                 &none_below
@@ -395,15 +488,16 @@ mod tests {
         // An unkeyed reach or an unkeyed member before it rules out retarget.
         let mut s = seen(&legacy, &mv, &mv);
         s.reached_unkeyed = true;
-        assert_eq!(decide(&[s], false, &stays, &none_below), Pair);
+        assert_eq!(decide(&[s], false, false, &stays, &none_below), Pair);
         let mut s = seen(&legacy, &mv, &mv);
         s.before_unkeyed = true;
-        assert_eq!(decide(&[s], false, &stays, &none_below), Pair);
+        assert_eq!(decide(&[s], false, false, &stays, &none_below), Pair);
         // No mover declared before it in some observer: the image lacks the view.
-        assert_eq!(decide(&[seen(&legacy, &mv, &st)], false, &stays, &none_below), Keep);
+        assert_eq!(decide(&[seen(&legacy, &mv, &st)], false, false, &stays, &none_below), Keep);
         assert_eq!(
             decide(
                 &[seen(&legacy, &mv, &mv), seen(&legacy, &mv, &none)],
+                false,
                 false,
                 &stays,
                 &none_below
@@ -411,42 +505,92 @@ mod tests {
             Keep
         );
         // Residents in the destination, or observers naming different namespaces: keep.
-        assert_eq!(decide(&[seen(&legacy, &mv, &mv)], true, &stays, &none_below), Keep);
+        assert_eq!(decide(&[seen(&legacy, &mv, &mv)], true, false, &stays, &none_below), Keep);
         assert_eq!(
-            decide(&[seen(&legacy, &mv, &mv), seen(&other, &mv, &mv)], false, &stays, &none_below),
+            decide(
+                &[seen(&legacy, &mv, &mv), seen(&other, &mv, &mv)],
+                false,
+                false,
+                &stays,
+                &none_below
+            ),
             Keep
         );
         // A stayer's view before it (in the sample) rules out retarget: pair.
-        assert_eq!(decide(&[seen(&legacy, &mv, &both)], false, &stays, &none_below), Pair);
+        assert_eq!(decide(&[seen(&legacy, &mv, &both)], false, false, &stays, &none_below), Pair);
         // Past the sample (`has_more_before`): a stayer declared in the namespace
         // rules it out; none does: retarget.
         let mut s = seen(&legacy, &mv, &mv);
         s.has_more_before = true;
-        assert_eq!(decide(&[s], false, &stays, &|_| (true, false)), Pair);
-        assert_eq!(decide(&[s], false, &stays, &none_below), Retarget);
+        assert_eq!(decide(&[s], false, false, &stays, &|_| (true, false)), Pair);
+        assert_eq!(decide(&[s], false, false, &stays, &none_below), Retarget);
         // A corpus-wide nested stayer cannot prove this observer can see the opening.
         let nested = |_: &[Vec<u8>]| (false, true);
-        assert_eq!(decide(&[seen(&legacy, &mv, &mv)], false, &stays, &nested), RefuseVisibility);
-        assert_eq!(decide(&[seen(&legacy, &mv, &both)], false, &stays, &nested), Pair);
+        assert_eq!(
+            decide(&[seen(&legacy, &mv, &mv)], false, false, &stays, &nested),
+            RefuseVisibility
+        );
+        assert_eq!(decide(&[seen(&legacy, &mv, &both)], false, false, &stays, &nested), Pair);
         // Reach alone cannot prove that the parent opening precedes this directive.
         let mut s = seen(&legacy, &mv, &none);
         s.nested_mover_without_prior_member = true;
-        assert_eq!(decide(&[s], false, &stays, &none_below), RefuseVisibility);
-        // Reaches nothing: retarget when the sample shows movers only, else keep.
-        assert_eq!(decide(&[seen(&legacy, &none, &mv)], false, &stays, &none_below), Retarget);
-        assert_eq!(decide(&[seen(&legacy, &none, &both)], false, &stays, &none_below), Keep);
+        assert_eq!(decide(&[s], false, false, &stays, &none_below), RefuseVisibility);
+        // Reaches nothing: retarget when the sample shows movers only, else pair: the
+        // stayers' part and the movers' are both declared before it (WP-343).
+        assert_eq!(
+            decide(&[seen(&legacy, &none, &mv)], false, false, &stays, &none_below),
+            Retarget
+        );
+        assert_eq!(decide(&[seen(&legacy, &none, &both)], false, false, &stays, &none_below), Pair);
         let mut s = seen(&legacy, &none, &mv);
         s.has_more_before = true;
-        assert_eq!(decide(&[s], false, &stays, &|_| (true, false)), Keep);
+        assert_eq!(decide(&[s], false, false, &stays, &|_| (true, false)), Pair);
         // At block scope a pair would add a statement to the body: keep (migrate_run's
         // five-outcome fixture, `ok_tu.cpp`); a retarget only rewrites it.
         let mut s = seen(&legacy, &both, &both);
         s.block = true;
-        assert_eq!(decide(&[s], false, &stays, &none_below), Keep);
+        assert_eq!(decide(&[s], false, false, &stays, &none_below), Keep);
         let mut s = seen(&legacy, &mv, &mv);
         s.block = true;
-        assert_eq!(decide(&[s], false, &stays, &none_below), Retarget);
+        assert_eq!(decide(&[s], false, false, &stays, &none_below), Retarget);
         // No observer: keep.
-        assert_eq!(decide(&[], false, &stays, &none_below), Keep);
+        assert_eq!(decide(&[], false, false, &stays, &none_below), Keep);
+    }
+
+    /// WP-343: a directive at translation-unit scope whose nominee has a stayers'
+    /// part and a movers' part is paired even where no observer shows the movers'
+    /// view before it: its guard declares that view. Elsewhere it is kept.
+    #[test]
+    fn wp343_pair_guarded_without_the_movers_view() {
+        use DirectiveAfter::{Keep, PairGuarded};
+        let legacy = vec![b"legacy".to_vec()];
+        let stays = |x: &Digest| *x == k(9);
+        let none_below = |_: &[Vec<u8>]| (false, false);
+        let (mv, st) = ([k(1)], [k(9)]);
+        let none: [Digest; 0] = [];
+        let tu = |reached, before| {
+            let mut s = seen(&legacy, reached, before);
+            s.tu_scope = true;
+            s
+        };
+        // Reaches a mover; only stayers declared before it (a sample of the first
+        // eight members that holds no mover): guarded pair.
+        assert_eq!(decide(&[tu(&mv, &st)], false, false, &stays, &none_below), PairGuarded);
+        // Reaches only stayers, or nothing: guarded pair iff the nominee has a mover.
+        assert_eq!(decide(&[tu(&st, &st)], false, true, &stays, &none_below), PairGuarded);
+        assert_eq!(decide(&[tu(&none, &st)], false, true, &stays, &none_below), PairGuarded);
+        assert_eq!(decide(&[tu(&st, &st)], false, false, &stays, &none_below), Keep);
+        // No stayers' part: nothing to keep naming, and no guard for a retarget.
+        assert_eq!(decide(&[tu(&mv, &none)], false, true, &stays, &none_below), Keep);
+        // An observer that sees it inside a namespace, or at block scope: keep.
+        assert_eq!(
+            decide(&[tu(&mv, &st), seen(&legacy, &mv, &st)], false, true, &stays, &none_below),
+            Keep
+        );
+        let mut s = tu(&mv, &st);
+        s.block = true;
+        assert_eq!(decide(&[s], false, true, &stays, &none_below), Keep);
+        // Residents in the destination: keep.
+        assert_eq!(decide(&[tu(&mv, &st)], true, true, &stays, &none_below), Keep);
     }
 }
