@@ -1775,9 +1775,11 @@ fn s8_4_written_changes_nothing_the_digest_reads() {
     }
     // WP-3919 interns 30 types for written references on redeclarations.
     // Alias, DefaultArg and Satisfaction keys (WP-4479, WP-4481, WP-4483)
-    // add to the types interned when substitution keys are recorded.
+    // add to the types interned when substitution keys are recorded. Kiln
+    // WP-4824 (WP-352) keeps non-type argument expressions in alias and
+    // NTTP-type key roots, which interns more of them (1067 before).
     assert_eq!(refs.1.checked_sub(off.1), Some(30), "type arena delta for written references");
-    assert_eq!(keys.1.checked_sub(refs.1), Some(1067), "type arena delta for substitution keys");
+    assert_eq!(keys.1.checked_sub(refs.1), Some(1654), "type arena delta for substitution keys");
     assert_eq!(on.1, keys.1, "declaration extents do not intern types");
     let _ = std::fs::remove_dir_all(&dir);
 }

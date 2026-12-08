@@ -909,6 +909,7 @@ fn synthetic_shard_with(
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        by_outcome: None,
     };
     if status == Status::Ok {
         shard.validate().expect("synthetic ok shard must be valid");

@@ -11,6 +11,7 @@ observer unverifiable 0
 observer never_parsed 0
 observer failed 0
 mismatch indeterminate_only 0
+mismatch verified_by_outcome 0
 findings 0 total, 0 listed, 0 group(s)
 exemption kept 1005000000000000 observers 1
 exemption kept 1006000000000000 observers 0

@@ -647,6 +647,7 @@ fn new_shard(
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        by_outcome: None,
     }
 }
 

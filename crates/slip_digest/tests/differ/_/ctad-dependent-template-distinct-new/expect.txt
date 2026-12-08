@@ -1,3 +1,4 @@
 # WP-218 fix round 3 (ledger row 81); live in WP-233 after Kiln WP-3880 (pin 7445c40de).
-added template <class> decltype(...) new_fn(type-parameter-0-0)
-removed template <class> decltype(...) new_fn(type-parameter-0-0)
+# Kiln WP-4804 (WP-352) prints the `new` expression in the label; it was `...`.
+added template <class> decltype(new K(t)) new_fn(type-parameter-0-0)
+removed template <class> decltype(new A(t)) new_fn(type-parameter-0-0)

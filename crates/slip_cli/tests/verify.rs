@@ -3325,15 +3325,13 @@ fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
     assert!(!refused, "<ranges> refused by row 80: {}", out.stdout);
     // WP-341 masking audit: in libc++, the satisfactions of
     // `__weakly_equality_comparable_with<unsigned long, [const] std::byte *>`
-    // keep `substitution/unaccounted` behind `substitution/row-unresolved`,
-    // and `ranges::borrowed_subrange_t` keeps `spelling/arg` behind
-    // `spelling/decltype`. No finding names them, so the shards' counters
-    // pin them.
-    let want: BTreeMap<String, u64> = [
-        ("unaccounted.spelling.arg".to_owned(), 1),
-        ("unaccounted.substitution.unaccounted".to_owned(), 2),
-    ]
-    .into();
+    // keep `substitution/unaccounted` behind `substitution/row-unresolved`.
+    // No finding names them, so the shards' counters pin them. Kiln WP-4824
+    // (WP-352) keeps the non-type argument of `ranges::borrowed_subrange_t`
+    // as written, so the `spelling/arg` it kept behind `spelling/decltype`
+    // is gone: its hidden count is 0 (was 1), and no counter lists it.
+    let want: BTreeMap<String, u64> =
+        [("unaccounted.substitution.unaccounted".to_owned(), 2)].into();
     assert_eq!(hidden, [want.clone(), want], "{}", out.stdout);
 }
 

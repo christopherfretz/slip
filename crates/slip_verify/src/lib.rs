@@ -28,6 +28,7 @@
 pub mod compare;
 pub mod conclude;
 pub mod guards;
+pub mod outcome;
 pub mod ownership;
 pub mod run;
 pub mod spelling;

@@ -169,6 +169,11 @@ pub struct Shard {
     /// worker in the same publish as `facts`; only with `facts` (phase `map`). Absent
     /// when the worker could not read its image: such a shard is never reused.
     pub made_by: Option<MadeBy>,
+    /// Section 49: the observer is `verified-by-outcome`, and what was
+    /// waived (`spec/verify.md` §4 step 5, §7.1; WP-342); only for phase
+    /// `Verify`, status `Ok` and a `Mismatch` verdict whose `total` is its
+    /// `keys`.
+    pub by_outcome: Option<crate::verdict::ByOutcome>,
 }
 
 /// Section 65 (`made_by`) of a map shard: the producer's half of the round-0 reuse key

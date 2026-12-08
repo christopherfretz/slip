@@ -122,6 +122,10 @@ pub enum UnitOutcome {
     Broken,
     Frozen,
     Verified,
+    /// Verify's second tier (`spec/verify.md` §4 step 5, WP-342): every finding
+    /// waived by R1 to R5, clang accepted. Counted apart from `Verified`, never
+    /// summed with it.
+    VerifiedByOutcome,
     Refused,
     VerifyRejected,
     ClangRejected,
@@ -136,6 +140,7 @@ impl UnitOutcome {
             UnitOutcome::Broken => "broken",
             UnitOutcome::Frozen => "frozen",
             UnitOutcome::Verified => "verified",
+            UnitOutcome::VerifiedByOutcome => "verified_by_outcome",
             UnitOutcome::Refused => "refused",
             UnitOutcome::VerifyRejected => "verify_rejected",
             UnitOutcome::ClangRejected => "clang_rejected",
@@ -153,6 +158,7 @@ pub struct OutcomeTotals {
     pub broken: u64,
     pub frozen: u64,
     pub verified: u64,
+    pub verified_by_outcome: u64,
     pub refused: u64,
     pub verify_rejected: u64,
     pub clang_rejected: u64,
@@ -161,12 +167,13 @@ pub struct OutcomeTotals {
 }
 
 impl OutcomeTotals {
-    /// Sum of the nine outcome buckets. Always equals `total` when tallied by [`tally_outcomes`].
+    /// Sum of the ten outcome buckets. Always equals `total` when tallied by [`tally_outcomes`].
     pub const fn sum(&self) -> u64 {
         self.wrong
             + self.broken
             + self.frozen
             + self.verified
+            + self.verified_by_outcome
             + self.refused
             + self.verify_rejected
             + self.clang_rejected
@@ -195,8 +202,18 @@ pub enum ClangVerdict {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VerifyVerdict {
     Accepted,
-    Rejected { cause: String },
-    Indeterminate { cause: String },
+    /// The report lists the observer as `verified_by_outcome` (`spec/verify.md`
+    /// §4 step 5): a `mismatch` whose findings the tier waives. `cause` is what
+    /// the unit would carry as `Indeterminate`, where the tier does not apply.
+    AcceptedByOutcome {
+        cause: String,
+    },
+    Rejected {
+        cause: String,
+    },
+    Indeterminate {
+        cause: String,
+    },
 }
 
 /// Inputs to the pure per-TU classifier [`classify_unit`].
@@ -212,13 +229,24 @@ pub struct UnitEvidence<'a> {
     pub verify: Option<&'a VerifyVerdict>,
 }
 
-/// Classifies one selected TU into **exactly one** of the nine mutually
+/// Classifies one selected TU into **exactly one** of the ten mutually
 /// exclusive outcomes (`spec/harness.md` §6.6).
 pub fn classify_unit(ev: &UnitEvidence<'_>) -> (UnitOutcome, Option<String>) {
-    if let (Some(ClangVerdict::Rejected { detail }), Some(VerifyVerdict::Accepted)) =
-        (ev.clang, ev.verify)
-    {
-        return (UnitOutcome::Wrong, Some(clang_detail(detail)));
+    // `wrong` is counted over both tiers; a wrong in the outcome tier says so.
+    match (ev.clang, ev.verify) {
+        (Some(ClangVerdict::Rejected { detail }), Some(VerifyVerdict::Accepted)) => {
+            return (UnitOutcome::Wrong, Some(clang_detail(detail)));
+        }
+        (
+            Some(ClangVerdict::Rejected { detail }),
+            Some(VerifyVerdict::AcceptedByOutcome { .. }),
+        ) => {
+            return (
+                UnitOutcome::Wrong,
+                Some(format!("{WRONG_BY_OUTCOME}{}", clang_detail(detail))),
+            );
+        }
+        _ => {}
     }
     let needs_judges = needs_judges(ev.edited, ev.round0_status);
     if ev.final_map_failed || ev.frozen || ev.round0_status != "ok" {
@@ -241,7 +269,13 @@ pub fn classify_unit(ev: &UnitEvidence<'_>) -> (UnitOutcome, Option<String>) {
             let cause = match (ev.clang, ev.verify) {
                 (_, None) => Some("verify_report"),
                 (None, _) => Some("clang_report"),
-                (_, Some(VerifyVerdict::Indeterminate { cause })) => Some(cause.as_str()),
+                (
+                    _,
+                    Some(
+                        VerifyVerdict::Indeterminate { cause }
+                        | VerifyVerdict::AcceptedByOutcome { cause },
+                    ),
+                ) => Some(cause.as_str()),
                 _ => None,
             };
             if let Some(cause) = cause {
@@ -267,6 +301,9 @@ pub fn classify_unit(ev: &UnitEvidence<'_>) -> (UnitOutcome, Option<String>) {
         (Some(ClangVerdict::Accepted), Some(VerifyVerdict::Accepted)) => {
             (UnitOutcome::Verified, None)
         }
+        (Some(ClangVerdict::Accepted), Some(VerifyVerdict::AcceptedByOutcome { .. })) => {
+            (UnitOutcome::VerifiedByOutcome, None)
+        }
         (None, _) => (UnitOutcome::Indeterminate, Some("clang_report".to_owned())),
         (Some(_), _) if !ev.refusal_reasons.is_empty() => {
             (UnitOutcome::Refused, ev.refusal_reasons.first().cloned())
@@ -282,6 +319,19 @@ pub fn classify_unit(ev: &UnitEvidence<'_>) -> (UnitOutcome, Option<String>) {
         }
     }
 }
+
+/// How many `wrong` units verify accepted only by outcome: a part of
+/// `wrong`, reported beside it (WP-342).
+pub fn wrong_by_outcome(units: &[UnitResult]) -> u64 {
+    units
+        .iter()
+        .filter(|u| u.outcome == UnitOutcome::Wrong)
+        .filter(|u| u.cause.as_deref().is_some_and(|c| c.starts_with(WRONG_BY_OUTCOME)))
+        .count() as u64
+}
+
+/// The cause prefix of a `wrong` unit that verify accepted only by outcome.
+pub const WRONG_BY_OUTCOME: &str = "verified_by_outcome:";
 
 fn needs_judges(edited: bool, round0_status: &str) -> bool {
     edited || round0_status != "ok"
@@ -309,6 +359,7 @@ pub fn tally_outcomes(units: &[UnitResult]) -> Result<OutcomeTotals, String> {
             UnitOutcome::Broken => totals.broken += 1,
             UnitOutcome::Frozen => totals.frozen += 1,
             UnitOutcome::Verified => totals.verified += 1,
+            UnitOutcome::VerifiedByOutcome => totals.verified_by_outcome += 1,
             UnitOutcome::Refused => totals.refused += 1,
             UnitOutcome::VerifyRejected => totals.verify_rejected += 1,
             UnitOutcome::ClangRejected => totals.clang_rejected += 1,
@@ -1024,6 +1075,9 @@ fn execute_run(
     // says "wrong 0 of <judged> judged"): clang returned a verdict and verify accepted
     // or rejected. A verify-indeterminate unit is not judged.
     let mut judged = 0u64;
+    // Units clang judged and verify accepted only by outcome (WP-342): counted
+    // apart from `judged`, never summed with it; `wrong` is over both.
+    let mut judged_by_outcome = 0u64;
     let mut clang_failed = 0u64;
     let sound_plan = matches!(summary.plan_state.as_str(), "complete" | "partial");
     for u in &summary.units {
@@ -1042,6 +1096,10 @@ fn execute_run(
             && matches!(ev.verify, Some(VerifyVerdict::Accepted | VerifyVerdict::Rejected { .. }))
         {
             judged += 1;
+        }
+        if ev.clang.is_some() && matches!(ev.verify, Some(VerifyVerdict::AcceptedByOutcome { .. }))
+        {
+            judged_by_outcome += 1;
         }
         let (outcome, cause) = classify_unit(&ev);
         if matches!(ev.clang, Some(ClangVerdict::Rejected { .. })) {
@@ -1078,8 +1136,12 @@ fn execute_run(
     }
     for u in unit_results.iter().filter(|u| u.outcome == UnitOutcome::Wrong).take(20) {
         let detail = u.cause.as_deref().unwrap_or("clang rejected");
-        say(out, &format!("  WRONG {}: {detail}", u.main));
+        match detail.strip_prefix(WRONG_BY_OUTCOME) {
+            Some(d) => say(out, &format!("  WRONG (verified-by-outcome) {}: {d}", u.main)),
+            None => say(out, &format!("  WRONG {}: {detail}", u.main)),
+        }
     }
+    let wrong_by_outcome = wrong_by_outcome(&unit_results);
     say(out, &format!("BROKEN: {} unit(s)", totals.broken));
     for u in unit_results.iter().filter(|u| u.outcome == UnitOutcome::Broken).take(20) {
         let detail = u.cause.as_deref().unwrap_or("");
@@ -1088,13 +1150,15 @@ fn execute_run(
     say(
         out,
         &format!(
-            "outcomes (total={}): wrong={} broken={} frozen={} verified={} refused={} verify_rejected={} \
-             clang_rejected={} unchanged={} indeterminate={} clang_failed={clang_failed}",
+            "outcomes (total={}): wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
+             refused={} verify_rejected={} clang_rejected={} unchanged={} indeterminate={} \
+             clang_failed={clang_failed} wrong_by_outcome={wrong_by_outcome}",
             totals.total,
             totals.wrong,
             totals.broken,
             totals.frozen,
             totals.verified,
+            totals.verified_by_outcome,
             totals.refused,
             totals.verify_rejected,
             totals.clang_rejected,
@@ -1151,6 +1215,7 @@ fn execute_run(
         ),
         ("rounds", relative_json(&summary.rounds_raw, &prefixes)),
         ("totals", totals_json(&totals)),
+        ("wrong_by_outcome", u64_val(wrong_by_outcome)),
         (
             "excluded_entries",
             obj(excluded_entries.into_iter().map(|(cause, n)| (cause, u64_val(n))).collect()),
@@ -1238,6 +1303,8 @@ fn execute_run(
         ("blocked_by_fold", u64_val(if fold_failed { totals.total } else { 0 })),
         ("totals", totals_json(&totals)),
         ("judged", u64_val(judged)),
+        ("judged_by_outcome", u64_val(judged_by_outcome)),
+        ("wrong_by_outcome", u64_val(wrong_by_outcome)),
         ("top_causes", top_causes_json(&top_causes)),
         ("wall_ns", u64_val(total_wall_ns)),
         ("peak_rss", u64_val(rss.max)),
@@ -1683,6 +1750,7 @@ fn parse_report_outcomes(
     {
         return None;
     }
+    let by_outcome = parse_by_outcome(report, counts, &verdicts)?;
 
     if let Some(agreement) = get_field(report, "agreement") {
         if !matches!(agreement, Value::Object(_)) {
@@ -1715,8 +1783,44 @@ fn parse_report_outcomes(
         for observer in accepting_ids {
             verdicts.entry(observer.to_owned()).or_insert(VerifyVerdict::Accepted);
         }
+        // The outcome tier (WP-342) accepts a `mismatch` the report lists in
+        // `verified_by_outcome`, unless the agreement check rejected it.
+        for observer in by_outcome {
+            let verdict = verdicts.get_mut(observer)?;
+            if let VerifyVerdict::Indeterminate { cause } = verdict {
+                *verdict = VerifyVerdict::AcceptedByOutcome { cause: std::mem::take(cause) };
+            }
+        }
     }
     Some(verdicts)
+}
+
+/// The observers of the report's `verified_by_outcome` member (`spec/verify.md`
+/// §7.1, WP-342), each a `mismatch` of indeterminate findings only, once, and
+/// as many as `observers.verified_by_outcome`. An absent member and count
+/// (a report written before the tier) is an empty tier.
+fn parse_by_outcome<'a>(
+    report: &'a Value,
+    counts: &Value,
+    verdicts: &BTreeMap<String, VerifyVerdict>,
+) -> Option<BTreeSet<&'a str>> {
+    let mut tier = BTreeSet::new();
+    if let Some(list) = get_field(report, "verified_by_outcome") {
+        for entry in members(list)? {
+            let observer = get_str(entry, "observer")?;
+            if !matches!(verdicts.get(observer), Some(VerifyVerdict::Indeterminate { cause })
+                if cause.starts_with("mismatch"))
+                || !tier.insert(observer)
+            {
+                return None;
+            }
+        }
+    }
+    let claimed = match get_field(counts, "verified_by_outcome") {
+        Some(_) => get_u64(counts, "verified_by_outcome")?,
+        None => 0,
+    };
+    (claimed == tier.len() as u64).then_some(tier)
 }
 
 // ---------------------------------------------------------------------------
@@ -2143,6 +2247,7 @@ fn totals_json(t: &OutcomeTotals) -> Value {
         ("broken", u64_val(t.broken)),
         ("frozen", u64_val(t.frozen)),
         ("verified", u64_val(t.verified)),
+        ("verified_by_outcome", u64_val(t.verified_by_outcome)),
         ("refused", u64_val(t.refused)),
         ("verify_rejected", u64_val(t.verify_rejected)),
         ("clang_rejected", u64_val(t.clang_rejected)),
