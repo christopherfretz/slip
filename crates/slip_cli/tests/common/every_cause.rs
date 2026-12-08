@@ -79,6 +79,7 @@ fn file() -> &'static BTreeMap<(String, String), BTreeSet<String>> {
 /// this process has checked under `dir`, this one included.
 pub fn case_of(dir: &Path) -> String {
     static SEEN: Mutex<BTreeMap<PathBuf, u32>> = Mutex::new(BTreeMap::new());
+    // test-scratch: not a path: the PID is stripped from a scratch directory's name.
     let pid = format!("-{}-", std::process::id());
     let parts: Vec<String> =
         dir.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
@@ -129,7 +130,13 @@ pub fn compare(
 ) -> Result<(), String> {
     if let Some(path) = std::env::var_os("SLIP_EVERY_CAUSE_OUT") {
         use std::io::Write as _;
-        let text: String = got.iter().map(|l| format!("{runner}\t{l}\n")).collect();
+        let mut text = String::new();
+        for l in got {
+            text.push_str(runner);
+            text.push('\t');
+            text.push_str(l);
+            text.push('\n');
+        }
         let mut f = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
