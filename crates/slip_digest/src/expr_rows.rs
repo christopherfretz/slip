@@ -91,30 +91,22 @@ fn each_side(dir: &Path, mut f: impl FnMut(&mut Walk<'_>)) {
             .map_or("c++20", str::trim)
             .to_owned();
         let refs: Vec<(&str, &str)> = list.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
-        let snippet = slip_kiln::snippet::Snippet {
-            files: &refs,
-            main: "main.cpp",
-            include: &[""],
-            std: &std,
-        };
-        slip_kiln::snippet::parse_with_tables(
-            &snippet,
-            &slip_kiln::snippet::Extra::default(),
-            |p| {
-                let path = |_| Vec::new();
-                let input = Input {
-                    ast: p.ast,
-                    sm: p.sm,
-                    subject_path: &path,
-                    inclusions: Some(p.inclusions()),
-                };
-                let rules = RuleTable::empty();
-                let mut w = Walk::new(&input, &rules);
-                f(&mut w);
-            },
-        )
-        .expect("parses");
+        walk_files(&refs, &std, &mut f);
     }
+}
+
+/// Runs `f` on a walk over `files`, whose `main.cpp` is the main file.
+fn walk_files(files: &[(&str, &str)], std: &str, f: &mut impl FnMut(&mut Walk<'_>)) {
+    let snippet = slip_kiln::snippet::Snippet { files, main: "main.cpp", include: &[""], std };
+    slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
+        let path = |_| Vec::new();
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+        let rules = RuleTable::empty();
+        let mut w = Walk::new(&input, &rules);
+        f(&mut w);
+    })
+    .expect("parses");
 }
 
 /// Every expression of the walk's AST.
@@ -426,6 +418,100 @@ fn every_flag_row_is_written() {
             failures.push(format!("ExprNode/{name}: no node writes the bit set"));
         }
     }
+    check(&failures);
+}
+
+/// Calls of template patterns, one per line, marked with whether lookup
+/// and ADL run at instantiation. Clang 19 builds an `UnresolvedLookupExpr`
+/// callee with ADL for exactly the `open` lines, and a resolved, member,
+/// parenthesized or object callee for the `closed` ones. `operator` marks an
+/// operator-syntax call, which the accessor leaves out of scope; Kiln
+/// builds the dependent `t == 4` as a `BinaryOperator`.
+///
+/// The `DependentBase` line names a member of a class with a dependent
+/// base through the class. Clang 19 reads it as a
+/// `DependentScopeDeclRefExpr` and defers the call; since Kiln WP-4785 the
+/// inherited member is type-dependent and Kiln defers it too.
+const ADL_OPEN_SHAPES: &str = "namespace assoc {
+struct Arg { constexpr operator int() const { return 4; } };
+constexpr bool check(Arg) { return true; }
+template<class U> constexpr bool pick(Arg) { return true; }
+}
+constexpr bool check(int) { return false; }
+template<class U> constexpr bool pick(int) { return false; }
+constexpr bool operator==(assoc::Arg, long) { return false; }
+struct Base { static constexpr assoc::Arg arg{}; };
+template<class T> struct DependentBase : Base, T {
+    static_assert(check(DependentBase::arg)); // open
+};
+template<class T> struct OwnThis {
+    friend constexpr bool check(const OwnThis&) { return true; }
+    constexpr bool get() const { return check(*this); } // open
+};
+template<class T> constexpr bool type_arg(T t) { return check(t); } // open
+template<class... T> constexpr bool pack(T... t) { return check(t...); } // open
+template<class T> constexpr bool template_id() { return pick<T>(Base::arg); } // open
+template<class T> constexpr bool braced(T t) { return check({t}); } // open
+template<class T> constexpr bool operator_name(T t) { return operator==(t, 4); } // open
+constexpr auto generic = [](auto x) { return check(x); }; // open
+template<class T> constexpr bool operator_syntax(T t) { return t == 4; } // operator
+template<class T> constexpr bool qualified(T t) { return ::check(t); } // closed
+template<class T> constexpr bool parenthesized(T t) { return (check)(t); } // closed
+template<class T> constexpr bool fixed_arg() { return check(Base::arg); } // closed
+template<assoc::Arg A> constexpr bool class_nttp() { return check(A); } // closed
+template<unsigned N> constexpr bool unsigned_nttp() { return check(N); } // closed
+template<class T> constexpr bool member(T t) { return t.check(); } // closed
+template<class T> constexpr bool block(T t) { bool local(int); return local(t); } // closed
+template<class T> struct OwnMember { T t; constexpr bool get() const { return check(t); } }; // open
+template<assoc::Arg... A> constexpr bool class_nttp_pack() { return check(A...); } // open
+template<int N> constexpr bool operator_value_dependent() { return operator==(Base::arg, N); } // closed
+template<class T> struct ObjectCallee { static constexpr T check{}; static constexpr bool get() { return check(Base::arg); } }; // closed
+template<class T> constexpr bool pointer_callee(T fp) { return fp(Base::arg); } // closed
+struct Plain;
+constexpr bool check(const Plain&, unsigned) { return true; }
+struct Plain {
+    template<class T> constexpr bool get(unsigned radix) const { return check(*this, radix); } // closed
+};
+";
+
+// §7 `CallExpr.bits-adl-open` is Kiln's `call_lookup_deferred_to_instantiation`
+// (Kiln `spec/ast.md` §20.1, WP-4734; `[temp.dep]/2`, `[temp.dep.candidate]`):
+// set for each call whose ADL set can grow at instantiation, clear for a
+// qualified, parenthesized, member or block-scope callee and for arguments
+// that are at most value-dependent. An operator-syntax call is no `CallExpr`.
+// Slip reads the fact and derives nothing.
+#[test]
+fn adl_open_bit_is_kilns_deferred_lookup() {
+    let mut failures = Vec::new();
+    walk_files(&[("main.cpp", ADL_OPEN_SHAPES)], "c++20", &mut |w| {
+        let mut seen = std::collections::BTreeMap::<u32, Vec<(ExprKind, bool)>>::new();
+        for e in exprs(w) {
+            let kind = w.ast.exprs.get(e).kind();
+            let calls =
+                [ExprKind::CallExpr, ExprKind::CXXOperatorCallExpr, ExprKind::BinaryOperator];
+            if !calls.contains(&kind) {
+                continue;
+            }
+            let Some(at) = w.sm.line_col(w.ast.begin_loc(e)) else { continue };
+            let rows = kind_rows(w, e);
+            let word = rows.iter().find_map(|r| r.strip_prefix("flags ")?.parse::<u64>().ok());
+            let open = kind == ExprKind::CallExpr && word.is_some_and(|v| v >> 2 & 1 == 1);
+            seen.entry(at.line).or_default().push((kind, open));
+        }
+        for (i, line) in ADL_OPEN_SHAPES.lines().enumerate() {
+            let Some((_, mark)) = line.rsplit_once("// ") else { continue };
+            let n = u32::try_from(i + 1).expect("a short source");
+            let calls = seen.get(&n).map_or(&[][..], Vec::as_slice);
+            let want: &[(ExprKind, bool)] = match mark {
+                "open" => &[(ExprKind::CallExpr, true)],
+                "closed" => &[(ExprKind::CallExpr, false)],
+                _ => &[(ExprKind::BinaryOperator, false)],
+            };
+            if calls != want {
+                failures.push(format!("line {n} `{}`: {calls:?}, want {want:?}", line.trim()));
+            }
+        }
+    });
     check(&failures);
 }
 
