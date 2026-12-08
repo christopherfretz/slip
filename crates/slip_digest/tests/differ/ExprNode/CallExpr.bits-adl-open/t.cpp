@@ -15,3 +15,11 @@ template<class T> struct Claim : Base, T {
     static_assert(check(Claim::arg));
 #endif
 };
+
+template<class T> struct Typed {
+#ifdef B
+    static_assert(::check(T{}));
+#else
+    static_assert(check(T{}));
+#endif
+};

@@ -517,15 +517,19 @@ pub(crate) fn expr_maps(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
         #[cfg(debug_assertions)]
         {
             let (mut quick, mut slow) = (Stream::scratch(), Stream::scratch());
-            quick.raw(&[0u8; 8]);
+            quick.raw(&[0u8; EXPR_MAPS_EMPTY]);
             expr_map_rows(w, &mut slow, e);
             crate::walk::same_as_slow("templ::expr_maps", &quick, &slow);
         }
-        s.raw(&[0u8; 8]);
+        s.raw(&[0u8; EXPR_MAPS_EMPTY]);
         return;
     }
     expr_map_rows(w, s, e);
 }
+
+/// How many bytes [`expr_map_rows`] writes for an expression no map
+/// holds: one empty form per row (all zero).
+pub(crate) const EXPR_MAPS_EMPTY: usize = 9;
 
 /// [`expr_maps`]' rows, each read from its map: the slow path.
 pub(crate) fn expr_map_rows(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
@@ -594,6 +598,13 @@ pub(crate) fn expr_map_rows(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     // pseudo_dtor_first-type: type? (`-position` is `out`).
     let first = tables.pseudo_dtor_first.get(e).map(|&(q, _)| q);
     w.write_type_opt(s, first);
+    // dependent_using_owner: ref. The class whose dependent
+    // using-declaration an unqualified implicit member reference found
+    // at the definition (Kiln WP-4773): every instantiation looks the
+    // name up in that class's specialization. Member order, which no
+    // other row holds, can decide it, so it is written as the class
+    // itself, by its key (WP-353).
+    w.write_ref_opt(s, tables.dependent_using_owner.get(e).copied());
 }
 
 /// The `ref` of `size_of_pack_origin`: the pack a substituted `sizeof...`
