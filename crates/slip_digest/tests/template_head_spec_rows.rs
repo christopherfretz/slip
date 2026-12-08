@@ -1491,3 +1491,149 @@ CD<n::S> x;
         out.causes
     );
 }
+
+/// WP-350: the waivable class of Kiln's spec-row miss.
+const SPEC_MISS_DISCARDED: Cause = Cause::Unaccounted("kiln/spec-row-miss");
+
+/// A partial specialisation whose match fails for `PDepAgg<int>`: Kiln
+/// misses the designator `.a`'s row inside the discarded attempt and
+/// frames the miss `discarded-no-key` (Kiln WP-4788's own reproducer).
+const DISCARDED_SRC: &str = "\
+template <class...> using void_t = void;
+struct Agg { int a; };
+template <class T, class = void> struct PDepAgg { static constexpr int v = 0; };
+template <class T> struct PDepAgg<T, void_t<decltype(T{.a = 1})>> { static constexpr int v = 1; };
+static_assert(PDepAgg<Agg>::v == 1);
+static_assert(PDepAgg<int>::v == 0);
+";
+
+/// A declarator Kiln WP-4477 still misses inside the real instantiation
+/// `CD<n::S>`: Kiln frames the miss `instantiation`.
+const INSTANTIATION_SRC: &str = "\
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class T> struct CD { void (*(*cb)(int (*q[sizeof(typename T::X)])(int)))(typename T::X); };
+CD<n::S> x;
+";
+
+/// The keys of `out` whose every cause includes Kiln's spec-row miss, with
+/// the miss's cause and what the tier reads of the key.
+fn miss_keys(out: &Output) -> Vec<(Cause, &slip_digest::OutcomeKey)> {
+    out.all_causes
+        .iter()
+        .zip(&out.outcome_keys)
+        .filter_map(|((key, causes), o)| {
+            assert_eq!(*key, o.key, "outcome_keys follows all_causes");
+            causes
+                .iter()
+                .find(|c| **c == SPEC_MISS_CAUSE || **c == SPEC_MISS_DISCARDED)
+                .map(|c| (*c, o))
+        })
+        .collect()
+}
+
+/// What the tier reads of each indeterminate key of `out`, as the verify
+/// job gives it (`slip_cli` `verify_job::key_facts`).
+fn key_facts(out: &Output) -> Vec<slip_verify::outcome::KeyFacts> {
+    out.all_causes
+        .iter()
+        .zip(&out.outcome_keys)
+        .map(|((key, causes), o)| slip_verify::outcome::KeyFacts {
+            key: *key,
+            kinds: o.kinds.clone(),
+            causes: causes.iter().map(ToString::to_string).collect(),
+            subst_kind: o.subst_kind.to_owned(),
+            template: o.template.clone(),
+        })
+        .collect()
+}
+
+/// Step 5 over a pre and a post source, with no rule: the findings are
+/// every indeterminate key, and the tier decides them.
+fn tier_of(
+    pre_src: &str,
+    post_src: &str,
+) -> Result<slip_model::verdict::ByOutcome, slip_verify::outcome::Refused> {
+    use slip_verify::outcome::{Image, by_outcome};
+    let empty = RuleTable::empty();
+    let pre = digest_cpp(&[("main.cpp", pre_src)], "main.cpp", &empty, &[]);
+    let post = digest_cpp(&[("main.cpp", post_src)], "main.cpp", &empty, &[]);
+    let pre_groups: Vec<&Group> = pre.digests.groups.iter().collect();
+    let post_groups: Vec<&Group> = post.digests.groups.iter().collect();
+    let cmp = compare_groups(&pre_groups, &post_groups, &Exemptions::default())
+        .expect("comparable digests");
+    let (pre_keys, post_keys) = (key_facts(&pre), key_facts(&post));
+    let pre_image = Image { keys: &pre_keys, groups: &pre_groups, counters: &pre.counters };
+    let post_image = Image { keys: &post_keys, groups: &post_groups, counters: &post.counters };
+    by_outcome(&cmp.findings, &pre_image, &post_image, cmp.accepted.len())
+}
+
+/// WP-350: a miss Kiln frames as a discarded substitution with no key is
+/// owed as the waivable class, on an operand unit, and the tier waives
+/// it: the observer whose only finding it is is `verified-by-outcome`,
+/// with the miss in its census under kind `operands`.
+#[test]
+fn wp350_a_miss_in_a_discarded_substitution_is_waived_on_its_operand_unit() {
+    let empty = RuleTable::empty();
+    let out = digest_cpp(&[("main.cpp", DISCARDED_SRC)], "main.cpp", &empty, &[]);
+    let misses = miss_keys(&out);
+    assert!(!misses.is_empty(), "Kiln misses a row here: {:?}", out.all_causes);
+    for (cause, o) in &misses {
+        assert_eq!(*cause, SPEC_MISS_DISCARDED, "{o:?}");
+        assert_eq!(o.kinds, [KeyKind::Operands], "an operand unit owes it: {o:?}");
+        assert_eq!(o.subst_kind, slip_verify::outcome::OPERANDS, "{o:?}");
+        assert!(!o.template.is_empty(), "the census names its entity: {o:?}");
+    }
+    let b = tier_of(DISCARDED_SRC, DISCARDED_SRC).expect("in the tier");
+    assert!(
+        b.waived.iter().any(|w| w.cause == "kiln/spec-row-miss" && w.kind == "operands"),
+        "{b:?}"
+    );
+}
+
+/// WP-350: a miss Kiln frames as a real instantiation stays the gate
+/// class, and the observer stays out of the tier at R2.
+#[test]
+fn wp350_a_miss_in_a_real_instantiation_keeps_the_observer_out() {
+    let empty = RuleTable::empty();
+    let out = digest_cpp(&[("main.cpp", INSTANTIATION_SRC)], "main.cpp", &empty, &[]);
+    let misses = miss_keys(&out);
+    assert!(!misses.is_empty(), "Kiln misses a row here: {:?}", out.all_causes);
+    for (cause, o) in &misses {
+        assert_eq!(*cause, SPEC_MISS_CAUSE, "{o:?}");
+    }
+    let refused = tier_of(INSTANTIATION_SRC, INSTANTIATION_SRC).expect_err("out of the tier");
+    assert_eq!(refused.rule(), "r2", "{refused}");
+}
+
+/// WP-350: the frame is read per miss: in one translation unit with both,
+/// the discarded miss stays the waivable class and the instantiation's
+/// the gate, and the gate keeps the observer out.
+#[test]
+fn wp350_each_miss_keeps_its_own_class_and_a_gate_keeps_the_observer_out() {
+    let both = format!("{DISCARDED_SRC}{INSTANTIATION_SRC}");
+    let empty = RuleTable::empty();
+    let out = digest_cpp(&[("main.cpp", &both)], "main.cpp", &empty, &[]);
+    let causes: Vec<Cause> = miss_keys(&out).into_iter().map(|(c, _)| c).collect();
+    assert!(causes.contains(&SPEC_MISS_CAUSE), "{causes:?}");
+    assert!(causes.contains(&SPEC_MISS_DISCARDED), "{causes:?}");
+    assert_eq!(tier_of(&both, &both).map_err(|r| r.rule()), Err("r2"));
+}
+
+/// WP-350: the census names an operand unit's entity only on a key the
+/// tier can waive. A key a gate-class miss keeps out still reads as an
+/// operand unit's, but is not named: a name prints the entity's
+/// signature, which nested alias templates can make exponential
+/// (`depth_dag` `mf1_alias_cold_first`).
+#[test]
+fn wp350_an_operand_key_the_tier_cannot_waive_is_not_named() {
+    let empty = RuleTable::empty();
+    let out = digest_cpp(&[("main.cpp", INSTANTIATION_SRC)], "main.cpp", &empty, &[]);
+    let misses = miss_keys(&out);
+    assert!(!misses.is_empty(), "Kiln misses a row here: {:?}", out.all_causes);
+    for (_, o) in &misses {
+        assert_eq!(o.kinds, [KeyKind::Operands], "an operand unit owes it: {o:?}");
+        assert_eq!(o.subst_kind, slip_verify::outcome::OPERANDS, "{o:?}");
+        assert!(o.template.is_empty(), "a key the tier cannot waive is not named: {o:?}");
+    }
+}

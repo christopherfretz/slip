@@ -847,7 +847,18 @@ written-reference records, frame by frame:
 2. *A substitution Kiln could not record* is reported as a `SpecMiss`.
    Every miss is consumed: by the unit its key maps to, as
    `kiln/spec-row-miss`, or else by `<order>` with the same cause. No
-   miss is filtered.
+   miss is filtered. Kiln's frame of the miss (`SpecMiss::frame`, Kiln
+   WP-4788) decides only the cause's class (WP-350): a debtor every one of
+   whose misses Kiln frames as a discarded or failed substitution with no
+   key made (`discarded-no-key`) owes `unaccounted kiln/spec-row-miss`,
+   Kiln's declared incompleteness; one miss of any other frame (a real
+   instantiation, the fail-closed `unknown`, a key-less frame, a repeat of
+   a committed key) makes it `unsupported kiln/spec-row-miss`. The
+   classification names every frame Kiln has, with no default, so a frame
+   Kiln adds later is classified before it builds
+   (`crates/slip_digest/src/operands.rs`, `discarded`). Either class
+   leaves the unit indeterminate; only `verify.md` §4 step 5 tells them
+   apart.
 3. *A failed substitution* has no row. It contributes only its outcome,
    which is an operand of the unit that observed it (the chosen
    overload, partial specialisation or specialisation).

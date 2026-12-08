@@ -14,8 +14,8 @@ use slip_kiln::kiln::ast::expr::ExprKind as K;
 use slip_kiln::kiln::ast::friend_form::{FriendFormAnswer, FriendFormFlags, FriendFormKind};
 use slip_kiln::kiln::ast::types::{TemplateName, TypeView};
 use slip_kiln::kiln::ast::written_refs::{
-    REF_DEPENDENT, REF_UNRESOLVED, RefRole, SPEC_BUILTIN, SpecRef, SpecRefId, WrittenRef,
-    WrittenRefId, WrittenRefs,
+    REF_DEPENDENT, REF_UNRESOLVED, RefRole, SPEC_BUILTIN, SpecMissFrame, SpecRef, SpecRefId,
+    WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, QualType, RawId};
 use slip_kiln::kiln::source::Loc;
@@ -251,16 +251,30 @@ pub(crate) struct Ledger {
     pub ranges: FastMap<DeclId, Range>,
     /// Miss conservation (design 231r §4): the units some
     /// [`WrittenRefs::spec_misses`] entry maps to, every entry and no
-    /// filter, each with whether it is paid. [`Ledger::pay_gap`] pays one
-    /// when the unit's `decide` emits [`super::SPEC_MISS`];
-    /// [`Ledger::order_gaps`] pays every one left at `<order>`.
-    gaps: FastMap<DeclId, bool>,
-    /// A miss that maps to no unit: `<order>`'s from the start.
-    order_miss: bool,
+    /// filter, each with whether it is paid and whether every miss it owes
+    /// is in a discarded substitution ([`Gap`]). [`Ledger::pay_gap`] pays
+    /// one when the unit's `decide` emits its cause
+    /// ([`super::miss_cause`]); [`Ledger::order_gaps`] pays every one left
+    /// at `<order>`.
+    gaps: FastMap<DeclId, Gap>,
+    /// The misses that map to no unit, `<order>`'s from the start: `None`
+    /// when there is none, else whether every one is in a discarded
+    /// substitution ([`super::discarded`]).
+    order_miss: Option<bool>,
     /// `<order>`'s gap causes, computed once by [`Ledger::order_gaps`]
     /// after every unit is decided, so that the second writing
     /// (`operands::order_again`) reads the same answer.
     order_gaps: Option<Vec<Cause>>,
+}
+
+/// What one unit owes of Kiln's misses ([`Ledger::gaps`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Gap {
+    /// Whether the unit's `decide` paid it ([`Ledger::pay_gap`]).
+    paid: bool,
+    /// Whether every miss the unit owes is in a discarded substitution
+    /// ([`super::discarded`], read from each miss's Kiln frame).
+    discarded: bool,
 }
 
 /// L4 trigger tag (1 byte; WP-210).
@@ -553,23 +567,30 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
     rows.shrink_to_fit();
     let (order_end, by_unit) = index_units(&rows);
     let ranges = holder_ranges(ast);
-    let (gaps, order_miss) = owe_misses(refs.spec_misses().iter().map(|m| unit_of(w, m.spec)));
+    let (gaps, order_miss) =
+        owe_misses(refs.spec_misses().iter().map(|m| (unit_of(w, m.spec), m.frame)));
     Ledger { rows, order_end, by_unit, ranges, gaps, order_miss, order_gaps: None }
 }
 
 /// Design 231r §4: every miss is owed, by the unit it maps to (unpaid
 /// until that unit's `decide` pays it) or, when it maps to none, by
-/// `<order>`. No filter decides whether a miss counts. `units` is the
-/// holding unit of each [`WrittenRefs::spec_misses`] entry.
-fn owe_misses(units: impl IntoIterator<Item = Option<DeclId>>) -> (FastMap<DeclId, bool>, bool) {
-    let mut gaps = FastMap::default();
-    let mut order_miss = false;
-    for unit in units {
+/// `<order>`. No filter decides whether a miss counts; its Kiln frame
+/// decides only the class of the cause owed ([`super::miss_cause`]): a
+/// debtor's misses are discarded only if every one is. `misses` is the
+/// holding unit and the frame of each [`WrittenRefs::spec_misses`] entry.
+fn owe_misses(
+    misses: impl IntoIterator<Item = (Option<DeclId>, SpecMissFrame)>,
+) -> (FastMap<DeclId, Gap>, Option<bool>) {
+    let mut gaps: FastMap<DeclId, Gap> = FastMap::default();
+    let mut order_miss: Option<bool> = None;
+    for (unit, frame) in misses {
+        let discarded = super::discarded(frame);
         match unit {
             Some(u) => {
-                gaps.entry(u).or_insert(false);
+                let gap = gaps.entry(u).or_insert(Gap { paid: false, discarded: true });
+                gap.discarded &= discarded;
             }
-            None => order_miss = true,
+            None => order_miss = Some(order_miss.unwrap_or(true) && discarded),
         }
     }
     (gaps, order_miss)
@@ -884,21 +905,21 @@ impl Ledger {
         self.rows.capacity() * size_of::<Row>()
             + self.by_unit.capacity() * (size_of::<DeclId>() + size_of::<UnitSlice>() + 1)
             + self.ranges.capacity() * (size_of::<DeclId>() + size_of::<Range>() + 1)
-            + self.gaps.capacity() * (size_of::<DeclId>() + size_of::<bool>() + 1)
+            + self.gaps.capacity() * (size_of::<DeclId>() + size_of::<Gap>() + 1)
     }
 
-    /// The miss unit `unit` owes, paid: [`super::SPEC_MISS`] once its
-    /// `decide` reads it (design 231r §4 point 2); `None` when no miss
-    /// maps to it.
+    /// The misses unit `unit` owes, paid: their cause
+    /// ([`super::miss_cause`]) once its `decide` reads it (design 231r §4
+    /// point 2); `None` when no miss maps to it.
     pub(crate) fn pay_gap(&mut self, unit: DeclId) -> Option<Cause> {
-        let paid = self.gaps.get_mut(&unit)?;
-        *paid = true;
-        Some(super::SPEC_MISS)
+        let gap = self.gaps.get_mut(&unit)?;
+        gap.paid = true;
+        Some(super::miss_cause(gap.discarded))
     }
 
-    /// `<order>`'s gap causes (design 231r §4 point 3):
-    /// [`super::SPEC_MISS`] when a miss maps to no unit or its unit never
-    /// paid it. Computed on the first call,
+    /// `<order>`'s gap causes (design 231r §4 point 3): the cause
+    /// ([`super::miss_cause`]) of every miss that maps to no unit or whose
+    /// unit never paid it, when there is one. Computed on the first call,
     /// after every unit is decided, paying every miss left; later calls
     /// return the stored answer.
     pub(crate) fn order_gaps(&mut self) -> Vec<Cause> {
@@ -906,13 +927,15 @@ impl Ledger {
             return c.clone();
         }
         let mut unpaid = self.order_miss;
-        for paid in self.gaps.values_mut() {
-            unpaid |= !*paid;
-            *paid = true;
+        for gap in self.gaps.values_mut() {
+            if !gap.paid {
+                unpaid = Some(unpaid.unwrap_or(true) && gap.discarded);
+            }
+            gap.paid = true;
         }
         let mut c = Vec::new();
-        if unpaid {
-            c.push(super::SPEC_MISS);
+        if let Some(discarded) = unpaid {
+            c.push(super::miss_cause(discarded));
         }
         self.order_gaps = Some(c.clone());
         c
@@ -1261,11 +1284,12 @@ mod tests {
         use super::{Ledger, owe_misses};
         use crate::operands::SPEC_MISS;
         use slip_kiln::kiln::ast::DeclId;
+        use slip_kiln::kiln::ast::written_refs::SpecMissFrame::Instantiation as I;
 
         let d = DeclId::try_new(7).expect("an id");
         for units in [vec![None], vec![Some(d), None], vec![None, Some(d), None]] {
-            let (gaps, order_miss) = owe_misses(units.iter().copied());
-            assert!(order_miss, "{units:?}: the no-unit miss is kept");
+            let (gaps, order_miss) = owe_misses(units.iter().map(|&u| (u, I)));
+            assert_eq!(order_miss, Some(false), "{units:?}: the no-unit miss is kept");
             let mut book = Ledger { gaps, order_miss, ..Ledger::default() };
             if units.contains(&Some(d)) {
                 assert_eq!(book.pay_gap(d), Some(SPEC_MISS), "{units:?}: the unit pays its own");
@@ -1274,10 +1298,73 @@ mod tests {
             assert_eq!(book.order_gaps(), [SPEC_MISS], "{units:?}: stored");
         }
         // Control: misses every unit paid leave `<order>` nothing.
-        let (gaps, order_miss) = owe_misses([Some(d)]);
-        assert!(!order_miss);
+        let (gaps, order_miss) = owe_misses([(Some(d), I)]);
+        assert_eq!(order_miss, None);
         let mut book = Ledger { gaps, order_miss, ..Ledger::default() };
         assert_eq!(book.pay_gap(d), Some(SPEC_MISS));
         assert!(book.order_gaps().is_empty(), "nothing left to sweep");
+    }
+
+    /// WP-350: Kiln's frame of each miss (WP-4788) decides only the class
+    /// of the cause its debtor owes, never whether it is owed. A debtor
+    /// owes the discarded class only when every miss it owes is in a
+    /// discarded substitution; one miss of any other frame makes the
+    /// whole debt the gate, whichever order the misses come in.
+    #[test]
+    fn wp350_a_debtor_owes_the_discarded_class_only_if_every_miss_is() {
+        use super::{Ledger, owe_misses};
+        use crate::operands::{SPEC_MISS, SPEC_MISS_DISCARDED};
+        use slip_kiln::kiln::ast::DeclId;
+        use slip_kiln::kiln::ast::written_refs::SpecMissFrame;
+
+        let d = DeclId::try_new(7).expect("an id");
+        let e = DeclId::try_new(8).expect("an id");
+        let x = SpecMissFrame::DiscardedNoKey;
+        for gate in SpecMissFrame::ALL.into_iter().filter(|&f| f != x) {
+            for misses in [
+                vec![(Some(d), gate)],
+                vec![(Some(d), x), (Some(d), gate)],
+                vec![(Some(d), gate), (Some(d), x)],
+            ] {
+                let (gaps, order_miss) = owe_misses(misses.iter().copied());
+                let mut book = Ledger { gaps, order_miss, ..Ledger::default() };
+                assert_eq!(book.pay_gap(d), Some(SPEC_MISS), "{misses:?}");
+            }
+            // <order>: a no-unit miss of a gate frame beside a discarded one.
+            for misses in [vec![(None, x), (None, gate)], vec![(None, gate), (None, x)]] {
+                let (gaps, order_miss) = owe_misses(misses.iter().copied());
+                let mut book = Ledger { gaps, order_miss, ..Ledger::default() };
+                assert_eq!(book.order_gaps(), [SPEC_MISS], "{misses:?}");
+            }
+            // <order>: an unpaid unit's gate miss beside a discarded no-unit one.
+            let (gaps, order_miss) = owe_misses([(None, x), (Some(e), gate)]);
+            let mut book = Ledger { gaps, order_miss, ..Ledger::default() };
+            assert_eq!(book.order_gaps(), [SPEC_MISS], "{gate:?}: an unpaid gate miss");
+            // A paid gate miss is the unit's: <order> owes only its own.
+            let (gaps, order_miss) = owe_misses([(None, x), (Some(e), gate)]);
+            let mut book = Ledger { gaps, order_miss, ..Ledger::default() };
+            assert_eq!(book.pay_gap(e), Some(SPEC_MISS));
+            assert_eq!(book.order_gaps(), [SPEC_MISS_DISCARDED], "{gate:?}: paid by its unit");
+        }
+        // Every miss discarded: the discarded class, on the unit and on <order>.
+        let (gaps, order_miss) = owe_misses([(Some(d), x), (Some(d), x), (None, x), (Some(e), x)]);
+        assert_eq!(order_miss, Some(true));
+        let mut book = Ledger { gaps, order_miss, ..Ledger::default() };
+        assert_eq!(book.pay_gap(d), Some(SPEC_MISS_DISCARDED));
+        assert_eq!(book.order_gaps(), [SPEC_MISS_DISCARDED], "the no-unit miss and e's");
+        // A discarded miss is still owed: nothing is dropped.
+        let (gaps, order_miss) = owe_misses([(Some(e), x)]);
+        let mut book = Ledger { gaps, order_miss, ..Ledger::default() };
+        assert_eq!(book.order_gaps(), [SPEC_MISS_DISCARDED], "e never paid: <order> does");
+    }
+
+    /// WP-350: the frame classification names every Kiln frame, and only
+    /// the discarded one is Kiln's declared incompleteness.
+    #[test]
+    fn wp350_only_the_discarded_frame_is_declared() {
+        use slip_kiln::kiln::ast::written_refs::SpecMissFrame;
+        for f in SpecMissFrame::ALL {
+            assert_eq!(crate::operands::discarded(f), f == SpecMissFrame::DiscardedNoKey, "{f:?}");
+        }
     }
 }
