@@ -13,7 +13,7 @@ use slip_model::keys::{Key, KeyKind, Name, Parent};
 
 use crate::Cause;
 use crate::keys::{KeyRes, Role, info};
-use crate::stream::{Stream, UNIT_TAG};
+use crate::stream::{Causes, Stream, UNIT_TAG};
 use crate::walk::Walk;
 
 /// How many declarations of one entity are read; a longer chain is
@@ -268,7 +268,8 @@ pub(crate) struct WrittenPart {
 /// `slip parse` pay 8 bytes instead of ~160 bytes (WP-210).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct WrittenCold {
-    pub cause: Option<Cause>,
+    /// Every cause of the unit (WP-341), first cause first.
+    pub causes: Causes,
     pub denotes: Option<String>,
     /// Relaxed digest draft, or pending G-pat record, when `Relax` is on
     /// and at least one site fired (`relax.rs`, WP-187, WP-189).
@@ -325,17 +326,40 @@ pub(crate) struct Written {
 }
 
 impl Written {
+    /// The unit's first cause ([`Causes::first`]).
     #[inline]
     pub(crate) fn cause(&self) -> Option<Cause> {
-        self.cold.as_deref().and_then(|c| c.cause)
+        self.cold.as_deref().and_then(|c| c.causes.first())
     }
 
+    /// Every cause of the unit, first cause first (WP-341); empty when it
+    /// is determinate.
     #[inline]
-    pub(crate) fn set_cause(&mut self, cause: Option<Cause>) {
-        if let Some(c) = cause {
-            self.cold_mut().cause = Some(c);
-        } else if let Some(cold) = self.cold.as_deref_mut() {
-            cold.cause = None;
+    pub(crate) fn causes(&self) -> &[Cause] {
+        self.cold.as_deref().map_or(&[], |c| c.causes.as_slice())
+    }
+
+    /// Adds `c` to the unit's causes ([`Causes::add`]).
+    #[inline]
+    pub(crate) fn add_cause(&mut self, c: Cause) {
+        self.cold_mut().causes.add(c);
+    }
+
+    /// Makes `first` the unit's first cause, the causes it had following
+    /// (an operand unit's parent's, `operands::inherit_causes`).
+    pub(crate) fn put_causes_first(&mut self, first: &[Cause]) {
+        let cold = self.cold_mut();
+        let mut next = Causes::default();
+        next.extend(first);
+        next.extend(cold.causes.as_slice());
+        cold.causes = next;
+    }
+
+    /// Makes the unit determinate again.
+    #[inline]
+    pub(crate) fn clear_causes(&mut self) {
+        if let Some(cold) = self.cold.as_deref_mut() {
+            cold.causes.clear();
         }
     }
 
@@ -395,13 +419,13 @@ impl Written {
     }
 
     pub(crate) fn make_cold(
-        cause: Option<Cause>,
+        causes: Causes,
         relaxed: Option<crate::relax::UnitRelaxOut>,
     ) -> Option<Box<WrittenCold>> {
-        if cause.is_none() && relaxed.is_none() {
+        if causes.is_empty() && relaxed.is_none() {
             None
         } else {
-            Some(Box::new(WrittenCold { cause, denotes: None, relaxed, alternates: Vec::new() }))
+            Some(Box::new(WrittenCold { causes, denotes: None, relaxed, alternates: Vec::new() }))
         }
     }
 }
@@ -1205,11 +1229,16 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
     let content = matches!(info(w.ast.decls.get(e).kind()).role, Role::Content(_));
     let outside = !content && outside_only(w, e);
     let read = if outside { canonical_decl(w, e) } else { w.representative(e) };
-    let (hashed, emits, stream_templated, relaxed) = if content {
+    let (hashed, mut causes, emits, stream_templated, relaxed) = if content {
         let h = w.content_hash(e);
-        w.pending_operands = w.content_operands.get(&e).copied().flatten();
+        w.pending_operands = w.content_operands.get(&e).cloned().flatten();
+        let causes = match w.content_causes.get(&e) {
+            Some((digest, causes)) if *digest == h.digest => causes.clone(),
+            _ => h.cause.map(Causes::of).unwrap_or_default(),
+        };
         (
             h,
+            causes,
             w.content_emits.get(&e).cloned().unwrap_or_default(),
             w.content_templated.contains(&e) || crate::own_spelling::templated_decl_chain(w, e),
             w.content_relaxed.get(&e).cloned(),
@@ -1233,7 +1262,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         let stream_generic = w.unit.has_templated_stream;
         // The unit's stream ends before its operand unit's begins (an
         // armed stream module records one stream at a time, `trace.rs`).
-        let h = s.finish(UNIT_TAG);
+        let (h, causes) = s.finish_unit(UNIT_TAG);
         // The operand unit, in the unit's state (`operands.rs`, S6).
         w.pending_operands = crate::operands::finish(w);
         w.restore_unit(saved);
@@ -1242,20 +1271,24 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         let templated = stream_generic
             || crate::own_spelling::templated_decl_chain(w, from)
             || crate::own_spelling::templated_decl_chain(w, e);
-        (w.hashed(h), emits, templated, relaxed)
+        (w.hashed(h), causes, emits, templated, relaxed)
     };
-    let (key, kind, key_cause) = match w.key(e) {
-        KeyRes::Key { id, kind, cause } => (id, kind, cause),
+    let (key, kind) = match w.key(e) {
+        KeyRes::Key { id, kind, cause } => {
+            if let Some(c) = cause {
+                causes.add(c);
+            }
+            (id, kind)
+        }
         KeyRes::None(cause) => {
-            let cause = cause.unwrap_or(Cause::Unaccounted("key/none"));
+            causes.add(cause.unwrap_or(Cause::Unaccounted("key/none")));
             let (id, kind, parent_cause) = fallback_key(w, e, hashed.digest)?;
-            (id, kind, Some(parent_cause.map_or(cause, |p| merge(Some(cause), p))))
+            if let Some(p) = parent_cause {
+                causes.add(p);
+            }
+            (id, kind)
         }
     };
-    let mut cause = hashed.cause;
-    if let Some(c) = key_cause {
-        cause = Some(merge(cause, c));
-    }
     let (class, file) = if kind == KeyKind::Namespace {
         (GroupClass::Tu, empty_file())
     } else {
@@ -1269,7 +1302,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
                     // unit goes to the derived group with the empty
                     // path, indeterminate, instead of making the shard
                     // invalid (`spec/landed/model/WP-050.md`).
-                    cause = Some(merge(cause, Cause::Unaccounted("unit/file")));
+                    causes.add(Cause::Unaccounted("unit/file"));
                     (GroupClass::Derived, empty_file())
                 }
             }
@@ -1294,7 +1327,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         templated_stream: stream_templated,
         operands: None,
         part: None,
-        cold: Written::make_cold(cause, relaxed),
+        cold: Written::make_cold(causes, relaxed),
     })
 }
 
@@ -1415,12 +1448,10 @@ pub(crate) fn view_units(w: &mut Walk<'_>, written: &mut Vec<Written>) {
                 // which the own unit already holds (`write`). No source
                 // makes the two differ.
                 if let Some(c) = cause {
-                    let next = merge(u.cause(), c);
-                    u.set_cause(Some(next));
+                    u.add_cause(c);
                 }
                 if let Some(c) = holds_cause {
-                    let next = merge(u.cause(), c);
-                    u.set_cause(Some(next));
+                    u.add_cause(c);
                 }
                 if view {
                     crate::rule_use::view_unit(w, e);
@@ -1436,8 +1467,7 @@ pub(crate) fn view_units(w: &mut Walk<'_>, written: &mut Vec<Written>) {
             // order). No source reaches this arm.
             KeyRes::None(cause) => {
                 let c = cause.unwrap_or(Cause::Unaccounted("key/view"));
-                let next = merge(written[i].cause(), c);
-                written[i].set_cause(Some(next));
+                written[i].add_cause(c);
             }
         }
     }
@@ -1512,8 +1542,7 @@ pub(crate) fn apply_taints(w: &Walk<'_>, written: &mut [Written]) {
             })
             .or_else(|| written.iter().position(|u| u.kind == KeyKind::Order));
         if let Some(i) = target {
-            let next = merge(written[i].cause(), cause);
-            written[i].set_cause(Some(next));
+            written[i].add_cause(cause);
         }
     }
 }
@@ -1532,7 +1561,7 @@ pub(crate) fn order_unit(w: &mut Walk<'_>) -> Written {
     let key = Key { kind: KeyKind::Order, parent: Parent::Root, name: Name::Order, disc: None };
     let mut s = Stream::new();
     crate::order::write(w, &mut s);
-    let h = s.finish(UNIT_TAG);
+    let (h, causes) = s.finish_unit(UNIT_TAG);
     let h = w.hashed(h);
     let key = w.map_rule(key);
     let bytes = key.to_bytes();
@@ -1552,7 +1581,7 @@ pub(crate) fn order_unit(w: &mut Walk<'_>) -> Written {
         templated_stream: false,
         operands: None,
         part: None,
-        cold: Written::make_cold(h.cause, None),
+        cold: Written::make_cold(causes, None),
     }
 }
 
@@ -1641,8 +1670,7 @@ pub(crate) fn mark_collisions(written: &mut [Written], runs: &[Vec<usize>]) -> u
 /// its cause.
 pub(crate) fn collide(u: &mut Written) {
     u.collided = true;
-    let next = merge(u.cause(), Cause::Collision);
-    u.set_cause(Some(next));
+    u.add_cause(Cause::Collision);
 }
 
 /// The parts of colliding owners (`spec/digest.md` §3.4, §12), after

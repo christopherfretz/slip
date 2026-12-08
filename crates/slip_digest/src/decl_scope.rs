@@ -410,7 +410,7 @@ fn write_keys_sorted(w: &mut Walk<'_>, s: &mut Stream, ds: &[DeclId]) {
     for &d in ds {
         let mut one = Stream::new();
         w.write_key(&mut one, d);
-        s.absorb(one.cause());
+        s.absorb_stream(&one);
         encoded.push(one.as_bytes().to_vec());
     }
     encoded.sort();
@@ -512,7 +512,7 @@ pub(crate) fn lexical(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
                 }
                 _ => w.write_ref_opt(&mut one, written),
             }
-            s.absorb(one.cause());
+            s.absorb_stream(&one);
             encoded.push(one.as_bytes().to_vec());
         }
     }

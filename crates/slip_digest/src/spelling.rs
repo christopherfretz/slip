@@ -788,7 +788,7 @@ fn collisions(
         }
         let mut again: Vec<crate::units::Written> = written.to_vec();
         for u in again.iter_mut().filter(|u| u.kind == KeyKind::Order) {
-            u.set_cause(None);
+            u.clear_causes();
         }
         crate::keys::mark_mapped_collisions(w, input, &mut again);
         let unitless =
