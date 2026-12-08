@@ -26,6 +26,8 @@
 //! temporary directory.
 
 mod common;
+#[path = "common/every_cause.rs"]
+mod every_cause;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -1376,6 +1378,9 @@ fn evaluate(
     let bytes = std::fs::read(&report).map_err(|e| format!("the report: {e}"))?;
     let value = json::parse(&bytes).map_err(|e| format!("the report is not JSON: {e}"))?;
     let found = read_found(&value, &[real.as_path(), p.real.as_path()], p.observers.len())?;
+    // WP-341: every cause of each indeterminate finding is pinned.
+    let case = format!("{}/{}/{}", r.row, p.subject.name, tree.name);
+    every_cause::check("pitfalls", &case, &value)?;
     let _ = std::fs::write(p.work.join(format!("{}.found.txt", tree.name)), detail(&found));
     r.found = found.describe();
     if found.state == "failed" {

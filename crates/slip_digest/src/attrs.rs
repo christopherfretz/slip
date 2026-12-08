@@ -757,12 +757,12 @@ fn namespace_node(
     if OPENING_SCOPED.contains(&n.kind) {
         let mut checked = Stream::new();
         attr_node(w, &mut checked, n);
-        s.absorb(checked.cause());
+        s.absorb_stream(&checked);
         None
     } else if AVAILABILITY.contains(&n.kind) {
         let mut one = Stream::new();
         attr_node(w, &mut one, n);
-        s.absorb(one.cause());
+        s.absorb_stream(&one);
         avail.push(one.as_bytes().to_vec());
         None
     } else {

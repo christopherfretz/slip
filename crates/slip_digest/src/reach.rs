@@ -626,7 +626,7 @@ pub(crate) fn apply_net(w: &Walk<'_>, written: &mut [Written]) -> NetCounts {
     if !w.ast.decl_extents.is_on() {
         counts.tu_wide_triggers = 1;
         for u in written.iter_mut() {
-            u.set_cause(Some(crate::units::merge(u.cause(), REACH_NO_EXTENTS)));
+            u.add_cause(REACH_NO_EXTENTS);
         }
         return counts;
     }
@@ -639,7 +639,7 @@ pub(crate) fn apply_net(w: &Walk<'_>, written: &mut [Written]) -> NetCounts {
         if let Some(unit_idx) = r.unit_idx {
             for &idx in std::iter::once(&unit_idx).chain(&r.tied_units) {
                 let u = &mut written[idx];
-                u.set_cause(Some(crate::units::merge(u.cause(), SPELLING_UNREACHED)));
+                u.add_cause(SPELLING_UNREACHED);
             }
             counts.unit_triggers += 1;
         } else {
@@ -656,7 +656,7 @@ pub(crate) fn apply_net(w: &Walk<'_>, written: &mut [Written]) -> NetCounts {
             SPELLING_UNREACHED
         };
         for u in written.iter_mut() {
-            u.set_cause(Some(crate::units::merge(u.cause(), cause)));
+            u.add_cause(cause);
         }
     }
     counts

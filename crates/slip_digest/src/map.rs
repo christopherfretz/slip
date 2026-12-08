@@ -18,7 +18,8 @@
 //! - **Counters.** [`counters`] gives the walk's counters as a shard
 //!   carries them: `digest.md` §12, `digest.indeterminate.<cause>` (from
 //!   the walk), and `digest.cause.<cause>.<word>` for the causes with a
-//!   text, `<word>` from [`cause_word`].
+//!   text, `<word>` from [`cause_word`]; and `digest.causes.<cause>`,
+//!   `digest.causes.<cause>.<word>` for every cause of a key (WP-341).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -177,10 +178,12 @@ pub fn with_input<R>(
 }
 
 /// The counters of a walk as a shard carries them (`spec/model.md` §8.5
-/// "Counters"): `output.counters`, and for each indeterminate key whose
+/// "Counters"): `output.counters`; for each indeterminate key whose first
 /// cause carries a text (`unsupported`, `unaccounted`) one count of
 /// `digest.cause.<cause>.<word>`, `<word>` being [`cause_word`] of the
-/// text; two texts with one word add up. Sorted by name.
+/// text; and for each cause of each indeterminate key
+/// (`Output::all_causes`, WP-341) one count of [`every_cause_name`]. Two
+/// texts with one word add up. Sorted by name.
 pub fn counters(output: &Output) -> Vec<Counter> {
     let mut by_name: BTreeMap<String, u64> = BTreeMap::new();
     for c in &output.counters {
@@ -192,7 +195,29 @@ pub fn counters(output: &Output) -> Vec<Counter> {
             *by_name.entry(name).or_default() += 1;
         }
     }
+    for (_, causes) in &output.all_causes {
+        // Two texts with one word are one counter, counted once per key.
+        let names: std::collections::BTreeSet<String> =
+            causes.iter().map(every_cause_name).collect();
+        for name in names {
+            *by_name.entry(name).or_default() += 1;
+        }
+    }
     by_name.into_iter().map(|(name, value)| Counter { name, value }).collect()
+}
+
+/// The counter of the indeterminate keys that have `cause` among their
+/// causes (`spec/model.md` §8.5, WP-341): `digest.causes.<cause>`, then
+/// `.<word>` for a cause with a text ([`cause_word`]) and `.<area>` for
+/// `pending`.
+pub fn every_cause_name(cause: &Cause) -> String {
+    match cause {
+        Cause::Unsupported(text) | Cause::Unaccounted(text) => {
+            format!("digest.causes.{}.{}", cause.name(), cause_word(text))
+        }
+        Cause::Pending(area) => format!("digest.causes.pending.{}", area.name()),
+        _ => format!("digest.causes.{}", cause.name()),
+    }
 }
 
 /// The counter word of a cause's text (`spec/model.md` §8.5): ASCII

@@ -1210,7 +1210,7 @@ fn profiled_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     w.spelling_off -= 1;
     let marked = w.left_out != left_out;
     w.left_out = left_out;
-    s.absorb(p.cause());
+    s.absorb_stream(&p);
     push(w, Fact::Profile(p.as_bytes().to_vec()));
     expr(w, s, e, Ctx::Known(marked));
 }
@@ -1233,7 +1233,7 @@ fn written_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx) {
     w.spelling_off -= 1;
     let marked = w.left_out != left_out;
     w.left_out = left_out;
-    s.absorb(p.cause());
+    s.absorb_stream(&p);
     push(w, Fact::Profile(p.as_bytes().to_vec()));
     expr(w, s, e, Ctx::Known(marked));
 }
