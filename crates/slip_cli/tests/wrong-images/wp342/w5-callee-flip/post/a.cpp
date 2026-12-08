@@ -1,10 +1,18 @@
-#include <utility>
-#include <tuple>
+namespace kit {
+template <class T, T v> struct constant { static constexpr T value = v; };
+template <class T> struct is_empty : constant<bool, __is_empty(T)> {};
+template <unsigned I, class H, bool = is_empty<H>::value> struct Head_base { H head; };
+template <class A, class B> struct tuple : Head_base<0, A>, Head_base<1, B> {
+  tuple(A a, B b) : Head_base<0, A>{a}, Head_base<1, B>{b} {}
+  A &first() { return static_cast<Head_base<0, A> &>(*this).head; }
+  B &second() { return static_cast<Head_base<1, B> &>(*this).head; }
+};
+}
 namespace acme { template <class U> void probe(U) {} }
 namespace acme::v2 {
 struct X { int v; };
 template <class T> auto f(T t, int) -> decltype(probe(t), 1) { return 1; }
 template <class T> int f(T, long) { return 2; }
-int g(X x) { std::pair<X, int> p{x, 2}; std::tuple<X, long> t{x, 4}; return f(x, 0) + p.second + std::get<0>(t).v; }
+int g(X x) { kit::tuple<X, long> t{x, 4}; return f(x, 0) + t.second() - 2 + t.first().v; }
 }
 int main() { return acme::v2::g(acme::v2::X{3}); }

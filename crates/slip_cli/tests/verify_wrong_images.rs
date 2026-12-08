@@ -54,7 +54,10 @@
 //!   still not accepted;
 //! - `waived <cause> <kind> <keys>` and `template <keys> <name>` (WP-342):
 //!   a tier observer waived `keys` keys of that cause and key kind, or of
-//!   that template.
+//!   that template;
+//! - `refused <rule>` (WP-342): the verify shards count the tier's refusal
+//!   `verify.outcome.refused.<rule>` once and no other refusal (§7.2): the
+//!   rule that kept the observer out of the tier.
 //!
 //! A wrong image whose rule asks for a namespace no pre-image has (a
 //! `created` line), or whose only finding is a namespace's, has a control
@@ -466,6 +469,46 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
     }
 }
 
+/// The counters `verify.outcome.*` that are not 0 in the verify shards of
+/// the store in `work`, read with `slip dump` (WP-342, §7.2), ascending.
+/// Read for a `refused` line only.
+fn outcome_counters(rel: &str, work: &Path) -> Vec<(String, u64)> {
+    let mut out = Vec::new();
+    let dir = |p: &Path| -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(p)
+            .unwrap_or_else(|e| panic!("{rel}: {}: {e}", p.display()))
+            .map(|e| e.expect("an entry").path())
+            .collect();
+        v.sort();
+        v
+    };
+    for plan in dir(&work.join("store").join("shards")) {
+        let verify = dir(&plan).into_iter().filter(|p| {
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("verify."))
+        });
+        for shard in verify.flat_map(|p| dir(&p)) {
+            let dump = slip(work, &["dump", path_str(&shard)]);
+            assert_eq!(dump.code(), Some(0), "{rel}: slip dump: {}", dump.stderr);
+            let v = json::parse(dump.stdout.as_bytes())
+                .unwrap_or_else(|e| panic!("{rel}: the shard: {e:?}"));
+            let counters = v
+                .get("sections")
+                .and_then(|s| s.get("counters"))
+                .and_then(Value::as_array)
+                .expect("the shard's counters");
+            for c in counters {
+                let name = c.get("name").and_then(Value::as_str).expect("a name");
+                let value = c.get("value").and_then(Value::as_u64).expect("a value");
+                if name.starts_with("verify.outcome.") && value > 0 {
+                    out.push((name.to_owned(), value));
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 /// What the report says of the tier (WP-342, `spec/verify.md` §7.1):
 /// `observers.verified_by_outcome` and the length of the
 /// `verified_by_outcome` member (absent when empty), every waived row and
@@ -565,7 +608,7 @@ fn check(rel: &str) {
             } else if let Some(n) = l.strip_prefix("findings ") {
                 let n: usize = n.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
                 assert_eq!(r.findings.len(), n, "{rel}: the finding groups: {r:?}");
-            } else if check_tier(rel, &r, l) {
+            } else if check_tier(rel, &r, l, &work) {
             } else if let Some(f) = l.strip_prefix("finding ") {
                 let (kind, name) =
                     f.split_once(' ').unwrap_or_else(|| panic!("{rel}: expect: {l}"));
@@ -586,8 +629,9 @@ fn check(rel: &str) {
 }
 
 /// The tier lines of an `expect` (WP-342): `tier <n>`, `waived <cause>
-/// <kind> <keys>` and `template <keys> <name>`; false for another line.
-fn check_tier(rel: &str, r: &Run, l: &str) -> bool {
+/// <kind> <keys>`, `template <keys> <name>` and `refused <rule>`; false
+/// for another line.
+fn check_tier(rel: &str, r: &Run, l: &str, work: &Path) -> bool {
     if let Some(n) = l.strip_prefix("tier ") {
         let n: usize = n.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
         assert_eq!(r.tier, (n as u64, n), "{rel}: the tier: {r:?}");
@@ -599,6 +643,12 @@ fn check_tier(rel: &str, r: &Run, l: &str) -> bool {
             r.waived.iter().any(|(c, k, n)| c == cause && k == kind && *n == keys),
             "{rel}: no waived `{cause} {kind} {keys}`: {r:?}"
         );
+    } else if let Some(rule) = l.strip_prefix("refused ") {
+        let name = format!("verify.outcome.refused.{rule}");
+        let outcome = outcome_counters(rel, work);
+        let refused: Vec<&(String, u64)> =
+            outcome.iter().filter(|(n, _)| n.starts_with("verify.outcome.refused.")).collect();
+        assert_eq!(refused, [&(name, 1)], "{rel}: the tier's refusal: {outcome:?} {r:?}");
     } else if let Some(t) = l.strip_prefix("template ") {
         let (keys, name) = t.split_once(' ').unwrap_or_else(|| panic!("{rel}: expect: {l}"));
         let keys: u64 = keys.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
@@ -1010,6 +1060,11 @@ wrong_images! {
     wp342_partial_specialisation_flip => "wp342/w3-partial-flip";
     wp342_candidate_added => "wp342/w4-candidate-added";
     wp342_callee_flip => "wp342/w5-callee-flip";
+    wp342_causes_of_each_image => "wp342/j6-causes-each-side";
+    wp342_unheld_post_image => "wp342/j7-unheld-post";
+    wp342_unheld_pre_image => "wp342/j8-unheld-pre";
+    wp342_unit_pre_image_only => "wp342/j9-unit-pre-only";
+    wp342_unit_post_image_only => "wp342/j10-unit-post-only";
 }
 
 /// WP-238 (FD-1) and WP-241 (Kiln WP-4018, #1079, pin `647e2d61f`):

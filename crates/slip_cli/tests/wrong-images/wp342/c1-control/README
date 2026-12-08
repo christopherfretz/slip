@@ -1,4 +1,7 @@
 CONTROL: the rule's move, done right. Its only findings are two waivable substitution units
-(default argument 3 of std::_Head_base, substitution/unaccounted): the observer must be
+(default argument 3 of kit::Head_base, substitution/unaccounted): the observer must be
 verified_by_outcome. Without it the wrong images below would be refused for an unrelated reason.
-clang++-19 -std=c++17: both images compile; exit code 0 both.
+kit::Head_base stands in for libstdc++'s std::_Head_base, without parsing the library: its
+defaulted bool parameter reads ::value through a base built on the builtin __is_empty, and the
+substitution of that default leaves Kiln's account positive. The wrong images use it the same way.
+clang++-19 -std=c++17: both images compile; exit code 7 both.

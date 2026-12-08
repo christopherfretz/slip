@@ -66,3 +66,8 @@ rule without `created acme` rejected the right image too, with the same finding)
   `mismatch`, so not accepted). The four wrong images change meaning through a lookup
   inside a substitution (a forced emission, a flipped partial specialisation, a
   candidate that begins to succeed, a callee that changes) and are never in the tier.
+  The `j` cases feed the tier other facts from each image: `j6-causes-each-side` is in
+  the tier with a cause each image alone has, `j7-unheld-post` and `j8-unheld-pre`
+  are refused at R5 by one image's counter, and `j9-unit-pre-only` and
+  `j10-unit-post-only` at R4 by a unit one image alone has. The images define `kit::Head_base`, which
+  stands in for libstdc++'s `std::_Head_base`, so no fixture parses the library.
