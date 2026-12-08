@@ -1,3 +1,8 @@
-changed template <class> int P<type-parameter-0-0 *>::call() requires (f(P<T *>::n) > 0)
+# Kiln WP-4785: `P<T*>::n` is reached through the dependent base `T`, so it is type-dependent and `f(...)` defers lookup to instantiation while `::f(...)` does not. The requires-clause differs in the template's key.
+removed template <class> int P<type-parameter-0-0 *>::call() requires (f(P<T *>::n) > 0)
+added template <class> int P<type-parameter-0-0 *>::call() requires (::f(P<T *>::n) > 0)
+changed P<type-parameter-0-0 *>
+removed P<Empty *>::call<int>()
+added P<Empty *>::call<int>()
 indeterminate-a bindings in the satisfaction of template <class> int P<Empty *>::call() requires (f(P<T *>::n) > 0)<int> (unaccounted substitution/unaccounted)
 indeterminate-b bindings in the satisfaction of template <class> int P<Empty *>::call() requires (::f(P<T *>::n) > 0)<int> (unaccounted substitution/unaccounted)

@@ -213,6 +213,11 @@ fn node_digest_shape_and_names() {
     assert_ne!(tree_orig.t_root, tree_callee.t_root);
 }
 
+/// Kiln WP-4785: `Host::n` is reached through the dependent base `T`, so it
+/// is type-dependent and `check(Host::n)` defers lookup and ADL to
+/// instantiation, while `::check(Host::n)` does not. The two spellings are
+/// different calls in the assertion's own (non-signature) context, and the
+/// tree compares them.
 #[test]
 fn wp326_local_assertion_uses_its_own_call_context() {
     let pre = "constexpr bool check(int x) { return x == 7; }
@@ -224,11 +229,26 @@ fn wp326_local_assertion_uses_its_own_call_context() {
     let tree = |source: &str| {
         parse_cpp(source, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))))
     };
-    let pre = tree(pre);
-    let post = tree(&post);
-    assert_eq!(pre.cause, None);
-    assert_eq!(post.cause, None);
-    assert_eq!(pre.t_root, post.t_root);
+    // Kiln's fact: only the unqualified spelling defers.
+    let deferred = |source: &str| {
+        parse_cpp(source, "c++20", |p| {
+            let ast = p.ast;
+            (1..=ast.exprs.len())
+                .filter_map(|i| ExprId::try_new(u32::try_from(i).ok()?))
+                .filter(|&e| ast.exprs.get(e).kind() == ExprKind::CallExpr)
+                .map(|e| ast.call_lookup_deferred_to_instantiation(e))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(deferred(pre), [true]);
+    assert_eq!(deferred(&post), [false]);
+    let pre_tree = tree(pre);
+    let post_tree = tree(&post);
+    assert_eq!(pre_tree.cause, None);
+    assert_eq!(post_tree.cause, None);
+    assert_ne!(pre_tree.t_root, post_tree.t_root);
+    // The same spelling still gives the same tree.
+    assert_eq!(pre_tree.t_root, tree(pre).t_root);
 }
 
 // ===========================================================================
