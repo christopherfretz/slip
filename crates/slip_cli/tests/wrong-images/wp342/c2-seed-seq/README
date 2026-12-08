@@ -1,12 +1,14 @@
-CONTROL, the shape of LLVM's lib/Support/ExponentialBackoff.cpp: the rule's move, done right,
-over code that builds a std::mt19937 from a std::seed_seq, so libstdc++'s seed-sequence
-constructor and its `_If_seed_seq` alias are substituted. The observer must be
-verified_by_outcome: its only findings are waivable substitution units in libstdc++.
-Before Kiln WP-4824 (Slip's pin before WP-352, Kiln 4838a5cc0) the arguments of the
-`_If_seed_seq` aliases of std::mt19937 and of std::linear_congruential_engine<unsigned int,
-40014, 0, 2147483563> were read through their canonical profile (`spelling/arg`): two
-derived_indeterminate alias groups, equal on both sides, that the tier does not waive, so
-the observer was not in the tier (tier 0). WP-4824 reads them as written and they are gone.
-Unlike the other probes here, this one parses the library (<random>): the alias is the
-library's own.
-clang++-19 -std=c++17: both images compile; exit code 1 both.
+CONTROL, the shape of LLVM's lib/Support/ExponentialBackoff.cpp in small: the rule's move,
+done right, over code that builds an engine from a seed sequence. kit::lce and
+kit::If_seed_seq_for stand in for libstdc++'s std::linear_congruential_engine and
+std::__detail::_If_seed_seq_for (bits/random.h), without parsing <random>: the engine's member
+alias If_seed_seq<S> names If_seed_seq_for<S, lce, U>, whose defaulted fourth parameter is
+decltype(declval<S &>().generate(...)), and the constructor and seed() are constrained by it.
+kit::Head_base (as in c1-control) gives the one waivable substitution unit, so the observer
+must be verified_by_outcome.
+Before Kiln WP-4824 (Kiln 992ea6df5) the non-type arguments of the alias's definition-time
+substitution-key root were read through their canonical profile: one derived_indeterminate
+alias group, `bindings in alias kit::lce<unsigned int, 40014, 0, 2147483563>::If_seed_seq<...>`,
+equal on both sides, that the tier does not waive, so the observer was not in the tier
+(tier 0). WP-4824 keeps those arguments as written and the group is gone (tier 1).
+clang++-19 -std=c++17: both images compile; exit code 0 both.
