@@ -2397,7 +2397,8 @@ fn causes(written: &[Written]) -> (Vec<(Digest, Cause)>, Vec<(Digest, Vec<Cause>
 
 /// `Output::outcome_keys` (WP-342): for each key of `all_causes`, the
 /// kinds of all its units and, for a substitution unit, Kiln's key kind
-/// and the template.
+/// and the template; else, for an operand unit (WP-350), `operands` and
+/// its entity.
 fn outcome_keys(
     w: &Walk<'_>,
     written: &[Written],
@@ -2418,14 +2419,34 @@ fn outcome_keys(
         if let Err(i) = o.kinds.binary_search(&u.kind) {
             o.kinds.insert(i, u.kind);
         }
-        if o.subst_kind.is_empty()
-            && let Some(part) = u.substitution()
+        if let Some(part) = u.substitution() {
+            if o.subst_kind.is_empty() || o.subst_kind == OPERANDS_WORD {
+                (o.subst_kind, o.template) = crate::subst::outcome_facts(w, part);
+            }
+        } else if o.subst_kind.is_empty()
+            && u.kind == slip_model::keys::KeyKind::Operands
+            && let Some(e) = u.read.or(u.entity)
         {
-            (o.subst_kind, o.template) = crate::subst::outcome_facts(w, part);
+            // WP-350: an operand unit's census names its entity, but only
+            // on a key the tier can waive (every cause it owes is the
+            // discarded spec-row miss); the census shows no other key. A
+            // name prints the entity's signature, which nested alias
+            // templates can make exponential in the source (`depth_dag`
+            // `mf1_alias_cold_first`), so a key any other cause keeps
+            // indeterminate is never named here.
+            o.subst_kind = OPERANDS_WORD;
+            let causes = &all_causes[at].1;
+            if causes.iter().all(|c| *c == crate::operands::SPEC_MISS_DISCARDED) {
+                o.template = crate::names::display_name(w.ast, e);
+            }
         }
     }
     out
 }
+
+/// [`crate::OutcomeKey::subst_kind`] of a key with an operand unit and no
+/// substitution unit (WP-350).
+const OPERANDS_WORD: &str = "operands";
 
 fn mark_ids<K: RawId + Eq + std::hash::Hash, V>(
     flags: &mut [u8],

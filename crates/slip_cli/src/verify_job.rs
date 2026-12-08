@@ -1391,9 +1391,10 @@ fn key_facts_of(
         .collect()
 }
 
-/// Step 5 of `spec/verify.md` §4 (WP-342): whether the observer is
-/// `verified-by-outcome`, over every finding of the comparison; `None`
-/// when there is no finding (the observer is `verified`).
+/// Step 5 of `spec/verify.md` §4 (WP-342, WP-350): whether the observer
+/// is `verified-by-outcome`, over every finding of the comparison and its
+/// step 2r pairs; `None` when there is no finding (the observer is
+/// `verified`).
 fn tier(
     findings: &[slip_model::verdict::Finding],
     g: &[(GroupClass, Vec<u8>)],
@@ -1406,6 +1407,7 @@ fn tier(
         g,
         TierSide { digests: &pre.digests, keys: &pre.keys, counters: pre_counters },
         TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
+        post.relaxed.len(),
     )
 }
 
@@ -1419,12 +1421,14 @@ struct TierSide<'a> {
 }
 
 /// [`tier`] over each image's [`TierSide`]: R4 reads every group of `g`
-/// (ascending by class and file) in each image.
+/// (ascending by class and file) in each image; `relaxed` is the count of
+/// relaxed pairs step 2r accepted (WP-350's R2 operand rule).
 fn tier_of(
     findings: &[slip_model::verdict::Finding],
     g: &[(GroupClass, Vec<u8>)],
     pre: TierSide<'_>,
     post: TierSide<'_>,
+    relaxed: usize,
 ) -> Option<Result<ByOutcome, outcome::Refused>> {
     if findings.is_empty() {
         return None;
@@ -1436,7 +1440,7 @@ fn tier_of(
     let post_g: Vec<&Group> = post.digests.groups.iter().filter(in_g).collect();
     let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
     let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
-    Some(outcome::by_outcome(findings, &pre, &post))
+    Some(outcome::by_outcome(findings, &pre, &post, relaxed))
 }
 
 /// Section 44 of the walk's dropped skipped-group finding (`spec/model.md`
@@ -2628,6 +2632,7 @@ mod tests {
                 &g(),
                 TierSide { digests: &pre_d, keys: &pre_facts, counters: &c },
                 TierSide { digests: &post_d, keys: &post_facts, counters: &c },
+                0,
             )
         }
 
@@ -2662,7 +2667,7 @@ mod tests {
             let facts = key_facts_of(&all, &keys);
             let (dg, c) = (digests(same()), preconditions());
             let side = || TierSide { digests: &dg, keys: &facts, counters: &c };
-            assert!(tier_of(&[], &g(), side(), side()).is_none());
+            assert!(tier_of(&[], &g(), side(), side(), 0).is_none());
         }
 
         /// Every cause of a key reaches R3, not only its first (design

@@ -65,7 +65,9 @@ use slip_kiln::kiln::ast::expr::{
 use slip_kiln::kiln::ast::friend_form::{FriendFormAnswer, FriendFormKind};
 use slip_kiln::kiln::ast::templates::Requirement;
 use slip_kiln::kiln::ast::types::{ArgView, ExcSpec, ExprOperand};
-use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId, WrittenRefs};
+use slip_kiln::kiln::ast::written_refs::{
+    QualLink, RefRole, SpecMissFrame, WrittenRefId, WrittenRefs,
+};
 use slip_kiln::kiln::ast::{
     ArgListId, Ast, DeclId, ExprId, NnsId, QualType, RawId, TemplateParamListId,
 };
@@ -144,8 +146,41 @@ pub(crate) const DEPENDENT_BODY: Cause = Cause::Unsupported("operands/dependent-
 /// is owed (design 231r §4): the unit it maps to pays it when it is
 /// decided ([`ledger::Ledger::pay_gap`]), else `<order>` does
 /// ([`ledger::Ledger::order_gaps`]). No filter decides whether a miss
-/// counts.
+/// counts. This class is the gate: a debtor owes it when one of its
+/// misses is not in a discarded substitution ([`discarded`]); else it
+/// owes [`SPEC_MISS_DISCARDED`].
 pub(crate) const SPEC_MISS: Cause = Cause::Unsupported("kiln/spec-row-miss");
+
+/// The same miss when Kiln declares every miss the debtor owes inside a
+/// substitution that was discarded or failed with no key made
+/// ([`discarded`]; `spec/digest.md` §2.4, WP-350): Kiln's declared
+/// incompleteness, which the `verified-by-outcome` tier may waive on an
+/// operand unit (`spec/verify.md` §4 step 5). It is owed exactly where
+/// [`SPEC_MISS`] would be, so no miss is dropped.
+pub(crate) const SPEC_MISS_DISCARDED: Cause = Cause::Unaccounted("kiln/spec-row-miss");
+
+/// Whether Kiln's frame of a miss (Kiln `spec/ast.md` §18.9.4, WP-4788)
+/// says it happened inside a substitution that was discarded or failed
+/// before any key was made, so nothing it formed is kept. Every other
+/// frame stays a gate: a real instantiation, the fail-closed `Unknown`, a
+/// key-less frame and a repeat of a committed key. The match names every
+/// frame and has no wildcard, so a frame Kiln adds later does not compile
+/// until it is classified here.
+pub(crate) fn discarded(frame: SpecMissFrame) -> bool {
+    match frame {
+        SpecMissFrame::DiscardedNoKey => true,
+        SpecMissFrame::Instantiation
+        | SpecMissFrame::Unknown
+        | SpecMissFrame::KeylessFrame
+        | SpecMissFrame::CommittedRepeat => false,
+    }
+}
+
+/// The cause a debtor of misses owes: [`SPEC_MISS_DISCARDED`] when every
+/// miss it owes is [`discarded`], else [`SPEC_MISS`].
+pub(crate) fn miss_cause(all_discarded: bool) -> Cause {
+    if all_discarded { SPEC_MISS_DISCARDED } else { SPEC_MISS }
+}
 
 /// One operand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3032,11 +3067,14 @@ pub(crate) const NOT_RECORDED: Cause = Cause::Unsupported("kiln/written-refs-not
 /// written), after the sweep of the ledger (L6): its groups are one
 /// [`Op::Unkept`] entry of [`NOT_RECORDED`] when the written-reference
 /// table is not on or not whole (L0), one [`Op::Unkept`] entry per
-/// cause of [`ledger::Ledger::order_gaps`] (a [`SPEC_MISS`] no unit
-/// paid), the site-9 entries of
+/// cause of [`ledger::Ledger::order_gaps`] (the [`miss_cause`] of the
+/// misses no unit paid: [`SPEC_MISS_DISCARDED`] when every one is in a
+/// discarded substitution, else [`SPEC_MISS`]), the site-9 entries of
 /// [`order_names`] (L5), and one [`Op::Unkept`] entry of [`UNCLAIMED`]
 /// when an entry of the ledger was decided by no unit (L6); `None` when
-/// there is none of these.
+/// there is none of these. It has no entity and no read, so its key gets
+/// no `operands` word (`walk::outcome_keys`) and the `verified-by-outcome`
+/// tier never waives its miss (`spec/verify.md` §4 step 5 R2).
 pub(crate) fn order(w: &mut Walk<'_>, parent: &Written) -> Option<Written> {
     let refs = &w.ast.written_refs;
     let not_recorded = !(refs.is_on() && refs.unrecorded().is_empty());
