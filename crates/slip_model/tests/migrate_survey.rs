@@ -1429,12 +1429,21 @@ fn basis_ext_21_directive_decisions_round_trip_and_guards() {
                 after: DirectiveAfter::RefuseVisibility,
                 subjects: vec![(d(2), "legacy::f()".to_owned())],
             },
+            // WP-343: a pair behind its guard, code 4.
+            DirectiveDecision {
+                file_offset: 50,
+                after: DirectiveAfter::PairGuarded,
+                subjects: vec![(d(3), "legacy::g()".to_owned())],
+            },
         ],
     };
     dec.validate().unwrap();
     let back = DirectiveDecisions::from_bytes(&dec.to_bytes()).unwrap();
     assert_eq!(back, dec);
     assert_eq!(back.at(40).map(|e| e.after), Some(DirectiveAfter::Pair));
+    assert_eq!(back.at(50).map(|e| e.after), Some(DirectiveAfter::PairGuarded));
+    assert_eq!(DirectiveAfter::PairGuarded.code(), 4);
+    assert!(DirectiveAfter::PairGuarded.is_pair() && DirectiveAfter::Pair.is_pair());
     assert!(back.at(4).is_none());
 
     let bad = |entries: &[(u64, u64, &[u8])]| {
@@ -1456,6 +1465,7 @@ fn basis_ext_21_directive_decisions_round_trip_and_guards() {
     assert_eq!(bad(&[(5, 1, &[]), (5, 1, &[])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 2, &[])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 3, &[])]), ErrorKind::Malformed);
+    assert_eq!(bad(&[(1, 4, &[])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 1, &[1])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 2, &[2, 1])]), ErrorKind::Malformed);
 }
