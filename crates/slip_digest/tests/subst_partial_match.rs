@@ -28,8 +28,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use slip_digest::{Cause, Detail, Input, Options, Output, ReadOnly, digest};
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::written_refs::{
-    RootSlot, SPEC_BUILTIN, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SpecMiss, SubstAccountCommit,
-    SubstDelegation, SubstKind, SubstOutcome, SubstRef, Unrecorded,
+    RootSlot, SPEC_BUILTIN, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SpecMiss, SpecMissFrame,
+    SubstAccountCommit, SubstDelegation, SubstKind, SubstOutcome, SubstRef, Unrecorded,
 };
 use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use slip_model::Digest;
@@ -1556,7 +1556,11 @@ fn fail_closed_row_miss() {
     let causes = fail_closed(&|a, _| {
         let (id, key) = a.written_refs.subst_keys().next().expect("a key");
         let row = a.written_refs.subst_rows(id)[0];
-        let miss = SpecMiss { spec: key.template, at: a.written_refs.get(row.entry).range.lo };
+        let miss = SpecMiss {
+            spec: key.template,
+            at: a.written_refs.get(row.entry).range.lo,
+            frame: SpecMissFrame::Instantiation,
+        };
         let root = a.written_refs.subst_root(id).to_vec();
         commit_under_primary(a, &root, true);
         a.written_refs.note_spec_miss(miss);

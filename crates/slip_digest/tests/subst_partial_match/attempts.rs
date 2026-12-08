@@ -179,7 +179,11 @@ fn account_complete_failed_attempt_preserves_the_row_miss() {
         let key = refs.subst_key(id);
         assert_eq!(key.unaccounted(), Some(0));
         let entry = refs.subst_fail(id).and_then(|failure| failure.entry).expect("failure entry");
-        refs.note_spec_miss(SpecMiss { spec: key.template, at: refs.get(entry).range.lo });
+        refs.note_spec_miss(SpecMiss {
+            spec: key.template,
+            at: refs.get(entry).range.lo,
+            frame: SpecMissFrame::Instantiation,
+        });
     });
     assert!(
         matches!(got.as_slice(), [(name, Cause::Unaccounted("substitution/row-miss"))]
