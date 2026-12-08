@@ -872,7 +872,15 @@ pub(crate) const KEY_LOCAL_PARAM: u64 = 2;
 /// same in a pattern and its instantiations, so the key does not depend
 /// on which unit asks for it. What Kiln gives no index is
 /// [`KEY_LOCAL_REF`].
+///
+/// The form is still a reference to a local object, written only in a
+/// key: a type that holds it is written with `Ref::local` or the body's
+/// `Ref::outer` in a unit's stream. It raises `local_uses`, so such a
+/// type is memoised for the key's computation alone (which runs with the
+/// unit put aside), never in the parse-wide memo that a unit's stream
+/// reads.
 pub(crate) fn key_outer(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
+    w.unit.local_uses += 1;
     match key_local(w, d) {
         Ok((owner, form, index)) => match w.key(owner) {
             KeyRes::Key { id, cause, .. } => {

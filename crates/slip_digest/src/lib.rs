@@ -99,12 +99,14 @@
 //!
 //! A key is computed with the unit's state put aside (`Walk::in_key`):
 //! an area must not write a local ordinal from inside one (`write_ref`
-//! makes it `Unaccounted("key/local-ref")`).
+//! writes the key's own `Ref::outer` there, `local::key_outer`, WP-354).
 //!
 //! A `Ref` to a local entity bumps `UnitState::local_uses`, so that a type
 //! digest that holds one is memoised for the unit only (digest §4.2); an
 //! area that writes such a reference without `write_ref` must do the
-//! same.
+//! same. A key's `Ref::outer` bumps it too: the same type is written
+//! another way in a unit's stream, so the parse-wide memo must hold
+//! neither.
 //!
 //! # What bounds the stack
 //!
