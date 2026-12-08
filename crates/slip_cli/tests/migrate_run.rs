@@ -2376,6 +2376,12 @@ mod wp329_retained_spelling;
 /// TU compiled by real `clang++` through the overlay, and `slip verify` on every
 /// edited observer. Returns the patch and the verify report.
 fn wp343_run(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> (String, Value) {
+    let (patch, report, _) = wp343_run_summary(tag, files, tus);
+    (patch, report)
+}
+
+/// [`wp343_run`], also returning the run's summary.
+fn wp343_run_summary(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> (String, Value, Value) {
     let root = test_root(&format!("wp343-{tag}"));
     let src = root.join("src");
     let dep = src.join("dep");
@@ -2474,7 +2480,7 @@ fn wp343_run(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> (String, Value)
     }
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert!(matches!(code, 0 | 1), "{tag}: verify: {out}\n{err}");
-    (patch_text, json::parse(&fs::read(&report).unwrap()).unwrap())
+    (patch_text, json::parse(&fs::read(&report).unwrap()).unwrap(), summary)
 }
 
 /// The read-only part of `legacy` that stays: nine members, so the first eight

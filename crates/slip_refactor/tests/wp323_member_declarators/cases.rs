@@ -226,12 +226,6 @@ fn assert_declarator_refusal(
     done
 }
 
-fn assert_wrapped_refusal(tag: &str, body: &str, policy: &str, declarators: &[(&str, usize)]) {
-    let done = assert_declarator_refusal(tag, body, policy, false, declarators);
-    assert!(done.dispositions("m.cpp").contains(&BlockDisposition::Mixed), "{}", done.summary());
-    assert_eq!(engine(&done).pin_none, 0, "{}", done.summary());
-}
-
 /// The paired directive makes the short declarator ambiguous. Kiln certifies
 /// each full, unrooted qualifier in the actual W1 image.
 #[test]
@@ -251,24 +245,58 @@ int main() { return vfs::f().v - 7 + vfs::g() + z() + stays(); }
     );
 }
 
-/// An independent U1 retarget lies outside Kiln's added-directive projection.
-/// The paired route still gives the old WP-328 refusal a usable mover pin.
+/// An independent U1 retarget lies outside Kiln's added-directive projection,
+/// so the short declarator is not certified through the paired route. WP-351:
+/// mover pins cannot make it unambiguous while `using namespace ::acme;` is
+/// written, so the pair on its route is not written; the directive stays
+/// whole and the declarator keeps its spelling. Before, the plan stayed
+/// refused at every round.
 #[test]
-fn wp329_retained_declarator_refuses_when_the_plan_retargets_a_directive() {
-    assert_wrapped_refusal(
-        "wp329_retarget_outside_projection",
-        "template <class T> struct Box { T v; };
-namespace legacy { namespace only { int witness() { return 0; } } }
+fn wp329_retained_declarator_with_a_retargeted_directive_unpairs_its_route() {
+    let source = format!(
+        "{HEADER}template <class T> struct Box {{ T v; }};
+namespace legacy {{ namespace only {{ int witness() {{ return 0; }} }} }}
 using namespace legacy::only;
-namespace legacy { struct Z { int v = 0; }; namespace vfs { struct X { int v = 7; }; Box<int> f(); } }
+namespace legacy {{ struct Z {{ int v = 0; }}; namespace vfs {{ struct X {{ int v = 7; }}; Box<int> f(); }} }}
 using namespace legacy;
-int z() { return Z{}.v; }
-Box<int> vfs::f() { return {vfs::X{}.v}; }
-int main() { return vfs::f().v - 7 + z() + stays() + witness(); }
-",
-        "stay legacy::stays\nstay legacy::vfs::f",
-        &[("vfs::f() {", 6)],
+int z() {{ return Z{{}}.v; }}
+Box<int> vfs::f() {{ return {{vfs::X{{}}.v}}; }}
+int main() {{ return vfs::f().v - 7 + z() + stays() + witness(); }}
+"
     );
+    let files = [("m.cpp", source.as_str())];
+    let done = converge(
+        "wp329_retarget_outside_projection",
+        &files,
+        &one("m.cpp"),
+        "stay legacy::stays\nstay legacy::vfs::f",
+    );
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok && e.refusals.is_empty(), "{}", done.summary());
+    assert!(done.dispositions("m.cpp").contains(&BlockDisposition::Mixed), "{}", done.summary());
+    let image = engine_text(&done, "m.cpp");
+    assert!(image.contains("using namespace acme::only;\n"), "{image}");
+    assert!(image.contains("\nusing namespace legacy;\nint z()"), "{image}");
+    assert!(!image.contains("using namespace ::acme;"), "{image}");
+    assert!(image.contains("\nBox<int> vfs::f() {"), "{image}");
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        // The whole directive no longer nominates the part that moves: verify
+        // reports that nomination, as it does for any directive left unpaired.
+        let Some((verify_cli::Outcome::Rejected(rejection), _)) =
+            &e.shared.as_ref().unwrap().outcome
+        else {
+            panic!("expected verify to report the unpaired directive: {}", done.summary());
+        };
+        let findings: Vec<&str> = rejection
+            .lines
+            .iter()
+            .filter(|l| l.starts_with("finding "))
+            .map(String::as_str)
+            .collect();
+        assert!(!findings.is_empty(), "{}", done.summary());
+        assert!(findings.iter().all(|l| l.contains("<using_directive legacy")), "{findings:?}");
+    }
 }
 
 /// The declarator is certified without a paired route. Verify still rejects

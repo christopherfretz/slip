@@ -476,7 +476,7 @@ fn wp351_uncertified_declarator_through_a_pair_unpairs_it() {
         struct Big { int v; };\nBig operator+(const Big &a, long b);\n}\n}\n";
     let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
         namespace detail { int moving_detail(); }\n}\n";
-    let (patch, report) = wp343_run(
+    let (patch, report, summary) = wp343_run_summary(
         "uncertified-declarator",
         &[
             ("dep/keep.h", dep),
@@ -506,6 +506,10 @@ fn wp351_uncertified_declarator_through_a_pair_unpairs_it() {
             || patch.contains("\n+Big detail::operator+(const Big &a, long b)"),
         "{patch}"
     );
+    // Converged in the first round, every surveyed proposal emitted.
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(1), "{summary:?}");
     // The first directive keeps only the stayers' part, as WP-343 keeps an
     // unpaired directive: verify reports that nomination and nothing else.
     let Some(Value::Array(groups)) = get_field(get_field(&report, "findings").unwrap(), "groups")
