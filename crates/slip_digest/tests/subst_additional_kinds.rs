@@ -128,6 +128,7 @@ struct Image {
     output: Output,
     facts: Vec<Fact>,
     range_rows: [usize; 2],
+    range_pattern_rows: [usize; 2],
     sections: BTreeMap<Digest, Sections>,
 }
 
@@ -165,9 +166,13 @@ fn inspect(src: &str, rules: &RuleTable, traces: bool, edit: Option<&dyn Fn(&mut
         let output = digest(&input, &opts);
         let sections = if traces { traced(&input, &opts, &output) } else { BTreeMap::new() };
         let refs = &ast.written_refs;
-        let range_rows = [TokenLessRole::RangeBegin, TokenLessRole::RangeEnd]
-            .map(|role| refs.token_less_selections().filter(|row| row.role == role).count());
-        Image { output, facts: census(ast), range_rows, sections }
+        let roles = [TokenLessRole::RangeBegin, TokenLessRole::RangeEnd];
+        let range_rows =
+            roles.map(|role| refs.token_less_selections().filter(|row| row.role == role).count());
+        let range_pattern_rows = roles.map(|role| {
+            refs.token_less_selections().filter(|row| row.role == role && row.is_dependent()).count()
+        });
+        Image { output, facts: census(ast), range_rows, range_pattern_rows, sections }
     })
     .expect("parsed and digested")
 }
@@ -822,8 +827,9 @@ fn each_unkeyed_mark_refuses_even_on_identical_images() {
     }
 }
 
-/// Nonzero attempt accounts refuse for every readable kind. Each injected
-/// record has a distinct, real template owner.
+/// Nonzero attempt accounts refuse for every readable kind, as
+/// `substitution/unaccounted` (WP-341). Each injected record has a
+/// distinct, real template owner.
 #[test]
 fn wp313_new_variants_fail_closed() {
     const SRC: &str = "template<int N> struct Box {};
@@ -841,7 +847,7 @@ fn wp313_new_variants_fail_closed() {
             DeclKind::TypeAliasTemplate,
             "Other",
             "bindings in alias Other<int>",
-            Cause::Unaccounted("substitution/outcome"),
+            Cause::Unaccounted("substitution/unaccounted"),
         ),
         (
             SubstKind::Deduction,
@@ -849,7 +855,7 @@ fn wp313_new_variants_fail_closed() {
             DeclKind::FunctionTemplate,
             "candidate",
             "bindings in deduction of ",
-            Cause::Unaccounted("substitution/outcome"),
+            Cause::Unaccounted("substitution/unaccounted"),
         ),
     ] {
         let injected = inspect(
@@ -1148,8 +1154,10 @@ fn edge_trivial_is_not_a_key() {
     assert_eq!(changes(&pre, &post), []);
 }
 
-// Pinned Kiln records six owner-wide begin/end selections but does not
-// attach those tokenless selections to the corresponding keys.
+// Pinned Kiln records six owner-wide begin/end selections, one pair per
+// specialization, and since Kiln WP-4786 one more pair on the dependent
+// pattern, but does not attach those tokenless selections to the
+// corresponding keys.
 const RANGE_HEAD: &str = "struct B {};
     namespace n1 {
         struct A : B {}; struct D : B {};
@@ -1236,7 +1244,10 @@ fn implicit_range_targets_refuse_in_both_default_and_satisfaction_roots() {
             (&control, ["m1::A", "m1::D", "n2::C"]),
             (&wrong, ["n2::A", "n1::D", "n2::C"]),
         ] {
-            assert_eq!(i.range_rows, [3, 3]);
+            // One `begin` and one `end` selection per specialization, and
+            // since Kiln WP-4786 one more of each on the dependent pattern.
+            assert_eq!(i.range_rows, [4, 4]);
+            assert_eq!(i.range_pattern_rows, [1, 1]);
             // WP-4635 counts callable constant evaluation in the account.
             let mut expected = fact(key, parameter, rows, SubstOutcome::Substituted, &[root]);
             expected.account = Some(1);

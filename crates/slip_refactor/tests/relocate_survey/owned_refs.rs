@@ -463,15 +463,20 @@ fn wp331_owned_refs_uses_local_unit_ids_and_counts_kind_29_bytes() {
 
 #[test]
 fn wp331_owned_refs_marks_a_spec_miss_without_a_named_unit() {
+    // Since Kiln WP-4477, `f(M(T) *, M(T) *)` has a row per macro-spelled
+    // `T::X`. The miss is pinned at the declarator Kiln still misses
+    // (Kiln's `fail_closed_hole_after_outer_event` cell), spelled through
+    // the same macro.
     let survey = SurveyFixture::build(
         "owned-refs-spec-miss",
         &[
             (
                 "api.h",
                 "#define M(T) typename T::X\nstruct A { using X = int; };\n\
-                 template <class T> int f(M(T) *, M(T) *) { return 0; }\n",
+                 template <class T> int f(void (*(*cb)(int (*q[sizeof(M(T))])(int)))(M(T))) \
+                 { return 0; }\n",
             ),
-            ("main.cpp", "#include \"api.h\"\nint u = f<A>(nullptr, nullptr);\n"),
+            ("main.cpp", "#include \"api.h\"\nint u = f<A>(nullptr);\n"),
         ],
         &[("main.cpp", &[])],
         false,
@@ -489,7 +494,7 @@ fn wp331_owned_refs_marks_a_spec_miss_without_a_named_unit() {
             assert!(sm.file_name(spelling.file).ends_with("/api.h"));
             assert_eq!(spelling.file, expansion.file);
             assert_eq!((spelling.line, spelling.col), (1, 26));
-            assert_eq!((expansion.line, expansion.col), (3, 26));
+            assert_eq!((expansion.line, expansion.col), (3, 69));
         }
     });
     assert_eq!(owned_refs(&survey, 0, "api.h"), OwnedRefsFact { incomplete: true, units: vec![] });

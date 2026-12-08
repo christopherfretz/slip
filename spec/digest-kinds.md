@@ -1262,7 +1262,7 @@ reflection facts (`:792-837`).
 | `CXXThisExpr` | `:509` | `tag K`, `bool` implicit | `CXXThisExpr` |
 | `PredefinedExpr` | `:510` | `tag K`, `aux PredefinedKind` | none: `__func__` and its kin are in a function body |
 | `SourceLocExpr` | `:510` | `tag K`, `aux SourceLocKind` | `SourceLocExpr` |
-| `UnresolvedLookupExpr` | `:511-523` | `tag K`, `bool` ADL (`aux` bit 0), then: when the first declaration found is a template template parameter (a variable template template parameter's `V<args>`), `uv 1` and its `decl`; otherwise `uv 0` and `name` (the declarations found are left out: "The mark"); then `nns?`, `args` | `UnresolvedLookupExpr`, `UnresolvedLookupExpr-ttp` |
+| `UnresolvedLookupExpr` | `:511-523` | `tag K`, then: when the one declaration found is a variable template (through a using-declaration's shadow too) and no written-reference entry made from the node disagrees (Kiln `spec/ast.md` §18.5: the name names that template), `uv 2` and its `ref`, then `args` (WP-344: the template Kiln bound the name to, not the qualifier and name; the declarations found are left out still); otherwise `bool` ADL (`aux` bit 0), then: when the first declaration found is a template template parameter (a variable template template parameter's `V<args>`), `uv 1` and its `decl`; otherwise `uv 0` and `name` (the declarations found are left out: "The mark"); then `nns?`, `args` | `UnresolvedLookupExpr`, `UnresolvedLookupExpr-ttp`, `UnresolvedLookupExpr-bound` |
 | `DependentScopeDeclRefExpr` | `:524-527` | `tag K`, `nns?` of `a`, `name` of `b`, `args` | `DependentScopeDeclRefExpr` |
 | `CXXDependentScopeMemberExpr` | `:528-552` | `tag K`, `flags(arrow, spelled)`, `name` of `b`, `nns?` (absent when spelled), `args`, `spelled-nns` when spelled, `child?` of the base. Arrow: a base is present and `aux` bit 0. Spelled: a base is present, is type-dependent, is not an implicit `this`, and a qualifier is present | `CXXDependentScopeMemberExpr`, `spelled-nns` |
 | `SizeOfPackExpr` | `:553-561` | `tag K`, `opt` and `decl` of the pack | `SizeOfPackExpr` |
@@ -4049,7 +4049,7 @@ Rules the rows refer to:
 | `CallExpr.bits-member-syntax` | location | out | - | bit 4: call of an explicit-object member function written with member syntax (`s.f(x)`, `p->f(x)`; Kiln WP-3691, `kiln_ast/src/expr.rs:302`); read only by `Ast::begin_loc` and `WrittenExtents`, not code generation or Oven |
 | `CallExpr.bits-adl` | bookkeeping | out | - | bit 5: found by argument-dependent lookup; the callee is the fact (digest §6). Only Kiln's dump reads it, not instantiation or code generation |
 | `CallExpr.bits-assume-ignored` | flag | in | bit | bit 6 |
-| `CallExpr.bits-dependent-callee-lookup` | flag | in | bit | Bit 7's ABI effect from `kiln_abi::call_spelling_uses_dependent_lookup_in` (WP-4703). Pass the innermost recorded declaration for its own stream. Shared types and keys take Kiln's conservative unknown-owner answer. |
+| `CallExpr.bits-dependent-callee-lookup` | flag | in | bit | Whether the call keeps Clang's unresolved (dependent-lookup) call spelling, from `kiln_abi::call_spelling_uses_dependent_lookup_in` (WP-4703): since Kiln WP-4785 set for every call deferred to instantiation (`Ast::call_lookup_deferred_to_instantiation`) in a signature owner's or the unknown context, and otherwise bit 7's ABI effect; clear in a non-signature context. Pass the innermost recorded declaration for its own stream. Shared types and keys take Kiln's conservative unknown-owner answer. The bit adds to the callee and arguments, which are compared as before. |
 | `CallExpr.bits-adl-open` | flag | in | bit | For calls Kiln marks instantiation-dependent, semantic ADL openness from `kiln_abi::call_spelling_is_adl_open` (WP-4703). Other calls write zero and compare the selected callee and any separately recorded substitution evidence. |
 | `CallExpr.a` | child | in | child | the callee |
 | `CallExpr.b` | child | in | child* |  |
@@ -5609,6 +5609,7 @@ WP-3200, `kiln_ast/src/templates.rs:293`), read with `TemplateTables`
 | `pseudo_dtor_first-position` | location | out | - |  |
 | `template_kw` | written | out | - | the `template` keyword after a qualifier: read by the printer only |
 | `unresolved_found` | entity | out | - | per element of an `UnresolvedLookupExpr`'s declarations, the using-shadow it was found through (Kiln WP-3400, `templates.rs:449`): the element's target is written (`UnresolvedLookupExpr.b`, a shadow written as its target); the shadow is how the name was reached (digest §1 rule 2), as `oper_lookups`' `found` |
+| `dependent_using_owner` | entity | out | - | by expression: the enclosing class whose dependent using-declaration an unqualified implicit member reference found at the definition (Kiln WP-4773, `templates.rs:463`); instantiation looks the name up in that class's specialization. It is how the name is reached, as `unresolved_found`; the name is the expression's, and the instantiation's binding is the fact: `differ/_/dependent-using-owner-moved` changes the binding and differs in the instantiation's definition, `differ/_/dependent-using-owner-same-binding` keeps it and its `N::f` units are equal (WP-349) |
 | `ttp_owner` | entity | in | ref | by parameter: the template whose head declares a concept template parameter, its mangling parent |
 | `member_like_friend` | entity | in | ref | by friend function template: the class specialisation that is its mangling scope |
 | `anon_window_tags` | bookkeeping | out | - | local anonymous tag suppression lists for mangling (Kiln WP-4263). Stage 2 supplies them in the front end. The digest observes mangled names through Kiln's ABI query. |
@@ -6926,6 +6927,7 @@ transient and off by default.
 | `body` | location | out | - |  |
 | `specs_end` | location | out | - |  |
 | `end` | location | out | - | which token ends the declaration text |
+| `order_exempt` | location | out | - | whether the declaration was parsed inside a declaration-order exempt region: a class body, an enum-base or a trailing requires-clause (Kiln WP-4760); a fact about where it was written, not what it declares. Kiln reads it only in `DeclOrder`; a use it changes is digested as the use's binding: `differ/_/order-exempt-hidden-friend` differs in `g(S)`, `equal/_/order-exempt-friend-first` is equal (WP-349) |
 
 ### `kiln_ast::clause_extents::ClauseExtents`
 

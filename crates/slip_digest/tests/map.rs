@@ -300,8 +300,9 @@ fn s8_5_same_shard_bytes_from_two_runs() {
 }
 
 // §8.5 "Counters": `output.counters` kept, one `digest.cause.<cause>.<word>`
-// per key whose cause has a text, two texts with one word added up, the
-// other causes not counted there; sorted by name.
+// per key whose first cause has a text, two texts with one word added up,
+// the other causes not counted there; one `digest.causes.*` per key and
+// cause it has (WP-341); sorted by name.
 #[test]
 fn s8_5_cause_counters() {
     let k = |n: u8| Digest([n; 32]);
@@ -319,6 +320,14 @@ fn s8_5_cause_counters() {
             (k(4), Cause::Unsupported("ExprKind/CXXReflectExpr")),
             (k(5), Cause::Pending(Area::Stmt)),
             (k(6), Cause::Collision),
+        ],
+        all_causes: vec![
+            (k(1), vec![Cause::Unaccounted("walk/depth"), Cause::Unaccounted("expr/aux")]),
+            (k(2), vec![Cause::Unaccounted("Walk/Depth"), Cause::Unaccounted("walk/depth")]),
+            (k(3), vec![Cause::Unaccounted("expr/aux")]),
+            (k(4), vec![Cause::Unsupported("ExprKind/CXXReflectExpr"), Cause::Error]),
+            (k(5), vec![Cause::Pending(Area::Stmt)]),
+            (k(6), vec![Cause::Collision]),
         ],
         names: Vec::new(),
         rule_use: Vec::new(),
@@ -352,6 +361,14 @@ fn s8_5_cause_counters() {
         ("digest.cause.unaccounted.expr.aux", 1),
         ("digest.cause.unaccounted.walk.depth", 2),
         ("digest.cause.unsupported.exprkind.cxxreflectexpr", 1),
+        // Every cause of a key (WP-341): `walk/depth` once on k(2), whose
+        // two texts have one word; the first and the later causes alike.
+        ("digest.causes.collision", 1),
+        ("digest.causes.error", 1),
+        ("digest.causes.pending.stmt", 1),
+        ("digest.causes.unaccounted.expr.aux", 2),
+        ("digest.causes.unaccounted.walk.depth", 2),
+        ("digest.causes.unsupported.exprkind.cxxreflectexpr", 1),
         ("digest.indeterminate", 6),
         ("digest.indeterminate.unaccounted", 3),
     ]

@@ -4,6 +4,7 @@
 instantiation_copy pattern_copy_same_loc demand/_/escalated-on-demand (B) main.cpp:4:50 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/ExprKind/FunctionParmPackExpr (A) main.cpp:7:97 BinaryOperator
 instantiation_copy pattern_copy_same_loc differ/ExprKind/FunctionParmPackExpr (A) main.cpp:7:99 CXXUnresolvedConstructExpr
+instantiation_copy pattern_copy_same_loc differ/ExprNode/CallExpr.bits-dependent-callee-lookup (A) main.cpp:11:49 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/ExprNode/DeclRefExpr.bits-immediate-escalating (A) main.cpp:10:49 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/ExprNode/FunctionParmPackExpr.a (A) main.cpp:7:97 BinaryOperator
 instantiation_copy pattern_copy_same_loc differ/ExprNode/FunctionParmPackExpr.a (A) main.cpp:7:99 CXXUnresolvedConstructExpr
@@ -117,6 +118,14 @@ instantiation_copy pattern_copy_same_loc differ/_/wp218-fr3-new-ctad-wa (A) main
 instantiation_copy pattern_copy_same_loc differ/_/wp218-fr3-new-ctad-wa (B) main.cpp:17:41 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/_/wp218-r78-alias (A) main.cpp:17:61 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/_/wp218-r78-plain (A) main.cpp:12:61 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-fn-template-arg-requalified (A) main.cpp:16:41 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-fn-template-arg-requalified (A) main.cpp:16:46 CXXUnresolvedConstructExpr
+instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-fn-template-arg-requalified (B) main.cpp:14:46 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-fn-template-arg-requalified (B) main.cpp:14:51 CXXUnresolvedConstructExpr
+instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-var-template-arg-other-template (A) main.cpp:15:46 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-var-template-arg-other-template (B) main.cpp:13:52 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-var-template-arg-using-other (A) main.cpp:19:46 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-var-template-arg-using-other (B) main.cpp:19:46 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc equal/_/friend-head-constraint-requires-fn (A) main.cpp:9:47 BinaryOperator
 instantiation_copy pattern_copy_same_loc equal/_/friend-head-constraint-requires-fn (A) main.cpp:9:47 BinaryOperator
 instantiation_copy pattern_copy_same_loc equal/_/friend-head-constraint-requires-fn (B) main.cpp:9:47 BinaryOperator
@@ -219,6 +228,10 @@ instantiation_copy pattern_copy_same_loc equal/_/wp126-sweep-constraint-requires
 instantiation_copy pattern_copy_same_loc equal/_/wp126-sweep-constraint-requires-expr (B) main.cpp:9:37 BinaryOperator
 instantiation_copy pattern_copy_same_loc equal/_/wp218-fr4-new-ctad-after-new (A) main.cpp:14:41 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc equal/_/wp218-fr4-new-ctad-after-new (B) main.cpp:14:41 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc equal/_/wp344-relocated-partial-var-template-arg (A) main.cpp:20:46 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc equal/_/wp344-relocated-partial-var-template-arg (B) main.cpp:18:57 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc equal/_/wp344-requalify-partial-var-template-arg (A) main.cpp:17:46 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc equal/_/wp344-requalify-partial-var-template-arg (B) main.cpp:15:52 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc indeterminate/Reflectee/Annotation (A) meta.h:34:63 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc indeterminate/Reflectee/Annotation (B) meta.h:34:63 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc indeterminate/Reflectee/Annotation.0 (A) meta.h:34:63 UnresolvedLookupExpr
@@ -357,8 +370,6 @@ read_elsewhere sema_resolved_lookup differ/ExprNode/CallExpr.a (A) main.cpp:8:9 
 read_elsewhere sema_resolved_lookup differ/ExprNode/CallExpr.a (B) main.cpp:6:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/ExprNode/CallExpr.b (A) main.cpp:8:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/ExprNode/CallExpr.b (B) main.cpp:6:9 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup differ/ExprNode/CallExpr.bits-adl-open (A) main.cpp:15:19 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup differ/ExprNode/CallExpr.bits-dependent-callee-lookup (A) main.cpp:11:49 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/ExprNode/ConstantExpr.a (A) main.cpp:9:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/ExprNode/ConstantExpr.a (B) main.cpp:7:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/ExprNode/ConstantExpr.aux-elided (A) main.cpp:10:11 UnresolvedLookupExpr
@@ -1206,6 +1217,7 @@ read_elsewhere sema_resolved_lookup differ/_/order-anonymous-union (A) main.cpp:
 read_elsewhere sema_resolved_lookup differ/_/order-anonymous-union (A) main.cpp:7:40 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/order-anonymous-union (B) main.cpp:5:37 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/order-anonymous-union (B) main.cpp:5:9 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/order-exempt-hidden-friend (B) main.cpp:16:17 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/order-member-class-explicit-specialisation (A) main.cpp:7:54 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/order-member-class-explicit-specialisation (A) main.cpp:7:70 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/order-member-class-explicit-specialisation (B) main.cpp:5:67 UnresolvedLookupExpr
@@ -2038,6 +2050,8 @@ read_elsewhere sema_resolved_lookup equal/_/operands-relocated (A) main.cpp:15:9
 read_elsewhere sema_resolved_lookup equal/_/operands-relocated (A) main.cpp:6:10 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/operands-relocated (B) main.cpp:15:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/operands-relocated (B) main.cpp:6:10 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/order-exempt-friend-first (A) main.cpp:15:12 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/order-exempt-friend-first (B) main.cpp:15:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/rev112b-i12-dmi-implicit-ctor-in-default (A) main.cpp:5:25 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/rev112b-i12-dmi-implicit-ctor-in-default (A) main.cpp:7:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/rev112b-i12-dmi-implicit-ctor-in-default (B) main.cpp:5:25 UnresolvedLookupExpr

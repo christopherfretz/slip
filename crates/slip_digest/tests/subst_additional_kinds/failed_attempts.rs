@@ -91,7 +91,7 @@ fn complete_failed_alias_default_and_nttp_type_are_compared() {
         );
         // The parent partial match depends on the failed child's account.
         let parent = "bindings in the match of n::pick<type-parameter-0-0, void> for <n::S, void>";
-        let cause = Cause::Unaccounted("substitution/outcome");
+        let cause = Cause::Unaccounted("substitution/unaccounted");
         assert_eq!(named_causes(&incomplete), [(name, cause), (parent, cause)]);
         let (verdict, mut findings) = compare(&incomplete, &incomplete);
         assert_eq!(verdict, VerdictKind::Mismatch);
@@ -188,7 +188,7 @@ fn deduction_attempt_compares_its_typed_step_and_outcome() {
         let causes = named_causes(&incomplete);
         let [(name, cause)] = causes.as_slice() else { panic!("{causes:?}") };
         assert!(name.starts_with("bindings in deduction of "), "{causes:?}");
-        assert_eq!(*cause, Cause::Unaccounted("substitution/outcome"));
+        assert_eq!(*cause, Cause::Unaccounted("substitution/unaccounted"));
         assert_verdict(
             &incomplete,
             &incomplete,

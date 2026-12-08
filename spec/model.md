@@ -1227,6 +1227,15 @@ for the causes that carry a text (`unsupported`, `unaccounted`):
 digest.cause.<cause>.<word>          indeterminate keys whose first cause is this one
 ```
 
+and for every cause of a key, first or not (`digest.md` §10 "Every cause
+is kept", WP-341):
+
+```
+digest.causes.<cause>.<word>         indeterminate keys that have this cause (unsupported, unaccounted)
+digest.causes.pending.<area>         the same, for pending
+digest.causes.<cause>                the same, for a cause without a text
+```
+
 `<word>` is the cause's text (`ExprKind/CXXReflectExpr`, `walk/depth`)
 with ASCII upper-case letters made lower-case, `/` made `.`, every other
 byte outside `[a-z0-9_]` made `_`, and an empty word between two `.`, or

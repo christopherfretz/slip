@@ -1,0 +1,11 @@
+exact derived
+changed O
+changed O::Mid
+added O::Mid::<using M::fn>
+removed O::<using T::fn>
+derived-added O<BaseFn>::Mid<BaseFn>::<shadow BaseFn::fn()>
+derived-added O<BaseFn>::Mid<BaseFn>::<using BaseFn::fn>
+derived-added O<BaseFn>::Mid<BaseFn>::<using BaseFn::fn>::<operands>
+derived-removed O<BaseFn>::<shadow BaseFn::fn()>
+derived-removed O<BaseFn>::<using BaseFn::fn>
+derived-removed O<BaseFn>::<using BaseFn::fn>::<operands>
