@@ -273,6 +273,30 @@ int unrelated() { return 42; }
     assert!(!got.stays("legacy::json::unrelated()"), "{}", got.summary());
 }
 
+/// A pack in a member function template: `s.only(b)` names a member of `S`, and
+/// argument-dependent lookup is not done when lookup finds a class member
+/// ([basic.lookup.argdep]/3.1), so the pack ties `only` to nothing and it gets no
+/// `h_op` row. `only` is `S`'s text and moves with `S` away from the staying `Box`
+/// in a sound image, at this pin and before Kiln WP-4926 alike.
+#[test]
+fn wp363_a_pack_in_a_member_function_template() {
+    let src = "namespace legacy { namespace json {
+template<class T> struct Box { T v; };
+struct S {
+    template<class... Ts> int only(const Box<Ts> &...bs) const;
+    template<class... Ts> int inline_only(const Box<Ts> &...bs) const { return int(sizeof...(bs)); }
+};
+template<class... Ts> int S::only(const Box<Ts> &...bs) const { return int(sizeof...(bs)); }
+int unrelated() { return 42; }
+} }
+";
+    let got = plan("wp363_pack_member_fn", src, "stay legacy::json::Box");
+    assert!(!got.stays("legacy::json::S"), "{}", got.summary());
+    assert!(!got.stays("legacy::json::unrelated()"), "{}", got.summary());
+    let got = plan("wp363_pack_member_fn_s", src, "stay legacy::json::S");
+    assert!(!got.stays("legacy::json::Box"), "{}", got.summary());
+}
+
 /// The shapes the retired written-name read covered, now from Kiln's record: a
 /// dependent template-id of a class template of the function's namespace through
 /// pointers, references, arrays and an alias template ([basic.lookup.argdep]/3.2).
