@@ -204,21 +204,73 @@ int unrelated() { return 42; }
     assert!(got.stays("legacy::json::Value"), "{}", got.summary());
 }
 
-/// Known limit: a pack is the only tie. Kiln's associated set of a pack expansion
-/// is empty (a pack can be empty, `spec/ast.md` §29.2), and what a non-empty pack's
-/// elements associate is not a Kiln record, so `only` gets no row and moves away
-/// from its staying class template, as a function whose only tie is a bare
-/// template parameter does (`spec/landed/migrate/WP-346.md`, known limit).
+/// A pack is the only tie. A call finds `only` in `legacy::json` by
+/// argument-dependent lookup only when it passes at least one pack element, and
+/// every element is a `Box` specialization: Kiln gives the pack's associated
+/// entities per element (`spec/ast.md` §29.2, Kiln WP-4926), so `Box` brings
+/// every such call, and `only` stays with it. Before Kiln WP-4926 the pack's set
+/// was empty, and `only` moved away from its staying class template, which breaks
+/// a client's `only(b)` (WP-363).
 #[test]
-fn wp356_known_limit_a_pack_alone_brings_nothing() {
+fn wp363_a_pack_alone_brings_its_class_template() {
     let src = "namespace legacy { namespace json {
 template<class T> struct Box { T v; };
 template<class... Ts> int only(const Box<Ts> &...bs) { return int(sizeof...(bs)); }
 int unrelated() { return 42; }
 } }
 ";
-    let got = plan("wp356_pack_only", src, "stay legacy::json::Box");
-    assert!(!got.stays("legacy::json::only"), "{}", got.summary());
+    let got = plan("wp363_pack_only", src, "stay legacy::json::Box");
+    assert!(got.stays("legacy::json::only"), "{}", got.summary());
+    assert!(!got.stays("legacy::json::unrelated()"), "{}", got.summary());
+    let got = plan("wp363_pack_only_fn", src, "stay legacy::json::only");
+    assert!(got.stays("legacy::json::Box"), "{}", got.summary());
+}
+
+/// A pack after a parameter of no class: `int n` associates nothing, so every
+/// call that finds `mix` in `legacy::json` passes a pack element, and `Box`
+/// brings it.
+#[test]
+fn wp363_a_pack_after_a_parameter_of_no_class() {
+    let src = "namespace legacy { namespace json {
+template<class T> struct Box { T v; };
+template<class... Ts> int mix(int n, const Box<Ts> &...bs) { return n + int(sizeof...(bs)); }
+int unrelated() { return 42; }
+} }
+";
+    let got = plan("wp363_pack_mix", src, "stay legacy::json::Box");
+    assert!(got.stays("legacy::json::mix"), "{}", got.summary());
+    assert!(!got.stays("legacy::json::unrelated()"), "{}", got.summary());
+}
+
+/// A nested pattern: each element of `const Box<Box<Ts>> &...` is a `Box`
+/// specialization, so `Box` brings `nested` as it brings `only`.
+#[test]
+fn wp363_a_nested_pack_pattern() {
+    let src = "namespace legacy { namespace json {
+template<class T> struct Box { T v; };
+template<class... Ts> int nested(const Box<Box<Ts>> &...bs) { return int(sizeof...(bs)); }
+int unrelated() { return 42; }
+} }
+";
+    let got = plan("wp363_pack_nested", src, "stay legacy::json::Box");
+    assert!(got.stays("legacy::json::nested"), "{}", got.summary());
+    assert!(!got.stays("legacy::json::unrelated()"), "{}", got.summary());
+}
+
+/// A pack of a member class template: each element of `const Outer::Box<Ts> &...`
+/// associates `Outer` and its namespace ([basic.lookup.argdep]/3.2), so `Outer`
+/// brings `member`.
+#[test]
+fn wp363_a_pack_of_a_member_class_template() {
+    let src = "namespace legacy { namespace json {
+struct Outer { template<class T> struct Box { T v; }; };
+template<class... Ts> int member(const Outer::Box<Ts> &...bs) { return int(sizeof...(bs)); }
+int unrelated() { return 42; }
+} }
+";
+    let got = plan("wp363_pack_member", src, "stay legacy::json::Outer");
+    assert!(got.stays("legacy::json::member"), "{}", got.summary());
+    assert!(!got.stays("legacy::json::unrelated()"), "{}", got.summary());
 }
 
 /// The shapes the retired written-name read covered, now from Kiln's record: a

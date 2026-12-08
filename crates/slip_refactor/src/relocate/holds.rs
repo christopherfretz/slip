@@ -348,10 +348,11 @@ fn collect_from_refs(
 /// Kiln's answer covers a dependent parameter type with what every
 /// specialisation associates: the class template of a template-id such as
 /// `const ErrorOr<T> &`, and the class templates among its own arguments, with
-/// inline-namespace transparency (Kiln WP-4808). It gives nothing for a bare
-/// template parameter, a dependent member of an unknown type or a pack
-/// expansion, so a function whose only tie to its namespace is such a
-/// parameter gets no row (the known limit of WP-346).
+/// inline-namespace transparency (Kiln WP-4808), and for a function parameter
+/// pack such as `const Box<Ts> &...` what each element is guaranteed to
+/// associate (Kiln WP-4926). It gives nothing for a bare template parameter or
+/// a dependent member of an unknown type, so a function whose only tie to its
+/// namespace is such a parameter gets no row (the known limit of WP-346).
 /// Only the namespaces and their bringers are read, never the associated
 /// classes. For a member type of the current instantiation those classes
 /// were wrong before Kiln WP-4862 and are empty since (each specialisation has
@@ -364,7 +365,11 @@ fn collect_from_refs(
 /// those are. When none of them brings the function's namespace, a call finds
 /// the function in it only by passing a defaulted parameter of that
 /// namespace, and every such call passes the first one, whose bringers make
-/// the row. An allocation or deallocation function is never found by
+/// the row. When no defaulted parameter brings it either, such a call passes
+/// an element of a pack that brings it, and every element brings what Kiln
+/// gives for the pack, so that makes the row. With more than one such pack
+/// (only a pack that is not last can be followed by another), the row is
+/// what every one of them brings (WP-363). An allocation or deallocation function is never found by
 /// argument-dependent lookup, and a hidden friend is its class's text.
 #[allow(clippy::too_many_arguments, reason = "same unit resolution and facts as lookup holds")]
 fn collect_adl_bringers(
@@ -422,23 +427,43 @@ fn collect_adl_bringers(
         };
         let mut required: Vec<DeclId> = Vec::new();
         let mut first_defaulted: Vec<DeclId> = Vec::new();
+        // What every ns-bringing pack brings; `None` until one is seen.
+        let mut packs: Option<Vec<DeclId>> = None;
         let mut counted = 0usize;
         for p in ast.lists.iter::<DeclId>(f.params) {
-            if ast.decls.param(p).is_some_and(|x| x.flags & ParamData::PACK != 0) {
-                continue;
+            let pack = ast.decls.param(p).is_some_and(|x| x.flags & ParamData::PACK != 0);
+            if !pack {
+                counted += 1;
             }
-            counted += 1;
             let Some(t) = ast.decls.get(p).ty() else { continue };
             let set = associated_entities_with_bringers(ast, t);
             let Some(i) = set.namespaces.iter().position(|&n| n == ns) else { continue };
-            let Some(brought) = set.bringers_by_namespace().into_iter().nth(i) else { continue };
-            if counted <= min_args {
+            let Some(mut brought) = set.bringers_by_namespace().into_iter().nth(i) else {
+                continue;
+            };
+            if pack {
+                brought.sort_unstable();
+                brought.dedup();
+                packs = Some(match packs {
+                    None => brought,
+                    Some(mut all) => {
+                        all.retain(|b| brought.binary_search(b).is_ok());
+                        all
+                    }
+                });
+            } else if counted <= min_args {
                 required.extend(brought);
             } else if first_defaulted.is_empty() {
                 first_defaulted = brought;
             }
         }
-        let raw_bringers = if required.is_empty() { first_defaulted } else { required };
+        let raw_bringers = if !required.is_empty() {
+            required
+        } else if !first_defaulted.is_empty() {
+            first_defaulted
+        } else {
+            packs.unwrap_or_default()
+        };
         if raw_bringers.is_empty() {
             continue;
         }
