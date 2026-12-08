@@ -3043,7 +3043,7 @@ mod tests {
 
     /// What a key writes for `d` (`Walk::write_ref` with a key being
     /// computed): the bytes and the cause.
-    fn in_key(w: &mut Walk<'_>, d: DeclId) -> (Vec<u8>, Option<crate::Cause>) {
+    fn in_key(w: &mut Walk<'_>, d: DeclId) -> (Vec<u8>, Option<Cause>) {
         w.in_key += 1;
         let mut s = Stream::new();
         w.write_ref(&mut s, d);
