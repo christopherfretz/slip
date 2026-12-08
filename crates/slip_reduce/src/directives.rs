@@ -45,8 +45,9 @@
 //! - A reached or sampled key the fold does not know counts as a stayer.
 //! - `keep` otherwise (no movers' view outside translation-unit scope, or no
 //!   stayers' part and no view to retarget into), and whenever observers disagree
-//!   on the nominated namespace, or the destination already holds entities (a resident could be found through the
-//!   image directive: a reach limit, `SF-1` of the WP-245 review).
+//!   on the nominated namespace, or the destination already holds entities (a
+//!   resident could be found through the image directive: a reach limit, `SF-1` of
+//!   the WP-245 review).
 
 use std::collections::{BTreeMap, BTreeSet};
 
