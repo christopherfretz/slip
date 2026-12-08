@@ -1232,11 +1232,13 @@ mod tests {
     // Kiln WP-4773 (272), WP-4788 (273), WP-4760 (274, `DeclExtent::order_exempt`)
     // WP-4786 (275, dependent range-for routes, rows and known divergences),
     // WP-4833 (276, `VarData::local_index`), WP-3930 (277,
-    // `DeclExtent::locus`) and WP-4869 (278,
-    // `TemplateTables::dependent_member_found`) extend snapshots.
+    // `DeclExtent::locus`), WP-4869 (278,
+    // `TemplateTables::dependent_member_found`), WP-4920 (279,
+    // `DiagId::sema_using_decl_empty_pack`) and WP-4929 (280,
+    // `Sema::std_non_addr_warned`) extend snapshots.
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-278");
+        let base = test_dir("pch-280");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1255,8 +1257,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &278u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0xe479_70a2_e313_4bd9u64.to_le_bytes());
+        assert_eq!(&header[..4], &280u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x3a5c_b7e7_13b3_bc7du64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
