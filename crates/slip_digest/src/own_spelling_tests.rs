@@ -1228,6 +1228,66 @@ fn friend_head_type_constraint_profile_and_walk_agree() {
     assert!(bad.is_empty(), "profile/walk left-out disagreement:\n{}", bad.join("\n"));
 }
 
+/// WP-363, from the WP-362 review: `profile_expr` (`RAISED`) and
+/// `own_spelling::expr` (`DIRECT`) agree on an expression with a recorded
+/// found set (`dependent_member_found`) and no owner (`dependent_using_owner`):
+/// an explicit `this->fn` that finds a dependent using-declaration. And on
+/// one with both: the implicit `fn` of a nested class. The profile must raise
+/// each, or the unit reads a found set its key does not leave out.
+#[test]
+fn found_set_profile_and_walk_agree() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "found-set-no-owner",
+            "struct P { static constexpr int fn(int) { return 8; } };\n\
+             template<class M> struct Mid : M, P { using M::fn; using P::fn;\n\
+               constexpr int h() const { return this->fn(0); } };\n",
+        ),
+        (
+            "found-set-and-owner",
+            "struct P { static constexpr int fn(int) { return 8; } };\n\
+             template<class M> struct Mid : M, P { using M::fn; using P::fn;\n\
+               template<class X> struct N : X { static constexpr int v = fn(0); }; };\n",
+        ),
+    ];
+    let mut bad = Vec::new();
+    for (label, src) in cases {
+        crate::decl_func::tests::with_walk(src, |w| {
+            let (mut found, mut owned) = (0usize, 0usize);
+            let mut saw_raise = 0usize;
+            for i in 1..=w.ast.exprs.len() {
+                let Some(e) = u32::try_from(i).ok().and_then(ExprId::try_new) else { continue };
+                if w.ast.templates.dependent_member_found.contains(e) {
+                    found += 1;
+                    owned += usize::from(w.ast.templates.dependent_using_owner.contains(e));
+                }
+                RAISED.with(|r| r.borrow_mut().clear());
+                w.in_key += 1;
+                crate::expr_dep::profile_expr(w, &mut Stream::new(), e);
+                w.in_key -= 1;
+                let mut raised: Vec<ExprId> = RAISED.with(|r| {
+                    r.borrow().iter().filter(|(_, n)| *n == 1).map(|(e, _)| *e).collect()
+                });
+                DIRECT.with(|d| d.borrow_mut().clear());
+                let saved = w.take_unit();
+                super::expr(w, &mut Stream::new(), e, super::Ctx::Known(false));
+                w.unit = saved;
+                let mut read: Vec<ExprId> = DIRECT.with(|d| d.borrow().clone());
+                raised.sort_unstable();
+                read.sort_unstable();
+                saw_raise += raised.len();
+                if raised != read {
+                    bad.push(format!("{label} {e:?}: raised {raised:?}, read {read:?}"));
+                }
+            }
+            assert_eq!(found, 1, "{label}: one expression has a found set");
+            assert_eq!(owned, usize::from(*label == "found-set-and-owner"), "{label}: its owner");
+            assert!(saw_raise > 0, "{label}: expected at least one raised left-out fact");
+        });
+    }
+    assert!(bad.is_empty(), "profile/walk left-out disagreement:\n{}", bad.join("\n"));
+}
+
 /// Builds one side of a cell in the WP-211 Q4 72-cell matrix.
 fn q4_matrix_src(setup: &str, ns: &str, inst: &str, kind: &str, side_b: bool) -> String {
     let mut src = String::new();
