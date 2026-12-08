@@ -1303,7 +1303,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &183u32.to_le_bytes(), "expected current image format 183");
+        assert_eq!(&img.bytes[..4], &184u32.to_le_bytes(), "expected current image format 184");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1317,9 +1317,8 @@ mod tests {
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // The previous Slip pin, WP-348, used image format 182; Kiln WP-4822
-        // made it 183.
-        img.bytes[..4].copy_from_slice(&182u32.to_le_bytes());
+        // Kiln WP-4822 made the image format 183; Kiln WP-4833 made it 184.
+        img.bytes[..4].copy_from_slice(&183u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);
