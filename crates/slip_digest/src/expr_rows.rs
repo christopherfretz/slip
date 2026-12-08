@@ -19,14 +19,15 @@
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 
+use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::expr::{
     BinaryOp, CastKind, CharKind, ExprDeps, ExprKind, NonOdrUse, StorageDuration, StringKind,
     UnaryOp,
 };
 use slip_kiln::kiln::ast::fp::FpRound;
-use slip_kiln::kiln::ast::names::OverloadedOperator;
+use slip_kiln::kiln::ast::names::{DeclNameView, OverloadedOperator};
 use slip_kiln::kiln::ast::types::{PrintOptions, print_type};
-use slip_kiln::kiln::ast::{ExprId, QualType};
+use slip_kiln::kiln::ast::{DeclId, ExprId, QualType};
 use slip_model::keys::RuleTable;
 
 use super::{Item, cold, dispatch, node, opaque, write_node};
@@ -715,4 +716,61 @@ fn every_fp_round_is_written() {
         .map(|(m, _)| *m)
         .collect();
     assert!(missing.is_empty(), "not written: {missing:?}; seen {tags:?}");
+}
+
+/// The declaration of kind `kind` named `name` in the walk's AST.
+fn named_decl(w: &Walk<'_>, kind: DeclKind, name: &str) -> DeclId {
+    let ast = w.ast;
+    ast.decls
+        .ids()
+        .find(|&d| {
+            let n = ast.decls.get(d);
+            n.kind() == kind
+                && matches!(
+                    ast.names.view(n.name()),
+                    DeclNameView::Identifier(sym) if ast.symbols().as_str(sym) == name
+                )
+        })
+        .unwrap_or_else(|| panic!("{kind:?} `{name}` not found"))
+}
+
+/// §7 `CallExpr.bits-dependent-callee-lookup` under Kiln WP-4785, which
+/// widens `call_spelling_uses_dependent_lookup_in` to every call deferred
+/// to instantiation. In `differ/_/wp348-deferred-call-spelling` the calls
+/// `f(t)` (side A) and `g(t)` (side B) both defer: each writes the bit set
+/// in a signature owner's context (`h`, `k`) and in the unknown context of
+/// a shared type or key, and clear for a non-signature owner (`plain`).
+/// The bit adds to the call's rows and hides nothing: the callee is still
+/// the child after the flag word, so the spelling is compared (the
+/// fixture's expectation: `h` changed, `k`'s key differs).
+#[test]
+fn wp348_deferred_calls_set_the_bit_and_keep_the_callee() {
+    let dir = table_dir("differ", "_").join("wp348-deferred-call-spelling");
+    let mut sides = 0;
+    each_side(&dir, |w| {
+        sides += 1;
+        let calls: Vec<ExprId> = exprs(w)
+            .into_iter()
+            .filter(|&e| w.ast.exprs.get(e).kind() == ExprKind::CallExpr)
+            .collect();
+        assert_eq!(calls.len(), 2, "one call in `h`, one in `k`");
+        let owners = [
+            (None, true),
+            (Some(named_decl(w, DeclKind::Function, "h")), true),
+            (Some(named_decl(w, DeclKind::Function, "k")), true),
+            (Some(named_decl(w, DeclKind::Var, "plain")), false),
+        ];
+        for e in calls {
+            assert!(w.ast.call_lookup_deferred_to_instantiation(e));
+            for (owner, set) in owners {
+                w.unit.local.call_owner = owner;
+                let rows = kind_rows(w, e);
+                w.unit.local.call_owner = None;
+                let word = rows.first().and_then(|r| r.strip_prefix("flags ")?.parse::<u64>().ok());
+                assert_eq!(word.map(|v| v >> 1 & 1 == 1), Some(set), "{owner:?}: {rows:?}");
+                assert_eq!(rows.get(1).map(String::as_str), Some("child"), "the callee: {rows:?}");
+            }
+        }
+    });
+    assert_eq!(sides, 2);
 }
