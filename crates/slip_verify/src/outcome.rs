@@ -285,8 +285,7 @@ pub fn by_outcome(
 /// alone that owes Kiln's spec-row miss in the waivable class (stage 2,
 /// WP-350); `None` for any other key, which R2 refuses.
 fn waivable_set(k: &KeyFacts) -> Option<&'static [&'static str]> {
-    if k.kinds == [KeyKind::Substitution] && !k.subst_kind.is_empty() && k.subst_kind != OPERANDS
-    {
+    if k.kinds == [KeyKind::Substitution] && !k.subst_kind.is_empty() && k.subst_kind != OPERANDS {
         return Some(&WAIVABLE);
     }
     let owes = k.causes.iter().any(|c| WAIVABLE_OPERANDS.contains(&c.as_str()));

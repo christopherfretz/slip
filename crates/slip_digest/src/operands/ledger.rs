@@ -1364,11 +1364,7 @@ mod tests {
     fn wp350_only_the_discarded_frame_is_declared() {
         use slip_kiln::kiln::ast::written_refs::SpecMissFrame;
         for f in SpecMissFrame::ALL {
-            assert_eq!(
-                crate::operands::discarded(f),
-                f == SpecMissFrame::DiscardedNoKey,
-                "{f:?}"
-            );
+            assert_eq!(crate::operands::discarded(f), f == SpecMissFrame::DiscardedNoKey, "{f:?}");
         }
     }
 }
