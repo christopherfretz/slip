@@ -204,7 +204,9 @@ fn wp326_resolved_class_argument_keeps_its_binding() {
 
 /// The `StringRef` shape from the LLVM replay. Kiln WP-4734 records the
 /// parameter reference as local remapping. Both argument types are fixed
-/// at template definition and the qualified spelling preserves the callee.
+/// at template definition, so `Ast::call_lookup_deferred_to_instantiation`
+/// (Kiln `spec/ast.md` §20.1) reports the call closed although ADL ran at
+/// definition, and the qualified spelling preserves the callee.
 #[test]
 fn wp326_member_template_fixed_argument_verifies() {
     let pre = "namespace legacy {
@@ -291,6 +293,135 @@ fn wp326_static_assert_keeps_dependent_adl() {
             "{name}: {post_stderr}"
         );
     }
+}
+
+/// WP-340: the shapes whose lookup Kiln defers to instantiation
+/// (`Ast::call_lookup_deferred_to_instantiation`, Kiln `spec/ast.md` §20.1,
+/// `[temp.dep]/2`, `[temp.dep.candidate]`) beyond a type-dependent argument:
+/// a pack expansion, a pack of class-type template parameter objects (a
+/// pack expansion is type-dependent though each `A` alone is only
+/// value-dependent) and a template-id with a dependent template argument.
+/// A dependent operator call is outside the accessor; respelling it as a
+/// qualified call changes the expression. Qualifying each drops the ADL
+/// candidate in `assoc`, and Clang 19 rejects the client's instantiation.
+#[test]
+fn wp340_qualified_call_loses_deferred_adl() {
+    let common = "namespace assoc {
+        struct Arg { constexpr operator int() const { return 4; } };
+        constexpr bool check(Arg) { return true; }
+        template<class U> constexpr bool pick(Arg) { return true; }
+        constexpr bool operator==(Arg, int) { return true; }
+    }
+    struct Wrap { constexpr Wrap(assoc::Arg) {} };
+    struct Base { static constexpr assoc::Arg arg{}; };
+    int main() { return 0; }\n";
+    let decls = "constexpr bool check(int) { return false; }
+        template<class U> constexpr bool pick(int) { return false; }
+        constexpr bool operator==(Wrap, int) { return false; }";
+    for (name, head, call, qualified, instantiation) in [
+        ("pack", "template<class... T>", "check(T{}...)", "::acme::check(T{}...)", "assoc::Arg"),
+        (
+            "class-object-pack",
+            "template<assoc::Arg... A>",
+            "check(A...)",
+            "::acme::check(A...)",
+            "assoc::Arg{}",
+        ),
+        (
+            "template-id",
+            "template<class T>",
+            "pick<T>(Base::arg)",
+            "::acme::pick<T>(Base::arg)",
+            "int",
+        ),
+        ("operator", "template<class T>", "T{} == 4", "::acme::operator==(T{}, 4)", "assoc::Arg"),
+    ] {
+        let assertion = |call: &str| format!("{head} struct Small {{ static_assert({call}); }};");
+        let pre = format!("{common}namespace legacy {{ {decls}\n{} }}\n", assertion(call));
+        let post = format!(
+            "{common}namespace acme {{ {decls} }}\nnamespace legacy {{ {} }}\n",
+            assertion(qualified)
+        );
+        wp326_assertion_findings(wp326_verify(&format!("wp340-{name}"), &pre, &post));
+
+        let client = format!("#include \"a.cpp\"\nlegacy::Small<{instantiation}> instantiate;\n");
+        let root = trees(
+            &format!("wp340-{name}-client"),
+            &[("a.cpp", &pre), ("client.cpp", &client)],
+            &[("a.cpp", &post), ("client.cpp", &client)],
+        );
+        let (pre_ok, pre_stderr) = cases::clang_main_syntax(&root.join("pre"), "client.cpp");
+        assert!(pre_ok, "{name}: {pre_stderr}");
+        let (post_ok, post_stderr) = cases::clang_main_syntax(&root.join("post"), "client.cpp");
+        assert!(
+            !post_ok
+                && post_stderr.contains("static assertion failed")
+                && post_stderr.contains("::acme::"),
+            "{name}: {post_stderr}"
+        );
+    }
+}
+
+/// WP-340: an argument naming a class-type template parameter object is
+/// value-dependent but not type-dependent, so the call binds at template
+/// definition (`[temp.dep]/2`) and Kiln's accessor reports it closed. The
+/// image declares a better `assoc::check` after the template and still
+/// passes its assertion, as Clang 19 shows, so qualifying the call keeps
+/// the binding. Reading instantiation dependence with ADL openness, as
+/// WP-326 did, refused this pair.
+#[test]
+fn wp340_value_dependent_class_argument_verifies() {
+    let image = |decls: &str, call: &str| {
+        format!(
+            "namespace assoc {{ struct Arg {{ constexpr operator int() const {{ return 4; }} }}; }}
+            {decls}
+            namespace legacy {{ template<assoc::Arg A> struct Small {{ static_assert({call}(A)); }}; }}
+            namespace assoc {{ constexpr bool check(Arg) {{ return false; }} }}
+            legacy::Small<assoc::Arg{{}}> instantiate;
+            int main() {{ return 0; }}\n"
+        )
+    };
+    let check = "constexpr bool check(int) { return true; }";
+    let pre = image(&format!("namespace legacy {{ {check} }}"), "check");
+    let post = image(&format!("namespace acme {{ {check} }}"), "::acme::check");
+    assert_eq!(wp326_verify("wp340-value-dependent-class", &pre, &post), Outcome::Verified);
+}
+
+/// WP-340 with Kiln WP-4785. Clang 19 reads `Small::arg`, a member of a
+/// class with a dependent base named through the class, as a
+/// `DependentScopeDeclRefExpr`. It defers the call and its ADL to
+/// instantiation, where `assoc::check`, declared after the template, wins.
+/// Kiln makes the inherited member type-dependent and reports the call
+/// deferred (`Ast::call_lookup_deferred_to_instantiation`). Qualifying the
+/// call loses the instantiation-time candidate: verify rejects the pair.
+#[test]
+fn wp340_dependent_base_member_keeps_deferred_adl() {
+    let image = |decls: &str, call: &str| {
+        format!(
+            "namespace assoc {{ struct Arg {{ constexpr operator int() const {{ return 4; }} }}; }}
+            struct Base {{ static constexpr assoc::Arg arg{{}}; }};
+            {decls}
+            namespace legacy {{
+                template<class T> struct Small : Base, T {{ static_assert({call}(Small::arg)); }};
+            }}
+            namespace assoc {{ constexpr bool check(Arg) {{ return true; }} }}
+            int main() {{ return 0; }}\n"
+        )
+    };
+    let check = "constexpr bool check(int) { return false; }";
+    let pre = image(&format!("namespace legacy {{ {check} }}"), "check");
+    let post = image(&format!("namespace acme {{ {check} }}"), "::acme::check");
+    let client = "#include \"a.cpp\"\nstruct Empty {};\nlegacy::Small<Empty> instantiate;\n";
+    let root = trees(
+        "wp340-dependent-base-client",
+        &[("a.cpp", &pre), ("client.cpp", client)],
+        &[("a.cpp", &post), ("client.cpp", client)],
+    );
+    let (pre_ok, pre_stderr) = cases::clang_main_syntax(&root.join("pre"), "client.cpp");
+    assert!(pre_ok, "{pre_stderr}");
+    let (post_ok, post_stderr) = cases::clang_main_syntax(&root.join("post"), "client.cpp");
+    assert!(!post_ok && post_stderr.contains("static assertion failed"), "{post_stderr}");
+    wp326_assertion_findings(wp326_verify("wp340-dependent-base", &pre, &post));
 }
 
 /// The hook sees a plain mismatch.
