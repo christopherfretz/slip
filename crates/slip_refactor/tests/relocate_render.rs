@@ -13212,6 +13212,10 @@ mod wp254_own_g;
 #[path = "wp358_lambda_owner/cases.rs"]
 mod wp358_lambda_owner;
 
+/// Review probes for WP-358.
+#[path = "wp358_lambda_owner/zz_wp358_review.rs"]
+mod zz_wp358_review;
+
 /// WP-254 FR1 (MF2 / M9): a qualified TU-scope definition written directly in a `--rebuilt`
 /// file (no enclosing `--from` opening: the binding is the qualifier tokens, design 254r
 /// B-qual, `Bindings::qualifier_tokens`) stays as `S1gGenerated` and verifies cleanly under
