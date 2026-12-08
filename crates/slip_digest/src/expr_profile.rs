@@ -33,6 +33,15 @@
 //! (`TypeRef::spelling`). A unit writes the sets of its own spellings
 //! (`own_spelling.rs`); the mark decides only where it has none.
 //!
+//! One fact Kiln's profile does not hold is written in place of two it
+//! does (WP-344): an unresolved name that Kiln bound to a template at the
+//! definition (a variable template-id with dependent arguments, Kiln
+//! `spec/ast.md` §18.5) is written as that template's `Ref`, not as its
+//! qualifier and name. The template is what the name denotes in every
+//! instantiation; the qualifier is only how lookup reached it, and a
+//! requalified spelling (`v<T>`, `::n::v<T>`) changes it and not the
+//! entity. The found set is left out still.
+//!
 //! A kind Kiln profiles as unique (equal only to itself: a lambda, a
 //! statement expression, a pack of substituted parameters, ...) has no
 //! equivalence to follow; it is walked in full by §7 (`expr::child`), its
@@ -47,6 +56,7 @@ use slip_kiln::kiln::ast::expr::{
 use slip_kiln::kiln::ast::names::OverloadedOperator;
 use slip_kiln::kiln::ast::templates::Requirement;
 use slip_kiln::kiln::ast::types::{ArgView, Nns, TagKeyword, TemplateArg, TypeFlags, TypeView};
+use slip_kiln::kiln::ast::written_refs::{PatternNode, REF_DEPENDENT};
 use slip_kiln::kiln::ast::{ArgListId, DeclId, ExprId, ListId, NnsId, QualType};
 
 use crate::Cause;
@@ -75,6 +85,15 @@ const R_NESTED: u64 = 4;
 const ARGS_NONE: u64 = 0;
 const ARGS_LIST: u64 = 1;
 const ARGS_EACH: u64 = 2;
+
+/// How an `UnresolvedLookupExpr` names what it names: by its name (and
+/// qualifier), Kiln's profile; a variable template template parameter by
+/// position; the template Kiln bound it to at the definition (WP-344),
+/// written where the ADL flag of the other two is, a value that flag
+/// never takes.
+const ULE_NAMED: u64 = 0;
+const ULE_TTP: u64 = 1;
+const ULE_BOUND: u64 = 2;
 
 /// Whether a function parameter's canonical type is written with its
 /// position (Kiln's `D_PARM` holds it): the nets of
@@ -224,6 +243,46 @@ fn nns_opt(w: &mut Walk<'_>, s: &mut Stream, n: Option<NnsId>) {
             raise_unlisted(w);
         }
     }
+}
+
+/// The template the unresolved name `e` names, as Kiln records it
+/// (WP-344): the one declaration Kiln's lookup at the definition found
+/// (`UnresolvedLookupExpr.b`, through a using-declaration's shadow), when
+/// it is a variable template. Kiln states the rule and applies it to the
+/// same record (Kiln `spec/ast.md` §18.5, WP-3009, WP-3405;
+/// `Sema::written_var_template`): a variable template is never
+/// overloaded, so a template-id naming one with dependent arguments
+/// names that template in every instantiation, and its written-reference
+/// entry has the template as its entity, not `DEPENDENT`. The found set
+/// is read here rather than the entry because an instantiation rebuilds
+/// the expression (an alias template's argument, `enable_if_t<v<T>>`)
+/// with the same found set and no entry, and every copy must be written
+/// alike. Where Kiln made an entry from `e` (`PatternNode::Expr`), the
+/// entry decides: one that is `DEPENDENT` or names another entity binds
+/// nothing.
+///
+/// Slip looks nothing up. Any other found set (a function template-id,
+/// an overload set, nothing found) binds nothing: the name is written as
+/// Kiln's profile holds it, with its qualifier, and a requalified
+/// spelling of it is another key until Kiln records the entity it names.
+fn bound_template(w: &Walk<'_>, e: ExprId) -> Option<DeclId> {
+    let ast = w.ast;
+    let found = ast.lists.get(ListId::try_new(ast.exprs.get(e).b())?);
+    let &[only] = found else { return None };
+    let t = ast.strip_shadow(DeclId::try_new(only)?);
+    if ast.decls.get(t).kind() != DeclKind::VarTemplate {
+        return None;
+    }
+    let refs = &ast.written_refs;
+    if let Some(id) = refs.pattern_entry(PatternNode::Expr(e)) {
+        let entry = refs.get(id);
+        if entry.flags & REF_DEPENDENT != 0
+            || entry.entity.map(|x| ast.first(x)) != Some(ast.first(t))
+        {
+            return None;
+        }
+    }
+    Some(t)
 }
 
 /// The words identifying declaration `d` (Kiln's `decl_words`): a
@@ -613,33 +672,50 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
         }
         K::UnresolvedLookupExpr => {
             tag(s, k);
-            s.bool(aux & 1 != 0);
-            let found: Vec<DeclId> = ListId::try_new(n.b())
-                .map(|l| ast.lists.iter::<DeclId>(l).collect())
-                .unwrap_or_default();
-            match found.first() {
-                // `V<args>` for a variable template template parameter:
-                // the parameter by position.
-                Some(&d) if ast.decls.get(d).kind() == DeclKind::TemplateTemplateParm => {
-                    s.uv(1);
-                    decl_words(w, s, d);
+            if let Some(t) = bound_template(w, e) {
+                // The template Kiln bound the name to at the definition
+                // (WP-344), by its `Ref`, mapped as every `Ref` is: not the
+                // qualifier and name lookup took to find it, which a
+                // requalified spelling changes and the entity does not.
+                s.uv(ULE_BOUND);
+                w.write_ref(s, t);
+                // The found set is left out still, as below, and so is a
+                // qualifier with a level that names a type (rule 11).
+                raise(w, e);
+                if let Some(q) = ast.templates.expr_nns.get(e).copied()
+                    && crate::own_spelling::nns_left_out(w, q)
+                {
+                    raise_unlisted(w);
                 }
-                _ => {
-                    s.uv(0);
-                    crate::expr_dep::name_of(w, s, n.a());
-                    // The set found at the definition (possibly empty):
-                    // not in the profile, held by the spelling (WP-041).
-                    raise(w, e);
+            } else {
+                s.bool(aux & 1 != 0);
+                let found: Vec<DeclId> = ListId::try_new(n.b())
+                    .map(|l| ast.lists.iter::<DeclId>(l).collect())
+                    .unwrap_or_default();
+                match found.first() {
+                    // `V<args>` for a variable template template parameter:
+                    // the parameter by position.
+                    Some(&d) if ast.decls.get(d).kind() == DeclKind::TemplateTemplateParm => {
+                        s.uv(ULE_TTP);
+                        decl_words(w, s, d);
+                    }
+                    _ => {
+                        s.uv(ULE_NAMED);
+                        crate::expr_dep::name_of(w, s, n.a());
+                        // The set found at the definition (possibly empty):
+                        // not in the profile, held by the spelling (WP-041).
+                        raise(w, e);
+                    }
                 }
+                if ast.templates.expr_nns.get(e).is_some() {
+                    // R1 (WP-141): the qualifier names the namespace to find
+                    // the set found at the definition.
+                    w.ns_refs.pending = crate::ns_refs::found_of(w, e);
+                }
+                nns_opt(w, s, ast.templates.expr_nns.get(e).copied());
+                // Never past this name's qualifier.
+                w.ns_refs.pending = None;
             }
-            if ast.templates.expr_nns.get(e).is_some() {
-                // R1 (WP-141): the qualifier names the namespace to find
-                // the set found at the definition.
-                w.ns_refs.pending = crate::ns_refs::found_of(w, e);
-            }
-            nns_opt(w, s, ast.templates.expr_nns.get(e).copied());
-            // Never past this name's qualifier.
-            w.ns_refs.pending = None;
             push_args(w, s, ast.templates.expr_targs.get(e).copied(), stack);
         }
         K::DependentScopeDeclRefExpr => {
