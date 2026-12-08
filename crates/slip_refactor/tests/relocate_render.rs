@@ -15578,12 +15578,10 @@ int unrelated() { return 42; }
     assert!(!got.stays("legacy::operator<"), "{}", got.summary());
 }
 
-/// WP-346: a parenthesized call has no argument-dependent lookup, and its
-/// directive route is held like any other: the candidate stays with the staying
-/// template (kind 7 `ord_udir`). Moving it alone would empty `legacy::impl`, which
-/// the template's block-scope `using namespace impl;` still names, and clang
-/// rejects that image (`no namespace named 'impl'`). The engine's image of the
-/// plan compiles.
+/// WP-346: a parenthesized call has no argument-dependent lookup, and its route
+/// through the template's block-scope `using namespace impl;` to a candidate in
+/// editable text is held like any other: the candidate stays with the staying
+/// template (kind 7 `h_ent`). The engine's image of the plan compiles.
 #[test]
 fn wp346_requalifiable_directive_call_is_held() {
     let src = "namespace legacy {

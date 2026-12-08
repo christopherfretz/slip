@@ -573,8 +573,8 @@ fn collect_ordinary_definition(
     }
     // A named call that argument-dependent lookup cannot extend, written in
     // editable text, is the requalifier's (§11.3 class N), as kind 7 leaves such a
-    // row unheld, unless its route passes through a block-scope directive under
-    // `--from` (`is_block_directive_under_from`, WP-346).
+    // row unheld, unless its route to a candidate the move can carry passes
+    // through a block-scope directive under `--from` (`holds_block_route`, WP-346).
     let requalifiable =
         row.role == RefRole::Expr && !found.adl() && is_editable_token(sm, file_cache, row.range);
     let holders =
@@ -622,7 +622,7 @@ fn collect_ordinary_definition(
         directives.dedup();
         if requalifiable
             && !udirs.is_empty()
-            && !udirs.iter().any(|&d| is_block_directive_under_from(ast, ns_cache, d))
+            && !holds_block_route(ast, sm, ns_cache, file_cache, candidate, &udirs)
             && !is_using_shadow(ast, candidate)
         {
             continue;
@@ -1098,17 +1098,29 @@ fn process_row(
     Ok(())
 }
 
-/// A block-scope using-directive under `--from` is its holder's own text and
-/// names the found declaration's namespace, which the move can empty, and no
-/// directive decision (U1) retargets it. A named call found through it is held,
-/// not left to the requalifier, which would spell the call but keep the
-/// directive (WP-346). A namespace-scope directive is U1's (with R4), and one
-/// outside `--from` leaves the call to the requalifier.
-fn is_block_directive_under_from(ast: &Ast, ns_cache: &mut NsCache<'_>, d: DeclId) -> bool {
-    let node = ast.decls.get(d);
-    !node.has(DeclFlags::IMPLICIT)
-        && node.ctx().is_some_and(|c| ast.decls.get(c).kind().is_function())
-        && ns_cache.under_from(ast, d)
+/// Whether a named call's route to `found` through `udirs` is held rather than
+/// left to the requalifier (WP-346): `found` is in editable text, so the move can
+/// carry it, and the route passes through a block-scope using-directive under
+/// `--from`. That directive is the holder's own text and names `found`'s
+/// namespace. Moving `found` alone can change what the directive brings beside
+/// it (a found set split between the sides), which no single spelling of the
+/// call or of the directive's target (WP-343) restores. A namespace-scope
+/// directive is U1's (with R4), one outside `--from` leaves the call to the
+/// requalifier, and a `found` in read-only text never moves.
+fn holds_block_route(
+    ast: &Ast,
+    sm: &SourceManager,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    found: DeclId,
+    udirs: &[DeclId],
+) -> bool {
+    udirs.iter().any(|&d| {
+        let node = ast.decls.get(d);
+        !node.has(DeclFlags::IMPLICIT)
+            && node.ctx().is_some_and(|c| ast.decls.get(c).kind().is_function())
+            && ns_cache.under_from(ast, d)
+    }) && is_editable_loc(sm, file_cache, ast.decls.get(found).loc())
 }
 
 /// Design 227r §2.3: returns `Some(class)` if `row` gets a hold, `None` if it is a
@@ -1170,10 +1182,10 @@ fn classify_hold(
         },
         // A named call that the requalifier would spell, found through a
         // block-scope using-directive under `--from`, is held like any other route
-        // (`is_block_directive_under_from`, WP-346).
+        // (`holds_block_route`, WP-346).
         RefLookup::Unqualified | RefLookup::Both
             if routes.iter().any(|r| {
-                refs.route_udirs(r).iter().any(|&d| is_block_directive_under_from(ast, ns_cache, d))
+                holds_block_route(ast, sm, ns_cache, file_cache, r.found, refs.route_udirs(r))
             }) =>
         {
             Ok(Some(HoldClass::HEnt))

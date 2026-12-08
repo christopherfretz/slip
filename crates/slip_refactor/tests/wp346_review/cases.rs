@@ -73,6 +73,51 @@ int unrelated() { return 42; }
     assert_sound(&got);
 }
 
+/// The same call bound at the definition in a non-template (kind 7), with a
+/// block-scope directive under `from`: the route to a candidate the move can carry
+/// is held (class `h_ent`), so the candidate stays with the staying function, and
+/// the image is sound.
+#[test]
+fn wp346_requalifiable_plain_directive_call_is_held() {
+    let src = "namespace legacy {
+namespace impl { int distribute(int n) { return n + 1; } }
+struct Map { static int grow() { using namespace impl; return (distribute)(3); } };
+int unrelated() { return 42; }
+}
+int main() { return legacy::Map::grow() == 4 ? 0 : 1; }
+";
+    let got =
+        converge("wp346r_requal_plain", &[("t.cpp", src)], &[("t.cpp", &[])], "stay legacy::Map");
+    assert!(got.stays("legacy::impl::distribute(int)"), "{}", got.summary());
+    assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
+    assert_sound(&got);
+}
+
+/// A block-scope directive's route to a candidate in read-only text is not held:
+/// that candidate never moves. The function that holds the directive moves, and
+/// its directive's target is written toward the nominee (WP-343).
+#[test]
+fn wp346_block_directive_route_to_a_read_only_candidate_is_not_held() {
+    let dep = "#pragma once
+namespace legacy { namespace sys { namespace fs { inline int stays_fs() { return 3; } } } }
+";
+    let src = "#include \"dep/keep.h\"
+namespace legacy {
+namespace sys { int moving_sys() { return 2; } }
+int g() { using namespace sys::fs; return (stays_fs)(); }
+}
+int user() { return legacy::g(); }
+";
+    let got = converge(
+        "wp346r_block_read_only",
+        &[("dep/keep.h", dep), ("t.cpp", src)],
+        &[("t.cpp", &[])],
+        "",
+    );
+    assert!(!got.stays("legacy::g()"), "{}", got.summary());
+    assert_sound(&got);
+}
+
 /// The requalifier exception with a mixed found set: the directive brings
 /// `impl::distribute(int)` and the enclosing namespace `legacy::distribute(long)`. One
 /// qualified name cannot spell both when only one moves: verified or refused with pins.
