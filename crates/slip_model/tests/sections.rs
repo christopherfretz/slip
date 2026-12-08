@@ -498,6 +498,7 @@ fn map_shard() -> Shard {
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        by_outcome: None,
     }
 }
 
@@ -619,6 +620,7 @@ fn verify_shard() -> Shard {
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        by_outcome: None,
     }
 }
 
@@ -882,6 +884,7 @@ fn sample_map_shard(digests: Digests) -> Shard {
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        by_outcome: None,
     }
 }
 

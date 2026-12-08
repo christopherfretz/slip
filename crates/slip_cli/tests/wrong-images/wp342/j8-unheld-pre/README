@@ -1,0 +1,4 @@
+REFUSED AT R5, pre-image: j7-unheld-post's mirror. The unheld instantiation is in the pre only, so
+digest.instantiated.unheld is 1 in the pre and 0 in the post. With the post's counters read for the
+pre, R5 would pass and R1 refuse instead.
+clang++-19 -std=c++17: both images compile; exit code 7 both.

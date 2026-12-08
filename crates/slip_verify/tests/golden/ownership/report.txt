@@ -11,6 +11,7 @@ observer unverifiable 0
 observer never_parsed 0
 observer failed 0
 mismatch indeterminate_only 0
+mismatch verified_by_outcome 0
 findings 0 total, 0 listed, 0 group(s)
 agreement rules 1 stale 0 unused 1
 unused rule 0
