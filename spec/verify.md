@@ -3574,7 +3574,7 @@ say without recording where each node ends ("Open questions").
 | `derived_only_post` | as `added` |
 | `changed` of §4 step 4 (declared in one image, derived in the other) | the first mark of the declared unit in its image, and in the other image the first mark of the derived unit (where the template's pattern is); `what` empty |
 | `added` | `post`: the unit's first mark, with `what` carrying any `Output::namespace_openings` (WP-143 F3: `add an owned opening \`namespace <name> {}\` before the directives`) or `Output::namespace_parts` (WP-141: `does not name …`) note for the unit, cut to 4096 bytes; `pre`: the empty site |
-| `indeterminate`, `derived_indeterminate` | in each image that has an indeterminate unit of the key: the unit's first mark, with `what` the cause as the walk prints it (`unsupported ExprKind/CXXReflectExpr`, `collision`, `pending stmt`); the empty site in the other |
+| `indeterminate`, `derived_indeterminate` | in each image that has an indeterminate unit of the key: the unit's first mark, with `what` every cause of the key as the walk prints it (`unsupported ExprKind/CXXReflectExpr`, `collision`, `pending stmt`), first cause first, joined by `; ` (`Output::all_causes`, `digest.md` §10, WP-341), cut to 4096 bytes; the empty site in the other |
 
 For `changed` findings on a unit with an `Output::namespace_openings` or `Output::namespace_parts` note (such as a namespace alias in A4), `where.post.what` carries that note as well (appended after `; ` if `what` is already non-empty, cut to 4096 bytes).
 

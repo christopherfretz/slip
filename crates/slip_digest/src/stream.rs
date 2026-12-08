@@ -1,10 +1,11 @@
 //! `Stream`: the only way bytes reach a hash (`spec/digest.md` §4).
 //!
 //! A stream is the bytes of one unit, type, discriminator or key, in the
-//! primitives of `spec/model.md` §2, together with the first reason it
-//! cannot be trusted (`spec/digest.md` §10). Nested streams (a type inside
-//! a unit) hand their cause to the stream that writes their digest
-//! ([`Stream::absorb`]).
+//! primitives of `spec/model.md` §2, together with every reason it
+//! cannot be trusted (`spec/digest.md` §10, [`Causes`]). Nested streams (a
+//! type inside a unit) hand their cause to the stream that writes their
+//! digest ([`Stream::absorb`]; [`Stream::absorb_stream`] hands every cause
+//! of a nested stream not yet hashed).
 //!
 //! # The recorder (WP-054)
 //!
@@ -61,14 +62,14 @@ pub(crate) const TYPE_TAG: &str = "slip.type.v1";
 #[cfg(test)]
 const PENDING_PLACEHOLDER: u64 = 0;
 
-/// The bytes of one stream and the first cause that makes it
-/// indeterminate, with what back-references need of it
+/// The bytes of one stream and every cause that makes it indeterminate
+/// ([`Causes`]), with what back-references need of it
 /// (`spec/digest.md` §4.3): an identity, and the count of the nodes it
 /// wrote first.
 #[derive(Debug)]
 pub(crate) struct Stream {
     enc: Encoder,
-    cause: Option<Cause>,
+    causes: Causes,
     /// Unique among the streams of this thread: a back-reference names a
     /// node of its own stream only (`walk::Walk::back_ref`). Never
     /// written.
@@ -211,7 +212,7 @@ impl Default for Stream {
         } else {
             None
         };
-        Stream { enc: take_stream_enc(), cause: None, id, nodes: 0, rec }
+        Stream { enc: take_stream_enc(), causes: Causes::default(), id, nodes: 0, rec }
     }
 }
 
@@ -265,10 +266,65 @@ impl Drop for Armed {
     }
 }
 
+/// Every cause that makes a stream or a unit indeterminate (WP-341), each
+/// once: in the order met, except that every `Pending` comes after every
+/// other cause. The first is the one cause kept before WP-341 (the first
+/// met; a cause other than `Pending` replaces `Pending`,
+/// `spec/landed/digest/WP-024.md`), so what reports call a unit's first
+/// cause did not change; the others are the causes it hid. Causes write
+/// no bytes: they change no digest.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Causes(Vec<Cause>);
+
+impl Causes {
+    /// `c` alone.
+    pub(crate) fn of(c: Cause) -> Causes {
+        Causes(vec![c])
+    }
+
+    /// Adds `c` unless it is kept already.
+    pub(crate) fn add(&mut self, c: Cause) {
+        if self.0.contains(&c) {
+            return;
+        }
+        let at = if matches!(c, Cause::Pending(_)) {
+            self.0.len()
+        } else {
+            self.0.iter().position(|x| matches!(x, Cause::Pending(_))).unwrap_or(self.0.len())
+        };
+        self.0.insert(at, c);
+    }
+
+    /// Adds each of `more`, in order.
+    pub(crate) fn extend(&mut self, more: &[Cause]) {
+        for &c in more {
+            self.add(c);
+        }
+    }
+
+    pub(crate) fn first(&self) -> Option<Cause> {
+        self.0.first().copied()
+    }
+
+    pub(crate) fn as_slice(&self) -> &[Cause] {
+        &self.0
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
 /// The result of hashing a stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Hashed {
     pub digest: Digest,
+    /// The stream's first cause ([`Causes::first`]); a unit takes them
+    /// all from [`Stream::finish_unit`].
     pub cause: Option<Cause>,
     /// The bytes hashed (`digest.bytes`, `spec/digest.md` §12).
     pub bytes: u64,
@@ -283,7 +339,13 @@ impl Stream {
     /// for the unit's stream. Used for conversion operands and slow-path
     /// checks (`walk::same_as_slow`).
     pub(crate) fn scratch() -> Stream {
-        Stream { enc: take_stream_enc(), cause: None, id: next_id(), nodes: 0, rec: None }
+        Stream {
+            enc: take_stream_enc(),
+            causes: Causes::default(),
+            id: next_id(),
+            nodes: 0,
+            rec: None,
+        }
     }
 
     /// A stream that records (WP-054, "The recorder" above): for the
@@ -450,23 +512,26 @@ impl Stream {
         self
     }
 
-    /// Makes the stream indeterminate. The first cause met is kept,
-    /// except that a cause other than `Pending` replaces `Pending`
-    /// (`spec/landed/digest/WP-024.md`).
+    /// Makes the stream indeterminate with `cause`, kept with every
+    /// cause met before it ([`Causes::add`]).
     pub(crate) fn indeterminate(&mut self, cause: Cause) -> &mut Self {
-        self.cause = Some(match self.cause {
-            None => cause,
-            Some(Cause::Pending(_)) if !matches!(cause, Cause::Pending(_)) => cause,
-            Some(c) => c,
-        });
+        self.causes.add(cause);
         self
     }
 
-    /// The cause of a nested stream whose digest this stream writes.
+    /// The cause of a nested stream whose digest this stream writes: a
+    /// hashed one keeps its first cause only ([`Hashed::cause`]).
     pub(crate) fn absorb(&mut self, cause: Option<Cause>) -> &mut Self {
         if let Some(c) = cause {
             self.indeterminate(c);
         }
+        self
+    }
+
+    /// Every cause of a nested stream whose bytes or digest this stream
+    /// writes (WP-341).
+    pub(crate) fn absorb_stream(&mut self, nested: &Stream) -> &mut Self {
+        self.causes.extend(nested.causes.as_slice());
         self
     }
 
@@ -478,8 +543,9 @@ impl Stream {
         self.indeterminate(Cause::Pending(area))
     }
 
+    /// The first cause ([`Causes::first`]).
     pub(crate) fn cause(&self) -> Option<Cause> {
-        self.cause
+        self.causes.first()
     }
 
     /// The stream's identity (`walk::Walk::back_ref`).
@@ -512,7 +578,7 @@ impl Stream {
     #[inline]
     pub(crate) fn clear_reuse(&mut self) {
         self.enc.clear();
-        self.cause = None;
+        self.causes.clear();
         self.nodes = 0;
         self.id = next_id();
     }
@@ -520,16 +586,23 @@ impl Stream {
     /// `H(tag, bytes)`. A traced stream an armed module made is kept
     /// when hashed as a unit ([`Armed`]).
     pub(crate) fn finish(self, tag: &str) -> Hashed {
+        self.finish_unit(tag).0
+    }
+
+    /// [`Stream::finish`], with every cause of the stream: what a unit
+    /// keeps (`units::Written::causes`, WP-341).
+    pub(crate) fn finish_unit(mut self, tag: &str) -> (Hashed, Causes) {
+        let causes = std::mem::take(&mut self.causes);
         let bytes = self.enc.as_bytes();
         let h = Hashed {
             digest: tagged_digest(tag, bytes),
-            cause: self.cause,
+            cause: causes.first(),
             bytes: bytes.len() as u64,
         };
         if self.rec.as_ref().is_some_and(|r| r.armed) && tag == UNIT_TAG {
             keep(self);
         }
-        h
+        (h, causes)
     }
 }
 
@@ -751,7 +824,21 @@ mod tests {
         s.indeterminate(Cause::Collision);
         s.absorb(Some(Cause::Pending(Area::Value)));
         s.absorb(None);
+        s.indeterminate(Cause::Error);
         assert_eq!(s.cause(), Some(Cause::Error));
+        // Every cause, each once, `Pending` last (WP-341).
+        let every = [
+            Cause::Error,
+            Cause::Collision,
+            Cause::Pending(Area::Expr),
+            Cause::Pending(Area::Stmt),
+            Cause::Pending(Area::Value),
+        ];
+        assert_eq!(s.causes.as_slice(), &every);
+        let mut outer = Stream::new();
+        outer.indeterminate(Cause::UndeclaredLocal).absorb_stream(&s);
+        assert_eq!(outer.causes.as_slice()[0], Cause::UndeclaredLocal);
+        assert_eq!(&outer.causes.as_slice()[1..], &every);
         assert_eq!(s.as_bytes(), &[0, 0]);
         let h = s.finish(UNIT_TAG);
         assert_eq!(h.digest, tagged_digest(UNIT_TAG, &[0, 0]));

@@ -14,6 +14,8 @@
 //! about an indeterminate unit.
 
 mod common;
+#[path = "common/every_cause.rs"]
+mod every_cause;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
@@ -39,6 +41,7 @@ mod wp336_conversion_name;
 #[path = "verify/wp325_destructor.rs"]
 mod wp325_destructor;
 
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -186,6 +189,11 @@ impl Fixture {
         let out = self.verify(plan, &args);
         let report = json::parse(&std::fs::read(self.path("report.json")).unwrap())
             .unwrap_or_else(|e| panic!("the report is JSON: {e}\n{out:?}"));
+        // WP-341: every cause of each indeterminate finding is pinned.
+        let case = every_cause::case_of(&self.root);
+        if let Err(e) = every_cause::check("verify", &case, &report) {
+            panic!("{e}\n{out:?}");
+        }
         (out, report)
     }
 
@@ -3290,11 +3298,13 @@ fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
         assert_eq!(u64_at(&report, "findings.listed"), u64_at(&report, "findings.total"));
         let text = std::fs::read_to_string(f.path("report.json")).unwrap();
         let refused = text.contains(CAUSE) || out.stdout.contains(CAUSE);
-        (out, report, refused)
+        let [(o, _)] = f.observers(&plan).try_into().expect("one observer");
+        let hidden = ["map", "verify"].map(|phase| hidden_causes(&f.shard(&plan, phase, 0, &o).0));
+        (out, report, refused, hidden)
     };
     // Control: Kiln WP-3912 (pin `7445c40de`) deduces `vt2<int>`'s type, so
     // row 80's guard no longer trips (ledger row 80 met; WP-236 deletes it).
-    let (out, report, refused) = run(
+    let (out, report, refused, hidden) = run(
         "wp218-var-ctad-gate",
         "template <class T> struct H2 { H2(T) {} };\n\
          template <class T> inline H2 vt2 = T{};\nauto *use = &vt2<int>;\n",
@@ -3302,16 +3312,46 @@ fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
     );
     assert!(!refused, "the row-80 shape is refused at Kiln WP-3912: {}", out.stdout);
     assert_verdict(&out, &report, "verified");
+    assert_eq!(hidden, [BTreeMap::new(), BTreeMap::new()]);
     assert!(
         Path::new("/usr/lib/llvm-19/include/c++/v1/ranges").exists(),
         "libc++ 19 headers missing (/usr/lib/llvm-19/include/c++/v1/ranges); install libc++-19-dev libc++abi-19-dev"
     );
-    let (out, _, refused) = run(
+    let (out, _, refused, hidden) = run(
         "wp218-ranges",
         "#include <ranges>\nint main() { return 0; }\n",
         "-std=c++23 -stdlib=libc++",
     );
     assert!(!refused, "<ranges> refused by row 80: {}", out.stdout);
+    // WP-341 masking audit: in libc++, the satisfactions of
+    // `__weakly_equality_comparable_with<unsigned long, [const] std::byte *>`
+    // keep `substitution/unaccounted` behind `substitution/row-unresolved`,
+    // and `ranges::borrowed_subrange_t` keeps `spelling/arg` behind
+    // `spelling/decltype`. No finding names them, so the shards' counters
+    // pin them.
+    let want: BTreeMap<String, u64> = [
+        ("unaccounted.spelling.arg".to_owned(), 1),
+        ("unaccounted.substitution.unaccounted".to_owned(), 2),
+    ]
+    .into();
+    assert_eq!(hidden, [want.clone(), want], "{}", out.stdout);
+}
+
+/// The causes with a text that a shard's keys have behind their first
+/// cause (WP-341): for each, its `digest.causes.*` count less its
+/// `digest.cause.*` count, where that is not zero.
+fn hidden_causes(shard: &Shard) -> BTreeMap<String, u64> {
+    shard
+        .counters
+        .iter()
+        .filter_map(|c| {
+            let cause = c.name.strip_prefix("digest.causes.")?;
+            let first = counter(shard, &format!("digest.cause.{cause}")).unwrap_or(0);
+            let hidden = c.value.checked_sub(first).filter(|&n| n > 0);
+            let text = cause.starts_with("unsupported.") || cause.starts_with("unaccounted.");
+            text.then_some((cause.to_owned(), hidden?))
+        })
+        .collect()
 }
 
 /// WP-220 re-check d (N1): WP-4696 and WP-4712 complete the 29
@@ -4646,6 +4686,22 @@ fn wp291_unaccounted_attr(out: &Out, report: &Value, unit: &str) {
     wp291_expect_unaccounted_attr(out, report, &[("indeterminate", unit)]).unwrap();
 }
 
+/// A located side whose first cause is `unaccounted AttrNode/kind` and
+/// whose other causes, which `what` lists after it (WP-341), are the
+/// attribute's own: `AttrNode/a`, then `AttrNode/b` where the attribute
+/// has a second argument, `AttrNode/flags` before them where it has
+/// flags. `tests/every-cause.txt` pins each test's exact list.
+fn attr_kind_first(line: &str) -> bool {
+    const OWN: [&str; 3] =
+        ["unaccounted AttrNode/flags", "unaccounted AttrNode/a", "unaccounted AttrNode/b"];
+    line.split_once(" unaccounted AttrNode/kind; ").is_some_and(|(_, rest)| {
+        let rest: Vec<&str> = rest.split("; ").collect();
+        rest.contains(&OWN[1])
+            && rest.iter().all(|cause| OWN.contains(cause))
+            && rest.is_sorted_by_key(|cause| OWN.iter().position(|own| own == cause))
+    })
+}
+
 fn wp291_expect_unaccounted_attr(
     out: &Out,
     report: &Value,
@@ -4660,7 +4716,7 @@ fn wp291_expect_unaccounted_attr(
             .iter()
             .map(|(kind, name)| (kind.as_str(), name.as_str()))
             .eq(expected.iter().copied())
-        && out.stdout.lines().any(|line| line.ends_with(" unaccounted AttrNode/kind"))
+        && out.stdout.lines().any(attr_kind_first)
     {
         Ok(())
     } else {

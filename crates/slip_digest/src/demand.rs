@@ -42,7 +42,7 @@ use crate::Cause;
 use crate::keys::KeyRes;
 use crate::stream::{Stream, UNIT_TAG};
 use crate::tables::property;
-use crate::units::{Written, merge};
+use crate::units::Written;
 use crate::walk::Walk;
 
 /// The properties of digest-kinds §11.1, by their numbers. The numbers
@@ -216,7 +216,7 @@ fn write_part(
     let stream_generic = w.unit.has_templated_stream;
     // The part's stream ends before its operand unit's begins (an armed
     // stream module records one stream at a time, `trace.rs`).
-    let finished = stream.finish(UNIT_TAG);
+    let (finished, mut causes) = stream.finish_unit(UNIT_TAG);
     // Its operand unit, in its state (`operands.rs`, S6).
     let operands = crate::operands::finish(w);
     w.restore_unit(saved);
@@ -235,9 +235,8 @@ fn write_part(
         KeyRes::Key { cause, .. } => cause,
         KeyRes::None(cause) => Some(cause.unwrap_or(Cause::Unaccounted("key/none"))),
     };
-    let mut cause = h.cause;
     if let Some(c) = key_cause {
-        cause = Some(merge(cause, c));
+        causes.add(c);
     }
     let file = match owner.class {
         // A namespace's unit is of the `tu` group: no origin file.
@@ -274,7 +273,7 @@ fn write_part(
             default_argument,
             substitution: None,
         })),
-        cold: Written::make_cold(cause, relaxed),
+        cold: Written::make_cold(causes, relaxed),
     };
     // The part's operand unit, which the arm's caller takes
     // (`Walk::part_operands`).

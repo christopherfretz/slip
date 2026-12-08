@@ -377,6 +377,11 @@ pub struct Output {
     /// Why each indeterminate unit is one (the first cause met), sorted
     /// by key.
     pub causes: Vec<(Digest, Cause)>,
+    /// Every cause of each indeterminate key (WP-341, `spec/digest.md`
+    /// §10): of each of its indeterminate units in `(key, digest)` order,
+    /// each once, so the first is the key's cause in `causes`. Sorted by
+    /// key, one entry per key of `causes`.
+    pub all_causes: Vec<(Digest, Vec<Cause>)>,
     /// For every unit, the entity as a person would write it
     /// (`verify.md` §6 `name`); sorted by key; empty unless asked.
     pub names: Vec<(Digest, String)>,

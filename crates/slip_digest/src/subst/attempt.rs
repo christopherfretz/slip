@@ -127,7 +127,7 @@ fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
             let mut one = Stream::new();
             scope(w, &mut one, ns);
             w.write_refs_sorted(&mut one, bringers);
-            s.absorb(one.cause());
+            s.absorb_stream(&one);
             namespaces.push(one.as_bytes().to_vec());
         }
         namespaces.sort_unstable();

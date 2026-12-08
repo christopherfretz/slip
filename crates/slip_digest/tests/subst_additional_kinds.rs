@@ -822,8 +822,9 @@ fn each_unkeyed_mark_refuses_even_on_identical_images() {
     }
 }
 
-/// Nonzero attempt accounts refuse for every readable kind. Each injected
-/// record has a distinct, real template owner.
+/// Nonzero attempt accounts refuse for every readable kind, as
+/// `substitution/unaccounted` (WP-341). Each injected record has a
+/// distinct, real template owner.
 #[test]
 fn wp313_new_variants_fail_closed() {
     const SRC: &str = "template<int N> struct Box {};
@@ -841,7 +842,7 @@ fn wp313_new_variants_fail_closed() {
             DeclKind::TypeAliasTemplate,
             "Other",
             "bindings in alias Other<int>",
-            Cause::Unaccounted("substitution/outcome"),
+            Cause::Unaccounted("substitution/unaccounted"),
         ),
         (
             SubstKind::Deduction,
@@ -849,7 +850,7 @@ fn wp313_new_variants_fail_closed() {
             DeclKind::FunctionTemplate,
             "candidate",
             "bindings in deduction of ",
-            Cause::Unaccounted("substitution/outcome"),
+            Cause::Unaccounted("substitution/unaccounted"),
         ),
     ] {
         let injected = inspect(
