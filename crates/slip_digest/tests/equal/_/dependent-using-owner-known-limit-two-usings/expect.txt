@@ -1,0 +1,6 @@
+# WP-353 known limit: equal today, and wrong. Kiln request: record the
+# definition-time found set of an implicit dependent member reference and
+# instantiate from it. clang 19 gives 8 on side A and 7 on side B; Kiln
+# gives 8 on both. This pair must flip when Kiln lands the record: it then
+# moves to `differ/_/` with this expect.txt:
+#   changed O::Mid::N::v

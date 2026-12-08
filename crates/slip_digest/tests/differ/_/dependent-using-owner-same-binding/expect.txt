@@ -1,6 +1,7 @@
 exact derived
 changed O
 changed O::Mid
+changed O::Mid::N::f()
 added O::Mid::<using M::fn>
 removed O::<using T::fn>
 derived-added O<BaseFn>::Mid<BaseFn>::<shadow BaseFn::fn()>
