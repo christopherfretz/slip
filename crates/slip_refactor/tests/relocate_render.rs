@@ -13190,6 +13190,9 @@ mod wp321_operator_ties;
 #[path = "wp346_review/cases.rs"]
 mod wp346_review;
 
+#[path = "wp356_bringers/cases.rs"]
+mod wp356_bringers;
+
 #[path = "wp323_member_declarators/cases.rs"]
 mod wp323_member_declarators;
 
@@ -15514,12 +15517,13 @@ int unrelated() { return 42; }
     assert!(!got.stays("legacy::json::Array"), "{}", got.summary());
 }
 
-/// WP-346: Kiln's associated set of a dependent parameter type is empty
-/// (`spec/ast.md` §29.2 answers concrete types). A parameter written as a
-/// template-id of a class template of the operator's namespace names a class
-/// of that namespace in every specialisation, so the class template brings the
-/// operator: the two stay together, or move together. A concrete parameter of
-/// the operator's namespace still holds it.
+/// WP-346, on Kiln's record since WP-356: a parameter written as a template-id
+/// of a class template of the operator's namespace names a class of that
+/// namespace in every specialisation, and Kiln's associated set of the
+/// dependent type gives the class template as its bringer (`spec/ast.md` §29.2,
+/// Kiln WP-4808). The class template brings the operator: the two stay
+/// together, or move together. A concrete parameter of the operator's namespace
+/// still holds it.
 #[test]
 fn wp346_operator_template_of_a_class_template_is_held_by_it() {
     let src = "namespace legacy {
@@ -15555,13 +15559,13 @@ int unrelated() { return 42; }
     }
 }
 
-/// WP-346 known limit: what a dependent template-id's arguments associate, and
-/// what a bare template parameter associates, is not a Kiln record. An operator
-/// template whose only tie to its namespace is `Box<T>` as the argument of a
-/// class template of another namespace gets no row and moves away from its
-/// staying class template.
+/// WP-356 (review 84r2 F5, second part; Kiln WP-4808, `spec/ast.md` §29.2): a
+/// dependent template-id's own arguments are associated in every specialisation
+/// ([basic.lookup.argdep]/3.2), so `Box<T>` as the argument of a class template of
+/// another namespace brings the operator template, which stays with its staying
+/// class template. It was a known limit of WP-346.
 #[test]
-fn wp346_known_limit_class_template_in_a_template_argument_is_not_a_bringer() {
+fn wp356_class_template_in_a_template_argument_is_a_bringer() {
     let src = "namespace other { template<class T> struct W { T v; }; }
 namespace legacy {
 template<class T> struct Box { T v; };
@@ -15575,7 +15579,7 @@ int unrelated() { return 42; }
         &[("t.cpp", &[])],
         "stay legacy::Box",
     );
-    assert!(!got.stays("legacy::operator<"), "{}", got.summary());
+    assert_eq!(got.reasons("legacy::operator<"), [StayReason::S4Adl], "{}", got.summary());
 }
 
 /// WP-346: a parenthesized call has no argument-dependent lookup, and its route
