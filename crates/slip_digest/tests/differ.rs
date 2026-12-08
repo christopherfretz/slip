@@ -239,3 +239,88 @@ fn wp353_owner_fixture_values_agree_with_clang() {
         }
     }
 }
+
+/// WP-353 known limit, the record of the gap. Kiln request: record the
+/// definition-time found set of an implicit dependent member reference and
+/// instantiate from it. In `equal/_/dependent-using-owner-known-limit-*`
+/// the owner is `Mid` on both sides, but a second declaration of `fn` in
+/// `Mid` is before `N` on side A and after it on side B. clang 19 binds the
+/// set found at the definition (8 on side A, 7 on side B); Kiln records owner
+/// `Mid` on both sides and gives 8 on both, so the pairs digest equal.
+///
+/// This test pins today's Kiln. When Kiln lands the record, side B gives 7
+/// and this fails: then the pairs move to `differ/_/` with the lines their
+/// `expect.txt` names, and this test becomes a clang agreement check.
+#[test]
+fn wp353_known_limit_same_owner_member_order() {
+    use common::Side::{A, B};
+    use slip_kiln::kiln::ast::names::DeclNameView;
+    const REQUEST: &str = "Kiln request: record the definition-time found set of an implicit \
+                           dependent member reference and instantiate from it";
+    // (fixture, expression, clang 19 on side A, on side B, Kiln on both today)
+    let cases = [
+        (
+            "equal/_/dependent-using-owner-known-limit-two-usings",
+            "O<BaseFn>::Mid<MidFn, PFn>::N<OtherFn>::v",
+            8,
+            7,
+            8,
+        ),
+        ("equal/_/dependent-using-owner-known-limit-two-usings-inst", "w", 8, 7, 8),
+        ("equal/_/dependent-using-owner-known-limit-using-and-member", "w", 8, 7, 8),
+    ];
+    let errors = |slug: &str, side, expr: &str, value: i32| {
+        let path = common::manifest().join(format!("tests/{slug}/t.cpp"));
+        let src = std::fs::read_to_string(&path).unwrap();
+        let src = format!("{src}static_assert({expr} == {value});\n");
+        let files = [("t.cpp", src.as_str()), ("side.h", "")];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "t.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let defines: &[&str] = if side == B { &["B=1"] } else { &[] };
+        let extra = slip_kiln::snippet::Extra { defines, ..Default::default() };
+        slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| p.errors).unwrap()
+    };
+    let owners = |slug: &str, side| {
+        let dir = common::manifest().join(format!("tests/{slug}"));
+        common::parse_side(&dir, side, |p| {
+            let ast = p.ast;
+            let mut v: Vec<String> = ast
+                .templates
+                .dependent_using_owner
+                .iter()
+                .map(|(_, &o)| match ast.names.view(ast.decls.get(o).name()) {
+                    DeclNameView::Identifier(s) => ast.symbols().as_str(s).to_owned(),
+                    _ => String::new(),
+                })
+                .collect();
+            v.sort();
+            v.dedup();
+            v
+        })
+        .unwrap()
+    };
+    for (slug, expr, clang_a, clang_b, kiln) in cases {
+        assert_ne!(clang_a, clang_b, "{slug}: the gap is a member-order difference");
+        for (side, clang) in [(A, clang_a), (B, clang_b)] {
+            assert_eq!(owners(slug, side), ["Mid"], "{slug} side {side:?}: the owner is the same");
+            assert_eq!(
+                errors(slug, side, expr, kiln),
+                0,
+                "{slug} side {side:?}: Kiln no longer gives {kiln} (clang 19 gives {clang}). \
+                 If it now agrees with clang, the {REQUEST} has landed: move the pair to \
+                 `differ/_/` with the lines its expect.txt names"
+            );
+            // The negative control: the assertion is evaluated.
+            let other = if kiln == clang_a { clang_b } else { clang_a };
+            assert_ne!(
+                errors(slug, side, expr, other),
+                0,
+                "{slug} side {side:?}: {other} accepted"
+            );
+        }
+    }
+}
