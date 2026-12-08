@@ -19,7 +19,7 @@
 //!   crossing tokens emit `refuse(...)` carrying their pin set in shard
 //!   section 46 (`pins`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use slip_digest::query::Keys;
 use slip_digest::{ReadOnly, ReadOnlyFiles};
@@ -131,7 +131,7 @@ enum RawPinSite {
     Insert(FileId, u64, slip_model::edits::Side, u32),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct RawClaim {
     file: FileId,
     lo: u64,
@@ -145,7 +145,7 @@ struct RawClaim {
     notes: Vec<Vec<u8>>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct RawInsertClaim {
     file: FileId,
     claim: InsertClaim,
@@ -155,13 +155,16 @@ struct RawInsertClaim {
 /// M4-M1b, M4-R1a, …): collects subjects, claims, insertions, pin sets and
 /// counters in `FileId` space, then indexes `files` in sorted path order and
 /// normalises into `(Edits, Option<Vec<PinEntry>>, Vec<Counter>)`.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct MigrateClaimBuilder {
     files: BTreeMap<FileId, FileRef>,
     subjects: BTreeMap<Digest, Subject>,
     claims: Vec<RawClaim>,
     /// Exact identifier keeps whose binding still needs verification.
     pub(super) retained_spellings: BTreeMap<(FileId, u64, u64), Digest>,
+    /// WP-351: the namespace-scope directives the requalifier's claims leave
+    /// unpaired, which the survey walks the same way.
+    pub(super) unpaired: HashSet<DeclId>,
     insertions: Vec<RawInsertClaim>,
     pins: BTreeMap<RawPinSite, (BTreeSet<Digest>, BTreeSet<Reason>)>,
     counters: BTreeMap<String, u64>,
@@ -183,6 +186,7 @@ impl MigrateClaimBuilder {
             subjects: BTreeMap::new(),
             claims: Vec::new(),
             retained_spellings: BTreeMap::new(),
+            unpaired: HashSet::new(),
             insertions: Vec::new(),
             pins: BTreeMap::new(),
             counters: BTreeMap::new(),

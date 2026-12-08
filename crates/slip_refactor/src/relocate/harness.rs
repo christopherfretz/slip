@@ -71,19 +71,13 @@ pub fn plan_unit_for_harness<L: BasisPartLoader>(
     let files = |f| sites.file_ref(f);
     // The product plan's claim writers in the product's order, with the survey
     // reading the block plan between them (it reads the block plan alone; the
-    // requalifier's claims are not a block plan's, WP-249).
+    // requalifier's claims are not a block plan's, WP-249), taken before the
+    // requalifier's claims join it.
     let mut builder = MigrateClaimBuilder::new();
     plan_blocks(unit, rule, ownership, &mut keys, &mut basis, &files, subject_path, &mut builder)?;
-    let mut survey_basis = BasisLookup::new(basis_root, part_loader);
-    let mut rq = requalify::survey(
-        unit,
-        rule,
-        ownership,
-        &mut keys,
-        &mut survey_basis,
-        &builder,
-        subject_path,
-    )?;
+    // WP-351: the survey walks the directives the claims leave unpaired, so it
+    // runs after them.
+    let mut block_plan = builder.clone();
     write_requalify_claims(
         unit,
         rule,
@@ -93,6 +87,17 @@ pub fn plan_unit_for_harness<L: BasisPartLoader>(
         &files,
         subject_path,
         &mut builder,
+    )?;
+    block_plan.unpaired.clone_from(&builder.unpaired);
+    let mut survey_basis = BasisLookup::new(basis_root, part_loader);
+    let mut rq = requalify::survey(
+        unit,
+        rule,
+        ownership,
+        &mut keys,
+        &mut survey_basis,
+        &block_plan,
+        subject_path,
     )?;
     if !builder.retained_spellings.is_empty() {
         let mut retained = BTreeMap::<Vec<u8>, BTreeMap<_, _>>::new();

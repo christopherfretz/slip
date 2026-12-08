@@ -2682,8 +2682,9 @@ same candidates and of the exact same kinds, and equal `sel`:
    (`count >= 1`), and each entry begins with its `uv` kind tag:
    - `FACT_FOUND (1)` or `FACT_OPER (2)`: deterministically followed by one
      site byte `b` (`0` + strict `ref*sorted`, or `1` + zero payload bytes);
-   - `FACT_ALIAS (3)`, `FACT_CHOSEN (4)`, `FACT_PROFILE (5)`, `FACT_ROUND (6)`:
-     followed by their exact self-delimiting strict payloads unchanged.
+   - `FACT_ALIAS (3)`, `FACT_CHOSEN (4)`, `FACT_PROFILE (5)`, `FACT_ROUND (6)`,
+     `FACT_REDECL (7)`, `FACT_CONVERSION (8)`, `FACT_OWNER (9)`: followed by
+     their exact self-delimiting strict payloads unchanged.
 8. **Nested streams and grammar-determined states excluded.**
    - **Distinct stream ids.** Any type digest (`type_nesting`), key (`in_key`),
      constant digest, candidate stream, sorted sub-stream, `dropped`, or `probe`

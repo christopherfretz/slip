@@ -2376,6 +2376,38 @@ mod wp329_retained_spelling;
 /// TU compiled by real `clang++` through the overlay, and `slip verify` on every
 /// edited observer. Returns the patch and the verify report.
 fn wp343_run(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> (String, Value) {
+    let (patch, report, _) = wp343_run_summary(tag, files, tus);
+    (patch, report)
+}
+
+/// [`wp343_run`], also returning the run's summary.
+fn wp343_run_summary(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> (String, Value, Value) {
+    wp343_run_edited(tag, files, tus, true)
+}
+
+/// Copies the migrate run's overlay and its post-image blobs into the verify store.
+fn wp343_publish_overlay(migrate_store: &Path, verify_store: &Path, ov_id: &Digest) {
+    let mstore = Store::open(migrate_store, Access::Shared).unwrap();
+    let ov_bytes = mstore.read_object(Object::Overlay, ov_id).unwrap().unwrap();
+    let ov = Overlay::from_bytes(&ov_bytes).unwrap();
+    let vstore = Store::open(verify_store, Access::Exclusive).unwrap();
+    for f in &ov.files {
+        if f.post.content != f.pre.content {
+            vstore.publish_blob(&mstore.read_blob(&f.post.content).unwrap().unwrap()).unwrap();
+        }
+    }
+    vstore.publish_object(Object::Overlay, &ov_bytes).unwrap();
+}
+
+/// As [`wp343_run_summary`], except that when `every_edited` is false a unit may
+/// be left unedited (the report then covers the edited ones, and is `Null` when
+/// there is none).
+fn wp343_run_edited(
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    every_edited: bool,
+) -> (String, Value, Value) {
     let root = test_root(&format!("wp343-{tag}"));
     let src = root.join("src");
     let dep = src.join("dep");
@@ -2440,26 +2472,23 @@ fn wp343_run(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> (String, Value)
     assert_eq!(code, 0, "{tag}: parse: {out}\n{err}");
     let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim().to_owned();
     let summary = json::parse(&fs::read(&summary).unwrap()).unwrap();
-    let ov_id = Digest::from_hex(get_str(&summary, "overlay").unwrap()).unwrap();
-    {
-        let mstore = Store::open(&migrate_store, Access::Shared).unwrap();
-        let ov_bytes = mstore.read_object(Object::Overlay, &ov_id).unwrap().unwrap();
-        let ov = Overlay::from_bytes(&ov_bytes).unwrap();
-        let vstore = Store::open(&verify_store, Access::Exclusive).unwrap();
-        for f in &ov.files {
-            if f.post.content != f.pre.content {
-                vstore.publish_blob(&mstore.read_blob(&f.post.content).unwrap().unwrap()).unwrap();
-            }
-        }
-        vstore.publish_object(Object::Overlay, &ov_bytes).unwrap();
-    }
+    let Some(ov_hex) = get_str(&summary, "overlay") else {
+        assert!(!every_edited, "{tag}: no image: {summary:?}");
+        return (patch_text, Value::Null, summary);
+    };
+    let ov_id = Digest::from_hex(ov_hex).unwrap();
+    wp343_publish_overlay(&migrate_store, &verify_store, &ov_id);
     let Some(Value::Array(units)) = get_field(&summary, "units") else { panic!("{tag}: units") };
     let ids: Vec<_> = units
         .iter()
         .filter(|unit| get_field(unit, "edited") == Some(&Value::Bool(true)))
         .map(|unit| get_str(unit, "observer").unwrap())
         .collect();
-    assert_eq!(ids.len(), tus.len(), "{tag}: every TU is edited: {summary:?}");
+    if every_edited {
+        assert_eq!(ids.len(), tus.len(), "{tag}: every TU is edited: {summary:?}");
+    } else if ids.is_empty() {
+        return (patch_text, Value::Null, summary);
+    }
     let selection = root.join("verify-observers");
     fs::write(&selection, ids.join("\n")).unwrap();
     let mut args = os(&["verify", "--round", "1", "--findings", "1000", "-j", "1"]);
@@ -2474,7 +2503,7 @@ fn wp343_run(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> (String, Value)
     }
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert!(matches!(code, 0 | 1), "{tag}: verify: {out}\n{err}");
-    (patch_text, json::parse(&fs::read(&report).unwrap()).unwrap())
+    (patch_text, json::parse(&fs::read(&report).unwrap()).unwrap(), summary)
 }
 
 /// The read-only part of `legacy` that stays: nine members, so the first eight
@@ -2785,3 +2814,6 @@ fn wp343_block_directive_in_a_moved_inline_function_in_a_header_is_respelled() {
         "::legacy::sys::fs",
     );
 }
+
+#[path = "migrate_run/wp351_relative_directive.rs"]
+mod wp351_relative_directive;

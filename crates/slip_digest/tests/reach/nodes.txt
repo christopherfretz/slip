@@ -1809,6 +1809,10 @@ read_elsewhere sema_resolved_lookup equal/_/auto-deduced-specialization (A) main
 read_elsewhere sema_resolved_lookup equal/_/auto-deduced-specialization (B) main.cpp:4:10 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/backref-locals-renamed (A) main.cpp:8:58 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/backref-locals-renamed (B) main.cpp:6:58 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/dependent-using-owner-known-limit-two-usings-inst (A) main.cpp:26:32 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/dependent-using-owner-known-limit-two-usings-inst (B) main.cpp:26:32 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/dependent-using-owner-known-limit-using-and-member (A) main.cpp:25:32 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/dependent-using-owner-known-limit-using-and-member (B) main.cpp:25:32 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/expr-found-through-using (A) main.cpp:8:13 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/expr-key-independence (A) main.cpp:11:37 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/expr-key-independence (A) main.cpp:12:37 UnresolvedLookupExpr

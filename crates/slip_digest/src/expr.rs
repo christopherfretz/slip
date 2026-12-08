@@ -506,7 +506,7 @@ fn write_node(
     #[cfg(debug_assertions)]
     check_fast_rows(w, e, &n, tail, cold_empty, templ_empty);
     if cold_empty && templ_empty {
-        out.push(Item::ZeroBytes(23));
+        out.push(Item::ZeroBytes(15 + crate::templ::EXPR_MAPS_EMPTY as u8));
     } else {
         if cold_empty {
             out.push(Item::ZeroBytes(15));
@@ -514,7 +514,7 @@ fn write_node(
             cold(w, e, &n, tail, out);
         }
         if templ_empty {
-            out.push(Item::ZeroBytes(8));
+            out.push(Item::ZeroBytes(crate::templ::EXPR_MAPS_EMPTY as u8));
         } else {
             out.push(Item::Exec(crate::templ::expr_maps, e));
         }
@@ -552,7 +552,7 @@ fn check_fast_rows(
     }
     if templ_empty {
         let (mut quick, mut slow) = (Stream::scratch(), Stream::scratch());
-        quick.raw(&[0u8; 8]);
+        quick.raw(&[0u8; crate::templ::EXPR_MAPS_EMPTY]);
         crate::templ::expr_map_rows(w, &mut slow, e);
         crate::walk::same_as_slow("templ::expr_maps", &quick, &slow);
     }

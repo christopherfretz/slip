@@ -469,7 +469,7 @@ impl<'u> World<'u> {
             ast.shadow_using(d).unwrap_or(d)
         };
         for _ in 0..MAX_CTX {
-            let Some(lex) = ast.decls.lexical_ctx(carrier) else { return Side::M };
+            let Some(lex) = self.text_ctx(carrier) else { return Side::M };
             if ast.decls.get(carrier).kind() == DeclKind::Namespace
                 || ast.decls.get(lex).kind() == DeclKind::Namespace
             {
@@ -491,6 +491,22 @@ impl<'u> World<'u> {
             .iter()
             .find(|s| s.lo <= lo && hi <= s.hi && (lo < s.hi || s.lo == s.hi))
             .map_or(Side::Out, |s| s.side)
+    }
+
+    /// The next declaration up the chain π walks from `x`: for a closure type whose
+    /// lambda-expression Kiln records in the text of a declaration other than the
+    /// closure's context (`Ast::closure_owner`, Kiln spec/ast.md §5.9: a default
+    /// argument's parameter, a default template argument's template parameter, a
+    /// default member initializer's field, a variable's initializer), that
+    /// declaration. Such a closure belongs to namespace or class scope
+    /// ([expr.prim.lambda.closure]/2) while its text, and every name written in it,
+    /// is the declaration's. Any other declaration: Kiln's lexical context.
+    fn text_ctx(&self, x: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
+        match ast.closure_owner(x) {
+            Some(o) if o != ast.closure_owner_default(ast.first(x)) => Some(o),
+            _ => ast.decls.lexical_ctx(x),
+        }
     }
 
     /// The root opening whose plan places `d`: the one on the lexical chain of the
@@ -522,12 +538,13 @@ impl<'u> World<'u> {
         }
         let mut cur = d;
         for _ in 0..MAX_CTX {
-            let lex = ast.decls.lexical_ctx(cur)?;
+            let lex = self.text_ctx(cur)?;
             match ast.decls.get(lex).kind() {
                 DeclKind::Namespace => return Some(lex),
                 DeclKind::TranslationUnit => return None,
                 // A linkage or `export` block, a class (a member, a friend's
-                // carrier), a function (a local), an enumeration: go on up.
+                // carrier), a function (a local), an enumeration, the declaration
+                // whose text holds a closure: go on up.
                 _ => cur = lex,
             }
         }

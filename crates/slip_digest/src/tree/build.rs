@@ -702,7 +702,8 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 | Fact::Alias(_)
                 | Fact::Profile(_)
                 | Fact::Round(..)
-                | Fact::Conversion(..) => {}
+                | Fact::Conversion(..)
+                | Fact::Owner(_) => {}
             }
         }
     }
