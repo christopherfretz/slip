@@ -3155,7 +3155,9 @@ mod tests {
             assert_eq!(in_key(w, l).1, Some(super::KEY_LOCAL_REF));
             let vs: Vec<DeclId> = named(w, "v", DeclKind::Var)
                 .into_iter()
-                .filter(|&v| w.ast.decls.get(v).ctx() == named(w, "h", DeclKind::Function).first().copied())
+                .filter(|&v| {
+                    w.ast.decls.get(v).ctx() == named(w, "h", DeclKind::Function).first().copied()
+                })
                 .collect();
             assert!(vs.len() >= 2, "the expansion's copies: {vs:?}");
             let shared: Vec<_> = vs.iter().filter(|&&v| w.ast.local_index(v).is_some()).collect();

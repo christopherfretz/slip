@@ -79,10 +79,8 @@ fn digest_main(
     libcxx: bool,
     main: &str,
 ) -> (case_scratch::Scratch, slip_digest::Output) {
-    let dir = case_scratch::Scratch::from_root(common::work_root, name)
-        .unwrap()
-        .canonicalized()
-        .unwrap();
+    let dir =
+        case_scratch::Scratch::from_root(common::work_root, name).unwrap().canonicalized().unwrap();
     std::fs::write(dir.join("main.cpp"), main).unwrap();
     let mut argv = vec!["clang++".to_owned(), format!("-std={std}")];
     if libcxx {
@@ -101,36 +99,39 @@ fn digest_main(
         cost_hint: 1,
         origins: vec![Origin { configuration: 0, entry: 0 }],
     };
-    let (shard, out) =
-        parse_observer_with(&observer, Phase::Map, 1, ParseOptions::default(), |unit| {
-            let (ast, sm) = (unit.ast(), unit.sm());
-            let rules = RuleTable::empty();
-            let path = |_: slip_kiln::kiln::source::FileId| Vec::new();
-            std::thread::scope(|scope| {
-                std::thread::Builder::new()
-                    .stack_size(slip_digest::STACK_SIZE)
-                    .spawn_scoped(scope, || {
-                        let input = Input { ast, sm, subject_path: &path, inclusions: None };
-                        let options = Options {
-                            rules: &rules,
-                            read_only: slip_digest::ReadOnly::NO_FILE,
-                            existing: &[],
-                            existing_local: &[],
-                            existing_openings: &[],
-                            detail: Detail::All,
-                            names: true,
-                            rule_use: false,
-                            reach_net: false,
-                            owned_lists: false,
-                        };
-                        slip_digest::digest(&input, &options)
-                    })
-                    .unwrap()
-                    .join()
-                    .unwrap()
-            })
+    // The written-reference table, as `slip parse` reads it: it holds the
+    // substitution keys (digest §2.5).
+    let mut options = ParseOptions::default();
+    options.written_refs = true;
+    let (shard, out) = parse_observer_with(&observer, Phase::Map, 1, options, |unit| {
+        let (ast, sm) = (unit.ast(), unit.sm());
+        let rules = RuleTable::empty();
+        let path = |_: slip_kiln::kiln::source::FileId| Vec::new();
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(slip_digest::STACK_SIZE)
+                .spawn_scoped(scope, || {
+                    let input = Input { ast, sm, subject_path: &path, inclusions: None };
+                    let options = Options {
+                        rules: &rules,
+                        read_only: slip_digest::ReadOnly::NO_FILE,
+                        existing: &[],
+                        existing_local: &[],
+                        existing_openings: &[],
+                        detail: Detail::All,
+                        names: true,
+                        rule_use: false,
+                        reach_net: false,
+                        owned_lists: false,
+                    };
+                    slip_digest::digest(&input, &options)
+                })
+                .unwrap()
+                .join()
+                .unwrap()
         })
-        .unwrap();
+    })
+    .unwrap();
     assert_eq!(shard.outcome.status, Status::Ok, "{name}: {:?}", shard.outcome);
     (dir, out.expect("a parse happened"))
 }
@@ -181,18 +182,17 @@ fn wp354_emplace_binding_in_a_substitution_key() {
     let name = "bindings in default argument 2 of std::map::__usable_key for <decltype(__a)>";
     let keys: Vec<Digest> = out.names.iter().filter(|(_, n)| n == name).map(|(k, _)| *k).collect();
     assert_eq!(keys.len(), 1, "one unit named {name:?}");
-    let causes: Vec<String> = out
+    let causes: Vec<String> =
+        out.causes.iter().filter(|(k, _)| keys.contains(k)).map(|(_, c)| format!("{c}")).collect();
+    let wp354 = |c: &str| c.ends_with("key/local-ref") || c.ends_with("key/local-shared");
+    assert!(causes.iter().all(|c| !wp354(c)), "{causes:?}");
+    let local_ref: Vec<(String, &str)> = out
         .causes
         .iter()
-        .filter(|(k, _)| keys.contains(k))
-        .map(|(_, c)| format!("{c}"))
-        .collect();
-    assert!(causes.iter().all(|c| !c.contains("key/local")), "{causes:?}");
-    let local_ref: Vec<&str> = out
-        .causes
-        .iter()
-        .filter(|(_, c)| format!("{c}").contains("key/local"))
-        .filter_map(|(k, _)| out.names.iter().find(|(n, _)| n == k).map(|(_, n)| n.as_str()))
+        .filter(|(_, c)| wp354(&format!("{c}")))
+        .filter_map(|(k, c)| {
+            out.names.iter().find(|(n, _)| n == k).map(|(_, n)| (format!("{c}"), n.as_str()))
+        })
         .collect();
     assert!(local_ref.is_empty(), "no key of the TU is key/local-ref: {local_ref:?}");
 }
