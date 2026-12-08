@@ -595,7 +595,7 @@ fn members(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         } else {
             w.write_key(&mut one, m);
         }
-        s.absorb(one.cause());
+        s.absorb_stream(&one);
         encoded.push(one.as_bytes().to_vec());
     }
     encoded.sort();
@@ -796,7 +796,7 @@ fn virtual_overrides(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, defn: Definiti
         for o in overridden {
             let mut one = Stream::new();
             w.write_key(&mut one, o);
-            entry.absorb(one.cause());
+            entry.absorb_stream(&one);
             ov_keys.push(one.as_bytes().to_vec());
         }
         ov_keys.sort();
@@ -805,7 +805,7 @@ fn virtual_overrides(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, defn: Definiti
         for k in &ov_keys {
             entry.raw(k);
         }
-        s.absorb(entry.cause());
+        s.absorb_stream(&entry);
         entries.push(entry.as_bytes().to_vec());
     }
     // Fail closed if Kiln did not record an implicit virtual destructor or

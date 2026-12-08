@@ -1,0 +1,159 @@
+# Every key of a test side with more than one cause (spec/digest.md §14
+# "Every cause", WP-341): <dir>, <side>, <name>, then every cause in the
+# order the unit keeps them, joined by "; ", separated by tabs. Each runner
+# that digests a side checks that the side's keys with several causes are
+# exactly these lines. A line is the masking audit's record that the first
+# cause, the one the census and the `indeterminate` lines show, does not
+# hide the causes after it.
+differ/_/subst-failed-closure-default-arg	A	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+differ/_/subst-failed-closure-default-arg	A	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body; unsupported kiln/spec-row-miss
+differ/_/subst-failed-closure-default-arg	B	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+differ/_/subst-failed-closure-default-arg	B	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+differ/_/subst-failed-closure-gnu-used	A	template <class> decltype(...() , t.size()) a::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+differ/_/subst-failed-closure-gnu-used	A	template <class> decltype(...() , t.size()) a::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body; unsupported kiln/spec-row-miss
+differ/_/subst-failed-closure-gnu-used	B	template <class> decltype(...() , t.size()) a::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+differ/_/subst-failed-closure-gnu-used	B	template <class> decltype(...() , t.size()) a::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+differ/_/subst-failed-closure-in-signature	A	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+differ/_/subst-failed-closure-in-signature	A	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body; unsupported kiln/spec-row-miss
+differ/_/subst-failed-closure-in-signature	B	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+differ/_/subst-failed-closure-in-signature	B	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+indeterminate/ColdExprData/splice_args	A	v	unsupported ExprKind/CXXSpliceExpr; unsupported ColdExprData/splice_args
+indeterminate/ColdExprData/splice_args	A	v::<operands>	unsupported ExprKind/CXXSpliceExpr; unsupported ColdExprData/splice_args
+indeterminate/ColdExprData/splice_args	B	v	unsupported ExprKind/CXXSpliceExpr; unsupported ColdExprData/splice_args
+indeterminate/ColdExprData/splice_args	B	v::<operands>	unsupported ExprKind/CXXSpliceExpr; unsupported ColdExprData/splice_args
+indeterminate/DeclFlags/0-invalid	A	S::x	error; collision
+indeterminate/DeclFlags/0-invalid	B	S::x	error; collision
+indeterminate/Nns/Splice	A	S::m	unsupported Nns/Splice; unaccounted spelling/nns-splice
+indeterminate/Nns/Splice	A	S::m::<operands>	unsupported Nns/Splice; unaccounted spelling/nns-splice; unsupported operands/splice
+indeterminate/Nns/Splice	B	S::m	unsupported Nns/Splice; unaccounted spelling/nns-splice
+indeterminate/Nns/Splice	B	S::m::<operands>	unsupported Nns/Splice; unaccounted spelling/nns-splice; unsupported operands/splice
+indeterminate/Nns/Splice.0	A	S::m	unsupported Nns/Splice; unaccounted spelling/nns-splice
+indeterminate/Nns/Splice.0	A	S::m::<operands>	unsupported Nns/Splice; unaccounted spelling/nns-splice; unsupported operands/splice
+indeterminate/Nns/Splice.0	B	S::m	unsupported Nns/Splice; unaccounted spelling/nns-splice
+indeterminate/Nns/Splice.0	B	S::m::<operands>	unsupported Nns/Splice; unaccounted spelling/nns-splice; unsupported operands/splice
+indeterminate/PatternMemInitId/Ident	A	S::S<T>()	unsupported PatternMemInits/failed; unsupported PatternMemInitId/Ident
+indeterminate/PatternMemInitId/Ident	B	S::S<T>()	unsupported PatternMemInits/failed; unsupported PatternMemInitId/Ident
+indeterminate/Reflectee/DataMemberSpec	A	r	unsupported ExprKind/CXXReflectExpr; unsupported ValueKind/Reflection
+indeterminate/Reflectee/DataMemberSpec	B	r	unsupported ExprKind/CXXReflectExpr; unsupported ValueKind/Reflection
+indeterminate/Reflectee/DataMemberSpec.0	A	r	unsupported ExprKind/CXXReflectExpr; unsupported ValueKind/Reflection
+indeterminate/Reflectee/DataMemberSpec.0	B	r	unsupported ExprKind/CXXReflectExpr; unsupported ValueKind/Reflection
+indeterminate/Scalar/Reflection.alignment	A	value::<operands>	unsupported ValueKind/Reflection; unsupported ExprKind/CXXReflectExpr
+indeterminate/Scalar/Reflection.alignment	B	value::<operands>	unsupported ValueKind/Reflection; unsupported ExprKind/CXXReflectExpr
+indeterminate/Scalar/Reflection.id	A	x::<operands>	unsupported ValueKind/Reflection; unsupported ExprKind/CXXReflectExpr
+indeterminate/Scalar/Reflection.id	B	x::<operands>	unsupported ValueKind/Reflection; unsupported ExprKind/CXXReflectExpr
+indeterminate/Scalar/Reflection.ty	A	x::<operands>	unsupported ValueKind/Reflection; unsupported ExprKind/CXXReflectExpr
+indeterminate/Scalar/Reflection.ty	B	x::<operands>	unsupported ValueKind/Reflection; unsupported ExprKind/CXXReflectExpr
+indeterminate/TypeView/Splice	A	S::m::<operands>	unsupported TypeView/Splice; unsupported operands/splice
+indeterminate/TypeView/Splice	B	S::m::<operands>	unsupported TypeView/Splice; unsupported operands/splice
+indeterminate/TypeView/Splice.operand	A	S::m::<operands>	unsupported TypeView/Splice; unsupported operands/splice
+indeterminate/TypeView/Splice.operand	B	S::m::<operands>	unsupported TypeView/Splice; unsupported operands/splice
+indeterminate/ValueKind/Reflection	A	x::<operands>	unsupported ValueKind/Reflection; unsupported ExprKind/CXXReflectExpr
+indeterminate/ValueKind/Reflection	B	x::<operands>	unsupported ValueKind/Reflection; unsupported ExprKind/CXXReflectExpr
+indeterminate/_/inst-default-argument-lambda	A	S<int>::f(int)::<default_argument 0>	undeclared_local; unaccounted local/numbering
+indeterminate/_/inst-default-argument-lambda	B	S<int>::f(int)::<default_argument 0>	undeclared_local; unaccounted local/numbering
+indeterminate/_/lambda-in-dependent-type	A	Y::m::<operands>	undeclared_local; unsupported operands/dependent-body
+indeterminate/_/lambda-in-dependent-type	B	Y::m::<operands>	undeclared_local; unsupported operands/dependent-body
+indeterminate/_/lambda-in-key	A	template <class> void f(decltype(...))	undeclared_local; unaccounted key/cycle
+indeterminate/_/lambda-in-key	A	template <class> void f(decltype(...))::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+indeterminate/_/lambda-in-key	B	template <class> void f(decltype(...))	undeclared_local; unaccounted key/cycle
+indeterminate/_/lambda-in-key	B	template <class> void f(decltype(...))::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+indeterminate/_/lambda-in-lambda-requires-clause	A	f()	undeclared_local; unaccounted local/numbering
+indeterminate/_/lambda-in-lambda-requires-clause	B	f()	undeclared_local; unaccounted local/numbering
+indeterminate/_/lambda-in-signature-twice	A	template <int> void foo(const char (*)[(... , N)])	undeclared_local; unaccounted key/cycle; collision
+indeterminate/_/lambda-in-signature-twice	A	template <int> void foo(const char (*)[(... , N)])::<operands>	undeclared_local; unaccounted key/cycle; collision; unsupported operands/dependent-body
+indeterminate/_/lambda-in-signature-twice	B	template <int> void foo(const char (*)[(... , N)])	undeclared_local; unaccounted key/cycle; collision
+indeterminate/_/lambda-in-signature-twice	B	template <int> void foo(const char (*)[(... , N)])::<operands>	undeclared_local; unaccounted key/cycle; collision; unsupported operands/dependent-body
+indeterminate/_/operands-dependent-lambda	A	SL::m::<operands>	undeclared_local; unsupported operands/dependent-body
+indeterminate/_/operands-dependent-lambda	A	template <class> int fl(type-parameter-0-0)::<operands>	undeclared_local; unsupported operands/dependent-body
+indeterminate/_/operands-dependent-lambda	B	SL::m::<operands>	undeclared_local; unsupported operands/dependent-body
+indeterminate/_/operands-dependent-lambda	B	template <class> int fl(type-parameter-0-0)::<operands>	undeclared_local; unsupported operands/dependent-body
+indeterminate/_/operands-spec-a3-bitint-macro	A	template <class> int c37(type-parameter-0-0)::<operands>	unaccounted spelling/bit-int; unsupported kiln/bit-int-width
+indeterminate/_/operands-spec-a3-bitint-macro	B	template <class> int c37(type-parameter-0-0)::<operands>	unaccounted spelling/bit-int; unsupported kiln/bit-int-width
+indeterminate/_/spelling-bit-int-first-spelling	A	template <class> void g(type-parameter-0-0, _BitInt(sizeof (f(T())) * 8))::<operands>	unaccounted spelling/bit-int; unsupported kiln/bit-int-width
+indeterminate/_/spelling-bit-int-first-spelling	A	template <class> void g0(type-parameter-0-0, _BitInt(sizeof (f(T())) * 8))::<operands>	unaccounted spelling/bit-int; unsupported kiln/bit-int-width
+indeterminate/_/spelling-bit-int-first-spelling	B	template <class> void g(type-parameter-0-0, _BitInt(sizeof (f(T())) * 8))::<operands>	unaccounted spelling/bit-int; unsupported kiln/bit-int-width
+indeterminate/_/spelling-bit-int-first-spelling	B	template <class> void g0(type-parameter-0-0, _BitInt(sizeof (f(T())) * 8))::<operands>	unaccounted spelling/bit-int; unsupported kiln/bit-int-width
+indeterminate/_/spelling-prefix-splice	A	template <class> int g(type-parameter-0-0)	unsupported Nns/Splice; unaccounted spelling/nns-splice
+indeterminate/_/spelling-prefix-splice	A	template <class> int g(type-parameter-0-0)::<operands>	unsupported Nns/Splice; unaccounted spelling/nns-splice; unsupported operands/splice
+indeterminate/_/spelling-prefix-splice	B	template <class> int g(type-parameter-0-0)	unsupported Nns/Splice; unaccounted spelling/nns-splice
+indeterminate/_/spelling-prefix-splice	B	template <class> int g(type-parameter-0-0)::<operands>	unsupported Nns/Splice; unaccounted spelling/nns-splice; unsupported operands/splice
+indeterminate/_/spelling-site-bit-int	A	template <class> void g(type-parameter-0-0, _BitInt(sizeof (f(T())) * 8))::<operands>	unaccounted spelling/bit-int; unsupported kiln/bit-int-width
+indeterminate/_/spelling-site-bit-int	B	template <class> void g(type-parameter-0-0, _BitInt(sizeof (f(T())) * 8))::<operands>	unaccounted spelling/bit-int; unsupported kiln/bit-int-width
+indeterminate/_/typeof-unqual-adv-nesting	A	template <class> int deep_default_arm(type-parameter-0-0)::<operands>	undeclared_local; unsupported operands/dependent-body
+indeterminate/_/typeof-unqual-adv-nesting	B	template <class> int deep_default_arm(type-parameter-0-0)::<operands>	undeclared_local; unsupported operands/dependent-body
+indeterminate/_/wp214-fr1-invalid-ctor	A	S::S<T>(int)	error; unaccounted PatternMemInits/missing
+indeterminate/_/wp214-fr1-invalid-ctor	B	S::S<T>(int)	error; unaccounted PatternMemInits/missing
+indeterminate/_/wp214-fr1-static-member-hides-base	A	S::S<T>()	unsupported PatternMemInits/failed; unsupported PatternMemInitId/Ident
+indeterminate/_/wp214-fr1-static-member-hides-base	B	S::S<T>()	unsupported PatternMemInits/failed; unsupported PatternMemInitId/Ident
+indeterminate/_/wp214-ident-dependent-base	A	D::D<T>()	unsupported PatternMemInits/failed; unsupported PatternMemInitId/Ident
+indeterminate/_/wp214-ident-dependent-base	B	D::D<T>()	unsupported PatternMemInits/failed; unsupported PatternMemInitId/Ident
+indeterminate/_/wp214-template-name-dependent-base	A	D::D<T>()	unsupported PatternMemInits/failed; unsupported PatternMemInitId/Ident
+indeterminate/_/wp214-template-name-dependent-base	B	D::D<T>()	unsupported PatternMemInits/failed; unsupported PatternMemInitId/Ident
+rules/existing/probe-abort-clean-namespace	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-clean-namespace	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-clean-namespace	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-clean-namespace	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-dep-opened-no-existing-in-ns	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-dep-opened-no-existing-in-ns	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-dep-opened-no-existing-in-ns	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-dep-opened-no-existing-in-ns	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-enclosing-clean	A	template <class> decltype(...() , t.size()) legacy::inner::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-enclosing-clean	A	template <class> decltype(...() , t.size()) legacy::inner::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-enclosing-clean	B	template <class> decltype(...() , t.size()) acme::inner::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-enclosing-clean	B	template <class> decltype(...() , t.size()) acme::inner::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-enclosing-depends	A	template <class> decltype(...() , t.size()) legacy::inner::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-enclosing-depends	A	template <class> decltype(...() , t.size()) legacy::inner::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-enclosing-depends	B	template <class> decltype(...() , t.size()) acme::inner::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-enclosing-depends	B	template <class> decltype(...() , t.size()) acme::inner::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-enclosing-holds0-r2	A	template <class> decltype(...() , t.size()) legacy::inner::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-enclosing-holds0-r2	A	template <class> decltype(...() , t.size()) legacy::inner::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-enclosing-holds0-r2	B	template <class> decltype(...() , t.size()) acme::inner::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-enclosing-holds0-r2	B	template <class> decltype(...() , t.size()) acme::inner::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-enclosing-holds1-clean	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-enclosing-holds1-clean	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-enclosing-holds1-clean	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-enclosing-holds1-clean	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-enclosing-holds1-depends	A	template <class> decltype(...() , t.size()) legacy::inner::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-enclosing-holds1-depends	A	template <class> decltype(...() , t.size()) legacy::inner::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-enclosing-holds1-depends	B	template <class> decltype(...() , t.size()) acme::inner::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-enclosing-holds1-depends	B	template <class> decltype(...() , t.size()) acme::inner::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-existing-local-clean	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-existing-local-clean	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-existing-local-clean	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-existing-local-clean	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-existing-local-depends	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-existing-local-depends	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-existing-local-depends	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-existing-local-depends	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-holds0-clean-r2	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-holds0-clean-r2	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-holds0-clean-r2	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-holds0-clean-r2	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-holds0-r2	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-holds0-r2	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-holds0-r2	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-holds0-r2	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-holds1-depends	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-holds1-depends	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-holds1-depends	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-holds1-depends	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-holds1-r1-r2	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-holds1-r1-r2	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-holds1-r1-r2	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-holds1-r1-r2	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-r1-direct-member	A	template <class> decltype(...() , t.size()) legacy::x(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-r1-direct-member	A	template <class> decltype(...() , t.size()) legacy::x(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-r1-direct-member	B	template <class> decltype(...() , t.size()) acme::x(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-r1-direct-member	B	template <class> decltype(...() , t.size()) acme::x(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-stays-only	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-stays-only	A	template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/existing/probe-abort-stays-only	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
+rules/existing/probe-abort-stays-only	B	template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
+rules/inert/unnamed-ordinal	A	W::(anonymous enum)	unaccounted key/name; collision
+rules/inert/unnamed-ordinal	B	W::(anonymous enum)	unaccounted key/name; collision
+rules/wp158/class-tmpl-member-default-lambda	A	S<X>::g(int (*)(X))::<default_argument 0>	undeclared_local; unaccounted local/numbering
+rules/wp158/class-tmpl-member-default-lambda	B	S<X>::g(int (*)(X))::<default_argument 0>	undeclared_local; unaccounted local/numbering
+rules/wp158/requires-clause-lambda	A	bindings in the satisfaction of template <class> requires (sizeof (...(T())) > 0) int t(type-parameter-0-0)<X>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+rules/wp158/requires-clause-lambda	A	template <class> requires (sizeof (...(T())) > 0) int t(type-parameter-0-0)::local(?)::operator()<X>(X) const	undeclared_local; unaccounted key/cycle
+rules/wp158/requires-clause-lambda	B	bindings in the satisfaction of template <class> requires (sizeof (...(T())) > 0) int t(type-parameter-0-0)<X>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+rules/wp158/requires-clause-lambda	B	template <class> requires (sizeof (...(T())) > 0) int t(type-parameter-0-0)::local(?)::operator()<X>(X) const	undeclared_local; unaccounted key/cycle

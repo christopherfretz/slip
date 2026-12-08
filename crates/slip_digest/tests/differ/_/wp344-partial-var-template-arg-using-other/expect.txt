@@ -1,0 +1,10 @@
+# WP-344: one spelling, one Kiln profile, two templates: two keys (before
+# WP-344 one key whose unit changed). The display names are equal.
+removed N::<shadow P::V>
+removed N::<using P::V>
+added N::<shadow Q::V>
+added N::<using Q::V>
+removed N::VIP<type-parameter-0-0, typename enable_if<V<T>, void>::type>
+removed N::VIP<type-parameter-0-0, typename enable_if<V<T>, void>::type>::U
+added N::VIP<type-parameter-0-0, typename enable_if<V<T>, void>::type>
+added N::VIP<type-parameter-0-0, typename enable_if<V<T>, void>::type>::U
