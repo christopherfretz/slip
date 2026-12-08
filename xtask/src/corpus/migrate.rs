@@ -60,7 +60,7 @@ pub const LLVM_DEFAULT_READONLY: [&str; 0] = [];
 
 /// Bound on one `clang -fsyntax-only` invocation, matching §6.5 check 4.
 const CLANG_TIMEOUT: Duration = Duration::from_mins(2);
-const DEFAULT_VERIFY_TIMEOUT: Duration = Duration::from_mins(15);
+pub const DEFAULT_VERIFY_TIMEOUT: Duration = Duration::from_mins(15);
 
 /// Maximum top causes recorded in each history JSONL line.
 const TOP_CAUSES_LIMIT: usize = 10;
@@ -558,13 +558,50 @@ pub fn main(repo: &Path, args: &[String]) -> ExitCode {
 ///
 /// Returns the measured pass/fail verdict after recording the result and
 /// history. Invalid or missing evidence for the run itself returns an error.
-#[allow(clippy::too_many_lines)]
 pub fn run(repo: &Path, args: &[String], env: &Env, out: &mut dyn Write) -> Result<bool, Failure> {
-    let total_start = Instant::now();
     let (name, opts) = parse_args(args).map_err(Failure::Usage)?;
+    let record = Record::Curve;
+    run_recorded(repo, &name, &opts, env, &record, out).map(|migrated| migrated.passed)
+}
+
+/// Where a run records itself. The curve (`corpus migrate`) writes its
+/// last-run JSON and appends its history line; `corpus support-tests`
+/// (WP-364) runs the same pipeline over a wider selection and writes its
+/// own result file and no history line, so the curve's numbers stay its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Record {
+    /// [`result_path`] and [`history_path`].
+    Curve,
+    /// This result file only.
+    ResultOnly(PathBuf),
+}
+
+/// What [`run_recorded`] leaves behind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Migrated {
+    /// The measured verdict (`status` is not `error`).
+    pub passed: bool,
+    /// The result file written.
+    pub result: PathBuf,
+    /// With `--keep`: the run's work directory (it holds `final.patch`) and
+    /// the directory it lies in, for [`slip_run::remove_tree`].
+    pub kept: Option<(PathBuf, PathBuf)>,
+}
+
+/// [`run`] with parsed options, recording as `record` says.
+#[allow(clippy::too_many_lines)]
+pub fn run_recorded(
+    repo: &Path,
+    name: &str,
+    opts: &Options,
+    env: &Env,
+    record: &Record,
+    out: &mut dyn Write,
+) -> Result<Migrated, Failure> {
+    let total_start = Instant::now();
     let e = Failure::Error;
     let corpora = rows::load(repo).map_err(e)?;
-    let c = rows::find(&corpora, &name).map_err(e)?;
+    let c = rows::find(&corpora, name).map_err(e)?;
     let root = corpus::corpus_root(repo, env.corpus_dir.as_deref()).map_err(e)?;
     let layout = Layout::new(&root, &c.name);
     if !layout.database().is_file() {
@@ -575,7 +612,7 @@ pub fn run(repo: &Path, args: &[String], env: &Env, out: &mut dyn Write) -> Resu
         )));
     }
     rename::check_database(&layout.database()).map_err(e)?;
-    let (owned, readonly, rebuilt) = resolve_ownership(&c.name, &layout, &opts).map_err(e)?;
+    let (owned, readonly, rebuilt) = resolve_ownership(&c.name, &layout, opts).map_err(e)?;
     let slip =
         slip_run::find_slip(repo, opts.slip.as_deref(), env.target_dir.as_deref()).map_err(e)?;
     let slip_bytes =
@@ -586,14 +623,19 @@ pub fn run(repo: &Path, args: &[String], env: &Env, out: &mut dyn Write) -> Resu
     let (work_dir, work_parent) =
         make_work_dir(repo, &layout, &c.name, &run_tag, env).map_err(e)?;
 
-    let selection = selection_json(&layout, &opts, &owned, &readonly, &rebuilt);
+    let selection = selection_json(&layout, opts, &owned, &readonly, &rebuilt);
     let commit = git_head(repo);
     let kiln_pin = git_kiln_pin(repo);
+    let (result, history) = match record {
+        Record::Curve => (result_path(repo, &c.name, &opts.from, &opts.to), true),
+        Record::ResultOnly(path) => (path.clone(), false),
+    };
     let exec_result = execute_run(
         repo,
+        &result,
         c,
         &layout,
-        &opts,
+        opts,
         &owned,
         &readonly,
         &rebuilt,
@@ -608,11 +650,13 @@ pub fn run(repo: &Path, args: &[String], env: &Env, out: &mut dyn Write) -> Resu
         out,
     );
 
-    if opts.keep {
+    let kept = if opts.keep {
         say(out, &format!("kept {}", work_dir.display()));
+        Some((work_dir, work_parent))
     } else {
         let _ = slip_run::remove_tree(&work_parent, &work_dir);
-    }
+        None
+    };
 
     let (passed, run_fields) = match exec_result {
         Ok(result) => result,
@@ -632,24 +676,28 @@ pub fn run(repo: &Path, args: &[String], env: &Env, out: &mut dyn Write) -> Resu
                 ("peak_rss_sum", u64_val(0)),
                 ("wall_ns", u64_val(elapsed_ns(total_start))),
             ];
-            write_history(
-                repo,
-                &name,
-                &history_fields(point, &opts, selection, commit, kiln_pin, slip_digest),
-                out,
-            )
-            .map_err(|history| Failure::Error(format!("{message}; {history}")))?;
+            if history {
+                write_history(
+                    repo,
+                    name,
+                    &history_fields(point, opts, selection, commit, kiln_pin, slip_digest),
+                    out,
+                )
+                .map_err(|history| Failure::Error(format!("{message}; {history}")))?;
+            }
             return Err(Failure::Error(message));
         }
     };
-    write_history(
-        repo,
-        &name,
-        &history_fields(run_fields, &opts, selection, commit, kiln_pin, slip_digest),
-        out,
-    )
-    .map_err(Failure::Error)?;
-    Ok(passed)
+    if history {
+        write_history(
+            repo,
+            name,
+            &history_fields(run_fields, opts, selection, commit, kiln_pin, slip_digest),
+            out,
+        )
+        .map_err(Failure::Error)?;
+    }
+    Ok(Migrated { passed, result, kept })
 }
 
 enum ExecuteFailure {
@@ -724,6 +772,7 @@ type RunFields = Vec<(&'static str, Value)>;
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn execute_run(
     repo: &Path,
+    res_path: &Path,
     c: &Corpus,
     layout: &Layout,
     opts: &Options,
@@ -1279,15 +1328,14 @@ fn execute_run(
         ),
     ]);
 
-    let res_path = result_path(repo, &c.name, &opts.from, &opts.to);
     if let Some(parent) = res_path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
     let res_text = json::write_pretty(&result_doc)
         .map_err(|e| format!("cannot serialize result json: {e}"))?;
-    write_file_atomic(&res_path, res_text.as_bytes())?;
-    say(out, &format!("result {}", res_path.strip_prefix(repo).unwrap_or(&res_path).display()));
+    write_file_atomic(res_path, res_text.as_bytes())?;
+    say(out, &format!("result {}", res_path.strip_prefix(repo).unwrap_or(res_path).display()));
 
     let mut history = vec![
         ("rounds", u64_val(summary.rounds_run)),
