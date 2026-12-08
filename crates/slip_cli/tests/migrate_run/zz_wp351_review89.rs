@@ -339,3 +339,98 @@ fn zz_wp351_relative_target_in_an_inline_namespace() {
     );
     zz_no_wrong_answer("inline", &r);
 }
+
+/// The convergence rule's header case: both directives in a header, one
+/// includer with a stayer's operator declarator Kiln does not certify through
+/// `legacy`'s pair (so it walks with that pair not written), the other with no
+/// declarator (so it writes the pair). The header's insertion is contested
+/// between the includers; the run must converge without a wrong answer.
+#[test]
+fn zz_wp351_uncertified_declarator_unpairs_a_header_pair_one_includer_writes() {
+    let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
+        struct Big { int v; };\nBig operator+(const Big &a, long b);\n}\n}\n";
+    let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+        namespace detail { int moving_detail(); }\n}\n";
+    let r = zz_run(
+        "unpair-header",
+        &[
+            ("dep/keep.h", dep),
+            ("own.h", own),
+            ("uses.h", "#pragma once\n#include \"own.h\"\nusing namespace legacy;\nusing namespace detail;\n"),
+            (
+                "a.cpp",
+                "#include \"uses.h\"\n\
+                 namespace legacy { int owned_fn() { return 1; } \
+                 namespace detail { int moving_detail() { return 2; } } }\n\
+                 Big detail::operator+(const Big &a, long b) { return Big{a.v + int(b)}; }\n\
+                 int user() { return owned_fn() + dep_anchor() + moving_detail() + (Big{1} + 2).v; }\n",
+            ),
+            ("b.cpp", "#include \"uses.h\"\nint user2() { return owned_fn() + moving_detail() + dep_anchor(); }\n"),
+        ],
+        &["a.cpp", "b.cpp"],
+    );
+    zz_no_wrong_answer("unpair-header", &r);
+    // Every image compiles (main: both do; the header is kept as written).
+    assert!(r.clang.iter().all(|c| c.1), "{:?}\n{}", r.clang, r.patch);
+}
+
+/// An uncertified declarator written through the rooted follower itself
+/// (`Big fs::operator+`, `fs` found through `using namespace sys;`): the
+/// follower's pair is not written, so it is kept relative, where `sys` would
+/// find both `legacy::sys` and `acme::sys` through the first pair.
+#[test]
+fn zz_wp351_uncertified_declarator_through_the_rooted_follower() {
+    let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace sys {\nint stays_sys();\n\
+        namespace fs {\nstruct Big { int v; };\nBig operator+(const Big &a, long b);\n}\n}\n}\n";
+    let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+        namespace sys { int moving_sys(); namespace fs { int moving_fs(); } }\n}\n";
+    let r = zz_run(
+        "unpair-rooted",
+        &[
+            ("dep/keep.h", dep),
+            ("own.h", own),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nusing namespace legacy;\nusing namespace sys;\n\
+                 namespace legacy { int owned_fn() { return 1; } \
+                 namespace sys { int moving_sys() { return 2; } namespace fs { int moving_fs() { return 3; } } } }\n\
+                 fs::Big fs::operator+(const fs::Big &a, long b) { return fs::Big{a.v + int(b)}; }\n\
+                 int user() { return owned_fn() + dep_anchor() + stays_sys() + moving_sys() + fs::moving_fs() + (fs::Big{1} + 2).v; }\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    zz_no_wrong_answer("unpair-rooted", &r);
+    assert_eq!(get_str(&r.summary, "stop_reason"), Some("refusal_free"), "{:?}", r.summary);
+}
+
+/// The same without a relative follower: a header's lone
+/// `using namespace legacy;`, one includer with the uncertified declarator
+/// `Big detail::operator+` (`detail` found through it), the other with none.
+#[test]
+fn zz_wp351_uncertified_declarator_unpairs_a_lone_header_pair() {
+    let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
+        struct Big { int v; };\nBig operator+(const Big &a, long b);\n}\n}\n";
+    let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+        namespace detail { int moving_detail(); }\n}\n";
+    let r = zz_run(
+        "unpair-lone-header",
+        &[
+            ("dep/keep.h", dep),
+            ("own.h", own),
+            ("uses.h", "#pragma once\n#include \"own.h\"\nusing namespace legacy;\n"),
+            (
+                "a.cpp",
+                "#include \"uses.h\"\n\
+                 namespace legacy { int owned_fn() { return 1; } \
+                 namespace detail { int moving_detail() { return 2; } } }\n\
+                 detail::Big detail::operator+(const detail::Big &a, long b) { return detail::Big{a.v + int(b)}; }\n\
+                 int user() { return owned_fn() + dep_anchor() + detail::moving_detail() + (detail::Big{1} + 2).v; }\n",
+            ),
+            ("b.cpp", "#include \"uses.h\"\nint user2() { return owned_fn() + dep_anchor(); }\n"),
+        ],
+        &["a.cpp", "b.cpp"],
+    );
+    zz_no_wrong_answer("unpair-lone-header", &r);
+    assert!(r.clang.iter().all(|c| c.1), "{:?}\n{}", r.clang, r.patch);
+}
