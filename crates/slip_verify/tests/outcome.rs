@@ -1,7 +1,9 @@
-//! The `verified-by-outcome` tier, `spec/verify.md` §4 step 5 (WP-342):
-//! a positive census and a negative for each of R1 to R5, including the
-//! causes that are never waived (a reader failure, a key with no account,
-//! a disallowed outcome, Kiln's spec-row miss).
+//! The `verified-by-outcome` tier, `spec/verify.md` §4 step 5 (WP-342,
+//! WP-350): a positive census and a negative for each of R1 to R5,
+//! including the causes that are never waived (a reader failure, a key
+//! with no account, a disallowed outcome, Kiln's spec-row miss in the gate
+//! class), and stage 2: an operand unit whose only cause is Kiln's
+//! spec-row miss in a discarded substitution.
 
 use slip_model::digests::{Group, GroupClass, Unit};
 use slip_model::keys::KeyKind;
@@ -62,6 +64,19 @@ fn counters(unheld: u64) -> Vec<Counter> {
 }
 
 const UNACC: &str = "unaccounted substitution/unaccounted";
+/// Kiln's spec-row miss, every miss of the unit in a discarded
+/// substitution (the waivable class) and in any other frame (the gate).
+const MISS_DISCARDED: &str = "unaccounted kiln/spec-row-miss";
+const MISS_GATE: &str = "unsupported kiln/spec-row-miss";
+
+/// An operand unit's key as the walk gives it (WP-350).
+fn operand_facts(key: u8, causes: &[&str], entity: &str) -> KeyFacts {
+    KeyFacts {
+        kinds: vec![KeyKind::Operands],
+        subst_kind: outcome::OPERANDS.to_owned(),
+        ..facts(key, causes, entity)
+    }
+}
 const DIVERGED: &str = "unaccounted substitution/diverged";
 
 /// One case: the findings, each image's key facts, groups and counters.
@@ -73,6 +88,8 @@ struct Case {
     post_group: Group,
     pre_counters: Vec<Counter>,
     post_counters: Vec<Counter>,
+    /// Pairs step 2r accepted.
+    relaxed: usize,
 }
 
 impl Case {
@@ -89,7 +106,18 @@ impl Case {
             post_group: group(&[(1, 10), (2, 20), (3, 30)]),
             pre_counters: counters(0),
             post_counters: counters(0),
+            relaxed: 0,
         }
+    }
+
+    /// Stage 2: key 1 is an operand unit whose only cause, in both
+    /// images, is Kiln's spec-row miss in a discarded substitution.
+    fn operands() -> Self {
+        let mut c = Case::good();
+        let op = operand_facts(1, &[MISS_DISCARDED], "f<int>");
+        c.pre[0] = op.clone();
+        c.post[0] = op;
+        c
     }
 
     fn run(&self) -> Result<slip_model::verdict::ByOutcome, Refused> {
@@ -97,7 +125,7 @@ impl Case {
         let post_groups = [&self.post_group];
         let pre = Image { keys: &self.pre, groups: &pre_groups, counters: &self.pre_counters };
         let post = Image { keys: &self.post, groups: &post_groups, counters: &self.post_counters };
-        by_outcome(&self.findings, &pre, &post)
+        by_outcome(&self.findings, &pre, &post, self.relaxed)
     }
 }
 
@@ -299,19 +327,141 @@ fn s4_step5_inputs_that_do_not_belong_together_are_refused() {
     assert_eq!(c.run().map_err(|r| r.rule()), Err("inputs"));
 }
 
-/// Stage 2 of the design (a frame class on Kiln's spec-row miss) waits for
-/// a Kiln record. Until it lands, a key Kiln's spec-row miss leaves
-/// indeterminate keeps its observer out of the tier, whether the miss is on
-/// the operand unit (kind 35, R2) or reaches a substitution's causes (R3).
-/// When the record lands, this test changes with the rule.
 #[test]
-fn s8_known_limit_spec_row_miss_keeps_the_observer_out_until_stage_2() {
+fn s4_step5_stage2_an_operand_units_discarded_miss_is_waived() {
+    let b = Case::operands().run().unwrap();
+    assert_eq!(b.keys, 2);
+    assert_eq!(
+        b.waived,
+        vec![
+            Waived { cause: "kiln/spec-row-miss".into(), kind: "operands".into(), keys: 1 },
+            Waived { cause: "substitution/diverged".into(), kind: "class".into(), keys: 1 },
+        ]
+    );
+    assert_eq!(
+        b.templates,
+        vec![
+            WaivedTemplate { name: "f<int>".into(), keys: 1 },
+            WaivedTemplate { name: "map".into(), keys: 1 },
+        ]
+    );
+    assert_eq!(outcome::WAIVABLE_OPERANDS, [MISS_DISCARDED]);
+    // Alone: an observer whose only finding is the operand unit.
+    let mut c = Case::operands();
+    c.findings.pop();
+    c.pre.pop();
+    c.post.pop();
+    assert_eq!(c.run().map(|b| b.keys), Ok(1));
+}
+
+/// The gate class of Kiln's spec-row miss (a real instantiation, the
+/// fail-closed `Unknown`, a key-less frame, a repeat of a committed key,
+/// or one such miss among discarded ones: the walk gives the unit the
+/// gate class then) keeps the observer out, through R2 when it is the
+/// operand unit's only miss cause and through R3 beside a waivable one.
+#[test]
+fn s4_step5_stage2_the_gate_class_of_a_miss_is_never_waived() {
+    for post in [false, true] {
+        let mut c = Case::operands();
+        let side = if post { &mut c.post } else { &mut c.pre };
+        side[0].causes = vec![MISS_GATE.to_owned()];
+        assert_eq!(c.run(), Err(Refused::Kind { key: d(1) }), "post {post}");
+        let mut c = Case::operands();
+        let side = if post { &mut c.post } else { &mut c.pre };
+        side[0].causes.push(MISS_GATE.to_owned());
+        assert_eq!(
+            c.run(),
+            Err(Refused::Cause { key: d(1), post, cause: MISS_GATE.to_owned() }),
+            "post {post}"
+        );
+    }
+    // On a substitution key the gate class is a reader-side cause (R3).
     let mut c = Case::good();
-    c.post[0].kinds = vec![KeyKind::Operands];
-    c.post[0].causes = vec!["unsupported kiln/spec-row-miss".to_owned()];
-    c.pre[0] = c.post[0].clone();
-    assert_eq!(c.run(), Err(Refused::Kind { key: d(1) }));
-    let mut c = Case::good();
-    c.post[0].causes = vec!["unsupported kiln/spec-row-miss".to_owned()];
+    c.post[0].causes = vec![MISS_GATE.to_owned()];
     assert_eq!(c.run().map_err(|r| r.rule()), Err("r3"));
+}
+
+/// Stage 2 waives the miss and nothing else on an operand unit: any other
+/// cause beside it is refused (R3), an operand unit without the waivable
+/// miss stays out (R2), and the waivable miss is not W1 for a
+/// substitution, nor for a key of another kind.
+#[test]
+fn s4_step5_stage2_waives_only_the_miss_and_only_on_an_operand_unit() {
+    for cause in [
+        "unsupported operands/dependent-body",
+        "unaccounted key/cycle",
+        "undeclared_local",
+        "collision",
+        UNACC,
+        DIVERGED,
+    ] {
+        let mut c = Case::operands();
+        c.post[0].causes.push(cause.to_owned());
+        assert_eq!(
+            c.run(),
+            Err(Refused::Cause { key: d(1), post: true, cause: cause.to_owned() }),
+            "{cause}"
+        );
+        // Without the miss, the operand unit is not the tier's (R2).
+        let mut c = Case::operands();
+        c.post[0].causes = vec![cause.to_owned()];
+        assert_eq!(c.run(), Err(Refused::Kind { key: d(1) }), "{cause}");
+    }
+    // The waivable miss on a substitution key is not W1.
+    let mut c = Case::good();
+    c.post[0].causes = vec![MISS_DISCARDED.to_owned()];
+    assert_eq!(
+        c.run(),
+        Err(Refused::Cause { key: d(1), post: true, cause: MISS_DISCARDED.to_owned() })
+    );
+    // On a key of another kind, or of an operand unit and another kind, or
+    // without the operand word, it is refused at R2.
+    for kinds in [
+        vec![KeyKind::Order],
+        vec![KeyKind::Class],
+        vec![KeyKind::Substitution, KeyKind::Operands],
+        vec![KeyKind::Class, KeyKind::Operands],
+    ] {
+        let mut c = Case::operands();
+        c.post[0].kinds = kinds.clone();
+        assert_eq!(c.run(), Err(Refused::Kind { key: d(1) }), "{kinds:?}");
+    }
+    let mut c = Case::operands();
+    c.pre[0].subst_kind = "class".to_owned();
+    assert_eq!(c.run(), Err(Refused::Kind { key: d(1) }));
+    let mut c = Case::operands();
+    c.pre[0].subst_kind.clear();
+    assert_eq!(c.run(), Err(Refused::Kind { key: d(1) }));
+}
+
+/// The rest of the rules hold for an operand unit as for a substitution:
+/// R4 (its units differ or are on one side), R5 and R1.
+#[test]
+fn s4_step5_stage2_an_operand_unit_is_still_held_to_r1_r4_r5() {
+    let mut c = Case::operands();
+    c.post_group = group(&[(1, 11), (2, 20), (3, 30)]);
+    assert_eq!(c.run(), Err(Refused::Units { key: d(1) }));
+    let mut c = Case::operands();
+    c.post_group = group(&[(2, 20), (3, 30)]);
+    assert_eq!(c.run(), Err(Refused::Units { key: d(1) }));
+    let mut c = Case::operands();
+    c.pre_counters = counters(1);
+    assert_eq!(c.run().map_err(|r| r.rule()), Err("r5"));
+    let mut c = Case::operands();
+    c.findings[0].kind = FindingKind::Changed;
+    assert_eq!(c.run(), Err(Refused::Finding(FindingKind::Changed)));
+}
+
+/// Design note §4.5: no miss is waived in an observer with a pair step 2r
+/// accepted (step 2r reads rows a miss may lack). A substitution's W1
+/// causes are still waived beside one.
+#[test]
+fn s4_step5_stage2_no_miss_is_waived_beside_a_relaxed_pair() {
+    let mut c = Case::operands();
+    c.relaxed = 1;
+    assert_eq!(c.run(), Err(Refused::Relaxed { key: d(1) }));
+    assert_eq!(c.run().unwrap_err().rule(), "r2");
+    let mut c = Case::good();
+    c.relaxed = 1;
+    assert!(c.run().is_ok());
 }
