@@ -6,15 +6,15 @@
 # cause, the one the census and the `indeterminate` lines show, does not
 # hide the causes after it.
 differ/_/subst-failed-closure-default-arg	A	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
-differ/_/subst-failed-closure-default-arg	A	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body; unsupported kiln/spec-row-miss
+differ/_/subst-failed-closure-default-arg	A	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body; unaccounted kiln/spec-row-miss
 differ/_/subst-failed-closure-default-arg	B	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
 differ/_/subst-failed-closure-default-arg	B	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
 differ/_/subst-failed-closure-gnu-used	A	template <class> decltype(...() , t.size()) a::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
-differ/_/subst-failed-closure-gnu-used	A	template <class> decltype(...() , t.size()) a::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body; unsupported kiln/spec-row-miss
+differ/_/subst-failed-closure-gnu-used	A	template <class> decltype(...() , t.size()) a::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body; unaccounted kiln/spec-row-miss
 differ/_/subst-failed-closure-gnu-used	B	template <class> decltype(...() , t.size()) a::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
 differ/_/subst-failed-closure-gnu-used	B	template <class> decltype(...() , t.size()) a::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
 differ/_/subst-failed-closure-in-signature	A	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
-differ/_/subst-failed-closure-in-signature	A	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body; unsupported kiln/spec-row-miss
+differ/_/subst-failed-closure-in-signature	A	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body; unaccounted kiln/spec-row-miss
 differ/_/subst-failed-closure-in-signature	B	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
 differ/_/subst-failed-closure-in-signature	B	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body
 indeterminate/ColdExprData/splice_args	A	v	unsupported ExprKind/CXXSpliceExpr; unsupported ColdExprData/splice_args
