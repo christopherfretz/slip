@@ -12,10 +12,13 @@ use std::collections::{BTreeMap, HashMap};
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind};
-use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::assoc::{AssocSet, add_type_associated, std_meta};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, TemplLinkKind};
+use slip_kiln::kiln::ast::ids::{DeclId, QualType};
+use slip_kiln::kiln::ast::names::OverloadedOperator;
+use slip_kiln::kiln::ast::types::TypeView;
 use slip_kiln::kiln::ast::written_refs::{
-    AdlSet, QualPath, REF_BUILTIN, REF_GROUP, RefLookup, RefQualifier, RefRole, Route as KilnRoute,
+    AdlSet, REF_BUILTIN, REF_GROUP, RefLookup, RefQualifier, RefRole, Route as KilnRoute,
     RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::source::{ExpansionKind, FileOrigin, Loc, SourceManager, Span};
@@ -154,6 +157,7 @@ fn collect_from_refs(
             id,
             e,
             &mut ordinary,
+            &mut per_file,
         )?;
         let entity = if e.flags & REF_BUILTIN != 0 { None } else { e.entity };
         let how = if e.how == RefLookup::None { e.default_how() } else { e.how };
@@ -312,10 +316,171 @@ fn collect_from_refs(
         )?;
     }
 
+    // 5. Non-member functions and the classes that bring them (WP-346).
+    collect_adl_bringers(
+        ast,
+        sm,
+        main_file,
+        keys,
+        ns_cache,
+        file_cache,
+        &mut params,
+        ties,
+        &mut per_file,
+    )?;
+
     Ok(LookupFacts {
         holds: finish(per_file, "lookup_unknown")?,
         ordinary: finish(ordinary, "ordinary_lookup_unknown")?,
     })
+}
+
+/// A non-member function under `--from`, an operator or a named function such
+/// as `fromJSON(const Value &, T &)`, is found from client code, which Slip never
+/// sees, by argument-dependent lookup: an operator expression cannot be
+/// qualified, and an unqualified call looks in the namespaces its arguments
+/// associate. Lookup finds the function only while it is in the namespace of an
+/// entity its arguments associate. Kiln answers the associated entities of each
+/// parameter type, with the entities that bring each namespace (`spec/ast.md`
+/// §29.2 and §18.16.2), and the bringers of the function's own namespace make one
+/// kind 7 `adl_ns` row at its first declaration (class `h_op`): the function
+/// stays on the side of at least one of them (WP-346).
+///
+/// A parameter of dependent type associates nothing in Kiln's answer. When the
+/// parameter is a template-id of a class template of the function's own
+/// namespace (`operator==(const ErrorOr<T> &, E)`), every specialisation it
+/// names is a class of that namespace, so that class template is the row's
+/// bringer, read from the written template name as the signatures fact reads
+/// `W` in `W<T>` (`09` §4 S4). Any other dependent parameter (`T`, `typename
+/// T::type`, a template-id's arguments) brings no row: what every
+/// specialisation would associate is not a Kiln record (the known limit of
+/// WP-346). An allocation or deallocation function is never found by
+/// argument-dependent lookup, and a hidden friend is its class's text.
+#[allow(clippy::too_many_arguments, reason = "same unit resolution and facts as lookup holds")]
+fn collect_adl_bringers(
+    ast: &Ast,
+    sm: &SourceManager,
+    main_file: Option<&[u8]>,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    ties: &mut FriendTies,
+    out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
+) -> Result<(), String> {
+    let meta = || std_meta(ast);
+    for d in ast.decls.ids() {
+        let node = ast.decls.get(d);
+        let fn_decl = match node.kind() {
+            DeclKind::Function
+                if !matches!(ast.templ_link(d).get(), Some((TemplLinkKind::Pattern, _))) =>
+            {
+                d
+            }
+            DeclKind::FunctionTemplate => match ast.template_info(d).and_then(|ti| ti.pattern) {
+                Some(p) if ast.decls.get(p).kind() == DeclKind::Function => p,
+                _ => continue,
+            },
+            _ => continue,
+        };
+        if ast.decls.get(fn_decl).name().as_operator().is_some_and(|op| {
+            matches!(
+                op,
+                OverloadedOperator::New
+                    | OverloadedOperator::Delete
+                    | OverloadedOperator::ArrayNew
+                    | OverloadedOperator::ArrayDelete
+            )
+        }) || node.has(DeclFlags::IMPLICIT)
+            || node.has(DeclFlags::INVALID)
+            || ast.first(d) != d
+            || ast.spec_info(d).is_some()
+            || ast.member_spec_info(d).is_some()
+            || !is_non_member_function(ast, d)
+            || is_hidden_friend(ast, d)
+            || !ns_cache.under_from(ast, d)
+        {
+            continue;
+        }
+        let Some(ns) = ast.innermost_namespace(d) else { continue };
+        let mut set = AssocSet::with_bringers();
+        let mut raw_bringers: Vec<DeclId> = Vec::new();
+        if let Some(f) = ast.decls.function(fn_decl) {
+            for p in ast.lists.iter::<DeclId>(f.params) {
+                if let Some(t) = ast.decls.get(p).ty() {
+                    add_type_associated(ast, t, &mut set, 0, &meta);
+                    if let Some(c) = dependent_class_template(ast, t)
+                        && ast.innermost_namespace(c) == Some(ns)
+                    {
+                        raw_bringers.push(c);
+                    }
+                }
+            }
+        }
+        if let Some(i) = set.namespaces.iter().position(|&n| n == ns)
+            && let Some(known) = set.bringers_by_namespace().into_iter().nth(i)
+        {
+            raw_bringers.extend(known);
+        }
+        if raw_bringers.is_empty() {
+            continue;
+        }
+        let found = match resolve_decl_unit(ast, sm, keys, ns_cache, file_cache, params, ties, d) {
+            ResolvedUnit::Ref(unit) => unit,
+            ResolvedUnit::ContentKeyed(_) | ResolvedUnit::Text => {
+                return Err(format!(
+                    "lookup_unknown: function {} is held by no keyed or keyless unit \
+                     (`spec/migrate.md` §2.2, kind 7)",
+                    slip_digest::display_name(ast, d),
+                ));
+            }
+        };
+        let mut bringers = Vec::with_capacity(raw_bringers.len());
+        for b in raw_bringers {
+            bringers.push(resolve_bringer(ast, sm, keys, ns_cache, file_cache, params, ties, b)?);
+        }
+        bringers.sort_unstable();
+        bringers.dedup();
+        if bringers.contains(&found)
+            || (is_constant(found) && bringers.iter().any(|&b| is_constant(b)))
+        {
+            continue;
+        }
+        let (file, site) = resolve_site(sm, main_file, file_cache, node.loc())?;
+        out.entry(file).or_default().push(HoldRow {
+            class: HoldClass::HOp,
+            site,
+            holder: None,
+            routes: vec![HoldRoute { found, kind: ModelRouteKind::AdlNs { bringers } }],
+        });
+    }
+    Ok(())
+}
+
+/// The class template that a dependent parameter type names as written, through
+/// pointers, references and arrays: `ErrorOr` in `const ErrorOr<T> &`. `None` for
+/// any other type, a template template parameter included.
+fn dependent_class_template(ast: &Ast, t: QualType) -> Option<DeclId> {
+    let mut t = t;
+    for _ in 0..16 {
+        if !ast.types.is_dependent(t) {
+            return None;
+        }
+        match ast.types.canonical_view(t) {
+            TypeView::Pointer(p)
+            | TypeView::LValueRef(p)
+            | TypeView::RValueRef(p)
+            | TypeView::IncompleteArray(p)
+            | TypeView::DependentSizedArray { elem: p, .. } => t = p,
+            TypeView::ConstantArray(a) => t = a.elem,
+            TypeView::TemplateSpecialization { name, .. } => {
+                let d = ast.types.template_decl(name)?;
+                return (ast.decls.get(d).kind() == DeclKind::ClassTemplate).then_some(d);
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 fn finish(
@@ -334,10 +499,17 @@ fn finish(
     Ok(out)
 }
 
-/// Preserves each direct ordinary candidate supplied by the template
-/// definition. The ADL bit allows additional candidates at instantiation
-/// and leaves this early set intact.
-#[allow(clippy::too_many_arguments, reason = "same unit resolution and facts as lookup holds")]
+/// Preserves each ordinary candidate supplied by the template definition.
+/// The ADL bit allows additional candidates at instantiation and leaves this
+/// early set intact. A candidate found in the enclosing namespaces is a pair
+/// of kind 35; one found through using-directives that are not in the
+/// holder's or the candidate's own text is kind 7's `ord_udir` row, so the
+/// directives stay on the same side as well (WP-346).
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "same unit resolution and facts as lookup holds; one pass over one row's routes"
+)]
 fn collect_ordinary_definition(
     ast: &Ast,
     sm: &SourceManager,
@@ -351,6 +523,7 @@ fn collect_ordinary_definition(
     id: WrittenRefId,
     row: &WrittenRef,
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
+    holds: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
 ) -> Result<(), String> {
     if !matches!(row.role, RefRole::Expr | RefRole::Operator) || row.qualifier != RefQualifier::NONE
     {
@@ -362,7 +535,10 @@ fn collect_ordinary_definition(
     };
     let refuses =
         |cause: &str| format!("ordinary_lookup_unknown: {:?}: {cause}", sm.line_col(row.range.lo));
-    let mut candidates = Vec::new();
+    // `(found, the explicit using-directives of its route)`: empty for a route in
+    // the enclosing namespaces (inline namespaces and the implicit directive of an
+    // unnamed namespace included), else every directive of the path (WP-346).
+    let mut candidates: Vec<(DeclId, Vec<DeclId>)> = Vec::new();
     for candidate in found.decls {
         if !is_non_member_function(ast, candidate.decl)
             || !ns_cache.under_from(ast, candidate.found)
@@ -372,19 +548,35 @@ fn collect_ordinary_definition(
         let routes = refs
             .pattern_ord_routes(id, candidate.decl)
             .ok_or_else(|| refuses("definition candidate has no ordinary route record"))?;
-        if routes.iter().any(|route| {
-            route.found == candidate.found
-                && matches!(route.kind, KilnRouteKind::Ordinary { scope, udir: None, path }
-                    if ast.decls.get(scope).kind() == DeclKind::Namespace
-                        && ns_cache.under_from(ast, scope)
-                        && path == QualPath::EMPTY)
-        }) {
-            candidates.push(candidate.found);
+        for route in routes.iter().filter(|route| route.found == candidate.found) {
+            let KilnRouteKind::Ordinary { scope, .. } = route.kind else { continue };
+            let udirs: Vec<DeclId> = refs
+                .route_udirs(route)
+                .iter()
+                .copied()
+                .filter(|&d| !ast.decls.get(d).has(DeclFlags::IMPLICIT))
+                .collect();
+            if udirs.is_empty()
+                && !(ast.decls.get(scope).kind() == DeclKind::Namespace
+                    && ns_cache.under_from(ast, scope))
+            {
+                // Block scope: the declaration is in the holder's own text.
+                continue;
+            }
+            if !candidates.iter().any(|(f, ds)| *f == candidate.found && *ds == udirs) {
+                candidates.push((candidate.found, udirs));
+            }
         }
     }
     if candidates.is_empty() {
         return Ok(());
     }
+    // A named call that argument-dependent lookup cannot extend, written in
+    // editable text, is the requalifier's (§11.3 class N), as kind 7 leaves such a
+    // row unheld, unless its route to a candidate the move can carry passes
+    // through a block-scope directive under `--from` (`holds_block_route`, WP-346).
+    let requalifiable =
+        row.role == RefRole::Expr && !found.adl() && is_editable_token(sm, file_cache, row.range);
     let holders =
         if row.flags & REF_GROUP != 0 { refs.holders(id) } else { row.enclosing.as_slice() };
     if holders.is_empty() {
@@ -403,19 +595,73 @@ fn collect_ordinary_definition(
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
-    for candidate in candidates {
+    for (candidate, udirs) in candidates {
         // A using-shadow's unit is the using-declaration that introduced it.
         let found = resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, candidate)
             .map_err(|cause| refuses(&cause))?;
+        // The units of the route's directives. A namespace-scope directive under
+        // `--from` is content-keyed: it stays (`pinned`) with an `unkeyed` entry at
+        // its text, as kind 7 records it.
+        let mut directives: Vec<UnitRef> = Vec::with_capacity(udirs.len());
+        let mut pinned_texts: Vec<DeclId> = Vec::new();
+        for &udir in &udirs {
+            match resolve_decl_unit(ast, sm, keys, ns_cache, file_cache, params, ties, udir) {
+                ResolvedUnit::Ref(unit) => directives.push(unit),
+                ResolvedUnit::ContentKeyed(text) => {
+                    pinned_texts.push(text);
+                    directives.push(UnitRef::Pinned);
+                }
+                ResolvedUnit::Text => {
+                    return Err(refuses(
+                        "definition lookup uses a directive held by no declaration",
+                    ));
+                }
+            }
+        }
+        directives.sort_unstable();
+        directives.dedup();
+        if requalifiable
+            && !udirs.is_empty()
+            && !holds_block_route(ast, sm, ns_cache, file_cache, candidate, &udirs)
+            && !is_using_shadow(ast, candidate)
+        {
+            continue;
+        }
         for &holder in &holder_units {
-            if holder != found && !(is_constant(holder) && is_constant(found)) {
+            // A directive in the holder's or the candidate's own text adds no endpoint.
+            let others: Vec<UnitRef> =
+                directives.iter().copied().filter(|&d| d != holder && d != found).collect();
+            let all_constant =
+                is_constant(holder) && is_constant(found) && others.iter().all(|&d| is_constant(d));
+            if all_constant || (holder == found && others.is_empty()) {
+                continue;
+            }
+            if others.is_empty() {
                 out.entry(file.clone()).or_default().push(HoldRow {
                     class: HoldClass::HDep,
                     site,
                     holder: Some(holder),
                     routes: vec![HoldRoute { found, kind: ModelRouteKind::OrdNs }],
                 });
+                continue;
             }
+            // Kind 7's `ord_udir(found, {d1..dn}, holder)`: the candidate, every
+            // directive of the path and the holder on one side (WP-245, WP-346).
+            for &text in &pinned_texts {
+                ties.unkeyed_by_text.entry(text).or_default().insert((
+                    slip_digest::display_name(ast, candidate),
+                    "definition lookup through a using-directive under --from".to_owned(),
+                ));
+            }
+            holds.entry(file.clone()).or_default().push(HoldRow {
+                class: HoldClass::HDep,
+                site,
+                holder: Some(holder),
+                routes: vec![HoldRoute {
+                    found,
+                    kind: ModelRouteKind::OrdUdir { directives: directives.clone() },
+                }],
+            });
         }
     }
     Ok(())
@@ -530,7 +776,7 @@ fn process_row(
 
     // Design 227r §2.3: decide whether this row gets a hold and its class.
     let Some(class) =
-        classify_hold(ast, sm, keys, ns_cache, file_cache, params, ties, row, routes)?
+        classify_hold(ast, sm, refs, keys, ns_cache, file_cache, params, ties, row, routes)?
     else {
         return Ok(());
     };
@@ -852,12 +1098,38 @@ fn process_row(
     Ok(())
 }
 
+/// Whether a named call's route to `found` through `udirs` is held rather than
+/// left to the requalifier (WP-346): `found` is in editable text, so the move can
+/// carry it, and the route passes through a block-scope using-directive under
+/// `--from`. That directive is the holder's own text and names `found`'s
+/// namespace. Moving `found` alone can change what the directive brings beside
+/// it (a found set split between the sides), which no single spelling of the
+/// call or of the directive's target (WP-343) restores. A namespace-scope
+/// directive is U1's (with R4), one outside `--from` leaves the call to the
+/// requalifier, and a `found` in read-only text never moves.
+fn holds_block_route(
+    ast: &Ast,
+    sm: &SourceManager,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    found: DeclId,
+    udirs: &[DeclId],
+) -> bool {
+    udirs.iter().any(|&d| {
+        let node = ast.decls.get(d);
+        !node.has(DeclFlags::IMPLICIT)
+            && node.ctx().is_some_and(|c| ast.decls.get(c).kind().is_function())
+            && ns_cache.under_from(ast, d)
+    }) && is_editable_loc(sm, file_cache, ast.decls.get(found).loc())
+}
+
 /// Design 227r §2.3: returns `Some(class)` if `row` gets a hold, `None` if it is a
 /// requalifier's row.
 #[allow(clippy::too_many_arguments, reason = "extract caches")]
 fn classify_hold(
     ast: &Ast,
     sm: &SourceManager,
+    refs: &WrittenRefs,
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
@@ -908,6 +1180,16 @@ fn classify_hold(
             RowSource::Entry => Ok(Some(HoldClass::HNamed)),
             RowSource::TokenLess => Ok(Some(HoldClass::HImp)),
         },
+        // A named call that the requalifier would spell, found through a
+        // block-scope using-directive under `--from`, is held like any other route
+        // (`holds_block_route`, WP-346).
+        RefLookup::Unqualified | RefLookup::Both
+            if routes.iter().any(|r| {
+                holds_block_route(ast, sm, ns_cache, file_cache, r.found, refs.route_udirs(r))
+            }) =>
+        {
+            Ok(Some(HoldClass::HEnt))
+        }
         RefLookup::Unqualified | RefLookup::Both => Ok(None),
         other => Err(format!(
             "lookup_unknown: {} has non-empty routes with unexpected how={other:?} \
@@ -1516,6 +1798,7 @@ template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool 
                     entry,
                     row,
                     &mut out,
+                    &mut BTreeMap::new(),
                 );
                 let err = got.expect_err("an unowned prototype must refuse");
                 let cause = "definition lookup endpoint has no canonical namespace unit";
