@@ -2533,3 +2533,7 @@ mod dependent_libraries_row_tests {
         assert_eq!(lookup_table_row(renamed, "dependent_libraries"), None);
     }
 }
+
+#[cfg(test)]
+#[path = "zz_order_operands_word.rs"]
+mod zz_order_operands_word;
