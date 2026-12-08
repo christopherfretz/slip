@@ -1521,7 +1521,11 @@ fn fold_wp304_friend_declaration_with_an_external_definition_has_only_an_s7_link
     let mut opts = fx.opts();
     opts.policy = Policy::parse("stay legacy::C\n").unwrap();
     let out = fx.fold_with(&mut opts).unwrap();
-    assert_eq!(out.stay_set.get(&friend), Some([StayReason::S7Primary].as_slice()));
+    // WP-346: the staying `C` also brings `f(C)` (kind 7 `h_op`).
+    assert_eq!(
+        out.stay_set.get(&friend),
+        Some([StayReason::S4Adl, StayReason::S7Primary].as_slice())
+    );
     assert_eq!(out.physical_friend_links, 0);
 }
 
@@ -2577,7 +2581,9 @@ fn fold_policy_wildcard_and_normalised_signature_cxx() {
     let k_mine = fx.key_named("legacy::Mine");
     assert_eq!(out.stay_set.get(&k_hash), Some(&[StayReason::S3Policy][..]));
     assert_eq!(out.stay_set.get(&k_old), Some(&[StayReason::S3Policy][..]));
-    assert!(!out.stay_set.contains(&k_mine));
+    // WP-346: the staying `hash_value(const Mine &)` is found by ADL only in `Mine`'s
+    // namespace, so `Mine` stays with it (kind 7 `h_op`).
+    assert_eq!(out.stay_set.get(&k_mine), Some(&[StayReason::S4Adl][..]));
 }
 
 // ---------------------------------------------------------------------------

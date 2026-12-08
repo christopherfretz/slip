@@ -138,7 +138,14 @@ inline int unrelated() { return 0; }
     ];
     let done =
         converge("wp321_arrayref", &files, &one("m.cpp"), "stay legacy::Ref\nstay legacy::Info");
-    assert_eq!(done.reasons("legacy::operator=="), [StayReason::S6Pin], "{}", done.summary());
+    // WP-346: `Ref<T>` names the staying class template `Ref`, which brings the
+    // operator as well (kind 7 `h_op`).
+    assert_eq!(
+        done.reasons("legacy::operator=="),
+        [StayReason::S4Adl, StayReason::S6Pin],
+        "{}",
+        done.summary()
+    );
     assert!(!done.stays("legacy::unrelated()"), "{}", done.summary());
     assert_verified_edit(&done, "client.cpp");
 }

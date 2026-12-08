@@ -6879,14 +6879,15 @@ fn h_f_mixed_root_unwired_refuses_stay_not_honoured() {
     // inv-111 `zz_h1` (`ErrorHandling.h:19`): `K` stays (its `g` is declared only), `use`
     // moves. Before WP-252 the root was renamed whole: `main_use` names `legacy::K`, which
     // the image no longer declared, and clang rejected it.
-    let a = "namespace legacy {\nclass K { public: int g(); };\ninline int use(K &k) { return k.g(); }\n}\n\
-             int main_use(legacy::K &k) { return legacy::use(k); }\n";
+    // `use` takes no `K`, which would keep it with `K` (WP-346).
+    let a = "namespace legacy {\nclass K { public: int g(); };\ninline int use(int v) { return v; }\n}\n\
+             int main_use(legacy::K &k) { return legacy::use(k.g()); }\n";
     let files = [("a.cpp", a)];
     let lp = pin_loop("h-f-zz-h1", &rule(), "", &files, None);
     assert_refused_then_kept(
         "h-f-zz-h1",
         &lp,
-        &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::use(legacy::K &)"],
+        &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::use(int)"],
         &files,
         None,
     );
@@ -6896,7 +6897,7 @@ fn h_f_mixed_root_unwired_refuses_stay_not_honoured() {
             "h-f-zz-h1",
             &files,
             &lp.last.as_ref().unwrap().actual_post,
-            "kept legacy::K\nkept legacy::use(legacy::K &)\n",
+            "kept legacy::K\nkept legacy::use(int)\n",
         ),
     );
 }
@@ -7117,25 +7118,26 @@ fn h_f_forward_declaration_of_stayer() {
     // The `MD5.h` shape: a dependency's class template forward-declared in an owned
     // opening beside a mover (S1, no policy).
     let dep = "#pragma once\nnamespace legacy {\ntemplate <unsigned N> class SmallString { public: int n() { return N; } };\n}\n";
+    // The movers take no class of `legacy`, which would keep them with it (WP-346).
     let a = "#include \"dep/ss.h\"\nnamespace legacy {\ntemplate <unsigned N> class SmallString;\n\
-             inline int md5(SmallString<32> &s) { return s.n(); }\n}\n\
-             int ua(legacy::SmallString<32> &s) { return legacy::md5(s); }\n";
+             inline int md5(int n) { return n; }\n}\n\
+             int ua(legacy::SmallString<32> &s) { return legacy::md5(s.n()); }\n";
     h_f_case(
         "h-f-fwd-template",
         "",
         &[("dep/ss.h", dep), ("a.cpp", a)],
-        &["refuse(stay_not_honoured) a.cpp:2:1 pin legacy::md5(legacy::SmallString<32> &)"],
+        &["refuse(stay_not_honoured) a.cpp:2:1 pin legacy::md5(int)"],
         None,
     );
     // A plain class.
     let dep = "#pragma once\nnamespace legacy {\nclass K { public: int g() { return 1; } };\n}\n";
-    let a = "#include \"dep/k.h\"\nnamespace legacy {\nclass K;\ninline int k(K &x) { return x.g(); }\n}\n\
-             int ua(legacy::K &x) { return legacy::k(x); }\n";
+    let a = "#include \"dep/k.h\"\nnamespace legacy {\nclass K;\ninline int k(int v) { return v; }\n}\n\
+             int ua(legacy::K &x) { return legacy::k(x.g()); }\n";
     h_f_case(
         "h-f-fwd-class",
         "",
         &[("dep/k.h", dep), ("a.cpp", a)],
-        &["refuse(stay_not_honoured) a.cpp:2:1 pin legacy::k(legacy::K &)"],
+        &["refuse(stay_not_honoured) a.cpp:2:1 pin legacy::k(int)"],
         None,
     );
 }

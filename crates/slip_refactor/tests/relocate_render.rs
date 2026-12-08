@@ -8523,9 +8523,10 @@ fn wp221_llvm_bitmask(pn: &str, pol: &str) {
                 assert!((a, b) == (lo, hi) || b <= lo || hi <= a, "{tag} {rel}: {a}..{b}\n{s}");
             }
         }
-        // `fneg` is declared only (S2): it stays under every policy.
+        // `fneg` is declared only (S2): it stays under every policy, and so does
+        // `FPClassTest`, which brings it (WP-346, kind 7 `h_op`).
         assert!(stays_either(&r, "legacy::fneg"), "{tag}:\n{s}");
-        assert_eq!(stays_either(&r, "legacy::FPClassTest"), pn != "none", "{tag}:\n{s}");
+        assert!(stays_either(&r, "legacy::FPClassTest"), "{tag}:\n{s}");
     }
 }
 
@@ -13186,6 +13187,9 @@ mod wp245_du1;
 #[path = "wp321_operator_ties/cases.rs"]
 mod wp321_operator_ties;
 
+#[path = "wp346_review/cases.rs"]
+mod wp346_review;
+
 #[path = "wp323_member_declarators/cases.rs"]
 mod wp323_member_declarators;
 
@@ -14375,12 +14379,13 @@ fn rq_link_oracle_blind_to_rebinding_verify_rejects() {
 /// WP-249 fix round 4 (re-check 3 N-2): a `stay` target given by unit id
 /// (`@<hex>`) keeps its names out of the oracle's mapping as a named target does
 /// ([`OraclePolicy::of`]). With `stay @<legacy::T>`, the engine's image (`use`
-/// moves, `T` stays) links; the image that moves `T` with every reference to it is
+/// moves, `T` stays) links (`use` takes no `T`, which would keep it with `T`,
+/// WP-346); the image that moves `T` with every reference to it is
 /// rejected, as `stay_moved_whole` is under `stay legacy::T`.
 #[test]
 fn rq_link_oracle_unit_id_stay() {
     // Two openings: a block holding a stayer and a mover is `Mixed` (K6a, unwired).
-    let pre = "namespace legacy { struct T { int v = 1; }; }\nnamespace legacy { int use(T t) { return t.v; } }\nint main() { return legacy::use({}) - 1; }\n";
+    let pre = "namespace legacy { struct T { int v = 1; }; }\nnamespace legacy { int use() { T t; return t.v; } }\nint main() { return legacy::use() - 1; }\n";
     let files = [("m.cpp", pre)];
     let named = converge("rq_unit_id_stay_named", &files, &one("m.cpp"), "stay legacy::T\n");
     let key = named.fx.key("legacy::T");
@@ -15509,13 +15514,14 @@ int unrelated() { return 42; }
     assert!(!got.stays("legacy::json::Array"), "{}", got.summary());
 }
 
-/// WP-346 known limit: Kiln's associated set of a dependent parameter type is
-/// empty (`spec/ast.md` §29.2 answers concrete types), and what every
-/// specialisation of `Box<T>` would associate is not a Kiln record. The
-/// operator template gets no row and moves away from its staying class
-/// template. A concrete parameter of the operator's namespace still holds it.
+/// WP-346: Kiln's associated set of a dependent parameter type is empty
+/// (`spec/ast.md` §29.2 answers concrete types). A parameter written as a
+/// template-id of a class template of the operator's namespace names a class
+/// of that namespace in every specialisation, so the class template brings the
+/// operator: the two stay together, or move together. A concrete parameter of
+/// the operator's namespace still holds it.
 #[test]
-fn wp346_known_limit_operator_template_of_a_class_template_is_not_held() {
+fn wp346_operator_template_of_a_class_template_is_held_by_it() {
     let src = "namespace legacy {
 template<class T> struct Box { T v; };
 template<class T> bool operator!=(const $(legacy::Box)<T> &l, const $(legacy::Box)<T> &r) {
@@ -15532,15 +15538,54 @@ int unrelated() { return 42; }
         &[("t.cpp", &[])],
         "stay legacy::Box\nstay legacy::Tag",
     );
-    assert!(!got.stays("legacy::operator!="), "{}", got.summary());
+    assert_eq!(got.reasons("legacy::operator!="), [StayReason::S4Adl], "{}", got.summary());
     assert_eq!(got.reasons("legacy::operator=="), [StayReason::S4Adl], "{}", got.summary());
+    assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
+    let got = run(
+        "wp346_operator_template_stays",
+        &[("t.cpp", src)],
+        &[("t.cpp", &[])],
+        "stay legacy::operator!=",
+    );
+    assert_eq!(got.reasons("legacy::Box"), [StayReason::S4Adl], "{}", got.summary());
+    assert!(!got.stays("legacy::Tag"), "{}", got.summary());
+    let got = run("wp346_operator_template_all_movers", &[("t.cpp", src)], &[("t.cpp", &[])], "");
+    for name in ["legacy::operator!=", "legacy::operator==", "legacy::Box", "legacy::Tag"] {
+        assert!(!got.stays(name), "{name}: {}", got.summary());
+    }
 }
 
-/// WP-346: a parenthesized call has no argument-dependent lookup, so the
-/// requalifier spells its moved set exactly (§11.3 class N) and the directive
-/// route adds no hold. The candidate moves away from the staying template.
+/// WP-346 known limit: what a dependent template-id's arguments associate, and
+/// what a bare template parameter associates, is not a Kiln record. An operator
+/// template whose only tie to its namespace is `Box<T>` as the argument of a
+/// class template of another namespace gets no row and moves away from its
+/// staying class template.
 #[test]
-fn wp346_requalifiable_directive_call_is_not_held() {
+fn wp346_known_limit_class_template_in_a_template_argument_is_not_a_bringer() {
+    let src = "namespace other { template<class T> struct W { T v; }; }
+namespace legacy {
+template<class T> struct Box { T v; };
+template<class T> bool operator<(const other::W<$(legacy::Box)<T>> &l, int) { return true; }
+int unrelated() { return 42; }
+}
+";
+    let got = run(
+        "wp346_operator_template_arg",
+        &[("t.cpp", src)],
+        &[("t.cpp", &[])],
+        "stay legacy::Box",
+    );
+    assert!(!got.stays("legacy::operator<"), "{}", got.summary());
+}
+
+/// WP-346: a parenthesized call has no argument-dependent lookup, and its
+/// directive route is held like any other: the candidate stays with the staying
+/// template (kind 7 `ord_udir`). Moving it alone would empty `legacy::impl`, which
+/// the template's block-scope `using namespace impl;` still names, and clang
+/// rejects that image (`no namespace named 'impl'`). The engine's image of the
+/// plan compiles.
+#[test]
+fn wp346_requalifiable_directive_call_is_held() {
     let src = "namespace legacy {
 namespace impl { constexpr int distribute(int n) { return n + 1; } }
 template<class T> struct Map {
@@ -15555,15 +15600,57 @@ int unrelated() { return 42; }
         &[("t.cpp", &[])],
         "stay legacy::Map",
     );
-    assert!(!got.stays("legacy::impl::distribute(int)"), "{}", got.summary());
+    assert_eq!(
+        got.reasons("legacy::impl::distribute(int)"),
+        [StayReason::S4Adl],
+        "{}",
+        got.summary()
+    );
     assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
+    let e = engine(&got);
+    assert!(e.clang_ok, "{}", got.summary());
+    assert_ne!(e.verified, Some(false), "{}", got.summary());
+}
+
+/// WP-346: the same parenthesized call over an overload set is dependent, so it
+/// is a definition lookup (kind 35) whose route passes through the block-scope
+/// directive in the template's own text: both candidates stay with the staying
+/// template, and the engine's image compiles.
+#[test]
+fn wp346_requalifiable_dependent_directive_call_is_held() {
+    let src = "namespace legacy {
+namespace impl {
+constexpr int distribute(int n) { return n + 1; }
+constexpr int distribute(long n) { return int(n) + 2; }
+}
+template<class T> struct Map {
+    static constexpr int grow() { using namespace impl; return (distribute)(T::size); }
+};
+int unrelated() { return 42; }
+}
+";
+    let got = converge(
+        "wp346_requalifiable_dependent_directive_call",
+        &[("t.cpp", src)],
+        &[("t.cpp", &[])],
+        "stay legacy::Map",
+    );
+    for name in ["legacy::impl::distribute(int)", "legacy::impl::distribute(long)"] {
+        assert_eq!(got.reasons(name), [StayReason::S6Pin], "{name}: {}", got.summary());
+    }
+    assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
+    let e = engine(&got);
+    assert!(e.clang_ok, "{}", got.summary());
+    assert_ne!(e.verified, Some(false), "{}", got.summary());
 }
 
 /// WP-346: a dependent range-for keeps the `!=` that ordinary lookup found at the
-/// template's definition (`spec/ast.md` §8.5), with no written token. A staying
-/// class whose constructor template iterates a range keeps `operator!=` with it,
-/// and the operator keeps its class (kind 7 `h_op`). Moving the operator alone
-/// changes the constructor's lookup, which verify reports as `changed`.
+/// template's definition, with no written token. Kiln records the statement's
+/// implicit calls as token-less pattern rows with complete routes (`spec/ast.md`
+/// §18.15, Kiln WP-4786), which kind 7 reads like any other: a staying class whose
+/// constructor template iterates a range keeps `operator!=` with it, and the
+/// operator keeps its class (kind 7 `h_op`). Moving the operator alone changes
+/// the constructor's lookup, which verify reports as `changed`.
 #[test]
 fn wp346_range_for_definition_operator_stays_with_its_template() {
     let src = "namespace legacy { namespace json {
@@ -15583,7 +15670,7 @@ int unrelated() { return 42; }
         &[("t.cpp", &[])],
         "stay legacy::json::Array",
     );
-    assert_eq!(got.reasons(op), [StayReason::S6Pin], "{}", got.summary());
+    assert_eq!(got.reasons(op), [StayReason::S4Adl], "{}", got.summary());
     assert_eq!(got.reasons("legacy::json::Object"), [StayReason::S4Adl], "{}", got.summary());
     assert!(!got.stays("legacy::json::unrelated()"), "{}", got.summary());
     let got = run(
@@ -15592,19 +15679,18 @@ int unrelated() { return 42; }
         &[("t.cpp", &[])],
         &format!("stay {op}"),
     );
-    assert_eq!(got.reasons("legacy::json::Array"), [StayReason::S6Pin], "{}", got.summary());
+    assert_eq!(got.reasons("legacy::json::Array"), [StayReason::S4Adl], "{}", got.summary());
     let got = run("wp346_range_for_all_movers", &[("t.cpp", src)], &[("t.cpp", &[])], "");
     for name in [op, "legacy::json::Object", "legacy::json::Array"] {
         assert!(!got.stays(name), "{name}: {}", got.summary());
     }
 }
 
-/// WP-346: Kiln records a range-for's definition set without routes. A
-/// candidate outside the namespaces that enclose the statement was found through
-/// a using-directive the plan cannot name, so it stays: here a file-scope
-/// `using namespace` before a template outside `--from` (as `<mutex>` included
-/// after `using namespace llvm;`), and a namespace-scope one before a template
-/// under `--from`, which stays with its candidate.
+/// WP-346: a range-for candidate found through a using-directive is held by
+/// Kiln's route for it (token-less pattern rows, `spec/ast.md` §18.15): here a
+/// file-scope `using namespace` before a template outside `--from` (as `<mutex>`
+/// included after `using namespace llvm;`), and a namespace-scope one before a
+/// template under `--from`, which stays with its candidate.
 #[test]
 fn wp346_range_for_candidate_through_a_directive_stays() {
     let lib = "namespace legacy { namespace impl {
@@ -15619,7 +15705,7 @@ template<class C> int sum(const C &c) {{ int n = 0; for (const auto &x : c) n +=
 "
     );
     let got = run("wp346_range_for_file_directive", &[("t.cpp", &outside)], &[("t.cpp", &[])], "");
-    assert_eq!(got.reasons(op), [StayReason::S6Pin], "{}", got.summary());
+    assert_eq!(got.reasons(op), [StayReason::S4Adl], "{}", got.summary());
     assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
     let under = format!(
         "{lib}namespace legacy {{ namespace user {{
@@ -15629,13 +15715,12 @@ template<class C> int sum(const C &c) {{ int n = 0; for (const auto &x : c) n +=
 "
     );
     let got = converge("wp346_range_for_ns_directive", &[("t.cpp", &under)], &[("t.cpp", &[])], "");
-    assert_eq!(got.reasons(op), [StayReason::S6Pin], "{}", got.summary());
-    assert_eq!(got.reasons("legacy::user::sum"), [StayReason::S6Pin], "{}", got.summary());
+    assert_eq!(got.reasons(op), [StayReason::S4Adl], "{}", got.summary());
+    assert_eq!(got.reasons("legacy::user::sum"), [StayReason::S4Adl], "{}", got.summary());
 }
 
-/// WP-346: only a template's own range-for is read. The specialisation that a
-/// use in `legacy` instantiates is no definition, so an operator visible at
-/// that use neither refuses nor stays.
+/// WP-346: the specialisation that a use in `legacy` instantiates is no
+/// definition, so an operator visible at that use neither refuses nor stays.
 #[test]
 fn wp346_range_for_of_an_instantiation_is_not_a_definition() {
     let src = "namespace other {
