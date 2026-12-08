@@ -662,6 +662,12 @@ fn wp351_header_pair_contest_pins_only_the_pair_subjects() {
     for round in 1..=3 {
         assert!(round_sites(&summary, round, "contested") >= 1, "{round}: {summary:?}");
     }
+    // The refusal is the contest's: the rounds end refusal-free, and the
+    // plan is refused because the pins the contests added exceed the budget.
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(round_sites(&summary, 4, "contested"), 0, "{summary:?}");
+    assert_eq!(get_u64(&summary, "pins_added"), Some(14), "{summary:?}");
+    assert_eq!(get_field(&summary, "pins_over_budget"), Some(&Value::Bool(true)), "{summary:?}");
     assert_eq!(get_str(&summary, "plan_state"), Some("refused"), "{summary:?}");
     assert!(patch.is_empty(), "{patch}");
 }
