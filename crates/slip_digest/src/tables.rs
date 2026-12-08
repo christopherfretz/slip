@@ -6013,6 +6013,7 @@ pub(crate) mod decl_extent {
         ("qual", Decision::Out),
         ("body", Decision::Out),
         ("specs_end", Decision::Out),
+        ("locus", Decision::Out),
         ("end", Decision::Out),
         ("order_exempt", Decision::Out),
     ];
@@ -6672,9 +6673,9 @@ pin!(kiln::ast::modules::UnitKind, 0x543e_2228_e73a_14b9);
 pin!(kiln::ast::reflect::Reflectee, 0xa074_c3ec_bac7_39a6);
 pin!(kiln::ast::reflect::DmsDesc, 0x85e8_b3e6_0c93_3925);
 pin!(kiln::ast::reflect::ReflectionTable, 0x7320_84d8_1d3e_3d36);
-pin!(kiln::ast::ast::Ast, 0xac71_119a_b337_7675);
-pin!(kiln::ast::decl_extents::DeclExtents, 0xcbd8_248d_79f7_383c);
-pin!(kiln::ast::decl_extents::DeclExtent, 0x5da2_2a66_eaa2_bd94);
+pin!(kiln::ast::ast::Ast, 0xd5f7_2eff_79ba_929f);
+pin!(kiln::ast::decl_extents::DeclExtents, 0x5346_35a3_b065_1ce4);
+pin!(kiln::ast::decl_extents::DeclExtent, 0x72ed_c3f6_61f2_3a3d);
 pin!(kiln::ast::clause_extents::ClauseExtents, 0x18d9_450b_3d42_c89b);
 pin!(kiln::ast::clause_extents::MemInitItemExtent, 0x3627_54a7_fa1a_6461);
 pin!(kiln::ast::clause_extents::MemInitListExtent, 0xd25a_b4c8_c123_c31c);
