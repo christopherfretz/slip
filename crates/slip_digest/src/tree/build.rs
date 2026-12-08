@@ -1196,7 +1196,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 return;
             }
             if self.w.in_key > 0 {
-                s.uv(REF_NONE).indeterminate(Cause::Unaccounted("key/local-ref"));
+                crate::local::key_outer(self.w, s, d);
                 return;
             }
             self.w.unit.local_uses += 1;

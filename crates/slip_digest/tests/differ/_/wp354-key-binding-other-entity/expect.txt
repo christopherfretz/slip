@@ -1,0 +1,3 @@
+exact derived
+changed f
+derived-changed bindings in default argument 2 of usable for <decltype(x)>

@@ -14,6 +14,9 @@
 //! libc++'s headers are installed (`/usr/include/c++/v1`, as
 //! `scripts/provision.sh --full` gives) and say so on stderr where they
 //! are not.
+//!
+//! The same parse holds WP-354's libstdc++ case: a substitution key that
+//! names a structured binding of `std::map::emplace`.
 
 mod common;
 
@@ -52,11 +55,35 @@ fn run(
     libcxx: bool,
     extra: &str,
 ) -> (case_scratch::Scratch, (usize, usize, usize)) {
-    let dir = case_scratch::Scratch::from_root(common::work_root, &format!("k6-tu-{name}"))
+    let (dir, out) = digest_main(&format!("k6-tu-{name}"), std, libcxx, &format!("{PLAIN}{extra}"));
+    let units = out.digests.groups.iter().flat_map(|g| g.units.iter().flatten()).count();
+    let keys = |k6: bool| {
+        let mut v: Vec<[u8; 32]> = out
+            .causes
+            .iter()
+            .filter(|(_, c)| !k6 || format!("{c:?}").contains("k6"))
+            .map(|(k, _)| k.0)
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v.len()
+    };
+    (dir, (units, keys(false), keys(true)))
+}
+
+/// Digests `main` as `main.cpp` under `std` and `stdlib`, with names, by
+/// the production parse; the scratch directory and the output.
+fn digest_main(
+    name: &str,
+    std: &str,
+    libcxx: bool,
+    main: &str,
+) -> (case_scratch::Scratch, slip_digest::Output) {
+    let dir = case_scratch::Scratch::from_root(common::work_root, name)
         .unwrap()
         .canonicalized()
         .unwrap();
-    std::fs::write(dir.join("main.cpp"), format!("{PLAIN}{extra}")).unwrap();
+    std::fs::write(dir.join("main.cpp"), main).unwrap();
     let mut argv = vec!["clang++".to_owned(), format!("-std={std}")];
     if libcxx {
         argv.push("-stdlib=libc++".to_owned());
@@ -105,20 +132,7 @@ fn run(
         })
         .unwrap();
     assert_eq!(shard.outcome.status, Status::Ok, "{name}: {:?}", shard.outcome);
-    let out = out.expect("a parse happened");
-    let units = out.digests.groups.iter().flat_map(|g| g.units.iter().flatten()).count();
-    let keys = |k6: bool| {
-        let mut v: Vec<[u8; 32]> = out
-            .causes
-            .iter()
-            .filter(|(_, c)| !k6 || format!("{c:?}").contains("k6"))
-            .map(|(k, _)| k.0)
-            .collect();
-        v.sort_unstable();
-        v.dedup();
-        v.len()
-    };
-    (dir, (units, keys(false), keys(true)))
+    (dir, out.expect("a parse happened"))
 }
 
 #[test]
@@ -149,3 +163,36 @@ fn s11_5_work_root() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+// digest §4.3 "Local objects in a key" (WP-354): libstdc++ 14's
+// `std::map::emplace` declares `auto&& [__a, __v] = ...` and asks
+// `__usable_key<decltype(__a)>`, whose default argument is a substitution
+// unit keyed by `decltype(__a)`. The key names the structured binding by
+// `Ref::outer`, the owner's key and Kiln's local index of its
+// decomposition, and is no longer `key/local-ref`.
+#[test]
+fn wp354_emplace_binding_in_a_substitution_key() {
+    let stl_map = std::path::Path::new("/usr/include/c++/14/bits/stl_map.h");
+    let header = std::fs::read_to_string(stl_map)
+        .expect("libstdc++ 14 headers missing at /usr/include/c++/14");
+    assert!(header.contains("__usable_key<decltype(__a)>"), "the shape this test needs");
+    let src = "#include <map>\nstd::map<int, int> m;\nvoid f() { m.emplace(1, 2); }\n";
+    let (_scratch, out) = digest_main("wp354-emplace", "c++20", false, src);
+    let name = "bindings in default argument 2 of std::map::__usable_key for <decltype(__a)>";
+    let keys: Vec<Digest> = out.names.iter().filter(|(_, n)| n == name).map(|(k, _)| *k).collect();
+    assert_eq!(keys.len(), 1, "one unit named {name:?}");
+    let causes: Vec<String> = out
+        .causes
+        .iter()
+        .filter(|(k, _)| keys.contains(k))
+        .map(|(_, c)| format!("{c}"))
+        .collect();
+    assert!(causes.iter().all(|c| !c.contains("key/local")), "{causes:?}");
+    let local_ref: Vec<&str> = out
+        .causes
+        .iter()
+        .filter(|(_, c)| format!("{c}").contains("key/local"))
+        .filter_map(|(k, _)| out.names.iter().find(|(n, _)| n == k).map(|(_, n)| n.as_str()))
+        .collect();
+    assert!(local_ref.is_empty(), "no key of the TU is key/local-ref: {local_ref:?}");
+}

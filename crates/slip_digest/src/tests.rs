@@ -668,7 +668,8 @@ fn a_key_below_a_cycle_is_not_memoised() {
 }
 
 /// WP-024 review G: a key is computed with the unit's state put aside, and
-/// a local entity met inside one takes no ordinal.
+/// a local entity met inside one takes no ordinal: it is `Ref::outer` by
+/// its owner's key and Kiln's index (digest §4.3, WP-354).
 #[test]
 fn a_key_does_not_touch_the_unit() {
     use slip_kiln::kiln::ast::decl::DeclKind;
@@ -682,7 +683,8 @@ fn a_key_does_not_touch_the_unit() {
         let mut s = crate::stream::Stream::new();
         w.write_ref(&mut s, p);
         w.in_key = 0;
-        assert_eq!(s.cause(), Some(Cause::Unaccounted("key/local-ref")));
+        assert_eq!(s.cause(), None);
+        assert_eq!(s.as_bytes()[0], u8::try_from(crate::refs::REF_OUTER).expect("a tag"));
         assert_eq!(w.unit.next_local, 7);
     });
 }
