@@ -1,0 +1,2 @@
+changed O::Mid::N::h() requires (fn() != 7)
+changed O::Mid::N::h() requires (fn() == 7)

@@ -1,0 +1,4 @@
+exact derived
+changed O::Mid::N::v
+derived-changed O<BaseFn>::Mid<MidFn>::N<OtherFn>::v::<value>
+derived-changed w::<value>
