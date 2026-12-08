@@ -1,0 +1,5 @@
+exact derived
+changed template <class> int M::f(type-parameter-1-0)
+derived-changed template <class> int M::f(type-parameter-1-0)::<operands>
+derived-removed bindings in default argument 2 of M::usable for <decltype(x)>
+derived-added bindings in default argument 2 of M::usable for <decltype(x)>

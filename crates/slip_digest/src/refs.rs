@@ -101,10 +101,11 @@ impl Walk<'_> {
                 return;
             }
             if self.in_key > 0 {
-                // A key holds no local entity of a unit: a parameter in a
+                // A key holds no ordinal of a unit: a parameter in a
                 // signature is `Ref::param`, written by the expression
-                // area; anything else here is a shape no rule gives.
-                s.uv(REF_NONE).indeterminate(Cause::Unaccounted("key/local-ref"));
+                // area; any other local object is `Ref::outer` by its
+                // owner's key and Kiln's local index (digest §4.3).
+                crate::local::key_outer(self, s, d);
                 return;
             }
             // Either form depends on the unit (digest §4.2).
