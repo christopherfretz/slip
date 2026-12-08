@@ -2221,6 +2221,7 @@ read_elsewhere sema_resolved_lookup indeterminate/_/local-class-reflected (A) me
 read_elsewhere sema_resolved_lookup indeterminate/_/local-class-reflected (B) meta.h:33:69 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/operands-spec-a3-bitint-macro (A) main.cpp:14:11 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/operands-spec-a3-bitint-macro (B) main.cpp:14:11 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/satisfaction-definition-time-member-binding (A) main.cpp:11:49 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/typeof-unqual-adv-include (A) main.cpp:11:24 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/typeof-unqual-adv-include (B) main.cpp:11:24 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup resolved/default_argument/function-template (A) main.cpp:5:12 UnresolvedLookupExpr

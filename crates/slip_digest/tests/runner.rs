@@ -255,7 +255,7 @@ fn wp313_prospective_destructor_satisfaction_compares_both_sides() {
 #[test]
 fn wp313_runner_refuses_unaccounted_satisfaction_on_each_side() {
     let dir = common::manifest()
-        .join("tests/indeterminate/ExprNode/CallExpr.bits-nondependent-member-argument");
+        .join("tests/indeterminate/_/satisfaction-definition-time-member-binding");
     let a = common::digest_side(&dir, Side::A).unwrap();
     let b = common::digest_side(&dir, Side::B).unwrap();
     for side in [&a, &b] {
