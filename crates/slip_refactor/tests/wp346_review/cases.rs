@@ -5,7 +5,7 @@
 
 use super::{Done, converge, engine};
 
-/// Whatever the engine planned, it must not be a wrong image: no pin_none, and an
+/// Whatever the engine planned, it must not be a wrong image: no `pin_none`, and an
 /// edited image compiles and (on the verify target) verifies.
 fn assert_sound(done: &Done) {
     let e = engine(done);
