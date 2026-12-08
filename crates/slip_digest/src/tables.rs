@@ -4870,7 +4870,7 @@ pub(crate) mod template_tables {
         ("pseudo_dtor_first-position", Decision::Out),
         ("template_kw", Decision::Out),
         ("unresolved_found", Decision::Out),
-        ("dependent_using_owner", Decision::Out),
+        ("dependent_using_owner", Decision::In),
         ("ttp_owner", Decision::In),
         ("member_like_friend", Decision::In),
         ("anon_window_tags", Decision::Out),
