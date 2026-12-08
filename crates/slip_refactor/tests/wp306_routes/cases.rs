@@ -94,9 +94,12 @@ fn wp306_overloaded_operator_declarator_follows_selected_route_through_directive
 }
 
 /// With both directives owned and a declared-only old view, the engine
-/// reroots the operator. Verify conservatively rejects the directive bindings.
+/// reroots the operator. WP-351 (the `SlowDynamicAPInt.cpp` shape): `detail` is
+/// found through `using namespace legacy;`, so its directive is written from the
+/// global namespace and paired, and the first is paired behind its guard; verify
+/// accepts every nomination (before, it rejected both as dropped).
 #[test]
-fn wp306_owned_directives_with_old_view_refuse_verification() {
+fn wp306_owned_directives_with_old_view_are_paired() {
     let source = format!(
         "namespace legacy::detail {{ int stays(); }}\n{INDIRECT_OPERATOR_DECLARATIONS}\
          {LOOKUP_DIRECTIVES}{INDIRECT_OPERATOR_BODY}"
@@ -107,25 +110,17 @@ fn wp306_owned_directives_with_old_view_refuse_verification() {
     assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
     let image = engine_text(&done, "m.cpp");
     assert!(image.contains("::acme::detail::operator+="), "{image}");
-    assert!(image.contains(LOOKUP_DIRECTIVES), "{image}");
+    assert!(
+        image.contains(
+            "using namespace legacy;\nnamespace acme { } using namespace ::acme;\n\
+             using namespace ::legacy::detail;\nusing namespace ::acme::detail;\n"
+        ),
+        "{image}"
+    );
     assert_eq!(rq_same_exit(tag, &done, &["m.cpp"]), Some(0));
     if verify_target() {
         let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref());
-        let Some((verify_cli::Outcome::Rejected(rejection), _)) = outcome else {
-            panic!("{outcome:?}");
-        };
-        assert_eq!(
-            rejection.lines,
-            [
-                "finding added 1 <using_directive legacy (the part the rule moves)>",
-                "finding added 1 <using_directive legacy::detail (the part the rule moves)>",
-                "finding removed 1 <using_directive legacy::detail>",
-                "finding removed 1 <using_directive legacy>",
-                "observers mismatch=1",
-                "verdict not_verified",
-            ],
-            "{rejection:?}"
-        );
+        assert!(matches!(outcome, Some((verify_cli::Outcome::Verified, _))), "{outcome:?}");
     }
 }
 

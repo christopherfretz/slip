@@ -341,6 +341,11 @@ pub(in crate::relocate) struct Classifier<'u, 'c> {
     /// U1's after-image directive set (WP-305, [`super::udir`]): each directive the
     /// image retargets or pairs. Every other directive is as written.
     udirs: HashMap<DeclId, DirectiveAfter>,
+    /// WP-351: the paired directives of `udirs` whose target the image writes from
+    /// the global namespace (`using namespace sys;` becomes `using namespace
+    /// ::legacy::sys;`, [`Self::rooted_view`]): their target walks through no
+    /// directive.
+    rooted: HashSet<DeclId>,
 }
 
 /// One event of a component's route (design 253r §2.2, 253r2 §2.2),
@@ -531,12 +536,23 @@ impl<'u, 'c> Classifier<'u, 'c> {
         unit: &'u Unit<'u>,
         rule: &'c MigrateRule,
         udirs: HashMap<DeclId, DirectiveAfter>,
+        rooted: HashSet<DeclId>,
     ) -> Classifier<'u, 'c> {
         let ast = unit.ast();
         let spec_adl = spec_adl_entries(&ast.written_refs);
         let targets = targets(ast);
         let declarators = declarators(ast);
-        Classifier { unit, ast, rule, tokens: unit.tokens(), spec_adl, targets, declarators, udirs }
+        Classifier {
+            unit,
+            ast,
+            rule,
+            tokens: unit.tokens(),
+            spec_adl,
+            targets,
+            declarators,
+            udirs,
+            rooted,
+        }
     }
 
     /// The independent spelling rows, in `WrittenRefId` order, classified and proposed,
@@ -865,12 +881,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
             })
             .map_err(fail)?
         };
-        // U1 (WP-305): a target the after-image directives leave ambiguous or undeclared
-        // demotes them; WP-343: a kept directive's target that lost its nominee respells.
+        // WP-343: a kept directive's target that lost its nominee respells.
         let applied: Vec<DeclId> = cx.applied.drain(mark_applied..).collect();
-        if anchor.is_none() && !matches!(outcome.proposal, Proposal::Keep | Proposal::Prefix) {
-            cx.demote.extend(applied);
-        }
+        let walked = outcome.proposal;
         let outcome = self.target_respell(anchor, terminal, cx).unwrap_or(outcome);
         // 253r2 §2.6: an unqualified name whose walk died at a written
         // directive's `need` or a `Shift` (its leader's lookup) is a hold gap; its
@@ -886,6 +899,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
             | (_, RowClass::L | RowClass::X | RowClass::O | RowClass::A | RowClass::T) => None,
             (_, RowClass::D | RowClass::N) => classes[last].1,
         };
+        let written = site.is_some() && matches!(outcome.proposal, Proposal::Spell { .. });
+        self.demote_after_walk(anchor, terminal, walked, applied, written, cx);
         let mut through: Vec<DeclId> = cx.through.drain(mark_through..).collect();
         through.sort_unstable();
         through.dedup();
@@ -1328,6 +1343,11 @@ impl<'u, 'c> Classifier<'u, 'c> {
 
     fn denotes_walk(&self, d: DeclId, cx: &mut WalkCx<'_, '_, '_, '_>) -> Result<Side, Cause> {
         let ast = self.ast;
+        // WP-351: a rooted directive's target is `::<from>::<rest>` in the image: it
+        // denotes the stayers' part of its nominee, through no directive.
+        if self.rooted.contains(&d) {
+            return self.rooted_view(d, cx).map(|_| Side::S).ok_or(Cause::AliasDead);
+        }
         let wr = &ast.written_refs;
         let &terminal = self.targets.get(&d).ok_or(Cause::AliasDead)?;
         if !is_step(ast, self.found(terminal, wr.get(terminal)).as_deref()) {
@@ -1428,6 +1448,60 @@ impl<'u, 'c> Classifier<'u, 'c> {
         (path.len() > self.rule.from.len() && path.starts_with(&self.rule.from)).then_some(path)
     }
 
+    /// U1 (WP-305): a name with no anchor (a directive's or alias's target) whose walk
+    /// (`walked`) the after-image directives it went through (`applied`) leave
+    /// ambiguous or undeclared demotes them. WP-351: a rooted directive's target
+    /// walks through no directive in the image, so it demotes none; the directive
+    /// itself is kept as written when its target is not `written` from the global
+    /// namespace here (no view, or no site to write it at).
+    fn demote_after_walk(
+        &self,
+        anchor: Option<usize>,
+        terminal: WrittenRefId,
+        walked: Proposal,
+        applied: Vec<DeclId>,
+        written: bool,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) {
+        if let Some(d) = self.rooted_target(anchor, terminal) {
+            if !written {
+                cx.demote.insert(d);
+            }
+        } else if anchor.is_none() && !matches!(walked, Proposal::Keep | Proposal::Prefix) {
+            cx.demote.extend(applied);
+        }
+    }
+
+    /// WP-351: the rooted directive whose target name ends at `terminal` (Kiln's
+    /// `using-directive` row the directive holds), for a name with no anchor.
+    fn rooted_target(&self, anchor: Option<usize>, terminal: WrittenRefId) -> Option<DeclId> {
+        let tr = self.ast.written_refs.get(terminal);
+        if anchor.is_some() || tr.role != RefRole::UsingDirective {
+            return None;
+        }
+        let d = tr.enclosing?;
+        (self.rooted.contains(&d) && self.targets.get(&d) == Some(&terminal)).then_some(d)
+    }
+
+    /// WP-351: where a rooted directive `d`'s target is written from: what Kiln's
+    /// terminal row of the target found (first declaration) is a namespace, not an
+    /// alias, under the root and not the root, that the image declares on `S` in
+    /// this unit (its openings' placement), and the namespace holding it is the view
+    /// the target is spelled toward (`::legacy::sys` for the nominee `legacy::sys`).
+    /// `None` otherwise, which keeps the directive as written (this is the only
+    /// check that a rooted target names a namespace).
+    fn rooted_view(&self, d: DeclId, cx: &mut WalkCx<'_, '_, '_, '_>) -> Option<DeclId> {
+        let ast = self.ast;
+        let r = ast.written_refs.get(*self.targets.get(&d)?);
+        let n = ast.first(r.found.or(r.entity)?);
+        let path = self.under_root_namespace(n, cx)?;
+        if !self.presence(&path, cx).0 {
+            return None;
+        }
+        let parent = ast.enclosing_namespace(ast.decls.get(n).ctx()?);
+        (ast.decls.get(parent).kind() == DeclKind::Namespace).then_some(parent)
+    }
+
     /// [`Self::nominee_respell`]'s answer, as P0's outcome, for a name with no
     /// anchor that is a written using-directive's target (Kiln's
     /// `using-directive` row the directive holds): `spell` toward the nominee, or
@@ -1443,7 +1517,24 @@ impl<'u, 'c> Classifier<'u, 'c> {
             return None;
         }
         let d = tr.enclosing?;
-        if self.targets.get(&d) != Some(&terminal) || !self.block_directive(d) {
+        if self.targets.get(&d) != Some(&terminal) {
+            return None;
+        }
+        if self.rooted.contains(&d) {
+            return Some(match self.rooted_view(d, cx) {
+                Some(view) => Outcome {
+                    proposal: Proposal::Spell { side: Side::S, view },
+                    unseen: None,
+                    died_at_directive: None,
+                },
+                None => Outcome {
+                    proposal: Proposal::Unseen,
+                    unseen: Some(Cause::AliasDead),
+                    died_at_directive: None,
+                },
+            });
+        }
+        if !self.block_directive(d) {
             return None;
         }
         // `denotes` walks the target once and records the answer; that walk's

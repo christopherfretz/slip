@@ -29,7 +29,7 @@
 //! `contested` refusal a `keep` elsewhere makes of it pins them (§8.3, WD4).
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
@@ -185,189 +185,242 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         return Err(format!("h_violation: broken basis (RQ-1): {}", names.join(", ")));
     }
     let mut ns_cache = NsCache::new(rule);
-    // U1 (WP-305): the rows are walked with the after-image directive set, whose
-    // edits are written last (an insertion after every claim of the world's).
-    let (classifier, RowsOut { rows, dtor_conflicts, .. }, after_image, udir_counters) =
-        udir::classify(unit, rule, basis, &mut world, &mut file_cache, &mut ns_cache)?;
     let sites = Sites::new(unit, ownership);
-    let requal = unit.pp_record().map(|pp| {
-        slip_kiln::kiln::requal::RequalSession::new(
-            ast,
-            unit.sm(),
-            pp,
-            &slip_kiln::kiln::ast::NsCounterfactual::NONE,
-        )
-    });
-    let retained_requal = OnceCell::new();
     let main = unit.main_file().ok_or("unit has no main file")?;
 
-    let mut claims: Vec<Claim> = Vec::new();
-    let mut counters: BTreeMap<String, u64> = BTreeMap::new();
-    for row in &rows {
-        if matches!(row.proposal, Proposal::Prefix | Proposal::Tail) {
+    // U1 (WP-305): the rows are walked with the after-image directive set, whose
+    // edits are written last (an insertion after every claim of the world's).
+    // WP-351: a function or variable declarator on the stayers' side that Kiln
+    // does not certify (`declarator_placement_unknown`) through a pair is walked
+    // again with that pair not written (`unpaired`): pinning the pair's subjects
+    // cannot cure it, since a pair stands while its nominee has a movers' part.
+    let mut unpaired: HashSet<DeclId> = HashSet::new();
+    let (
+        classifier,
+        rows,
+        dtor_conflicts,
+        (after_image, withheld),
+        udir_counters,
+        mut claims,
+        notes,
+    ) = loop {
+        let (
+            classifier,
+            RowsOut { rows, dtor_conflicts, .. },
+            (after_image, withheld),
+            udir_counters,
+        ) = udir::classify(
+            unit,
+            rule,
+            basis,
+            &mut world,
+            (&mut file_cache, &mut ns_cache),
+            &unpaired,
+        )?;
+        let requal = unit.pp_record().map(|pp| {
+            slip_kiln::kiln::requal::RequalSession::new(
+                ast,
+                unit.sm(),
+                pp,
+                &slip_kiln::kiln::ast::NsCounterfactual::NONE,
+            )
+        });
+        let retained_requal = OnceCell::new();
+        let mut claims: Vec<Claim> = Vec::new();
+        let mut notes: Vec<(FileId, u64, u64, Vec<u8>)> = Vec::new();
+        let mut unpair: Vec<DeclId> = Vec::new();
+        for row in &rows {
+            if matches!(row.proposal, Proposal::Prefix | Proposal::Tail) {
+                continue;
+            }
+            let r = ast.written_refs.get(row.id);
+            match row.class {
+                RowClass::D | RowClass::N => {
+                    let Some(site) = row.site else { continue };
+                    let (file, lo, hi) = site;
+                    let at = At {
+                        file,
+                        lo: u64::from(lo),
+                        hi: u64::from(hi),
+                        tier: tiers::T0,
+                        macro_site: None,
+                    };
+                    let mut decision = propose::decide(row, propose::qualified(r.qualifier.link()));
+                    if decline(row.id) && matches!(decision, Decision::Keep | Decision::Edit(_)) {
+                        decision = Decision::Refuse(Reason::SpellRejected);
+                    }
+                    let stance = match decision {
+                        Decision::Nothing => continue,
+                        Decision::Keep => Stance::Keep,
+                        Decision::Edit(rung) => {
+                            let (view_side, view) = match row.proposal {
+                                Proposal::Spell { side, view } => (side, view),
+                                // A reroot reads no view.
+                                _ => (Side::S, ast.tu),
+                            };
+                            let qualifiers = qualifier_sets(&classifier, ast, row.id);
+                            let retained_declarator = view_side == Side::S
+                                && rung != spell::Rung::Reroot
+                                && spell::function_or_variable_declarator(ast, row.terminal);
+                            let wrapped = retained_declarator && world.has_wrapped_openings();
+                            let wrapped_cures = if wrapped && !has_refused_openings {
+                                paired_route_movers(row, &after_image)
+                            } else {
+                                Vec::new()
+                            };
+                            let retained = if retained_declarator {
+                                retained_requal
+                                    .get_or_init(|| {
+                                        retained::session(unit, rule, &world, &rows, &after_image)
+                                    })
+                                    .as_ref()
+                                    .map_err(|defect| format!("requalify: {defect}"))?
+                                    .as_ref()
+                                    .map(Result::as_ref)
+                            } else {
+                                None
+                            };
+                            // Refused openings must cure before the exact-site query.
+                            // Pinning a pair now could stop an unrelated mover in
+                            // every subsequent round.
+                            let wrapped_fallback = wrapped && !matches!(retained, Some(Ok(_)));
+                            let ask = Ask {
+                                unit,
+                                rule,
+                                sites: &sites,
+                                world: &world,
+                                requal: requal.as_ref(),
+                                retained: if wrapped_fallback { None } else { retained },
+                                refuse_wrapped_retained: wrapped_fallback
+                                    && !wrapped_cures.is_empty(),
+                                anchor: row.id,
+                                terminal: row.terminal,
+                                site,
+                                qualifiers,
+                            };
+                            match spell::spell(&ask, keys, rung, view_side, view) {
+                                Ok(spell::Spelled::Replace(s)) => Stance::Replace {
+                                    pieces: s.pieces,
+                                    rung: s.rung,
+                                    unkeyed: s.unkeyed,
+                                    pins: holder_and_found(&classifier, ast, keys, row.id, false),
+                                },
+                                Ok(spell::Spelled::KeepCertified(key)) => Stance::KeepSpelling(key),
+                                // R4 (WP-249 FR1, MF-1): the route the name binds
+                                // through (an alias, a directive, a using-declaration)
+                                // may move with the root, so the refusal pins every
+                                // declaration on it, and the holder, as `shadow_dead`.
+                                Err(Reason::InlineView) => Stance::Refuse {
+                                    reason: Reason::InlineView,
+                                    pins: route_pins(ast, keys, row),
+                                },
+                                Err(reason @ Reason::DeclaratorPlacementUnknown)
+                                    if retained_declarator =>
+                                {
+                                    if wrapped && let Some(Err(refusal)) = retained {
+                                        notes.push((
+                                            file,
+                                            u64::from(lo),
+                                            u64::from(hi),
+                                            format!("split_projection: {refusal:?}").into_bytes(),
+                                        ));
+                                    }
+                                    let pins = if wrapped && !wrapped_cures.is_empty() {
+                                        Pins { paired_movers: wrapped_cures, ..Pins::default() }
+                                    } else {
+                                        let mut pins =
+                                            holder_and_found(&classifier, ast, keys, row.id, false);
+                                        if !has_refused_openings {
+                                            pins.paired_movers =
+                                                paired_route_movers(row, &after_image);
+                                        }
+                                        pins
+                                    };
+                                    // WP-351: the pairs on its routes are not written.
+                                    if !pins.paired_movers.is_empty() {
+                                        unpair.extend(route_pairs(row, &after_image));
+                                    }
+                                    Stance::Refuse { reason, pins }
+                                }
+                                Err(reason) => Stance::Refuse {
+                                    reason,
+                                    pins: holder_and_found(&classifier, ast, keys, row.id, false),
+                                },
+                            }
+                        }
+                        Decision::Refuse(reason) => {
+                            let pins = match row.unseen {
+                                // 253r2 §2.6: every declaration on the routes read, and
+                                // the holder.
+                                Some(Cause::ShadowDead | Cause::StepDisagree) => {
+                                    route_pins(ast, keys, row)
+                                }
+                                _ => holder_and_found(&classifier, ast, keys, row.id, false),
+                            };
+                            Stance::Refuse { reason, pins }
+                        }
+                    };
+                    let stance = rooted_target_pins(ast, row, &after_image, stance);
+                    claims.push(Claim { anchor: row.id, at, stance, x_arm: false });
+                }
+                RowClass::X => {
+                    if !propose::proposes_edit(row.proposal) {
+                        continue;
+                    }
+                    let Some((at, reason)) =
+                        x_arm(unit, &sites, &mut file_cache, &classifier, row.id, main)
+                    else {
+                        continue;
+                    };
+                    let rooted = classifier.rooted(row.id, &mut ns_cache);
+                    let pins = holder_and_found(&classifier, ast, keys, row.id, rooted);
+                    claims.push(Claim {
+                        anchor: row.id,
+                        at,
+                        stance: Stance::Refuse { reason, pins },
+                        x_arm: true,
+                    });
+                }
+                RowClass::T => {
+                    if !propose::proposes_edit(row.proposal) {
+                        continue;
+                    }
+                    let Some(at) =
+                        refusal_at(unit, &sites, &mut file_cache, &classifier, row.id, main)
+                    else {
+                        continue;
+                    };
+                    let pins = holder_and_found(&classifier, ast, keys, row.id, false);
+                    claims.push(Claim {
+                        anchor: row.id,
+                        at,
+                        stance: Stance::Refuse { reason: Reason::TagDeclares, pins },
+                        x_arm: false,
+                    });
+                }
+                // Never edited, never voted under J0: the judge is clang and verify.
+                RowClass::L | RowClass::O | RowClass::A => {}
+            }
+        }
+        if unpair.iter().any(|d| !unpaired.contains(d)) {
+            unpaired.extend(unpair);
             continue;
         }
-        let r = ast.written_refs.get(row.id);
-        match row.class {
-            RowClass::D | RowClass::N => {
-                let Some(site) = row.site else { continue };
-                let (file, lo, hi) = site;
-                let at = At {
-                    file,
-                    lo: u64::from(lo),
-                    hi: u64::from(hi),
-                    tier: tiers::T0,
-                    macro_site: None,
-                };
-                let mut decision = propose::decide(row, propose::qualified(r.qualifier.link()));
-                if decline(row.id) && matches!(decision, Decision::Keep | Decision::Edit(_)) {
-                    decision = Decision::Refuse(Reason::SpellRejected);
-                }
-                let stance = match decision {
-                    Decision::Nothing => continue,
-                    Decision::Keep => Stance::Keep,
-                    Decision::Edit(rung) => {
-                        let (view_side, view) = match row.proposal {
-                            Proposal::Spell { side, view } => (side, view),
-                            // A reroot reads no view.
-                            _ => (Side::S, ast.tu),
-                        };
-                        let qualifiers = qualifier_sets(&classifier, ast, row.id);
-                        let retained_declarator = view_side == Side::S
-                            && rung != spell::Rung::Reroot
-                            && spell::function_or_variable_declarator(ast, row.terminal);
-                        let wrapped = retained_declarator && world.has_wrapped_openings();
-                        let wrapped_cures = if wrapped && !has_refused_openings {
-                            paired_route_movers(row, &after_image)
-                        } else {
-                            Vec::new()
-                        };
-                        let retained = if retained_declarator {
-                            retained_requal
-                                .get_or_init(|| {
-                                    retained::session(unit, rule, &world, &rows, &after_image)
-                                })
-                                .as_ref()
-                                .map_err(|defect| format!("requalify: {defect}"))?
-                                .as_ref()
-                                .map(Result::as_ref)
-                        } else {
-                            None
-                        };
-                        // Refused openings must cure before the exact-site query.
-                        // Pinning a pair now could stop an unrelated mover in
-                        // every subsequent round.
-                        let wrapped_fallback = wrapped && !matches!(retained, Some(Ok(_)));
-                        let ask = Ask {
-                            unit,
-                            rule,
-                            sites: &sites,
-                            world: &world,
-                            requal: requal.as_ref(),
-                            retained: if wrapped_fallback { None } else { retained },
-                            refuse_wrapped_retained: wrapped_fallback && !wrapped_cures.is_empty(),
-                            anchor: row.id,
-                            terminal: row.terminal,
-                            site,
-                            qualifiers,
-                        };
-                        match spell::spell(&ask, keys, rung, view_side, view) {
-                            Ok(spell::Spelled::Replace(s)) => Stance::Replace {
-                                pieces: s.pieces,
-                                rung: s.rung,
-                                unkeyed: s.unkeyed,
-                                pins: holder_and_found(&classifier, ast, keys, row.id, false),
-                            },
-                            Ok(spell::Spelled::KeepCertified(key)) => Stance::KeepSpelling(key),
-                            // R4 (WP-249 FR1, MF-1): the route the name binds
-                            // through (an alias, a directive, a using-declaration)
-                            // may move with the root, so the refusal pins every
-                            // declaration on it, and the holder, as `shadow_dead`.
-                            Err(Reason::InlineView) => Stance::Refuse {
-                                reason: Reason::InlineView,
-                                pins: route_pins(ast, keys, row),
-                            },
-                            Err(reason @ Reason::DeclaratorPlacementUnknown)
-                                if retained_declarator =>
-                            {
-                                if wrapped && let Some(Err(refusal)) = retained {
-                                    builder.push_note(
-                                        file,
-                                        u64::from(lo),
-                                        u64::from(hi),
-                                        format!("split_projection: {refusal:?}").into_bytes(),
-                                    );
-                                }
-                                let pins = if wrapped && !wrapped_cures.is_empty() {
-                                    Pins { paired_movers: wrapped_cures, ..Pins::default() }
-                                } else {
-                                    let mut pins =
-                                        holder_and_found(&classifier, ast, keys, row.id, false);
-                                    if !has_refused_openings {
-                                        pins.paired_movers = paired_route_movers(row, &after_image);
-                                    }
-                                    pins
-                                };
-                                Stance::Refuse { reason, pins }
-                            }
-                            Err(reason) => Stance::Refuse {
-                                reason,
-                                pins: holder_and_found(&classifier, ast, keys, row.id, false),
-                            },
-                        }
-                    }
-                    Decision::Refuse(reason) => {
-                        let pins = match row.unseen {
-                            // 253r2 §2.6: every declaration on the routes read, and
-                            // the holder.
-                            Some(Cause::ShadowDead | Cause::StepDisagree) => {
-                                route_pins(ast, keys, row)
-                            }
-                            _ => holder_and_found(&classifier, ast, keys, row.id, false),
-                        };
-                        Stance::Refuse { reason, pins }
-                    }
-                };
-                claims.push(Claim { anchor: row.id, at, stance, x_arm: false });
-            }
-            RowClass::X => {
-                if !propose::proposes_edit(row.proposal) {
-                    continue;
-                }
-                let Some((at, reason)) =
-                    x_arm(unit, &sites, &mut file_cache, &classifier, row.id, main)
-                else {
-                    continue;
-                };
-                let rooted = classifier.rooted(row.id, &mut ns_cache);
-                let pins = holder_and_found(&classifier, ast, keys, row.id, rooted);
-                claims.push(Claim {
-                    anchor: row.id,
-                    at,
-                    stance: Stance::Refuse { reason, pins },
-                    x_arm: true,
-                });
-            }
-            RowClass::T => {
-                if !propose::proposes_edit(row.proposal) {
-                    continue;
-                }
-                let Some(at) = refusal_at(unit, &sites, &mut file_cache, &classifier, row.id, main)
-                else {
-                    continue;
-                };
-                let pins = holder_and_found(&classifier, ast, keys, row.id, false);
-                claims.push(Claim {
-                    anchor: row.id,
-                    at,
-                    stance: Stance::Refuse { reason: Reason::TagDeclares, pins },
-                    x_arm: false,
-                });
-            }
-            // Never edited, never voted under J0: the judge is clang and verify.
-            RowClass::L | RowClass::O | RowClass::A => {}
-        }
+        break (
+            classifier,
+            rows,
+            dtor_conflicts,
+            (after_image, withheld),
+            udir_counters,
+            claims,
+            notes,
+        );
+    };
+    for (file, lo, hi, note) in notes {
+        builder.push_note(file, lo, hi, note);
     }
+    builder.unpaired = unpaired;
+    let mut counters: BTreeMap<String, u64> = BTreeMap::new();
 
     for binding in dtor_conflicts {
         let id = binding.companion;
@@ -565,7 +618,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             }
         }
     }
-    write_directive_edits(&after_image, builder, files, &mut counters)?;
+    write_directive_edits(&after_image, &withheld, builder, files, &mut counters)?;
     for (name, n) in udir_counters {
         *counters.entry(name.to_owned()).or_default() += n;
     }
@@ -581,9 +634,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
 /// U1's directive edits (WP-305, [`udir`]), in declaration order: a `retarget` is a
 /// `replace` of the target's root components; a `pair` is an insertion after the
 /// directive's `;`, bound to it, rank 2 (design 09 §7). A `retarget` whose range the
-/// plan already claims fails closed.
+/// plan already claims fails closed. A pair `withheld` (WP-351: unpaired for a
+/// declarator Kiln does not certify through it) is a `keep` claim at its insertion
+/// site, so an observer of the same directive that writes the pair contests it and
+/// the plan settles one image for the directive's file.
 fn write_directive_edits(
     after_image: &udir::AfterImage,
+    withheld: &udir::AfterImage,
     builder: &mut MigrateClaimBuilder,
     files: &dyn Fn(FileId) -> Option<FileRef>,
     counters: &mut BTreeMap<String, u64>,
@@ -654,6 +711,29 @@ fn write_directive_edits(
                 *counters.entry("m4.rq.udir.edits.pair".to_owned()).or_default() += 1;
             }
         }
+    }
+    let mut kept: Vec<(&DeclId, &udir::Applied)> = withheld.iter().collect();
+    kept.sort_unstable_by_key(|(d, _)| **d);
+    for (_, applied) in kept {
+        let udir::UdirEdit::Pair { file, at, .. } = &applied.edit else { continue };
+        let (side, rank) = udir::PAIR_ORDER;
+        let claim = InsertClaim {
+            file: 0,
+            at: *at,
+            side,
+            rank,
+            stance: InsertStance::Keep,
+            token: None,
+            pieces: Vec::new(),
+            subjects: Vec::new(),
+            reason: Reason::None,
+            tiers: tiers::T0,
+            macro_site: None,
+            votes: 1,
+            notes: Vec::new(),
+        };
+        builder.push_insertion(*file, claim, None, files)?;
+        *counters.entry("m4.rq.udir.edits.pair_kept".to_owned()).or_default() += 1;
     }
     Ok(())
 }
@@ -775,6 +855,19 @@ fn route_pins(ast: &Ast, keys: &Keys<'_>, row: &Row) -> Pins {
     Pins { units, names: row_names(ast, row.id), non_units, paired_movers: Vec::new() }
 }
 
+/// WP-351: the directives on `row`'s routes that the after-image pairs (Kiln's
+/// recorded routes), which the claims walk again unpaired when `row` is a
+/// declarator Kiln does not certify through them.
+fn route_pairs(row: &Row, after_image: &udir::AfterImage) -> Vec<DeclId> {
+    row.route_decls
+        .iter()
+        .copied()
+        .filter(|d| {
+            matches!(after_image.get(d).map(|a| &a.edit), Some(udir::UdirEdit::Pair { .. }))
+        })
+        .collect()
+}
+
 /// Pin the movers of an actual paired directive on Kiln's recorded route.
 /// A later fold can drop the pair when those units stay.
 fn paired_route_movers(row: &Row, after_image: &udir::AfterImage) -> Vec<(Digest, String)> {
@@ -787,6 +880,32 @@ fn paired_route_movers(row: &Row, after_image: &udir::AfterImage) -> Vec<(Digest
         .flatten()
         .cloned()
         .collect()
+}
+
+/// WP-351: the target of a directive whose pair writes it from the global
+/// namespace names no unit (its found declaration is a namespace, its holder the
+/// directive): its claim pins the pair's subjects, the movers U1 keyed for it, so
+/// a `contested` site (a header whose includers write it differently) pins units
+/// the fold knows.
+fn rooted_target_pins(
+    ast: &Ast,
+    row: &Row,
+    after_image: &udir::AfterImage,
+    mut stance: Stance,
+) -> Stance {
+    let r = ast.written_refs.get(row.id);
+    if r.role != RefRole::UsingDirective {
+        return stance;
+    }
+    let Some(udir::UdirEdit::Pair { subjects, rooted: true, .. }) =
+        r.enclosing.and_then(|d| after_image.get(&d)).map(|a| &a.edit)
+    else {
+        return stance;
+    };
+    if let Stance::Replace { pins, .. } | Stance::Refuse { pins, .. } = &mut stance {
+        *pins = Pins { paired_movers: subjects.clone(), ..Pins::default() };
+    }
+    stance
 }
 
 /// §11.9 (1): the holder's unit (unless `rooted`: 195-Ka §4, `mb1`) and the
