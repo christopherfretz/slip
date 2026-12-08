@@ -87,6 +87,7 @@ fn class_rule(post_name: &str, pre_name: &str) -> Rule {
 fn assert_strict_identical(a: &Output, b: &Output, label: &str) {
     assert_eq!(a.digests, b.digests, "{label}: strict digests moved under Relax");
     assert_eq!(a.causes, b.causes, "{label}: causes moved under Relax");
+    assert_eq!(a.all_causes, b.all_causes, "{label}: causes moved under Relax");
     assert_eq!(a.names, b.names, "{label}: names moved under Relax");
     assert_eq!(a.rule_use, b.rule_use, "{label}: rule_use moved under Relax");
     assert_eq!(a.kept, b.kept, "{label}: kept moved under Relax");
@@ -393,6 +394,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             },
             counters: Vec::new(),
             causes: Vec::new(),
+            all_causes: Vec::new(),
             names: Vec::new(),
             rule_use: Vec::new(),
             kept: Vec::new(),

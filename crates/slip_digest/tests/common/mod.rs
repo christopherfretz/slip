@@ -107,6 +107,90 @@ pub fn rel(dir: &Path) -> String {
     dir.strip_prefix(manifest().join("tests")).unwrap_or(dir).display().to_string()
 }
 
+/// The file of every key with more than one cause (`spec/digest.md` §14
+/// "Every cause", WP-341), under `tests/`.
+pub const EVERY_CAUSE: &str = "every-cause.txt";
+
+/// The lines of [`EVERY_CAUSE`] by directory and side: `<dir>`, `<side>`,
+/// `<name>` and the causes in order joined by `; `, separated by tabs.
+pub fn every_cause_file() -> &'static BTreeMap<(String, String), BTreeSet<String>> {
+    static FILE: std::sync::OnceLock<BTreeMap<(String, String), BTreeSet<String>>> =
+        std::sync::OnceLock::new();
+    FILE.get_or_init(|| {
+        let path = manifest().join("tests").join(EVERY_CAUSE);
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let mut out: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+        for line in text.lines() {
+            if line.trim().is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let mut f = line.splitn(3, '\t');
+            let (dir, side, rest) = (f.next(), f.next(), f.next());
+            if let (Some(dir), Some(side), Some(rest)) = (dir, side, rest) {
+                out.entry((dir.to_owned(), side.to_owned())).or_default().insert(rest.to_owned());
+            }
+        }
+        out
+    })
+}
+
+/// The keys of `output` with more than one cause, each as `<name>`, a tab
+/// and its causes in order joined by `; ` (what verify's `what` prints).
+pub fn every_cause_lines(output: &Output) -> BTreeSet<String> {
+    let names: BTreeMap<Digest, &str> =
+        output.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
+    output
+        .all_causes
+        .iter()
+        .filter(|(_, every)| every.len() > 1)
+        .map(|(k, every)| {
+            let every: Vec<String> = every.iter().map(ToString::to_string).collect();
+            format!("{}\t{}", names.get(k).copied().unwrap_or_default(), every.join("; "))
+        })
+        .collect()
+}
+
+/// WP-341: the keys of a side that have more than one cause are exactly
+/// the lines [`EVERY_CAUSE`] holds for the directory and side, each with
+/// every cause in order. A cause a first cause would hide fails the test
+/// until the file names it, and so does a cause that went away.
+///
+/// With `SLIP_EVERY_CAUSE_OUT=<path>` the runner appends the side's lines
+/// to `<path>` instead, in the file's form, to write the file anew.
+fn check_every_cause(dir: &Path, side: Side, output: &Output) -> Result<(), String> {
+    let got = every_cause_lines(output);
+    let key = (rel(dir), format!("{side:?}"));
+    if let Some(path) = std::env::var_os("SLIP_EVERY_CAUSE_OUT") {
+        use std::io::Write as _;
+        let mut text = String::new();
+        for l in &got {
+            text.push_str(&key.0);
+            text.push('\t');
+            text.push_str(&key.1);
+            text.push('\t');
+            text.push_str(l);
+            text.push('\n');
+        }
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(|e| format!("{}: {e}", path.to_string_lossy()))?;
+        return f.write_all(text.as_bytes()).map_err(|e| e.to_string());
+    }
+    let want = every_cause_file().get(&key).cloned().unwrap_or_default();
+    if got == want {
+        return Ok(());
+    }
+    let line = |l: &String| format!("{}\t{}\t{l}", key.0, key.1);
+    let missing: Vec<String> = want.difference(&got).map(line).collect();
+    let extra: Vec<String> = got.difference(&want).map(line).collect();
+    Err(format!(
+        "side {side:?}: the keys with several causes differ from `tests/{EVERY_CAUSE}`\n\
+         expected but not seen: {missing:#?}\nseen but not expected: {extra:#?}"
+    ))
+}
+
 /// The files of a test directory, by name.
 fn files(dir: &Path) -> Result<BTreeMap<String, String>, String> {
     let mut out = BTreeMap::new();
@@ -457,6 +541,7 @@ fn zero(output: &Output, side: Side, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(clippy::too_many_lines, reason = "the parse, the walk and the checks of one side")]
 fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Digested, String> {
     let (list, head) = side_files(&files(dir)?, side)?;
     // `// module:` (WP-048): each file is another file of the snippet.
@@ -539,6 +624,7 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
         ));
     }
     check_invariant_counters(side, errors, &output)?;
+    check_every_cause(dir, side, &output)?;
     let units = index(&output);
     if std::env::var_os("SLIP_DIGEST_DUMP").is_some() {
         eprintln!("--- {} side {side:?}: kiln {}", rel(dir), head.line());

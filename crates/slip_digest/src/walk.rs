@@ -538,6 +538,11 @@ pub(crate) struct Walk<'a> {
     /// stream (`Walk::content_hash`, memoised), read when its unit is
     /// written.
     pub content_emits: FastMap<DeclId, Vec<DeclId>>,
+    /// Every cause of each content-keyed entity's stream with more than
+    /// one, with the digest they go with (`Walk::content_hash`, memoised;
+    /// its `Hashed` keeps the first only), read when its unit is written
+    /// (WP-341).
+    pub content_causes: FastMap<DeclId, (Digest, crate::stream::Causes)>,
     /// Content-keyed entities whose stream entered a templated local context
     /// (`UnitState::has_templated_stream`, memoised for `units::write`).
     pub content_templated: HashSet<DeclId>,
@@ -622,13 +627,13 @@ pub(crate) struct Walk<'a> {
     pub in_root: bool,
     /// The operand unit of the entity's unit `units::write` wrote last,
     /// taken by `run_kept`.
-    pub pending_operands: Option<Hashed>,
+    pub pending_operands: Option<(Hashed, crate::stream::Causes)>,
     /// The operand units of the parts written since they were last taken
     /// (`demand::write_part`), taken by the arms' callers.
     pub part_operands: Vec<Written>,
     /// The operand unit of each content-keyed entity's stream
     /// (`Walk::content_hash`), read when its unit is written.
-    pub content_operands: FastMap<DeclId, Option<Hashed>>,
+    pub content_operands: FastMap<DeclId, Option<(Hashed, crate::stream::Causes)>>,
     /// The ledger of written names (`operands::ledger`, WP-156 fix round
     /// 3), built once.
     pub ledger: Option<crate::operands::ledger::Ledger>,
@@ -937,9 +942,10 @@ pub(crate) struct ProbeMemos {
     content_abort_memo: FastMap<(DeclId, u32), (Hashed, crate::pure::Filter)>,
     content_in_progress: crate::pure::InProgress,
     content_emits: FastMap<DeclId, Vec<DeclId>>,
+    content_causes: FastMap<DeclId, (Digest, crate::stream::Causes)>,
     content_relaxed: FastMap<DeclId, crate::relax::UnitRelaxOut>,
     /// `Walk::content_operands`, with `content` (WP-156 fix round 7).
-    content_operands: FastMap<DeclId, Option<Hashed>>,
+    content_operands: FastMap<DeclId, Option<(Hashed, crate::stream::Causes)>>,
     const_memo: FastMap<u32, (Hashed, u32)>,
     const_memo_by_value: FastMap<u32, (Hashed, u32)>,
     const_abort_memo: FastMap<(u32, u32), (Hashed, Option<Digest>, crate::pure::Filter)>,
@@ -961,6 +967,7 @@ impl std::fmt::Debug for Walk<'_> {
 }
 
 impl<'a> Walk<'a> {
+    #[allow(clippy::too_many_lines, reason = "one initialiser for each field of the walk")]
     pub(crate) fn new(input: &Input<'a>, rules: &'a RuleTable) -> Walk<'a> {
         Walk {
             ast: input.ast,
@@ -1021,6 +1028,7 @@ impl<'a> Walk<'a> {
             lets: None,
             emitted_hosts: None,
             content_emits: FastMap::default(),
+            content_causes: FastMap::default(),
             content_templated: HashSet::new(),
             emits_placed: HashSet::new(),
             hosts_hit: HashSet::new(),
@@ -1235,6 +1243,7 @@ impl<'a> Walk<'a> {
         std::mem::swap(&mut self.content_abort_memo, &mut self.probe_memos.content_abort_memo);
         std::mem::swap(&mut self.content_in_progress, &mut self.probe_memos.content_in_progress);
         std::mem::swap(&mut self.content_emits, &mut self.probe_memos.content_emits);
+        std::mem::swap(&mut self.content_causes, &mut self.probe_memos.content_causes);
         std::mem::swap(&mut self.content_relaxed, &mut self.probe_memos.content_relaxed);
         std::mem::swap(&mut self.content_operands, &mut self.probe_memos.content_operands);
         std::mem::swap(&mut self.const_memo, &mut self.probe_memos.const_memo);
@@ -1815,7 +1824,7 @@ pub(crate) const NEW_CTAD_UNDEDUCED: Cause = Cause::Unsupported("kiln/new-ctad-u
 fn refuse_var_ctad_tu(w: &Walk<'_>, written: &mut [Written]) {
     for cause in var_ctad_tu_causes(w) {
         for u in written.iter_mut() {
-            u.set_cause(Some(crate::units::merge(u.cause(), cause)));
+            u.add_cause(cause);
         }
     }
 }
@@ -2053,12 +2062,10 @@ fn run_decided<R>(
     // instantiation has no unit is never a silent `equal` in production.
     let unheld = crate::demand::unheld(&w);
     if unheld > 0 {
-        let next = crate::units::merge(order.cause(), UNHELD);
-        order.set_cause(Some(next));
+        order.add_cause(UNHELD);
     }
     if dependent_libraries_refused(w.ast) {
-        let next = crate::units::merge(order.cause(), DEPENDENT_LIBRARIES);
-        order.set_cause(Some(next));
+        order.add_cause(DEPENDENT_LIBRARIES);
     }
     written.push(order);
     written.extend(order_operands);
@@ -2089,7 +2096,7 @@ fn run_decided<R>(
     let namespace_openings = crate::ns_refs::openings(&mut w, &written);
     let names = if options.names { crate::names::names(&w, &written) } else { Vec::new() };
     let (digests, totals) = crate::groups::build(&written, &options.detail);
-    let causes = causes(&written);
+    let (causes, all_causes) = causes(&written);
     let mut counters = crate::groups::counters(&totals, collisions, w.bytes, &causes);
     extra_counters(&mut w, &mut counters);
     if let Some(nc) = net_counts {
@@ -2151,6 +2158,7 @@ fn run_decided<R>(
         digests,
         counters,
         causes,
+        all_causes,
         names,
         rule_use,
         kept,
@@ -2354,14 +2362,35 @@ fn name_strings(w: &Walk<'_>, written: &[Written], fed: &[(usize, Digest)]) -> V
     out
 }
 
-/// One cause per indeterminate key: of the unit first in `(key, digest)`
-/// order.
-fn causes(written: &[Written]) -> Vec<(Digest, Cause)> {
-    let mut out: Vec<(Digest, Digest, Cause)> =
-        written.iter().filter_map(|u| u.cause().map(|c| (u.key, u.digest, c))).collect();
-    out.sort();
-    out.dedup_by(|b, a| a.0 == b.0);
-    out.into_iter().map(|(k, _, c)| (k, c)).collect()
+/// One cause per indeterminate key, of the unit first in `(key, digest)`
+/// order (`Output::causes`); and every cause of the key, of each of its
+/// indeterminate units in that order (`Output::all_causes`, WP-341).
+#[allow(clippy::type_complexity, reason = "the two fields of `Output`")]
+fn causes(written: &[Written]) -> (Vec<(Digest, Cause)>, Vec<(Digest, Vec<Cause>)>) {
+    let mut units: Vec<(Digest, Digest, &[Cause])> = written
+        .iter()
+        .filter(|u| !u.causes().is_empty())
+        .map(|u| (u.key, u.digest, u.causes()))
+        .collect();
+    units.sort();
+    let mut first: Vec<(Digest, Cause)> = Vec::new();
+    let mut all: Vec<(Digest, Vec<Cause>)> = Vec::new();
+    for (key, _, causes) in units {
+        match all.last_mut() {
+            Some((k, every)) if *k == key => {
+                for c in causes {
+                    if !every.contains(c) {
+                        every.push(*c);
+                    }
+                }
+            }
+            _ => {
+                first.push((key, causes[0]));
+                all.push((key, causes.to_vec()));
+            }
+        }
+    }
+    (first, all)
 }
 
 fn mark_ids<K: RawId + Eq + std::hash::Hash, V>(
