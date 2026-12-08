@@ -372,6 +372,34 @@ pub fn is_pending(dir: &Path) -> bool {
         .is_ok_and(|t| t.lines().any(|l| l.trim() == "# pending"))
 }
 
+/// Parses one side of the test in `dir` as [`digest_side`] does (the same
+/// files, header lines and switch) and calls `f` on the final AST, to read
+/// a Kiln record the pair's digests must not depend on.
+pub fn parse_side<R>(
+    dir: &Path,
+    side: Side,
+    f: impl FnOnce(&slip_kiln::snippet::Parsed<'_>) -> R,
+) -> Result<R, String> {
+    let (list, head) = side_files(&files(dir)?, side)?;
+    let refs: Vec<(&str, &str)> = list.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let snippet = slip_kiln::snippet::Snippet {
+        files: &refs,
+        main: "main.cpp",
+        include: &[""],
+        std: &head.std,
+    };
+    let args: Vec<&str> = head.args.iter().map(String::as_str).collect();
+    let defines: Vec<&str> = head.defines.iter().map(String::as_str).collect();
+    let extra = slip_kiln::snippet::Extra {
+        args: &args,
+        target: head.target.as_deref(),
+        defines: &defines,
+        ..Default::default()
+    };
+    slip_kiln::snippet::parse_with_tables(&snippet, &extra, f)
+        .map_err(|e| format!("side {side:?} (`kiln {}`): {e}", head.line()))
+}
+
 /// Parses and digests one side of the test in `dir`: side B under the
 /// rules of the directory's `relocate.txt`, if it has one
 /// ([`relocations`]), side A and every other side under none.

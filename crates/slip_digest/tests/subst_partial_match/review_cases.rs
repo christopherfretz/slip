@@ -294,18 +294,20 @@ fn delegated_accounts(ast: &Ast) -> [Option<u16>; 3] {
 
 /// Kiln WP-4497 and WP-4767. Both local accounts are zero, but the Alias
 /// delegates to a member template's default argument whose account still
-/// names one unbound lookup: the unqualified `V` of `O<Base>::N<OtherE>`,
-/// found through the enclosing class's dependent `using T::V;`. Kiln keys
-/// that miss to the default (WP-4767's fail-closed shape), so the match
-/// fails closed through it.
+/// names one unbound lookup: the unqualified `In` of `In::k` in
+/// `O<Base>::N<OtherE>`, a type found through the enclosing class's
+/// dependent `using typename T::In;`. Kiln WP-4773 routes the value form
+/// (`using T::V;`, now `match_reads_a_default_account_completed_through_an_enclosing_using`),
+/// not the type form: Kiln keys a miss at `In` to the default (frame
+/// `instantiation`), so the match fails closed through it.
 #[test]
 fn match_refuses_a_default_account_reached_through_an_alias() {
-    let source = "struct Base { enum { V = 6 }; };\n\
-        struct OtherE { enum { V = 9 }; };\n\
+    let source = "struct Base { struct In { static constexpr int k = 6; }; };\n\
+        struct OtherE { struct In { static constexpr int k = 9; }; };\n\
         template<class T> struct O : T {\n\
-        using T::V;\n\
+        using typename T::In;\n\
         template<class X> struct N : X {\n\
-        template<class U, int M = (int)V + (int)sizeof(U)> struct I { using type = void; };\n\
+        template<class U, int M = In::k + (int)sizeof(U)> struct I { using type = void; };\n\
         };\n\
         };\n\
         struct B {};\n\
@@ -340,6 +342,78 @@ fn match_refuses_a_default_account_reached_through_an_alias() {
     }
     assert_eq!(counter(&out, "digest.substitution.unaccounted"), 3);
     assert_eq!(counter(&out, "digest.substitution.unaccounted.none"), 0);
+}
+
+/// Kiln WP-4773 keeps the enclosing class whose dependent `using T::V;`
+/// the unqualified `V` of `O<Base>::N<OtherE>` found, and WP-4767 routes
+/// the default argument's lookup through it: the shape
+/// `match_refuses_a_default_account_reached_through_an_alias` used before
+/// WP-349 is decided (accounts 0, 0, 0; no cause). The variant, with a
+/// static data member, binds `k` to `n::S::k` through `using T::k;`; the
+/// wrong image (`n::S::k` renamed, so `k` finds `Base::k`) is rejected by
+/// the default argument's own unit, and the relocation of `n` verifies.
+#[test]
+fn match_reads_a_default_account_completed_through_an_enclosing_using() {
+    let source = "struct Base { enum { V = 6 }; };\n\
+        struct OtherE { enum { V = 9 }; };\n\
+        template<class T> struct O : T {\n\
+        using T::V;\n\
+        template<class X> struct N : X {\n\
+        template<class U, int M = (int)V + (int)sizeof(U)> struct I { using type = void; };\n\
+        };\n\
+        };\n\
+        struct B {};\n\
+        template<class T> using A1 = typename O<Base>::template N<T>::template I<B>::type;\n\
+        template<class T, class = void> struct P { static constexpr int v = 0; };\n\
+        template<class T> struct P<T, A1<T>> { static constexpr int v = 1; };\n\
+        static_assert(P<OtherE>::v == 1);\n";
+    let (out, table) = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
+        assert_eq!(delegated_accounts(ast), [Some(0), Some(0), Some(0)]);
+    });
+    assert_eq!(table.keys, [0, 1, 0, 1, 1]);
+    assert_eq!(substitution_causes(&out), [], "the match is decided");
+    assert_eq!(counter(&out, "digest.substitution.unaccounted"), 0);
+
+    let source = "struct Base { static constexpr int k = 6; };\n\
+        namespace n { struct S : Base {\n\
+        #ifndef B\n\
+        static constexpr int k = 7;\n\
+        #else\n\
+        static constexpr int h7 = 7;\n\
+        #endif\n\
+        }; }\n\
+        struct OtherE { static constexpr int k = 9; };\n\
+        template<class T> struct O : T {\n\
+        using T::k;\n\
+        template<class X> struct N : X {\n\
+        template<class U, int M = k + (int)sizeof(U)> struct I { using type = void; };\n\
+        };\n\
+        };\n\
+        struct Z {};\n\
+        template<class T> using A1 = typename O<n::S>::template N<T>::template I<Z>::type;\n\
+        template<class T, class = void> struct P { static constexpr int v = 0; };\n\
+        template<class T> struct P<T, A1<T>> { static constexpr int v = 1; };\n\
+        static_assert(P<OtherE>::v == 1);\n";
+    let pre = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
+        assert_eq!(delegated_accounts(ast), [Some(0), Some(0), Some(0)]);
+    });
+    let wrong = proof_image(source, "B", &proof_rename_rule());
+    let control = proof_image(source, "n=m", &relocate_rule());
+    assert_substitution_proof(
+        "match_reads_a_default_account_completed_through_an_enclosing_using",
+        [&pre, &wrong, &control],
+        [0, 1, 0, 1, 1],
+        (0, 4),
+        &[Slots, Rows],
+        &[
+            "A1::<operands>",
+            "O<n::S>::N<OtherE>::I",
+            "O<n::S>::<using S::k>::<operands>",
+            "O<n::S>::N<OtherE>::<definition>::<operands>",
+            "bindings in default argument 2 of O<n::S>::N<OtherE>::I for <Z>",
+            "bindings in alias A1<OtherE>",
+        ],
+    );
 }
 
 /// Kiln WP-4659 completes the default argument of a member template that
