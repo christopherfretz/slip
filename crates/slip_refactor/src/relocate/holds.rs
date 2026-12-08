@@ -354,10 +354,12 @@ fn collect_from_refs(
 /// Its instantiation adds ADL to that set and never looks again, so a candidate
 /// under `--from` stays on the statement's side, like a written call's (kind 35,
 /// class `h_dep`). Kiln records no route with the set. The pair is the route
-/// through the enclosing namespaces, so it holds only when the candidate's
-/// namespace, past inline and unnamed namespaces, encloses the statement. Any
-/// other candidate was found through a using-directive or a using-declaration
-/// elsewhere: refuse it and name the missing route record (WP-346).
+/// through the enclosing namespaces, exact when the candidate's namespace, past
+/// inline and unnamed namespaces, encloses the statement. Any other candidate
+/// was found through a using-directive or a using-declaration that Kiln does
+/// not name (a file-scope `using namespace` before a late `#include` is the
+/// common case): it is also paired with a pinned end, so it stays, which keeps
+/// the directive's view whatever side the directive is on (WP-346).
 #[allow(clippy::too_many_arguments, reason = "the shared extraction state of one unit")]
 fn collect_range_for_definition(
     ast: &Ast,
@@ -406,7 +408,11 @@ fn collect_range_for_definition(
         while let Some(d) = c {
             if matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
                 enclosing.push(ast.primary_context(d));
-            } else if ast.instantiated_from(d).is_some() {
+            } else if matches!(
+                ast.templ_link(d).get(),
+                Some((TemplLinkKind::Specialization | TemplLinkKind::MemberOfSpecialization, _))
+            ) || ast.instantiated_from(d).is_some()
+            {
                 instantiated = true;
                 break;
             }
@@ -430,24 +436,26 @@ fn collect_range_for_definition(
             {
                 ns = ast.innermost_namespace(n);
             }
-            if !ns.is_some_and(|n| enclosing.contains(&n)) {
-                return Err(refuses(&format!(
-                    "range-for definition candidate {} is outside the enclosing namespaces \
-                     and Kiln keeps no route for a range-for's definition set",
-                    slip_digest::display_name(ast, f),
-                )));
-            }
+            // Outside the enclosing namespaces, a using-directive or using-declaration
+            // made the candidate visible, and Kiln does not say which one: it stays.
+            let found_elsewhere = !ns.is_some_and(|n| enclosing.contains(&n));
             let found = resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, f)
                 .map_err(|cause| refuses(&cause))?;
-            if found == holder || (is_constant(holder) && is_constant(found)) {
-                continue;
+            let mut ends = vec![holder];
+            if found_elsewhere && !is_constant(holder) {
+                ends.push(UnitRef::Pinned);
             }
-            out.entry(file.clone()).or_default().push(HoldRow {
-                class: HoldClass::HDep,
-                site,
-                holder: Some(holder),
-                routes: vec![HoldRoute { found, kind: ModelRouteKind::OrdNs }],
-            });
+            for end in ends {
+                if found == end || (is_constant(end) && is_constant(found)) {
+                    continue;
+                }
+                out.entry(file.clone()).or_default().push(HoldRow {
+                    class: HoldClass::HDep,
+                    site,
+                    holder: Some(end),
+                    routes: vec![HoldRoute { found, kind: ModelRouteKind::OrdNs }],
+                });
+            }
         }
     }
     Ok(())
@@ -692,6 +700,9 @@ fn collect_ordinary_definition(
         }
         directives.sort_unstable();
         directives.dedup();
+        if requalifiable && !directives.is_empty() && !is_using_shadow(ast, candidate) {
+            continue;
+        }
         for &holder in &holder_units {
             // A directive in the holder's or the candidate's own text adds no endpoint.
             let others: Vec<UnitRef> =
@@ -708,9 +719,6 @@ fn collect_ordinary_definition(
                     holder: Some(holder),
                     routes: vec![HoldRoute { found, kind: ModelRouteKind::OrdNs }],
                 });
-                continue;
-            }
-            if requalifiable && !is_using_shadow(ast, candidate) {
                 continue;
             }
             // Kind 7's `ord_udir(found, {d1..dn}, holder)`: the candidate, every

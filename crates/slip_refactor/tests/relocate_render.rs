@@ -15599,27 +15599,38 @@ int unrelated() { return 42; }
     }
 }
 
-/// WP-346 known limit: Kiln records a range-for's definition set without routes.
-/// A candidate outside the namespaces that enclose the statement was found
-/// through a using-directive (here at file scope), whose side the plan cannot
-/// name, so the unit refuses with the missing record.
+/// WP-346: Kiln records a range-for's definition set without routes. A
+/// candidate outside the namespaces that enclose the statement was found through
+/// a using-directive the plan cannot name, so it stays: here a file-scope
+/// `using namespace` before a template outside `--from` (as `<mutex>` included
+/// after `using namespace llvm;`), and a namespace-scope one before a template
+/// under `--from`, which stays with its candidate.
 #[test]
-fn wp346_known_limit_range_for_candidate_through_a_directive_refuses() {
-    let src = "namespace legacy { namespace impl {
+fn wp346_range_for_candidate_through_a_directive_stays() {
+    let lib = "namespace legacy { namespace impl {
 struct It { int v; };
 inline bool operator!=(It l, It r) { return l.v != r.v; }
 } int unrelated() { return 42; } }
-using namespace legacy::impl;
-template<class C> int sum(const C &c) { int n = 0; for (const auto &x : c) n += x; return n; }
 ";
-    let (_tree, _scratch, e) =
-        fold_error("wp346_range_for_directive", &[("t.cpp", src)], &[("t.cpp", &[])], "");
-    assert!(
-        e.starts_with("extract: ordinary_lookup_unknown: ")
-            && e.contains("range-for definition candidate legacy::impl::operator!=")
-            && e.contains("Kiln keeps no route for a range-for's definition set"),
-        "{e}"
+    let op = "legacy::impl::operator!=";
+    let outside = format!(
+        "{lib}using namespace legacy::impl;
+template<class C> int sum(const C &c) {{ int n = 0; for (const auto &x : c) n += x; return n; }}
+"
     );
+    let got = run("wp346_range_for_file_directive", &[("t.cpp", &outside)], &[("t.cpp", &[])], "");
+    assert_eq!(got.reasons(op), [StayReason::S6Pin], "{}", got.summary());
+    assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
+    let under = format!(
+        "{lib}namespace legacy {{ namespace user {{
+using namespace impl;
+template<class C> int sum(const C &c) {{ int n = 0; for (const auto &x : c) n += x; return n; }}
+}} }}
+"
+    );
+    let got = converge("wp346_range_for_ns_directive", &[("t.cpp", &under)], &[("t.cpp", &[])], "");
+    assert_eq!(got.reasons(op), [StayReason::S6Pin], "{}", got.summary());
+    assert_eq!(got.reasons("legacy::user::sum"), [StayReason::S6Pin], "{}", got.summary());
 }
 
 /// WP-346: only a template's own range-for is read. The specialisation that a
