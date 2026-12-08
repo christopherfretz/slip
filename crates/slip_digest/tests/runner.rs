@@ -33,9 +33,6 @@ fn changed(n: &str) -> Expect {
 fn added(n: &str) -> Expect {
     Expect::Added(n.to_owned())
 }
-fn removed(n: &str) -> Expect {
-    Expect::Removed(n.to_owned())
-}
 fn d_added(n: &str) -> Expect {
     Expect::DerivedAdded(n.to_owned())
 }
