@@ -2672,3 +2672,116 @@ fn wp343_known_limit_directive_in_a_namespace_without_the_movers_view_is_kept() 
         "{patch}"
     );
 }
+
+/// The read-only part of `legacy::sys` (and `legacy::sys::fs`) for the block
+/// directive cases: it stays.
+const WP343_SYS_DEP: &str = "#pragma once\nnamespace legacy {\nint dep_anchor();\n\
+    namespace sys {\nint stays_sys();\nnamespace fs { int stays_fs(); }\n}\n}\n";
+
+/// WP-343, a block-scope directive's target in a moved function: the target is
+/// looked up from the moved holder, where the image's `acme` comes first, so as
+/// written it would no longer find its nominee (Kiln's route records: each
+/// component's found namespace; the openings' placement: not declared on the
+/// holder's side). The nominee is declared on one side only, so the target is
+/// written toward it directly, and every lookup through it resolves as before.
+fn wp343_block_target(tag: &str, files: &[(&str, &str)], respelled: &str) {
+    let mut all = vec![("dep/keep.h", WP343_SYS_DEP)];
+    all.extend_from_slice(files);
+    let (patch, report) = wp343_run(tag, &all, &["a.cpp"]);
+    assert!(patch.contains(&format!("\n+  using namespace {respelled};\n")), "{patch}");
+    wp343_verified(tag, &report, &patch);
+}
+
+/// An unqualified target (`using namespace sys;`) in an out-of-line member of a
+/// class that moves: from `acme::W::f` no `sys` is found at all.
+#[test]
+fn wp343_block_directive_unqualified_target_in_a_moved_member_is_respelled() {
+    wp343_block_target(
+        "block-unqualified",
+        &[
+            (
+                "own.h",
+                "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\n\
+                 struct W { static int f(); };\n}\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nint legacy::W::f() {\n  using namespace sys;\n\
+                 return stays_sys();\n}\n",
+            ),
+        ],
+        "::legacy::sys",
+    );
+}
+
+/// A qualified target (`using namespace sys::fs;`) in an out-of-line member of a
+/// class that moves, while part of `sys` moves too: from `acme::W::f`, `sys` finds
+/// `acme::sys`, which has no `fs` (the `TarWriter.cpp` shape).
+#[test]
+fn wp343_block_directive_qualified_target_in_a_moved_member_is_respelled() {
+    wp343_block_target(
+        "block-qualified",
+        &[
+            (
+                "own.h",
+                "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\n\
+                 namespace sys { int moving_sys(); }\nstruct W { static int f(); };\n}\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"own.h\"\n\
+                 namespace legacy { namespace sys { int moving_sys() { return 2; } } }\n\
+                 int legacy::W::f() {\n  using namespace sys::fs;\n  return stays_fs();\n}\n",
+            ),
+        ],
+        "::legacy::sys::fs",
+    );
+}
+
+/// A function defined in an opening of `legacy` in a `.cpp` that moves: its body's
+/// target is looked up from `acme`.
+#[test]
+fn wp343_block_directive_in_a_moved_function_in_a_cpp_is_respelled() {
+    wp343_block_target(
+        "block-cpp-function",
+        &[
+            (
+                "own.h",
+                "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\n\
+                 namespace sys { int moving_sys(); }\nint g();\n}\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nnamespace legacy {\n\
+                 namespace sys { int moving_sys() { return 2; } }\n\
+                 int g() {\n  using namespace sys::fs;\n  return stays_fs();\n}\n}\n\
+                 int user() { return legacy::g(); }\n",
+            ),
+        ],
+        "::legacy::sys::fs",
+    );
+}
+
+/// An inline function in a header that moves: the header's target is written
+/// once for every includer.
+#[test]
+fn wp343_block_directive_in_a_moved_inline_function_in_a_header_is_respelled() {
+    wp343_block_target(
+        "block-header-inline",
+        &[
+            (
+                "own.h",
+                "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\n\
+                 namespace sys { int moving_sys(); }\n\
+                 inline int h() {\n  using namespace sys::fs;\n  return stays_fs();\n}\n}\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"own.h\"\n\
+                 namespace legacy { namespace sys { int moving_sys() { return 2; } } }\n\
+                 int user() { return legacy::h(); }\n",
+            ),
+        ],
+        "::legacy::sys::fs",
+    );
+}
