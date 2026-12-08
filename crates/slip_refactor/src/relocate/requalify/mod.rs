@@ -22,7 +22,7 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::types::TypeNames;
-use slip_kiln::kiln::ast::written_refs::QualLink;
+use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole};
 use slip_kiln::kiln::source::{FileId, Span};
 use slip_kiln::ranges;
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
@@ -187,6 +187,15 @@ pub fn survey<L: BasisPartLoader>(
     let view_split = rows.iter().filter(|row| row.proposal == Proposal::ViewSplit).count();
     c.insert("m4.rq.view_split".to_owned(), view_split as u64);
     c.insert("m4.rq.names_namespace".to_owned(), names_namespace(ast, &rows));
+    // WP-343: kept directives whose target is written toward its nominee directly.
+    let respelled = rows
+        .iter()
+        .filter(|row| {
+            matches!(row.proposal, Proposal::Spell { .. })
+                && ast.written_refs.get(row.id).role == RefRole::UsingDirective
+        })
+        .count();
+    c.insert("m4.rq.udir.target_respelled".to_owned(), respelled as u64);
     // Unqualified names whose walk died at a written directive's `need` or a
     // `Shift` (design 253r2 §2.6, 253r §4), and, until fix round 2 phase B's
     // reader, those whose using-directive link is on the other side from their

@@ -1218,6 +1218,7 @@ read_elsewhere sema_resolved_lookup differ/_/order-anonymous-union (A) main.cpp:
 read_elsewhere sema_resolved_lookup differ/_/order-anonymous-union (A) main.cpp:7:40 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/order-anonymous-union (B) main.cpp:5:37 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/order-anonymous-union (B) main.cpp:5:9 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/order-exempt-hidden-friend (B) main.cpp:16:17 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/order-member-class-explicit-specialisation (A) main.cpp:7:54 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/order-member-class-explicit-specialisation (A) main.cpp:7:70 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/order-member-class-explicit-specialisation (B) main.cpp:5:67 UnresolvedLookupExpr
@@ -2050,6 +2051,8 @@ read_elsewhere sema_resolved_lookup equal/_/operands-relocated (A) main.cpp:15:9
 read_elsewhere sema_resolved_lookup equal/_/operands-relocated (A) main.cpp:6:10 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/operands-relocated (B) main.cpp:15:9 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/operands-relocated (B) main.cpp:6:10 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/order-exempt-friend-first (A) main.cpp:15:12 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/order-exempt-friend-first (B) main.cpp:15:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/rev112b-i12-dmi-implicit-ctor-in-default (A) main.cpp:5:25 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/rev112b-i12-dmi-implicit-ctor-in-default (A) main.cpp:7:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/rev112b-i12-dmi-implicit-ctor-in-default (B) main.cpp:5:25 UnresolvedLookupExpr
