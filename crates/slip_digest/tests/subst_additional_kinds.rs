@@ -170,7 +170,9 @@ fn inspect(src: &str, rules: &RuleTable, traces: bool, edit: Option<&dyn Fn(&mut
         let range_rows =
             roles.map(|role| refs.token_less_selections().filter(|row| row.role == role).count());
         let range_pattern_rows = roles.map(|role| {
-            refs.token_less_selections().filter(|row| row.role == role && row.is_dependent()).count()
+            refs.token_less_selections()
+                .filter(|row| row.role == role && row.is_dependent())
+                .count()
         });
         Image { output, facts: census(ast), range_rows, range_pattern_rows, sections }
     })

@@ -266,7 +266,9 @@ fn wp313_runner_refuses_unaccounted_satisfaction_on_each_side() {
         }
     }
     let template = |callee: &str| {
-        format!("template <class> int P<type-parameter-0-0 *>::call() requires ({callee}(P<T *>::n) > 0)")
+        format!(
+            "template <class> int P<type-parameter-0-0 *>::call() requires ({callee}(P<T *>::n) > 0)"
+        )
     };
     let declared = [
         removed(&template("f")),
