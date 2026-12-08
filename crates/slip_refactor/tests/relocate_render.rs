@@ -15379,6 +15379,163 @@ static_assert($(legacy::detail::mask)<$(legacy::Bits)>() == 7);
     assert!(!got.stays("legacy::unrelated"), "{}", got.summary());
 }
 
+/// WP-346 (`spec/migrate.md` §2.2, kind 35): a staying class template finds
+/// its helper through a block-scope using-directive in a member function. No
+/// observer instantiates it, and the arguments are built-in, so ADL cannot find
+/// the helper at instantiation. The helper and the template stay together,
+/// whichever end is pinned.
+#[test]
+fn wp346_block_scope_directive_keeps_definition_candidate_with_template() {
+    let src = "namespace legacy {
+namespace impl { constexpr int distribute(int n) { return n + 1; } }
+template<class T> struct Map {
+    static constexpr int grow() { using namespace impl; return distribute(T::size); }
+};
+int unrelated() { return 42; }
+}
+";
+    for (tag, pinned, peer) in [
+        ("wp346_directive_from_template", "legacy::Map", "legacy::impl::distribute(int)"),
+        ("wp346_directive_from_candidate", "legacy::impl::distribute", "legacy::Map"),
+    ] {
+        let got = run(tag, &[("t.cpp", src)], &[("t.cpp", &[])], &format!("stay {pinned}"));
+        assert_eq!(got.reasons(peer), [StayReason::S6Pin], "{}", got.summary());
+        assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
+    }
+    let got = run("wp346_directive_all_movers", &[("t.cpp", src)], &[("t.cpp", &[])], "");
+    assert!(!got.stays("legacy::Map"), "{}", got.summary());
+    assert!(!got.stays("legacy::impl::distribute(int)"), "{}", got.summary());
+}
+
+/// WP-346: the directive is at namespace scope under `--from`, so it is
+/// content-keyed and stays. The candidate it makes visible to the staying
+/// template's definition and the template stay with it (kind 7's `ord_udir`).
+#[test]
+fn wp346_namespace_scope_directive_keeps_candidate_and_holder() {
+    let src =
+        "namespace legacy { namespace impl { constexpr int distribute(int n) { return n + 1; } } }
+namespace legacy { namespace detail {
+using namespace impl;
+template<class T> constexpr int grow() { return distribute(T::size); }
+} }
+namespace legacy { int unrelated() { return 42; } }
+";
+    let got = run("wp346_namespace_directive", &[("t.cpp", src)], &[("t.cpp", &[])], "");
+    assert_eq!(got.reasons("legacy::impl::distribute(int)"), [StayReason::S4Adl]);
+    assert_eq!(got.reasons("legacy::detail::grow"), [StayReason::S4Adl], "{}", got.summary());
+    assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
+    assert!(got.rounds.iter().all(Vec::is_empty), "{}", got.summary());
+}
+
+/// WP-346: a template outside `--from` finds the candidate through a
+/// file-scope directive. Both stay where they are, so the candidate stays.
+#[test]
+fn wp346_file_scope_directive_keeps_candidate_for_outside_template() {
+    let src = "namespace legacy {
+namespace impl { constexpr int distribute(int n) { return n + 1; } }
+int unrelated() { return 42; }
+}
+using namespace legacy::impl;
+template<class T> constexpr int grow() { return distribute(T::size); }
+";
+    let got = run("wp346_file_directive", &[("t.cpp", src)], &[("t.cpp", &[])], "");
+    assert_eq!(got.reasons("legacy::impl::distribute(int)"), [StayReason::S6Pin]);
+    assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
+}
+
+/// WP-346 (`spec/migrate.md` §2.2, kind 7): client code that compares two
+/// `Object`s finds `operator!=` by argument-dependent lookup in the class's
+/// namespace alone, and no observer here uses it. The operator stays with its
+/// staying class, the class stays with its staying operator, and both move
+/// together otherwise.
+#[test]
+fn wp346_non_member_operator_stays_with_its_associated_class() {
+    let src = "namespace legacy { namespace json {
+struct Object { int v; };
+inline bool operator!=(const Object &l, const Object &r) { return l.v != r.v; }
+enum class Bits { a = 1 };
+constexpr Bits operator|(Bits l, Bits r) { return Bits(int(l) | int(r)); }
+int unrelated() { return 42; }
+} }
+";
+    let op = "legacy::json::operator!=";
+    let or = "legacy::json::operator|";
+    let got = run(
+        "wp346_operator_class_stays",
+        &[("t.cpp", src)],
+        &[("t.cpp", &[])],
+        "stay legacy::json::Object\nstay legacy::json::Bits",
+    );
+    assert_eq!(got.reasons(op), [StayReason::S4Adl], "{}", got.summary());
+    assert_eq!(got.reasons(or), [StayReason::S4Adl], "{}", got.summary());
+    assert!(!got.stays("legacy::json::unrelated()"), "{}", got.summary());
+    let got =
+        run("wp346_operator_stays", &[("t.cpp", src)], &[("t.cpp", &[])], &format!("stay {op}"));
+    assert_eq!(got.reasons("legacy::json::Object"), [StayReason::S4Adl], "{}", got.summary());
+    assert!(!got.stays("legacy::json::Bits"), "{}", got.summary());
+    let got = run("wp346_operator_all_movers", &[("t.cpp", src)], &[("t.cpp", &[])], "");
+    for name in [op, or, "legacy::json::Object", "legacy::json::Bits"] {
+        assert!(!got.stays(name), "{name}: {}", got.summary());
+    }
+}
+
+/// WP-346: only the classes of the operator's own namespace bring it. A
+/// stream class in the enclosing namespace does not hold the operator; the
+/// value class does. A friend declaration in the class already ties a
+/// friend-first operator, and a hidden friend is the class's own text.
+#[test]
+fn wp346_operator_is_held_by_the_bringers_of_its_own_namespace() {
+    let src = "namespace legacy {
+struct Stream { int n; };
+namespace json {
+struct Value { int v; };
+inline $(legacy::Stream) &operator<<($(legacy::Stream) &s, const Value &v) { s.n += v.v; return s; }
+struct Array { int n; friend bool operator==(const Array &l, const Array &r) { return l.n == r.n; } };
+int unrelated() { return 42; }
+} }
+";
+    let op = "legacy::json::operator<<";
+    let got =
+        run("wp346_operator_stream", &[("t.cpp", src)], &[("t.cpp", &[])], "stay legacy::Stream");
+    assert!(!got.stays(op), "{}", got.summary());
+    let got = run(
+        "wp346_operator_value",
+        &[("t.cpp", src)],
+        &[("t.cpp", &[])],
+        "stay legacy::json::Value",
+    );
+    assert_eq!(got.reasons(op), [StayReason::S4Adl], "{}", got.summary());
+    assert!(!got.stays("legacy::Stream"), "{}", got.summary());
+    assert!(!got.stays("legacy::json::Array"), "{}", got.summary());
+}
+
+/// WP-346 known limit: Kiln's associated set of a dependent parameter type is
+/// empty (`spec/ast.md` §29.2 answers concrete types), and what every
+/// specialisation of `Box<T>` would associate is not a Kiln record. The
+/// operator template gets no row and moves away from its staying class
+/// template. A concrete parameter of the operator's namespace still holds it.
+#[test]
+fn wp346_known_limit_operator_template_of_a_class_template_is_not_held() {
+    let src = "namespace legacy {
+template<class T> struct Box { T v; };
+template<class T> bool operator!=(const $(legacy::Box)<T> &l, const $(legacy::Box)<T> &r) {
+    return l.v != r.v;
+}
+struct Tag {};
+template<class T> bool operator==(const $(legacy::Box)<T> &l, Tag) { return true; }
+int unrelated() { return 42; }
+}
+";
+    let got = run(
+        "wp346_operator_template",
+        &[("t.cpp", src)],
+        &[("t.cpp", &[])],
+        "stay legacy::Box\nstay legacy::Tag",
+    );
+    assert!(!got.stays("legacy::operator!="), "{}", got.summary());
+    assert_eq!(got.reasons("legacy::operator=="), [StayReason::S4Adl], "{}", got.summary());
+}
+
 fn wp319_assert_directive_visibility_refused(done: &Done, source: &str) {
     let lo = source.find("using namespace ").unwrap();
     let e = engine(done);
