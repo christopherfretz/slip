@@ -292,16 +292,23 @@ fn delegated_accounts(ast: &Ast) -> [Option<u16>; 3] {
     accounts
 }
 
-/// Kiln WP-4497 and WP-4767. Both local accounts are zero, but the Alias
-/// delegates to a member template's default argument whose account still
-/// names one unbound lookup: the unqualified `In` of `In::k` in
+/// Kiln WP-4825 records the enclosing class specialization's `UsingShadow`
+/// on the qualifier row of the unqualified `In` of `In::k` in
 /// `O<Base>::N<OtherE>`, a type found through the enclosing class's
-/// dependent `using typename T::In;`. Kiln WP-4773 routes the value form
-/// (`using T::V;`, now `match_reads_a_default_account_completed_through_an_enclosing_using`),
-/// not the type form: Kiln keys a miss at `In` to the default (frame
-/// `instantiation`), so the match fails closed through it.
+/// dependent `using typename T::In;`, and routes the replayed default
+/// argument through it: the shape
+/// `match_refuses_a_default_account_reached_through_an_alias` used before
+/// WP-360 is decided (accounts 0, 0, 1 before WP-4825; 0, 0, 0 now; no
+/// cause). `In` names `Base::In` (`k` is 6), not `OtherE::In`: the
+/// unqualified lookup does not search `N`'s dependent base. The variant
+/// (the type named `X`) binds `X` to `n::S::X` through
+/// `using typename T::X;`; the wrong image (`n::S::X` renamed, so `X`
+/// finds `Base::X`) is rejected by the
+/// default argument's own unit, and the relocation of `n` verifies. The
+/// fail-closed path for an account reached through the alias stays pinned
+/// by `fail_closed_missing_account_reached_through_alias`.
 #[test]
-fn match_refuses_a_default_account_reached_through_an_alias() {
+fn match_reads_a_default_account_completed_through_an_enclosing_using_typename() {
     let source = "struct Base { struct In { static constexpr int k = 6; }; };\n\
         struct OtherE { struct In { static constexpr int k = 9; }; };\n\
         template<class T> struct O : T {\n\
@@ -316,32 +323,53 @@ fn match_refuses_a_default_account_reached_through_an_alias() {
         template<class T> struct P<T, A1<T>> { static constexpr int v = 1; };\n\
         static_assert(P<OtherE>::v == 1);\n";
     let (out, table) = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
-        assert_eq!(delegated_accounts(ast), [Some(0), Some(0), Some(1)]);
+        assert_eq!(delegated_accounts(ast), [Some(0), Some(0), Some(0)]);
     });
     assert_eq!(table.keys, [0, 1, 0, 1, 1]);
-    let names = unit_names(&out);
-    let [unit] = names.as_slice() else { panic!("expected the partial match unit: {names:?}") };
-    let causes = substitution_causes(&out);
-    assert!(
-        causes.contains(&((*unit).to_owned(), Cause::Unaccounted("substitution/unaccounted"))),
-        "the match must fail closed through its delegated default: {causes:?}"
+    assert_eq!(substitution_causes(&out), [], "the match is decided");
+    assert_eq!(counter(&out, "digest.substitution.unaccounted"), 0);
+
+    let source = "struct Base { struct X { static constexpr int k = 6; }; };\n\
+        namespace n { struct S : Base {\n\
+        #ifndef B\n\
+        struct X { static constexpr int k = 7; };\n\
+        #else\n\
+        struct h { static constexpr int k = 7; };\n\
+        #endif\n\
+        }; }\n\
+        struct OtherE { struct X { static constexpr int k = 9; }; };\n\
+        template<class T> struct O : T {\n\
+        using typename T::X;\n\
+        template<class Y> struct N : Y {\n\
+        template<class U, int M = X::k + (int)sizeof(U)> struct I { using type = void; };\n\
+        };\n\
+        };\n\
+        struct Z {};\n\
+        template<class T> using A1 = typename O<n::S>::template N<T>::template I<Z>::type;\n\
+        template<class T, class = void> struct P { static constexpr int v = 0; };\n\
+        template<class T> struct P<T, A1<T>> { static constexpr int v = 1; };\n\
+        static_assert(P<OtherE>::v == 1);\n";
+    let pre = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
+        assert_eq!(delegated_accounts(ast), [Some(0), Some(0), Some(0)]);
+    });
+    let wrong = proof_image(source, "B", &proof_rename_rule());
+    let control = proof_image(source, "n=m", &relocate_rule());
+    assert_substitution_proof(
+        "match_reads_a_default_account_completed_through_an_enclosing_using_typename",
+        [&pre, &wrong, &control],
+        [0, 1, 0, 1, 1],
+        (0, 5),
+        &[Slots, Rows],
+        &[
+            "A1::<operands>",
+            "O<n::S>::<using S::X>::<operands>",
+            "O<n::S>::N<OtherE>::I",
+            "O<n::S>::N<OtherE>::<operands>",
+            "O<n::S>::N<OtherE>::<definition>::<operands>",
+            "bindings in default argument 2 of O<n::S>::N<OtherE>::I for <Z>",
+            "bindings in alias A1<OtherE>",
+        ],
     );
-    assert_eq!(causes.len(), 3, "{causes:?}");
-    for prefix in ["bindings in alias A1<", "bindings in default argument 2 of "] {
-        assert_eq!(
-            causes
-                .iter()
-                .filter(|(name, cause)| {
-                    name.starts_with(prefix)
-                        && *cause == Cause::Unaccounted("substitution/unaccounted")
-                })
-                .count(),
-            1,
-            "{prefix}: {causes:?}"
-        );
-    }
-    assert_eq!(counter(&out, "digest.substitution.unaccounted"), 3);
-    assert_eq!(counter(&out, "digest.substitution.unaccounted.none"), 0);
 }
 
 /// Kiln WP-4773 keeps the enclosing class whose dependent `using T::V;`
