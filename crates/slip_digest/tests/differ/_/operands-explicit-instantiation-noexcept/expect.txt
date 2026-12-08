@@ -3,4 +3,6 @@ exact derived
 removed lib::make(lib::X)
 derived-changed <order>::<operands>
 derived-changed G6<int>::<operands>
+# Kiln WP-4738: the `extern template` directive of g3<long> is a declaration of it, whose `noexcept` its operand unit reads.
+derived-changed g3<long>(long)::<operands>
 derived-added make<lib::X>(lib::X)
