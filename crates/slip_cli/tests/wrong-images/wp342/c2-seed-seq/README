@@ -1,0 +1,12 @@
+CONTROL, the shape of LLVM's lib/Support/ExponentialBackoff.cpp: the rule's move, done right,
+over code that builds a std::mt19937 from a std::seed_seq, so libstdc++'s seed-sequence
+constructor and its `_If_seed_seq` alias are substituted. The observer must be
+verified_by_outcome: its only findings are waivable substitution units in libstdc++.
+Before Kiln WP-4824 (Slip's pin before WP-352, Kiln 4838a5cc0) the arguments of the
+`_If_seed_seq` aliases of std::mt19937 and of std::linear_congruential_engine<unsigned int,
+40014, 0, 2147483563> were read through their canonical profile (`spelling/arg`): two
+derived_indeterminate alias groups, equal on both sides, that the tier does not waive, so
+the observer was not in the tier (tier 0). WP-4824 reads them as written and they are gone.
+Unlike the other probes here, this one parses the library (<random>): the alias is the
+library's own.
+clang++-19 -std=c++17: both images compile; exit code 1 both.
