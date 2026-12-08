@@ -187,3 +187,22 @@ int unrelated() { return 42; }
     assert!(got.stays("legacy::json::operator=="), "{}", got.summary());
     assert!(!got.stays("legacy::json::unrelated()"), "{}", got.summary());
 }
+
+/// The PR's own `wp346_requalifiable_directive_call_is_not_held` source, with its
+/// engine image checked: the plan moves `distribute` out of `legacy::impl`, which
+/// empties that namespace, while the staying template's block-scope
+/// `using namespace impl;` still names it.
+#[test]
+fn zz_r346_requalifiable_pr_case_image_compiles() {
+    let src = "namespace legacy {
+namespace impl { constexpr int distribute(int n) { return n + 1; } }
+template<class T> struct Map {
+    static constexpr int grow() { using namespace impl; return (distribute)(T::size); }
+};
+int unrelated() { return 42; }
+}
+";
+    let got =
+        converge("zz_r346_requal_pr", &[("t.cpp", src)], &[("t.cpp", &[])], "stay legacy::Map");
+    assert_sound(&got);
+}
