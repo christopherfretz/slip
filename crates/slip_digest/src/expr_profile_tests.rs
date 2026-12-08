@@ -916,6 +916,7 @@ const SAMPLES: &[(&str, &str)] = &[
         "UnresolvedLookupExpr-ttp",
         "template<template<class> auto V, class T> auto f(T t) -> decltype(t + V<T>);",
     ),
+    ("UnresolvedLookupExpr-bound", "template<class T> auto f(T t) -> decltype(t + ::vt<T>);"),
     ("DependentScopeDeclRefExpr", "template<class T> auto f(T t) -> decltype(T::value + t);"),
     ("CXXDependentScopeMemberExpr", "template<class T> auto f(T *t) -> decltype(t->m);"),
     ("SizeOfPackExpr", "template<class... T> auto f(T... t) -> decltype(sizeof...(t));"),
@@ -1073,6 +1074,36 @@ fn return_profile_bytes(walk: &mut Walk<'_>, func: DeclId) -> Option<String> {
         Some(c) => format!("{hex} {c:?}"),
         None => hex,
     })
+}
+
+/// WP-344: a variable template-id with dependent arguments is written as
+/// the template Kiln's lookup at the definition found, whatever qualifier
+/// reached it; another template, and a function template-id (an overload
+/// set Kiln binds to nothing), keep their bytes apart.
+#[test]
+fn wp344_a_bound_variable_template_is_its_template_whatever_its_qualifier() {
+    const NS: &str = "namespace n { template<class T> constexpr int v = 0; \
+                      template<class T> constexpr int w = 0; template<class T> int g(T); }\n";
+    let bytes = |body: &str| {
+        let (b, _) = sample_bytes(&format!("{NS}{body}")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(b.len(), 1, "{body}: {b:?}");
+        assert!(!b[0].contains(' '), "{body}: a cause: {}", b[0]);
+        b[0].clone()
+    };
+    let qualified = bytes("template<class T> auto f(T t) -> decltype(t + n::v<T>);");
+    let global = bytes("template<class T> auto f(T t) -> decltype(t + ::n::v<T>);");
+    let directive =
+        bytes("using namespace n;\ntemplate<class T> auto f(T t) -> decltype(t + v<T>);");
+    let declaration = bytes("using n::v;\ntemplate<class T> auto f(T t) -> decltype(t + v<T>);");
+    assert_eq!(qualified, global);
+    assert_eq!(qualified, directive);
+    assert_eq!(qualified, declaration);
+    let other = bytes("template<class T> auto f(T t) -> decltype(t + n::w<T>);");
+    assert_ne!(qualified, other, "another template is another argument");
+    let call = bytes("template<class T> auto f(T t) -> decltype(n::g<T>(t));");
+    let unqualified_call =
+        bytes("using namespace n;\ntemplate<class T> auto f(T t) -> decltype(g<T>(t));");
+    assert_ne!(call, unqualified_call, "a function template-id is bound to nothing");
 }
 
 /// The rows of the two tables of `spec/digest-kinds.md` §4.4: (table,

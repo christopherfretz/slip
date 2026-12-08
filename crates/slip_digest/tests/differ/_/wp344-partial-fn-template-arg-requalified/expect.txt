@@ -1,0 +1,7 @@
+# WP-344 known limit: Kiln records no entity for a dependent function
+# template-id (an overload set, `DEPENDENT`); the key keeps the qualifier.
+# The record needed: the entity of the name's written-reference entry.
+removed N::S<type-parameter-0-0, decltype(g<T>(T()))>
+removed N::S<type-parameter-0-0, decltype(g<T>(T()))>::U
+added N::S<type-parameter-0-0, decltype(::N::g<T>(T()))>
+added N::S<type-parameter-0-0, decltype(::N::g<T>(T()))>::U
