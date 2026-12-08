@@ -492,3 +492,26 @@ fn wp361_retargeted_directive_is_not_kept_by_its_own_observer() {
     );
     wp343_verified("retarget", &report, &patch);
 }
+
+/// Boundary: a kept follower whose target is spelled by a macro has no site to
+/// write it from the root at, so its walk demotes the pair as before and verify
+/// reports the first directive's nomination; the image compiles.
+#[test]
+fn wp361_kept_follower_spelled_by_a_macro_demotes_the_pair() {
+    let (patch, report) = wp343_run(
+        "macro-follower",
+        &[
+            ("dep/keep.h", DEP),
+            ("own.h", OWN_YAML),
+            (
+                "a.cpp",
+                "#include \"own.h\"\n#define YAML_NS yaml\nusing namespace legacy;\n\
+                 using namespace YAML_NS;\nnamespace legacy { int owned_fn() { return 1; } }\n\
+                 int user() { return owned_fn() + dep_anchor() + stays_yaml(); }\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    assert!(!patch.contains("using namespace ::"), "{patch}");
+    assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{patch}");
+}

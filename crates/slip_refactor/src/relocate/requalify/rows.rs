@@ -1615,7 +1615,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
         // A namespace-scope directive's target is written only when U1 keeps it,
         // its name was walked through an after-image directive (`applied`),
-        // and that walk wrote it from the root (WP-361, `kept_rooted`). Any other
+        // and that walk wrote it from the root (WP-361, `kept_rooted`: the only
+        // maker of a namespace-scope directive's `respell`). Any other
         // is not walked here: `denotes` leaves its route's declarations to the
         // first name that walks through the directive.
         let block = self.block_directive(d);
@@ -1628,9 +1629,6 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let _ = self.denotes(d, cx);
         cx.through.truncate(through);
         cx.route_decls.truncate(route);
-        if !block && !cx.kept_rooted.contains_key(&d) {
-            return None;
-        }
         Some(match *cx.respell.get(&d)? {
             Ok((side, view)) => Outcome {
                 proposal: Proposal::Spell { side, view },
