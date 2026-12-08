@@ -1460,14 +1460,21 @@ fn fail_closed_unaccounted() {
 /// Kiln WP-4497. Replay a recorded `PartialMatch` → Alias → `DefaultArg` chain
 /// whose two local accounts were zero. The leaf's missing account still
 /// refuses the match, with `substitution/no-account` on each unit that
-/// reaches it (WP-341). A numeric zero on that same leaf passes the account
-/// check. The edited table reproduces the older account state.
+/// reaches it (WP-341). An unaccounted lookup on that leaf refuses it with
+/// `substitution/unaccounted` on each: the real shape that pinned this,
+/// `In::k` through `using typename T::In;`, is decided since Kiln WP-4825
+/// (WP-360). A numeric zero on that same leaf passes the account check. The
+/// edited table reproduces the older account states.
 #[test]
 fn fail_closed_missing_account_reached_through_alias() {
     use slip_kiln::kiln::ast::RawId;
     use slip_kiln::kiln::ast::decl::DeclKind;
 
-    for (leaf_account, refuses) in [(SUBST_NO_ACCOUNT, true), (0, false)] {
+    for (leaf_account, cause) in [
+        (SUBST_NO_ACCOUNT, Some("substitution/no-account")),
+        (1, Some("substitution/unaccounted")),
+        (0, None),
+    ] {
         let out = digest_after_edit(V3_FAIL_CLOSED_BODY, &|a, _| {
             let (id, key) = a.written_refs.subst_keys().next().expect("the real partial match");
             let key = *key;
@@ -1543,16 +1550,17 @@ fn fail_closed_missing_account_reached_through_alias() {
             );
         });
         let causes = substitution_causes(&out);
-        let expected_count = if refuses { 3 } else { 0 };
+        let expected_count = if cause.is_some() { 3 } else { 0 };
         assert_eq!(causes.len(), expected_count, "{leaf_account}: {causes:?}");
         for name in [
             "bindings in alias void_t<n::S, void>",
             "bindings in default argument 1 of PS<type-parameter-0-0, void> for <n::S, void>",
             "bindings in the match of Base::Z for <n::S, void>",
         ] {
+            let expected = cause.map(|cause| (name.to_owned(), Cause::Unaccounted(cause)));
             assert_eq!(
-                causes.contains(&(name.to_owned(), Cause::Unaccounted("substitution/no-account"))),
-                refuses,
+                causes.iter().find(|(unit, _)| unit == name).cloned(),
+                expected,
                 "{name}: {causes:?}"
             );
         }

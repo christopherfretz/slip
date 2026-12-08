@@ -33,9 +33,6 @@ fn changed(n: &str) -> Expect {
 fn added(n: &str) -> Expect {
     Expect::Added(n.to_owned())
 }
-fn removed(n: &str) -> Expect {
-    Expect::Removed(n.to_owned())
-}
 fn d_added(n: &str) -> Expect {
     Expect::DerivedAdded(n.to_owned())
 }
@@ -247,16 +244,18 @@ fn wp313_prospective_destructor_satisfaction_compares_both_sides() {
     }
 }
 
-/// Kiln WP-4785: `P<T*>::n` is reached through the dependent base `T`, so
-/// `f(P<T*>::n)` defers lookup to instantiation and `::f(P<T*>::n)` does
-/// not; the requires-clause now differs in the template's key (removed and
-/// added, with the specialization and the class pattern that lists it).
-/// Each side still refuses its own unaccounted satisfaction, and the runner
-/// still names each side's refusal.
+/// The unqualified `n` binds `Base::n` when the template is defined, so
+/// `f(n)` and `::f(n)` bind the same `::f` and no unit differs. Kiln has no
+/// row for that definition-time binding in the constraint, so each side
+/// refuses its own unaccounted satisfaction and the runner names each
+/// side's refusal. Until Kiln WP-4801 the fixture was
+/// `CallExpr.bits-dependent-callee-lookup` (`P<T*>::n`), whose satisfaction
+/// is now accounted (WP-360,
+/// `wp360_dependent_member_argument_satisfaction_is_accounted`).
 #[test]
 fn wp313_runner_refuses_unaccounted_satisfaction_on_each_side() {
-    let dir =
-        common::manifest().join("tests/differ/ExprNode/CallExpr.bits-dependent-callee-lookup");
+    let dir = common::manifest()
+        .join("tests/indeterminate/_/satisfaction-definition-time-member-binding");
     let a = common::digest_side(&dir, Side::A).unwrap();
     let b = common::digest_side(&dir, Side::B).unwrap();
     for side in [&a, &b] {
@@ -266,41 +265,53 @@ fn wp313_runner_refuses_unaccounted_satisfaction_on_each_side() {
         }
     }
     let template = |callee: &str| {
-        format!(
-            "template <class> int P<type-parameter-0-0 *>::call() requires ({callee}(P<T *>::n) > 0)"
-        )
+        format!("template <class> int P<type-parameter-0-0 *>::call() requires ({callee}(n) > 0)")
     };
-    let declared = [
-        removed(&template("f")),
-        added(&template("::f")),
-        changed("P<type-parameter-0-0 *>"),
-        removed("P<Empty *>::call<int>()"),
-        added("P<Empty *>::call<int>()"),
-    ];
     let [cause_a, cause_b] = ["f", "::f"].map(|callee| {
-        format!("bindings in the satisfaction of template <class> int P<Empty *>::call() requires ({callee}(P<T *>::n) > 0)<int> (unaccounted substitution/unaccounted)")
+        format!("bindings in the satisfaction of template <class> int P<Empty *>::call() requires ({callee}(n) > 0)<int> (unaccounted substitution/unaccounted)")
     });
     let gap_a = Expect::IndeterminateA(cause_a.clone());
     let gap_b = Expect::IndeterminateB(cause_b.clone());
     assert_eq!(
-        err(judge_differ(&set(&declared), false, &a, &b)),
+        err(judge_differ(&set(&[]), false, &a, &b)),
         format!("side A: indeterminate {cause_a}\nside B: indeterminate {cause_b}")
     );
     for (gap, other_side, cause) in [(gap_a.clone(), "B", cause_b), (gap_b.clone(), "A", cause_a)] {
-        let mut lines = set(&declared);
+        let mut lines = set(&[]);
         lines.insert(gap);
         assert_eq!(
             err(judge_differ(&lines, false, &a, &b)),
             format!("side {other_side}: indeterminate {cause}")
         );
     }
-    let mut lines = set(&declared);
+    let mut lines = set(&[]);
     lines.extend([gap_a, gap_b]);
     judge_differ(&lines, false, &a, &b).unwrap();
-    // The pre-pin expectation, one `changed` line under an unchanged key,
-    // no longer holds.
+    // Both sides bind `::f`: the template's key does not change.
     let e = err(judge_differ(&set(&[changed(&template("f"))]), false, &a, &b));
     assert!(e.contains(&format!("expected but not seen: [Changed(\"{}\")]", template("f"))), "{e}");
+}
+
+/// Kiln WP-4801 defers `P<T*>::n`, an inherited member named through the
+/// current instantiation of a class with a dependent base, to instantiation
+/// (`[temp.dep.type]/6`), so the requires-clause's binding has a row: each
+/// side's satisfaction is accounted (it was unaccounted at Kiln 95543c832,
+/// just before WP-4801). clang agrees that the name is looked up at
+/// instantiation: with a `T` that also declares `n`, the constraint is
+/// ill-formed.
+#[test]
+fn wp360_dependent_member_argument_satisfaction_is_accounted() {
+    let dir =
+        common::manifest().join("tests/differ/ExprNode/CallExpr.bits-dependent-callee-lookup");
+    for side in [Side::A, Side::B] {
+        let side = common::digest_side(&dir, side).unwrap();
+        let count = |name: &str| {
+            side.output.counters.iter().find(|counter| counter.name == name).map(|c| c.value)
+        };
+        assert_eq!(count("digest.substitution.units.satisfaction"), Some(1));
+        assert_eq!(count("digest.substitution.unaccounted"), None);
+        assert!(side.output.causes.is_empty(), "{:?}", side.output.causes);
+    }
 }
 
 // --- demand ----------------------------------------------------------------
