@@ -1383,9 +1383,10 @@ fn key_facts(output: &Output) -> Vec<outcome::KeyFacts> {
         .collect()
 }
 
-/// Step 5 of `spec/verify.md` §4 (WP-342): whether the observer is
-/// `verified-by-outcome`, over every finding of the comparison; `None`
-/// when there is no finding (the observer is `verified`).
+/// Step 5 of `spec/verify.md` §4 (WP-342, WP-350): whether the observer
+/// is `verified-by-outcome`, over every finding of the comparison and its
+/// step 2r pairs; `None` when there is no finding (the observer is
+/// `verified`).
 fn tier(
     findings: &[slip_model::verdict::Finding],
     g: &[(GroupClass, Vec<u8>)],
@@ -1401,10 +1402,11 @@ fn tier(
     };
     let pre_g: Vec<&Group> = pre.digests.groups.iter().filter(in_g).collect();
     let post_g: Vec<&Group> = post.digests.groups.iter().filter(in_g).collect();
+    let relaxed = post.relaxed.len();
     let pre = outcome::Image { keys: &pre.keys, groups: &pre_g, counters: pre_counters };
     let post =
         outcome::Image { keys: &post.outcome_keys, groups: &post_g, counters: &post.counters };
-    Some(outcome::by_outcome(findings, &pre, &post))
+    Some(outcome::by_outcome(findings, &pre, &post, relaxed))
 }
 
 /// Section 44 of the walk's dropped skipped-group finding (`spec/model.md`

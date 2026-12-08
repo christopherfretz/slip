@@ -523,10 +523,13 @@ pub struct OutcomeKey {
     pub kinds: Vec<slip_model::keys::KeyKind>,
     /// For a key with a substitution unit (key kind 34), Kiln's key kind
     /// of its first (`partial_match`, `satisfaction`, `default_arg`,
-    /// `alias`, `deduction`, `nttp_type`), or `sentinel`; empty otherwise.
+    /// `alias`, `deduction`, `nttp_type`), or `sentinel`; else, for a key
+    /// with an operand unit (key kind 35, WP-350), `operands`; empty
+    /// otherwise.
     pub subst_kind: &'static str,
     /// For a key with a substitution unit, the template substituted into,
-    /// as a person would write it (a sentinel's cause and subject); empty
+    /// as a person would write it (a sentinel's cause and subject); for
+    /// an operand unit's key, the entity whose operands it holds; empty
     /// otherwise.
     pub template: String,
 }

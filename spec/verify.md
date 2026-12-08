@@ -28,10 +28,12 @@ mapping and the same digest. It is checked per observer. A run is verified
 when every observer is (§7). What per-observer verification cannot show is
 §8.
 
-A second, weaker claim sits beside it (WP-342; §4 step 5): an observer
-that is not `verified` is **`verified-by-outcome`** when its only findings
-are substitution units (key kind 34) that Kiln declares it did not record
-in full, present in both images with equal recorded evidence. It claims
+A second, weaker claim sits beside it (WP-342, WP-350; §4 step 5): an
+observer that is not `verified` is **`verified-by-outcome`** when its only
+findings are substitution units (key kind 34) that Kiln declares it did
+not record in full, or operand units (key kind 35) whose only gap is a
+specialisation row Kiln declares it missed inside a discarded
+substitution, present in both images with equal recorded evidence. It claims
 behaviour: every unit code generation reads compares equal, and no emitted
 entity is on one side only. It does not claim the names inside the
 substitutions Kiln did not record (§8). The two claims are counted apart
@@ -2119,8 +2121,8 @@ programs and is not the same.
 
 The observer is **verified** when there is no finding.
 
-5. **Verified by outcome** (WP-342; design note `verified-by-outcome`,
-   stage 1). After steps 1 to 4 and 2r, over **all** the findings (not a
+5. **Verified by outcome** (WP-342, WP-350; design note
+   `verified-by-outcome`, stages 1 and 2). After steps 1 to 4 and 2r, over **all** the findings (not a
    verdict's first `limit`), an observer with at least one finding is
    `verified-by-outcome` when R1 to R5 all hold. The verdict stays
    `mismatch`, the observer's state and the run's verdict do not change
@@ -2131,13 +2133,25 @@ The observer is **verified** when there is no finding.
      key; no other kind (so none of the emitted rule's `derived_only_pre`
      and `derived_only_post`).
    - **R2. Kind.** In each image whose walk has the key indeterminate, every
-     unit of the key is of key kind 34 (`substitution`). Operand units
-     (kind 35), instantiations, `<order>` and every declared unit must be
-     determinate and equal.
+     unit of the key is of key kind 34 (`substitution`), or (stage 2,
+     WP-350) every unit of the key is of key kind 35 (an operand unit) and
+     one of its causes is `unaccounted kiln/spec-row-miss`: Kiln framed
+     every miss the unit owes as a discarded or failed substitution with
+     no key made (`digest.md` §2.4, coverage item 2). Any other frame, or
+     a frame Kiln adds later, is `unsupported kiln/spec-row-miss` and
+     keeps the unit out here. Stage 2 also needs that step 2r accepted no
+     pair in the observer: step 2r reads rows a miss may lack, and which
+     pattern a miss belongs to is not compared, so no miss is waived
+     beside an accepted pair (stricter than the design note's "no pair
+     whose pattern's template is the miss's specialisation"). Other
+     operand units, instantiations, `<order>` (whatever the class of its
+     miss) and every declared unit must be determinate and equal.
    - **R3. Causes.** In each image, **every** cause of the key (the
      every-cause record of `digest.md` §2.5, WP-341) is in W1, the causes
      Kiln declares it did not record: `unaccounted substitution/unaccounted`,
-     `/diverged`, `/delegation-unlinked`, `/unkeyed` and `/row-miss`. Never
+     `/diverged`, `/delegation-unlinked`, `/unkeyed` and `/row-miss`; on an
+     operand unit that R2 admits, it is `unaccounted kiln/spec-row-miss`
+     only, so any other cause beside the miss fails here. Never
      waived: a reader failure (any cause of another class or word,
      `error`, `collision`, `unsupported …`, `pending …`), a key with no
      account (`substitution/no-account`), an outcome the kind does not
@@ -2162,12 +2176,10 @@ The observer is **verified** when there is no finding.
    `(cause, kind)` how many keys carry the cause (the cause without its
    class word; the kind is Kiln's key kind word, or `sentinel`), and the
    16 templates with the most waived keys (keys descending, then name) and
-   how many more there were. It is deterministic: it depends on the
-   findings, the walks and the groups only.
-
-   **Stage 2** (a frame class on Kiln's `SpecMiss`) is not done: until Kiln
-   records it, a key that `kiln/spec-row-miss` leaves indeterminate keeps
-   the observer out, through R2 on the operand unit or R3 on the key (§8).
+   how many more there were; an operand unit counts under kind
+   `operands` and, as its template, the entity whose operands it holds.
+   It is deterministic: it depends on the findings, the walks, the groups
+   and the number of step 2r pairs only.
 
 **Step 2r — relaxed pairs** (WP-187, WP-189). After step 1a (when present) and before
 emitting a `changed` (step 2, not step 4) or `derived_changed` (step 3) finding
@@ -4066,12 +4078,15 @@ empty message.
   substitution units are a log of this observer's substitutions, not a
   model of the template. A cause hidden inside a hashed value (a type, a
   key, a discriminator, a memoised part) is recorded as its first cause
-  only (WP-341's limit), so R3 reads what the walk records. **Stage 2** is
-  not done: Kiln's `kiln/spec-row-miss` cannot yet be told apart by frame
-  (a discarded attempt, a repeat, a key-less frame, or a real
-  instantiation), so every observer with one stays out of the tier
-  (`crates/slip_verify/tests/outcome.rs`,
-  `s8_known_limit_spec_row_miss_keeps_the_observer_out_until_stage_2`).
+  only (WP-341's limit), so R3 reads what the walk records. Stage 2
+  (WP-350) waives Kiln's spec-row miss only where Kiln frames it as a
+  discarded substitution with no key: such a frame forms no
+  specialisation, and its only product is its outcome, which a program
+  unit records (design note §4.5 (a)); the names it looked up are not
+  claimed. A miss
+  in a real instantiation, a key-less frame, a repeat of a committed key
+  or an unknown frame, and any miss `<order>` owes, keeps the observer out
+  (`crates/slip_verify/tests/outcome.rs`, the `s4_step5_stage2_` tests).
 - **Only analysed observers.** A configuration that is not in a database,
   a branch of `#if` no observer takes, and a template nothing instantiates
   are not verified. The coverage report says which

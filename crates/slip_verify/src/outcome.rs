@@ -1,5 +1,6 @@
 //! The `verified-by-outcome` tier (`spec/verify.md` §4 step 5; work
-//! package WP-342; design note `verified-by-outcome`, stage 1).
+//! packages WP-342 and WP-350; design note `verified-by-outcome`, stages
+//! 1 and 2).
 //!
 //! An observer whose comparison has findings is `verified-by-outcome`
 //! when every finding is waived by rules R1 to R5. The tier is a second
@@ -12,9 +13,9 @@
 //!
 //! [`by_outcome`] is pure: it reads the comparison's findings, what each
 //! image's walk says of its indeterminate keys ([`KeyFacts`]), the unit
-//! lists of the groups the comparison opened and the two shards'
-//! counters, and fails closed: anything it cannot read with certainty
-//! leaves the observer where §4 put it.
+//! lists of the groups the comparison opened, the two shards' counters
+//! and how many pairs step 2r accepted, and fails closed: anything it
+//! cannot read with certainty leaves the observer where §4 put it.
 
 use std::collections::BTreeMap;
 
@@ -34,6 +35,18 @@ pub const WAIVABLE: [&str; 5] = [
     "unaccounted substitution/unkeyed",
     "unaccounted substitution/row-miss",
 ];
+
+/// The waivable cause of an operand unit (key kind 35; stage 2, WP-350):
+/// Kiln's spec-row miss in the class the walk gives it only when Kiln's
+/// frame of every miss the unit owes is a discarded substitution with no
+/// key made (`slip_digest` `operands::discarded`). The class word is the
+/// frame's answer: the gate class (`unsupported kiln/spec-row-miss`, a
+/// real instantiation, `Unknown`, a key-less frame or a repeat) is never
+/// waived.
+pub const WAIVABLE_OPERANDS: [&str; 1] = ["unaccounted kiln/spec-row-miss"];
+
+/// The key kind word [`KeyFacts::subst_kind`] gives an operand unit's key.
+pub const OPERANDS: &str = "operands";
 
 /// The causes a substitution sentinel stands for (R5): its table is not
 /// whole, or its keys are off. `unkeyed` is the one sentinel R3 waives.
@@ -60,9 +73,11 @@ pub struct KeyFacts {
     pub kinds: Vec<KeyKind>,
     /// Every cause of the key, as the walk prints them, first cause first.
     pub causes: Vec<String>,
-    /// For a substitution: Kiln's key kind word, or `sentinel`; else empty.
+    /// For a substitution: Kiln's key kind word, or `sentinel`; for an
+    /// operand unit's key, [`OPERANDS`]; else empty.
     pub subst_kind: String,
-    /// For a substitution: the template substituted into; else empty.
+    /// For a substitution: the template substituted into; for an operand
+    /// unit's key, its entity; else empty.
     pub template: String,
 }
 
@@ -91,8 +106,14 @@ pub enum Refused {
     Finding(FindingKind),
     /// R1: a finding without a key.
     NoKey,
-    /// R2: a waived key with a unit of another kind than `substitution`.
+    /// R2: a waived key with a unit of another kind than `substitution`,
+    /// and not an operand unit with a waivable spec-row miss.
     Kind { key: Digest },
+    /// R2 (stage 2): an operand unit's spec-row miss in an observer with
+    /// a pair step 2r accepted. Step 2r reads rows a miss may lack, and
+    /// which pattern a miss belongs to is not compared, so none is waived
+    /// beside one.
+    Relaxed { key: Digest },
     /// R3: a cause of a waived key that is not in W1.
     Cause { key: Digest, post: bool, cause: String },
     /// R4: a waived key whose units differ between the images.
@@ -112,7 +133,7 @@ impl Refused {
             Refused::NoFinding | Refused::Inconsistent { .. } => "inputs",
             Refused::Precondition { .. } | Refused::NotWhole { .. } => "r5",
             Refused::Finding(_) | Refused::NoKey => "r1",
-            Refused::Kind { .. } => "r2",
+            Refused::Kind { .. } | Refused::Relaxed { .. } => "r2",
             Refused::Cause { .. } => "r3",
             Refused::Units { .. } => "r4",
         }
@@ -131,6 +152,9 @@ impl std::fmt::Display for Refused {
             Refused::Finding(kind) => write!(f, "R1: a finding of kind {kind:?}"),
             Refused::NoKey => f.write_str("R1: a finding without a key"),
             Refused::Kind { key } => write!(f, "R2: key {key} is not only a substitution"),
+            Refused::Relaxed { key } => {
+                write!(f, "R2: key {key} is an operand unit's miss beside a relaxed pair")
+            }
             Refused::Cause { key, post, cause } => {
                 write!(f, "R3: key {key} has {cause} in the {} image", side(*post))
             }
@@ -141,8 +165,9 @@ impl std::fmt::Display for Refused {
 }
 
 /// `spec/verify.md` §4 step 5: whether an observer whose comparison
-/// found `findings` (all of them, not a verdict's first `limit`) is
-/// `verified-by-outcome`, and if so the census of what was waived.
+/// found `findings` (all of them, not a verdict's first `limit`) and
+/// accepted `relaxed` pairs in step 2r is `verified-by-outcome`, and if
+/// so the census of what was waived.
 ///
 /// # Errors
 ///
@@ -151,6 +176,7 @@ pub fn by_outcome(
     findings: &[Finding],
     pre: &Image<'_>,
     post: &Image<'_>,
+    relaxed: usize,
 ) -> Result<ByOutcome, Refused> {
     if findings.is_empty() {
         return Err(Refused::NoFinding);
@@ -200,16 +226,24 @@ pub fn by_outcome(
         if p.is_none() && q.is_none() {
             return Err(Refused::Inconsistent { key: *key });
         }
-        // R2: kind 34 alone, in each image that has the key indeterminate.
+        // R2: kind 34 alone, or (stage 2) an operand unit alone that owes
+        // a waivable spec-row miss, in each image that has the key
+        // indeterminate.
         for k in p.iter().chain(q.iter()) {
-            if k.kinds != [KeyKind::Substitution] || k.subst_kind.is_empty() {
-                return Err(Refused::Kind { key: *key });
+            match waivable_set(k) {
+                Some(_) if k.kinds == [KeyKind::Operands] && relaxed > 0 => {
+                    return Err(Refused::Relaxed { key: *key });
+                }
+                Some(_) => {}
+                None => return Err(Refused::Kind { key: *key }),
             }
         }
-        // R3: every cause in W1, in each image.
+        // R3: every cause waivable for its kind (W1 for a substitution),
+        // in each image.
         for (k, is_post) in [(p, false), (q, true)] {
             let Some(k) = k else { continue };
-            if let Some(c) = k.causes.iter().find(|c| !WAIVABLE.contains(&c.as_str())) {
+            let set = waivable_set(k).unwrap_or_else(|| unreachable!("R2 held"));
+            if let Some(c) = k.causes.iter().find(|c| !set.contains(&c.as_str())) {
                 return Err(Refused::Cause { key: *key, post: is_post, cause: c.clone() });
             }
         }
@@ -244,6 +278,20 @@ pub fn by_outcome(
         templates: top,
         templates_more: more,
     })
+}
+
+/// R2: the causes R3 may waive on key `k`, by the kind of its units: W1
+/// for a substitution alone; [`WAIVABLE_OPERANDS`] for an operand unit
+/// alone that owes Kiln's spec-row miss in the waivable class (stage 2,
+/// WP-350); `None` for any other key, which R2 refuses.
+fn waivable_set(k: &KeyFacts) -> Option<&'static [&'static str]> {
+    if k.kinds == [KeyKind::Substitution] && !k.subst_kind.is_empty() && k.subst_kind != OPERANDS
+    {
+        return Some(&WAIVABLE);
+    }
+    let owes = k.causes.iter().any(|c| WAIVABLE_OPERANDS.contains(&c.as_str()));
+    (k.kinds == [KeyKind::Operands] && k.subst_kind == OPERANDS && owes)
+        .then_some(&WAIVABLE_OPERANDS)
 }
 
 /// R4: the units of `key` in `pre` and in `post`, as multisets of
