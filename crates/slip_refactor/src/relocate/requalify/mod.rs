@@ -122,7 +122,9 @@ pub struct BodySite {
     pub pins: Vec<Digest>,
 }
 
-/// K1 over a unit whose plan `builder` already holds (`plan_blocks`' output).
+/// K1 over a unit whose plan `builder` already holds (`plan_blocks`' output),
+/// walked with the directives the requalifier's claims leave unpaired
+/// (WP-351, `builder.unpaired`).
 ///
 /// # Errors
 ///
@@ -142,7 +144,14 @@ pub fn survey<L: BasisPartLoader>(
     let h_violations = world.h_violations(unit, keys, basis, &mut file_cache)?;
     let mut ns_cache = NsCache::new(rule);
     let (classifier, RowsOut { rows, names, hold_gap_udir, .. }, _, udir_counters) =
-        udir::classify(unit, rule, basis, &mut world, &mut file_cache, &mut ns_cache)?;
+        udir::classify(
+            unit,
+            rule,
+            basis,
+            &mut world,
+            (&mut file_cache, &mut ns_cache),
+            &builder.unpaired,
+        )?;
     let token_less = unit.ast().written_refs.token_less_selections().count() as u64;
 
     let ast = unit.ast();

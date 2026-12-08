@@ -32,7 +32,7 @@
 //! extent), and the namespace names (Kiln's interner through `NsCache`). No byte of
 //! the directive is read.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
@@ -443,8 +443,10 @@ pub(super) type UdirCounters = Vec<(&'static str, u64)>;
 /// A unit's rows walked with its after-image directive set (WP-305): the set read
 /// from the basis ([`after_image`]), less every directive a directive's or alias's
 /// target could not be walked through in the image (each walk drops at least one,
-/// so this ends). Returns the classifier, its rows, the set the rows were walked
-/// with (whose edits the claims write) and the counters `m4.rq.udir.*`.
+/// so this ends), and less `unpaired`, the pairs the claims found a declarator
+/// Kiln does not certify through (WP-351, [`super::claims`]). Returns the
+/// classifier, its rows, the set the rows were walked with (whose edits the
+/// claims write) and the counters `m4.rq.udir.*`.
 ///
 /// # Errors
 ///
@@ -454,10 +456,14 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     rule: &'c MigrateRule,
     basis: &mut BasisLookup<'_, L>,
     world: &mut World<'_>,
-    file_cache: &mut FileCache<'_>,
-    ns_cache: &mut NsCache<'_>,
+    caches: (&mut FileCache<'_>, &mut NsCache<'_>),
+    unpaired: &HashSet<DeclId>,
 ) -> Result<(Classifier<'u, 'c>, RowsOut, AfterImage, UdirCounters), String> {
+    let (file_cache, ns_cache) = caches;
     let (mut set, read) = after_image(unit, rule, basis, file_cache, ns_cache)?;
+    let before = set.len();
+    set.retain(|d, _| !unpaired.contains(d));
+    let unpaired = (before - set.len()) as u64;
     let mut demoted = 0u64;
     loop {
         let decisions = set
@@ -482,6 +488,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
                 ("m4.rq.udir.decided", read.decided),
                 ("m4.rq.udir.unwritable", read.unwritable),
                 ("m4.rq.udir.demoted", demoted),
+                ("m4.rq.udir.unpaired", unpaired),
                 ("m4.rq.udir.retarget", count(DirectiveAfter::Retarget)),
                 ("m4.rq.udir.pair", count(DirectiveAfter::Pair)),
                 ("m4.rq.udir.pair_guarded", count(DirectiveAfter::PairGuarded)),

@@ -460,3 +460,58 @@ fn wp351_contested_header_target_pins_the_pair_subjects() {
         "{patch}"
     );
 }
+
+/// The convergence review's repro (`SlowDynamicAPInt.cpp`'s `SlowDynamicAPInt
+/// detail::operator+(...)`): once the first directive is paired, `detail` would
+/// find both `legacy::detail` and `acme::detail`, so a stayer's declarator
+/// written through it would be respelled from the root, which Kiln does not
+/// certify for an operator (`declarator_placement_unknown`). Pinning the pair's
+/// subjects cannot cure it (a pair stands while its nominee keeps a movers'
+/// part), so every round pinned more movers and the run never converged. The
+/// pair is not written instead: the declarator is kept, the rooted follower is
+/// still paired, and the first round's plan is accepted.
+#[test]
+fn wp351_uncertified_declarator_through_a_pair_unpairs_it() {
+    let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
+        struct Big { int v; };\nBig operator+(const Big &a, long b);\n}\n}\n";
+    let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+        namespace detail { int moving_detail(); }\n}\n";
+    let (patch, report) = wp343_run(
+        "uncertified-declarator",
+        &[
+            ("dep/keep.h", dep),
+            ("own.h", own),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nusing namespace legacy;\nusing namespace detail;\n\
+                 namespace legacy { int owned_fn() { return 1; } \
+                 namespace detail { int moving_detail() { return 2; } } }\n\
+                 Big detail::operator+(const Big &a, long b) { return Big{a.v + int(b)}; }\n\
+                 int user() { return owned_fn() + dep_anchor() + moving_detail() + (Big{1} + 2).v; }\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    assert!(
+        patch.contains("\n using namespace legacy;\n-using namespace detail;\n")
+            && added(
+                &patch,
+                &["using namespace ::legacy::detail;", "using namespace ::acme::detail;"]
+            )
+            && !patch.contains("using namespace ::acme;\n"),
+        "{patch}"
+    );
+    assert!(
+        !patch.contains("-Big detail::operator+")
+            || patch.contains("\n+Big detail::operator+(const Big &a, long b)"),
+        "{patch}"
+    );
+    // The first directive keeps only the stayers' part, as WP-343 keeps an
+    // unpaired directive: verify reports that nomination and nothing else.
+    let Some(Value::Array(groups)) = get_field(get_field(&report, "findings").unwrap(), "groups")
+    else {
+        panic!("{report:?}")
+    };
+    let names: Vec<_> = groups.iter().filter_map(|g| get_str(g, "name")).collect();
+    assert!(names.iter().all(|n| n.starts_with("<using_directive legacy")), "{names:?}\n{patch}");
+}
