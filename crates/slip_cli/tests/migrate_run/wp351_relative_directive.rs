@@ -416,7 +416,11 @@ fn wp351_relative_target_through_an_alias_is_kept() {
 /// mover kept in place. Before, the pin named the directive and the namespace,
 /// which the fold knows as no unit, and the run stopped (`unit_unknown`). On main
 /// the header's images did not compile (`legacy` is undeclared in `b.cpp`'s, `sys`
-/// is ambiguous in `a.cpp`'s).
+/// is ambiguous in `a.cpp`'s). In the next round `legacy::sys` keeps no movers'
+/// part, so U1 keeps the follower; WP-361 writes it from the global namespace
+/// (its walk through the pair would find the empty opening of `acme::sys`), so
+/// the first directive keeps its pair and verify accepts. Before WP-361 the pair
+/// was dropped and verify reported the first directive's nomination.
 #[test]
 fn wp351_contested_header_target_pins_the_pair_subjects() {
     let own = "#pragma once\nnamespace legacy {\nint owned_fn();\n\
@@ -441,24 +445,15 @@ fn wp351_contested_header_target_pins_the_pair_subjects() {
         ],
         &["a.cpp", "b.cpp"],
     );
-    assert!(!patch.contains("--- uses.h"), "{patch}");
     assert!(patch.contains("\n+ int moving_sys() { return 2; }\n"), "{patch}");
-    // Both images compile ([`wp343_run`]); the header's first directive stays
-    // unpaired (WP-343's decision), and verify reports only its nomination.
-    let Some(Value::Array(groups)) = get_field(get_field(&report, "findings").unwrap(), "groups")
-    else {
-        panic!("{report:?}")
-    };
-    let names: Vec<_> = groups.iter().filter_map(|g| get_str(g, "name")).collect();
-    assert_eq!(
-        names,
-        [
-            "<using_directive legacy>",
-            "<using_directive legacy (the part the rule leaves)>",
-            "<using_directive legacy (the part the rule moves)>",
-        ],
+    assert!(
+        patch.contains(
+            "\n using namespace legacy;\n-using namespace sys;\n+using namespace ::acme;\n\
+             +using namespace ::legacy::sys;\n"
+        ),
         "{patch}"
     );
+    wp343_verified("header-contested", &report, &patch);
 }
 
 /// The convergence review's repro (`SlowDynamicAPInt.cpp`'s `SlowDynamicAPInt
@@ -629,7 +624,15 @@ fn wp351_nested_header_pair_unpaired_by_one_includer_is_contested() {
     assert_header_pair_contested("hdr-nested", &files, &["a.cpp", "b.cpp"]);
 }
 
-/// Only the pair's subjects are pinned: the rest of `legacy` still moves.
+/// Each round pins only the pair's subjects (the movers the directive reaches in
+/// that round). Once the first round's are kept in place, `legacy::detail` keeps
+/// no movers' part and U1 keeps the follower, which `b.cpp` writes from the global
+/// namespace (WP-361) while `a.cpp` still withholds the pair for its operator's
+/// declarator: the pair is contested again and the next movers it reaches are
+/// pinned, until the pin budget refuses the plan and no image is written. Before
+/// WP-361 `b.cpp` dropped the pair in the second round (the follower was ambiguous
+/// through it), and the rest of `legacy` moved with the first directive's
+/// nomination dropped, which verify reported.
 #[test]
 fn wp351_header_pair_contest_pins_only_the_pair_subjects() {
     let a = hdr_a("#include \"uses.h\"\n");
@@ -649,14 +652,18 @@ fn wp351_header_pair_contest_pins_only_the_pair_subjects() {
         ("b.cpp", HDR_B),
         ("c.cpp", defs.as_str()),
     ];
-    let patch = assert_header_pair_contested("hdr-many", &files, &["a.cpp", "b.cpp", "c.cpp"]);
-    assert!(patch.contains("\n-namespace legacy {\n+namespace acme {\n int m0() {"), "{patch}");
-    // The pinned subjects stay.
-    assert!(patch.contains("\n+} namespace legacy {\n int owned_fn();"), "{patch}");
-    assert!(
-        patch.contains("}} namespace legacy { namespace detail {\n+ int moving_detail();"),
-        "{patch}"
-    );
+    let (patch, _, summary) =
+        wp343_run_edited("hdr-many", &files, &["a.cpp", "b.cpp", "c.cpp"], false);
+    let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else { panic!("{summary:?}") };
+    let pins: Vec<_> = rounds.iter().map(|r| get_u64(r, "pins_added").unwrap_or(0)).collect();
+    // owned_fn and moving_detail; then m0..m5, the movers declared before the
+    // directive; then the rest.
+    assert_eq!(pins, [2, 6, 6, 0], "{summary:?}");
+    for round in 1..=3 {
+        assert!(round_sites(&summary, round, "contested") >= 1, "{round}: {summary:?}");
+    }
+    assert_eq!(get_str(&summary, "plan_state"), Some("refused"), "{summary:?}");
+    assert!(patch.is_empty(), "{patch}");
 }
 
 /// Control: no includer has the uncertified declarator, so every includer

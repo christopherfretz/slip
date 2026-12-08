@@ -206,7 +206,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     ) = loop {
         let (
             classifier,
-            RowsOut { rows, dtor_conflicts, .. },
+            RowsOut { rows, dtor_conflicts, kept_rooted, foreign_targets, .. },
             (after_image, withheld),
             udir_counters,
         ) = udir::classify(
@@ -361,6 +361,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         }
                     };
                     let stance = rooted_target_pins(ast, row, &after_image, stance);
+                    let stance = kept_rooted_pins(ast, row, &kept_rooted, &after_image, stance);
                     claims.push(Claim { anchor: row.id, at, stance, x_arm: false });
                 }
                 RowClass::X => {
@@ -401,6 +402,20 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 // Never edited, never voted under J0: the judge is clang and verify.
                 RowClass::L | RowClass::O | RowClass::A => {}
             }
+        }
+        // WP-361: a directive target this observer keeps because it nominates a
+        // namespace outside the rule's is kept here, so another includer's edit of
+        // the same text (one that nominates the rule's namespace there) is
+        // contested rather than written over this observer's meaning.
+        for &(anchor, (file, lo, hi)) in &foreign_targets {
+            let at = At {
+                file,
+                lo: u64::from(lo),
+                hi: u64::from(hi),
+                tier: tiers::T0,
+                macro_site: None,
+            };
+            claims.push(Claim { anchor, at, stance: Stance::Keep, x_arm: false });
         }
         if unpair.iter().any(|d| !unpaired.contains(d)) {
             unpaired.extend(unpair);
@@ -904,6 +919,40 @@ fn rooted_target_pins(
     };
     if let Stance::Replace { pins, .. } | Stance::Refuse { pins, .. } = &mut stance {
         *pins = Pins { paired_movers: subjects.clone(), ..Pins::default() };
+    }
+    stance
+}
+
+/// WP-361: a kept directive's target written from the global namespace pins the
+/// subjects of the pairs it was found through (U1's movers for them), never the
+/// directive or the namespace its name finds, which the fold knows as no unit.
+/// A header's includers that do not walk it so keep it, which contests the site:
+/// the next round keeps those movers in place.
+fn kept_rooted_pins(
+    ast: &Ast,
+    row: &Row,
+    kept_rooted: &[(DeclId, Vec<DeclId>)],
+    after_image: &udir::AfterImage,
+    mut stance: Stance,
+) -> Stance {
+    let r = ast.written_refs.get(row.id);
+    if r.role != RefRole::UsingDirective {
+        return stance;
+    }
+    let Some((_, through)) = r.enclosing.and_then(|d| kept_rooted.iter().find(|(k, _)| *k == d))
+    else {
+        return stance;
+    };
+    let mut movers: Vec<(Digest, String)> = Vec::new();
+    for p in through {
+        if let Some(udir::UdirEdit::Pair { subjects, .. }) = after_image.get(p).map(|a| &a.edit) {
+            movers.extend(subjects.iter().cloned());
+        }
+    }
+    movers.sort_unstable();
+    movers.dedup();
+    if let Stance::Replace { pins, .. } | Stance::Refuse { pins, .. } = &mut stance {
+        *pins = Pins { paired_movers: movers, ..Pins::default() };
     }
     stance
 }

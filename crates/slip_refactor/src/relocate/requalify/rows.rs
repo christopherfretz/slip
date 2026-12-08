@@ -35,7 +35,7 @@
 //! found view. A route Kiln does not show is `unseen`, never `keep`, and carries
 //! its [`Cause`] (`m4.rq.unseen.<cause>`).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use slip_kiln::Tokens;
 use slip_kiln::Unit;
@@ -300,6 +300,15 @@ pub(in crate::relocate) struct RowsOut {
     /// could not be walked through in the image (ambiguous or missing there); the
     /// caller walks again with them kept.
     pub(in crate::relocate) demote: Vec<DeclId>,
+    /// WP-361: directives the image keeps whose target is written from the global
+    /// namespace, so that it walks through none of the after-image's directives,
+    /// each with the after-image directives its target was found through.
+    pub(in crate::relocate) kept_rooted: Vec<(DeclId, Vec<DeclId>)>,
+    /// WP-361: the sites of using-directive targets this observer keeps as
+    /// written because they nominate a namespace outside the rule's: a `keep`
+    /// there contests another observer's edit of the same text (an includer of
+    /// the same header for which it nominates the rule's namespace).
+    pub(in crate::relocate) foreign_targets: Vec<(WrittenRefId, Site)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -606,6 +615,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
             applied: Vec::new(),
             demote: BTreeSet::new(),
             respell: HashMap::new(),
+            kept_rooted: BTreeMap::new(),
+            foreign_targets: Vec::new(),
         };
         for (terminal, _) in names_in() {
             if succ[terminal.index()] != 0 {
@@ -639,6 +650,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
             names,
             hold_gap_udir,
             demote: cx.demote.into_iter().collect(),
+            kept_rooted: cx.kept_rooted.into_iter().collect(),
+            foreign_targets: cx.foreign_targets,
         })
     }
 
@@ -899,6 +912,15 @@ impl<'u, 'c> Classifier<'u, 'c> {
             | (_, RowClass::L | RowClass::X | RowClass::O | RowClass::A | RowClass::T) => None,
             (_, RowClass::D | RowClass::N) => classes[last].1,
         };
+        if outcome.proposal == Proposal::Prefix
+            && tr.role == RefRole::UsingDirective
+            && class == RowClass::D
+            && let Some(at) = classes[last].1
+            && let Some(nominee) = tr.found.or(tr.entity)
+            && !cx.ns_cache.path_with_anon(self.ast, nominee).starts_with(&self.rule.from)
+        {
+            cx.foreign_targets.push((terminal, at));
+        }
         let written = site.is_some() && matches!(outcome.proposal, Proposal::Spell { .. });
         self.demote_after_walk(anchor, terminal, walked, applied, written, cx);
         let mut through: Vec<DeclId> = cx.through.drain(mark_through..).collect();
@@ -1369,8 +1391,17 @@ impl<'u, 'c> Classifier<'u, 'c> {
             found.push(f);
         }
         // The target's own walk is its name's (U1 demotion reads that name's share).
-        cx.applied.truncate(mark_applied);
-        let side = denoted(walk(&components, start, Side::S, false))?;
+        let through: Vec<DeclId> = cx.applied.drain(mark_applied..).collect();
+        let walked = denoted(walk(&components, start, Side::S, false));
+        if !through.is_empty()
+            && matches!(walked, Err(_) | Ok(Side::S))
+            && let Some(view) = self.kept_rooted_view(d, cx)
+        {
+            cx.kept_rooted.insert(d, through);
+            cx.respell.insert(d, Ok((Side::S, view)));
+            return Ok(Side::S);
+        }
+        let side = walked?;
         if ast.decls.get(d).kind() == DeclKind::UsingDirective
             && self.block_directive(d)
             && !self.udirs.contains_key(&d)
@@ -1380,6 +1411,28 @@ impl<'u, 'c> Classifier<'u, 'c> {
             return respell.map(|(side, _)| side);
         }
         Ok(side)
+    }
+
+    /// WP-361: a directive the image keeps (U1's `keep`, or any block directive),
+    /// placed on no movers' side, whose target as written is found through one of
+    /// the after-image's directives and so follows that directive's image: e.g.
+    /// `using namespace yaml;` after `using namespace legacy;`, where the pair
+    /// `using namespace ::acme;` would make `yaml` find both `legacy::yaml` and an
+    /// opening of `acme::yaml`. When that walk finds no one namespace, or finds the
+    /// stayers' view, its target is written from the global namespace toward its
+    /// nominee ([`Self::rooted_view`]: Kiln's terminal row of the target, declared
+    /// on `S` in the image), so it nominates what it did, walks through no
+    /// directive, and the pair is kept. Every includer of a header that applies the
+    /// pair writes it so. `None` when it cannot be (a walk that fails demotes the
+    /// pair, as before).
+    fn kept_rooted_view(&self, d: DeclId, cx: &mut WalkCx<'_, '_, '_, '_>) -> Option<DeclId> {
+        if self.ast.decls.get(d).kind() != DeclKind::UsingDirective
+            || self.udirs.contains_key(&d)
+            || self.placed_side(d, cx) == Side::M
+        {
+            return None;
+        }
+        self.rooted_view(d, cx)
     }
 
     /// A block using-directive (namespace-scope ones are U1's) whose target, as
@@ -1468,8 +1521,23 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 cx.demote.insert(d);
             }
         } else if anchor.is_none() && !matches!(walked, Proposal::Keep | Proposal::Prefix) {
+            // WP-361: a kept directive's target written from the global namespace
+            // walks through none of them.
+            if written && self.kept_rooted_target(terminal, cx) {
+                return;
+            }
             cx.demote.extend(applied);
         }
+    }
+
+    /// WP-361: `terminal` is the target of a kept directive written from the global
+    /// namespace ([`Self::kept_rooted_view`]).
+    fn kept_rooted_target(&self, terminal: WrittenRefId, cx: &WalkCx<'_, '_, '_, '_>) -> bool {
+        let tr = self.ast.written_refs.get(terminal);
+        tr.role == RefRole::UsingDirective
+            && tr.enclosing.is_some_and(|d| {
+                self.targets.get(&d) == Some(&terminal) && cx.kept_rooted.contains_key(&d)
+            })
     }
 
     /// WP-351: the rooted directive whose target name ends at `terminal` (Kiln's
@@ -1534,7 +1602,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 },
             });
         }
-        if !self.block_directive(d) {
+        if !self.block_directive(d) && self.udirs.contains_key(&d) {
             return None;
         }
         // `denotes` walks the target once and records the answer; that walk's
@@ -1791,6 +1859,13 @@ struct WalkCx<'w, 'u, 'n, 'f> {
     /// nominee in the image: the side and holding namespace it is written toward,
     /// or why it cannot be ([`Classifier::nominee_respell`]).
     respell: HashMap<DeclId, Result<(Side, DeclId), Cause>>,
+    /// WP-361: kept directives whose target, as written, is found through the
+    /// after-image's directives: written from the global namespace toward their
+    /// nominee (their `respell` is its view on `S`), with those directives.
+    kept_rooted: BTreeMap<DeclId, Vec<DeclId>>,
+    /// WP-361: directive targets kept as written that nominate a namespace
+    /// outside the rule's ([`RowsOut::foreign_targets`]).
+    foreign_targets: Vec<(WrittenRefId, Site)>,
 }
 
 /// U1: per namespace path, whether some opening is placed `S`, some `M`.

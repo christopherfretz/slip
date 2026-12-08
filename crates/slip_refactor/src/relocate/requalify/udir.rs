@@ -477,6 +477,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
                 ("m4.rq.udir.unwritable", read.unwritable),
                 ("m4.rq.udir.demoted", demoted),
                 ("m4.rq.udir.unpaired", unpaired),
+                ("m4.rq.udir.kept_rooted", out.kept_rooted.len() as u64),
                 ("m4.rq.udir.retarget", count(DirectiveAfter::Retarget)),
                 ("m4.rq.udir.pair", count(DirectiveAfter::Pair)),
                 ("m4.rq.udir.pair_guarded", count(DirectiveAfter::PairGuarded)),
