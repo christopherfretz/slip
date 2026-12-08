@@ -1,0 +1,6 @@
+exact derived
+changed g(S)
+changed h(S)
+derived-added S::S(const S &)
+derived-added S::S(const S &)::<definition>
+derived-added S::S(const S &)::<exception_spec>
