@@ -1619,3 +1619,21 @@ fn wp350_each_miss_keeps_its_own_class_and_a_gate_keeps_the_observer_out() {
     assert!(causes.contains(&SPEC_MISS_DISCARDED), "{causes:?}");
     assert_eq!(tier_of(&both, &both).map_err(|r| r.rule()), Err("r2"));
 }
+
+/// WP-350: the census names an operand unit's entity only on a key the
+/// tier can waive. A key a gate-class miss keeps out still reads as an
+/// operand unit's, but is not named: a name prints the entity's
+/// signature, which nested alias templates can make exponential
+/// (`depth_dag` `mf1_alias_cold_first`).
+#[test]
+fn wp350_an_operand_key_the_tier_cannot_waive_is_not_named() {
+    let empty = RuleTable::empty();
+    let out = digest_cpp(&[("main.cpp", INSTANTIATION_SRC)], "main.cpp", &empty, &[]);
+    let misses = miss_keys(&out);
+    assert!(!misses.is_empty(), "Kiln misses a row here: {:?}", out.all_causes);
+    for (_, o) in &misses {
+        assert_eq!(o.kinds, [KeyKind::Operands], "an operand unit owes it: {o:?}");
+        assert_eq!(o.subst_kind, slip_verify::outcome::OPERANDS, "{o:?}");
+        assert!(o.template.is_empty(), "a key the tier cannot waive is not named: {o:?}");
+    }
+}

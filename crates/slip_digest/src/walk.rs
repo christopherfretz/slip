@@ -2427,8 +2427,18 @@ fn outcome_keys(
             && u.kind == slip_model::keys::KeyKind::Operands
             && let Some(e) = u.read.or(u.entity)
         {
-            // WP-350: an operand unit's census names its entity.
-            (o.subst_kind, o.template) = (OPERANDS_WORD, crate::names::display_name(w.ast, e));
+            // WP-350: an operand unit's census names its entity, but only
+            // on a key the tier can waive (every cause it owes is the
+            // discarded spec-row miss); the census shows no other key. A
+            // name prints the entity's signature, which nested alias
+            // templates can make exponential in the source (`depth_dag`
+            // `mf1_alias_cold_first`), so a key any other cause keeps
+            // indeterminate is never named here.
+            o.subst_kind = OPERANDS_WORD;
+            let causes = &all_causes[at].1;
+            if causes.iter().all(|c| *c == crate::operands::SPEC_MISS_DISCARDED) {
+                o.template = crate::names::display_name(w.ast, e);
+            }
         }
     }
     out

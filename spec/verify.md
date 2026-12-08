@@ -2178,7 +2178,10 @@ The observer is **verified** when there is no finding.
    16 templates with the most waived keys (keys descending, then name) and
    how many more there were; an operand unit counts under kind
    `operands` and, as its template, the entity whose operands it holds.
-   It is deterministic: it depends on the findings, the walks, the groups
+   The digest names that entity only on a key whose every cause is the
+   waivable miss, the only operand key the section can list: a name
+   prints the entity's signature, which nested alias templates can make
+   exponential in the source. It is deterministic: it depends on the findings, the walks, the groups
    and the number of step 2r pairs only.
 
 **Step 2r — relaxed pairs** (WP-187, WP-189). After step 1a (when present) and before
