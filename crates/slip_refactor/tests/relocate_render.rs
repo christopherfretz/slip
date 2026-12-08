@@ -13211,6 +13211,10 @@ mod wp306_routes;
 #[path = "wp254_own_g/cases.rs"]
 mod wp254_own_g;
 
+/// WP-358: a lambda a kept declaration's text holds, its closure at namespace scope.
+#[path = "wp358_lambda_owner/cases.rs"]
+mod wp358_lambda_owner;
+
 /// WP-254 FR1 (MF2 / M9): a qualified TU-scope definition written directly in a `--rebuilt`
 /// file (no enclosing `--from` opening: the binding is the qualifier tokens, design 254r
 /// B-qual, `Bindings::qualifier_tokens`) stays as `S1gGenerated` and verifies cleanly under
