@@ -15536,6 +15536,29 @@ int unrelated() { return 42; }
     assert_eq!(got.reasons("legacy::operator=="), [StayReason::S4Adl], "{}", got.summary());
 }
 
+/// WP-346: a parenthesized call has no argument-dependent lookup, so the
+/// requalifier spells its moved set exactly (§11.3 class N) and the directive
+/// route adds no hold. The candidate moves away from the staying template.
+#[test]
+fn wp346_requalifiable_directive_call_is_not_held() {
+    let src = "namespace legacy {
+namespace impl { constexpr int distribute(int n) { return n + 1; } }
+template<class T> struct Map {
+    static constexpr int grow() { using namespace impl; return (distribute)(T::size); }
+};
+int unrelated() { return 42; }
+}
+";
+    let got = converge(
+        "wp346_requalifiable_directive_call",
+        &[("t.cpp", src)],
+        &[("t.cpp", &[])],
+        "stay legacy::Map",
+    );
+    assert!(!got.stays("legacy::impl::distribute(int)"), "{}", got.summary());
+    assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
+}
+
 /// WP-346: a dependent range-for keeps the `!=` that ordinary lookup found at the
 /// template's definition (`spec/ast.md` §8.5), with no written token. A staying
 /// class whose constructor template iterates a range keeps `operator!=` with it,
@@ -15597,6 +15620,26 @@ template<class C> int sum(const C &c) { int n = 0; for (const auto &x : c) n += 
             && e.contains("Kiln keeps no route for a range-for's definition set"),
         "{e}"
     );
+}
+
+/// WP-346: only a template's own range-for is read. The specialisation that a
+/// use in `legacy` instantiates is no definition, so an operator visible at
+/// that use neither refuses nor stays.
+#[test]
+fn wp346_range_for_of_an_instantiation_is_not_a_definition() {
+    let src = "namespace other {
+template<class L> int sum(L (&a)[2]) { int n = 0; for (auto &x : a) n += x.v; return n; }
+}
+namespace legacy {
+struct A { int v; };
+inline A operator*(A l, unsigned) { return l; }
+int use() { A a[2]{}; return other::sum(a); }
+}
+";
+    let got = run("wp346_range_for_instantiation", &[("t.cpp", src)], &[("t.cpp", &[])], "");
+    for name in ["legacy::operator*", "legacy::A", "legacy::use()"] {
+        assert!(!got.stays(name), "{name}: {}", got.summary());
+    }
 }
 
 fn wp319_assert_directive_visibility_refused(done: &Done, source: &str) {
@@ -15952,60 +15995,48 @@ inline int unrelated() { return 0; }
 int main() { return legacy::g(1) == 1 && legacy::g(1L) == 2 ? legacy::unrelated() : 1; }
 ";
 
-fn wp319_assert_directive_candidate_not_tied(
-    tag: &str,
-    files: &[(&str, &str)],
-    policy: &str,
-    expected: &[&str],
-) {
-    let done = converge(tag, files, &one("m.cpp"), policy);
-    assert!(done.stays("legacy::impl::f(int)"), "{}", done.summary());
-    assert!(!done.stays("legacy::f(long)"), "{}", done.summary());
-    assert!(!done.stays("legacy::g"), "{}", done.summary());
-    let e = engine(&done);
-    assert!(e.accepted && e.edited && e.refusals.is_empty(), "{}", done.summary());
-    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(1)));
-    if verify_target() {
-        let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref());
-        let Some((verify_cli::Outcome::Rejected(rejection), _)) = outcome else {
-            panic!("{outcome:?}");
-        };
-        assert_eq!(rejection.lines, expected, "{rejection:?}");
-    }
-}
-
+/// WP-346 supersedes the WP-319 rows here: `g` finds `impl::f` through the
+/// directive at its definition, so it stays with it, and `f(long)` stays with
+/// `g` (kind 35). Before WP-346 `g` moved alone and verify reported its
+/// changed lookup.
 #[test]
-fn wp319_definition_time_directive_candidate_in_owned_namespace_is_not_tied() {
+fn wp319_definition_time_directive_candidate_in_owned_namespace_keeps_its_template() {
     let library = WP319_UDIR_LIBRARY.strip_suffix("}\n").unwrap();
     let calls = WP319_UDIR_CALLS.strip_prefix("namespace legacy {\n").unwrap();
     let source = format!("{library}{calls}");
-    wp319_assert_directive_candidate_not_tied(
+    let done = converge(
         "wp319_owned_directive_candidate",
         &[("m.cpp", &source)],
+        &one("m.cpp"),
         "stay legacy::impl::f",
-        &[
-            "finding added 1 acme::<using_directive acme::impl (the part the rule moves)>",
-            "finding changed 1 template <class> int legacy::g(type-parameter-0-0)",
-            "finding derived_changed 1 legacy::g<int>(int)::<definition>",
-            "finding removed 1 legacy::<using_directive legacy::impl>",
-            "observers mismatch=1",
-            "verdict not_verified",
-        ],
     );
+    assert_eq!(done.reasons("legacy::g"), [StayReason::S4Adl], "{}", done.summary());
+    assert_eq!(done.reasons("legacy::f(long)"), [StayReason::S6Pin], "{}", done.summary());
+    // The directive is content-keyed in the root opening: its unkeyed entry pins
+    // the opening's movers, as kind 7 does for a written directive.
+    assert_eq!(done.reasons("legacy::unrelated()"), [StayReason::S6Pin], "{}", done.summary());
+    let e = engine(&done);
+    assert!(!e.edited, "{}", done.summary());
 }
 
 #[test]
-fn wp319_definition_time_directive_candidate_in_dependency_is_not_tied() {
+fn wp319_definition_time_directive_candidate_in_dependency_keeps_its_template() {
     let source = format!("#include \"dep/old.h\"\n{WP319_UDIR_CALLS}");
-    wp319_assert_directive_candidate_not_tied(
+    let done = converge(
         "wp319_dependency_directive_candidate",
         &[("m.cpp", &source), ("dep/old.h", WP319_UDIR_LIBRARY)],
+        &one("m.cpp"),
         "",
-        &[
-            "finding changed 1 template <class> int legacy::g(type-parameter-0-0)",
-            "finding derived_changed 1 legacy::g<int>(int)::<definition>",
-            "observers mismatch=1",
-            "verdict not_verified",
-        ],
     );
+    assert_eq!(done.reasons("legacy::impl::f(int)"), [StayReason::S1Dependency]);
+    assert_eq!(done.reasons("legacy::g"), [StayReason::S4Adl], "{}", done.summary());
+    assert_eq!(done.reasons("legacy::f(long)"), [StayReason::S6Pin], "{}", done.summary());
+    assert!(!done.stays("legacy::unrelated()"), "{}", done.summary());
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.refusals.is_empty(), "{}", done.summary());
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref());
+        assert!(matches!(outcome, Some((verify_cli::Outcome::Verified, _))), "{outcome:?}");
+    }
 }

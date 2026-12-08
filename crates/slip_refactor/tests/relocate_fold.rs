@@ -5983,7 +5983,18 @@ fn fold_wp224_operator_less_spec_on_paren_arg_not_in_shl_set() {
     assert_eq!(out_shl.bindings.len(), 1);
     assert_eq!(out_shl.bindings[0].form, PolicyTargetForm::Name);
     assert_eq!(out_shl.bindings[0].units, vec![k_shl], "operator<< must bind ONLY shift");
-    assert_eq!(out_shl.stay_set.entries.len(), 1, "{:?}", out_shl.stay_set.entries);
+    // The staying shift operator keeps `Stream`, which brings it by ADL (WP-346), and no
+    // `operator<` unit.
+    let k_stream = all_entries
+        .iter()
+        .find(|(_, n)| n.as_str() == "legacy::Stream")
+        .map(|(&k, _)| k)
+        .expect("Stream");
+    let stays: Vec<(Digest, Vec<StayReason>)> =
+        out_shl.stay_set.entries.iter().map(|e| (e.key, e.reasons.clone())).collect();
+    let mut want = vec![(k_shl, vec![StayReason::S3Policy]), (k_stream, vec![StayReason::S4Adl])];
+    want.sort_by_key(|(k, _)| *k);
+    assert_eq!(stays, want, "{:?}", out_shl.stay_set.entries);
 
     // `stay legacy::operator<` binds the primary template + all 3 explicit specialisations (4 units).
     let mut opts_lt = fx.opts();

@@ -397,14 +397,23 @@ fn collect_range_for_definition(
             continue;
         }
         let range = ast.stmts.range_for_data(st).range;
-        // The namespaces enclosing the statement, innermost first.
+        // The namespaces enclosing the statement, innermost first. A statement that
+        // an instantiation made carries its pattern's set, which the pattern's own
+        // statement already holds.
         let mut enclosing: Vec<DeclId> = Vec::new();
+        let mut instantiated = false;
         let mut c = ast.semantic_parent(range);
         while let Some(d) = c {
             if matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
                 enclosing.push(ast.primary_context(d));
+            } else if ast.instantiated_from(d).is_some() {
+                instantiated = true;
+                break;
             }
             c = ast.semantic_parent(d);
+        }
+        if instantiated {
+            continue;
         }
         let holder = holder_of(ast, keys, params, Some(range));
         let ResolvedUnit::Ref(holder) =
@@ -634,6 +643,12 @@ fn collect_ordinary_definition(
     if candidates.is_empty() {
         return Ok(());
     }
+    // A named call that argument-dependent lookup cannot extend, written in
+    // editable text, is the requalifier's (§11.3 class N): it spells the moved set
+    // exactly or refuses with pins, as kind 7 leaves such a row unheld. A directive
+    // route then adds no row (WP-346).
+    let requalifiable =
+        row.role == RefRole::Expr && !found.adl() && is_editable_token(sm, file_cache, row.range);
     let holders =
         if row.flags & REF_GROUP != 0 { refs.holders(id) } else { row.enclosing.as_slice() };
     if holders.is_empty() {
@@ -693,6 +708,9 @@ fn collect_ordinary_definition(
                     holder: Some(holder),
                     routes: vec![HoldRoute { found, kind: ModelRouteKind::OrdNs }],
                 });
+                continue;
+            }
+            if requalifiable && !is_using_shadow(ast, candidate) {
                 continue;
             }
             // Kind 7's `ord_udir(found, {d1..dn}, holder)`: the candidate, every

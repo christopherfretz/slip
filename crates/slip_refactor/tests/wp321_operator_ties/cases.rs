@@ -320,7 +320,13 @@ inline int unrelated() { return 0; }
     // through the retained alias's uninstantiated definition.
     let done =
         converge("wp321_decltype_arg", &files, &one("m.cpp"), "stay legacy::Sum\nstay legacy::Num");
-    assert_eq!(done.reasons("legacy::operator+"), [StayReason::S6Pin], "{}", done.summary());
+    // The staying `Num` also brings the operator by ADL (kind 7 `h_op`, WP-346).
+    assert_eq!(
+        done.reasons("legacy::operator+"),
+        [StayReason::S4Adl, StayReason::S6Pin],
+        "{}",
+        done.summary()
+    );
     assert!(!done.stays("legacy::Identity"), "{}", done.summary());
     assert_verified_edit(&done, "client.cpp");
 }
@@ -380,7 +386,13 @@ fn wp321_retained_prototype_owner_and_operator_keep_each_other() {
         let policy = format!("stay legacy::Num\nstay {stays}");
         let done = converge(tag, &files, &one("m.cpp"), &policy);
         assert!(!done.refused(0, "h.h", BlockRefusalKind::UnkeyedUnit), "{}", done.summary());
-        assert_eq!(done.reasons(tied), [StayReason::S6Pin], "{}", done.summary());
+        // The staying `Num` also brings the operator by ADL (kind 7 `h_op`, WP-346).
+        let want: &[StayReason] = if tied == "legacy::operator*" {
+            &[StayReason::S4Adl, StayReason::S6Pin]
+        } else {
+            &[StayReason::S6Pin]
+        };
+        assert_eq!(done.reasons(tied), want, "{}", done.summary());
         assert!(!done.stays("legacy::unrelated()"), "{}", done.summary());
         assert_verified_edit(&done, "client.cpp");
     }
