@@ -73,8 +73,9 @@ pub struct KeyFacts {
     pub kinds: Vec<KeyKind>,
     /// Every cause of the key, as the walk prints them, first cause first.
     pub causes: Vec<String>,
-    /// For a substitution: Kiln's key kind word, or `sentinel`; for an
-    /// operand unit's key, [`OPERANDS`]; else empty.
+    /// For a substitution: Kiln's key kind word, or `sentinel`; for the
+    /// key of an entity's operand unit, [`OPERANDS`]; else (`<order>`'s
+    /// operand unit included) empty.
     pub subst_kind: String,
     /// For a substitution: the template substituted into; for an operand
     /// unit's key, its entity; else empty.

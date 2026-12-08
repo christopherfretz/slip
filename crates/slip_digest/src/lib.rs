@@ -524,8 +524,9 @@ pub struct OutcomeKey {
     /// For a key with a substitution unit (key kind 34), Kiln's key kind
     /// of its first (`partial_match`, `satisfaction`, `default_arg`,
     /// `alias`, `deduction`, `nttp_type`), or `sentinel`; else, for a key
-    /// with an operand unit (key kind 35, WP-350), `operands`; empty
-    /// otherwise.
+    /// with an operand unit of an entity (key kind 35, WP-350), `operands`;
+    /// empty otherwise, `<order>`'s operand unit included (it has no
+    /// entity, so the tier never admits it, `spec/verify.md` §4 step 5 R2).
     pub subst_kind: &'static str,
     /// For a key with a substitution unit, the template substituted into,
     /// as a person would write it (a sentinel's cause and subject); for
