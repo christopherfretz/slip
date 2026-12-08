@@ -1411,6 +1411,7 @@ fn tier(
 
 /// One image as [`tier_of`] reads it: its digests (with the unit lists
 /// of the differing groups), its key facts and its counters.
+#[derive(Clone, Copy)]
 struct TierSide<'a> {
     digests: &'a Digests,
     keys: &'a [outcome::KeyFacts],

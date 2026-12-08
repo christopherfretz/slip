@@ -565,25 +565,7 @@ fn check(rel: &str) {
             } else if let Some(n) = l.strip_prefix("findings ") {
                 let n: usize = n.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
                 assert_eq!(r.findings.len(), n, "{rel}: the finding groups: {r:?}");
-            } else if let Some(n) = l.strip_prefix("tier ") {
-                let n: usize = n.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
-                assert_eq!(r.tier, (n as u64, n), "{rel}: the tier: {r:?}");
-            } else if let Some(w) = l.strip_prefix("waived ") {
-                let w: Vec<&str> = w.split(' ').collect();
-                let [cause, kind, keys] = w[..] else { panic!("{rel}: expect: {l}") };
-                let keys: u64 = keys.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
-                assert!(
-                    r.waived.iter().any(|(c, k, n)| c == cause && k == kind && *n == keys),
-                    "{rel}: no waived `{cause} {kind} {keys}`: {r:?}"
-                );
-            } else if let Some(t) = l.strip_prefix("template ") {
-                let (keys, name) =
-                    t.split_once(' ').unwrap_or_else(|| panic!("{rel}: expect: {l}"));
-                let keys: u64 = keys.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
-                assert!(
-                    r.templates.iter().any(|(n, t)| *n == keys && t == name),
-                    "{rel}: no template `{keys} {name}`: {r:?}"
-                );
+            } else if check_tier(rel, &r, l) {
             } else if let Some(f) = l.strip_prefix("finding ") {
                 let (kind, name) =
                     f.split_once(' ').unwrap_or_else(|| panic!("{rel}: expect: {l}"));
@@ -601,6 +583,33 @@ fn check(rel: &str) {
         assert_eq!(r.declare_error, declare_error, "{rel}: declare's error: {r:?}");
     }
     let _ = std::fs::remove_dir_all(&work);
+}
+
+/// The tier lines of an `expect` (WP-342): `tier <n>`, `waived <cause>
+/// <kind> <keys>` and `template <keys> <name>`; false for another line.
+fn check_tier(rel: &str, r: &Run, l: &str) -> bool {
+    if let Some(n) = l.strip_prefix("tier ") {
+        let n: usize = n.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
+        assert_eq!(r.tier, (n as u64, n), "{rel}: the tier: {r:?}");
+    } else if let Some(w) = l.strip_prefix("waived ") {
+        let w: Vec<&str> = w.split(' ').collect();
+        let [cause, kind, keys] = w[..] else { panic!("{rel}: expect: {l}") };
+        let keys: u64 = keys.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
+        assert!(
+            r.waived.iter().any(|(c, k, n)| c == cause && k == kind && *n == keys),
+            "{rel}: no waived `{cause} {kind} {keys}`: {r:?}"
+        );
+    } else if let Some(t) = l.strip_prefix("template ") {
+        let (keys, name) = t.split_once(' ').unwrap_or_else(|| panic!("{rel}: expect: {l}"));
+        let keys: u64 = keys.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
+        assert!(
+            r.templates.iter().any(|(n, t)| *n == keys && t == name),
+            "{rel}: no template `{keys} {name}`: {r:?}"
+        );
+    } else {
+        return false;
+    }
+    true
 }
 
 /// Copies the tree `from` to `to`.
