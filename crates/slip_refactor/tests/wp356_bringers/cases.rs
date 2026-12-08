@@ -274,11 +274,12 @@ int unrelated() { return 42; }
     assert!(got.stays("legacy::operator=="), "{}", got.summary());
 }
 
-/// Kiln WP-4862: for a member type of the current instantiation (`Inner` in
-/// `Outer<T>`), Kiln's guaranteed associated classes wrongly include `Inner` and
-/// `Outer`; its associated namespaces are right. The extract reads only the
-/// namespaces and the bringers of the function's own namespace, never the
-/// classes. Such a parameter type is written only inside `Outer`, by a member
+/// A member type of the current instantiation (`Inner` in `Outer<T>`): before
+/// Kiln WP-4862 its guaranteed associated classes wrongly held `Inner` and
+/// `Outer`; since WP-4862 they hold none, as each specialisation has its own
+/// classes (`spec/ast.md` §29.2). Its associated namespaces are the same either
+/// way. The extract reads only the namespaces and the bringers of the
+/// function's own namespace, never the classes. Such a parameter type is written only inside `Outer`, by a member
 /// or a friend: a member is not a non-member function, and a friend defined in
 /// the class is its class's text, so neither makes a row. A non-member function
 /// that names the member as `typename Outer<T>::Inner` stays with `Outer`.
@@ -301,6 +302,46 @@ int unrelated() { return 42; }
     assert!(got.stays("legacy::Outer"), "{}", got.summary());
     let got = plan("wp356_cur_inst_movers", src, "");
     for name in ["legacy::Outer", "legacy::probe"] {
+        assert!(!got.stays(name), "{name}: {}", got.summary());
+    }
+}
+
+/// Kiln WP-4862 (WP-362) changes only the associated classes of a member type of
+/// the current instantiation, which the extract does not read, so the rows are
+/// as before. `Outer<T>::Iter`'s `operator==` is a hidden friend of a member
+/// class of a class template (LLVM's `DenseSetImpl<...>::Iterator`): its
+/// parameter is such a type, and the friend is its class's text, so it makes no
+/// row and holds nothing. The free `operator<` names the member as
+/// `typename Outer<T>::Inner`: Kiln associates `legacy`, brought by `Outer`
+/// (WP-4808), so the operator and `Outer` stay together, and with no policy
+/// both move.
+#[test]
+fn wp362_current_instantiation_member_bringers_unchanged() {
+    let src = "namespace legacy {
+template<class T> struct Outer {
+    struct Inner { T v; };
+    class Iter {
+        T v;
+        friend bool operator==(const Iter &l, const Iter &r) { return l.v == r.v; }
+    };
+};
+template<class T> bool operator<(const typename Outer<T>::Inner &l, int r) { return l.v < r; }
+struct Other { int v; };
+int unrelated() { return 42; }
+}
+";
+    let got = plan("wp362_cur_inst_op", src, "stay legacy::Outer");
+    assert!(got.stays("legacy::operator<"), "{}", got.summary());
+    assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
+    assert!(!got.stays("legacy::Other"), "{}", got.summary());
+    let got = plan("wp362_cur_inst_op_free", src, "stay legacy::operator<");
+    assert!(got.stays("legacy::Outer"), "{}", got.summary());
+    let got = plan("wp362_cur_inst_op_other", src, "stay legacy::Other");
+    for name in ["legacy::Outer", "legacy::operator<"] {
+        assert!(!got.stays(name), "{name}: {}", got.summary());
+    }
+    let got = plan("wp362_cur_inst_op_movers", src, "");
+    for name in ["legacy::Outer", "legacy::operator<"] {
         assert!(!got.stays(name), "{name}: {}", got.summary());
     }
 }
