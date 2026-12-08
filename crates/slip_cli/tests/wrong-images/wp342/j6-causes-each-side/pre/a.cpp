@@ -1,0 +1,18 @@
+namespace acme { inline int unrelated() { return 0; } }
+namespace kit {
+template <class T, T v> struct constant { static constexpr T value = v; };
+template <class T> struct is_empty : constant<bool, __is_empty(T)> {};
+template <unsigned I, class T, bool = is_empty<T>::value || sizeof(pick((T *)0)) == 1> struct H { int h; };
+}
+namespace legacy {
+struct X { int v; };
+char pick(const void *);
+int a1(X x) { kit::H<0, X> h{x.v}; return h.h; }
+char pick(void *);
+int a2(X x) { kit::H<0, X> h{x.v + 1}; return h.h; }
+int b1(X x) { kit::H<1, X> h{x.v + 2}; return h.h; }
+int b2(X x) { kit::H<1, X> h{x.v + 3}; return h.h; }
+char pick(X *);
+int c(X x) { kit::H<2, X> h{x.v + 4}; return h.h; }
+}
+int main() { legacy::X x{3}; return legacy::a1(x) + legacy::a2(x) + legacy::b1(x) + legacy::b2(x) + legacy::c(x); }
