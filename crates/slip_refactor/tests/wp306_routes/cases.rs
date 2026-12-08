@@ -417,14 +417,14 @@ int detail::hash_value(Number a) { return a.n; }
 int main() { return legacy::detail::use(legacy::detail::Number{7}) == 7 ? 0 : 1; }
 "#;
 
-fn wp317_assert_dependent_declarator_kept(tag: &str, source: &str, reason: StayReason) {
+fn wp317_assert_dependent_declarator_kept(tag: &str, source: &str, reasons: &[StayReason]) {
     let done = converge(
         tag,
         &[("m.cpp", source), ("dep/lookup.h", WP317_GUARDED_DEPENDENCY)],
         &one("m.cpp"),
         "stay legacy::detail::use\nstay legacy::hash_value\n",
     );
-    assert_eq!(done.reasons("legacy::detail::hash_value(legacy::detail::Number)"), [reason]);
+    assert_eq!(done.reasons("legacy::detail::hash_value(legacy::detail::Number)"), reasons);
     let e = engine(&done);
     assert!(!e.accepted && !e.edited, "{}", done.summary());
     assert_eq!(e.refusals, ["no_edit +0..0"]);
@@ -444,7 +444,8 @@ fn wp317_p15_guarded_dependent_reopening_keeps_definition_time_overload() {
     wp317_assert_dependent_declarator_kept(
         "wp317_p15_guarded_dependent",
         &source,
-        StayReason::S6Pin,
+        // WP-346: the staying dependency class `Number` brings it too (kind 7 `h_op`).
+        &[StayReason::S4Adl, StayReason::S6Pin],
     );
 }
 
@@ -453,7 +454,7 @@ fn wp317_guarded_declarator_with_only_a_dependent_adl_use_stays() {
     wp317_assert_dependent_declarator_kept(
         "wp317_guarded_adl_only",
         WP317_RETAINED_ADL,
-        StayReason::S6Pin,
+        &[StayReason::S4Adl, StayReason::S6Pin],
     );
 }
 
@@ -464,7 +465,7 @@ fn wp317_instantiation_adl_keeps_the_later_declarator() {
     wp317_assert_dependent_declarator_kept(
         "wp317_instantiation_adl",
         WP317_ADL_AT_INSTANTIATION,
-        StayReason::S4Adl,
+        &[StayReason::S4Adl],
     );
 }
 
@@ -495,9 +496,9 @@ fn wp317_assert_wrapped_declarator_refused(tag: &str, source: &str, stay: &str) 
 #[test]
 fn wp317_wrapped_root_refuses_in_place_declarator() {
     let source = r#"#include "dep/lookup.h"
-namespace legacy { namespace detail { int hash_value(Number); } inline int keep() { return 0; } }
-int detail::hash_value(Number a) { return a.n + legacy::keep(); }
-int main() { return legacy::detail::hash_value(legacy::detail::Number{0}); }
+namespace legacy { namespace detail { int hash_value(int); } inline int keep() { return 0; } }
+int detail::hash_value(int a) { return a + legacy::keep(); }
+int main() { return legacy::detail::hash_value(0); }
 "#;
     wp317_assert_wrapped_declarator_refused(
         "wp317_wrapped_root_declarator",
@@ -509,10 +510,10 @@ int main() { return legacy::detail::hash_value(legacy::detail::Number{0}); }
 #[test]
 fn wp317_wrapped_owner_reopening_refuses_in_place_declarator() {
     let source = r#"#include "dep/lookup.h"
-namespace legacy::detail { int hash_value(Number); }
+namespace legacy::detail { int hash_value(int); }
 namespace legacy { namespace detail { inline int keep() { return 0; } } inline int other() { return 0; } }
-int detail::hash_value(Number a) { return a.n + legacy::detail::keep(); }
-int main() { return legacy::detail::hash_value(legacy::detail::Number{0}) + legacy::other(); }
+int detail::hash_value(int a) { return a + legacy::detail::keep(); }
+int main() { return legacy::detail::hash_value(0) + legacy::other(); }
 "#;
     wp317_assert_wrapped_declarator_refused(
         "wp317_wrapped_owner_opening_declarator",
