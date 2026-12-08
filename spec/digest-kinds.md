@@ -6927,6 +6927,7 @@ transient and off by default.
 | `qual` | location | out | - |  |
 | `body` | location | out | - |  |
 | `specs_end` | location | out | - |  |
+| `locus` | location | out | - | the point of declaration (`[basic.scope.pdecl]`, Kiln WP-3930); where the declaration was written, not what it declares |
 | `end` | location | out | - | which token ends the declaration text |
 | `order_exempt` | location | out | - | whether the declaration was parsed inside a declaration-order exempt region: a class body, an enum-base or a trailing requires-clause (Kiln WP-4760); a fact about where it was written, not what it declares. Kiln reads it only in `DeclOrder`; a use it changes is digested as the use's binding: `differ/_/order-exempt-hidden-friend` differs in `g(S)`, `equal/_/order-exempt-friend-first` is equal (WP-349) |
 
