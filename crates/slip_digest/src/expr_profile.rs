@@ -268,15 +268,17 @@ fn nns_opt(w: &mut Walk<'_>, s: &mut Stream, n: Option<NnsId>) {
 fn bound_template(w: &Walk<'_>, e: ExprId) -> Option<DeclId> {
     let ast = w.ast;
     let found = ast.lists.get(ListId::try_new(ast.exprs.get(e).b())?);
-    let &[d] = found else { return None };
-    let t = ast.strip_shadow(DeclId::try_new(d)?);
+    let &[only] = found else { return None };
+    let t = ast.strip_shadow(DeclId::try_new(only)?);
     if ast.decls.get(t).kind() != DeclKind::VarTemplate {
         return None;
     }
     let refs = &ast.written_refs;
     if let Some(id) = refs.pattern_entry(PatternNode::Expr(e)) {
-        let r = refs.get(id);
-        if r.flags & REF_DEPENDENT != 0 || r.entity.map(|x| ast.first(x)) != Some(ast.first(t)) {
+        let entry = refs.get(id);
+        if entry.flags & REF_DEPENDENT != 0
+            || entry.entity.map(|x| ast.first(x)) != Some(ast.first(t))
+        {
             return None;
         }
     }
