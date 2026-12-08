@@ -1570,8 +1570,8 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             if (bits >> 2) & 0b11 == 0b11 {
                 s.indeterminate(Cause::Unaccounted("DeclMisc/0-friend"));
             }
-            if (bits >> 5) & 0b111 != 0 {
-                s.indeterminate(Cause::Unaccounted("DeclMisc/0-reserved"));
+            if (bits >> 6) & 0b11 == 0b11 {
+                s.indeterminate(Cause::Unaccounted("DeclMisc/0-expl-inst-dump-kind"));
             }
         }
         let of_written_template = ast.spec_info(e).is_some_and(|(_, i)| {

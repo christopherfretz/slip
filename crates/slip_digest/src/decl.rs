@@ -17,8 +17,9 @@ const CONTENT_CYCLE: Cause = Cause::Unaccounted("key/content-cycle");
 
 /// The `DeclMisc` friend field holding 3, which no row accounts for.
 const MISC_FRIEND_SHIFT: u32 = 2;
-/// The reserved `DeclMisc` bits 5-7, zero since Kiln WP-2477.
-const MISC_RESERVED_SHIFT: u32 = 5;
+/// The `DeclMisc` explicit-instantiation dump-kind field (bits 6-7, Kiln
+/// WP-4738) holding 3, which Kiln does not define.
+const MISC_EXPL_INST_DUMP_KIND_SHIFT: u32 = 6;
 
 impl Walk<'_> {
     /// A declaration's stream (§5.1): read from `d`, for the entity `e`
@@ -250,8 +251,8 @@ impl Walk<'_> {
             if (bits >> MISC_FRIEND_SHIFT) & 0b11 == 0b11 {
                 s.indeterminate(Cause::Unaccounted("DeclMisc/0-friend"));
             }
-            if (bits >> MISC_RESERVED_SHIFT) & 0b111 != 0 {
-                s.indeterminate(Cause::Unaccounted("DeclMisc/0-reserved"));
+            if (bits >> MISC_EXPL_INST_DUMP_KIND_SHIFT) & 0b11 == 0b11 {
+                s.indeterminate(Cause::Unaccounted("DeclMisc/0-expl-inst-dump-kind"));
             }
         }
         // Kiln gives a specialisation its template's first declaration's
