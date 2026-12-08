@@ -589,7 +589,11 @@ fn finish(
 /// of kind 35; one found through using-directives that are not in the
 /// holder's or the candidate's own text is kind 7's `ord_udir` row, so the
 /// directives stay on the same side as well (WP-346).
-#[allow(clippy::too_many_arguments, reason = "same unit resolution and facts as lookup holds")]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "same unit resolution and facts as lookup holds; one pass over one row's routes"
+)]
 fn collect_ordinary_definition(
     ast: &Ast,
     sm: &SourceManager,
