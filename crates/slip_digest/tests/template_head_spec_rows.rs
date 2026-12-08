@@ -1650,7 +1650,6 @@ fn wp350_an_operand_key_the_tier_cannot_waive_is_not_named() {
     }
 }
 
-
 /// An implicit deduction guide's specialisation that Kiln misses a row in
 /// (the real instantiation for `n::S`) and that no unit decides: the miss
 /// is `<order>`'s to pay (design 231r §4 point 3), on its operand unit.
@@ -1661,12 +1660,18 @@ template <class T> struct D { template <class U, class = void_t<typename U::X>> 
 D d{1, n::S{}};
 ";
 
-/// The key of `<order>`'s operand unit in `out`.
-fn order_operands_key(out: &Output) -> Digest {
-    let keys: Vec<Digest> =
-        out.names.iter().filter(|(_, s)| s == "<order>::<operands>").map(|(k, _)| *k).collect();
-    assert_eq!(keys.len(), 1, "one operand unit of `<order>`: {:?}", out.names);
-    keys[0]
+/// The key of `<order>`'s operand unit (`spec/digest.md` §2.4): kind
+/// `operands` under the order unit's key. Formed from the key, not read
+/// from the unit's name, which an entity would change.
+fn order_operands_key() -> Digest {
+    let order = Key { kind: KeyKind::Order, parent: Parent::Root, name: Name::Order, disc: None };
+    Key {
+        kind: KeyKind::Operands,
+        parent: Parent::Unit(order.id()),
+        name: Name::Operands,
+        disc: None,
+    }
+    .id()
 }
 
 /// WP-355 (`spec/verify.md` §4 step 5 R2: `<order>` stays out whatever
@@ -1679,7 +1684,7 @@ fn order_operands_key(out: &Output) -> Digest {
 fn wp355_order_operand_key_carries_no_operands_word() {
     let empty = RuleTable::empty();
     let out = digest_cpp(&[("main.cpp", ORDER_MISS_SRC)], "main.cpp", &empty, &[]);
-    let order = order_operands_key(&out);
+    let order = order_operands_key();
     let causes = out.all_causes.iter().find(|(k, _)| *k == order).map(|(_, c)| c);
     assert_eq!(causes, Some(&vec![SPEC_MISS_CAUSE]), "<order> pays the miss: {:?}", out.all_causes);
     let o = out.outcome_keys.iter().find(|o| o.key == order).expect("an indeterminate key");
@@ -1700,9 +1705,7 @@ fn wp355_order_operand_key_carries_no_operands_word() {
 /// it would pass R2 and R3 and the observer would be `verified-by-outcome`.
 #[test]
 fn wp355_order_stays_out_of_the_tier_whatever_the_class_of_its_miss() {
-    let empty = RuleTable::empty();
-    let out = digest_cpp(&[("main.cpp", ORDER_MISS_SRC)], "main.cpp", &empty, &[]);
-    let order = order_operands_key(&out);
+    let order = order_operands_key();
     let discarded = |keys: &mut [slip_verify::outcome::KeyFacts]| {
         let k = keys.iter_mut().find(|k| k.key == order).expect("<order>'s key");
         assert_eq!(k.causes, [SPEC_MISS_CAUSE.to_string()], "{k:?}");
