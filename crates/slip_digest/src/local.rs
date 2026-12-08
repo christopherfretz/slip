@@ -164,6 +164,9 @@ pub(crate) struct LocalState {
     blocks: crate::walk::FastMap<slip_kiln::kiln::source::Loc, Option<DeclId>>,
     /// [`unit_of`], memoised.
     units: crate::walk::FastMap<DeclId, Option<DeclId>>,
+    /// Per function and Kiln local index, the one variable that has it, or
+    /// `None` when several do ([`key_outer`]); built on first use.
+    local_indices: Option<crate::walk::FastMap<(DeclId, u32), Option<DeclId>>>,
     /// Tests only: each local type the walk declared in place, with its
     /// owner, in the order written.
     #[cfg(test)]
@@ -842,6 +845,128 @@ pub(crate) fn outer(w: &mut Walk<'_>, d: DeclId) -> Option<Result<Outer, Cause>>
         }
     });
     Some(r)
+}
+
+/// `Ref::outer` in a key: the local object has no Kiln local index (a
+/// label, an init-capture, a variable Kiln synthesised), or its owner is
+/// not the function that numbers it (digest §4.3 "Local objects in a key").
+pub(crate) const KEY_LOCAL_REF: Cause = Cause::Unaccounted("key/local-ref");
+/// `Ref::outer` in a key: another variable of the same function has the
+/// same Kiln local index (the copies of one variable a `template for`
+/// expansion makes), so the index names no single entity.
+pub(crate) const KEY_LOCAL_SHARED: Cause = Cause::Unaccounted("key/local-shared");
+
+/// `Ref::outer`'s index form in a key: a variable, by `Ast::local_index`.
+pub(crate) const KEY_LOCAL_VAR: u64 = 0;
+/// A structured binding: its decomposition variable's `Ast::local_index`,
+/// then its position among that variable's bindings.
+pub(crate) const KEY_LOCAL_BINDING: u64 = 1;
+/// A parameter of the function's own prototype: its `ParamData` index.
+pub(crate) const KEY_LOCAL_PARAM: u64 = 2;
+
+/// A reference to the local object `d` inside a key (digest §4.3 "Local
+/// objects in a key", WP-354): `Ref::outer`, the key of `d`'s owner, then
+/// the index form and the index Kiln gives `d` within the function that
+/// declares it. A key is no unit's stream, so it uses no ordinal and no
+/// numbering: Kiln's index is a function of the declaration alone, the
+/// same in a pattern and its instantiations, so the key does not depend
+/// on which unit asks for it. What Kiln gives no index is
+/// [`KEY_LOCAL_REF`].
+///
+/// The form is still a reference to a local object, written only in a
+/// key: a type that holds it is written with `Ref::local` or the body's
+/// `Ref::outer` in a unit's stream. It raises `local_uses`, so such a
+/// type is memoised for the key's computation alone (which runs with the
+/// unit put aside), never in the parse-wide memo that a unit's stream
+/// reads.
+pub(crate) fn key_outer(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
+    w.unit.local_uses += 1;
+    match key_local(w, d) {
+        Ok((owner, form, index)) => match w.key(owner) {
+            KeyRes::Key { id, cause, .. } => {
+                s.uv(crate::refs::REF_OUTER).digest(&id).uv(form);
+                for i in index {
+                    s.uv(u64::from(i));
+                }
+                s.absorb(cause);
+            }
+            KeyRes::None(cause) => {
+                s.uv(crate::refs::REF_NONE).indeterminate(cause.unwrap_or(BAD_OWNER));
+            }
+        },
+        Err(cause) => {
+            s.uv(crate::refs::REF_NONE).indeterminate(cause);
+        }
+    }
+}
+
+/// The owner, index form and Kiln index of the local object `d` in a key
+/// ([`key_outer`]). The function Kiln numbers `d` in is `d`'s semantic
+/// context (Kiln gives an index only to a variable whose context is the
+/// function whose body declares it), and the owner is that function's
+/// entity.
+fn key_local(w: &mut Walk<'_>, d: DeclId) -> Result<(DeclId, u64, Vec<u32>), Cause> {
+    let ast = w.ast;
+    let d = ast.first(d);
+    match ast.decls.get(d).kind() {
+        DeclKind::Var => {
+            let index = ast.local_index(d).ok_or(KEY_LOCAL_REF)?;
+            let owner = indexed_by(w, d, index)?;
+            Ok((owner, KEY_LOCAL_VAR, vec![index]))
+        }
+        DeclKind::Binding => {
+            let decomp = ast.first(ast.decls.binding_decomp(d).ok_or(KEY_LOCAL_REF)?);
+            let index = ast.local_index(decomp).ok_or(KEY_LOCAL_REF)?;
+            let list = ast.decls.decomp_bindings(decomp).ok_or(KEY_LOCAL_REF)?;
+            let pos = ast.lists.iter::<DeclId>(list).position(|b| ast.first(b) == d);
+            let pos = pos.and_then(|p| u32::try_from(p).ok()).ok_or(KEY_LOCAL_REF)?;
+            let owner = indexed_by(w, decomp, index)?;
+            Ok((owner, KEY_LOCAL_BINDING, vec![index, pos]))
+        }
+        DeclKind::ParmVar => {
+            let param = ast.decls.param(d).ok_or(KEY_LOCAL_REF)?;
+            let func = ast.decls.get(d).ctx().ok_or(KEY_LOCAL_REF)?;
+            if param.scope_depth() != 0 || !info(ast.decls.get(func).kind()).function {
+                return Err(KEY_LOCAL_REF);
+            }
+            let owner = scope_owner(w, func).map_err(|_| KEY_LOCAL_REF)?;
+            Ok((owner, KEY_LOCAL_PARAM, vec![u32::from(param.index)]))
+        }
+        _ => Err(KEY_LOCAL_REF),
+    }
+}
+
+/// The owner of variable `var`, whose Kiln local index is `index`: the
+/// entity of its context, a function. [`KEY_LOCAL_SHARED`] when another
+/// variable of that function has the same index.
+fn indexed_by(w: &mut Walk<'_>, var: DeclId, index: u32) -> Result<DeclId, Cause> {
+    let ast = w.ast;
+    let func = ast.decls.get(var).ctx().ok_or(KEY_LOCAL_REF)?;
+    if !info(ast.decls.get(func).kind()).function {
+        return Err(KEY_LOCAL_REF);
+    }
+    let map = w.local.local_indices.get_or_insert_with(|| {
+        let mut by_index: crate::walk::FastMap<(DeclId, u32), Option<DeclId>> =
+            crate::walk::FastMap::default();
+        for decl in ast.decls.ids() {
+            if ast.decls.get(decl).kind() != DeclKind::Var {
+                continue;
+            }
+            let (Some(at), Some(ctx)) = (ast.local_index(decl), ast.decls.get(decl).ctx()) else {
+                continue;
+            };
+            let first = ast.first(decl);
+            by_index
+                .entry((ctx, at))
+                .and_modify(|one| *one = one.filter(|&other| other == first))
+                .or_insert(Some(first));
+        }
+        by_index
+    });
+    if map.get(&(func, index)).copied().flatten() != Some(var) {
+        return Err(KEY_LOCAL_SHARED);
+    }
+    scope_owner(w, func).map_err(|_| KEY_LOCAL_REF)
 }
 
 /// The index among `o`'s local objects of `d` when `d` is a parameter of
@@ -2922,5 +3047,135 @@ mod tests {
             x2_small.local_steps,
             x2_large.local_steps,
         );
+    }
+
+    /// What a key writes for `d` (`Walk::write_ref` with a key being
+    /// computed): the bytes and the cause.
+    fn in_key(w: &mut Walk<'_>, d: DeclId) -> (Vec<u8>, Option<Cause>) {
+        w.in_key += 1;
+        let mut s = Stream::new();
+        w.write_ref(&mut s, d);
+        w.in_key -= 1;
+        (s.as_bytes().to_vec(), s.cause())
+    }
+
+    /// `Ref::outer` in a key: the owner's key, the form, the indices.
+    fn key_outer_bytes(w: &mut Walk<'_>, owner: DeclId, form: u64, index: &[u64]) -> Vec<u8> {
+        let KeyRes::Key { id, .. } = w.key(owner) else { panic!("no key") };
+        let mut s = Stream::new();
+        s.uv(crate::refs::REF_OUTER).digest(&id).uv(form);
+        for &i in index {
+            s.uv(i);
+        }
+        s.as_bytes().to_vec()
+    }
+
+    // digest §4.3 "Local objects in a key" (WP-354): a key names a
+    // variable by its owner's key and `Ast::local_index`, a structured
+    // binding by its decomposition's index and its position, and a
+    // parameter by its `ParamData` index; it takes no ordinal of the unit.
+    #[test]
+    fn wp354_a_key_names_a_local_by_owner_and_kiln_index() {
+        let src = "struct P { int a; long b; };\n\
+                   int f(int p, P q) {\n\
+                     int v = 0;\n\
+                     auto [s, t] = q;\n\
+                     return p + v + s + int(t);\n\
+                   }\n";
+        with_walk(src, |w| {
+            let ast = w.ast;
+            let f = named(w, "f", DeclKind::Function)[0];
+            let one = |w: &Walk<'_>, n: &str, k: DeclKind| named(w, n, k)[0];
+            let (p, v) = (one(w, "p", DeclKind::ParmVar), one(w, "v", DeclKind::Var));
+            let (s, t) = (one(w, "s", DeclKind::Binding), one(w, "t", DeclKind::Binding));
+            let decomp = ast.decls.binding_decomp(s).expect("a decomposition");
+            assert_eq!(ast.local_index(v), Some(0));
+            assert_eq!(ast.local_index(decomp), Some(1));
+            w.unit.next_local = 7;
+            for (d, form, index) in [
+                (v, super::KEY_LOCAL_VAR, vec![0]),
+                (s, super::KEY_LOCAL_BINDING, vec![1, 0]),
+                (t, super::KEY_LOCAL_BINDING, vec![1, 1]),
+                (p, super::KEY_LOCAL_PARAM, vec![0]),
+            ] {
+                let (got, cause) = in_key(w, d);
+                assert_eq!(cause, None, "{}", describe(w, d));
+                assert_eq!(got, key_outer_bytes(w, f, form, &index), "{}", describe(w, d));
+            }
+            assert_eq!(w.unit.next_local, 7, "no ordinal taken");
+            assert!(w.unit.locals.is_empty());
+        });
+    }
+
+    // WP-354 review attack (1): two different locals are never keyed
+    // equal. The same index in another owner (`g`'s and `h`'s `x`), a
+    // shadowing variable (`h`'s inner `x`), a variable of the enclosing
+    // function a lambda captures against the lambda's own (`k`), and one
+    // variable of a pattern against its specialisation's (`m`).
+    #[test]
+    fn wp354_different_locals_have_different_keys() {
+        let src = "void g() { int x = 0; (void)x; }\n\
+                   void h() { int x = 0; { int x = 1; (void)x; } (void)x; }\n\
+                   int k() { int c = 0; return [&] { int y = 0; return c + y; }(); }\n\
+                   template <class T> int m() { int z = 0; return z; }\n\
+                   int u = m<int>();\n";
+        with_walk(src, |w| {
+            let xs = named(w, "x", DeclKind::Var);
+            assert_eq!(xs.len(), 3);
+            let (c, y) = (named(w, "c", DeclKind::Var)[0], named(w, "y", DeclKind::Var)[0]);
+            let zs = named(w, "z", DeclKind::Var);
+            assert_eq!(zs.len(), 2, "the pattern's and the specialisation's");
+            assert_eq!(w.ast.local_index(zs[0]), w.ast.local_index(zs[1]));
+            assert_eq!(w.ast.local_index(c), w.ast.local_index(y));
+            let mut seen: Vec<(Vec<u8>, String)> = Vec::new();
+            for d in xs.into_iter().chain([c, y]).chain(zs) {
+                let (bytes, cause) = in_key(w, d);
+                assert_eq!(cause, None, "{}", describe(w, d));
+                assert!(
+                    seen.iter().all(|(b, _)| *b != bytes),
+                    "{} keyed as {:?}",
+                    describe(w, d),
+                    seen.iter().find(|(b, _)| *b == bytes).map(|(_, n)| n)
+                );
+                seen.push((bytes, describe(w, d)));
+            }
+            // The same local, asked twice: the same bytes.
+            let x = named(w, "x", DeclKind::Var)[0];
+            assert_eq!(in_key(w, x), in_key(w, x));
+        });
+    }
+
+    // WP-354: what Kiln gives no local index stays `key/local-ref` (an
+    // init-capture variable, a label); the copies of one variable that a
+    // `template for` expansion makes share their pattern's index, so the
+    // index names no single variable: `key/local-shared`.
+    #[test]
+    fn wp354_an_unindexed_or_shared_local_is_refused() {
+        let src = "struct P { int a; long b; };\n\
+                   int f() { return [c = 1] { return c; }(); }\n\
+                   int g() { l: return 0; }\n\
+                   int h(P p) { int n = 0; template for (auto e : p) { int v = int(e); n += v; } return n; }\n";
+        with_walk(src, |w| {
+            let c = named(w, "c", DeclKind::Var)[0];
+            assert_eq!(w.ast.local_index(c), None);
+            assert_eq!(in_key(w, c).1, Some(super::KEY_LOCAL_REF));
+            let l = named(w, "l", DeclKind::Label)[0];
+            assert_eq!(in_key(w, l).1, Some(super::KEY_LOCAL_REF));
+            let vs: Vec<DeclId> = named(w, "v", DeclKind::Var)
+                .into_iter()
+                .filter(|&v| {
+                    w.ast.decls.get(v).ctx() == named(w, "h", DeclKind::Function).first().copied()
+                })
+                .collect();
+            assert!(vs.len() >= 2, "the expansion's copies: {vs:?}");
+            let shared: Vec<_> = vs.iter().filter(|&&v| w.ast.local_index(v).is_some()).collect();
+            assert!(!shared.is_empty());
+            for &v in shared {
+                assert_eq!(in_key(w, v).1, Some(super::KEY_LOCAL_SHARED), "{}", describe(w, v));
+            }
+            // `n` has an index of its own.
+            let n = named(w, "n", DeclKind::Var)[0];
+            assert_eq!(in_key(w, n).1, None);
+        });
     }
 }
