@@ -29,7 +29,8 @@
     "unverifiable": 1,
     "never_parsed": 0,
     "failed": 0,
-    "indeterminate_only": 0
+    "indeterminate_only": 0,
+    "verified_by_outcome": 0
   },
   "findings": {
     "total": 6,

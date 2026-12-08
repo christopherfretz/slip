@@ -382,6 +382,10 @@ pub struct Output {
     /// each once, so the first is the key's cause in `causes`. Sorted by
     /// key, one entry per key of `causes`.
     pub all_causes: Vec<(Digest, Vec<Cause>)>,
+    /// What the verified-by-outcome tier reads of each indeterminate key
+    /// beside its causes (`spec/verify.md` §4 step 5, WP-342): one per
+    /// key of `all_causes`, in its order.
+    pub outcome_keys: Vec<OutcomeKey>,
     /// For every unit, the entity as a person would write it
     /// (`verify.md` §6 `name`); sorted by key; empty unless asked.
     pub names: Vec<(Digest, String)>,
@@ -507,6 +511,24 @@ pub struct Output {
     /// 0 under the empty table; recorded as counter
     /// `verify.ownership.cmdline_once_guard_skips`.
     pub cmdline_once_guard_skips: u64,
+}
+
+/// What the verified-by-outcome tier (`spec/verify.md` §4 step 5,
+/// WP-342) reads of one indeterminate key ([`Output::outcome_keys`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutcomeKey {
+    pub key: Digest,
+    /// The key kind of every unit of the key, determinate or not,
+    /// ascending, each once: more than one only for a collision.
+    pub kinds: Vec<slip_model::keys::KeyKind>,
+    /// For a key with a substitution unit (key kind 34), Kiln's key kind
+    /// of its first (`partial_match`, `satisfaction`, `default_arg`,
+    /// `alias`, `deduction`, `nttp_type`), or `sentinel`; empty otherwise.
+    pub subst_kind: &'static str,
+    /// For a key with a substitution unit, the template substituted into,
+    /// as a person would write it (a sentinel's cause and subject); empty
+    /// otherwise.
+    pub template: String,
 }
 
 /// One read-only skipped conditional group hidden by a command-line `-D` or

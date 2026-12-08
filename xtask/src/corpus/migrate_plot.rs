@@ -90,6 +90,8 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
             broken: added_total("broken")?,
             frozen: added_total("frozen")?,
             verified: required("verified")?,
+            // WP-342: a line written before the outcome tier has none.
+            verified_by_outcome: added_total("verified_by_outcome")?,
             refused: required("refused")?,
             verify_rejected: required("verify_rejected")?,
             clang_rejected: required("clang_rejected")?,
@@ -101,6 +103,7 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
             totals.broken,
             totals.frozen,
             totals.verified,
+            totals.verified_by_outcome,
             totals.refused,
             totals.verify_rejected,
             totals.clang_rejected,
@@ -149,7 +152,7 @@ pub fn render_table(corpus: &str, points: &[HistoryPoint]) -> String {
     let _ = writeln!(out, "corpus: {corpus} ({} run(s))", points.len());
     let _ = writeln!(
         out,
-        "{:<20} {:<10} {:>3} {:>6} {:>5} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>5} {:>5} {:>8} {:>8}",
+        "{:<20} {:<10} {:>3} {:>6} {:>5} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>5} {:>5} {:>8} {:>8}",
         "date",
         "commit",
         "rnd",
@@ -158,6 +161,7 @@ pub fn render_table(corpus: &str, points: &[HistoryPoint]) -> String {
         "brk%",
         "frz%",
         "ver%",
+        "vbo%",
         "ref%",
         "vrej%",
         "crej%",
@@ -170,7 +174,7 @@ pub fn render_table(corpus: &str, points: &[HistoryPoint]) -> String {
         let short_commit: String = p.commit.chars().take(10).collect();
         let _ = writeln!(
             out,
-            "{:<20} {:<10} {:>3} {:>6} {:>5} {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5} {:>5} {:>8.2} {:>8.1}",
+            "{:<20} {:<10} {:>3} {:>6} {:>5} {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5} {:>5} {:>8.2} {:>8.1}",
             p.date,
             short_commit,
             p.rounds,
@@ -179,6 +183,7 @@ pub fn render_table(corpus: &str, points: &[HistoryPoint]) -> String {
             p.pct(p.totals.broken),
             p.pct(p.totals.frozen),
             p.pct(p.totals.verified),
+            p.pct(p.totals.verified_by_outcome),
             p.pct(p.totals.refused),
             p.pct(p.totals.verify_rejected),
             p.pct(p.totals.clang_rejected),

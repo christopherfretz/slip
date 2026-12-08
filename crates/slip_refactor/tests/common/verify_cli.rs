@@ -105,6 +105,7 @@ pub enum Outcome {
 /// ownership pending <main> <causes>
 /// names_changed <name>
 /// unmarked_invalid observers=<n> declarations=<n>
+/// verified_by_outcome <main> keys=<n>          an observer of the outcome tier (WP-342)
 /// ```
 ///
 /// `<main>` relative to the pre-image's root.
@@ -148,6 +149,7 @@ const WORDS: &[&str] = &[
     "ownership",
     "names_changed",
     "unmarked_invalid",
+    "verified_by_outcome",
 ];
 
 /// The class of a pinned case (`docs/wp/WP-220.md`, part 2).
@@ -169,12 +171,13 @@ pub enum Class {
 }
 
 /// Whether `line` is one a class `I` signature may hold: `verdict`,
-/// `observers`, an indeterminate `finding`, or a `stale … left -` line (an
-/// entity whose key carries a cause).
+/// `observers`, an indeterminate `finding`, a `stale … left -` line (an
+/// entity whose key carries a cause), or a `verified_by_outcome` line (an
+/// observer whose findings are all waived indeterminate ones, WP-342).
 fn indeterminate_line(line: &str) -> bool {
     let w: Vec<&str> = line.splitn(6, ' ').collect();
     match w[0] {
-        "verdict" | "observers" => true,
+        "verdict" | "observers" | "verified_by_outcome" => true,
         "finding" => w.get(1).is_some_and(|k| INDETERMINATE.contains(k)),
         "stale" => w.get(3) == Some(&"left") && w.get(4) == Some(&"-"),
         _ => false,
@@ -962,6 +965,17 @@ pub fn signature(report: &Value, root: &str) -> Result<Vec<String>, String> {
                 uv_of(v, "declarations")?
             )),
             "agreement" => agreement(v, &rel, &mut out)?,
+            // `spec/verify.md` §7.1 (WP-342): the tier's observers; their
+            // waived causes are in the report, not the signature.
+            "verified_by_outcome" => {
+                for b in v.as_array().ok_or("the report: verified_by_outcome")? {
+                    out.push(format!(
+                        "verified_by_outcome {} keys={}",
+                        rel(str_of(b, "main")?),
+                        uv_of(b, "keys")?
+                    ));
+                }
+            }
             "ownership" => {
                 members_known(
                     v,

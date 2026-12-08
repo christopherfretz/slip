@@ -126,6 +126,7 @@ fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; 8]>) -> Shard {
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        by_outcome: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -169,6 +170,7 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        by_outcome: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -1911,4 +1913,132 @@ fn wp144_existing_unverifiable_checked_not_folded_and_oob_fails() {
         MAP_OK,
     );
     assert_eq!(r.states()[at(State::Failed)], 2);
+}
+
+// ---------------------------------------------------------------------------
+// §4 step 5, §7.1, §7.2: the `verified-by-outcome` tier (WP-342)
+
+fn by_outcome_section(keys: u64) -> slip_model::verdict::ByOutcome {
+    use slip_model::verdict::{ByOutcome, Waived, WaivedTemplate};
+    ByOutcome {
+        keys,
+        waived: vec![Waived {
+            cause: "substitution/unaccounted".into(),
+            kind: "class".into(),
+            keys,
+        }],
+        templates: vec![WaivedTemplate { name: "std::vector".into(), keys }],
+        templates_more: 0,
+    }
+}
+
+/// A `mismatch` of `total` `derived_indeterminate` findings, with section 49
+/// and its counter when `tier`.
+fn tier_shard(obs: u8, total: u64, tier: bool) -> Shard {
+    let di = |k| finding(FindingKind::DerivedIndeterminate, k, "/a.h", "");
+    let v = mismatch_verdict(total, (1..=total.min(2) as u8).map(di).collect(), &[]);
+    let mut s = ok_shard(obs, v, Some([0, 0, 0, 0, 0, total]));
+    if tier {
+        s.by_outcome = Some(by_outcome_section(total));
+        s.counters.push(Counter { name: "verify.outcome.waived".into(), value: total });
+        s.counters.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+    s
+}
+
+// §7.1: `verified` and `verified_by_outcome` are counted apart, never summed:
+// a tier observer stays a `mismatch`, the run is not verified, and the
+// report lists the tier with its waived causes and templates.
+#[test]
+fn s7_1_verified_by_outcome_is_counted_apart_from_verified() {
+    let mut r = Report::new(header(vec![], 3), &Declared::none());
+    r.add(&d(1), b"/a.cpp", Some(&verified(1)), MAP_OK);
+    r.add(&d(2), b"/b.cpp", Some(&tier_shard(2, 3, true)), MAP_OK);
+    r.add(&d(3), b"/c.cpp", Some(&tier_shard(3, 2, false)), MAP_OK);
+    assert_eq!(r.verdict(), RunVerdict::NotVerified);
+    assert_eq!(r.verified_by_outcome(), vec![d(2)]);
+    let j = r.to_json();
+    let obs = j.get("observers").unwrap();
+    assert_eq!(obs.get("verified").unwrap().as_u64(), Some(1));
+    assert_eq!(obs.get("mismatch").unwrap().as_u64(), Some(2));
+    assert_eq!(obs.get("indeterminate_only").unwrap().as_u64(), Some(2));
+    assert_eq!(obs.get("verified_by_outcome").unwrap().as_u64(), Some(1));
+    let tier = j.get("verified_by_outcome").unwrap().as_array().unwrap();
+    assert_eq!(tier.len(), 1);
+    assert_eq!(tier[0].get("observer").unwrap().as_str(), Some(d(2).to_string().as_str()));
+    assert_eq!(tier[0].get("main").unwrap().as_str(), Some("/b.cpp"));
+    assert_eq!(tier[0].get("keys").unwrap().as_u64(), Some(3));
+    let waived = tier[0].get("waived").unwrap().as_array().unwrap();
+    assert_eq!(waived[0].get("cause").unwrap().as_str(), Some("substitution/unaccounted"));
+    assert_eq!(waived[0].get("kind").unwrap().as_str(), Some("class"));
+    let templates = tier[0].get("templates").unwrap().as_array().unwrap();
+    assert_eq!(templates[0].get("name").unwrap().as_str(), Some("std::vector"));
+    // The tier observer is still listed as not verified.
+    let nv = j.get("not_verified").unwrap().as_array().unwrap();
+    assert!(nv.iter().any(|e| e.get("observer").unwrap().as_str() == Some(&*d(2).to_string())));
+    let text = r.to_text();
+    assert!(text.contains("mismatch verified_by_outcome 1\n"), "{text}");
+    assert!(text.contains("verified_by_outcome /b.cpp keys 3\n"), "{text}");
+    assert!(text.contains("  waived substitution/unaccounted class 3\n"), "{text}");
+    assert!(text.contains("  template 3 std::vector\n"), "{text}");
+
+    // A run with no tier observer has no member and a count of 0.
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.add(&d(1), b"/a.cpp", Some(&verified(1)), MAP_OK);
+    let j = r.to_json();
+    assert!(j.get("verified_by_outcome").is_none());
+    assert_eq!(j.get("observers").unwrap().get("verified_by_outcome").unwrap().as_u64(), Some(0));
+}
+
+// §7.2: a shard whose section 49 and counters disagree is not believed: the
+// observer is `failed`, never in the tier.
+#[test]
+fn s7_2_a_by_outcome_section_that_disagrees_fails_the_shard() {
+    // A strict finding by the counters beside the section.
+    let mut strict = tier_shard(1, 3, true);
+    strict.counters.iter_mut().find(|c| c.name == "verify.findings.changed").unwrap().value = 1;
+    strict
+        .counters
+        .iter_mut()
+        .find(|c| c.name == "verify.findings.derived_indeterminate")
+        .unwrap()
+        .value = 2;
+    // The counter says another number of waived keys.
+    let mut miscounted = tier_shard(2, 3, true);
+    miscounted.counters.iter_mut().find(|c| c.name == "verify.outcome.waived").unwrap().value = 2;
+    // The counter without the section.
+    let mut orphan = tier_shard(3, 3, true);
+    orphan.by_outcome = None;
+    // The section without the counter.
+    let mut silent = tier_shard(4, 3, true);
+    silent.counters.retain(|c| c.name != "verify.outcome.waived");
+    for (i, s) in [strict, miscounted, orphan, silent].iter().enumerate() {
+        assert_eq!(state(Some(s), MAP_OK), State::Failed, "case {i}");
+        let mut r = Report::new(header(vec![], 1), &Declared::none());
+        r.add(&s.observer, b"/a.cpp", Some(s), MAP_OK);
+        assert!(r.verified_by_outcome().is_empty(), "case {i}");
+        assert!(r.to_json().get("verified_by_outcome").is_none(), "case {i}");
+    }
+    assert_eq!(state(Some(&tier_shard(5, 3, true)), MAP_OK), State::Mismatch);
+}
+
+// §7.1 (WP-342): under `--strict-names`, a note is a finding the shard's
+// tier did not see, so a tier shard with a note is a plain `mismatch`,
+// not `verified_by_outcome`. Without the option the note changes nothing.
+#[test]
+fn s7_1_a_strict_note_keeps_a_tier_shard_out_of_the_tier() {
+    let noted = with_notes(tier_shard(2, 3, true), &[1]);
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.strict_names();
+    r.add(&d(2), b"/b.cpp", Some(&noted), MAP_OK);
+    assert_eq!(r.states()[at(State::Mismatch)], 1);
+    assert!(r.verified_by_outcome().is_empty());
+    let j = r.to_json();
+    assert!(j.get("verified_by_outcome").is_none());
+    assert_eq!(j.get("observers").unwrap().get("verified_by_outcome").unwrap().as_u64(), Some(0));
+    assert!(r.to_text().contains("mismatch verified_by_outcome 0\n"));
+
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.add(&d(2), b"/b.cpp", Some(&noted), MAP_OK);
+    assert_eq!(r.verified_by_outcome(), vec![d(2)]);
 }

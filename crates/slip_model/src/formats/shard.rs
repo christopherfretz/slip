@@ -14,10 +14,10 @@ use super::common::{
     read_list, read_record, read_str, read_uv,
 };
 use super::{
-    At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, cmdline_skipped, consulted,
-    digests, edits, existing_use, facts, found, insertions, made_by, names, negatives, open,
-    owned_lists, ownership, ownership_pending, pins, read_container, read_only_cuts, rebuilt_use,
-    relaxed, render_container, seal, spellings, token_use, verdict, watched,
+    At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, by_outcome, cmdline_skipped,
+    consulted, digests, edits, existing_use, facts, found, insertions, made_by, names, negatives,
+    open, owned_lists, ownership, ownership_pending, pins, read_container, read_only_cuts,
+    rebuilt_use, relaxed, render_container, seal, spellings, token_use, verdict, watched,
 };
 
 const HEADER: u64 = 1;
@@ -49,6 +49,7 @@ const PINS: u64 = pins::SHARD_ID;
 const CMDLINE_SKIPPED: u64 = cmdline_skipped::ID;
 const READ_ONLY_CUTS: u64 = read_only_cuts::ID;
 const MADE_BY: u64 = made_by::ID;
+const BY_OUTCOME: u64 = by_outcome::ID;
 
 use super::MESSAGE_MAX;
 
@@ -90,6 +91,7 @@ enum Loc {
     CmdlineSkipped(cmdline_skipped::Loc),
     ReadOnlyCuts(read_only_cuts::Loc),
     MadeBy(made_by::Loc),
+    ByOutcome(by_outcome::Loc),
 }
 
 impl Loc {
@@ -125,6 +127,7 @@ impl Loc {
             Loc::CmdlineSkipped(l) => l.path(),
             Loc::ReadOnlyCuts(l) => l.path(),
             Loc::MadeBy(l) => l.path(),
+            Loc::ByOutcome(l) => l.path(),
         }
     }
 }
@@ -297,6 +300,12 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::OwnedLists(l), what));
     }
+    // `by_outcome`, id 49 (WP-342).
+    if let Some(b) = &s.by_outcome
+        && let Some((l, what)) = by_outcome::violation(b, phase, status, s.verdict.as_ref())
+    {
+        return Some((Loc::ByOutcome(l), what));
+    }
     // `ownership_pending`, id 44 (WP-180 fix round 4).
     if let Some(p) = &s.ownership_pending
         && let Some((l, what)) = ownership_pending::violation(p, phase, status)
@@ -419,6 +428,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         // `rule_use` is id 48 since WP-220 fix round 2 (29 retired), after
         // `cmdline_skipped`.
         (RULE_USE, section(s.rule_use.as_ref(), agreement::encode_rule_use)),
+        (BY_OUTCOME, section(s.by_outcome.as_ref(), by_outcome::encode)),
         (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), read_only_cuts::encode)),
         (MADE_BY, section(s.made_by.as_ref(), made_by::encode)),
     ];
@@ -474,6 +484,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             PINS,
             CMDLINE_SKIPPED,
             RULE_USE,
+            BY_OUTCOME,
             READ_ONLY_CUTS,
             MADE_BY,
         ],
@@ -510,6 +521,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         pins_sec,
         cmdline_skipped,
         rule_use,
+        by_outcome_sec,
         read_only_cuts,
         made_by,
     ] = opened.sections;
@@ -758,6 +770,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (by_outcome, by_outcome_at) = match by_outcome_sec {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = by_outcome::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
 
     let shard = Shard {
         observer,
@@ -790,6 +810,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         cmdline_skipped,
         read_only_cuts,
         made_by,
+        by_outcome,
     };
     if let Some((l, what)) = violation(&shard) {
         let at = match l {
@@ -894,6 +915,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             Loc::MadeBy(l) => made_by_at
                 .as_ref()
                 .map_or_else(|| unreachable!("a made_by violation without made_by"), |o| o.of(l)),
+            Loc::ByOutcome(l) => by_outcome_at.as_ref().map_or_else(
+                || unreachable!("a by_outcome violation without by_outcome"),
+                |o| o.of(l),
+            ),
         };
         return Err(malformed(at, what));
     }
@@ -903,7 +928,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 29] = [
+const SECTION_NAMES: [SectionName; 30] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -931,6 +956,7 @@ const SECTION_NAMES: [SectionName; 29] = [
     SectionName { id: PINS, name: "pins", required: false },
     SectionName { id: CMDLINE_SKIPPED, name: "cmdline_skipped", required: false },
     SectionName { id: RULE_USE, name: "rule_use", required: false },
+    SectionName { id: BY_OUTCOME, name: "by_outcome", required: false },
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
     SectionName { id: MADE_BY, name: "made_by", required: false },
 ];
@@ -1039,6 +1065,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(r) = &s.rule_use {
         sections.push(("rule_use", agreement::render_rule_use(r)));
     }
+    if let Some(x) = &s.by_outcome {
+        sections.push(("by_outcome", by_outcome::render(x)));
+    }
     if let Some(x) = &s.read_only_cuts {
         sections.push(("read_only_cuts", read_only_cuts::render(x)));
     }
@@ -1083,6 +1112,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         pins_sec,
         cmdline_skipped,
         rule_use,
+        by_outcome_sec,
         read_only_cuts,
         made_by,
     ] = s.known
@@ -1172,6 +1202,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         .map(|v| read_only_cuts::read(v, &sections.key("read_only_cuts")))
         .transpose()?;
     let made_by = made_by.map(|v| made_by::read(v, &sections.key("made_by"))).transpose()?;
+    let by_outcome =
+        by_outcome_sec.map(|v| by_outcome::read(v, &sections.key("by_outcome"))).transpose()?;
 
     let shard = Shard {
         observer,
@@ -1204,6 +1236,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         cmdline_skipped,
         read_only_cuts,
         made_by,
+        by_outcome,
     };
     if let Some((l, what)) = violation(&shard) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
