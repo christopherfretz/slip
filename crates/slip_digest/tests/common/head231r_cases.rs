@@ -116,6 +116,63 @@ pub const MISSES: &[Case<'static>] = &[
     ),
 ];
 
+/// The declarator Kiln WP-4477 still fails closed on (Kiln's
+/// `wp4477_declarator_shape_matrix` cell `fail_closed_hole_after_outer_event`):
+/// the array bound of a nested parameter is registered after the outer
+/// return type has claimed the tokens around it, so a `T::X` gets a miss.
+const HOLE_CD: &str = concat!(
+    "template <class T> struct CD { ",
+    "void (*(*cb)(int (*q[sizeof(typename T::X)])(int)))(typename T::X)",
+    "; };\n"
+);
+
+/// [`MISSES`]' miss-path variants at a shape Kiln still misses. Since
+/// Kiln WP-4477 each macro-spelled `T::X` of [`MISSES`] has its own row,
+/// so their misses are gone. A miss keyed to a decided unit (`pm3`'s
+/// role), to a declaration of another file, owned and read-only, and to a
+/// function whose unit decides it. Proofs: `wp347/`.
+pub const HOLE_MISSES: &[Case<'static>] = &[
+    Case::new(
+        "hole_member",
+        "wp347/hole_member.cpp",
+        Rejects,
+        concat!(
+            "template <class T> struct CD { ",
+            "void (*(*cb)(int (*q[sizeof(typename T::X)])(int)))(typename T::X)",
+            "; };\nCD<n::S> x;\n"
+        ),
+    ),
+    Case {
+        files: &[("lib.h", HOLE_CD)],
+        ..Case::new(
+            "hole_other_file",
+            "wp347/hole_other_file.cpp",
+            Rejects,
+            "#include \"lib.h\"\nCD<n::S> x;\n",
+        )
+    },
+    Case {
+        files: &[("lib.h", HOLE_CD)],
+        read_only: &["lib.h"],
+        ..Case::new(
+            "hole_read_only_file",
+            "wp347/hole_other_file.cpp",
+            Rejects,
+            "#include \"lib.h\"\nCD<n::S> x;\n",
+        )
+    },
+    Case::new(
+        "hole_fn_body",
+        "wp347/hole_fn_body.cpp",
+        Rejects,
+        concat!(
+            "template <class T> int f() { ",
+            "void (*(*cb)(int (*q[sizeof(typename T::X)])(int)))(typename T::X)",
+            " = nullptr; return cb ? 1 : 0; }\nint u = f<n::S>();\n"
+        ),
+    ),
+];
+
 /// §10 item 3 (classes C1/C2): class template argument deduction
 /// through an alias template. Since Kiln WP-4189 (pin `d3d1d6964`,
 /// WP-270) Kiln substitutes the deducibility check (each twin is rejected,

@@ -272,35 +272,49 @@ fn n8_alias_underlying() {
     );
 }
 
-/// Kiln WP-4497. Both local accounts are zero, but the Alias delegates to
-/// a default argument whose account still names one unbound template.
+/// The partial match's key chain: its own account, then the Alias it
+/// delegates to, then the default argument the Alias delegates to.
+fn delegated_accounts(ast: &Ast) -> [Option<u16>; 3] {
+    let refs = &ast.written_refs;
+    let (mut id, partial) = refs
+        .subst_keys()
+        .find(|(_, key)| key.kind == SubstKind::PartialMatch)
+        .expect("partial match key");
+    let mut accounts = [partial.unaccounted(), None, None];
+    for (slot, kind) in [SubstKind::Alias, SubstKind::DefaultArg].into_iter().enumerate() {
+        let [edge] = refs.subst_delegations(id) else {
+            panic!("expected exactly one recorded {kind:?} delegation");
+        };
+        assert_eq!(edge.kind, kind);
+        id = refs.subst_delegation_key(*edge).expect("committed target");
+        accounts[slot + 1] = refs.subst_key(id).unaccounted();
+    }
+    accounts
+}
+
+/// Kiln WP-4497 and WP-4767. Both local accounts are zero, but the Alias
+/// delegates to a member template's default argument whose account still
+/// names one unbound lookup: the unqualified `V` of `O<Base>::N<OtherE>`,
+/// found through the enclosing class's dependent `using T::V;`. Kiln keys
+/// that miss to the default (WP-4767's fail-closed shape), so the match
+/// fails closed through it.
 #[test]
 fn match_refuses_a_default_account_reached_through_an_alias() {
-    let source = "template<class T> struct O {\n\
-        template<class U, class W = typename T::template R<typename U::X>>\n\
-        struct I { using type = W; };\n\
+    let source = "struct Base { enum { V = 6 }; };\n\
+        struct OtherE { enum { V = 9 }; };\n\
+        template<class T> struct O : T {\n\
+        using T::V;\n\
+        template<class X> struct N : X {\n\
+        template<class U, int M = (int)V + (int)sizeof(U)> struct I { using type = void; };\n\
         };\n\
-        struct A { template<class> using R = void; };\n\
-        struct B { using X = int; };\n\
-        template<class T> using A1 = typename O<T>::template I<B>::type;\n\
+        };\n\
+        struct B {};\n\
+        template<class T> using A1 = typename O<Base>::template N<T>::template I<B>::type;\n\
         template<class T, class = void> struct P { static constexpr int v = 0; };\n\
         template<class T> struct P<T, A1<T>> { static constexpr int v = 1; };\n\
-        static_assert(P<A>::v == 1);\n";
+        static_assert(P<OtherE>::v == 1);\n";
     let (out, table) = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
-        let refs = &ast.written_refs;
-        let (mut id, partial) = refs
-            .subst_keys()
-            .find(|(_, key)| key.kind == SubstKind::PartialMatch)
-            .expect("partial match key");
-        assert_eq!(partial.unaccounted(), Some(0));
-        for (kind, expected) in [(SubstKind::Alias, 0), (SubstKind::DefaultArg, 1)] {
-            let [edge] = refs.subst_delegations(id) else {
-                panic!("expected exactly one recorded {kind:?} delegation");
-            };
-            assert_eq!(edge.kind, kind);
-            id = refs.subst_delegation_key(*edge).expect("committed target");
-            assert_eq!(refs.subst_key(id).unaccounted(), Some(expected));
-        }
+        assert_eq!(delegated_accounts(ast), [Some(0), Some(0), Some(1)]);
     });
     assert_eq!(table.keys, [0, 1, 0, 1, 1]);
     let names = unit_names(&out);
@@ -326,6 +340,63 @@ fn match_refuses_a_default_account_reached_through_an_alias() {
     }
     assert_eq!(counter(&out, "digest.substitution.unaccounted"), 3);
     assert_eq!(counter(&out, "digest.substitution.unaccounted.none"), 0);
+}
+
+/// Kiln WP-4659 completes the default argument of a member template that
+/// reads the enclosing class's parameter (`typename T::template R<...>`):
+/// the match reached through the Alias is decided, not refused. The
+/// variant binds `U::X` to `n::S::X` there; the wrong image (`n::S::X`
+/// renamed, so `U::X` finds `Base::X`) is rejected by the default
+/// argument's own unit, and the relocation of `n` verifies.
+#[test]
+fn match_reads_a_default_account_completed_through_an_alias() {
+    let source = "template<class T> struct O {\n\
+        template<class U, class W = typename T::template R<typename U::X>>\n\
+        struct I { using type = W; };\n\
+        };\n\
+        struct A { template<class> using R = void; };\n\
+        struct B { using X = int; };\n\
+        template<class T> using A1 = typename O<T>::template I<B>::type;\n\
+        template<class T, class = void> struct P { static constexpr int v = 0; };\n\
+        template<class T> struct P<T, A1<T>> { static constexpr int v = 1; };\n\
+        static_assert(P<A>::v == 1);\n";
+    let (out, table) = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
+        assert_eq!(delegated_accounts(ast), [Some(0), Some(0), Some(0)]);
+    });
+    assert_eq!(table.keys, [0, 1, 0, 1, 1]);
+    assert_eq!(substitution_causes(&out), [], "the match is decided");
+    assert_eq!(counter(&out, "digest.substitution.unaccounted"), 0);
+
+    let source = "struct Base { struct X { int m; }; };\n\
+        namespace n { struct S : Base {\n\
+        #ifndef B\n\
+        struct X { int m; };\n\
+        #else\n\
+        struct h { int m; };\n\
+        #endif\n\
+        }; }\n\
+        struct A { template<class> using R = void; };\n\
+        template<class T> struct O {\n\
+        template<class U, class W = typename T::template R<typename U::X>>\n\
+        struct I { using type = W; };\n\
+        };\n\
+        template<class T> using A1 = typename O<A>::template I<T>::type;\n\
+        template<class T, class = void> struct P { static constexpr int v = 0; };\n\
+        template<class T> struct P<T, A1<T>> { static constexpr int v = 1; };\n\
+        static_assert(P<n::S>::v == 1);\n";
+    let pre = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
+        assert_eq!(delegated_accounts(ast), [Some(0), Some(0), Some(0)]);
+    });
+    let wrong = proof_image(source, "B", &proof_rename_rule());
+    let control = proof_image(source, "n=m", &relocate_rule());
+    assert_substitution_proof(
+        "match_reads_a_default_account_completed_through_an_alias",
+        [&pre, &wrong, &control],
+        [0, 1, 0, 1, 1],
+        (0, 3),
+        &[Slots, Rows],
+        &["bindings in default argument 2 of O<A>::I for <n::S>", "O<A>::I::<operands>"],
+    );
 }
 
 #[test]
