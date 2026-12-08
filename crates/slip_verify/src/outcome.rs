@@ -1,0 +1,274 @@
+//! The `verified-by-outcome` tier (`spec/verify.md` §4 step 5; work
+//! package WP-342; design note `verified-by-outcome`, stage 1).
+//!
+//! An observer whose comparison has findings is `verified-by-outcome`
+//! when every finding is waived by rules R1 to R5. The tier is a second
+//! claim beside `verified`, never part of it: the verdict stays
+//! `mismatch`, the run's verdict and the observer's state do not change,
+//! and the report counts the tier apart (§7.1). What the tier claims is
+//! behaviour (every unit code generation reads compares equal, and no
+//! emitted unit is on one side only); what it does not claim is the names
+//! inside substitutions Kiln declares it did not record (§8).
+//!
+//! [`by_outcome`] is pure: it reads the comparison's findings, what each
+//! image's walk says of its indeterminate keys ([`KeyFacts`]), the unit
+//! lists of the groups the comparison opened and the two shards'
+//! counters, and fails closed: anything it cannot read with certainty
+//! leaves the observer where §4 put it.
+
+use std::collections::BTreeMap;
+
+use slip_model::digests::{Group, Unit};
+use slip_model::keys::KeyKind;
+use slip_model::verdict::{ByOutcome, Finding, FindingKind, Waived, WaivedTemplate};
+use slip_model::{Counter, Digest};
+
+/// The waivable causes W1 (§4 step 5 R3), as the walk prints them (the
+/// cause's class, then its word): what Kiln declares it did not record.
+/// Exact strings, so a cause of another class with the same word (an
+/// `unsupported substitution/row-miss`) is not waivable.
+pub const WAIVABLE: [&str; 5] = [
+    "unaccounted substitution/unaccounted",
+    "unaccounted substitution/diverged",
+    "unaccounted substitution/delegation-unlinked",
+    "unaccounted substitution/unkeyed",
+    "unaccounted substitution/row-miss",
+];
+
+/// The causes a substitution sentinel stands for (R5): its table is not
+/// whole, or its keys are off. `unkeyed` is the one sentinel R3 waives.
+const NOT_WHOLE: [&str; 7] = [
+    "unaccounted substitution/off",
+    "unaccounted substitution/prefix-keys",
+    "unaccounted substitution/module-keys",
+    "unaccounted substitution/module-keys-left-out",
+    "unaccounted substitution/incomplete",
+    "unaccounted substitution/local",
+    "unaccounted substitution/kind",
+];
+
+/// The counters R5 reads on both shards; each must be present and 0.
+pub const PRECONDITIONS: [&str; 2] =
+    ["digest.instantiated.unheld", "digest.operands.names.unclaimed"];
+
+/// What one image's walk says of one indeterminate key
+/// (`slip_digest::Output::all_causes` and `outcome_keys`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyFacts {
+    pub key: Digest,
+    /// The key kind of every unit of the key, ascending, each once.
+    pub kinds: Vec<KeyKind>,
+    /// Every cause of the key, as the walk prints them, first cause first.
+    pub causes: Vec<String>,
+    /// For a substitution: Kiln's key kind word, or `sentinel`; else empty.
+    pub subst_kind: String,
+    /// For a substitution: the template substituted into; else empty.
+    pub template: String,
+}
+
+/// One image as the tier reads it.
+#[derive(Clone, Copy, Debug)]
+pub struct Image<'a> {
+    /// Every indeterminate key of the image's walk, ascending by key.
+    pub keys: &'a [KeyFacts],
+    /// The groups the comparison was given (§4.1 `G`), with unit lists.
+    pub groups: &'a [&'a Group],
+    /// The image's shard's counters.
+    pub counters: &'a [Counter],
+}
+
+/// Why an observer is not `verified-by-outcome`: the first rule that
+/// fails, in the order R5, R1, R2, R3, R4.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// The comparison has no finding: the observer is `verified`.
+    NoFinding,
+    /// R5: a precondition counter of an image is absent or not 0.
+    Precondition { post: bool, counter: &'static str },
+    /// R5: an image's substitution table is not whole or its keys are off.
+    NotWhole { post: bool, cause: String },
+    /// R1: a finding of another kind than `derived_indeterminate`.
+    Finding(FindingKind),
+    /// R1: a finding without a key.
+    NoKey,
+    /// R2: a waived key with a unit of another kind than `substitution`.
+    Kind { key: Digest },
+    /// R3: a cause of a waived key that is not in W1.
+    Cause { key: Digest, post: bool, cause: String },
+    /// R4: a waived key whose units differ between the images.
+    Units { key: Digest },
+    /// A finding's key that neither image's walk has as indeterminate,
+    /// or an indeterminate key of a walk with no finding: the inputs do
+    /// not belong together.
+    Inconsistent { key: Digest },
+}
+
+impl Refused {
+    /// The rule that failed, as the last word of the counter
+    /// `verify.outcome.refused.<rule>` (§7.2): `r1` to `r5`, or
+    /// `inputs` when the inputs disagree.
+    pub fn rule(&self) -> &'static str {
+        match self {
+            Refused::NoFinding | Refused::Inconsistent { .. } => "inputs",
+            Refused::Precondition { .. } | Refused::NotWhole { .. } => "r5",
+            Refused::Finding(_) | Refused::NoKey => "r1",
+            Refused::Kind { .. } => "r2",
+            Refused::Cause { .. } => "r3",
+            Refused::Units { .. } => "r4",
+        }
+    }
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let side = |post: bool| if post { "post" } else { "pre" };
+        match self {
+            Refused::NoFinding => f.write_str("no finding"),
+            Refused::Precondition { post, counter } => {
+                write!(f, "R5: {} {counter} is absent or not 0", side(*post))
+            }
+            Refused::NotWhole { post, cause } => write!(f, "R5: {} {cause}", side(*post)),
+            Refused::Finding(kind) => write!(f, "R1: a finding of kind {kind:?}"),
+            Refused::NoKey => f.write_str("R1: a finding without a key"),
+            Refused::Kind { key } => write!(f, "R2: key {key} is not only a substitution"),
+            Refused::Cause { key, post, cause } => {
+                write!(f, "R3: key {key} has {cause} in the {} image", side(*post))
+            }
+            Refused::Units { key } => write!(f, "R4: key {key} has other units in each image"),
+            Refused::Inconsistent { key } => write!(f, "key {key}: findings and walks disagree"),
+        }
+    }
+}
+
+/// `spec/verify.md` §4 step 5: whether an observer whose comparison
+/// found `findings` (all of them, not a verdict's first `limit`) is
+/// `verified-by-outcome`, and if so the census of what was waived.
+///
+/// # Errors
+///
+/// The first rule that fails ([`Refused`]).
+pub fn by_outcome(
+    findings: &[Finding],
+    pre: &Image<'_>,
+    post: &Image<'_>,
+) -> Result<ByOutcome, Refused> {
+    if findings.is_empty() {
+        return Err(Refused::NoFinding);
+    }
+    // R5: completeness preconditions, on both images.
+    for (image, is_post) in [(pre, false), (post, true)] {
+        for name in PRECONDITIONS {
+            let value = image.counters.iter().find(|c| c.name == name).map(|c| c.value);
+            if value != Some(0) {
+                return Err(Refused::Precondition { post: is_post, counter: name });
+            }
+        }
+        for k in image.keys {
+            if let Some(c) = k.causes.iter().find(|c| NOT_WHOLE.contains(&c.as_str())) {
+                return Err(Refused::NotWhole { post: is_post, cause: c.clone() });
+            }
+        }
+    }
+    // R1: every finding is `derived_indeterminate`, with a key.
+    let mut keys: Vec<Digest> = Vec::with_capacity(findings.len());
+    for f in findings {
+        if f.kind != FindingKind::DerivedIndeterminate {
+            return Err(Refused::Finding(f.kind));
+        }
+        keys.push(f.key.ok_or(Refused::NoKey)?);
+    }
+    keys.sort_unstable();
+    if let Some(w) = keys.windows(2).find(|w| w[0] == w[1]) {
+        // §4 gives one finding per key; two would be a defect upstream.
+        return Err(Refused::Inconsistent { key: w[0] });
+    }
+    // Every indeterminate key of either walk is a finding (§4 steps 1 and
+    // 3), and every finding's key is indeterminate in some walk.
+    for image in [pre, post] {
+        if let Some(k) = image.keys.iter().find(|k| keys.binary_search(&k.key).is_err()) {
+            return Err(Refused::Inconsistent { key: k.key });
+        }
+    }
+    let facts = |image: &Image<'_>, key: &Digest| -> Option<usize> {
+        image.keys.binary_search_by(|k| k.key.cmp(key)).ok()
+    };
+    let mut census: BTreeMap<(String, String), u64> = BTreeMap::new();
+    let mut templates: BTreeMap<String, u64> = BTreeMap::new();
+    for key in &keys {
+        let p = facts(pre, key).map(|i| &pre.keys[i]);
+        let q = facts(post, key).map(|i| &post.keys[i]);
+        if p.is_none() && q.is_none() {
+            return Err(Refused::Inconsistent { key: *key });
+        }
+        // R2: kind 34 alone, in each image that has the key indeterminate.
+        for k in p.iter().chain(q.iter()) {
+            if k.kinds != [KeyKind::Substitution] || k.subst_kind.is_empty() {
+                return Err(Refused::Kind { key: *key });
+            }
+        }
+        // R3: every cause in W1, in each image.
+        for (k, is_post) in [(p, false), (q, true)] {
+            let Some(k) = k else { continue };
+            if let Some(c) = k.causes.iter().find(|c| !WAIVABLE.contains(&c.as_str())) {
+                return Err(Refused::Cause { key: *key, post: is_post, cause: c.clone() });
+            }
+        }
+        // R4: the same units, digest and flags, in both images.
+        if !same_units(key, pre.groups, post.groups) {
+            return Err(Refused::Units { key: *key });
+        }
+        let shown = q.or(p).unwrap_or_else(|| unreachable!("one of the two is present"));
+        let mut causes: Vec<&str> = Vec::new();
+        for k in p.iter().chain(q.iter()) {
+            for c in &k.causes {
+                let word = c.strip_prefix("unaccounted ").unwrap_or(c);
+                if !causes.contains(&word) {
+                    causes.push(word);
+                }
+            }
+        }
+        for c in causes {
+            *census.entry((c.to_owned(), shown.subst_kind.clone())).or_insert(0) += 1;
+        }
+        *templates.entry(clip(&shown.template)).or_insert(0) += 1;
+    }
+    let waived = census.into_iter().map(|((cause, kind), keys)| Waived { cause, kind, keys });
+    let mut top: Vec<WaivedTemplate> =
+        templates.into_iter().map(|(name, keys)| WaivedTemplate { name, keys }).collect();
+    top.sort_by(|a, b| b.keys.cmp(&a.keys).then_with(|| a.name.cmp(&b.name)));
+    let more = top.len().saturating_sub(ByOutcome::TEMPLATES_MAX) as u64;
+    top.truncate(ByOutcome::TEMPLATES_MAX);
+    Ok(ByOutcome {
+        keys: findings.len() as u64,
+        waived: waived.collect(),
+        templates: top,
+        templates_more: more,
+    })
+}
+
+/// R4: the units of `key` in `pre` and in `post`, as multisets of
+/// `(digest, flags)`, are equal and not empty. Groups outside `G` hold
+/// the same units in both images (§4.1), so the groups of `G` decide.
+fn same_units(key: &Digest, pre: &[&Group], post: &[&Group]) -> bool {
+    let units = |groups: &[&Group]| -> Option<Vec<(Digest, u64)>> {
+        let mut out = Vec::new();
+        for g in groups {
+            let list: &[Unit] = g.units.as_deref()?;
+            let start = list.partition_point(|u| u.key < *key);
+            out.extend(
+                list[start..].iter().take_while(|u| u.key == *key).map(|u| (u.digest, u.flags)),
+            );
+        }
+        out.sort_unstable();
+        Some(out)
+    };
+    match (units(pre), units(post)) {
+        (Some(p), Some(q)) => !p.is_empty() && p == q,
+        _ => false,
+    }
+}
+
+/// A template's name, at most 4096 bytes, cut at a character boundary.
+fn clip(name: &str) -> String {
+    slip_model::formats::clip_message(name).to_owned()
+}

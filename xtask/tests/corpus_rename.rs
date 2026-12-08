@@ -615,6 +615,7 @@ impl World {
                             cmdline_skipped: None,
                             read_only_cuts: None,
                             made_by: None,
+                            by_outcome: None,
                         };
                         let sh_bytes = sh.to_bytes();
                         let sh_id = id(&sh_bytes);
@@ -786,6 +787,7 @@ impl World {
                 cmdline_skipped: None,
                 read_only_cuts: None,
                 made_by: None,
+                by_outcome: None,
             };
             let bytes = sh.to_bytes();
             let sid = id(&bytes);
@@ -1934,6 +1936,7 @@ fn s6_5_coverage_lists_at_most_ten() {
             cmdline_skipped: None,
             read_only_cuts: None,
             made_by: None,
+            by_outcome: None,
         };
         let bytes = sh.to_bytes();
         let sid = id(&bytes);
@@ -2243,6 +2246,7 @@ fn ok_shard(observer: Digest, warnings: u64) -> Shard {
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        by_outcome: None,
     }
 }
 

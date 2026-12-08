@@ -103,6 +103,7 @@ fn shard_value(
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        by_outcome: None,
     }
 }
 
@@ -2849,6 +2850,7 @@ fn fold_rejects_observer_with_error_diagnostic() {
             cmdline_skipped: None,
             read_only_cuts: None,
             made_by: None,
+            by_outcome: None,
         };
         s.facts.as_mut().unwrap().blobs.sort();
         s.to_bytes()
@@ -3928,6 +3930,7 @@ fn fold_sfa_observer_error_prefers_main_input_over_header_prefix() {
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        by_outcome: None,
     };
     let bytes = shard.to_bytes();
     let _ = &mut shard;

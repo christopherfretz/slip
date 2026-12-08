@@ -231,6 +231,21 @@ fn slot_of(kind: SubstKind) -> usize {
     }
 }
 
+/// What the verified-by-outcome tier reports of a substitution unit
+/// (`spec/verify.md` §4 step 5, WP-342): Kiln's key kind, by the word of
+/// the counters `digest.substitution.keys.<kind>`, or `sentinel`; and the
+/// template it substitutes into, as [`crate::names::display_name`] names
+/// it, or for a sentinel its cause word and subject.
+pub(crate) fn outcome_facts(w: &Walk<'_>, part: &SubstPart) -> (&'static str, String) {
+    match part.key {
+        Some(id) => {
+            let key = w.ast.written_refs.subst_key(id);
+            (kind_word(slot_of(key.kind)), crate::names::display_name(w.ast, key.template))
+        }
+        None => ("sentinel", format!("<substitution {}>", part.what.as_deref().unwrap_or(""))),
+    }
+}
+
 /// Subjects of unkeyed sentinels. Keep the existing subjects for marked
 /// kinds which also have a committed-key kind.
 fn unkeyed_slot(mark: SpecUnkeyedKind) -> usize {

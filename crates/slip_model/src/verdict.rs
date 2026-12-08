@@ -114,3 +114,46 @@ pub struct Verdict {
     /// Ordered by `(rank, file, key)`, the rank of [`FindingKind::rank`].
     pub findings: Vec<Finding>,
 }
+
+/// Section 49 (`by_outcome`) of a verify shard (`spec/verify.md` §4
+/// step 5, §7.1; `spec/model.md` §8; WP-342): the observer is
+/// `verified-by-outcome`, and what was waived. Present only with a
+/// `mismatch` verdict whose findings are all waived. A tier beside
+/// `verified`, never part of it: the verdict stays `mismatch`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ByOutcome {
+    /// The waived keys: every finding of the verdict, so `Verdict::total`.
+    pub keys: u64,
+    /// The waived keys by cause and Kiln key kind: a key counts once
+    /// under each of its causes. Strictly ascending by `(cause, kind)`.
+    pub waived: Vec<Waived>,
+    /// The templates with the most waived keys, at most
+    /// [`ByOutcome::TEMPLATES_MAX`], by keys descending and then name.
+    pub templates: Vec<WaivedTemplate>,
+    /// How many templates with a waived key are not listed; 0 unless
+    /// `templates` is full.
+    pub templates_more: u64,
+}
+
+impl ByOutcome {
+    /// The most templates a section lists.
+    pub const TEMPLATES_MAX: usize = 16;
+}
+
+/// Waived keys of one cause and one Kiln key kind ([`ByOutcome::waived`]).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Waived {
+    /// The cause, as the walk names it (`substitution/unaccounted`, …).
+    pub cause: String,
+    /// Kiln's key kind (`partial_match`, `deduction`, …), or `sentinel`.
+    pub kind: String,
+    pub keys: u64,
+}
+
+/// Waived keys of one template ([`ByOutcome::templates`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaivedTemplate {
+    /// The template substituted into, as a person would write it.
+    pub name: String,
+    pub keys: u64,
+}

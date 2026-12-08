@@ -395,6 +395,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             counters: Vec::new(),
             causes: Vec::new(),
             all_causes: Vec::new(),
+            outcome_keys: Vec::new(),
             names: Vec::new(),
             rule_use: Vec::new(),
             kept: Vec::new(),
@@ -698,6 +699,7 @@ fn fold_results(
             cmdline_skipped: None,
             read_only_cuts: None,
             made_by: None,
+            by_outcome: None,
         };
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
         shard.validate().expect("valid verify shard");

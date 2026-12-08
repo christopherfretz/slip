@@ -2059,11 +2059,16 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     mappings, presentation limits, finding details and unused diagnostic
     counters also remain the producer's responsibility.
 - **Mutually exclusive outcomes.** Every selected TU receives exactly one
-  of nine outcomes, whose sum equals the selected TU count. An unmapped
+  of ten outcomes, whose sum equals the selected TU count. An unmapped
   TU has a failed or missing final map, a failed round-0 parse, or belongs
   to the final frozen set. The map state never exempts a TU from a judge.
   - `wrong`: `verify` accepts and `clang` rejects. Printed first. Any
-    nonzero count fails the command with exit 1.
+    nonzero count fails the command with exit 1. Counted over both of
+    verify's tiers (WP-342): an observer the report lists as
+    `verified_by_outcome` that `clang` rejects is `wrong` too, its cause
+    prefixed `verified_by_outcome:` and its line printed
+    `WRONG (verified-by-outcome) <main>: …`; the result and the history
+    point carry `wrong_by_outcome`, the part of `wrong` in the tier.
   - `broken`: an unmapped TU has an image that `clang` rejects (cause
     `clang:<detail>`) or that `verify` rejects (cause `verify:<cause>`).
     Printed second on every run. A nonzero count fails the command with
@@ -2072,6 +2077,16 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     needs no judges, or both judges accept. Its cause is its map failure.
   - `verified`: both judges accept and the final map completed without
     freezing the observer.
+  - `verified_by_outcome` (WP-342; `verify.md` §4 step 5): `clang` accepts
+    and the verify report lists the observer in `verified_by_outcome` (a
+    `mismatch` of indeterminate findings only, as many as
+    `observers.verified_by_outcome`, each once, not rejected by the
+    agreement check; a report that disagrees with itself gives
+    `indeterminate:verify_report`), and the final map completed without
+    freezing the observer. Counted apart from `verified` in the transcript,
+    the result's `totals` and the history point, never summed with it.
+    Where the tier cannot apply (a frozen or unparsed unit) the unit is
+    `indeterminate` with verify's cause, as before the tier.
   - `refused`: planning refused or withheld edits, a judge rejected a
     mapped TU's image with a known planning gap, or the TU has an unfrozen
     failed final map (`map_incomplete`) and either both judges accept or
@@ -2160,7 +2175,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `judged` (the units whose final image both judges decided: clang
     returned a verdict and verify accepted or rejected it; a unit verify
     leaves indeterminate is not judged. A report says "wrong 0 of `judged`
-    judged"),
+    judged"), and from WP-342 `judged_by_outcome` (the units clang judged
+    and verify accepted by outcome, counted apart from `judged`) and
+    `wrong_by_outcome`,
     `movers_round1`, `movers_final` (the last round's `movers`) and `loss`
     (their difference), `stay_seeds_round1` and `sites_round1` (round 1's
     `stay_seeds_by_rule` and `sites_by_reason`), the floor: `floor`,
@@ -2173,8 +2190,10 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     retains the individual process maximum for existing plots. Failed runs
     record `status: "error"` and exit nonzero. History also records
     `plan_state`, `clang_failed`, and `s8_units` from the final fold. The plot
-    validates the sum of all nine totals. Older entries have zero `broken`,
-    `frozen`, `clang_failed` and `s8_units` with no `plan_state`. It omits
+    validates the sum of all ten totals. Older entries have zero `broken`,
+    `frozen`, `clang_failed` and `s8_units` with no `plan_state`, and zero
+    `verified_by_outcome` before WP-342. Its table prints `vbo%` beside
+    `ver%`. It omits
     failed runs with no observer denominator, and `unfinished` runs (not a
     result: their totals are wherever the cap cut the loop).
   - `cargo xtask corpus migrate-plot <corpus>` reads the history JSONL, writes
