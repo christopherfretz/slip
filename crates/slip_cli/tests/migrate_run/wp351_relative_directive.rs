@@ -654,7 +654,7 @@ fn wp351_header_pair_contest_pins_only_the_pair_subjects() {
     // The pinned subjects stay.
     assert!(patch.contains("\n+} namespace legacy {\n int owned_fn();"), "{patch}");
     assert!(
-        patch.contains("}} namespace legacy { namespace detail {\n int moving_detail();"),
+        patch.contains("}} namespace legacy { namespace detail {\n+ int moving_detail();"),
         "{patch}"
     );
 }
