@@ -47,7 +47,7 @@ fn wp314_relocated_failed_substitution_retains_the_same_deduction_attempt() {
 }
 
 /// The fixtures of the two rows WP-349 decides `out` (digest-kinds
-/// TemplateTables `dependent_using_owner`, Kiln WP-4773; DeclExtent
+/// `TemplateTables::dependent_using_owner`, Kiln WP-4773; `DeclExtent`
 /// `order_exempt`, Kiln WP-4760) differ in the field itself, so their
 /// expected digests are evidence about the row. `dependent-using-owner-*`:
 /// `fn()`'s owner is `O` on side A and `Mid` on side B; the `moved` pair's
