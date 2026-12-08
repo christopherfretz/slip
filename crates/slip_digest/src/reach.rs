@@ -626,7 +626,7 @@ pub(crate) fn apply_net(w: &Walk<'_>, written: &mut [Written]) -> NetCounts {
     if !w.ast.decl_extents.is_on() {
         counts.tu_wide_triggers = 1;
         for u in written.iter_mut() {
-            u.set_cause(Some(crate::units::merge(u.cause(), REACH_NO_EXTENTS)));
+            u.add_cause(REACH_NO_EXTENTS);
         }
         return counts;
     }
@@ -639,7 +639,7 @@ pub(crate) fn apply_net(w: &Walk<'_>, written: &mut [Written]) -> NetCounts {
         if let Some(unit_idx) = r.unit_idx {
             for &idx in std::iter::once(&unit_idx).chain(&r.tied_units) {
                 let u = &mut written[idx];
-                u.set_cause(Some(crate::units::merge(u.cause(), SPELLING_UNREACHED)));
+                u.add_cause(SPELLING_UNREACHED);
             }
             counts.unit_triggers += 1;
         } else {
@@ -656,7 +656,7 @@ pub(crate) fn apply_net(w: &Walk<'_>, written: &mut [Written]) -> NetCounts {
             SPELLING_UNREACHED
         };
         for u in written.iter_mut() {
-            u.set_cause(Some(crate::units::merge(u.cause(), cause)));
+            u.add_cause(cause);
         }
     }
     counts
@@ -1419,6 +1419,14 @@ impl ExprOwnerMap {
                             self.walk_args(ast, d, l, 0);
                         }
                     }
+                    // A destructor name's type as written (`p->~X<f()>()`,
+                    // Kiln WP-3784): its expressions belong to the
+                    // declaration that holds the call, like a cast's or a
+                    // conversion's written type (`operands::holder_rows`
+                    // reads them as this site's operands).
+                    if let Some(q) = x.dtor_written_type(e) {
+                        self.walk_type(ast, d, q, 0);
+                    }
                 }
                 ExprKind::ConceptSpecializationExpr => {
                     if let Some(l) = ArgListId::try_new(n.b()) {
@@ -1711,6 +1719,16 @@ impl SemaLookupCtx<'_> {
     fn site9_written(&self, loc: Loc, owner: Option<(DeclId, usize)>) -> bool {
         let Some((owner_decl, _)) = owner else { return false };
         let ast = self.w.ast;
+        // Since Kiln WP-4738 an explicit instantiation of a member has the
+        // opening it is written in as its lexical context. The class its
+        // qualifier enters, whose unit holds the entry, is its semantic one.
+        if is_own_explicit_instantiation(self.w, owner_decl)
+            && let Some(class) = ast.decls.get(owner_decl).ctx()
+            && ast.decls.record(class).is_some()
+            && self.reach.site9_written(loc, Some(self.w.entity(class)))
+        {
+            return true;
+        }
         let mut cur = Some(owner_decl);
         for _ in 0..128 {
             let Some(d) = cur else { break };
@@ -6624,5 +6642,106 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
                 },
             );
         }
+    }
+
+    // WP-325 review round 1: a destructor name's type as written
+    // (`p->~X<first()>()`, `ColdExprData::dtor_written_type`) is read by the
+    // operand walk (`operands::holder_rows`), and `ExprOwnerMap` gives its
+    // expressions the declaration that holds the call, as it does a cast's
+    // or a conversion's written type. Kiln keeps the name's lookup as an
+    // orphan `UnresolvedLookupExpr` beside the reached `DeclRefExpr` in the
+    // type: the orphan is accounted through that replacement's exact owner
+    // (`f`), never through another unit's reached lookup of the same function
+    // (`g`), never for another unit or for no unit. Without the ownership the
+    // replacement is unowned, no site-9 entry is written for the name, and
+    // the net refuses `f`.
+    #[test]
+    fn wp325_dtor_written_type_lookup_is_charged_to_its_owner() {
+        let src = "constexpr int first() { return 8; }\ntemplate <int N> struct X {};\n\
+void f(X<8> *p) { p->~X<first()>(); }\nint g() { return first(); }\n";
+        parse_and_tables(src, |input| {
+            let rules = RuleTable::empty();
+            audit(input, &opts(&rules, false)).check_accounted().expect("accounted");
+            let on = crate::digest(input, &opts(&rules, true));
+            assert!(on.causes.is_empty(), "the net refuses nothing: {:?}", on.causes);
+            crate::walk::run_with_reach(input, &opts(&rules, false), |w, written, _| {
+                let mut reach = w.reach.take().expect("the reach record is on");
+                reach.seal();
+                let w: &Walk<'_> = w;
+                let ast = w.ast;
+                let expr_parents = index_expr_parents(ast);
+                let expr_owners = ExprOwnerMap::build(ast);
+                let (reached_at_loc, _) = index_reached(w, &reach);
+                let nondep = index_nondep_declrefs(ast, &expr_parents);
+                let locator = UnitLocator::build(w, written);
+                let ctx = SemaLookupCtx {
+                    w,
+                    reach: &reach,
+                    expr_parents: &expr_parents,
+                    expr_owners: &expr_owners,
+                    reached_at_loc: &reached_at_loc,
+                    nondep_declrefs_at_loc: &nondep,
+                    locator: &locator,
+                };
+                let line = |e: ExprId| w.sm.line_col(ast.exprs.get(e).loc()).map(|p| p.line);
+                let of_kind = |k: ExprKind, l: u32| -> Vec<ExprId> {
+                    (1..=ast.exprs.len() as u32)
+                        .map(ExprId::new)
+                        .filter(|&e| ast.exprs.get(e).kind() == k && line(e) == Some(l))
+                        .collect()
+                };
+                let orphans: Vec<ExprId> = of_kind(ExprKind::UnresolvedLookupExpr, 3)
+                    .into_iter()
+                    .filter(|&e| {
+                        !reach.contains(e) && expr_parent_chain(e, &expr_parents).is_empty()
+                    })
+                    .collect();
+                let [orphan] = orphans[..] else { panic!("one orphan lookup: {orphans:?}") };
+                let loc = ast.exprs.get(orphan).loc();
+                let same = reached_at_loc.get(&loc).map_or(&[][..], Vec::as_slice);
+                let twins: Vec<ExprId> = same
+                    .iter()
+                    .filter(|&&(_, k)| k == ExprKind::DeclRefExpr)
+                    .map(|&(r, _)| r)
+                    .collect();
+                let [twin] = twins[..] else { panic!("one reached replacement: {same:?}") };
+                let g_refs: Vec<ExprId> = of_kind(ExprKind::DeclRefExpr, 4)
+                    .into_iter()
+                    .filter(|&e| {
+                        reach.contains(e)
+                            && DeclId::try_new(ast.exprs.get(e).a())
+                                .is_some_and(|d| ast.decls.get(d).kind() == DeclKind::Function)
+                    })
+                    .collect();
+                let [g_ref] = g_refs[..] else { panic!("one reached call in g: {g_refs:?}") };
+                let owner_f = locator.unit_at(w, loc).expect("f's unit");
+                let owner_g = locator.unit_at(w, ast.exprs.get(g_ref).loc()).expect("g's unit");
+                assert_ne!(owner_f.0, owner_g.0);
+                assert!(ctx.same_exact_owner(twin, Some(owner_f)), "the type's owner is f");
+                assert!(!ctx.same_exact_owner(twin, Some(owner_g)), "not g");
+                let check = |cands: &[(ExprId, ExprKind)], own, st| {
+                    is_sema_resolved_lookup(
+                        &ctx,
+                        orphan,
+                        ExprKind::UnresolvedLookupExpr,
+                        ast.exprs.get(orphan).deps(),
+                        loc,
+                        cands,
+                        own,
+                        st,
+                    )
+                };
+                assert!(check(same, Some(owner_f), UnitStatus::NonTemplated), "f's lookup");
+                assert!(!check(same, Some(owner_g), UnitStatus::NonTemplated), "never g's");
+                assert!(!check(same, None, UnitStatus::NoOwner), "never no unit's");
+                // Under `Templated` the same-owner arm of the third disjunct
+                // (which would read f's own replacement) is off, so this asks
+                // the first disjunct alone.
+                assert!(
+                    !check(&[(g_ref, ExprKind::DeclRefExpr)], Some(owner_f), UnitStatus::Templated),
+                    "another unit's reached lookup of the same function accounts nothing"
+                );
+            });
+        });
     }
 }

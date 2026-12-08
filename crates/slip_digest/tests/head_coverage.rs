@@ -35,8 +35,8 @@ mod k7_partial_matrix;
 
 use cases::{
     ALIAS_CONTROLS, ALIAS_CTAD as ALIAS_CTAD_CASES, ALIAS_CTAD_SITES, ALIAS_CTAD_VARIANTS,
-    ALIAS_DEFAULT, ALIAS_DEFAULT_CONTROLS, Case, FRAMES, K7, K7_CONTROLS, K7_PARTIAL, MISSES,
-    PARTIAL, SWAP_H, SWAP_POST, SWAP_PRE, written_times,
+    ALIAS_DEFAULT, ALIAS_DEFAULT_CONTROLS, Case, FRAMES, HOLE_MISSES, K7, K7_CONTROLS, K7_PARTIAL,
+    MISSES, PARTIAL, SWAP_H, SWAP_POST, SWAP_PRE, written_times,
 };
 use head231r::{ORDER_OPERANDS, Pair, SPEC_MISS, causes, order_traced, pair, run};
 use slip_digest::{Cause, Output, digest};
@@ -45,16 +45,13 @@ use slip_kiln::kiln::ast::written_refs::SubstKind::{
     self, Alias, DefaultArg, NttpType, PartialMatch, Satisfaction,
 };
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
-use slip_model::verdict::FindingKind::{self, Changed, DerivedChanged, DerivedIndeterminate};
+use slip_model::verdict::FindingKind::{self, Changed, DerivedChanged};
 use slip_model::verdict::VerdictKind;
 use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
 const GA3_DEFAULT: &str = "bindings in default argument 2 of GA3 for <n::S>";
 const GA3_OPERANDS_AND_DEFAULT: &[(FindingKind, &str)] =
     &[(DerivedChanged, GA3_DEFAULT), (DerivedChanged, "GA3::<operands>")];
-
-const NTTP_UNREAD: (&str, Cause) =
-    ("<substitution kind nttp_type>", Cause::Unaccounted("substitution/kind"));
 
 type KeyedAccount = (SubstKind, usize, Option<u16>);
 const ALIAS_EMPTY: KeyedAccount = (Alias, 0, Some(0));
@@ -98,28 +95,55 @@ fn v2_implicit_guide_miss_swept() {
     assert!(same, "order() and order_again() differ on <order>'s operand unit");
 }
 
-/// MF1 (`r3a_macro_explicit`, mutant R3): the miss of a macro-written
-/// `explicit` is paid by the class's unit or by `<order>`.
-/// Kiln `d3d1d6964` notes two misses here (one at `89a60edbe`).
+/// MF1 (`r3a_macro_explicit`, mutant R3): a macro-written `explicit`.
+/// Kiln `d3d1d6964` noted two misses here (one at `89a60edbe`); since
+/// Kiln WP-4477 each macro-spelled `T::X` has its own row and no miss is
+/// left. The wrong image is a Mismatch by those rows. The miss path is
+/// [`miss_keyed_to_decided_unit`]'s, at a shape Kiln still misses.
 #[test]
 fn mf1_r3a_macro_explicit() {
     let c = case(MISSES, "r3a_macro_explicit");
     let p = pair(c);
-    assert!(p.facts.misses >= 1, "Kiln notes the miss: {p:#?}");
-    not_verified(&p, c.name);
-    assert!(
-        p.order_has(SPEC_MISS) || p.pre_has("G<n::S>::<operands>", SPEC_MISS),
-        "the class unit or <order> pays the miss: {p:#?}"
-    );
+    assert_eq!(p.facts.misses, 0, "Kiln WP-4477 leaves no miss: {p:#?}");
+    assert!(p.facts.x_rows >= 1, "Kiln records the row: {p:#?}");
+    assert_eq!(p.verdict, VerdictKind::Mismatch, "rejected by the row: {p:#?}");
+    // The synthesized guide's row is `<order>`'s (WP-218).
+    assert!(p.changed("<order>::<operands>"), "the row's unit changed: {p:#?}");
+    assert!(!p.any(SPEC_MISS), "nothing is owed: {p:#?}");
 }
 
-/// `probe/pm3`: a miss keyed to a unit that is decided is paid there,
-/// and only there (mutant: the sweep ignores what `decide` paid).
+/// The macro-spelled miss fixtures of [`MISSES`] (`pm3`, a declaration of
+/// another file, owned and read-only, and a function body). Kiln WP-4477
+/// gives each `MX(typename T::X)` its own row: no miss is left, and every
+/// wrong image is a Mismatch by the rows.
+#[test]
+fn macro_spelled_misses_rowed_since_kiln_wp4477() {
+    let members: &[&str] = &["CD<n::S>::a::<operands>", "CD<n::S>::b::<operands>"];
+    for (name, units) in [
+        ("pm3", members),
+        ("miss_other_file", members),
+        ("miss_read_only_file", members),
+        ("miss_fn_body", &["f<n::S>()::<operands>"]),
+    ] {
+        let p = pair(case(MISSES, name));
+        assert_eq!(p.facts.misses, 0, "{name}: Kiln WP-4477 leaves no miss: {p:#?}");
+        assert!(p.facts.x_rows >= 2, "{name}: a row per writing: {p:#?}");
+        assert_eq!(p.verdict, VerdictKind::Mismatch, "{name}: rejected by the rows: {p:#?}");
+        for unit in units {
+            assert!(p.changed(unit), "{name}: {unit} changed: {p:#?}");
+        }
+        assert!(!p.any(SPEC_MISS), "{name}: nothing is owed: {p:#?}");
+    }
+}
+
+/// `hole_member` (`pm3`'s role at a shape Kiln WP-4477 still misses): a
+/// miss keyed to a unit that is decided is paid there, and only there
+/// (mutant: the sweep ignores what `decide` paid).
 #[test]
 fn miss_keyed_to_decided_unit() {
-    let c = case(MISSES, "pm3");
+    let c = case(HOLE_MISSES, "hole_member");
     let p = pair(c);
-    assert_eq!(p.facts.misses, 1, "Kiln notes the miss: {p:#?}");
+    assert!(p.facts.misses >= 1, "Kiln notes the miss: {p:#?}");
     not_verified(&p, c.name);
     assert!(p.pre_has("CD<n::S>::<operands>", SPEC_MISS), "the unit pays the miss: {p:#?}");
     assert!(!p.order_has(SPEC_MISS), "the miss is not paid twice: {p:#?}");
@@ -139,13 +163,15 @@ fn g_implicit_guide_ctor_default() {
 /// Class C3's own variants: a miss keyed to a declaration of another
 /// file (owned and a dependency's) and to a function template
 /// specialisation. Each is paid by its unit or by `<order>`, and the
-/// wrong image never verifies.
+/// wrong image never verifies. At a shape Kiln WP-4477 still misses
+/// ([`HOLE_MISSES`]); the macro-spelled originals are rowed
+/// ([`macro_spelled_misses_rowed_since_kiln_wp4477`]).
 #[test]
 fn miss_keyed_elsewhere_is_paid() {
-    for name in ["miss_other_file", "miss_read_only_file", "miss_fn_body"] {
-        let c = case(MISSES, name);
+    for name in ["hole_other_file", "hole_read_only_file", "hole_fn_body"] {
+        let c = case(HOLE_MISSES, name);
         let p = pair(c);
-        assert_eq!(p.facts.misses, 1, "{name}: Kiln notes the miss: {p:#?}");
+        assert!(p.facts.misses >= 1, "{name}: Kiln notes the miss: {p:#?}");
         not_verified(&p, name);
         assert!(p.pre_any(SPEC_MISS), "{name}: the miss is paid: {p:#?}");
     }
@@ -287,20 +313,15 @@ fn alias_ctad_rejected_by_rows_since_kiln_wp4189() {
 /// beside the Alias and `DefaultArg` keys.
 #[test]
 fn alias_ctad_sites_rejected_by_rows_since_kiln_wp4189() {
-    const FAILED_DEFAULT: &str = "bindings in default argument 2 of GA3 for <G3<n::S>>";
     for c in ALIAS_CTAD_SITES.iter().filter(|c| c.name != UNINSTANTIATED) {
         if c.name == "g1_nttp" {
-            // WP-4670 PR3 records the failed default in addition to the
-            // successful GA3<n::S> default and its alias.
+            // WP-332 compares the same complete WP-4670 PR3 attempt on
+            // both sides. The successful default still changes.
             pin_keyed_case(
                 c,
                 (1, 0),
-                &[
-                    (DerivedChanged, ORDER_OPERANDS),
-                    (DerivedChanged, GA3_DEFAULT),
-                    (DerivedIndeterminate, FAILED_DEFAULT),
-                ],
-                &[(FAILED_DEFAULT, Cause::Unaccounted("substitution/outcome"))],
+                &[(DerivedChanged, ORDER_OPERANDS), (DerivedChanged, GA3_DEFAULT)],
+                &[],
                 &[DEFAULT_ROW, DEFAULT_ROW, ALIAS_EMPTY],
             );
             continue;
@@ -395,15 +416,19 @@ fn g1_controls_decided_by_rows() {
 /// WP-4191 (pin `d3d1d6964`, WP-270) substitutes them and records the row:
 /// each wrong image is a Mismatch by that row. WP-4720 records the
 /// NTTP type in a complete key, replacing its unkeyed mark and the
-/// outstanding Alias account. The keyed NTTP type still refuses by kind.
+/// outstanding Alias account. WP-332 reads that key: the changed binding
+/// is a change of the NTTP type unit, with no refusal.
 #[test]
 fn k7_rejected_by_rows_since_kiln_wp4191() {
     let alias = "nttp_type_alias";
     pin_keyed_case(
         case(K7, alias),
         (1, 0),
-        &[(DerivedChanged, "A::<operands>"), (DerivedIndeterminate, NTTP_UNREAD.0)],
-        &[NTTP_UNREAD],
+        &[
+            (DerivedChanged, "A::<operands>"),
+            (DerivedChanged, "bindings in a non-type parameter type of A<n::S>"),
+        ],
+        &[],
         &[(NttpType, 1, Some(0))],
     );
     for c in K7.iter().filter(|c| c.name != alias) {
@@ -548,9 +573,10 @@ fn k7_partial_fixed_fixture_inventory() {
         };
         kinds[kind] += 1;
     }
+    // Kiln WP-4477 rowed the last mismatch by miss (`s_outer_param_operand`).
     assert_eq!(
         kinds,
-        [55, 1, 4, 10],
+        [55, 0, 5, 10],
         "K7 fixed fixtures: verified, mismatch by miss, mismatch by row, mismatch by key"
     );
 
@@ -579,17 +605,20 @@ fn k7_partial_neighbour_bindings_are_compared() {
         let files = k7_partial_fixtures::headers(name);
         let p = pair(&Case { files, ..Case::new(name, "", cases::Nope::Accepts, body) });
         partial_pair(&p, expected, name);
+        if name == "s_outer_param_operand" {
+            // Kiln WP-4477's row for the macro-spelled `O::X` is the
+            // host's (a miss before).
+            assert!(p.changed("Host<n::S>::<operands>"), "{name}: the row's unit: {p:#?}");
+        }
     }
 }
 
+/// A keyed NTTP type is read without a refusal, and the changed binding
+/// changes its unit (Kiln §18.14.1, `spec/digest.md` §2.5).
 fn assert_nttp_kind(name: &str, pair: &Pair, keyed: bool) {
-    let expected = keyed.then_some(NTTP_UNREAD);
-    for (side, actual) in [("pre", &pair.pre_causes), ("post", &pair.post_causes)] {
-        assert!(
-            actual.iter().map(|(name, cause)| (name.as_str(), *cause)).eq(expected),
-            "{name} {side}: {pair:#?}"
-        );
-    }
+    assert!(pair.pre_causes.is_empty(), "{name} pre: {pair:#?}");
+    assert!(pair.post_causes.is_empty(), "{name} post: {pair:#?}");
+    assert_eq!(pair.nttp_type_changed, keyed, "{name}: {pair:#?}");
 }
 
 /// The raw K7 controls still record the changed row. The class default

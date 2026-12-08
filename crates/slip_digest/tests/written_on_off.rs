@@ -82,17 +82,10 @@ fn run_once(
     (shard, out.expect("a parse happened"))
 }
 
-#[test]
-fn wp067_written_changes_only_the_ledger_cause() {
-    let dir = case_scratch::Scratch::from_root(common::work_root, "written-on-off").unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
-    std::fs::write(dir.join("h.h"), HEADER).unwrap();
-    std::fs::write(dir.join("main.cpp"), MAIN).unwrap();
+fn observer(dir: &std::path::Path) -> Observer {
     let argv =
         ["clang++", "-std=c++20", "main.cpp"].iter().map(|s| s.as_bytes().to_vec()).collect();
-    let observer = Observer {
+    Observer {
         id: Digest([7; 32]),
         command: Command {
             directory: dir.to_str().unwrap().as_bytes().to_vec(),
@@ -103,7 +96,18 @@ fn wp067_written_changes_only_the_ledger_cause() {
         main: FileRef { path: Vec::new(), size: 0, content: Digest([0; 32]) },
         cost_hint: 1,
         origins: vec![Origin { configuration: 0, entry: 0 }],
-    };
+    }
+}
+
+#[test]
+fn wp067_written_changes_only_the_ledger_cause() {
+    let dir = case_scratch::Scratch::from_root(common::work_root, "written-on-off").unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = std::fs::canonicalize(&dir).unwrap();
+    std::fs::write(dir.join("h.h"), HEADER).unwrap();
+    std::fs::write(dir.join("main.cpp"), MAIN).unwrap();
+    let observer = observer(&dir);
     let (off_shard, (off_digest, off_decls)) = run_once(&observer, false);
     let (on_shard, (on_digest, on_decls)) = run_once(&observer, true);
     assert!(off_decls > 10_000, "the standard headers were parsed: {off_decls}");
@@ -179,24 +183,39 @@ fn assert_substitution_presence(off_digest: &slip_digest::Output, on_digest: &sl
         assert!(on_digest.names.iter().any(|(_, s)| s.starts_with(prefix)), "{prefix}");
         assert!(off_digest.names.iter().all(|(_, s)| !s.starts_with(prefix)), "{prefix}");
     }
-    // Kiln WP-4670 PR4 starts producing deduction keys. Keep the refusal
-    // exact until Slip can compare their entry identities (WP-332).
+    // WP-332 reads discarded deductions written by Kiln WP-4670 PR4.
+    // Their units still carry any individual gaps. Kiln WP-4742 supplies
+    // the pattern coordinates of their entries.
     let unread_kind = slip_digest::Cause::Unaccounted("substitution/kind");
-    let unread: Vec<_> = on_digest
-        .causes
-        .iter()
-        .filter(|(_, cause)| *cause == unread_kind)
-        .map(|(key, _)| on_digest.names.iter().find(|(k, _)| k == key).unwrap().1.as_str())
-        .collect();
-    assert_eq!(unread, ["<substitution kind deduction>"]);
+    assert!(
+        on_digest.causes.iter().all(|(_, cause)| *cause != unread_kind),
+        "{:?}",
+        on_digest.causes
+    );
+    for (key, name) in &on_digest.names {
+        if name.starts_with(DEDUCTION_UNIT) {
+            assert!(
+                on_digest
+                    .digests
+                    .groups
+                    .iter()
+                    .flat_map(|g| g.units.iter().flatten())
+                    .any(|u| u.key == *key && u.is_substitution_attempt()),
+                "{name}"
+            );
+        }
+    }
 }
 
+const DEDUCTION_UNIT: &str = "bindings in deduction of ";
+
 /// The names of typed substitution units (`spec/digest.md` §2.5).
-const SUBSTITUTION_UNITS: [&str; 4] = [
+const SUBSTITUTION_UNITS: [&str; 5] = [
     "bindings in the match of ",
     "bindings in alias ",
     "bindings in default argument ",
     "bindings in the satisfaction of ",
+    DEDUCTION_UNIT,
 ];
 
 fn is_substitution(name: &str) -> bool {
@@ -234,3 +253,37 @@ fn s11_5_work_root() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+#[test]
+fn wp325_written_destructor_names_preserve_ordinary_digest_parity() {
+    let root =
+        case_scratch::Scratch::from_root(common::work_root, "destructor-written-on-off").unwrap();
+    let dir = root.canonicalized().unwrap();
+    std::fs::write(
+        dir.join("main.cpp"),
+        "\
+struct Impl { ~Impl() {} };
+using Alias = Impl;
+template<class T> void release(Impl *p) { p->~Alias(); }
+template<int N> struct X {};
+int f(int);
+template<class T> void destroy(T t, X<8> *q) { q->~X<sizeof(sizeof(f(t)))>(); }
+",
+    )
+    .unwrap();
+    let observer = observer(&dir);
+    let (off_shard, (off, off_decls)) = run_once(&observer, false);
+    let (on_shard, (on, on_decls)) = run_once(&observer, true);
+    assert_eq!(off_decls, on_decls);
+    assert_eq!(off_shard.to_bytes(), on_shard.to_bytes());
+    assert_eq!(plain(&off), plain(&on));
+    let cause = slip_digest::Cause::Unaccounted("spelling/destructor-name");
+    assert!(on.causes.iter().all(|&(_, c)| c != cause), "{:?}", on.causes);
+    assert!(
+        on.names
+            .iter()
+            .any(|(_, name)| name.contains(" release(") && name.ends_with("::<operands>")),
+        "{:?}",
+        on.names
+    );
+}

@@ -553,11 +553,10 @@ fn wrap_trailing_comment_and_block_comment() {
     );
 }
 
-/// `verify`'s known conservative rejection of a kept second directive whose nominee
-/// the move splits (`relocate_render.rs` `namespace_reference_under_rule`, P1): it
-/// judges the directive against the rule, not by the uses it reaches. Pinned so the
-/// flip is seen.
-const KEPT_DIRECTIVE_NOT_VERIFIED: &str = r#"["finding added 1 <using_directive legacy (the part the rule moves)>", "finding removed 1 <using_directive legacy>", "observers mismatch=1", "verdict not_verified"]"#;
+/// `b.inc` of the two-directive cases with its directive paired (WP-343): the
+/// nominee `legacy` keeps a part on each side.
+const PAIRED_INC: &str =
+    "using namespace legacy;\nusing namespace ::acme;\nint g() { return sys::m2(); }\n";
 
 /// The W1 shape of a world-split namespace: `legacy::sys` holds the stayer `s` and
 /// the mover `m2`, so the wrap splits its opening.
@@ -572,8 +571,10 @@ const SPLIT_SYS_POST: &str = "#pragma once\nnamespace acme {\nint m() { return 1
 /// canonical). The kept route leaves `S`, where the image declares no
 /// `legacy::sys`: that route is left out, and the step does not disagree. Before
 /// the fix: `refuse(route_unseen) b.inc:2:18 pin legacy::sys::m2(), legacy,
-/// legacy::sys` (the namespaces pinned too, fix 3). Clang accepts both images;
-/// verify rejects the image, conservatively (pinned).
+/// legacy::sys` (the namespaces pinned too, fix 3). Clang accepts both images.
+/// WP-343 (`spec/landed/migrate/WP-343.md`): `b.inc`'s directive is paired too,
+/// so no nomination is dropped, `m()` after it is found through its image
+/// directive and kept, and verify accepts the image.
 #[test]
 fn two_directives_one_namespace_absent_side() {
     let t = "#pragma once\nnamespace legacy {\ninline int s() { return 2; }\n}\n";
@@ -584,19 +585,21 @@ fn two_directives_one_namespace_absent_side() {
     let c = run_checked(&case("w1-two-dir-absent", "stay legacy::s()\n", &files, None), &rule());
     assert_eq!(c.rounds.len(), 1, "{:?}", c.refusals(0));
     assert!(c.refusals(0).is_empty(), "{:?}", c.refusals(0));
-    assert_eq!(c.post_of("b.inc"), inc);
+    assert_eq!(c.post_of("b.inc"), PAIRED_INC);
     assert_eq!(
         c.post_of("a.cpp"),
-        "#include \"a.h\"\nusing namespace legacy;\nusing namespace ::acme;\nint f() { return sys::m2(); }\n#include \"b.inc\"\nint main() { return f() + g() + ::acme::m() + s() - 9; }\n"
+        "#include \"a.h\"\nusing namespace legacy;\nusing namespace ::acme;\nint f() { return sys::m2(); }\n#include \"b.inc\"\nint main() { return f() + g() + m() + s() - 9; }\n"
     );
     c.assert_clang_ok();
-    assert_eq!(c.verify, KEPT_DIRECTIVE_NOT_VERIFIED);
+    assert_eq!(c.verify, "verified");
 }
 
 /// WP-300 fix 1 (the opening's sides): the same two directives over a wrapped
 /// `legacy::sys`. The world query reads the split opening on both sides, so both
 /// routes are dead at the directive and `sys` is respelled `::acme::sys`; before
 /// the fix the opening read `M` only and the step disagreed (`route_unseen`).
+/// WP-343: both directives are paired, `m()` after `b.inc` is kept, and verify
+/// accepts the image.
 #[test]
 fn w1_two_directives_split_opening() {
     let inc = "using namespace legacy;\nint g() { return sys::m2(); }\n";
@@ -609,14 +612,14 @@ fn w1_two_directives_split_opening() {
     assert_eq!(c.post_of("a.h"), SPLIT_SYS_POST);
     assert_eq!(
         c.post_of("b.inc"),
-        "using namespace legacy;\nint g() { return ::acme::sys::m2(); }\n"
+        "using namespace legacy;\nusing namespace ::acme;\nint g() { return ::acme::sys::m2(); }\n"
     );
     assert_eq!(
         c.post_of("a.cpp"),
-        "#include \"a.h\"\nusing namespace legacy;\nusing namespace ::acme;\nint f() { return ::acme::sys::m2(); }\n#include \"b.inc\"\nint main() { return f() + g() + ::acme::m() + ::legacy::sys::s() - 9; }\n"
+        "#include \"a.h\"\nusing namespace legacy;\nusing namespace ::acme;\nint f() { return ::acme::sys::m2(); }\n#include \"b.inc\"\nint main() { return f() + g() + m() + ::legacy::sys::s() - 9; }\n"
     );
     c.assert_clang_ok();
-    assert_eq!(c.verify, KEPT_DIRECTIVE_NOT_VERIFIED);
+    assert_eq!(c.verify, "verified");
 }
 
 /// WP-300 fix 1, the one-directive ambiguity: before the fix the paired route read

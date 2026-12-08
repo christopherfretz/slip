@@ -370,6 +370,10 @@ const SITES_OUTSIDE: &[(&str, &[Outside])] = {
         // The assertion's changed content key is recorded in Claim's
         // declaration rows. The added and removed assertion units are separate.
         ("differ/ExprNode/CallExpr.bits-adl-open", &[DeclarationRows]),
+        // Kiln WP-4785: the member template's requires-clause defers on
+        // side A only, so its key differs; the class pattern that lists the
+        // member changes at its own first mark, outside the branch.
+        ("differ/ExprNode/CallExpr.bits-dependent-callee-lookup", &[First]),
         ("differ/NewExtra/operator_delete", &[First, EmptyBranch, Elsewhere]),
         ("differ/NewExtra/operator_new", &[First, EmptyBranch, Elsewhere]),
         // The branch changes a declaration; the expression that uses it,

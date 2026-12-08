@@ -253,11 +253,19 @@ int main() { return legacy::detail::fixed(); }
 
 /// WP-4645 review P15: a correct declarator edit can still change ADL in
 /// a retained reopening. The second case puts the call in a template.
+/// Since Kiln WP-4653 the in-place query sees that use site and refuses
+/// the respelling. Since Kiln WP-4780 it also checks the uses in the
+/// selected opening and out-of-line bodies against retained declarations
+/// and `using` directives, and that check refuses both cases first, as
+/// `QualifierUnstable` (`HiddenEntity` in `p15` and `DependentName` in the
+/// template before). The
+/// hand-written image that makes the edit anyway still prints `-1` for
+/// `7`, and `slip verify` still rejects it.
 #[test]
-fn wp317_declarator_admission_leaves_use_site_adl_to_verify() {
+fn wp317_declarator_admission_refuses_use_site_adl() {
     use slip_kiln::kiln::ast::NsCounterfactual;
     use slip_kiln::kiln::ast::written_refs::RefRole;
-    use slip_kiln::kiln::requal::{RequalSession, respell_out_of_line_in_place};
+    use slip_kiln::kiln::requal::{RequalReason, RequalSession, respell_out_of_line_in_place};
 
     const HEADER: &str = "namespace legacy::detail { struct Number { int n; }; }
 using namespace legacy;
@@ -332,10 +340,17 @@ int main() { std::printf("%d\n", legacy::detail::use()); }
                     &NsCounterfactual::NONE,
                 );
                 let root = ast.symbols().intern("acme");
-                let detail = ast.symbols().intern("detail");
+                // Kiln WP-4653: the in-place query checks the use sites of
+                // the retained reopening. `hash_value(x)` would find
+                // `legacy::hash_value(...)` once the declarator names
+                // `::acme::detail`, so Kiln refused the respelling: by ADL
+                // in `p15` and as a dependent unqualified call in the
+                // template. Since Kiln WP-4780 the check of the selected
+                // opening's own uses refuses both first.
                 assert_eq!(
                     respell_out_of_line_in_place(&session, terminal, &[selected.decl], root),
-                    Ok(vec![root, detail]),
+                    Err(RequalReason::QualifierUnstable),
+                    "{tag}"
                 );
             })
             .unwrap();

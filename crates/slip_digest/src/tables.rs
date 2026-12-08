@@ -1409,7 +1409,8 @@ pub(crate) mod decl_misc {
         ("0-access", Decision::In),
         ("0-friend", Decision::In),
         ("0-local-extern", Decision::In),
-        ("0-reserved", Decision::Out),
+        ("0-expl-inst-directive", Decision::Out),
+        ("0-expl-inst-dump-kind", Decision::Out),
         ("0-name-independent", Decision::In),
         ("0-linkage-cache", Decision::Demand),
         ("0-visibility-cache", Decision::Demand),
@@ -4271,7 +4272,7 @@ pub(crate) mod cold_expr_data {
         ("union_field", Decision::In),
         ("cast_written-unresolved-construct", Decision::In),
         ("cast_written-cast", Decision::In),
-        ("dtor_written_type", Decision::Out),
+        ("dtor_written_type", Decision::In),
         ("compound_literal_written", Decision::Out),
         ("offsetof_pattern-type", Decision::In),
         ("offsetof_pattern-components", Decision::In),
@@ -4868,6 +4869,7 @@ pub(crate) mod template_tables {
         ("pseudo_dtor_first-position", Decision::Out),
         ("template_kw", Decision::Out),
         ("unresolved_found", Decision::Out),
+        ("dependent_using_owner", Decision::Out),
         ("ttp_owner", Decision::In),
         ("member_like_friend", Decision::In),
         ("anon_window_tags", Decision::Out),
@@ -6011,6 +6013,7 @@ pub(crate) mod decl_extent {
         ("body", Decision::Out),
         ("specs_end", Decision::Out),
         ("end", Decision::Out),
+        ("order_exempt", Decision::Out),
     ];
 }
 
@@ -6619,7 +6622,7 @@ pin!(kiln::ast::templates::PatternMemInits, 0x9109_4dbc_66d4_1ea1);
 pin!(kiln::ast::templates::PatternMemInit, 0x1b61_211b_67b0_801a);
 pin!(kiln::ast::templates::PatternMemInitId, 0xbd56_399c_f331_030a);
 pin!(kiln::ast::templates::PatternMemInitArgs, 0x11bb_4c01_2680_8138);
-pin!(kiln::ast::templates::TemplateTables, 0x334f_edd1_6c74_185a);
+pin!(kiln::ast::templates::TemplateTables, 0x3d5a_c46e_32a9_77a6);
 pin!(kiln::ast::oper_lookup::OperLookups, 0x7b56_8e97_8da4_f6a5);
 pin!(kiln::ast::oper_lookup::OperCandidate, 0xcfff_4640_d5ab_9f00);
 pin!(kiln::ast::oper_lookup::OperSetId, 0xc73f_728a_3838_2b76);
@@ -6668,9 +6671,9 @@ pin!(kiln::ast::modules::UnitKind, 0x543e_2228_e73a_14b9);
 pin!(kiln::ast::reflect::Reflectee, 0xa074_c3ec_bac7_39a6);
 pin!(kiln::ast::reflect::DmsDesc, 0x85e8_b3e6_0c93_3925);
 pin!(kiln::ast::reflect::ReflectionTable, 0x7320_84d8_1d3e_3d36);
-pin!(kiln::ast::ast::Ast, 0x201f_d60d_dbf9_9d85);
-pin!(kiln::ast::decl_extents::DeclExtents, 0x87ee_ca39_3a9c_50e6);
-pin!(kiln::ast::decl_extents::DeclExtent, 0xcb1f_faf8_1d30_8082);
+pin!(kiln::ast::ast::Ast, 0x708f_d6dc_66c1_22ec);
+pin!(kiln::ast::decl_extents::DeclExtents, 0xcbd8_248d_79f7_383c);
+pin!(kiln::ast::decl_extents::DeclExtent, 0x5da2_2a66_eaa2_bd94);
 pin!(kiln::ast::clause_extents::ClauseExtents, 0x18d9_450b_3d42_c89b);
 pin!(kiln::ast::clause_extents::MemInitItemExtent, 0x3627_54a7_fa1a_6461);
 pin!(kiln::ast::clause_extents::MemInitListExtent, 0xd25a_b4c8_c123_c31c);

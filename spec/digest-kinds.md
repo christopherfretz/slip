@@ -504,7 +504,7 @@ no other row takes it. Which key kind each `DeclKind` has is in §5.2.
 | 13 | `property` | `uv`: a resolved property (§11.1) |
 | 14 | `order` | |
 | 15 | `parameter` | `uv`: the parameter's index (a default argument unit) |
-| 16 | `substitution` | `uv`: the key's kind `k` (1 `PartialMatch`; 2 `Satisfaction`; 3 `DefaultArg`; 4 `Alias`; 7 a sentinel, digest §2.5) |
+| 16 | `substitution` | `uv`: the key's kind `k` (1 `PartialMatch`; 2 `Satisfaction`; 3 `DefaultArg`; 4 `Alias`; 5 `Deduction`; 6 `NttpType`; 7 a sentinel, digest §2.5) |
 | 17 | `operands` | nothing (an operand unit, §11.11) |
 
 A class's constructors and destructor are named `constructor` and
@@ -524,7 +524,7 @@ parent key and nothing else.
 | `partial_specialisation` | the template head, then the argument pattern (`enum ArgView*`) |
 | `using_declaration` | the key of the scope its qualifier names; for a dependent one, the qualifier by structure (`enum Nns`) |
 | `using_shadow` | the key of the entity the name stands for |
-| `substitution` | the key's canonical arguments (`enum ArgView*`), as a `specialisation`'s, preceded by the zero-based parameter position (`uv`) for `DefaultArg`; for a sentinel, the cause's word (`bytes`) then the path of the file, the module, or the kind it stands for (digest §2.5) |
+| `substitution` | the key's canonical arguments (`enum ArgView*`), as a `specialisation`'s, preceded by the zero-based parameter position (`uv`) for `DefaultArg` or `NttpType`, or the encoded `DeductionExtra` (`uv`) for `Deduction`; for a sentinel, the cause's word (`bytes`) then the path of the file, the module, or the kind it stands for (digest §2.5) |
 | every content-keyed kind, `template_param_object` | the unit's own stream |
 | every other kind | absent |
 
@@ -1262,7 +1262,7 @@ reflection facts (`:792-837`).
 | `CXXThisExpr` | `:509` | `tag K`, `bool` implicit | `CXXThisExpr` |
 | `PredefinedExpr` | `:510` | `tag K`, `aux PredefinedKind` | none: `__func__` and its kin are in a function body |
 | `SourceLocExpr` | `:510` | `tag K`, `aux SourceLocKind` | `SourceLocExpr` |
-| `UnresolvedLookupExpr` | `:511-523` | `tag K`, `bool` ADL (`aux` bit 0), then: when the first declaration found is a template template parameter (a variable template template parameter's `V<args>`), `uv 1` and its `decl`; otherwise `uv 0` and `name` (the declarations found are left out: "The mark"); then `nns?`, `args` | `UnresolvedLookupExpr`, `UnresolvedLookupExpr-ttp` |
+| `UnresolvedLookupExpr` | `:511-523` | `tag K`, then: when the one declaration found is a variable template (through a using-declaration's shadow too) and no written-reference entry made from the node disagrees (Kiln `spec/ast.md` §18.5: the name names that template), `uv 2` and its `ref`, then `args` (WP-344: the template Kiln bound the name to, not the qualifier and name; the declarations found are left out still); otherwise `bool` ADL (`aux` bit 0), then: when the first declaration found is a template template parameter (a variable template template parameter's `V<args>`), `uv 1` and its `decl`; otherwise `uv 0` and `name` (the declarations found are left out: "The mark"); then `nns?`, `args` | `UnresolvedLookupExpr`, `UnresolvedLookupExpr-ttp`, `UnresolvedLookupExpr-bound` |
 | `DependentScopeDeclRefExpr` | `:524-527` | `tag K`, `nns?` of `a`, `name` of `b`, `args` | `DependentScopeDeclRefExpr` |
 | `CXXDependentScopeMemberExpr` | `:528-552` | `tag K`, `flags(arrow, spelled)`, `name` of `b`, `nns?` (absent when spelled), `args`, `spelled-nns` when spelled, `child?` of the base. Arrow: a base is present and `aux` bit 0. Spelled: a base is present, is type-dependent, is not an implicit `this`, and a qualifier is present | `CXXDependentScopeMemberExpr`, `spelled-nns` |
 | `SizeOfPackExpr` | `:553-561` | `tag K`, `opt` and `decl` of the pack | `SizeOfPackExpr` |
@@ -1560,9 +1560,6 @@ The rest of profile mode:
      - a qualified pseudo-destructor whose qualifier Kiln did not keep
        (neither `expr_nns` nor `pseudo_dtor_first`):
        `spelling/pseudo-destructor-qualifier`;
-     - a destructor named by member access (`q->~X<..>()`): Kiln keeps
-       the destructor, not the name as written: `spelling/destructor-name`,
-       in the full walk and in rule 1's reading;
      - a friend whose written form Kiln does not carry (`Ast::friend_form(fd)`
        answers `FriendFormAnswer::NotCarried`, from a module image, Kiln
        `spec/ast.md` §23.5): `spelling/friend-name`. Otherwise
@@ -2509,7 +2506,8 @@ Further rules:
 | `0-access` | flag | in | enum Access | bits 0-1 |
 | `0-friend` | flag | in | enum FriendKind | bits 2-3; `Undeclared` only if every declaration of the entity is: the entity is then found by argument-dependent lookup alone |
 | `0-local-extern` | flag | in | bit | set only if every declaration of the entity is at block scope |
-| `0-reserved` | bookkeeping | out | - | bits 5-7, zero: they held the module ownership until Kiln WP-2477, which keeps a declaration's owner in `ModuleTable` (`points`, §13); a declaration with one of them set is `Unaccounted("DeclMisc/0-reserved")` |
+| `0-expl-inst-directive` | bookkeeping | out | - | bit 5 (Kiln WP-4738; bits 5-7 were zero from Kiln WP-2477): set on a declaration Kiln makes for one explicit instantiation directive of a function, variable or member, so the directive has its own opening, extent and written references. The specialisation's own rows write the explicit instantiation |
+| `0-expl-inst-dump-kind` | bookkeeping | out | - | bits 6-7 (Kiln WP-4738): which explicit instantiation kind `-fdump-ast` shows for a directive that has no effect after an explicit specialisation. A declaration whose field holds 3, which Kiln does not define, is `Unaccounted("DeclMisc/0-expl-inst-dump-kind")` |
 | `0-name-independent` | flag | in | bit |  |
 | `0-linkage-cache` | bookkeeping | demand | - | §11 |
 | `0-visibility-cache` | bookkeeping | demand | - | §11 |
@@ -4051,7 +4049,7 @@ Rules the rows refer to:
 | `CallExpr.bits-member-syntax` | location | out | - | bit 4: call of an explicit-object member function written with member syntax (`s.f(x)`, `p->f(x)`; Kiln WP-3691, `kiln_ast/src/expr.rs:302`); read only by `Ast::begin_loc` and `WrittenExtents`, not code generation or Oven |
 | `CallExpr.bits-adl` | bookkeeping | out | - | bit 5: found by argument-dependent lookup; the callee is the fact (digest §6). Only Kiln's dump reads it, not instantiation or code generation |
 | `CallExpr.bits-assume-ignored` | flag | in | bit | bit 6 |
-| `CallExpr.bits-dependent-callee-lookup` | flag | in | bit | Bit 7's ABI effect from `kiln_abi::call_spelling_uses_dependent_lookup_in` (WP-4703). Pass the innermost recorded declaration for its own stream. Shared types and keys take Kiln's conservative unknown-owner answer. |
+| `CallExpr.bits-dependent-callee-lookup` | flag | in | bit | Whether the call keeps Clang's unresolved (dependent-lookup) call spelling, from `kiln_abi::call_spelling_uses_dependent_lookup_in` (WP-4703): since Kiln WP-4785 set for every call deferred to instantiation (`Ast::call_lookup_deferred_to_instantiation`) in a signature owner's or the unknown context, and otherwise bit 7's ABI effect; clear in a non-signature context. Pass the innermost recorded declaration for its own stream. Shared types and keys take Kiln's conservative unknown-owner answer. The bit adds to the callee and arguments, which are compared as before. |
 | `CallExpr.bits-adl-open` | flag | in | bit | Kiln's per-call fact `Ast::call_lookup_deferred_to_instantiation` (Kiln `spec/ast.md` §20.1, WP-4734; WP-340): an ordinary unqualified call whose lookup, ADL included, Kiln defers to instantiation (`[temp.dep]/2`, `[temp.dep.candidate]`). Slip derives nothing from the call's dependence or argument types. Other calls write zero and compare the selected callee and any separately recorded substitution evidence. Operator-syntax and member calls are outside the fact. |
 | `CallExpr.a` | child | in | child | the callee |
 | `CallExpr.b` | child | in | child* |  |
@@ -4904,7 +4902,7 @@ One element of `ColdExprData` `use_imm` (Kiln WP-3278, `expr.rs:1706`).
 | `union_field` | entity | in | ref |  |
 | `cast_written-unresolved-construct` | type | in | type? | on a `CXXUnresolvedConstructExpr`: the type as written, which instantiation and mangling use |
 | `cast_written-cast` | type | in | type? | on an explicit cast: the type as written, with the qualifiers and the reference the node's type drops. Partial ordering, the search for unexpanded packs and the normal form of a constraint read it. On a `CXXNewExpr` Kiln keeps the type as written before a placeholder or class template argument deduction when it holds expressions (`new C<f(1L)> auto(0)`, Kiln WP-3784): it is not written there (the row is absent, the deduced allocated type is written) and its names are site-9 entries under T4, as a placeholder variable's `written_decl_type` (WP-218) |
-| `dtor_written_type` | written | out | - | the destroyed type as written of a destructor `MemberExpr` (`p->~X<f(1L)>()`), recorded only when it holds a written expression (Kiln WP-3784, `kiln_ast/src/expr.rs:1578`): the destructor the member names is the fact; the expressions written in the name are read by no stream (parity with the old pin, where Kiln kept none) |
+| `dtor_written_type` | written | in | type? | the destroyed type as written of a destructor `MemberExpr` (`p->~X<f(1L)>()`, Kiln WP-3784/WP-4668). Rule 11 reads expression-bearing types in templated streams, and the operand holder scan of the `MemberExpr` reads its expression arguments as site-4 operands. Kiln keeps those types with written-reference recording on and off. The tilde `Type` entry carries the written type name to operand site 9, separate from the selected destructor in the expression stream. A missing written type in templated code with recording on fails closed in the operand unit (`spelling/destructor-name`) |
 | `compound_literal_written` | written | out | - | the type a compound literal wrote when its node's type is not it (Kiln WP-3589, `expr.rs:1559`): `(T[]){1, 2}`, whose node type is `T[2]`. The node's type is what code generation reads; reading the written type is `docs/wp/WP-156.md`'s (operand units) |
 | `offsetof_pattern-type` | type | in | type? | a value-dependent `OffsetOfExpr`: the operand type |
 | `offsetof_pattern-components` | name | in | enum OffsetofComponent* | its designator as written |
@@ -5611,6 +5609,7 @@ WP-3200, `kiln_ast/src/templates.rs:293`), read with `TemplateTables`
 | `pseudo_dtor_first-position` | location | out | - |  |
 | `template_kw` | written | out | - | the `template` keyword after a qualifier: read by the printer only |
 | `unresolved_found` | entity | out | - | per element of an `UnresolvedLookupExpr`'s declarations, the using-shadow it was found through (Kiln WP-3400, `templates.rs:449`): the element's target is written (`UnresolvedLookupExpr.b`, a shadow written as its target); the shadow is how the name was reached (digest §1 rule 2), as `oper_lookups`' `found` |
+| `dependent_using_owner` | entity | out | - | by expression: the enclosing class whose dependent using-declaration an unqualified implicit member reference found at the definition (Kiln WP-4773, `templates.rs:463`); instantiation looks the name up in that class's specialization. It is how the name is reached, as `unresolved_found`; the name is the expression's, and the instantiation's binding is the fact: `differ/_/dependent-using-owner-moved` changes the binding and differs in the instantiation's definition, `differ/_/dependent-using-owner-same-binding` keeps it and its `N::f` units are equal (WP-349) |
 | `ttp_owner` | entity | in | ref | by parameter: the template whose head declares a concept template parameter, its mangling parent |
 | `member_like_friend` | entity | in | ref | by friend function template: the class specialisation that is its mangling scope |
 | `anon_window_tags` | bookkeeping | out | - | local anonymous tag suppression lists for mangling (Kiln WP-4263). Stage 2 supplies them in the front end. The digest observes mangled names through Kiln's ABI query. |
@@ -6928,6 +6927,7 @@ transient and off by default.
 | `body` | location | out | - |  |
 | `specs_end` | location | out | - |  |
 | `end` | location | out | - | which token ends the declaration text |
+| `order_exempt` | location | out | - | whether the declaration was parsed inside a declaration-order exempt region: a class body, an enum-base or a trailing requires-clause (Kiln WP-4760); a fact about where it was written, not what it declares. Kiln reads it only in `DeclOrder`; a use it changes is digested as the use's binding: `differ/_/order-exempt-hidden-friend` differs in `g(S)`, `equal/_/order-exempt-friend-first` is equal (WP-349) |
 
 ### `kiln_ast::clause_extents::ClauseExtents`
 

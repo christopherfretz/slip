@@ -1,0 +1,7 @@
+# WP-347: clang 19 (-std=c++20 -fsyntax-only) on the HOLE_MISSES proofs of
+# crates/slip_digest/tests/common/head231r_cases.rs. A, B: the images;
+# PROOF-B: -DPROOF -DB fires the static_assert on Base::X (PROVED).
+hole_member          c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED
+hole_other_file      c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED
+hole_read_only_file  c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED (hole_other_file.cpp)
+hole_fn_body         c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED

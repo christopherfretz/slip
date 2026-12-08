@@ -23,6 +23,8 @@
 //! rule's `relocate` line, the stayers' keys and the policy's `stay` lines.
 
 use super::proc;
+#[path = "../../../slip_cli/tests/common/every_cause.rs"]
+mod every_cause;
 use std::fmt::Write as _;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -828,6 +830,10 @@ fn try_verify_with_rebuilt(
     }
     let bytes = std::fs::read(work.join("rep.json")).map_err(|e| format!("the report: {e}"))?;
     let report = json::parse(&bytes).map_err(|e| format!("the report: {e:?}"))?;
+    // WP-341: every cause of each indeterminate finding is pinned.
+    if let Err(e) = every_cause::check("relocate", &every_cause::case_of(work), &report) {
+        return Ok(Outcome::Failed(format!("{e}; work {}", work.display())));
+    }
     let verdict = report.get("verdict").and_then(Value::as_str).unwrap_or("?");
     if verdict == "verified" && unbound.is_empty() {
         return Ok(Outcome::Verified);

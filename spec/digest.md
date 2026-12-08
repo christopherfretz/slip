@@ -654,6 +654,13 @@ keeps its existing unit. An entry held by the translation unit or a
 declaration no unit holds belongs to `<order>`. Namespace parts that
 share a mapped key still collide (§3.4).
 
+**A written destructor type** (WP-325, Kiln §18.4) has a `Type`
+entry at the tilde, separate from the selected destructor's `Member`
+or `Expr` entry. Its resolved type name is the operand unit's at site
+9, including scalar pseudo-destructor names and the resolved rows of
+a dependent destructor's specialisations. The type name can bind to
+an alias even when the selected destructor is unchanged.
+
 **A friend-form row** (WP-238, FD-1, design 232r §2.3 & §6.4). A resolved
 friend-form row (`FriendTarget::Decl`, not `DEPENDENT`) has already selected
 its target entity: it reads its written `qualifier` and template `args` into
@@ -993,15 +1000,21 @@ asks for the written-reference table; a key adds no `specs()` row
 **The unit.** One derived unit per committed key, including keys with no
 rows. Its kind is `substitution`, its parent is the unit of Kiln's
 `SubstKey::template` (`D`), and its name is `substitution(k)` for Kiln's
-kind number: 1 PartialMatch, 2 Satisfaction, 3 DefaultArg, 4 Alias.
+kind number: 1 PartialMatch, 2 Satisfaction, 3 DefaultArg, 4 Alias,
+5 Deduction, 6 NttpType.
 The discriminator writes the key's canonical arguments as a
-specialisation's (`digest-kinds.md` §3.3). A DefaultArg discriminator
-first writes the zero-based parameter position from Kiln's parameter
-record. Its arguments are the prior arguments. Its file is `D`'s. It
+specialisation's (`digest-kinds.md` §3.3). A DefaultArg or NttpType
+discriminator first writes the zero-based parameter position from Kiln's
+parameter record: the defaulted parameter, or the non-type parameter
+whose written type was substituted (Kiln §18.14.1). Its arguments are
+the prior arguments. A Deduction discriminator
+first writes `SubstKey::deduction()`'s encoded step, explicit count and
+parameter index. Its arguments are those known at that step. The unit's
+file is `D`'s. It
 inherits `D`'s key cause and the discriminator's cause, and goes with
 its owner when keys collide (`units::mark_part_collisions`). A report
-names the partial match, satisfaction check, default argument or alias
-with its arguments, and numbers default parameters from one.
+names the partial match, satisfaction check, default argument, alias,
+deduction or non-type parameter type with its arguments, and numbers default parameters from one.
 
 **The stream walks the key's root, rows and delegations.** Kiln keeps
 two records of what a completed substitution bound (Kiln `spec/ast.md` §18.14.2,
@@ -1015,7 +1028,7 @@ conversion, an implicit step. The unit reads each for what it holds (design
 ```text
 stream := k: uv, form: uv 5, outcome: uv, [deduced: list<ArgView> for k=1],
           slots: list<Slot>, rows: list<Row>, edges: list<Edge>,
-          attempt when k=1 and outcome is Failed
+          attempt when outcome is Failed or Rejected
 Slot   := 0 not reached | 1 failed | 2 list<Root>
 Root   := 1 expression: the expression as a child (§6), operands
         | 2 type: the type's digest, operands
@@ -1032,13 +1045,13 @@ what   := 1, ref (the entity), then 0 or 1 and a ref (what lookup found,
         | 4   unsuccessful or indeterminate lookup (see below)
         | 5   indeterminate (substitution/row-namespace)
 Edge   := 1, kind: uv, ref (target template), target discriminator digest
-        | 2, kind: uv, ref (target template), [parameter position for k=3]
+        | 2, kind: uv, ref (target template), [parameter position for k=3 or 6]
         | 3, kind: uv, ref (target template), indeterminate (substitution/delegation-unlinked)
 ```
 
 A trace of the unit (`spec/verify.md` §6.1, `Trace::sections`) cuts its
 stream at `head` (`k`, `form`, `outcome`, `deduced`), `slots`, `rows`
-and `edges`. It also marks `attempt` for a failed partial match. The sections
+and `edges`. It also marks `attempt` for a failed or rejected substitution. The sections
 are trace only, not hashed; tests use them to say which section carries
 a difference (design 267r2 §3 step 6).
 
@@ -1069,22 +1082,31 @@ own written coordinates (`n8_alias_underlying`).
 unit of `D` indeterminate (`substitution/row-miss`), in addition to §2.3's
 handling of the miss. A row with no entity that is neither built-in nor
 still dependent is `substitution/row-unresolved`, except for the row at a
-failed match's recorded failure point.
+failed attempt's recorded failure point.
 
-**Failed matches.** A committed `Failed` key has the same identity as a
-completed match on the same canonical arguments. Its stream records its
-distinct outcome and the failure point (`subst_fail`), not-reached entries
-and after-failure suffix, delegation identities and linked outcomes, and
+**Failed and rejected attempts.** A committed `Failed` key's identity
+is independent of outcome. PartialMatch, Alias, DefaultArg, NttpType and
+Deduction can have this outcome. Deduction can also be `Rejected`, after reaching
+substituted evidence before rejection. The stream records the outcome,
+the failure point for `Failed` (`subst_fail`), not-reached entries and
+after-failure suffix, delegation identities and linked outcomes, and
 each reached row's lookup method, found declaration, naming class,
 using-directive, ADL set and routes (Kiln §18.14.12). References and child
 arguments use mapped entity keys. Region entries use the ordinal, kind
 and parameter position from `subst_region`. An entry outside the region
 refuses with `substitution/attempt-entry`. A missing failure point or a
 failed-child index without a linked key refuses with `substitution/failure`.
-`subst_diverged` refuses with `substitution/diverged`. The key and its
+`Rejected` has no failure point. `subst_diverged` refuses with
+`substitution/diverged`. The key and its
 linked delegations still require a complete account, and `SpecMiss`
-continues to refuse. Flag bit 3 marks the attempt for §4 step 3 of
-`spec/verify.md`.
+continues to refuse. For a Deduction key, `subst_region` gives the
+function template's declaration-pattern coordinates: template-head
+parameter parts, `Explicit`, `ReturnType`, `ParamType` by parameter
+position and `Noexcept` (Kiln §18.14.11 and §18.14.12, WP-4742). A
+Deduction row or failure entry outside them still refuses with
+`substitution/attempt-entry`. Kiln leaves a Deduction key's not-reached
+and after-failure lists empty. Flag bit 3 marks the attempt for §4 step 3
+of `spec/verify.md`.
 
 **What a root is read for.** Its result, slot by slot (canonical types and
 values), and its expressions: every `decltype` and `typeof` operand,
@@ -1110,7 +1132,10 @@ type and at a deduced type), so the written arguments of an alias
 specialisation in a slot (`void_t<typename T::X>`) are read: the
 binding of `T::X` is in the unit even though the slot's canonical type
 is `void`. A Type or Expr slot holds one root. An alias has one Type
-slot. A default has one Args slot with its converted argument. A
+slot. A non-type parameter type has one Type slot, the substituted and
+checked type (Kiln §18.14.10). A default has one Args slot with its
+converted argument. A failed alias, default or non-type parameter type
+and every deduction attempt have an empty root (Kiln §18.14.12). A
 satisfaction check has the ordered expression slots of the atom checks,
 including failed substitutions and short-circuited atoms. Its answer
 (`Substituted` or `Unsatisfied`) belongs in the stream.
@@ -1123,15 +1148,23 @@ unit owns its rows and roots, even when several keys name it.
 
 **The key's account.** The unit requires a present zero on its own
 key and on every key reached through recorded delegations (Kiln
-`SubstKey::unaccounted()`, §18.14.11). A positive or absent account
-makes it indeterminate (`substitution/unaccounted`).
-A delegation without a key refuses unless Kiln reports it as trivial.
-A failed partial match with an incomplete account reports
-`substitution/outcome` ahead of a `SpecMiss` on the same template.
-An explicitly divergent match reports `substitution/diverged`. An
-account-complete failed partial match with a `SpecMiss` reports
-`substitution/row-miss`. Other failed kinds refuse with
-`substitution/outcome`.
+`SubstKey::unaccounted()`, §18.14.11). Two causes name what is missing
+(WP-341): a positive account, a delegated key that diverged, or a
+delegation without a key that Kiln does not report as trivial is
+`substitution/unaccounted` (Kiln declares bindings it did not record);
+an absent account (`unaccounted=?`, `SUBST_NO_ACCOUNT`) on the key or a
+delegated key is `substitution/no-account` (Kiln has no count at all).
+Both are raised whatever the outcome.
+`substitution/outcome` means one thing only: an attempt's outcome that
+Kiln's `SubstOutcome::allows` does not permit for the key's kind.
+The first cause of a failed or rejected attempt stays where it was: an
+explicitly divergent attempt's is `substitution/diverged`; one whose
+outcome the kind does not allow has `substitution/outcome`; another with
+an incomplete account names the account first, ahead of a `SpecMiss` on
+the same template (until WP-341 it said `substitution/outcome` there).
+An account-complete attempt with a `SpecMiss` reports
+`substitution/row-miss`. The other causes follow (§10 "Every cause is
+kept").
 A zero own account with an unlinked direct edge increments
 `digest.substitution.account_disagree`.
 
@@ -1151,18 +1184,26 @@ expression as substituted, not the converted value; the value is in
 | `Unrecorded::ModuleKeys` | `substitution/module-keys` | file |
 | `Unrecorded::ModuleKeysLeftOut` | `substitution/module-keys-left-out` | module |
 | `subst_keys_complete()` false and none of the three | `substitution/incomplete` | image |
-| a rejected `Deduction` key | `substitution/outcome` | image |
-| another `Deduction` key | `substitution/kind` | kind |
-| an `NttpType` key | `substitution/kind` | kind |
+| a `Deduction` key with a completed outcome | `substitution/kind` | kind |
 | a `specs()` row marked Alias, DefaultArg, Satisfaction or NttpType as reached without a key scope | `substitution/unkeyed` | marked kind |
 | a key whose `D` is local | `substitution/local` | image |
 
-The reader handles PartialMatch, Alias, DefaultArg and Satisfaction
-keys and checks all four `SpecUnkeyedKind` marks. The `NttpType` key and
-unkeyed mark share subject 6, with separate causes. A delegation to a
-committed `NttpType` key makes its parent unit indeterminate for
-`substitution/kind`. A delegation Kiln certifies as trivial records its
-parameter position, as for `DefaultArg`.
+The reader reads every outcome Kiln's `SubstOutcome::allows` permits for
+a kind (Kiln §18.14.3): PartialMatch, Alias, DefaultArg and NttpType keys
+that are `Substituted` or `Failed`, Satisfaction keys that are
+`Substituted` or `Unsatisfied`, and Deduction keys that are `Failed` or
+`Rejected`. Kiln commits no key for a successful deduction, so a
+completed Deduction key is the one kind it refuses. An NttpType key
+(Kiln WP-4720, §18.14.1) is the substitution of a non-trivial dependent
+non-type parameter type at a template's prior arguments. A key or
+delegation Kiln marks incomplete still refuses, through the account
+(`substitution/unaccounted`, `substitution/no-account`) or its divergence
+mark (`substitution/diverged`, Kiln §18.14.11 and §18.14.12). It checks
+all four `SpecUnkeyedKind` marks. The `NttpType` key and unkeyed mark
+share subject 6, with separate causes. A delegation to a committed
+`NttpType` key writes that key's discriminator, as any linked target.
+A delegation Kiln certifies as trivial records its parameter position,
+as for `DefaultArg`.
 The exhaustive dispatches require a reader decision when Kiln adds a
 kind. A pin move checks per-kind committed keys and units against Kiln's
 counts and checks the positive unkeyed marks on the corpus.
@@ -1183,11 +1224,12 @@ A `PrefixKeys` gap names how many files the prefix holds (Kiln's file
 ids below that count): one sentinel per such file, by its path.
 
 Inside a unit, these make the unit indeterminate:
-- a root slot of an unknown tag, or a missing or extra root slot on an
-  Alias or DefaultArg key (`substitution/root-tag`);
+- a root slot of an unknown tag or a root count that disagrees with the
+  Alias, DefaultArg, NttpType or Deduction contract (`substitution/root-tag`);
 - an argument a root cannot hold, including a DefaultArg Args slot with
   other than one argument (`substitution/root-argument`);
 - a DefaultArg parameter without a recorded position (`substitution/parameter`);
+- an unreadable typed Deduction identity (`substitution/deduction-key`);
 - a root element that is a pack (`substitution/pack-root`). Kiln writes
   a pack expansion's elements flat in the slot's list, so none occurs at
   the pin.
@@ -1196,8 +1238,16 @@ Inside a unit, these make the unit indeterminate:
   (`substitution/row-unresolved`);
 - a row whose entity is a namespace or a namespace alias
   (`substitution/row-namespace`);
-- an incomplete account (`substitution/outcome` for a failed match,
-  `substitution/unaccounted` otherwise);
+- an incomplete account (`substitution/unaccounted`, or
+  `substitution/no-account` when there is none; "The key's account"
+  above);
+- an attempt's outcome the kind does not allow
+  (`substitution/outcome`; "The key's account" above);
+- an explicitly divergent attempt (`substitution/diverged`);
+- an attempt's evidence that cannot be read (`substitution/failure`:
+  no failure record, a failing child without a key, a deduction edge
+  without its step; `substitution/attempt-entry`: an entry from another
+  pattern);
 - a value in a root whose expression Kiln did not keep (`substitution/folded`);
 - an expression operand in a non-type parameter type of `D` that the match
   substitutes (`substitution/head-operand`).
@@ -1212,11 +1262,11 @@ key cycle) is written under the root. It carries the cause of `D`'s key,
 and `substitution/parent` when there is none.
 
 **Comparing.** As any derived unit: on both sides, unequal is a
-`derived_changed` finding of the substitution unit. On one side only it
-is no finding of its own (WP-153 §3.9): the match that one image made
-and the other did not changes the outcome, which a unit both images
-have holds. A failed match commits no key and has no unit (WP-153
-§3.10, design 231r row 9).
+`derived_changed` finding of the substitution unit. A failed or rejected
+attempt on one side only is a `derived_changed` finding, as is a key that
+changes outcome with the same identity. A completed key on one side only
+has no finding of its own (WP-153 §3.9). Successful deductions commit no
+Deduction key. Their bindings still go through the specialization rows.
 
 An ambiguous probe can complete two partial matches and commit both
 keys on one side only. The keys alone give no finding. Since Kiln
@@ -1233,8 +1283,9 @@ explicit specialisation does not erase the earlier lookup record.
   indeterminate.
 - `substitution-delegations-unkeyed`: a delegation without a key or
   Kiln's trivial-target proof refuses through `substitution/delegation-unlinked`.
-  A linked target with a missing or nonzero account still gives
-  `substitution/unaccounted`.
+  A linked target with a nonzero account still gives
+  `substitution/unaccounted`, and one with a missing account
+  `substitution/no-account`.
 - `substitution-rows-not-read-by-relocate`: relocate's class-A test
   (`requalify/rows.rs` `is_adl`) reads `specs()` rows and not a key's
   rows (`SubstRef`). A name found by argument-dependent lookup only in a
@@ -3034,6 +3085,22 @@ collision is never `verified`. The per-unit "unchanged" of a referrer is
 then one line of a report that already fails; it is not a claim Slip
 makes on its own.
 
+**Every cause is kept (WP-341).** A unit keeps every cause its stream
+met, each once: in the order met, except that `pending` comes after
+every other cause. Its **first cause** is the one the walk kept alone
+before WP-341 (the first met; another replaces `pending`), so a
+report's first cause did not change; the others are the causes the
+first used to hide, such as a `substitution/row-miss` behind a
+`substitution/diverged`. A unit takes the causes of what it writes: of
+a nested stream written into it, every cause; of a digest it writes
+(a type, a key, a discriminator, a memoised part), that digest's first
+cause, as before; of its key, the key's first cause. An operand unit
+puts its parent's causes before its own. A key's causes
+(`Output::all_causes`) are those of its indeterminate units in
+`(key, digest)` order, so its first is `Output::causes`'. Causes write
+no bytes: no digest and no verdict depend on which, or how many, a unit
+has.
+
 Its digest is still computed and recorded, with the `indeterminate` flag.
 Verification treats an indeterminate unit as different from every unit.
 The number of indeterminate units is a counter (§12) that the corpus
@@ -3481,6 +3548,17 @@ WP-318 compares the complete failed partial match (§2.5) and adds unit
 flag bit 3 so verify reports a missing attempt. No baseline of scheme 4
 is recorded, so WP-318 retains that scheme.
 
+WP-332 extends the WP-318 stream to failed alias and default argument
+substitutions and to deduction attempts (§2.5). No baseline of scheme 4
+is recorded, so WP-332 retains that scheme.
+
+WP-325 reads the destroyed type as written of a destructor call (Kiln
+WP-4668). The ordinary stream continues to compare the selected destructor.
+Rule 11 reads the type's expression operands, which Kiln records with
+written references on and off. The written type name's tilde `Type` row
+is compared at operand site 9. No baseline of scheme 4 is recorded, so
+WP-325 retains that scheme.
+
 WP-326 writes Kiln's ABI participation and semantic ADL openness as
 separate call flags (`spec/digest-kinds.md` §7). A call in an assertion
 can keep its content key across a binding-preserving respelling when
@@ -3694,7 +3772,7 @@ comparison of unit sets (`verify.md`).
 | `digest.indeterminate.pending.<area>` | of the `pending` ones, by area. Goes with `Cause::Pending` |
 | `digest.substitution.keys`, `.keys.<kind>` | keys from Kiln's substitution table (§2.5), by kind (`partial_match`, `satisfaction`, `default_arg`, `alias`, `deduction`, `nttp_type`). Present only when not 0, as each `digest.substitution` counter |
 | `digest.substitution.units`, `.units.<kind>` | substitution units written |
-| `digest.substitution.unread.<kind>` | committed keys of a kind this reader does not handle (`deduction`, `nttp_type`) |
+| `digest.substitution.unread.<kind>` | committed keys this reader does not handle: a completed `deduction` |
 | `digest.substitution.unkeyed.<kind>` | rows marked as reached without a key scope, by kind (`alias`, `default_arg`, `satisfaction`, `nttp_type`). One `substitution/unkeyed` sentinel per marked kind |
 | `digest.substitution.empty` | substitution units whose root bound nothing |
 | `digest.substitution.local` | keys of a local template, not written (WP-153 §6.4) |
@@ -3721,10 +3799,11 @@ comparison of unit sets (`verify.md`).
 | `digest.operands.names.role.<role>`, `digest.operands.names.holder.<kind>` | site-9 entries by the entry's role and by its holder's declaration kind (`none`: no holder), each as a word (`ud_suffix`, `cxx_record`) |
 | `digest.operands.names.unmet.<role>.<kind>` | the unmet site-9 entries by role and holder kind: the shapes of the names no stream walks, for the corpus run |
 | `digest.cause.<cause>.<word>` | for the causes that carry a text (`unsupported`, `unaccounted`): indeterminate keys whose first cause has this text. The word's form and the function that makes it (`slip_digest::map::cause_word`) are `spec/model.md` §8.5 |
+| `digest.causes.<cause>`, `digest.causes.<cause>.<word>`, `digest.causes.pending.<area>` | indeterminate keys that have this cause among their causes, first or not (§10 "Every cause is kept", WP-341): `.<word>` for a cause with a text, as `digest.cause.*`; `.<area>` for `pending`; the bare name for the others (`error`, `collision`, `undeclared_local`, `visibility_by_use`). A key counts once per counter. `slip_digest::map::every_cause_name` makes the name |
 | `digest.relax.sites.sets`, `.strings`, `.not_admitted`, `digest.relax.no_tables`, `digest.relax.no_tables.<cause>` | relaxed-pair walk counts (§8.1, WP-187, WP-189): set sites admitted, string sites admitted, candidates refused by the site predicate or S6/join checks, candidates kept strict because a required recording input was absent, and the per-cause breakdown (`written_refs`, `pattern_nodes`, `spec_rows`, `pp_record`); each present only when not 0 |
 
 These three count keys, each once, under the first cause the walk met
-for it; `digest.indeterminate` counts units, so the
+for it (`digest.causes.*` counts each of a key's causes); `digest.indeterminate` counts units, so the
 `digest.indeterminate.<cause>` counters can add up to less than it.
 `digest.cause.unaccounted.walk.depth` is the number of keys cut off by
 the bounds of §12.1.
@@ -3960,6 +4039,16 @@ true by mechanism, not by review alone.
 - **Format**: the `digests` section round-trips, and every malformed
   encoding is rejected (`crates/slip_model/tests/`).
 - **Completeness**: obligations 4 and 5 of §13.
+- **Every cause** (WP-341, §10 "Every cause is kept"): every runner that
+  digests a side of a test directory checks that the keys of the side
+  with more than one cause are exactly the lines
+  `crates/slip_digest/tests/every-cause.txt` holds for the directory and
+  side. A line is `<dir>`, `<side>`, `<name>` and every cause of the key
+  in its order joined by `; `, separated by tabs. A cause that a first
+  cause hid therefore fails a test until a line names it, and so does a
+  line that no longer holds. `subst_partial_match.rs` covers a waivable
+  first cause (`substitution/row-miss`) with a row Slip could not read
+  and each form of the account behind it.
 
 ### 14.1 What a pair test's `expect.txt` says
 

@@ -1,0 +1,4 @@
+exact derived
+changed template <class> void g(type-parameter-0-0, void *)
+added f(long)
+derived-changed template <class> void g(type-parameter-0-0, void *)::<operands>

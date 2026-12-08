@@ -1,0 +1,3 @@
+exact derived
+changed template <class> void k(type-parameter-0-0 *)
+derived-changed k<Impl>(Impl *)::<definition>::<operands>

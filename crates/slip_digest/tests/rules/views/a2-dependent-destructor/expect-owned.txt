@@ -1,6 +1,8 @@
 # Every file owned.
 added acme::Dep
 indeterminate template <class> void f(type-parameter-0-0)
+# WP-325: the tilde Type row also refuses the operand unit.
+indeterminate template <class> void f(type-parameter-0-0)::<operands>
 removed acme
 removed acme::Dep
 use 1 via 1 direct 0

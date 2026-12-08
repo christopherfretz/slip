@@ -377,6 +377,107 @@ fn x2_destructor_template_id() {
     assert_eq!(j.role.as_deref(), Some("Member"), "{f:#?}");
 }
 
+/// Kiln §5.11, §18.4 and §18.11.1. A resolved destructor's member row
+/// joins at its tilde. WP-4668 carries the member alias's binding in a
+/// companion Type row, and WP-4721 links that row to its primary.
+#[test]
+fn wp325_destructor_member_and_type_share_the_tilde() {
+    use slip_kiln::kiln::ast::decl::DeclKind;
+    use slip_kiln::kiln::ast::written_refs::RefRole;
+    use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+    let files = [(
+        "main.cpp",
+        "\
+struct Impl { ~Impl(); };
+template <class T> struct E {
+  using error_type = Impl;
+  error_type *get();
+  ~E() { get()->~error_type(); }
+};
+template <int N> struct X {};
+int f(int);
+template <class T> void g(T t, X<8> *q) { q->~X<sizeof(sizeof(f(t)))>(); }
+namespace helper { using Shadow = Impl; }
+using helper::Shadow;
+template <class T> void release(Impl *p) { p->~Shadow(); }
+",
+    )];
+    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++17" };
+    parse_with_tables(&snippet, &Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        let ast = p.ast;
+        let refs = &ast.written_refs;
+        let mut calls = Vec::new();
+        let options = slip_kiln::kiln::ast::dump::DumpOptions {
+            sources: Some(p.sm),
+            main_file: Some(p.main_file),
+            ..Default::default()
+        };
+        slip_kiln::kiln::ast::dump::for_each_written_expr(ast, &options, |id, _| {
+            let expr = ast.exprs.get(id);
+            if expr.kind() == ExprKind::MemberExpr {
+                calls.push(id);
+            }
+        });
+        calls.sort_unstable();
+        calls.dedup();
+        let mut facts = Vec::new();
+        for id in calls {
+            let at = ast.exprs.get(id).loc();
+            let decl = ast.exprs.decl(id);
+            if ast.decls.get(decl).kind() != DeclKind::CXXDestructor {
+                continue;
+            }
+            let rows: Vec<_> = refs.iter().filter(|(id, _)| refs.tilde(*id) == Some(at)).collect();
+            let [(member_id, member), (type_id, ty)] = rows.as_slice() else {
+                panic!("expected Member and Type rows at {:?}: {rows:?}", p.sm.line_col(at));
+            };
+            assert_eq!(member.role, RefRole::Member);
+            assert_eq!(member.entity, Some(decl));
+            assert_eq!(member.found, None);
+            assert_eq!(ty.role, RefRole::Type);
+            assert_eq!(ty.range, member.range);
+            assert_eq!(refs.dtor_companion(*member_id), Some(*type_id));
+            assert_eq!(refs.dtor_primary(*type_id), Some(*member_id));
+            assert_eq!(refs.mark_of(*member_id), refs.mark_of(*type_id));
+            let q = ast.exprs.dtor_written_type(id).expect("destroyed type as written");
+            facts.push((
+                p.sm.line_col(at).unwrap().line,
+                p.sm.span_text(member.range).unwrap(),
+                name(ast, member.entity),
+                name(ast, ty.entity),
+                ast.types.has_written_exprs(q),
+                ty.found.map(|d| ast.decls.get(d).kind()),
+            ));
+        }
+        facts.sort_unstable_by_key(|fact| fact.0);
+        assert_eq!(
+            facts,
+            [
+                (
+                    5,
+                    "error_type",
+                    "CXXDestructor Impl::~Impl()".into(),
+                    "TypeAlias E::error_type".into(),
+                    false,
+                    None
+                ),
+                (9, "X", "CXXDestructor X<8>::~X()".into(), "ClassTemplate X".into(), true, None),
+                (
+                    12,
+                    "Shadow",
+                    "CXXDestructor Impl::~Impl()".into(),
+                    "TypeAlias helper::Shadow".into(),
+                    false,
+                    Some(DeclKind::UsingShadow)
+                ),
+            ],
+        );
+    })
+    .unwrap();
+}
+
 /// G01's c10: a destructor named by `decltype`; its operand's names have
 /// entries held by the function.
 #[test]
@@ -634,3 +735,73 @@ struct C { friend constexpr int ::acme::g<>(C); private: int p = 1; };
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+/// WP-4715 preserves the written type across the derived-to-base
+/// object conversion. WP-4721 identifies the companion Type row.
+#[test]
+fn wp325_qualified_base_destructor_keeps_the_written_type() {
+    use slip_kiln::kiln::ast::decl::DeclKind;
+    use slip_kiln::kiln::ast::written_refs::RefRole;
+    use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+    let files = [(
+        "main.cpp",
+        "\
+struct Base { ~Base() {} };
+struct Derived : Base { ~Derived() {} };
+template<class T> void mixed(Derived *p) { p->Base::~Base(); }
+template<class T> void derived(Derived *p) { p->Derived::~Derived(); }
+template<class T> void base(Base *p) { p->Base::~Base(); }
+template<class T> void plain(Base *p) { p->~Base(); }
+",
+    )];
+    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++17" };
+    parse_with_tables(&snippet, &Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        let ast = p.ast;
+        let refs = &ast.written_refs;
+        let options = slip_kiln::kiln::ast::dump::DumpOptions {
+            sources: Some(p.sm),
+            main_file: Some(p.main_file),
+            ..Default::default()
+        };
+        let mut facts = Vec::new();
+        slip_kiln::kiln::ast::dump::for_each_written_expr(ast, &options, |id, _| {
+            let expr = ast.exprs.get(id);
+            if expr.kind() != ExprKind::MemberExpr {
+                return;
+            }
+            let decl = ast.exprs.decl(id);
+            if ast.decls.get(decl).kind() != DeclKind::CXXDestructor {
+                return;
+            }
+            let at = expr.loc();
+            let rows: Vec<_> = refs.iter().filter(|(r, _)| refs.tilde(*r) == Some(at)).collect();
+            let [(member_id, member), (type_id, ty)] = rows.as_slice() else {
+                panic!("expected Member and Type rows at {:?}: {rows:?}", p.sm.line_col(at));
+            };
+            assert_eq!((member.role, ty.role), (RefRole::Member, RefRole::Type));
+            assert!(!refs.is_dtor_companion(*member_id));
+            assert_eq!(refs.dtor_companion(*member_id), Some(*type_id));
+            assert_eq!(refs.dtor_primary(*type_id), Some(*member_id));
+            assert_eq!(member.entity, Some(decl));
+            assert_eq!(ty.range, member.range);
+            facts.push((
+                p.sm.line_col(at).unwrap().line,
+                name(ast, ty.entity),
+                ast.exprs.dtor_written_type(id).is_some(),
+            ));
+        });
+        facts.sort_unstable();
+        facts.dedup();
+        assert_eq!(
+            facts,
+            [
+                (3, "CXXRecord Base".into(), true),
+                (4, "CXXRecord Derived".into(), true),
+                (5, "CXXRecord Base".into(), true),
+                (6, "CXXRecord Base".into(), true),
+            ],
+        );
+    })
+    .unwrap();
+}

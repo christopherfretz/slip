@@ -1,0 +1,1 @@
+# WP-344: one partial specialisation, one key (no line: equal).

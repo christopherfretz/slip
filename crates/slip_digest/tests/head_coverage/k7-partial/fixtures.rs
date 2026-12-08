@@ -62,7 +62,8 @@ pub const FIXTURES: &[Fixture] = &[
     fixture!("s_nttp_not_last", Verified, 0, 0),
     fixture!("s_operand_second_param", Verified, 0, 0),
     fixture!("s_operand_through_member", Verified, 0, 0),
-    fixture!("s_outer_param_operand", Mismatch, 0, 1),
+    // A miss until Kiln WP-4477 gave the macro-spelled `O::X` its row.
+    fixture!("s_outer_param_operand", Mismatch, 1, 0),
     fixture!("s_ptr_to_member_nttp", Verified, 0, 0),
     fixture!("s_fn_ref_nttp", Verified, 0, 0),
     fixture!("s_header_partial_macro_main", Verified, 0, 0),

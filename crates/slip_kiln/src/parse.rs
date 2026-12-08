@@ -1228,10 +1228,12 @@ mod tests {
         assert!(e.starts_with("cannot read "), "{e}");
     }
 
-    // Kiln WP-4742 records pattern-relative deduction sites in snapshots.
+    // Kiln WP-4773 (272), WP-4788 (273), WP-4760 (274, `DeclExtent::order_exempt`)
+    // and WP-4786 (275, dependent range-for routes, rows and known divergences)
+    // extend snapshots.
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-270");
+        let base = test_dir("pch-275");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1250,8 +1252,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &270u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0xcd53_ae75_86f7_0eebu64.to_le_bytes());
+        assert_eq!(&header[..4], &275u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x3549_dbf0_283b_5d5bu64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
@@ -1300,7 +1302,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &178u32.to_le_bytes(), "expected current image format 178");
+        assert_eq!(&img.bytes[..4], &182u32.to_le_bytes(), "expected current image format 182");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1309,13 +1311,14 @@ mod tests {
             super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
         };
 
-        // Kiln WP-4742 carries pattern-relative deduction sites in native BMI images.
+        // Kiln WP-4687 carries each using-declaration's qualifier start in native BMI images.
         let good = parse_with_pcm(&pcm);
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // The previous Slip pin, WP-336, used image format 175.
-        img.bytes[..4].copy_from_slice(&175u32.to_le_bytes());
+        // The previous Slip pin, WP-349, used image format 181; Kiln WP-4786
+        // made it 182.
+        img.bytes[..4].copy_from_slice(&181u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);
