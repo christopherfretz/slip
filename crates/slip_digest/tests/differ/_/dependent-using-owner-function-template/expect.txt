@@ -1,1 +1,1 @@
-changed template <class, class> constexpr int g()
+changed template <class, class> int g()
