@@ -3571,10 +3571,10 @@ WP-340 writes that ADL flag from Kiln's per-call
 WP-4734) instead of combining instantiation dependence with
 `kiln_abi::call_spelling_is_adl_open`. A call whose arguments are at most
 value-dependent binds at template definition and no longer differs when
-qualified. Where Kiln binds a call at definition that Clang 19 defers
-(a member of a class with a dependent base, `docs/wp/WP-340.md`), the
-flag follows Kiln. No scheme-4 baseline is recorded, so WP-340 retains
-scheme 4.
+qualified. A call whose argument names a member through a class with a
+dependent base is deferred, as in Clang 19 (Kiln WP-4785,
+`docs/wp/WP-340.md`). No scheme-4 baseline is recorded, so WP-340
+retains scheme 4.
 
 WP-313 changes substitution streams to form 5 (267r2 §4). No baseline
 of scheme 4 is recorded, so `scheme` stays **4** under the rule above.

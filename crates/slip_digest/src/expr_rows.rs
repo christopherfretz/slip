@@ -423,16 +423,15 @@ fn every_flag_row_is_written() {
 
 /// Calls of template patterns, one per line, marked with whether lookup
 /// and ADL run at instantiation. Clang 19 builds an `UnresolvedLookupExpr`
-/// callee with ADL for exactly the `open` and `gap` lines, and a resolved,
-/// member or parenthesized callee for the `closed` ones. `operator` marks
-/// an operator-syntax call, which the accessor leaves out of scope; Kiln
+/// callee with ADL for exactly the `open` lines, and a resolved, member,
+/// parenthesized or object callee for the `closed` ones. `operator` marks an
+/// operator-syntax call, which the accessor leaves out of scope; Kiln
 /// builds the dependent `t == 4` as a `BinaryOperator`.
 ///
-/// `gap` is a Kiln gap (WP-340 handback): Clang 19 reads a member of a
-/// class with a dependent base, named through the class, as a
-/// `DependentScopeDeclRefExpr` and defers the call, while Kiln resolves
-/// `Base::arg`, binds the call at definition and reports it closed. The
-/// line becomes `open` when Kiln follows Clang.
+/// The `DependentBase` line names a member of a class with a dependent
+/// base through the class. Clang 19 reads it as a
+/// `DependentScopeDeclRefExpr` and defers the call; since Kiln WP-4785 the
+/// inherited member is type-dependent and Kiln defers it too.
 const ADL_OPEN_SHAPES: &str = "namespace assoc {
 struct Arg { constexpr operator int() const { return 4; } };
 constexpr bool check(Arg) { return true; }
@@ -443,7 +442,7 @@ template<class U> constexpr bool pick(int) { return false; }
 constexpr bool operator==(assoc::Arg, long) { return false; }
 struct Base { static constexpr assoc::Arg arg{}; };
 template<class T> struct DependentBase : Base, T {
-    static_assert(check(DependentBase::arg)); // gap
+    static_assert(check(DependentBase::arg)); // open
 };
 template<class T> struct OwnThis {
     friend constexpr bool check(const OwnThis&) { return true; }
@@ -463,6 +462,11 @@ template<assoc::Arg A> constexpr bool class_nttp() { return check(A); } // close
 template<unsigned N> constexpr bool unsigned_nttp() { return check(N); } // closed
 template<class T> constexpr bool member(T t) { return t.check(); } // closed
 template<class T> constexpr bool block(T t) { bool local(int); return local(t); } // closed
+template<class T> struct OwnMember { T t; constexpr bool get() const { return check(t); } }; // open
+template<assoc::Arg... A> constexpr bool class_nttp_pack() { return check(A...); } // open
+template<int N> constexpr bool operator_value_dependent() { return operator==(Base::arg, N); } // closed
+template<class T> struct ObjectCallee { static constexpr T check{}; static constexpr bool get() { return check(Base::arg); } }; // closed
+template<class T> constexpr bool pointer_callee(T fp) { return fp(Base::arg); } // closed
 struct Plain;
 constexpr bool check(const Plain&, unsigned) { return true; }
 struct Plain {
@@ -475,7 +479,7 @@ struct Plain {
 // set for each call whose ADL set can grow at instantiation, clear for a
 // qualified, parenthesized, member or block-scope callee and for arguments
 // that are at most value-dependent. An operator-syntax call is no `CallExpr`.
-// Slip reads the fact and derives nothing, so the `gap` line follows Kiln.
+// Slip reads the fact and derives nothing.
 #[test]
 fn adl_open_bit_is_kilns_deferred_lookup() {
     let mut failures = Vec::new();
@@ -500,7 +504,7 @@ fn adl_open_bit_is_kilns_deferred_lookup() {
             let calls = seen.get(&n).map_or(&[][..], Vec::as_slice);
             let want: &[(ExprKind, bool)] = match mark {
                 "open" => &[(ExprKind::CallExpr, true)],
-                "closed" | "gap" => &[(ExprKind::CallExpr, false)],
+                "closed" => &[(ExprKind::CallExpr, false)],
                 _ => &[(ExprKind::BinaryOperator, false)],
             };
             if calls != want {

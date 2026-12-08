@@ -298,7 +298,9 @@ fn wp326_static_assert_keeps_dependent_adl() {
 /// WP-340: the shapes whose lookup Kiln defers to instantiation
 /// (`Ast::call_lookup_deferred_to_instantiation`, Kiln `spec/ast.md` §20.1,
 /// `[temp.dep]/2`, `[temp.dep.candidate]`) beyond a type-dependent argument:
-/// a pack expansion and a template-id with a dependent template argument.
+/// a pack expansion, a pack of class-type template parameter objects (a
+/// pack expansion is type-dependent though each `A` alone is only
+/// value-dependent) and a template-id with a dependent template argument.
 /// A dependent operator call is outside the accessor; respelling it as a
 /// qualified call changes the expression. Qualifying each drops the ADL
 /// candidate in `assoc`, and Clang 19 rejects the client's instantiation.
@@ -318,6 +320,13 @@ fn wp340_qualified_call_loses_deferred_adl() {
         constexpr bool operator==(Wrap, int) { return false; }";
     for (name, head, call, qualified, instantiation) in [
         ("pack", "template<class... T>", "check(T{}...)", "::acme::check(T{}...)", "assoc::Arg"),
+        (
+            "class-object-pack",
+            "template<assoc::Arg... A>",
+            "check(A...)",
+            "::acme::check(A...)",
+            "assoc::Arg{}",
+        ),
         (
             "template-id",
             "template<class T>",
@@ -378,16 +387,14 @@ fn wp340_value_dependent_class_argument_verifies() {
     assert_eq!(wp326_verify("wp340-value-dependent-class", &pre, &post), Outcome::Verified);
 }
 
-/// WP-340 Kiln gap. Clang 19 reads `Small::arg`, a member of a class
-/// with a dependent base named through the class, as a
+/// WP-340 with Kiln WP-4785. Clang 19 reads `Small::arg`, a member of a
+/// class with a dependent base named through the class, as a
 /// `DependentScopeDeclRefExpr`. It defers the call and its ADL to
 /// instantiation, where `assoc::check`, declared after the template, wins.
-/// Kiln resolves `Base::arg`, binds `check(int)` at definition and reports
-/// the call closed (`Ast::call_lookup_deferred_to_instantiation`). Kiln's
-/// own front end rejects the original client. Qualifying the call loses
-/// the instantiation-time candidate: verify must reject this pair.
+/// Kiln makes the inherited member type-dependent and reports the call
+/// deferred (`Ast::call_lookup_deferred_to_instantiation`). Qualifying the
+/// call loses the instantiation-time candidate: verify rejects the pair.
 #[test]
-#[ignore = "Kiln gap (WP-340 handback): dependent-base member argument not deferred as Clang 19 does"]
 fn wp340_dependent_base_member_keeps_deferred_adl() {
     let image = |decls: &str, call: &str| {
         format!(

@@ -1,6 +1,7 @@
 # Kiln WP-4703: the assertions have no ABI signature. Qualification closes
-# ADL: Kiln WP-4734 defers `Typed`'s call (`CallExpr.bits-adl-open`), and
-# binds `Claim`'s at definition, so its selected callee changes.
+# ADL: Kiln WP-4734 defers both unqualified calls (`CallExpr.bits-adl-open`),
+# `Claim`'s since WP-4785 makes a member through a dependent base
+# type-dependent.
 changed Claim
 added Claim::<static_assert>
 removed Claim::<static_assert>
