@@ -3814,7 +3814,8 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
     // fails here. A change of the digest format updates them on purpose.
     // WP-261: a namespace's `attrs` by class (`spec/digest-kinds.md` §10.1
     // "A namespace"); both sources hold namespaces. WP-353: every
-    // expression's `templ::expr_maps` gains the `dependent_using_owner` row.
+    // expression's `templ::expr_maps` gains the `dependent_using_owner` row,
+    // and WP-362 the `dependent_member_found` row.
     #[test]
     fn operand_unit_digests_are_pinned() {
         use std::fmt::Write as _;
@@ -3826,8 +3827,8 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
                 // Kiln WP-4479 records the PairBox Alias accounts. WP-4544
                 // accounts for the macro-written ordinary calls. Form 5
                 // replaces its Alias sentinel with the three PairBox units.
-                "d567907a471634d657830b8405a7999d2d0fa59f124777420e38cfa424cc2dca",
-                "14719af0a2718bdc5708b818e0d204e303f35e8cf18b8706171d47e040fa6cdb",
+                "c0c28abdb1e16e0c386d48e49a8de0bcaada141c5d5a7ae487235199f987d4e7",
+                "29020085f42b0394e42f931cf6d661ab851798c098197e8fb1100fcf6d3d95a9",
             ),
             (
                 "friend specialisation rows",
@@ -3844,8 +3845,8 @@ int use(n::S *p, decltype(sizeof(n::R)) k) noexcept(sizeof(G<n::S>) > 0);
                 // longer `unjoined` (see the test above).
                 // Kiln WP-4516 defines the odr-used G<n::R> and G<n::S>
                 // default constructors, adding their two definition units.
-                "818bab3520624df422977cd010f3975521fd368bdc6cb32c11fb215031f522db",
-                "8fa3dfa26d7b3aeb7e92d33be3ab6effe943dbd0ff7bbb45bcaa00593621f451",
+                "e284778e97aee71f0c763a2dfe2126f8f90acb2ffa30bdec4f8020508e48f97d",
+                "0d51cb7b249585317ba92470ffca858cc2e846f6e42d401199bd9badf0e3b81e",
             ),
         ];
         let mut got = String::new();

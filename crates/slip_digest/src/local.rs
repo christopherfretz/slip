@@ -849,7 +849,7 @@ pub(crate) fn outer(w: &mut Walk<'_>, d: DeclId) -> Option<Result<Outer, Cause>>
 
 /// `Ref::outer` in a key: the local object has no Kiln local index (a
 /// label, an init-capture, a variable Kiln synthesised), or its owner is
-/// not the function that numbers it (digest §4.3 "Local objects in a key").
+/// not the function that numbers it (`spec/landed/digest/WP-354.md` "The form.").
 pub(crate) const KEY_LOCAL_REF: Cause = Cause::Unaccounted("key/local-ref");
 /// `Ref::outer` in a key: another variable of the same function has the
 /// same Kiln local index (the copies of one variable a `template for`
@@ -3070,7 +3070,7 @@ mod tests {
         s.as_bytes().to_vec()
     }
 
-    // digest §4.3 "Local objects in a key" (WP-354): a key names a
+    // `spec/landed/digest/WP-354.md` "The form." (WP-354): a key names a
     // variable by its owner's key and `Ast::local_index`, a structured
     // binding by its decomposition's index and its position, and a
     // parameter by its `ParamData` index; it takes no ordinal of the unit.

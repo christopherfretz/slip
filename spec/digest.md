@@ -2015,7 +2015,9 @@ among the local objects that owner declares (the variables an
 init-capture declares, in capture order; then the parameters, in
 order; then the others in the order the numbering meets their
 declarations). Inside the unit that holds the declaration the same
-object is `Ref::local`. Neither form is allowed in a key.
+object is `Ref::local`. Neither form is allowed in a key, except
+the `Ref::outer` of a key that reaches a local object
+(`spec/landed/digest/WP-354.md`, "The form.").
 
 **Lambda-expressions inside a key or a type.** A closure type whose
 lambda-expression is walked inside a key or a type digest (the operand
