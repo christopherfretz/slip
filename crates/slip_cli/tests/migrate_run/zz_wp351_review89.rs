@@ -1,0 +1,341 @@
+//! Review probes for WP-351 (review 89). Each fixture runs `migrate run`, then
+//! Clang on every post-image and `slip verify`, and records all three without
+//! stopping at the first failure, so a wrong answer (verify accepts, Clang or a
+//! `static_assert` on a lookup rejects) is visible as such.
+use super::*;
+
+struct ZzRun {
+    patch: String,
+    report: Value,
+    summary: Value,
+    clang: Vec<(String, bool, String)>,
+}
+
+fn zz_run(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> ZzRun {
+    let root = test_root(&format!("zz351-{tag}"));
+    let src = root.join("src");
+    let dep = src.join("dep");
+    fs::create_dir_all(&dep).unwrap();
+    for (path, text) in files {
+        fs::write(src.join(path), text).unwrap();
+    }
+    let clangxx = oracle::oracle();
+    let cdb = write_cdb(&src, clangxx.as_command_word(), tus);
+    let migrate_store = root.join("migrate-store");
+    let verify_store = root.join("verify-store");
+    let (patch, vfs, decl, summary, report) = (
+        root.join("final.patch"),
+        root.join("vfs.json"),
+        root.join("declared.decl"),
+        root.join("summary.json"),
+        root.join("verify-report.json"),
+    );
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    for (flag, path) in [
+        ("--db", cdb.as_path()),
+        ("--owned", &src),
+        ("--readonly", &dep),
+        ("--store", &migrate_store),
+        ("--patch", &patch),
+        ("--vfs", &vfs),
+        ("--declared", &decl),
+        ("--summary", &summary),
+        ("--relative-to", &src),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{tag}: migrate run: {out}\n{err}");
+    let patch_text = fs::read_to_string(&patch).unwrap_or_default();
+    let mut clang = Vec::new();
+    for tu in tus {
+        let output = clangxx
+            .compile()
+            .args(["-std=c++20", "-fsyntax-only"])
+            .arg(format!("-I{}", src.display()))
+            .arg("-ivfsoverlay")
+            .arg(&vfs)
+            .arg(src.join(tu))
+            .output()
+            .unwrap();
+        clang.push((
+            (*tu).to_owned(),
+            output.status.success(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ));
+    }
+    let mut args = os(&["parse", "-j", "1"]);
+    for (flag, path) in [
+        ("--db", cdb.as_path()),
+        ("--store", &verify_store),
+        ("--owned", &src),
+        ("--readonly", &dep),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, None);
+    assert_eq!(code, 0, "{tag}: parse: {out}\n{err}");
+    let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim().to_owned();
+    let summary = json::parse(&fs::read(&summary).unwrap()).unwrap();
+    let Some(ov_hex) = get_str(&summary, "overlay") else {
+        // No image (the run refused): nothing for Clang or verify to judge.
+        return ZzRun { patch: patch_text, report: Value::Null, summary, clang };
+    };
+    let ov_id = Digest::from_hex(ov_hex).unwrap();
+    {
+        let mstore = Store::open(&migrate_store, Access::Shared).unwrap();
+        let ov_bytes = mstore.read_object(Object::Overlay, &ov_id).unwrap().unwrap();
+        let ov = Overlay::from_bytes(&ov_bytes).unwrap();
+        let vstore = Store::open(&verify_store, Access::Exclusive).unwrap();
+        for f in &ov.files {
+            if f.post.content != f.pre.content {
+                vstore.publish_blob(&mstore.read_blob(&f.post.content).unwrap().unwrap()).unwrap();
+            }
+        }
+        vstore.publish_object(Object::Overlay, &ov_bytes).unwrap();
+    }
+    let Some(Value::Array(units)) = get_field(&summary, "units") else { panic!("{tag}: units") };
+    let ids: Vec<_> = units
+        .iter()
+        .filter(|unit| get_field(unit, "edited") == Some(&Value::Bool(true)))
+        .map(|unit| get_str(unit, "observer").unwrap())
+        .collect();
+    let report_v = if ids.is_empty() {
+        Value::Null
+    } else {
+        let selection = root.join("verify-observers");
+        fs::write(&selection, ids.join("\n")).unwrap();
+        let mut args = os(&["verify", "--round", "1", "--findings", "1000", "-j", "1"]);
+        args.extend(["--plan".into(), plan.into(), "--overlay".into(), ov_id.to_string().into()]);
+        for (flag, path) in [
+            ("--store", verify_store.as_path()),
+            ("--declared", &decl),
+            ("--harness-selection", &selection),
+            ("--report", &report),
+        ] {
+            args.extend([flag.into(), path.into()]);
+        }
+        let (code, out, err) = run_slip_env(&args, Some("1"));
+        assert!(matches!(code, 0 | 1), "{tag}: verify: {out}\n{err}");
+        json::parse(&fs::read(&report).unwrap()).unwrap()
+    };
+    ZzRun { patch: patch_text, report: report_v, summary, clang }
+}
+
+/// Prints the run and fails when verify accepts an image Clang rejects (WA).
+fn zz_no_wrong_answer(tag: &str, r: &ZzRun) {
+    let verdict = if r.report == Value::Null { None } else { get_str(&r.report, "verdict") };
+    eprintln!("== {tag}\n{}\nverdict {verdict:?}\nclang {:?}\nsummary {:?}", r.patch, r.clang, r.summary);
+    let clang_ok = r.clang.iter().all(|c| c.1);
+    assert!(
+        clang_ok || verdict != Some("verified"),
+        "{tag}: WRONG ANSWER: verify accepts an image Clang rejects: {:?}\n{}",
+        r.clang,
+        r.patch
+    );
+}
+
+/// The read-only part: a stayer `pick(short)` in `legacy::sys`.
+const ZZ_DEP: &str = "#pragma once\nnamespace legacy {\nint dep_anchor();\n\
+    namespace sys {\nint stays_sys();\nshort pick(short);\n}\n}\n";
+
+/// Attack (1), hiding: a relative directive inside an opening of the root that
+/// moves (`Chrono.cpp`'s shape: `namespace llvm { using namespace sys; }`).
+/// Before, `legacy::sys`'s members appear in `legacy` (the nearest namespace
+/// enclosing both), beside the owned `legacy::pick(long)`, and `pick(short(1))`
+/// picks the stayer `legacy::sys::pick(short)`. In the image the opening is
+/// `acme`, the stayers' directive `using namespace ::legacy::sys;` makes them
+/// appear in the global namespace, where `acme::pick(long)` hides them.
+#[test]
+fn zz_wp351_relative_directive_in_a_moving_opening_hides_a_stayer_overload() {
+    let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+        long pick(long);\nnamespace sys { int moving_sys(); }\n}\n";
+    let r = zz_run(
+        "in-ns-hiding",
+        &[
+            ("dep/keep.h", ZZ_DEP),
+            ("own.h", own),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nnamespace legacy {\nusing namespace sys;\n\
+                 int owned_fn() { return 1; }\nlong pick(long) { return 1; }\n\
+                 namespace sys { int moving_sys() { return 2; } }\n\
+                 int user() {\n\
+                 static_assert(sizeof(pick(short(1))) == sizeof(short));\n\
+                 return stays_sys() + moving_sys() + int(pick(short(1)));\n}\n}\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    zz_no_wrong_answer("in-ns-hiding", &r);
+}
+
+/// The same with the directive's target spelled from the root
+/// (`using namespace legacy::sys;`), WP-343's pair: whether the hiding predates
+/// WP-351.
+#[test]
+fn zz_wp351_root_spelled_directive_in_a_moving_opening_hides_a_stayer_overload() {
+    let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+        long pick(long);\nnamespace sys { int moving_sys(); }\n}\n";
+    let r = zz_run(
+        "in-ns-hiding-rooted",
+        &[
+            ("dep/keep.h", ZZ_DEP),
+            ("own.h", own),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nnamespace legacy {\nusing namespace ::legacy::sys;\n\
+                 int owned_fn() { return 1; }\nlong pick(long) { return 1; }\n\
+                 namespace sys { int moving_sys() { return 2; } }\n\
+                 int user() {\n\
+                 static_assert(sizeof(pick(short(1))) == sizeof(short));\n\
+                 return stays_sys() + moving_sys() + int(pick(short(1)));\n}\n}\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    zz_no_wrong_answer("in-ns-hiding-rooted", &r);
+}
+
+/// The reverse: the stayer is in `legacy` directly and the mover in
+/// `legacy::sys`: inside the moved opening the stayer `legacy::pick` is no
+/// longer found by lookup at all.
+#[test]
+fn zz_wp351_relative_directive_in_a_moving_opening_moving_overload() {
+    let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nlong pick(long);\n\
+        namespace sys {\nint stays_sys();\n}\n}\n";
+    let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+        namespace sys { int moving_sys(); short pick(short); }\n}\n";
+    let r = zz_run(
+        "in-ns-moving-overload",
+        &[
+            ("dep/keep.h", dep),
+            ("own.h", own),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nnamespace legacy {\nusing namespace sys;\n\
+                 int owned_fn() { return 1; }\n\
+                 namespace sys { int moving_sys() { return 2; } short pick(short) { return 3; } }\n\
+                 int user() {\n\
+                 static_assert(sizeof(pick(short(1))) == sizeof(short));\n\
+                 static_assert(sizeof(pick(1L)) == sizeof(long));\n\
+                 return stays_sys() + moving_sys() + int(pick(short(1))) + int(pick(1L));\n}\n}\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    zz_no_wrong_answer("in-ns-moving-overload", &r);
+}
+
+/// A relative follower at block scope (`FileOutputBuffer.cpp`'s
+/// `using namespace sys::fs;` in a function body), after a translation-unit
+/// `using namespace legacy;`.
+#[test]
+fn zz_wp351_relative_directive_at_block_scope() {
+    let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace sys {\n\
+        int stays_sys();\nnamespace fs { int stays_fs(); long pick(long); }\n}\n}\n";
+    let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+        namespace sys { namespace fs { int moving_fs(); short pick(short); } }\n}\n";
+    let r = zz_run(
+        "block",
+        &[
+            ("dep/keep.h", dep),
+            ("own.h", own),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nusing namespace legacy;\n\
+                 namespace legacy { int owned_fn() { return 1; } \
+                 namespace sys { namespace fs { int moving_fs() { return 3; } short pick(short) { return 4; } } } }\n\
+                 int user() {\nusing namespace sys::fs;\n\
+                 static_assert(sizeof(pick(short(1))) == sizeof(short));\n\
+                 static_assert(sizeof(pick(1L)) == sizeof(long));\n\
+                 return owned_fn() + dep_anchor() + stays_fs() + moving_fs();\n}\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    zz_no_wrong_answer("block", &r);
+}
+
+/// A relative follower inside a namespace that is not the root
+/// (`namespace app { using namespace sys; }`), after a translation-unit
+/// `using namespace legacy;`, with an `app` overload that hides before and after.
+#[test]
+fn zz_wp351_relative_directive_in_another_namespace() {
+    let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+        namespace sys { int moving_sys(); long pick(long); }\n}\n";
+    let r = zz_run(
+        "app",
+        &[
+            ("dep/keep.h", ZZ_DEP),
+            ("own.h", own),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nusing namespace legacy;\n\
+                 namespace legacy { int owned_fn() { return 1; } \
+                 namespace sys { int moving_sys() { return 2; } long pick(long) { return 3; } } }\n\
+                 namespace app {\nusing namespace sys;\n\
+                 int user() {\n\
+                 static_assert(sizeof(pick(short(1))) == sizeof(short));\n\
+                 static_assert(sizeof(pick(1L)) == sizeof(long));\n\
+                 return owned_fn() + stays_sys() + moving_sys();\n}\n}\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    zz_no_wrong_answer("app", &r);
+}
+
+/// A relative follower whose nominee is found through a directive nested in the
+/// root (`namespace legacy { using namespace impl; }`, `sys` declared in
+/// `legacy::impl`): Kiln's nominee is `legacy::impl::sys`, so the rooted target
+/// must name that path, not `::legacy::sys`.
+#[test]
+fn zz_wp351_relative_target_found_through_a_nested_directive() {
+    let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace impl {\n\
+        namespace sys { int stays_sys(); }\n}\nusing namespace impl;\n}\n";
+    let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+        namespace impl { namespace sys { int moving_sys(); } }\n}\n";
+    let r = zz_run(
+        "nested-directive",
+        &[
+            ("dep/keep.h", dep),
+            ("own.h", own),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nusing namespace legacy;\nusing namespace sys;\n\
+                 namespace legacy { int owned_fn() { return 1; } \
+                 namespace impl { namespace sys { int moving_sys() { return 2; } } } }\n\
+                 int user() { return owned_fn() + dep_anchor() + stays_sys() + moving_sys(); }\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    zz_no_wrong_answer("nested-directive", &r);
+}
+
+/// A relative follower whose nominee is a member of an inline namespace of the
+/// root (`legacy::v1::sys`, `v1` inline).
+#[test]
+fn zz_wp351_relative_target_in_an_inline_namespace() {
+    let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\ninline namespace v1 {\n\
+        namespace sys { int stays_sys(); }\n}\n}\n";
+    let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+        inline namespace v1 { namespace sys { int moving_sys(); } }\n}\n";
+    let r = zz_run(
+        "inline",
+        &[
+            ("dep/keep.h", dep),
+            ("own.h", own),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nusing namespace legacy;\nusing namespace sys;\n\
+                 namespace legacy { int owned_fn() { return 1; } \
+                 inline namespace v1 { namespace sys { int moving_sys() { return 2; } } } }\n\
+                 int user() { return owned_fn() + dep_anchor() + stays_sys() + moving_sys(); }\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    zz_no_wrong_answer("inline", &r);
+}

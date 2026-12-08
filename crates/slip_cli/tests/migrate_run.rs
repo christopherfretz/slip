@@ -2817,3 +2817,6 @@ fn wp343_block_directive_in_a_moved_inline_function_in_a_header_is_respelled() {
 
 #[path = "migrate_run/wp351_relative_directive.rs"]
 mod wp351_relative_directive;
+
+#[path = "migrate_run/zz_wp351_review89.rs"]
+mod zz_wp351_review89;
