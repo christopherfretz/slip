@@ -240,34 +240,84 @@ fn wp353_owner_fixture_values_agree_with_clang() {
     }
 }
 
-/// WP-353 known limit, the record of the gap. Kiln request: record the
-/// definition-time found set of an implicit dependent member reference and
-/// instantiate from it. In `equal/_/dependent-using-owner-known-limit-*`
-/// the owner is `Mid` on both sides, but a second declaration of `fn` in
-/// `Mid` is before `N` on side A and after it on side B. clang 19 binds the
-/// set found at the definition (8 on side A, 7 on side B); Kiln records owner
-/// `Mid` on both sides and gives 8 on both, so the pairs digest equal.
-///
-/// This test pins today's Kiln. When Kiln lands the record, side B gives 7
-/// and this fails: then the pairs move to `differ/_/` with the lines their
-/// `expect.txt` names, and this test becomes a clang agreement check.
+/// The controls of `dependent_member_found` (WP-362): the reference to `fn`
+/// in `N::v` has one recorded found set on each side, the dependent
+/// `using M::fn;` and a shadow of `MidFn::fn`. In
+/// `differ/_/dependent-member-found-other-using` the shadow is of
+/// `using MidFn::fn;` on side A and of `using QFn::fn;` on side B, and in
+/// `equal/_/dependent-member-found-alias-using` of `using MidFn::fn;` and
+/// `using MidAlias::fn;`: the shadows differ, their target does not, and
+/// the row writes the target, so `N::v` is in neither pair's lines.
 #[test]
-fn wp353_known_limit_same_owner_member_order() {
+fn wp362_found_set_through_another_using_declaration() {
+    use common::Side::{A, B};
+    use slip_kiln::kiln::ast::decl::DeclKind;
+    for slug in [
+        "differ/_/dependent-member-found-other-using",
+        "equal/_/dependent-member-found-alias-using",
+    ] {
+        for side in [A, B] {
+            let dir = common::manifest().join(format!("tests/{slug}"));
+            let sets = common::parse_side(&dir, side, |p| {
+                let ast = p.ast;
+                ast.templates
+                    .dependent_member_found
+                    .iter()
+                    .map(|(e, _)| {
+                        let mut v: Vec<(DeclKind, String)> = ast
+                            .dependent_member_found(e)
+                            .into_iter()
+                            .map(|d| {
+                                (ast.decls.get(d).kind(), {
+                                    slip_digest::display_name(ast, ast.strip_shadow(d))
+                                })
+                            })
+                            .collect();
+                        v.sort_by(|a, b| a.1.cmp(&b.1));
+                        v
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+            assert_eq!(
+                sets,
+                [vec![
+                    (DeclKind::UnresolvedUsingValue, "Mid::fn".to_owned()),
+                    (DeclKind::UsingShadow, "MidFn::fn(int)".to_owned()),
+                ]],
+                "{slug} side {side:?}"
+            );
+        }
+    }
+}
+
+/// WP-353's known limit, closed by Kiln WP-4869 (WP-362). In
+/// `differ/_/dependent-member-found-*` the owner is `Mid` on both sides, but
+/// a second declaration of `fn` in `Mid` is before `N` on side A and after it
+/// on side B; in `differ/TemplateTables/dependent_member_found` the same holds
+/// of `U`'s own `fn(int)` and `w`. The name is in no complete-class context,
+/// so clang 19 binds the set found at the definition (8 on side A, 7 on side
+/// B). Kiln records that set (`dependent_member_found`: two declarations on
+/// side A, one on side B) and instantiates from it, so it agrees with clang
+/// on each side, and the pairs differ. Before WP-4869 Kiln looked the name up
+/// again in the owner's specialization and gave 8 on both sides, and the
+/// pairs digested equal.
+#[test]
+fn wp362_same_owner_member_order_agrees_with_clang() {
     use common::Side::{A, B};
     use slip_kiln::kiln::ast::names::DeclNameView;
-    const REQUEST: &str = "Kiln request: record the definition-time found set of an implicit \
-                           dependent member reference and instantiate from it";
-    // (fixture, expression, clang 19 on side A, on side B, Kiln on both today)
+    // (fixture, expression, owner, clang 19 on side A, on side B)
     let cases = [
         (
-            "equal/_/dependent-using-owner-known-limit-two-usings",
+            "differ/_/dependent-member-found-two-usings",
             "O<BaseFn>::Mid<MidFn, PFn>::N<OtherFn>::v",
+            "Mid",
             8,
             7,
-            8,
         ),
-        ("equal/_/dependent-using-owner-known-limit-two-usings-inst", "w", 8, 7, 8),
-        ("equal/_/dependent-using-owner-known-limit-using-and-member", "w", 8, 7, 8),
+        ("differ/_/dependent-member-found-two-usings-inst", "w", "Mid", 8, 7),
+        ("differ/_/dependent-member-found-using-and-member", "w", "Mid", 8, 7),
+        ("differ/TemplateTables/dependent_member_found", "U<BaseM>::w", "U", 8, 7),
     ];
     let errors = |slug: &str, side, expr: &str, value: i32| {
         let path = common::manifest().join(format!("tests/{slug}/t.cpp"));
@@ -284,11 +334,12 @@ fn wp353_known_limit_same_owner_member_order() {
         let extra = slip_kiln::snippet::Extra { defines, ..Default::default() };
         slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| p.errors).unwrap()
     };
-    let owners = |slug: &str, side| {
+    // The owners, and the size of each recorded found set.
+    let records = |slug: &str, side| {
         let dir = common::manifest().join(format!("tests/{slug}"));
         common::parse_side(&dir, side, |p| {
             let ast = p.ast;
-            let mut v: Vec<String> = ast
+            let mut owners: Vec<String> = ast
                 .templates
                 .dependent_using_owner
                 .iter()
@@ -297,25 +348,34 @@ fn wp353_known_limit_same_owner_member_order() {
                     _ => String::new(),
                 })
                 .collect();
-            v.sort();
-            v.dedup();
-            v
+            owners.sort();
+            owners.dedup();
+            let mut found: Vec<usize> = ast
+                .templates
+                .dependent_member_found
+                .iter()
+                .map(|(e, _)| ast.dependent_member_found(e).len())
+                .collect();
+            found.sort_unstable();
+            (owners, found)
         })
         .unwrap()
     };
-    for (slug, expr, clang_a, clang_b, kiln) in cases {
-        assert_ne!(clang_a, clang_b, "{slug}: the gap is a member-order difference");
-        for (side, clang) in [(A, clang_a), (B, clang_b)] {
-            assert_eq!(owners(slug, side), ["Mid"], "{slug} side {side:?}: the owner is the same");
+    for (slug, expr, owner, clang_a, clang_b) in cases {
+        assert_ne!(clang_a, clang_b, "{slug}: a member-order difference");
+        for (side, clang, found) in [(A, clang_a, 2), (B, clang_b, 1)] {
             assert_eq!(
-                errors(slug, side, expr, kiln),
+                records(slug, side),
+                (vec![owner.to_owned()], vec![found]),
+                "{slug} side {side:?}: the owner is the same, the found set is not"
+            );
+            assert_eq!(
+                errors(slug, side, expr, clang),
                 0,
-                "{slug} side {side:?}: Kiln no longer gives {kiln} (clang 19 gives {clang}). \
-                 If it now agrees with clang, the {REQUEST} has landed: move the pair to \
-                 `differ/_/` with the lines its expect.txt names"
+                "{slug} side {side:?}: Kiln does not give clang 19's {clang}"
             );
             // The negative control: the assertion is evaluated.
-            let other = if kiln == clang_a { clang_b } else { clang_a };
+            let other = if clang == clang_a { clang_b } else { clang_a };
             assert_ne!(
                 errors(slug, side, expr, other),
                 0,

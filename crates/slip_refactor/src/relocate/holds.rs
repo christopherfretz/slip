@@ -353,8 +353,9 @@ fn collect_from_refs(
 /// expansion, so a function whose only tie to its namespace is such a
 /// parameter gets no row (the known limit of WP-346).
 /// Only the namespaces and their bringers are read, never the associated
-/// classes, which Kiln gets wrong for a member type of the current
-/// instantiation (Kiln WP-4862).
+/// classes. For a member type of the current instantiation those classes
+/// were wrong before Kiln WP-4862 and are empty since (each specialisation has
+/// its own classes, `spec/ast.md` §29.2); the namespaces are the same.
 ///
 /// The bringers come only from the parameters every call passes
 /// ([dcl.fct.default]): a call can omit a parameter with a default argument,

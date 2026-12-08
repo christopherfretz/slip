@@ -1347,7 +1347,8 @@ The rest of profile mode:
   counts it (`Walk::left_out`), whatever the first spelling's value: every
   `UnresolvedLookupExpr` (an empty found set too), every expression with an
   `oper_lookups` entry (an empty set too), every expression with a
-  `dependent_using_owner` entry, every `CXXNewExpr` and
+  `dependent_using_owner` or `dependent_member_found` entry, every
+  `CXXNewExpr` and
   `CXXDeleteExpr`, a resolved
   `DeclRefExpr` or `MemberExpr` whose referent is a member of a class or
   enumeration or a specialisation (rule 10: it may have been named through
@@ -1381,7 +1382,9 @@ The rest of profile mode:
      `CXXDeleteExpr` a `Chosen` entry; per `CXXDependentScopeMemberExpr`
      with a `dependent_using_owner` an `Owner` entry, the class (WP-353:
      member order can decide it where the name is in no complete-class
-     context, `differ/_/dependent-using-owner-return-type`). Types inside the expression are
+     context, `differ/_/dependent-using-owner-return-type`), and then,
+     with a `dependent_member_found` entry, a `MemberFound` entry, the
+     declarations found, sorted (WP-362). Types inside the expression are
      read as written (rule 2), an argument list and a qualifier as
      written; a parameter's and a template parameter's type are their
      declarations'. A kind walked in full has its facts in its bytes; a
@@ -5615,6 +5618,7 @@ WP-3200, `kiln_ast/src/templates.rs:293`), read with `TemplateTables`
 | `template_kw` | written | out | - | the `template` keyword after a qualifier: read by the printer only |
 | `unresolved_found` | entity | out | - | per element of an `UnresolvedLookupExpr`'s declarations, the using-shadow it was found through (Kiln WP-3400, `templates.rs:449`): the element's target is written (`UnresolvedLookupExpr.b`, a shadow written as its target); the shadow is how the name was reached (digest §1 rule 2), as `oper_lookups`' `found` |
 | `dependent_using_owner` | entity | in | ref | by expression: the enclosing class whose dependent using-declaration an unqualified implicit member reference found at the definition (Kiln WP-4773, `templates.rs:463`); every instantiation looks the name up in that class's specialization, so it decides the binding. Member order decides it too, and no other row holds that: in a context that is no complete-class context (a static data member's initializer, a default template argument, a return type), `using M::fn;` before or after a nested class makes `Mid` or `O` the owner (`differ/TemplateTables/dependent_using_owner`; clang 19: 7 against 6). Written as the class itself, by its key (`ref`), as Kiln's own signature check compares it (`exact_map_equiv`, `same_entity`): a move that keeps the owner keeps the bytes (`equal/_/dependent-using-owner-complete-class-*`), and a renamed owner maps under its rule. The pattern's owner is a fact of the pattern, as `unresolved_found`'s target is: `differ/_/dependent-using-owner-same-binding` differs in `N::f` although its one instantiation binds the same function, because every other `Mid<M>` binds `M::fn` on one side and `T::fn` on the other (WP-353, reversing WP-349's `out`) |
+| `dependent_member_found` | entity | in | ref*sorted | by expression: the declarations an implicit dependent member reference found at the definition (Kiln WP-4869, `templates.rs:472`), which Kiln instantiates from ([temp.dep.expr], [basic.scope.class]/2); empty when the map has no entry, as Kiln records no empty set. Where the name is in no complete-class context, member order decides the set although the owner is the same: `differ/_/dependent-member-found-two-usings` differs in `O::Mid::N::v` (clang 19: 8 against 7; equal before WP-362). Each element is written as the entity it names, by its key (`ref`), as Kiln's own signature check compares the set (`exact_map_equiv`, `same_entity_set_bijection`); a using-declaration the name was found through is how it was reached, as for `unresolved_found`: `differ/_/dependent-member-found-other-using` reaches the same `fn` through another using-declaration and differs in those, not in `N::v`, and `equal/_/dependent-member-found-alias-using` names the base through an alias and is equal. Left out of a profile and in the unit's list, as `dependent_using_owner` (WP-362) |
 | `ttp_owner` | entity | in | ref | by parameter: the template whose head declares a concept template parameter, its mangling parent |
 | `member_like_friend` | entity | in | ref | by friend function template: the class specialisation that is its mangling scope |
 | `anon_window_tags` | bookkeeping | out | - | local anonymous tag suppression lists for mangling (Kiln WP-4263). Stage 2 supplies them in the front end. The digest observes mangled names through Kiln's ABI query. |

@@ -1,0 +1,12 @@
+# Kiln WP-4869 records the definition-time found set of an implicit
+# dependent member reference and instantiates from it: {using M::fn,
+# Mid::fn(int)} on side A and {using M::fn} on side B (clang 19: 8 against
+# 7). With the instantiation: only side A calls, and so instantiates,
+# `Mid<MidFn>::fn(int)`. Equal and wrong before WP-362 (the WP-353 known
+# limit).
+exact derived
+changed O::Mid::N::v
+derived-changed O<BaseFn>::Mid<MidFn>::N<OtherFn>::v::<definition>
+derived-changed O<BaseFn>::Mid<MidFn>::N<OtherFn>::v::<value>
+derived-changed w::<value>
+derived-removed O<BaseFn>::Mid<MidFn>::fn(int)::<definition>

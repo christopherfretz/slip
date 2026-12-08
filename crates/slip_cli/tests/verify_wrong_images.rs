@@ -1066,8 +1066,9 @@ wrong_images! {
     wp342_unit_pre_image_only => "wp342/j9-unit-pre-only";
     wp342_unit_post_image_only => "wp342/j10-unit-post-only";
     // WP-360 (the review of WP-352): LLVM's `ExponentialBackoff.cpp` in
-    // small. A `std::mt19937` seeded from a `std::seed_seq` is in the tier
-    // since Kiln WP-4824 reads the `_If_seed_seq` alias arguments as written.
+    // small. An engine built from a seed sequence is in the tier since Kiln
+    // WP-4824 reads the `If_seed_seq` alias arguments as written. WP-362
+    // replaces `<random>` with a stand-in of its `_If_seed_seq` shape.
     wp342_seed_seq_alias_in_the_tier => "wp342/c2-seed-seq";
 }
 

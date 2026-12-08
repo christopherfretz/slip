@@ -1,5 +1,5 @@
 #include "side.h"
-// digest §4.3 "Local objects in a key" (WP-354): the substitution key of
+// `spec/landed/digest/WP-354.md` "The form." (WP-354): the substitution key of
 // `usable<decltype(x)>` names the binding `x` by its owner's key and Kiln's
 // local index. One spelling, two entities: `x` is the second binding of the
 // decomposition on side A and the first on side B, so the keys differ.

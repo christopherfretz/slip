@@ -739,8 +739,12 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
                 .and(nns);
             tag(s, k);
             // The class whose dependent using-declaration the name found
-            // (`dependent_using_owner`): left out, and in the unit's list.
-            if ast.templates.dependent_using_owner.contains(e) {
+            // (`dependent_using_owner`) and the declarations it found at
+            // the definition (`dependent_member_found`): left out, and in
+            // the unit's list.
+            if ast.templates.dependent_using_owner.contains(e)
+                || ast.templates.dependent_member_found.contains(e)
+            {
                 raise(w, e);
             }
             s.flags(FlagWord::new().bit(base.is_some() && aux & 1 != 0).bit(spelled.is_some()));
