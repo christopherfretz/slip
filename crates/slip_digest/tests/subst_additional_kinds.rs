@@ -166,10 +166,10 @@ fn inspect(src: &str, rules: &RuleTable, traces: bool, edit: Option<&dyn Fn(&mut
         let output = digest(&input, &opts);
         let sections = if traces { traced(&input, &opts, &output) } else { BTreeMap::new() };
         let refs = &ast.written_refs;
-        let roles = [TokenLessRole::RangeBegin, TokenLessRole::RangeEnd];
-        let range_rows =
-            roles.map(|role| refs.token_less_selections().filter(|row| row.role == role).count());
-        let range_pattern_rows = roles.map(|role| {
+        let range_roles = [TokenLessRole::RangeBegin, TokenLessRole::RangeEnd];
+        let range_rows = range_roles
+            .map(|role| refs.token_less_selections().filter(|row| row.role == role).count());
+        let range_pattern_rows = range_roles.map(|role| {
             refs.token_less_selections()
                 .filter(|row| row.role == role && row.is_dependent())
                 .count()
