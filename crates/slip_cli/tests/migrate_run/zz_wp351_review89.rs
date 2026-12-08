@@ -434,3 +434,134 @@ fn zz_wp351_uncertified_declarator_unpairs_a_lone_header_pair() {
     zz_no_wrong_answer("unpair-lone-header", &r);
     assert!(r.clang.iter().all(|c| c.1), "{:?}\n{}", r.clang, r.patch);
 }
+
+// ---- Round 2: the unpaired pair's keep claim at its insertion site ----
+
+const R2_DEP: &str = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
+    struct Big { int v; };\nBig operator+(const Big &a, long b);\n}\n}\n";
+const R2_OWN: &str = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+    namespace detail { int moving_detail(); }\n}\n";
+const R2_DEFS: &str = "namespace legacy { int owned_fn() { return 1; } \
+    namespace detail { int moving_detail() { return 2; } } }\n";
+const R2_OPERATOR: &str =
+    "Big detail::operator+(const Big &a, long b) { return Big{a.v + int(b)}; }\n";
+
+fn r2_a(include: &str) -> String {
+    format!(
+        "{include}{R2_DEFS}{R2_OPERATOR}\
+         int user() {{ return owned_fn() + dep_anchor() + moving_detail() + (Big{{1}} + 2).v; }}\n"
+    )
+}
+
+fn r2_converged(tag: &str, r: &ZzRun) {
+    zz_no_wrong_answer(tag, r);
+    assert!(r.clang.iter().all(|c| c.1), "{tag}: {:?}\n{}", r.clang, r.patch);
+    assert_eq!(get_str(&r.summary, "stop_reason"), Some("refusal_free"), "{tag}: {:?}", r.summary);
+}
+
+/// The header has no include guard and the unpairing includer includes it
+/// twice: two declarations of each directive at one file site in one unit.
+#[test]
+fn zz_r2_unguarded_header_included_twice_by_the_unpairing_includer() {
+    let a = r2_a("#include \"uses.h\"\n#include \"uses.h\"\n");
+    let r = zz_run(
+        "r2-twice",
+        &[
+            ("dep/keep.h", R2_DEP),
+            ("own.h", R2_OWN),
+            ("uses.h", "#include \"own.h\"\nusing namespace legacy;\nusing namespace detail;\n"),
+            ("a.cpp", a.as_str()),
+            ("b.cpp", "#include \"uses.h\"\nint user2() { return owned_fn() + moving_detail() + dep_anchor(); }\n"),
+        ],
+        &["a.cpp", "b.cpp"],
+    );
+    r2_converged("r2-twice", &r);
+}
+
+/// Two of three includers unpair, the middle one writes the pair.
+#[test]
+fn zz_r2_two_of_three_includers_unpair() {
+    let a = r2_a("#include \"uses.h\"\n");
+    let c = "#include \"uses.h\"\nBig detail::operator+(const Big &a, int b) { return Big{a.v + b}; }\n\
+             int user3() { return owned_fn() + dep_anchor(); }\n";
+    let dep = R2_DEP.replace(
+        "Big operator+(const Big &a, long b);",
+        "Big operator+(const Big &a, long b);\nBig operator+(const Big &a, int b);",
+    );
+    let r = zz_run(
+        "r2-two-of-three",
+        &[
+            ("dep/keep.h", dep.as_str()),
+            ("own.h", R2_OWN),
+            ("uses.h", "#pragma once\n#include \"own.h\"\nusing namespace legacy;\nusing namespace detail;\n"),
+            ("a.cpp", a.as_str()),
+            ("b.cpp", "#include \"uses.h\"\nint user2() { return owned_fn() + moving_detail() + dep_anchor(); }\n"),
+            ("c.cpp", c),
+        ],
+        &["a.cpp", "b.cpp", "c.cpp"],
+    );
+    r2_converged("r2-two-of-three", &r);
+}
+
+/// The writing includer reaches a mover only through the pair, one the
+/// unpairing includer never names (`extra`), and an independent directive in
+/// the same header (`using namespace legacy::other;`, spelled from the root)
+/// that both includers pair: only the contested pair's subjects are pinned.
+#[test]
+fn zz_r2_writer_only_mover_and_an_independent_header_pair() {
+    let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\nint extra();\n\
+        namespace detail { int moving_detail(); }\nnamespace other { int moving_other(); }\n}\n";
+    let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
+        struct Big { int v; };\nBig operator+(const Big &a, long b);\n}\n\
+        namespace other { int stays_other(); }\n}\n";
+    let a = format!(
+        "#include \"uses.h\"\n{R2_DEFS}{R2_OPERATOR}\
+         namespace legacy {{ namespace other {{ int moving_other() {{ return 4; }} }} }}\n\
+         int user() {{ return owned_fn() + dep_anchor() + moving_detail() + moving_other() + stays_other() + (Big{{1}} + 2).v; }}\n"
+    );
+    let b = "#include \"uses.h\"\nnamespace legacy { int extra() { return 3; } }\n\
+             int user2() { return extra() + moving_detail() + moving_other() + stays_other(); }\n";
+    let r = zz_run(
+        "r2-writer-only",
+        &[
+            ("dep/keep.h", dep),
+            ("own.h", own),
+            (
+                "uses.h",
+                "#pragma once\n#include \"own.h\"\nusing namespace legacy;\nusing namespace detail;\n\
+                 using namespace legacy::other;\n",
+            ),
+            ("a.cpp", a.as_str()),
+            ("b.cpp", b),
+        ],
+        &["a.cpp", "b.cpp"],
+    );
+    r2_converged("r2-writer-only", &r);
+}
+
+/// F2 (review 89 r1): the alias of the follower is declared inside the root
+/// namespace (`namespace legacy { namespace ls = sys; }`), so it is found as
+/// `legacy::ls` from `::`; the rooted target must not be written through it.
+#[test]
+fn zz_r2_relative_target_through_an_alias_inside_the_root() {
+    let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace sys { int stays_sys(); }\n}\n";
+    let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+        namespace sys { int moving_sys(); }\nnamespace ls = sys;\n}\n";
+    let r = zz_run(
+        "r2-alias-in-root",
+        &[
+            ("dep/keep.h", dep),
+            ("own.h", own),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nusing namespace legacy;\nusing namespace ls;\n\
+                 namespace legacy { int owned_fn() { return 1; } namespace sys { int moving_sys() { return 2; } } }\n\
+                 int user() { return owned_fn() + dep_anchor() + stays_sys() + moving_sys(); }\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    zz_no_wrong_answer("r2-alias-in-root", &r);
+    assert!(!r.patch.contains("using namespace ::legacy::ls"), "{}", r.patch);
+    assert!(r.clang.iter().all(|c| c.1), "{:?}\n{}", r.clang, r.patch);
+}
