@@ -213,6 +213,11 @@ fn node_digest_shape_and_names() {
     assert_ne!(tree_orig.t_root, tree_callee.t_root);
 }
 
+/// Kiln WP-4785: `Host::n` is reached through the dependent base `T`, so it
+/// is type-dependent and `check(Host::n)` defers lookup and ADL to
+/// instantiation, while `::check(Host::n)` does not. The two spellings are
+/// different calls in the assertion's own (non-signature) context, and the
+/// tree compares them.
 #[test]
 fn wp326_local_assertion_uses_its_own_call_context() {
     let pre = "constexpr bool check(int x) { return x == 7; }
@@ -224,11 +229,13 @@ fn wp326_local_assertion_uses_its_own_call_context() {
     let tree = |source: &str| {
         parse_cpp(source, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))))
     };
-    let pre = tree(pre);
-    let post = tree(&post);
-    assert_eq!(pre.cause, None);
-    assert_eq!(post.cause, None);
-    assert_eq!(pre.t_root, post.t_root);
+    let pre_tree = tree(pre);
+    let post_tree = tree(&post);
+    assert_eq!(pre_tree.cause, None);
+    assert_eq!(post_tree.cause, None);
+    assert_ne!(pre_tree.t_root, post_tree.t_root);
+    // The same spelling still gives the same tree.
+    assert_eq!(pre_tree.t_root, tree(pre).t_root);
 }
 
 // ===========================================================================

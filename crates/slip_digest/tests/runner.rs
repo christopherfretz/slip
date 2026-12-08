@@ -33,6 +33,9 @@ fn changed(n: &str) -> Expect {
 fn added(n: &str) -> Expect {
     Expect::Added(n.to_owned())
 }
+fn removed(n: &str) -> Expect {
+    Expect::Removed(n.to_owned())
+}
 fn d_added(n: &str) -> Expect {
     Expect::DerivedAdded(n.to_owned())
 }
@@ -244,6 +247,12 @@ fn wp313_prospective_destructor_satisfaction_compares_both_sides() {
     }
 }
 
+/// Kiln WP-4785: `P<T*>::n` is reached through the dependent base `T`, so
+/// `f(P<T*>::n)` defers lookup to instantiation and `::f(P<T*>::n)` does
+/// not; the requires-clause now differs in the template's key (removed and
+/// added, with the specialization and the class pattern that lists it).
+/// Each side still refuses its own unaccounted satisfaction, and the runner
+/// still names each side's refusal.
 #[test]
 fn wp313_runner_refuses_unaccounted_satisfaction_on_each_side() {
     let dir =
@@ -256,22 +265,40 @@ fn wp313_runner_refuses_unaccounted_satisfaction_on_each_side() {
             assert_eq!(count.map(|counter| counter.value), Some(1), "{name}");
         }
     }
-    let name = "template <class> int P<type-parameter-0-0 *>::call() requires (f(P<T *>::n) > 0)";
+    let template = |callee: &str| {
+        format!("template <class> int P<type-parameter-0-0 *>::call() requires ({callee}(P<T *>::n) > 0)")
+    };
+    let declared = [
+        removed(&template("f")),
+        added(&template("::f")),
+        changed("P<type-parameter-0-0 *>"),
+        removed("P<Empty *>::call<int>()"),
+        added("P<Empty *>::call<int>()"),
+    ];
     let [cause_a, cause_b] = ["f", "::f"].map(|callee| {
         format!("bindings in the satisfaction of template <class> int P<Empty *>::call() requires ({callee}(P<T *>::n) > 0)<int> (unaccounted substitution/unaccounted)")
     });
     let gap_a = Expect::IndeterminateA(cause_a.clone());
     let gap_b = Expect::IndeterminateB(cause_b.clone());
     assert_eq!(
-        err(judge_differ(&set(&[changed(name)]), false, &a, &b)),
+        err(judge_differ(&set(&declared), false, &a, &b)),
         format!("side A: indeterminate {cause_a}\nside B: indeterminate {cause_b}")
     );
-    for (gap, other_side, cause) in [(gap_a, "B", cause_b), (gap_b, "A", cause_a)] {
+    for (gap, other_side, cause) in [(gap_a.clone(), "B", cause_b), (gap_b.clone(), "A", cause_a)] {
+        let mut lines = set(&declared);
+        lines.insert(gap);
         assert_eq!(
-            err(judge_differ(&set(&[changed(name), gap]), false, &a, &b)),
+            err(judge_differ(&lines, false, &a, &b)),
             format!("side {other_side}: indeterminate {cause}")
         );
     }
+    let mut lines = set(&declared);
+    lines.extend([gap_a, gap_b]);
+    judge_differ(&lines, false, &a, &b).unwrap();
+    // The pre-pin expectation, one `changed` line under an unchanged key,
+    // no longer holds.
+    let e = err(judge_differ(&set(&[changed(&template("f"))]), false, &a, &b));
+    assert!(e.contains(&format!("expected but not seen: [Changed(\"{}\")]", template("f"))), "{e}");
 }
 
 // --- demand ----------------------------------------------------------------
