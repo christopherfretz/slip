@@ -6,8 +6,9 @@
 // through `using MidFn::fn;`, side B through `using QFn::fn;`, where
 // `QFn` derives from `MidFn`: two using-declarations, two shadows, one
 // target ([namespace.udecl]/1). `Mid` differs, in its using-declarations,
-// which are two members. The found set is written by what it names, so
-// `N::v` and `w` do not differ: clang 19 gives 7 on both sides, and every
+// which are two members. The using-declaration's spelling is not in the
+// key (both shadows are members of `Mid`, with one target), so `N::v` and
+// `w` do not differ: clang 19 gives 7 on both sides, and every
 // instantiation of `N::v` calls the same `fn`.
 struct BaseFn { static constexpr int fn(long) { return 6; } };
 struct MidFn { static constexpr int fn(int) { return 7; } };

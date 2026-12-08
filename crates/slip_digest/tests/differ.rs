@@ -246,8 +246,11 @@ fn wp353_owner_fixture_values_agree_with_clang() {
 /// `differ/_/dependent-member-found-other-using` the shadow is of
 /// `using MidFn::fn;` on side A and of `using QFn::fn;` on side B, and in
 /// `equal/_/dependent-member-found-alias-using` of `using MidFn::fn;` and
-/// `using MidAlias::fn;`: the shadows differ, their target does not, and
-/// the row writes the target, so `N::v` is in neither pair's lines.
+/// `using MidAlias::fn;`: the using-declarations differ, their target does
+/// not, and the using-declaration's spelling is not in the key, so `N::v` is
+/// in neither pair's lines. (Both shadows are members of `Mid`, and a
+/// shadow's key is its parent and its target, so this holds whether the row
+/// writes the shadow or its target.)
 #[test]
 fn wp362_found_set_through_another_using_declaration() {
     use common::Side::{A, B};
