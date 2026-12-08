@@ -3,12 +3,10 @@
 //! here writes nothing to the stream except a cause; what it puts in
 //! `out` is written in order once the common rows are.
 
-use slip_kiln::kiln::abi::{
-    CallSpellingContext, call_spelling_is_adl_open, call_spelling_uses_dependent_lookup_in,
-};
+use slip_kiln::kiln::abi::{CallSpellingContext, call_spelling_uses_dependent_lookup_in};
 use slip_kiln::kiln::ast::expr::{
-    BinaryOp, CastKind, CharKind, DeclRefExtra, ExprDeps, ExprFlags, NonOdrUse, Radix,
-    StorageDuration, StringKind, UnaryOp,
+    BinaryOp, CastKind, CharKind, DeclRefExtra, ExprFlags, NonOdrUse, Radix, StorageDuration,
+    StringKind, UnaryOp,
 };
 use slip_kiln::kiln::ast::names::OverloadedOperator;
 use slip_kiln::kiln::ast::types::TypeNames;
@@ -416,6 +414,11 @@ pub(crate) fn call(w: &Walk<'_>, s: &mut Stream, e: ExprId, n: &Node, out: &mut 
 
 /// ABI participation and ADL open at instantiation are separate Kiln facts.
 /// Shared types and keys cannot use the declaration that first reads them.
+/// The third bit is Kiln's `Ast::call_lookup_deferred_to_instantiation`
+/// (Kiln `spec/ast.md` §20.1, WP-4734): an ordinary unqualified call whose
+/// lookup, ADL included, runs at instantiation (`[temp.dep]/2`,
+/// `[temp.dep.candidate]`). Slip derives nothing from the call's
+/// dependence or argument types.
 pub(crate) fn call_flags(w: &Walk<'_>, e: ExprId) -> FlagWord {
     let ast = w.ast;
     let n = ast.exprs.get(e);
@@ -431,7 +434,7 @@ pub(crate) fn call_flags(w: &Walk<'_>, e: ExprId) -> FlagWord {
     FlagWord::new()
         .bit(n.has(ExprFlags::ASSUME_IGNORED))
         .bit(call_spelling_uses_dependent_lookup_in(ast, e, context, ast.clang_compat()))
-        .bit(n.deps().contains(ExprDeps::INSTANTIATION) && call_spelling_is_adl_open(ast, e))
+        .bit(ast.call_lookup_deferred_to_instantiation(e))
 }
 
 /// `CXXMemberCallExpr`: `a` the callee, `b` the arguments.
