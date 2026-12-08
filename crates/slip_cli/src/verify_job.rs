@@ -44,7 +44,7 @@ use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
 use slip_model::relaxed::{Accepted, RelaxedUnit};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
-use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
+use slip_model::verdict::{ByOutcome, FindingKind, Verdict, VerdictKind};
 use slip_model::{Command, Counter, Digest, FileRef, Observer, Phase, Shard, Status};
 use slip_verify::compare::{
     AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, at_sums,
@@ -54,6 +54,7 @@ use slip_verify::compare::{
 use slip_verify::guards::{
     OverlayGuard, SPANS_MISMATCH_REASON, check_overlay_spans, overlay_inputs,
 };
+use slip_verify::outcome;
 
 use crate::image::{Image, Resolver, Side, show_path};
 use crate::worker::post::{Loaded, Read, reads};
@@ -90,11 +91,20 @@ struct Pre {
 /// What the closure of step 4's parse gives back: the pre-image's
 /// digests, the comparison, and the pre side of localisation when the
 /// comparison has a finding to name.
-type PreParse = (Digests, Result<Comparison, CompareError>, Option<locate::Side>);
+type PreParse =
+    (Digests, Result<Comparison, CompareError>, Option<locate::Side>, Vec<outcome::KeyFacts>);
 
 /// What step 4 gives when its guards hold: the comparison, and the pre
 /// side of step 6.
-type Compared = (Result<Comparison, CompareError>, Option<locate::Side>);
+type Compared = (Result<Comparison, CompareError>, Option<locate::Side>, PreImage);
+
+/// What step 5's tier (`spec/verify.md` §4 step 5, WP-342) reads of step
+/// 4's walk of the pre-image: its digests, with the unit lists of `G`, and
+/// what it says of each indeterminate key.
+struct PreImage {
+    digests: Digests,
+    keys: Vec<outcome::KeyFacts>,
+}
 
 /// `spec/verify.md` §5.2: the verify job of `job` with `params`, reading
 /// the pre shard from `store`. The shard returned is for `job`'s observer,
@@ -283,7 +293,7 @@ pub fn verify_caching<S: BuildHasher>(
         &post_held,
     )?;
     post.reparsed += 1;
-    let (comparison, pre_side) = match parsed {
+    let (comparison, pre_side, pre_image) = match parsed {
         Ok(parsed) => parsed,
         Err(reason) => return unverifiable_now(post, shard, &reason),
     };
@@ -297,6 +307,10 @@ pub fn verify_caching<S: BuildHasher>(
         post.by_kind[kind_index(f.kind)] += 1;
     }
     post.operands_one_sided = comparison.operands_one_sided;
+    // Step 5 of §4 (WP-342): the tier, from every finding, before the
+    // verdict keeps the first `limit`.
+    post.outcome = tier(&comparison.findings, &g, &pre_image, &pre.shard.counters, &post);
+    drop(pre_image);
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
 
     // Step 6: names, from a second parse of the post-image; G3.
@@ -321,6 +335,7 @@ pub fn verify_caching<S: BuildHasher>(
             }
             _ => {
                 post.by_kind = [0; 8];
+                post.outcome = None;
                 post.operands_one_sided = 0;
                 v = unverifiable("post-image: changed during the job", pre.id, rules_id);
             }
@@ -1015,7 +1030,8 @@ fn pre_image(
                             }
                             _ => None,
                         };
-                        (out.digests, comparison, side)
+                        let keys = key_facts(&out);
+                        (out.digests, comparison, side, keys)
                     })
                 })
             },
@@ -1035,7 +1051,7 @@ fn pre_image(
             pre_shard.outcome.message
         )));
     }
-    let Some((pre_parsed, comparison, pre_side)) = parsed else {
+    let Some((pre_parsed, comparison, pre_side, pre_keys)) = parsed else {
         return Err("the pre-image parsed without error and the walk did not run".to_owned());
     };
     // G2.
@@ -1050,7 +1066,7 @@ fn pre_image(
     if stored.as_ref() != Some(&without_units(&pre_parsed)) {
         return Ok(Err("pre-image: its digests are not those of the map shard".to_owned()));
     }
-    Ok(Ok((comparison, pre_side)))
+    Ok(Ok((comparison, pre_side, PreImage { digests: pre_parsed, keys: pre_keys })))
 }
 
 /// What the post shard is made of, gathered along the steps.
@@ -1125,6 +1141,12 @@ struct Post {
     /// owned or rebuilt code (entered directly or WP-180 guard-skip tainted),
     /// regardless of `cmd.directory` or `--readonly`.
     read_only_cuts: Option<slip_model::ownership::ReadOnlyCuts>,
+    /// What step 1's walk says of each indeterminate key, for the tier of
+    /// §4 step 5 (WP-342).
+    outcome_keys: Vec<outcome::KeyFacts>,
+    /// The tier of §4 step 5 (WP-342): section 49 when the observer is
+    /// in it, else the rule that kept it out.
+    outcome: Option<Result<ByOutcome, outcome::Refused>>,
 }
 
 impl Post {
@@ -1136,6 +1158,7 @@ impl Post {
     fn new(shard: &mut Shard, output: Output, rules_id: Digest, counted: bool) -> Post {
         let mut counters = std::mem::take(&mut shard.counters);
         counters.extend(walk_counters(&output));
+        let outcome_keys = key_facts(&output);
         let surplus = (!output.namespace_surplus.is_empty()).then_some(output.namespace_surplus);
         let existing_use = (!output.existing_use.is_empty()).then_some(output.existing_use);
         let ownership_pending =
@@ -1190,6 +1213,8 @@ impl Post {
             predefine_skipped_count,
             cmdline_once_guard_count,
             read_only_cuts: None,
+            outcome_keys,
+            outcome: None,
         }
     }
 
@@ -1239,6 +1264,8 @@ impl Post {
             predefine_skipped_count,
             cmdline_once_guard_count,
             read_only_cuts,
+            outcome_keys: _,
+            outcome,
         } = self;
         let by_name = [
             ("verify.groups.differing", differing),
@@ -1269,6 +1296,21 @@ impl Post {
                 counters.push(Counter { name: name.to_owned(), value });
             }
         }
+        // §7.2 (WP-342): the tier's counters, beside a `mismatch` verdict
+        // only; section 49 with them.
+        let mismatch = v.kind == VerdictKind::Mismatch;
+        let by_outcome = match outcome.filter(|_| mismatch) {
+            Some(Ok(b)) if b.keys == v.total => {
+                counters.push(Counter { name: "verify.outcome.waived".to_owned(), value: b.keys });
+                Some(b)
+            }
+            Some(Err(r)) => {
+                let name = format!("verify.outcome.refused.{}", r.rule());
+                counters.push(Counter { name, value: 1 });
+                None
+            }
+            Some(Ok(_)) | None => None,
+        };
         counters.extend(
             KINDS
                 .iter()
@@ -1307,8 +1349,55 @@ impl Post {
         out.ownership_pending = ownership_pending;
         out.cmdline_skipped = cmdline_skipped;
         out.read_only_cuts = read_only_cuts;
+        out.by_outcome = by_outcome;
         out
     }
+}
+
+/// What `output` says of each indeterminate key, for the tier
+/// (`spec/verify.md` §4 step 5, WP-342): its causes as the walk prints
+/// them, its units' kinds, and for a substitution Kiln's key kind and
+/// the template.
+fn key_facts(output: &Output) -> Vec<outcome::KeyFacts> {
+    output
+        .all_causes
+        .iter()
+        .zip(&output.outcome_keys)
+        .map(|((key, causes), o)| {
+            debug_assert_eq!(*key, o.key, "outcome_keys follows all_causes");
+            outcome::KeyFacts {
+                key: *key,
+                kinds: o.kinds.clone(),
+                causes: causes.iter().map(ToString::to_string).collect(),
+                subst_kind: o.subst_kind.to_owned(),
+                template: o.template.clone(),
+            }
+        })
+        .collect()
+}
+
+/// Step 5 of `spec/verify.md` §4 (WP-342): whether the observer is
+/// `verified-by-outcome`, over every finding of the comparison; `None`
+/// when there is no finding (the observer is `verified`).
+fn tier(
+    findings: &[slip_model::verdict::Finding],
+    g: &[(GroupClass, Vec<u8>)],
+    pre: &PreImage,
+    pre_counters: &[Counter],
+    post: &Post,
+) -> Option<Result<ByOutcome, outcome::Refused>> {
+    if findings.is_empty() {
+        return None;
+    }
+    let in_g = |grp: &&Group| {
+        g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(grp.class, &grp.file))).is_ok()
+    };
+    let pre_g: Vec<&Group> = pre.digests.groups.iter().filter(in_g).collect();
+    let post_g: Vec<&Group> = post.digests.groups.iter().filter(in_g).collect();
+    let pre = outcome::Image { keys: &pre.keys, groups: &pre_g, counters: pre_counters };
+    let post =
+        outcome::Image { keys: &post.outcome_keys, groups: &post_g, counters: &post.counters };
+    Some(outcome::by_outcome(findings, &pre, &post))
 }
 
 /// Section 44 of the walk's dropped skipped-group finding (`spec/model.md`

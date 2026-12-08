@@ -126,6 +126,7 @@ fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; 8]>) -> Shard {
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        by_outcome: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -169,6 +170,7 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        by_outcome: None,
     };
     s.validate().expect("a valid shard");
     s

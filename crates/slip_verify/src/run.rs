@@ -36,7 +36,7 @@ use slip_model::json::Value;
 use slip_model::names::NameNote;
 use slip_model::relaxed::{CHANGED_EXPOSED, UnwitnessedPattern};
 use slip_model::text_escape::escape;
-use slip_model::verdict::{Finding, FindingKind, Site, Verdict, VerdictKind, Where};
+use slip_model::verdict::{ByOutcome, Finding, FindingKind, Site, Verdict, VerdictKind, Where};
 use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 
 use crate::ownership::{ConflictKind, OwnershipFoldResult, UnkeyableKind};
@@ -240,6 +240,37 @@ fn counts_by_kind(shard: &Shard, verdict: &Verdict) -> Result<[u64; 8], String> 
     Ok(counts)
 }
 
+/// §7.1, §7.2 (WP-342): a shard's section 49 agrees with its verdict and
+/// counters: every finding is `derived_indeterminate` and waived, and
+/// `verify.outcome.waived` is the section's `keys`; a shard without the
+/// section has no `verify.outcome.waived`. Section 49's own invariants
+/// (a `mismatch` verdict whose `total` is `keys`) are the decoder's.
+fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Result<(), String> {
+    let waived = counter(shard, "verify.outcome.waived");
+    let Some(b) = &shard.by_outcome else {
+        return match waived {
+            None => Ok(()),
+            Some(_) => Err("the shard has a counter verify.outcome.waived and no by_outcome \
+                            section"
+                .to_owned()),
+        };
+    };
+    if counts[kind_index(FindingKind::DerivedIndeterminate)] != verdict.total {
+        return Err("the shard's by_outcome section waives findings that are not all \
+                    derived_indeterminate"
+            .to_owned());
+    }
+    if waived != Some(b.keys) {
+        return Err(format!(
+            "the shard's by_outcome section waives {} keys and its counter \
+             verify.outcome.waived is {}",
+            b.keys,
+            waived.map_or_else(|| "absent".to_owned(), |n| n.to_string())
+        ));
+    }
+    Ok(())
+}
+
 /// The observer's map shard as the run reads it (§7, §9.3). `None` where
 /// one is taken: absent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -317,6 +348,9 @@ fn judge(verify: Option<&Shard>, map: Option<MapShard>) -> Judged<'_> {
                 Ok(c) => c,
                 Err(e) => return Judged::failed(Some(e)),
             };
+            if let Err(e) = by_outcome_agrees(shard, verdict, &counts) {
+                return Judged::failed(Some(e));
+            }
             // A comparison is believed only against the pre shard the store
             // has now: an ok map shard, the one whose content id the
             // verdict names (WP-114). An `unverifiable` verdict is not
@@ -794,6 +828,15 @@ struct KeptSeen {
     name: Option<String>,
 }
 
+/// One `verified-by-outcome` observer of the report (§7.1, WP-342): its
+/// shard's section 49.
+#[derive(Clone, Debug)]
+struct ByOutcomeAt {
+    observer: Digest,
+    main: Vec<u8>,
+    section: ByOutcome,
+}
+
 /// The report of one run (§7.1), built one observer at a time.
 #[derive(Clone, Debug)]
 pub struct Report {
@@ -834,6 +877,10 @@ pub struct Report {
     observers: BTreeSet<Digest>,
     states: [u64; 7],
     indeterminate_only: u64,
+    /// The `mismatch` observers that are `verified-by-outcome` (§4 step
+    /// 5, §7.1; WP-342), by plan position: a tier counted apart from
+    /// `verified`, never added to it.
+    by_outcome: BTreeMap<u64, ByOutcomeAt>,
     total: u64,
     listed: u64,
     /// By `(kind's number, key)`.
@@ -973,6 +1020,7 @@ impl Report {
             observers: BTreeSet::new(),
             states: [0; 7],
             indeterminate_only: 0,
+            by_outcome: BTreeMap::new(),
             total: 0,
             listed: 0,
             groups: BTreeMap::new(),
@@ -1756,6 +1804,18 @@ impl Report {
                 if findings == indeterminate {
                     self.indeterminate_only += 1;
                 }
+                // §7.1 (WP-342): the tier, only for a shard the state
+                // table accepted as `mismatch` with no strict note.
+                if let Some(b) = ours.and_then(|s| s.by_outcome.as_ref()).filter(|_| strict == 0) {
+                    self.by_outcome.insert(
+                        index,
+                        ByOutcomeAt {
+                            observer: *observer,
+                            main: main.to_vec(),
+                            section: b.clone(),
+                        },
+                    );
+                }
                 self.total = self.total.saturating_add(findings);
                 self.listed = self.listed.saturating_add(listed);
                 for f in &verdict.findings {
@@ -2407,6 +2467,13 @@ impl Report {
         self.states
     }
 
+    /// The `mismatch` observers that are `verified-by-outcome` (§4 step 5,
+    /// §7.1; WP-342), in plan order. Counted apart from `verified`: an
+    /// observer here is in the state `mismatch`.
+    pub fn verified_by_outcome(&self) -> Vec<Digest> {
+        self.by_outcome.values().map(|b| b.observer).collect()
+    }
+
     /// The groups in report order: by `(rank, name, key)` (§7.1).
     fn sorted_groups(&self) -> Vec<&FindingGroup> {
         let mut v: Vec<&FindingGroup> = self.groups.values().collect();
@@ -2509,6 +2576,7 @@ impl Report {
             observers.push((s.name(), uv(self.states[s.index()])));
         }
         observers.push(("indeterminate_only", uv(self.indeterminate_only)));
+        observers.push(("verified_by_outcome", uv(self.by_outcome.len() as u64)));
         let mut groups: Vec<Value> = self
             .sorted_groups()
             .into_iter()
@@ -2569,6 +2637,9 @@ impl Report {
             ("not_verified", Value::Array(not_verified)),
             ("exemptions", Value::Array(exemptions)),
         ]);
+        if !self.by_outcome.is_empty() {
+            members.push(("verified_by_outcome", self.by_outcome_json()));
+        }
         if !self.names.is_empty() {
             members.push((NAMES_CHANGED, self.names_json()));
         }
@@ -2644,6 +2715,67 @@ impl Report {
         if count > 0 {
             self.unmarked_invalid_observers += 1;
             self.unmarked_invalid_decls = self.unmarked_invalid_decls.saturating_add(count);
+        }
+    }
+
+    /// §7.1 `verified_by_outcome` (WP-342): per observer of the tier, in
+    /// plan order, its section 49.
+    fn by_outcome_json(&self) -> Value {
+        Value::Array(
+            self.by_outcome
+                .values()
+                .map(|b| {
+                    let s = &b.section;
+                    let waived = s
+                        .waived
+                        .iter()
+                        .map(|w| {
+                            obj(vec![
+                                ("cause", Value::Str(w.cause.clone())),
+                                ("kind", Value::Str(w.kind.clone())),
+                                ("keys", uv(w.keys)),
+                            ])
+                        })
+                        .collect();
+                    let templates = s
+                        .templates
+                        .iter()
+                        .map(|t| {
+                            obj(vec![("name", Value::Str(t.name.clone())), ("keys", uv(t.keys))])
+                        })
+                        .collect();
+                    obj(vec![
+                        ("observer", digest(&b.observer)),
+                        ("main", bytes(&b.main)),
+                        ("keys", uv(s.keys)),
+                        ("waived", Value::Array(waived)),
+                        ("templates", Value::Array(templates)),
+                        ("templates_more", uv(s.templates_more)),
+                    ])
+                })
+                .collect(),
+        )
+    }
+
+    /// §7.1 (WP-342): per observer of the tier, at most [`TEXT_MAX`], its
+    /// main file and waived keys, then each cause and kind, then each
+    /// template.
+    fn by_outcome_text(&self, out: &mut String) {
+        for b in self.by_outcome.values().take(TEXT_MAX) {
+            let s = &b.section;
+            let _ = writeln!(out, "verified_by_outcome {} keys {}", path(&b.main), s.keys);
+            for w in &s.waived {
+                let _ = writeln!(out, "  waived {} {} {}", text(&w.cause), text(&w.kind), w.keys);
+            }
+            for t in &s.templates {
+                let _ = writeln!(out, "  template {} {}", t.keys, text(&t.name));
+            }
+            if s.templates_more > 0 {
+                let _ = writeln!(out, "  template: {} more", s.templates_more);
+            }
+        }
+        if self.by_outcome.len() > TEXT_MAX {
+            let _ = writeln!(out, "verified_by_outcome: {} more", self.by_outcome.len() - TEXT_MAX);
         }
     }
 
@@ -3111,6 +3243,7 @@ impl Report {
             let _ = writeln!(out, "observer {} {}", s.name(), self.states[s.index()]);
         }
         let _ = writeln!(out, "mismatch indeterminate_only {}", self.indeterminate_only);
+        let _ = writeln!(out, "mismatch verified_by_outcome {}", self.by_outcome.len());
         let groups = self.sorted_groups();
         let strict_names = if self.strict.names { self.sorted_names() } else { Vec::new() };
         let strict_strings = if self.strict.strings { self.sorted_strings() } else { Vec::new() };
@@ -3157,6 +3290,7 @@ impl Report {
             groups.len() + strict_names.len() + strict_strings.len()
         );
         self.exemptions_text(&mut out);
+        self.by_outcome_text(&mut out);
         self.names_text(&mut out);
         self.strings_text(&mut out);
         self.agreement_text(&mut out);
