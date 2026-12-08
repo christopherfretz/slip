@@ -589,6 +589,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             presence: None,
             applied: Vec::new(),
             demote: BTreeSet::new(),
+            respell: HashMap::new(),
         };
         for (terminal, _) in names_in() {
             if succ[terminal.index()] != 0 {
@@ -864,14 +865,13 @@ impl<'u, 'c> Classifier<'u, 'c> {
             })
             .map_err(fail)?
         };
-        let proposal = outcome.proposal;
-        // U1 (WP-305): a directive's or alias's target (no anchor) that the image's
-        // directives leave ambiguous or undeclared cannot be respelled: the unit
-        // keeps the after-image directives it was walked through, and walks again.
+        // U1 (WP-305): a target the after-image directives leave ambiguous or undeclared
+        // demotes them; WP-343: a kept directive's target that lost its nominee respells.
         let applied: Vec<DeclId> = cx.applied.drain(mark_applied..).collect();
-        if anchor.is_none() && !matches!(proposal, Proposal::Keep | Proposal::Prefix) {
+        if anchor.is_none() && !matches!(outcome.proposal, Proposal::Keep | Proposal::Prefix) {
             cx.demote.extend(applied);
         }
+        let outcome = self.target_respell(anchor, terminal, cx).unwrap_or(outcome);
         // 253r2 §2.6: an unqualified name whose walk died at a written
         // directive's `need` or a `Shift` (its leader's lookup) is a hold gap; its
         // outcome is the direct spelling.
@@ -881,7 +881,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let uneditable = classes[..=last].iter().any(|&(c, _)| c == RowClass::X)
             || self.editable(terminal, tr, cx.file_cache).is_none();
         let class = name_class(classes[last].0, uneditable, self.is_d_terminal(tr));
-        let site = match (proposal, class) {
+        let site = match (outcome.proposal, class) {
             (Proposal::Prefix, _)
             | (_, RowClass::L | RowClass::X | RowClass::O | RowClass::A | RowClass::T) => None,
             (_, RowClass::D | RowClass::N) => classes[last].1,
@@ -1106,9 +1106,11 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 Ok(t) if t.side() == Side::S && self.udirs.contains_key(&d) => {
                     cx.applied.push(d);
                     match self.udirs[&d] {
-                        DirectiveAfter::Pair => route.push(Event::EnterPair {
-                            home: (unqualified && side != Side::Out).then_some(side),
-                        }),
+                        DirectiveAfter::Pair | DirectiveAfter::PairGuarded => {
+                            route.push(Event::EnterPair {
+                                home: (unqualified && side != Side::Out).then_some(side),
+                            });
+                        }
                         DirectiveAfter::Retarget => {
                             // C4 mirrored: a directive placed `S` whose image nominates
                             // `M` makes its names appear in another namespace.
@@ -1192,6 +1194,13 @@ impl<'u, 'c> Classifier<'u, 'c> {
             return self.holder_side(holder, cx);
         }
         cx.world.side(d)
+    }
+
+    /// A block using-directive: Kiln records a function as its scope.
+    fn block_directive(&self, d: DeclId) -> bool {
+        self.ast
+            .using_directive_scopes(d)
+            .is_some_and(|(holder, _)| self.ast.decls.get(holder).kind().is_function())
     }
 
     /// U1 (WP-305): whether the image declares the namespace `path` (under the
@@ -1332,13 +1341,127 @@ impl<'u, 'c> Classifier<'u, 'c> {
             }
         };
         let mut components = Vec::with_capacity(chain.len());
+        let mut found = Vec::with_capacity(chain.len());
         let mark_applied = cx.applied.len();
         for &id in &chain {
-            components.push(self.component(id, false, cx).0);
+            let (c, f) = self.component(id, false, cx);
+            components.push(c);
+            found.push(f);
         }
         // The target's own walk is its name's (U1 demotion reads that name's share).
         cx.applied.truncate(mark_applied);
-        denoted(walk(&components, start, Side::S, false))
+        let side = denoted(walk(&components, start, Side::S, false))?;
+        if ast.decls.get(d).kind() == DeclKind::UsingDirective
+            && self.block_directive(d)
+            && !self.udirs.contains_key(&d)
+            && let Some(respell) = self.nominee_respell(&components, &found, start, cx)
+        {
+            cx.respell.insert(d, respell);
+            return respell.map(|(side, _)| side);
+        }
+        Ok(side)
+    }
+
+    /// A block using-directive (namespace-scope ones are U1's) whose target, as
+    /// written, no longer finds its nominee (WP-343): some namespace under the
+    /// root, not the root, that a component of the target found (Kiln's route
+    /// records) is not declared in the image on the side the walk is on there
+    /// (its openings' placement), so the target's lookup changes; e.g.
+    /// `using namespace sys::fs;` in the body of a function that moves, where
+    /// `sys` would find the moved part of `sys` first. `None` when every step is
+    /// declared on its side. Else the nominee (the one namespace the last
+    /// component found) is written directly toward the one side that declares
+    /// it in the image: its side and its holding namespace; a nominee declared
+    /// on both sides (each directive would nominate one part), on neither, or
+    /// not one namespace under the root cannot be written exactly: `alias_dead`.
+    fn nominee_respell(
+        &self,
+        components: &[Component],
+        found: &[Vec<DeclId>],
+        start: Start,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) -> Option<Result<(Side, DeclId), Cause>> {
+        let ast = self.ast;
+        let mut lost = false;
+        for (i, found) in found.iter().enumerate() {
+            let Ok(Walk::Alive { cur: Some(side @ (Side::S | Side::M)), .. }) =
+                walk(&components[..=i], start, Side::S, false)
+            else {
+                continue;
+            };
+            for &f in found {
+                let Some(path) = self.under_root_namespace(f, cx) else { continue };
+                let (s, m) = self.presence(&path, cx);
+                lost |= if side == Side::S { !s } else { !m };
+            }
+        }
+        if !lost {
+            return None;
+        }
+        let nominee = found.last().and_then(|f| {
+            let first = ast.first(*f.first()?);
+            f.iter().all(|&g| ast.first(g) == first).then_some(first)
+        });
+        let written = nominee.and_then(|n| {
+            let path = self.under_root_namespace(n, cx)?;
+            let side = match self.presence(&path, cx) {
+                (true, false) => Side::S,
+                (false, true) => Side::M,
+                (true, true) | (false, false) => return None,
+            };
+            let parent = ast.enclosing_namespace(ast.decls.get(n).ctx()?);
+            (ast.decls.get(parent).kind() == DeclKind::Namespace).then_some((side, parent))
+        });
+        Some(written.ok_or(Cause::AliasDead))
+    }
+
+    /// The path of `f` when it is a namespace under the root, not the root.
+    fn under_root_namespace(
+        &self,
+        f: DeclId,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) -> Option<Vec<Vec<u8>>> {
+        if self.ast.decls.get(f).kind() != DeclKind::Namespace {
+            return None;
+        }
+        let path = cx.ns_cache.path_with_anon(self.ast, f);
+        (path.len() > self.rule.from.len() && path.starts_with(&self.rule.from)).then_some(path)
+    }
+
+    /// [`Self::nominee_respell`]'s answer, as P0's outcome, for a name with no
+    /// anchor that is a written using-directive's target (Kiln's
+    /// `using-directive` row the directive holds): `spell` toward the nominee, or
+    /// `unseen` with its cause.
+    fn target_respell(
+        &self,
+        anchor: Option<usize>,
+        terminal: WrittenRefId,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) -> Option<Outcome> {
+        let tr = self.ast.written_refs.get(terminal);
+        if anchor.is_some() || tr.role != RefRole::UsingDirective {
+            return None;
+        }
+        let d = tr.enclosing?;
+        if self.targets.get(&d) != Some(&terminal) || !self.block_directive(d) {
+            return None;
+        }
+        // `denotes` walks the target once and records the answer; that walk's
+        // records are the directive's, not this name's share.
+        let (through, route) = (cx.through.len(), cx.route_decls.len());
+        let _ = self.denotes(d, cx);
+        cx.through.truncate(through);
+        cx.route_decls.truncate(route);
+        Some(match *cx.respell.get(&d)? {
+            Ok((side, view)) => Outcome {
+                proposal: Proposal::Spell { side, view },
+                unseen: None,
+                died_at_directive: None,
+            },
+            Err(cause) => {
+                Outcome { proposal: Proposal::Unseen, unseen: Some(cause), died_at_directive: None }
+            }
+        })
     }
 
     /// `carried(s)` for a using-shadow `s` found on a route (design 253r3 §4,
@@ -1573,6 +1696,10 @@ struct WalkCx<'w, 'u, 'n, 'f> {
     /// U1: after-image directives a name with no anchor (a directive's or alias's
     /// target) could not be walked through in the image: the unit keeps them.
     demote: BTreeSet<DeclId>,
+    /// WP-343: each kept directive whose target, as written, no longer finds its
+    /// nominee in the image: the side and holding namespace it is written toward,
+    /// or why it cannot be ([`Classifier::nominee_respell`]).
+    respell: HashMap<DeclId, Result<(Side, DeclId), Cause>>,
 }
 
 /// U1: per namespace path, whether some opening is placed `S`, some `M`.
