@@ -5612,6 +5612,7 @@ WP-3200, `kiln_ast/src/templates.rs:293`), read with `TemplateTables`
 | `pseudo_dtor_first-position` | location | out | - |  |
 | `template_kw` | written | out | - | the `template` keyword after a qualifier: read by the printer only |
 | `unresolved_found` | entity | out | - | per element of an `UnresolvedLookupExpr`'s declarations, the using-shadow it was found through (Kiln WP-3400, `templates.rs:449`): the element's target is written (`UnresolvedLookupExpr.b`, a shadow written as its target); the shadow is how the name was reached (digest §1 rule 2), as `oper_lookups`' `found` |
+| `dependent_using_owner` | entity | out | - | by expression: the enclosing class whose dependent using-declaration an unqualified implicit member reference found at the definition (Kiln WP-4773, `templates.rs:463`); instantiation looks the name up in that class's specialization. It is how the name is reached, as `unresolved_found`; the name is the expression's, and the instantiation's binding is the fact |
 | `ttp_owner` | entity | in | ref | by parameter: the template whose head declares a concept template parameter, its mangling parent |
 | `member_like_friend` | entity | in | ref | by friend function template: the class specialisation that is its mangling scope |
 | `anon_window_tags` | bookkeeping | out | - | local anonymous tag suppression lists for mangling (Kiln WP-4263). Stage 2 supplies them in the front end. The digest observes mangled names through Kiln's ABI query. |
