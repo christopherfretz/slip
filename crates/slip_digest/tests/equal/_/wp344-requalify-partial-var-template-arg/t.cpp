@@ -12,9 +12,9 @@ template <bool C, class T = void> using enable_if_t = typename enable_if<C, T>::
 template <class T> constexpr bool IsNullable = __is_pointer(T);
 template <class T, class E = void> struct VIP { static bool f(const T &) { return true; } };
 #ifdef B
-template <class T> struct VIP<T, enable_if_t< ::N::IsNullable<T>>> {
+template <class T> struct VIP<T, enable_if_t< ::N::IsNullable<T> >> {
 #else
-template <class T> struct VIP<T, enable_if_t<IsNullable<T>>> {
+template <class T> struct VIP<T, enable_if_t<IsNullable<T> >> {
 #endif
   using U = T;
   static bool f(const T &t) { return t != T(nullptr); }

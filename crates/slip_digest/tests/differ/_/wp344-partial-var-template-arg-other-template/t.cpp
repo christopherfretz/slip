@@ -10,8 +10,8 @@ template <class T> constexpr bool IsNullable = __is_pointer(T);
 template <class T> constexpr bool IsOther = __is_pointer(T);
 template <class T, class E = void> struct VIP {};
 #ifdef B
-template <class T> struct VIP<T, enable_if_t< ::N::IsOther<T>>> { using U = T; };
+template <class T> struct VIP<T, enable_if_t< ::N::IsOther<T> >> { using U = T; };
 #else
-template <class T> struct VIP<T, enable_if_t<IsNullable<T>>> { using U = T; };
+template <class T> struct VIP<T, enable_if_t<IsNullable<T> >> { using U = T; };
 #endif
 }

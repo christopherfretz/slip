@@ -16,5 +16,5 @@ using Q::V;
 using P::V;
 #endif
 template <class T, class E = void> struct VIP {};
-template <class T> struct VIP<T, enable_if_t<V<T>>> { using U = T; };
+template <class T> struct VIP<T, enable_if_t<V<T> >> { using U = T; };
 }
