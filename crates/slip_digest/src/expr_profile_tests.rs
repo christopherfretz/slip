@@ -412,7 +412,9 @@ const OWN: &[&str] = &[
 /// statement tests of WP-034: 31, 192 and 1 of 21 672 expressions; raise
 /// one only with the reason the new ones are left out). `full`: a kind
 /// walked in full (§4.4); `key/local-ref`: a function body's reference to
-/// a local entity, which a key cannot name; `UndeclaredLocal` (was
+/// a local entity Kiln gives no local index (a label, an init-capture, a
+/// synthesised variable; since WP-354 a key names the others by
+/// `Ref::outer`); `UndeclaredLocal` (was
 /// `Pending(Local)` before WP-040): a lambda's closure that no numbering
 /// of its owner finds, a lambda in a signature (16 of 22 565 at the
 /// merge of WP-040); `local/closure-owner`: a lambda whose closure a
@@ -429,6 +431,10 @@ const OWN: &[&str] = &[
 const PAIR_CEILINGS: &[(&str, usize)] = &[
     ("full", 50),
     ("Unaccounted(\"key/local-ref\")", 250),
+    // WP-354: a variable copied by a `template for` expansion, whose copies
+    // share their pattern's Kiln local index (`backref-*-inside`,
+    // `expansion-*`; 259 of 105 553 at WP-354).
+    ("Unaccounted(\"key/local-shared\")", 3),
     ("UndeclaredLocal", 5),
     ("Unsupported(\"local/closure-owner\")", 5),
     ("Unsupported(\"local/lambda-in-type\")", 1),

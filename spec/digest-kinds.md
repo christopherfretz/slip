@@ -2722,6 +2722,7 @@ also the instantiated ones (§11.4).
 | `spec` | flag | in | record VarSpec |  |
 | `eval` | value | demand | - | §11.3: the `resolved` unit `value`; a block-scope variable's in place |
 | `templ` | entity | in | record TemplLink |  |
+| `local_index` | bookkeeping | out | - | the position among the enclosing function's local objects (Kiln WP-4833): a per-owner identity, not a property of the variable |
 
 A variable's stream also holds its language linkage (`ScopeData`,
 `aux-lang`).
@@ -6930,6 +6931,7 @@ transient and off by default.
 | `qual` | location | out | - |  |
 | `body` | location | out | - |  |
 | `specs_end` | location | out | - |  |
+| `locus` | location | out | - | the point of declaration (`[basic.scope.pdecl]`, Kiln WP-3930); where the declaration was written, not what it declares |
 | `end` | location | out | - | which token ends the declaration text |
 | `order_exempt` | location | out | - | whether the declaration was parsed inside a declaration-order exempt region: a class body, an enum-base or a trailing requires-clause (Kiln WP-4760); a fact about where it was written, not what it declares. Kiln reads it only in `DeclOrder`; a use it changes is digested as the use's binding: `differ/_/order-exempt-hidden-friend` differs in `g(S)`, `equal/_/order-exempt-friend-first` is equal (WP-349) |
 

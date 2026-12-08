@@ -1230,11 +1230,12 @@ mod tests {
     }
 
     // Kiln WP-4773 (272), WP-4788 (273), WP-4760 (274, `DeclExtent::order_exempt`)
-    // and WP-4786 (275, dependent range-for routes, rows and known divergences)
-    // extend snapshots.
+    // WP-4786 (275, dependent range-for routes, rows and known divergences),
+    // WP-4833 (276, `VarData::local_index`) and WP-3930 (277,
+    // `DeclExtent::locus`) extend snapshots.
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-275");
+        let base = test_dir("pch-277");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1253,8 +1254,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &275u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0x3549_dbf0_283b_5d5bu64.to_le_bytes());
+        assert_eq!(&header[..4], &277u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x4bd1_60cd_6cef_8463u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
@@ -1303,7 +1304,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &183u32.to_le_bytes(), "expected current image format 183");
+        assert_eq!(&img.bytes[..4], &185u32.to_le_bytes(), "expected current image format 185");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1317,9 +1318,9 @@ mod tests {
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // The previous Slip pin, WP-348, used image format 182; Kiln WP-4822
-        // made it 183.
-        img.bytes[..4].copy_from_slice(&182u32.to_le_bytes());
+        // The previous Slip pin, WP-352, used image format 183; Kiln WP-4833
+        // made it 184 and WP-3930 185.
+        img.bytes[..4].copy_from_slice(&183u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);

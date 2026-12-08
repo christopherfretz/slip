@@ -70,4 +70,7 @@ rule without `created acme` rejected the right image too, with the same finding)
   the tier with a cause each image alone has, `j7-unheld-post` and `j8-unheld-pre`
   are refused at R5 by one image's counter, and `j9-unit-pre-only` and
   `j10-unit-post-only` at R4 by a unit one image alone has. The images define `kit::Head_base`, which
-  stands in for libstdc++'s `std::_Head_base`, so no fixture parses the library.
+  stands in for libstdc++'s `std::_Head_base`, so these fixtures do not parse the library.
+  `c2-seed-seq` (WP-360, the review of WP-352) does: LLVM's `ExponentialBackoff.cpp` in small, a
+  `std::mt19937` seeded from a `std::seed_seq`, is in the tier since Kiln WP-4824 reads the
+  arguments of libstdc++'s `_If_seed_seq` aliases as written.

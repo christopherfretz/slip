@@ -581,8 +581,8 @@ pub(crate) fn profile_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
 /// A reference to local object `d` while a profile is walked
 /// (`Walk::write_ref`, §4.4): an entity declared inside the profile is
 /// `Ref::local` with the frame's number; a function parameter declared
-/// outside it `Ref::param`; any other local entity the unit's ordinal
-/// (none in a key).
+/// outside it `Ref::param`; any other local entity the unit's ordinal,
+/// or in a key `Ref::outer` by Kiln's local index (`local::key_outer`).
 pub(crate) fn profile_local(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let first = w.ast.first(d);
     let inside = w.unit.expr.profile.as_ref().and_then(|f| f.locals.get(&first).copied());
@@ -595,7 +595,7 @@ pub(crate) fn profile_local(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         return;
     }
     if w.in_key > 0 {
-        s.uv(REF_NONE).indeterminate(Cause::Unaccounted("key/local-ref"));
+        crate::local::key_outer(w, s, d);
         return;
     }
     let k = crate::local::ordinal(w, d);
