@@ -1,0 +1,4 @@
+WRONG IMAGE (design note §2.3, "failure turns into success, a candidate is added, selection
+unchanged"): f(T, int) -> decltype(probe(t), 1) fails before and succeeds after; f(x, 0L) still
+calls f(T, long). clang++-19: both compile, exit 7 both. Must not be verified_by_outcome (the
+attempt key's unit differs).

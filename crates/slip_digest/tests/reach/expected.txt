@@ -1,8 +1,8 @@
 # Blessed reach audit summary over all pair directories (WP-122 item 4).
 # Format: <class> <construct> <count> <example>
 # Re-bless with: SLIP_BLESS=1 cargo test -p slip_digest --test reach
-read_elsewhere sema_resolved_lookup 2498 equal/_/auto-deduced-specialization (A) main.cpp:4:10
+read_elsewhere sema_resolved_lookup 2496 equal/_/auto-deduced-specialization (A) main.cpp:4:10
 read_elsewhere sema_resolved_member 235 equal/_/libcxx-c11-atomic-ops (A) main.cpp:50:23
 read_elsewhere unit_already_indeterminate 159 differ/_/subst-failed-closure-default-arg (A) main.cpp:7:77
 not_part_of_program error_recovery 1 differ/_/operands-one-location-two-entities (B) main.cpp:13:50
-instantiation_copy pattern_copy_same_loc 260 equal/_/friend-head-constraint-requires-fn (A) main.cpp:9:47
+instantiation_copy pattern_copy_same_loc 261 equal/_/friend-head-constraint-requires-fn (A) main.cpp:9:47

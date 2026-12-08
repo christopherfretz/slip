@@ -254,7 +254,11 @@ int main() { return legacy::detail::fixed(); }
 /// WP-4645 review P15: a correct declarator edit can still change ADL in
 /// a retained reopening. The second case puts the call in a template.
 /// Since Kiln WP-4653 the in-place query sees that use site and refuses
-/// the respelling (`HiddenEntity`; `DependentName` in the template). The
+/// the respelling. Since Kiln WP-4780 it also checks the uses in the
+/// selected opening and out-of-line bodies against retained declarations
+/// and `using` directives, and that check refuses both cases first, as
+/// `QualifierUnstable` (`HiddenEntity` in `p15` and `DependentName` in the
+/// template before). The
 /// hand-written image that makes the edit anyway still prints `-1` for
 /// `7`, and `slip verify` still rejects it.
 #[test]
@@ -339,17 +343,13 @@ int main() { std::printf("%d\n", legacy::detail::use()); }
                 // Kiln WP-4653: the in-place query checks the use sites of
                 // the retained reopening. `hash_value(x)` would find
                 // `legacy::hash_value(...)` once the declarator names
-                // `::acme::detail`, so Kiln refuses the respelling: by ADL
-                // in `p15`, and as a dependent unqualified call naming the
-                // selected function in the template.
-                let refusal = if tag == "p15" {
-                    RequalReason::HiddenEntity
-                } else {
-                    RequalReason::DependentName
-                };
+                // `::acme::detail`, so Kiln refused the respelling: by ADL
+                // in `p15` and as a dependent unqualified call in the
+                // template. Since Kiln WP-4780 the check of the selected
+                // opening's own uses refuses both first.
                 assert_eq!(
                     respell_out_of_line_in_place(&session, terminal, &[selected.decl], root),
-                    Err(refusal),
+                    Err(RequalReason::QualifierUnstable),
                     "{tag}"
                 );
             })
@@ -422,14 +422,14 @@ int detail::hash_value(Number a) { return a.n; }
 int main() { return legacy::detail::use(legacy::detail::Number{7}) == 7 ? 0 : 1; }
 "#;
 
-fn wp317_assert_dependent_declarator_kept(tag: &str, source: &str, reason: StayReason) {
+fn wp317_assert_dependent_declarator_kept(tag: &str, source: &str, reasons: &[StayReason]) {
     let done = converge(
         tag,
         &[("m.cpp", source), ("dep/lookup.h", WP317_GUARDED_DEPENDENCY)],
         &one("m.cpp"),
         "stay legacy::detail::use\nstay legacy::hash_value\n",
     );
-    assert_eq!(done.reasons("legacy::detail::hash_value(legacy::detail::Number)"), [reason]);
+    assert_eq!(done.reasons("legacy::detail::hash_value(legacy::detail::Number)"), reasons);
     let e = engine(&done);
     assert!(!e.accepted && !e.edited, "{}", done.summary());
     assert_eq!(e.refusals, ["no_edit +0..0"]);
@@ -449,7 +449,8 @@ fn wp317_p15_guarded_dependent_reopening_keeps_definition_time_overload() {
     wp317_assert_dependent_declarator_kept(
         "wp317_p15_guarded_dependent",
         &source,
-        StayReason::S6Pin,
+        // WP-346: the staying dependency class `Number` brings it too (kind 7 `h_op`).
+        &[StayReason::S4Adl, StayReason::S6Pin],
     );
 }
 
@@ -458,7 +459,7 @@ fn wp317_guarded_declarator_with_only_a_dependent_adl_use_stays() {
     wp317_assert_dependent_declarator_kept(
         "wp317_guarded_adl_only",
         WP317_RETAINED_ADL,
-        StayReason::S6Pin,
+        &[StayReason::S4Adl, StayReason::S6Pin],
     );
 }
 
@@ -469,7 +470,7 @@ fn wp317_instantiation_adl_keeps_the_later_declarator() {
     wp317_assert_dependent_declarator_kept(
         "wp317_instantiation_adl",
         WP317_ADL_AT_INSTANTIATION,
-        StayReason::S4Adl,
+        &[StayReason::S4Adl],
     );
 }
 
@@ -500,9 +501,9 @@ fn wp317_assert_wrapped_declarator_refused(tag: &str, source: &str, stay: &str) 
 #[test]
 fn wp317_wrapped_root_refuses_in_place_declarator() {
     let source = r#"#include "dep/lookup.h"
-namespace legacy { namespace detail { int hash_value(Number); } inline int keep() { return 0; } }
-int detail::hash_value(Number a) { return a.n + legacy::keep(); }
-int main() { return legacy::detail::hash_value(legacy::detail::Number{0}); }
+namespace legacy { namespace detail { int hash_value(int); } inline int keep() { return 0; } }
+int detail::hash_value(int a) { return a + legacy::keep(); }
+int main() { return legacy::detail::hash_value(0); }
 "#;
     wp317_assert_wrapped_declarator_refused(
         "wp317_wrapped_root_declarator",
@@ -514,10 +515,10 @@ int main() { return legacy::detail::hash_value(legacy::detail::Number{0}); }
 #[test]
 fn wp317_wrapped_owner_reopening_refuses_in_place_declarator() {
     let source = r#"#include "dep/lookup.h"
-namespace legacy::detail { int hash_value(Number); }
+namespace legacy::detail { int hash_value(int); }
 namespace legacy { namespace detail { inline int keep() { return 0; } } inline int other() { return 0; } }
-int detail::hash_value(Number a) { return a.n + legacy::detail::keep(); }
-int main() { return legacy::detail::hash_value(legacy::detail::Number{0}) + legacy::other(); }
+int detail::hash_value(int a) { return a + legacy::detail::keep(); }
+int main() { return legacy::detail::hash_value(0) + legacy::other(); }
 "#;
     wp317_assert_wrapped_declarator_refused(
         "wp317_wrapped_owner_opening_declarator",

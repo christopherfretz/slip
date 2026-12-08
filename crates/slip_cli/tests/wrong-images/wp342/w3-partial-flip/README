@@ -1,0 +1,3 @@
+WRONG IMAGE. The detection idiom has_probe<S> selects the primary before and the void_t partial
+after the move (probe now found in acme); if constexpr consumes the value.
+clang++-19 -std=c++17: both compile; exit code 5 before, 100 after. Must not be verified_by_outcome.

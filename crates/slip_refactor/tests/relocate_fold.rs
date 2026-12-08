@@ -1521,7 +1521,11 @@ fn fold_wp304_friend_declaration_with_an_external_definition_has_only_an_s7_link
     let mut opts = fx.opts();
     opts.policy = Policy::parse("stay legacy::C\n").unwrap();
     let out = fx.fold_with(&mut opts).unwrap();
-    assert_eq!(out.stay_set.get(&friend), Some([StayReason::S7Primary].as_slice()));
+    // WP-346: the staying `C` also brings `f(C)` (kind 7 `h_op`).
+    assert_eq!(
+        out.stay_set.get(&friend),
+        Some([StayReason::S4Adl, StayReason::S7Primary].as_slice())
+    );
     assert_eq!(out.physical_friend_links, 0);
 }
 
@@ -2577,7 +2581,9 @@ fn fold_policy_wildcard_and_normalised_signature_cxx() {
     let k_mine = fx.key_named("legacy::Mine");
     assert_eq!(out.stay_set.get(&k_hash), Some(&[StayReason::S3Policy][..]));
     assert_eq!(out.stay_set.get(&k_old), Some(&[StayReason::S3Policy][..]));
-    assert!(!out.stay_set.contains(&k_mine));
+    // WP-346: the staying `hash_value(const Mine &)` is found by ADL only in `Mine`'s
+    // namespace, so `Mine` stays with it (kind 7 `h_op`).
+    assert_eq!(out.stay_set.get(&k_mine), Some(&[StayReason::S4Adl][..]));
 }
 
 // ---------------------------------------------------------------------------
@@ -5983,7 +5989,18 @@ fn fold_wp224_operator_less_spec_on_paren_arg_not_in_shl_set() {
     assert_eq!(out_shl.bindings.len(), 1);
     assert_eq!(out_shl.bindings[0].form, PolicyTargetForm::Name);
     assert_eq!(out_shl.bindings[0].units, vec![k_shl], "operator<< must bind ONLY shift");
-    assert_eq!(out_shl.stay_set.entries.len(), 1, "{:?}", out_shl.stay_set.entries);
+    // The staying shift operator keeps `Stream`, which brings it by ADL (WP-346), and no
+    // `operator<` unit.
+    let k_stream = all_entries
+        .iter()
+        .find(|(_, n)| n.as_str() == "legacy::Stream")
+        .map(|(&k, _)| k)
+        .expect("Stream");
+    let stays: Vec<(Digest, Vec<StayReason>)> =
+        out_shl.stay_set.entries.iter().map(|e| (e.key, e.reasons.clone())).collect();
+    let mut want = vec![(k_shl, vec![StayReason::S3Policy]), (k_stream, vec![StayReason::S4Adl])];
+    want.sort_by_key(|(k, _)| *k);
+    assert_eq!(stays, want, "{:?}", out_shl.stay_set.entries);
 
     // `stay legacy::operator<` binds the primary template + all 3 explicit specialisations (4 units).
     let mut opts_lt = fx.opts();

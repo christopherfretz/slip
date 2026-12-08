@@ -1,0 +1,2 @@
+WRONG IMAGE: w4 with f(x, 0): the SFINAE candidate begins to succeed and wins, so the callee
+changes. clang++-19: both compile; exit code 7 before, 6 after. Must not be verified_by_outcome.
