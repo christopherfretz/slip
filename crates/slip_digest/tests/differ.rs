@@ -46,13 +46,14 @@ fn wp314_relocated_failed_substitution_retains_the_same_deduction_attempt() {
     pairs::judge_differ(&expect, true, &before, &after).unwrap();
 }
 
-/// The fixtures of the two rows WP-349 decides `out` (digest-kinds
-/// `TemplateTables::dependent_using_owner`, Kiln WP-4773; `DeclExtent`
-/// `order_exempt`, Kiln WP-4760) differ in the field itself, so their
-/// expected digests are evidence about the row. `dependent-using-owner-*`:
-/// `fn()`'s owner is `O` on side A and `Mid` on side B; the `moved` pair's
-/// binding differs and is seen in the instantiation's definition, the
-/// `same-binding` pair's does not and its `N::f` units are equal.
+/// The fixtures of two rows WP-349 decided `out` (digest-kinds
+/// `TemplateTables::dependent_using_owner`, Kiln WP-4773, `in` since
+/// WP-353; `DeclExtent` `order_exempt`, Kiln WP-4760) differ in the field
+/// itself, so their expected digests are evidence about the row.
+/// `dependent-using-owner-*`: `fn()`'s owner is `O` on side A and `Mid` on
+/// side B; the `moved` pair's binding differs in the instantiation's
+/// definition, the `same-binding` pair's does not, and both differ in the
+/// pattern `N::f` by the owner.
 /// `order-exempt-*`: the flags of `h`'s declarations in source order; the
 /// first declaration of `h(S)` (`hidden-friend`) or `h` (`friend-first`) is
 /// exempt on side A only. `hidden-friend` resolves `::h(s)` differently and
@@ -96,4 +97,110 @@ fn wp349_out_row_fixtures_exercise_the_field() {
     assert_eq!(read("differ", "order-exempt-hidden-friend", B).1, [false, false, true]);
     assert_eq!(read("equal", "order-exempt-friend-first", A).1, [true, false]);
     assert_eq!(read("equal", "order-exempt-friend-first", B).1, [false, true]);
+}
+
+/// The owners of the `dependent_using_owner` fixtures of WP-353, by
+/// side: the member order moves the owner where the name is in no
+/// complete-class context (`differ/...`), and does not where it is in one
+/// (`equal/...`). The field itself differs or is equal, so each expected
+/// digest is evidence about the row.
+#[test]
+fn wp353_owner_fixtures_exercise_the_field() {
+    use common::Side::{A, B};
+    use slip_kiln::kiln::ast::names::DeclNameView;
+    let owners = |slug: &str, side| {
+        let dir = common::manifest().join(format!("tests/{slug}"));
+        common::parse_side(&dir, side, |p| {
+            let ast = p.ast;
+            let mut v: Vec<String> = ast
+                .templates
+                .dependent_using_owner
+                .iter()
+                .map(|(_, &o)| match ast.names.view(ast.decls.get(o).name()) {
+                    DeclNameView::Identifier(s) => ast.symbols().as_str(s).to_owned(),
+                    _ => String::new(),
+                })
+                .collect();
+            v.sort();
+            v.dedup();
+            v
+        })
+        .unwrap()
+    };
+    for slug in [
+        "differ/TemplateTables/dependent_using_owner",
+        "differ/_/dependent-using-owner-member-order-inst",
+        "differ/_/dependent-using-owner-nested-class",
+        "differ/_/dependent-using-owner-member-template-default",
+        "differ/_/dependent-using-owner-variable-template",
+        "differ/_/dependent-using-owner-function-template",
+    ] {
+        assert_eq!(owners(slug, A), ["Mid"], "{slug} side A");
+        assert_eq!(owners(slug, B), ["O"], "{slug} side B");
+    }
+    for slug in [
+        "equal/_/dependent-using-owner-complete-class-body",
+        "equal/_/dependent-using-owner-complete-class-dmi",
+        "equal/_/dependent-using-owner-complete-class-default-arg",
+    ] {
+        assert_eq!(owners(slug, A), ["Mid"], "{slug} side A");
+        assert_eq!(owners(slug, B), ["Mid"], "{slug} side B");
+    }
+}
+
+/// Kiln's values for the `dependent_using_owner` fixtures of WP-353 agree
+/// with clang 19's: each fixture's source, with a `static_assert` of the
+/// value clang 19 gives on that side appended, parses without errors, and
+/// with the other side's value it does not (so the assertion is evaluated).
+#[test]
+fn wp353_owner_fixture_values_agree_with_clang() {
+    use common::Side::{A, B};
+    // (fixture, expression, clang 19 on side A, on side B)
+    let cases = [
+        ("differ/TemplateTables/dependent_using_owner", "O<BaseFn>::Mid<MidFn>::N<OtherFn>::v", 7, 6),
+        ("differ/_/dependent-using-owner-nested-class", "O<BaseFn>::Mid<MidFn>::N::v", 7, 6),
+        (
+            "differ/_/dependent-using-owner-member-template-default",
+            "O<BaseFn>::Mid<MidFn>::N<OtherFn>::I<int>::v",
+            7,
+            6,
+        ),
+        ("differ/_/dependent-using-owner-variable-template", "O<BaseFn>::Mid<MidFn>::N<OtherFn>::v<char>", 7, 6),
+        ("differ/_/dependent-using-owner-function-template", "g<BaseFn, MidFn>()", 7, 6),
+        ("differ/_/dependent-using-owner-same-binding", "O<BaseFn>::Mid<BaseFn>::N<OtherFn>::f()", 6, 6),
+        ("differ/_/dependent-using-owner-moved", "O<BaseFn>::Mid<MidFn>::N<OtherFn>::f()", 6, 7),
+        ("equal/_/dependent-using-owner-complete-class-body", "O<BaseFn>::Mid<MidFn>::N<OtherFn>::f()", 7, 7),
+        ("equal/_/dependent-using-owner-complete-class-dmi", "O<BaseFn>::Mid<MidFn>::N<OtherFn>{}.m", 7, 7),
+        (
+            "equal/_/dependent-using-owner-complete-class-default-arg",
+            "O<BaseFn>::Mid<MidFn>::N<OtherFn>::f()",
+            7,
+            7,
+        ),
+    ];
+    let errors = |slug: &str, side, expr: &str, value: i32| {
+        let path = common::manifest().join(format!("tests/{slug}/t.cpp"));
+        let src = std::fs::read_to_string(&path).unwrap();
+        let src = format!("{src}static_assert({expr} == {value});\n");
+        let files = [("t.cpp", src.as_str()), ("side.h", "")];
+        let snippet =
+            slip_kiln::snippet::Snippet { files: &files, main: "t.cpp", include: &[""], std: "c++20" };
+        let defines: &[&str] = if side == B { &["B=1"] } else { &[] };
+        let extra = slip_kiln::snippet::Extra { defines, ..Default::default() };
+        slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| (p.errors, p.diagnostics.clone()))
+            .unwrap()
+    };
+    for (slug, expr, a, b) in cases {
+        for (side, value, other) in [(A, a, b), (B, b, a)] {
+            let (n, d) = errors(slug, side, expr, value);
+            assert_eq!(n, 0, "{slug} side {side:?}: Kiln disagrees with clang 19 ({value}):\n{d}");
+            if other != value {
+                assert_ne!(errors(slug, side, expr, other).0, 0, "{slug} side {side:?}: {other} accepted");
+            }
+        }
+        if a == b {
+            // The negative control for a pair whose sides agree.
+            assert_ne!(errors(slug, A, expr, a + 1).0, 0, "{slug}: {} accepted", a + 1);
+        }
+    }
 }

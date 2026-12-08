@@ -86,6 +86,11 @@ pub(crate) enum Fact {
     /// encoded list of one distinct differing redeclaration, sorted and
     /// deduplicated.
     Redecl(Vec<Vec<u8>>),
+    /// The class whose dependent using-declaration an unqualified
+    /// implicit member reference found where it was written
+    /// (`TemplateTables` `dependent_using_owner`, Kiln WP-4773), which
+    /// Kiln's profile does not hold (WP-353).
+    Owner(DeclId),
 }
 
 /// The kind tags of a list entry (§4.4 "Spellings").
@@ -97,6 +102,7 @@ pub(crate) const FACT_PROFILE: u64 = 5;
 pub(crate) const FACT_ROUND: u64 = 6;
 pub(crate) const FACT_REDECL: u64 = 7;
 pub(crate) const FACT_CONVERSION: u64 = 8;
+pub(crate) const FACT_OWNER: u64 = 9;
 
 impl Fact {
     /// Whether the fact makes a list due: a non-empty set, or an alias
@@ -105,7 +111,11 @@ impl Fact {
         match self {
             Fact::Found(_, ds, _) | Fact::Oper(_, ds, _) => !ds.is_empty(),
             Fact::Chosen(ds) => ds.iter().any(Option::is_some),
-            Fact::Alias(_) | Fact::Profile(_) | Fact::Round(_, _) | Fact::Conversion(_, _) => true,
+            Fact::Alias(_)
+            | Fact::Profile(_)
+            | Fact::Round(_, _)
+            | Fact::Conversion(_, _)
+            | Fact::Owner(_) => true,
             Fact::Redecl(bs) => !bs.is_empty(),
         }
     }
@@ -383,6 +393,10 @@ fn encode_facts(
                         s.uv(FACT_ALIAS);
                         w.write_ref(s, d);
                     }
+                    Fact::Owner(d) => {
+                        s.uv(FACT_OWNER);
+                        w.write_ref(s, d);
+                    }
                     Fact::Profile(bytes) => {
                         s.uv(FACT_PROFILE).bytes(&bytes);
                     }
@@ -525,8 +539,9 @@ fn record_pending_undue_list(w: &mut Walk<'_>, facts: &[Fact]) {
             | Fact::Profile(_)
             | Fact::Round(_, _)
             | Fact::Conversion(_, _)
-            | Fact::Redecl(_) => {
-                unreachable!("due == false excludes Alias, Profile, Round, Conversion and Redecl")
+            | Fact::Redecl(_)
+            | Fact::Owner(_) => {
+                unreachable!("due == false excludes Alias, Profile, Round, Conversion, Redecl and Owner")
             }
         }
     }
@@ -563,7 +578,8 @@ fn write_relaxed_undue_list(w: &mut Walk<'_>, s: &Stream, facts: &[Fact]) {
             | Fact::Profile(_)
             | Fact::Round(_, _)
             | Fact::Conversion(_, _)
-            | Fact::Redecl(_) => false,
+            | Fact::Redecl(_)
+            | Fact::Owner(_) => false,
         };
         any_site |= hit;
         is_site.push(hit);
@@ -603,8 +619,9 @@ fn write_relaxed_undue_list(w: &mut Walk<'_>, s: &Stream, facts: &[Fact]) {
             | Fact::Profile(_)
             | Fact::Round(_, _)
             | Fact::Conversion(_, _)
-            | Fact::Redecl(_) => {
-                unreachable!("due == false excludes Alias, Profile, Round, Conversion and Redecl")
+            | Fact::Redecl(_)
+            | Fact::Owner(_) => {
+                unreachable!("due == false excludes Alias, Profile, Round, Conversion, Redecl and Owner")
             }
         }
     }
@@ -2304,6 +2321,13 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
             kids.extend(ast.templates.expr_targs.get(e).copied().map(I::A));
         }
         K::CXXDependentScopeMemberExpr => {
+            // The class whose dependent using-declaration the name found
+            // (`dependent_using_owner`, `expr_profile`'s mark): member
+            // order can decide it, and the profile does not hold it.
+            if let Some(&o) = ast.templates.dependent_using_owner.get(e) {
+                record(e);
+                push(w, Fact::Owner(o));
+            }
             kids.extend(ast.templates.expr_nns.get(e).copied().map(I::N));
             kids.extend(ast.templates.expr_targs.get(e).copied().map(I::A));
             opt(kids, id(n.a()));
