@@ -1,0 +1,5 @@
+# probe: different templates, different partial specialisations
+removed N::VIP<type-parameter-0-0, typename enable_if<S<int>::v<T>, void>::type>
+removed N::VIP<type-parameter-0-0, typename enable_if<S<int>::v<T>, void>::type>::U
+added N::VIP<type-parameter-0-0, typename enable_if<S<long>::v<T>, void>::type>
+added N::VIP<type-parameter-0-0, typename enable_if<S<long>::v<T>, void>::type>::U

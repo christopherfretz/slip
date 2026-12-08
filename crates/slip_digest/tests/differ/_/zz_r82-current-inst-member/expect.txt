@@ -1,0 +1,6 @@
+# probe: different templates, different partial specialisations
+changed N::O
+removed N::O::I<type-parameter-1-0, typename enable_if<v<T>, void>::type>
+removed N::O::I<type-parameter-1-0, typename enable_if<v<T>, void>::type>::U
+added N::O::I<type-parameter-1-0, typename enable_if<w<T>, void>::type>
+added N::O::I<type-parameter-1-0, typename enable_if<w<T>, void>::type>::U
