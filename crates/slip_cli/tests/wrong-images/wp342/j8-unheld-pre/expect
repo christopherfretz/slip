@@ -1,0 +1,6 @@
+states mismatch
+tier 0
+refused r5
+finding derived_indeterminate bindings in default argument 3 of kit::Head_base for <0, legacy::X>
+finding derived_indeterminate bindings in default argument 3 of kit::Head_base for <1, long>
+finding indeterminate other::CB::a

@@ -1,0 +1,5 @@
+REFUSED AT R5, post-image. c1-control, with an instantiation no unit holds in the post only (the
+lambda in other::CB<Y>'s array bound): digest.instantiated.unheld is 1 in the post and 0 in the
+pre, so R5 refuses the tier (verify.outcome.refused.r5). With the pre's counters read for the post,
+R5 would pass and R1 refuse instead. j8-unheld-pre is the mirror.
+clang++-19 -std=c++17: both images compile; exit code 7 both.

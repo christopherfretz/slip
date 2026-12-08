@@ -1,0 +1,7 @@
+states indeterminate_only mismatch
+findings 3
+finding derived_indeterminate <substitution unkeyed default_arg>
+finding derived_indeterminate bindings in default argument 3 of kit::H for <0, legacy::X>
+finding derived_indeterminate bindings in default argument 3 of kit::H for <1, legacy::X>
+tier 0
+refused r4

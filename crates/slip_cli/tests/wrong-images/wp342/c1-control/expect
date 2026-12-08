@@ -1,0 +1,7 @@
+states indeterminate_only mismatch verified_by_outcome
+findings 2
+finding derived_indeterminate bindings in default argument 3 of kit::Head_base for <0, legacy::X>
+finding derived_indeterminate bindings in default argument 3 of kit::Head_base for <1, long>
+tier 1
+waived substitution/unaccounted default_arg 2
+template 2 kit::Head_base
