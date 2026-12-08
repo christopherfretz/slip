@@ -1,6 +1,6 @@
-# WP-353 known limit: equal today, and wrong. Kiln request: record the
+# WP-353 known limit: equal, and wrong. Kiln WP-4869 records the
 # definition-time found set of an implicit dependent member reference and
-# instantiate from it. clang 19 gives 8 on side A and 7 on side B; Kiln
-# gives 8 on both. This pair must flip when Kiln lands the record: it then
-# moves to `differ/_/` with this expect.txt:
+# instantiates from it (clang 19 and Kiln: 8 on side A, 7 on side B), but
+# the digest does not read it (`dependent_member_found` is out). When it
+# does, this pair moves to `differ/_/` with this expect.txt:
 #   changed O::Mid::N::v
