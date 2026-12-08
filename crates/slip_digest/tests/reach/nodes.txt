@@ -1815,6 +1815,8 @@ read_elsewhere sema_resolved_lookup equal/_/backref-locals-renamed (A) main.cpp:
 read_elsewhere sema_resolved_lookup equal/_/backref-locals-renamed (B) main.cpp:6:58 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/dependent-member-found-alias-using (A) main.cpp:21:30 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/dependent-member-found-alias-using (B) main.cpp:21:30 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/dependent-member-found-using-order (A) main.cpp:23:30 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/dependent-member-found-using-order (B) main.cpp:23:30 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/expr-found-through-using (A) main.cpp:8:13 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/expr-key-independence (A) main.cpp:11:37 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/expr-key-independence (A) main.cpp:12:37 UnresolvedLookupExpr
