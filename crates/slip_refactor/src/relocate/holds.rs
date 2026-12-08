@@ -12,11 +12,10 @@ use std::collections::{BTreeMap, HashMap};
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::assoc::{AssocSet, add_type_associated, std_meta};
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, TemplLinkKind};
-use slip_kiln::kiln::ast::ids::{DeclId, QualType};
+use slip_kiln::kiln::ast::assoc::associated_entities_with_bringers;
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, ParamData, TemplLinkKind};
+use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::names::OverloadedOperator;
-use slip_kiln::kiln::ast::types::TypeView;
 use slip_kiln::kiln::ast::written_refs::{
     AdlSet, REF_BUILTIN, REF_GROUP, RefLookup, RefQualifier, RefRole, Route as KilnRoute,
     RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, WrittenRef, WrittenRefId, WrittenRefs,
@@ -346,15 +345,25 @@ fn collect_from_refs(
 /// kind 7 `adl_ns` row at its first declaration (class `h_op`): the function
 /// stays on the side of at least one of them (WP-346).
 ///
-/// A parameter of dependent type associates nothing in Kiln's answer. When the
-/// parameter is a template-id of a class template of the function's own
-/// namespace (`operator==(const ErrorOr<T> &, E)`), every specialisation it
-/// names is a class of that namespace, so that class template is the row's
-/// bringer, read from the written template name as the signatures fact reads
-/// `W` in `W<T>` (`09` §4 S4). Any other dependent parameter (`T`, `typename
-/// T::type`, a template-id's arguments) brings no row: what every
-/// specialisation would associate is not a Kiln record (the known limit of
-/// WP-346). An allocation or deallocation function is never found by
+/// Kiln's answer covers a dependent parameter type with what every
+/// specialisation associates: the class template of a template-id such as
+/// `const ErrorOr<T> &`, and the class templates among its own arguments, with
+/// inline-namespace transparency (Kiln WP-4808). It gives nothing for a bare
+/// template parameter, a dependent member of an unknown type or a pack
+/// expansion, so a function whose only tie to its namespace is such a
+/// parameter gets no row (the known limit of WP-346).
+/// Only the namespaces and their bringers are read, never the associated
+/// classes, which Kiln gets wrong for a member type of the current
+/// instantiation (Kiln WP-4862).
+///
+/// The bringers come only from the parameters every call passes
+/// ([dcl.fct.default]): a call can omit a parameter with a default argument,
+/// and pass no element of a parameter pack, and then associates nothing
+/// through it (WP-356). Kiln's minimum argument count says which parameters
+/// those are. When none of them brings the function's namespace, a call finds
+/// the function in it only by passing a defaulted parameter of that
+/// namespace, and every such call passes the first one, whose bringers make
+/// the row. An allocation or deallocation function is never found by
 /// argument-dependent lookup, and a hidden friend is its class's text.
 #[allow(clippy::too_many_arguments, reason = "same unit resolution and facts as lookup holds")]
 fn collect_adl_bringers(
@@ -368,7 +377,6 @@ fn collect_adl_bringers(
     ties: &mut FriendTies,
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
 ) -> Result<(), String> {
-    let meta = || std_meta(ast);
     for d in ast.decls.ids() {
         let node = ast.decls.get(d);
         let fn_decl = match node.kind() {
@@ -403,25 +411,33 @@ fn collect_adl_bringers(
             continue;
         }
         let Some(ns) = ast.innermost_namespace(d) else { continue };
-        let mut set = AssocSet::with_bringers();
-        let mut raw_bringers: Vec<DeclId> = Vec::new();
-        if let Some(f) = ast.decls.function(fn_decl) {
-            for p in ast.lists.iter::<DeclId>(f.params) {
-                if let Some(t) = ast.decls.get(p).ty() {
-                    add_type_associated(ast, t, &mut set, 0, &meta);
-                    if let Some(c) = dependent_class_template(ast, t)
-                        && ast.innermost_namespace(c) == Some(ns)
-                    {
-                        raw_bringers.push(c);
-                    }
-                }
+        let Some(f) = ast.decls.function(fn_decl) else { continue };
+        let Some(min_args) = min_args(ast, d) else {
+            return Err(format!(
+                "lookup_unknown: function {} has no recorded minimum argument count \
+                 (`spec/migrate.md` §2.2, kind 7)",
+                slip_digest::display_name(ast, d),
+            ));
+        };
+        let mut required: Vec<DeclId> = Vec::new();
+        let mut first_defaulted: Vec<DeclId> = Vec::new();
+        let mut counted = 0usize;
+        for p in ast.lists.iter::<DeclId>(f.params) {
+            if ast.decls.param(p).is_some_and(|x| x.flags & ParamData::PACK != 0) {
+                continue;
+            }
+            counted += 1;
+            let Some(t) = ast.decls.get(p).ty() else { continue };
+            let set = associated_entities_with_bringers(ast, t);
+            let Some(i) = set.namespaces.iter().position(|&n| n == ns) else { continue };
+            let Some(brought) = set.bringers_by_namespace().into_iter().nth(i) else { continue };
+            if counted <= min_args {
+                required.extend(brought);
+            } else if first_defaulted.is_empty() {
+                first_defaulted = brought;
             }
         }
-        if let Some(i) = set.namespaces.iter().position(|&n| n == ns)
-            && let Some(known) = set.bringers_by_namespace().into_iter().nth(i)
-        {
-            raw_bringers.extend(known);
-        }
+        let raw_bringers = if required.is_empty() { first_defaulted } else { required };
         if raw_bringers.is_empty() {
             continue;
         }
@@ -457,30 +473,22 @@ fn collect_adl_bringers(
     Ok(())
 }
 
-/// The class template that a dependent parameter type names as written, through
-/// pointers, references and arrays: `ErrorOr` in `const ErrorOr<T> &`. `None` for
-/// any other type, a template template parameter included.
-fn dependent_class_template(ast: &Ast, t: QualType) -> Option<DeclId> {
-    let mut t = t;
-    for _ in 0..16 {
-        if !ast.types.is_dependent(t) {
-            return None;
-        }
-        match ast.types.canonical_view(t) {
-            TypeView::Pointer(p)
-            | TypeView::LValueRef(p)
-            | TypeView::RValueRef(p)
-            | TypeView::IncompleteArray(p)
-            | TypeView::DependentSizedArray { elem: p, .. } => t = p,
-            TypeView::ConstantArray(a) => t = a.elem,
-            TypeView::TemplateSpecialization { name, .. } => {
-                let d = ast.types.template_decl(name)?;
-                return (ast.decls.get(d).kind() == DeclKind::ClassTemplate).then_some(d);
-            }
-            _ => return None,
-        }
+/// The fewest arguments a call of function `d` passes: Kiln's minimum argument
+/// count (`DeclArena::min_args`, [dcl.fct.default]: a parameter with a default
+/// argument, and a parameter pack, can be left out), the smallest over the
+/// declarations of `d`, since a later declaration can add default arguments
+/// ([dcl.fct.default]/4). `None` when Kiln has not recorded it for one of them.
+fn min_args(ast: &Ast, d: DeclId) -> Option<usize> {
+    let mut min: Option<usize> = None;
+    for r in ast.redecls_of(d) {
+        let f = match ast.decls.get(r).kind() {
+            DeclKind::FunctionTemplate => ast.template_info(r).and_then(|ti| ti.pattern)?,
+            _ => r,
+        };
+        let m = ast.decls.min_args(f)?;
+        min = Some(min.map_or(m, |x| x.min(m)));
     }
-    None
+    min
 }
 
 fn finish(
