@@ -1092,7 +1092,8 @@ fn wp344_a_bound_variable_template_is_its_template_whatever_its_qualifier() {
     };
     let qualified = bytes("template<class T> auto f(T t) -> decltype(t + n::v<T>);");
     let global = bytes("template<class T> auto f(T t) -> decltype(t + ::n::v<T>);");
-    let directive = bytes("using namespace n;\ntemplate<class T> auto f(T t) -> decltype(t + v<T>);");
+    let directive =
+        bytes("using namespace n;\ntemplate<class T> auto f(T t) -> decltype(t + v<T>);");
     let declaration = bytes("using n::v;\ntemplate<class T> auto f(T t) -> decltype(t + v<T>);");
     assert_eq!(qualified, global);
     assert_eq!(qualified, directive);
