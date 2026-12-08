@@ -1812,6 +1812,7 @@ template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool 
                     entry,
                     row,
                     &mut out,
+                    &mut BTreeMap::new(),
                 );
                 let err = got.expect_err("an unowned prototype must refuse");
                 let cause = "definition lookup endpoint has no canonical namespace unit";
