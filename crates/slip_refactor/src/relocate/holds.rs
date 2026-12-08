@@ -14,8 +14,9 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::assoc::{AssocSet, add_type_associated, std_meta};
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, TemplLinkKind};
-use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::ids::{DeclId, StmtId};
 use slip_kiln::kiln::ast::names::OverloadedOperator;
+use slip_kiln::kiln::ast::stmt::StmtKind;
 use slip_kiln::kiln::ast::written_refs::{
     AdlSet, REF_BUILTIN, REF_GROUP, RefLookup, RefQualifier, RefRole, Route as KilnRoute,
     RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, WrittenRef, WrittenRefId, WrittenRefs,
@@ -315,7 +316,20 @@ fn collect_from_refs(
         )?;
     }
 
-    // 5. Non-member operators and the classes that bring them (WP-346).
+    // 5. The definition sets of dependent range-for statements (WP-346).
+    collect_range_for_definition(
+        ast,
+        sm,
+        main_file,
+        keys,
+        ns_cache,
+        file_cache,
+        &mut params,
+        ties,
+        &mut ordinary,
+    )?;
+
+    // 6. Non-member operators and the classes that bring them (WP-346).
     collect_operator_bringers(
         ast,
         sm,
@@ -332,6 +346,102 @@ fn collect_from_refs(
         holds: finish(per_file, "lookup_unknown")?,
         ordinary: finish(ordinary, "ordinary_lookup_unknown")?,
     })
+}
+
+/// A dependent range-for in a template keeps the operator functions (`!=`, `==`,
+/// `++`, `*`) that ordinary lookup found at the definition, with no written token
+/// (Kiln `OperLookups` by statement, `spec/ast.md` §8.5; [temp.dep.candidate]).
+/// Its instantiation adds ADL to that set and never looks again, so a candidate
+/// under `--from` stays on the statement's side, like a written call's (kind 35,
+/// class `h_dep`). Kiln records no route with the set. The pair is the route
+/// through the enclosing namespaces, so it holds only when the candidate's
+/// namespace, past inline and unnamed namespaces, encloses the statement. Any
+/// other candidate was found through a using-directive or a using-declaration
+/// elsewhere: refuse it and name the missing route record (WP-346).
+#[allow(clippy::too_many_arguments, reason = "the shared extraction state of one unit")]
+fn collect_range_for_definition(
+    ast: &Ast,
+    sm: &SourceManager,
+    main_file: Option<&[u8]>,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    ties: &mut FriendTies,
+    out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
+) -> Result<(), String> {
+    let lookups = &ast.templates.oper_lookups;
+    if lookups.set_count() == 0 {
+        return Ok(());
+    }
+    for i in 1..=u32::try_from(ast.stmts.len()).unwrap_or(0) {
+        let st = StmtId::new(i);
+        let node = ast.stmts.get(st);
+        if node.kind() != StmtKind::CXXForRangeStmt {
+            continue;
+        }
+        let Some(set) = lookups.set_of_stmt(st) else { continue };
+        let refuses = |cause: &str| {
+            format!("ordinary_lookup_unknown: {:?}: {cause}", sm.line_col(node.loc()))
+        };
+        let mut founds: Vec<DeclId> = Vec::new();
+        for c in lookups.candidates(set) {
+            if is_non_member_function(ast, c.decl)
+                && ns_cache.under_from(ast, c.found)
+                && !founds.contains(&c.found)
+            {
+                founds.push(c.found);
+            }
+        }
+        if founds.is_empty() {
+            continue;
+        }
+        let range = ast.stmts.range_for_data(st).range;
+        // The namespaces enclosing the statement, innermost first.
+        let mut enclosing: Vec<DeclId> = Vec::new();
+        let mut c = ast.semantic_parent(range);
+        while let Some(d) = c {
+            if matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+                enclosing.push(ast.primary_context(d));
+            }
+            c = ast.semantic_parent(d);
+        }
+        let holder = holder_of(ast, keys, params, Some(range));
+        let ResolvedUnit::Ref(holder) =
+            resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, &holder)
+        else {
+            return Err(refuses("range-for definition set has no canonical holder unit"));
+        };
+        let (file, site) = resolve_site(sm, main_file, file_cache, node.loc())
+            .map_err(|_| refuses("range-for definition set has no file location"))?;
+        for f in founds {
+            let mut ns = ast.innermost_namespace(f);
+            while let Some(n) = ns
+                && (ast.is_inline_namespace(n) || ast.is_anonymous_namespace(n))
+            {
+                ns = ast.innermost_namespace(n);
+            }
+            if !ns.is_some_and(|n| enclosing.contains(&n)) {
+                return Err(refuses(&format!(
+                    "range-for definition candidate {} is outside the enclosing namespaces \
+                     and Kiln keeps no route for a range-for's definition set",
+                    slip_digest::display_name(ast, f),
+                )));
+            }
+            let found = resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, f)
+                .map_err(|cause| refuses(&cause))?;
+            if found == holder || (is_constant(holder) && is_constant(found)) {
+                continue;
+            }
+            out.entry(file.clone()).or_default().push(HoldRow {
+                class: HoldClass::HDep,
+                site,
+                holder: Some(holder),
+                routes: vec![HoldRoute { found, kind: ModelRouteKind::OrdNs }],
+            });
+        }
+    }
+    Ok(())
 }
 
 /// A non-member operator function under `--from` is found from client code,

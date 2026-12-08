@@ -15536,6 +15536,69 @@ int unrelated() { return 42; }
     assert_eq!(got.reasons("legacy::operator=="), [StayReason::S4Adl], "{}", got.summary());
 }
 
+/// WP-346: a dependent range-for keeps the `!=` that ordinary lookup found at the
+/// template's definition (`spec/ast.md` §8.5), with no written token. A staying
+/// class whose constructor template iterates a range keeps `operator!=` with it,
+/// and the operator keeps its class (kind 7 `h_op`). Moving the operator alone
+/// changes the constructor's lookup, which verify reports as `changed`.
+#[test]
+fn wp346_range_for_definition_operator_stays_with_its_template() {
+    let src = "namespace legacy { namespace json {
+struct Object { int v; };
+inline bool operator!=(const Object &l, const Object &r) { return l.v != r.v; }
+struct Array {
+    int n = 0;
+    template<class C> explicit Array(const C &c) { for (const auto &x : c) n += x; }
+};
+int unrelated() { return 42; }
+} }
+";
+    let op = "legacy::json::operator!=";
+    let got = run(
+        "wp346_range_for_template_stays",
+        &[("t.cpp", src)],
+        &[("t.cpp", &[])],
+        "stay legacy::json::Array",
+    );
+    assert_eq!(got.reasons(op), [StayReason::S6Pin], "{}", got.summary());
+    assert_eq!(got.reasons("legacy::json::Object"), [StayReason::S4Adl], "{}", got.summary());
+    assert!(!got.stays("legacy::json::unrelated()"), "{}", got.summary());
+    let got = run(
+        "wp346_range_for_operator_stays",
+        &[("t.cpp", src)],
+        &[("t.cpp", &[])],
+        &format!("stay {op}"),
+    );
+    assert_eq!(got.reasons("legacy::json::Array"), [StayReason::S6Pin], "{}", got.summary());
+    let got = run("wp346_range_for_all_movers", &[("t.cpp", src)], &[("t.cpp", &[])], "");
+    for name in [op, "legacy::json::Object", "legacy::json::Array"] {
+        assert!(!got.stays(name), "{name}: {}", got.summary());
+    }
+}
+
+/// WP-346 known limit: Kiln records a range-for's definition set without routes.
+/// A candidate outside the namespaces that enclose the statement was found
+/// through a using-directive (here at file scope), whose side the plan cannot
+/// name, so the unit refuses with the missing record.
+#[test]
+fn wp346_known_limit_range_for_candidate_through_a_directive_refuses() {
+    let src = "namespace legacy { namespace impl {
+struct It { int v; };
+inline bool operator!=(It l, It r) { return l.v != r.v; }
+} int unrelated() { return 42; } }
+using namespace legacy::impl;
+template<class C> int sum(const C &c) { int n = 0; for (const auto &x : c) n += x; return n; }
+";
+    let (_tree, _scratch, e) =
+        fold_error("wp346_range_for_directive", &[("t.cpp", src)], &[("t.cpp", &[])], "");
+    assert!(
+        e.starts_with("extract: ordinary_lookup_unknown: ")
+            && e.contains("range-for definition candidate legacy::impl::operator!=")
+            && e.contains("Kiln keeps no route for a range-for's definition set"),
+        "{e}"
+    );
+}
+
 fn wp319_assert_directive_visibility_refused(done: &Done, source: &str) {
     let lo = source.find("using namespace ").unwrap();
     let e = engine(done);
