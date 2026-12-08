@@ -1101,6 +1101,27 @@ fn built_json(b: &Built) -> Value {
     ])
 }
 
+/// The run's status: `baseline_failed`, `not_migrated` (the migration
+/// changed nothing, so nothing was compared), `same` (the migrated binary
+/// built and ran, and every non-flaky test kept its outcome) or `differ`.
+pub fn run_status(
+    baseline_clean: bool,
+    migrated_anything: bool,
+    c: &Comparison,
+    failures: &[(String, Option<String>)],
+    migrated_ran: bool,
+) -> &'static str {
+    if !baseline_clean {
+        "baseline_failed"
+    } else if !migrated_anything {
+        "not_migrated"
+    } else if c.differ.is_empty() && failures.is_empty() && migrated_ran {
+        "same"
+    } else {
+        "differ"
+    }
+}
+
 /// The one summary line.
 pub fn summary_line(
     c: &Comparison,
@@ -1280,10 +1301,28 @@ pub fn run(
         && base_runs.len() == 2
         && base_runs.iter().all(|r| r.tests.is_some() && !r.timed_out);
 
+    // A migration whose plan was refused (a fold error blocks every unit)
+    // changed nothing: building its empty patch would only rebuild the
+    // baseline, so there is no migrated side to compare.
+    let blocked = mdoc.get("blocked_by_fold").and_then(Value::as_u64).unwrap_or(0);
+    let changed =
+        final_patch.as_deref().is_some_and(|p| fs::metadata(p).is_ok_and(|m| m.len() > 0));
+    let migrated_anything = blocked == 0 && changed;
+    if !migrated_anything {
+        say(
+            &mut main_out,
+            &format!(
+                "migration changed nothing (blocked_by_fold {blocked}, stop_reason {}): \
+                 no migrated side",
+                mdoc.get("stop_reason").and_then(Value::as_str).unwrap_or("?")
+            ),
+        );
+    }
+
     let mut migr_built = Built::default();
     let mut migr_run: Option<TestRun> = None;
     let mut migr_closure_same = None;
-    if baseline_clean {
+    if baseline_clean && migrated_anything {
         let final_patch = final_patch.as_deref().ok_or("the migration kept no work directory")?;
         say(
             &mut main_out,
@@ -1336,14 +1375,11 @@ pub fn run(
         .map(|(f, unit)| (unit.clone().unwrap_or_else(|| f.target.clone()), f.first_error.clone()))
         .collect();
     let migrated_ran = migr_run.as_ref().is_some_and(|r| r.tests.is_some());
-    let line = summary_line(&cmp, &failures, migrated_ran);
-    let status = if !baseline_clean {
-        "baseline_failed"
-    } else if cmp.differ.is_empty() && failures.is_empty() && migrated_ran {
-        "same"
-    } else {
-        "differ"
-    };
+    let mut line = summary_line(&cmp, &failures, migrated_ran);
+    let status = run_status(baseline_clean, migrated_anything, &cmp, &failures, migrated_ran);
+    if status == "not_migrated" {
+        line.push_str("; the migration changed nothing (its plan was refused)");
+    }
     let unit_json = |u: &&MigratedUnit| {
         obj(vec![
             ("main", Value::Str(u.main.clone())),
@@ -1395,6 +1431,9 @@ pub fn run(
                 ),
                 ("status", mdoc.get("status").cloned().unwrap_or(Value::Null)),
                 ("plan_state", mdoc.get("plan_state").cloned().unwrap_or(Value::Null)),
+                ("stop_reason", mdoc.get("stop_reason").cloned().unwrap_or(Value::Null)),
+                ("blocked_by_fold", u64_val(blocked)),
+                ("changed", Value::Bool(changed)),
                 ("wall_ns", mdoc.get("wall_ns").cloned().unwrap_or(Value::Null)),
                 ("peak_rss_max", mdoc.get("peak_rss_max").cloned().unwrap_or(Value::Null)),
                 ("curve_totals", totals(&curve_units)),
@@ -1597,6 +1636,20 @@ mod tests {
             "tests 2, identical 1, differ 1 (c.d pass->fail), build failures 1 \
              (llvm/lib/Support/X.cpp: X.cpp:1:2: error: no), flakes 1 (f.g)"
         );
+    }
+
+    #[test]
+    fn wp364_status_never_same_without_a_migration() {
+        use TestOutcome::Passed;
+        let same =
+            compare(&map(&[("a.b", Passed)]), &map(&[("a.b", Passed)]), &map(&[("a.b", Passed)]));
+        assert_eq!(run_status(true, true, &same, &[], true), "same");
+        // A refused plan leaves the sources pristine: identical tests prove nothing.
+        assert_eq!(run_status(true, false, &same, &[], true), "not_migrated");
+        assert_eq!(run_status(false, true, &same, &[], true), "baseline_failed");
+        assert_eq!(run_status(true, true, &same, &[], false), "differ");
+        let failed = [("u.cpp".to_owned(), None)];
+        assert_eq!(run_status(true, true, &same, &failed, true), "differ");
     }
 
     #[test]
