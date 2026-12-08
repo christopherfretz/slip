@@ -4871,7 +4871,7 @@ pub(crate) mod template_tables {
         ("template_kw", Decision::Out),
         ("unresolved_found", Decision::Out),
         ("dependent_using_owner", Decision::In),
-        ("dependent_member_found", Decision::Out),
+        ("dependent_member_found", Decision::In),
         ("ttp_owner", Decision::In),
         ("member_like_friend", Decision::In),
         ("anon_window_tags", Decision::Out),

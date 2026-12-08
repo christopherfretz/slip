@@ -2,9 +2,8 @@
 # dependent member reference and instantiates from it: {M::fn, P::fn} on
 # side A and {M::fn} on side B (clang 19: 8 against 7). With the
 # instantiation. Equal and wrong before WP-362 (the WP-353 known limit).
-# The pattern `O::Mid::N::v` is equal: the digest does not read the found
-# set (`dependent_member_found` is out).
 exact derived
+changed O::Mid::N::v
 derived-changed O<BaseFn>::Mid<MidFn, PFn>::N<OtherFn>::v::<definition>
 derived-changed O<BaseFn>::Mid<MidFn, PFn>::N<OtherFn>::v::<value>
 derived-changed w::<value>

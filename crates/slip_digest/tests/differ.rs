@@ -240,15 +240,66 @@ fn wp353_owner_fixture_values_agree_with_clang() {
     }
 }
 
-/// WP-353's known limit, closed in Kiln by WP-4869 (WP-362). In
-/// `equal/_/dependent-using-owner-known-limit-two-usings` and
+/// The controls of `dependent_member_found` (WP-362): the reference to `fn`
+/// in `N::v` has one recorded found set on each side, the dependent
+/// `using M::fn;` and a shadow of `MidFn::fn`. In
+/// `differ/_/dependent-member-found-other-using` the shadow is of
+/// `using MidFn::fn;` on side A and of `using QFn::fn;` on side B, and in
+/// `equal/_/dependent-member-found-alias-using` of `using MidFn::fn;` and
+/// `using MidAlias::fn;`: the shadows differ, their target does not, and
+/// the row writes the target, so `N::v` is in neither pair's lines.
+#[test]
+fn wp362_found_set_through_another_using_declaration() {
+    use common::Side::{A, B};
+    use slip_kiln::kiln::ast::decl::DeclKind;
+    for slug in [
+        "differ/_/dependent-member-found-other-using",
+        "equal/_/dependent-member-found-alias-using",
+    ] {
+        for side in [A, B] {
+            let dir = common::manifest().join(format!("tests/{slug}"));
+            let sets = common::parse_side(&dir, side, |p| {
+                let ast = p.ast;
+                ast.templates
+                    .dependent_member_found
+                    .iter()
+                    .map(|(e, _)| {
+                        let mut v: Vec<(DeclKind, String)> = ast
+                            .dependent_member_found(e)
+                            .into_iter()
+                            .map(|d| {
+                                (ast.decls.get(d).kind(), {
+                                    slip_digest::display_name(ast, ast.strip_shadow(d))
+                                })
+                            })
+                            .collect();
+                        v.sort_by(|a, b| a.1.cmp(&b.1));
+                        v
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+            assert_eq!(
+                sets,
+                [vec![
+                    (DeclKind::UnresolvedUsingValue, "Mid::fn".to_owned()),
+                    (DeclKind::UsingShadow, "MidFn::fn(int)".to_owned()),
+                ]],
+                "{slug} side {side:?}"
+            );
+        }
+    }
+}
+
+/// WP-353's known limit, closed by Kiln WP-4869 (WP-362). In
 /// `differ/_/dependent-member-found-*` the owner is `Mid` on both sides, but
 /// a second declaration of `fn` in `Mid` is before `N` on side A and after it
-/// on side B. The name is in no complete-class context, so clang 19 binds the
-/// set found at the definition (8 on side A, 7 on side B). Kiln records that
-/// set (`dependent_member_found`: two declarations on side A, one on side B)
-/// and instantiates from it, so it agrees with clang on each side, and the
-/// pairs with an instantiation differ. Before WP-4869 Kiln looked the name up
+/// on side B; in `differ/TemplateTables/dependent_member_found` the same holds
+/// of `U`'s own `fn(int)` and `w`. The name is in no complete-class context,
+/// so clang 19 binds the set found at the definition (8 on side A, 7 on side
+/// B). Kiln records that set (`dependent_member_found`: two declarations on
+/// side A, one on side B) and instantiates from it, so it agrees with clang
+/// on each side, and the pairs differ. Before WP-4869 Kiln looked the name up
 /// again in the owner's specialization and gave 8 on both sides, and the
 /// pairs digested equal.
 #[test]
@@ -258,7 +309,7 @@ fn wp362_same_owner_member_order_agrees_with_clang() {
     // (fixture, expression, owner, clang 19 on side A, on side B)
     let cases = [
         (
-            "equal/_/dependent-using-owner-known-limit-two-usings",
+            "differ/_/dependent-member-found-two-usings",
             "O<BaseFn>::Mid<MidFn, PFn>::N<OtherFn>::v",
             "Mid",
             8,
@@ -266,6 +317,7 @@ fn wp362_same_owner_member_order_agrees_with_clang() {
         ),
         ("differ/_/dependent-member-found-two-usings-inst", "w", "Mid", 8, 7),
         ("differ/_/dependent-member-found-using-and-member", "w", "Mid", 8, 7),
+        ("differ/TemplateTables/dependent_member_found", "U<BaseM>::w", "U", 8, 7),
     ];
     let errors = |slug: &str, side, expr: &str, value: i32| {
         let path = common::manifest().join(format!("tests/{slug}/t.cpp"));

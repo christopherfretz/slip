@@ -4,9 +4,8 @@
 # 7). With the instantiation: only side A calls, and so instantiates,
 # `Mid<MidFn>::fn(int)`. Equal and wrong before WP-362 (the WP-353 known
 # limit).
-# The pattern `O::Mid::N::v` is equal: the digest does not read the found
-# set (`dependent_member_found` is out).
 exact derived
+changed O::Mid::N::v
 derived-changed O<BaseFn>::Mid<MidFn>::N<OtherFn>::v::<definition>
 derived-changed O<BaseFn>::Mid<MidFn>::N<OtherFn>::v::<value>
 derived-changed w::<value>

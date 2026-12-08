@@ -1,0 +1,5 @@
+# Kiln WP-4869 records the definition-time found set of an implicit
+# dependent member reference and instantiates from it: {M::fn, P::fn} on
+# side A and {M::fn} on side B (clang 19: 8 against 7). Pattern only.
+# Equal and wrong before WP-362 (the WP-353 known limit).
+changed O::Mid::N::v
