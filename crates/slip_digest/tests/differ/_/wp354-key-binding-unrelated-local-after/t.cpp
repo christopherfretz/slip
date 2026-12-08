@@ -1,5 +1,5 @@
 #include "side.h"
-// digest §4.3 "Local objects in a key" (WP-354): an unrelated variable added
+// `spec/landed/digest/WP-354.md` "The form." (WP-354): an unrelated variable added
 // after the decomposition, or inside a lambda before it (a call operator
 // numbers its own locals), leaves the decomposition's Kiln local index as it
 // was: the owner changes and the key that names the binding does not.
