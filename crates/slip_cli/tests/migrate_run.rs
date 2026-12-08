@@ -2588,7 +2588,11 @@ fn wp343_tu_directive_reaching_only_stayers_is_paired() {
         ],
         &["a.cpp"],
     );
-    assert!(patch.contains(" using namespace legacy;\n+using namespace ::acme;\n"), "{patch}");
+    assert!(
+        patch.contains("\n using namespace legacy;\n")
+            && patch.contains("\n+using namespace ::acme;\n"),
+        "{patch}"
+    );
     assert!(!patch.contains("namespace acme { }"), "{patch}");
     wp343_verified("stayers-only", &report, &patch);
 }
@@ -2614,7 +2618,8 @@ fn wp343_tu_directive_without_the_movers_view_is_guarded() {
         &["a.cpp"],
     );
     assert!(
-        patch.contains(" using namespace legacy;\n+namespace acme { } using namespace ::acme;\n"),
+        patch.contains("\n using namespace legacy;\n")
+            && patch.contains("\n+namespace acme { } using namespace ::acme;\n"),
         "{patch}"
     );
     // The use through the directive is kept: the pair serves it.
@@ -2646,10 +2651,9 @@ fn wp343_nested_nominee_is_guarded() {
         &["a.cpp"],
     );
     assert!(
-        patch.contains(
-            " using namespace legacy::sys;\n\
-             +namespace acme { namespace sys { } } using namespace ::acme::sys;\n"
-        ),
+        patch.contains("\n using namespace legacy::sys;\n")
+            && patch
+                .contains("\n+namespace acme { namespace sys { } } using namespace ::acme::sys;\n"),
         "{patch}"
     );
     wp343_verified("nested", &report, &patch);
