@@ -328,6 +328,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         Stance::Refuse { reason, pins }
                     }
                 };
+                let stance = rooted_target_pins(ast, row, &after_image, stance);
                 claims.push(Claim { anchor: row.id, at, stance, x_arm: false });
             }
             RowClass::X => {
@@ -787,6 +788,32 @@ fn paired_route_movers(row: &Row, after_image: &udir::AfterImage) -> Vec<(Digest
         .flatten()
         .cloned()
         .collect()
+}
+
+/// WP-351: the target of a directive whose pair writes it from the global
+/// namespace names no unit (its found declaration is a namespace, its holder the
+/// directive): its claim pins the pair's subjects, the movers U1 keyed for it, so
+/// a `contested` site (a header whose includers write it differently) pins units
+/// the fold knows.
+fn rooted_target_pins(
+    ast: &Ast,
+    row: &Row,
+    after_image: &udir::AfterImage,
+    mut stance: Stance,
+) -> Stance {
+    let r = ast.written_refs.get(row.id);
+    if r.role != RefRole::UsingDirective {
+        return stance;
+    }
+    let Some(udir::UdirEdit::Pair { subjects, rooted: true, .. }) =
+        r.enclosing.and_then(|d| after_image.get(&d)).map(|a| &a.edit)
+    else {
+        return stance;
+    };
+    if let Stance::Replace { pins, .. } | Stance::Refuse { pins, .. } = &mut stance {
+        *pins = Pins { paired_movers: subjects.clone(), ..Pins::default() };
+    }
+    stance
 }
 
 /// §11.9 (1): the holder's unit (unless `rooted`: 195-Ka §4, `mb1`) and the

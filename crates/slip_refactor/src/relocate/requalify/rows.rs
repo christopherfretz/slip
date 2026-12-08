@@ -881,18 +881,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
             })
             .map_err(fail)?
         };
-        // U1 (WP-305): a target the after-image directives leave ambiguous or undeclared
-        // demotes them; WP-343: a kept directive's target that lost its nominee respells.
-        // WP-351: a target the image writes from the global namespace walks through
-        // no directive, so it demotes none (its own directive is checked below).
+        // WP-343: a kept directive's target that lost its nominee respells.
         let applied: Vec<DeclId> = cx.applied.drain(mark_applied..).collect();
-        let rooted = self.rooted_target(anchor, terminal);
-        if anchor.is_none()
-            && rooted.is_none()
-            && !matches!(outcome.proposal, Proposal::Keep | Proposal::Prefix)
-        {
-            cx.demote.extend(applied);
-        }
+        let walked = outcome.proposal;
         let outcome = self.target_respell(anchor, terminal, cx).unwrap_or(outcome);
         // 253r2 §2.6: an unqualified name whose walk died at a written
         // directive's `need` or a `Shift` (its leader's lookup) is a hold gap; its
@@ -908,13 +899,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
             | (_, RowClass::L | RowClass::X | RowClass::O | RowClass::A | RowClass::T) => None,
             (_, RowClass::D | RowClass::N) => classes[last].1,
         };
-        // WP-351: a rooted directive whose target cannot be written from the global
-        // namespace here (no view, or no site to write it at) is kept as written.
-        if let Some(d) = rooted
-            && (site.is_none() || !matches!(outcome.proposal, Proposal::Spell { .. }))
-        {
-            cx.demote.insert(d);
-        }
+        let written = site.is_some() && matches!(outcome.proposal, Proposal::Spell { .. });
+        self.demote_after_walk(anchor, terminal, walked, applied, written, cx);
         let mut through: Vec<DeclId> = cx.through.drain(mark_through..).collect();
         through.sort_unstable();
         through.dedup();
@@ -1460,6 +1446,30 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
         let path = cx.ns_cache.path_with_anon(self.ast, f);
         (path.len() > self.rule.from.len() && path.starts_with(&self.rule.from)).then_some(path)
+    }
+
+    /// U1 (WP-305): a name with no anchor (a directive's or alias's target) whose walk
+    /// (`walked`) the after-image directives it went through (`applied`) leave
+    /// ambiguous or undeclared demotes them. WP-351: a rooted directive's target
+    /// walks through no directive in the image, so it demotes none; the directive
+    /// itself is kept as written when its target is not `written` from the global
+    /// namespace here (no view, or no site to write it at).
+    fn demote_after_walk(
+        &self,
+        anchor: Option<usize>,
+        terminal: WrittenRefId,
+        walked: Proposal,
+        applied: Vec<DeclId>,
+        written: bool,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) {
+        if let Some(d) = self.rooted_target(anchor, terminal) {
+            if !written {
+                cx.demote.insert(d);
+            }
+        } else if anchor.is_none() && !matches!(walked, Proposal::Keep | Proposal::Prefix) {
+            cx.demote.extend(applied);
+        }
     }
 
     /// WP-351: the rooted directive whose target name ends at `terminal` (Kiln's
