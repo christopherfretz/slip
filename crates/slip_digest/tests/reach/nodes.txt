@@ -117,6 +117,14 @@ instantiation_copy pattern_copy_same_loc differ/_/wp218-fr3-new-ctad-wa (A) main
 instantiation_copy pattern_copy_same_loc differ/_/wp218-fr3-new-ctad-wa (B) main.cpp:17:41 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/_/wp218-r78-alias (A) main.cpp:17:61 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/_/wp218-r78-plain (A) main.cpp:12:61 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-fn-template-arg-requalified (A) main.cpp:16:41 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-fn-template-arg-requalified (A) main.cpp:16:46 CXXUnresolvedConstructExpr
+instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-fn-template-arg-requalified (B) main.cpp:14:46 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-fn-template-arg-requalified (B) main.cpp:14:51 CXXUnresolvedConstructExpr
+instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-var-template-arg-other-template (A) main.cpp:15:46 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-var-template-arg-other-template (B) main.cpp:13:52 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-var-template-arg-using-other (A) main.cpp:19:46 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-var-template-arg-using-other (B) main.cpp:19:46 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc equal/_/friend-head-constraint-requires-fn (A) main.cpp:9:47 BinaryOperator
 instantiation_copy pattern_copy_same_loc equal/_/friend-head-constraint-requires-fn (A) main.cpp:9:47 BinaryOperator
 instantiation_copy pattern_copy_same_loc equal/_/friend-head-constraint-requires-fn (B) main.cpp:9:47 BinaryOperator
@@ -219,6 +227,10 @@ instantiation_copy pattern_copy_same_loc equal/_/wp126-sweep-constraint-requires
 instantiation_copy pattern_copy_same_loc equal/_/wp126-sweep-constraint-requires-expr (B) main.cpp:9:37 BinaryOperator
 instantiation_copy pattern_copy_same_loc equal/_/wp218-fr4-new-ctad-after-new (A) main.cpp:14:41 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc equal/_/wp218-fr4-new-ctad-after-new (B) main.cpp:14:41 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc equal/_/wp344-relocated-partial-var-template-arg (A) main.cpp:20:46 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc equal/_/wp344-relocated-partial-var-template-arg (B) main.cpp:18:57 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc equal/_/wp344-requalify-partial-var-template-arg (A) main.cpp:17:46 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc equal/_/wp344-requalify-partial-var-template-arg (B) main.cpp:15:52 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc indeterminate/Reflectee/Annotation (A) meta.h:34:63 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc indeterminate/Reflectee/Annotation (B) meta.h:34:63 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc indeterminate/Reflectee/Annotation.0 (A) meta.h:34:63 UnresolvedLookupExpr
