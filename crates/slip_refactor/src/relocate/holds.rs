@@ -14,7 +14,7 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::assoc::associated_entities_with_bringers;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, ParamData, TemplLinkKind};
-use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::ids::{DeclId, ListId};
 use slip_kiln::kiln::ast::names::OverloadedOperator;
 use slip_kiln::kiln::ast::written_refs::{
     AdlSet, REF_BUILTIN, REF_GROUP, RefLookup, RefQualifier, RefRole, Route as KilnRoute,
@@ -425,45 +425,7 @@ fn collect_adl_bringers(
                 slip_digest::display_name(ast, d),
             ));
         };
-        let mut required: Vec<DeclId> = Vec::new();
-        let mut first_defaulted: Vec<DeclId> = Vec::new();
-        // What every ns-bringing pack brings; `None` until one is seen.
-        let mut packs: Option<Vec<DeclId>> = None;
-        let mut counted = 0usize;
-        for p in ast.lists.iter::<DeclId>(f.params) {
-            let pack = ast.decls.param(p).is_some_and(|x| x.flags & ParamData::PACK != 0);
-            if !pack {
-                counted += 1;
-            }
-            let Some(t) = ast.decls.get(p).ty() else { continue };
-            let set = associated_entities_with_bringers(ast, t);
-            let Some(i) = set.namespaces.iter().position(|&n| n == ns) else { continue };
-            let Some(mut brought) = set.bringers_by_namespace().into_iter().nth(i) else {
-                continue;
-            };
-            if pack {
-                brought.sort_unstable();
-                brought.dedup();
-                packs = Some(match packs {
-                    None => brought,
-                    Some(mut all) => {
-                        all.retain(|b| brought.binary_search(b).is_ok());
-                        all
-                    }
-                });
-            } else if counted <= min_args {
-                required.extend(brought);
-            } else if first_defaulted.is_empty() {
-                first_defaulted = brought;
-            }
-        }
-        let raw_bringers = if !required.is_empty() {
-            required
-        } else if !first_defaulted.is_empty() {
-            first_defaulted
-        } else {
-            packs.unwrap_or_default()
-        };
+        let raw_bringers = row_bringers(ast, f.params, ns, min_args);
         if raw_bringers.is_empty() {
             continue;
         }
@@ -497,6 +459,53 @@ fn collect_adl_bringers(
         });
     }
     Ok(())
+}
+
+/// The bringers of function `d`'s namespace `ns` that make its `h_op` row (see
+/// `collect_adl_bringers`): those of the parameters every call passes, else
+/// those of the first defaulted parameter that brings `ns`, else what every
+/// pack that brings `ns` brings, each read from Kiln's associated entities of
+/// the parameter's type.
+fn row_bringers(ast: &Ast, params: ListId, ns: DeclId, min_args: usize) -> Vec<DeclId> {
+    let mut required: Vec<DeclId> = Vec::new();
+    let mut first_defaulted: Vec<DeclId> = Vec::new();
+    // What every ns-bringing pack brings; `None` until one is seen.
+    let mut packs: Option<Vec<DeclId>> = None;
+    let mut counted = 0usize;
+    for p in ast.lists.iter::<DeclId>(params) {
+        let pack = ast.decls.param(p).is_some_and(|x| x.flags & ParamData::PACK != 0);
+        if !pack {
+            counted += 1;
+        }
+        let Some(t) = ast.decls.get(p).ty() else { continue };
+        let set = associated_entities_with_bringers(ast, t);
+        let Some(i) = set.namespaces.iter().position(|&n| n == ns) else { continue };
+        let Some(mut brought) = set.bringers_by_namespace().into_iter().nth(i) else {
+            continue;
+        };
+        if pack {
+            brought.sort_unstable();
+            brought.dedup();
+            packs = Some(match packs {
+                None => brought,
+                Some(mut all) => {
+                    all.retain(|b| brought.binary_search(b).is_ok());
+                    all
+                }
+            });
+        } else if counted <= min_args {
+            required.extend(brought);
+        } else if first_defaulted.is_empty() {
+            first_defaulted = brought;
+        }
+    }
+    if !required.is_empty() {
+        required
+    } else if !first_defaulted.is_empty() {
+        first_defaulted
+    } else {
+        packs.unwrap_or_default()
+    }
 }
 
 /// The fewest arguments a call of function `d` passes: Kiln's minimum argument
