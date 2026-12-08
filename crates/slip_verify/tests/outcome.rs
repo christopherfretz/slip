@@ -246,6 +246,11 @@ fn s4_step5_r4_refuses_units_that_differ_or_are_on_one_side() {
     let mut c = Case::good();
     c.pre_group.units = None;
     assert_eq!(c.run().map_err(|r| r.rule()), Err("r4"));
+    // On neither side: nothing to compare is not equal units.
+    let mut c = Case::good();
+    c.pre_group = group(&[(3, 30)]);
+    c.post_group = group(&[(3, 30)]);
+    assert_eq!(c.run(), Err(Refused::Units { key: d(1) }));
 }
 
 #[test]

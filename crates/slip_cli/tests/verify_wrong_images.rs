@@ -47,7 +47,14 @@
 //!   rule, or that an entity of an unfit kind has (§9.2);
 //! - `kept name <name>` (WP-220 fix round 2): a key of `agreement.kept`
 //!   named `<name>` (an entity that has it through a rule, §9.4);
-//! - `accept`: a control, whose image is right and must be accepted.
+//! - `accept`: a control, whose image is right and must be accepted;
+//! - `tier <n>` (WP-342): the report counts `n` observers
+//!   `verified_by_outcome` (`spec/verify.md` §4 step 5, §7.1) and lists
+//!   as many; the tier is not acceptance, so a tier observer's image is
+//!   still not accepted;
+//! - `waived <cause> <kind> <keys>` and `template <keys> <name>` (WP-342):
+//!   a tier observer waived `keys` keys of that cause and key kind, or of
+//!   that template.
 //!
 //! A wrong image whose rule asks for a namespace no pre-image has (a
 //! `created` line), or whose only finding is a namespace's, has a control
@@ -198,6 +205,13 @@ struct Run {
     kept: Vec<(u64, u64, u64)>,
     /// The names of the `agreement.kept` entries that have one.
     kept_names: Vec<String>,
+    /// `observers.verified_by_outcome`, and how many observers the
+    /// `verified_by_outcome` member lists (WP-342).
+    tier: (u64, usize),
+    /// The tier observers' waived rows, `(cause, kind, keys)`.
+    waived: Vec<(String, String, u64)>,
+    /// The tier observers' templates, `(keys, name)`.
+    templates: Vec<(u64, String)>,
 }
 
 impl Run {
@@ -349,6 +363,9 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
                         entities,
                         kept,
                         kept_names,
+                        tier: (0, 0),
+                        waived: Vec::new(),
+                        templates: Vec::new(),
                     };
                 }
                 _ => panic!("{rel}: slip declare refuses the rule: {}", out.stderr),
@@ -431,6 +448,7 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
         .iter()
         .filter_map(|k| k.get("name").and_then(Value::as_str).map(str::to_owned))
         .collect();
+    let (tier, waived, templates) = tier_of(&report);
     Run {
         refused,
         declare_error: None,
@@ -442,7 +460,39 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
         entities,
         kept,
         kept_names,
+        tier,
+        waived,
+        templates,
     }
+}
+
+/// What the report says of the tier (WP-342, `spec/verify.md` §7.1):
+/// `observers.verified_by_outcome` and the length of the
+/// `verified_by_outcome` member (absent when empty), every waived row and
+/// every template of its observers.
+#[allow(clippy::type_complexity, reason = "the three parts of `Run` it fills")]
+fn tier_of(report: &Value) -> ((u64, usize), Vec<(String, String, u64)>, Vec<(u64, String)>) {
+    let count = report
+        .get("observers")
+        .and_then(|o| o.get("verified_by_outcome"))
+        .and_then(Value::as_u64)
+        .expect("observers.verified_by_outcome");
+    let listed = report
+        .get("verified_by_outcome")
+        .map_or(&[][..], |v| v.as_array().expect("verified_by_outcome is an array"));
+    let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).expect("a string").to_owned();
+    let n = |v: &Value| v.get("keys").and_then(Value::as_u64).expect("keys");
+    let rows = |e: &'_ Value, k: &str| -> Vec<Value> {
+        e.get(k).and_then(Value::as_array).expect("a tier list").to_vec()
+    };
+    let waived = listed
+        .iter()
+        .flat_map(|e| rows(e, "waived"))
+        .map(|w| (s(&w, "cause"), s(&w, "kind"), n(&w)))
+        .collect();
+    let templates =
+        listed.iter().flat_map(|e| rows(e, "templates")).map(|t| (n(&t), s(&t, "name"))).collect();
+    ((count, listed.len()), waived, templates)
 }
 
 /// The test of the fixture `rel`.
@@ -515,6 +565,25 @@ fn check(rel: &str) {
             } else if let Some(n) = l.strip_prefix("findings ") {
                 let n: usize = n.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
                 assert_eq!(r.findings.len(), n, "{rel}: the finding groups: {r:?}");
+            } else if let Some(n) = l.strip_prefix("tier ") {
+                let n: usize = n.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
+                assert_eq!(r.tier, (n as u64, n), "{rel}: the tier: {r:?}");
+            } else if let Some(w) = l.strip_prefix("waived ") {
+                let w: Vec<&str> = w.split(' ').collect();
+                let [cause, kind, keys] = w[..] else { panic!("{rel}: expect: {l}") };
+                let keys: u64 = keys.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
+                assert!(
+                    r.waived.iter().any(|(c, k, n)| c == cause && k == kind && *n == keys),
+                    "{rel}: no waived `{cause} {kind} {keys}`: {r:?}"
+                );
+            } else if let Some(t) = l.strip_prefix("template ") {
+                let (keys, name) =
+                    t.split_once(' ').unwrap_or_else(|| panic!("{rel}: expect: {l}"));
+                let keys: u64 = keys.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
+                assert!(
+                    r.templates.iter().any(|(n, t)| *n == keys && t == name),
+                    "{rel}: no template `{keys} {name}`: {r:?}"
+                );
             } else if let Some(f) = l.strip_prefix("finding ") {
                 let (kind, name) =
                     f.split_once(' ').unwrap_or_else(|| panic!("{rel}: expect: {l}"));
@@ -924,6 +993,14 @@ wrong_images! {
     wp305_pair_right => "wp305/pair-right";
     wp305_keep_all_moved => "wp305/keep-all-moved";
     wp305_keep_all_moved_right => "wp305/keep-all-moved-right";
+    // WP-342 review: the verified-by-outcome tier on real images. The
+    // control's only findings are waivable substitution units; the wrong
+    // images change meaning through a lookup inside a substitution.
+    wp342_tier_control => "wp342/c1-control";
+    wp342_forced_emission => "wp342/w2-forced-emission";
+    wp342_partial_specialisation_flip => "wp342/w3-partial-flip";
+    wp342_candidate_added => "wp342/w4-candidate-added";
+    wp342_callee_flip => "wp342/w5-callee-flip";
 }
 
 /// WP-238 (FD-1) and WP-241 (Kiln WP-4018, #1079, pin `647e2d61f`):

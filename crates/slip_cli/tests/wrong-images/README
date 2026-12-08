@@ -60,3 +60,9 @@ rule without `created acme` rejected the right image too, with the same finding)
   (g(1) finds `::g(long)`) and `keep-all-moved` (the directive kept over an emptied
   opening) are `changed use()`; `pair-right` and `keep-all-moved-right` are the
   decisions' images and are accepted.
+- wp342: the verified-by-outcome tier (`docs/wp/WP-342.md`, spec/verify.md §4 step 5)
+  on real images, from its review. `c1-control` is the move done right, whose only
+  findings are waivable substitution units: it is `verified_by_outcome` (still a
+  `mismatch`, so not accepted). The four wrong images change meaning through a lookup
+  inside a substitution (a forced emission, a flipped partial specialisation, a
+  candidate that begins to succeed, a callee that changes) and are never in the tier.

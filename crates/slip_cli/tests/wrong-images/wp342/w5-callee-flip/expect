@@ -1,0 +1,5 @@
+states mismatch
+tier 0
+finding changed legacy::g(legacy::X)
+finding derived_changed bindings in deduction of template <class> decltype(probe(t) , 1) legacy::f(type-parameter-0-0, int)<legacy::X>
+finding derived_indeterminate bindings in default argument 3 of std::_Head_base for <0, legacy::X>
