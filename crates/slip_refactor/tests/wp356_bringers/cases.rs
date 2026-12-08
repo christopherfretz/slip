@@ -273,3 +273,34 @@ int unrelated() { return 42; }
     let got = plan("wp356_inline_tmpl", src, "stay legacy::v1::Box");
     assert!(got.stays("legacy::operator=="), "{}", got.summary());
 }
+
+/// Kiln WP-4862: for a member type of the current instantiation (`Inner` in
+/// `Outer<T>`), Kiln's guaranteed associated classes wrongly include `Inner` and
+/// `Outer`; its associated namespaces are right. The extract reads only the
+/// namespaces and the bringers of the function's own namespace, never the
+/// classes. Such a parameter type is written only inside `Outer`, by a member
+/// or a friend: a member is not a non-member function, and a friend defined in
+/// the class is its class's text, so neither makes a row. A non-member function
+/// that names the member as `typename Outer<T>::Inner` stays with `Outer`.
+#[test]
+fn wp356_member_type_of_a_class_template_reads_only_namespaces() {
+    let src = "namespace legacy {
+template<class T> struct Outer {
+    struct Inner { T v; };
+    friend bool operator==(const Inner &l, const Inner &r) { return l.v == r.v; }
+    static bool same(const Inner &l, const Outer &r) { return true; }
+};
+template<class T> bool probe(const typename Outer<T>::Inner &i, int r) { return i.v == r; }
+int unrelated() { return 42; }
+}
+";
+    let got = plan("wp356_cur_inst", src, "stay legacy::Outer");
+    assert!(got.stays("legacy::probe"), "{}", got.summary());
+    assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
+    let got = plan("wp356_cur_inst_probe", src, "stay legacy::probe");
+    assert!(got.stays("legacy::Outer"), "{}", got.summary());
+    let got = plan("wp356_cur_inst_movers", src, "");
+    for name in ["legacy::Outer", "legacy::probe"] {
+        assert!(!got.stays(name), "{name}: {}", got.summary());
+    }
+}

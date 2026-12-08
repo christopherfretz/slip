@@ -352,6 +352,9 @@ fn collect_from_refs(
 /// template parameter, a dependent member of an unknown type or a pack
 /// expansion, so a function whose only tie to its namespace is such a
 /// parameter gets no row (the known limit of WP-346).
+/// Only the namespaces and their bringers are read, never the associated
+/// classes, which Kiln gets wrong for a member type of the current
+/// instantiation (Kiln WP-4862).
 ///
 /// The bringers come only from the parameters every call passes
 /// ([dcl.fct.default]): a call can omit a parameter with a default argument,
