@@ -195,16 +195,28 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     // again with that pair not written (`unpaired`): pinning the pair's subjects
     // cannot cure it, since a pair stands while its nominee has a movers' part.
     let mut unpaired: HashSet<DeclId> = HashSet::new();
-    let (classifier, rows, dtor_conflicts, after_image, udir_counters, mut claims, notes) = loop {
-        let (classifier, RowsOut { rows, dtor_conflicts, .. }, after_image, udir_counters) =
-            udir::classify(
-                unit,
-                rule,
-                basis,
-                &mut world,
-                (&mut file_cache, &mut ns_cache),
-                &unpaired,
-            )?;
+    let (
+        classifier,
+        rows,
+        dtor_conflicts,
+        (after_image, withheld),
+        udir_counters,
+        mut claims,
+        notes,
+    ) = loop {
+        let (
+            classifier,
+            RowsOut { rows, dtor_conflicts, .. },
+            (after_image, withheld),
+            udir_counters,
+        ) = udir::classify(
+            unit,
+            rule,
+            basis,
+            &mut world,
+            (&mut file_cache, &mut ns_cache),
+            &unpaired,
+        )?;
         let requal = unit.pp_record().map(|pp| {
             slip_kiln::kiln::requal::RequalSession::new(
                 ast,
@@ -394,7 +406,15 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             unpaired.extend(unpair);
             continue;
         }
-        break (classifier, rows, dtor_conflicts, after_image, udir_counters, claims, notes);
+        break (
+            classifier,
+            rows,
+            dtor_conflicts,
+            (after_image, withheld),
+            udir_counters,
+            claims,
+            notes,
+        );
     };
     for (file, lo, hi, note) in notes {
         builder.push_note(file, lo, hi, note);
@@ -598,7 +618,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             }
         }
     }
-    write_directive_edits(&after_image, builder, files, &mut counters)?;
+    write_directive_edits(&after_image, &withheld, builder, files, &mut counters)?;
     for (name, n) in udir_counters {
         *counters.entry(name.to_owned()).or_default() += n;
     }
@@ -614,9 +634,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
 /// U1's directive edits (WP-305, [`udir`]), in declaration order: a `retarget` is a
 /// `replace` of the target's root components; a `pair` is an insertion after the
 /// directive's `;`, bound to it, rank 2 (design 09 §7). A `retarget` whose range the
-/// plan already claims fails closed.
+/// plan already claims fails closed. A pair `withheld` (WP-351: unpaired for a
+/// declarator Kiln does not certify through it) is a `keep` claim at its insertion
+/// site, so an observer of the same directive that writes the pair contests it and
+/// the plan settles one image for the directive's file.
 fn write_directive_edits(
     after_image: &udir::AfterImage,
+    withheld: &udir::AfterImage,
     builder: &mut MigrateClaimBuilder,
     files: &dyn Fn(FileId) -> Option<FileRef>,
     counters: &mut BTreeMap<String, u64>,
@@ -687,6 +711,29 @@ fn write_directive_edits(
                 *counters.entry("m4.rq.udir.edits.pair".to_owned()).or_default() += 1;
             }
         }
+    }
+    let mut kept: Vec<(&DeclId, &udir::Applied)> = withheld.iter().collect();
+    kept.sort_unstable_by_key(|(d, _)| **d);
+    for (_, applied) in kept {
+        let udir::UdirEdit::Pair { file, at, .. } = &applied.edit else { continue };
+        let (side, rank) = udir::PAIR_ORDER;
+        let claim = InsertClaim {
+            file: 0,
+            at: *at,
+            side,
+            rank,
+            stance: InsertStance::Keep,
+            token: None,
+            pieces: Vec::new(),
+            subjects: Vec::new(),
+            reason: Reason::None,
+            tiers: tiers::T0,
+            macro_site: None,
+            votes: 1,
+            notes: Vec::new(),
+        };
+        builder.push_insertion(*file, claim, None, files)?;
+        *counters.entry("m4.rq.udir.edits.pair_kept".to_owned()).or_default() += 1;
     }
     Ok(())
 }
@@ -808,9 +855,9 @@ fn route_pins(ast: &Ast, keys: &Keys<'_>, row: &Row) -> Pins {
     Pins { units, names: row_names(ast, row.id), non_units, paired_movers: Vec::new() }
 }
 
-/// Pin the movers of an actual paired directive on Kiln's recorded route.
-/// A later fold can drop the pair when those units stay.
-/// WP-351: the directives on `row`'s routes that the after-image pairs.
+/// WP-351: the directives on `row`'s routes that the after-image pairs (Kiln's
+/// recorded routes), which the claims walk again unpaired when `row` is a
+/// declarator Kiln does not certify through them.
 fn route_pairs(row: &Row, after_image: &udir::AfterImage) -> Vec<DeclId> {
     row.route_decls
         .iter()
@@ -821,6 +868,8 @@ fn route_pairs(row: &Row, after_image: &udir::AfterImage) -> Vec<DeclId> {
         .collect()
 }
 
+/// Pin the movers of an actual paired directive on Kiln's recorded route.
+/// A later fold can drop the pair when those units stay.
 fn paired_route_movers(row: &Row, after_image: &udir::AfterImage) -> Vec<(Digest, String)> {
     row.route_decls
         .iter()

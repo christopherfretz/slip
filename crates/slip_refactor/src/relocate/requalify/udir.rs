@@ -180,14 +180,14 @@ pub(super) fn after_image<L: BasisPartLoader>(
                 DirectiveAfter::Pair | DirectiveAfter::PairGuarded => {
                     // The kept directive keeps the stayers' view only when its own name
                     // does not follow another directive's image: its root is spelled,
-                    // or (WP-351) it is written from the global namespace.
+                    // or (WP-351) it is written from the global namespace toward the
+                    // nominee. Whether the written target names the nominee itself (not
+                    // an alias) is the rows' check (`rooted_view`): a target that does
+                    // not is not written, which demotes the pair.
                     let guard = after == DirectiveAfter::PairGuarded;
                     targets
                         .get(&d)
-                        .and_then(|&t| {
-                            let rooted = retarget_edit(unit, rule, t, ns_cache).is_none();
-                            (!rooted || names_nominee(unit, t, target)).then_some(rooted)
-                        })
+                        .map(|&t| retarget_edit(unit, rule, t, ns_cache).is_none())
                         .filter(|_| !guard || guardable(unit, rule, d, target))
                         .and_then(|rooted| {
                             let (subjects, how) = (&decision.subjects, (guard, rooted));
@@ -318,18 +318,6 @@ fn retarget_edit(
     Some(UdirEdit::Retarget { file: file?, lo, hi: at, pieces })
 }
 
-/// WP-351: whether a target name ending at `terminal` names the nominee `target`
-/// itself (Kiln's found declaration of the terminal row is a namespace with
-/// `target`'s first declaration, not an alias), so its written last component is the
-/// nominee's own name when the name is written from the global namespace.
-fn names_nominee(unit: &Unit<'_>, terminal: WrittenRefId, target: DeclId) -> bool {
-    let ast = unit.ast();
-    let r = ast.written_refs.get(terminal);
-    r.found.or(r.entity).is_some_and(|f| {
-        ast.decls.get(f).kind() == DeclKind::Namespace && ast.first(f) == ast.first(target)
-    })
-}
-
 /// Whether directive `d` nominating `target` can carry its guard (WP-343): its
 /// semantic context is the translation unit (Kiln's `ctx` links, through linkage
 /// specifications and `export`), and no namespace from `target` up to the `--from`
@@ -446,7 +434,8 @@ pub(super) type UdirCounters = Vec<(&'static str, u64)>;
 /// so this ends), and less `unpaired`, the pairs the claims found a declarator
 /// Kiln does not certify through (WP-351, [`super::claims`]). Returns the
 /// classifier, its rows, the set the rows were walked with (whose edits the
-/// claims write) and the counters `m4.rq.udir.*`.
+/// claims write) with the pairs `unpaired` withheld from it (whose insertion
+/// sites the claims keep), and the counters `m4.rq.udir.*`.
 ///
 /// # Errors
 ///
@@ -458,12 +447,11 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     world: &mut World<'_>,
     caches: (&mut FileCache<'_>, &mut NsCache<'_>),
     unpaired: &HashSet<DeclId>,
-) -> Result<(Classifier<'u, 'c>, RowsOut, AfterImage, UdirCounters), String> {
+) -> Result<(Classifier<'u, 'c>, RowsOut, (AfterImage, AfterImage), UdirCounters), String> {
     let (file_cache, ns_cache) = caches;
     let (mut set, read) = after_image(unit, rule, basis, file_cache, ns_cache)?;
-    let before = set.len();
-    set.retain(|d, _| !unpaired.contains(d));
-    let unpaired = (before - set.len()) as u64;
+    let withheld: AfterImage = unpaired.iter().filter_map(|d| Some((*d, set.remove(d)?))).collect();
+    let unpaired = withheld.len() as u64;
     let mut demoted = 0u64;
     loop {
         let decisions = set
@@ -499,7 +487,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
                         .count() as u64,
                 ),
             ];
-            return Ok((classifier, out, set, counters));
+            return Ok((classifier, out, (set, withheld), counters));
         }
         demoted += (before - set.len()) as u64;
     }

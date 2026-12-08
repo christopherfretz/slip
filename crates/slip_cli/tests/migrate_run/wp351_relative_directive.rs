@@ -519,3 +519,208 @@ fn wp351_uncertified_declarator_through_a_pair_unpairs_it() {
     let names: Vec<_> = groups.iter().filter_map(|g| get_str(g, "name")).collect();
     assert!(names.iter().all(|n| n.starts_with("<using_directive legacy")), "{names:?}\n{patch}");
 }
+
+/// The header shape of the convergence rule: both directives in `uses.h`, the
+/// stayer's operator declarator `Big detail::operator+` that Kiln does not certify
+/// through `legacy`'s pair in `a.cpp` only.
+const HDR_DEP: &str = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
+    struct Big { int v; };\nBig operator+(const Big &a, long b);\n}\n}\n";
+const HDR_OWN: &str = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+    namespace detail { int moving_detail(); }\n}\n";
+const HDR_USES: &str =
+    "#pragma once\n#include \"own.h\"\nusing namespace legacy;\nusing namespace detail;\n";
+const HDR_DEFS: &str = "namespace legacy { int owned_fn() { return 1; } \
+    namespace detail { int moving_detail() { return 2; } } }\n";
+const HDR_OPERATOR: &str =
+    "Big detail::operator+(const Big &a, long b) { return Big{a.v + int(b)}; }\n";
+const HDR_B: &str =
+    "#include \"uses.h\"\nint user2() { return owned_fn() + moving_detail() + dep_anchor(); }\n";
+
+fn hdr_a(include: &str) -> String {
+    format!(
+        "{include}{HDR_DEFS}{HDR_OPERATOR}\
+         int user() {{ return owned_fn() + dep_anchor() + moving_detail() + (Big{{1}} + 2).v; }}\n"
+    )
+}
+
+/// A round's `sites_by_reason` count.
+fn round_sites(summary: &Value, round: usize, reason: &str) -> u64 {
+    let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { panic!("{summary:?}") };
+    get_field(&rounds[round - 1], "sites_by_reason").and_then(|s| get_u64(s, reason)).unwrap_or(0)
+}
+
+/// One includer unpairs the header's pair (its declarator is not certified
+/// through it) and another writes it: the unpairing observer's `keep` claim at
+/// the insertion site contests the other's insertion, the pair's subjects are
+/// pinned, and the header gets one image (kept as written) in every includer,
+/// which Clang accepts (`wp343_run_edited`).
+fn assert_header_pair_contested(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> String {
+    let (patch, _, summary) = wp343_run_edited(tag, files, tus, false);
+    assert_eq!(round_sites(&summary, 1, "contested"), 1, "{tag}: {summary:?}\n{patch}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(2), "{tag}: {summary:?}");
+    assert!(!patch.contains("using namespace ::acme;"), "{tag}: {patch}");
+    assert!(!patch.contains("\n-using namespace detail;"), "{tag}: {patch}");
+    patch
+}
+
+/// Review 89 (F1): two includers of `uses.h`, `a.cpp` with the uncertified
+/// declarator, `b.cpp` without. Before, `b.cpp` wrote the pair into the header
+/// while `a.cpp`'s image relied on it not being written, and Clang rejected
+/// `a.cpp` (`detail` ambiguous) in a refusal-free run.
+#[test]
+fn wp351_header_pair_one_includer_unpairs_is_contested() {
+    let a = hdr_a("#include \"uses.h\"\n");
+    let files = [
+        ("dep/keep.h", HDR_DEP),
+        ("own.h", HDR_OWN),
+        ("uses.h", HDR_USES),
+        ("a.cpp", a.as_str()),
+        ("b.cpp", HDR_B),
+    ];
+    assert_header_pair_contested("hdr-two", &files, &["a.cpp", "b.cpp"]);
+}
+
+/// Three includers, the unpairing one between two that write the pair.
+#[test]
+fn wp351_header_pair_unpaired_by_one_of_three_includers_is_contested() {
+    let a = hdr_a("#include \"uses.h\"\n");
+    let c = "#include \"uses.h\"\nint user3() { return owned_fn() + dep_anchor(); }\n";
+    let files = [
+        ("dep/keep.h", HDR_DEP),
+        ("own.h", HDR_OWN),
+        ("uses.h", HDR_USES),
+        ("a.cpp", a.as_str()),
+        ("b.cpp", HDR_B),
+        ("c.cpp", c),
+    ];
+    assert_header_pair_contested("hdr-three", &files, &["b.cpp", "a.cpp", "c.cpp"]);
+}
+
+/// The includers reach the header in different orders: `a.cpp` after the
+/// read-only header, `b.cpp` after a use of `legacy` written before it.
+#[test]
+fn wp351_header_pair_unpaired_with_mixed_include_orders_is_contested() {
+    let a = hdr_a("#include \"dep/keep.h\"\n#include \"uses.h\"\n");
+    let b = "#include \"own.h\"\nint early() { return legacy::owned_fn(); }\n\
+             #include \"uses.h\"\nint user2() { return owned_fn() + moving_detail() + early(); }\n";
+    let files = [
+        ("dep/keep.h", HDR_DEP),
+        ("own.h", HDR_OWN),
+        ("uses.h", HDR_USES),
+        ("a.cpp", a.as_str()),
+        ("b.cpp", b),
+    ];
+    assert_header_pair_contested("hdr-order", &files, &["b.cpp", "a.cpp"]);
+}
+
+/// The unpairing includer reaches the header through another header.
+#[test]
+fn wp351_nested_header_pair_unpaired_by_one_includer_is_contested() {
+    let a = hdr_a("#include \"wrap.h\"\n");
+    let files = [
+        ("dep/keep.h", HDR_DEP),
+        ("own.h", HDR_OWN),
+        ("uses.h", HDR_USES),
+        ("wrap.h", "#pragma once\n#include \"uses.h\"\nint wrapped();\n"),
+        ("a.cpp", a.as_str()),
+        ("b.cpp", HDR_B),
+    ];
+    assert_header_pair_contested("hdr-nested", &files, &["a.cpp", "b.cpp"]);
+}
+
+/// Only the pair's subjects are pinned: the rest of `legacy` still moves.
+#[test]
+fn wp351_header_pair_contest_pins_only_the_pair_subjects() {
+    let a = hdr_a("#include \"uses.h\"\n");
+    let mut own = String::from(HDR_OWN.strip_suffix("}\n").unwrap());
+    let mut defs = String::from("#include \"own.h\"\nnamespace legacy {\n");
+    for i in 0..12 {
+        writeln!(own, "int m{i}();").unwrap();
+        writeln!(defs, "int m{i}() {{ return {i}; }}").unwrap();
+    }
+    own.push_str("}\n");
+    defs.push_str("}\n");
+    let files = [
+        ("dep/keep.h", HDR_DEP),
+        ("own.h", own.as_str()),
+        ("uses.h", HDR_USES),
+        ("a.cpp", a.as_str()),
+        ("b.cpp", HDR_B),
+        ("c.cpp", defs.as_str()),
+    ];
+    let patch = assert_header_pair_contested("hdr-many", &files, &["a.cpp", "b.cpp", "c.cpp"]);
+    assert!(patch.contains("\n-namespace legacy {\n+namespace acme {\n int m0() {"), "{patch}");
+    // The pinned subjects stay.
+    assert!(patch.contains("\n+} namespace legacy {\n int owned_fn();"), "{patch}");
+    assert!(
+        patch.contains("}} namespace legacy { namespace detail {\n int moving_detail();"),
+        "{patch}"
+    );
+}
+
+/// Control: no includer has the uncertified declarator, so every includer
+/// writes the pair and the rooted follower, and verify accepts.
+#[test]
+fn wp351_header_pair_every_includer_writes_is_verified() {
+    let a = format!(
+        "#include \"uses.h\"\n{HDR_DEFS}\
+         int user() {{ return owned_fn() + dep_anchor() + moving_detail() + (Big{{1}} + 2).v; }}\n"
+    );
+    let files = [
+        ("dep/keep.h", HDR_DEP),
+        ("own.h", HDR_OWN),
+        ("uses.h", HDR_USES),
+        ("a.cpp", a.as_str()),
+        ("b.cpp", HDR_B),
+    ];
+    let (patch, report, summary) = wp343_run_edited("hdr-all", &files, &["a.cpp", "b.cpp"], false);
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(1), "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    assert!(
+        added(
+            &patch,
+            &[
+                "using namespace ::acme;",
+                "using namespace ::legacy::detail;",
+                "using namespace ::acme::detail;"
+            ]
+        ),
+        "{patch}"
+    );
+    assert_eq!(get_str(&report, "verdict"), Some("verified"), "{report:?}\n{patch}");
+}
+
+/// Every includer unpairs the header's pair: no insertion claims it, the
+/// header keeps `using namespace legacy;` whole in one round, and verify
+/// reports only that directive's nomination.
+#[test]
+fn wp351_header_pair_unpaired_by_every_includer_is_kept() {
+    let a = hdr_a("#include \"uses.h\"\n");
+    let dep = HDR_DEP.replace(
+        "Big operator+(const Big &a, long b);",
+        "Big operator+(const Big &a, long b);\nBig operator+(const Big &a, int b);",
+    );
+    let b = "#include \"uses.h\"\nBig detail::operator+(const Big &a, int b) { return Big{a.v + b}; }\n\
+             int user2() { return owned_fn() + moving_detail(); }\n";
+    let files = [
+        ("dep/keep.h", dep.as_str()),
+        ("own.h", HDR_OWN),
+        ("uses.h", HDR_USES),
+        ("a.cpp", a.as_str()),
+        ("b.cpp", b),
+    ];
+    let (patch, report, summary) =
+        wp343_run_edited("hdr-every", &files, &["a.cpp", "b.cpp"], false);
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(1), "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    assert_eq!(round_sites(&summary, 1, "contested"), 0, "{summary:?}");
+    assert!(patch.contains("\n using namespace legacy;\n-using namespace detail;\n"), "{patch}");
+    assert!(!patch.contains("using namespace ::acme;"), "{patch}");
+    let Some(Value::Array(groups)) = get_field(get_field(&report, "findings").unwrap(), "groups")
+    else {
+        panic!("{report:?}")
+    };
+    let names: Vec<_> = groups.iter().filter_map(|g| get_str(g, "name")).collect();
+    assert!(names.iter().all(|n| n.starts_with("<using_directive legacy")), "{names:?}\n{patch}");
+}
