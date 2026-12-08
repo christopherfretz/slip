@@ -1,0 +1,2 @@
+removed template <class> decltype(f(t)) k(type-parameter-0-0)
+added template <class> decltype(n::f(t)) k(type-parameter-0-0)
