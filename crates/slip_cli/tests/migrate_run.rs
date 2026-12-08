@@ -2370,3 +2370,418 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
 
 #[path = "migrate_run/wp329_retained_spelling.rs"]
 mod wp329_retained_spelling;
+
+/// WP-343: one fixture of `spec/landed/migrate/WP-343.md` run end to end:
+/// `migrate run` (read-only `src/dep/`, the rest owned), the post-image of each
+/// TU compiled by real `clang++` through the overlay, and `slip verify` on every
+/// edited observer. Returns the patch and the verify report.
+fn wp343_run(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> (String, Value) {
+    let root = test_root(&format!("wp343-{tag}"));
+    let src = root.join("src");
+    let dep = src.join("dep");
+    fs::create_dir_all(&dep).unwrap();
+    for (path, text) in files {
+        fs::write(src.join(path), text).unwrap();
+    }
+    let clangxx = oracle::oracle();
+    let cdb = write_cdb(&src, clangxx.as_command_word(), tus);
+    let migrate_store = root.join("migrate-store");
+    let verify_store = root.join("verify-store");
+    let (patch, vfs, decl, summary, report) = (
+        root.join("final.patch"),
+        root.join("vfs.json"),
+        root.join("declared.decl"),
+        root.join("summary.json"),
+        root.join("verify-report.json"),
+    );
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    for (flag, path) in [
+        ("--db", cdb.as_path()),
+        ("--owned", &src),
+        ("--readonly", &dep),
+        ("--store", &migrate_store),
+        ("--patch", &patch),
+        ("--vfs", &vfs),
+        ("--declared", &decl),
+        ("--summary", &summary),
+        ("--relative-to", &src),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{tag}: migrate run: {out}\n{err}");
+    let patch_text = fs::read_to_string(&patch).unwrap_or_default();
+    for tu in tus {
+        let output = clangxx
+            .compile()
+            .args(["-std=c++20", "-fsyntax-only"])
+            .arg(format!("-I{}", src.display()))
+            .arg("-ivfsoverlay")
+            .arg(&vfs)
+            .arg(src.join(tu))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{tag}: {tu} post-image: {}\n{patch_text}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let mut args = os(&["parse", "-j", "1"]);
+    for (flag, path) in [
+        ("--db", cdb.as_path()),
+        ("--store", &verify_store),
+        ("--owned", &src),
+        ("--readonly", &dep),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, None);
+    assert_eq!(code, 0, "{tag}: parse: {out}\n{err}");
+    let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim().to_owned();
+    let summary = json::parse(&fs::read(&summary).unwrap()).unwrap();
+    let ov_id = Digest::from_hex(get_str(&summary, "overlay").unwrap()).unwrap();
+    {
+        let mstore = Store::open(&migrate_store, Access::Shared).unwrap();
+        let ov_bytes = mstore.read_object(Object::Overlay, &ov_id).unwrap().unwrap();
+        let ov = Overlay::from_bytes(&ov_bytes).unwrap();
+        let vstore = Store::open(&verify_store, Access::Exclusive).unwrap();
+        for f in &ov.files {
+            if f.post.content != f.pre.content {
+                vstore.publish_blob(&mstore.read_blob(&f.post.content).unwrap().unwrap()).unwrap();
+            }
+        }
+        vstore.publish_object(Object::Overlay, &ov_bytes).unwrap();
+    }
+    let Some(Value::Array(units)) = get_field(&summary, "units") else { panic!("{tag}: units") };
+    let ids: Vec<_> = units
+        .iter()
+        .filter(|unit| get_field(unit, "edited") == Some(&Value::Bool(true)))
+        .map(|unit| get_str(unit, "observer").unwrap())
+        .collect();
+    assert_eq!(ids.len(), tus.len(), "{tag}: every TU is edited: {summary:?}");
+    let selection = root.join("verify-observers");
+    fs::write(&selection, ids.join("\n")).unwrap();
+    let mut args = os(&["verify", "--round", "1", "--findings", "1000", "-j", "1"]);
+    args.extend(["--plan".into(), plan.into(), "--overlay".into(), ov_id.to_string().into()]);
+    for (flag, path) in [
+        ("--store", verify_store.as_path()),
+        ("--declared", &decl),
+        ("--harness-selection", &selection),
+        ("--report", &report),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert!(matches!(code, 0 | 1), "{tag}: verify: {out}\n{err}");
+    (patch_text, json::parse(&fs::read(&report).unwrap()).unwrap())
+}
+
+/// The read-only part of `legacy` that stays: nine members, so the first eight
+/// declared before any directive (the fact's sample) are all stayers.
+const WP343_DEP: &str = "#pragma once\nnamespace legacy {\n\
+    int d1(); int d2(); int d3(); int d4(); int d5(); int d6(); int d7(); int d8();\n\
+    int dep_anchor();\n}\n";
+/// The owned part of `legacy` that moves.
+const WP343_OWN: &str =
+    "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n}\n";
+
+/// The report verified every selected observer.
+fn wp343_verified(tag: &str, report: &Value, patch: &str) {
+    let observers = get_field(report, "observers").unwrap();
+    assert_eq!(get_str(report, "verdict"), Some("verified"), "{tag}: {report:?}\n{patch}");
+    assert_eq!(get_u64(observers, "verified"), get_u64(observers, "selected"), "{tag}");
+}
+
+/// WP-343 (`spec/verify.md` §8, a dropped nomination): a directive at
+/// translation-unit scope that reaches only stayers, while the movers' view is
+/// declared before it, is paired. Kept alone it named only the stayers' part
+/// (`removed <using_directive legacy>`, `added <using_directive legacy (the part
+/// the rule leaves)>`).
+#[test]
+fn wp343_tu_directive_reaching_only_stayers_is_paired() {
+    let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\n}\n";
+    let (patch, report) = wp343_run(
+        "stayers-only",
+        &[
+            ("dep/keep.h", dep),
+            ("own.h", WP343_OWN),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nusing namespace legacy;\n\
+                 namespace legacy {\nint owned_fn() { return 1; }\n}\n\
+                 int user() { return dep_anchor(); }\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    assert!(
+        patch.contains("\n using namespace legacy;\n")
+            && patch.contains("\n+using namespace ::acme;\n"),
+        "{patch}"
+    );
+    assert!(!patch.contains("namespace acme { }"), "{patch}");
+    wp343_verified("stayers-only", &report, &patch);
+}
+
+/// WP-343: no observer shows the movers' view before the directive (the first
+/// eight members of `legacy` declared before it are stayers): at translation-unit
+/// scope the image directive is written behind its guard, an empty opening of
+/// `acme`, and every lookup through the directive resolves as before.
+#[test]
+fn wp343_tu_directive_without_the_movers_view_is_guarded() {
+    let (patch, report) = wp343_run(
+        "guarded",
+        &[
+            ("dep/keep.h", WP343_DEP),
+            ("own.h", WP343_OWN),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nusing namespace legacy;\n\
+                 namespace legacy {\nint owned_fn() { return 1; }\n}\n\
+                 int user() { return owned_fn() + dep_anchor(); }\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    assert!(
+        patch.contains("\n using namespace legacy;\n")
+            && patch.contains("\n+namespace acme { } using namespace ::acme;\n"),
+        "{patch}"
+    );
+    // The use through the directive is kept: the pair serves it.
+    assert!(patch.contains(" int user() { return owned_fn() + dep_anchor(); }"), "{patch}");
+    wp343_verified("guarded", &report, &patch);
+}
+
+/// WP-343, nested namespaces: the nominee `legacy::sys` has a read-only part and an
+/// owned part; its guard opens `acme` and `acme::sys`.
+#[test]
+fn wp343_nested_nominee_is_guarded() {
+    let dep = "#pragma once\nnamespace legacy {\nnamespace sys {\n\
+        int d1(); int d2(); int d3(); int d4(); int d5(); int d6(); int d7(); int d8();\n\
+        int dep_sys();\n}\n}\n";
+    let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\n\
+        namespace sys { int owned_sys(); }\n}\n";
+    let (patch, report) = wp343_run(
+        "nested",
+        &[
+            ("dep/keep.h", dep),
+            ("own.h", own),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nusing namespace legacy::sys;\n\
+                 namespace legacy { namespace sys { int owned_sys() { return 1; } } }\n\
+                 int user() { return owned_sys() + dep_sys(); }\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    assert!(
+        patch.contains("\n using namespace legacy::sys;\n")
+            && patch
+                .contains("\n+namespace acme { namespace sys { } } using namespace ::acme::sys;\n"),
+        "{patch}"
+    );
+    wp343_verified("nested", &report, &patch);
+}
+
+/// WP-343, a directive in a header: decided once for the file, over both
+/// includers (one defines the mover, one only uses a stayer); both verify.
+#[test]
+fn wp343_directive_in_a_header_is_guarded_for_every_includer() {
+    let (patch, report) = wp343_run(
+        "header",
+        &[
+            ("dep/keep.h", WP343_DEP),
+            ("own.h", WP343_OWN),
+            ("uses.h", "#pragma once\n#include \"own.h\"\nusing namespace legacy;\n"),
+            (
+                "a.cpp",
+                "#include \"uses.h\"\nnamespace legacy { int owned_fn() { return 1; } }\n\
+                 int user() { return owned_fn() + dep_anchor(); }\n",
+            ),
+            ("b.cpp", "#include \"uses.h\"\nint user2() { return dep_anchor(); }\n"),
+        ],
+        &["a.cpp", "b.cpp"],
+    );
+    assert!(
+        patch.contains(
+            "--- uses.h\n+++ uses.h\n@@ -1,3 +1,4 @@\n #pragma once\n #include \"own.h\"\n \
+             using namespace legacy;\n+namespace acme { } using namespace ::acme;\n"
+        ),
+        "{patch}"
+    );
+    wp343_verified("header", &report, &patch);
+}
+
+/// WP-343, a directive in a function body: block scope writes nothing in the
+/// digest (`spec/landed/digest/WP-141.md` §3, row 9), and a pair there would
+/// change the body, so it is kept and its uses are requalified one by one.
+#[test]
+fn wp343_directive_in_a_function_body_is_kept() {
+    let (patch, report) = wp343_run(
+        "block",
+        &[
+            ("dep/keep.h", WP343_DEP),
+            ("own.h", WP343_OWN),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nnamespace legacy { int owned_fn() { return 1; } }\n\
+                 int user() {\n  using namespace legacy;\n  return owned_fn() + dep_anchor();\n}\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    assert!(!patch.contains("using namespace ::acme"), "{patch}");
+    assert!(patch.contains("+  return ::acme::owned_fn() + dep_anchor();"), "{patch}");
+    wp343_verified("block", &report, &patch);
+}
+
+/// WP-343 known limit: a directive inside another namespace with no movers' view
+/// before it cannot carry a guard there (an opening of `::acme` cannot be written
+/// inside `other`), so it is kept and verify reports the dropped nomination.
+#[test]
+fn wp343_known_limit_directive_in_a_namespace_without_the_movers_view_is_kept() {
+    let (patch, report) = wp343_run(
+        "in-namespace",
+        &[
+            ("dep/keep.h", WP343_DEP),
+            ("own.h", WP343_OWN),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nnamespace legacy { int owned_fn() { return 1; } }\n\
+                 namespace other {\nusing namespace legacy;\n\
+                 int user() { return owned_fn() + dep_anchor(); }\n}\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    assert!(!patch.contains("using namespace ::acme"), "{patch}");
+    let Some(Value::Array(groups)) = get_field(get_field(&report, "findings").unwrap(), "groups")
+    else {
+        panic!("{report:?}")
+    };
+    let names: Vec<_> = groups.iter().map(|g| (get_str(g, "kind"), get_str(g, "name"))).collect();
+    assert_eq!(
+        names,
+        [
+            (Some("removed"), Some("other::<using_directive legacy>")),
+            (Some("added"), Some("other::<using_directive legacy (the part the rule leaves)>")),
+        ],
+        "{patch}"
+    );
+}
+
+/// The read-only part of `legacy::sys` (and `legacy::sys::fs`) for the block
+/// directive cases: it stays.
+const WP343_SYS_DEP: &str = "#pragma once\nnamespace legacy {\nint dep_anchor();\n\
+    namespace sys {\nint stays_sys();\nnamespace fs { int stays_fs(); }\n}\n}\n";
+
+/// WP-343, a block-scope directive's target in a moved function: the target is
+/// looked up from the moved holder, where the image's `acme` comes first, so as
+/// written it would no longer find its nominee (Kiln's route records: each
+/// component's found namespace; the openings' placement: not declared on the
+/// holder's side). The nominee is declared on one side only, so the target is
+/// written toward it directly, and every lookup through it resolves as before.
+fn wp343_block_target(tag: &str, files: &[(&str, &str)], respelled: &str) {
+    let mut all = vec![("dep/keep.h", WP343_SYS_DEP)];
+    all.extend_from_slice(files);
+    let (patch, report) = wp343_run(tag, &all, &["a.cpp"]);
+    assert!(patch.contains(&format!("\n+  using namespace {respelled};\n")), "{patch}");
+    wp343_verified(tag, &report, &patch);
+}
+
+/// An unqualified target (`using namespace sys;`) in an out-of-line member of a
+/// class that moves: from `acme::W::f` no `sys` is found at all.
+#[test]
+fn wp343_block_directive_unqualified_target_in_a_moved_member_is_respelled() {
+    wp343_block_target(
+        "block-unqualified",
+        &[
+            (
+                "own.h",
+                "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\n\
+                 struct W { static int f(); };\n}\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nint legacy::W::f() {\n  using namespace sys;\n\
+                 return stays_sys();\n}\n",
+            ),
+        ],
+        "::legacy::sys",
+    );
+}
+
+/// A qualified target (`using namespace sys::fs;`) in an out-of-line member of a
+/// class that moves, while part of `sys` moves too: from `acme::W::f`, `sys` finds
+/// `acme::sys`, which has no `fs` (the `TarWriter.cpp` shape).
+#[test]
+fn wp343_block_directive_qualified_target_in_a_moved_member_is_respelled() {
+    wp343_block_target(
+        "block-qualified",
+        &[
+            (
+                "own.h",
+                "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\n\
+                 namespace sys { int moving_sys(); }\nstruct W { static int f(); };\n}\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"own.h\"\n\
+                 namespace legacy { namespace sys { int moving_sys() { return 2; } } }\n\
+                 int legacy::W::f() {\n  using namespace sys::fs;\n  return stays_fs();\n}\n",
+            ),
+        ],
+        "::legacy::sys::fs",
+    );
+}
+
+/// A function defined in an opening of `legacy` in a `.cpp` that moves: its body's
+/// target is looked up from `acme`.
+#[test]
+fn wp343_block_directive_in_a_moved_function_in_a_cpp_is_respelled() {
+    wp343_block_target(
+        "block-cpp-function",
+        &[
+            (
+                "own.h",
+                "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\n\
+                 namespace sys { int moving_sys(); }\nint g();\n}\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nnamespace legacy {\n\
+                 namespace sys { int moving_sys() { return 2; } }\n\
+                 int g() {\n  using namespace sys::fs;\n  return stays_fs();\n}\n}\n\
+                 int user() { return legacy::g(); }\n",
+            ),
+        ],
+        "::legacy::sys::fs",
+    );
+}
+
+/// An inline function in a header that moves: the header's target is written
+/// once for every includer.
+#[test]
+fn wp343_block_directive_in_a_moved_inline_function_in_a_header_is_respelled() {
+    wp343_block_target(
+        "block-header-inline",
+        &[
+            (
+                "own.h",
+                "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\n\
+                 namespace sys { int moving_sys(); }\n\
+                 inline int h() {\n  using namespace sys::fs;\n  return stays_fs();\n}\n}\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"own.h\"\n\
+                 namespace legacy { namespace sys { int moving_sys() { return 2; } } }\n\
+                 int user() { return legacy::h(); }\n",
+            ),
+        ],
+        "::legacy::sys::fs",
+    );
+}
