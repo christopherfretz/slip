@@ -1221,7 +1221,8 @@ pub enum DirectiveAfter {
     /// build reaches through it moves.
     Retarget,
     /// Kept, and the image directive (the nominee under `--to`) is written after it:
-    /// it reaches entities on both sides.
+    /// its nominee has a part on each side (WP-343: whether or not a unit reached
+    /// through it moves).
     Pair,
     /// The observer's prior namespace openings are needed to choose the image.
     RefuseVisibility,
