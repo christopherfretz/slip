@@ -5,11 +5,22 @@
 //! lambda (Kiln's `Ast::closure_owner`), as it does for a lambda in a body. Every case
 //! is compiled by clang.
 
-use super::{Done, converge, engine, engine_text};
+use super::{Done, converge, engine, engine_text, verify_cli, verify_target};
 
 /// The case's stay policy holds `kept`; `Buf` moves; the image compiles under clang and
-/// spells `Buf` from the kept text as the moved class.
+/// spells `Buf` from the kept text as the moved class; `slip verify` accepts it.
 fn assert_requalified(done: &Done, kept: &str) {
+    assert_requalified_verify(done, kept, None);
+}
+
+/// [`assert_requalified`], where `slip verify` (verify target) instead cannot decide,
+/// with exactly the signature `indeterminate`: the digest does not account for a
+/// closure in an instantiated function template's default argument
+/// (`unaccounted local/numbering`, as in the pitfalls case
+/// r24-emitted-instantiation-lost) or in a default template argument, in the pre image
+/// as in the post one. Only indeterminate findings: verify neither confirms nor refutes
+/// the image, which clang accepts.
+fn assert_requalified_verify(done: &Done, kept: &str, indeterminate: Option<&[&str]>) {
     assert!(done.stays(kept), "{kept} must stay\n{}", done.summary());
     assert!(!done.stays("legacy::Buf"), "Buf must move\n{}", done.summary());
     let e = engine(done);
@@ -21,7 +32,23 @@ fn assert_requalified(done: &Done, kept: &str) {
         done.summary(),
         engine_text(done, "t.cpp")
     );
-    assert_ne!(e.verified, Some(false), "verify rejects the edited image\n{}", done.summary());
+    match indeterminate {
+        Some(lines) if verify_target() => {
+            let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref());
+            let Some((verify_cli::Outcome::Rejected(rejection), _)) = outcome else {
+                panic!(
+                    "verify must stay undecided here (take the signature out once it accepts): {outcome:?}"
+                );
+            };
+            assert_eq!(rejection.lines, lines, "{}", rejection.text);
+        }
+        _ => assert_ne!(
+            e.verified,
+            Some(false),
+            "verify rejects the edited image\n{}",
+            done.summary()
+        ),
+    }
     let text = engine_text(done, "t.cpp");
     assert!(text.contains("acme::Buf *b"), "Buf is not requalified in the lambda:\n{text}");
 }
@@ -71,7 +98,16 @@ class Buf { public: int v; };
 int unrelated() { return f(1); }
 }
 ";
-    assert_requalified(&run("wp358_defarg_tmpl", src, "stay legacy::f"), "legacy::f");
+    let got = run("wp358_defarg_tmpl", src, "stay legacy::f");
+    assert_requalified_verify(
+        &got,
+        "legacy::f",
+        Some(&[
+            "finding derived_indeterminate 1 legacy::f<int>(int, int)::<default_argument 1>",
+            "observers mismatch=1 indeterminate_only=1",
+            "verdict not_verified",
+        ]),
+    );
 }
 
 /// A lambda nested in the default argument's lambda: the inner closure's owner is the
@@ -111,7 +147,16 @@ class Buf { public: int v; };
 int unrelated() { return f(1); }
 }
 ";
-    assert_requalified(&run("wp358_p_tmplarg", src, "stay legacy::f"), "legacy::f");
+    let got = run("wp358_p_tmplarg", src, "stay legacy::f");
+    assert_requalified_verify(
+        &got,
+        "legacy::f",
+        Some(&[
+            "finding derived_indeterminate 1 legacy::f<int, 1>(int)::<definition>::<operands>",
+            "observers mismatch=1 indeterminate_only=1",
+            "verdict not_verified",
+        ]),
+    );
 }
 
 /// Probe: a lambda in a default member initializer of a kept class.

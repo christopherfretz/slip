@@ -1232,6 +1232,8 @@ relocate	wp319_size_impl_shadow/zz_everify#1	post	derived_indeterminate bindings
 relocate	wp319_size_impl_shadow/zz_everify#1	post	derived_indeterminate bindings in the satisfaction of std::__detail::__3way_builtin_ptr_cmp<const std::_V2::error_category *, const std::_V2::error_category *>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
 relocate	wp319_size_impl_shadow/zz_everify#1	pre	derived_indeterminate bindings in alias std::ranges::borrowed_subrange_t<type-parameter-0-0>	unaccounted spelling/decltype; unaccounted spelling/arg
 relocate	wp319_size_impl_shadow/zz_everify#1	pre	derived_indeterminate bindings in the satisfaction of std::__detail::__3way_builtin_ptr_cmp<const std::_V2::error_category *, const std::_V2::error_category *>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+relocate	wp358_defarg_tmpl/zz_everify#1	post	derived_indeterminate legacy::f<int>(int, int)::<default_argument 1>	undeclared_local; unaccounted local/numbering
+relocate	wp358_defarg_tmpl/zz_everify#1	pre	derived_indeterminate legacy::f<int>(int, int)::<default_argument 1>	undeclared_local; unaccounted local/numbering
 verify	wp053-wp268-fr1-a04#1	pre	indeterminate legacy	unaccounted AttrNode/kind; unaccounted AttrNode/a; unaccounted AttrNode/b
 verify	wp053-wp268-fr2-kr23-uncalled-fn#1	post	indeterminate legacy::a()	unaccounted AttrNode/kind; unaccounted AttrNode/a
 verify	wp053-wp268-fr2-kr23-uncalled-fn#1	pre	indeterminate legacy::a()	unaccounted AttrNode/kind; unaccounted AttrNode/a
