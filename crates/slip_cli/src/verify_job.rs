@@ -1296,21 +1296,7 @@ impl Post {
                 counters.push(Counter { name: name.to_owned(), value });
             }
         }
-        // §7.2 (WP-342): the tier's counters, beside a `mismatch` verdict
-        // only; section 49 with them.
-        let mismatch = v.kind == VerdictKind::Mismatch;
-        let by_outcome = match outcome.filter(|_| mismatch) {
-            Some(Ok(b)) if b.keys == v.total => {
-                counters.push(Counter { name: "verify.outcome.waived".to_owned(), value: b.keys });
-                Some(b)
-            }
-            Some(Err(r)) => {
-                let name = format!("verify.outcome.refused.{}", r.rule());
-                counters.push(Counter { name, value: 1 });
-                None
-            }
-            Some(Ok(_)) | None => None,
-        };
+        let by_outcome = tier_counters(outcome, &v, &mut counters);
         counters.extend(
             KINDS
                 .iter()
@@ -1351,6 +1337,27 @@ impl Post {
         out.read_only_cuts = read_only_cuts;
         out.by_outcome = by_outcome;
         out
+    }
+}
+
+/// §7.2 (WP-342): the tier's counters, beside a `mismatch` verdict only;
+/// the section 49 that goes with them, if any.
+fn tier_counters(
+    outcome: Option<Result<ByOutcome, outcome::Refused>>,
+    v: &Verdict,
+    counters: &mut Vec<Counter>,
+) -> Option<ByOutcome> {
+    match outcome.filter(|_| v.kind == VerdictKind::Mismatch) {
+        Some(Ok(b)) if b.keys == v.total => {
+            counters.push(Counter { name: "verify.outcome.waived".to_owned(), value: b.keys });
+            Some(b)
+        }
+        Some(Err(r)) => {
+            let name = format!("verify.outcome.refused.{}", r.rule());
+            counters.push(Counter { name, value: 1 });
+            None
+        }
+        Some(Ok(_)) | None => None,
     }
 }
 

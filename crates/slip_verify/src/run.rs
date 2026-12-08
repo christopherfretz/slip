@@ -1804,18 +1804,7 @@ impl Report {
                 if findings == indeterminate {
                     self.indeterminate_only += 1;
                 }
-                // §7.1 (WP-342): the tier, only for a shard the state
-                // table accepted as `mismatch` with no strict note.
-                if let Some(b) = ours.and_then(|s| s.by_outcome.as_ref()).filter(|_| strict == 0) {
-                    self.by_outcome.insert(
-                        index,
-                        ByOutcomeAt {
-                            observer: *observer,
-                            main: main.to_vec(),
-                            section: b.clone(),
-                        },
-                    );
-                }
+                self.tier(index, observer, main, ours.filter(|_| strict == 0));
                 self.total = self.total.saturating_add(findings);
                 self.listed = self.listed.saturating_add(listed);
                 for f in &verdict.findings {
@@ -2637,9 +2626,7 @@ impl Report {
             ("not_verified", Value::Array(not_verified)),
             ("exemptions", Value::Array(exemptions)),
         ]);
-        if !self.by_outcome.is_empty() {
-            members.push(("verified_by_outcome", self.by_outcome_json()));
-        }
+        members.extend((!self.by_outcome.is_empty()).then(|| self.by_outcome_json()));
         if !self.names.is_empty() {
             members.push((NAMES_CHANGED, self.names_json()));
         }
@@ -2718,10 +2705,21 @@ impl Report {
         }
     }
 
-    /// §7.1 `verified_by_outcome` (WP-342): per observer of the tier, in
-    /// plan order, its section 49.
-    fn by_outcome_json(&self) -> Value {
-        Value::Array(
+    /// §7.1 (WP-342): a `mismatch` observer is in the tier when its shard
+    /// has a `by_outcome` section (which the state table checked); `shard`
+    /// is `None` under a strict note, which makes another finding.
+    fn tier(&mut self, index: u64, observer: &Digest, main: &[u8], shard: Option<&Shard>) {
+        if let Some(b) = shard.and_then(|s| s.by_outcome.as_ref()) {
+            let section = b.clone();
+            self.by_outcome
+                .insert(index, ByOutcomeAt { observer: *observer, main: main.to_vec(), section });
+        }
+    }
+
+    /// §7.1 `verified_by_outcome` (WP-342): the member, per observer of
+    /// the tier, in plan order, its section 49.
+    fn by_outcome_json(&self) -> (&'static str, Value) {
+        let list = Value::Array(
             self.by_outcome
                 .values()
                 .map(|b| {
@@ -2754,7 +2752,8 @@ impl Report {
                     ])
                 })
                 .collect(),
-        )
+        );
+        ("verified_by_outcome", list)
     }
 
     /// §7.1 (WP-342): per observer of the tier, at most [`TEXT_MAX`], its
