@@ -1554,6 +1554,16 @@ fn tier_of(
     pre_src: &str,
     post_src: &str,
 ) -> Result<slip_model::verdict::ByOutcome, slip_verify::outcome::Refused> {
+    tier_of_with(pre_src, post_src, |_| {})
+}
+
+/// [`tier_of`], with `edit` applied to each image's key facts before the
+/// tier reads them.
+fn tier_of_with(
+    pre_src: &str,
+    post_src: &str,
+    edit: impl Fn(&mut [slip_verify::outcome::KeyFacts]),
+) -> Result<slip_model::verdict::ByOutcome, slip_verify::outcome::Refused> {
     use slip_verify::outcome::{Image, by_outcome};
     let empty = RuleTable::empty();
     let pre = digest_cpp(&[("main.cpp", pre_src)], "main.cpp", &empty, &[]);
@@ -1562,7 +1572,9 @@ fn tier_of(
     let post_groups: Vec<&Group> = post.digests.groups.iter().collect();
     let cmp = compare_groups(&pre_groups, &post_groups, &Exemptions::default())
         .expect("comparable digests");
-    let (pre_keys, post_keys) = (key_facts(&pre), key_facts(&post));
+    let (mut pre_keys, mut post_keys) = (key_facts(&pre), key_facts(&post));
+    edit(&mut pre_keys);
+    edit(&mut post_keys);
     let pre_image = Image { keys: &pre_keys, groups: &pre_groups, counters: &pre.counters };
     let post_image = Image { keys: &post_keys, groups: &post_groups, counters: &post.counters };
     by_outcome(&cmp.findings, &pre_image, &post_image, cmp.accepted.len())
@@ -1636,4 +1648,78 @@ fn wp350_an_operand_key_the_tier_cannot_waive_is_not_named() {
         assert_eq!(o.subst_kind, slip_verify::outcome::OPERANDS, "{o:?}");
         assert!(o.template.is_empty(), "a key the tier cannot waive is not named: {o:?}");
     }
+}
+
+
+/// An implicit deduction guide's specialisation that Kiln misses a row in
+/// (the real instantiation for `n::S`) and that no unit decides: the miss
+/// is `<order>`'s to pay (design 231r §4 point 3), on its operand unit.
+const ORDER_MISS_SRC: &str = "\
+template <class...> using void_t = void;
+namespace n { struct S { struct X {}; }; }
+template <class T> struct D { template <class U, class = void_t<typename U::X>> D(T, U) {} D(int, n::S) {} };
+D d{1, n::S{}};
+";
+
+/// The key of `<order>`'s operand unit in `out`.
+fn order_operands_key(out: &Output) -> Digest {
+    let keys: Vec<Digest> =
+        out.names.iter().filter(|(_, s)| s == "<order>::<operands>").map(|(k, _)| *k).collect();
+    assert_eq!(keys.len(), 1, "one operand unit of `<order>`: {:?}", out.names);
+    keys[0]
+}
+
+/// WP-355 (`spec/verify.md` §4 step 5 R2: `<order>` stays out whatever
+/// the class of its miss). `<order>`'s operand unit is of key kind 35,
+/// like an entity's, but has no entity and no read: what the tier reads
+/// of its key carries no `operands` word and names nothing, so R2 never
+/// admits it. Pins the walk (`outcome_keys`) and the unit (`<order>`'s
+/// operand unit built with neither an entity nor a read).
+#[test]
+fn wp355_order_operand_key_carries_no_operands_word() {
+    let empty = RuleTable::empty();
+    let out = digest_cpp(&[("main.cpp", ORDER_MISS_SRC)], "main.cpp", &empty, &[]);
+    let order = order_operands_key(&out);
+    let causes = out.all_causes.iter().find(|(k, _)| *k == order).map(|(_, c)| c);
+    assert_eq!(causes, Some(&vec![SPEC_MISS_CAUSE]), "<order> pays the miss: {:?}", out.all_causes);
+    let o = out.outcome_keys.iter().find(|o| o.key == order).expect("an indeterminate key");
+    assert_eq!(o.kinds, [KeyKind::Operands], "an operand unit's key: {o:?}");
+    assert_eq!(o.subst_kind, "", "<order> is not an entity's operand unit: {o:?}");
+    assert_eq!(o.template, "", "<order>'s operand unit names no entity: {o:?}");
+    let refused = tier_of(ORDER_MISS_SRC, ORDER_MISS_SRC).expect_err("out of the tier");
+    assert_eq!(refused, slip_verify::outcome::Refused::Kind { key: order }, "{refused}");
+}
+
+/// WP-355: the waivable class does not admit `<order>` either. Every miss
+/// `<order>` pays in a discarded substitution makes it owe
+/// `unaccounted kiln/spec-row-miss` (`Ledger::order_gaps`, its unit test
+/// `wp350_a_debtor_owes_the_discarded_class_only_if_every_miss_is`); no
+/// Kiln record found reaches that today, so the miss of
+/// [`ORDER_MISS_SRC`] is given that class here, on the facts the walk
+/// gives. The tier still refuses the key at R2: with the `operands` word
+/// it would pass R2 and R3 and the observer would be `verified-by-outcome`.
+#[test]
+fn wp355_order_stays_out_of_the_tier_whatever_the_class_of_its_miss() {
+    let empty = RuleTable::empty();
+    let out = digest_cpp(&[("main.cpp", ORDER_MISS_SRC)], "main.cpp", &empty, &[]);
+    let order = order_operands_key(&out);
+    let discarded = |keys: &mut [slip_verify::outcome::KeyFacts]| {
+        let k = keys.iter_mut().find(|k| k.key == order).expect("<order>'s key");
+        assert_eq!(k.causes, [SPEC_MISS_CAUSE.to_string()], "{k:?}");
+        k.causes = vec![SPEC_MISS_DISCARDED.to_string()];
+    };
+    let refused = tier_of_with(ORDER_MISS_SRC, ORDER_MISS_SRC, discarded).expect_err("out");
+    assert_eq!(refused, slip_verify::outcome::Refused::Kind { key: order }, "{refused}");
+    // Control: the same facts with the word an entity's operand unit
+    // carries are waived, so R2 is what keeps `<order>` out.
+    let as_entity = |keys: &mut [slip_verify::outcome::KeyFacts]| {
+        discarded(keys);
+        let k = keys.iter_mut().find(|k| k.key == order).expect("<order>'s key");
+        k.subst_kind = slip_verify::outcome::OPERANDS.to_owned();
+    };
+    let b = tier_of_with(ORDER_MISS_SRC, ORDER_MISS_SRC, as_entity).expect("the word admits it");
+    assert!(
+        b.waived.iter().any(|w| w.cause == "kiln/spec-row-miss" && w.kind == "operands"),
+        "{b:?}"
+    );
 }

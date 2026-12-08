@@ -233,8 +233,10 @@ impl UnitSlice {
 
 /// The index of the translation unit, built once ([`build`]): its rows
 /// sorted by unit, then entry (table order); an O(1) per-unit slice index;
-/// L4's ranges per holder; the Kiln misses each unit owes
-/// ([`super::SPEC_MISS`]).
+/// L4's ranges per holder; the Kiln misses each unit owes, and their
+/// cause ([`super::miss_cause`]: [`super::SPEC_MISS_DISCARDED`] when every
+/// miss the unit owes is in a discarded substitution, else
+/// [`super::SPEC_MISS`]).
 #[derive(Debug, Default)]
 pub(crate) struct Ledger {
     pub rows: Vec<Row>,

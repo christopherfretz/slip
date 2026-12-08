@@ -3067,11 +3067,14 @@ pub(crate) const NOT_RECORDED: Cause = Cause::Unsupported("kiln/written-refs-not
 /// written), after the sweep of the ledger (L6): its groups are one
 /// [`Op::Unkept`] entry of [`NOT_RECORDED`] when the written-reference
 /// table is not on or not whole (L0), one [`Op::Unkept`] entry per
-/// cause of [`ledger::Ledger::order_gaps`] (a [`SPEC_MISS`] no unit
-/// paid), the site-9 entries of
+/// cause of [`ledger::Ledger::order_gaps`] (the [`miss_cause`] of the
+/// misses no unit paid: [`SPEC_MISS_DISCARDED`] when every one is in a
+/// discarded substitution, else [`SPEC_MISS`]), the site-9 entries of
 /// [`order_names`] (L5), and one [`Op::Unkept`] entry of [`UNCLAIMED`]
 /// when an entry of the ledger was decided by no unit (L6); `None` when
-/// there is none of these.
+/// there is none of these. It has no entity and no read, so its key gets
+/// no `operands` word (`walk::outcome_keys`) and the `verified-by-outcome`
+/// tier never waives its miss (`spec/verify.md` §4 step 5 R2).
 pub(crate) fn order(w: &mut Walk<'_>, parent: &Written) -> Option<Written> {
     let refs = &w.ast.written_refs;
     let not_recorded = !(refs.is_on() && refs.unrecorded().is_empty());
