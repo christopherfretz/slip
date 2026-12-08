@@ -541,7 +541,9 @@ fn record_pending_undue_list(w: &mut Walk<'_>, facts: &[Fact]) {
             | Fact::Conversion(_, _)
             | Fact::Redecl(_)
             | Fact::Owner(_) => {
-                unreachable!("due == false excludes Alias, Profile, Round, Conversion, Redecl and Owner")
+                unreachable!(
+                    "due == false excludes Alias, Profile, Round, Conversion, Redecl and Owner"
+                )
             }
         }
     }
@@ -621,7 +623,9 @@ fn write_relaxed_undue_list(w: &mut Walk<'_>, s: &Stream, facts: &[Fact]) {
             | Fact::Conversion(_, _)
             | Fact::Redecl(_)
             | Fact::Owner(_) => {
-                unreachable!("due == false excludes Alias, Profile, Round, Conversion, Redecl and Owner")
+                unreachable!(
+                    "due == false excludes Alias, Profile, Round, Conversion, Redecl and Owner"
+                )
             }
         }
     }

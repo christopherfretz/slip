@@ -157,7 +157,12 @@ fn wp353_owner_fixture_values_agree_with_clang() {
     use common::Side::{A, B};
     // (fixture, expression, clang 19 on side A, on side B)
     let cases = [
-        ("differ/TemplateTables/dependent_using_owner", "O<BaseFn>::Mid<MidFn>::N<OtherFn>::v", 7, 6),
+        (
+            "differ/TemplateTables/dependent_using_owner",
+            "O<BaseFn>::Mid<MidFn>::N<OtherFn>::v",
+            7,
+            6,
+        ),
         ("differ/_/dependent-using-owner-nested-class", "O<BaseFn>::Mid<MidFn>::N::v", 7, 6),
         (
             "differ/_/dependent-using-owner-member-template-default",
@@ -165,12 +170,32 @@ fn wp353_owner_fixture_values_agree_with_clang() {
             7,
             6,
         ),
-        ("differ/_/dependent-using-owner-variable-template", "O<BaseFn>::Mid<MidFn>::N<OtherFn>::v<char>", 7, 6),
+        (
+            "differ/_/dependent-using-owner-variable-template",
+            "O<BaseFn>::Mid<MidFn>::N<OtherFn>::v<char>",
+            7,
+            6,
+        ),
         ("differ/_/dependent-using-owner-function-template", "g<BaseFn, MidFn>()", 7, 6),
-        ("differ/_/dependent-using-owner-same-binding", "O<BaseFn>::Mid<BaseFn>::N<OtherFn>::f()", 6, 6),
+        (
+            "differ/_/dependent-using-owner-same-binding",
+            "O<BaseFn>::Mid<BaseFn>::N<OtherFn>::f()",
+            6,
+            6,
+        ),
         ("differ/_/dependent-using-owner-moved", "O<BaseFn>::Mid<MidFn>::N<OtherFn>::f()", 6, 7),
-        ("equal/_/dependent-using-owner-complete-class-body", "O<BaseFn>::Mid<MidFn>::N<OtherFn>::f()", 7, 7),
-        ("equal/_/dependent-using-owner-complete-class-dmi", "O<BaseFn>::Mid<MidFn>::N<OtherFn>{}.m", 7, 7),
+        (
+            "equal/_/dependent-using-owner-complete-class-body",
+            "O<BaseFn>::Mid<MidFn>::N<OtherFn>::f()",
+            7,
+            7,
+        ),
+        (
+            "equal/_/dependent-using-owner-complete-class-dmi",
+            "O<BaseFn>::Mid<MidFn>::N<OtherFn>{}.m",
+            7,
+            7,
+        ),
         (
             "equal/_/dependent-using-owner-complete-class-default-arg",
             "O<BaseFn>::Mid<MidFn>::N<OtherFn>::f()",
@@ -183,19 +208,29 @@ fn wp353_owner_fixture_values_agree_with_clang() {
         let src = std::fs::read_to_string(&path).unwrap();
         let src = format!("{src}static_assert({expr} == {value});\n");
         let files = [("t.cpp", src.as_str()), ("side.h", "")];
-        let snippet =
-            slip_kiln::snippet::Snippet { files: &files, main: "t.cpp", include: &[""], std: "c++20" };
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "t.cpp",
+            include: &[""],
+            std: "c++20",
+        };
         let defines: &[&str] = if side == B { &["B=1"] } else { &[] };
         let extra = slip_kiln::snippet::Extra { defines, ..Default::default() };
-        slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| (p.errors, p.diagnostics.clone()))
-            .unwrap()
+        slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+            (p.errors, p.diagnostics.clone())
+        })
+        .unwrap()
     };
     for (slug, expr, a, b) in cases {
         for (side, value, other) in [(A, a, b), (B, b, a)] {
             let (n, d) = errors(slug, side, expr, value);
             assert_eq!(n, 0, "{slug} side {side:?}: Kiln disagrees with clang 19 ({value}):\n{d}");
             if other != value {
-                assert_ne!(errors(slug, side, expr, other).0, 0, "{slug} side {side:?}: {other} accepted");
+                assert_ne!(
+                    errors(slug, side, expr, other).0,
+                    0,
+                    "{slug} side {side:?}: {other} accepted"
+                );
             }
         }
         if a == b {
