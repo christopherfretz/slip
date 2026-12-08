@@ -747,6 +747,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
             named;
         let proposal = outcome.proposal;
         let terminal = chain[chain.len() - 1];
+        if proposal == Proposal::Prefix && class == RowClass::D {
+            self.note_foreign_target(terminal, classes[last].1, cx);
+        }
         let rows = chain
             .iter()
             .zip(&classes)
@@ -897,7 +900,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         // WP-343: a kept directive's target that lost its nominee respells.
         let applied: Vec<DeclId> = cx.applied.drain(mark_applied..).collect();
         let walked = outcome.proposal;
-        let outcome = self.target_respell(anchor, terminal, cx).unwrap_or(outcome);
+        let outcome = self.target_respell(anchor, terminal, &applied, cx).unwrap_or(outcome);
         // 253r2 §2.6: an unqualified name whose walk died at a written
         // directive's `need` or a `Shift` (its leader's lookup) is a hold gap; its
         // outcome is the direct spelling.
@@ -912,15 +915,6 @@ impl<'u, 'c> Classifier<'u, 'c> {
             | (_, RowClass::L | RowClass::X | RowClass::O | RowClass::A | RowClass::T) => None,
             (_, RowClass::D | RowClass::N) => classes[last].1,
         };
-        if outcome.proposal == Proposal::Prefix
-            && tr.role == RefRole::UsingDirective
-            && class == RowClass::D
-            && let Some(at) = classes[last].1
-            && let Some(nominee) = tr.found.or(tr.entity)
-            && !cx.ns_cache.path_with_anon(self.ast, nominee).starts_with(&self.rule.from)
-        {
-            cx.foreign_targets.push((terminal, at));
-        }
         let written = site.is_some() && matches!(outcome.proposal, Proposal::Spell { .. });
         self.demote_after_walk(anchor, terminal, walked, applied, written, cx);
         let mut through: Vec<DeclId> = cx.through.drain(mark_through..).collect();
@@ -1413,9 +1407,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
         Ok(side)
     }
 
-    /// WP-361: a directive the image keeps (U1's `keep`, or any block directive),
-    /// placed on no movers' side, whose target as written is found through one of
-    /// the after-image's directives and so follows that directive's image: e.g.
+    /// WP-361: a directive the image keeps (U1's `keep`, or any block directive)
+    /// whose target as written is found through one of the after-image's
+    /// directives and so follows that directive's image: e.g.
     /// `using namespace yaml;` after `using namespace legacy;`, where the pair
     /// `using namespace ::acme;` would make `yaml` find both `legacy::yaml` and an
     /// opening of `acme::yaml`. When that walk finds no one namespace, or finds the
@@ -1426,10 +1420,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// pair writes it so. `None` when it cannot be (a walk that fails demotes the
     /// pair, as before).
     fn kept_rooted_view(&self, d: DeclId, cx: &mut WalkCx<'_, '_, '_, '_>) -> Option<DeclId> {
-        if self.ast.decls.get(d).kind() != DeclKind::UsingDirective
-            || self.udirs.contains_key(&d)
-            || self.placed_side(d, cx) == Side::M
-        {
+        if self.ast.decls.get(d).kind() != DeclKind::UsingDirective || self.udirs.contains_key(&d) {
             return None;
         }
         self.rooted_view(d, cx)
@@ -1530,6 +1521,25 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
     }
 
+    /// WP-361: a using-directive's target kept as written (`terminal`, editable at
+    /// `at`) that nominates a namespace outside the rule's
+    /// ([`RowsOut::foreign_targets`]).
+    fn note_foreign_target(
+        &self,
+        terminal: WrittenRefId,
+        at: Option<Site>,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) {
+        let tr = self.ast.written_refs.get(terminal);
+        if tr.role == RefRole::UsingDirective
+            && let Some(at) = at
+            && let Some(nominee) = tr.found.or(tr.entity)
+            && !cx.ns_cache.path_with_anon(self.ast, nominee).starts_with(&self.rule.from)
+        {
+            cx.foreign_targets.push((terminal, at));
+        }
+    }
+
     /// WP-361: `terminal` is the target of a kept directive written from the global
     /// namespace ([`Self::kept_rooted_view`]).
     fn kept_rooted_target(&self, terminal: WrittenRefId, cx: &WalkCx<'_, '_, '_, '_>) -> bool {
@@ -1578,6 +1588,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         &self,
         anchor: Option<usize>,
         terminal: WrittenRefId,
+        applied: &[DeclId],
         cx: &mut WalkCx<'_, '_, '_, '_>,
     ) -> Option<Outcome> {
         let tr = self.ast.written_refs.get(terminal);
@@ -1602,7 +1613,13 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 },
             });
         }
-        if !self.block_directive(d) && self.udirs.contains_key(&d) {
+        // A namespace-scope directive's target is written only when U1 keeps it,
+        // its name was walked through an after-image directive (`applied`),
+        // and that walk wrote it from the root (WP-361, `kept_rooted`). Any other
+        // is not walked here: `denotes` leaves its route's declarations to the
+        // first name that walks through the directive.
+        let block = self.block_directive(d);
+        if !block && (self.udirs.contains_key(&d) || applied.is_empty()) {
             return None;
         }
         // `denotes` walks the target once and records the answer; that walk's
@@ -1611,6 +1628,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let _ = self.denotes(d, cx);
         cx.through.truncate(through);
         cx.route_decls.truncate(route);
+        if !block && !cx.kept_rooted.contains_key(&d) {
+            return None;
+        }
         Some(match *cx.respell.get(&d)? {
             Ok((side, view)) => Outcome {
                 proposal: Proposal::Spell { side, view },

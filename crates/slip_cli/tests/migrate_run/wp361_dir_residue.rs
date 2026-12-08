@@ -436,3 +436,59 @@ fn wp361_operator_declarator_after_a_reference_return_is_rooted() {
     );
     wp343_verified("ref-operator", &report, &patch);
 }
+
+/// A directive in the body of a function that moves, found through the pair:
+/// from `acme`, `yaml` is found only through `using namespace legacy;`, so it is
+/// written from the global namespace as in a function that stays, and the pair
+/// is kept.
+#[test]
+fn wp361_block_directive_in_a_moving_function_through_a_pair_is_written_from_the_root() {
+    let (patch, report) = wp343_run(
+        "mover-yaml",
+        &[
+            ("dep/keep.h", DEP),
+            (
+                "own.h",
+                "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\nint mover();\n}\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nusing namespace legacy;\nnamespace legacy { int owned_fn() { return 1; } \
+                 int mover() { using namespace yaml; return stays_yaml(); } }\n\
+                 int user() { return owned_fn() + dep_anchor() + mover(); }\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    assert!(
+        added(&patch, &["using namespace ::acme;"])
+            && patch.contains("int mover() { using namespace ::legacy::yaml; return "),
+        "{patch}"
+    );
+    wp343_verified("mover-yaml", &report, &patch);
+}
+
+/// Mutant: the `keep` of a directive target that nominates the rule's namespace
+/// would sit on U1's own retarget of it (`using namespace legacy;` with all of
+/// `legacy` moving), and the retarget would fail closed. Only a target that
+/// nominates a namespace outside the rule's is kept.
+#[test]
+fn wp361_retargeted_directive_is_not_kept_by_its_own_observer() {
+    let (patch, report) = wp343_run(
+        "retarget",
+        &[
+            ("own.h", "#pragma once\nnamespace legacy {\nint owned_fn();\n}\n"),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nusing namespace legacy;\n\
+                 namespace legacy { int owned_fn() { return 1; } }\nint user() { return owned_fn(); }\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    assert!(
+        patch.contains("\n-using namespace legacy;\n") && added(&patch, &["using namespace acme;"]),
+        "{patch}"
+    );
+    wp343_verified("retarget", &report, &patch);
+}
