@@ -362,3 +362,109 @@ fn rejected_deduction_refuses_with_the_account_cause() {
         }
     }
 }
+
+/// WP-341 masking on the attempt path (design verified-by-outcome S1): a
+/// failed attempt marked diverged, with a positive account and a
+/// `SpecMiss` on its template, keeps `substitution/diverged` first and
+/// then the row miss and the account. Before WP-341 the unit kept
+/// `diverged` alone.
+#[test]
+fn diverged_attempt_keeps_every_cause_behind_it() {
+    let out = digest_after_edit(&lookup_source("check", ""), &|ast, _| {
+        let id = failed_match(ast);
+        let refs = &mut ast.written_refs;
+        refs.mark_subst_diverged(id);
+        refs.note_subst_missing_delegations(id, 1);
+        let key = refs.subst_key(id);
+        let entry = refs.subst_fail(id).and_then(|f| f.entry).expect("failure entry");
+        refs.note_spec_miss(SpecMiss { spec: key.template, at: refs.get(entry).range.lo });
+    });
+    let first = substitution_causes(&out);
+    assert!(
+        matches!(first.as_slice(), [(name, Cause::Unaccounted("substitution/diverged"))]
+        if name.starts_with(UNIT_NAME)),
+        "{first:?}"
+    );
+    let every = every_substitution_cause(&out);
+    assert_eq!(every.len(), 1, "{every:?}");
+    assert_eq!(
+        every[0].1,
+        [
+            Cause::Unaccounted("substitution/diverged"),
+            Cause::Unaccounted("substitution/row-miss"),
+            Cause::Unaccounted("substitution/unaccounted"),
+        ],
+        "{every:?}"
+    );
+}
+
+/// WP-341 masking on the attempt path: behind `substitution/diverged`,
+/// causes the tier never waives (design verified-by-outcome §4 R3) are
+/// kept. The attempt delegates, as its failed child, to a template Slip
+/// cannot key (`ref/no-key`, the edited table names the translation
+/// unit) and Kiln links no key to that edge
+/// (`substitution/delegation-unlinked`), so the failure has no child to
+/// read (`substitution/failure`). Every cause of the edge's own stream
+/// reaches the unit, then the account.
+#[test]
+fn diverged_attempt_keeps_the_failure_and_edge_causes_behind_it() {
+    use slip_kiln::kiln::ast::decl::DeclKind;
+    use slip_kiln::kiln::ast::written_refs::SubstFail;
+    let out = digest_after_edit(&lookup_source("check", ""), &|ast, _| {
+        let id = failed_match(ast);
+        let key = *ast.written_refs.subst_key(id);
+        let unkeyed = ast
+            .decls
+            .ids()
+            .find(|&d| ast.decls.get(d).kind() == DeclKind::TranslationUnit)
+            .expect("the translation unit");
+        let other = ast
+            .decls
+            .ids()
+            .find(|&d| d != key.template && ast.decls.get(d).kind() == DeclKind::ClassTemplate)
+            .expect("a primary");
+        let refs = &mut ast.written_refs;
+        let root = refs.subst_root(id).to_vec();
+        let rows = refs.subst_rows(id).to_vec();
+        let failure = refs.subst_fail(id).expect("failure");
+        let edge =
+            SubstDelegation { kind: SubstKind::Alias, template: unkeyed, args: key.args, extra: 0 };
+        refs.commit_subst_with_account(
+            key.kind,
+            key.outcome,
+            other,
+            key.args,
+            key.extra,
+            &rows,
+            &root,
+            SubstAccountCommit {
+                unaccounted: 1,
+                diverged: true,
+                region_decl: Some(key.template),
+                delegations: &[edge],
+                failure: Some(SubstFail { child: 0, ..failure }),
+                ..SubstAccountCommit::default()
+            },
+        )
+        .expect("the diverged attempt");
+    });
+    let first = substitution_causes(&out);
+    assert!(
+        matches!(first.as_slice(), [(name, Cause::Unaccounted("substitution/diverged"))]
+        if name.starts_with(UNIT_NAME)),
+        "{first:?}"
+    );
+    let every = every_substitution_cause(&out);
+    assert_eq!(every.len(), 1, "{every:?}");
+    assert_eq!(
+        every[0].1,
+        [
+            Cause::Unaccounted("substitution/diverged"),
+            Cause::Unaccounted("ref/no-key"),
+            Cause::Unaccounted("substitution/delegation-unlinked"),
+            Cause::Unaccounted("substitution/failure"),
+            Cause::Unaccounted("substitution/unaccounted"),
+        ],
+        "{every:?}"
+    );
+}
