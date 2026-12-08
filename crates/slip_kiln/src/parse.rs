@@ -1229,10 +1229,10 @@ mod tests {
         assert!(e.starts_with("cannot read "), "{e}");
     }
 
-    // Kiln WP-4742 records pattern-relative deduction sites in snapshots.
+    // Kiln WP-4477 adds `TemplState::decl_type_spans` to snapshots (271).
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-270");
+        let base = test_dir("pch-271");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1251,8 +1251,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &270u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0xcd53_ae75_86f7_0eebu64.to_le_bytes());
+        assert_eq!(&header[..4], &271u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x5cad_6eb4_a8b9_f836u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
