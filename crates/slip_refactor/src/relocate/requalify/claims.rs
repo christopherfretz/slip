@@ -361,7 +361,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         }
                     };
                     let stance = rooted_target_pins(ast, row, &after_image, stance);
-                    let stance = kept_rooted_pins(ast, row, &kept_rooted, &after_image, stance);
+                    let stance = kept_rooted_pins(ast, row, &kept_rooted, stance);
                     claims.push(Claim { anchor: row.id, at, stance, x_arm: false });
                 }
                 RowClass::X => {
@@ -923,36 +923,19 @@ fn rooted_target_pins(
     stance
 }
 
-/// WP-361: a kept directive's target written from the global namespace pins the
-/// subjects of the pairs it was found through (U1's movers for them), never the
-/// directive or the namespace its name finds, which the fold knows as no unit.
-/// A header's includers that do not walk it so keep it, which contests the site:
-/// the next round keeps those movers in place.
-fn kept_rooted_pins(
-    ast: &Ast,
-    row: &Row,
-    kept_rooted: &[(DeclId, Vec<DeclId>)],
-    after_image: &udir::AfterImage,
-    mut stance: Stance,
-) -> Stance {
+/// WP-361: a kept directive's target written from the global namespace names no
+/// unit the fold knows (its found declaration is a namespace, its holder the
+/// directive), so its claim pins nothing. Only a main file's directive is so
+/// written ([`super::rows`]); were another unit to include that file and keep
+/// the text, the contest is `pin none`: pinning the subjects of the pairs it was
+/// found through cannot cure it (another mover keys the pair each round).
+fn kept_rooted_pins(ast: &Ast, row: &Row, kept_rooted: &[DeclId], mut stance: Stance) -> Stance {
     let r = ast.written_refs.get(row.id);
-    if r.role != RefRole::UsingDirective {
+    if r.role != RefRole::UsingDirective || !r.enclosing.is_some_and(|d| kept_rooted.contains(&d)) {
         return stance;
     }
-    let Some((_, through)) = r.enclosing.and_then(|d| kept_rooted.iter().find(|(k, _)| *k == d))
-    else {
-        return stance;
-    };
-    let mut movers: Vec<(Digest, String)> = Vec::new();
-    for p in through {
-        if let Some(udir::UdirEdit::Pair { subjects, .. }) = after_image.get(p).map(|a| &a.edit) {
-            movers.extend(subjects.iter().cloned());
-        }
-    }
-    movers.sort_unstable();
-    movers.dedup();
     if let Stance::Replace { pins, .. } | Stance::Refuse { pins, .. } = &mut stance {
-        *pins = Pins { paired_movers: movers, ..Pins::default() };
+        *pins = Pins::default();
     }
     stance
 }
