@@ -1474,13 +1474,16 @@ impl<'u, 'c> Classifier<'u, 'c> {
     }
 
     /// WP-351: where a rooted directive `d`'s target is written from: its nominee
-    /// (Kiln's `using_target`, first declaration) is a namespace under the root,
-    /// not the root, that the image declares on `S` in this unit (its openings'
-    /// placement), and the namespace holding it is the view the target is spelled
-    /// toward (`::legacy::sys` for the nominee `legacy::sys`). `None` otherwise.
+    /// (the namespace Kiln's terminal row of the target found, which P0's U1 checked
+    /// is the directive's nominee itself; first declaration) is a namespace under
+    /// the root, not the root, that the image declares on `S` in this unit (its
+    /// openings' placement), and the namespace holding it is the view the target is
+    /// spelled toward (`::legacy::sys` for the nominee `legacy::sys`). `None`
+    /// otherwise.
     fn rooted_view(&self, d: DeclId, cx: &mut WalkCx<'_, '_, '_, '_>) -> Option<DeclId> {
         let ast = self.ast;
-        let n = ast.first(ast.using_target(d)?);
+        let r = ast.written_refs.get(*self.targets.get(&d)?);
+        let n = ast.first(r.found.or(r.entity)?);
         let path = self.under_root_namespace(n, cx)?;
         if !self.presence(&path, cx).0 {
             return None;

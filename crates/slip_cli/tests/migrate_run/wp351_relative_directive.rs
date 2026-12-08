@@ -227,3 +227,177 @@ fn wp351_relative_target_staying_whole_is_kept() {
     assert!(!patch.contains("::acme::sys"), "{patch}");
     wp343_verified("whole-stays", &report, &patch);
 }
+
+/// The follower without the movers' view (the first eight members of
+/// `legacy::sys` declared before it stay): at translation-unit scope its image
+/// directive carries its guard (WP-343), after the target written from the root.
+#[test]
+fn wp351_relative_directive_without_the_movers_view_is_guarded() {
+    let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace sys {\n\
+        int d1(); int d2(); int d3(); int d4(); int d5(); int d6(); int d7(); int d8();\n\
+        int stays_sys();\n}\n}\n";
+    let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n}\n";
+    let (patch, report) = wp343_run(
+        "guarded",
+        &[
+            ("dep/keep.h", dep),
+            ("own.h", own),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nusing namespace legacy;\nusing namespace sys;\n\
+                 namespace legacy { int owned_fn() { return 1; } \
+                 namespace sys { int moving_sys() { return 2; } } }\n\
+                 int user() { return owned_fn() + stays_sys() + moving_sys(); }\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    assert!(
+        added(
+            &patch,
+            &[
+                "using namespace ::legacy::sys;",
+                "namespace acme { namespace sys { } } using namespace ::acme::sys;",
+            ]
+        ),
+        "{patch}"
+    );
+    wp343_verified("guarded", &report, &patch);
+}
+
+/// Review attack: lookups through the pairs resolve as before. An overload set
+/// split across `legacy` (stays) and `legacy::sys` (both parts), a declaration in
+/// another namespace that hides them, and a call that also finds a moving
+/// overload by argument-dependent lookup; each one's return type is asserted.
+#[test]
+fn wp351_overloads_hiding_and_adl_through_the_pairs_resolve_as_before() {
+    let dep = "#pragma once\nnamespace legacy {\nint dep_anchor(); char pick(char);\n\
+        namespace sys {\nint stays_sys(); long pick(long); long adl(long);\n}\n}\n";
+    let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+        namespace sys { struct Tm {}; int adl(Tm); short pick(short); }\n}\n";
+    let (patch, report) = wp343_run(
+        "overloads",
+        &[
+            ("dep/keep.h", dep),
+            ("own.h", own),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nusing namespace legacy;\nusing namespace sys;\n\
+                 namespace legacy { int owned_fn() { return 1; } namespace sys { \
+                 int adl(Tm) { return 2; } short pick(short) { return 3; } } }\n\
+                 int user() {\n\
+                 static_assert(sizeof(pick('a')) == 1);\n\
+                 static_assert(sizeof(pick(1L)) == sizeof(long));\n\
+                 static_assert(sizeof(pick(short(1))) == sizeof(short));\n\
+                 static_assert(sizeof(adl(Tm{})) == sizeof(int));\n\
+                 static_assert(sizeof(adl(1L)) == sizeof(long));\n\
+                 return owned_fn() + stays_sys() + adl(Tm{});\n}\n\
+                 namespace other {\nlong long pick(double);\n\
+                 int hidden() { static_assert(sizeof(pick('a')) == sizeof(long long)); \
+                 return dep_anchor(); }\n}\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    assert!(
+        added(
+            &patch,
+            &[
+                "using namespace ::acme;",
+                "using namespace ::legacy::sys;",
+                "using namespace ::acme::sys;",
+            ]
+        ),
+        "{patch}"
+    );
+    wp343_verified("overloads", &report, &patch);
+}
+
+/// Review attack: a name that would bind elsewhere. The written `sys::` of a use
+/// finds `legacy::sys` alone before; in the image the first directive's pair
+/// makes `sys` find `acme::sys` too, so each such use is written toward its
+/// entity. And a follower in another namespace that declares its own `legacy`:
+/// its target is written from the global namespace, never as `legacy::sys`
+/// (which would find `other::legacy::sys` there).
+#[test]
+fn wp351_relative_name_that_would_bind_elsewhere_is_written_exactly() {
+    let (patch, report) = wp343_run(
+        "elsewhere",
+        &[
+            ("dep/keep.h", DEP),
+            ("own.h", OWN),
+            (
+                "a.cpp",
+                &format!(
+                    "#include \"own.h\"\n\
+                     namespace other {{ namespace legacy {{ namespace sys {{ char stays_sys(); }} }} }}\n\
+                     using namespace legacy;\n{DEFS}\
+                     int user() {{ return sys::stays_sys() + sys::moving_sys(); }}\n\
+                     namespace other {{\nusing namespace sys;\n\
+                     int inner() {{ static_assert(sizeof(stays_sys()) == sizeof(int)); \
+                     return stays_sys() + moving_sys() + owned_fn(); }}\n}}\n"
+                ),
+            ),
+        ],
+        &["a.cpp"],
+    );
+    assert!(
+        added(&patch, &["using namespace ::legacy::sys;", "using namespace ::acme::sys;"]),
+        "{patch}"
+    );
+    assert!(!patch.contains("+int user() { return sys::"), "{patch}");
+    wp343_verified("elsewhere", &report, &patch);
+}
+
+/// A relative target P0 cannot write (spelled by a macro) is kept as written,
+/// and so is the first directive (its pair would make `sys` find both parts):
+/// WP-343's behaviour, verify reports the dropped nominations. Clang accepts
+/// the image.
+#[test]
+fn wp351_relative_target_spelled_by_a_macro_is_kept() {
+    let (patch, report) = wp343_run(
+        "macro",
+        &[
+            ("dep/keep.h", DEP),
+            ("own.h", OWN),
+            (
+                "a.cpp",
+                &format!(
+                    "#include \"own.h\"\n#define SYS sys\nusing namespace legacy;\n\
+                     using namespace SYS;\n{DEFS}\
+                     int user() {{ return owned_fn() + dep_anchor() + stays_sys() + moving_sys(); }}\n"
+                ),
+            ),
+        ],
+        &["a.cpp"],
+    );
+    assert!(!patch.contains("using namespace ::"), "{patch}");
+    assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{patch}");
+}
+
+/// A target that ends in a namespace alias (`using namespace ls;`, `ls` naming
+/// `legacy::sys`) is not written from the root: its terminal does not find the
+/// nominee itself, so spelling it toward the nominee's holder would name the
+/// alias there. It is kept as written (WP-343's behaviour), and Clang accepts
+/// the image.
+#[test]
+fn wp351_relative_target_through_an_alias_is_kept() {
+    let (patch, _report) = wp343_run(
+        "alias",
+        &[
+            ("dep/keep.h", DEP),
+            ("own.h", OWN),
+            (
+                "a.cpp",
+                &format!(
+                    "#include \"own.h\"\nusing namespace legacy;\nnamespace ls = sys;\n\
+                     using namespace ls;\n{DEFS}\
+                     int user() {{ return owned_fn() + dep_anchor() + stays_sys() + moving_sys(); }}\n"
+                ),
+            ),
+        ],
+        &["a.cpp"],
+    );
+    assert!(!patch.contains("using namespace ::legacy"), "{patch}");
+    assert!(patch.contains("\n using namespace ls;\n"), "{patch}");
+}
