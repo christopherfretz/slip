@@ -32,7 +32,7 @@ impl Probe {
     fn assert_no_wrong(&self, tag: &str) {
         let shown = self.show(tag);
         println!("{shown}");
-        assert!(!(self.verdict() == Some("verified") && !self.clang_ok()), "WRONG: {shown}");
+        assert!(self.verdict() != Some("verified") || self.clang_ok(), "WRONG: {shown}");
     }
 }
 
@@ -202,7 +202,7 @@ fn zz_wp361_block_directive_split_overload_silent() {
     let rooted = p.patch.contains("using namespace ::legacy::sys::fs;");
     let respelled = p.patch.contains("::acme::sys::fs::pick(1L)");
     assert!(
-        !(rooted && !respelled && p.verdict() == Some("verified")),
+        !rooted || respelled || p.verdict() != Some("verified"),
         "WRONG (silent): {}",
         p.show("split-overload-silent")
     );
@@ -273,7 +273,7 @@ fn zz_wp361_header_follower_bound_to_another_rule_namespace_silent() {
     p.assert_no_wrong("inner-binding-silent");
     let written = p.patch.contains("using namespace ::legacy::yaml;");
     assert!(
-        !(written && p.verdict() == Some("verified")),
+        !written || p.verdict() != Some("verified"),
         "WRONG (silent): {}",
         p.show("inner-binding-silent")
     );
