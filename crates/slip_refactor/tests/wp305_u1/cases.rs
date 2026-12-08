@@ -100,10 +100,11 @@ fn u1_pair_nested_namespace_on_both_sides_is_spelled() {
     assert!(m.contains("acme::sub::g()"), "{m}");
 }
 
-/// `keep`: the only unit reached through the directive (`T`) stays, so the directive
-/// is written as it is and nothing it reaches is respelled.
+/// `pair` (WP-343, `spec/landed/migrate/WP-343.md`): the only unit reached through
+/// the directive (`T`) stays, but `legacy::f` moves, so the nominee keeps a part on
+/// each side and both nominations are written; nothing reached is respelled.
 #[test]
-fn u1_keep_every_reached_unit_stays() {
+fn u1_pair_when_every_reached_unit_stays() {
     let files = [
         ("lib.h", LIB),
         ("t.h", T_H),
@@ -116,8 +117,8 @@ fn u1_keep_every_reached_unit_stays() {
     ];
     let done = converge("u1_keep", &files, &one("m.cpp"), "stay legacy::T\n");
     let m = accepted_m("u1_keep", &done);
-    assert!(m.contains("using namespace legacy;\n"), "{m}");
-    assert!(!m.contains("using namespace ::acme;"), "{m}");
+    assert!(m.contains("using namespace legacy;\nusing namespace ::acme;\n"), "{m}");
+    assert!(!m.contains("namespace acme { }"), "{m}");
     assert!(m.contains("T t{0}; return t.w + acme::f() - 3;"), "{m}");
 }
 

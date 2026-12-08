@@ -4554,8 +4554,10 @@ fn rq_step_qualified_two_paths_not_reroot() {
 
 /// Design 253r2 §2.4, §8 (lemma L1): a step found through a file-scope
 /// `using namespace legacy;` from a file-scope holder (`Out`). The directive
-/// holds and enters `legacy` as written (`S`); `a` is read through it, then
-/// `ka` (staying) keeps and `gm` (moving) is spelled directly.
+/// holds and enters `legacy` as written (`S`); `a` is read through it, and `gm`
+/// (moving) is spelled directly. WP-343 (`spec/landed/migrate/WP-343.md`): the
+/// directive is paired (`legacy::a` keeps a part on each side), so `a` through
+/// both directives would be ambiguous and `ka` (staying) is spelled too.
 #[test]
 fn rq_step_from_file_scope_directive() {
     let files = [(
@@ -4565,7 +4567,7 @@ fn rq_step_from_file_scope_directive() {
     let s = one("rq-step-fs", &files, None, "stay legacy::a::ka\n");
     let d = dump(&s);
     let ka = s.row(4, "a::ka");
-    assert_eq!((ka.proposal_text.as_str(), ka.unseen), ("keep", None), "{d}");
+    assert_eq!((ka.proposal_text.as_str(), ka.unseen), ("spell_s legacy::a", None), "{d}");
     let gm = s.row(4, "a::gm");
     assert_eq!((gm.proposal_text.as_str(), gm.unseen), ("spell_m legacy::a", None), "{d}");
 }
