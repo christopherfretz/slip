@@ -3578,6 +3578,16 @@ Kiln reports no ADL candidates. A qualification that suppresses ADL for an
 instantiation-dependent call remains a semantic difference. No scheme-4
 baseline is recorded, so WP-326 retains scheme 4.
 
+WP-340 writes that ADL flag from Kiln's per-call
+`Ast::call_lookup_deferred_to_instantiation` (Kiln `spec/ast.md` §20.1,
+WP-4734) instead of combining instantiation dependence with
+`kiln_abi::call_spelling_is_adl_open`. A call whose arguments are at most
+value-dependent binds at template definition and no longer differs when
+qualified. A call whose argument names a member through a class with a
+dependent base is deferred, as in Clang 19 (Kiln WP-4785,
+`docs/wp/WP-340.md`). No scheme-4 baseline is recorded, so WP-340
+retains scheme 4.
+
 WP-313 changes substitution streams to form 5 (267r2 §4). No baseline
 of scheme 4 is recorded, so `scheme` stays **4** under the rule above.
 
