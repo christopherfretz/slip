@@ -41,6 +41,8 @@ pub struct Pair {
     pub pre_causes: Vec<(String, Cause)>,
     pub post_causes: Vec<(String, Cause)>,
     pub facts: Facts,
+    /// The verdict's findings, by kind and unit name.
+    pub findings: Vec<(slip_model::verdict::FindingKind, String)>,
 }
 
 impl Pair {
@@ -62,6 +64,13 @@ impl Pair {
     /// Whether side A's `<order>` operand unit carries `cause`.
     pub fn order_has(&self, cause: Cause) -> bool {
         self.pre_has(ORDER_OPERANDS, cause)
+    }
+
+    /// Whether the verdict reports `unit` as a changed derived unit.
+    pub fn changed(&self, unit: &str) -> bool {
+        self.findings.iter().any(|(kind, name)| {
+            *kind == slip_model::verdict::FindingKind::DerivedChanged && name == unit
+        })
     }
 }
 
@@ -247,6 +256,16 @@ pub fn compare(pre: &Output, post: &Output, facts: Facts) -> Pair {
                 })
             })
     });
+    let findings = v
+        .findings
+        .iter()
+        .map(|finding| {
+            let name = finding
+                .key
+                .and_then(|key| pre.names.iter().chain(&post.names).find(|(id, _)| *id == key));
+            (finding.kind, name.map_or_else(String::new, |(_, n)| n.clone()))
+        })
+        .collect();
     Pair {
         verdict: v.kind,
         substitution_finding,
@@ -254,5 +273,6 @@ pub fn compare(pre: &Output, post: &Output, facts: Facts) -> Pair {
         pre_causes: causes(pre),
         post_causes: causes(post),
         facts,
+        findings,
     }
 }

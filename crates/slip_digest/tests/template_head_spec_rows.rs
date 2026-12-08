@@ -1360,7 +1360,8 @@ int u = fl<NS::S>();
 /// since G1's removal (WP-231 merge round) no longer through `<order>`:
 /// Kiln's row on the written alias template decides them. Also verifies
 /// `kiln/spec-row-miss` fires when Kiln records a
-/// `WrittenRefs::spec_misses()` entry.
+/// `WrittenRefs::spec_misses()` entry, at a declarator Kiln WP-4477 still
+/// misses; the macro-spelled shape this used is rowed since WP-4477.
 #[test]
 fn wp231_row78_alias_guide_and_spec_miss_fail_closed() {
     let empty = RuleTable::empty();
@@ -1437,7 +1438,10 @@ GA3 g3 = {1, lib::A{}};
         "row78 ctor: decided by Kiln WP-4189's row, not at <order>: {res_ctor:?}"
     );
 
-    // 3. Macro-expanded dependent type where Kiln notes a SpecMiss fails closed with SPEC_MISS.
+    // 3. A macro-spelled dependent type written twice. Kiln WP-4477 gives
+    // each writing its own row, so nothing is missed or owed, and the
+    // wrong image (`n::S::X` renamed, so `T::X` finds `Base::X`) is a
+    // Mismatch.
     let macro_src = "\
 #define M(T) typename T::X
 struct Base { struct X { int m; }; };
@@ -1447,8 +1451,43 @@ int u = f<n::S>(nullptr, nullptr);
 ";
     let out = digest_cpp(&[("main.cpp", macro_src)], "main.cpp", &empty, &[]);
     assert!(
+        out.causes.iter().all(|(_, c)| *c != SPEC_MISS_CAUSE),
+        "Kiln WP-4477 rows the macro-spelled writings: {:?}",
+        out.causes
+    );
+    let wrong_src = macro_src.replace("struct S : Base { struct X", "struct S : Base { struct h");
+    let wrong = compare_pair(
+        &[("main.cpp", macro_src)],
+        &[("main.cpp", &wrong_src)],
+        "main.cpp",
+        &rename_member_rule("n", "S", "h", "X"),
+        &[],
+    );
+    assert_eq!(wrong.verdict_kind, VerdictKind::Mismatch, "macro rows: {wrong:?}");
+    assert!(
+        wrong.finding_kinds.contains(&(
+            FindingKind::DerivedChanged,
+            "f<n::S>(n::S::X *, n::S::X *)::<operands>".to_owned()
+        )),
+        "macro rows: the rows' unit changed: {wrong:?}"
+    );
+    assert!(
+        wrong.pre_causes.iter().chain(&wrong.post_causes).all(|(_, c)| *c != SPEC_MISS_CAUSE),
+        "macro rows: decided by the rows: {wrong:?}"
+    );
+
+    // 4. A declarator Kiln WP-4477 still misses (its
+    // `fail_closed_hole_after_outer_event` cell) fails closed with SPEC_MISS.
+    let hole_src = "\
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class T> struct CD { void (*(*cb)(int (*q[sizeof(typename T::X)])(int)))(typename T::X); };
+CD<n::S> x;
+";
+    let out = digest_cpp(&[("main.cpp", hole_src)], "main.cpp", &empty, &[]);
+    assert!(
         out.causes.iter().any(|(_, c)| *c == SPEC_MISS_CAUSE),
-        "macro spec_miss must fail closed with {SPEC_MISS_CAUSE}: {:?}",
+        "spec_miss must fail closed with {SPEC_MISS_CAUSE}: {:?}",
         out.causes
     );
 }
