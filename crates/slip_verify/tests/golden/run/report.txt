@@ -12,6 +12,7 @@ observer unverifiable 1
 observer never_parsed 0
 observer failed 0
 mismatch indeterminate_only 0
+mismatch verified_by_outcome 0
 finding changed 1001000000000000 observers 2 app::run()
   first /src/app/main.cpp
   pre  /src/app/main.cpp:12:5 CallExpr refers to lib::f(long)

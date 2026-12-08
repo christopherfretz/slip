@@ -1624,6 +1624,10 @@ mod late_tests;
 mod backref_tests;
 
 #[cfg(test)]
+#[path = "outcome_keys_tests.rs"]
+mod outcome_keys_tests;
+
+#[cfg(test)]
 thread_local! {
     /// How many back-references [`Walk::back_ref`] gave on this thread
     /// (`backref_tests`).
@@ -2097,6 +2101,7 @@ fn run_decided<R>(
     let names = if options.names { crate::names::names(&w, &written) } else { Vec::new() };
     let (digests, totals) = crate::groups::build(&written, &options.detail);
     let (causes, all_causes) = causes(&written);
+    let outcome_keys = outcome_keys(&w, &written, &all_causes);
     let mut counters = crate::groups::counters(&totals, collisions, w.bytes, &causes);
     extra_counters(&mut w, &mut counters);
     if let Some(nc) = net_counts {
@@ -2159,6 +2164,7 @@ fn run_decided<R>(
         counters,
         causes,
         all_causes,
+        outcome_keys,
         names,
         rule_use,
         kept,
@@ -2392,6 +2398,59 @@ fn causes(written: &[Written]) -> (Vec<(Digest, Cause)>, Vec<(Digest, Vec<Cause>
     }
     (first, all)
 }
+
+/// `Output::outcome_keys` (WP-342): for each key of `all_causes`, the
+/// kinds of all its units and, for a substitution unit, Kiln's key kind
+/// and the template; else, for an operand unit (WP-350), `operands` and
+/// its entity.
+fn outcome_keys(
+    w: &Walk<'_>,
+    written: &[Written],
+    all_causes: &[(Digest, Vec<Cause>)],
+) -> Vec<crate::OutcomeKey> {
+    let mut out: Vec<crate::OutcomeKey> = all_causes
+        .iter()
+        .map(|(key, _)| crate::OutcomeKey {
+            key: *key,
+            kinds: Vec::new(),
+            subst_kind: "",
+            template: String::new(),
+        })
+        .collect();
+    for u in written {
+        let Ok(at) = out.binary_search_by(|o| o.key.cmp(&u.key)) else { continue };
+        let o = &mut out[at];
+        if let Err(i) = o.kinds.binary_search(&u.kind) {
+            o.kinds.insert(i, u.kind);
+        }
+        if let Some(part) = u.substitution() {
+            if o.subst_kind.is_empty() || o.subst_kind == OPERANDS_WORD {
+                (o.subst_kind, o.template) = crate::subst::outcome_facts(w, part);
+            }
+        } else if o.subst_kind.is_empty()
+            && u.kind == slip_model::keys::KeyKind::Operands
+            && let Some(e) = u.read.or(u.entity)
+        {
+            // WP-350: an operand unit's census names its entity, but only
+            // on a key the tier can waive (every cause it owes is the
+            // discarded spec-row miss); the census shows no other key. A
+            // name prints the entity's signature, which nested alias
+            // templates can make exponential in the source (`depth_dag`
+            // `mf1_alias_cold_first`), so a key any other cause keeps
+            // indeterminate is never named here.
+            o.subst_kind = OPERANDS_WORD;
+            let causes = &all_causes[at].1;
+            if causes.iter().all(|c| *c == crate::operands::SPEC_MISS_DISCARDED) {
+                o.template = crate::names::display_name(w.ast, e);
+            }
+        }
+    }
+    out
+}
+
+/// [`crate::OutcomeKey::subst_kind`] of a key with an operand unit and no
+/// substitution unit (WP-350).
+const OPERANDS_WORD: &str = "operands";
 
 fn mark_ids<K: RawId + Eq + std::hash::Hash, V>(
     flags: &mut [u8],
