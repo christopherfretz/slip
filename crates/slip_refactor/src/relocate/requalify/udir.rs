@@ -13,6 +13,11 @@
 //!   its view follows the directives it is found through;
 //! - `pair`: the image directive `using namespace ::<to>::<rest>;` is inserted after
 //!   the directive's `;` (an insertion bound to that token, rank 2, design 09 §7).
+//!   A target whose root is not spelled (`using namespace sys;`, found through
+//!   `using namespace llvm;`) is written from the global namespace (`using namespace
+//!   ::llvm::sys;`, WP-351): kept as written it would follow the other directive's
+//!   image. Its last component must name the nominee itself (no alias); P0 writes it
+//!   as the name's `spell` ([`super::rows`]), and keeps the directive when it cannot.
 //! - `pair_guarded` (WP-343): a `pair` whose image directive is preceded by its
 //!   guard, the empty opening `namespace <to> { namespace <rest> {} }`, in the same
 //!   insertion. Written only for a directive whose semantic context is the
@@ -70,6 +75,8 @@ pub(super) enum UdirEdit {
         pieces: Vec<Piece>,
         path: Vec<Symbol>,
         subjects: Vec<(Digest, String)>,
+        /// WP-351: the kept directive's target is written from the global namespace.
+        rooted: bool,
     },
 }
 
@@ -171,16 +178,20 @@ pub(super) fn after_image<L: BasisPartLoader>(
                     targets.get(&d).and_then(|&t| retarget_edit(unit, rule, t, ns_cache))
                 }
                 DirectiveAfter::Pair | DirectiveAfter::PairGuarded => {
-                    // The target's root must be spelled too: the kept directive keeps
-                    // the stayers' view only when its own name does not follow another
-                    // directive's image.
+                    // The kept directive keeps the stayers' view only when its own name
+                    // does not follow another directive's image: its root is spelled,
+                    // or (WP-351) it is written from the global namespace.
                     let guard = after == DirectiveAfter::PairGuarded;
                     targets
                         .get(&d)
-                        .and_then(|&t| retarget_edit(unit, rule, t, ns_cache))
+                        .and_then(|&t| {
+                            let rooted = retarget_edit(unit, rule, t, ns_cache).is_none();
+                            (!rooted || names_nominee(unit, t, target)).then_some(rooted)
+                        })
                         .filter(|_| !guard || guardable(unit, rule, d, target))
-                        .and_then(|_| {
-                            pair_edit(unit, rule, d, target, &decision.subjects, guard, ns_cache)
+                        .and_then(|rooted| {
+                            let (subjects, how) = (&decision.subjects, (guard, rooted));
+                            pair_edit(unit, rule, d, target, subjects, how, ns_cache)
                         })
                 }
                 DirectiveAfter::Keep | DirectiveAfter::RefuseVisibility => None,
@@ -307,6 +318,18 @@ fn retarget_edit(
     Some(UdirEdit::Retarget { file: file?, lo, hi: at, pieces })
 }
 
+/// WP-351: whether a target name ending at `terminal` names the nominee `target`
+/// itself (Kiln's found declaration of the terminal row is a namespace with
+/// `target`'s first declaration, not an alias), so its written last component is the
+/// nominee's own name when the name is written from the global namespace.
+fn names_nominee(unit: &Unit<'_>, terminal: WrittenRefId, target: DeclId) -> bool {
+    let ast = unit.ast();
+    let r = ast.written_refs.get(terminal);
+    r.found.or(r.entity).is_some_and(|f| {
+        ast.decls.get(f).kind() == DeclKind::Namespace && ast.first(f) == ast.first(target)
+    })
+}
+
 /// Whether directive `d` nominating `target` can carry its guard (WP-343): its
 /// semantic context is the translation unit (Kiln's `ctx` links, through linkage
 /// specifications and `export`), and no namespace from `target` up to the `--from`
@@ -350,15 +373,17 @@ fn guardable(unit: &Unit<'_>, rule: &MigrateRule, d: DeclId, target: DeclId) -> 
 /// The `pair` edit of directive `d` nominating `target`: `using namespace
 /// ::<to>::<rest>;` inserted after its `;`, where `<rest>` is the target's path
 /// under `--from` (Kiln's namespace names); with `guard`, preceded by the empty
-/// opening `namespace <to> { namespace <rest> {} }` (WP-343). `None` when the `;`
-/// is not plain tier-0 text or the path has an unnamed component.
+/// opening `namespace <to> { namespace <rest> {} }` (WP-343). `rooted` (WP-351): the
+/// kept directive's target is written from the global namespace, so the nominee is
+/// not the root. `None` when the `;` is not plain tier-0 text or the path has an
+/// unnamed component.
 fn pair_edit(
     unit: &Unit<'_>,
     rule: &MigrateRule,
     d: DeclId,
     target: DeclId,
     subjects: &[(Digest, String)],
-    guard: bool,
+    (guard, rooted): (bool, bool),
     ns_cache: &mut NsCache<'_>,
 ) -> Option<UdirEdit> {
     let ast = unit.ast();
@@ -369,6 +394,9 @@ fn pair_edit(
     }
     let path = ns_cache.canonical_path(ast, target)?;
     let rest = path.strip_prefix(rule.from.as_slice())?;
+    if rooted && rest.is_empty() {
+        return None;
+    }
     // Literal and identifier pieces alternate (two literals are never adjacent).
     let comps: Vec<&Vec<u8>> = rule.to.iter().chain(rest).collect();
     if comps.is_empty() || comps.iter().any(|c| c.is_empty()) {
@@ -405,6 +433,7 @@ fn pair_edit(
         pieces,
         path,
         subjects: subjects.to_vec(),
+        rooted,
     })
 }
 
@@ -436,7 +465,12 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
             .filter(|(_, a)| a.after != DirectiveAfter::RefuseVisibility)
             .map(|(&d, a)| (d, a.after))
             .collect();
-        let classifier = Classifier::with_after_image(unit, rule, decisions);
+        let rooted = set
+            .iter()
+            .filter(|(_, a)| matches!(a.edit, UdirEdit::Pair { rooted: true, .. }))
+            .map(|(&d, _)| d)
+            .collect();
+        let classifier = Classifier::with_after_image(unit, rule, decisions, rooted);
         let out = classifier.rows(world, file_cache, ns_cache).map_err(rows_error)?;
         let before = set.len();
         for d in &out.demote {
@@ -451,6 +485,12 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
                 ("m4.rq.udir.retarget", count(DirectiveAfter::Retarget)),
                 ("m4.rq.udir.pair", count(DirectiveAfter::Pair)),
                 ("m4.rq.udir.pair_guarded", count(DirectiveAfter::PairGuarded)),
+                (
+                    "m4.rq.udir.pair_rooted",
+                    set.values()
+                        .filter(|a| matches!(a.edit, UdirEdit::Pair { rooted: true, .. }))
+                        .count() as u64,
+                ),
             ];
             return Ok((classifier, out, set, counters));
         }

@@ -2785,3 +2785,6 @@ fn wp343_block_directive_in_a_moved_inline_function_in_a_header_is_respelled() {
         "::legacy::sys::fs",
     );
 }
+
+#[path = "migrate_run/wp351_relative_directive.rs"]
+mod wp351_relative_directive;
