@@ -1,0 +1,8 @@
+REFUSED AT R4, a unit in the pre-image only. j6-causes-each-side's kit::H with one diverging key:
+the pre declares pick(X *) between a1 and a2, so a2's substitution of H<0, X>'s default argument
+sees an overload a1's did not (substitution/diverged), and Kiln records the repeat's row without
+its key: the unkeyed default_arg sentinel. The post declares pick(X *) after a2: no repeat diverges,
+and there is no sentinel. Every finding is a waivable substitution key, but the sentinel's unit is
+in the pre only, so R4 refuses the tier (verify.outcome.refused.r4). With one image's groups read
+for both, the units would agree. j10-unit-post-only is the mirror.
+clang++-19 -std=c++17: both images compile; exit code 12 both.

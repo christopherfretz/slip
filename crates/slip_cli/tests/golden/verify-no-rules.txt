@@ -191,6 +191,10 @@ mismatch
         "value": 1
       },
       {
+        "name": "verify.outcome.refused.r1",
+        "value": 1
+      },
+      {
         "name": "verify.reparsed",
         "value": 2
       }

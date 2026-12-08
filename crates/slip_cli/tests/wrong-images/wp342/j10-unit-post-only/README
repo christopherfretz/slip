@@ -1,0 +1,3 @@
+REFUSED AT R4, a unit in the post-image only: j9-unit-pre-only's mirror. The post declares pick(X *)
+between a1 and a2 and has the unkeyed default_arg sentinel; the pre does not.
+clang++-19 -std=c++17: both images compile; exit code 12 both.

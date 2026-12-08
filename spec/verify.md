@@ -28,6 +28,15 @@ mapping and the same digest. It is checked per observer. A run is verified
 when every observer is (§7). What per-observer verification cannot show is
 §8.
 
+A second, weaker claim sits beside it (WP-342; §4 step 5): an observer
+that is not `verified` is **`verified-by-outcome`** when its only findings
+are substitution units (key kind 34) that Kiln declares it did not record
+in full, present in both images with equal recorded evidence. It claims
+behaviour: every unit code generation reads compares equal, and no emitted
+entity is on one side only. It does not claim the names inside the
+substitutions Kiln did not record (§8). The two claims are counted apart
+everywhere and never summed; `verified` keeps its meaning.
+
 ## 2. Declared changes
 
 ```
@@ -2110,6 +2119,56 @@ programs and is not the same.
 
 The observer is **verified** when there is no finding.
 
+5. **Verified by outcome** (WP-342; design note `verified-by-outcome`,
+   stage 1). After steps 1 to 4 and 2r, over **all** the findings (not a
+   verdict's first `limit`), an observer with at least one finding is
+   `verified-by-outcome` when R1 to R5 all hold. The verdict stays
+   `mismatch`, the observer's state and the run's verdict do not change
+   (§7), and the tier is recorded in the shard's `by_outcome` section
+   (`model.md` §8, id 49) with the counters of §7.2. The rules, checked in
+   the order R5, R1, R2, R3, R4, each failing closed:
+   - **R1. Findings.** Every finding is `derived_indeterminate` and has a
+     key; no other kind (so none of the emitted rule's `derived_only_pre`
+     and `derived_only_post`).
+   - **R2. Kind.** In each image whose walk has the key indeterminate, every
+     unit of the key is of key kind 34 (`substitution`). Operand units
+     (kind 35), instantiations, `<order>` and every declared unit must be
+     determinate and equal.
+   - **R3. Causes.** In each image, **every** cause of the key (the
+     every-cause record of `digest.md` §2.5, WP-341) is in W1, the causes
+     Kiln declares it did not record: `unaccounted substitution/unaccounted`,
+     `/diverged`, `/delegation-unlinked`, `/unkeyed` and `/row-miss`. Never
+     waived: a reader failure (any cause of another class or word,
+     `error`, `collision`, `unsupported …`, `pending …`), a key with no
+     account (`substitution/no-account`), an outcome the kind does not
+     allow (`substitution/outcome`), and every other `substitution/…`
+     cause.
+   - **R4. Recorded evidence equal.** The units of the key over the groups
+     of `G` (§4.1), as multisets of `(digest, flags)`, are not empty and
+     are equal in the two images. A key on one side only, or with another
+     digest or flag, fails. (Groups outside `G` hold the same units in
+     both images.)
+   - **R5. Preconditions**, on both shards: the counters
+     `digest.instantiated.unheld` and `digest.operands.names.unclaimed`
+     are present and 0, and no key of either walk carries a sentinel cause
+     of a table that is not whole or keys that are off
+     (`substitution/off`, `/prefix-keys`, `/module-keys`,
+     `/module-keys-left-out`, `/incomplete`, `/local`, `/kind`).
+   - Every indeterminate key of either walk is a finding, and every
+     finding's key is indeterminate in some walk (§4 steps 1 and 3);
+     inputs that disagree leave the observer out.
+
+   The section lists the waived keys (the verdict's `total`), per
+   `(cause, kind)` how many keys carry the cause (the cause without its
+   class word; the kind is Kiln's key kind word, or `sentinel`), and the
+   16 templates with the most waived keys (keys descending, then name) and
+   how many more there were. It is deterministic: it depends on the
+   findings, the walks and the groups only.
+
+   **Stage 2** (a frame class on Kiln's `SpecMiss`) is not done: until Kiln
+   records it, a key that `kiln/spec-row-miss` leaves indeterminate keeps
+   the observer out, through R2 on the operand unit or R3 on the key (§8).
+
 **Step 2r — relaxed pairs** (WP-187, WP-189). After step 1a (when present) and before
 emitting a `changed` (step 2, not step 4) or `derived_changed` (step 3) finding
 for a non-indeterminate key `k` in `D` or `V`: if `k` is not exempt by
@@ -3710,7 +3769,7 @@ only when it applies.
   "observers": { "plan": <n>, "selected": <n>,
                  "verified": <n>, "unchanged": <n>, "mismatch": <n>, "not_parsed": <n>,
                  "unverifiable": <n>, "never_parsed": <n>, "failed": <n>,
-                 "indeterminate_only": <n> },
+                 "indeterminate_only": <n>, "verified_by_outcome": <n> },
   "findings": { "total": <n>, "listed": <n>, "groups": [ <FindingGroup>, … ] },
   "not_verified": [ { "observer": <id>, "main": <path>, "state": <state>, "message": <str>,
                       "findings": <n>, "indeterminate": <n>, "listed": <n> }, … ],
@@ -3718,8 +3777,13 @@ only when it applies.
   "names_changed": { "total": <n>, "listed": [ <NameNote>, … ] },     only with a note
   "strings": { "changed": <n>, "markers": <n>, "listed": [ <StringNote>, … ] },   only with a string note (WP-188)
   "unmarked_invalid": { "observers": <n>, "declarations": <n> },      only when > 0 (WP-136)
+  "verified_by_outcome": [ <ByOutcome>, … ],                         only when not empty (WP-342)
   "run": <path of the run record>
 }
+
+ByOutcome    := { "observer": <id>, "main": <path>, "keys": <n>,
+                  "waived": [ { "cause": <str>, "kind": <str>, "keys": <n> }, … ],
+                  "templates": [ { "name": <str>, "keys": <n> }, … ], "templates_more": <n> }
 
 FindingGroup := { "kind": <FindingKind by name>, "key": <id>, "name": <str>,
                   "observers": <n>, "first": <main file of the first of them in plan order>,
@@ -3756,6 +3820,15 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   `indeterminate` or `derived_indeterminate` (from the counters of §7.2)
   and how many the verdict lists; three zeros otherwise. An observer is
   `indeterminate_only` when `findings` equals `indeterminate`.
+- `verified_by_outcome` (WP-342, §4 step 5): `observers.verified_by_outcome`
+  counts the `mismatch` observers whose shard has a `by_outcome` section;
+  the member lists them in plan order with the section. They stay in
+  `mismatch`, in `indeterminate_only` and in `not_verified`, and are never
+  in `verified`: the two counts are apart and never summed. A shard whose
+  section waives findings its counters say are not all
+  `derived_indeterminate`, or whose `verify.outcome.waived` is not the
+  section's `keys`, or that has the counter without the section, is not
+  believed: the observer is `failed` (§7).
 - `exemptions` has one entry for every key of every list of `Declared`,
   in the order `changed`, `created`, `removed` and then by key, with the
   number of observers whose verdict has the key in `used`. A verdict's
@@ -3800,6 +3873,7 @@ image identity                                   or one line `image <subject> =>
 selected <n> of <observers of the plan>
 observer <state> <n>                             one line per state in the order of the table, zeros included
 mismatch indeterminate_only <n>
+mismatch verified_by_outcome <n>                 WP-342: counted apart from `observer verified`
 finding <kind> <key, first 16 digits> observers <n> <name>          at most 100 groups, in report order
                                                  (under --strict-names, `finding names_changed …`
                                                  and its `first` line, after the other groups)
@@ -3813,6 +3887,9 @@ exemption <list> <key, first 16 digits> observers <n>
 note: name-derived string changed: <name> @ <file>   per noted key, at most 100, in report order
 note: <n> more (see the report)                  when more than 100
 defect: unmarked invalid declarations: <decls> in <observers> observer(s)   only when > 0 (WP-136)
+verified_by_outcome <main file> keys <n>         per tier observer, at most 100, then `verified_by_outcome: <n> more`
+  waived <cause> <kind> <n>                      each of its section's waived entries
+  template <n> <name>                            each listed template, then `  templates: <n> more`
 wall <seconds, three decimals>
 peak_rss <bytes> <main file>                     as `parse` prints it (spec/exec.md §8.2)
 run <path of the run record>
@@ -3855,6 +3932,8 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.ownership.cmdline_skipped_groups` | read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` definition, a `-U` undefine that ended a definition, or a macro derived under one, and were not already refused by rule (2) (§2.1 limit (iii), section 47, WP-180 limit (iii) option (c)): each that holds a skipped inclusion directive (directly or in a nested group) also makes `<order>` indeterminate (`kiln/skipped-include-rows`, WP-216); otherwise informational; emitted on an `ok` verify shard under a non-empty rule table only when not 0, and summed in `ownership.counters` when not 0 |
 | `verify.ownership.predefine_skipped_includes` | read-only skipped conditional groups that hold a skipped inclusion directive (directly or in a nested group) and whose only configuration input is a compiler predefine (`DefSource::Predefined`, read directly or through an earlier branch; no command-line `-D`/`-U` or macro derived under one), not refused by rule (2) (§2.1 limit (iii), WP-216 round 4, operator option B): they do **not** make `<order>` indeterminate; a **lower bound** of the shape's effect (a predefine read through a definition or `#undef` made in a group it governs, a name the observer's flags leave unbound, and `__has_include`/`__has_feature` conditions, are not counted) pending Kiln WP-3865, which resolves the file a skipped inclusion would find (ledger row 86). Predefines that flags bind are counted too (`-O`, `-fexceptions`, `-frtti`, `-fPIC`, `-pthread`, `-m*`), not only another standard's or compiler's. "No command-line macro" is what the record shows: a `-D` that reaches the group only through absence (L1, a skipped `#define` or `#undef`) is not seen, so such a group is counted here where it should be indeterminate; and a `-D` that only repeats a predefine (`-D_GNU_SOURCE` in C++ on Linux) is a command-line read, so its groups are indeterminate, not counted (§2.1 limit (iii)). Forced includes (`-include`, as CMake's precompiled header uses) are not yet command-line input: a forced definition that repeats a predefine hides the group from this count, and a forced `#undef` that decides a group is silent, until Kiln WP-3971; emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
 | `verify.ownership.cmdline_once_guard_skips` | guard and once skips (`SkippedGuard`, `SkippedOnce`) of read-only files, in any context, whose inclusion row's Kiln provenance (`Inclusion::provenance`) has `CMDLINE`: a command-line `-D`, a `-U` or a forced include decided the skip, through the guard definition or the `#pragma once`/`#import` that marked the file (Kiln WP-3963/3971), other than the row rule (2) refused with (§2.1 limit (iii), WP-247 fix round 1): they do **not** make `<order>` indeterminate (a forced include is what CMake's precompiled header is). A skip a predefine alone decided (`PREDEFINE`) is not counted; a skip whose flag the dependency's build passes too is (Slip sees one build). Emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
+| `verify.outcome.waived` | keys the `by_outcome` section waives (§4 step 5, WP-342): the verdict's `total`; present only with the section |
+| `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has
@@ -3974,6 +4053,25 @@ empty message.
   declarations of one function in two namespaces into one chain, each
   keeping its own context (`slip_kiln` `tests/written.rs`,
   `c_linkage_function_in_two_namespaces_is_one_chain`).
+- **Names Kiln did not record, under `verified-by-outcome`** (WP-342, §4
+  step 5). The tier proves behaviour within the observer, not names: a
+  lookup inside a substitution that Kiln counts in an account
+  (`unaccounted`), withholds behind a diverged mark, never keys, or misses a
+  row for, may bind otherwise, and no rule of the tier sees it unless it
+  changes a program unit or an emitted entity. A moved lookup of that kind
+  that forces an instantiation clang rejects and Kiln does not is accepted
+  by the tier (the limit "one front end", widened); `corpus migrate`'s clang
+  judge is the backstop on the corpus, and counts any such file as `wrong`
+  (`harness.md` §6.6). The tier weakens nothing beyond the translation unit:
+  substitution units are a log of this observer's substitutions, not a
+  model of the template. A cause hidden inside a hashed value (a type, a
+  key, a discriminator, a memoised part) is recorded as its first cause
+  only (WP-341's limit), so R3 reads what the walk records. **Stage 2** is
+  not done: Kiln's `kiln/spec-row-miss` cannot yet be told apart by frame
+  (a discarded attempt, a repeat, a key-less frame, or a real
+  instantiation), so every observer with one stays out of the tier
+  (`crates/slip_verify/tests/outcome.rs`,
+  `s8_known_limit_spec_row_miss_keeps_the_observer_out_until_stage_2`).
 - **Only analysed observers.** A configuration that is not in a database,
   a branch of `#if` no observer takes, and a template nothing instantiates
   are not verified. The coverage report says which

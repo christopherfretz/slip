@@ -1642,6 +1642,7 @@ fn history_parser_handles_blank_lines_and_rejects_corrupt_jsonl() {
             total: 10,
             wrong: 0,
             verified: 7,
+            verified_by_outcome: 0,
             refused: 2,
             verify_rejected: 0,
             clang_rejected: 1,
@@ -4215,4 +4216,218 @@ fn wp283_migrate_judge_identity_is_the_gates() {
         );
         assert!(!out.contains("step clang: started"), "{tag}: {out}");
     }
+}
+
+/// Turns the report's rows for `files` into `mismatch`es of indeterminate
+/// findings only that the report lists as `verified_by_outcome`
+/// (`spec/verify.md` §4 step 5, §7.1; WP-342).
+fn list_by_outcome(fx: &MigrateFixture, files: &[&str]) {
+    let path = fx.stage.join("verify-report.json");
+    let mut report = read_json(&path);
+    let mut tier = Vec::new();
+    let Value::Array(rows) = edit_field(&mut report, "not_verified") else { unreachable!() };
+    for row in rows.iter_mut() {
+        let main = get_field(row, "main").and_then(Value::as_str).unwrap_or("").to_owned();
+        if files.iter().any(|f| main.ends_with(f)) {
+            *edit_field(row, "state") = Value::Str("mismatch".into());
+            *edit_field(row, "message") = Value::Str("indeterminate substitution".into());
+            *edit_field(row, "findings") = Value::Int(2);
+            *edit_field(row, "indeterminate") = Value::Int(2);
+            tier.push(object(&[("observer", get_field(row, "observer").unwrap().clone())]));
+        }
+    }
+    assert_eq!(tier.len(), files.len());
+    *edit_field(edit_field(&mut report, "observers"), "verified_by_outcome") =
+        Value::Int(tier.len() as i128);
+    *edit_field(&mut report, "verified_by_outcome") = Value::Array(tier);
+    write_json(&path, &report);
+}
+
+/// `spec/harness.md` §6.6 (WP-342): an observer verify accepts by outcome and
+/// clang accepts is `verified_by_outcome`, a bucket of its own. `verified`
+/// stays strict, the result, the history line and the transcript count the
+/// two apart, and the partition still sums to `total`.
+#[test]
+fn by_outcome_is_a_bucket_of_its_own_never_summed_with_verified() {
+    let fx = MigrateFixture::new(false);
+    list_by_outcome(&fx, &["verify_rejected_tu.cpp"]);
+    let mut out = Vec::new();
+    let ok = migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap();
+    let transcript = String::from_utf8_lossy(&out);
+    assert!(ok, "{transcript}");
+    let res = fixture_result(&fx);
+    let row = row_named(&res, "main", "verify_rejected_tu.cpp");
+    assert_eq!(get_field(row, "outcome").and_then(Value::as_str), Some("verified_by_outcome"));
+    let totals = get_field(&res, "totals").unwrap();
+    assert_eq!(get_u64(totals, "verified"), Some(1), "{transcript}");
+    assert_eq!(get_u64(totals, "verified_by_outcome"), Some(1));
+    assert_eq!(get_u64(totals, "verify_rejected"), Some(0));
+    assert_eq!(get_u64(totals, "wrong"), Some(0));
+    assert!(
+        transcript.contains("wrong_by_outcome=0")
+            && transcript.contains("verified=1 verified_by_outcome=1 "),
+        "{transcript}"
+    );
+    let history = fs::read_to_string(history_path(&fx.repo, "mini")).unwrap();
+    let point = json::parse(history.lines().last().unwrap().as_bytes()).unwrap();
+    let line_totals = get_field(&point, "totals").unwrap();
+    assert_eq!(get_u64(line_totals, "verified"), Some(1));
+    assert_eq!(get_u64(line_totals, "verified_by_outcome"), Some(1));
+    assert_eq!(get_u64(&point, "judged_by_outcome"), Some(1));
+    assert_eq!(get_u64(&point, "wrong_by_outcome"), Some(0));
+    let points = parse_history_jsonl(&history).unwrap();
+    let last = &points.last().unwrap().totals;
+    assert_eq!((last.verified, last.verified_by_outcome), (1, 1));
+    assert_eq!(last.sum(), last.total);
+}
+
+/// `spec/harness.md` §6.6 (WP-342): `wrong` is counted over both tiers. An
+/// observer verify accepts by outcome and clang rejects is `wrong`, named as
+/// a wrong in the tier, and fails the command like any wrong.
+#[test]
+fn a_wrong_in_the_outcome_tier_is_wrong_and_says_so() {
+    let fx = MigrateFixture::new(false);
+    list_by_outcome(&fx, &["clang_rejected_tu.cpp"]);
+    let mut out = Vec::new();
+    let ok = migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap();
+    let transcript = String::from_utf8_lossy(&out);
+    assert!(!ok, "a wrong in the tier MUST fail the command:\n{transcript}");
+    assert!(transcript.contains("WRONG: 1 unit(s)"), "{transcript}");
+    assert!(
+        transcript.contains("  WRONG (verified-by-outcome) clang_rejected_tu.cpp:"),
+        "{transcript}"
+    );
+    assert!(transcript.contains("wrong=1 ") && transcript.contains("wrong_by_outcome=1"));
+    let res = fixture_result(&fx);
+    let row = row_named(&res, "main", "clang_rejected_tu.cpp");
+    assert_eq!(get_field(row, "outcome").and_then(Value::as_str), Some("wrong"));
+    assert!(
+        get_field(row, "cause")
+            .and_then(Value::as_str)
+            .is_some_and(|c| c.starts_with(migrate::WRONG_BY_OUTCOME)),
+        "{row:?}"
+    );
+    let totals = get_field(&res, "totals").unwrap();
+    assert_eq!(get_u64(totals, "wrong"), Some(1));
+    assert_eq!(get_u64(totals, "verified_by_outcome"), Some(0));
+    assert_eq!(get_u64(&res, "wrong_by_outcome"), Some(1));
+    assert_error_point(&fx);
+}
+
+/// `spec/harness.md` §6.6 (WP-342): the tier is read only from a consistent
+/// report. A listed observer that is not a `mismatch` of indeterminate
+/// findings, one listed twice, or a count that disagrees with the list
+/// certifies nothing; an agreement rejection wins over the tier.
+#[test]
+fn the_outcome_tier_needs_a_consistent_report() {
+    let a = summary_unit("a");
+    let edited = [&a];
+    let row = |findings: i64, indeterminate: i64| {
+        object(&[
+            ("observer", Value::Str("a".into())),
+            ("state", Value::Str("mismatch".into())),
+            ("message", Value::Str("x".into())),
+            ("findings", Value::Int(findings.into())),
+            ("indeterminate", Value::Int(indeterminate.into())),
+        ])
+    };
+    let tiered = |findings, indeterminate, listed: &[&str], count: i64| {
+        let mut r =
+            verify_report(&["a"], 1, 0, "not_verified", false, vec![row(findings, indeterminate)]);
+        *edit_field(edit_field(&mut r, "observers"), "verified_by_outcome") =
+            Value::Int(count.into());
+        *edit_field(&mut r, "verified_by_outcome") = Value::Array(
+            listed.iter().map(|o| object(&[("observer", Value::Str((*o).into()))])).collect(),
+        );
+        r
+    };
+    let good = parse_fixture_verdicts(&tiered(2, 2, &["a"], 1), &edited).unwrap();
+    assert_eq!(
+        good.get("a"),
+        Some(&VerifyVerdict::AcceptedByOutcome { cause: "mismatch:x".into() })
+    );
+    // Without the tier the same row is indeterminate, as before WP-342.
+    let plain = verify_report(&["a"], 1, 0, "not_verified", false, vec![row(2, 2)]);
+    assert_eq!(
+        parse_fixture_verdicts(&plain, &edited).unwrap().get("a"),
+        Some(&VerifyVerdict::Indeterminate { cause: "mismatch:x".into() })
+    );
+    for (bad, why) in [
+        (tiered(2, 1, &["a"], 1), "a strict finding"),
+        (tiered(2, 2, &["a", "a"], 2), "listed twice"),
+        (tiered(2, 2, &["a"], 0), "count below the list"),
+        (tiered(2, 2, &[], 1), "count above the list"),
+        (tiered(2, 2, &["b"], 1), "not selected"),
+    ] {
+        assert!(parse_fixture_verdicts(&bad, &edited).is_none(), "{why}");
+    }
+    let mut stale = tiered(2, 2, &["a"], 1);
+    *edit_field(&mut stale, "agreement") =
+        object(&[("stale", Value::Array(vec![object(&[("observer", Value::Str("a".into()))])]))]);
+    assert_eq!(
+        parse_fixture_verdicts(&stale, &edited).unwrap().get("a"),
+        Some(&VerifyVerdict::Rejected { cause: "stale".into() })
+    );
+}
+
+/// `spec/harness.md` §6.6 (WP-342): the classifier puts an outcome-tier
+/// acceptance in its own bucket, `wrong` when clang rejects, and where the
+/// tier cannot apply (a frozen or unparsed unit) it stays `indeterminate`
+/// with the cause it had before the tier.
+#[test]
+fn classify_unit_places_the_outcome_tier() {
+    let ok_c = ClangVerdict::Accepted;
+    let rej_c = ClangVerdict::Rejected { detail: "error: no member".into() };
+    let tier = VerifyVerdict::AcceptedByOutcome { cause: "mismatch:x".into() };
+    let ev = |clang, frozen, round0_status| UnitEvidence {
+        frozen,
+        frozen_map_cause: None,
+        edited: true,
+        final_map_failed: false,
+        round0_status,
+        refusal_reasons: &[],
+        clang,
+        verify: Some(&tier),
+    };
+    assert_eq!(
+        classify_unit(&ev(Some(&ok_c), false, "ok")),
+        (UnitOutcome::VerifiedByOutcome, None)
+    );
+    assert_eq!(
+        classify_unit(&ev(Some(&rej_c), false, "ok")),
+        (UnitOutcome::Wrong, Some("verified_by_outcome:error: no member".into()))
+    );
+    assert_eq!(
+        classify_unit(&ev(Some(&rej_c), true, "ok")).0,
+        UnitOutcome::Wrong,
+        "a wrong is wrong whatever else holds"
+    );
+    for (frozen, status) in [(true, "ok"), (false, "diagnosed")] {
+        assert_eq!(
+            classify_unit(&ev(Some(&ok_c), frozen, status)),
+            (UnitOutcome::Indeterminate, Some("mismatch:x".into())),
+            "frozen {frozen} status {status}"
+        );
+    }
+    assert_eq!(
+        classify_unit(&ev(None, false, "ok")),
+        (UnitOutcome::Indeterminate, Some("clang_report".into()))
+    );
+    assert_eq!(UnitOutcome::VerifiedByOutcome.name(), "verified_by_outcome");
+    let units = [
+        UnitResult {
+            observer: "a".into(),
+            main: "a".into(),
+            outcome: UnitOutcome::Verified,
+            cause: None,
+        },
+        UnitResult {
+            observer: "b".into(),
+            main: "b".into(),
+            outcome: UnitOutcome::VerifiedByOutcome,
+            cause: None,
+        },
+    ];
+    let t = tally_outcomes(&units).unwrap();
+    assert_eq!((t.total, t.verified, t.verified_by_outcome, t.sum()), (2, 1, 1, 2));
 }

@@ -11,6 +11,7 @@ observer unverifiable 0
 observer never_parsed 0
 observer failed 0
 mismatch indeterminate_only 0
+mismatch verified_by_outcome 0
 finding changed <key> observers 1 f0(old::S *)
   first <root>/s/u0.cpp
   pre  <root>/s/u0.cpp:2:40 ImplicitCastExpr
