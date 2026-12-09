@@ -9,9 +9,17 @@
 //!   `Spell`, in structured pieces ([`super::spell`]: RQ-6); `refuse` for
 //!   `Unseen`, `Split`, `ViewSplit`, and a spelling Kiln's records do not admit
 //!   (R4's `inline_view` always refuses, pinning the route: WP-249 FR1).
+//! - **Tier 1** (§11.8, WP-366): a D or N name written wholly in a macro
+//!   argument is claimed where it is written, at tier bit 1. Its rows are the
+//!   *landings* of that site ([`Row::landing`]): each reads its own chain from
+//!   Kiln's record ([`super::landings::chain`]: `pasted`, `crossing` with a
+//!   cause, `stringized <macro>` notes), and the landings of one site in one
+//!   observer give one claim with `votes` the landings (§11.8 rules 1 to 4).
+//!   A class D landing refuses `crossing` (cause `declarative`).
 //! - **X** (195-Ka §4): a name P0 would edit is refused `macro_body`, `rebuilt`
-//!   or `crossing` at the outermost invocation (`m4.rq.x_refused_p0`); a name
-//!   in a read-only file is the fold's (`h_ro`).
+//!   or `crossing` at the outermost invocation (`m4.rq.x_refused_p0`), or
+//!   `not_plain` when it is a whole expansion; a name in a read-only file is
+//!   the fold's (`h_ro`).
 //! - **T** (RQ-5): a tag that declares is never qualified: P0's edit is
 //!   `refuse(tag_declares)`.
 //! - **A-applied** (253r3 §4, RQ-24): a name whose walk trusted a using-shadow
@@ -37,9 +45,9 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
+use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Span};
 use slip_kiln::ranges::{self, Tier};
-use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
 use slip_model::edits::{InsertClaim, InsertStance, MacroSite, Piece, Reason, TokenRange, tiers};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule};
@@ -610,7 +618,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         if let Some(anchor) = binding.qualifier_anchor {
             pins.units.extend(holder_and_found(&classifier, ast, keys, anchor, false).units);
         }
-        claims.push(Claim::one(id, at, Stance::Refuse { reason: Reason::SpellRejected, pins }, false));
+        claims.push(Claim::one(
+            id,
+            at,
+            Stance::Refuse { reason: Reason::SpellRejected, pins },
+            false,
+        ));
     }
 
     let mut movers_by_name: Option<HashMap<Symbol, Vec<DeclId>>> = None;
@@ -1375,10 +1388,7 @@ fn fault_reason(fault: Fault) -> Reason {
 /// 1 to 4, [`landings::combine`]): `votes` the landings, notes their union. A
 /// refusal of any landing refuses the site with every refusing landing's
 /// pins; `uses_disagree` pins the union over every landing (§11.9).
-fn combine_landings(
-    landings: Vec<Landing>,
-    counters: &mut BTreeMap<String, u64>,
-) -> Option<Claim> {
+fn combine_landings(landings: Vec<Landing>, counters: &mut BTreeMap<String, u64>) -> Option<Claim> {
     let votes: Vec<landings::Vote<Vec<Piece>>> = landings
         .iter()
         .map(|l| landings::Vote {

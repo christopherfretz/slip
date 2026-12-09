@@ -1556,6 +1556,10 @@ struct EngineRun {
     accepted: bool,
     /// The set's refusals, `<reason> <rel>+<lo>..<hi>`.
     refusals: Vec<String>,
+    /// Each refusal's subject by display name (empty: none), as `refusals`.
+    refusal_subjects: Vec<String>,
+    /// The planner's `m4.*` counters, summed over observers.
+    counters: BTreeMap<String, u64>,
     /// Requalifier refusals that had no mover to pin.
     pin_none: u64,
     /// Every observer's main compiles.
@@ -1672,6 +1676,8 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
             dir,
             accepted: false,
             refusals,
+            refusal_subjects: img.refusal_subjects.clone(),
+            counters: img.counters.clone(),
             pin_none,
             clang_ok: false,
             verified: None,
@@ -1709,6 +1715,8 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
             dir,
             accepted: true,
             refusals,
+            refusal_subjects: img.refusal_subjects.clone(),
+            counters: img.counters.clone(),
             pin_none,
             clang_ok,
             verified: None,
@@ -1829,6 +1837,8 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         dir,
         accepted: true,
         refusals,
+        refusal_subjects: img.refusal_subjects.clone(),
+        counters: img.counters.clone(),
         pin_none,
         clang_ok,
         verified,
@@ -15104,7 +15114,8 @@ fn rq_variants() {
             "",
             Want::NoSilent,
         ),
-        // A macro argument is not a tier-0 claim site: refused `crossing`.
+        // A name written in a macro argument is a tier-1 claim site (WP-366,
+        // `spec/migrate.md` §11.8): respelled where it is written.
         (
             "rq_v_x_macro_arg_is_file_text",
             &[(
@@ -15112,7 +15123,7 @@ fn rq_variants() {
                 "#define CALL(e) (e)\nnamespace legacy { inline int f() { return 1; } }\nint main() { return CALL(legacy::f()) - 1; }\n",
             )],
             "",
-            Want::Refused,
+            Want::Same,
         ),
         // Partial-name claims: template arguments and members after the anchor.
         (
@@ -16134,4 +16145,469 @@ fn wp319_definition_time_directive_candidate_in_dependency_keeps_its_template() 
         let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref());
         assert!(matches!(outcome, Some((verify_cli::Outcome::Verified, _))), "{outcome:?}");
     }
+}
+
+// ===================================================================================
+// WP-366 (macro-sites design §6 A1): names written in a macro argument (tier 1),
+// `spec/migrate.md` §11.8. Each case is judged by clang 19 and, in the verify
+// target, by `slip verify` when the engine writes an image.
+
+/// Google Test's assertion macros as LLVM 19.1.7 vendors them (WP-365's fixture).
+const GTEST_LLVM19: &str = include_str!("../../slip_cli/tests/gstr/gtest_llvm19.h");
+
+/// A definition of the one gtest member template the fixture leaves undefined, so
+/// that an image's instantiations are defined where they are used (the link check
+/// maps only names a pre object defines).
+const GTEST_COMPARE: &str = "namespace testing { namespace internal {\ntemplate <typename T1, typename T2>\nAssertionResult EqHelper::Compare(const char *, const char *, const T1 &lhs, const T2 &rhs) { return AssertionResult(lhs == rhs); }\n} }\n";
+
+/// An `m4.rq.*` counter of the engine's run, summed over observers.
+fn t1_count(done: &Done, name: &str) -> u64 {
+    engine(done).counters.get(name).copied().unwrap_or(0)
+}
+
+/// The engine's image of every source of the case, for a failure's message.
+fn t1_images(done: &Done) -> String {
+    let mut out = String::new();
+    for (rel, _, _) in &done.fx.sources {
+        let _ = write!(out, "--- {rel}\n{}", engine_text(done, rel));
+    }
+    out
+}
+
+/// The engine's image is accepted and edited; clang 19 accepts it, it exits as
+/// its pre image (when the case has a `main`, linked from `mains`), and `slip
+/// verify` accepts it in the verify target.
+fn assert_t1_verified(tag: &str, done: &Done, mains: &[&str]) {
+    let e = engine(done);
+    let img = t1_images(done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{tag}: {:?}\n{img}", e.refusals);
+    if done.fx.sources.iter().any(|(_, pre, _)| pre.contains("int main(")) {
+        let (pre, post) = case_exits(done, mains);
+        assert!(pre.is_some() && pre == post, "{tag}: exit pre={pre:?} post={post:?}\n{img}");
+    }
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{tag}: verify\n{img}");
+    }
+}
+
+/// The engine refuses the round, with a refusal of `reason` (a site's reason, or
+/// reduce's cause).
+fn assert_t1_refused(tag: &str, done: &Done, reason: &str) {
+    let e = engine(done);
+    assert!(
+        !e.accepted && e.refusals.iter().any(|r| r.split(' ').next() == Some(reason)),
+        "{tag}: want a `{reason}` refusal, got {:?}\n{}",
+        e.refusals,
+        t1_images(done)
+    );
+}
+
+/// The engine's image is accepted and edited, and `slip verify` does not accept
+/// it (never `wrong`): a case the map cannot see before Kiln's `fates` (design
+/// macro-sites §4, A3). Clang's verdict is recorded, not judged.
+fn assert_t1_verify_rejects(tag: &str, done: &Done) {
+    let e = engine(done);
+    assert!(e.accepted && e.edited, "{tag}: {:?}\n{}", e.refusals, t1_images(done));
+    if verify_target() {
+        assert_eq!(e.verified, Some(false), "{tag}: verify\n{}", t1_images(done));
+    }
+}
+
+/// Design A1, A2 and A5 shapes of the sample: `ASSERT_EQ` / `EXPECT_EQ` over
+/// gtest's real chain, the argument forwarded through two or three invocations
+/// and stringized by `GTEST_PRED_FORMAT2_` (`#v1`, `#v2`). Each name is respelled
+/// where it is written; G-str (WP-365) proves the stringized copy.
+#[test]
+fn rq_t1_gtest_eq_respelled() {
+    let src = format!(
+        "#include \"gtest_llvm19.h\"\n{GTEST_COMPARE}namespace legacy {{ namespace fs {{ inline int current_path(int x) {{ return x; }} enum perms {{ all_all = 0777 }}; }} inline unsigned long long xxHash64(int x) {{ return x; }} }}\nvoid check(int x, int p) {{\n  ASSERT_EQ(legacy::fs::current_path(x), 0);\n  ASSERT_EQ(legacy::fs::perms::all_all, p);\n  EXPECT_EQ(0xef46db3751d8e999U, legacy::xxHash64(x));\n}}\n"
+    );
+    let files = [("gtest_llvm19.h", GTEST_LLVM19), ("m.cpp", src.as_str())];
+    let done = converge("rq_t1_gtest_eq", &files, &one("m.cpp"), "");
+    assert_t1_verified("rq_t1_gtest_eq", &done, &["m.cpp"]);
+    let text = engine_text(&done, "m.cpp");
+    for want in [
+        "ASSERT_EQ(acme::fs::current_path(x), 0);",
+        "ASSERT_EQ(acme::fs::perms::all_all, p);",
+        "EXPECT_EQ(0xef46db3751d8e999U, acme::xxHash64(x));",
+    ] {
+        assert!(text.contains(want), "{want}\n{text}");
+    }
+    assert_eq!(t1_count(&done, "m4.rq.t1.sites"), 3);
+    assert_eq!(t1_count(&done, "m4.rq.t1.stringized"), 3);
+}
+
+/// Design A3 shape (`EXPECT_TRUE(isa<vfs::P>(x))`): names in a template argument
+/// inside a stringized argument, each its own tier-1 site.
+#[test]
+fn rq_t1_expect_true_template_arg() {
+    let src = "#include \"gtest_llvm19.h\"\nnamespace legacy { namespace vfs { struct ProxyFileSystem {}; } template <class T> bool isa(int x) { return x > 0; } }\nvoid check(int x) { EXPECT_TRUE(legacy::isa<legacy::vfs::ProxyFileSystem>(x)); }\n";
+    let files = [("gtest_llvm19.h", GTEST_LLVM19), ("m.cpp", src)];
+    let done = converge("rq_t1_expect_true_targ", &files, &one("m.cpp"), "");
+    assert_t1_verified("rq_t1_expect_true_targ", &done, &["m.cpp"]);
+    let text = engine_text(&done, "m.cpp");
+    assert!(text.contains("EXPECT_TRUE(acme::isa<acme::vfs::ProxyFileSystem>(x));"), "{text}");
+    assert_eq!(t1_count(&done, "m4.rq.t1.sites"), 2);
+}
+
+/// Design A4: an operator row in an argument (`a == b` calling a moved
+/// `legacy::operator==`) is class O, which takes no claim, as at tier 0; the
+/// image is verified with the argument text unchanged.
+#[test]
+fn rq_t1_operator_row_is_class_o() {
+    let src = "#include \"gtest_llvm19.h\"\nnamespace legacy { struct V { int v; }; inline bool operator==(V a, V b) { return a.v == b.v; } }\nvoid check(legacy::V a, legacy::V b) { EXPECT_TRUE(a == b); }\n";
+    let files = [("gtest_llvm19.h", GTEST_LLVM19), ("m.cpp", src)];
+    let done = converge("rq_t1_operator_o", &files, &one("m.cpp"), "");
+    assert_t1_verified("rq_t1_operator_o", &done, &["m.cpp"]);
+    let text = engine_text(&done, "m.cpp");
+    assert!(text.contains("void check(acme::V a, acme::V b) { EXPECT_TRUE(a == b); }"), "{text}");
+    assert_eq!(t1_count(&done, "m4.rq.t1.sites"), 0);
+}
+
+/// The `LLVM_UNLIKELY(!isASCII(C))` shape in a header two observers include: one
+/// site, one claim in each observer, joined by reduce into one live edit.
+#[test]
+fn rq_t1_header_site_two_observers_one_claim() {
+    let h = "#pragma once\n#define LLVM_UNLIKELY(EXPR) __builtin_expect((bool)(EXPR), false)\nnamespace legacy { inline bool isASCII(char C) { return C >= 0; } }\ninline int count(char C) { if (LLVM_UNLIKELY(!legacy::isASCII(C))) return 1; return 0; }\n";
+    let files = [
+        ("h.h", h),
+        ("a.cpp", "#include \"h.h\"\nint a() { return count('a'); }\n"),
+        ("b.cpp", "#include \"h.h\"\nint main() { return count('b'); }\n"),
+    ];
+    let obs = [("a.cpp", &[][..]), ("b.cpp", &[][..])];
+    let done = converge("rq_t1_header_two_obs", &files, &obs, "");
+    assert_t1_verified("rq_t1_header_two_obs", &done, &["a.cpp", "b.cpp"]);
+    let text = engine_text(&done, "h.h");
+    assert!(text.contains("if (LLVM_UNLIKELY(!acme::isASCII(C)))"), "{text}");
+    assert_eq!(t1_count(&done, "m4.rq.t1.sites"), 2);
+}
+
+/// The `Endian.h` shape: a parenthesised argument holding a template-id with a
+/// comma (`LLVM_ASSUME_ALIGNED(p, (detail::PickAlignment<T, A>::value))`).
+#[test]
+fn rq_t1_assume_aligned_parenthesised_arg() {
+    let src = "#define LLVM_ASSUME_ALIGNED(p, a) __builtin_assume_aligned(p, a)\nnamespace legacy { namespace detail { template <class T, int A> struct PickAlignment { static constexpr int value = A; }; } }\ninline int read(const int *memory) {\n  const int *p = (const int *)LLVM_ASSUME_ALIGNED(memory, (legacy::detail::PickAlignment<int, 4>::value));\n  return *p;\n}\nint main() { int v = 0; return read(&v); }\n";
+    let done = converge("rq_t1_assume_aligned", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_verified("rq_t1_assume_aligned", &done, &["m.cpp"]);
+    let text = engine_text(&done, "m.cpp");
+    assert!(text.contains("(acme::detail::PickAlignment<int, 4>::value)"), "{text}");
+}
+
+/// §11.8 rule 2: an argument substituted twice with one meaning is one claim
+/// whose votes are its two landings (`relocate_requalify`'s
+/// `rq_t1_claim_votes_and_notes` reads the claim).
+#[test]
+fn rq_t1_arg_twice_same_meaning_votes_2() {
+    let src = "#define TWICE(e) ((e) + (e))\nnamespace legacy { inline int f() { return 1; } }\nint main() { return TWICE(legacy::f()) - 2; }\n";
+    let done = converge("rq_t1_twice_same", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_verified("rq_t1_twice_same", &done, &["m.cpp"]);
+    assert!(engine_text(&done, "m.cpp").contains("TWICE(acme::f())"));
+    assert_eq!((t1_count(&done, "m4.rq.t1.landings"), t1_count(&done, "m4.rq.t1.sites")), (2, 1));
+}
+
+/// Proof `a1`: one written argument, two landings naming two entities (the
+/// second through `other::legacy`, an alias of `::legacy::inner`). No single
+/// text is right: `refuse(uses_disagree)`, its pins the union over the landings
+/// (`rq_t1_claim_two_meanings_pins_union`).
+#[test]
+fn rq_t1_arg_twice_two_meanings_refuses() {
+    let src = "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\n#define BOTH(x) inline int f1() { return x; } namespace other { inline int f2() { return x; } }\nBOTH(legacy::v)\nint main() { return f1() * 10 + other::f2() == 12 ? 0 : 1; }\n";
+    let done = converge("rq_t1_twice_two", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_refused("rq_t1_twice_two", &done, "uses_disagree");
+}
+
+/// The mutant of `rq_t1_arg_twice_two_meanings_refuses` that takes the first
+/// landing's edit (`BOTH(acme::v)`) for the site: clang accepts it and its exit
+/// status changes; `slip verify` rejects it.
+#[test]
+fn rq_t1_mutant_first_landing_wins_verify_rejects() {
+    let root = test_root("rq_t1_mutant_first");
+    let pre = "namespace legacy { inline int v = 1; }\nnamespace other { namespace legacy { inline int v = 2; } }\n#define BOTH(x) inline int f1() { return x; } namespace other { inline int f2() { return x; } }\nBOTH(legacy::v)\nint main() { return f1() * 10 + other::f2() == 12 ? 0 : 1; }\n";
+    let post = pre
+        .replace("namespace legacy { inline int v = 1; }", "namespace acme { inline int v = 1; }")
+        .replace("BOTH(legacy::v)", "BOTH(acme::v)");
+    let pair =
+        ("first_wins", &[("m.cpp", pre)][..], &[("m.cpp", post.as_str())][..], &["m.cpp"][..]);
+    let (_, a, b) = link_pair_policy(&root, &pair, "");
+    assert_eq!((a, b), (Some(0), Some(1)), "the mutant changes the value");
+    if let Some(o) = pair_verify(&root, "first_wins", &["m.cpp"], "") {
+        assert!(
+            matches!(&o, verify_cli::Outcome::Rejected(r)
+                if r.lines.last().map(String::as_str) == Some("verdict not_verified")),
+            "{o:?}"
+        );
+    }
+    // The engine refuses this site (`uses_disagree`): its landings disagree.
+    let done = converge("rq_t1_mutant_engine", &[("m.cpp", pre)], &one("m.cpp"), "");
+    assert_t1_refused("rq_t1_mutant_engine", &done, "uses_disagree");
+}
+
+/// §11.8 rule 3: two landings of `legacy::x::f()` (one rerooted at file scope,
+/// one spelled through `other::legacy`, an alias of `::legacy`, which stays
+/// with `legacy::k`) differ at their own rungs and agree rooted: one rung-3
+/// `replace`, `::acme::x::f()`.
+#[test]
+fn rq_t1_arg_twice_unifies_at_rung_3() {
+    let src = "namespace legacy { namespace x { inline int f() { return 1; } } inline int k() { return 0; } }\nnamespace other { namespace legacy = ::legacy; }\n#define TWO(e) inline int g1() { return e; } namespace other { inline int g2() { return e; } }\nTWO(legacy::x::f())\nint main() { return g1() + other::g2() + legacy::k() - 2; }\n";
+    let done = converge("rq_t1_rung3", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::k\n");
+    assert_t1_verified("rq_t1_rung3", &done, &["m.cpp"]);
+    assert!(engine_text(&done, "m.cpp").contains("TWO(::acme::x::f())"));
+    assert_eq!(t1_count(&done, "m4.rq.t1.rung3"), 1);
+}
+
+/// §11.8 rule 1: a class A landing (`f(s)`, found by argument-dependent lookup,
+/// for which P0 alone would spell `::acme::f`) beside a landing that keeps
+/// (`f(1)`, the file-scope `::f(int)`) keeps the site: a rooted spelling would
+/// switch ADL off and bind both to one function.
+#[test]
+fn rq_t1_adl_landing_blocks_rooting() {
+    let src = "namespace legacy { struct S {}; inline int f(S) { return 2; } }\ninline int f(int) { return 1; }\n#define TWO(fn) (fn(s) + fn(1))\ninline int g() { legacy::S s; return TWO(f); }\nint main() { return g() - 3; }\n";
+    let done = converge("rq_t1_adl", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_verified("rq_t1_adl", &done, &["m.cpp"]);
+    assert!(engine_text(&done, "m.cpp").contains("return TWO(f);"));
+    assert_eq!(t1_count(&done, "m4.rq.t1.rung3"), 0);
+}
+
+/// Design §1.5 (Shape C), the `LLVM_YAML_STRONG_TYPEDEF` argument: six type
+/// landings of `legacy::Ref`, one `replace` voted six times.
+#[test]
+fn rq_t1_typedef_macro_six_type_landings() {
+    let src = "namespace legacy { struct Ref { int v = 0; bool operator==(const Ref &o) const { return v == o.v; } bool operator<(const Ref &o) const { return v < o.v; } }; }\n#define LLVM_YAML_STRONG_TYPEDEF(_base, _type) \\\n  struct _type { \\\n    _type() = default; \\\n    _type(const _base v) : value(v) {} \\\n    _type(const _type &v) = default; \\\n    _type &operator=(const _type &rhs) = default; \\\n    _type &operator=(const _base &rhs) { value = rhs; return *this; } \\\n    operator const _base &() const { return value; } \\\n    bool operator==(const _type &rhs) const { return value == rhs.value; } \\\n    bool operator==(const _base &rhs) const { return value == rhs; } \\\n    bool operator<(const _type &rhs) const { return value < rhs.value; } \\\n    _base value; \\\n    using BaseType = _base; \\\n  };\nLLVM_YAML_STRONG_TYPEDEF(legacy::Ref, MyString)\nint main() { MyString s; return s.value.v; }\n";
+    let done = converge("rq_t1_strong_typedef", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_verified("rq_t1_strong_typedef", &done, &["m.cpp"]);
+    assert!(engine_text(&done, "m.cpp").contains("LLVM_YAML_STRONG_TYPEDEF(acme::Ref, MyString)"));
+}
+
+/// A name only stringized (`NAME_OF(legacy::f)`) has no row: this observer makes
+/// no claim, and the string keeps its text.
+#[test]
+fn rq_t1_stringized_only_makes_no_claim() {
+    let src = "#define NAME_OF(x) #x\nnamespace legacy { inline int f() { return 1; } }\ninline const char *name() { return NAME_OF(legacy::f); }\nint main() { return legacy::f() - 1 + (name()[0] == 'l' ? 0 : 1); }\n";
+    let done = converge("rq_t1_stringized_only", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_verified("rq_t1_stringized_only", &done, &["m.cpp"]);
+    assert!(engine_text(&done, "m.cpp").contains("NAME_OF(legacy::f)"));
+    assert_eq!(t1_count(&done, "m4.rq.t1.sites"), 0);
+}
+
+/// Proof `a3` edge: the argument's parameter is a `##` operand in the body
+/// (`e##v`): `refuse(pasted)` (the pasted `legacy::kv` is X, `crossing`).
+#[test]
+fn rq_t1_paste_edge_refuses_pasted() {
+    let src = "#define PV(e) ((e) + e##v)\nnamespace legacy { inline int k = 1; inline int kv = 2; }\nint main() { return PV(legacy::k) - 3; }\n";
+    let done = converge("rq_t1_paste_edge", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_refused("rq_t1_paste_edge", &done, "pasted");
+}
+
+/// Proof `a3` interior: the name is inside the argument, away from the pasted
+/// edge (`TAIL(a + legacy::v)` with `k_##x`); its tokens pass through unjoined,
+/// but A1 reads only that the parameter is a paste operand, so it refuses
+/// `pasted` (`m4.rq.t1.paste_hop`) until Kiln's `fates` (A3).
+#[test]
+fn rq_t1_paste_interior_refused_until_fates() {
+    let src = "namespace legacy { inline int v = 1; }\nint k_a = 5;\n#define TAIL(x) (k_##x)\nint a = 0;\nint main() { return TAIL(a + legacy::v) - 6; }\n";
+    let done = converge("rq_t1_paste_interior", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_refused("rq_t1_paste_interior", &done, "pasted");
+    assert_eq!(t1_count(&done, "m4.rq.t1.paste_hop"), 1);
+}
+
+/// An argument forwarded through two invocations (`OUT(e)` → `IN(e)`): Kiln's
+/// range of the written name is the outer argument's bytes.
+#[test]
+fn rq_t1_forwarded_two_levels() {
+    let src = "#define IN(e) (e)\n#define OUT(e) IN(e)\nnamespace legacy { inline int f() { return 1; } }\nint main() { return OUT(legacy::f()) - 1; }\n";
+    let done = converge("rq_t1_forwarded", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_verified("rq_t1_forwarded", &done, &["m.cpp"]);
+    assert!(engine_text(&done, "m.cpp").contains("OUT(acme::f())"));
+}
+
+/// A name inside an invocation nested in the argument
+/// (`EXPECT_TRUE(LLVM_LIKELY(legacy::x))`): `#condition` stringizes
+/// `LLVM_LIKELY`'s expansion, which holds the copy (WP-365's
+/// `vr_gstr_invocation_nested_in_arg`).
+#[test]
+fn rq_t1_invocation_nested_in_arg() {
+    let src = "#include \"gtest_llvm19.h\"\nnamespace legacy { inline bool x = true; }\nvoid check() { EXPECT_TRUE(LLVM_LIKELY(legacy::x)); }\n";
+    let files = [("gtest_llvm19.h", GTEST_LLVM19), ("m.cpp", src)];
+    let done = converge("rq_t1_nested_in_arg", &files, &one("m.cpp"), "");
+    assert_t1_verified("rq_t1_nested_in_arg", &done, &["m.cpp"]);
+    assert!(engine_text(&done, "m.cpp").contains("EXPECT_TRUE(LLVM_LIKELY(acme::x));"));
+    assert_eq!(t1_count(&done, "m4.rq.t1.stringized"), 1);
+}
+
+/// `ID(legacy::x)`: the name is the whole expansion, and Kiln's range of it is
+/// the invocation, not the argument: `refuse(not_plain)` until KM-2 (A4).
+#[test]
+fn rq_t1_whole_expansion_is_not_plain() {
+    let src = "#define ID(e) e\nnamespace legacy { inline int x = 1; }\nint main() { return ID(legacy::x) - 1; }\n";
+    let done = converge("rq_t1_whole_expansion", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_refused("rq_t1_whole_expansion", &done, "not_plain");
+}
+
+/// A macro `#undef`ed and defined again: two invocations, two independent sites.
+#[test]
+fn rq_t1_macro_redefined_between_invocations() {
+    let src = "namespace legacy { inline int f() { return 1; } inline int h() { return 2; } }\n#define M(e) (e)\nint a() { return M(legacy::f()); }\n#undef M\n#define M(e) (e + 1)\nint b() { return M(legacy::h()); }\nint main() { return a() + b() - 4; }\n";
+    let done = converge("rq_t1_redefined", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_verified("rq_t1_redefined", &done, &["m.cpp"]);
+    let text = engine_text(&done, "m.cpp");
+    assert!(text.contains("M(acme::f())") && text.contains("M(acme::h())"), "{text}");
+    assert_eq!(t1_count(&done, "m4.rq.t1.sites"), 2);
+}
+
+/// The `assert` shape: an argument dropped under `NDEBUG` in one observer and
+/// substituted in the other. Only the second claims; the first parses the same
+/// unit either way, so the edit is verified.
+#[test]
+fn rq_t1_dropped_in_one_tu_edited_by_the_other() {
+    let h = "#pragma once\n#ifdef NDEBUG\n#define CHECK(x) ((void)0)\n#else\n#define CHECK(x) ((void)(x))\n#endif\nnamespace legacy { inline int f() { return 1; } }\nstatic void use() { CHECK(legacy::f()); }\n";
+    let files = [
+        ("h.h", h),
+        ("a.cpp", "#include \"h.h\"\nvoid a() { use(); }\n"),
+        ("b.cpp", "#include \"h.h\"\nint main() { use(); return 0; }\n"),
+    ];
+    let obs = [("a.cpp", &[][..]), ("b.cpp", &["-DNDEBUG"][..])];
+    let done = converge("rq_t1_dropped", &files, &obs, "");
+    assert_t1_verified("rq_t1_dropped", &done, &["a.cpp", "b.cpp"]);
+    assert!(engine_text(&done, "h.h").contains("CHECK(acme::f());"));
+    assert_eq!(t1_count(&done, "m4.rq.t1.sites"), 1);
+}
+
+/// One header site read two ways: in `a.cpp` the argument names `legacy::f`
+/// (respelled), in `b.cpp` a block-scope alias `legacy = ::other` makes it name
+/// `other::f` (kept). Reduce makes the site `contested` and pins the `replace`'s
+/// subject.
+#[test]
+fn rq_t1_two_tus_two_spellings_contested_pins() {
+    let files = [
+        (
+            "d.h",
+            "#pragma once\nnamespace legacy { inline int f() { return 1; } }\nnamespace other { inline int f() { return 7; } }\n",
+        ),
+        ("h.h", "static int use() { return CALL(legacy::f()); }\n"),
+        (
+            "a.cpp",
+            "#include \"d.h\"\n#define CALL(e) (e)\n#include \"h.h\"\nint a() { return use(); }\n",
+        ),
+        (
+            "b.cpp",
+            "#include \"d.h\"\n#define CALL(e) ([] { namespace legacy = ::other; return e; }())\n#include \"h.h\"\nint main() { return use() - 7; }\n",
+        ),
+    ];
+    let obs = [("a.cpp", &[][..]), ("b.cpp", &[][..])];
+    let done = converge("rq_t1_contested", &files, &obs, "");
+    assert_t1_refused("rq_t1_contested", &done, "contested");
+    let e = engine(&done);
+    let pinned: Vec<&String> = e
+        .refusals
+        .iter()
+        .zip(&e.refusal_subjects)
+        .filter(|(r, _)| r.starts_with("contested h.h"))
+        .map(|(_, s)| s)
+        .collect();
+    assert!(
+        pinned.iter().any(|s| s.as_str() == "legacy::f()"),
+        "{:?} {:?}",
+        e.refusals,
+        e.refusal_subjects
+    );
+}
+
+/// An observer in which the argument is only stringized (a conditional
+/// definition, `-DSTR_ONLY`) makes no claim; the other observer's edit changes
+/// its string with nothing that names anything there to prove it: `slip verify`
+/// rejects the image (proof `a4`; never `wrong`).
+#[test]
+fn rq_t1_stringize_only_tu_fails_verify() {
+    let h = "#pragma once\n#ifdef STR_ONLY\n#define CHECK(x) #x\n#else\n#define CHECK(x) (x)\n#endif\nnamespace legacy { inline int f() { return 1; } }\nstatic auto use() { return CHECK(legacy::f()); }\n";
+    let files = [
+        ("h.h", h),
+        ("a.cpp", "#include \"h.h\"\nint a() { return use(); }\n"),
+        ("b.cpp", "#include \"h.h\"\nconst char *b() { return use(); }\n"),
+    ];
+    let obs = [("a.cpp", &[][..]), ("b.cpp", &["-DSTR_ONLY"][..])];
+    let done = converge("rq_t1_stringize_only_tu", &files, &obs, "");
+    assert_t1_verify_rejects("rq_t1_stringize_only_tu", &done);
+    assert!(engine_text(&done, "h.h").contains("CHECK(acme::f())"));
+}
+
+/// A declaring landing (the argument `v` is also the name a lambda declares) is
+/// no row, so A1 does not see it; the reference landing's rung-3 edit makes the
+/// declaration `int ::acme::v`. Verify rejects the image; with Kiln's `fates`
+/// this becomes a map refusal (A3).
+#[test]
+fn rq_t1_declaring_landing_verify_rejects() {
+    let src = "namespace legacy { inline int v = 1; }\n#define DU(n) (n + [] { [[maybe_unused]] int n = 0; return 0; }())\nnamespace legacy { inline int g() { return DU(v); } }\nint main() { return legacy::g() - 1; }\n";
+    let done = converge("rq_t1_declaring", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::g\n");
+    assert_t1_verify_rejects("rq_t1_declaring", &done);
+}
+
+/// An argument token that one landing invokes as a function-like macro on
+/// rescan (`CALL(M)` puts `(` after `M`): that landing is no row; the other
+/// landing's rung-3 edit writes `::acme::M(1)`, which expands to a broken
+/// qualifier. Verify rejects; a map refusal with `fates` (A3).
+#[test]
+fn rq_t1_arg_invoked_on_rescan_verify_rejects() {
+    let src = "namespace legacy { inline int M(int n) { return n; } }\n#define M(n) (n + 100)\n#define CALL(f) (f(1) + (f)(2))\nnamespace legacy { inline int g() { return CALL(M); } }\nint main() { return legacy::g() - 103; }\n";
+    let done = converge("rq_t1_invoked", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::g\n");
+    assert_t1_verify_rejects("rq_t1_invoked", &done);
+}
+
+/// The `LLVM_DEBUG` shape: a statement forwarded as `__VA_ARGS__` into
+/// `DEBUG_WITH_TYPE`.
+#[test]
+fn rq_t1_va_args_forwarded() {
+    let src = "namespace dbg { inline bool DebugFlag = true; inline bool isCurrentDebugType(const char *) { return true; } }\n#define DEBUG_WITH_TYPE(TYPE, ...) do { if (::dbg::DebugFlag && ::dbg::isCurrentDebugType(TYPE)) { __VA_ARGS__; } } while (false)\n#define LLVM_DEBUG(...) DEBUG_WITH_TYPE(\"t\", __VA_ARGS__)\nnamespace legacy { inline int f() { return 1; } }\nint main() { int r = 1; LLVM_DEBUG(r -= legacy::f()); return r; }\n";
+    let done = converge("rq_t1_va_args", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_verified("rq_t1_va_args", &done, &["m.cpp"]);
+    assert!(engine_text(&done, "m.cpp").contains("LLVM_DEBUG(r -= acme::f());"));
+}
+
+/// A parameter used inside `__VA_OPT__`: `refuse(crossing)`, cause `va_opt`.
+#[test]
+fn rq_t1_va_opt_refuses() {
+    let src = "#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\nnamespace legacy { inline int f() { return 1; } }\nint main() { return V(legacy::f()) - 1; }\n";
+    let done = converge("rq_t1_va_opt", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_refused("rq_t1_va_opt", &done, "crossing");
+    assert_eq!(t1_count(&done, "m4.rq.t1.va_opt"), 1);
+}
+
+/// An X-macro `.def` file included twice under two definitions of `NAME`: each
+/// written name is one site whose landings are in both inclusions; they agree, so
+/// one claim each, two votes.
+#[test]
+fn rq_t1_def_file_included_with_two_definitions() {
+    let files = [
+        ("names.def", "NAME(legacy::f)\nNAME(legacy::h)\n"),
+        (
+            "m.cpp",
+            "namespace legacy { inline int f() { return 1; } inline int h() { return 2; } }\n#define NAME(e) + e()\ninline int sum() { return 0\n#include \"names.def\"\n; }\n#undef NAME\n#define NAME(e) + (e() * 2)\ninline int twice() { return 0\n#include \"names.def\"\n; }\nint main() { return sum() + twice() - 9; }\n",
+        ),
+    ];
+    let done = converge("rq_t1_def_file", &files, &one("m.cpp"), "");
+    assert_t1_verified("rq_t1_def_file", &done, &["m.cpp"]);
+    assert_eq!(engine_text(&done, "names.def"), "NAME(acme::f)\nNAME(acme::h)\n");
+    assert_eq!((t1_count(&done, "m4.rq.t1.landings"), t1_count(&done, "m4.rq.t1.sites")), (4, 2));
+}
+
+/// `mb2`'s `MK(T) legacy::T`: a name whose qualifier is written in the body and
+/// whose terminal is written in the argument has no one place; it stays class X
+/// and is refused by its first component (`macro_body`, §11.4), never edited.
+#[test]
+fn rq_t1_mixed_body_and_arg_name_stays_crossing() {
+    let src = "#define MK(T) legacy::T\nnamespace legacy { struct Y { int v = 0; }; }\nint main() { MK(Y) y; return y.v; }\n";
+    let done = converge("rq_t1_mixed", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_refused("rq_t1_mixed", &done, "macro_body");
+    assert_eq!(t1_count(&done, "m4.rq.t1.sites"), 0);
+}
+
+/// A `--to` component that is an object-like macro (`#define acme acme_impl`):
+/// the extractor's `to_ambiguous` guard refuses the round before any tier-1 edit
+/// is written, and the name is never respelled into the macro.
+#[test]
+fn rq_t1_to_component_is_a_macro() {
+    let src = "#define acme acme_impl\nnamespace legacy { inline int f() { return 1; } }\n#define C(e) (e)\nint main() { return C(legacy::f()) - 1; }\n";
+    let done = converge("rq_t1_to_macro", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert!(done.refused(0, "m.cpp", BlockRefusalKind::ToAmbiguous), "{}", done.summary());
+    let text = engine_text(&done, "m.cpp");
+    assert!(text.contains("C(legacy::f())"), "{text}");
 }

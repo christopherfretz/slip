@@ -1647,8 +1647,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         file_cache: &mut FileCache<'_>,
     ) -> Option<Site> {
         let whole = Span::new(self.ast.written_refs.qualified_lo(id), r.range.hi);
-        self.editable_span(whole, r, file_cache)
-            .or_else(|| self.argument_site(id, r, file_cache))
+        self.editable_span(whole, r, file_cache).or_else(|| self.argument_site(id, r, file_cache))
     }
 
     /// Tier 1 (`spec/migrate.md` §11.3; `spec/edits.md` §2.2; design
