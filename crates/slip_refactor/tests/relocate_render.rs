@@ -16215,6 +16215,34 @@ fn assert_t1_verified_by_overlay(tag: &str, done: &Done, function: &str) {
     }
 }
 
+/// The engine refuses `site` (`<file>+<lo>..<hi>`) with `reason`, pinned by
+/// the subject `pin` (§11.9), and leaves `file` as written: a refusal from
+/// Kiln's fates (WP-374, design macro-sites §1.2 (C), (P)), counted
+/// `m4.rq.t1.<cause>` once. The pre image is clang's (the case's `main`).
+fn assert_t1_fates_refused(tag: &str, done: &Done, reason: &str, cause: &str, pin: &str) {
+    let e = engine(done);
+    let img = t1_images(done);
+    let mine: Vec<(&String, &String)> = e
+        .refusals
+        .iter()
+        .zip(&e.refusal_subjects)
+        .filter(|(r, _)| r.split(' ').next() == Some(reason))
+        .collect();
+    assert!(!e.accepted && !mine.is_empty(), "{tag}: {:?}\n{img}", e.refusals);
+    assert!(
+        mine.iter().any(|(_, s)| s.as_str() == pin),
+        "{tag}: want `{pin}` pinned: {:?} {:?}\n{img}",
+        e.refusals,
+        e.refusal_subjects
+    );
+    assert_eq!(t1_count(done, &format!("m4.rq.t1.{cause}")), 1, "{tag}\n{img}");
+    for (rel, pre, _) in &done.fx.sources {
+        assert_eq!(&engine_text(done, rel), pre, "{tag}: {rel} written");
+    }
+    let (pre, _) = case_exits(done, &["m.cpp"]);
+    assert!(pre.is_some(), "{tag}: the pre image compiles and runs");
+}
+
 /// The engine refuses the round, with a refusal of `reason` (a site's reason, or
 /// reduce's cause).
 fn assert_t1_refused(tag: &str, done: &Done, reason: &str) {
@@ -16228,8 +16256,9 @@ fn assert_t1_refused(tag: &str, done: &Done, reason: &str) {
 }
 
 /// The engine's image is accepted and edited, and `slip verify` does not accept
-/// it (never `wrong`): a case the map cannot see before Kiln's `fates` (design
-/// macro-sites §4, A3). Clang's verdict is recorded, not judged.
+/// it (never `wrong`): a case the map does not see (design macro-sites §4, §8:
+/// an observer where the argument is only stringized). Clang's verdict is
+/// recorded, not judged.
 fn assert_t1_verify_rejects(tag: &str, done: &Done) {
     let e = engine(done);
     assert!(e.accepted && e.edited, "{tag}: {:?}\n{}", e.refusals, t1_images(done));
@@ -16448,27 +16477,32 @@ fn rq_t1_stringized_only_makes_no_claim() {
     assert_t1_verified("rq_t1_stringized_only", &done, &["m.cpp"]);
     assert!(engine_text(&done, "m.cpp").contains("NAME_OF(legacy::f)"));
     assert_eq!(t1_count(&done, "m4.rq.t1.sites"), 0);
+    // Design macro-sites §6 A3: one run of owned argument text only stringized.
+    assert_eq!(t1_count(&done, "m4.rq.t1.stringize_only_runs"), 1);
 }
 
-/// Proof `a3` edge: the argument's parameter is a `##` operand in the body
-/// (`e##v`): `refuse(pasted)` (the pasted `legacy::kv` is X, `crossing`).
+/// Proof `a3` edge: the argument's last token is a `##` operand in the body
+/// (`e##v`): Kiln's fates list `k` as `Pasted`, so the site refuses `pasted`,
+/// cause `paste_edge` (the pasted `legacy::kv` is X, `crossing`).
 #[test]
 fn rq_t1_paste_edge_refuses_pasted() {
     let src = "#define PV(e) ((e) + e##v)\nnamespace legacy { inline int k = 1; inline int kv = 2; }\nint main() { return PV(legacy::k) - 3; }\n";
     let done = converge("rq_t1_paste_edge", &[("m.cpp", src)], &one("m.cpp"), "");
     assert_t1_refused("rq_t1_paste_edge", &done, "pasted");
+    assert_eq!(t1_count(&done, "m4.rq.t1.paste_edge"), 1);
 }
 
-/// Proof `a3` interior: the name is inside the argument, away from the pasted
-/// edge (`TAIL(a + legacy::v)` with `k_##x`); its tokens pass through unjoined,
-/// but A1 reads only that the parameter is a paste operand, so it refuses
-/// `pasted` (`m4.rq.t1.paste_hop`) until Kiln's `fates` (A3).
+/// Proof `a3` interior (WP-374): the name is inside the argument, away from the
+/// pasted edge (`TAIL(a + legacy::v)` with `k_##x`). Kiln's fates list only `a`
+/// as `Pasted` (its F3); `legacy` and `v` are delivered, each a row of the name,
+/// so the site is respelled where A1 refused it `pasted` for the paste hop.
 #[test]
-fn rq_t1_paste_interior_refused_until_fates() {
+fn rq_t1_paste_interior_edited() {
     let src = "namespace legacy { inline int v = 1; }\nint k_a = 5;\n#define TAIL(x) (k_##x)\nint a = 0;\nint main() { return TAIL(a + legacy::v) - 6; }\n";
     let done = converge("rq_t1_paste_interior", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_t1_refused("rq_t1_paste_interior", &done, "pasted");
-    assert_eq!(t1_count(&done, "m4.rq.t1.paste_hop"), 1);
+    assert_t1_verified("rq_t1_paste_interior", &done, &["m.cpp"]);
+    assert!(engine_text(&done, "m.cpp").contains("TAIL(a + acme::v)"));
+    assert_eq!(t1_count(&done, "m4.rq.t1.paste_edge"), 0);
 }
 
 /// An argument forwarded through two invocations (`OUT(e)` → `IN(e)`): Kiln's
@@ -16604,28 +16638,46 @@ fn rq_t1_stringize_only_tu_fails_verify() {
     let done = converge("rq_t1_stringize_only_tu", &files, &obs, "");
     assert_t1_verify_rejects("rq_t1_stringize_only_tu", &done);
     assert!(engine_text(&done, "h.h").contains("CHECK(acme::f())"));
+    // The run the follow-up (a `keep` vote on those bytes) would need,
+    // counted in `b.cpp` only (design macro-sites §6 A3).
+    assert_eq!(t1_count(&done, "m4.rq.t1.stringize_only_runs"), 1);
 }
 
-/// A declaring landing (the argument `v` is also the name a lambda declares) is
-/// no row, so A1 does not see it; the reference landing's rung-3 edit makes the
-/// declaration `int ::acme::v`. Verify rejects the image; with Kiln's `fates`
-/// this becomes a map refusal (A3).
+/// A declaring landing (the argument `v` is also the name a lambda declares)
+/// is no row. A1 did not see it: the reference landing's rung-3 edit made the
+/// declaration `int ::acme::v` and verify rejected the image. Kiln's fates
+/// list that copy as delivered, and no landing is there (§1.2 (C)): the site
+/// refuses `crossing`, cause `use_unrecorded`, pinned by the moving `v`.
 #[test]
-fn rq_t1_declaring_landing_verify_rejects() {
+fn rq_t1_declaring_landing_refuses_use_unrecorded() {
     let src = "namespace legacy { inline int v = 1; }\n#define DU(n) (n + [] { [[maybe_unused]] int n = 0; return 0; }())\nnamespace legacy { inline int g() { return DU(v); } }\nint main() { return legacy::g() - 1; }\n";
     let done = converge("rq_t1_declaring", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::g\n");
-    assert_t1_verify_rejects("rq_t1_declaring", &done);
+    assert_t1_fates_refused("rq_t1_declaring", &done, "crossing", "use_unrecorded", "legacy::v");
 }
 
 /// An argument token that one landing invokes as a function-like macro on
-/// rescan (`CALL(M)` puts `(` after `M`): that landing is no row; the other
-/// landing's rung-3 edit writes `::acme::M(1)`, which expands to a broken
-/// qualifier. Verify rejects; a map refusal with `fates` (A3).
+/// rescan (`CALL(M)` puts `(` after `M`): that copy is no row. A1 did not see
+/// it: the other landing's rung-3 edit wrote `::acme::M(1)`, which expands to
+/// a broken qualifier, and verify rejected the image. Kiln's fates list it
+/// `Invoked` (§1.2 (P)): the site refuses `crossing`, cause `invoked`.
 #[test]
-fn rq_t1_arg_invoked_on_rescan_verify_rejects() {
+fn rq_t1_arg_invoked_on_rescan_refuses_invoked() {
     let src = "namespace legacy { inline int M(int n) { return n; } }\n#define M(n) (n + 100)\n#define CALL(f) (f(1) + (f)(2))\nnamespace legacy { inline int g() { return CALL(M); } }\nint main() { return legacy::g() - 103; }\n";
     let done = converge("rq_t1_invoked", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::g\n");
-    assert_t1_verify_rejects("rq_t1_invoked", &done);
+    assert_t1_fates_refused("rq_t1_invoked", &done, "crossing", "invoked", "legacy::M(int)");
+}
+
+/// One copy of the argument is a component of another written name: the body
+/// writes `other::x`, so `Q(legacy::f)` delivers `legacy::f` once as its own
+/// name and once inside `other::legacy::f`, a name written in two places
+/// (class X, no landing). Respelling the argument would make the second
+/// `other::acme::f` (ill-formed). That copy is no row of this site (§1.2
+/// (C)): `crossing`, cause `use_unrecorded`.
+#[test]
+fn rq_t1_copy_in_another_name_refuses_use_unrecorded() {
+    let src = "namespace legacy { inline int f() { return 1; } }\nnamespace other { namespace legacy { inline int f() { return 2; } } }\n#define Q(x) (x() + other::x())\nint main() { return Q(legacy::f) - 3; }\n";
+    let done = converge("rq_t1_copy_other", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_fates_refused("rq_t1_copy_other", &done, "crossing", "use_unrecorded", "legacy::f()");
 }
 
 /// The `LLVM_DEBUG` shape: a statement forwarded as `__VA_ARGS__` into
@@ -16706,9 +16758,10 @@ fn raised_cpp(prelude: &str, keep: &str, main_expr: &str) -> String {
     )
 }
 
-/// The raised keep's chain has a `##` hop (`n##_tag`): rule 3's edit would
-/// make the pasted token `::legacy::dep_anchor_tag` (7), no longer `stays`'
-/// parameter (exit 0 becomes 6). `refuse(pasted)`, `names.def` unchanged.
+/// The raised keep's argument is a paste edge (`n##_tag`; Kiln's fates: `Pasted`):
+/// rule 3's edit would make the pasted token `::legacy::dep_anchor_tag` (7), no
+/// longer `stays`' parameter (exit 0 becomes 6). `refuse(pasted)`, cause
+/// `paste_edge`, `names.def` unchanged.
 #[test]
 fn rq_t1_raised_keep_paste_refuses_pasted() {
     let cpp = raised_cpp(
@@ -16721,7 +16774,7 @@ fn rq_t1_raised_keep_paste_refuses_pasted() {
     let done = converge("rq_t1_raised_paste", &files, &one("m.cpp"), policy);
     assert_t1_refused("rq_t1_raised_paste", &done, "pasted");
     assert_eq!(engine_text(&done, "names.def"), RAISED_DEF);
-    assert_eq!(t1_count(&done, "m4.rq.t1.paste_hop"), 1);
+    assert_eq!(t1_count(&done, "m4.rq.t1.paste_edge"), 1);
 }
 
 /// The raised keep's chain passes a `__VA_OPT__` use: `refuse(crossing)`,
