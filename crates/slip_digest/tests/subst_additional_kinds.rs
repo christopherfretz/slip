@@ -362,11 +362,12 @@ fn base_clause_compares_its_binding() {
     assert_eq!(changes(&pre, &wrong), [(UNIT, "rows"), (UNIT, "slots")]);
 }
 
-/// A BaseClause root holds one `Type` slot per base (Kiln §18.14.11). A
+/// A `BaseClause` root holds one `Type` slot per base (Kiln §18.14.11). A
 /// slot of another tag refuses the unit (`substitution/root-tag`); the same
 /// key with `Type` slots only, of any count, is read.
 #[test]
 fn base_clause_root_holds_type_slots_only() {
+    type Root = fn(RootSlot) -> Vec<RootSlot>;
     const SRC: &str = "template<int N> struct Z {};
         template<class T> struct D : Z<sizeof(T)> {};
         template<class T> struct E : Z<sizeof(T)> {};
@@ -375,7 +376,6 @@ fn base_clause_root_holds_type_slots_only() {
     let control = image(SRC, &rules, false);
     control.assert_read("base_clause", 2, 0, 0);
     let root_tag = Cause::Unaccounted("substitution/root-tag");
-    type Root = fn(RootSlot) -> Vec<RootSlot>;
     let roots: [(Root, Option<Cause>); 4] = [
         (|base| vec![base], None),
         (|base| vec![base, base], None),
