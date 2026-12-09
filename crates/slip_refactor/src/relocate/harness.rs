@@ -125,6 +125,9 @@ pub struct RefusalPins {
     pub has_pin_none: bool,
     /// All unit keys pinned across every blocking refusal in `edit_set`.
     pub pin_keys: BTreeSet<Digest>,
+    /// WP-361: True iff some blocking refusal is a directive contest the
+    /// directive fallback set cures (it pins nothing).
+    pub fallback_grows: bool,
 }
 
 /// Extracts refusal status and pin keys directly from a reduced [`EditSet`].
@@ -133,6 +136,97 @@ pub struct RefusalPins {
 /// single `Cause::NoEdit` refusal and no insertion refusals, is refusal-free
 /// (`has_blocking_refusal == false`).
 pub fn collect_refusal_pins(edit_set: &EditSet) -> RefusalPins {
+    collect_refusal_pins_except(edit_set, &DirectiveContests::default())
+}
+
+/// WP-361: the blocking `contested` refusals of a reduced [`EditSet`] at a site a
+/// claim of which carries the directive fallback note
+/// ([`super::requalify::claims::fallback_note`]: a kept directive's target written from
+/// the global namespace, or the insertion site of a pair the walks demoted), and
+/// the directives they add to the plan's fallback set, by file and offset.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DirectiveContests {
+    /// The directives, by real path and offset (`DirectiveFallback`'s key).
+    pub sites: BTreeSet<(Vec<u8>, u64)>,
+    /// The contested ranges.
+    pub ranges: BTreeSet<Place>,
+    /// The contested insertion sites.
+    pub inserts: BTreeSet<InsertSite>,
+}
+
+impl DirectiveContests {
+    /// Whether it holds no contest.
+    pub fn is_empty(&self) -> bool {
+        self.sites.is_empty()
+    }
+
+    /// These contests less the ones whose directives are all in `fallback`
+    /// already (the set only grows, so such a contest is not one the set cures).
+    #[must_use]
+    pub fn new_only(self, fallback: &BTreeSet<(Vec<u8>, u64)>) -> DirectiveContests {
+        if self.sites.is_subset(fallback) { DirectiveContests::default() } else { self }
+    }
+}
+
+/// WP-361: the directive contests of a reduced [`EditSet`] ([`DirectiveContests`]).
+pub fn directive_contests(edit_set: &EditSet) -> DirectiveContests {
+    let mut out = DirectiveContests::default();
+    if edit_set.state == SetState::Accepted {
+        return out;
+    }
+    let notes: Vec<(Place, u64)> = edit_set
+        .reports
+        .iter()
+        .filter_map(|r| {
+            let place = r.report.place?;
+            let rest =
+                r.report.message.strip_prefix(requalify::claims::FALLBACK_NOTE.as_bytes())?;
+            let off = std::str::from_utf8(rest).ok()?.parse().ok()?;
+            Some((place, off))
+        })
+        .collect();
+    let path = |file: u64| usize::try_from(file).ok().and_then(|i| edit_set.files.get(i));
+    for r in &edit_set.refusals {
+        if r.cause != Cause::Contested {
+            continue;
+        }
+        let Some(file) = r.file else { continue };
+        let at = Place { file, lo: r.lo, hi: r.hi };
+        for (place, off) in &notes {
+            if *place == at
+                && let Some(f) = path(file)
+            {
+                out.sites.insert((f.path.clone(), *off));
+                out.ranges.insert(at);
+            }
+        }
+    }
+    for r in &edit_set.insertions.refusals {
+        if r.cause != Cause::Contested {
+            continue;
+        }
+        for (place, off) in &notes {
+            if place.file == r.file
+                && place.hi == r.at
+                && let Some(f) = path(r.file)
+            {
+                out.sites.insert((f.path.clone(), *off));
+                out.inserts.insert(InsertSite {
+                    file: r.file,
+                    at: r.at,
+                    side: r.side,
+                    rank: r.rank,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// [`collect_refusal_pins`], where the refusals of `cured` (WP-361: contests the
+/// plan's directive fallback set cures) still block but pin nothing and are never
+/// `pin none`.
+pub fn collect_refusal_pins_except(edit_set: &EditSet, cured: &DirectiveContests) -> RefusalPins {
     let mut out = RefusalPins::default();
     if edit_set.state == SetState::Accepted {
         return out;
@@ -146,7 +240,12 @@ pub fn collect_refusal_pins(edit_set: &EditSet) -> RefusalPins {
         out.has_blocking_refusal = true;
         blocking_sites += 1;
         if let Some(fi) = r.file {
-            let site = PinSite::Range(Place { file: fi, lo: r.lo, hi: r.hi });
+            let at = Place { file: fi, lo: r.lo, hi: r.hi };
+            if r.cause == Cause::Contested && cured.ranges.contains(&at) {
+                out.fallback_grows = true;
+                continue;
+            }
+            let site = PinSite::Range(at);
             match edit_set.pins_of(site) {
                 Some(keys) if !keys.is_empty() => out.pin_keys.extend(keys.iter().copied()),
                 _ => out.has_pin_none = true,
@@ -162,8 +261,12 @@ pub fn collect_refusal_pins(edit_set: &EditSet) -> RefusalPins {
         }
         out.has_blocking_refusal = true;
         blocking_sites += 1;
-        let site =
-            PinSite::Insert(InsertSite { file: r.file, at: r.at, side: r.side, rank: r.rank });
+        let at = InsertSite { file: r.file, at: r.at, side: r.side, rank: r.rank };
+        if r.cause == Cause::Contested && cured.inserts.contains(&at) {
+            out.fallback_grows = true;
+            continue;
+        }
+        let site = PinSite::Insert(at);
         match edit_set.pins_of(site) {
             Some(keys) if !keys.is_empty() => out.pin_keys.extend(keys.iter().copied()),
             _ => out.has_pin_none = true,
@@ -195,6 +298,8 @@ pub struct PinsByClass {
 impl PinsByClass {
     /// Rule H-F's class (`Reason::StayNotHonoured`): a `Mixed` root opening.
     pub const HF: &'static str = "stay_not_honoured";
+    /// WP-361's class: a contest the plan's directive fallback set cures.
+    pub const FALLBACK: &'static str = "directive_fallback";
 
     /// The pin split of a round (WP-295, conv-plan-2 §2): of the pinned keys not in
     /// `in_force`, those some class other than H-F pins (per-use pins) and those only
@@ -225,11 +330,26 @@ pub struct PinSplit {
 
 /// Attributes each blocking refusal's pins to its class (see [`PinsByClass`]).
 pub fn pins_by_class(edit_set: &EditSet) -> PinsByClass {
+    pins_by_class_except(edit_set, &DirectiveContests::default())
+}
+
+/// [`pins_by_class`], where the refusals of `cured` (WP-361) are of the class
+/// [`PinsByClass::FALLBACK`] and pin nothing (never `pin none`).
+pub fn pins_by_class_except(edit_set: &EditSet, cured: &DirectiveContests) -> PinsByClass {
     let mut out = PinsByClass::default();
     if edit_set.state == SetState::Accepted {
         return out;
     }
     let mut note = |class: String, site: Option<PinSite>| {
+        let is_cured = match site {
+            Some(PinSite::Range(at)) => cured.ranges.contains(&at),
+            Some(PinSite::Insert(at)) => cured.inserts.contains(&at),
+            None => false,
+        };
+        if is_cured && class == Cause::Contested.name() {
+            out.classes.entry(PinsByClass::FALLBACK.to_owned()).or_default().0 += 1;
+            return;
+        }
         let pins = site.and_then(|s| edit_set.pins_of(s)).unwrap_or(&[]);
         let e = out.classes.entry(class.clone()).or_default();
         e.0 += 1;
