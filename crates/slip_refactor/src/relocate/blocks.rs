@@ -1435,6 +1435,7 @@ pub(in crate::relocate) fn opening_anchor(
     }
     if let Some(r) = ranges::file_range(unit, open_loc, open_loc)
         && r.file == open_file
+        && r.tier != ranges::Tier::MacroBody
     {
         return (open_file, u64::from(r.lo), u64::from(r.hi), tiers::T0, None);
     }

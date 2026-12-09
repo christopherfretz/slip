@@ -44,7 +44,7 @@ fn body_refs(o: &Observer, name: &str) -> Vec<(u32, u32)> {
     Fx::parse_pre(o, move |unit, _| {
         slip_kiln::written::written_refs(unit)
             .into_iter()
-            .filter_map(|r| slip_kiln::ranges::written_range_or_why(unit, r.name).ok())
+            .filter_map(|r| slip_kiln::ranges::file_range_or_why_in(&unit.tokens(), r.name).ok())
             .filter(|fr| fr.tier == slip_kiln::ranges::Tier::MacroBody)
             .filter(|fr| unit.sm().text(fr.file).get(fr.lo as usize..fr.hi as usize) == Some(&name))
             .map(|fr| (fr.lo, fr.hi))
@@ -154,10 +154,10 @@ int a(int x) { return legacy::f(x); }
 /// A name that is the whole expansion of a function-like macro (`N()`
 /// expands to `fetch_it` alone). Kiln's `written_range` gives the body
 /// bytes of `fetch_it` (`Place::Body`: both ends in the one replacement-list
-/// entry), so the obligation there is answered and holds. Under the
-/// interim of design option (b) (tiers 0 and 1 first), Kiln's
-/// `editable_file_range` gave the invocation `N()` instead and the
-/// obligation was unseen; this pins the answer from Kiln's place.
+/// entry), so the obligation there is answered and holds. Before ranges
+/// took the place from Kiln alone, the range was the invocation `N()`
+/// (Kiln's `editable_file_range`) and the obligation was unseen; this pins
+/// the answer from Kiln's place.
 #[test]
 fn vr_oblig_t2_whole_expansion_is_body() {
     let src = "\

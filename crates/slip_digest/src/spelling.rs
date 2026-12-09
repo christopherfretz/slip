@@ -15,9 +15,8 @@
 //!
 //! - **Nothing is computed a second way.** The written references are
 //!   `slip_kiln::written::written_refs`, the name range of one is
-//!   `slip_kiln::ranges::written_range_or_why` (Kiln's
-//!   `editable_file_range` at tiers 0 and 1; where that gives none,
-//!   Kiln's `PpRecord::written_range` body range at tier 2, WP-369), the
+//!   `slip_kiln::ranges::file_range_or_why_in` (Kiln's
+//!   `PpRecord::written_range` and its place, tiers 0 to 2, WP-369), the
 //!   origin of a referent is
 //!   `slip_kiln::written::origin`, and the key of an origin is
 //!   [`Keys::key_id`] under the run's rules ([`Keys::with_rules`]), so
@@ -246,7 +245,7 @@ pub fn check_pre_string_claims(
         if !takes_part(d.role) {
             continue;
         }
-        let Ok(fr) = ranges::written_range_or_why(unit, d.name) else { continue };
+        let Ok(fr) = ranges::file_range_or_why_in(&unit.tokens(), d.name) else { continue };
         if !text_is_bytes(sm, fr.file) {
             continue;
         }
@@ -380,7 +379,7 @@ fn every_expansion(unit: &Unit<'_>, bodies: &[&BodyRef], in_file: bool) -> bool 
 /// when Kiln recorded none.
 fn whole_written_range(unit: &Unit<'_>, r: &WrittenRef, destructor: bool) -> Option<FileRange> {
     let start = r.written_start(destructor)?;
-    ranges::written_range_or_why(unit, Span::new(start, r.name.hi)).ok()
+    ranges::file_range_or_why_in(&unit.tokens(), Span::new(start, r.name.hi)).ok()
 }
 
 /// `found_name` of a name Kiln records without a referent because it is
@@ -469,9 +468,9 @@ fn placed_refs(unit: &Unit<'_>, input: &Input<'_>) -> Vec<Placed> {
     let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
     let mut out = Vec::new();
     for (name, referent, unresolved, role, first) in names {
-        let Ok(fr) = ranges::written_range_or_why(unit, name) else { continue };
+        let Ok(fr) = ranges::file_range_or_why_in(&unit.tokens(), name) else { continue };
         let first = first
-            .and_then(|f| ranges::written_range(unit, f, f))
+            .and_then(|f| ranges::file_range(unit, f, f))
             .filter(|r| r.file == fr.file)
             .map(|r| r.lo);
         if !text_is_bytes(sm, fr.file) {
@@ -765,7 +764,7 @@ impl Check<'_, '_> {
 
     /// The file of a placed name (by its name's start).
     fn file_of_placed(&self, p: &Placed) -> Option<FileId> {
-        ranges::written_range(self.unit, p.name_lo, p.name_lo).map(|r| r.file)
+        ranges::file_range(self.unit, p.name_lo, p.name_lo).map(|r| r.file)
     }
 
     /// The key of `origin` under the rules, or `None` when it has none or

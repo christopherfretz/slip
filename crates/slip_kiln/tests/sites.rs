@@ -15,7 +15,7 @@ mod common;
 use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::ids::ExprId;
 use slip_kiln::kiln::source::{FileId, Span};
-use slip_kiln::ranges::{Tier, file_range_of_span};
+use slip_kiln::ranges::{Tier, file_range_of_span_in};
 use slip_kiln::sites::{Located, Reason, Sites};
 use slip_kiln::snippet::{self, Extra, Snippet};
 use slip_kiln::tree::Tree;
@@ -86,18 +86,18 @@ fn text(u: &Unit<'_>, file: FileId, lo: u64, hi: u64) -> String {
     String::from_utf8_lossy(&u.sm().text(file).as_bytes()[lo as usize..hi as usize]).into_owned()
 }
 
-/// `name_token`'s answer, rendered; an `At` must be `file_range_of_span`'s.
+/// `name_token`'s answer, rendered; an `At` must be `file_range_of_span_in`'s.
 fn describe(u: &Unit<'_>, sites: &Sites<'_, '_>, root: &str, span: Span, spelling: &str) -> Got {
     let site = |s: &Option<slip_model::edits::MacroSite>| {
         s.as_ref().map(|m| (m.name_start, String::from_utf8_lossy(&m.name).into_owned()))
     };
     match sites.name_token(span, spelling.as_bytes()) {
         Located::At { file, lo, hi, tier, macro_site } => {
-            let r = file_range_of_span(u.sm(), span).expect("an At is a range of `ranges`");
+            let r = file_range_of_span_in(&u.tokens(), span).expect("an At is a range of `ranges`");
             let rt = match r.tier {
                 Tier::File => T0,
                 Tier::MacroArgument => T1,
-                Tier::MacroBody => panic!("`file_range_of_span` gives no tier-2 range"),
+                Tier::MacroBody => panic!("a name token's `At` is never in a replacement list"),
             };
             assert_eq!((r.file, u64::from(r.lo), u64::from(r.hi), rt), (file, lo, hi, tier));
             Got::At {
@@ -768,18 +768,16 @@ fn s2_3_not_plain_a_declaration_split_by_a_splice() {
     assert_eq!(one(got), refused(Reason::NotPlain, T0, Some(("main.cpp", lo, "S\\u00e9")), None));
 }
 
-// A name that is a whole expansion: `ID(foo)` is tier 1, and Kiln's
-// range is the invocation (tier 0): `not_plain`, at the invocation.
+// A name that is a whole expansion of one argument: `ID(foo)` is tier 1,
+// and Kiln's range (KM-2, WP-369) is the argument's bytes, so the name is
+// at `foo`. (It was `not_plain` at the invocation, Kiln's earlier range.)
 #[test]
-fn s2_3_not_plain_a_whole_expansion() {
+fn s2_2_a_whole_expansion_of_an_argument_is_the_argument() {
     let src = "#define ID(x) x\nint foo = 0;\nint g() { return ID(foo); }\n";
     let (_scratch, _tree, got) = main_names("id", src, &[], "ID(foo)", "foo");
     let got = one(got);
     let lo = off(src, "ID(foo)", "ID");
-    assert_eq!(
-        got,
-        refused(Reason::NotPlain, T1, Some(("main.cpp", lo, "ID(foo)")), Some((lo, "ID")))
-    );
+    assert_eq!(got, at("main.cpp", off(src, "ID(foo)", "foo"), "foo", T1, Some((lo, "ID"))));
 }
 
 // `NAME` defined as `foo`, and `foo` defined as `foo`: written in a
@@ -1098,8 +1096,9 @@ fn tree_observer_is_the_default_command() {
     assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
 }
 
-// Rule 6 by tiers alone: the caller expects the invocation's bytes, which
-// are `ranges`' tier 0 range, but the token is written at tier 1.
+// Rule 6: the caller expects the invocation's bytes, but the name's range
+// is the argument's `foo` (tier 1, KM-2, WP-369): `not_plain`, at `foo`.
+// (Before KM-2 the range was the invocation, refused by its tier alone.)
 #[test]
 fn s2_3_not_plain_by_tiers_alone() {
     let src = "#define ID(x) x\nint foo = 0;\nint g() { return ID(foo); }\n";
@@ -1112,7 +1111,7 @@ fn s2_3_not_plain_by_tiers_alone() {
         });
     assert_eq!(
         one(got),
-        refused(Reason::NotPlain, T1, Some(("main.cpp", inv, "ID(foo)")), Some((inv, "ID")))
+        refused(Reason::NotPlain, T1, Some(("main.cpp", lo, "foo")), Some((inv, "ID")))
     );
 }
 
@@ -1140,8 +1139,8 @@ fn s2_2_tier1_a_paste_with_an_empty_left_operand() {
 #[test]
 fn s2_2_kf3_edge_rows() {
     // Row 3: an argument inside another argument: tier 1. With `B` the
-    // identity, `B(foo)` is a whole expansion and Kiln's range is it:
-    // `not_plain`, as for `ID(foo)`.
+    // identity, `B(foo)` is a whole expansion of its argument, and Kiln's
+    // range (KM-2, WP-369) is `foo`, as for `ID(foo)`.
     let src = "int foo;\n#define A(x) int v = x;\n#define B(y) (y)\nA(B(foo))\n";
     let (_scratch, _tree, got) = main_names("row3", src, &[], "B(foo)", "foo");
     let got = one(got);
@@ -1152,15 +1151,9 @@ fn s2_2_kf3_edge_rows() {
     let src = "#define A(x) int x = 0;\n#define B(y) y\nA(B(foo))\n";
     let (_scratch, _tree, got) = main_names("row3id", src, &[], "B(foo)", "foo");
     let got = one(got);
-    let b = off(src, "B(foo)", "B");
     assert_eq!(
         got,
-        refused(
-            Reason::NotPlain,
-            T1,
-            Some(("main.cpp", b, "B(foo)")),
-            Some((off(src, "A(B", "A"), "A"))
-        )
+        at("main.cpp", off(src, "B(foo)", "foo"), "foo", T1, Some((off(src, "A(B", "A"), "A")))
     );
     // Row 5: an invocation whose name comes from a body and whose
     // argument is written in the file.

@@ -1057,7 +1057,10 @@ impl KilnSubject<'_> {
         use slip_kiln::kiln::lex::{Punct, TokKind};
         let kind = self.ast.exprs.get(e).kind();
         let (first, last) = self.expr_tokens(e)?;
+        // A range in a replacement list (tier 2) is no range of the API
+        // (`spec/api.md` §5.4).
         let r = ranges::file_range_of_tokens(&self.tokens, first, last)
+            .filter(|r| r.tier != Tier::MacroBody)
             .ok_or(NoExtent::new(kind, "no range of tier 0 or 1"))?;
         let range = self
             .subject_range(r.file, r.lo, r.hi)
@@ -1168,6 +1171,7 @@ impl KilnSubject<'_> {
         }
         let span: Span = self.sm.expansion_span(at);
         match ranges::file_range_of_span_in(&self.tokens, span)
+            .filter(|r| r.tier != Tier::MacroBody)
             .and_then(|r| self.subject_range(r.file, r.lo, r.hi))
         {
             Some(r) => PlaceOf::Nearest(r),

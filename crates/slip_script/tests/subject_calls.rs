@@ -384,6 +384,31 @@ fn s6_7_rule5_arguments_and_macros() {
     });
 }
 
+/// WP-369 (Kiln KM-2 r5): an extent whose bytes take in a whole invocation
+/// that runs `_Pragma("push_macro(...)")` or uses `__COUNTER__` is null, so
+/// no script edit replaces them: replacing them would change tokens
+/// outside the expression (the macro `pop_macro` gives back, the value a
+/// later `__COUNTER__` gives). The argument `2` beside `SAVE` keeps its
+/// extent.
+#[test]
+fn wp369_an_extent_over_pragma_or_counter_invocations_is_null() {
+    let src = "int d(int);\n\
+               #define X 1\n\
+               #define SAVE _Pragma(\"push_macro(\\\"X\\\")\")\n\
+               #define RESTORE _Pragma(\"pop_macro(\\\"X\\\")\")\n\
+               #define NEXT __COUNTER__\n\
+               int g() { return d(SAVE 2) + d(NEXT + 0) + d(5 + 0); }\n\
+               #undef X\n#define X 3\nRESTORE\nint w = X + __COUNTER__;\n";
+    with(&[("main.cpp", src)], |_, s| {
+        let ds = calls_of(s, one(s, "d"));
+        let got: Vec<_> = ds.iter().map(|&x| ext(s, x)).collect();
+        assert_eq!(got, [None, None, Some("d(5 + 0)".to_owned())]);
+        assert_eq!(args(s, ds[0]), some(&["2"]));
+        assert_eq!(args(s, ds[1]), [None]);
+        assert_eq!(args(s, ds[2]), some(&["5 + 0"]));
+    });
+}
+
 // ---------------------------------------------------------------------------
 // Test 4: a call in a template is returned once.
 

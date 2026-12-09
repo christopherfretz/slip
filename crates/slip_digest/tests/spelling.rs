@@ -1100,7 +1100,7 @@ fn roles_at(src: &str, lo: u32, hi: u32) -> Vec<Role> {
         slip_kiln::written::written_refs(unit)
             .into_iter()
             .filter(|r| {
-                slip_kiln::ranges::file_range_of_span(unit.sm(), r.name)
+                slip_kiln::ranges::file_range_of_span_in(&unit.tokens(), r.name)
                     .is_some_and(|f| (f.lo, f.hi) == (lo, hi))
             })
             .map(|r| r.role)

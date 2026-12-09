@@ -26,8 +26,8 @@ use slip_kiln::kiln::ast::ids::ExprId;
 use slip_kiln::kiln::lex::Token;
 use slip_kiln::kiln::source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 use slip_kiln::ranges::{
-    FileRange, Tier, body_range, file_range, file_range_of_span, file_range_of_span_in,
-    file_range_or_why_in, unit_order, written_range_or_why,
+    FileRange, NoRange, Tier, body_range, file_range, file_range_of_span_in, file_range_or_why_in,
+    unit_order,
 };
 use slip_kiln::snippet::{self, Extra, Parsed, Snippet};
 
@@ -173,7 +173,7 @@ impl Seen<'_, '_> {
     }
 
     /// `file_range` of tokens `i..=j`, checked against
-    /// `file_range_of_span` of the same tokens (test 6), using a one-byte
+    /// `file_range_of_span_in` of the same tokens (test 6), using a one-byte
     /// end when `last` is in `Ast::split_greaters` (Kiln WP-2542).
     fn range(&self, i: usize, j: usize) -> Option<FileRange> {
         let (first, last) = (self.toks[i].span.lo, self.toks[j].span.lo);
@@ -266,7 +266,7 @@ fn some(text: &str, tier: Tier) -> Option<(String, Tier)> {
     Some((text.to_owned(), tier))
 }
 
-use Tier::{File as T0, MacroArgument as T1};
+use Tier::{File as T0, MacroArgument as T1, MacroBody as T2};
 
 // ---------------------------------------------------------------------
 // Test 1: tier 0.
@@ -283,7 +283,9 @@ fn s5_4_test1_tier0_plain_text() {
 
 /// Test 1, `spec/api.md` §5.4 rule 2: a span holding a whole object-like
 /// and a whole function-like invocation; a span that is exactly one
-/// invocation.
+/// invocation. The whole expansion of `ONE`, all of its replacement list,
+/// is the list's bytes at tier 2 (Kiln KM-2, WP-369; it was the invocation
+/// at tier 0).
 #[test]
 fn s5_4_test1_tier0_whole_invocations() {
     let src = "#define ONE 1\n#define F(x) (x * 2)\nint v = 2 + ONE + F(3) + 4;\n";
@@ -291,20 +293,26 @@ fn s5_4_test1_tier0_whole_invocations() {
         assert_eq!(u.edit_of(("2", 0), ("4", 0)), some("2 + ONE + F(3) + 4", T0));
         // F's expansion is `( 3 * 2 )`: from its `(` to its `)`.
         assert_eq!(u.edit_of(("(", 0), (")", 0)), some("F(3)", T0));
-        assert_eq!(u.edit_of(("1", 0), ("1", 0)), some("ONE", T0));
+        assert_eq!(u.edit_of(("1", 0), ("1", 0)), some("1", T2));
         assert_eq!(u.edit_of(("1", 0), ("(", 0)), None, "ONE then F's first token only");
     });
 }
 
-/// Test 1, `spec/api.md` §5.4 and `docs/wp/WP-084.md` item 1: the one
-/// token of `ID(foo)` is the whole expansion, so its range is the
-/// invocation, at tier 0, as in clang.
+/// Test 1, `spec/api.md` §5.4 rule 6: the one token of `ID(foo)` is the
+/// whole expansion, all of one argument, so its range is the argument's
+/// bytes at tier 1 (Kiln KM-2, WP-369; it was the invocation at tier 0,
+/// as clang gives). So is a whole argument that holds an invocation
+/// (`ID(a + ONE)`, KM-2 r5).
 #[test]
-fn s5_4_test1_tier0_identity_macro_is_the_invocation() {
+fn s5_4_test1_identity_macro_is_the_argument() {
     unit("#define ID(x) x\nint foo;\nint y = ID(foo);\n", &[], |u| {
         let i = u.nth("foo", 1);
         assert!(u.toks[i].span.lo.is_macro(), "the token is an argument's");
-        assert_eq!(u.edit(i, i), some("ID(foo)", T0));
+        assert_eq!(u.edit(i, i), some("foo", T1));
+    });
+    unit("#define ONE 1\n#define ID(x) x\nint a;\nint v = ID(a + ONE);\n", &[], |u| {
+        assert_eq!(u.edit_of(("a", 1), ("1", 0)), some("a + ONE", T1), "ID(a + ONE)");
+        assert_eq!(u.edit_of(("1", 0), ("1", 0)), some("1", T2), "ONE's list");
     });
 }
 
@@ -371,18 +379,19 @@ fn s5_4_test2_tier1_nested_invocations() {
 // ---------------------------------------------------------------------
 // Test 3: none.
 
-/// Test 3, `spec/api.md` §5.4 "higher": tokens of a replacement list that
-/// are not the whole expansion, a span from file text into an expansion.
+/// Test 3, `spec/api.md` §5.4: tokens of a replacement list are its bytes
+/// at tier 2 (Kiln KM-2, WP-369; they had no range before), the whole
+/// expansion too (it was the invocation `P` at tier 0); a span from file
+/// text into an expansion, or out of one, has none.
 #[test]
-fn s5_4_test3_none_replacement_list() {
+fn s5_4_test3_replacement_list_is_tier2() {
     let src = "#define P q + r\nint q, r, s;\nint z = 1 + P * s;\n";
     unit(src, &[], |u| {
-        assert_eq!(u.edit_of(("q", 1), ("q", 1)), None, "the first token of a replacement list");
-        assert_eq!(u.edit_of(("r", 1), ("r", 1)), None, "the last token of one");
+        assert_eq!(u.edit_of(("q", 1), ("q", 1)), some("q", T2), "the first token of a list");
+        assert_eq!(u.edit_of(("r", 1), ("r", 1)), some("r", T2), "the last token of one");
         assert_eq!(u.edit_of(("1", 0), ("q", 1)), None, "from file text into an expansion");
         assert_eq!(u.edit_of(("r", 1), ("s", 1)), None, "from an expansion into file text");
-        // The whole expansion is the invocation.
-        assert_eq!(u.edit_of(("q", 1), ("r", 1)), some("P", T0));
+        assert_eq!(u.edit_of(("q", 1), ("r", 1)), some("q + r", T2), "the whole expansion");
         assert_eq!(u.edit_of(("1", 0), ("r", 1)), some("1 + P", T0));
     });
 }
@@ -427,8 +436,16 @@ fn s5_4_test3_none_two_files_empty_and_not_a_token() {
         assert_eq!(u.edit_of(("h1", 0), ("h1", 0)), some("h.h:h1", T0));
         assert_eq!(u.edit_of(("1", 0), ("m", 0)), None, "across two files");
         let m = u.toks[u.nth("m", 0)].span;
-        assert_eq!(file_range_of_span(u.sm(), Span::empty(m.lo)), None, "an empty span");
-        assert_eq!(file_range_of_span(u.sm(), Span::new(m.hi, m.lo)), None, "end before begin");
+        assert_eq!(
+            file_range_of_span_in(&u.p.unit().tokens(), Span::empty(m.lo)),
+            None,
+            "an empty span"
+        );
+        assert_eq!(
+            file_range_of_span_in(&u.p.unit().tokens(), Span::new(m.hi, m.lo)),
+            None,
+            "end before begin"
+        );
         // `last` at the blank after `m`: no token starts there.
         assert_eq!(file_range(u.p.unit(), m.lo, m.hi), None);
         assert_eq!(file_range(u.p.unit(), Loc::INVALID, Loc::INVALID), None);
@@ -502,7 +519,8 @@ fn s5_4_test3_none_an_end_inside_a_token() {
 /// Decision 3 (`spec/landed/api/WP-084.md`): shapes that §5.4's table
 /// would give a whole-expansion range, where Kiln's rules do not see the
 /// whole expansion, get less (review F7). Pinned, so that a change in
-/// Kiln's rules shows here.
+/// Kiln's rules shows here. Since KM-2 (WP-369) `E()`'s `2` and `PR`'s
+/// `a` are their replacement lists' bytes at tier 2 (they had none).
 #[test]
 fn s5_4_shapes_kiln_gives_less_than_the_table() {
     let src = "#define F(x, y) x y\n#define E(...) 2 __VA_OPT__(+ __VA_ARGS__)\n\
@@ -511,8 +529,8 @@ fn s5_4_shapes_kiln_gives_less_than_the_table() {
     unit(src, &[], |u| {
         assert_eq!(u.edit_of(("b", 1), ("b", 1)), some("b", T1), "F(, b)");
         assert_eq!(u.edit_of(("b", 2), ("b", 2)), some("b", T1), "F(b, )");
-        assert_eq!(u.edit_of(("2", 0), ("2", 0)), None, "E()");
-        assert_eq!(u.edit_of(("a", 1), ("a", 1)), None, "PR");
+        assert_eq!(u.edit_of(("2", 0), ("2", 0)), some("2", T2), "E()");
+        assert_eq!(u.edit_of(("a", 1), ("a", 1)), some("a", T2), "PR");
     });
 }
 
@@ -682,9 +700,9 @@ fn s5_4_test3_none_a_range_holding_a_directive() {
 /// WP-216 (audit row 14): a range holding a conditional directive line
 /// that Kiln recorded is refused, also where the interim `#` scan does not
 /// see the line: a `??=if` trigraph directive (with `-trigraphs`), whose
-/// first byte is `?`. The range without a record
-/// ([`file_range_of_span`]) shows the scan alone misses it; with the
-/// unit's tokens (the record) it is refused.
+/// first byte is `?`. Kiln's rules 1 to 3 (`editable_file_range`) give
+/// the call a range, which the scan alone would keep; the unit's
+/// `written_range` (with its record) refuses it.
 #[test]
 fn wp216_a_recorded_conditional_line_the_scan_does_not_see() {
     let mut src = Source::new("int v = (1 +\n??=if 0\n 5 +\n??=endif\n 2);\n", &[]);
@@ -693,7 +711,7 @@ fn wp216_a_recorded_conditional_line_the_scan_does_not_see() {
         assert_eq!(u.pp_errors, 0);
         let (i, j) = (u.nth("(", 0), u.nth(")", 0));
         let span = Span::new(u.toks[i].span.lo, u.toks[j].span.hi);
-        assert!(file_range_of_span(u.sm(), span).is_some(), "the `#` scan does not see `??=if`");
+        assert!(u.sm().editable_file_range(span).is_some(), "rules 1 to 3 give the call bytes");
         assert_eq!(u.edit(i, j), None, "the call holds the skipped `5 +`");
         assert_eq!(u.edit_of(("1", 0), ("2", 0)), None, "across `??=if` and `??=endif`");
         assert_eq!(u.edit_of(("2", 0), ("2", 0)), some("2", T0), "after `??=endif`");
@@ -947,8 +965,8 @@ fn s1_test5_unit_order_total() {
 /// What [`property`] counted.
 #[derive(Default, Debug)]
 struct Tally {
-    /// Ranges checked, by tier.
-    ranges: [u64; 2],
+    /// Ranges checked, by tier (tier 2 by [`check_body_range`], WP-369).
+    ranges: [u64; 3],
     /// Spans (distinct first and last token) given no range, by reason.
     none: BTreeMap<&'static str, u64>,
     /// Expressions seen.
@@ -973,7 +991,7 @@ struct Tally {
 
 impl Tally {
     fn add(&mut self, o: Tally) {
-        for t in 0..2 {
+        for t in 0..3 {
             self.ranges[t] += o.ranges[t];
         }
         for (k, v) in o.none {
@@ -996,11 +1014,12 @@ impl Tally {
         let mut s = String::new();
         let _ = writeln!(
             s,
-            "expressions {} (front-end errors {}); ranges checked: tier 0 {}, tier 1 {}; failures {}",
+            "expressions {} (front-end errors {}); ranges checked: tier 0 {}, tier 1 {}, tier 2 {}; failures {}",
             self.exprs,
             self.errors,
             self.ranges[0],
             self.ranges[1],
+            self.ranges[2],
             self.failures.len()
         );
         let _ = writeln!(s, "spans with no range, by reason: {:?}", self.none);
@@ -1135,15 +1154,12 @@ fn none_reason(u: &Seen<'_, '_>, first: Loc, last: Loc) -> &'static str {
         return "an end inside a token";
     }
     let Some(end) = unit.token_end(last) else { return "no token ends the span" };
-    // Kiln gave a range that `file_range_of_span` refused.
-    if let Some((f, lo, hi)) = u.sm().editable_file_range(Span::new(first, end)) {
-        if lo >= hi {
-            return "an empty or reversed span";
-        }
-        if u.sm().is_written_in_scratch_space(u.sm().loc(f, lo)) {
-            return "a scratch buffer";
-        }
-        return "interim: the range holds or is in a directive line";
+    match file_range_or_why_in(&unit.tokens(), Span::new(first, end)) {
+        Ok(_) => return "a range (none_reason of a span that has one)",
+        Err(NoRange::Reversed) => return "an empty or reversed span",
+        Err(NoRange::Scratch) => return "a scratch buffer, or Kiln's `Made`",
+        Err(NoRange::Directive) => return "a directive line (Kiln's or the interim scan)",
+        Err(_) => {}
     }
     match (first.is_macro(), last.is_macro()) {
         (false, false) => "kiln: file to file (two buffers, or out of order)",
@@ -1458,6 +1474,7 @@ fn property_of(
         let before = Seq::of(sm, &plain_toks, |f| u.paths.get(&f).cloned(), u.pp_errors);
         let progress = only.is_some();
         let mut pending: Vec<(ExprId, FileRange, usize, usize)> = Vec::new();
+        let mut body: Vec<(ExprId, FileRange)> = Vec::new();
         let exprs = (1..=ast.exprs.len())
             .filter_map(|k| ExprId::try_new(u32::try_from(k).ok()?))
             .filter(|&e| only.is_none_or(|f| f(ast.exprs.get(e).kind())));
@@ -1498,7 +1515,30 @@ fn property_of(
                 continue;
             }
             t.ranges[r.tier as usize] += 1;
-            pending.push((e, r, i, j));
+            if r.tier == Tier::MacroBody {
+                body.push((e, r));
+            } else {
+                pending.push((e, r, i, j));
+            }
+        }
+        // A tier-2 range edits every expansion: Kiln's W1, by the tier-2
+        // oracle (WP-369).
+        if !body.is_empty() {
+            match spelled_tokens(src) {
+                Err(e) => t.failures.push(format!("{label}: tier 2: {e}")),
+                Ok(spelled) => {
+                    for &(e, r) in &body {
+                        let path = u.paths.get(&r.file).cloned().unwrap_or_default();
+                        if let Err(why) = check_body_range(src, &spelled, &(path, r.lo, r.hi)) {
+                            t.failures.push(format!(
+                                "{label}: expression {} range `{}` tier 2: {why}",
+                                e.index(),
+                                u.text(r)
+                            ));
+                        }
+                    }
+                }
+            }
         }
         // Re-preprocess the marked sources `threads` at a time, a batch at
         // a time (one sequence of a whole unit is large), and check each.
@@ -1618,26 +1658,36 @@ fn s5_4_test4_property_on_macro_snippets() {
     let mut counts = Vec::new();
     for (label, src) in sources {
         let t = property(&src, &label);
-        counts.push([t.ranges[0], t.ranges[1], t.none.values().sum(), t.names]);
+        counts.push([t.ranges[0], t.ranges[1], t.ranges[2], t.none.values().sum(), t.names]);
         tally.add(t);
     }
-    eprintln!("per source [tier 0, tier 1, no range, names]: {counts:?}");
+    eprintln!("per source [tier 0, tier 1, tier 2, no range, names]: {counts:?}");
     // A lost range is a failure: each source's counts are pinned (and the
     // declaration names of test 6 are seen, so the tables were asked for).
-    let want: [[u64; 4]; 7] = [
-        [20, 29, 6, 7],
-        [7, 5, 5, 5],
-        [6, 24, 30, 6],
-        [8, 2, 2, 4],
-        [7, 0, 3, 4],
+    // WP-369 (ranges from Kiln KM-2): a whole expansion of one argument is
+    // the argument (`ID(foo)`, `ID(a)`, `ID(foo(b))`: tier 0 to tier 1); a
+    // whole expansion that is all of a replacement list is the list
+    // (`ONE`, `FN`, `K`: tiers 0 and 1 to tier 2); tokens of a list that
+    // had no range are the list's bytes (`BODY`'s `a`, `P`'s `1`: tier 2).
+    let want: [[u64; 5]; 7] = [
+        [18, 28, 3, 6, 7],
+        [7, 5, 0, 5, 5],
+        [6, 24, 0, 30, 6],
+        [7, 2, 2, 1, 4],
+        [5, 2, 2, 1, 4],
         // Kiln WP-2543 (a user-defined literal's call begins at its
         // literal) and WP-2542 (split `>` on the Ast, used here in WP-148):
         // the two `vt<...>` expressions ending at split `>` now get tier-0
         // ranges ([23, 0, 8, 15] before WP-148).
-        [25, 0, 6, 15],
-        [8, 8, 0, 3],
+        [25, 0, 0, 6, 15],
+        [7, 7, 2, 0, 3],
     ];
-    assert_eq!(counts, want, "[tier 0, tier 1, no range, names] per source\n{}", tally.report());
+    assert_eq!(
+        counts,
+        want,
+        "[tier 0, tier 1, tier 2, no range, names] per source\n{}",
+        tally.report()
+    );
     eprint!("{}", tally.report());
     assert!(tally.failures.is_empty(), "{}\n{}", tally.failures.join("\n"), tally.report());
     assert!(tally.skipped.is_empty(), "{}", tally.report());
@@ -1655,10 +1705,11 @@ fn s5_4_test4_property_on_macro_snippets() {
 fn s5_4_test3_none_a_span_kiln_maps_backwards() {
     unit("#define P 1 +\nint v = 2 + P 3;\n", &[], |u| {
         let (one, two) = (u.toks[u.nth("1", 0)].span, u.toks[u.nth("2", 0)].span);
-        assert_eq!(file_range_of_span(u.sm(), Span::new(one.lo, two.hi)), None);
-        // Kiln itself gives none here at the pin: the check after Kiln
-        // is a guard (`spec/landed/api/WP-084.md` decision 2).
-        assert_eq!(u.sm().editable_file_range(Span::new(one.lo, two.hi)), None);
+        assert_eq!(file_range_of_span_in(&u.p.unit().tokens(), Span::new(one.lo, two.hi)), None);
+        // Kiln itself gives none here: the check after Kiln is a guard
+        // (`spec/landed/api/WP-084.md` decision 2).
+        let record = u.p.unit().pp_record().expect("the record");
+        assert!(record.written_range(u.sm(), Span::new(one.lo, two.hi)).is_err());
     });
 }
 
@@ -2201,10 +2252,10 @@ fn tree_path(u: &slip_kiln::Unit<'_>, root: &str, file: FileId) -> String {
     rel.strip_prefix("./").unwrap_or(rel).to_owned()
 }
 
-/// `written_range_or_why` of every expression, written reference and
+/// `file_range_or_why_in` of every expression, written reference and
 /// declaration name of the unit of `src`, with the span's text: the
-/// tier-2 answers, and a failure for any span whose tier-0/1 answer
-/// (`file_range_or_why_in`) it does not keep.
+/// tier-2 answers, and a failure for any span whose tier-2 answer
+/// [`body_range`] does not give (or gives where the range is not tier 2).
 fn body_answers(src: &Source) -> (Vec<(Placed, String)>, Vec<String>) {
     with_recorded_unit(src, |u, root| {
         let ast = u.ast();
@@ -2225,24 +2276,15 @@ fn body_answers(src: &Source) -> (Vec<(Placed, String)>, Vec<String>) {
         let mut failures = Vec::new();
         for s in spans {
             let text = u.sm().span_text(s).unwrap_or("<?>").to_owned();
-            let w = written_range_or_why(u, s);
-            match file_range_or_why_in(&u.tokens(), s) {
-                Err(slip_kiln::ranges::NoRange::Kiln) => {}
-                t => {
-                    if t != w {
-                        failures.push(format!("`{text}`: tiers 0/1 {t:?}, written {w:?}"));
-                    }
-                    continue;
-                }
-            }
-            let Ok(r) = w else { continue };
-            if r.tier != Tier::MacroBody {
-                failures.push(format!("`{text}`: only a tier-2 range is added: {r:?}"));
+            let Ok(r) = file_range_or_why_in(&u.tokens(), s) else { continue };
+            let b = body_range(u, s);
+            if (r.tier == Tier::MacroBody) != b.is_some() || b.is_some_and(|b| b.range != r) {
+                failures.push(format!("`{text}`: range {r:?}, body range {b:?}"));
                 continue;
             }
-            let b = body_range(u, s).expect("a tier-2 range is a body range");
-            assert_eq!(b.range, r);
-            found.push(((tree_path(u, root, r.file), r.lo, r.hi), text));
+            if r.tier == Tier::MacroBody {
+                found.push(((tree_path(u, root, r.file), r.lo, r.hi), text));
+            }
         }
         found.sort();
         found.dedup();
@@ -2374,11 +2416,11 @@ const BODY_SNIPPETS: &[(&str, &[(&str, &str)])] = &[
 ];
 
 /// WP-369 (macro-site design V2, test `ranges_written_range_property`):
-/// every tier-2 range `written_range_or_why` gives satisfies Kiln's W1, by
-/// preprocessing an edited copy ([`check_body_range`]); every span that has
-/// a tier-0 or tier-1 answer keeps it (the tier-0/1 rules are unchanged);
-/// and the snippet's own tier-0/1 property ([`property`]) still holds. The
-/// counts are pinned: a lost range is a failure.
+/// every tier-2 range `file_range_or_why_in` gives satisfies Kiln's W1, by
+/// preprocessing an edited copy ([`check_body_range`]), and is
+/// [`body_range`]'s; and the snippet's own tier-0/1 property
+/// ([`property`]) still holds. The counts are pinned: a lost range is a
+/// failure.
 #[test]
 fn ranges_written_range_property() {
     let mut counts = Vec::new();
@@ -2400,5 +2442,58 @@ fn ranges_written_range_property() {
         counts.push([found.len(), landings]);
     }
     eprintln!("[tier-2 ranges, landings] per snippet: {counts:?}");
-    assert_eq!(counts, [[18, 30], [7, 19], [4, 6]]);
+    // Snippet 0's 19th range is `OBJ`'s whole list, `legacy::f(1) * 2`
+    // (the invocation `OBJ` at tier 0 before ranges took the place from
+    // KM-2).
+    assert_eq!(counts, [[19, 32], [7, 19], [4, 6]]);
+}
+
+/// WP-369 (Kiln KM-2 r5): bytes that take in a whole invocation which runs
+/// `_Pragma("push_macro(...)")` are no range, whatever their tier would
+/// be: replacing them drops the push, so tokens outside the span change
+/// (here `w`'s `X`, which the later `pop_macro` gives back as `1`). Kiln
+/// refuses them (`Directive` or `Made`); without the invocation the same
+/// shape has its range.
+#[test]
+fn wp369_a_span_over_an_invocation_running_pragma_push_macro_is_refused() {
+    let src = "#define X 1\n\
+               #define SAVE _Pragma(\"push_macro(\\\"X\\\")\")\n\
+               #define RESTORE _Pragma(\"pop_macro(\\\"X\\\")\")\n\
+               int v = (SAVE 2) + (7);\n\
+               #undef X\n#define X 3\nRESTORE\nint w = X;\n";
+    unit(src, &[], |u| {
+        assert_eq!(u.pp_errors, 0);
+        let (open, close) = (u.nth("(", 0), u.nth(")", 0));
+        let span = Span::new(u.toks[open].span.lo, u.toks[close].span.hi);
+        let why = file_range_or_why_in(&u.p.unit().tokens(), span);
+        assert!(
+            matches!(why, Err(NoRange::Directive | NoRange::Scratch)),
+            "`(SAVE 2)` holds an invocation that runs `_Pragma`: {why:?}"
+        );
+        assert_eq!(u.edit(open, close), None);
+        assert_eq!(u.edit_of(("2", 0), ("2", 0)), some("2", T0), "the `2` alone");
+        assert_eq!(u.edit_of(("(", 1), (")", 1)), some("(7)", T0), "no invocation");
+    });
+}
+
+/// WP-369 (Kiln KM-2 r5): bytes that take in a whole invocation using
+/// `__COUNTER__` are no range: replacing them changes the value every
+/// later `__COUNTER__` gives (here `b`'s). Kiln refuses them (`Directive`
+/// or `Made`); without the invocation the same shape has its range.
+#[test]
+fn wp369_a_span_over_an_invocation_using_counter_is_refused() {
+    let src = "#define NEXT __COUNTER__\n\
+               int a = (NEXT + 0) + (5 + 0);\nint b = __COUNTER__;\n";
+    unit(src, &[], |u| {
+        assert_eq!(u.pp_errors, 0);
+        let (open, close) = (u.nth("(", 0), u.nth(")", 0));
+        let span = Span::new(u.toks[open].span.lo, u.toks[close].span.hi);
+        let why = file_range_or_why_in(&u.p.unit().tokens(), span);
+        assert!(
+            matches!(why, Err(NoRange::Directive | NoRange::Scratch)),
+            "`(NEXT + 0)` holds an invocation that uses `__COUNTER__`: {why:?}"
+        );
+        assert_eq!(u.edit(open, close), None);
+        assert_eq!(u.edit_of(("(", 1), (")", 1)), some("(5 + 0)", T0), "no invocation");
+    });
 }
