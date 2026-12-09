@@ -32,6 +32,7 @@ pub mod migrate;
 pub mod migrate_plot;
 pub mod rename;
 pub mod rows;
+pub mod support_tests;
 pub mod survey;
 
 use build_env::{BuildEnv, Jobserver};
@@ -60,7 +61,10 @@ usage: cargo xtask corpus list
        cargo xtask corpus migrate <name> --from <ns> --to <ns> [--owned <path>]…
                [--readonly <path>]… [--rebuilt <path>]… [--only <substring>]…
                [--max-rounds <n>] [-j <n>] [--slip <path>] [--verify-timeout <seconds>] [--keep]
-       cargo xtask corpus migrate-plot <name>";
+       cargo xtask corpus migrate-plot <name>
+       cargo xtask corpus support-tests llvm --from <ns> --to <ns> [--work <dir>]
+               [--slip <path>] [-j <n>] [--max-rounds <n>] [--verify-timeout <seconds>]
+               [--test-timeout <seconds>] [--keep]";
 
 /// What a missing tool's message tells the user to run.
 pub const PROVISION: &str = "scripts/provision.sh --full";
@@ -723,6 +727,9 @@ pub fn main(repo: &Path, args: &[String]) -> ExitCode {
     }
     if args.first().map(String::as_str) == Some("migrate-plot") {
         return migrate_plot::main(repo, &args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("support-tests") {
+        return support_tests::main(repo, &args[1..]);
     }
     match run(repo, args, std::env::var_os("SLIP_CORPUS_DIR").as_deref(), std::env::var_os("PATH"))
     {

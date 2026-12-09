@@ -23,6 +23,10 @@ commands:
          [--slip <path>] [--verify-timeout <seconds>] [--keep]
                                                end-to-end namespace migration on a corpus (§6.6)
   corpus migrate-plot <corpus>                 render migration convergence history (§6.6)
+  corpus support-tests llvm --from <ns> --to <ns> [--work <dir>] [--slip <path>] [-j <n>]
+         [--max-rounds <n>] [--verify-timeout <seconds>] [--test-timeout <seconds>] [--keep]
+                                               build and run SupportTests before and after
+                                               the migration, compared per test (WP-364)
   jobserver status|refill [--fifo <p>] [--jobs <n>]
                                                the jobserver pool (§5); refill only
                                                while no client holds a token
