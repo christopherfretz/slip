@@ -266,14 +266,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 && spell::function_or_variable_declarator(ast, row.terminal);
                             let wrapped = retained_declarator && world.has_wrapped_openings();
                             let wrapped_cures = if wrapped && !has_refused_openings {
-                                paired_route_movers(row, &after_image)
+                                paired_route_movers(row, after_image)
                             } else {
                                 Vec::new()
                             };
                             let retained = if retained_declarator {
                                 retained_requal
                                     .get_or_init(|| {
-                                        retained::session(unit, rule, &world, &rows, &after_image)
+                                        retained::session(unit, rule, &world, &rows, after_image)
                                     })
                                     .as_ref()
                                     .map_err(|defect| format!("requalify: {defect}"))?
@@ -334,13 +334,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                             holder_and_found(&classifier, ast, keys, row.id, false);
                                         if !has_refused_openings {
                                             pins.paired_movers =
-                                                paired_route_movers(row, &after_image);
+                                                paired_route_movers(row, after_image);
                                         }
                                         pins
                                     };
                                     // WP-351: the pairs on its routes are not written.
                                     if !pins.paired_movers.is_empty() {
-                                        unpair.extend(route_pairs(row, &after_image));
+                                        unpair.extend(route_pairs(row, after_image));
                                     }
                                     Stance::Refuse { reason, pins }
                                 }
@@ -362,7 +362,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             Stance::Refuse { reason, pins }
                         }
                     };
-                    let stance = rooted_target_pins(ast, row, &after_image, stance);
+                    let stance = rooted_target_pins(ast, row, after_image, stance);
                     let stance = kept_rooted_pins(ast, row, &kept_rooted, stance);
                     if let Some(off) = kept_rooted_site(ast, row, &kept_rooted, &image.sites)
                         && matches!(stance, Stance::Replace { .. })
@@ -753,6 +753,21 @@ fn write_directive_edits(
             }
         }
     }
+    write_kept_pairs(withheld, demoted, sites, builder, files, counters)
+}
+
+/// WP-351/361: a `keep` at the insertion site of each pair this unit withholds
+/// (unpaired, or its directive in the plan's fallback set) or the walks demote,
+/// so another includer's pair there is contested. A demoted pair's `keep` also
+/// carries the fallback note naming its directive.
+fn write_kept_pairs(
+    withheld: &udir::AfterImage,
+    demoted: &udir::AfterImage,
+    sites: &udir::DirectiveSites,
+    builder: &mut MigrateClaimBuilder,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+    counters: &mut BTreeMap<String, u64>,
+) -> Result<(), String> {
     let mut kept: Vec<(&DeclId, &udir::Applied, bool)> = withheld
         .iter()
         .map(|(d, a)| (d, a, false))

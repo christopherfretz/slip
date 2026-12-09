@@ -636,7 +636,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut fallback_added = 0u64;
         let step = next_step(
             &refusal_pins,
-            !contests.is_empty(),
             &pins,
             newly_failed,
             counts.requalify_refusals.contains_key("rq_unemitted"),
@@ -914,10 +913,10 @@ enum Step {
 /// is given and the new pins would take the pins in force past it, and with
 /// `max_rounds` in the last round. A stop with a blocking refusal never applies
 /// the set: only an accepted set is applied. WP-361: a round whose contests add
-/// directives to the fallback set (`fallback_grows`) runs again with no new pin.
+/// directives to the fallback set (`RefusalPins::fallback_grows`) runs again
+/// with no new pin.
 fn next_step(
     refusal_pins: &RefusalPins,
-    fallback_grows: bool,
     pins: &BTreeSet<Digest>,
     newly_failed: bool,
     rq_unemitted: bool,
@@ -937,7 +936,7 @@ fn next_step(
     if !refusal_pins.has_blocking_refusal {
         return Step::Stop(if rq_unemitted { "rq_unemitted" } else { "refusal_free" });
     }
-    if new_pins.is_empty() && !fallback_grows {
+    if new_pins.is_empty() && !refusal_pins.fallback_grows {
         return Step::Stop(if refusal_pins.has_pin_none { "pin_none" } else { "stuck" });
     }
     if last_round {
@@ -1935,6 +1934,7 @@ mod tests {
             has_blocking_refusal: blocking,
             has_pin_none: pin_none,
             pin_keys: keys.iter().map(|k| content_digest(k)).collect(),
+            fallback_grows: false,
         }
     }
 
@@ -1945,7 +1945,7 @@ mod tests {
         let pins: BTreeSet<Digest> = [content_digest(b"m")].into_iter().collect();
         let r = refusals(true, true, &[b"m", b"n"]);
         assert_eq!(
-            next_step(&r, false, &pins, false, false, false, None),
+            next_step(&r, &pins, false, false, false, None),
             Step::Continue(vec![content_digest(b"n")])
         );
     }
@@ -1956,15 +1956,15 @@ mod tests {
     fn next_step_stops_pin_none_or_stuck_without_new_pins() {
         let pins: BTreeSet<Digest> = [content_digest(b"m")].into_iter().collect();
         assert_eq!(
-            next_step(&refusals(true, true, &[b"m"]), false, &pins, false, false, false, None),
+            next_step(&refusals(true, true, &[b"m"]), &pins, false, false, false, None),
             Step::Stop("pin_none")
         );
         assert_eq!(
-            next_step(&refusals(true, true, &[]), false, &pins, false, false, false, None),
+            next_step(&refusals(true, true, &[]), &pins, false, false, false, None),
             Step::Stop("pin_none")
         );
         assert_eq!(
-            next_step(&refusals(true, false, &[b"m"]), false, &pins, false, false, false, None),
+            next_step(&refusals(true, false, &[b"m"]), &pins, false, false, false, None),
             Step::Stop("stuck")
         );
     }
@@ -1975,10 +1975,15 @@ mod tests {
     #[test]
     fn next_step_continues_when_the_fallback_set_grows() {
         let pins: BTreeSet<Digest> = BTreeSet::new();
+        let grows = RefusalPins {
+            has_blocking_refusal: true,
+            fallback_grows: true,
+            ..RefusalPins::default()
+        };
         let r = RefusalPins { has_blocking_refusal: true, ..RefusalPins::default() };
-        assert_eq!(next_step(&r, true, &pins, false, false, false, None), Step::Continue(vec![]));
-        assert_eq!(next_step(&r, false, &pins, false, false, false, None), Step::Stop("stuck"));
-        assert_eq!(next_step(&r, true, &pins, false, false, true, None), Step::Stop("max_rounds"));
+        assert_eq!(next_step(&grows, &pins, false, false, false, None), Step::Continue(vec![]));
+        assert_eq!(next_step(&r, &pins, false, false, false, None), Step::Stop("stuck"));
+        assert_eq!(next_step(&grows, &pins, false, false, true, None), Step::Stop("max_rounds"));
     }
 
     /// The refusal-free stops keep their order: an unparsed unit, then
@@ -1987,33 +1992,18 @@ mod tests {
     fn next_step_other_stops() {
         let none = BTreeSet::new();
         let free = refusals(false, false, &[]);
+        assert_eq!(next_step(&free, &none, true, false, true, None), Step::Stop("map_incomplete"));
+        assert_eq!(next_step(&free, &none, false, true, false, None), Step::Stop("rq_unemitted"));
         assert_eq!(
-            next_step(&free, false, &none, true, false, true, None),
-            Step::Stop("map_incomplete")
-        );
-        assert_eq!(
-            next_step(&free, false, &none, false, true, false, None),
-            Step::Stop("rq_unemitted")
-        );
-        assert_eq!(
-            next_step(&free, false, &none, false, false, true, Some(0)),
+            next_step(&free, &none, false, false, true, Some(0)),
             Step::Stop("refusal_free")
         );
         let two = refusals(true, false, &[b"a", b"b"]);
-        assert_eq!(
-            next_step(&two, false, &none, false, false, true, None),
-            Step::Stop("max_rounds")
-        );
-        assert_eq!(
-            next_step(&two, false, &none, false, false, false, Some(1)),
-            Step::Stop("max_pins")
-        );
+        assert_eq!(next_step(&two, &none, false, false, true, None), Step::Stop("max_rounds"));
+        assert_eq!(next_step(&two, &none, false, false, false, Some(1)), Step::Stop("max_pins"));
         let mut both = vec![content_digest(b"a"), content_digest(b"b")];
         both.sort();
-        assert_eq!(
-            next_step(&two, false, &none, false, false, false, Some(2)),
-            Step::Continue(both)
-        );
+        assert_eq!(next_step(&two, &none, false, false, false, Some(2)), Step::Continue(both));
     }
 
     /// D-C (WP-295): the budget is 2% of round 1's movers, rounded up; over it

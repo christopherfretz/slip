@@ -125,6 +125,9 @@ pub struct RefusalPins {
     pub has_pin_none: bool,
     /// All unit keys pinned across every blocking refusal in `edit_set`.
     pub pin_keys: BTreeSet<Digest>,
+    /// WP-361: True iff some blocking refusal is a directive contest the
+    /// directive fallback set cures (it pins nothing).
+    pub fallback_grows: bool,
 }
 
 /// Extracts refusal status and pin keys directly from a reduced [`EditSet`].
@@ -239,6 +242,7 @@ pub fn collect_refusal_pins_except(edit_set: &EditSet, cured: &DirectiveContests
         if let Some(fi) = r.file {
             let at = Place { file: fi, lo: r.lo, hi: r.hi };
             if r.cause == Cause::Contested && cured.ranges.contains(&at) {
+                out.fallback_grows = true;
                 continue;
             }
             let site = PinSite::Range(at);
@@ -259,6 +263,7 @@ pub fn collect_refusal_pins_except(edit_set: &EditSet, cured: &DirectiveContests
         blocking_sites += 1;
         let at = InsertSite { file: r.file, at: r.at, side: r.side, rank: r.rank };
         if r.cause == Cause::Contested && cured.inserts.contains(&at) {
+            out.fallback_grows = true;
             continue;
         }
         let site = PinSite::Insert(at);
