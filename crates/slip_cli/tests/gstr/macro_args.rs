@@ -27,22 +27,22 @@
 use super::*;
 
 /// Google Test's assertion macros as LLVM 19.1.7 vendors them (verbatim).
-const GTEST_LLVM19: &str = include_str!("gtest_llvm19.h");
+pub(super) const GTEST_LLVM19: &str = include_str!("gtest_llvm19.h");
 
 /// One edit of a pair: `(file, needle, occurrence, replacement, key)`. A
 /// `key` names the pre-image entity of a spelled piece; `None` is a literal.
-type V1Edit<'a> = (&'a str, &'a str, usize, &'a str, Option<&'a str>);
+pub(super) type V1Edit<'a> = (&'a str, &'a str, usize, &'a str, Option<&'a str>);
 
 /// A verified or refused pair, folded into a one-round report.
-struct V1Run {
-    fx: Fx,
-    observers: Vec<Observer>,
-    shards: Vec<Shard>,
-    rep: Report,
+pub(super) struct V1Run {
+    pub(super) fx: Fx,
+    pub(super) observers: Vec<Observer>,
+    pub(super) shards: Vec<Shard>,
+    pub(super) rep: Report,
 }
 
 impl V1Run {
-    fn shard(&self, main: &str) -> &Shard {
+    pub(super) fn shard(&self, main: &str) -> &Shard {
         let p = self.fx.path(main);
         let i = self.observers.iter().position(|o| o.main.path == p).unwrap();
         &self.shards[i]
@@ -53,7 +53,7 @@ impl V1Run {
 /// in `mains` (`(main file, extra flags)`), builds the overlay of `edits`
 /// with `slip_apply::build`, verifies each observer and folds the report.
 /// Keys are looked up in the first observer's pre-image.
-fn run_v1(
+pub(super) fn run_v1(
     name: &str,
     files: &[(&str, &str)],
     mains: &[(&str, &[&str])],
@@ -96,14 +96,18 @@ fn run_v1(
 }
 
 /// A one-file pair on `a.cpp` (which includes the gtest fixture).
-fn run_v1_one(name: &str, src: &str, edits: &[(&str, usize, &str, Option<&str>)]) -> V1Run {
+pub(super) fn run_v1_one(
+    name: &str,
+    src: &str,
+    edits: &[(&str, usize, &str, Option<&str>)],
+) -> V1Run {
     let edits: Vec<V1Edit<'_>> =
         edits.iter().map(|&(n, occ, r, k)| ("a.cpp", n, occ, r, k)).collect();
     run_v1(name, &[("a.cpp", src)], &[("a.cpp", &[])], &edits)
 }
 
 /// The note lines of §7.1 `strings_changed` in the report's text.
-fn string_note_lines(rep: &Report) -> Vec<String> {
+pub(super) fn string_note_lines(rep: &Report) -> Vec<String> {
     rep.to_text()
         .lines()
         .filter(|l| l.starts_with("note: stringised argument changed"))
@@ -113,7 +117,7 @@ fn string_note_lines(rep: &Report) -> Vec<String> {
 
 /// `verified` in the observer and the run, with exactly one
 /// `strings_changed` note (one key, one string site).
-fn assert_verified_one_note(tag: &str, run: &V1Run, main: &str) {
+pub(super) fn assert_verified_one_note(tag: &str, run: &V1Run, main: &str) {
     let s = run.shard(main);
     let v = s.verdict.as_ref().unwrap_or_else(|| panic!("{tag}: no verdict: {:?}", s.outcome));
     assert_eq!(v.kind, VerdictKind::Verified, "{tag}: {v:?}");
@@ -131,7 +135,7 @@ fn assert_verified_one_note(tag: &str, run: &V1Run, main: &str) {
 
 /// `mismatch` in the observer with a `changed` finding on the unit named
 /// `unit` (and no other), no string note, and a run that is not verified.
-fn assert_mismatch_changed_on(tag: &str, run: &V1Run, main: &str, unit: &str) {
+pub(super) fn assert_mismatch_changed_on(tag: &str, run: &V1Run, main: &str, unit: &str) {
     let s = run.shard(main);
     let v = s.verdict.as_ref().unwrap_or_else(|| panic!("{tag}: no verdict: {:?}", s.outcome));
     assert_eq!(v.kind, VerdictKind::Mismatch, "{tag}: {v:?}");

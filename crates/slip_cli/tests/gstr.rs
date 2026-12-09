@@ -3934,5 +3934,8 @@ void check() {
 #[path = "gstr/macro_args.rs"]
 mod macro_args;
 
+#[path = "gstr/macro_bodies.rs"]
+mod macro_bodies;
+
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;

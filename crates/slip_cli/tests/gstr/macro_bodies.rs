@@ -1,0 +1,300 @@
+//! WP-369 (macro-site design, package V2): spelled obligations and G-str
+//! on names spelled in a replacement list (tier 2, Kiln's `written_range`
+//! `Place::Body`).
+//!
+//! Verify-level pairs with hand-written edits and no requalifier, as in
+//! `macro_args.rs`: the `OVLY` v2 overlay is built with `slip_apply::build`
+//! from explicit edits, here edits inside a `#define`'s replacement list.
+//!
+//! What the tests pin (`spec/verify.md` §10.2, `spec/digest.md` §9
+//! condition 5, `docs/wp/WP-369.md`):
+//!
+//! - an obligation on a name in a replacement list is answered by the
+//!   reference of every expansion of the definition: it holds when each has
+//!   the obligation's key, fails when one has another key or is
+//!   unresolved, and is unseen when the definition is never expanded;
+//! - a name in a replacement list that gtest stringises (`F` shape) is a
+//!   note, and one that only `XSTR` stringises is strict;
+//! - a redefinition left unedited beside an edited one is not verified;
+//! - a post-image whose `#define` an edit broke with a line break is not
+//!   verified (apply refuses to write one, `spec/edits.md` §7.1; this pins
+//!   that verify does not accept it either).
+
+use super::macro_args::{V1Run, assert_mismatch_changed_on, run_v1_one, string_note_lines};
+use super::*;
+
+/// The shard's section 26 as `(seen, held, failed)` counts.
+fn spellings(run: &V1Run, main: &str) -> (u64, u64, u64) {
+    let s = run.shard(main);
+    let sp = s.spellings.as_ref().unwrap_or_else(|| panic!("no spellings: {:?}", s.outcome));
+    (sp.seen, sp.held.iter().map(|h| h.count).sum(), sp.failed.len() as u64)
+}
+
+/// The shard's verdict kind.
+fn verdict(run: &V1Run, main: &str) -> VerdictKind {
+    let s = run.shard(main);
+    s.verdict.as_ref().unwrap_or_else(|| panic!("no verdict: {:?}", s.outcome)).kind
+}
+
+/// The written references to a name spelled `name` whose range is a body
+/// range (`Tier::MacroBody`) in observer `o`'s pre-image, as
+/// `(file offset, end)`, one per reference, in unit order.
+fn body_refs(o: &Observer, name: &str) -> Vec<(u32, u32)> {
+    let name = name.to_owned();
+    Fx::parse_pre(o, move |unit, _| {
+        slip_kiln::written::written_refs(unit)
+            .into_iter()
+            .filter_map(|r| slip_kiln::ranges::written_range_or_why(unit, r.name).ok())
+            .filter(|fr| fr.tier == slip_kiln::ranges::Tier::MacroBody)
+            .filter(|fr| unit.sm().text(fr.file).get(fr.lo as usize..fr.hi as usize) == Some(&name))
+            .map(|fr| (fr.lo, fr.hi))
+            .collect()
+    })
+}
+
+// ---------------------------------------------------------------------------
+// §10.2: obligations on a body range
+// ---------------------------------------------------------------------------
+
+const EVERY_SRC: &str = "\
+namespace legacy { int f(int x); }
+#define CALL_F(x) legacy::f(x)
+int a(int x) { return CALL_F(x); }
+int b(int x) { return CALL_F(x + 1); }
+int c(int x) { return CALL_F(2 * x); }
+";
+
+/// §10.2: the obligation on `legacy::f` in `CALL_F`'s replacement list is
+/// answered by the reference of each of its three expansions, all at the
+/// one body range; each has the key, so it holds and the pair verifies.
+#[test]
+fn vr_oblig_t2_every_expansion_answers() {
+    let run = run_v1_one(
+        "t2-every-expansion",
+        EVERY_SRC,
+        &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f(int)"))],
+    );
+    let refs = body_refs(&run.observers[0], "f");
+    assert_eq!(refs.len(), 3, "three expansions, one body range each: {refs:?}");
+    assert!(refs.windows(2).all(|w| w[0] == w[1]), "the same bytes: {refs:?}");
+    assert_eq!(spellings(&run, "a.cpp"), (1, 1, 0));
+    assert_eq!(verdict(&run, "a.cpp"), VerdictKind::Verified);
+    assert_eq!(run.rep.verdict(), RunVerdict::Verified, "{}", run.rep.to_text());
+}
+
+/// §10.2: one expansion's reference with another key fails the obligation
+/// (`HANDLE` expanded in `legacy` and in `other`, where `handle_it` is
+/// `other::handle_it`), and so does an unresolved one (a dependent call in
+/// a template). The edit is a spelled no-op, so nothing else differs.
+#[test]
+fn vr_oblig_t2_one_expansion_other_key_fails() {
+    let src = "\
+namespace legacy { int handle_it(int x); }
+namespace other { int handle_it(int x); }
+#define HANDLE(x) handle_it(x)
+namespace legacy { int a(int x) { return HANDLE(x); } }
+namespace other { int b(int x) { return HANDLE(x); } }
+";
+    let edits = [
+        ("legacy", 0, "acme", None),
+        ("legacy", 1, "acme", None),
+        ("handle_it", 2, "handle_it", Some("legacy::handle_it(int)")),
+    ];
+    let run = run_v1_one("t2-other-key", src, &edits);
+    assert_eq!(body_refs(&run.observers[0], "handle_it").len(), 2);
+    assert_eq!(spellings(&run, "a.cpp"), (1, 0, 1));
+    let failed = &run.shard("a.cpp").spellings.as_ref().unwrap().failed[0];
+    assert!(failed.name.contains("other::handle_it"), "found: {failed:?}");
+    // The digests agree (the edit is a no-op): the failed obligation alone
+    // keeps the run from verifying.
+    assert_eq!(verdict(&run, "a.cpp"), VerdictKind::Verified);
+    assert_ne!(run.rep.verdict(), RunVerdict::Verified);
+
+    // Unresolved: the second expansion is a dependent call.
+    let src = "\
+namespace legacy { int handle_it(int x); }
+#define HANDLE(x) handle_it(x)
+namespace legacy { int a(int x) { return HANDLE(x); } }
+template <class T> int t(T x) { return HANDLE(x); }
+";
+    let edits = [
+        ("legacy", 0, "acme", None),
+        ("legacy", 1, "acme", None),
+        ("handle_it", 1, "handle_it", Some("legacy::handle_it(int)")),
+    ];
+    let run = run_v1_one("t2-unresolved", src, &edits);
+    assert_eq!(spellings(&run, "a.cpp"), (1, 0, 1));
+    assert_eq!(run.shard("a.cpp").spellings.as_ref().unwrap().failed[0].found, None);
+    assert_ne!(run.rep.verdict(), RunVerdict::Verified);
+}
+
+/// §10.2: an obligation in a replacement list that is never expanded is
+/// answered by no reference: seen in the observer, neither held nor
+/// failed there, and unseen in the run, which is not verified.
+#[test]
+fn vr_oblig_t2_unexpanded_is_unseen() {
+    let src = "\
+namespace legacy { int f(int x); }
+#define CALL_F(x) legacy::f(x)
+int a(int x) { return legacy::f(x); }
+";
+    let run = run_v1_one(
+        "t2-unexpanded",
+        src,
+        &[
+            ("legacy", 0, "acme", None),
+            ("legacy::f", 0, "acme::f", Some("legacy::f(int)")),
+            ("legacy::f", 1, "acme::f", Some("legacy::f(int)")),
+        ],
+    );
+    assert_eq!(spellings(&run, "a.cpp"), (2, 1, 0));
+    assert_ne!(run.rep.verdict(), RunVerdict::Verified, "{}", run.rep.to_text());
+}
+
+/// A name that is the whole expansion of a function-like macro (`N()`
+/// expands to `fetch_it` alone). Kiln's `written_range` gives the body
+/// bytes of `fetch_it` (`Place::Body`: both ends in the one replacement-list
+/// entry), so the obligation there is answered and holds. Under the
+/// interim of design option (b) (tiers 0 and 1 first), Kiln's
+/// `editable_file_range` gave the invocation `N()` instead and the
+/// obligation was unseen; this pins the answer from Kiln's place.
+#[test]
+fn vr_oblig_t2_whole_expansion_is_body() {
+    let src = "\
+namespace legacy { int fetch_it(int x); }
+#define N() fetch_it
+namespace legacy { int a(int x) { return N()(x); } }
+";
+    let edits = [
+        ("legacy", 0, "acme", None),
+        ("legacy", 1, "acme", None),
+        ("fetch_it", 1, "fetch_it", Some("legacy::fetch_it(int)")),
+    ];
+    let run = run_v1_one("t2-whole-expansion", src, &edits);
+    assert_eq!(body_refs(&run.observers[0], "fetch_it").len(), 1);
+    assert_eq!(spellings(&run, "a.cpp"), (1, 1, 0));
+    assert_eq!(run.rep.verdict(), RunVerdict::Verified, "{}", run.rep.to_text());
+}
+
+// ---------------------------------------------------------------------------
+// G-str condition 5 on a body range
+// ---------------------------------------------------------------------------
+
+/// Condition 5, the `F` shape (xxhashTest): a name in `F`'s replacement
+/// list that `EXPECT_EQ` forwards and stringises. Every expansion's
+/// reference has the key, so the claim holds; the stringised text changes
+/// by the respelled name alone: `verified`, with one note for the unit
+/// that marks both expansions.
+#[test]
+fn vr_gstr_t2_body_token_stringized_by_gtest() {
+    let src = "\
+#include \"gtest_llvm19.h\"
+namespace legacy { namespace fs { int current_path(int x); } }
+#define F(v) EXPECT_EQ(legacy::fs::current_path(v), 0)
+void check(int x) {
+  F(x);
+  F(x + 1);
+}
+";
+    let run = run_v1_one(
+        "t2-f-shape",
+        src,
+        &[
+            ("legacy", 0, "acme", None),
+            (
+                "legacy::fs::current_path",
+                0,
+                "acme::fs::current_path",
+                Some("legacy::fs::current_path(int)"),
+            ),
+        ],
+    );
+    assert_eq!(body_refs(&run.observers[0], "current_path").len(), 2);
+    assert_eq!(spellings(&run, "a.cpp"), (1, 1, 0));
+    assert_eq!(verdict(&run, "a.cpp"), VerdictKind::Verified);
+    assert_eq!(run.rep.verdict(), RunVerdict::Verified, "{}", run.rep.to_text());
+    // One key at one string site, marked in both expansions.
+    assert_eq!(run.rep.strings_changed(), 1, "strings.changed");
+    assert_eq!(run.rep.string_markers(), 2, "strings.markers");
+    let notes = string_note_lines(&run.rep);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].ends_with("check(int) (2)"), "{notes:?}");
+}
+
+/// Condition 5, proof `mb3`: `CALL()`'s body is expanded as code in `a`
+/// and only stringised in `b` (`XSTR(CALL())`). `b`'s literal is not a
+/// markable copy of an edited name in code, so it is strict: `changed` on
+/// `b`.
+#[test]
+fn vr_gstr_t2_xstr_only_strict() {
+    let src = "\
+namespace legacy { int f(); }
+#define STR(x) #x
+#define XSTR(x) STR(x)
+#define CALL() legacy::f()
+int a() { return CALL(); }
+const char *b() { return XSTR(CALL()); }
+";
+    let run = run_v1_one(
+        "t2-xstr-only",
+        src,
+        &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f()"))],
+    );
+    assert_mismatch_changed_on("mb3", &run, "a.cpp", "b");
+}
+
+// ---------------------------------------------------------------------------
+// Definitions and line structure
+// ---------------------------------------------------------------------------
+
+/// An identical redefinition of `CALL_F`, of which only the first is
+/// edited: the post-image redefines the macro differently, and `b`'s
+/// expansion (of the second, unedited, definition) still names
+/// `legacy::f`: the post-image does not compile there. Not verified.
+#[test]
+fn vr_t2_identical_redefinition_unedited_rejected() {
+    let src = "\
+namespace legacy { int f(int x); }
+#define CALL_F(x) legacy::f(x)
+int a(int x) { return CALL_F(x); }
+#define CALL_F(x) legacy::f(x)
+int b(int x) { return CALL_F(x); }
+";
+    let run = run_v1_one(
+        "t2-redefinition",
+        src,
+        &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f(int)"))],
+    );
+    // The post-image's `b` names `legacy::f`, which is gone.
+    let s = run.shard("a.cpp");
+    assert_eq!(s.outcome.status, Status::Diagnosed, "{:?}", s.outcome);
+    assert!(s.outcome.message.contains("undeclared identifier 'legacy'"), "{:?}", s.outcome);
+    assert!(s.verdict.is_none());
+    assert_ne!(run.rep.verdict(), RunVerdict::Verified, "{}", run.rep.to_text());
+}
+
+/// A post-image whose `#define` a line break split (the tree form: apply
+/// refuses to write such an image, `spec/edits.md` §7.1): the rest of the
+/// replacement list is file text. Not verified.
+#[test]
+fn vr_t2_line_break_in_define_not_verified() {
+    let pre = "\
+namespace legacy { int f(int x); }
+#define CALL_F(x) legacy::f(x)
+int a(int x) { return CALL_F(x); }
+";
+    let post = "\
+namespace acme { int f(int x); }
+#define CALL_F(x) acme::f
+(x)
+int a(int x) { return CALL_F(x); }
+";
+    let fx = Fx::new("wp369-line-break", &[("a.cpp", pre)]);
+    std::fs::write(fx.post.join("a.cpp"), post).unwrap();
+    let o = fx.observer("a.cpp", &[], 0);
+    fx.map_and_publish(&o);
+    let (shard, _) = fx.verify_tree(&o, ns_declared("acme", "legacy", vec![]));
+    assert_eq!(shard.outcome.status, Status::Diagnosed, "{:?}", shard.outcome);
+    assert!(shard.outcome.message.contains("expected unqualified-id"), "{:?}", shard.outcome);
+    assert!(shard.verdict.is_none());
+}
