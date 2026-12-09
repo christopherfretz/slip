@@ -67,7 +67,7 @@ fn run_v1(
     let pre_ids: Vec<Digest> = observers.iter().map(|o| fx.map_and_publish(o).1).collect();
 
     let mut keys: Vec<Digest> = Vec::new();
-    let mut by_file: Vec<(&str, Vec<(&str, usize, Vec<TestPiece>)>)> = Vec::new();
+    let mut by_file: Vec<FileEditSpec<'_>> = Vec::new();
     for &(file, needle, occ, repl, key) in edits {
         let piece = if let Some(k) = key {
             keys.push(fx.pre_key(&observers[0], k));
