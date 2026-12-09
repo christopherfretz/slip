@@ -846,6 +846,145 @@ mod tests {
         assert_eq!(child.killed(), None);
     }
 
+    /// Starts a shutdown of `t` (10 min grace) on its own thread and returns
+    /// once it has begun; the count arrives on the receiver.
+    fn begin_shutdown(t: &'static Table) -> std::sync::mpsc::Receiver<usize> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(t.shutdown(Duration::from_mins(10)));
+        });
+        let st = t
+            .changed
+            .wait_while(t.lock(), |st| !st.shutdown)
+            .unwrap_or_else(PoisonError::into_inner);
+        drop(st);
+        rx
+    }
+
+    /// Polls (bounded, 60 s) until a late child is in `t`'s live list and
+    /// returns `spawning` then. `spawned` does not notify before its kill, so
+    /// this polls the table rather than waiting on `changed`.
+    fn registered(t: &Table) -> usize {
+        let end = Instant::now() + Duration::from_mins(1);
+        loop {
+            let st = t.lock();
+            if !st.live.is_empty() {
+                return st.spawning;
+            }
+            drop(st);
+            assert!(Instant::now() < end, "the late child never registered");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// A child of `script` in its own group, as a table entry not yet
+    /// registered.
+    fn late_entry(script: &str) -> Arc<Entry> {
+        let c = sh(script).stdin(Stdio::null()).process_group_spawn();
+        Arc::new(Entry {
+            pid: c.id(),
+            state: Mutex::new(EntryState { child: c, status: None, killed: None }),
+        })
+    }
+
+    /// §4.1 "A spawn in flight is counted and killed as it registers"
+    /// (WP-377): a late spawn stays in flight until its kill is counted. The
+    /// late entry's lock is held here, so `spawned` registers the child and
+    /// then blocks in its kill; `spawning` must still be 1 then, so the
+    /// shutdown cannot return its count before the kill is in it.
+    #[test]
+    fn shutdown_waits_for_a_late_kill_to_be_counted() {
+        static T: Table = Table::new();
+        let late = T.begin_spawn().unwrap();
+        let rx = begin_shutdown(&T);
+        let entry = late_entry("sleep 30; :");
+        let guard = entry.lock();
+        let e2 = Arc::clone(&entry);
+        let h = thread::spawn(move || late.spawned(&e2));
+        let spawning = registered(&T);
+        drop(guard);
+        h.join().unwrap();
+        assert_eq!(spawning, 1, "a late spawn left flight before its kill was counted");
+        let killed = rx
+            .recv_timeout(Duration::from_mins(1))
+            .expect("Table::shutdown hung (did not finish within 60s)");
+        assert_eq!(killed, 1);
+        assert_eq!(entry.lock().killed, Some(Killed::Signal));
+    }
+
+    /// §7.1 `killed K` (WP-377): a late child its owner reaped before the
+    /// late kill reached it is not signalled, so it is not counted. The
+    /// late entry's lock is held while `spawned` registers the child; the
+    /// child is reaped under that lock (as `Entry::reap` does) before the
+    /// kill can run.
+    #[test]
+    fn shutdown_does_not_count_a_late_child_reaped_before_its_kill() {
+        static T: Table = Table::new();
+        let late = T.begin_spawn().unwrap();
+        let rx = begin_shutdown(&T);
+        let entry = late_entry(":");
+        let mut guard = entry.lock();
+        let e2 = Arc::clone(&entry);
+        let h = thread::spawn(move || late.spawned(&e2));
+        let _ = registered(&T);
+        let s = guard.child.wait().unwrap();
+        guard.status = Some(s);
+        drop(guard);
+        h.join().unwrap();
+        T.remove(entry.pid);
+        let killed = rx
+            .recv_timeout(Duration::from_mins(1))
+            .expect("Table::shutdown hung (did not finish within 60s)");
+        assert_eq!(killed, 0, "a late child reaped before its kill was counted");
+        assert_eq!(entry.lock().killed, None);
+    }
+
+    /// §4.1, WP-377: the forced late-spawn interleaving of
+    /// `shutdown_counts_a_spawn_in_flight`, repeated with busy threads to
+    /// raise preemption between `spawned`'s registration and its kill.
+    /// Every round's shutdown counts the late child.
+    #[test]
+    fn shutdown_counts_a_spawn_in_flight_every_round() {
+        const ROUNDS: usize = 200;
+        let stop = Arc::new(AtomicBool::new(false));
+        let busy: Vec<_> = (0..4)
+            .map(|_| {
+                let stop = Arc::clone(&stop);
+                thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        std::hint::spin_loop();
+                    }
+                })
+            })
+            .collect();
+        let mut wrong = 0;
+        for _ in 0..ROUNDS {
+            let t: &'static Table = Box::leak(Box::new(Table::new()));
+            let late = t.begin_spawn().unwrap();
+            let h = thread::spawn(move || {
+                let st = t
+                    .changed
+                    .wait_while(t.lock(), |st| !st.shutdown)
+                    .unwrap_or_else(PoisonError::into_inner);
+                drop(st);
+                let entry = late_entry("sleep 30; :");
+                late.spawned(&entry);
+                entry
+            });
+            let killed = t.shutdown(Duration::from_mins(1));
+            let entry = h.join().unwrap();
+            assert_eq!(entry.lock().killed, Some(Killed::Signal));
+            if killed != 1 {
+                wrong += 1;
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        for b in busy {
+            b.join().unwrap();
+        }
+        assert_eq!(wrong, 0, "{wrong} of {ROUNDS} rounds miscounted the late child");
+    }
+
     /// §7: the immediate kill reaches every group and refuses later spawns.
     #[test]
     fn kill_now_kills_without_waiting() {
