@@ -16916,3 +16916,7 @@ fn rq_t1_raised_keep_two_tus_disagree_refuses() {
     assert_t1_refused("rq_t1_raised_two_tus", &done, "pasted");
     assert_eq!(engine_text(&done, "names.def"), RAISED_DEF);
 }
+
+// Review probes (WP-375).
+#[path = "zz_review375/render.rs"]
+mod zz_review375;
