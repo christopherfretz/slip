@@ -1,0 +1,28 @@
+p1 qualifier + pasted anchor   as written, all in llvm        : compiles, exit 0
+p1 qualifier + pasted anchor   all moved, bodies unedited     : ill-formed: use of undeclared identifier 'llvm'
+p1 qualifier + pasted anchor   all moved, qualifier respelled : compiles, exit 0
+p1 qualifier + pasted anchor   enum pinned, bodies unedited   : ill-formed: no member named 'FEATURE_CMOV' in namespace 'mason::X86'; did you mean 'llvm::X86::FEATURE_CMOV'?
+p1 qualifier + pasted anchor   enum pinned, qualifiers rooted : compiles, exit 0
+p2 .def under 4 definitions    as written, all in llvm        : compiles, exit 0
+p2 .def under 4 definitions    users moved, unedited          : ill-formed: no member named 'vp_add' in namespace 'mason::Intrinsic'; did you mean 'llvm::Intrinsic::vp_add'?
+p2 .def under 4 definitions    users moved, bodies' qualifier : compiles, exit 0
+p2 .def under 4 definitions    users moved, .def args edited  : ill-formed: expected identifier
+p3 namespace alias             nothing left in llvm           : compiles, exit 0
+p3 namespace alias             llvm still a namespace         : ill-formed: redefinition of 'llvm'
+p3 namespace alias             alias first, then namespace    : ill-formed: redefinition of 'llvm' as different kind of symbol
+p4 bridge                      before (no bridge, all in llvm): compiles, exit 0
+p4 bridge                      using-directive                : compiles, exit 1
+p4 bridge                      using-directive, nested view   : ill-formed: no member named 'FEATURE_AVX' in namespace 'llvm::X86'; did you mean 'mason::X86::FEATURE_AVX'?
+p4 bridge                      using-declarations (C++20)     : compiles, exit 0
+p5 no written qualifier        as written, all in llvm        : compiles, exit 0
+p5 no written qualifier        user moved, unedited           : ill-formed: unknown type name 'LoadInst'; did you mean 'llvm::LoadInst'?
+p5 no written qualifier        argument respelled             : ill-formed: pasting formed 'visit::', an invalid preprocessing token
+p5 no written qualifier        inserted before the carrier    : compiles, exit 0
+p5 no written qualifier        inserted after ##              : ill-formed: pasting formed 'LoadInst::', an invalid preprocessing token
+p6a split family               as written                     : ill-formed: no member named 'get_B' in namespace 'llvm::X86'; did you mean 'get_A'?
+p6a split family               qualifier respelled for B      : ill-formed: no member named 'get_A' in namespace 'mason::X86'; did you mean 'get_B'?
+p6a split family               unrooted, both views visible   : ill-formed: reference to 'X86' is ambiguous
+p6a split family               pinned together, as written    : compiles, exit 0
+p6a split family               moved together, respelled      : compiles, exit 0
+p6b root from a pasted argument as written                    : compiles, exit 0
+p6b root from a pasted argument argument respelled            : ill-formed: use of undeclared identifier 'llvm_Foo_reg'
