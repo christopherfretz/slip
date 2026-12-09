@@ -637,13 +637,8 @@ fn wp351_header_namespace_operator_declarators_are_rooted_in_every_includer() {
         int user() { return owned_fn() + dep_anchor() + moving_detail() + (Big{1} + 2L).v; }\n";
     let b = "#include \"uses.h\"\nBig detail::operator+(const Big &a, int b) { return Big{a.v + b}; }\n\
              int user2() { return owned_fn() + moving_detail() + (Big{1} + 2).v; }\n";
-    let files = [
-        ("dep/keep.h", dep),
-        ("own.h", HDR_OWN),
-        ("uses.h", HDR_USES),
-        ("a.cpp", a),
-        ("b.cpp", b),
-    ];
+    let files =
+        [("dep/keep.h", dep), ("own.h", HDR_OWN), ("uses.h", HDR_USES), ("a.cpp", a), ("b.cpp", b)];
     let (patch, report, summary) =
         wp343_run_summary("hdr-rooted-operators", &files, &["a.cpp", "b.cpp"]);
     assert_eq!(get_u64(&summary, "rounds_run"), Some(1), "{summary:?}");
