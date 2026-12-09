@@ -1695,6 +1695,14 @@ fn migration_run_distinguishes_unlisted_declarations_from_other_fold_errors() {
             };
             assert_eq!(get_u64(&rounds[0], "blocked_by_fold"), Some(1));
             assert_eq!(get_str(&rounds[0], "fold_error"), Some("to_not_namespace"));
+            // WP-378: the round record keeps the fold's own text beside its kind.
+            let detail = get_str(&rounds[0], "fold_error_detail").unwrap();
+            assert!(
+                detail.starts_with("fold: to_not_namespace: `acme` is a ")
+                    && detail
+                        .ends_with("not a namespace: no opening of the destination can be written"),
+                "{detail}"
+            );
             let unit = unit(&report, "/a.cpp");
             assert_eq!(strs(unit, "refusal_reasons"), ["to_not_namespace"]);
         }
@@ -2823,3 +2831,6 @@ mod wp361_dir_residue;
 
 #[path = "migrate_run/wp366_tier1_gstr.rs"]
 mod wp366_tier1_gstr;
+
+#[path = "migrate_run/wp378_namespace_pin.rs"]
+mod wp378_namespace_pin;

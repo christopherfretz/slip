@@ -328,15 +328,13 @@ fn key_segments(segments: Vec<(Vec<u8>, bool)>) -> Vec<Vec<u8>> {
     segments.into_iter().filter(|(_, elided)| !elided).map(|(name, _)| name).collect()
 }
 
-/// The owned macro-body sites of a unit whose P0 is an edit (`Spell` or
-/// `Reroot`; design 195-Ka §4, counters `m4.rq.x.body_sites` and
-/// `m4.rq.x.body_pins`): every anchor row of a
-/// class X written name whose components, from the leader through the anchor,
-/// are each written in a macro's replacement list (`Sites::name_token`'s rule
-/// 1, `macro_body`), and whose bytes there (`ranges::spelled_range`) are in an
-/// owned file. Its pins (§4): the movers among the units of the found
-/// declarations, and the holder's unit when the name is not rooted by its
-/// spelling.
+/// A declaration the members fact keys no unit for, whatever `unit_key` gives it
+/// (WP-378): a namespace (its openings are blocks, its members the units) or the
+/// translation unit. Never a pin: the next fold would stop on its key.
+fn no_unit(ast: &Ast, d: DeclId) -> bool {
+    matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+}
+
 /// The claim sites of `rows` with what each observer found there (RQ-14, design
 /// 195-Ka §3.3): the [`ContestTally`]'s input from this unit.
 fn claim_sites(
@@ -396,6 +394,15 @@ fn claim_sites(
     Ok(sites)
 }
 
+/// The owned macro-body sites of a unit whose P0 is an edit (`Spell` or
+/// `Reroot`; design 195-Ka §4, counters `m4.rq.x.body_sites` and
+/// `m4.rq.x.body_pins`): every anchor row of a
+/// class X written name whose components, from the leader through the anchor,
+/// are each written in a macro's replacement list (`Sites::name_token`'s rule
+/// 1, `macro_body`), and whose bytes there (`ranges::spelled_range`) are in an
+/// owned file. Its pins (§4): the movers among the units of the found
+/// declarations, and the holder's unit when the name is not rooted by its
+/// spelling; never a namespace ([`no_unit`], WP-378).
 #[allow(clippy::too_many_arguments)]
 fn body_sites<L: BasisPartLoader>(
     unit: &Unit<'_>,
@@ -458,7 +465,7 @@ fn body_sites<L: BasisPartLoader>(
         }
         let mut pins = Vec::new();
         for e in units {
-            if world.side(e) == Side::Out {
+            if world.side(e) == Side::Out || no_unit(ast, e) {
                 continue;
             }
             let Some(k) = unit_key(ast, sm, keys, file_cache, e) else { continue };

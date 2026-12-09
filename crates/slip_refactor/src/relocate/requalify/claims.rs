@@ -61,7 +61,7 @@ use super::propose::{self, Decision, Judge};
 use super::rows::{Cause, Classifier, Proposal, Row, RowClass, RowsOut, Site};
 use super::spell::{self, Ask};
 use super::world::{Side, World};
-use super::{MAX_NS_DEPTH, retained, udir};
+use super::{MAX_NS_DEPTH, no_unit, retained, udir};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
 use crate::relocate::{FileCache, NsCache, namespace_scope_unit, unit_key};
 
@@ -115,6 +115,13 @@ struct Pins {
     /// The route declarations [`route_pins`] leaves out because they are no unit
     /// (a namespace): the members fact keys no unit for them.
     non_units: Vec<DeclId>,
+    /// WP-378: the holder and found declarations [`holder_and_found`] leaves out
+    /// because they are no unit ([`no_unit`]: a namespace, the translation unit).
+    /// A name Kiln records no declaration holding (`enclosing` is the namespace:
+    /// spec/ast.md §18.3, a name in an explicit instantiation of a function or
+    /// variable) has no holder unit; its refusal pins the movers among its found
+    /// units, else nothing, with the cause counted (`m4.rq.pin_none.no_unit_holder`).
+    scopes: Vec<DeclId>,
 }
 
 /// One claim before it is written.
@@ -852,6 +859,24 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             reason.name()
                         ));
                     }
+                    // WP-378: its holder (or a found declaration) is a moving namespace,
+                    // which was pinned before and stopped the next fold (`unit_unknown`).
+                    // The site stays refused for its reason, with no pin: its cause is
+                    // counted, never silent.
+                    if !pins.scopes.is_empty()
+                        && !movers(
+                            unit,
+                            &mut world,
+                            keys,
+                            basis,
+                            &mut file_cache,
+                            pins.scopes.iter().copied(),
+                        )?
+                        .is_empty()
+                    {
+                        *counters.entry("m4.rq.pin_none.no_unit_holder".to_owned()).or_default() +=
+                            1;
+                    }
                     *counters.entry("m4.rq.pin_none".to_owned()).or_default() += 1;
                 }
                 for &(k, ref disp) in &keys_pinned {
@@ -1133,6 +1158,7 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
             a.units.extend(b.units);
             a.names.extend(b.names);
             a.paired_movers.extend(b.paired_movers);
+            a.scopes.extend(b.scopes);
             prev.x_arm |= c.x_arm;
         }
         (
@@ -1147,6 +1173,7 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
             }
             pa.units.extend(pb.units);
             pa.names.extend(pb.names);
+            pa.scopes.extend(pb.scopes);
         }
         (_, s) => {
             if rank(&s) > rank(&prev.stance) {
@@ -1227,7 +1254,7 @@ fn route_pins(ast: &Ast, keys: &Keys<'_>, row: &Row) -> Pins {
     }
     let (units, non_units) =
         units.into_iter().partition(|&u| ast.decls.get(u).kind() != DeclKind::Namespace);
-    Pins { units, names: row_names(ast, row.id), non_units, paired_movers: Vec::new() }
+    Pins { units, names: row_names(ast, row.id), non_units, ..Pins::default() }
 }
 
 /// WP-351: the directives on `row`'s routes that the after-image pairs (Kiln's
@@ -1310,6 +1337,14 @@ fn kept_rooted_pins(
 
 /// §11.9 (1): the holder's unit (unless `rooted`: 195-Ka §4, `mb1`) and the
 /// units of the found declarations.
+///
+/// Only units are pins (WP-378, as [`route_pins`] since WP-300): a namespace or the
+/// translation unit ([`no_unit`]) is no unit of the members fact, so the fold would
+/// stop on its key (`unit_unknown`). Kiln's holder (`enclosing`, spec/ast.md §18.3)
+/// is a namespace when no declaration holds the name: an explicit instantiation of
+/// a function or variable declares nothing, so its names are the namespace's. A
+/// found declaration is one when the name is a namespace's (`legacy` in
+/// `legacy::f`). Both go to `scopes`, never to `units`.
 fn holder_and_found(
     classifier: &Classifier<'_, '_>,
     ast: &Ast,
@@ -1327,7 +1362,8 @@ fn holder_and_found(
     if !rooted && let Some(h) = r.enclosing {
         units.push(namespace_scope_unit(ast, keys, h));
     }
-    Pins { units, names: row_names(ast, id), non_units: Vec::new(), paired_movers: Vec::new() }
+    let (scopes, units) = units.into_iter().partition(|&u| no_unit(ast, u));
+    Pins { units, names: row_names(ast, id), scopes, ..Pins::default() }
 }
 
 /// The pin set of a refusal (§11.9, RQ-11): the movers among the units of (1);
@@ -1655,6 +1691,7 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
         notes.extend(l.notes.iter().cloned());
         all.units.extend(l.pins.units.iter().copied());
         all.names.extend(l.pins.names.iter().copied());
+        all.scopes.extend(l.pins.scopes.iter().copied());
         if let Some(g) = fired(l) {
             *counters.entry(format!("m4.rq.t1.{}", g.cause)).or_default() += 1;
             notes.insert(format!("cause {}", g.cause).into_bytes());
@@ -1683,6 +1720,7 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
                 pins.units.extend(p.units);
                 pins.names.extend(p.names);
                 pins.paired_movers.extend(p.paired_movers);
+                pins.scopes.extend(p.scopes);
             }
             Stance::Refuse { reason, pins }
         }

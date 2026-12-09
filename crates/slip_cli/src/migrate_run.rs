@@ -134,6 +134,10 @@ struct RoundSummary {
     /// The wrap refusals by cause note (WP-300, design 194r §2.6).
     wrap_causes: BTreeMap<String, u64>,
     fold_error: Option<String>,
+    /// The fold error's own text (WP-378): `fold_error` is its stable kind, this
+    /// names the cause (the unit key, the file) so a corpus log and the round record
+    /// show why the round stopped.
+    fold_error_detail: Option<String>,
     blocked_by_fold: u64,
     wall_ns: u64,
     peaks: WorkerPeaks,
@@ -417,6 +421,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     wraps: 0,
                     wrap_causes: BTreeMap::new(),
                     fold_error: Some(reason.clone()),
+                    fold_error_detail: Some(e.to_string()),
                     blocked_by_fold: tracks.len() as u64,
                     wall_ns: elapsed_ns(round_start),
                     peaks: WorkerPeaks::default(),
@@ -550,7 +555,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                             evidence.digest_indeterminate.insert(cause.to_owned(), c.value);
                         }
                     }
-                } else if (c.name == "m4.rq.p0_split" || c.name == "m4.rq.p0_view_split")
+                } else if (c.name == "m4.rq.p0_split"
+                    || c.name == "m4.rq.p0_view_split"
+                    || c.name == "m4.rq.pin_none.no_unit_holder")
                     && c.value > 0
                 {
                     *requalify_refusals.entry(c.name.clone()).or_insert(0) += c.value;
@@ -712,6 +719,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             wraps: counts.wraps,
             wrap_causes: counts.wrap_causes,
             fold_error: None,
+            fold_error_detail: None,
             blocked_by_fold: 0,
             wall_ns: elapsed_ns(round_start),
             peaks: round_peaks,
@@ -1544,6 +1552,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("wraps", json_u64(rs.wraps)),
         ("wrap_causes", map_to_json(&rs.wrap_causes)),
         ("fold_error", opt_str(rs.fold_error.as_deref())),
+        ("fold_error_detail", opt_str(rs.fold_error_detail.as_deref())),
         ("blocked_by_fold", json_u64(rs.blocked_by_fold)),
         ("wall_ns", json_u64(rs.wall_ns)),
         ("peak_rss_max", json_u64(rs.peaks.max)),
