@@ -65,6 +65,34 @@ pub const OWNED: [&str; 2] = ["src/llvm", "src/third-party/unittest"];
 /// from the extra ones the closure adds.
 pub const CURVE_ONLY: &str = "llvm/lib/Support/";
 
+/// Closure units kept out of the migration, each with its reason. Such a
+/// unit builds from unmigrated sources against the migrated headers: a
+/// dependency that never migrates. Every entry names the condition that
+/// removes it.
+pub const EXCLUDED: [(&str, &str); 1] = [(
+    "third-party/unittest/googletest/src/gtest-all.cc",
+    "Kiln records no ROUTES_COMPLETE for an explicit function template \
+     specialization used as a value (`Delete<TestEventListener>` in gtest.cc; \
+     probe branch probes/wp364-gtest-routes), and that observer error refuses \
+     the whole plan; drop this exclusion when the Kiln record lands",
+)];
+
+/// Splits the closure's units into the migration's selection and the
+/// [`EXCLUDED`] ones (with their reasons).
+pub fn select<'a>(
+    units: impl IntoIterator<Item = &'a String>,
+) -> (Vec<&'a String>, Vec<(&'a String, &'static str)>) {
+    let mut selected = Vec::new();
+    let mut excluded = Vec::new();
+    for u in units {
+        match EXCLUDED.iter().find(|(e, _)| *e == u.as_str()) {
+            Some((_, why)) => excluded.push((u, *why)),
+            None => selected.push(u),
+        }
+    }
+    (selected, excluded)
+}
+
 const DEFAULT_TEST_TIMEOUT: Duration = Duration::from_mins(30);
 
 /// Parsed options.
@@ -1226,6 +1254,11 @@ pub fn run(
         ),
     );
 
+    let (selection, excluded) = select(&closure.units);
+    for (u, why) in &excluded {
+        say(&mut main_out, &format!("migration: excluded {u}: {why}"));
+    }
+
     // 2. The baseline build and runs, beside the migration.
     let mopts = migrate::Options {
         from: opts.from.clone(),
@@ -1233,7 +1266,7 @@ pub fn run(
         owned: OWNED.iter().map(PathBuf::from).collect(),
         readonly: Vec::new(),
         rebuilt: Vec::new(),
-        only: closure.units.iter().map(|u| shared.src.join(u).display().to_string()).collect(),
+        only: selection.iter().map(|u| shared.src.join(u).display().to_string()).collect(),
         max_rounds: opts.max_rounds,
         jobs: opts.jobs,
         slip: opts.slip.clone(),
@@ -1281,15 +1314,16 @@ pub fn run(
         ));
     }
     let not_migrated: Vec<&String> =
-        closure.units.iter().filter(|u| !selected.contains(u.as_str())).collect();
+        selection.iter().copied().filter(|u| !selected.contains(u.as_str())).collect();
     let (curve_units, extra_units): (Vec<&MigratedUnit>, Vec<&MigratedUnit>) =
         units.iter().partition(|u| u.main.starts_with(CURVE_ONLY));
     say(
         &mut main_out,
         &format!(
-            "migration: status {}, {} units selected, {} closure units not selected",
+            "migration: status {}, {} units selected, {} excluded, {} closure units not selected",
             mdoc.get("status").and_then(Value::as_str).unwrap_or("?"),
             units.len(),
+            excluded.len(),
             not_migrated.len()
         ),
     );
@@ -1408,6 +1442,20 @@ pub fn run(
                 ("units", u64_val(closure.units.len() as u64)),
                 ("curve_units", u64_val(curve.len() as u64)),
                 ("extra_units", u64_val((closure.units.len() - curve.len()) as u64)),
+                (
+                    "excluded",
+                    Value::Array(
+                        excluded
+                            .iter()
+                            .map(|(u, why)| {
+                                obj(vec![
+                                    ("unit", Value::Str((*u).clone())),
+                                    ("reason", Value::Str((*why).to_owned())),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ),
                 (
                     "not_selected",
                     Value::Array(not_migrated.iter().map(|u| Value::Str((*u).clone())).collect()),
@@ -1650,6 +1698,25 @@ mod tests {
         assert_eq!(run_status(true, true, &same, &[], false), "differ");
         let failed = [("u.cpp".to_owned(), None)];
         assert_eq!(run_status(true, true, &same, &failed, true), "differ");
+    }
+
+    #[test]
+    fn wp364_exclusion_is_named() {
+        let units: Vec<String> = [
+            "llvm/lib/Support/APInt.cpp",
+            "third-party/unittest/googletest/src/gtest-all.cc",
+            "third-party/unittest/UnitTestMain/TestMain.cpp",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let (selected, excluded) = select(&units);
+        assert_eq!(selected, [&units[0], &units[2]]);
+        assert_eq!(excluded.len(), 1);
+        assert_eq!(excluded[0].0, &units[1]);
+        // Every exclusion says why and when it goes.
+        for (_, why) in EXCLUDED {
+            assert!(why.contains("ROUTES_COMPLETE") && why.contains("drop this exclusion when"));
+        }
     }
 
     #[test]
