@@ -1,0 +1,14 @@
+a1 two meanings   as written : compiles, exit 0
+a1 two meanings   edited     : compiles, exit 1
+a2 gtest shape    as written : compiles, exit 0
+a2 gtest shape    edited     : compiles, exit 3
+a3 paste edge     as written : compiles, exit 0
+a3 paste edge     edited     : ill-formed
+a3 paste interior as written : compiles, exit 0
+a3 paste interior edited     : compiles, exit 0
+a4 stringize only as written : compiles, exit 0
+a4 stringize only edited     : compiles, exit 1
+b1 local body     naive      : ill-formed
+b1 local body     body edited: compiles, exit 0
+b2 two contexts   unrooted   : compiles, exit 1
+b2 two contexts   rooted     : compiles, exit 0
