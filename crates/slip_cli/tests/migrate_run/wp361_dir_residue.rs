@@ -385,8 +385,9 @@ fn wp361_header_follower_bound_elsewhere_by_another_includer_completes() {
 /// directive `using namespace sys::fs;` nominates `legacy::sys::fs` in `a.cpp`
 /// and `::sys::fs` in `b.cpp`. `a.cpp` writes the directive from the global
 /// namespace and the name through it that moves toward its entity, and `b.cpp`'s
-/// keeps contest both: the directive joins the fallback set (no pin), the name's
-/// contest pins `moving_fs`, which stays, and the rest moves.
+/// keeps contest both: the directive joins the fallback set, so the first round
+/// takes no pin. In the second the name's contest recurs and pins `moving_fs`,
+/// which stays, and the rest moves in the third.
 #[test]
 fn wp361_header_block_directive_bound_to_global_sys_elsewhere_completes() {
     let patch = assert_header_target_completes(
@@ -411,7 +412,7 @@ fn wp361_header_block_directive_bound_to_global_sys_elsewhere_completes() {
                  #include \"uses.h\"\nint user2() { return helper(); }\n",
             ),
         ],
-        (2, 1, 1),
+        (3, 1, 1),
     );
     assert!(
         patch.contains(
@@ -833,9 +834,10 @@ fn wp361_run_soft(
 }
 
 /// Review 2's attack shapes: the run completes refusal-free in `rounds` rounds
-/// with no `pin none` site in any round and the fallback set at `fallback` after
-/// the last, Clang accepts every post-image, and verify either verifies it or
-/// reports only a dropped nomination (`dropped`). Returns the patch.
+/// with no `pin none` site in any round, no pin taken, and the fallback set at
+/// `fallback` after the last, Clang accepts every post-image, and verify either
+/// verifies it or reports only a dropped nomination (`dropped`). Returns the
+/// patch.
 fn assert_fallback_run(
     tag: &str,
     files: &[(&str, &str)],
@@ -850,6 +852,7 @@ fn assert_fallback_run(
     assert_eq!(pin_none_sites(&summary), 0, "{shown}");
     assert_eq!(get_u64(&summary, "rounds_run"), Some(rounds), "{shown}");
     assert_eq!(fallback_total(&summary, rounds as usize), fallback, "{shown}");
+    assert_eq!(get_u64(&summary, "pins_added"), Some(0), "a pin: {shown}");
     if dropped {
         assert_dropped_nomination(tag, &report, &patch);
     } else {
@@ -992,4 +995,144 @@ fn wp361_demoted_pair_in_a_shared_header_falls_back() {
     );
     let patch = assert_fallback_run("shared-demote", &files, &["a.cpp", "b.cpp"], (2, 1, true));
     assert!(!patch.contains("using namespace ::acme;"), "{patch}");
+}
+
+/// The patch line of `owned_fn`'s definition moving. Review 3 (F6): in each
+/// fixture below, the round in which the fallback set grows takes none of its
+/// pins, so `owned_fn` moves as on main.
+const MOVES: &str = "+namespace acme { int owned_fn() { return 1; } }";
+
+/// Review 3: `a.cpp`'s own follower `using namespace yaml;`, which `a.cpp`
+/// writes from the root, and `b.cpp` includes `a.cpp` where `yaml` names `::yaml`
+/// (a unity-style include that skips `a.cpp`'s `using namespace legacy;`). The
+/// contest adds the follower to the fallback set in the first round (no pin), and
+/// the second keeps its text: `owned_fn` moves.
+#[test]
+fn wp361_main_file_follower_contested_by_an_includer() {
+    let a = "#include \"own.h\"\n#ifndef IN_B\nusing namespace legacy;\n#endif\nusing namespace yaml;\n\
+             #ifndef IN_B\nnamespace legacy { int owned_fn() { return 1; } }\n\
+             int user() { return owned_fn() + dep_anchor() + stays_yaml(); }\n#endif\n";
+    let files = [
+        ("dep/keep.h", DEP),
+        ("own.h", OWN_YAML),
+        ("a.cpp", a),
+        (
+            "b.cpp",
+            "namespace yaml { int b_yaml(); }\n#define IN_B\n#include \"a.cpp\"\nint user2() { return b_yaml(); }\n",
+        ),
+    ];
+    let patch = assert_fallback_run("incl-contest", &files, &["a.cpp", "b.cpp"], (2, 1, true));
+    assert!(patch.contains(MOVES), "{patch}");
+}
+
+/// Review 3 (F6, probe 1): `a.cpp` holds the root directive, its follower and a
+/// use of the mover `owned_fn`; `b.cpp` includes `a.cpp` and adds a follower
+/// spelled by a macro, so it demotes the pair `a.cpp` writes. The same
+/// disagreement splits the use: `a.cpp` keeps `owned_fn()` as written and `b.cpp`
+/// requalifies it. The first round's contests add both directives to the
+/// fallback set, and its pin of `owned_fn` (the use's contest) is not taken; in
+/// the second both includers demote and agree, as on main. Under review 3's head
+/// the pin stuck and the plan was refused with an empty patch.
+#[test]
+fn wp361_main_file_pair_demoted_by_an_includer() {
+    let a = "#include \"own.h\"\nusing namespace legacy;\nusing namespace yaml;\n\
+             namespace legacy { int owned_fn() { return 1; } }\n\
+             int user() { return owned_fn() + dep_anchor() + stays_yaml(); }\n";
+    let files = [
+        ("dep/keep.h", DEP),
+        ("own.h", OWN_YAML),
+        ("a.cpp", a),
+        (
+            "b.cpp",
+            "#include \"a.cpp\"\n#define YNS yaml\nusing namespace YNS;\nint user2() { return user() + stays_yaml(); }\n",
+        ),
+    ];
+    let patch = assert_fallback_run("incl-demote", &files, &["a.cpp", "b.cpp"], (2, 2, true));
+    assert!(patch.contains(MOVES), "{patch}");
+}
+
+/// The same with twelve more movers in `c.cpp`: they move with `owned_fn`, still
+/// in two rounds with no pin.
+#[test]
+fn wp361_main_file_pair_demoted_by_an_includer_with_many_movers() {
+    let (own, defs) = many(OWN_YAML, 12);
+    let a = "#include \"own.h\"\nusing namespace legacy;\nusing namespace yaml;\n\
+             namespace legacy { int owned_fn() { return 1; } }\n\
+             int user() { return owned_fn() + dep_anchor() + stays_yaml() + m0(); }\n";
+    let files = [
+        ("dep/keep.h", DEP),
+        ("own.h", own.as_str()),
+        ("a.cpp", a),
+        (
+            "b.cpp",
+            "#include \"a.cpp\"\n#define YNS yaml\nusing namespace YNS;\nint user2() { return user() + stays_yaml(); }\n",
+        ),
+        ("c.cpp", defs.as_str()),
+    ];
+    let patch =
+        assert_fallback_run("incl-demote-many", &files, &["a.cpp", "b.cpp", "c.cpp"], (2, 2, true));
+    assert!(patch.contains(MOVES), "{patch}");
+    assert!(patch.contains("+namespace acme {\n int m0() {"), "{patch}");
+}
+
+/// Review 3: three includers of `uses.h`'s root directive: `a.cpp` roots its own
+/// follower, `b.cpp` demotes the pair (a follower spelled by a macro in `fol.h`),
+/// and `c.cpp` roots a header follower (`fol2.h`); twelve more movers in `d.cpp`.
+/// The first round adds `uses.h`'s directive to the fallback set, and the rest of
+/// `legacy` moves in the second.
+#[test]
+fn wp361_three_includers_one_demotes() {
+    let (own, defs) = many(OWN_YAML, 12);
+    let mut files =
+        shared_root_files(&own, "#pragma once\n#define YAML_NS yaml\nusing namespace YAML_NS;\n");
+    files.extend([
+        ("fol2.h", "#pragma once\nusing namespace yaml;\n"),
+        (
+            "c.cpp",
+            "#include \"uses.h\"\n#include \"fol2.h\"\nint user3() { return m0() + stays_yaml(); }\n",
+        ),
+        ("d.cpp", defs.as_str()),
+    ]);
+    let patch =
+        assert_fallback_run("three", &files, &["a.cpp", "b.cpp", "c.cpp", "d.cpp"], (2, 1, true));
+    assert!(patch.contains(MOVES), "{patch}");
+    assert!(patch.contains("+namespace acme {\n int m0() {"), "{patch}");
+}
+
+/// Review 3 (F6, probe 2): `uses.h` holds the root directive and an inline
+/// function that calls the mover `owned_fn`. `a.cpp` roots its follower and writes
+/// the pair (so it keeps `owned_fn()` as written); `b.cpp` demotes the pair (a
+/// follower spelled by a macro in `fol.h`), so it requalifies the same call.
+/// Twelve more movers in `c.cpp`. The first round adds `uses.h`'s directive to
+/// the fallback set and does not take its pin of `owned_fn`; in the second both
+/// includers demote and agree, as on main, and `owned_fn` moves with the rest.
+/// Under review 3's head the pin stuck and `owned_fn` stayed.
+#[test]
+fn wp361_shared_use_under_a_demoted_pair() {
+    let (own, defs) = many(OWN_YAML, 12);
+    let files = [
+        ("dep/keep.h", DEP),
+        ("own.h", own.as_str()),
+        (
+            "uses.h",
+            "#pragma once\n#include \"own.h\"\nusing namespace legacy;\n\
+             inline int shared_use() { return owned_fn(); }\n",
+        ),
+        ("fol.h", "#pragma once\n#define YAML_NS yaml\nusing namespace YAML_NS;\n"),
+        (
+            "a.cpp",
+            "#include \"uses.h\"\nusing namespace yaml;\n\
+             namespace legacy { int owned_fn() { return 1; } }\n\
+             int user() { return shared_use() + dep_anchor() + stays_yaml(); }\n",
+        ),
+        (
+            "b.cpp",
+            "#include \"uses.h\"\n#include \"fol.h\"\nint user2() { return shared_use() + stays_yaml(); }\n",
+        ),
+        ("c.cpp", defs.as_str()),
+    ];
+    let patch =
+        assert_fallback_run("shared-use", &files, &["a.cpp", "b.cpp", "c.cpp"], (2, 1, true));
+    assert!(patch.contains(MOVES), "{patch}");
+    assert!(patch.contains("+namespace acme {\n int m0() {"), "{patch}");
 }

@@ -5,7 +5,8 @@
 //! to the working tree:
 //!
 //! 1. Round 0 survey map (`migrate_survey::round0_shards`), collecting raw facts.
-//! 2. Round loop (`1..=max_rounds`): fold -> publish basis -> map with
+//! 2. Round loop (`max_rounds` rounds, plus one for each round that grows the
+//!    directive fallback set, WP-361): fold -> publish basis -> map with
 //!    `slip_refactor::relocate::harness::plan_unit_for_harness` -> `verify_basis`
 //!    -> `reduce_round` -> join refusal pins and newly failed maps, then replan.
 //! 3. Writes per-round JSON records (when `--rounds-dir` is set), final round's
@@ -43,8 +44,8 @@ use slip_reduce::fold::{
     FrozenMapFailure, Wraps, fold, verify_basis_with_surveys,
 };
 use slip_refactor::relocate::harness::{
-    RefusalPins, collect_refusal_pins_except, count_edit_set_refusals, directive_contests,
-    pins_by_class_except, require_harness_gate,
+    PinSplit, RefusalPins, collect_refusal_pins_except, count_edit_set_refusals,
+    directive_contests, pins_by_class_except, require_harness_gate,
 };
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 
@@ -348,7 +349,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let file_source = DiskFileSource;
     let part_loader = StoreBasisParts(&store);
 
-    for round in 1..=a.max_rounds {
+    // WP-361: a round that grows the fallback set takes no pins and does not
+    // count toward `max_rounds`. Each such round adds at least one of the plan's
+    // finitely many directives, so the run takes at most `max_rounds` plus the
+    // number of directives in the plan's files.
+    let mut growth_rounds = 0u64;
+    let mut round = 0u64;
+    while round < a.max_rounds + growth_rounds {
+        round += 1;
         let round_start = Instant::now();
         for track in &mut tracks {
             track.rounds.push(UnitRound { round, ..UnitRound::default() });
@@ -625,7 +633,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let contests = directive_contests(&edit_set).new_only(&fallback);
         let refusal_pins = collect_refusal_pins_except(&edit_set, &contests);
         let by_class = pins_by_class_except(&edit_set, &contests);
-        let split = by_class.split(&pins);
+        // A round that grows the fallback set takes no pins, so it splits none.
+        let split =
+            if refusal_pins.fallback_grows { PinSplit::default() } else { by_class.split(&pins) };
         write_store_file_atomic(
             &store,
             &format!("pins-explain.{round}"),
@@ -639,7 +649,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &pins,
             newly_failed,
             counts.requalify_refusals.contains_key("rq_unemitted"),
-            round == a.max_rounds,
+            round == a.max_rounds + growth_rounds,
             a.max_pins,
         );
         let stop_reason = match step {
@@ -650,6 +660,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 let before = fallback.len();
                 fallback.extend(contests.sites);
                 fallback_added = (fallback.len() - before) as u64;
+                if fallback_added > 0 {
+                    growth_rounds += 1;
+                }
                 frozen_added = join_failed_maps(&mut frozen, &tracks, round);
                 "continue".to_owned()
             }
@@ -912,9 +925,15 @@ enum Step {
 /// with `stuck` when no pin is new and none is, with `max_pins` when `max_pins`
 /// is given and the new pins would take the pins in force past it, and with
 /// `max_rounds` in the last round. A stop with a blocking refusal never applies
-/// the set: only an accepted set is applied. WP-361: a round whose contests add
-/// directives to the fallback set (`RefusalPins::fallback_grows`) runs again
-/// with no new pin.
+/// the set: only an accepted set is applied.
+///
+/// WP-361: a round whose contests add directives to the fallback set
+/// (`RefusalPins::fallback_grows`) takes none of its pins and runs again, even
+/// in what would be its last round (it does not count toward `max_rounds`). Its
+/// other contests may be the fallback directives' own effects (a use the
+/// includers spell differently only because they disagree about a pair), so it
+/// re-plans with the grown set first; a pin is taken only in a round where the
+/// set does not grow.
 fn next_step(
     refusal_pins: &RefusalPins,
     pins: &BTreeSet<Digest>,
@@ -923,6 +942,9 @@ fn next_step(
     last_round: bool,
     max_pins: Option<u64>,
 ) -> Step {
+    if refusal_pins.fallback_grows {
+        return Step::Continue(Vec::new());
+    }
     if newly_failed && last_round {
         return Step::Stop("map_incomplete");
     }
@@ -936,7 +958,7 @@ fn next_step(
     if !refusal_pins.has_blocking_refusal {
         return Step::Stop(if rq_unemitted { "rq_unemitted" } else { "refusal_free" });
     }
-    if new_pins.is_empty() && !refusal_pins.fallback_grows {
+    if new_pins.is_empty() {
         return Step::Stop(if refusal_pins.has_pin_none { "pin_none" } else { "stuck" });
     }
     if last_round {
@@ -1969,11 +1991,12 @@ mod tests {
         );
     }
 
-    /// WP-361: a round whose contests grow the directive fallback set runs again
-    /// with no new pin, and is never `pin_none`; in the last round it stops
-    /// `max_rounds`.
+    /// WP-361: a round whose contests grow the directive fallback set takes none
+    /// of its pins and runs again: never `pin_none`, `stuck`, `max_pins` or
+    /// `max_rounds` (it does not count toward the limit), even with a new map
+    /// failure in what would be the last round.
     #[test]
-    fn next_step_continues_when_the_fallback_set_grows() {
+    fn next_step_continues_without_pins_when_the_fallback_set_grows() {
         let pins: BTreeSet<Digest> = BTreeSet::new();
         let grows = RefusalPins {
             has_blocking_refusal: true,
@@ -1983,7 +2006,24 @@ mod tests {
         let r = RefusalPins { has_blocking_refusal: true, ..RefusalPins::default() };
         assert_eq!(next_step(&grows, &pins, false, false, false, None), Step::Continue(vec![]));
         assert_eq!(next_step(&r, &pins, false, false, false, None), Step::Stop("stuck"));
-        assert_eq!(next_step(&grows, &pins, false, false, true, None), Step::Stop("max_rounds"));
+        assert_eq!(next_step(&grows, &pins, false, false, true, None), Step::Continue(vec![]));
+        assert_eq!(next_step(&grows, &pins, true, false, true, None), Step::Continue(vec![]));
+        let pinning = RefusalPins {
+            has_pin_none: true,
+            pin_keys: [content_digest(b"m")].into_iter().collect(),
+            ..grows
+        };
+        assert_eq!(next_step(&pinning, &pins, false, false, false, None), Step::Continue(vec![]));
+        assert_eq!(
+            next_step(&pinning, &pins, false, false, false, Some(0)),
+            Step::Continue(vec![])
+        );
+        let mut no_growth = pinning.clone();
+        no_growth.fallback_grows = false;
+        assert_eq!(
+            next_step(&no_growth, &pins, false, false, false, None),
+            Step::Continue(vec![content_digest(b"m")])
+        );
     }
 
     /// The refusal-free stops keep their order: an unparsed unit, then
