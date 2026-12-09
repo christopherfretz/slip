@@ -14,8 +14,9 @@
 //!   gives the root's content to `--to`).
 //! - **The respellable allow-list (row 112).** A name is respelled only when its
 //!   anchor ends the claim site and is one plain tier-0 identifier of an owned
-//!   file, or a plain operator declarator-id with a selected namespace route
-//!   (WP-306). An unqualified identifier also starts its site. Every written
+//!   file (tier 1 when the site is argument text, every component then at tier
+//!   1: `Row::landing`), or a plain tier-0 operator declarator-id with a
+//!   selected namespace route (WP-306). An unqualified identifier also starts its site. Every written
 //!   component before the anchor names
 //!   a namespace; and no component of the view is unnamed, or inline without
 //!   the row writing it (R4, item 8: always a refusal, `inline_view`, decided
@@ -174,6 +175,9 @@ pub(super) struct Ask<'a> {
     pub(super) terminal: WrittenRefId,
     /// Its claim site (the whole written name, R12).
     pub(super) site: Site,
+    /// The site is tier-1 argument text (`Row::landing`): every component is
+    /// located at tier 1, not tier 0.
+    pub(super) argument: bool,
     /// The namespace declarations each component before the anchor found
     /// (`Classifier::found`), leader first.
     pub(super) qualifiers: Vec<Vec<DeclId>>,
@@ -469,10 +473,12 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Result<AnchorPiece, Reaso
     if let Some(sym) = name.as_ident() {
         let text = ast.symbols().as_str(sym).as_bytes().to_vec();
         let (file, lo, hi) = ask.site;
-        let Located::At { file: f, lo: l, hi: h, tier: tiers::T0, macro_site: None } =
-            ask.sites.name_token(r.range, &text)
-        else {
-            return Err(Reason::SpellRejected);
+        let (f, l, h) = match ask.sites.name_token(r.range, &text) {
+            Located::At { file, lo, hi, tier: tiers::T0, macro_site: None } if !ask.argument => {
+                (file, lo, hi)
+            }
+            Located::At { file, lo, hi, tier: tiers::T1, .. } if ask.argument => (file, lo, hi),
+            _ => return Err(Reason::SpellRejected),
         };
         let l = u32::try_from(l).map_err(|_| Reason::SpellRejected)?;
         if f != file || h != u64::from(hi) || l < lo {
@@ -552,11 +558,12 @@ fn only_tokens(
 ) -> Result<(), Reason> {
     let ast = ask.unit.ast();
     let (file, lo, hi) = ask.site;
+    let tier = if ask.argument { Tier::MacroArgument } else { Tier::File };
     let mut at = lo;
     for (i, &c) in qualifiers.iter().enumerate() {
         let r = token_range_or_why(ask.unit, ast.written_refs.get(c).range)
             .map_err(|_| Reason::SpellRejected)?;
-        if r.file != file || r.tier != Tier::File || r.lo < lo || r.hi > hi {
+        if r.file != file || r.tier != tier || r.lo < lo || r.hi > hi {
             return Err(Reason::SpellRejected);
         }
         let want = if i > 0 || global { 2 } else { 0 };

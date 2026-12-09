@@ -143,6 +143,8 @@ struct RawClaim {
     tiers: u64,
     macro_site: Option<MacroSite>,
     notes: Vec<Vec<u8>>,
+    /// `spec/edits.md` §4.3: the derivations the claim stands for.
+    votes: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -275,6 +277,7 @@ impl MigrateClaimBuilder {
             tiers,
             macro_site,
             notes: Vec::new(),
+            votes: 1,
         });
         Ok(())
     }
@@ -301,6 +304,7 @@ impl MigrateClaimBuilder {
             tiers,
             macro_site,
             notes: Vec::new(),
+            votes: 1,
         });
         Ok(())
     }
@@ -332,6 +336,7 @@ impl MigrateClaimBuilder {
             tiers,
             macro_site,
             notes: Vec::new(),
+            votes: 1,
         });
         merge_pin_set(&mut self.pins, RawPinSite::Range(file, lo, hi), pin_set, [reason]);
         Ok(())
@@ -404,6 +409,14 @@ impl MigrateClaimBuilder {
         }
     }
 
+    /// Sets the votes of the last claim pushed (`spec/edits.md` §4.3: the
+    /// derivations it stands for, at least 1).
+    pub fn set_last_votes(&mut self, votes: u64) {
+        if let Some(c) = self.claims.last_mut() {
+            c.votes = votes.max(1);
+        }
+    }
+
     /// Records a `note` report at `[lo, hi)` of `file` (the file must already hold a
     /// claim of this builder).
     pub fn push_note(&mut self, file: FileId, lo: u64, hi: u64, message: Vec<u8>) {
@@ -459,7 +472,7 @@ impl MigrateClaimBuilder {
                 reason: c.reason,
                 tiers: c.tiers,
                 macro_site: c.macro_site,
-                votes: 1,
+                votes: c.votes,
                 notes: c.notes,
             })
             .collect();

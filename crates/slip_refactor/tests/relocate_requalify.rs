@@ -155,6 +155,12 @@ struct ClaimView {
     image: String,
     /// The refusal's pins, by display name (empty: `pin none`).
     pins: Vec<String>,
+    /// The claim's tier bits (`spec/edits.md` §4.2).
+    tiers: u64,
+    /// The derivations it stands for (§4.3).
+    votes: u64,
+    /// Its notes, as text.
+    notes: Vec<String>,
 }
 
 impl Seen {
@@ -497,7 +503,17 @@ fn claims_of(
                 .collect();
             pinned.sort();
             pinned.dedup();
-            ClaimView { file, text, stance: c.stance, reason: c.reason, image, pins: pinned }
+            ClaimView {
+                file,
+                text,
+                stance: c.stance,
+                reason: c.reason,
+                image,
+                pins: pinned,
+                tiers: c.tiers,
+                votes: c.votes,
+                notes: c.notes.iter().map(|n| String::from_utf8_lossy(n).into_owned()).collect(),
+            }
         })
         .collect())
 }
@@ -3146,12 +3162,13 @@ fn rq_contest_c_linkage_is_contested_side() {
 /// macro whose replacement list spells a whole name with P0 `Spell` is one body
 /// site however many observers expand it. Its pins are the movers among the
 /// found declarations' units, and the holder's unit only when the name is not
-/// rooted: `::legacy::f()` in the mover `h` pins `f` only, not `h`; `a::g()` (not
-/// rooted: `legacy::a` is below the root) in the stayer `k` pins `g`, and not
-/// `k`, which is no mover. A body whose name keeps (`f()` in the mover `h`) is no
-/// site, nor is a name spelled in a macro argument (`ID(::legacy::f())`: X,
-/// `Spell`, tier 1). (An unqualified body name between a stayer and a mover is
-/// held by the plan, WP-234, so it keeps.)
+/// rooted: `::legacy::f()` in the mover `h` pins `f` only, not `h`; `a::g()`
+/// (not rooted: `legacy::a` is below the root) in the stayer `k` pins `g`, and
+/// not `k`, which is no mover. A body whose name keeps (`f()` in the mover `h`)
+/// is no site, nor is a name spelled in a macro argument (`ID(::legacy::f())`:
+/// tier 1, classed by its role since WP-366, `spec/migrate.md` §11.8,
+/// `spec/landed/migrate/WP-366.md`). (An unqualified body name between a stayer
+/// and a mover is held by the plan, WP-234, so it keeps.)
 #[test]
 fn rq_x_body_site_counters() {
     let files = [
@@ -3170,8 +3187,11 @@ fn rq_x_body_site_counters() {
     for s in &seen {
         assert!(s.h_violations.is_empty(), "{:?}\n{d}", s.h_violations);
         for r in s.rows.iter().filter(|r| r.text == "<macro>") {
-            assert_eq!(r.class, RowClass::X, "{d}");
-            assert!(!r.site, "{d}");
+            // Line 4 of `a.cpp` is `ID(::legacy::f())`: argument text, class N.
+            let argument = r.file == "a.cpp" && r.line == 4;
+            let class = if argument { RowClass::N } else { RowClass::X };
+            assert_eq!(r.class, class, "{d}");
+            assert_eq!(r.site, argument && r.role == "expr", "{d}");
         }
     }
     assert_eq!(seen[0].body_sites.len(), 2, "{:?}\n{d}", seen[0].body_sites);
@@ -6295,4 +6315,318 @@ fn wp306_block_directive_target_reads_function_context() {
                   }\n";
     let seen = one("wp306-block-directive-target", &[("a.cpp", source)], None, "");
     assert_eq!(got(&seen, 5, "seconds"), "keep", "{}", dump(&seen));
+}
+
+// WP-366 (macro-sites design §6 A1): the claims of names written in a macro
+// argument, read at the requalifier (`spec/migrate.md` §11.8,
+// `spec/landed/migrate/WP-366.md`). The rendered, judged cases are
+// `relocate_render`'s `rq_t1_*`.
+
+/// The one claim over `text` in `m.cpp` of a one-observer case.
+fn t1_claim(name: &str, src: &str, policy: &str, text: &str) -> ClaimView {
+    one(name, &[("m.cpp", src)], None, policy).claim("m.cpp", text).clone()
+}
+
+/// §11.8 rule 2: a claim at a tier-1 site has tier bit 1 and votes its landings;
+/// a macro on the chain that stringizes the argument puts `stringized <macro>`
+/// on it.
+#[test]
+fn rq_t1_claim_votes_and_notes() {
+    let c = t1_claim(
+        "rq-t1-votes",
+        "#define TWICE(e) ((e) + (e))\nnamespace legacy { inline int f() { return 1; } }\nint main() { return TWICE(legacy::f()) - 2; }\n",
+        "",
+        "legacy::f",
+    );
+    assert_eq!(
+        (c.stance, c.image.as_str(), c.tiers, c.votes),
+        (Stance::Replace, "acme::f", tiers::T1, 2)
+    );
+    assert!(c.notes.is_empty(), "{c:?}");
+    let c = t1_claim(
+        "rq-t1-notes",
+        "#define SE(e) ((void)#e, (e))\n#define OUTER(e) SE(e)\nnamespace legacy { inline int f() { return 1; } }\nint main() { return OUTER(legacy::f()) - 1; }\n",
+        "",
+        "legacy::f",
+    );
+    assert_eq!((c.stance, c.votes), (Stance::Replace, 1));
+    assert_eq!(c.notes, ["stringized SE"], "{c:?}");
+    // Shape C: six type landings, one claim.
+    let c = t1_claim(
+        "rq-t1-six",
+        "#define T6(t) t a; t b; t c; t d; t e; t g;\nnamespace legacy { struct Y { int v = 0; }; }\nint main() { T6(legacy::Y) return a.v + b.v + c.v + d.v + e.v + g.v; }\n",
+        "",
+        "legacy::Y",
+    );
+    assert_eq!((c.stance, c.image.as_str(), c.votes), (Stance::Replace, "acme::Y", 6));
+}
+
+/// §11.8 rule 4 (proof `a1`): landings naming two movers refuse
+/// `uses_disagree`, pinned by the union of their pins (§11.9).
+#[test]
+fn rq_t1_claim_two_meanings_pins_union() {
+    let c = t1_claim(
+        "rq-t1-two-meanings",
+        "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\n#define BOTH(x) inline int f1() { return x; } namespace other { inline int f2() { return x; } }\nBOTH(legacy::v)\nint main() { return f1() * 10 + other::f2() == 12 ? 0 : 1; }\n",
+        "",
+        "legacy::v",
+    );
+    assert_eq!((c.stance, c.reason, c.votes), (Stance::Refuse, Reason::UsesDisagree, 2));
+    assert_eq!(c.pins, ["legacy::inner::v", "legacy::v"], "{c:?}");
+}
+
+/// What a landing's own chain shows refuses the site with its cause (design
+/// macro-sites §6 A1): a `##` use `pasted`; a `__VA_OPT__` use `crossing`; and
+/// a declarative name at tier 1 `crossing` (until Kiln's placement
+/// certificates inside an invocation, KM-3).
+#[test]
+fn rq_t1_claim_refusal_causes() {
+    let cases: &[(&str, &str, &str, Reason, &str)] = &[
+        (
+            "rq-t1-paste",
+            "namespace legacy { inline int v = 1; }\nint k_a = 5;\n#define TAIL(x) (k_##x)\nint a = 0;\nint main() { return TAIL(a + legacy::v) - 6; }\n",
+            "legacy::v",
+            Reason::Pasted,
+            "cause paste_hop",
+        ),
+        (
+            "rq-t1-va-opt",
+            "#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\nnamespace legacy { inline int f() { return 1; } }\nint main() { return V(legacy::f()) - 1; }\n",
+            "legacy::f",
+            Reason::Crossing,
+            "cause va_opt",
+        ),
+        (
+            "rq-t1-declarative",
+            "namespace legacy { int x(); }\n#define DEF(n) int n() { return 1; }\nDEF(legacy::x)\nint main() { return legacy::x() - 1; }\n",
+            "legacy::x",
+            Reason::Crossing,
+            "cause declarative",
+        ),
+    ];
+    for &(name, src, text, reason, note) in cases {
+        let s = one(name, &[("m.cpp", src)], None, "");
+        let c =
+            s.claims().iter().find(|c| c.text == text && c.tiers == tiers::T1).unwrap_or_else(
+                || panic!("{name}: no tier-1 claim over `{text}`: {:#?}", s.claims()),
+            );
+        assert_eq!((c.stance, c.reason), (Stance::Refuse, reason), "{name}: {c:?}");
+        assert_eq!(c.notes, [note], "{name}: {c:?}");
+        assert!(!c.pins.is_empty(), "{name}: {c:?}");
+    }
+}
+
+/// §11.8 rule 1: a class A landing whose P0 alone would spell the name, beside a
+/// landing that keeps, keeps the site; it is never rooted.
+#[test]
+fn rq_t1_claim_adl_landing_keeps() {
+    let c = t1_claim(
+        "rq-t1-adl",
+        "namespace legacy { struct S {}; inline int f(S) { return 2; } }\ninline int f(int) { return 1; }\n#define TWO(fn) (fn(s) + fn(1))\ninline int g() { legacy::S s; return TWO(f); }\nint main() { return g() - 3; }\n",
+        "",
+        "f",
+    );
+    assert_eq!((c.stance, c.tiers, c.votes), (Stance::Keep, tiers::T1, 2));
+}
+
+/// A tier-1 landing that keeps writes nothing, so its chain and its class
+/// refuse nothing: a declarator-id written in an argument (`DECL(dep_anchor)`
+/// in `namespace legacy`) whose declaration stays is no refusal (the
+/// `migrate_run` five-outcome fixture's `refused_tu.cpp`, round 2).
+#[test]
+fn rq_t1_claim_keep_landing_is_not_refused() {
+    let s = one(
+        "rq-t1-keep-declarator",
+        &[(
+            "m.cpp",
+            "#define DECL(n) int n();\nnamespace legacy {\nDECL(dep_anchor)\nint local_mover() { return 3; }\n}\nint legacy::dep_anchor() { return 1; }\nint main() { return legacy::dep_anchor() + legacy::local_mover() - 4; }\n",
+        )],
+        None,
+        "stay legacy::dep_anchor\n",
+    );
+    let refused: Vec<&ClaimView> =
+        s.claims().iter().filter(|c| c.tiers == tiers::T1 && c.stance == Stance::Refuse).collect();
+    assert!(refused.is_empty(), "{refused:#?}");
+}
+
+/// The written argument `NAME(dep_anchor)` of `names.def`, with two landings
+/// (review of WP-366, F1): in `legacy::stays` (kept by P0) through `keep`, a
+/// definition of `NAME` (`prelude` before the namespace), and in the moving
+/// `legacy::local_mover` through `+ n()`, where P0 spells `legacy::dep_anchor`.
+/// They agree only rooted, so rule 3 raises the keeping landing to rung 3: the
+/// claim would write through its chain.
+fn rq_t1_raised(name: &str, prelude: &str, keep: &str, policy: &str) -> Seen {
+    let src = format!(
+        "{prelude}namespace legacy {{\nint dep_anchor();\nint dep_anchor_tag = 7;\n#define NAME(n) {keep}\n#include \"names.def\"\n#undef NAME\n}}\nnamespace legacy {{\ninline int local_mover() {{ return 0\n#define NAME(n) + n()\n#include \"names.def\"\n; }}\n}}\nint legacy::dep_anchor() {{ return 1; }}\n"
+    );
+    one(name, &[("names.def", "NAME(dep_anchor)\n"), ("m.cpp", &src)], None, policy)
+}
+
+/// F1: a keep raised by rule 3 is written through, so its chain is read like an
+/// edit's: a `##` hop (`n##_tag`) refuses `pasted`, never `replace
+/// ::legacy::dep_anchor` (votes 2), which would make the pasted token
+/// `::legacy::dep_anchor_tag` and stop it naming `stays`' parameter. The
+/// rendered twin is `relocate_render`'s `rq_t1_raised_keep_paste_refuses_pasted`.
+#[test]
+fn rq_t1_claim_raised_keep_paste_hop() {
+    let s = rq_t1_raised(
+        "rq-t1-raised-paste",
+        "",
+        "inline int stays(int dep_anchor_tag) { return n() + n##_tag; }",
+        "stay legacy::dep_anchor\nstay legacy::dep_anchor_tag\nstay legacy::stays\n",
+    );
+    let c = s.claim("names.def", "dep_anchor");
+    assert_eq!(
+        (c.stance, c.reason, c.tiers),
+        (Stance::Refuse, Reason::Pasted, tiers::T1),
+        "{c:?}\n{}",
+        dump(&s)
+    );
+    assert_eq!(c.notes, ["cause paste_hop"], "{c:?}");
+    assert!(!c.pins.is_empty(), "{c:?}");
+}
+
+/// F1: a raised keep whose chain passes a `__VA_OPT__` use refuses `crossing`,
+/// cause `va_opt`.
+#[test]
+fn rq_t1_claim_raised_keep_va_opt() {
+    let s = rq_t1_raised(
+        "rq-t1-raised-va-opt",
+        "#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\n",
+        "inline int stays(int k) { return V(n()) + k; }",
+        "stay legacy::dep_anchor\nstay legacy::stays\n",
+    );
+    let c = s.claim("names.def", "dep_anchor");
+    assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::Crossing), "{c:?}\n{}", dump(&s));
+    assert_eq!(c.notes, ["cause va_opt"], "{c:?}");
+}
+
+/// F1: a raised keep of class D (the argument is the declarator-id of a
+/// redeclaration, `int n();`) refuses `crossing`, cause `declarative`, until
+/// Kiln certifies placement inside an invocation (KM-3): the rooted text would
+/// declare `int ::legacy::dep_anchor();` inside `namespace legacy`.
+#[test]
+fn rq_t1_claim_raised_keep_declarative() {
+    let s = rq_t1_raised("rq-t1-raised-declarative", "", "int n();", "stay legacy::dep_anchor\n");
+    let c = s.claim("names.def", "dep_anchor");
+    assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::Crossing), "{c:?}\n{}", dump(&s));
+    assert_eq!(c.notes, ["cause declarative"], "{c:?}");
+}
+
+/// F1, the variant that stays legal: a raised keep whose chain stringizes the
+/// argument (`#n`) is no refusal (design macro-sites §6 A1: a stringized use is
+/// a note, and verify's G-str proves the string's change, WP-365). The claim is
+/// the rung-3 `replace`, and carries `stringized NAME`.
+#[test]
+fn rq_t1_claim_raised_keep_stringized_is_noted() {
+    let s = rq_t1_raised(
+        "rq-t1-raised-stringized",
+        "",
+        "inline int stays(int k) { const char *s = #n; (void)s; return n() + k; }",
+        "stay legacy::dep_anchor\nstay legacy::stays\n",
+    );
+    let c = s.claim("names.def", "dep_anchor");
+    assert_eq!(
+        (c.stance, c.image.as_str(), c.votes),
+        (Stance::Replace, "::legacy::dep_anchor", 2),
+        "{c:?}\n{}",
+        dump(&s)
+    );
+    assert_eq!(c.notes, ["stringized NAME"], "{c:?}");
+}
+
+/// F2 (a): two landings of one site that refuse on their own, with different
+/// pins: through `P` (a `##` operand) it names `legacy::v`, through `V` (in
+/// `__VA_OPT__`), inside `namespace other`, the alias `other::legacy` makes it
+/// `legacy::inner::v`. The site refuses with the first refusal's reason
+/// (`pasted`) and the union of the refusals' pins (§11.8, §11.9).
+#[test]
+fn rq_t1_claim_refusals_union_their_pins() {
+    let c = t1_claim(
+        "rq-t1-refusals-union",
+        "namespace legacy { inline int v = 1; inline int v_t = 3; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\n#define P(e) (e + e##_t)\n#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\n#define BOTH(x) inline int f1() { return P(x); } namespace other { inline int f2() { return V(x); } }\nBOTH(legacy::v)\nint main() { return f1() * 10 + other::f2() == 42 ? 0 : 1; }\n",
+        "",
+        "legacy::v",
+    );
+    assert_eq!((c.stance, c.reason, c.votes), (Stance::Refuse, Reason::Pasted, 2), "{c:?}");
+    assert_eq!(c.pins, ["legacy::inner::v", "legacy::v"], "{c:?}");
+    assert_eq!(c.notes, ["cause paste_hop", "cause va_opt"], "{c:?}");
+}
+
+/// `names.def`'s `NAME(f)` read twice in one observer: as argument text (tier
+/// 1; `NAME` stringizes it) in `legacy::a`, and, once `NAME` is a function, as
+/// file text (tier 0) in `legacy::b`. Both keep. The two claims are one site
+/// (`spec/migrate.md` §11.8), and the merged claim keeps the tier-1 landing's
+/// `stringized NAME` note (F2 (b)).
+#[test]
+fn rq_t1_claim_merged_keeps_the_landing_notes() {
+    let s = one(
+        "rq-t1-merge-notes",
+        &[
+            ("names.def", "NAME(f)\n"),
+            (
+                "m.cpp",
+                "namespace legacy {\ninline int f() { return 1; }\n#define NAME(e) ((void)#e, e())\ninline int a() { return 0 +\n#include \"names.def\"\n; }\n#undef NAME\ninline int NAME(int (*p)()) { return p(); }\ninline int b() { return 0 +\n#include \"names.def\"\n; }\n}\nint main() { return legacy::a() + legacy::b() - 2; }\n",
+            ),
+        ],
+        None,
+        "",
+    );
+    let c = s.claim("names.def", "f");
+    assert_eq!(c.stance, Stance::Keep, "{c:?}");
+    assert_eq!(c.notes, ["stringized NAME"], "{c:?}");
+}
+
+/// Known limit: the same bytes read at tier 0 and at tier 1 in one observer,
+/// both respelled. The tier-1 `replace` is one spelled piece (WP-366 §3), the
+/// tier-0 one keeps its pieces, so the two claims of the site differ in pieces
+/// and the map fails closed (an error, never an image).
+#[test]
+fn rq_t1_claim_tier0_and_tier1_replace_at_one_range_fail_closed() {
+    let s = one(
+        "rq-t1-merge-t0-t1",
+        &[
+            ("names.def", "NAME(legacy::f)\n"),
+            (
+                "m.cpp",
+                "namespace legacy { inline int f() { return 1; } }\n#define NAME(e) ((void)#e, e())\ninline int a() { return 0 +\n#include \"names.def\"\n; }\n#undef NAME\ninline int NAME(int (*p)()) { return p(); }\ninline int b() { return 0 +\n#include \"names.def\"\n; }\nint main() { return a() + b() - 2; }\n",
+            ),
+        ],
+        None,
+        "",
+    );
+    let err = s.claims.as_ref().expect_err("the two claims differ in pieces");
+    assert!(err.contains("two names write different text"), "{err}");
+}
+
+/// §11.3 (WP-366 §1): each component of a tier-1 name must be located by
+/// `Sites::name_token` at tier 1, whose bytes must be the identifier's
+/// spelling. A line splice inside `legacy` and a UCN in `fé` make the
+/// token's bytes differ from the name, so the name is class X, refused at the
+/// invocation, never a tier-1 claim: the range checks alone would admit both
+/// (F2 (c): without the `name_token` check the splice is respelled `acme::f`
+/// and the UCN refused `spell_rejected`).
+#[test]
+fn rq_t1_claim_token_not_its_spelling_is_class_x() {
+    let cases = [
+        (
+            "rq-t1-splice",
+            "#define C(e) (e)\nnamespace legacy { inline int f() { return 1; } }\nint main() { return C(leg\\\nacy::f()) - 1; }\n",
+        ),
+        (
+            "rq-t1-ucn",
+            "#define C(e) (e)\nnamespace legacy { inline int f\u{e9}() { return 1; } }\nint main() { return C(legacy::f\\u00e9()) - 1; }\n",
+        ),
+    ];
+    for (name, src) in cases {
+        let s = one(name, &[("m.cpp", src)], None, "");
+        let t1: Vec<&ClaimView> = s.claims().iter().filter(|c| c.tiers == tiers::T1).collect();
+        assert!(t1.is_empty(), "{name}: {t1:#?}");
+        let c = s.claim("m.cpp", "C");
+        assert_eq!(
+            (c.stance, c.reason, c.tiers),
+            (Stance::Refuse, Reason::Crossing, tiers::X),
+            "{name}: {c:?}"
+        );
+    }
 }
