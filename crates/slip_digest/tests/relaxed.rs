@@ -44,10 +44,10 @@ fn full_tables() -> RelaxTables<'static> {
     RelaxTables { written_refs: true, pattern_nodes: true, spec_rows: true, pp_record: None }
 }
 
-fn with_snippet_parsed<R: Send>(
+fn with_snippet_parsed<R>(
     src: &str,
     written_refs: bool,
-    f: impl FnOnce(&Input<'_>, bool) -> R + Send,
+    f: impl FnOnce(&Input<'_>, bool) -> R,
 ) -> R {
     let files = [("main.cpp", src)];
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
@@ -521,12 +521,7 @@ fn each_absent_recording_input_fails_closed_with_named_cause() {
     for (tables, want_missing, want_name, want_counter) in cases {
         assert_eq!(want_missing.name(), want_name);
         assert_eq!(want_missing.counter_name(), want_counter);
-        // Plain flags cross to the front end's thread (no record here).
-        assert!(tables.pp_record.is_none());
-        let (written_refs, pattern_nodes, spec_rows) =
-            (tables.written_refs, tables.pattern_nodes, tables.spec_rows);
         let out = with_snippet_parsed(src, true, |input, _| {
-            let tables = RelaxTables { written_refs, pattern_nodes, spec_rows, pp_record: None };
             digest_relaxed(input, &opts, &[], Relax::with_predicate(tables, &admit_everything))
         });
         assert!(out.relaxed.is_empty(), "absent {want_name} must admit NO site");

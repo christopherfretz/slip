@@ -1420,7 +1420,7 @@ mod tests {
     use crate::{Cause, Input};
 
     /// Runs `f` on a walk over the snippet `src` in language mode `std`.
-    fn with_walk<R: Send>(src: &str, std: &str, f: impl FnOnce(&mut Walk<'_>) -> R + Send) -> R {
+    fn with_walk<R>(src: &str, std: &str, f: impl FnOnce(&mut Walk<'_>) -> R) -> R {
         let files = [("main.cpp", src)];
         let snippet =
             slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std };
@@ -2403,7 +2403,7 @@ struct source_location {
 ";
 
     /// Runs `f` on a walk over `src` after [`SRCLOC`], C++20.
-    fn with_walk<R: Send>(src: &str, f: impl FnOnce(&mut Walk<'_>) -> R + Send) -> R {
+    fn with_walk<R>(src: &str, f: impl FnOnce(&mut Walk<'_>) -> R) -> R {
         let text = format!("{SRCLOC}{src}");
         let files = [("main.cpp", text.as_str())];
         let snippet = slip_kiln::snippet::Snippet {

@@ -47,11 +47,11 @@ fn table() -> RuleTable {
 /// Parses the post-image with `first` and `second` included in that
 /// order and gives `f` the input and the run's options: the rule when
 /// `rules`, else none; `dep.h` read-only.
-fn with_post<R: Send>(
+fn with_post<R>(
     first: &str,
     second: &str,
     rules: bool,
-    f: impl FnOnce(&Input<'_>, &Options<'_>) -> R + Send,
+    f: impl FnOnce(&Input<'_>, &Options<'_>) -> R,
 ) -> R {
     let main = format!("#include \"{first}\"\n#include \"{second}\"\n{USE}");
     let files = [("main.cpp", main.as_str()), ("dep.h", DEP), ("own.h", OWN)];

@@ -635,9 +635,7 @@ mod tests {
         files: &[(&str, &str)],
         inclusions: impl Fn(
             &slip_kiln::inclusions::Inclusions,
-        ) -> Option<slip_kiln::inclusions::Inclusions>
-        + Send
-        + Sync,
+        ) -> Option<slip_kiln::inclusions::Inclusions>,
     ) -> crate::Output {
         let snippet =
             slip_kiln::snippet::Snippet { files, main: "main.cpp", include: &[""], std: "c++20" };

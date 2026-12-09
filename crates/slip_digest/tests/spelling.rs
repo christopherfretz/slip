@@ -82,11 +82,11 @@ fn unmark(text: &str) -> (String, Vec<(u32, u32)>) {
 /// thread's stack, Kiln's 1 GiB default, is more than
 /// `slip_digest::STACK_SIZE`, as a worker's is). The file's subject path
 /// is its snippet path.
-fn with_unit<R: Send>(
+fn with_unit<R>(
     files: &[(&str, &str)],
     std: &str,
     tables: bool,
-    f: impl FnOnce(&slip_kiln::Unit<'_>, &Input<'_>) -> R + Send,
+    f: impl FnOnce(&slip_kiln::Unit<'_>, &Input<'_>) -> R,
 ) -> R {
     let owned: Vec<(String, String)> =
         files.iter().map(|(p, t)| ((*p).to_owned(), (*t).to_owned())).collect();
@@ -822,15 +822,26 @@ fn attack_a_file_entered_twice() {
 }
 
 // A name that is a macro expanding to one name (an object-like macro):
-// the reference's range is the invocation, at tier 0; it denotes what the
-// macro expands to.
+// the name is all of the replacement list, so its range is the list's
+// `other`, at tier 2 (Kiln's written range, WP-369; it was the invocation
+// `g`, at tier 0). The invocation's bytes are no reference's range: not
+// seen. At the list's bytes the reference denotes what the macro expands
+// to.
 #[test]
 fn attack_a_macro_spelled_as_the_name() {
     let src =
         "namespace a { int f(); }\nint other();\n#define g other\nint u() { return «g»(); }\n";
-    let got = one(src, &[Named("a::f()")]);
-    assert_eq!(fails(&got[0]).expect("fails").0, Some(key(src, "other()")));
-    assert_eq!(one(src, &[Named("other()")]), [Holds]);
+    assert_eq!(one(src, &[Named("a::f()")]), [NotSeen]);
+    assert_eq!(one(src, &[Named("other()")]), [NotSeen]);
+    let plain = src.replace(['«', '»'], "");
+    let at = plain.find("other\n").expect("the list") as u32;
+    let files = [("main.cpp", plain.as_str())];
+    let c = case(&files, &[]);
+    let body = |k| Obligation { file: b"main.cpp".to_vec(), lo: at, hi: at + 5, key: k };
+    let (_, got) = run_with(&c, &[body(key(&plain, "a::f()"))]);
+    assert_eq!(fails(&got[0]).expect("fails").0, Some(key(&plain, "other()")));
+    let (_, got) = run_with(&c, &[body(key(&plain, "other()"))]);
+    assert_eq!(got, [Holds]);
 }
 
 // A name inside a macro body (tier 2): no range, not seen, whatever it
@@ -945,14 +956,8 @@ fn s10_6_unit_and_input_of_two_parses() {
     let call = src.rfind("f()").expect("f") as u32;
     let k = key(src, "f()");
     let ob = [Obligation { file: b"main.cpp".to_vec(), lo: call, hi: call + 1, key: k }];
-    // The input of the first parse, the unit of the second: the unit (and
-    // its record) stays on the thread of its parse's callback.
-    with_unit(&[("main.cpp", src)], "c++20", true, |_, first| {
-        let (ast, sm, inclusions) = (first.ast, first.sm, first.inclusions);
-        let paths: Vec<Vec<u8>> = sm.file_ids().map(|f| (first.subject_path)(f)).collect();
-        with_unit(&[("main.cpp", src)], "c++20", true, |unit, _| {
-            let path = |f: FileId| paths.get(f.index()).cloned().unwrap_or_default();
-            let other = &Input { ast, sm, subject_path: &path, inclusions };
+    with_unit(&[("main.cpp", src)], "c++20", true, |unit, _| {
+        with_unit(&[("main.cpp", src)], "c++20", true, |_, other| {
             let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 check_spellings(
                     unit,

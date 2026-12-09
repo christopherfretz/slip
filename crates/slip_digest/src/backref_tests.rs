@@ -207,7 +207,7 @@ fn the_shapes_are_linear() {
 }
 
 /// Parses `src` and runs `f` on a fresh walk over it.
-fn with_walk<T: Send>(src: &str, std: &str, f: impl FnOnce(&mut Walk<'_>) -> T + Send) -> T {
+fn with_walk<T>(src: &str, std: &str, f: impl FnOnce(&mut Walk<'_>) -> T) -> T {
     let files = [("main.cpp", src)];
     let snippet =
         slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std };

@@ -603,7 +603,7 @@ int h(int x) {
 int v = h(1);
 ";
 
-    fn with<R: Send>(src: &str, f: impl FnOnce(&Input<'_>) -> R + Send) -> R {
+    fn with<R>(src: &str, f: impl FnOnce(&Input<'_>) -> R) -> R {
         let files = [("main.cpp", src)];
         let snippet = slip_kiln::snippet::Snippet {
             files: &files,

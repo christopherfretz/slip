@@ -1096,7 +1096,7 @@ mod tests {
         base.saturating_sub(STACK_LOW.with(Cell::get))
     }
 
-    fn parse<R: Send>(src: &str, f: impl FnOnce(&slip_kiln::snippet::Parsed<'_>) -> R + Send) -> R {
+    fn parse<R>(src: &str, f: impl FnOnce(&slip_kiln::snippet::Parsed<'_>) -> R) -> R {
         let files = [("main.cpp", src)];
         let snippet = slip_kiln::snippet::Snippet {
             files: &files,

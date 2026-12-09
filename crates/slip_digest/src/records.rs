@@ -794,8 +794,8 @@ mod tests {
 
     /// Parses `struct S { int m; };`, writes the units of `m` and `S`, and
     /// gives `f` the walk, the ids of `S` and `m`, and the written units.
-    fn with_units<R: Send>(
-        f: impl FnOnce(&mut Walk<'_>, [DeclId; 2], &mut Vec<units::Written>) -> R + Send,
+    fn with_units<R>(
+        f: impl FnOnce(&mut Walk<'_>, [DeclId; 2], &mut Vec<units::Written>) -> R,
     ) -> R {
         let files = [("main.cpp", "struct S { int m; };\n")];
         let snippet = slip_kiln::snippet::Snippet {

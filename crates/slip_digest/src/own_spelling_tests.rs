@@ -183,7 +183,7 @@ fn is_content_keyed_name(name: &str) -> bool {
 }
 
 /// Every pair-test side that parses.
-fn each_pair_input(mut f: impl FnMut(&Path, &Input<'_>) + Send) {
+fn each_pair_input(mut f: impl FnMut(&Path, &Input<'_>)) {
     let mut dirs = Vec::new();
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     for root in ["differ", "equal", "demand", "indeterminate"] {

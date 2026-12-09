@@ -52,7 +52,7 @@ fn header<'t>(main: &'t str, key: &str) -> Option<&'t str> {
 
 /// Runs `f` on each side of the pair test in `dir` that parses
 /// (`side.h`, `// std:`, `// args:`, `// target:`).
-pub(crate) fn each_input(dir: &Path, mut f: impl FnMut(&Input<'_>) + Send) {
+pub(crate) fn each_input(dir: &Path, mut f: impl FnMut(&Input<'_>)) {
     let mut all: Vec<(String, String)> = std::fs::read_dir(dir)
         .expect("the test")
         .filter_map(|d| {
@@ -107,7 +107,7 @@ pub(crate) fn each_input(dir: &Path, mut f: impl FnMut(&Input<'_>) + Send) {
 }
 
 /// Runs `f` on a walk over each side of the pair test in `dir`.
-pub(crate) fn each_side(dir: &Path, mut f: impl FnMut(&mut Walk<'_>) + Send) {
+pub(crate) fn each_side(dir: &Path, mut f: impl FnMut(&mut Walk<'_>)) {
     each_input(dir, |input| {
         let rules = RuleTable::empty();
         let mut w = Walk::new(input, &rules);

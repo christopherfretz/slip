@@ -137,7 +137,7 @@ fn read_side(
     case: &Case<'_>,
     b: bool,
     rules: &RuleTable,
-    f: &mut (dyn FnMut(&Input<'_>, &Options<'_>, &Ast) + Send),
+    f: &mut dyn FnMut(&Input<'_>, &Options<'_>, &Ast),
 ) {
     let main = format!("#include \"head.h\"\n{}", case.body);
     let mut files: Vec<(&str, &str)> = vec![("head.h", HEAD), ("main.cpp", &main)];
@@ -154,7 +154,7 @@ pub fn run(
     defines: &[&str],
     read_only: &[&str],
     rules: &RuleTable,
-    f: &mut (dyn FnMut(&Input<'_>, &Options<'_>, &Ast) + Send),
+    f: &mut dyn FnMut(&Input<'_>, &Options<'_>, &Ast),
 ) {
     let snippet = Snippet { files, main: "main.cpp", include: &[""], std };
     let extra = Extra { defines, ..Extra::default() };

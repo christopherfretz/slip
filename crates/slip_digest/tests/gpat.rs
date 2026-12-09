@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use slip_digest::{
     Detail, Input, Options, Output, ReadOnly, Relax, RelaxTables, digest, digest_relaxed,
 };
-use slip_kiln::snippet::{Extra, Parsed, Snippet, parse_with_tables};
+use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use slip_model::Digest;
 use slip_model::agreement::{Binding, RuleUse};
 use slip_model::declared::Declared;
@@ -116,7 +116,7 @@ struct PairSpec<'a> {
     /// Whether `post_files` is allowed to have parse errors (e.g. `s12-b-body`).
     allow_post_errors: bool,
     /// Optional explicit override for `RelaxTables` (defaults to `from_written_refs`).
-    tables_override: Option<TablesOverride>,
+    tables_override: Option<RelaxTables<'static>>,
     /// The main file's path in both images (WP-189 FR4: a header or a module
     /// interface as the main file).
     main: &'a str,
@@ -288,26 +288,6 @@ fn limited(relax: Relax<'_>, limit: Option<usize>) -> Relax<'_> {
     }
 }
 
-/// A test's override of the relaxed tables: the flags alone (an override
-/// carries no preprocessing record), so that a [`PairSpec`] crosses to the
-/// front end's thread, where the snippet's callback runs.
-#[derive(Clone, Copy)]
-struct TablesOverride {
-    written_refs: bool,
-    pattern_nodes: bool,
-    spec_rows: bool,
-}
-
-/// The relaxed tables of `p`'s unit, or the test's override of them.
-fn tables_of<'a>(over: Option<TablesOverride>, p: &'a Parsed<'_>) -> RelaxTables<'a> {
-    match over {
-        Some(TablesOverride { written_refs, pattern_nodes, spec_rows }) => {
-            RelaxTables { written_refs, pattern_nodes, spec_rows, pp_record: None }
-        }
-        None => RelaxTables::from_written_refs(&p.ast.written_refs, None),
-    }
-}
-
 fn run_pair(spec: &PairSpec<'_>) -> PairResult {
     let rules_table = RuleTable::new(spec.rules.clone()).expect("valid rule table");
     let has_ns_rule = spec.rules.iter().any(|r| r.kind == KeyKind::Namespace);
@@ -388,7 +368,9 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                 reach_net: false,
             };
             let base = digest(&input, &opts);
-            let tables = tables_of(spec.tables_override, p);
+            let tables = spec
+                .tables_override
+                .unwrap_or_else(|| RelaxTables::from_written_refs(&p.ast.written_refs, None));
             let out = digest_relaxed(
                 &input,
                 &opts,
@@ -491,7 +473,9 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             reach_net: false,
         };
         let base = digest(&input, &opts);
-        let tables = tables_of(spec.tables_override, p);
+        let tables = spec
+            .tables_override
+            .unwrap_or_else(|| RelaxTables::from_written_refs(&p.ast.written_refs, None));
         let out = match &post_out.relax_scope {
             Some(scope) => digest_relaxed(
                 &input,
@@ -2895,10 +2879,11 @@ fn production_gpat_absent_tables_fail_closed() {
         post_files: &[("dep.h", dep_h), ("main.cpp", post)],
         read_only_files: &["dep.h"],
         rules: vec![ns_rule("acme", "legacy")],
-        tables_override: Some(TablesOverride {
+        tables_override: Some(RelaxTables {
             written_refs: false,
             pattern_nodes: true,
             spec_rows: true,
+            pp_record: None,
         }),
         ..PairSpec::base()
     });

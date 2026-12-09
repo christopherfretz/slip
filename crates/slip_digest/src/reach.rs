@@ -2578,7 +2578,7 @@ mod tests {
         }
     }
 
-    fn parse_and<R: Send>(src: &str, f: impl FnOnce(&Input<'_>) -> R + Send) -> R {
+    fn parse_and<R>(src: &str, f: impl FnOnce(&Input<'_>) -> R) -> R {
         let snippet = slip_kiln::snippet::Snippet {
             files: &[("main.cpp", src)],
             main: "main.cpp",
@@ -2599,7 +2599,7 @@ mod tests {
         .expect("snippet parses")
     }
 
-    fn parse_and_tables<R: Send>(src: &str, f: impl FnOnce(&Input<'_>) -> R + Send) -> R {
+    fn parse_and_tables<R>(src: &str, f: impl FnOnce(&Input<'_>) -> R) -> R {
         let snippet = slip_kiln::snippet::Snippet {
             files: &[("main.cpp", src)],
             main: "main.cpp",
@@ -4095,10 +4095,7 @@ template void Bq<sizeof(f(1L))>::g();
         });
     }
 
-    fn parse_files_and_tables<R: Send>(
-        files: &[(&str, &str)],
-        f: impl FnOnce(&Input<'_>) -> R + Send,
-    ) -> R {
+    fn parse_files_and_tables<R>(files: &[(&str, &str)], f: impl FnOnce(&Input<'_>) -> R) -> R {
         let snippet =
             slip_kiln::snippet::Snippet { files, main: "main.cpp", include: &[""], std: "c++20" };
         let extra = slip_kiln::snippet::Extra::default();
@@ -6454,7 +6451,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
         }
     }
 
-    fn wp237_check_reach(src: &str, f: impl FnOnce(&Walk<'_>) + Send) {
+    fn wp237_check_reach(src: &str, f: impl FnOnce(&Walk<'_>)) {
         let files = [("main.cpp", src)];
         let snippet = slip_kiln::snippet::Snippet {
             files: &files,

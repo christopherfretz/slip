@@ -19,7 +19,7 @@ use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, ListId};
 
 /// Runs `f` on the AST of `src` (C++20), which must parse without error.
-fn with_ast<R: Send>(src: &str, f: impl FnOnce(&Ast) -> R + Send) -> R {
+fn with_ast<R>(src: &str, f: impl FnOnce(&Ast) -> R) -> R {
     let files = [("main.cpp", src)];
     let snippet = slip_kiln::snippet::Snippet {
         files: &files,

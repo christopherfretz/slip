@@ -177,7 +177,7 @@ fn inspect_cpp(
     src: &str,
     rules: &RuleTable,
     args: &[&str],
-    inspect: impl FnOnce(&Ast) + Send,
+    inspect: impl FnOnce(&Ast),
 ) -> (Output, Table) {
     inspect_cpp_with(src, rules, &Extra { args, ..Extra::default() }, inspect)
 }
@@ -186,7 +186,7 @@ fn inspect_cpp_with(
     src: &str,
     rules: &RuleTable,
     extra: &Extra<'_>,
-    inspect: impl FnOnce(&Ast) + Send,
+    inspect: impl FnOnce(&Ast),
 ) -> (Output, Table) {
     inspect_std(src, "c++20", rules, extra, inspect)
 }
@@ -196,7 +196,7 @@ fn inspect_std(
     std: &str,
     rules: &RuleTable,
     extra: &Extra<'_>,
-    inspect: impl FnOnce(&Ast) + Send,
+    inspect: impl FnOnce(&Ast),
 ) -> (Output, Table) {
     let files = [("main.cpp", src)];
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std };
@@ -1246,21 +1246,21 @@ const V3_FAIL_CLOSED_BODY: &str = "template <class T, class = void> struct PS { 
 /// Digests the V3 case after `edit` changes its table: the causes of the
 /// substitution units and sentinels.
 fn fail_closed(
-    edit: &(dyn Fn(&mut Ast, &[slip_kiln::kiln::source::FileId]) + Sync),
+    edit: &dyn Fn(&mut Ast, &[slip_kiln::kiln::source::FileId]),
 ) -> Vec<(String, Cause)> {
     fail_closed_case(V3_FAIL_CLOSED_BODY, edit)
 }
 
 fn fail_closed_case(
     body: &str,
-    edit: &(dyn Fn(&mut Ast, &[slip_kiln::kiln::source::FileId]) + Sync),
+    edit: &dyn Fn(&mut Ast, &[slip_kiln::kiln::source::FileId]),
 ) -> Vec<(String, Cause)> {
     substitution_causes(&digest_after_edit(body, edit))
 }
 
 fn digest_after_edit(
     body: &str,
-    edit: &(dyn Fn(&mut Ast, &[slip_kiln::kiln::source::FileId]) + Sync),
+    edit: &dyn Fn(&mut Ast, &[slip_kiln::kiln::source::FileId]),
 ) -> Output {
     let text = source(body, "n", "X");
     let files = [("main.cpp", text.as_str())];

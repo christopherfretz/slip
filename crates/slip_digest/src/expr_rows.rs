@@ -59,7 +59,7 @@ fn rows_of(table: &str) -> Vec<(String, PathBuf)> {
 
 /// Runs `f` on a walk over each side of the pair test in `dir`, as
 /// `tests/common` parses it (`side.h`, `// std:`); errors are allowed.
-fn each_side(dir: &Path, mut f: impl FnMut(&mut Walk<'_>) + Send) {
+fn each_side(dir: &Path, mut f: impl FnMut(&mut Walk<'_>)) {
     let mut all: Vec<(String, String)> = std::fs::read_dir(dir)
         .expect("the test")
         .map(|d| {
@@ -96,7 +96,7 @@ fn each_side(dir: &Path, mut f: impl FnMut(&mut Walk<'_>) + Send) {
 }
 
 /// Runs `f` on a walk over `files`, whose `main.cpp` is the main file.
-fn walk_files(files: &[(&str, &str)], std: &str, f: &mut (impl FnMut(&mut Walk<'_>) + Send)) {
+fn walk_files(files: &[(&str, &str)], std: &str, f: &mut impl FnMut(&mut Walk<'_>)) {
     let snippet = slip_kiln::snippet::Snippet { files, main: "main.cpp", include: &[""], std };
     slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
         let path = |_| Vec::new();
@@ -521,7 +521,7 @@ fn some_node(
     dir: &str,
     kinds: &[ExprKind],
     cold: bool,
-    pred: &(dyn Fn(&[String]) -> bool + Sync),
+    pred: &dyn Fn(&[String]) -> bool,
 ) -> Option<String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/differ").join(dir);
     let mut found = false;
@@ -672,7 +672,7 @@ fn opaque_values_are_numbered() {
 }
 
 /// Parses `src` alone and runs `f` on a walk of it.
-fn with_source(src: &str, std: &str, f: impl FnOnce(&mut Walk<'_>) + Send) {
+fn with_source(src: &str, std: &str, f: impl FnOnce(&mut Walk<'_>)) {
     let files = [("main.cpp", src)];
     let snippet =
         slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std };

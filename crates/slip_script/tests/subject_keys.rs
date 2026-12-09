@@ -69,7 +69,7 @@ fn digested(p: &Parsed<'_>) -> Digested {
 
 /// Parses `src` with the tables and calls `f` with the subject, inside
 /// its `with_keys`, and the snippet's digest.
-fn with<R: Send>(src: &str, f: impl FnOnce(&KilnSubject<'_>, &Digested) -> R + Send) -> R {
+fn with<R>(src: &str, f: impl FnOnce(&KilnSubject<'_>, &Digested) -> R) -> R {
     let files = [("main.cpp", src)];
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[], std: "c++23" };
     parse_with_tables(&snippet, &Extra::default(), |p| {
@@ -488,10 +488,7 @@ fn item4_outside_with_keys_the_answer_is_the_same() {
 // of every entry.
 
 /// As [`with`], over several files.
-fn with_files<R: Send>(
-    files: &[(&str, &str)],
-    f: impl FnOnce(&KilnSubject<'_>, &Digested) -> R + Send,
-) -> R {
+fn with_files<R>(files: &[(&str, &str)], f: impl FnOnce(&KilnSubject<'_>, &Digested) -> R) -> R {
     let snippet = Snippet { files, main: files[0].0, include: &[""], std: "c++23" };
     parse_with_tables(&snippet, &Extra::default(), |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);

@@ -684,7 +684,7 @@ pub(crate) mod tests {
     use crate::{Cause, Input};
 
     /// Runs `f` on a walk over `src` (`main.cpp`, C++26).
-    pub(crate) fn with_walk<R: Send>(src: &str, f: impl FnOnce(&mut Walk<'_>) -> R + Send) -> R {
+    pub(crate) fn with_walk<R>(src: &str, f: impl FnOnce(&mut Walk<'_>) -> R) -> R {
         let files = [("main.cpp", src)];
         let snippet = slip_kiln::snippet::Snippet {
             files: &files,

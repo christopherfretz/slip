@@ -1713,7 +1713,7 @@ mod tests {
     }
 
     /// Parses `src` and hands `f` a walk over it.
-    fn with_walk<R: Send>(src: &str, std: &str, f: impl FnOnce(&mut Walk<'_>) -> R + Send) -> R {
+    fn with_walk<R>(src: &str, std: &str, f: impl FnOnce(&mut Walk<'_>) -> R) -> R {
         let files = [("main.cpp", src)];
         let snippet =
             slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std };
