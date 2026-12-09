@@ -592,3 +592,104 @@ pub fn kg5_alignment_counts(unit: &slip_kiln::Unit<'_>) -> Kg5Counts {
 
     out
 }
+
+/// Where Kiln's record says one token of a stringised argument came from
+/// (WP-365 test diagnostic, not read by the walk).
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StringisedToken {
+    /// The token's bytes at its spelling location.
+    pub spelling: Vec<u8>,
+    /// The macros whose arguments the token was a copy of on its way to the
+    /// stringising invocation, innermost first: one name per `Origin::Arg`
+    /// hop.
+    pub hops: Vec<String>,
+    /// Whether the last hop reached `Origin::File` (the token is written in
+    /// a file there), rather than a body or made token.
+    pub from_file: bool,
+}
+
+/// For every `StringLiteral` of `unit` whose bytes are `text` and whose
+/// origin condition 2 resolves (the production path,
+/// `resolve_stringize_origin`): the name of the macro whose `#` made it and
+/// the tokens of the stringised argument, each with its `Origin::Arg` hops
+/// as Kiln records them (WP-365: a fixture's chain is the one the test
+/// names). A test diagnostic: read from `PpRecord` only, not used by the
+/// walk.
+#[doc(hidden)]
+pub fn stringised_arg_hops(
+    unit: &slip_kiln::Unit<'_>,
+    text: &[u8],
+) -> Vec<(String, Vec<StringisedToken>)> {
+    use slip_kiln::kiln::ast::expr::ExprKind;
+
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let Some(pp) = unit.pp_record() else {
+        return Vec::new();
+    };
+    let interner = Interner::new();
+    let name = |e: ExpIx| pp.def(pp.exp(e).def).def.name().as_str(unit.interner()).to_owned();
+    let mut out = Vec::new();
+    for raw in 1..=ast.exprs.len() {
+        let Ok(raw_u32) = u32::try_from(raw) else {
+            break;
+        };
+        let expr = ExprId::new(raw_u32);
+        let node = ast.exprs.get(expr);
+        if node.kind() != ExprKind::StringLiteral {
+            continue;
+        }
+        let Some(id) = StringLitId::try_new(node.a()) else {
+            continue;
+        };
+        if ast.strings.get(id).1 != text {
+            continue;
+        }
+        let Some((made_loc, e)) = resolve_stringize_origin(sm, pp, node.loc()) else {
+            continue;
+        };
+        let Some(arg) = pp.made(sm, made_loc).and_then(|m| m.arg) else {
+            continue;
+        };
+        let Some(arg) = pp.args(e).nth(arg as usize) else {
+            continue;
+        };
+        let mut toks = Vec::with_capacity(arg.toks.len());
+        for &t in arg.toks {
+            let sp = sm.spelling_loc(t);
+            let spelling =
+                match (sm.offset_of(sp), token_end(sm, &interner, sp, LexOptions::default())) {
+                    (Some((file, lo)), Some(end)) => match sm.offset_of(end) {
+                        Some((f, hi)) if f == file && lo < hi => sm
+                            .text(file)
+                            .as_bytes()
+                            .get(lo as usize..hi as usize)
+                            .unwrap_or(&[])
+                            .to_vec(),
+                        _ => Vec::new(),
+                    },
+                    _ => Vec::new(),
+                };
+            let mut hops = Vec::new();
+            let mut cur = t;
+            let mut from_file = false;
+            for _ in 0..=MAX_ARG_HOPS {
+                match pp.origin(sm, cur) {
+                    Origin::Arg { exp, from, .. } if from != cur => {
+                        hops.push(name(exp));
+                        cur = from;
+                    }
+                    Origin::File(_) => {
+                        from_file = true;
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+            toks.push(StringisedToken { spelling, hops, from_file });
+        }
+        out.push((name(e), toks));
+    }
+    out
+}
