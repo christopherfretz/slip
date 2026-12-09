@@ -25,10 +25,6 @@
 
 use super::*;
 
-use slip_kiln::kiln::ast::expr::ExprKind;
-use slip_kiln::kiln::ast::{ExprId, StringLitId};
-use slip_kiln::kiln::pp::{ExpIx, MadeKind, Origin as PpOrigin};
-
 /// Google Test's assertion macros as LLVM 19.1.7 vendors them (verbatim).
 const GTEST_LLVM19: &str = include_str!("gtest_llvm19.h");
 
@@ -155,59 +151,22 @@ fn assert_mismatch_changed_on(tag: &str, run: &V1Run, main: &str, unit: &str) {
 /// macros Kiln's record says the argument token spelled `tok` went through:
 /// the macro whose `#` made the literal, then each argument hop from that
 /// invocation's argument back to the file, innermost first. Read from
-/// Kiln's `PpRecord` only (`Origin::Made`, `Origin::Arg`); nothing derived.
+/// Kiln's `PpRecord` by `slip_digest`'s diagnostic, which finds the `#`
+/// through condition 2's own path; nothing is derived here.
 fn stringised_from(o: &Observer, text: &str, tok: &str) -> Vec<String> {
-    Fx::parse_pre(o, |unit, _| {
-        let ast = unit.ast();
-        let sm = unit.sm();
-        let pp = unit.pp_record().expect("pp record");
-        let name = |e: ExpIx| pp.def(pp.exp(e).def).def.name().as_str(unit.interner()).to_owned();
-        let mut found = Vec::new();
-        for raw in 1..=ast.exprs.len() {
-            let expr = ExprId::new(u32::try_from(raw).unwrap());
-            let node = ast.exprs.get(expr);
-            if node.kind() != ExprKind::StringLiteral {
-                continue;
-            }
-            let Some(id) = StringLitId::try_new(node.a()) else { continue };
-            if ast.strings.get(id).1 != text.as_bytes() {
-                continue;
-            }
-            let mut loc = node.loc();
-            let e = loop {
-                match pp.origin(sm, loc) {
-                    PpOrigin::Arg { from, .. } => loc = from,
-                    PpOrigin::Made { exp: Some(e), kind: MadeKind::Stringize, .. } => break e,
-                    other => panic!("`{text}` is not a stringised literal: {other:?}"),
-                }
-            };
-            let arg = pp.made(sm, loc).and_then(|m| m.arg).expect("made arg");
-            let toks = pp.args(e).nth(arg as usize).expect("arg").toks;
-            for &t in toks {
-                let sp = sm.spelling_loc(t);
-                let Some((file, lo)) = sm.offset_of(sp) else { continue };
-                if !sm.text(file).as_bytes()[lo as usize..].starts_with(tok.as_bytes()) {
-                    continue;
-                }
-                let mut chain = vec![name(e)];
-                let mut cur = t;
-                loop {
-                    match pp.origin(sm, cur) {
-                        PpOrigin::Arg { exp, from, .. } => {
-                            chain.push(name(exp));
-                            cur = from;
-                        }
-                        PpOrigin::File(_) => break,
-                        other => panic!("`{tok}` in `{text}`: {other:?}"),
-                    }
-                }
-                found.push(chain);
-                break;
-            }
-        }
-        assert_eq!(found.len(), 1, "one literal `{text}` holding `{tok}`: {found:?}");
-        found.pop().unwrap()
-    })
+    let found = Fx::parse_pre(o, |unit, _| {
+        slip_digest::relax_str::stringised_arg_hops(unit, text.as_bytes())
+    });
+    assert_eq!(found.len(), 1, "one stringised literal `{text}`: {found:?}");
+    let (hash_macro, toks) = &found[0];
+    let t = toks
+        .iter()
+        .find(|t| t.spelling == tok.as_bytes())
+        .unwrap_or_else(|| panic!("no token `{tok}` in `{text}`: {toks:?}"));
+    assert!(t.from_file, "`{tok}` in `{text}` is written in a file: {t:?}");
+    let mut chain = vec![hash_macro.clone()];
+    chain.extend(t.hops.iter().cloned());
+    chain
 }
 
 // ---------------------------------------------------------------------------
@@ -546,4 +505,33 @@ void check() { CHECK_TAIL(0 + legacy::v); }
         ["STR_", "STR", "CHECK_TAIL"]
     );
     assert_verified_one_note("pasted-interior", &run, "a.cpp");
+}
+
+/// The known limit beside `vr_gstr_invocation_nested_in_arg`: a name that
+/// is the whole expansion of a nested invocation, `ASSERT(F(legacy::f)())`
+/// with `#define F(x) x`. Kiln's file range for the name's tokens is then
+/// the invocation `F(legacy::f)`, not the argument bytes, so the pre-image
+/// claim (an exact written range, `spec/verify.md` §4.4) does not hold and
+/// the stringised literal stays strict: `changed`, never `verified`. It
+/// waits for Kiln to answer a span's written range and place (macro-site
+/// design request KM-2).
+#[test]
+fn vr_gstr_whole_expansion_name_in_nested_arg_strict() {
+    let src = "\
+namespace legacy { int f(); }
+void fail(const char *);
+#define F(x) x
+#define ASSERT(e) ((e) ? (void)0 : fail(#e))
+void check() { ASSERT(F(legacy::f)()); }
+";
+    let run = run_v1(
+        "whole-expansion-nested",
+        &[("a.cpp", src)],
+        &[("a.cpp", &[])],
+        &[
+            ("a.cpp", "legacy", 0, "acme", None),
+            ("a.cpp", "legacy::f", 0, "acme::f", Some("legacy::f()")),
+        ],
+    );
+    assert_mismatch_changed_on("whole-expansion", &run, "a.cpp", "check");
 }
