@@ -204,10 +204,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         mut claims,
         notes,
         rooted_via,
+        fallen_unseen,
     ) = loop {
         let (
             classifier,
-            RowsOut { rows, dtor_conflicts, kept_rooted, foreign_targets, .. },
+            RowsOut { rows, dtor_conflicts, kept_rooted, foreign_targets, fallen_unseen, .. },
             image,
             udir_counters,
         ) = udir::classify(
@@ -437,6 +438,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             claims,
             notes,
             kept_rooted.into_iter().flat_map(|(_, via)| via).collect::<HashSet<DeclId>>(),
+            fallen_unseen.into_iter().collect::<HashMap<DeclId, Vec<Vec<u8>>>>(),
         );
     };
     for (file, lo, hi, note) in notes {
@@ -642,7 +644,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         }
     }
     let image = (&after_image, &withheld, &demoted, &dir_sites);
-    write_directive_edits(image, &rooted_via, builder, files, &mut counters)?;
+    write_directive_edits(image, (&rooted_via, &fallen_unseen), builder, files, &mut counters)?;
     for (name, n) in udir_counters {
         *counters.entry(name.to_owned()).or_default() += n;
     }
@@ -668,7 +670,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
 /// that contest adds the directive to the fallback set rather than pinning. So
 /// does the insertion of a pair a kept directive's target written from the global
 /// namespace was found through (`rooted_via`): this observer keeps that pair only
-/// because it writes the target so.
+/// because it writes the target so. A pair withheld for the fallback set whose
+/// nominee has no stayers' opening in this unit's image (`fallen_unseen`) is
+/// refused ([`write_kept_pairs`]).
 fn write_directive_edits(
     (after_image, withheld, demoted, sites): (
         &udir::AfterImage,
@@ -676,7 +680,7 @@ fn write_directive_edits(
         &udir::AfterImage,
         &udir::DirectiveSites,
     ),
-    rooted_via: &HashSet<DeclId>,
+    (rooted_via, fallen_unseen): (&HashSet<DeclId>, &HashMap<DeclId, Vec<Vec<u8>>>),
     builder: &mut MigrateClaimBuilder,
     files: &dyn Fn(FileId) -> Option<FileRef>,
     counters: &mut BTreeMap<String, u64>,
@@ -753,17 +757,27 @@ fn write_directive_edits(
             }
         }
     }
-    write_kept_pairs(withheld, demoted, sites, builder, files, counters)
+    write_kept_pairs((withheld, demoted, sites), fallen_unseen, builder, files, counters)
 }
 
 /// WP-351/361: a `keep` at the insertion site of each pair this unit withholds
 /// (unpaired, or its directive in the plan's fallback set) or the walks demote,
 /// so another includer's pair there is contested. A demoted pair's `keep` also
 /// carries the fallback note naming its directive.
+///
+/// WP-361: a pair withheld for the fallback set whose directive's nominee has no
+/// stayers' opening in this unit's image (`fallen_unseen`) is also refused at the
+/// directive's `;` (`directive_visibility_unknown`), pinning the pair's subjects:
+/// kept as written and unpaired, the directive would name a namespace this
+/// unit's image no longer declares on the stayers' side. The pins keep the
+/// subjects, and so a stayers' opening, in place. A pair with no subjects has no
+/// pin to offer and is only kept (verify reports what the image then lacks).
+/// Nor is one refused whose nominee holds another refused pair's nominee
+/// (`legacy` over `legacy::sys`): a stayers' opening of the inner namespace is
+/// one of the outer, so the inner pair's pins answer both.
 fn write_kept_pairs(
-    withheld: &udir::AfterImage,
-    demoted: &udir::AfterImage,
-    sites: &udir::DirectiveSites,
+    (withheld, demoted, sites): (&udir::AfterImage, &udir::AfterImage, &udir::DirectiveSites),
+    fallen_unseen: &HashMap<DeclId, Vec<Vec<u8>>>,
     builder: &mut MigrateClaimBuilder,
     files: &dyn Fn(FileId) -> Option<FileRef>,
     counters: &mut BTreeMap<String, u64>,
@@ -774,8 +788,40 @@ fn write_kept_pairs(
         .chain(demoted.iter().map(|(d, a)| (d, a, true)))
         .collect();
     kept.sort_unstable_by_key(|(d, _, _)| **d);
+    let refusable: Vec<&Vec<Vec<u8>>> = withheld
+        .iter()
+        .filter(|(_, a)| matches!(&a.edit, udir::UdirEdit::Pair { subjects, .. } if !subjects.is_empty()))
+        .filter_map(|(d, _)| fallen_unseen.get(d))
+        .collect();
+    let refused = |d: &DeclId| {
+        fallen_unseen.get(d).is_some_and(|path| {
+            !refusable.iter().any(|other| other.len() > path.len() && other.starts_with(path))
+        })
+    };
     for (d, applied, demoted) in kept {
-        let udir::UdirEdit::Pair { file, at, semi_lo, .. } = &applied.edit else { continue };
+        let udir::UdirEdit::Pair { file, at, semi_lo, subjects, .. } = &applied.edit else {
+            continue;
+        };
+        if !demoted && refused(d) && !subjects.is_empty() {
+            for (k, name) in subjects {
+                builder.ensure_subject(*k, name.clone());
+            }
+            let pins: Vec<_> = subjects.iter().map(|(k, _)| *k).collect();
+            let reason = Reason::DirectiveVisibilityUnknown;
+            builder.push_refuse(
+                *file,
+                *semi_lo,
+                *at,
+                reason,
+                pins.clone(),
+                pins,
+                tiers::T0,
+                None,
+                files,
+            )?;
+            *counters.entry("m4.rq.udir.fallback_refused".to_owned()).or_default() += 1;
+            *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
+        }
         let (side, rank) = udir::PAIR_ORDER;
         let claim = InsertClaim {
             file: 0,

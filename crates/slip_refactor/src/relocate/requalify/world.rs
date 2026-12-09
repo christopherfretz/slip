@@ -308,6 +308,19 @@ impl<'u> World<'u> {
         self.roots.get(&d).map(|&p| if p == Planned::Renamed { Side::M } else { Side::S })
     }
 
+    /// [`Self::opening_sides`] for a root opening `d` (WP-361): π of the opening,
+    /// and, when the plan renames it with wraps, every side a segment of it takes
+    /// (a wrapped run reopens the root on `S`). `None` if `d` is no root opening.
+    pub(super) fn root_opening_sides(&self, d: DeclId) -> Option<(bool, bool)> {
+        let side = self.root_side(d)?;
+        let own = (side == Side::S, side == Side::M);
+        Some(self.wrapped.get(&d).map_or(own, |segs| {
+            segs.segments
+                .iter()
+                .fold(own, |(s, m), seg| (s || seg.side == Side::S, m || seg.side == Side::M))
+        }))
+    }
+
     pub(super) fn has_wrapped_openings(&self) -> bool {
         !self.wrapped.is_empty()
     }

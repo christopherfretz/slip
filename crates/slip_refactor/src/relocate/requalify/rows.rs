@@ -310,6 +310,11 @@ pub(in crate::relocate) struct RowsOut {
     /// there contests another observer's edit of the same text (an includer of
     /// the same header for which it nominates the rule's namespace).
     pub(in crate::relocate) foreign_targets: Vec<(WrittenRefId, Site)>,
+    /// WP-361: directives of the plan's fallback set whose nominee (Kiln's
+    /// terminal row of the target: a namespace under the root, or the root) the
+    /// image declares on no stayers' opening in this unit
+    /// ([`Classifier::fallen_without_stayers`]), each with its nominee's path.
+    pub(in crate::relocate) fallen_unseen: Vec<(DeclId, Vec<Vec<u8>>)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -651,6 +656,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             };
             out.push(row);
         }
+        let fallen_unseen = self.fallen_without_stayers(&mut cx);
         Ok(RowsOut {
             rows: out,
             dtor_conflicts,
@@ -659,7 +665,38 @@ impl<'u, 'c> Classifier<'u, 'c> {
             demote: cx.demote.into_iter().collect(),
             kept_rooted: cx.kept_rooted.into_iter().collect(),
             foreign_targets: cx.foreign_targets,
+            fallen_unseen,
         })
+    }
+
+    /// WP-361: the directives of the plan's fallback set (`fallback`) whose
+    /// nominee (Kiln's terminal row of the target, as [`Self::rooted_view`] reads
+    /// it) is the root or a namespace under it that the image declares on no
+    /// stayers' opening in this unit ([`Self::presence`], the openings'
+    /// placement). Kept as written there, such a directive would name a namespace
+    /// the unit's image no longer declares on the stayers' side, which the pair
+    /// the fallback withholds was the only image directive to answer.
+    fn fallen_without_stayers(
+        &self,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) -> Vec<(DeclId, Vec<Vec<u8>>)> {
+        let ast = self.ast;
+        let mut out: Vec<(DeclId, Vec<Vec<u8>>)> = self
+            .fallback
+            .iter()
+            .filter_map(|&d| {
+                let r = ast.written_refs.get(*self.targets.get(&d)?);
+                let n = ast.first(r.found.or(r.entity)?);
+                if ast.decls.get(n).kind() != DeclKind::Namespace {
+                    return None;
+                }
+                let path = cx.ns_cache.path_with_anon(ast, n);
+                (path.starts_with(&self.rule.from) && !self.presence(&path, cx).0)
+                    .then_some((d, path))
+            })
+            .collect();
+        out.sort_unstable();
+        out
     }
 
     /// Check the companion's actual lookup route (Kiln §18.4). A lexical
@@ -1284,11 +1321,18 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     continue;
                 }
                 let p = cx.ns_cache.path_with_anon(ast, d);
-                if p.len() <= self.rule.from.len() || !p.starts_with(&self.rule.from) {
+                // The root too: a directive of the fallback set may nominate it
+                // ([`Self::fallen_without_stayers`]).
+                if !p.starts_with(&self.rule.from) {
                     continue;
                 }
-                // WP-300: an opening a wrap splits is declared on both sides.
-                let (s, m) = cx.world.opening_sides(d);
+                // WP-300: an opening a wrap splits is declared on both sides. A root
+                // opening's own wraps reopen it on `S` (WP-361).
+                let (s, m) = if p.len() == self.rule.from.len() {
+                    cx.world.root_opening_sides(d).unwrap_or_else(|| cx.world.opening_sides(d))
+                } else {
+                    cx.world.opening_sides(d)
+                };
                 let e = map.entry(p).or_default();
                 e.0 |= s;
                 e.1 |= m;

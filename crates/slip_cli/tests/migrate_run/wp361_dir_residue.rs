@@ -1136,3 +1136,61 @@ fn wp361_shared_use_under_a_demoted_pair() {
     assert!(patch.contains(MOVES), "{patch}");
     assert!(patch.contains("+namespace acme {\n int m0() {"), "{patch}");
 }
+
+/// Review 3's ruling B, bounded: the fixture of
+/// `wp351_contested_header_target_pins_the_pair_subjects` with twelve more movers
+/// in `legacy::sys`. Two rounds grow the fallback set (no pins, not counted
+/// toward the round limit), `b.cpp`'s refusal at the fallen `using namespace
+/// sys;`, whose nominee its image no longer declares on the stayers' side, pins
+/// only that pair's subject `moving_sys` in the third, and nothing grows or pins
+/// after it: the fourth completes, within the test's limit of 4 rounds plus the
+/// 2 directives of the set, and the other movers move.
+#[test]
+fn wp361_fallback_refusal_with_many_movers_is_bounded() {
+    let mut own = String::from(
+        "#pragma once\nnamespace legacy {\nint owned_fn();\nnamespace sys {\nint moving_sys();\n",
+    );
+    let mut defs = String::from("#include \"own.h\"\nnamespace legacy { namespace sys {\n");
+    for i in 0..12 {
+        writeln!(own, "int m{i}();").unwrap();
+        writeln!(defs, "int m{i}() {{ return {i}; }}").unwrap();
+    }
+    own.push_str("}\n}\n");
+    defs.push_str("} }\n");
+    let files = [
+        ("dep/keep.h", DEP),
+        ("own.h", own.as_str()),
+        ("uses.h", "#pragma once\nusing namespace legacy;\nusing namespace sys;\n"),
+        (
+            "a.cpp",
+            "#include \"dep/keep.h\"\n#include \"own.h\"\n#include \"uses.h\"\n\
+             namespace legacy { int owned_fn() { return 1; } namespace sys { int moving_sys() { return 2; } } }\n\
+             int user() { return owned_fn() + stays_sys() + moving_sys(); }\n",
+        ),
+        (
+            "b.cpp",
+            "#include \"own.h\"\n#include \"uses.h\"\nint user2() { return moving_sys(); }\n",
+        ),
+        ("c.cpp", defs.as_str()),
+    ];
+    let (patch, _, summary) =
+        wp343_run_edited("bounded", &files, &["a.cpp", "b.cpp", "c.cpp"], false);
+    let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else { panic!("{summary:?}") };
+    let per_round =
+        |key: &str| -> Vec<u64> { rounds.iter().map(|r| get_u64(r, key).unwrap_or(0)).collect() };
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(per_round("fallback_added"), [1, 1, 0, 0], "{summary:?}");
+    assert_eq!(per_round("pins_added"), [0, 0, 1, 0], "{summary:?}");
+    assert_eq!(round_sites(&summary, 3, "directive_visibility_unknown"), 1, "{summary:?}");
+    assert_eq!(pin_none_sites(&summary), 0, "{summary:?}");
+    let limit = get_u64(&summary, "max_rounds").unwrap();
+    assert!(rounds.len() as u64 <= limit + fallback_total(&summary, rounds.len()), "{summary:?}");
+    assert!(patch.contains("\n+ int moving_sys() { return 2; }\n"), "{patch}");
+    let c_moves =
+        "\n-namespace legacy { namespace sys {\n+namespace acme { namespace sys {\n int m0()";
+    assert!(patch.contains(c_moves), "{patch}");
+    let own_split = "\n+}} namespace legacy { namespace sys {\n int moving_sys();\n\
+        +}} namespace acme { namespace sys {\n int m0();\n";
+    assert!(patch.contains(own_split), "{patch}");
+}
