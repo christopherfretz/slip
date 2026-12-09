@@ -150,8 +150,14 @@ pub(crate) fn feeds(w: &Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
             by_entity.entry(e).or_default().push(u.key);
         }
     }
+    // A template's pattern (a function template's function, where a
+    // non-dependent call in its body is placed) has its units under the
+    // template.
     let units_of = |h: DeclId| -> Option<&Vec<Digest>> {
-        std::iter::once(h).chain(ast.redecls_of(h)).find_map(|d| by_entity.get(&d))
+        let decls = |d: DeclId| std::iter::once(d).chain(ast.redecls_of(d));
+        decls(h)
+            .chain(ast.described_template(h).into_iter().flat_map(decls))
+            .find_map(|d| by_entity.get(&d))
     };
     let mut out = Vec::with_capacity(attempts.len());
     for (u, id) in attempts {

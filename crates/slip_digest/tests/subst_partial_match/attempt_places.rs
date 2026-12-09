@@ -232,3 +232,59 @@ int sum(const Box &b) { int n = 0; for (int x : b) n += x; return n; }
     let Ok(h) = &f.holders else { panic!("the places prove nothing: {f:?}") };
     assert_eq!(h, &[key_named(&o, "legacy::sum(const legacy::Box &)")], "{f:?}");
 }
+
+/// The JSON `fromJSON(const Value &, std::map<std::string, T> &, Path)`
+/// shape: the range-for is in a function template and its range is not
+/// dependent, so Kiln places the attempt at the pattern's row. The
+/// pattern's units are its template's, which write what the loop's `!=`
+/// selected: another selected `!=` gives the template another digest.
+#[test]
+fn range_for_in_a_function_template_is_held_by_the_template() {
+    let src = "
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+namespace legacy {
+struct Val {
+  template <class T, class = enable_if_t<sizeof(T) == 1>> Val(const T &) {}
+};
+bool operator!=(const Val &, const Val &);
+template <class K> struct It {
+  int i;
+  It &operator++() { ++i; return *this; }
+  int operator*() const { return i; }
+  bool operator!=(const It &o) const { return i != o.i; }
+  NE
+};
+struct Box {
+  It<Val> begin() const { return {0}; }
+  It<Val> end() const { return {3}; }
+};
+template <class T> int sum(const Box &b, T) { int n = 0; for (int x : b) n += x; return n; }
+}";
+    let name = "template <class> int legacy::sum(const legacy::Box &, type-parameter-0-0)";
+    let (o, _) = digest_cpp(&src.replace("NE", ""), &RuleTable::empty(), &[]);
+    let key = key_named(
+        &o,
+        "bindings in deduction of template <class, class> \
+         legacy::Val::Val(const type-parameter-0-0 &)<legacy::It<legacy::Val>>",
+    );
+    let [f] = &o.attempts.iter().filter(|f| f.key == key).collect::<Vec<_>>()[..] else {
+        panic!("no one feed of the deduction: {:?}", o.attempts)
+    };
+    let sum = key_named(&o, name);
+    assert_eq!(f.holders, Ok(vec![sum]), "{f:?}");
+    // A better `!=` (no conversion of `this`) is selected instead.
+    let (p, _) = digest_cpp(
+        &src.replace("NE", "bool operator!=(const It &o) { return i != o.i; }"),
+        &RuleTable::empty(),
+        &[],
+    );
+    let unit = |o: &Output| {
+        let d = o.digests.groups.iter().flat_map(|g| g.units.iter().flatten());
+        d.filter(|u| u.key == sum).map(|u| u.digest).collect::<Vec<_>>()
+    };
+    assert_eq!(key_named(&p, name), sum);
+    assert!(!unit(&o).is_empty());
+    assert_ne!(unit(&o), unit(&p));
+}

@@ -2355,7 +2355,8 @@ name, an operator, a converting constructor's or conversion function's
 token-less row, a range-for's implicit call) and names the function it
 selected, and its holder
 (the row's enclosing declaration, a specialisation's row's
-specialisation) has a unit the walk wrote. Then every unit of every
+specialisation; a template's pattern is held by the template) has a
+unit the walk wrote. Then every unit of every
 holder (its own, its operand unit, its resolved and `default_argument`
 units) must be the same in both images: equal and determinate, or a
 pair step 2r accepted, or among no group compared (§4.1). Those units
