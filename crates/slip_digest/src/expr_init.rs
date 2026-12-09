@@ -800,7 +800,11 @@ mod tests {
 
     /// Parses `src` (a `main.cpp` with the given extra files) and runs `f`
     /// on a walk over it.
-    fn with_walk<T: Send>(files: &[(&str, &str)], std: &str, f: impl FnOnce(&mut Walk<'_>) -> T + Send) -> T {
+    fn with_walk<T: Send>(
+        files: &[(&str, &str)],
+        std: &str,
+        f: impl FnOnce(&mut Walk<'_>) -> T + Send,
+    ) -> T {
         let snippet = slip_kiln::snippet::Snippet { files, main: "main.cpp", include: &[""], std };
         slip_kiln::snippet::parse_with_tables(
             &snippet,

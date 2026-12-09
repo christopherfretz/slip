@@ -524,7 +524,11 @@ mod tests {
     use crate::tables::stmt_kind;
     use crate::walk::{DEPTH_LIMIT, NODE_LIMIT, STACK_LOW, STACK_SIZE, Walk};
 
-    fn parse<R: Send>(src: &str, std: &str, f: impl FnOnce(&slip_kiln::snippet::Parsed<'_>) -> R + Send) -> R {
+    fn parse<R: Send>(
+        src: &str,
+        std: &str,
+        f: impl FnOnce(&slip_kiln::snippet::Parsed<'_>) -> R + Send,
+    ) -> R {
         let files = [("main.cpp", src)];
         let snippet =
             slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std };

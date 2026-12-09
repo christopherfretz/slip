@@ -136,7 +136,12 @@ fn image(src: &str, rules: &RuleTable, traces: bool) -> Image {
     inspect(src, rules, traces, None)
 }
 
-fn inspect(src: &str, rules: &RuleTable, traces: bool, edit: Option<&(dyn Fn(&mut Ast) + Sync)>) -> Image {
+fn inspect(
+    src: &str,
+    rules: &RuleTable,
+    traces: bool,
+    edit: Option<&(dyn Fn(&mut Ast) + Sync)>,
+) -> Image {
     let files = [("main.cpp", src)];
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
     parse_with_tables(&snippet, &Extra::default(), |p| {

@@ -516,7 +516,11 @@ fn with_walk<R: Send>(src: &str, f: impl FnOnce(&mut crate::walk::Walk<'_>) -> R
 }
 
 /// [`with_walk`] in the language mode `std`.
-fn with_walk_std<R: Send>(src: &str, std: &str, f: impl FnOnce(&mut crate::walk::Walk<'_>) -> R + Send) -> R {
+fn with_walk_std<R: Send>(
+    src: &str,
+    std: &str,
+    f: impl FnOnce(&mut crate::walk::Walk<'_>) -> R + Send,
+) -> R {
     let files = [("main.cpp", src)];
     let snippet =
         slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std };

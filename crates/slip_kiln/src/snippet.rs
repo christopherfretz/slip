@@ -369,11 +369,8 @@ fn parse_on<R: Send>(
     let keys = !extra.subst_keys_off;
     on_front_end_thread(&lang, || {
         front_end(snippet, &checked, &lang, tables, keys, |done, record| {
-            let paths: HashMap<FileId, &str> = done
-                .loaded
-                .iter()
-                .map(|&(file, index)| (file, snippet.files[index].0))
-                .collect();
+            let paths: HashMap<FileId, &str> =
+                done.loaded.iter().map(|&(file, index)| (file, snippet.files[index].0)).collect();
             let parsed = Parsed {
                 sm: done.sm,
                 ast: &done.ast,

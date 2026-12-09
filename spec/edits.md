@@ -1823,6 +1823,18 @@ contains the whole bound token); if a root replace edit covers its bound
 token and a copy carries the insertion, it is emitted only in the copy
 and does not remain at the old offset.
 
+**Line breaks in directives** (WP-369). An edit whose expansion holds a
+line break (`\n` or `\r`), whichever piece writes it (spelled, literal,
+dependent or a copy's text; an identifier piece holds none, §2.2), and
+whose range meets a preprocessing directive of its file under any of the
+readings above (from the directive's first token to its line ending, a
+spliced continuation included), or a stretch where apply follows more
+readings at once than it lexes, refuses the set as `Invalid`. The line
+break would end the directive there and change the file's directive
+structure: a tier-2 edit (§2.2) is inside a `#define`'s replacement
+list, where Kiln's range holds no line break but a splice's, and its
+replacement must not add one.
+
 *Order.* At one offset, insertions are written in `(side, rank)` order:
 `after` before `before`, then ascending `rank`. A copy writes the
 insertions it carries in the same `(at, side, rank)` order as the root.

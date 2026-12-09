@@ -925,6 +925,9 @@ pub(crate) struct Work<'a, 'b> {
     carrying_copies: Vec<Vec<usize>>,
     /// Maximum permitted post-image size in bytes (defaults to [`POST_MAX`]).
     post_max: u64,
+    /// For each file an edit writing a line break into was scanned for
+    /// ([`Work::check_line_breaks`]): its scans, one per reading.
+    line_scans: BTreeMap<usize, Vec<Lexed>>,
 }
 
 /// Result of [`Work::post_image`]: post-image bytes, spelled landings, and
@@ -958,6 +961,7 @@ impl<'a, 'b> Work<'a, 'b> {
             checked_files: vec![false; lay.set.files.len()],
             carrying_copies,
             post_max,
+            line_scans: BTreeMap::new(),
         }
     }
 
@@ -1006,6 +1010,9 @@ impl<'a, 'b> Work<'a, 'b> {
         needed.sort_unstable_by_key(|&e| self.position[e]);
         for &e in &needed {
             let x = self.expand(e, &bytes, path)?;
+            if e < lay.edits() && x.bytes.iter().any(|&b| b == b'\n' || b == b'\r') {
+                self.check_line_breaks(e, &bytes)?;
+            }
             if lay.inserts() == 0 {
                 debug_assert_eq!(
                     x.bytes.len() as u64,
@@ -1036,6 +1043,36 @@ impl<'a, 'b> Work<'a, 'b> {
             "compose emitted OVLY v2 spans that do not match pre/post bytes"
         );
         Ok((post.bytes, post.spells, spans))
+    }
+
+    /// `spec/edits.md` §7.1 (WP-369): an edit whose expansion holds a line
+    /// break (whatever piece writes it: spelled, literal, identifier,
+    /// dependent or copy) must not lie in a preprocessing directive of its
+    /// file under any reading ([`scan`]), nor where apply follows too many
+    /// readings at once. The line break would end the directive there (a
+    /// `#define`'s replacement list: a tier-2 edit) and change the
+    /// directive structure of the file, which no edit may.
+    fn check_line_breaks(
+        &mut self,
+        e: usize,
+        bytes: &BTreeMap<usize, Vec<u8>>,
+    ) -> Result<(), ApplyError> {
+        let edit = self.lay.edit(e);
+        let file = edit.file as usize;
+        let scans = self.line_scans.entry(file).or_insert_with(|| {
+            let text = &bytes[&file];
+            Reading::of(text).iter().map(|&rd| scan(text, rd, &[], true)).collect()
+        });
+        let (lo, hi) = (edit.lo, edit.hi);
+        let in_directive = |l: &Lexed| l.directives.meeting(lo, hi).any(|d| d.0 < hi && lo < d.1);
+        if scans.iter().any(|l| in_directive(l) || blind_meets(&l.blind, lo, hi)) {
+            return Err(ApplyError::Invalid(format!(
+                "{}: edit {e} writes a line break into a preprocessing directive, which would \
+                 end it (spec/edits.md §7.1)",
+                String::from_utf8_lossy(&self.lay.set.files[file].path)
+            )));
+        }
+        Ok(())
     }
 
     /// The expansion of node `e` (replace or insert): its pieces in order.

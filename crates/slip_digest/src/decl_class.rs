@@ -1087,7 +1087,11 @@ mod tests {
     }
 
     /// Runs `f` on a walk over one side of the pair test in `dir`.
-    fn with_side<R: Send>(dir: &std::path::Path, side_b: bool, f: impl FnOnce(&mut Walk<'_>) -> R + Send) -> R {
+    fn with_side<R: Send>(
+        dir: &std::path::Path,
+        side_b: bool,
+        f: impl FnOnce(&mut Walk<'_>) -> R + Send,
+    ) -> R {
         let main = std::fs::read_to_string(dir.join("t.cpp")).expect("t.cpp");
         let std = main
             .lines()

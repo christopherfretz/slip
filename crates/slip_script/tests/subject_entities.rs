@@ -30,7 +30,10 @@ use slip_script::wire::{self, Errc};
 
 /// Parses `files` (the first is the main file) and calls `f` with the
 /// subject over it. A file whose path starts with `own/` is owned.
-fn with<R: Send>(files: &[(&str, &str)], f: impl FnOnce(&Parsed<'_>, &KilnSubject<'_>) -> R + Send) -> R {
+fn with<R: Send>(
+    files: &[(&str, &str)],
+    f: impl FnOnce(&Parsed<'_>, &KilnSubject<'_>) -> R + Send,
+) -> R {
     let snippet = Snippet { files, main: files[0].0, include: &["lib"], std: "c++23" };
     parse_with_tables(&snippet, &Extra::default(), |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);

@@ -23,7 +23,10 @@ use slip_script::wire::{self, Errc};
 
 /// Parses `files` (the first is the main file) with the tables and calls
 /// `f` with the subject over it. The snippet must parse without error.
-fn with<R: Send>(files: &[(&str, &str)], f: impl FnOnce(&Parsed<'_>, &KilnSubject<'_>) -> R + Send) -> R {
+fn with<R: Send>(
+    files: &[(&str, &str)],
+    f: impl FnOnce(&Parsed<'_>, &KilnSubject<'_>) -> R + Send,
+) -> R {
     with_args(files, &[], f)
 }
 

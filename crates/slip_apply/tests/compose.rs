@@ -608,3 +608,60 @@ fn wp188_ovly2_spans_are_piece_ranges_not_minimised_diff() {
     );
     assert_eq!(b.overlay.spellings, vec![Obligation { file: 0, lo: 4, hi: 15, key: key_id(0x21) }]);
 }
+
+// §7.1 (WP-369): an edit that writes a line break into a preprocessing
+// directive (here a `#define`'s replacement list, where a tier-2 edit
+// lands) is refused, whatever piece writes it: spelled, literal,
+// identifier, copy. The line break would end the directive and change the
+// directive structure of the file. Without the line break, or outside the
+// directive, the same edit is written.
+#[test]
+fn s7_1_line_break_in_a_define_is_refused() {
+    let pre: &[u8] = b"#define F(x) old::f(x)\nint v = F(1);\n";
+    let body = (13, 19);
+    assert_eq!(&pre[body.0..body.1], b"old::f");
+    let ident = |t: &[u8]| Piece::Identifier { text: t.to_vec(), key: None };
+    let refused = |piece: Piece| {
+        let (s, id, mem) = set(&[("/t/a.h", pre)], vec![edit(0, 13, 19, vec![piece])]);
+        match build(&s, id, &mem) {
+            Err(ApplyError::Invalid(m)) => m,
+            other => panic!("expected Invalid, got {other:?}"),
+        }
+    };
+    for piece in [
+        spell(1, b"new::f\n"),
+        spell(1, b"new::f\r\n"),
+        lit(b"new::\nf"),
+        lit(b"new::f\r"),
+        copy(0, 23, 37),
+    ] {
+        let m = refused(piece.clone());
+        assert!(
+            m.contains("line break into a preprocessing directive"),
+            "{piece:?} refused for the line break: {m}"
+        );
+    }
+    // An identifier piece holding a line break is no valid set at all
+    // (`spec/edits.md` §2.2: its text is one plain identifier).
+    let mut s = set(&[("/t/a.h", pre)], vec![edit(0, 13, 19, vec![ident(b"g")])]).0;
+    s.edits[0].pieces = vec![ident(b"g\n")];
+    let m = s.validate().expect_err("an identifier piece with a line break is invalid");
+    assert!(m.to_string().contains("not one plain identifier"), "{m}");
+    // Without a line break: written.
+    let b = built(&[("/t/a.h", pre)], vec![edit(0, 13, 19, vec![spell(1, b"new::f")])]);
+    assert_eq!(b.blobs[0].1, b"#define F(x) new::f(x)\nint v = F(1);\n");
+    // A line break outside the directive: written.
+    let b = built(&[("/t/a.h", pre)], vec![edit(0, 27, 28, vec![lit(b"w\n")])]);
+    assert_eq!(b.blobs[0].1, b"#define F(x) old::f(x)\nint w\n = F(1);\n");
+    // A spliced directive line: its continuation is in the directive too.
+    let spliced: &[u8] = b"#define G(x) \\\n  old::g(x)\nint u = G(1);\n";
+    let at = spliced.windows(6).position(|w| w == b"old::g").expect("old::g") as u64;
+    let (s, id, mem) = set(&[("/t/b.h", spliced)], vec![edit(0, at, at + 6, vec![lit(b"a\nb")])]);
+    assert!(matches!(build(&s, id, &mem), Err(ApplyError::Invalid(m)) if m.contains("directive")));
+    // A directive under one reading only (`??=` is `#` where trigraphs are
+    // read): every reading is asked, as for an insertion.
+    let tri: &[u8] = b"??=define H(x) old::h(x)\nint t = H(1);\n";
+    let at = tri.windows(6).position(|w| w == b"old::h").expect("old::h") as u64;
+    let (s, id, mem) = set(&[("/t/c.h", tri)], vec![edit(0, at, at + 6, vec![lit(b"a\nb")])]);
+    assert!(matches!(build(&s, id, &mem), Err(ApplyError::Invalid(m)) if m.contains("directive")));
+}

@@ -4095,7 +4095,10 @@ template void Bq<sizeof(f(1L))>::g();
         });
     }
 
-    fn parse_files_and_tables<R: Send>(files: &[(&str, &str)], f: impl FnOnce(&Input<'_>) -> R + Send) -> R {
+    fn parse_files_and_tables<R: Send>(
+        files: &[(&str, &str)],
+        f: impl FnOnce(&Input<'_>) -> R + Send,
+    ) -> R {
         let snippet =
             slip_kiln::snippet::Snippet { files, main: "main.cpp", include: &[""], std: "c++20" };
         let extra = slip_kiln::snippet::Extra::default();
