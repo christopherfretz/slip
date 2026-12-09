@@ -1789,16 +1789,7 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
         l.guard.filter(|_| through || matches!(l.want, Want::Claim(Stance::Refuse { .. })))
     };
     let first = landings.first()?;
-    let (anchor, mut at) = (first.anchor, first.at.clone());
-    // §4.3 of `spec/edits.md`: the tiers' union and the least invocation. Only
-    // a site whose bytes are also read as plain text (WP-375) has two tiers.
-    for l in &landings[1..] {
-        at.tier |= l.at.tier;
-        at.macro_site = match (at.macro_site.take(), l.at.macro_site.clone()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
-    }
+    let (anchor, at) = (first.anchor, claim_at(landings)?);
     let two_tiers = at.tier.count_ones() > 1;
     let n = landings.len() as u64;
     let mut notes = BTreeSet::new();
@@ -1875,6 +1866,22 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
     }
     *counters.entry("m4.rq.t1.sites".to_owned()).or_default() += 1;
     Some(Claim { anchor, at, stance, x_arm: false, votes: n, notes })
+}
+
+/// Where the landings of one site claim (`spec/edits.md` §4.3): the site, the
+/// union of their tiers and the least invocation. Only a site whose bytes are
+/// also read as plain code (WP-375) has two tiers.
+fn claim_at(landings: &[Landing]) -> Option<At> {
+    let (first, rest) = landings.split_first()?;
+    let mut at = first.at.clone();
+    for l in rest {
+        at.tier |= l.at.tier;
+        at.macro_site = match (at.macro_site.take(), l.at.macro_site.clone()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+    }
+    Some(at)
 }
 
 /// A-applied (253r3 §4, RQ-24; WP-249 item 9): every name that trusted a
