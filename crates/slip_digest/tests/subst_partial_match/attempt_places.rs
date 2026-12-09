@@ -3,7 +3,8 @@
 //! Kiln links the key to (Kiln §18.14.12), or why they prove nothing.
 
 use super::*;
-use slip_kiln::kiln::ast::written_refs::PlaceIncomplete;
+use slip_kiln::kiln::ast::DeclId;
+use slip_kiln::kiln::ast::written_refs::{PlaceIncomplete, RefRole, SelectionPlace};
 
 /// The one attempt feed of `o`.
 fn the_feed(o: &Output) -> &slip_model::relaxed::AttemptFeed {
@@ -287,4 +288,103 @@ template <class T> int sum(const Box &b, T) { int n = 0; for (int x : b) n += x;
     assert_eq!(key_named(&p, name), sum);
     assert!(!unit(&o).is_empty());
     assert_ne!(unit(&o), unit(&p));
+}
+
+/// The rows Kiln links a key to besides a call's, a member access's or an
+/// operator's: an explicit instantiation's or a friend's declarator-id
+/// (`SpecTarget`, `Elaborated`) names the function template, not a
+/// function, and a specialisation's row is only ever an expression's. So
+/// the role check of `written_row_proves` and of the `Spec` arm decides
+/// nothing `is_function` does not already (docs/wp/WP-345.md, MI and MO);
+/// this pins that premise. A key tried at such a declarator and at a call
+/// proves nothing.
+#[test]
+fn declarator_rows_name_the_template_and_spec_rows_are_expressions() {
+    let ab = "
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+namespace legacy {
+template <class T, class = enable_if_t<sizeof(T) == 1>> int f(T *) { return 1; }
+template <class T> int f(T) { return 2; }
+struct M {};
+template <class T, class = enable_if_t<sizeof(T) == 1>> int operator+(M, T *) { return 1; }
+template <class T> int operator+(M, T) { return 2; }
+struct N {
+  template <class T, class = enable_if_t<sizeof(T) == 1>> int h(T *) { return 1; }
+  template <class T> int h(T) { return 2; }
+};
+BODY
+}";
+    let cases = [
+        (
+            "explicit instantiation",
+            "template int f(int *);\nint use() { int x; return f(&x); }",
+            true,
+        ),
+        (
+            "friend",
+            "struct S { friend int f<>(int *); };\nint use() { int x; return f(&x); }",
+            true,
+        ),
+        (
+            "call in a specialisation",
+            "template <class T> int g(T t) { return f(t); }\nint use() { int x; return g(&x); }",
+            false,
+        ),
+        (
+            "operator in a specialisation",
+            "template <class T> int g(T t) { return M{} + t; }\nint use() { int x; return g(&x); }",
+            false,
+        ),
+        (
+            "member call in a specialisation",
+            "template <class T> int g(T t) { return N{}.h(t); }\nint use() { int x; return g(&x); }",
+            false,
+        ),
+    ];
+    for (name, body, declarator) in cases {
+        let mut seen = (0, 0);
+        let (o, _) = inspect_cpp(&ab.replace("BODY", body), &RuleTable::empty(), &[], |ast| {
+            let refs = &ast.written_refs;
+            let function =
+                |d: Option<DeclId>| d.is_some_and(|d| ast.decls.get(d).kind().is_function());
+            let expression =
+                |r: RefRole| matches!(r, RefRole::Expr | RefRole::Member | RefRole::Operator);
+            for (id, k) in refs.subst_keys() {
+                if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+                    continue;
+                }
+                for &p in refs.subst_attempt_places(id) {
+                    match p {
+                        SelectionPlace::Written(w) => {
+                            let r = refs.get(w);
+                            if !expression(r.role) {
+                                seen.0 += 1;
+                                assert!(!function(r.entity), "{name}: {r:?}");
+                            }
+                        }
+                        SelectionPlace::Spec(s) => {
+                            seen.1 += 1;
+                            let role = refs.get(refs.spec(s).entry).role;
+                            assert!(expression(role), "{name}: {role:?}");
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        });
+        if declarator {
+            assert!(seen.0 > 0, "{name}: no declarator row");
+            let proving: Vec<_> = o.attempts.iter().filter(|f| f.holders.is_ok()).collect();
+            assert!(proving.is_empty(), "{name}: {proving:?}");
+            assert!(
+                o.attempts.iter().any(|f| f.holders == Err("place/no-selection")),
+                "{name}: {:?}",
+                o.attempts
+            );
+        } else {
+            assert!(seen.1 > 0, "{name}: no specialisation row");
+        }
+    }
 }
