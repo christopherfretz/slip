@@ -145,6 +145,8 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
         pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
+        pre_attempts: &[],
+        post_attempts: &[],
     };
     let cmp = compare_groups_relaxed(
         &[&pre_d, &pre_v],
@@ -158,7 +160,14 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
     assert_eq!(cmp.accepted.len(), 2);
     assert_eq!(
         cmp.relaxed_stats,
-        RelaxedStats { accepted: 2, patterns: 1, strings: 1, refused: 0 }
+        RelaxedStats {
+            accepted: 2,
+            patterns: 1,
+            strings: 1,
+            refused: 0,
+            attempts_accepted: 0,
+            attempts_unproven: 0,
+        }
     );
     assert_eq!(cmp.accepted[0].class, GroupClass::Declared);
     assert_eq!(cmp.accepted[0].key, d(1));
@@ -210,6 +219,8 @@ fn step_2r_rejects_multiplicity_two() {
         pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
+        pre_attempts: &[],
+        post_attempts: &[],
     };
 
     // Control: multiplicity 1 on both sides is accepted.
@@ -293,6 +304,8 @@ fn step_2r_no_site_diff_and_keep_refusal() {
         pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
+        pre_attempts: &[],
+        post_attempts: &[],
     };
     let err = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx))
         .expect_err("no site payload diff must be CompareError");
@@ -372,6 +385,8 @@ fn step_2r_fr6_hider_in_the_having_set_refuses() {
             pre_alternates: &[],
             namespace_rule_used: true,
             claim_holds: &holds,
+            pre_attempts: &[],
+            post_attempts: &[],
         };
         compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap()
     };
@@ -427,6 +442,8 @@ fn step_2r_hider_and_created_refusal() {
         pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
+        pre_attempts: &[],
+        post_attempts: &[],
     };
     let cmp_h = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
     assert!(cmp_h.accepted.is_empty(), "hider on having side must not pass");
@@ -632,6 +649,8 @@ fn zz_step_2r_with_alternate_for_key() {
         pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
+        pre_attempts: &[],
+        post_attempts: &[],
     };
 
     // Baseline without alternates: accepted!
@@ -708,6 +727,8 @@ fn step_2r_derived_key_named_by_alternate_refused() {
         has_namespace_rule: true,
         namespace_rule_used: true,
         claim_holds: &holds,
+        pre_attempts: &[],
+        post_attempts: &[],
     };
 
     // Baseline without alternates: accepted in V.
@@ -806,6 +827,8 @@ fn step_2r_pre_image_alternate_refused() {
             has_namespace_rule: true,
             namespace_rule_used: true,
             claim_holds: &holds,
+            pre_attempts: &[],
+            post_attempts: &[],
         };
         let ok =
             compare_groups_full(&[&pre], &[&post], &[], &Exemptions::none(), Some(&cx_ok)).unwrap();
@@ -870,6 +893,8 @@ fn step_2r_mover_passes_only_in_the_main_file() {
             pre_alternates: &[],
             namespace_rule_used: true,
             claim_holds: &holds,
+            pre_attempts: &[],
+            post_attempts: &[],
         };
         let cmp =
             compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
@@ -921,6 +946,8 @@ fn step_2r_refuses_keyless_differing_element() {
         pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
+        pre_attempts: &[],
+        post_attempts: &[],
     };
     let cmp = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
     assert!(cmp.accepted.is_empty(), "differing element with key: None must refuse (MF2)");
@@ -960,6 +987,8 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
+        pre_attempts: &[],
+        post_attempts: &[],
     };
     let cmp1 = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
     assert!(cmp1.accepted.is_empty(), "tampered pre set payload must refuse (SF1)");
@@ -1064,6 +1093,8 @@ fn step_2r_kills_m6_class_mismatch() {
         pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
+        pre_attempts: &[],
+        post_attempts: &[],
     };
     // Control: the same class on both sides is accepted.
     let post_d = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
@@ -1095,6 +1126,8 @@ fn step_2r_kills_m7_marks_mismatch_and_empty() {
         pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
+        pre_attempts: &[],
+        post_attempts: &[],
     };
     let cmp = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
     assert!(cmp.accepted.is_empty(), "differing string marks must refuse (kills M7)");
@@ -1150,6 +1183,8 @@ fn step_2r_kills_m8_namespace_rule_not_used() {
         pre_alternates: &[],
         namespace_rule_used: false,
         claim_holds: &holds,
+        pre_attempts: &[],
+        post_attempts: &[],
     };
     // Control: a used namespace rule accepts.
     let ok = compare_groups_relaxed(
@@ -1216,6 +1251,8 @@ fn step_2r_kills_m14_duplicate_find_relaxed() {
             pre_alternates: &[],
             namespace_rule_used: true,
             claim_holds: &holds,
+            pre_attempts: &[],
+            post_attempts: &[],
         }),
     )
     .unwrap();
@@ -1231,6 +1268,8 @@ fn step_2r_kills_m14_duplicate_find_relaxed() {
         pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
+        pre_attempts: &[],
+        post_attempts: &[],
     };
     let cmp1 = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx1)).unwrap();
     assert!(cmp1.accepted.is_empty(), "duplicate RelaxedUnit in pre must fail closed (kills M14)");
@@ -1284,6 +1323,8 @@ fn step_2r_populates_and_clips_accepted_name() {
         pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
+        pre_attempts: &[],
+        post_attempts: &[],
     };
     let cmp1 = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
     assert_eq!(cmp1.accepted[0].name, "ns::pat<T>(T)");
@@ -2075,4 +2116,88 @@ fn wp188_strict_strings_after_add_panics() {
         Some(MapShard::Read { status: Status::Ok, id: p }),
     );
     rep.strict_strings();
+}
+
+/// WP-345: a failed attempt on the pre-image's side only, whose holders
+/// are pairs step 2r accepted, is accepted with them (`spec/verify.md`
+/// §4 step 3); with a holder that differs strictly it stays a finding.
+#[test]
+fn step_2r_pairs_prove_a_one_sided_attempt_they_hold() {
+    use slip_model::relaxed::AttemptFeed;
+    let attempt = Unit { key: d(0xa0), digest: d(0xa1), flags: Unit::SUBSTITUTION_ATTEMPT };
+    let pre_d = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10), u(3, 0x30)]);
+    let post_d = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11), u(3, 0x31)]);
+    let pre_v = group(GroupClass::Derived, b"/a.h", vec![u(2, 0x20), attempt]);
+    let post_v = group(GroupClass::Derived, b"/a.h", vec![u(2, 0x21)]);
+    let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
+    let ru_pre = vec![
+        relaxed_unit(
+            GroupClass::Declared,
+            1,
+            0x10,
+            b"sp-set",
+            vec![set_site(false, 3, false, vec![e_pre.clone()])],
+        ),
+        relaxed_unit(
+            GroupClass::Derived,
+            2,
+            0x20,
+            b"sp-str",
+            vec![string_site(b"pre-str", vec![7])],
+        ),
+    ];
+    let ru_post = vec![
+        relaxed_unit(
+            GroupClass::Declared,
+            1,
+            0x11,
+            b"sp-set",
+            vec![set_site(false, 4, false, vec![e_pre, e_post])],
+        ),
+        relaxed_unit(
+            GroupClass::Derived,
+            2,
+            0x21,
+            b"sp-str",
+            vec![string_site(b"post-str", vec![7])],
+        ),
+    ];
+    let holds = |c: u64| c == 7;
+    let run = |holders: Vec<u8>| {
+        let feeds = [AttemptFeed {
+            key: d(0xa0),
+            digest: d(0xa1),
+            holders: Ok(holders.into_iter().map(d).collect()),
+        }];
+        let cx = RelaxedContext {
+            pre: &ru_pre,
+            post: &ru_post,
+            has_namespace_rule: true,
+            pre_alternates: &[],
+            namespace_rule_used: true,
+            claim_holds: &holds,
+            pre_attempts: &feeds,
+            post_attempts: &[],
+        };
+        compare_groups_relaxed(
+            &[&pre_d, &pre_v],
+            &[&post_d, &post_v],
+            &Exemptions::none(),
+            Some(&cx),
+        )
+        .expect("compare")
+    };
+    let attempt_finding = |c: &slip_verify::compare::Comparison| {
+        c.findings.iter().any(|f| f.kind == FindingKind::DerivedChanged && f.key == Some(d(0xa0)))
+    };
+    // Key 3 differs and has no relaxed unit: its own `changed` finding.
+    let c = run(vec![1, 2]);
+    assert_eq!(c.accepted.len(), 2);
+    assert!(!attempt_finding(&c), "{:?}", c.findings);
+    assert_eq!(c.relaxed_stats.attempts_accepted, 1);
+    let c = run(vec![1, 3]);
+    assert!(attempt_finding(&c), "{:?}", c.findings);
+    assert_eq!(c.relaxed_stats.attempts_unproven, 1);
 }

@@ -1,0 +1,6 @@
+RIGHT IMAGE (WP-345, the raw_ostream shape): `outer::operator<<(OS &&, const T &)`, constrained
+on `OS` not being a reference, is tried for `o << 7` from `outer::legacy::use` and fails (`OS` is
+`lib::stream &`). Moving `use` out of `outer` drops it from the candidates: its failed attempt is
+on the pre-image's side only. The call selects the member `lib::stream::operator<<(long)` in both
+images. clang++-19: both compile, exit code 7 both. The attempt is compared through the
+selection it fed (`spec/verify.md` §4 step 3): `use`'s units are the same, so it is accepted.

@@ -1070,6 +1070,11 @@ wrong_images! {
     // WP-4824 reads the `If_seed_seq` alias arguments as written. WP-362
     // replaces `<random>` with a stand-in of its `_If_seed_seq` shape.
     wp342_seed_seq_alias_in_the_tier => "wp342/c2-seed-seq";
+    // WP-345: a failed attempt on one side only is compared through the
+    // selection it fed (`spec/verify.md` §4 step 3).
+    wp345_operator_candidate_left => "wp345/a1-operator-candidate-left";
+    wp345_converting_constructor_candidate_left => "wp345/a2-converting-ctor-candidate-left";
+    wp345_operator_callee_changed => "wp345/w3-operator-callee-changed";
 }
 
 /// WP-238 (FD-1) and WP-241 (Kiln WP-4018, #1079, pin `647e2d61f`):
