@@ -6572,12 +6572,15 @@ fn rq_t1_claim_merged_keeps_the_landing_notes() {
     assert_eq!(c.notes, ["stringized NAME"], "{c:?}");
 }
 
-/// Known limit: the same bytes read at tier 0 and at tier 1 in one observer,
-/// both respelled. The tier-1 `replace` is one spelled piece (WP-366 §3), the
-/// tier-0 one keeps its pieces, so the two claims of the site differ in pieces
-/// and the map fails closed (an error, never an image).
+/// WP-375 (`spec/migrate.md` §11.8): `names.def`'s `NAME(legacy::f)` read
+/// twice in one observer, as argument text (tier 1; `NAME` stringizes it) and,
+/// once `NAME` is a function, as code (tier 0), both respelled `acme::f`. The
+/// tier-0 reading is one more landing of the tier-1 site, its pieces written as
+/// one spelled piece too, so the two agree (rule 2): one `replace`, tiers 0 and
+/// 1, votes summed. Before WP-375 the tier-0 pieces stayed structured and the
+/// map failed ("two names write different text").
 #[test]
-fn rq_t1_claim_tier0_and_tier1_replace_at_one_range_fail_closed() {
+fn rq_t1_claim_tier0_and_tier1_same_text_unify() {
     let s = one(
         "rq-t1-merge-t0-t1",
         &[
@@ -6590,8 +6593,69 @@ fn rq_t1_claim_tier0_and_tier1_replace_at_one_range_fail_closed() {
         None,
         "",
     );
-    let err = s.claims.as_ref().expect_err("the two claims differ in pieces");
-    assert!(err.contains("two names write different text"), "{err}");
+    let c = s.claim("names.def", "legacy::f");
+    assert_eq!(
+        (c.stance, c.image.as_str(), c.tiers, c.votes),
+        (Stance::Replace, "acme::f", tiers::T0 | tiers::T1, 2),
+        "{c:?}\n{}",
+        dump(&s)
+    );
+    assert_eq!(c.notes, ["stringized NAME"], "{c:?}");
+}
+
+/// `m.cpp` of an X-macro case whose readings bind two entities: `names.def`'s
+/// `NAME(legacy::v)` is read at tier 1 inside `namespace other`, where the
+/// alias `other::legacy` makes it `legacy::inner::v`, and at tier 0 at file
+/// scope, where it is `legacy::v`.
+const T0_T1_TWO_ENTITIES: &str = "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\nnamespace other {\n#define NAME(e) inline int f1() { return e; }\n#include \"names.def\"\n#undef NAME\n}\ninline int NAME(int x) { return x; }\ninline int f2() { return 0 +\n#include \"names.def\"\n; }\nint main() { return other::f1() * 10 + f2() == 21 ? 0 : 1; }\n";
+
+/// WP-375 (§11.8): the readings of [`T0_T1_TWO_ENTITIES`] both move, to two
+/// texts. No one text is right for both: the site refuses `uses_disagree`
+/// (rule 4), pinned by the union of both readings' pins and noted with the
+/// macro; never an error, never one reading's text.
+#[test]
+fn rq_t1_claim_tier0_and_tier1_two_keys_refuse_uses_disagree() {
+    let s = one(
+        "rq-t1-t0-t1-two-keys",
+        &[("names.def", "NAME(legacy::v)\n"), ("m.cpp", T0_T1_TWO_ENTITIES)],
+        None,
+        "",
+    );
+    let c = s.claim("names.def", "legacy::v");
+    assert_eq!(
+        (c.stance, c.reason, c.tiers, c.votes),
+        (Stance::Refuse, Reason::UsesDisagree, tiers::T0 | tiers::T1, 2),
+        "{c:?}\n{}",
+        dump(&s)
+    );
+    assert_eq!(c.pins, ["legacy::inner::v", "legacy::v"], "{c:?}");
+    assert_eq!(c.notes, ["tier_clash NAME"], "{c:?}");
+}
+
+/// As [`rq_t1_claim_tier0_and_tier1_two_keys_refuse_uses_disagree`], with
+/// `legacy::inner::v` staying: the tier-1 reading keeps (its entity stays) and
+/// the tier-0 reading would write `acme::v`, which the tier-1 reading would
+/// then bind to `acme::v`. Rooted they differ too (rule 3), so the site
+/// refuses: before WP-375 the `replace` won over the `keep` and was written.
+/// The pins are the union: the tier-0 reading's mover and the kept reading's
+/// holder and found declaration are no mover, so `legacy::v` alone.
+#[test]
+fn rq_t1_claim_tier0_replace_beside_tier1_keep_refuses() {
+    let s = one(
+        "rq-t1-t0-replace-t1-keep",
+        &[("names.def", "NAME(legacy::v)\n"), ("m.cpp", T0_T1_TWO_ENTITIES)],
+        None,
+        "stay legacy::inner::v\n",
+    );
+    let c = s.claim("names.def", "legacy::v");
+    assert_eq!(
+        (c.stance, c.reason, c.tiers, c.votes),
+        (Stance::Refuse, Reason::UsesDisagree, tiers::T0 | tiers::T1, 2),
+        "{c:?}\n{}",
+        dump(&s)
+    );
+    assert_eq!(c.pins, ["legacy::v"], "{c:?}");
+    assert_eq!(c.notes, ["tier_clash NAME"], "{c:?}");
 }
 
 /// §11.3 (WP-366 §1): each component of a tier-1 name must be located by

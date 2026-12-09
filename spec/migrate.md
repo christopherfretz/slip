@@ -4031,7 +4031,19 @@ emits no replacement.
 ### 11.8 Claims, votes and subjects
 
 One claim per claim site: refuse over replace over keep, pins unioned; two
-different `replace`s at one site fail the map. A `keep` at a site the block
+different `replace`s at a tier-0 site fail the map. A site written in a macro
+argument (tier 1) gives one claim per observer by the rules of its landings
+(`spec/landed/migrate/WP-366.md` §3). Every reading of its bytes in that
+observer is a landing, a reading of the same bytes as plain code (tier 0)
+included: an X-macro file included under a macro and again as code (WP-375).
+A tier-0 reading's `replace` is then written as one spelled piece like a
+tier-1 one, so readings that write the same text under the same key are one
+`replace` (rule 2) or agree rooted (rule 3), with `tiers` both bits and
+`votes` every reading. Readings that need different text, or a reading never
+edited beside one that edits, are `refuse(uses_disagree)` pinned by the union
+over the readings (rules 1 and 4), noted `tier_clash <macro>` and counted
+`m4.rq.t1.tier_clash`; a site so unified is counted `m4.rq.t1.tier_unified`.
+Neither is a map error. A `keep` at a site the block
 plan already claims adds nothing; a `replace` there fails the map. A
 `replace` is only made at the claim site of a class D or N row whose P0
 proposes an edit (§11.4). A refusal names its pins as its subjects. A
