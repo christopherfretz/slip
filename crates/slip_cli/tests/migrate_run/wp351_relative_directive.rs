@@ -5,6 +5,7 @@
 //! with real `clang++` on every post-image and `slip verify` on every edited
 //! observer ([`wp343_run`]); `static_assert`s on return types make a lookup that
 //! resolves differently in the image a Clang rejection.
+use super::wp361_dir_residue::{SoftRun, wp361_run_soft};
 use super::*;
 
 /// The read-only part of `legacy`, `legacy::sys` and `legacy::sys::fs` that stays.
@@ -428,43 +429,27 @@ fn wp351_relative_target_through_an_alias_is_kept() {
 /// the inner directive, `using namespace sys;` (whose stayers' opening is one of
 /// `legacy` too), pinning its pair's subject `moving_sys`: the third round takes
 /// that one pin, and the fourth completes with `moving_sys` in place.
+///
+/// The run is under `--max-rounds 2` and shared with WP-361's
+/// `wp361_growth_rounds_do_not_count_toward_the_round_limit` (review 4, F7):
+/// the two rounds that grow the set do not count toward the limit, so all four
+/// fit ([`contested_header_target_run`]).
 #[test]
 fn wp351_contested_header_target_pins_the_pair_subjects() {
-    let own = "#pragma once\nnamespace legacy {\nint owned_fn();\n\
-        namespace sys { int moving_sys(); }\n}\n";
-    let (patch, report, summary) = wp343_run_edited(
-        "header-contested",
-        &[
-            ("dep/keep.h", DEP),
-            ("own.h", own),
-            ("uses.h", "#pragma once\nusing namespace legacy;\nusing namespace sys;\n"),
-            (
-                "a.cpp",
-                &format!(
-                    "#include \"dep/keep.h\"\n#include \"own.h\"\n#include \"uses.h\"\n{DEFS}\
-                     int user() {{ return owned_fn() + stays_sys() + moving_sys(); }}\n"
-                ),
-            ),
-            (
-                "b.cpp",
-                "#include \"own.h\"\n#include \"uses.h\"\nint user2() { return moving_sys(); }\n",
-            ),
-        ],
-        &["a.cpp", "b.cpp"],
-        false,
-    );
-    let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else { panic!("{summary:?}") };
+    let (patch, report, summary, clang) = contested_header_target_run();
+    assert!(clang.is_empty(), "clang rejects a post-image: {clang:?}\n{patch}");
+    let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { panic!("{summary:?}") };
     let per_round =
         |key: &str| -> Vec<u64> { rounds.iter().map(|r| get_u64(r, key).unwrap_or(0)).collect() };
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_str(summary, "plan_state"), Some("complete"), "{summary:?}");
     assert_eq!(per_round("fallback_added"), [1, 1, 0, 0], "{summary:?}");
     assert_eq!(per_round("pins_added"), [0, 0, 1, 0], "{summary:?}");
     // The refusal at the fallen directive whose nominee the image lacks: one
     // site, and the third round's one pin is its pair's subject.
-    assert_eq!(round_sites(&summary, 3, "directive_visibility_unknown"), 1, "{summary:?}");
-    assert_eq!(round_sites(&summary, 3, "contested"), 0, "{summary:?}");
-    assert_eq!(get_u64(&summary, "pins_added"), Some(1), "{summary:?}");
+    assert_eq!(round_sites(summary, 3, "directive_visibility_unknown"), 1, "{summary:?}");
+    assert_eq!(round_sites(summary, 3, "contested"), 0, "{summary:?}");
+    assert_eq!(get_u64(summary, "pins_added"), Some(1), "{summary:?}");
     assert!(
         get_field(&rounds[2], "pin_none_by_reason")
             .is_none_or(|m| matches!(m, Value::Object(v) if v.is_empty())),
@@ -472,9 +457,9 @@ fn wp351_contested_header_target_pins_the_pair_subjects() {
     );
     assert!(!patch.contains("--- uses.h"), "{patch}");
     assert!(patch.contains("\n+ int moving_sys() { return 2; }\n"), "{patch}");
-    // Both images compile ([`wp343_run`]); the header's first directive stays
+    // Both images compile (above); the header's first directive stays
     // unpaired (WP-343's decision), and verify reports only its nomination.
-    let Some(Value::Array(groups)) = get_field(get_field(&report, "findings").unwrap(), "groups")
+    let Some(Value::Array(groups)) = get_field(get_field(report, "findings").unwrap(), "groups")
     else {
         panic!("{report:?}")
     };
@@ -488,6 +473,37 @@ fn wp351_contested_header_target_pins_the_pair_subjects() {
         ],
         "{patch}"
     );
+}
+
+/// WP-351's contested header target ([`wp351_contested_header_target_pins_the_pair_subjects`]),
+/// run once under `--max-rounds 2` with Clang on both images and verify on the
+/// edited observers, for that test and WP-361's review 4 F7 test, which reads
+/// the same run.
+pub(super) fn contested_header_target_run() -> &'static SoftRun {
+    static RUN: std::sync::OnceLock<SoftRun> = std::sync::OnceLock::new();
+    RUN.get_or_init(|| {
+        let own = "#pragma once\nnamespace legacy {\nint owned_fn();\n\
+            namespace sys { int moving_sys(); }\n}\n";
+        let a = format!(
+            "#include \"dep/keep.h\"\n#include \"own.h\"\n#include \"uses.h\"\n{DEFS}\
+             int user() {{ return owned_fn() + stays_sys() + moving_sys(); }}\n"
+        );
+        wp361_run_soft(
+            "header-contested",
+            &[
+                ("dep/keep.h", DEP),
+                ("own.h", own),
+                ("uses.h", "#pragma once\nusing namespace legacy;\nusing namespace sys;\n"),
+                ("a.cpp", &a),
+                (
+                    "b.cpp",
+                    "#include \"own.h\"\n#include \"uses.h\"\nint user2() { return moving_sys(); }\n",
+                ),
+            ],
+            &["a.cpp", "b.cpp"],
+            &["--max-rounds", "2"],
+        )
+    })
 }
 
 /// The convergence review's repro (`SlowDynamicAPInt.cpp`'s `SlowDynamicAPInt
