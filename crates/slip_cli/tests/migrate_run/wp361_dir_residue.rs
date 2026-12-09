@@ -732,12 +732,14 @@ fn fallback_total(summary: &Value, round: usize) -> u64 {
 
 /// A run of `files` whose Clang check records failures instead of failing the
 /// test (so a known limit can be pinned): the patch, verify's report (`Null` when
-/// nothing is edited), the run summary, and each unit Clang rejects.
+/// nothing is edited), the run summary, and each unit Clang rejects. `extra` is
+/// appended to `migrate run`'s arguments.
 #[allow(clippy::too_many_lines)]
 fn wp361_run_soft(
     tag: &str,
     files: &[(&str, &str)],
     tus: &[&str],
+    extra: &[&str],
 ) -> (String, Value, Value, Vec<String>) {
     let mut clang_fail: Vec<String> = Vec::new();
     let root = test_root(&format!("wp361-{tag}"));
@@ -772,6 +774,7 @@ fn wp361_run_soft(
     ] {
         args.extend([flag.into(), path.into()]);
     }
+    args.extend(os(extra));
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag}: migrate run: {out}\n{err}");
     let patch_text = fs::read_to_string(&patch).unwrap_or_default();
@@ -844,7 +847,7 @@ fn assert_fallback_run(
     tus: &[&str],
     (rounds, fallback, dropped): (u64, u64, bool),
 ) -> String {
-    let (patch, report, summary, clang) = wp361_run_soft(tag, files, tus);
+    let (patch, report, summary, clang) = wp361_run_soft(tag, files, tus, &[]);
     let shown = format!("{tag}\n{summary:?}\n--- report {report:?}\n--- patch\n{patch}");
     assert!(clang.is_empty(), "clang rejects a post-image: {clang:?}\n{shown}");
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{shown}");
@@ -1193,4 +1196,156 @@ fn wp361_fallback_refusal_with_many_movers_is_bounded() {
     let own_split = "\n+}} namespace legacy { namespace sys {\n int moving_sys();\n\
         +}} namespace acme { namespace sys {\n int m0();\n";
     assert!(patch.contains(own_split), "{patch}");
+}
+
+/// WP-351's contested header target (`wp351_contested_header_target_pins_the_pair_subjects`)
+/// with `b` as the second includer: `a.cpp` sees the stayers' part of
+/// `legacy::sys` before `uses.h`'s two directives, and defines the movers.
+fn contested_header(b: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("dep/keep.h", DEP.to_owned()),
+        (
+            "own.h",
+            "#pragma once\nnamespace legacy {\nint owned_fn();\n\
+             namespace sys { int moving_sys(); }\n}\n"
+                .to_owned(),
+        ),
+        ("uses.h", "#pragma once\nusing namespace legacy;\nusing namespace sys;\n".to_owned()),
+        (
+            "a.cpp",
+            "#include \"dep/keep.h\"\n#include \"own.h\"\n#include \"uses.h\"\n\
+             namespace legacy { int owned_fn() { return 1; } namespace sys { int moving_sys() { return 2; } } }\n\
+             int user() { return owned_fn() + stays_sys() + moving_sys(); }\n"
+                .to_owned(),
+        ),
+        ("b.cpp", b.to_owned()),
+    ]
+}
+
+/// [`wp361_run_soft`] on [`contested_header`].
+fn run_contested_header(tag: &str, b: &str, extra: &[&str]) -> (String, Value, Value, Vec<String>) {
+    let files = contested_header(b);
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
+    wp361_run_soft(tag, &files, &["a.cpp", "b.cpp"], extra)
+}
+
+/// Review 4 (F7), spec "The run ends" (`spec/landed/migrate/WP-361.md`): a
+/// round that grows the fallback set does not count toward `--max-rounds`.
+/// WP-351's contested header target under `--max-rounds 2`: its first two rounds
+/// grow the set and take no pin, the third takes `b.cpp`'s refusal's pin
+/// (`moving_sys`), and the fourth completes. Only the last two count, so the run
+/// completes within the limit. Counted, the limit would end the run after the
+/// second growth round with the plan incomplete.
+#[test]
+fn wp361_growth_rounds_do_not_count_toward_the_round_limit() {
+    let (patch, _, summary, clang) = run_contested_header(
+        "growth-limit",
+        "#include \"own.h\"\n#include \"uses.h\"\nint user2() { return moving_sys(); }\n",
+        &["--max-rounds", "2"],
+    );
+    let shown = format!("{summary:?}\n--- patch\n{patch}");
+    assert!(clang.is_empty(), "clang rejects a post-image: {clang:?}\n{shown}");
+    assert_eq!(get_u64(&summary, "max_rounds"), Some(2), "{shown}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{shown}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{shown}");
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(4), "{shown}");
+    let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else { panic!("{shown}") };
+    let per_round =
+        |key: &str| -> Vec<u64> { rounds.iter().map(|r| get_u64(r, key).unwrap_or(0)).collect() };
+    assert_eq!(per_round("fallback_added"), [1, 1, 0, 0], "{shown}");
+    assert_eq!(per_round("pins_added"), [0, 0, 1, 0], "{shown}");
+    assert_eq!(pin_none_sites(&summary), 0, "{shown}");
+    assert!(patch.contains("\n+ int moving_sys() { return 2; }\n"), "{patch}");
+}
+
+/// Known limit (review 4, F9), wanting a Kiln record: the openings of a
+/// namespace visible at a using-directive's position. The image test that
+/// decides how a directive is written (the openings' placement, which WP-351's
+/// rooted pair and WP-361's refusal at a fallen directive both use) asks whether
+/// the unit's image declares a stayers' opening of the nominee anywhere in the
+/// unit, not before the directive. Here `b.cpp` includes the read-only header
+/// only after `uses.h`, so its stayers' openings of `legacy` and `legacy::sys`
+/// follow both directives. The test finds them, so `b.cpp` writes `uses.h` as
+/// `a.cpp` does (no contest, one round): `using namespace legacy;` kept beside
+/// its pair and `using namespace ::legacy::sys;`, both naming, where they stand,
+/// a namespace `b.cpp`'s image declares no opening of yet. Clang rejects that
+/// image, and so does verify (`not_parsed`). Kiln knows which openings precede
+/// the directive; Slip may not work it out from the unit's text (no second
+/// reader), so the fix waits on a Kiln record (WP-368). Until then the image must
+/// never be accepted: this test fails if verify ever accepts `b.cpp`'s observer.
+fn assert_stayers_after_the_directives(tag: &str, b: &str) {
+    let (patch, report, summary, clang) = run_contested_header(tag, b, &[]);
+    let shown =
+        format!("{summary:?}\n--- report {report:?}\n--- clang {clang:?}\n--- patch\n{patch}");
+    let Some(Value::Array(units)) = get_field(&summary, "units") else { panic!("{shown}") };
+    let b_obs = units
+        .iter()
+        .find(|u| get_str(u, "main_path").is_some_and(|p| p.ends_with("/b.cpp")))
+        .and_then(|u| get_str(u, "observer"))
+        .unwrap_or_else(|| panic!("{shown}"));
+    // Never accepted (never wrong): `b.cpp`'s observer is selected, not among
+    // the accepting ones, and verify's verdict is not `verified`.
+    let ids = |key: &str| -> Vec<&str> {
+        match get_field(&report, key) {
+            Some(Value::Array(a)) => a
+                .iter()
+                .filter_map(|v| if let Value::Str(s) = v { Some(s.as_str()) } else { None })
+                .collect(),
+            _ => panic!("{key}: {shown}"),
+        }
+    };
+    assert!(ids("selected_observers").contains(&b_obs), "{shown}");
+    assert!(!ids("accepting_observers").contains(&b_obs), "WRONG: verify accepts: {shown}");
+    assert_ne!(get_str(&report, "verdict"), Some("verified"), "WRONG: {shown}");
+    // Today's outcome: one refusal-free round with the plan complete; Clang
+    // rejects `b.cpp`'s image at `uses.h`'s `using namespace legacy;`, and verify
+    // cannot parse it (`a.cpp`'s is verified).
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{shown}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{shown}");
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(1), "{shown}");
+    assert_eq!(fallback_total(&summary, 1), 0, "{shown}");
+    assert!(
+        added(&patch, &["using namespace ::acme;", "using namespace ::legacy::sys;"]),
+        "{patch}"
+    );
+    assert_eq!(clang.len(), 1, "{shown}");
+    assert!(
+        clang[0].starts_with("b.cpp: ")
+            && clang[0].contains("uses.h:2:17: error: expected namespace name"),
+        "{shown}"
+    );
+    assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{shown}");
+    let observers = get_field(&report, "observers").unwrap();
+    assert_eq!(get_u64(observers, "verified"), Some(1), "{shown}");
+    assert_eq!(get_u64(observers, "not_parsed"), Some(1), "{shown}");
+    let Some(Value::Array(not_verified)) = get_field(&report, "not_verified") else {
+        panic!("{shown}")
+    };
+    assert!(
+        not_verified
+            .iter()
+            .any(|o| get_str(o, "observer") == Some(b_obs)
+                && get_str(o, "state") == Some("not_parsed")),
+        "{shown}"
+    );
+}
+
+/// F9 with `b.cpp` using the movers' `moving_sys` only.
+#[test]
+fn wp361_known_limit_stayers_opened_after_the_directives() {
+    assert_stayers_after_the_directives(
+        "late-stayers",
+        "#include \"own.h\"\n#include \"uses.h\"\n#include \"dep/keep.h\"\n\
+         int user2() { return moving_sys(); }\n",
+    );
+}
+
+/// F9 with `b.cpp` also using the stayer `stays_sys`.
+#[test]
+fn wp361_known_limit_stayers_opened_after_the_directives_used() {
+    assert_stayers_after_the_directives(
+        "late-stayers-used",
+        "#include \"own.h\"\n#include \"uses.h\"\n#include \"dep/keep.h\"\n\
+         int user2() { return moving_sys() + stays_sys(); }\n",
+    );
 }
