@@ -6423,3 +6423,23 @@ fn rq_t1_claim_adl_landing_keeps() {
     );
     assert_eq!((c.stance, c.tiers, c.votes), (Stance::Keep, tiers::T1, 2));
 }
+
+/// A tier-1 landing that keeps writes nothing, so its chain and its class are
+/// not read: a declarator-id written in an argument (`DECL(dep_anchor)` in
+/// `namespace legacy`) whose declaration stays is no refusal (the
+/// `migrate_run` five-outcome fixture's `refused_tu.cpp`, round 2).
+#[test]
+fn rq_t1_claim_keep_landing_is_not_refused() {
+    let s = one(
+        "rq-t1-keep-declarator",
+        &[(
+            "m.cpp",
+            "#define DECL(n) int n();\nnamespace legacy {\nDECL(dep_anchor)\nint local_mover() { return 3; }\n}\nint legacy::dep_anchor() { return 1; }\nint main() { return legacy::dep_anchor() + legacy::local_mover() - 4; }\n",
+        )],
+        None,
+        "stay legacy::dep_anchor\n",
+    );
+    let refused: Vec<&ClaimView> =
+        s.claims().iter().filter(|c| c.tiers == tiers::T1 && c.stance == Stance::Refuse).collect();
+    assert!(refused.is_empty(), "{refused:#?}");
+}

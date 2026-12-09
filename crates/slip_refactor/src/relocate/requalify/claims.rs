@@ -323,7 +323,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         // record does not show whole refuses `crossing`; and a
                         // declarative name at tier 1 refuses `crossing` until
                         // Kiln certifies placement inside an invocation (KM-3).
+                        // Only a landing P0 would edit is refused, as class X
+                        // was (§11.4): a name that keeps writes nothing.
+                        let edits = propose::proposes_edit(row.proposal);
                         let refusal = match landing_chain(unit, ast, row.id) {
+                            Err(_) if !edits => None,
                             Err(fault) => Some((fault_reason(fault), fault.name())),
                             Ok(stringized) => {
                                 for m in stringized {
@@ -331,7 +335,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     note.extend(m);
                                     landing_notes.insert(note);
                                 }
-                                (row.class == RowClass::D)
+                                (edits && row.class == RowClass::D)
                                     .then_some((Reason::Crossing, "declarative"))
                             }
                         };
@@ -496,12 +500,18 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 qualifiers: qualifier_sets(&classifier, ast, row.id),
                             };
                             match spell::spell(&ask, keys, spell::Rung::Full, side, view) {
-                                Ok(spell::Spelled::Replace(s)) => Some(s.pieces),
+                                Ok(spell::Spelled::Replace(s)) => Some(one_obligation(s.pieces)),
                                 Ok(spell::Spelled::KeepCertified(_)) | Err(_) => None,
                             }
                         })
                     } else {
                         None
+                    };
+                    let stance = match stance {
+                        Stance::Replace { pieces, rung, unkeyed, pins } => {
+                            Stance::Replace { pieces: one_obligation(pieces), rung, unkeyed, pins }
+                        }
+                        other => other,
                     };
                     let pins = holder_and_found(&classifier, ast, keys, row.id, false);
                     landings_at.entry(site).or_default().push(Landing {
@@ -1382,6 +1392,31 @@ fn fault_reason(fault: Fault) -> Reason {
         Fault::PasteHop => Reason::Pasted,
         Fault::VaOpt | Fault::RecordGap => Reason::Crossing,
     }
+}
+
+/// A tier-1 respelling as one spelled piece: the whole name's text, keyed by
+/// its anchor (`edits.md` §4.2), when every piece before the anchor's is a
+/// literal or an identifier without a key. Its spelled obligation is then the
+/// whole edited range (one obligation per site, design macro-sites §2), which
+/// is what makes the edit *markable* for G-str when the argument is also
+/// stringized (`digest.md` §9 condition 5). The obligation still ends where
+/// the anchor's did, so verify answers it by the same references (§10.2).
+/// Any other form is kept as it is.
+fn one_obligation(pieces: Vec<Piece>) -> Vec<Piece> {
+    let Some((Piece::Spelled { key, text: last }, head)) = pieces.split_last() else {
+        return pieces;
+    };
+    let mut text = Vec::new();
+    for p in head {
+        match p {
+            Piece::Literal(t) | Piece::Identifier { text: t, key: None } => {
+                text.extend_from_slice(t);
+            }
+            _ => return pieces,
+        }
+    }
+    text.extend_from_slice(last);
+    vec![Piece::Spelled { key: *key, text }]
 }
 
 /// The landings of one tier-1 site in one observer as one claim (§11.8 rules

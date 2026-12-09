@@ -16188,7 +16188,30 @@ fn assert_t1_verified(tag: &str, done: &Done, mains: &[&str]) {
         assert!(pre.is_some() && pre == post, "{tag}: exit pre={pre:?} post={post:?}\n{img}");
     }
     if verify_target() {
-        assert_eq!(e.verified, Some(true), "{tag}: verify\n{img}");
+        let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref());
+        assert_eq!(e.verified, Some(true), "{tag}: verify {outcome:?}\n{img}");
+    }
+}
+
+/// As [`assert_t1_verified`], for an image that changes a stringized copy:
+/// G-str (`spec/digest.md` §9) reads the overlay's spans and spelled
+/// obligations, and this harness verifies two trees, where a changed string is
+/// always `changed`. The same image is verified by overlay in `slip_cli`'s
+/// `migrate_run` (`wp366_t1_*_overlay_verified`); here the tree verdict is
+/// pinned to that one finding kind on the stringizing function.
+fn assert_t1_verified_by_overlay(tag: &str, done: &Done, function: &str) {
+    let e = engine(done);
+    let img = t1_images(done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{tag}: {:?}\n{img}", e.refusals);
+    if verify_target() {
+        let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref()).map(|(o, _)| o);
+        let want = format!("finding changed 1 {function}");
+        assert!(
+            matches!(outcome, Some(verify_cli::Outcome::Rejected(r))
+                if r.lines.contains(&want)
+                    && r.lines.iter().filter(|l| l.starts_with("finding ")).count() == 1),
+            "{tag}: {outcome:?}\n{img}"
+        );
     }
 }
 
@@ -16226,7 +16249,7 @@ fn rq_t1_gtest_eq_respelled() {
     );
     let files = [("gtest_llvm19.h", GTEST_LLVM19), ("m.cpp", src.as_str())];
     let done = converge("rq_t1_gtest_eq", &files, &one("m.cpp"), "");
-    assert_t1_verified("rq_t1_gtest_eq", &done, &["m.cpp"]);
+    assert_t1_verified_by_overlay("rq_t1_gtest_eq", &done, "check(int, int)");
     let text = engine_text(&done, "m.cpp");
     for want in [
         "ASSERT_EQ(acme::fs::current_path(x), 0);",
@@ -16246,7 +16269,7 @@ fn rq_t1_expect_true_template_arg() {
     let src = "#include \"gtest_llvm19.h\"\nnamespace legacy { namespace vfs { struct ProxyFileSystem {}; } template <class T> bool isa(int x) { return x > 0; } }\nvoid check(int x) { EXPECT_TRUE(legacy::isa<legacy::vfs::ProxyFileSystem>(x)); }\n";
     let files = [("gtest_llvm19.h", GTEST_LLVM19), ("m.cpp", src)];
     let done = converge("rq_t1_expect_true_targ", &files, &one("m.cpp"), "");
-    assert_t1_verified("rq_t1_expect_true_targ", &done, &["m.cpp"]);
+    assert_t1_verified_by_overlay("rq_t1_expect_true_targ", &done, "check(int)");
     let text = engine_text(&done, "m.cpp");
     assert!(text.contains("EXPECT_TRUE(acme::isa<acme::vfs::ProxyFileSystem>(x));"), "{text}");
     assert_eq!(t1_count(&done, "m4.rq.t1.sites"), 2);
@@ -16344,15 +16367,51 @@ fn rq_t1_mutant_first_landing_wins_verify_rejects() {
     assert_t1_refused("rq_t1_mutant_engine", &done, "uses_disagree");
 }
 
-/// §11.8 rule 3: two landings of `legacy::x::f()` (one rerooted at file scope,
-/// one spelled through `other::legacy`, an alias of `::legacy`, which stays
-/// with `legacy::k`) differ at their own rungs and agree rooted: one rung-3
+/// Clang accepts the image and its exit status is the pre image's; `slip
+/// verify` reports exactly the alias `other::legacy` as changed: its target
+/// `::legacy` lost `x`. That holds at tier 0 as well
+/// (`rq_t1_rung3_tier0_twin`), so it is the alias's verdict, not the tier-1
+/// edit's.
+fn assert_alias_target_changed(tag: &str, done: &Done) {
+    let e = engine(done);
+    let img = t1_images(done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{tag}: {:?}\n{img}", e.refusals);
+    let (pre, post) = case_exits(done, &["m.cpp"]);
+    assert!(pre.is_some() && pre == post, "{tag}: exit pre={pre:?} post={post:?}\n{img}");
+    if verify_target() {
+        let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref()).map(|(o, _)| o);
+        assert!(
+            matches!(outcome, Some(verify_cli::Outcome::Rejected(r))
+                if r.lines.iter().filter(|l| l.starts_with("finding ")).collect::<Vec<_>>()
+                    == ["finding changed 1 other::legacy"]),
+            "{tag}: {outcome:?}\n{img}"
+        );
+    }
+}
+
+/// The tier-0 twin of `rq_t1_arg_twice_unifies_at_rung_3`: the same two
+/// spellings written out of any macro, `acme::x::f()` and `::acme::x::f()`.
+#[test]
+fn rq_t1_rung3_tier0_twin() {
+    let src = "namespace legacy { namespace x { inline int f() { return 1; } } inline int k() { return 0; } }\nnamespace other { namespace legacy = ::legacy; }\ninline int g1() { return legacy::x::f(); } namespace other { inline int g2() { return legacy::x::f(); } }\nint main() { return g1() + other::g2() + legacy::k() - 2; }\n";
+    let done = converge("rq_t1_rung3_t0", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::k\n");
+    assert_alias_target_changed("rq_t1_rung3_t0", &done);
+    let text = engine_text(&done, "m.cpp");
+    assert!(
+        text.contains("return acme::x::f();") && text.contains("return ::acme::x::f();"),
+        "{text}"
+    );
+}
+
+/// §11.8 rule 3: two landings of `legacy::x::f()` (one at file scope, one
+/// spelled through `other::legacy`, an alias of `::legacy`, which stays with
+/// `legacy::k`) differ at their own rungs and agree rooted: one rung-3
 /// `replace`, `::acme::x::f()`.
 #[test]
 fn rq_t1_arg_twice_unifies_at_rung_3() {
     let src = "namespace legacy { namespace x { inline int f() { return 1; } } inline int k() { return 0; } }\nnamespace other { namespace legacy = ::legacy; }\n#define TWO(e) inline int g1() { return e; } namespace other { inline int g2() { return e; } }\nTWO(legacy::x::f())\nint main() { return g1() + other::g2() + legacy::k() - 2; }\n";
     let done = converge("rq_t1_rung3", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::k\n");
-    assert_t1_verified("rq_t1_rung3", &done, &["m.cpp"]);
+    assert_alias_target_changed("rq_t1_rung3", &done);
     assert!(engine_text(&done, "m.cpp").contains("TWO(::acme::x::f())"));
     assert_eq!(t1_count(&done, "m4.rq.t1.rung3"), 1);
 }
@@ -16431,7 +16490,7 @@ fn rq_t1_invocation_nested_in_arg() {
     let src = "#include \"gtest_llvm19.h\"\nnamespace legacy { inline bool x = true; }\nvoid check() { EXPECT_TRUE(LLVM_LIKELY(legacy::x)); }\n";
     let files = [("gtest_llvm19.h", GTEST_LLVM19), ("m.cpp", src)];
     let done = converge("rq_t1_nested_in_arg", &files, &one("m.cpp"), "");
-    assert_t1_verified("rq_t1_nested_in_arg", &done, &["m.cpp"]);
+    assert_t1_verified_by_overlay("rq_t1_nested_in_arg", &done, "check()");
     assert!(engine_text(&done, "m.cpp").contains("EXPECT_TRUE(LLVM_LIKELY(acme::x));"));
     assert_eq!(t1_count(&done, "m4.rq.t1.stringized"), 1);
 }
@@ -16443,6 +16502,21 @@ fn rq_t1_whole_expansion_is_not_plain() {
     let src = "#define ID(e) e\nnamespace legacy { inline int x = 1; }\nint main() { return ID(legacy::x) - 1; }\n";
     let done = converge("rq_t1_whole_expansion", &[("m.cpp", src)], &one("m.cpp"), "");
     assert_t1_refused("rq_t1_whole_expansion", &done, "not_plain");
+}
+
+/// WP-365's strict shape: a name that is the whole expansion of an invocation
+/// nested in a stringized argument (`EXPECT_TRUE(F(legacy::f)())` with
+/// `#define F(x) x`). Kiln's range of the name is the invocation `F(legacy::f)`
+/// (KM-2): the name is not argument text, and its tier-0 spelling is
+/// rejected there (`spell_rejected`), so no edit is written that verify would
+/// have to reject.
+#[test]
+fn rq_t1_whole_expansion_nested_in_stringized_arg_is_refused() {
+    let src = "#include \"gtest_llvm19.h\"\n#define F(x) x\nnamespace legacy { inline bool f() { return true; } }\nvoid check() { EXPECT_TRUE(F(legacy::f)()); }\n";
+    let files = [("gtest_llvm19.h", GTEST_LLVM19), ("m.cpp", src)];
+    let done = converge("rq_t1_nested_whole", &files, &one("m.cpp"), "");
+    assert_t1_refused("rq_t1_nested_whole", &done, "spell_rejected");
+    assert!(engine_text(&done, "m.cpp").contains("EXPECT_TRUE(F(legacy::f)());"));
 }
 
 /// A macro `#undef`ed and defined again: two invocations, two independent sites.
