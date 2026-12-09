@@ -297,6 +297,95 @@ int unrelated() { return 42; }
     assert!(!got.stays("legacy::json::Box"), "{}", got.summary());
 }
 
+/// Two packs whose bringers are disjoint. A pack that is not last is deduced
+/// from nothing, so a call names it: `two<int>(b)` passes one `Box` element and
+/// no `Wrap` one, and `two<>(w)` one `Wrap` element and no `Box` one (clang 19
+/// accepts both). Each call finds `two` in `legacy::json` only through the
+/// element it passes, so each pack makes a row of its own, and `two` stays with
+/// whichever of `Box` and `Wrap` stays. The packs' common bringers are none: a
+/// row of those holds nothing, `two` moves alone, and both calls break (WP-363
+/// review).
+#[test]
+fn wp363_two_packs_with_disjoint_bringers_each_hold() {
+    let src = "namespace legacy { namespace json {
+template<class T> struct Box { T v; };
+template<class T> struct Wrap { T v; };
+template<class... Ts, class... Us> int two(const Box<Ts> &...bs, const Wrap<Us> &...ws) {
+    return int(sizeof...(bs) + sizeof...(ws));
+}
+int unrelated() { return 42; }
+} }
+";
+    let got = plan("wp363_two_disjoint_box", src, "stay legacy::json::Box");
+    assert!(got.stays("legacy::json::two"), "{}", got.summary());
+    assert!(!got.stays("legacy::json::unrelated()"), "{}", got.summary());
+    let got = plan("wp363_two_disjoint_wrap", src, "stay legacy::json::Wrap");
+    assert!(got.stays("legacy::json::two"), "{}", got.summary());
+    // Controls: with both staying `two` stays, and with neither it is free.
+    let got =
+        plan("wp363_two_disjoint_both", src, "stay legacy::json::Box\nstay legacy::json::Wrap");
+    assert!(got.stays("legacy::json::two"), "{}", got.summary());
+    let got = plan("wp363_two_disjoint_neither", src, "stay legacy::json::unrelated");
+    assert!(!got.stays("legacy::json::two"), "{}", got.summary());
+    assert!(!got.stays("legacy::json::Box"), "{}", got.summary());
+    assert!(!got.stays("legacy::json::Wrap"), "{}", got.summary());
+}
+
+/// Two packs whose bringers overlap in `Box`: every element of the second pack is
+/// a `Wrap<Box<U>>`, which brings `Wrap` and `Box`. A call that passes only `Box`
+/// elements does not associate `Wrap`, so `Wrap` alone does not hold `two`, and
+/// `Box`, which every element of either pack brings, does. The second pack's row
+/// holds whenever the first one's does and is left out. A row of the union of
+/// the packs' bringers would keep `two` with `Wrap`.
+#[test]
+fn wp363_two_packs_with_overlapping_bringers() {
+    let src = "namespace legacy { namespace json {
+template<class T> struct Box { T v; };
+template<class T> struct Wrap { T v; };
+template<class... Ts, class... Us> int two(const Box<Ts> &...bs, const Wrap<Box<Us>> &...ws) {
+    return int(sizeof...(bs) + sizeof...(ws));
+}
+int unrelated() { return 42; }
+} }
+";
+    let got = plan("wp363_two_overlap_box", src, "stay legacy::json::Box");
+    assert!(got.stays("legacy::json::two"), "{}", got.summary());
+    let got = plan("wp363_two_overlap_wrap", src, "stay legacy::json::Wrap");
+    assert!(!got.stays("legacy::json::two"), "{}", got.summary());
+}
+
+/// A pack before a defaulted parameter. The pack is not last, so a call names it:
+/// `pd<int>(b)` passes one `Box` element and omits `p`, and `pd<>(Path{})` passes
+/// `p` alone (clang 19 accepts both). Each call finds `pd` in `legacy::json` only
+/// through what it passes, so `pd` stays with whichever of `Box` and `Path`
+/// stays. Before WP-363's review the first defaulted parameter made the row
+/// whatever came before it, and `pd` moved away from a staying `Box`.
+#[test]
+fn wp363_a_pack_before_a_defaulted_parameter() {
+    let src = "namespace legacy { namespace json {
+template<class T> struct Box { T v; };
+struct Path { int p = 0; };
+template<class... Ts> int pd(const Box<Ts> &...bs, Path p = Path{}) {
+    return p.p + int(sizeof...(bs));
+}
+int unrelated() { return 42; }
+} }
+";
+    let got = plan("wp363_pack_default_box", src, "stay legacy::json::Box");
+    assert!(got.stays("legacy::json::pd"), "{}", got.summary());
+    assert!(!got.stays("legacy::json::unrelated()"), "{}", got.summary());
+    let got = plan("wp363_pack_default_path", src, "stay legacy::json::Path");
+    assert!(got.stays("legacy::json::pd"), "{}", got.summary());
+    // Controls: with both staying `pd` stays, and with neither it is free.
+    let got =
+        plan("wp363_pack_default_both", src, "stay legacy::json::Box\nstay legacy::json::Path");
+    assert!(got.stays("legacy::json::pd"), "{}", got.summary());
+    let got = plan("wp363_pack_default_neither", src, "stay legacy::json::unrelated");
+    assert!(!got.stays("legacy::json::pd"), "{}", got.summary());
+    assert!(!got.stays("legacy::json::Box"), "{}", got.summary());
+    assert!(!got.stays("legacy::json::Path"), "{}", got.summary());
+}
+
 /// The shapes the retired written-name read covered, now from Kiln's record: a
 /// dependent template-id of a class template of the function's namespace through
 /// pointers, references, arrays and an alias template ([basic.lookup.argdep]/3.2).

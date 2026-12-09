@@ -363,13 +363,13 @@ fn collect_from_refs(
 /// and pass no element of a parameter pack, and then associates nothing
 /// through it (WP-356). Kiln's minimum argument count says which parameters
 /// those are. When none of them brings the function's namespace, a call finds
-/// the function in it only by passing a defaulted parameter of that
-/// namespace, and every such call passes the first one, whose bringers make
-/// the row. When no defaulted parameter brings it either, such a call passes
-/// an element of a pack that brings it, and every element brings what Kiln
-/// gives for the pack, so that makes the row. With more than one such pack
-/// (only a pack that is not last can be followed by another), the row is
-/// what every one of them brings (WP-363). An allocation or deallocation function is never found by
+/// the function in it only by passing an optional parameter that brings it:
+/// an element of a pack before the first defaulted parameter that brings it,
+/// or that parameter, which every call passing a later one passes. A call
+/// can pass any one of them alone, and every element of a pack brings what
+/// Kiln gives for the pack (WP-4926), so each makes a row of its own and
+/// every row must hold: the function stays with a bringer of each
+/// (WP-363). An allocation or deallocation function is never found by
 /// argument-dependent lookup, and a hidden friend is its class's text.
 #[allow(clippy::too_many_arguments, reason = "same unit resolution and facts as lookup holds")]
 fn collect_adl_bringers(
@@ -425,8 +425,8 @@ fn collect_adl_bringers(
                 slip_digest::display_name(ast, d),
             ));
         };
-        let raw_bringers = row_bringers(ast, f.params, ns, min_args);
-        if raw_bringers.is_empty() {
+        let alternatives = row_bringers(ast, f.params, ns, min_args);
+        if alternatives.is_empty() {
             continue;
         }
         let found = match resolve_decl_unit(ast, sm, keys, ns_cache, file_cache, params, ties, d) {
@@ -439,38 +439,55 @@ fn collect_adl_bringers(
                 ));
             }
         };
-        let mut bringers = Vec::with_capacity(raw_bringers.len());
-        for b in raw_bringers {
-            bringers.push(resolve_bringer(ast, sm, keys, ns_cache, file_cache, params, ties, b)?);
+        // One row per alternative: rows are all required, so the function
+        // stays with a bringer of each, whichever one a call passes.
+        let mut at = None;
+        for raw in alternatives {
+            let mut bringers = Vec::with_capacity(raw.len());
+            for b in raw {
+                bringers
+                    .push(resolve_bringer(ast, sm, keys, ns_cache, file_cache, params, ties, b)?);
+            }
+            bringers.sort_unstable();
+            bringers.dedup();
+            if bringers.contains(&found)
+                || (is_constant(found) && bringers.iter().any(|&b| is_constant(b)))
+            {
+                continue;
+            }
+            let (file, site) = match &at {
+                Some(fs) => fs,
+                None => at.insert(resolve_site(sm, main_file, file_cache, node.loc())?),
+            };
+            out.entry(file.clone()).or_default().push(HoldRow {
+                class: HoldClass::HOp,
+                site: *site,
+                holder: None,
+                routes: vec![HoldRoute { found, kind: ModelRouteKind::AdlNs { bringers } }],
+            });
         }
-        bringers.sort_unstable();
-        bringers.dedup();
-        if bringers.contains(&found)
-            || (is_constant(found) && bringers.iter().any(|&b| is_constant(b)))
-        {
-            continue;
-        }
-        let (file, site) = resolve_site(sm, main_file, file_cache, node.loc())?;
-        out.entry(file).or_default().push(HoldRow {
-            class: HoldClass::HOp,
-            site,
-            holder: None,
-            routes: vec![HoldRoute { found, kind: ModelRouteKind::AdlNs { bringers } }],
-        });
     }
     Ok(())
 }
 
-/// The bringers of function `d`'s namespace `ns` that make its `h_op` row (see
-/// `collect_adl_bringers`): those of the parameters every call passes, else
-/// those of the first defaulted parameter that brings `ns`, else what every
-/// pack that brings `ns` brings, each read from Kiln's associated entities of
-/// the parameter's type.
-fn row_bringers(ast: &Ast, params: ListId, ns: DeclId, min_args: usize) -> Vec<DeclId> {
+/// The bringers of function `d`'s namespace `ns` that make its `h_op` rows (see
+/// `collect_adl_bringers`), each read from Kiln's associated entities of a
+/// parameter's type. Each element is one row's bringers, and every row must
+/// hold.
+///
+/// - Some parameter every call passes brings `ns`: one row, the bringers of
+///   all such parameters, which every call associates.
+/// - Otherwise a call finds the function in `ns` only by passing an optional
+///   parameter that brings it, and passes the parameters as a prefix of the
+///   list, a pack's elements possibly none. Every such call passes an element
+///   of a pack that brings `ns` and comes before the first defaulted
+///   parameter that brings it, or that defaulted parameter, and a call can
+///   pass any one of them alone. So each of them is a row, the pack's from
+///   what every element brings (Kiln WP-4926). A row that holds another
+///   row's bringers is left out: it holds whenever that one does.
+fn row_bringers(ast: &Ast, params: ListId, ns: DeclId, min_args: usize) -> Vec<Vec<DeclId>> {
     let mut required: Vec<DeclId> = Vec::new();
-    let mut first_defaulted: Vec<DeclId> = Vec::new();
-    // What every ns-bringing pack brings; `None` until one is seen.
-    let mut packs: Option<Vec<DeclId>> = None;
+    let mut optional: Vec<Vec<DeclId>> = Vec::new();
     let mut counted = 0usize;
     for p in ast.lists.iter::<DeclId>(params) {
         let pack = ast.decls.param(p).is_some_and(|x| x.flags & ParamData::PACK != 0);
@@ -483,29 +500,35 @@ fn row_bringers(ast: &Ast, params: ListId, ns: DeclId, min_args: usize) -> Vec<D
         let Some(mut brought) = set.bringers_by_namespace().into_iter().nth(i) else {
             continue;
         };
-        if pack {
-            brought.sort_unstable();
-            brought.dedup();
-            packs = Some(match packs {
-                None => brought,
-                Some(mut all) => {
-                    all.retain(|b| brought.binary_search(b).is_ok());
-                    all
-                }
-            });
-        } else if counted <= min_args {
+        if brought.is_empty() {
+            continue;
+        }
+        brought.sort_unstable();
+        brought.dedup();
+        let defaulted = !pack && counted > min_args;
+        if defaulted || pack {
+            optional.push(brought);
+        } else {
             required.extend(brought);
-        } else if first_defaulted.is_empty() {
-            first_defaulted = brought;
+        }
+        if defaulted {
+            // The first defaulted parameter that brings `ns`: a call that
+            // passes a later parameter passes it, and no parameter after it
+            // is required ([dcl.fct.default]/4).
+            break;
         }
     }
     if !required.is_empty() {
-        required
-    } else if !first_defaulted.is_empty() {
-        first_defaulted
-    } else {
-        packs.unwrap_or_default()
+        required.sort_unstable();
+        required.dedup();
+        return vec![required];
     }
+    optional.sort_unstable();
+    optional.dedup();
+    let implied = |a: &Vec<DeclId>| {
+        optional.iter().any(|b| b != a && b.iter().all(|x| a.binary_search(x).is_ok()))
+    };
+    optional.iter().filter(|a| !implied(a)).cloned().collect()
 }
 
 /// The fewest arguments a call of function `d` passes: Kiln's minimum argument
