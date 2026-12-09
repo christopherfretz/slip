@@ -667,13 +667,17 @@ with token sequence `T(X)` after preprocessing:
    holds no space or comment before or after them. When both rows hold
    (a span that is the whole expansion of an invocation, every token of
    which one argument produced: `foo` from `ID(foo)` with `#define
-   ID(x) x`) and Kiln's rules see the whole expansion, the range is tier
-   0's, the invocation. Where they do not (an expansion whose first or
-   last token is not one the span can name: `F(, b)`, `F(b, )`, `E()`
-   with `__VA_OPT__`, `_Pragma`), the range is narrower or null, never
-   wider; `spec/landed/api/WP-084.md` decision 3 lists those shapes. This
-   section was silent on both until that file, which also records how the
-   tier is derived from the source manager's rules. A `>` split off a
+   ID(x) x`, or `a + ONE` from `ID(a + ONE)`), the range is tier 1's, the
+   argument's bytes (WP-369; it was tier 0's, the invocation, from
+   `spec/landed/api/WP-084.md` decision 3 until then). The range and its
+   tier are Kiln's `PpRecord::written_range` and its place
+   (`spec/edits.md` §2.2); a span Kiln does not answer (an expansion
+   whose first or last token is not one the span can name: `F(, b)`,
+   `F(b, )`, `E()` with `__VA_OPT__`; a whole invocation that runs
+   `_Pragma` or reads `__COUNTER__`, whose bytes stand for more than the
+   span) has no range. A tier-2 answer (bytes in a replacement list) is
+   not a range of these two functions: they return a null range for it,
+   as rule 5 says. A `>` split off a
    `>>`, `>=` or `>>=` token to close a template argument list is located
    at that single byte (Kiln WP-2542, `Ast::split_greaters`;
    `spec/landed/exec/WP-148.md`).

@@ -2630,7 +2630,13 @@ range (qualifier, leading `::` or unqualified destructor `~` included) is
 name answering that range, and every such reference's origin has the
 obligation's non-colliding pre-image key `K` (computed under an empty rule
 table and `ReadOnly::EVERY_FILE`; because no rules apply in the pre-image key
-space, ownership has no effect there). The exact-range check is one-sided:
+space, ownership has no effect there). When the range is a body range (tier
+2, §10.2 rule 2; WP-369), the references answering it must also come from
+**every expansion** of its definition in that parse (Kiln's
+`PpRecord::expansions_of`), each through Kiln's `Origin::Body` of an
+expansion of that definition: an expansion whose copy of the name is not a
+resolved reference with `K` (it is stringised only, or names another entity)
+keeps the claim from holding. The exact-range check is one-sided:
 *pre* requires an exact single-name range, while *post* uses §10.2's `held`
 (any answering reference ending at `hi`), so extra tokens before the name in
 the post range are caught on the substituted copy by `stream'` equality. Under
@@ -5601,8 +5607,14 @@ file is in the parse's `inputs`:
 2. A reference's (or unresolved name's) **name range** is the file range
    of its name: the bytes
    of one file that translation turned into exactly the name's tokens,
-   at tier 0 or 1 (`spec/api.md` §5.4; `slip_kiln::ranges`, which is
-   Kiln's `editable_file_range`, `spec/edits.md` §2.2). A reference
+   at tier 0, 1 or 2 (`spec/api.md` §5.4; `slip_kiln::ranges`, which is
+   Kiln's `PpRecord::written_range` with its place, `spec/edits.md`
+   §2.2; WP-369). At tier 2 the bytes are in a `#define`'s replacement
+   list: the name range of the reference in **every expansion** of that
+   definition, so each expansion's reference answers an obligation there,
+   and one with another key, or an unresolved name in one expansion,
+   fails it (rule 5). A definition never expanded in the observer gives
+   no reference, and its obligation is not seen. A reference
    whose name has no such range takes no part. Neither does one whose
    range lies in a file Kiln re-encoded when it loaded it (invalid
    UTF-8, `spec/edits.md` §2.3 `file_recoded`: its offsets are not the
@@ -5641,7 +5653,8 @@ file is in the parse's `inputs`:
      instantiation, and the table does not say per instantiation);
    - is **not seen** if nothing answers: the bytes are in a conditional
      group the observer skips, in a macro argument the macro does not
-     use, or in a name the table does not record.
+     use, in the replacement list of a definition the observer never
+     expands, or in a name the table does not record.
 
    An answer covers the names the table records at the range, and no
    other: a use of the same bytes that Kiln does not record, or records
@@ -5649,7 +5662,10 @@ file is in the parse's `inputs`:
    hole).
 
 A name in a macro argument that is substituted twice gives two
-references with one name range; each must have the key.
+references with one name range; each must have the key. So does a name
+in a replacement list, once per expansion of its definition (tier 2):
+`#define CALL(x) legacy::f(x)` expanded in three functions gives three
+references with the one range of `f` in the `#define`.
 
 A failed obligation does not change the observer's `Verdict` (§6): the
 comparison is of digests and stays what it is. It is recorded beside the

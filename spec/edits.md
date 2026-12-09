@@ -257,45 +257,54 @@ The **tier** of a token the parser saw
 | 3 | made by `##` or `#`, or by a builtin macro | refused (`pasted`) |
 | X | not one token of one of the above: a name whose tokens come from different expansions, or from a buffer that is not a file (command-line definitions, predefines) | refused (`crossing`, `not_a_file`) |
 
-Tiers 0 and 1 are those of `api.md` §5.4, and one function gives their
-ranges to both producers: `slip_kiln::ranges` (`docs/wp/WP-084.md`),
-which gives the file range of a token span, or none. Tiers 2, 3 and X
-are this file's names for *why* a name is not edited; `slip_kiln::sites`
-finds them (§2.3).
+Tiers 0, 1 and 2 are those of `api.md` §5.4, and one function gives
+their ranges to both producers: `slip_kiln::ranges` (`docs/wp/WP-084.md`,
+`docs/wp/WP-369.md`), which gives the file range of a token span and its
+tier, or none. Tiers 3 and X, and tier 2 for a producer that does not edit
+replacement lists, are this file's names for *why* a name is not edited;
+`slip_kiln::sites` finds them (§2.3).
 
-**The range is Kiln's.** Which bytes of a file an edit must replace to
-replace a range of tokens, and where a token ends, are answered by
-Kiln's own functions (Kiln WP-2150: `SourceManager::editable_file_range`,
-Kiln `spec/source.md` "Editable file ranges"; Kiln WP-2542:
-`kiln_lex::token_end_split` with `Ast::split_greaters`, Kiln
-`spec/lex.md` "End of a token", "Split `>` tokens"), the ones Kiln's
-fix-its use. A `>` split off `>>`, `>=` or `>>=` to close a template
-argument list is located at its single byte rather than refused
-(`spec/landed/exec/WP-148.md`). `slip_kiln::ranges` calls them and Slip
-has no rule of its own for either. They need Slip's Kiln revision at or
-after `913a490bb` (and WP-2542 at or after `4a83f6e3c`).
+**The range and the tier are Kiln's** (WP-369, macro-site design V2).
+Which bytes of a file an edit must replace to replace a range of tokens,
+and where those bytes are written, are Kiln's `PpRecord::written_range`
+(Kiln WP-4966, Kiln `spec/pp.md` "Written ranges"): the bytes, and their
+place, `File`, `Arg` (inside one argument of one invocation) or `Body`
+(inside the replacement list of one definition), which is the tier (0, 1,
+2). Its `Ok` means that replacing the bytes replaces exactly the span's
+tokens, at every landing of them, and nothing else; where that cannot be
+said, Kiln refuses (`Mixed`, `Made`, `Directive`, ...), and so does
+`slip_kiln::ranges`. A span over a whole invocation that runs `_Pragma`
+(`push_macro`, `pop_macro`) or reads `__COUNTER__` is refused: replacing
+its bytes would change tokens outside it. Where a token ends is Kiln's
+too (Kiln WP-2542: `kiln_lex::token_end_split` with `Ast::split_greaters`,
+Kiln `spec/lex.md` "End of a token", "Split `>` tokens"). A `>` split off
+`>>`, `>=` or `>>=` to close a template argument list is located at its
+single byte rather than refused (`spec/landed/exec/WP-148.md`). Slip has
+no rule of its own for any of these, and reads them only from a unit that
+kept its preprocessing record; without one there is no range.
 
-**The tier is where the token is written**, which Kiln has no function
-for and Slip reads from Kiln's expansion entries: the token's location
-is followed to its immediate spelling while it is in a macro-argument
-entry; what is reached is a location in a file (tier 0 if no step was
-taken, tier 1 otherwise), in a replacement list (2), in scratch space
-(3), or in a buffer that is not a file (X).
+So a name that is a whole macro expansion has the bytes its tokens are
+written as ([KF3](../docs/requests/KF3-location-utilities.md) §2.1):
 
-A name is edited only when both agree: it is written at tier 0 or 1,
-Kiln gives a range for its span, and the bytes of that range are the
-name (§2.3). The two rules differ in one place, a name that is a whole
-macro expansion, for which Kiln gives the invocation
-([KF3](../docs/requests/KF3-location-utilities.md) §2.1):
-
-- `ID(foo)` with `#define ID(x) x`: the token is in tier 1, Kiln's
-  range is the seven bytes of the invocation, and they are not the
-  name. It is refused (`not_plain`). Slip does not go to the argument's
-  bytes by a rule of its own; a range for them is a question to Kiln
-  (KF3 §2.2), and until Kiln answers such a name is not edited.
+- `ID(foo)` with `#define ID(x) x`: Kiln gives `foo`, inside the
+  argument, at tier 1 (the bytes of the invocation, `ID(foo)`, until
+  WP-369). So does `ID(a + ONE)`: the argument's bytes `a + ONE`, at tier
+  1, also when the argument holds an invocation.
 - `NAME` with `#define NAME foo`, and a use of `foo` with `#define foo
-  foo`: the token is written in a replacement list. It is refused
-  (`macro_body`), whatever Kiln's range is.
+  foo`: Kiln gives `foo` in the replacement list, at tier 2.
+- A span that takes in whole invocations and file text (`2 + ONE + 4`)
+  is file bytes, at tier 0, as before.
+
+**A tier-2 range** is the bytes of the span's tokens in the replacement
+list: inside it, holding no line break other than a line splice's.
+Editing them edits the tokens in every expansion of the definition, so
+an edit there is claimed for each expansion (§4.3), and verify answers
+its obligation by every expansion's reference (`verify.md` §10.2). The
+interim directive-line refusal below (§2.3 `directive`) does not apply
+to it (its bytes are on a `#define` line by construction); apply refuses
+an edit that writes a line break into a directive (§7.1). Whether a
+producer edits a replacement list is its own decision (the requalifier
+does not yet: `macro_body`).
 
 A token is tier 1 only if every expansion between its bytes and the parser
 is the substitution of a parameter by an argument. An argument that is
@@ -342,11 +351,11 @@ rebuilt file.
 | Reason | Condition |
 |---|---|
 | `macro_body`, `pasted`, `crossing`, `not_a_file` | the tier (§2.2); `crossing` also when the token is written at tier 0 or 1 and Kiln gives no range for it, and when the span is not one token (its range is not the range of the one token at its start: `n::m` with `#define m m` has a range, `n::m`, though `m` is written in a replacement list). `not_a_file` also for a token written directly in a buffer that is not a file (a snippet's in-memory file, the predefines): its row is the tier's, after `crossing` and before `directive` |
-| `directive` | the range holds a preprocessing directive or any part of a group that was skipped: replacing it would delete another configuration's text, or leave a conditional unbalanced, and no observer's verification sees either. `slip_kiln::ranges` gives no range for such a span, at any tier (`api.md` §5.4) |
+| `directive` | the range holds a preprocessing directive or any part of a group that was skipped: replacing it would delete another configuration's text, or leave a conditional unbalanced, and no observer's verification sees either. `slip_kiln::ranges` gives no range for such a span (`api.md` §5.4); a tier-2 range is inside one `#define`'s replacement list, which Kiln's answer guarantees, and meets no other directive (§2.2) |
 | `not_owned` | the file is read-only (§2.1) |
 | `rebuilt` | the file is rebuilt (§2.1) |
 | `file_recoded` | the front end's text of the file is not the file's bytes: Kiln replaced invalid UTF-8 when it loaded the file (its load report is not clean), so offsets in the text are not offsets in the file |
-| `not_plain` | the bytes of the range are not the token's spelling: the name is written with a universal-character-name, a line splice or a trigraph, or the range is a macro invocation that expands to the name (§2.2) |
+| `not_plain` | the bytes of the range are not the token's spelling: the name is written with a universal-character-name, a line splice or a trigraph (before WP-369 also a range that was a macro invocation expanding to the name; Kiln now gives the bytes the name is written as, §2.2) |
 
 When several conditions hold, the reason is the first in the order of the
 table. A byte-order mark is part of Kiln's text of a file and shifts no
