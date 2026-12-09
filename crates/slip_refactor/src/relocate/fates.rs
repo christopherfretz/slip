@@ -220,3 +220,51 @@ pub(crate) fn argument_runs(
     }
     kept
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Account, Block};
+    use slip_kiln::kiln::source::Loc;
+
+    /// The (P) causes in refusal order: each alone is its own block, and the
+    /// first listed wins (`Pasted`, `Invoked`, `Directive`, `Unrecorded`).
+    /// `Directive` and `Unrecorded` on a name's own tokens have no compiling
+    /// case (WP-374), so their order is pinned here.
+    #[test]
+    fn rq_t1_account_block_order() {
+        let at = Loc::from_raw(1);
+        let pasted = Account { pasted: vec![(None, at)], ..Account::default() };
+        let invoked = Account { invoked: 1, ..Account::default() };
+        let directive = Account { directive: 1, ..Account::default() };
+        let unrecorded = Account { unrecorded: true, ..Account::default() };
+        assert_eq!(pasted.block(), Some(Block::Pasted));
+        assert_eq!(invoked.block(), Some(Block::Invoked));
+        assert_eq!(directive.block(), Some(Block::Directive));
+        assert_eq!(unrecorded.block(), Some(Block::Unrecorded));
+        let all = Account {
+            pasted: vec![(None, at)],
+            invoked: 1,
+            directive: 1,
+            unrecorded: true,
+            ..Account::default()
+        };
+        assert_eq!(all.block(), Some(Block::Pasted));
+        let late = Account { directive: 1, unrecorded: true, ..Account::default() };
+        assert_eq!(late.block(), Some(Block::Directive));
+        let clear = Account { delivered: vec![(None, at)], dropped: 2, ..Account::default() };
+        assert_eq!(clear.block(), None);
+    }
+
+    /// `stringize_only_runs`: stringized, nothing delivered, no block;
+    /// dropped copies allowed.
+    #[test]
+    fn rq_t1_account_stringize_only() {
+        let at = Loc::from_raw(1);
+        let s = Account { stringized: vec![(None, at)], dropped: 1, ..Account::default() };
+        assert!(s.stringize_only());
+        assert!(!Account { delivered: vec![(None, at)], ..s.clone() }.stringize_only());
+        assert!(!Account { unrecorded: true, ..s.clone() }.stringize_only());
+        assert!(!Account { directive: 1, ..s.clone() }.stringize_only());
+        assert!(!Account { dropped: 1, ..Account::default() }.stringize_only());
+    }
+}
