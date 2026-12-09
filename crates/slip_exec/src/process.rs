@@ -943,7 +943,13 @@ mod tests {
     /// `shutdown_counts_a_spawn_in_flight`, repeated with busy threads to
     /// raise preemption between `spawned`'s registration and its kill.
     /// Every round's shutdown counts the late child.
+    ///
+    /// A stress run, ignored by default: its busy threads cost about 2 CPU-s,
+    /// and the two lock-forced tests above kill the ordering mutants on every
+    /// run. Run it on demand with
+    /// `cargo test -p slip_exec --lib -- --ignored shutdown_counts_a_spawn_in_flight_every_round`.
     #[test]
+    #[ignore = "stress run on demand; the lock-forced ordering tests run by default"]
     fn shutdown_counts_a_spawn_in_flight_every_round() {
         const ROUNDS: usize = 200;
         let stop = Arc::new(AtomicBool::new(false));
