@@ -385,8 +385,11 @@ void eq() { EXPECT_EQ(legacy::fs::cur(), 7); }
 }
 
 /// Macro-site design proof `a4`: an observer in which the argument is only
-/// stringised. No code names anything there, so the pre-image claim
-/// (`spec/verify.md` §4.4) cannot hold and the literal stays strict. Alone
+/// stringised. No code names anything there, so on the post side the
+/// obligation is not held in this observer, which keeps the literal strict.
+/// On the pre side the claim check (`spec/verify.md` §4.4) would refuse it
+/// too; that check is pinned on its own by
+/// `vr_gstr_whole_expansion_name_in_nested_arg_strict`. Alone
 /// (the obligation is then unseen) and beside another observer that does
 /// compile a code copy of the same bytes (which verifies, with its note).
 #[test]
