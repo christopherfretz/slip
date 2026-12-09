@@ -938,26 +938,31 @@ impl Run<'_> {
 
     /// Makes a side writable again and removes its trees, keeping its logs.
     fn reap(&self, side: &Side) -> Result<(), String> {
-        let src = side.layout().src;
-        if src.exists() {
-            let log = side.file("chmod.log");
-            let status = run_to_log(
-                Command::new(&self.tools.chmod).arg("-R").arg("u+w").arg(&src),
-                "chmod",
-                &log,
-            )?;
-            checked(status, "making the copy writable", &log)?;
-        }
-        for d in [src, side.layout().build, side.file("tmp")] {
+        reap_side(&self.tools.chmod, side)
+    }
+}
+
+/// Removes a side's copy, build tree and run directories (its logs stay).
+/// A side that was never prepared (no migrated side) has nothing to reap.
+fn reap_side(chmod: &Path, side: &Side) -> Result<(), String> {
+    if !side.dir.exists() {
+        return Ok(());
+    }
+    let src = side.layout().src;
+    if src.exists() {
+        let log = side.file("chmod.log");
+        let status = run_to_log(Command::new(chmod).arg("-R").arg("u+w").arg(&src), "chmod", &log)?;
+        checked(status, "making the copy writable", &log)?;
+    }
+    for d in [src, side.layout().build, side.file("tmp")] {
+        slip_run::remove_tree(&side.dir, &d)?;
+    }
+    for n in 1..=2 {
+        for d in [side.file(&format!("run{n}-home")), side.file(&format!("run{n}-tmp"))] {
             slip_run::remove_tree(&side.dir, &d)?;
         }
-        for n in 1..=2 {
-            for d in [side.file(&format!("run{n}-home")), side.file(&format!("run{n}-tmp"))] {
-                slip_run::remove_tree(&side.dir, &d)?;
-            }
-        }
-        Ok(())
     }
+    Ok(())
 }
 
 /// The object files of a build's compilation database, mapped to their
@@ -1148,6 +1153,34 @@ pub fn run_status(
     } else {
         "differ"
     }
+}
+
+/// With no migrated side: the baseline's flakes, and nothing compared.
+pub fn baseline_only(
+    first: &BTreeMap<String, TestOutcome>,
+    second: &BTreeMap<String, TestOutcome>,
+) -> Comparison {
+    Comparison {
+        flakes: compare(first, second, first).flakes,
+        identical: Vec::new(),
+        differ: Vec::new(),
+    }
+}
+
+/// The summary line of a migration that changed nothing: no test is
+/// compared, so none is identical and none differs.
+pub fn not_migrated_line(
+    tests: usize,
+    c: &Comparison,
+    plan_state: &str,
+    stop_reason: &str,
+) -> String {
+    format!(
+        "tests {tests}, not compared: the migration changed nothing (plan {plan_state}, \
+         stop {stop_reason}), flakes {}{}",
+        c.flakes.len(),
+        if c.flakes.is_empty() { String::new() } else { format!(" ({})", c.flakes.join(", ")) },
+    )
 }
 
 /// The one summary line.
@@ -1402,18 +1435,28 @@ pub fn run(
     let first = base_runs.first().and_then(|r| r.tests.as_ref()).unwrap_or(&empty);
     let second = base_runs.get(1).and_then(|r| r.tests.as_ref()).unwrap_or(&empty);
     let mtests = migr_run.as_ref().and_then(|r| r.tests.as_ref()).unwrap_or(&empty);
-    let cmp = compare(first, second, mtests);
+    let cmp = if migrated_anything {
+        compare(first, second, mtests)
+    } else {
+        baseline_only(first, second)
+    };
     let failures: Vec<(String, Option<String>)> = migr_built
         .failures
         .iter()
         .map(|(f, unit)| (unit.clone().unwrap_or_else(|| f.target.clone()), f.first_error.clone()))
         .collect();
     let migrated_ran = migr_run.as_ref().is_some_and(|r| r.tests.is_some());
-    let mut line = summary_line(&cmp, &failures, migrated_ran);
     let status = run_status(baseline_clean, migrated_anything, &cmp, &failures, migrated_ran);
-    if status == "not_migrated" {
-        line.push_str("; the migration changed nothing (its plan was refused)");
-    }
+    let line = if status == "not_migrated" {
+        not_migrated_line(
+            first.len(),
+            &cmp,
+            mdoc.get("plan_state").and_then(Value::as_str).unwrap_or("?"),
+            mdoc.get("stop_reason").and_then(Value::as_str).unwrap_or("?"),
+        )
+    } else {
+        summary_line(&cmp, &failures, migrated_ran)
+    };
     let unit_json = |u: &&MigratedUnit| {
         obj(vec![
             ("main", Value::Str(u.main.clone())),
@@ -1694,6 +1737,16 @@ mod tests {
         assert_eq!(run_status(true, true, &same, &[], true), "same");
         // A refused plan leaves the sources pristine: identical tests prove nothing.
         assert_eq!(run_status(true, false, &same, &[], true), "not_migrated");
+        let base = map(&[("a.b", Passed), ("a.c", Passed)]);
+        let flaky = map(&[("a.b", Passed), ("a.c", TestOutcome::Failed)]);
+        let c = baseline_only(&base, &flaky);
+        assert!(c.identical.is_empty() && c.differ.is_empty());
+        assert_eq!(c.flakes, ["a.c"]);
+        assert_eq!(
+            not_migrated_line(2, &c, "refused", "pin_none"),
+            "tests 2, not compared: the migration changed nothing (plan refused, stop pin_none), \
+             flakes 1 (a.c)"
+        );
         assert_eq!(run_status(false, true, &same, &[], true), "baseline_failed");
         assert_eq!(run_status(true, true, &same, &[], false), "differ");
         let failed = [("u.cpp".to_owned(), None)];
@@ -1717,6 +1770,14 @@ mod tests {
         for (_, why) in EXCLUDED {
             assert!(why.contains("ROUTES_COMPLETE") && why.contains("drop this exclusion when"));
         }
+    }
+
+    #[test]
+    fn wp364_reap_skips_an_unprepared_side() {
+        // Never created: the side was not prepared.
+        let side = Side { name: "migrated", dir: PathBuf::from("wp364-never-prepared/migrated") };
+        assert!(!side.dir.exists());
+        assert_eq!(reap_side(Path::new("chmod"), &side), Ok(()));
     }
 
     #[test]
