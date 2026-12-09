@@ -1,0 +1,6 @@
+WRONG IMAGE (WP-345, the selection the attempt fed changes, in a template): w3 with `use` a
+function template, so the call `o << short` is dependent and Kiln records its selection in the
+specialisation `use<lib::stream>`, in its derived `::<definition>` unit. Moving `use` out of
+`outer` loses both `outer` operators: the template's failed attempt is on the pre-image's side
+only, and the call now selects the member `operator<<(long)`. clang++-19: both compile; exit
+code 14 before, 7 after. The attempt stays a finding: its holder's derived unit differs.

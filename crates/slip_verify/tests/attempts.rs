@@ -259,3 +259,47 @@ fn an_indeterminate_holder_is_no_proof() {
     .expect("comparison");
     assert!(attempt_finding(&c), "{:?}", c.findings);
 }
+
+/// A holder that differs only in a derived unit (a function template
+/// specialisation's `::<definition>` unit, where Kiln records a dependent
+/// call's selection) keeps the attempt a finding: both the declared and the
+/// derived units of every holder must be equal.
+#[test]
+fn one_sided_attempt_with_a_holder_that_differs_only_in_a_derived_unit_is_a_finding() {
+    const SPEC_DEFINITION: u8 = 0x12;
+    let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5)]);
+    let pre_v =
+        group(GroupClass::Derived, b"a.cpp", vec![unit(SPEC_DEFINITION, 3), attempt(ATTEMPT, 2)]);
+    let post_v = group(GroupClass::Derived, b"a.cpp", vec![unit(SPEC_DEFINITION, 4)]);
+    let holds = |_: u64| false;
+    let compare = |holders: Vec<u8>| {
+        let feeds = [feed(ATTEMPT, 2, Ok(holders))];
+        let cx = RelaxedContext {
+            pre: &[],
+            post: &[],
+            pre_alternates: &[],
+            has_namespace_rule: true,
+            namespace_rule_used: true,
+            claim_holds: &holds,
+            pre_attempts: &feeds,
+            post_attempts: &[],
+        };
+        compare_groups_relaxed(
+            &[&pre_d, &pre_v],
+            &[&pre_d, &post_v],
+            &Exemptions::none(),
+            Some(&cx),
+        )
+        .expect("comparison")
+    };
+    for holders in [vec![SPEC_DEFINITION], vec![CALLER, SPEC_DEFINITION]] {
+        let c = compare(holders.clone());
+        assert!(attempt_finding(&c), "{holders:?}: {:?}", c.findings);
+        assert_eq!(c.relaxed_stats.attempts_unproven, 1, "{holders:?}");
+        assert_eq!(c.relaxed_stats.attempts_accepted, 0, "{holders:?}");
+    }
+    // The control: a holder whose declared unit is all it has is accepted.
+    let c = compare(vec![CALLER]);
+    assert!(!attempt_finding(&c), "{:?}", c.findings);
+    assert_eq!(c.relaxed_stats.attempts_accepted, 1);
+}
