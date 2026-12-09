@@ -414,6 +414,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             predefine_skipped_includes: 0,
             cmdline_once_guard_skips: 0,
             relaxed: Vec::new(),
+            attempts: Vec::new(),
             relax_missing: Vec::new(),
             relax_scope: None,
             owned_lists: Vec::new(),
@@ -528,6 +529,8 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
         has_namespace_rule: has_ns_rule,
         namespace_rule_used: ns_used,
         claim_holds: &claim_holds,
+        pre_attempts: &[],
+        post_attempts: &[],
         pre_alternates: pre_alts,
     };
     let comparison =

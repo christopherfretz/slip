@@ -1,0 +1,7 @@
+RIGHT IMAGE (WP-345, the function_ref shape): `begin(d)` from `outer::legacy::use` sees
+`outer::begin(function_ref<Meta()>)` by unqualified lookup and `lib2::begin(function_ref<int()>)`
+by argument-dependent lookup. Converting `d` for the first tries `function_ref<Meta()>`'s
+converting constructor template, which fails. Moving `use` out of `outer` drops that overload:
+the failed attempts are on the pre-image's side only, and the call selects `lib2::begin` in both
+images. clang++-19: both compile, exit code 7 both. Accepted through the call's holder `use`
+(`spec/verify.md` §4 step 3).
