@@ -417,11 +417,22 @@ fn wp351_relative_target_through_an_alias_is_kept() {
 /// which the fold knows as no unit, and the run stopped (`unit_unknown`). On main
 /// the header's images did not compile (`legacy` is undeclared in `b.cpp`'s, `sys`
 /// is ambiguous in `a.cpp`'s).
+///
+/// WP-361: `a.cpp` writes `using namespace sys;` from the root and `b.cpp` keeps
+/// it, so the first round's contests add it to the directive fallback set, and
+/// that round takes no pin (not even the pair contest's). The second round
+/// adds `using namespace legacy;` (`b.cpp` demotes its pair, `a.cpp` writes it).
+/// Both fall back, and in `b.cpp`'s image neither nominee has a stayers'
+/// opening (`b.cpp` sees only the moving part of `legacy`): kept as written,
+/// both would name namespaces the image no longer declares. So `b.cpp` refuses at
+/// the inner directive, `using namespace sys;` (whose stayers' opening is one of
+/// `legacy` too), pinning its pair's subject `moving_sys`: the third round takes
+/// that one pin, and the fourth completes with `moving_sys` in place.
 #[test]
 fn wp351_contested_header_target_pins_the_pair_subjects() {
     let own = "#pragma once\nnamespace legacy {\nint owned_fn();\n\
         namespace sys { int moving_sys(); }\n}\n";
-    let (patch, report) = wp343_run(
+    let (patch, report, summary) = wp343_run_edited(
         "header-contested",
         &[
             ("dep/keep.h", DEP),
@@ -440,6 +451,24 @@ fn wp351_contested_header_target_pins_the_pair_subjects() {
             ),
         ],
         &["a.cpp", "b.cpp"],
+        false,
+    );
+    let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else { panic!("{summary:?}") };
+    let per_round =
+        |key: &str| -> Vec<u64> { rounds.iter().map(|r| get_u64(r, key).unwrap_or(0)).collect() };
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    assert_eq!(per_round("fallback_added"), [1, 1, 0, 0], "{summary:?}");
+    assert_eq!(per_round("pins_added"), [0, 0, 1, 0], "{summary:?}");
+    // The refusal at the fallen directive whose nominee the image lacks: one
+    // site, and the third round's one pin is its pair's subject.
+    assert_eq!(round_sites(&summary, 3, "directive_visibility_unknown"), 1, "{summary:?}");
+    assert_eq!(round_sites(&summary, 3, "contested"), 0, "{summary:?}");
+    assert_eq!(get_u64(&summary, "pins_added"), Some(1), "{summary:?}");
+    assert!(
+        get_field(&rounds[2], "pin_none_by_reason")
+            .is_none_or(|m| matches!(m, Value::Object(v) if v.is_empty())),
+        "{summary:?}"
     );
     assert!(!patch.contains("--- uses.h"), "{patch}");
     assert!(patch.contains("\n+ int moving_sys() { return 2; }\n"), "{patch}");
@@ -553,12 +582,17 @@ fn round_sites(summary: &Value, round: usize, reason: &str) -> u64 {
 /// through it) and another writes it: the unpairing observer's `keep` claim at
 /// the insertion site contests the other's insertion, the pair's subjects are
 /// pinned, and the header gets one image (kept as written) in every includer,
-/// which Clang accepts (`wp343_run_edited`).
-fn assert_header_pair_contested(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> String {
+/// which Clang accepts (`wp343_run_edited`), in `rounds` rounds.
+fn assert_header_pair_contested(
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    rounds: u64,
+) -> String {
     let (patch, _, summary) = wp343_run_edited(tag, files, tus, false);
     assert_eq!(round_sites(&summary, 1, "contested"), 1, "{tag}: {summary:?}\n{patch}");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
-    assert_eq!(get_u64(&summary, "rounds_run"), Some(2), "{tag}: {summary:?}");
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(rounds), "{tag}: {summary:?}");
     assert!(!patch.contains("using namespace ::acme;"), "{tag}: {patch}");
     assert!(!patch.contains("\n-using namespace detail;"), "{tag}: {patch}");
     patch
@@ -578,7 +612,7 @@ fn wp351_header_pair_one_includer_unpairs_is_contested() {
         ("a.cpp", a.as_str()),
         ("b.cpp", HDR_B),
     ];
-    assert_header_pair_contested("hdr-two", &files, &["a.cpp", "b.cpp"]);
+    assert_header_pair_contested("hdr-two", &files, &["a.cpp", "b.cpp"], 2);
 }
 
 /// Three includers, the unpairing one between two that write the pair.
@@ -594,7 +628,7 @@ fn wp351_header_pair_unpaired_by_one_of_three_includers_is_contested() {
         ("b.cpp", HDR_B),
         ("c.cpp", c),
     ];
-    assert_header_pair_contested("hdr-three", &files, &["b.cpp", "a.cpp", "c.cpp"]);
+    assert_header_pair_contested("hdr-three", &files, &["b.cpp", "a.cpp", "c.cpp"], 2);
 }
 
 /// The includers reach the header in different orders: `a.cpp` after the
@@ -611,7 +645,7 @@ fn wp351_header_pair_unpaired_with_mixed_include_orders_is_contested() {
         ("a.cpp", a.as_str()),
         ("b.cpp", b),
     ];
-    assert_header_pair_contested("hdr-order", &files, &["b.cpp", "a.cpp"]);
+    assert_header_pair_contested("hdr-order", &files, &["b.cpp", "a.cpp"], 2);
 }
 
 /// The unpairing includer reaches the header through another header.
@@ -626,10 +660,15 @@ fn wp351_nested_header_pair_unpaired_by_one_includer_is_contested() {
         ("a.cpp", a.as_str()),
         ("b.cpp", HDR_B),
     ];
-    assert_header_pair_contested("hdr-nested", &files, &["a.cpp", "b.cpp"]);
+    assert_header_pair_contested("hdr-nested", &files, &["a.cpp", "b.cpp"], 2);
 }
 
-/// Only the pair's subjects are pinned: the rest of `legacy` still moves.
+/// Only the pair's subjects are pinned: the rest of `legacy` still moves. With
+/// more movers than the pair's subjects, the second round's `b.cpp` writes the
+/// header's now-kept follower `using namespace detail;` from the global namespace
+/// (WP-361) and keeps the pair it is found through, which `a.cpp` withholds; that
+/// contest adds both directives to the directive fallback set and pins nothing,
+/// and the third round completes.
 #[test]
 fn wp351_header_pair_contest_pins_only_the_pair_subjects() {
     let a = hdr_a("#include \"uses.h\"\n");
@@ -649,7 +688,7 @@ fn wp351_header_pair_contest_pins_only_the_pair_subjects() {
         ("b.cpp", HDR_B),
         ("c.cpp", defs.as_str()),
     ];
-    let patch = assert_header_pair_contested("hdr-many", &files, &["a.cpp", "b.cpp", "c.cpp"]);
+    let patch = assert_header_pair_contested("hdr-many", &files, &["a.cpp", "b.cpp", "c.cpp"], 3);
     assert!(patch.contains("\n-namespace legacy {\n+namespace acme {\n int m0() {"), "{patch}");
     // The pinned subjects stay.
     assert!(patch.contains("\n+} namespace legacy {\n int owned_fn();"), "{patch}");

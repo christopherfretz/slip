@@ -15,12 +15,13 @@ use slip_model::designator::{self, Designator, qualify_display_with_designator};
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
-    BASIS_EXT_DESTINATION, BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot,
-    BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DefinedFact,
-    DestinationExtension, DestinationFact, DestinationKind, DestinationPrefix, ExistingEntry,
-    ExistingFact, FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING,
-    FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS,
-    FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
+    BASIS_EXT_DESTINATION, BASIS_EXT_DIRECTIVE_FALLBACK, BarrierKind, BasisFilePartRef,
+    BasisPartLoader, BasisRoot, BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind,
+    Consulted, DefinedFact, DestinationExtension, DestinationFact, DestinationKind,
+    DestinationPrefix, DirectiveFallback, ExistingEntry, ExistingFact, FACT_KIND_DEFINED,
+    FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS,
+    FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP,
+    FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
     FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass, HoldRoute, HoldRow,
     LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
     NamespaceOpening, OpeningRole, OwnedRefsFact, OwnershipFact, PinsPart, Policy, PolicyEntry,
@@ -231,6 +232,9 @@ pub struct FoldOptions {
     pub pins: Vec<Digest>,
     /// Sticky map failures of selected observers, supplied by the caller (S8).
     pub frozen: BTreeMap<Digest, FrozenMapFailure>,
+    /// WP-361: the run's directive fallback set from earlier rounds, written as root
+    /// extension row 33 when not empty.
+    pub directive_fallback: DirectiveFallback,
     /// Pluggable rules for later packages (S4, S5, …).
     pub rules: Vec<Box<dyn FoldRule>>,
     /// Maximum fixed-point iterations before failing closed (`DEFAULT_MAX_FIXED_POINT_STEPS`).
@@ -261,6 +265,7 @@ impl fmt::Debug for FoldOptions {
             .field("policy", &self.policy)
             .field("pins", &self.pins)
             .field("frozen", &self.frozen)
+            .field("directive_fallback", &self.directive_fallback)
             .field("rules", &names)
             .field("max_fixed_point_steps", &self.max_fixed_point_steps)
             .field("ownership", &self.ownership)
@@ -282,6 +287,7 @@ impl FoldOptions {
             policy: Policy::empty(),
             pins: Vec::new(),
             frozen: BTreeMap::new(),
+            directive_fallback: DirectiveFallback::default(),
             rules: vec![Box::new(S4Adl::new()), Box::new(U1Directives::new())],
             max_fixed_point_steps: DEFAULT_MAX_FIXED_POINT_STEPS,
             ownership,
@@ -3059,6 +3065,10 @@ fn fold_from_summary(
                 .collect(),
         };
         root_ext_map.insert(BASIS_EXT_DESTINATION, ext.to_bytes());
+    }
+    // WP-361: the directive fallback set (kind 33), built in like kind 32.
+    if !options.directive_fallback.sites.is_empty() {
+        root_ext_map.insert(BASIS_EXT_DIRECTIVE_FALLBACK, options.directive_fallback.to_bytes());
     }
     for rule in &mut options.rules {
         let rows = rule
