@@ -22,10 +22,7 @@ use slip_script::subject::{Declaration, Entity, PlaceOf, Range, Reference, Subje
 
 /// Parses `files` (the first is the main file) with Kiln's two tables and
 /// calls `f` with the subject over it.
-fn with<R: Send>(
-    files: &[(&str, &str)],
-    f: impl FnOnce(&Parsed<'_>, &KilnSubject<'_>) -> R + Send,
-) -> R {
+fn with<R>(files: &[(&str, &str)], f: impl FnOnce(&Parsed<'_>, &KilnSubject<'_>) -> R) -> R {
     let snippet = Snippet { files, main: files[0].0, include: &[""], std: "c++23" };
     parse_with_tables(&snippet, &Extra::default(), |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
@@ -36,7 +33,7 @@ fn with<R: Send>(
     .expect("the snippet parses")
 }
 
-fn main_only<R: Send>(src: &str, f: impl FnOnce(&Parsed<'_>, &KilnSubject<'_>) -> R + Send) -> R {
+fn main_only<R>(src: &str, f: impl FnOnce(&Parsed<'_>, &KilnSubject<'_>) -> R) -> R {
     with(&[("main.cpp", src)], f)
 }
 
@@ -519,43 +516,42 @@ fn s6_5_rule3_referents_that_are_not_entities() {
     .expect("the snippet parses");
 }
 
-/// §5.4 rule 6 (decision 3 of WP-084): a reference that is the whole
-/// expansion has the invocation as extent, at tier 0, and no name range.
+/// §5.4 rule 6 (WP-369; it was decision 3 of WP-084): a reference that is
+/// the whole expansion of an invocation has Kiln's written range: all of a
+/// replacement list (`CALL`) is tier 2, so no extent and no name range;
+/// all of one argument (`ID(a::c)`) is the argument's bytes, at tier 1.
 #[test]
-fn s5_4_whole_expansion_extent_is_the_invocation() {
+fn s5_4_whole_expansion_extent_is_kilns_written_range() {
     let src =
         "namespace a { int c; }\n#define CALL a::c\n#define ID(x) x\nint u = CALL + ID(a::c);\n";
     main_only(src, |_, s| {
         let r = s.references_to(one(s, "a::c"));
         assert_eq!(r.len(), 2);
         assert_eq!(show(s, name(s, r[0])), "-");
-        let x = extent(s, r[0]).expect("an extent");
-        assert_eq!(show(s, Some(x)), "main.cpp:CALL");
-        assert_eq!(s.tiers(x), Some([true, false]));
-        // `ID(a::c)`: the name is part of the argument, at tier 1; the
-        // extent is the whole expansion, so the invocation, at tier 0.
+        assert_eq!(extent(s, r[0]), None);
+        // `ID(a::c)`: the name and the extent are the argument's, at tier 1.
         assert_eq!(show(s, name(s, r[1])), "main.cpp:c");
         let x = extent(s, r[1]).expect("an extent");
-        assert_eq!(show(s, Some(x)), "main.cpp:ID(a::c)");
-        assert_eq!(s.tiers(x), Some([true, false]));
+        assert_eq!(show(s, Some(x)), "main.cpp:a::c");
+        assert_eq!(s.tiers(x), Some([false, true]));
     });
 }
 
-/// `docs/wp/WP-085.md` item 4: a name that is a whole expansion has no
-/// name range, even when the invocation is spelled like the name.
+/// `docs/wp/WP-085.md` item 4, as WP-369 changes it (§5.4 rule 6): a name
+/// that is the whole expansion of an argument (`ID(foo)`) is the
+/// argument's token, a name range; one that is all of a replacement list
+/// (`foo2`) is tier 2, no range, although the invocation is spelled like a
+/// name.
 #[test]
 fn s6_6_rule1_name_that_is_a_whole_expansion() {
     let src = "int foo;\n#define ID(x) x\n#define foo2 foo\nint u = ID(foo) + foo2;\n";
     main_only(src, |_, s| {
         let r = s.references_to(one(s, "foo"));
         assert_eq!(r.len(), 2);
-        // `ID(foo)`: the whole expansion; its range is the invocation,
-        // which is not the identifier token.
-        assert_eq!(show(s, name(s, r[0])), "-");
-        assert_eq!(show(s, extent(s, r[0])), "main.cpp:ID(foo)");
-        // `foo2`: the whole expansion.
+        assert_eq!(show(s, name(s, r[0])), "main.cpp:foo");
+        assert_eq!(show(s, extent(s, r[0])), "main.cpp:foo");
         assert_eq!(show(s, name(s, r[1])), "-");
-        assert_eq!(show(s, extent(s, r[1])), "main.cpp:foo2");
+        assert_eq!(show(s, extent(s, r[1])), "-");
     });
 }
 
@@ -602,8 +598,7 @@ fn s5_4_interim_a_directive_line_inside_a_comment() {
 
 #[test]
 fn s5_4_interim_begin_and_end_out_of_order() {
-    // `+ 0` so that the name is not the whole expansion (whose range would
-    // be the invocation).
+    // `+ 0` so that the name is not the whole expansion.
     let src = "namespace a { int c; }\n#define REV(x, y) y x + 0\nint u = REV(c, a::);\n";
     main_only(src, |_, s| {
         let r = s.references_to(one(s, "a::c"));
@@ -658,9 +653,12 @@ fn on_disk<R: Send>(
     (tree_parent, tree, got.expect("the closure ran"))
 }
 
+/// The options of the worker's map of a transform: the tables, and the
+/// record whose `written_range` gives the ranges (WP-369).
 fn written_options() -> slip_kiln::ParseOptions<'static> {
     let mut options = slip_kiln::ParseOptions::default();
     options.written = true;
+    options.pp_record = true;
     options
 }
 
@@ -1019,7 +1017,8 @@ fn s6_3_rule1_identifier_of_a_reference() {
 
 /// §6.6 rule 1: an object-like macro named like the entity it expands to
 /// (`#define c c`): the invocation is spelled like the name, but it is not
-/// the name's token, so no name range.
+/// the name's token, so no name range; the name is all of the replacement
+/// list, tier 2 (§5.4 rule 6, WP-369), so no extent either.
 #[test]
 fn s6_6_rule1_a_macro_named_like_its_expansion() {
     let src = "int c;\n#define c c\nint u = c;\n";
@@ -1027,7 +1026,7 @@ fn s6_6_rule1_a_macro_named_like_its_expansion() {
         let r = s.references_to(one(s, "c"));
         assert_eq!(r.len(), 1);
         assert_eq!(show(s, name(s, r[0])), "-");
-        assert_eq!(show(s, extent(s, r[0])), "main.cpp:c");
+        assert_eq!(show(s, extent(s, r[0])), "-");
     });
 }
 
@@ -1366,11 +1365,7 @@ fn test_threads() -> usize {
 
 /// Parses one pair-test side with Kiln's tables, skipping unparseable sides
 /// while propagating callback and front-end panics.
-fn run_pair_side<R: Send>(
-    side: &Side,
-    label: &str,
-    f: impl FnOnce(&Parsed<'_>) -> R + Send,
-) -> Option<R> {
+fn run_pair_side<R>(side: &Side, label: &str, f: impl FnOnce(&Parsed<'_>) -> R) -> Option<R> {
     let files: Vec<(&str, &str)> =
         side.files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: &side.std };
@@ -1482,6 +1477,7 @@ fn measure_references_on_a_unit() {
     };
     let mut options = slip_kiln::ParseOptions::default();
     options.written = true;
+    options.pp_record = true;
     let t0 = Instant::now();
     let report = slip_kiln::parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
         let parsed = t0.elapsed();

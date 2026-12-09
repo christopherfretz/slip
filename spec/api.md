@@ -672,15 +672,16 @@ with token sequence `T(X)` after preprocessing:
    `spec/landed/api/WP-084.md` decision 3 until then). The range and its
    tier are Kiln's `PpRecord::written_range` and its place
    (`spec/edits.md` §2.2); a span Kiln does not answer (an expansion
-   whose first or last token is not one the span can name: `F(, b)`,
-   `F(b, )`, `E()` with `__VA_OPT__`; a whole invocation that runs
-   `_Pragma` or reads `__COUNTER__`, whose bytes stand for more than the
-   span) has no range. A tier-2 answer (bytes in a replacement list) is
-   not a range of these two functions: they return a null range for it,
-   as rule 5 says. A `>` split off a
-   `>>`, `>=` or `>>=` token to close a template argument list is located
-   at that single byte (Kiln WP-2542, `Ast::split_greaters`;
-   `spec/landed/exec/WP-148.md`).
+   whose first or last token is not one the span can name: `F(, b)` and
+   `F(b, )` with `#define F(x, y) x y` have only the argument's `b`; a
+   whole invocation that runs `_Pragma` or reads `__COUNTER__`, whose
+   bytes stand for more than the span) has no range. A tier-2 answer
+   (bytes in a replacement list: `NAME` with `#define NAME foo`, `E()`
+   with `#define E(...) 2 __VA_OPT__(+ __VA_ARGS__)`) is not a range of
+   these two functions: they return a null range for it, as rule 5
+   says. A `>` split off a `>>`, `>=` or `>>=` token to close a template
+   argument list is located at that single byte (Kiln WP-2542,
+   `Ast::split_greaters`; `spec/landed/exec/WP-148.md`).
 7. `spec/macros.md` will define tiers for all of Slip. Until it is
    written this section is the definition for the API.
 
@@ -989,8 +990,9 @@ consteval bool is_editable(range);
    for a name that is not an identifier and for one written with a
    universal-character-name or a line splice: its extent is exact, its
    name range null. A reference that is the whole expansion of a macro
-   invocation (`foo` from `ID(foo)`) has the invocation as its extent, at
-   tier 0 (§5.4 rule 6), and a null name range.
+   invocation has the range §5.4 rule 6 gives: `foo` from `ID(foo)` is
+   the argument's `foo`, at tier 1, as extent and name range; `foo` from
+   `#define NAME foo` is in a replacement list, so both are null.
 3. `extent_of(expression)`: from the first token of the expression to its
    last.
 4. `extent_of` returns null when the tokens are not in tier 0 or 1, and
@@ -1384,10 +1386,9 @@ consteval void report(range where, severity, std::string_view message);
    §2.8 rule 4).
 3. The place of an `info` is: for a reference or an expression, its
    extent; for a declaration, its name; for an entity, the name of its
-   first written declaration. That place is the value's own even when it
-   is a macro invocation: the extent of a reference that is a whole
-   expansion (`ID(foo)`) is the invocation. If that is not a range of
-   tier 0 or 1, the report is attached to the nearest place the host can
+   first written declaration. If that is not a range of tier 0 or 1
+   (a call that is all of a replacement list, `CALL` with `#define CALL
+   f(2)`), the report is attached to the nearest place the host can
    name (the macro
    invocation that produced it) and says so; if the host can name none,
    the report has no place and says that its value's place could not be

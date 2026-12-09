@@ -3,9 +3,9 @@
 // last token, with no space or comment before or after them (spec/api.md
 // §5.4 rule 6): the argument `v` between two comments is `v`. A span that
 // is the whole expansion of an invocation, every token of which one
-// argument produced (`v` from `ID(v)`), has tier 0's range, the
-// invocation: as an extent of the reference and of the argument; the
-// reference's name range is null (§6.6 rule 2).
+// argument produced (`v` from `ID(v)`), has tier 1's range, the
+// argument's `v`: as an extent of the reference and of the argument, and
+// as the reference's name range (§6.6 rule 2).
 #include <slip/meta.h>
 
 using namespace slip;

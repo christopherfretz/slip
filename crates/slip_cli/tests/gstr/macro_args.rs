@@ -515,16 +515,16 @@ void check() { CHECK_TAIL(0 + legacy::v); }
     assert_verified_one_note("pasted-interior", &run, "a.cpp");
 }
 
-/// The known limit beside `vr_gstr_invocation_nested_in_arg`: a name that
-/// is the whole expansion of a nested invocation, `ASSERT(F(legacy::f)())`
-/// with `#define F(x) x`. Kiln's file range for the name's tokens is then
-/// the invocation `F(legacy::f)`, not the argument bytes, so the pre-image
-/// claim (an exact written range, `spec/verify.md` §4.4) does not hold and
-/// the stringised literal stays strict: `changed`, never `verified`. It
-/// waits for Kiln to answer a span's written range and place (macro-site
-/// design request KM-2).
+/// Beside `vr_gstr_invocation_nested_in_arg`: a name that is the whole
+/// expansion of a nested invocation, `ASSERT(F(legacy::f)())` with
+/// `#define F(x) x`. Kiln's range for the name's tokens (KM-2, WP-369) is
+/// the argument's bytes `legacy::f`, the edit's, so the pre-image claim
+/// (an exact written range, `spec/verify.md` §4.4) holds and the
+/// stringised literal `"F(legacy::f)()"` is one `strings_changed` note.
+/// (Before KM-2 the range was the invocation `F(legacy::f)`: the claim
+/// did not hold and the literal stayed strict, `changed`.)
 #[test]
-fn vr_gstr_whole_expansion_name_in_nested_arg_strict() {
+fn vr_gstr_whole_expansion_name_in_nested_arg() {
     let src = "\
 namespace legacy { int f(); }
 void fail(const char *);
@@ -541,5 +541,5 @@ void check() { ASSERT(F(legacy::f)()); }
             ("a.cpp", "legacy::f", 0, "acme::f", Some("legacy::f()")),
         ],
     );
-    assert_mismatch_changed_on("whole-expansion", &run, "a.cpp", "check");
+    assert_verified_one_note("whole-expansion", &run, "a.cpp");
 }

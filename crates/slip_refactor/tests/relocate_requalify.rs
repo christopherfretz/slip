@@ -596,6 +596,11 @@ fn macro_roots(
         let (plant, tier) = match located {
             Located::At { tier: tiers::T0, macro_site: None, .. } => continue,
             Located::At { file, lo, hi, tier, .. } => (Some((file, lo, hi)), tier),
+            // A file token that is refused (a read-only header's opening,
+            // `not_owned`): its own bytes, the refusal's `at`.
+            Located::Refused {
+                tier: tiers::T0, macro_site: None, at: Some((f, lo, hi)), ..
+            } => (Some((f, lo, hi)), tiers::T2),
             Located::Refused { .. } => {
                 let spelled = ranges::body_range(unit, ext.name)
                     .map(|b| (b.range.file, u64::from(b.range.lo), u64::from(b.range.hi)));

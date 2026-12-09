@@ -1011,7 +1011,7 @@ impl<'a, 'b> Work<'a, 'b> {
         for &e in &needed {
             let x = self.expand(e, &bytes, path)?;
             if e < lay.edits() && x.bytes.iter().any(|&b| b == b'\n' || b == b'\r') {
-                self.check_line_breaks(e, &bytes)?;
+                self.check_line_breaks(e, &bytes, &x.bytes)?;
             }
             if lay.inserts() == 0 {
                 debug_assert_eq!(
@@ -1045,27 +1045,59 @@ impl<'a, 'b> Work<'a, 'b> {
         Ok((post.bytes, post.spells, spans))
     }
 
-    /// `spec/edits.md` §7.1 (WP-369): an edit whose expansion holds a line
-    /// break (whatever piece writes it: spelled, literal, identifier,
-    /// dependent or copy) must not lie in a preprocessing directive of its
-    /// file under any reading ([`scan`]), nor where apply follows too many
-    /// readings at once. The line break would end the directive there (a
+    /// `spec/edits.md` §7.1 (WP-369): an edit whose expansion `x` holds a
+    /// line break (whatever piece writes it: spelled, literal, identifier,
+    /// dependent or copy) and that ends inside a preprocessing directive of
+    /// its file, under any reading ([`scan`]), must leave the rest of that
+    /// directive in it: the file's bytes before the edit, `x`, then the
+    /// directive's bytes after the edit, read by the same [`scan`], must
+    /// hold one directive that runs to their end (from the directive's own
+    /// start when the edit starts inside it). A line splice in `x` keeps the
+    /// directive going; any other line break would end it there (a
     /// `#define`'s replacement list: a tier-2 edit) and change the
-    /// directive structure of the file, which no edit may.
+    /// directive structure of the file, which no edit may. An edit that
+    /// takes in the directive's line ending writes where the directive
+    /// ends itself. Refused too where apply follows too many readings at
+    /// once ([`Lexed::blind`]).
     fn check_line_breaks(
         &mut self,
         e: usize,
         bytes: &BTreeMap<usize, Vec<u8>>,
+        x: &[u8],
     ) -> Result<(), ApplyError> {
         let edit = self.lay.edit(e);
         let file = edit.file as usize;
-        let scans = self.line_scans.entry(file).or_insert_with(|| {
-            let text = &bytes[&file];
-            Reading::of(text).iter().map(|&rd| scan(text, rd, &[], true)).collect()
-        });
+        let text = &bytes[&file];
+        let readings = Reading::of(text);
+        let scans = self
+            .line_scans
+            .entry(file)
+            .or_insert_with(|| readings.iter().map(|&rd| scan(text, rd, &[], true)).collect());
         let (lo, hi) = (edit.lo, edit.hi);
-        let in_directive = |l: &Lexed| l.directives.meeting(lo, hi).any(|d| d.0 < hi && lo < d.1);
-        if scans.iter().any(|l| in_directive(l) || blind_meets(&l.blind, lo, hi)) {
+        let refused = |l: &Lexed, rd: Reading| {
+            if blind_meets(&l.blind, lo, hi) {
+                return true;
+            }
+            l.directives.meeting(lo, hi).any(|d| {
+                // Only an edit that ends inside the directive's line, and
+                // does not hold its start and its end both.
+                if !(d.0 < hi && hi <= d.1) || (lo <= d.0 && hi >= d.1) {
+                    return false;
+                }
+                let mut t = Vec::with_capacity(lo as usize + x.len() + (d.1 - hi) as usize);
+                t.extend_from_slice(&text[..lo as usize]);
+                t.extend_from_slice(x);
+                t.extend_from_slice(&text[hi as usize..d.1 as usize]);
+                let end = t.len() as u64;
+                let after = scan(&t, rd, &[], true);
+                let at = lo + x.len() as u64;
+                !after
+                    .directives
+                    .meeting(end.saturating_sub(1), end)
+                    .any(|p| p.1 == end && if lo > d.0 { p.0 == d.0 } else { p.0 < at.max(lo + 1) })
+            })
+        };
+        if scans.iter().zip(readings.iter()).any(|(l, &rd)| refused(l, rd)) {
             return Err(ApplyError::Invalid(format!(
                 "{}: edit {e} writes a line break into a preprocessing directive, which would \
                  end it (spec/edits.md §7.1)",

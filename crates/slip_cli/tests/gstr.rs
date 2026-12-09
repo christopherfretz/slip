@@ -3097,7 +3097,12 @@ void check() {
     );
     assert_verified_with_strings("n4-template-name", &s);
 
-    // 3. Requalified macro body forwarded through `XSTR` (C5) fails closed.
+    // 3. Requalified macro body forwarded through `XSTR` (C5). `NSF`'s
+    // whole expansion is its replacement list, so the edit's range is the
+    // reference's (tier 2, Kiln KM-2, WP-369) and its one expansion's
+    // reference, the call, has the key: the string `"legacy::f() == 0"`
+    // is a `strings_changed` note. (Before KM-2 the range was the
+    // invocation `NSF` and the literal failed closed.)
     let c5_src = "\
 namespace legacy { int f(); }
 void fail(const char*);
@@ -3118,7 +3123,7 @@ void check() {
             ("legacy::f", 0, spelled(0, "acme::f")),
         ],
     );
-    assert_mismatch_changed("n4-xstr-macro-body", &s);
+    assert_verified_with_strings("n4-xstr-macro-body", &s);
 }
 
 /// WP-188 FR1 (SF2): real corpus count for §4.2 KG5 alignment over libstdc++ 14
