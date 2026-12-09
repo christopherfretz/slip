@@ -10,16 +10,18 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind, NamespaceData, TemplLinkKind};
+use slip_kiln::kiln::ast::assoc::associated_entities_with_bringers;
+use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind, TemplLinkKind};
 use slip_kiln::kiln::ast::expr::ExprKind;
-use slip_kiln::kiln::ast::ids::{ArgListId, DeclId, ExprId, QualType, TemplateNameId, TypeId};
+use slip_kiln::kiln::ast::ids::{DeclId, ExprId, QualType, TypeId};
 use slip_kiln::kiln::ast::names::{DeclNameView, OverloadedOperator};
 use slip_kiln::kiln::ast::templates::SpecKind;
-use slip_kiln::kiln::ast::types::{ArgView, TemplateName, TypeFlags, TypeNames, TypeView};
+use slip_kiln::kiln::ast::types::{TypeFlags, TypeNames};
 use slip_kiln::kiln::source::{Loc, SourceManager};
 use slip_kiln::written::{
     AssocSet, AssocSetResult, DetailedRef, Lookup, OperatorCallee, OperatorExpr, Role,
-    associated_set_of_types, collect_operand_types, operator_expr_operands, operator_exprs,
+    associated_set_of_types, collect_operand_types, is_uninstantiated_specialization,
+    operator_expr_operands, operator_exprs,
 };
 use slip_model::Digest;
 use slip_model::migrate::{
@@ -791,13 +793,8 @@ fn map_lookup(how: Lookup) -> AdlUseHow {
 }
 
 /// Computes the signature associated set of a function or function template pattern's
-/// parameter types (MF1, `09` §4 S4(a)):
-/// - non-dependent parameter types use `associated_set_of_types`; `Unknown` sets
-///   `assoc_unknown = true` (U1–U7 only);
-/// - dependent parameter types (`T`, `const T&`, `W<T>`, `typename T::type`, …)
-///   never set `assoc_unknown` for being dependent: a bare dependent type contributes
-///   nothing, while a dependent class template specialization `W<T>` contributes its
-///   non-dependent template `W` and any non-dependent template arguments.
+/// parameter types (MF1, `09` §4 S4(a)), one parameter type at a time
+/// ([`param_type_assoc`]); a parameter type whose set is unknown sets `assoc_unknown`.
 fn assoc_from_param_types(
     ast: &Ast,
     sm: &SourceManager,
@@ -807,361 +804,77 @@ fn assoc_from_param_types(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
 ) -> (bool, Vec<Digest>, Vec<Vec<Vec<u8>>>) {
-    if param_types.is_empty() {
-        return (false, Vec::new(), Vec::new());
-    }
     let mut unknown = false;
     let mut ent_keys: BTreeSet<Digest> = BTreeSet::new();
     let mut ns_paths: BTreeSet<Vec<Vec<u8>>> = BTreeSet::new();
     for &ty in param_types {
-        expand_sig_type(
+        let Some(set) = param_type_assoc(ast, ty) else {
+            unknown = true;
+            continue;
+        };
+        collect_assoc_items(
             ast,
             sm,
-            ty,
-            0,
+            &set,
             keys,
             params,
             ns_cache,
             file_cache,
-            &mut unknown,
             (&mut ent_keys, &mut ns_paths),
         );
     }
     (unknown, ent_keys.into_iter().collect(), ns_paths.into_iter().collect())
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "recursive signature-type walk across TypeView variants with shared caches"
-)]
-fn expand_sig_type(
-    ast: &Ast,
-    sm: &SourceManager,
-    ty: QualType,
-    depth: u32,
-    keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
-    ns_cache: &mut NsCache<'_>,
-    file_cache: &mut FileCache<'_>,
-    unknown: &mut bool,
-    out: AssocOut<'_>,
-) {
-    if depth > 64 {
-        *unknown = true;
-        return;
-    }
+/// One parameter type's associated namespaces and entities for a signature row.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ParamAssoc {
+    /// Associated namespaces (primary contexts; the translation unit for the global one).
+    namespaces: Vec<DeclId>,
+    /// Associated entities whose holding units' keys the row records.
+    entities: Vec<DeclId>,
+}
+
+/// The associated set of parameter type `ty` (`09` §4 S4(a)); `None` when it is
+/// unknown, which is never empty:
+/// - a type that contains an error is unknown;
+/// - a non-dependent type uses `associated_set_of_types` (its `Unknown` is U1–U7): its
+///   classes and enumerations;
+/// - a dependent type (`T`, `const T&`, `W<T>`, `const W<Ts>&...`,
+///   `typename Outer<T>::Inner`, …) reads Kiln's dependent-mode associated set
+///   (`kiln_ast::assoc::associated_entities_with_bringers`, Kiln `spec/ast.md` §29.2,
+///   Kiln WP-4808 and WP-4926): the namespaces every specialization associates, and as
+///   entities Kiln's associated classes and enumerations together with the entities
+///   that brought each namespace (Kiln §18.7.4: `W` for `W<T>`, whose specializations
+///   are all homed with `W`). A namespace that no single entity brought (a pack index's
+///   intersection) is its own bringer and adds no entity. Being dependent is never
+///   unknown: a bare template parameter contributes nothing. Kiln's answer is
+///   incomplete by its own account, so unknown, when an associated class is a class
+///   template specialization this unit never instantiated: the finished unit does not
+///   hold its bases (Kiln §29.2 "What the finished unit cannot answer").
+fn param_type_assoc(ast: &Ast, ty: QualType) -> Option<ParamAssoc> {
     let canon = ast.types.canonical(ty);
     let flags = ast.types.qflags(canon);
     if flags.contains(TypeFlags::CONTAINS_ERROR) {
-        *unknown = true;
-        return;
+        return None;
     }
-    // Non-dependent types: use the full associated-set walk; any Unknown is U1–U7.
     if !flags.intersects(TypeFlags::DEPENDENT | TypeFlags::UNEXPANDED_PACK) {
-        match associated_set_of_types(ast, &[ty]) {
-            AssocSetResult::Known(set) => {
-                collect_assoc_items(ast, sm, &set, keys, params, ns_cache, file_cache, out);
-            }
-            AssocSetResult::Unknown(_) => {
-                *unknown = true;
-            }
-        }
-        return;
+        let set = match associated_set_of_types(ast, &[ty]) {
+            AssocSetResult::Known(set) => set,
+            AssocSetResult::Unknown(_) => return None,
+        };
+        let entities = set.classes.iter().chain(&set.enums).copied().collect();
+        return Some(ParamAssoc { namespaces: set.namespaces, entities });
     }
-    // Dependent types (inside a template pattern): dependent leaves contribute nothing
-    // (`09` §4 S4, MF1), while non-dependent structure around them (e.g. `W` in `W<T>`)
-    // contributes its associated entities.
-    match ast.types.view(canon.ty()) {
-        TypeView::Pointer(inner)
-        | TypeView::LValueRef(inner)
-        | TypeView::RValueRef(inner)
-        | TypeView::IncompleteArray(inner)
-        | TypeView::VariableArray { elem: inner, .. }
-        | TypeView::Atomic(inner)
-        | TypeView::Complex(inner)
-        | TypeView::Vector { elem: inner, .. }
-        | TypeView::ExtQual { base: inner, .. }
-        | TypeView::DependentSizedArray { elem: inner, .. }
-        | TypeView::DependentVector { elem: inner, .. }
-        | TypeView::DependentAddrSpace { pointee: inner, .. }
-        | TypeView::PackExpansion { pattern: inner, .. } => {
-            expand_sig_type(
-                ast,
-                sm,
-                inner,
-                depth + 1,
-                keys,
-                params,
-                ns_cache,
-                file_cache,
-                unknown,
-                out,
-            );
-        }
-        TypeView::ConstantArray(a) => {
-            expand_sig_type(
-                ast,
-                sm,
-                a.elem,
-                depth + 1,
-                keys,
-                params,
-                ns_cache,
-                file_cache,
-                unknown,
-                out,
-            );
-        }
-        TypeView::Function(proto) => {
-            let fn_params: Vec<QualType> = ast.types.params(&proto).to_vec();
-            for p in fn_params {
-                expand_sig_type(
-                    ast,
-                    sm,
-                    p,
-                    depth + 1,
-                    keys,
-                    params,
-                    ns_cache,
-                    file_cache,
-                    unknown,
-                    (out.0, out.1),
-                );
-            }
-            expand_sig_type(
-                ast,
-                sm,
-                proto.ret(),
-                depth + 1,
-                keys,
-                params,
-                ns_cache,
-                file_cache,
-                unknown,
-                out,
-            );
-        }
-        TypeView::MemberPointer { pointee, class } => {
-            expand_sig_type(
-                ast,
-                sm,
-                QualType::from(class),
-                depth + 1,
-                keys,
-                params,
-                ns_cache,
-                file_cache,
-                unknown,
-                (out.0, out.1),
-            );
-            expand_sig_type(
-                ast,
-                sm,
-                pointee,
-                depth + 1,
-                keys,
-                params,
-                ns_cache,
-                file_cache,
-                unknown,
-                out,
-            );
-        }
-        TypeView::TemplateSpecialization { name, args, .. } => {
-            add_template_name_assoc(
-                ast,
-                sm,
-                name,
-                depth + 1,
-                keys,
-                params,
-                ns_cache,
-                file_cache,
-                (out.0, out.1),
-            );
-            let mut sub_out = out;
-            expand_sig_args(
-                ast,
-                sm,
-                args,
-                depth + 1,
-                keys,
-                params,
-                ns_cache,
-                file_cache,
-                unknown,
-                &mut sub_out,
-            );
-        }
-        TypeView::Invalid => {
-            *unknown = true;
-        }
-        // Dependent leaves (`T`, `typename T::type`, `decltype(...)`, `auto`, etc.):
-        // contribute nothing to the template's signature set (MF1).
-        _ => {}
+    let set = associated_entities_with_bringers(ast, ty);
+    if set.classes.iter().any(|&c| is_uninstantiated_specialization(ast, c)) {
+        return None;
     }
-}
-
-#[allow(clippy::too_many_arguments, reason = "recursive template-arg walk with shared caches")]
-fn expand_sig_args(
-    ast: &Ast,
-    sm: &SourceManager,
-    list: ArgListId,
-    depth: u32,
-    keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
-    ns_cache: &mut NsCache<'_>,
-    file_cache: &mut FileCache<'_>,
-    unknown: &mut bool,
-    out: &mut AssocOut<'_>,
-) {
-    if depth > 64 {
-        *unknown = true;
-        return;
-    }
-    let canon = ast.types.canonical_args(list);
-    for a in ast.types.args(canon) {
-        match a.view() {
-            ArgView::Type(t) => {
-                expand_sig_type(
-                    ast,
-                    sm,
-                    t,
-                    depth + 1,
-                    keys,
-                    params,
-                    ns_cache,
-                    file_cache,
-                    unknown,
-                    (out.0, out.1),
-                );
-            }
-            ArgView::Pack(p) => {
-                expand_sig_args(
-                    ast,
-                    sm,
-                    p,
-                    depth + 1,
-                    keys,
-                    params,
-                    ns_cache,
-                    file_cache,
-                    unknown,
-                    out,
-                );
-            }
-            ArgView::Template(tn) => {
-                add_template_name_assoc(
-                    ast,
-                    sm,
-                    tn,
-                    depth + 1,
-                    keys,
-                    params,
-                    ns_cache,
-                    file_cache,
-                    (out.0, out.1),
-                );
-            }
-            ArgView::Value { .. }
-            | ArgView::Expr { .. }
-            | ArgView::Profile(_)
-            | ArgView::TemplateExpansion { .. }
-            | ArgView::Null => {}
-        }
-    }
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "template name associated entity/namespace extraction"
-)]
-fn add_template_name_assoc(
-    ast: &Ast,
-    sm: &SourceManager,
-    name: TemplateNameId,
-    depth: u32,
-    keys: &mut Keys<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
-    ns_cache: &mut NsCache<'_>,
-    file_cache: &mut FileCache<'_>,
-    (ent_keys, ns_paths): AssocOut<'_>,
-) {
-    if depth > 64 {
-        return;
-    }
-    match ast.types.template_name_view(name) {
-        TemplateName::Template(d) => {
-            if matches!(ast.decls.get(d).kind(), DeclKind::TemplateTemplateParm) {
-                return;
-            }
-            if let Some(u) = unit_holding_decl(ast, keys, params, d)
-                && let Some(k) = unit_key(ast, sm, keys, file_cache, u)
-            {
-                ent_keys.insert(k);
-            }
-            add_enclosing_ns_with_inlines(ast, d, ns_cache, ns_paths);
-        }
-        TemplateName::Qualified { underlying, .. } => {
-            add_template_name_assoc(
-                ast,
-                sm,
-                underlying,
-                depth + 1,
-                keys,
-                params,
-                ns_cache,
-                file_cache,
-                (ent_keys, ns_paths),
-            );
-        }
-        _ => {}
-    }
-}
-
-fn add_enclosing_ns_with_inlines(
-    ast: &Ast,
-    d: DeclId,
-    ns_cache: &mut NsCache<'_>,
-    ns_paths: &mut BTreeSet<Vec<Vec<u8>>>,
-) {
-    let mut cur = ast.decls.get(d).ctx();
-    let mut ns_decl = None;
-    for _ in 0..64 {
-        let Some(c) = cur else { break };
-        match ast.decls.get(c).kind() {
-            DeclKind::Namespace => {
-                ns_decl = Some(ast.primary_context(c));
-                break;
-            }
-            DeclKind::TranslationUnit => break,
-            _ => cur = ast.decls.get(c).ctx(),
-        }
-    }
-    let Some(start_ns) = ns_decl else { return };
-    let mut visited = HashSet::new();
-    let mut stack = vec![start_ns];
-    while let Some(ns) = stack.pop() {
-        let ns = ast.primary_context(ns);
-        if !visited.insert(ns) || ast.decls.get(ns).kind() != DeclKind::Namespace {
-            continue;
-        }
-        let p =
-            ns_cache.canonical_path(ast, ns).unwrap_or_else(|| ns_cache.path_with_anon(ast, ns));
-        if !p.is_empty() {
-            ns_paths.insert(p);
-        }
-        if ast.decls.namespace(ast.first(ns)).is_some_and(NamespaceData::is_inline)
-            && let Some(parent) = ast.decls.get(ns).ctx()
-            && ast.decls.get(parent).kind() == DeclKind::Namespace
-        {
-            stack.push(parent);
-        }
-        for &child in ast.lookup.inline_children(ns) {
-            stack.push(child);
-        }
-    }
+    let mut entities: Vec<DeclId> = set.classes.iter().chain(&set.enums).copied().collect();
+    entities.extend(set.bringers_by_namespace().into_iter().flatten().filter(|&b| {
+        !matches!(ast.decls.get(b).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+    }));
+    Some(ParamAssoc { namespaces: set.namespaces, entities })
 }
 
 fn unit_holding_decl(
@@ -1234,25 +947,20 @@ fn encode_assoc_set(
 
 type AssocOut<'a> = (&'a mut BTreeSet<Digest>, &'a mut BTreeSet<Vec<Vec<u8>>>);
 
+/// Adds the holding units' keys of `set`'s entities and the paths of its namespaces
+/// (the global namespace has none) to `ent_keys` and `ns_paths`.
 #[allow(clippy::too_many_arguments, reason = "shared per-TU extraction caches")]
 fn collect_assoc_items(
     ast: &Ast,
     sm: &SourceManager,
-    set: &AssocSet,
+    set: &ParamAssoc,
     keys: &mut Keys<'_>,
     params: &mut Option<HashMap<DeclId, DeclId>>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     (ent_keys, ns_paths): AssocOut<'_>,
 ) {
-    for &c in &set.classes {
-        if let Some(u) = unit_holding_decl(ast, keys, params, c)
-            && let Some(k) = unit_key(ast, sm, keys, file_cache, u)
-        {
-            ent_keys.insert(k);
-        }
-    }
-    for &e in &set.enums {
+    for &e in &set.entities {
         if let Some(u) = unit_holding_decl(ast, keys, params, e)
             && let Some(k) = unit_key(ast, sm, keys, file_cache, u)
         {
@@ -1375,5 +1083,87 @@ mod tests {
         assert_eq!(got, (true, Vec::new(), Vec::new()));
         let some = assoc_fields_or_unknown(Some(()), |()| (Vec::new(), vec![vec![b"x".to_vec()]]));
         assert_eq!(some, (false, Vec::new(), vec![vec![b"x".to_vec()]]));
+    }
+
+    /// WP-376: a type that contains an error is unknown, never empty (`09` §4 S4(a);
+    /// spec/migrate.md §2.3 kind 16), dependent or not: Kiln's dependent-mode set of
+    /// `void (T, <error>)` would be empty, and is not taken.
+    #[test]
+    fn wp376_param_type_with_error_is_unknown() {
+        use std::sync::Arc;
+
+        use slip_kiln::kiln::ast::Ast;
+        use slip_kiln::kiln::ast::types::{BuiltinType, ExcSpec, FuncInfo, TypeContext};
+        use slip_kiln::kiln::source::symbol::Interner;
+
+        let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+        let err = BuiltinType::Error.qual_type();
+        let ptr = ast.types.pointer_to(err);
+        let t = ast.types.template_type_parm(ast.tu, 0, 0, false).into();
+        let void = BuiltinType::Void.qual_type();
+        let dep = ast.types.function(void, &[t, err], FuncInfo::default(), ExcSpec::None);
+        assert_eq!(super::param_type_assoc(&ast, err), None);
+        assert_eq!(super::param_type_assoc(&ast, ptr), None);
+        assert_eq!(super::param_type_assoc(&ast, dep), None);
+        // Without the error the same shape is known and empty: a bare `T` associates nothing.
+        let known = ast.types.function(void, &[t], FuncInfo::default(), ExcSpec::None);
+        assert_eq!(super::param_type_assoc(&ast, known), Some(super::ParamAssoc::default()));
+    }
+
+    /// WP-376: a C++26 pack index over a partially-substituted pack (`Ts...[I]`) associates
+    /// only what every element shares (Kiln WP-4926, `spec/ast.md` §29.2). Two classes of
+    /// one namespace share the namespace and no class: Kiln names the namespace as its own
+    /// bringer, and the row gets the namespace and no entity. Two copies of one class share
+    /// the class, which is the entity.
+    #[test]
+    fn wp376_pack_index_intersection_namespace_is_no_entity() {
+        use std::sync::Arc;
+
+        use slip_kiln::kiln::ast::Ast;
+        use slip_kiln::kiln::ast::builder::{AstBuilder, DeclHead};
+        use slip_kiln::kiln::ast::decl::TagKind;
+        use slip_kiln::kiln::ast::ids::{ExprId, QualType};
+        use slip_kiln::kiln::ast::names::DeclName;
+        use slip_kiln::kiln::ast::types::{TemplateArg, TypeContext};
+        use slip_kiln::kiln::source::Loc;
+        use slip_kiln::kiln::source::symbol::Interner;
+
+        use super::ParamAssoc;
+
+        let interner = Arc::new(Interner::new());
+        let mut ast = Ast::new(Arc::clone(&interner), TypeContext::default());
+        let tu = ast.tu;
+        let name = |s: &str| DeclName::ident(interner.intern(s));
+        let ns = AstBuilder::new(&mut ast).namespace(
+            DeclHead::new(tu, name("legacy"), Loc::INVALID),
+            false,
+            None,
+        );
+        let a = AstBuilder::new(&mut ast).record(
+            DeclHead::new(ns, name("A"), Loc::INVALID),
+            TagKind::Struct,
+            None,
+        );
+        let b = AstBuilder::new(&mut ast).record(
+            DeclHead::new(ns, name("B"), Loc::INVALID),
+            TagKind::Struct,
+            None,
+        );
+        let a_ty: QualType = ast.types.record_type(a).into();
+        let b_ty: QualType = ast.types.record_type(b).into();
+        let index_of = |ast: &mut Ast, x: QualType, y: QualType| {
+            let args = ast.types.arg_list(&[TemplateArg::ty(x), TemplateArg::ty(y)]);
+            let pack = ast.types.subst_template_type_parm_pack(tu, 0, args);
+            ast.types.pack_indexing(pack, ExprId::new(1), None, None)
+        };
+        let mixed = index_of(&mut ast, a_ty, b_ty);
+        assert_eq!(
+            super::param_type_assoc(&ast, mixed),
+            Some(ParamAssoc { namespaces: vec![ns], entities: Vec::new() })
+        );
+        let same = index_of(&mut ast, a_ty, a_ty);
+        let got = super::param_type_assoc(&ast, same).expect("known");
+        assert_eq!(got.namespaces, vec![ns]);
+        assert!(got.entities.iter().all(|&e| e == a) && got.entities.contains(&a), "{got:?}");
     }
 }

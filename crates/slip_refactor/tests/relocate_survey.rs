@@ -829,6 +829,153 @@ int use() {
     assert_eq!(c_hook.assoc_namespaces, vec![ns_legacy]);
 }
 
+/// WP-376 fixture: dependent parameter types whose kind 16 sets come from Kiln's
+/// dependent-mode associated set (Kiln `spec/ast.md` §29.2, WP-4808, WP-4926).
+const WP376_SIGS: &str = r"
+namespace legacy {
+namespace box { template<class T> struct Box {}; }
+namespace outer {
+  template<class... Ts> struct Outer {};
+  template<class T> struct Holder { struct Inner {}; template<class U> struct Nested {}; };
+}
+namespace mp { struct C { int f; }; }
+namespace mc { struct M { template<class T> struct N {}; }; }
+namespace base { struct Base {}; }
+namespace inst { template<class T> struct Later : base::Base {}; }
+
+template<class... Ts> int pack_hook(const box::Box<Ts>&...) { return 1; }
+template<class T> int nested_hook(outer::Outer<box::Box<T>>) { return 1; }
+template<class T> int pm_hook(T mp::C::*) { return 1; }
+template<class T> int pm_dep_hook(int T::*) { return 1; }
+template<class... Ts> int npack_hook(outer::Outer<box::Box<Ts>...>) { return 1; }
+template<class... Ts> int fpack_hook(void (*)(box::Box<Ts>...)) { return 1; }
+template<class T> int inner_hook(typename outer::Holder<T>::Inner) { return 1; }
+template<class T, class U>
+int nested_tpl_hook(typename outer::Holder<T>::template Nested<U>) { return 1; }
+template<class T> int mc_hook(mc::M::N<T>) { return 1; }
+template<class T> int later_hook(outer::Outer<T, inst::Later<int>>) { return 1; }
+int later_plain(inst::Later<long>*) { return 1; }
+
+namespace tt { template<template<class> class TT, class T> struct TTH {}; }
+namespace tmpl {
+  template<class T> struct Outer2 {
+    struct Inner {};
+    friend int touch_inner(const Inner&) { return 1; }
+    friend int touch_self(const Outer2&) { return 1; }
+  };
+}
+template<class T> using BoxAlias = box::Box<T>;
+template<class T> int alias_hook(BoxAlias<T>) { return 1; }
+template<template<class> class TT, class T> int ttp_hook(TT<T>) { return 1; }
+template<class T> int ttarg_hook(tt::TTH<box::Box, T>) { return 1; }
+template<class T> int decl_hook(decltype(T{})) { return 1; }
+template<class T> int arr_hook(box::Box<T> (&)[3]) { return 1; }
+template<class T> int fn_hook(box::Box<T> (*)(mp::C)) { return 1; }
+}
+";
+
+/// WP-376: kind 16 rows of dependent parameter types read Kiln's dependent-mode associated
+/// set (`kiln_ast::assoc::associated_entities_with_bringers`, Kiln `spec/ast.md` §29.2,
+/// WP-4808, WP-4926): what every specialization associates, with the class template that
+/// brings a namespace (`Box` for `Box<T>`) as the entity. `09` §4 S4(a); spec/migrate.md
+/// §2.3 kind 16; spec/landed/migrate/WP-376.md.
+///
+/// The shapes where Slip's former walk of the dependent type answered differently, each
+/// judged by clang 19 (`docs/wp/WP-376.md` §3):
+/// - `Outer<Box<Ts>...>` and `void (*)(Box<Ts>...)`: an empty pack leaves no `Box`, so
+///   `box` is not associated by every specialization (the walk added `Box`);
+/// - `typename Holder<T>::Inner`, `typename Holder<T>::template Nested<U>`, and a hidden
+///   friend's `const Inner&` in a class template: every specialization's member is homed
+///   in `outer` / `tmpl` (the walk added nothing).
+///
+/// Unknown stays unknown: an associated class that is a specialization never instantiated
+/// in the unit (`inst::Later<int>`, whose base Kiln's finished unit does not hold) makes
+/// the row unknown, dependent or not, and adds nothing of that parameter.
+#[test]
+fn survey_kind_16_wp376_dependent_sets_from_kiln() {
+    let fx = SurveyFixture::build("wp376-sigs", &[("a.cpp", WP376_SIGS)], &[("a.cpp", &[])], false);
+    let sigs = fx.signatures(0, "a.cpp");
+    let key = |n: &str| key_of_entity(&fx, 0, "a.cpp", n);
+    let ns = |p: &str| p.split("::").map(|c| c.as_bytes().to_vec()).collect::<Vec<_>>();
+    let row = |name: &str| {
+        let rows: Vec<_> = sigs.entries.iter().filter(|e| e.name == name).collect();
+        assert_eq!(rows.len(), 1, "one row for `{name}`: {rows:#?}");
+        rows[0].clone()
+    };
+    let check = |name: &str, ents: &[&str], nss: &[&str]| {
+        let r = row(name);
+        assert!(!r.assoc_unknown, "`{name}` is known: {r:#?}");
+        let mut want_e: Vec<Digest> = ents.iter().map(|n| key(n)).collect();
+        want_e.sort();
+        let mut want_n: Vec<Vec<Vec<u8>>> = nss.iter().map(|p| ns(p)).collect();
+        want_n.sort();
+        assert_eq!(r.assoc_entities, want_e, "`{name}` entities");
+        assert_eq!(r.assoc_namespaces, want_n, "`{name}` namespaces");
+    };
+    let box_ = "legacy::box::Box";
+    // A function parameter pack of `Box<Ts>`: every argument it binds is a `Box`.
+    check("pack_hook", &[box_], &["legacy::box"]);
+    // A nested dependent template-id: `Outer` and its guaranteed argument `Box<T>`.
+    check("nested_hook", &["legacy::outer::Outer", box_], &["legacy::box", "legacy::outer"]);
+    // A dependent pointer to member of `C`: `C`; of `T`: nothing, and not unknown.
+    check("pm_hook", &["legacy::mp::C"], &["legacy::mp"]);
+    check("pm_dep_hook", &[], &[]);
+    // Disagreement shapes (clang 19 verdicts in the doc comment above).
+    check("npack_hook", &["legacy::outer::Outer"], &["legacy::outer"]);
+    check("fpack_hook", &[], &[]);
+    check("inner_hook", &["legacy::outer::Holder"], &["legacy::outer"]);
+    check("nested_tpl_hook", &["legacy::outer::Holder"], &["legacy::outer"]);
+    check("touch_inner", &["legacy::tmpl::Outer2"], &["legacy::tmpl"]);
+    // Shapes where the two agreed.
+    check("touch_self", &["legacy::tmpl::Outer2"], &["legacy::tmpl"]);
+    check("mc_hook", &["legacy::mc::M"], &["legacy::mc"]);
+    check("alias_hook", &[box_], &["legacy::box"]);
+    check("ttarg_hook", &[box_, "legacy::tt::TTH"], &["legacy::box", "legacy::tt"]);
+    check("arr_hook", &[box_], &["legacy::box"]);
+    check("fn_hook", &["legacy::mp::C", box_], &["legacy::box", "legacy::mp"]);
+    check("ttp_hook", &[], &[]);
+    check("decl_hook", &[], &[]);
+    // Unknown, never empty: dependent (`later_hook`) and not (`later_plain`).
+    for name in ["later_hook", "later_plain"] {
+        let r = row(name);
+        assert!(r.assoc_unknown, "`{name}` is unknown: {r:#?}");
+        assert!(r.assoc_entities.is_empty() && r.assoc_namespaces.is_empty(), "{r:#?}");
+    }
+}
+
+/// WP-376 known limit: Kiln's dependent-mode associated set stops past `MAX_ASSOC_DEPTH`
+/// (Kiln `spec/ast.md` §29.2, "The type recursion stops past depth `MAX_ASSOC_DEPTH`") and
+/// says nothing of it, so a row whose parameter nests a class past that depth is known
+/// without the deep class's namespace. Slip's former walk made that row unknown. Kiln
+/// request: mark a truncated set incomplete, which Slip then reads as unknown. Until then
+/// the row is as Kiln answers; kind 16 is not yet read by the fold (S4 lands in M4-R2).
+#[test]
+fn survey_kind_16_wp376_known_limit_depth_bound_is_silent() {
+    let mut ty = String::from("deep::Leaf<T>");
+    for _ in 0..40 {
+        ty = format!("box::Box<{ty}>");
+    }
+    let src = format!(
+        "namespace legacy {{\n\
+         namespace box {{ template<class T> struct Box {{}}; }}\n\
+         namespace deep {{ template<class T> struct Leaf {{}}; }}\n\
+         template<class T> int deep_hook({ty}) {{ return 1; }}\n\
+         template<class T> int shallow_hook(box::Box<deep::Leaf<T>>) {{ return 1; }}\n\
+         }}\n"
+    );
+    let fx = SurveyFixture::build("wp376-deep", &[("a.cpp", &src)], &[("a.cpp", &[])], false);
+    let sigs = fx.signatures(0, "a.cpp");
+    let row = |name: &str| sigs.entries.iter().find(|e| e.name == name).expect(name).clone();
+    let ns_box = vec![b"legacy".to_vec(), b"box".to_vec()];
+    let ns_deep = vec![b"legacy".to_vec(), b"deep".to_vec()];
+    let shallow = row("shallow_hook");
+    assert!(!shallow.assoc_unknown);
+    assert_eq!(shallow.assoc_namespaces, vec![ns_box.clone(), ns_deep.clone()]);
+    let deep = row("deep_hook");
+    assert!(!deep.assoc_unknown, "known limit: Kiln does not mark the truncation: {deep:#?}");
+    assert_eq!(deep.assoc_namespaces, vec![ns_box], "known limit: `deep` is past the bound");
+}
+
 /// Kind 17 (`adl_uses`) row-level tests and variant probes (WA1 + SF2 + kills O6):
 /// - Operator on derived operand (`legacy::D : other::Base`) computes associated set from
 ///   operand types (`[D, Base]`, `[legacy, other]`), NOT callee parameter types (`[Base]`);
