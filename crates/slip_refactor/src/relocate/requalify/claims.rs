@@ -17,7 +17,10 @@
 //!   observer give one claim with `votes` the landings (§11.8 rules 1 to 4).
 //!   A class D landing refuses `crossing` (cause `declarative`). Every landing
 //!   the claim writes through passes these checks, a keep raised by rule 3
-//!   included ([`combine_landings`]).
+//!   included ([`combine_landings`]). A row whose whole name is the same bytes
+//!   read as plain code (tier 0) in this observer is one more landing of the
+//!   site (WP-375, [`tier0_readings`]): an X-macro file included under a macro
+//!   and again as code gives one claim, never two `replace`s that differ.
 //! - **X** (195-Ka §4): a name P0 would edit is refused `macro_body`, `rebuilt`
 //!   or `crossing` at the outermost invocation (`m4.rq.x_refused_p0`), or
 //!   `not_plain` when it is a whole expansion; a name in a read-only file is
@@ -206,7 +209,9 @@ pub fn write_claims<L: BasisPartLoader>(
 /// A world that cannot be built, a unit that breaks H (`h_violation`, RQ-1), a
 /// row that fits no class (RQ-2), a basis part that fails to load, a file a
 /// claim names that is not an input, or a `replace` that meets a claim of the
-/// block plan or another `replace` with other text (fail closed).
+/// block plan (fail closed). Two readings of one site that need different text
+/// are a refusal, not an error (§11.8, WP-375: [`combine_landings`],
+/// [`settle`]).
 #[doc(hidden)]
 #[allow(
     clippy::too_many_arguments,
@@ -299,11 +304,18 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 *landing_count.entry(site).or_default() += 1;
             }
         }
+        // WP-375 (§11.8): a reading of a tier-1 site's bytes as plain text in
+        // this observer (an X-macro file included under a macro and again as
+        // code) is one more landing of that site.
+        let t0_readings = tier0_readings(&classifier, ast, &rows, &landing_count, &mut file_cache);
+        for site in t0_readings.values() {
+            *landing_count.entry(*site).or_default() += 1;
+        }
         // Rule 3 reads each landing's found view (π), asked before the rows'
         // spellings borrow the world.
         let mut found_views: HashMap<WrittenRefId, (Side, DeclId)> = HashMap::new();
         for row in &rows {
-            if let Some(site) = row.landing
+            if let Some(site) = row.landing.or_else(|| t0_readings.get(&row.id).copied())
                 && landing_count.get(&site).copied().unwrap_or(0) > 1
                 && let Some(v) = classifier.found_view(row.id, &mut world)
             {
@@ -503,7 +515,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     {
                         notes.push((file, at.lo, at.hi, fallback_note(off)));
                     }
-                    if !argument {
+                    if !argument && !t0_readings.contains_key(&row.id) {
                         claims.push(Claim::one(row.id, at, stance, false));
                         continue;
                     }
@@ -571,7 +583,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 }
                 RowClass::T => {
                     let edit = propose::proposes_edit(row.proposal);
-                    if let Some(site) = row.landing {
+                    if let Some((site, at)) = reading(unit, row, r, &t0_readings) {
                         let pins = holder_and_found(&classifier, ast, keys, row.id, false);
                         let want = if edit {
                             Want::Claim(Stance::Refuse {
@@ -583,7 +595,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         };
                         landings_at.entry(site).or_default().push(Landing {
                             anchor: row.id,
-                            at: argument_at(unit, r.range.lo, site),
+                            at,
                             want,
                             rooted: None,
                             pins,
@@ -611,10 +623,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 // Never edited, never voted under J0: the judge is clang and verify.
                 // A landing of a tier-1 site still counts for §11.8 rule 1.
                 RowClass::L | RowClass::O | RowClass::A => {
-                    if let Some(site) = row.landing {
+                    if let Some((site, at)) = reading(unit, row, r, &t0_readings) {
                         landings_at.entry(site).or_default().push(Landing {
                             anchor: row.id,
-                            at: argument_at(unit, r.range.lo, site),
+                            at,
                             want: Want::Never,
                             rooted: None,
                             pins: holder_and_found(&classifier, ast, keys, row.id, false),
@@ -697,15 +709,16 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     // never fire. The arm itself is the guarantee, and `Stance::Replace` is
     // built nowhere else.
 
-    // One claim per site: refuse over replace over keep (pins unioned).
-    let mut by_site: BTreeMap<(FileId, u64, u64), Claim> = BTreeMap::new();
+    // One claim per site: refuse over replace over keep (pins unioned), the
+    // `replace`s that differ first refused (WP-375).
+    let mut groups: BTreeMap<(FileId, u64, u64), Vec<Claim>> = BTreeMap::new();
     for c in claims {
-        let k = (c.at.file, c.at.lo, c.at.hi);
-        match by_site.get_mut(&k) {
-            None => {
-                by_site.insert(k, c);
-            }
-            Some(prev) => merge(prev, c)?,
+        groups.entry((c.at.file, c.at.lo, c.at.hi)).or_default().push(c);
+    }
+    let mut by_site: BTreeMap<(FileId, u64, u64), Claim> = BTreeMap::new();
+    for (k, group) in groups {
+        if let Some(c) = settle(group, &mut counters)? {
+            by_site.insert(k, c);
         }
     }
 
@@ -1111,8 +1124,65 @@ fn kept_rooted_site(
     (r.role == RefRole::UsingDirective).then(|| sites.get(&d).map(|(_, off)| *off))?
 }
 
+/// The claims of one site as one (§11.8). Tier-0 `replace`s that write
+/// different text (one file's bytes read twice as code in this observer, in
+/// two lookup contexts) are first one `refuse(uses_disagree)`, pinned by the
+/// union of their pins, `votes` their sum, counted `m4.rq.t0_clash`, as a
+/// tier-1 site's landings that disagree are (rule 4; WP-375): no one text is
+/// right for both readings, and staying what either names cures it. Never an
+/// error, never one reading's text. A tier-1 site's readings, tier 0
+/// included, are already one claim ([`combine_landings`]). Then [`merge`].
+fn settle(
+    mut group: Vec<Claim>,
+    counters: &mut BTreeMap<String, u64>,
+) -> Result<Option<Claim>, String> {
+    let texts: Vec<&Vec<Piece>> = group
+        .iter()
+        .filter_map(|c| match &c.stance {
+            Stance::Replace { pieces, .. } => Some(pieces),
+            _ => None,
+        })
+        .collect();
+    if texts.windows(2).any(|w| w[0] != w[1]) {
+        let at = group.iter().position(|c| matches!(c.stance, Stance::Replace { .. }));
+        let mut refusal: Option<Claim> = None;
+        let mut rest = Vec::with_capacity(group.len());
+        for c in group {
+            let Stance::Replace { pins: p, .. } = c.stance else {
+                rest.push(c);
+                continue;
+            };
+            let Some(r) = refusal.as_mut() else {
+                let stance = Stance::Refuse { reason: Reason::UsesDisagree, pins: p };
+                refusal = Some(Claim { stance, x_arm: false, ..c });
+                continue;
+            };
+            r.votes += c.votes;
+            r.notes.extend(c.notes);
+            if let Stance::Refuse { pins, .. } = &mut r.stance {
+                pins.units.extend(p.units);
+                pins.names.extend(p.names);
+                pins.paired_movers.extend(p.paired_movers);
+                pins.non_units.extend(p.non_units);
+            }
+        }
+        // The refusal stands where the first `replace` was.
+        let Some(refusal) = refusal else { unreachable!("two replaces differ") };
+        rest.insert(at.unwrap_or(0).min(rest.len()), refusal);
+        group = rest;
+        *counters.entry("m4.rq.t0_clash".to_owned()).or_default() += 1;
+    }
+    let mut claims = group.into_iter();
+    let Some(mut prev) = claims.next() else { return Ok(None) };
+    for c in claims {
+        merge(&mut prev, c)?;
+    }
+    Ok(Some(prev))
+}
+
 /// Merges a second claim at one site: refuse over replace over keep, pins
-/// unioned; two different replaces fail closed.
+/// unioned. Two `replace`s here write the same text ([`settle`]); two that
+/// differ fail closed.
 fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
     prev.notes.extend(c.notes);
     prev.votes = prev.votes.max(c.votes);
@@ -1139,6 +1209,8 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
             Stance::Replace { pieces: a, pins: pa, .. },
             Stance::Replace { pieces: b, pins: pb, .. },
         ) => {
+            // [`settle`] refused every site whose `replace`s differ: two here
+            // would be a defect, never one silently written over the other.
             if *a != b {
                 return Err(format!(
                     "requalify: two names write different text at {:?}+{}..{} (fail closed)",
@@ -1536,6 +1608,73 @@ fn plain_at((file, lo, hi): Site) -> At {
     At { file, lo: u64::from(lo), hi: u64::from(hi), tier: tiers::T0, macro_site: None }
 }
 
+/// The site a row is a landing of, and its claim there: its tier-1 site
+/// ([`Row::landing`], [`argument_at`]), or the tier-1 site its plain text is
+/// also read as in this observer ([`tier0_readings`], tier 0).
+fn reading(
+    unit: &Unit<'_>,
+    row: &Row,
+    r: &slip_kiln::kiln::ast::written_refs::WrittenRef,
+    t0_readings: &HashMap<WrittenRefId, Site>,
+) -> Option<(Site, At)> {
+    match row.landing {
+        Some(site) => Some((site, argument_at(unit, r.range.lo, site))),
+        None => t0_readings.get(&row.id).map(|&site| (site, plain_at(site))),
+    }
+}
+
+/// WP-375 (`spec/migrate.md` §11.8): the rows whose whole written name is
+/// plain tier-0 text with the very range of a tier-1 site of this observer
+/// (`sites`, by landings): the same bytes, read once as argument text and once
+/// as code, as an X-macro file is when it is included under a macro and again
+/// as plain code. Each is one more landing of that site, so the site's rules 1
+/// to 4 read every reading of its bytes. A class D or N anchor's range is its
+/// claim site; another class's is Kiln's editable range of its whole name
+/// ([`Classifier::editable`]), asked only for a row that starts inside a site.
+fn tier0_readings(
+    classifier: &Classifier<'_, '_>,
+    ast: &Ast,
+    rows: &[Row],
+    sites: &HashMap<Site, usize>,
+    file_cache: &mut FileCache<'_>,
+) -> HashMap<WrittenRefId, Site> {
+    let mut out = HashMap::new();
+    if sites.is_empty() {
+        return out;
+    }
+    let mut by_file: HashMap<FileId, Vec<(u32, u32)>> = HashMap::new();
+    for &(file, lo, hi) in sites.keys() {
+        by_file.entry(file).or_default().push((lo, hi));
+    }
+    for row in rows {
+        if row.landing.is_some()
+            || row.class == RowClass::X
+            || matches!(row.proposal, Proposal::Prefix | Proposal::Tail)
+        {
+            continue;
+        }
+        let site = match row.class {
+            RowClass::D | RowClass::N => row.site,
+            _ => {
+                let Some((file, off)) = row.at else { continue };
+                let inside = by_file
+                    .get(&file)
+                    .is_some_and(|v| v.iter().any(|&(lo, hi)| lo <= off && off < hi));
+                if !inside {
+                    continue;
+                }
+                classifier.editable(row.id, ast.written_refs.get(row.id), file_cache)
+            }
+        };
+        if let Some(site) = site
+            && sites.contains_key(&site)
+        {
+            out.insert(row.id, site);
+        }
+    }
+    out
+}
+
 /// A claim at a tier-1 site (`Row::landing`): tier bit 1, and the outermost
 /// invocation the bytes are an argument of (`spec/edits.md` §4.2).
 fn argument_at(unit: &Unit<'_>, lo_loc: slip_kiln::kiln::source::Loc, site: Site) -> At {
@@ -1613,7 +1752,10 @@ fn one_obligation(pieces: Vec<Piece>) -> Vec<Piece> {
 }
 
 /// The landings of one tier-1 site in one observer as one claim (§11.8 rules
-/// 1 to 4, [`landings::combine`]): `votes` the landings, notes their union. A
+/// 1 to 4, [`landings::combine`]): `votes` the landings, notes their union,
+/// `tiers` the union of their tiers and `macro` the least (`spec/edits.md`
+/// §4.3; tier 0 is a reading of the bytes as plain code, WP-375). Readings at
+/// both tiers that disagree are noted `tier_clash <macro>` and counted. A
 /// refusal of any landing refuses the site with every refusing landing's
 /// pins; `uses_disagree` pins the union over every landing (§11.9). A
 /// `replace` writes through every claiming landing: when one is guarded (its
@@ -1647,7 +1789,8 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
         l.guard.filter(|_| through || matches!(l.want, Want::Claim(Stance::Refuse { .. })))
     };
     let first = landings.first()?;
-    let (anchor, at) = (first.anchor, first.at.clone());
+    let (anchor, at) = (first.anchor, claim_at(landings)?);
+    let two_tiers = at.tier.count_ones() > 1;
     let n = landings.len() as u64;
     let mut notes = BTreeSet::new();
     let mut all = Pins::default();
@@ -1686,10 +1829,7 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
             }
             Stance::Refuse { reason, pins }
         }
-        Combined::Keep => landings
-            .iter()
-            .filter_map(claimed)
-            .find(|s| matches!(s, Stance::Keep | Stance::KeepSpelling(_)))?,
+        Combined::Keep => kept(landings, all),
         Combined::Replace { pieces, rooted: false } => {
             let Stance::Replace { pieces: _, rung, unkeyed, pins: _ } = landings
                 .iter()
@@ -1705,10 +1845,56 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
             let unkeyed = matches!(pieces.last(), Some(Piece::Identifier { key: None, .. }));
             Stance::Replace { pieces, rung: 3, unkeyed, pins: all }
         }
-        Combined::Disagree => Stance::Refuse { reason: Reason::UsesDisagree, pins: all },
+        // WP-375: readings at tier 0 and at tier 1 that need different text
+        // refuse the site as landings do, noted with the macro whose argument
+        // the bytes are, and counted.
+        Combined::Disagree => {
+            if two_tiers {
+                *counters.entry("m4.rq.t1.tier_clash".to_owned()).or_default() += 1;
+                let mut note = b"tier_clash ".to_vec();
+                note.extend(at.macro_site.as_ref().map_or(&[][..], |m| &m.name[..]));
+                notes.insert(note);
+            }
+            Stance::Refuse { reason: Reason::UsesDisagree, pins: all }
+        }
     };
+    if two_tiers && matches!(stance, Stance::Replace { .. }) {
+        *counters.entry("m4.rq.t1.tier_unified".to_owned()).or_default() += 1;
+    }
     *counters.entry("m4.rq.t1.sites".to_owned()).or_default() += 1;
     Some(Claim { anchor, at, stance, x_arm: false, votes: n, notes })
+}
+
+/// The keep of a site whose landings keep. A certified retained spelling (only
+/// a tier-0 reading has one, WP-375) is kept with its key, as [`merge`] ranks
+/// it over a plain keep; two keys are two entities, which no one keep answers:
+/// `refuse(uses_disagree)`, pinned by the union over the landings (`all`).
+fn kept(landings: &[Landing], all: Pins) -> Stance {
+    let mut keys = landings.iter().filter_map(|l| match l.want {
+        Want::Claim(Stance::KeepSpelling(k)) => Some(k),
+        _ => None,
+    });
+    match keys.next() {
+        None => Stance::Keep,
+        Some(k) if keys.all(|o| o == k) => Stance::KeepSpelling(k),
+        Some(_) => Stance::Refuse { reason: Reason::UsesDisagree, pins: all },
+    }
+}
+
+/// Where the landings of one site claim (`spec/edits.md` §4.3): the site, the
+/// union of their tiers and the least invocation. Only a site whose bytes are
+/// also read as plain code (WP-375) has two tiers.
+fn claim_at(landings: &[Landing]) -> Option<At> {
+    let (first, rest) = landings.split_first()?;
+    let mut at = first.at.clone();
+    for l in rest {
+        at.tier |= l.at.tier;
+        at.macro_site = match (at.macro_site.take(), l.at.macro_site.clone()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+    }
+    Some(at)
 }
 
 /// A-applied (253r3 §4, RQ-24; WP-249 item 9): every name that trusted a
