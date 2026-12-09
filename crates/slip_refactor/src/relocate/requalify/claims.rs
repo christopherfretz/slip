@@ -209,8 +209,9 @@ pub fn write_claims<L: BasisPartLoader>(
 /// A world that cannot be built, a unit that breaks H (`h_violation`, RQ-1), a
 /// row that fits no class (RQ-2), a basis part that fails to load, a file a
 /// claim names that is not an input, or a `replace` that meets a claim of the
-/// block plan or, at a tier-0 site, another `replace` with other text (fail
-/// closed; a tier-1 site's readings are combined first, §11.8).
+/// block plan (fail closed). Two readings of one site that need different text
+/// are a refusal, not an error (§11.8, WP-375: [`combine_landings`],
+/// [`settle`]).
 #[doc(hidden)]
 #[allow(
     clippy::too_many_arguments,
@@ -708,15 +709,16 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     // never fire. The arm itself is the guarantee, and `Stance::Replace` is
     // built nowhere else.
 
-    // One claim per site: refuse over replace over keep (pins unioned).
-    let mut by_site: BTreeMap<(FileId, u64, u64), Claim> = BTreeMap::new();
+    // One claim per site: refuse over replace over keep (pins unioned), the
+    // `replace`s that differ first refused (WP-375).
+    let mut groups: BTreeMap<(FileId, u64, u64), Vec<Claim>> = BTreeMap::new();
     for c in claims {
-        let k = (c.at.file, c.at.lo, c.at.hi);
-        match by_site.get_mut(&k) {
-            None => {
-                by_site.insert(k, c);
-            }
-            Some(prev) => merge(prev, c)?,
+        groups.entry((c.at.file, c.at.lo, c.at.hi)).or_default().push(c);
+    }
+    let mut by_site: BTreeMap<(FileId, u64, u64), Claim> = BTreeMap::new();
+    for (k, group) in groups {
+        if let Some(c) = settle(group, &mut counters)? {
+            by_site.insert(k, c);
         }
     }
 
@@ -1122,8 +1124,65 @@ fn kept_rooted_site(
     (r.role == RefRole::UsingDirective).then(|| sites.get(&d).map(|(_, off)| *off))?
 }
 
+/// The claims of one site as one (§11.8). Tier-0 `replace`s that write
+/// different text (one file's bytes read twice as code in this observer, in
+/// two lookup contexts) are first one `refuse(uses_disagree)`, pinned by the
+/// union of their pins, `votes` their sum, counted `m4.rq.t0_clash`, as a
+/// tier-1 site's landings that disagree are (rule 4; WP-375): no one text is
+/// right for both readings, and staying what either names cures it. Never an
+/// error, never one reading's text. A tier-1 site's readings, tier 0
+/// included, are already one claim ([`combine_landings`]). Then [`merge`].
+fn settle(
+    mut group: Vec<Claim>,
+    counters: &mut BTreeMap<String, u64>,
+) -> Result<Option<Claim>, String> {
+    let texts: Vec<&Vec<Piece>> = group
+        .iter()
+        .filter_map(|c| match &c.stance {
+            Stance::Replace { pieces, .. } => Some(pieces),
+            _ => None,
+        })
+        .collect();
+    if texts.windows(2).any(|w| w[0] != w[1]) {
+        let at = group.iter().position(|c| matches!(c.stance, Stance::Replace { .. }));
+        let mut refusal: Option<Claim> = None;
+        let mut rest = Vec::with_capacity(group.len());
+        for c in group {
+            let Stance::Replace { pins: p, .. } = c.stance else {
+                rest.push(c);
+                continue;
+            };
+            let Some(r) = refusal.as_mut() else {
+                let stance = Stance::Refuse { reason: Reason::UsesDisagree, pins: p };
+                refusal = Some(Claim { stance, x_arm: false, ..c });
+                continue;
+            };
+            r.votes += c.votes;
+            r.notes.extend(c.notes);
+            if let Stance::Refuse { pins, .. } = &mut r.stance {
+                pins.units.extend(p.units);
+                pins.names.extend(p.names);
+                pins.paired_movers.extend(p.paired_movers);
+                pins.non_units.extend(p.non_units);
+            }
+        }
+        // The refusal stands where the first `replace` was.
+        let Some(refusal) = refusal else { unreachable!("two replaces differ") };
+        rest.insert(at.unwrap_or(0).min(rest.len()), refusal);
+        group = rest;
+        *counters.entry("m4.rq.t0_clash".to_owned()).or_default() += 1;
+    }
+    let mut claims = group.into_iter();
+    let Some(mut prev) = claims.next() else { return Ok(None) };
+    for c in claims {
+        merge(&mut prev, c)?;
+    }
+    Ok(Some(prev))
+}
+
 /// Merges a second claim at one site: refuse over replace over keep, pins
-/// unioned; two different replaces fail closed.
+/// unioned. Two `replace`s here write the same text ([`settle`]); two that
+/// differ fail closed.
 fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
     prev.notes.extend(c.notes);
     prev.votes = prev.votes.max(c.votes);
@@ -1150,6 +1209,8 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
             Stance::Replace { pieces: a, pins: pa, .. },
             Stance::Replace { pieces: b, pins: pb, .. },
         ) => {
+            // [`settle`] refused every site whose `replace`s differ: two here
+            // would be a defect, never one silently written over the other.
             if *a != b {
                 return Err(format!(
                     "requalify: two names write different text at {:?}+{}..{} (fail closed)",

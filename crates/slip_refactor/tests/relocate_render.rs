@@ -16740,6 +16740,26 @@ fn rq_t1_tier_clash_mutant_first_claim_wins_verify_rejects() {
     }
 }
 
+/// The same rule at tier 0 (WP-375): `body.inc` included twice as code in one
+/// observer, inside `namespace other` (the alias `other::legacy` makes
+/// `legacy::v` name `legacy::inner::v`) and at file scope. Its two readings need
+/// two texts: the site refuses `uses_disagree` (no map error) and `body.inc` is
+/// unchanged.
+#[test]
+fn rq_t0_included_twice_two_entities_refuses() {
+    let files = [
+        ("body.inc", "inline int g() { return legacy::v; }\n"),
+        (
+            "m.cpp",
+            "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\nnamespace other {\n#include \"body.inc\"\n}\n#include \"body.inc\"\nint main() { return other::g() * 10 + g() == 21 ? 0 : 1; }\n",
+        ),
+    ];
+    let done = converge("rq_t0_twice_two", &files, &one("m.cpp"), "");
+    assert_t1_refused("rq_t0_twice_two", &done, "uses_disagree");
+    assert_eq!(engine_text(&done, "body.inc"), "inline int g() { return legacy::v; }\n");
+    assert_eq!(t1_count(&done, "m4.rq.t0_clash"), 1);
+}
+
 /// `mb2`'s `MK(T) legacy::T`: a name whose qualifier is written in the body and
 /// whose terminal is written in the argument has no one place; it stays class X
 /// and is refused by its first component (`macro_body`, §11.4), never edited.

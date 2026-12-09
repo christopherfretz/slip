@@ -6658,6 +6658,36 @@ fn rq_t1_claim_tier0_replace_beside_tier1_keep_refuses() {
     assert_eq!(c.notes, ["tier_clash NAME"], "{c:?}");
 }
 
+/// WP-375 (§11.8), the same rule at tier 0: `body.inc` included twice as code
+/// in one observer, inside `namespace other` (where the alias `other::legacy`
+/// makes `legacy::v` name `legacy::inner::v`) and at file scope (`legacy::v`).
+/// Both readings move, to two texts: the site refuses `uses_disagree`, pinned
+/// by the union of both readings' pins, `votes` 2. Before WP-375 the map
+/// failed ("two names write different text").
+#[test]
+fn rq_claim_tier0_twice_two_texts_refuse_uses_disagree() {
+    let s = one(
+        "rq-t0-twice-two-texts",
+        &[
+            ("body.inc", "inline int g() { return legacy::v; }\n"),
+            (
+                "m.cpp",
+                "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\nnamespace other {\n#include \"body.inc\"\n}\n#include \"body.inc\"\nint main() { return other::g() * 10 + g() == 21 ? 0 : 1; }\n",
+            ),
+        ],
+        None,
+        "",
+    );
+    let c = s.claim("body.inc", "legacy::v");
+    assert_eq!(
+        (c.stance, c.reason, c.tiers, c.votes),
+        (Stance::Refuse, Reason::UsesDisagree, tiers::T0, 2),
+        "{c:?}\n{}",
+        dump(&s)
+    );
+    assert_eq!(c.pins, ["legacy::inner::v", "legacy::v"], "{c:?}");
+}
+
 /// §11.3 (WP-366 §1): each component of a tier-1 name must be located by
 /// `Sites::name_token` at tier 1, whose bytes must be the identifier's
 /// spelling. A line splice inside `legacy` and a UCN in `fé` make the
