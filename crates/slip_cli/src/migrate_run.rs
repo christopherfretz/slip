@@ -33,7 +33,9 @@ use slip_model::editset::{Cause, EditSet, SetState};
 use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
 use slip_model::keys::RuleTable;
-use slip_model::migrate::{BasisPartLoader, MigrateRule, Policy, local_unit_key};
+use slip_model::migrate::{
+    BasisPartLoader, DirectiveFallback, MigrateRule, Policy, local_unit_key,
+};
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Digest, Observer, Phase, Shard, Status};
 use slip_reduce::fold::{
@@ -41,7 +43,8 @@ use slip_reduce::fold::{
     FrozenMapFailure, Wraps, fold, verify_basis_with_surveys,
 };
 use slip_refactor::relocate::harness::{
-    RefusalPins, collect_refusal_pins, count_edit_set_refusals, require_harness_gate,
+    RefusalPins, collect_refusal_pins_except, count_edit_set_refusals, directive_contests,
+    pins_by_class_except, require_harness_gate,
 };
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 
@@ -95,6 +98,10 @@ struct RoundSummary {
     /// Observers added to the frozen set after this round, and its resulting size.
     frozen_added: u64,
     frozen_total: u64,
+    /// WP-361: directives added to the plan's directive fallback set after this
+    /// round (contests over a directive's image, never pinned), and its resulting size.
+    fallback_added: u64,
+    fallback_total: u64,
     /// S8-only stayers in this round's basis, before joining new failures.
     s8_units: u64,
     /// Owned units under `--from` the round's basis moves, resp. keeps
@@ -329,6 +336,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut plan_peaks = WorkerPeaks::default();
     let mut pins: BTreeSet<Digest> = BTreeSet::new();
     let mut frozen = BTreeMap::new();
+    // WP-361: the directive fallback set, by real path and offset. It only grows.
+    let mut fallback: BTreeSet<(Vec<u8>, u64)> = BTreeSet::new();
     let mut rounds: Vec<RoundSummary> = Vec::new();
     let mut final_stop_reason = "no_rounds".to_owned();
     let mut final_edit_set: Option<(Digest, EditSet)> = None;
@@ -350,6 +359,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         fold_opts.policy = policy.clone();
         fold_opts.pins = pins.iter().copied().collect();
         fold_opts.frozen.clone_from(&frozen);
+        fold_opts.directive_fallback =
+            DirectiveFallback { sites: fallback.iter().cloned().collect() };
 
         let fold_out = match fold(&survey_shards, &blob_store, &file_source, &mut fold_opts) {
             Ok(fo) => fo,
@@ -376,6 +387,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     pins_total: pins.len() as u64,
                     frozen_added: 0,
                     frozen_total: frozen.len() as u64,
+                    fallback_added: 0,
+                    fallback_total: fallback.len() as u64,
                     s8_units: 0,
                     movers: 0,
                     stayers: 0,
@@ -607,8 +620,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         // Attribute edit-set refusals to every observer whose inputs contain the refused file.
         attribute_edit_set_refusals(&edit_set, &mut tracks);
 
-        let refusal_pins = collect_refusal_pins(&edit_set);
-        let by_class = slip_refactor::relocate::harness::pins_by_class(&edit_set);
+        // WP-361: a contest over a directive's image adds the directive to the
+        // fallback set and pins nothing.
+        let contests = directive_contests(&edit_set).new_only(&fallback);
+        let refusal_pins = collect_refusal_pins_except(&edit_set, &contests);
+        let by_class = pins_by_class_except(&edit_set, &contests);
         let split = by_class.split(&pins);
         write_store_file_atomic(
             &store,
@@ -617,8 +633,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         )?;
         let mut pins_added = 0u64;
         let mut frozen_added = 0u64;
+        let mut fallback_added = 0u64;
         let step = next_step(
             &refusal_pins,
+            !contests.is_empty(),
             &pins,
             newly_failed,
             counts.requalify_refusals.contains_key("rq_unemitted"),
@@ -630,6 +648,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             Step::Continue(new_pins) => {
                 pins_added = new_pins.len() as u64;
                 pins.extend(new_pins);
+                let before = fallback.len();
+                fallback.extend(contests.sites);
+                fallback_added = (fallback.len() - before) as u64;
                 frozen_added = join_failed_maps(&mut frozen, &tracks, round);
                 "continue".to_owned()
             }
@@ -652,6 +673,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             pins_total: pins.len() as u64,
             frozen_added,
             frozen_total: frozen.len() as u64,
+            fallback_added,
+            fallback_total: fallback.len() as u64,
             s8_units: fold_out.frozen_explain.s8_units,
             movers: fold_count("m4.fold.movers"),
             stayers: fold_count("m4.fold.stayers"),
@@ -890,9 +913,11 @@ enum Step {
 /// with `stuck` when no pin is new and none is, with `max_pins` when `max_pins`
 /// is given and the new pins would take the pins in force past it, and with
 /// `max_rounds` in the last round. A stop with a blocking refusal never applies
-/// the set: only an accepted set is applied.
+/// the set: only an accepted set is applied. WP-361: a round whose contests add
+/// directives to the fallback set (`fallback_grows`) runs again with no new pin.
 fn next_step(
     refusal_pins: &RefusalPins,
+    fallback_grows: bool,
     pins: &BTreeSet<Digest>,
     newly_failed: bool,
     rq_unemitted: bool,
@@ -912,7 +937,7 @@ fn next_step(
     if !refusal_pins.has_blocking_refusal {
         return Step::Stop(if rq_unemitted { "rq_unemitted" } else { "refusal_free" });
     }
-    if new_pins.is_empty() {
+    if new_pins.is_empty() && !fallback_grows {
         return Step::Stop(if refusal_pins.has_pin_none { "pin_none" } else { "stuck" });
     }
     if last_round {
@@ -1477,6 +1502,8 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("pins_total", json_u64(rs.pins_total)),
         ("frozen_added", json_u64(rs.frozen_added)),
         ("frozen_total", json_u64(rs.frozen_total)),
+        ("fallback_added", json_u64(rs.fallback_added)),
+        ("fallback_total", json_u64(rs.fallback_total)),
         ("s8_units", json_u64(rs.s8_units)),
         ("movers", json_u64(rs.movers)),
         ("stayers", json_u64(rs.stayers)),
@@ -1918,7 +1945,7 @@ mod tests {
         let pins: BTreeSet<Digest> = [content_digest(b"m")].into_iter().collect();
         let r = refusals(true, true, &[b"m", b"n"]);
         assert_eq!(
-            next_step(&r, &pins, false, false, false, None),
+            next_step(&r, false, &pins, false, false, false, None),
             Step::Continue(vec![content_digest(b"n")])
         );
     }
@@ -1929,17 +1956,29 @@ mod tests {
     fn next_step_stops_pin_none_or_stuck_without_new_pins() {
         let pins: BTreeSet<Digest> = [content_digest(b"m")].into_iter().collect();
         assert_eq!(
-            next_step(&refusals(true, true, &[b"m"]), &pins, false, false, false, None),
+            next_step(&refusals(true, true, &[b"m"]), false, &pins, false, false, false, None),
             Step::Stop("pin_none")
         );
         assert_eq!(
-            next_step(&refusals(true, true, &[]), &pins, false, false, false, None),
+            next_step(&refusals(true, true, &[]), false, &pins, false, false, false, None),
             Step::Stop("pin_none")
         );
         assert_eq!(
-            next_step(&refusals(true, false, &[b"m"]), &pins, false, false, false, None),
+            next_step(&refusals(true, false, &[b"m"]), false, &pins, false, false, false, None),
             Step::Stop("stuck")
         );
+    }
+
+    /// WP-361: a round whose contests grow the directive fallback set runs again
+    /// with no new pin, and is never `pin_none`; in the last round it stops
+    /// `max_rounds`.
+    #[test]
+    fn next_step_continues_when_the_fallback_set_grows() {
+        let pins: BTreeSet<Digest> = BTreeSet::new();
+        let r = RefusalPins { has_blocking_refusal: true, ..RefusalPins::default() };
+        assert_eq!(next_step(&r, true, &pins, false, false, false, None), Step::Continue(vec![]));
+        assert_eq!(next_step(&r, false, &pins, false, false, false, None), Step::Stop("stuck"));
+        assert_eq!(next_step(&r, true, &pins, false, false, true, None), Step::Stop("max_rounds"));
     }
 
     /// The refusal-free stops keep their order: an unparsed unit, then
@@ -1948,18 +1987,33 @@ mod tests {
     fn next_step_other_stops() {
         let none = BTreeSet::new();
         let free = refusals(false, false, &[]);
-        assert_eq!(next_step(&free, &none, true, false, true, None), Step::Stop("map_incomplete"));
-        assert_eq!(next_step(&free, &none, false, true, false, None), Step::Stop("rq_unemitted"));
         assert_eq!(
-            next_step(&free, &none, false, false, true, Some(0)),
+            next_step(&free, false, &none, true, false, true, None),
+            Step::Stop("map_incomplete")
+        );
+        assert_eq!(
+            next_step(&free, false, &none, false, true, false, None),
+            Step::Stop("rq_unemitted")
+        );
+        assert_eq!(
+            next_step(&free, false, &none, false, false, true, Some(0)),
             Step::Stop("refusal_free")
         );
         let two = refusals(true, false, &[b"a", b"b"]);
-        assert_eq!(next_step(&two, &none, false, false, true, None), Step::Stop("max_rounds"));
-        assert_eq!(next_step(&two, &none, false, false, false, Some(1)), Step::Stop("max_pins"));
+        assert_eq!(
+            next_step(&two, false, &none, false, false, true, None),
+            Step::Stop("max_rounds")
+        );
+        assert_eq!(
+            next_step(&two, false, &none, false, false, false, Some(1)),
+            Step::Stop("max_pins")
+        );
         let mut both = vec![content_digest(b"a"), content_digest(b"b")];
         both.sort();
-        assert_eq!(next_step(&two, &none, false, false, false, Some(2)), Step::Continue(both));
+        assert_eq!(
+            next_step(&two, false, &none, false, false, false, Some(2)),
+            Step::Continue(both)
+        );
     }
 
     /// D-C (WP-295): the budget is 2% of round 1's movers, rounded up; over it

@@ -44,8 +44,8 @@ use slip_kiln::ranges::{Tier, file_range, token_range_or_why};
 use slip_model::Digest;
 use slip_model::edits::{Piece, Side as InsertSide};
 use slip_model::migrate::{
-    BASIS_EXT_DIRECTIVES, BasisLookup, BasisPartLoader, DirectiveAfter, DirectiveDecisions,
-    MigrateRule,
+    BASIS_EXT_DIRECTIVE_FALLBACK, BASIS_EXT_DIRECTIVES, BasisLookup, BasisPartLoader,
+    DirectiveAfter, DirectiveDecisions, DirectiveFallback, MigrateRule,
 };
 use slip_model::transform::FileClass;
 
@@ -91,6 +91,23 @@ pub(super) struct Applied {
 /// `keep` and whose edit Slip writes, by declaration.
 pub(super) type AfterImage = HashMap<DeclId, Applied>;
 
+/// Each owned namespace-scope using-directive under `--from` of a unit, by its
+/// place as the survey records it: its file and the offset of its expansion
+/// location (kind 21's `file_offset`; WP-361, the key of the plan's directive
+/// fallback set, [`DirectiveFallback`]).
+pub(super) type DirectiveSites = HashMap<DeclId, (Vec<u8>, u64)>;
+
+/// What [`classify`] walked with: the after-image set (whose edits the claims
+/// write), the pairs withheld from it (WP-351's `unpaired` and WP-361's fallback
+/// set, whose insertion sites the claims keep), the pairs the walks demoted (whose
+/// insertion sites the claims keep too, WP-361), and every directive's place.
+pub(super) struct Image {
+    pub(super) set: AfterImage,
+    pub(super) withheld: AfterImage,
+    pub(super) demoted: AfterImage,
+    pub(super) sites: DirectiveSites,
+}
+
 /// What [`after_image`] read, for the counters.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Read {
@@ -111,10 +128,11 @@ pub(super) fn after_image<L: BasisPartLoader>(
     basis: &mut BasisLookup<'_, L>,
     file_cache: &mut FileCache<'_>,
     ns_cache: &mut NsCache<'_>,
-) -> Result<(AfterImage, Read), String> {
+) -> Result<(AfterImage, Read, DirectiveSites), String> {
     let ast = unit.ast();
     let sm = unit.sm();
     let mut out = AfterImage::new();
+    let mut sites = DirectiveSites::new();
     let mut read = Read::default();
     let mut by_file: HashMap<Vec<u8>, Option<DirectiveDecisions>> = HashMap::new();
     let mut targets: Option<HashMap<DeclId, WrittenRefId>> = None;
@@ -136,6 +154,7 @@ pub(super) fn after_image<L: BasisPartLoader>(
         }
         let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
         let Some((_, off)) = sm.offset_of(exp) else { continue };
+        sites.insert(d, (path.clone(), u64::from(off)));
         if !by_file.contains_key(&path) {
             let row = basis.file_extension(&path, BASIS_EXT_DIRECTIVES)?;
             let dec = row
@@ -204,7 +223,24 @@ pub(super) fn after_image<L: BasisPartLoader>(
             None => read.unwritable += 1,
         }
     }
-    Ok((out, read))
+    Ok((out, read, sites))
+}
+
+/// The plan's directive fallback set (WP-361, basis root extension 33): empty
+/// when the basis has none.
+///
+/// # Errors
+///
+/// An extension row that does not decode.
+pub(super) fn fallback_set<L: BasisPartLoader>(
+    basis: &mut BasisLookup<'_, L>,
+) -> Result<DirectiveFallback, String> {
+    basis
+        .root_extension(BASIS_EXT_DIRECTIVE_FALLBACK)
+        .map(DirectiveFallback::from_bytes)
+        .transpose()
+        .map(Option::unwrap_or_default)
+        .map_err(|e| format!("basis extension 33: {e}"))
 }
 
 /// Each written using-directive's target name: the terminal row of role
@@ -431,15 +467,17 @@ pub(super) type UdirCounters = Vec<(&'static str, u64)>;
 /// A unit's rows walked with its after-image directive set (WP-305): the set read
 /// from the basis ([`after_image`]), less every directive a directive's or alias's
 /// target could not be walked through in the image (each walk drops at least one,
-/// so this ends), and less `unpaired`, the pairs the claims found a declarator
-/// Kiln does not certify through (WP-351, [`super::claims`]). Returns the
-/// classifier, its rows, the set the rows were walked with (whose edits the
-/// claims write) with the pairs `unpaired` withheld from it (whose insertion
-/// sites the claims keep), and the counters `m4.rq.udir.*`.
+/// so this ends), less `unpaired`, the pairs the claims found a declarator Kiln
+/// does not certify through (WP-351, [`super::claims`]), and less the pairs of the
+/// plan's directive fallback set (WP-361, [`fallback_set`]), whose followers in the
+/// set are not written from the global namespace either. Returns the classifier,
+/// its rows, the [`Image`] the rows were walked with, and the counters
+/// `m4.rq.udir.*`.
 ///
 /// # Errors
 ///
-/// As [`after_image`], and a row that fits no class or has no holder.
+/// As [`after_image`] and [`fallback_set`], and a row that fits no class or has no
+/// holder.
 pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     unit: &'u Unit<'u>,
     rule: &'c MigrateRule,
@@ -447,12 +485,19 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     world: &mut World<'_>,
     caches: (&mut FileCache<'_>, &mut NsCache<'_>),
     unpaired: &HashSet<DeclId>,
-) -> Result<(Classifier<'u, 'c>, RowsOut, (AfterImage, AfterImage), UdirCounters), String> {
+) -> Result<(Classifier<'u, 'c>, RowsOut, Image, UdirCounters), String> {
     let (file_cache, ns_cache) = caches;
-    let (mut set, read) = after_image(unit, rule, basis, file_cache, ns_cache)?;
-    let withheld: AfterImage = unpaired.iter().filter_map(|d| Some((*d, set.remove(d)?))).collect();
-    let unpaired = withheld.len() as u64;
-    let mut demoted = 0u64;
+    let (mut set, read, sites) = after_image(unit, rule, basis, file_cache, ns_cache)?;
+    let fallback = fallback_set(basis)?;
+    let fallen: HashSet<DeclId> = sites
+        .iter()
+        .filter(|(_, (file, off))| fallback.contains(file, *off))
+        .map(|(&d, _)| d)
+        .collect();
+    let withheld: AfterImage =
+        unpaired.iter().chain(&fallen).filter_map(|d| Some((*d, set.remove(d)?))).collect();
+    let unpaired = unpaired.iter().filter(|d| withheld.contains_key(d)).count() as u64;
+    let mut demoted = AfterImage::new();
     loop {
         let decisions = set
             .iter()
@@ -464,19 +509,23 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
             .filter(|(_, a)| matches!(a.edit, UdirEdit::Pair { rooted: true, .. }))
             .map(|(&d, _)| d)
             .collect();
-        let classifier = Classifier::with_after_image(unit, rule, decisions, rooted);
+        let classifier =
+            Classifier::with_after_image(unit, rule, decisions, rooted, fallen.clone());
         let out = classifier.rows(world, file_cache, ns_cache).map_err(rows_error)?;
         let before = set.len();
         for d in &out.demote {
-            set.remove(d);
+            if let Some(applied) = set.remove(d) {
+                demoted.insert(*d, applied);
+            }
         }
         if set.len() == before {
             let count = |after| set.values().filter(|a| a.after == after).count() as u64;
             let counters = vec![
                 ("m4.rq.udir.decided", read.decided),
                 ("m4.rq.udir.unwritable", read.unwritable),
-                ("m4.rq.udir.demoted", demoted),
+                ("m4.rq.udir.demoted", demoted.len() as u64),
                 ("m4.rq.udir.unpaired", unpaired),
+                ("m4.rq.udir.fallback", fallen.len() as u64),
                 ("m4.rq.udir.kept_rooted", out.kept_rooted.len() as u64),
                 ("m4.rq.udir.retarget", count(DirectiveAfter::Retarget)),
                 ("m4.rq.udir.pair", count(DirectiveAfter::Pair)),
@@ -488,8 +537,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
                         .count() as u64,
                 ),
             ];
-            return Ok((classifier, out, (set, withheld), counters));
+            return Ok((classifier, out, Image { set, withheld, demoted, sites }, counters));
         }
-        demoted += (before - set.len()) as u64;
     }
 }

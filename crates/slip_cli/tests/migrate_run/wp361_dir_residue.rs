@@ -101,14 +101,10 @@ fn wp361_block_directive_through_a_pair_is_written_from_the_root() {
     wp343_verified("block", &report, &patch);
 }
 
-/// Shape (a) in a header with two includers: a header's directive is never
-/// written from the global namespace (another includer may bind its text
-/// otherwise, and no pin cures that contest), so every includer keeps the text
-/// and demotes the pair, as before WP-361: the plan completes, `owned_fn` moves,
-/// the header is not edited, and verify reports only `using namespace legacy;`'s
-/// dropped nomination.
+/// Shape (a) in a header with two includers, each of which sees the empty
+/// opening of `acme::yaml`: the header is written once, for both.
 #[test]
-fn wp361_kept_follower_in_a_header_keeps_the_text_for_every_includer() {
+fn wp361_kept_follower_in_a_header_is_written_for_every_includer() {
     let (patch, report) = wp343_run(
         "kept-header",
         &[
@@ -127,9 +123,48 @@ fn wp361_kept_follower_in_a_header_keeps_the_text_for_every_includer() {
         ],
         &["a.cpp", "b.cpp"],
     );
-    assert!(!patch.contains("--- uses.h") && !patch.contains("using namespace ::"), "{patch}");
-    assert!(patch.contains("\n+namespace acme { int owned_fn() { return 1; } }\n"), "{patch}");
-    assert_dropped_nomination("kept-header", &report, &patch);
+    assert!(
+        patch.contains(
+            "--- uses.h\n+++ uses.h\n@@ -1,4 +1,5 @@\n #pragma once\n #include \"own.h\"\n \
+             using namespace legacy;\n-using namespace yaml;\n+using namespace ::acme;\n\
+             +using namespace ::legacy::yaml;\n"
+        ),
+        "{patch}"
+    );
+    wp343_verified("kept-header", &report, &patch);
+}
+
+/// Shape (a) in a header whose two includers see different images: only `a.cpp`
+/// includes the movers' header (so only its image has the empty opening of
+/// `acme::yaml`), and `b.cpp` sees `legacy` whole. Both walk `yaml` through the
+/// directive the pair is written for, so both write the follower from the global
+/// namespace, and the pair's own opening declares `acme` for `b.cpp`. Review 1
+/// found that Clang rejected `a.cpp` here before WP-361 too (`yaml` ambiguous: a
+/// demoted pair made no claim, so the pair `b.cpp` wrote stood over `a.cpp`'s
+/// kept follower); every includer now writes the header from the root.
+#[test]
+fn wp361_kept_follower_in_a_header_whose_includers_see_different_images() {
+    let patch = assert_fallback_run(
+        "kept-mixed",
+        &[
+            ("dep/keep.h", DEP),
+            ("own.h", OWN_YAML),
+            (
+                "uses.h",
+                "#pragma once\n#include \"dep/keep.h\"\nusing namespace legacy;\nusing namespace yaml;\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"own.h\"\n#include \"uses.h\"\nnamespace legacy { int owned_fn() { return 1; } }\n\
+                 int user() { return owned_fn() + stays_yaml(); }\n",
+            ),
+            ("b.cpp", "#include \"uses.h\"\nint user2() { return dep_anchor() + stays_yaml(); }\n"),
+        ],
+        &["a.cpp", "b.cpp"],
+        (1, 0, false),
+    );
+    assert!(added(&patch, &["using namespace ::legacy::yaml;"]), "{patch}");
+    assert!(patch.contains("\n-using namespace yaml;\n"), "{patch}");
 }
 
 /// A chain whose middle follower's own nominee is split: `using namespace sys;`
@@ -206,14 +241,10 @@ fn wp361_kept_follower_keeps_overloads_and_adl() {
     wp343_verified("overloads", &report, &patch);
 }
 
-/// Shape (b) in an inline function of a header with two includers: the block
-/// directive keeps its text in every includer (a header's directive is never
-/// written from the global namespace), the name through it that moves is written
-/// toward its entity, WP-351 pairs `using namespace legacy::sys;` from the root,
-/// and `using namespace legacy;` is demoted: verify reports its dropped
-/// nomination.
+/// Shape (b) in an inline function of a header with two includers, one of which
+/// includes the movers' header.
 #[test]
-fn wp361_block_directive_in_a_header_keeps_the_text_for_every_includer() {
+fn wp361_block_directive_in_a_header_with_two_includers() {
     let (patch, report) = wp343_run(
         "block-header",
         &[
@@ -237,19 +268,8 @@ fn wp361_block_directive_in_a_header_keeps_the_text_for_every_includer() {
         ],
         &["a.cpp", "b.cpp"],
     );
-    assert!(
-        added(
-            &patch,
-            &[
-                "namespace acme { namespace sys { } } using namespace ::acme::sys;",
-                "inline int helper() { using namespace sys::fs; \
-                 return stays_fs() + ::acme::sys::fs::moving_fs(); }",
-            ]
-        ),
-        "{patch}"
-    );
-    assert!(!patch.contains("using namespace ::acme;"), "{patch}");
-    assert_dropped_nomination("block-header", &report, &patch);
+    assert!(patch.contains("{ using namespace ::legacy::sys::fs; return stays_fs() + "), "{patch}");
+    wp343_verified("block-header", &report, &patch);
 }
 
 /// Boundary: a directive in the body of a function that moves is on the movers'
@@ -305,20 +325,22 @@ fn assert_dropped_nomination(tag: &str, report: &Value, patch: &str) {
 }
 
 /// A header's directive whose text another includer binds otherwise: the plan
-/// completes in `rounds` rounds with `contested` sites in the first, the header
-/// is not edited, `owned_fn` moves, and verify reports only the dropped
-/// nomination. Returns the patch.
+/// completes in `rounds` rounds with `contested` (pinning) sites in the first,
+/// no `pin none` site in any, and `fallback` directives in the fallback set at
+/// the end; the header is not edited, `owned_fn` moves, and verify reports only
+/// the dropped nomination. Returns the patch.
 fn assert_header_target_completes(
     tag: &str,
     files: &[(&str, &str)],
-    rounds: u64,
-    contested: u64,
+    (rounds, contested, fallback): (u64, u64, u64),
 ) -> String {
     let (patch, report, summary) = wp343_run_edited(tag, files, &["a.cpp", "b.cpp"], false);
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{tag}: {summary:?}");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
     assert_eq!(get_u64(&summary, "rounds_run"), Some(rounds), "{tag}: {summary:?}");
     assert_eq!(round_sites(&summary, 1, "contested"), contested, "{tag}: {summary:?}");
+    assert_eq!(pin_none_sites(&summary), 0, "{tag}: {summary:?}");
+    assert_eq!(fallback_total(&summary, rounds as usize), fallback, "{tag}: {summary:?}");
     assert!(!patch.contains("--- uses.h"), "{tag}: {patch}");
     assert!(patch.contains("+namespace acme { int owned_fn() { return 1; }"), "{tag}: {patch}");
     assert_dropped_nomination(tag, &report, &patch);
@@ -327,9 +349,10 @@ fn assert_header_target_completes(
 
 /// Review attack, a relative name bound elsewhere: `uses.h`'s `using namespace
 /// yaml;` nominates `legacy::yaml` in `a.cpp` (through `using namespace legacy;`)
-/// and `::yaml` in `b.cpp`. `a.cpp` keeps the header's text and demotes its pair
-/// (a header's directive is never written from the global namespace), so nothing
-/// is contested; `legacy::yaml`'s stayer stays. The review's probe of this
+/// and `::yaml` in `b.cpp`. `a.cpp` writes the header's target from the global
+/// namespace and `b.cpp` keeps it: the contest adds the directive to the
+/// fallback set (no pin), and in the second round both keep the text and `a.cpp`
+/// demotes its pair; `legacy::yaml`'s stayer stays. The review's probe of this
 /// fixture (the plan must complete, not refuse with an empty patch) is this test.
 #[test]
 fn wp361_header_follower_bound_elsewhere_by_another_includer_completes() {
@@ -350,8 +373,7 @@ fn wp361_header_follower_bound_elsewhere_by_another_includer_completes() {
                 "namespace yaml { int b_yaml(); }\n#include \"uses.h\"\nint user2() { return b_yaml(); }\n",
             ),
         ],
-        1,
-        0,
+        (2, 0, 1),
     );
     assert!(
         patch.contains("\n+}} namespace legacy { namespace yaml {\n int stays_yaml();"),
@@ -361,9 +383,10 @@ fn wp361_header_follower_bound_elsewhere_by_another_includer_completes() {
 
 /// Review attack, `sys` found as `::sys` and as `legacy::sys`: a header's block
 /// directive `using namespace sys::fs;` nominates `legacy::sys::fs` in `a.cpp`
-/// and `::sys::fs` in `b.cpp`. `a.cpp` would write the name through it that moves
-/// toward its entity in the header, which `b.cpp`'s keep contests; that pins
-/// `moving_fs`, which stays, and the rest moves.
+/// and `::sys::fs` in `b.cpp`. `a.cpp` writes the directive from the global
+/// namespace and the name through it that moves toward its entity, and `b.cpp`'s
+/// keeps contest both: the directive joins the fallback set (no pin), the name's
+/// contest pins `moving_fs`, which stays, and the rest moves.
 #[test]
 fn wp361_header_block_directive_bound_to_global_sys_elsewhere_completes() {
     let patch = assert_header_target_completes(
@@ -388,8 +411,7 @@ fn wp361_header_block_directive_bound_to_global_sys_elsewhere_completes() {
                  #include \"uses.h\"\nint user2() { return helper(); }\n",
             ),
         ],
-        2,
-        1,
+        (2, 1, 1),
     );
     assert!(
         patch.contains(
@@ -401,9 +423,12 @@ fn wp361_header_block_directive_bound_to_global_sys_elsewhere_completes() {
 
 /// The same for a follower WP-351 pairs from the root (`using namespace sys;`,
 /// whose nominee is split): `b.cpp`'s keep contests `a.cpp`'s `::legacy::sys`,
-/// which pins the pair's subject `moving_sys`; it stays, the rest moves, and both
-/// images compile. On main `a.cpp`'s spelling was written over `b.cpp`'s `::sys`
-/// and Clang rejected `b.cpp`.
+/// which pins the pair's subject `moving_sys`. In the second round `using namespace
+/// sys;` is a kept follower `a.cpp` writes from the root, which `b.cpp`'s keep
+/// contests again: the directive joins the fallback set, and the third round keeps
+/// the text. `moving_sys` stays, the rest moves, and both images compile. On main
+/// `a.cpp`'s spelling was written over `b.cpp`'s `::sys` and Clang rejected
+/// `b.cpp`.
 #[test]
 fn wp361_header_rooted_pair_bound_elsewhere_by_another_includer_completes() {
     let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
@@ -425,8 +450,7 @@ fn wp361_header_rooted_pair_bound_elsewhere_by_another_includer_completes() {
                 "namespace sys { int b_sys(); }\n#include \"uses.h\"\nint user2() { return b_sys(); }\n",
             ),
         ],
-        2,
-        1,
+        (3, 1, 1),
     );
     assert!(
         patch.contains("\n+}} namespace legacy { namespace sys {\n+ int moving_sys();\n"),
@@ -566,7 +590,8 @@ fn many(own: &str, n: usize) -> (String, String) {
 /// twelve more movers in `legacy`. Pinning the subjects of the pairs a contested
 /// header follower was found through never cured the contest (each round the
 /// next movers key the pair), and the pin budget refused the plan. Now the
-/// header keeps its text, and the rest of `legacy` moves in one round.
+/// header's directive joins the fallback set in the first round (no pin), and
+/// the rest of `legacy` moves in the second.
 #[test]
 fn wp361_foreign_contest_with_many_movers_converges() {
     let (own, defs) = many(OWN_YAML, 12);
@@ -589,7 +614,9 @@ fn wp361_foreign_contest_with_many_movers_converges() {
     let (patch, _, summary) =
         wp343_run_edited("foreign-many", &files, &["a.cpp", "b.cpp", "c.cpp"], false);
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
-    assert_eq!(get_u64(&summary, "rounds_run"), Some(1), "{summary:?}");
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(2), "{summary:?}");
+    assert_eq!(get_u64(&summary, "pins_added"), Some(0), "{summary:?}");
+    assert_eq!(fallback_total(&summary, 2), 1, "{summary:?}");
     assert!(patch.contains("+namespace acme {\n int m0() {"), "{patch}");
 }
 
@@ -621,15 +648,20 @@ fn wp361_inner_contest_with_many_movers_converges() {
     let (patch, _, summary) =
         wp343_run_edited("inner-many", &files, &["a.cpp", "b.cpp", "c.cpp"], false);
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
-    assert_eq!(get_u64(&summary, "rounds_run"), Some(1), "{summary:?}");
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(2), "{summary:?}");
+    assert_eq!(get_u64(&summary, "pins_added"), Some(0), "{summary:?}");
+    assert_eq!(fallback_total(&summary, 2), 1, "{summary:?}");
     assert!(patch.contains("+namespace acme {\n int m0() {"), "{patch}");
 }
 
 /// Review 1 (F1): WP-351's header pair that one includer withholds for its
 /// operator declarator, with more movers in `legacy` than the pair's subjects
-/// (`wp351_header_pair_contest_pins_only_the_pair_subjects`'s fixture). The plan
-/// completes in two rounds, as on main: the second round no longer roots the
-/// header's follower.
+/// (`wp351_header_pair_contest_pins_only_the_pair_subjects`'s fixture). The
+/// first round pins the pair's two subjects, as on main. In the second, `b.cpp`
+/// writes the header's now-kept follower `using namespace detail;` from the root
+/// and keeps the pair it was found through, which `a.cpp` withholds: both
+/// directives join the fallback set (no pin), and the third round completes with
+/// the rest of `legacy` moved.
 #[test]
 fn wp361_header_pair_contest_with_many_movers_converges() {
     let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
@@ -666,6 +698,298 @@ fn wp361_header_pair_contest_with_many_movers_converges() {
     let (patch, _, summary) =
         wp343_run_edited("many-movers", &files, &["a.cpp", "b.cpp", "c.cpp"], false);
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
-    assert_eq!(get_u64(&summary, "rounds_run"), Some(2), "{summary:?}");
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(3), "{summary:?}");
+    assert_eq!(get_u64(&summary, "pins_added"), Some(2), "{summary:?}");
+    assert_eq!(fallback_total(&summary, 3), 2, "{summary:?}");
+    assert_eq!(pin_none_sites(&summary), 0, "{summary:?}");
     assert!(patch.contains("\n-namespace legacy {\n+namespace acme {\n int m0() {"), "{patch}");
+}
+
+/// The `pin none` sites of every round of a run (`pin_none_by_reason`, summed).
+fn pin_none_sites(summary: &Value) -> u64 {
+    let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { return 0 };
+    rounds
+        .iter()
+        .filter_map(|r| match get_field(r, "pin_none_by_reason") {
+            Some(Value::Object(m)) => {
+                Some(m.iter().filter_map(|(_, v)| get_u64_value(v)).sum::<u64>())
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+fn get_u64_value(v: &Value) -> Option<u64> {
+    if let Value::Int(n) = v { u64::try_from(*n).ok() } else { None }
+}
+
+/// The directive fallback set's size after round `round` (WP-361).
+fn fallback_total(summary: &Value, round: usize) -> u64 {
+    let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { panic!("{summary:?}") };
+    get_u64(&rounds[round - 1], "fallback_total").unwrap_or_else(|| panic!("{summary:?}"))
+}
+
+/// A run of `files` whose Clang check records failures instead of failing the
+/// test (so a known limit can be pinned): the patch, verify's report (`Null` when
+/// nothing is edited), the run summary, and each unit Clang rejects.
+#[allow(clippy::too_many_lines)]
+fn wp361_run_soft(
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+) -> (String, Value, Value, Vec<String>) {
+    let mut clang_fail: Vec<String> = Vec::new();
+    let root = test_root(&format!("wp361-{tag}"));
+    let src = root.join("src");
+    let dep = src.join("dep");
+    fs::create_dir_all(&dep).unwrap();
+    for (path, text) in files {
+        fs::write(src.join(path), text).unwrap();
+    }
+    let clangxx = oracle::oracle();
+    let cdb = write_cdb(&src, clangxx.as_command_word(), tus);
+    let migrate_store = root.join("migrate-store");
+    let verify_store = root.join("verify-store");
+    let (patch, vfs, decl, summary, report) = (
+        root.join("final.patch"),
+        root.join("vfs.json"),
+        root.join("declared.decl"),
+        root.join("summary.json"),
+        root.join("verify-report.json"),
+    );
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    for (flag, path) in [
+        ("--db", cdb.as_path()),
+        ("--owned", &src),
+        ("--readonly", &dep),
+        ("--store", &migrate_store),
+        ("--patch", &patch),
+        ("--vfs", &vfs),
+        ("--declared", &decl),
+        ("--summary", &summary),
+        ("--relative-to", &src),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{tag}: migrate run: {out}\n{err}");
+    let patch_text = fs::read_to_string(&patch).unwrap_or_default();
+    for tu in tus {
+        let output = clangxx
+            .compile()
+            .args(["-std=c++20", "-fsyntax-only"])
+            .arg(format!("-I{}", src.display()))
+            .arg("-ivfsoverlay")
+            .arg(&vfs)
+            .arg(src.join(tu))
+            .output()
+            .unwrap();
+        if !output.status.success() {
+            clang_fail.push(format!("{tu}: {}", String::from_utf8_lossy(&output.stderr)));
+        }
+    }
+    let mut args = os(&["parse", "-j", "1"]);
+    for (flag, path) in [
+        ("--db", cdb.as_path()),
+        ("--store", &verify_store),
+        ("--owned", &src),
+        ("--readonly", &dep),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, None);
+    assert_eq!(code, 0, "{tag}: parse: {out}\n{err}");
+    let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim().to_owned();
+    let summary = json::parse(&fs::read(&summary).unwrap()).unwrap();
+    let Some(ov_hex) = get_str(&summary, "overlay") else {
+        return (patch_text, Value::Null, summary, clang_fail);
+    };
+    let ov_id = Digest::from_hex(ov_hex).unwrap();
+    wp343_publish_overlay(&migrate_store, &verify_store, &ov_id);
+    let Some(Value::Array(units)) = get_field(&summary, "units") else { panic!("{tag}: units") };
+    let ids: Vec<_> = units
+        .iter()
+        .filter(|unit| get_field(unit, "edited") == Some(&Value::Bool(true)))
+        .map(|unit| get_str(unit, "observer").unwrap())
+        .collect();
+    if ids.is_empty() {
+        return (patch_text, Value::Null, summary, clang_fail);
+    }
+    let selection = root.join("verify-observers");
+    fs::write(&selection, ids.join("\n")).unwrap();
+    let mut args = os(&["verify", "--round", "1", "--findings", "1000", "-j", "1"]);
+    args.extend(["--plan".into(), plan.into(), "--overlay".into(), ov_id.to_string().into()]);
+    for (flag, path) in [
+        ("--store", verify_store.as_path()),
+        ("--declared", &decl),
+        ("--harness-selection", &selection),
+        ("--report", &report),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert!(matches!(code, 0 | 1), "{tag}: verify: {out}\n{err}");
+    (patch_text, json::parse(&fs::read(&report).unwrap()).unwrap(), summary, clang_fail)
+}
+
+/// Review 2's attack shapes: the run completes refusal-free in `rounds` rounds
+/// with no `pin none` site in any round and the fallback set at `fallback` after
+/// the last, Clang accepts every post-image, and verify either verifies it or
+/// reports only a dropped nomination (`dropped`). Returns the patch.
+fn assert_fallback_run(
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    (rounds, fallback, dropped): (u64, u64, bool),
+) -> String {
+    let (patch, report, summary, clang) = wp361_run_soft(tag, files, tus);
+    let shown = format!("{tag}\n{summary:?}\n--- report {report:?}\n--- patch\n{patch}");
+    assert!(clang.is_empty(), "clang rejects a post-image: {clang:?}\n{shown}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{shown}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{shown}");
+    assert_eq!(pin_none_sites(&summary), 0, "{shown}");
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(rounds), "{shown}");
+    assert_eq!(fallback_total(&summary, rounds as usize), fallback, "{shown}");
+    if dropped {
+        assert_dropped_nomination(tag, &report, &patch);
+    } else {
+        wp343_verified(tag, &report, &patch);
+    }
+    patch
+}
+
+/// Review 2 (F3): shape (a) in `a.cpp`'s own text, and `b.cpp` includes `a.cpp`.
+/// Both includers write the follower from the root, so nothing is contested: the
+/// plan completes in one round, `owned_fn` moves, and verify accepts.
+#[test]
+fn wp361_main_file_follower_included_by_another_unit() {
+    let a = "#include \"own.h\"\nusing namespace legacy;\nusing namespace yaml;\n\
+             namespace legacy { int owned_fn() { return 1; } }\n\
+             int user() { return owned_fn() + dep_anchor() + stays_yaml(); }\n";
+    let patch = assert_fallback_run(
+        "incl-a",
+        &[
+            ("dep/keep.h", DEP),
+            ("own.h", OWN_YAML),
+            ("a.cpp", a),
+            ("b.cpp", "#include \"a.cpp\"\nint user2() { return user() + stays_yaml(); }\n"),
+        ],
+        &["a.cpp", "b.cpp"],
+        (1, 0, false),
+    );
+    assert!(added(&patch, &["using namespace ::legacy::yaml;"]), "{patch}");
+    assert!(patch.contains("+namespace acme { int owned_fn() { return 1; } }"), "{patch}");
+}
+
+/// Review 2 (F3): shape (b), a block directive in a function that stays, in
+/// `a.cpp`'s own text, and `b.cpp` includes `a.cpp`.
+#[test]
+fn wp361_main_file_block_directive_included_by_another_unit() {
+    let a = "#include \"own.h\"\nusing namespace legacy;\nusing namespace legacy::sys;\n\
+             namespace legacy { int owned_fn() { return 1; } \
+             namespace sys { namespace fs { int moving_fs() { return 3; } } } }\n\
+             namespace { struct W { int f() { using namespace sys::fs; \
+             return stays_fs() + moving_fs(); } }; }\n\
+             int user() { return owned_fn() + dep_anchor() + stays_sys() + W().f(); }\n";
+    let patch = assert_fallback_run(
+        "incl-b",
+        &[
+            ("dep/keep.h", DEP),
+            ("own.h", OWN_FS),
+            ("a.cpp", a),
+            ("b.cpp", "#include \"a.cpp\"\nint user2() { return user(); }\n"),
+        ],
+        &["a.cpp", "b.cpp"],
+        (1, 0, false),
+    );
+    assert!(patch.contains("using namespace ::legacy::sys::fs;"), "{patch}");
+    assert!(patch.contains("namespace acme"), "{patch}");
+}
+
+/// Review 2 (F5): shape (a) in a header with one includer. Nothing can contest
+/// it, so it is written from the root as in a main file, and verify accepts.
+#[test]
+fn wp361_header_follower_single_includer() {
+    let patch = assert_fallback_run(
+        "hdr-one",
+        &[
+            ("dep/keep.h", DEP),
+            ("own.h", OWN_YAML),
+            (
+                "uses.h",
+                "#pragma once\n#include \"own.h\"\nusing namespace legacy;\nusing namespace yaml;\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"uses.h\"\nnamespace legacy { int owned_fn() { return 1; } }\n\
+                 int user() { return owned_fn() + dep_anchor() + stays_yaml(); }\n",
+            ),
+        ],
+        &["a.cpp"],
+        (1, 0, false),
+    );
+    assert!(
+        added(&patch, &["using namespace ::acme;", "using namespace ::legacy::yaml;"]),
+        "{patch}"
+    );
+}
+
+/// The shared-root fixture: the root directive in a shared header `uses.h`;
+/// `a.cpp` writes the follower `using namespace yaml;` in its own text and `b.cpp`
+/// gets the same follower from `fol.h` (`fol`, so a macro can spell it).
+fn shared_root_files<'a>(own: &'a str, fol: &'a str) -> Vec<(&'a str, &'a str)> {
+    vec![
+        ("dep/keep.h", DEP),
+        ("own.h", own),
+        ("uses.h", "#pragma once\n#include \"own.h\"\nusing namespace legacy;\n"),
+        ("fol.h", fol),
+        (
+            "a.cpp",
+            "#include \"uses.h\"\nusing namespace yaml;\n\
+             namespace legacy { int owned_fn() { return 1; } }\n\
+             int user() { return owned_fn() + dep_anchor() + stays_yaml(); }\n",
+        ),
+        (
+            "b.cpp",
+            "#include \"uses.h\"\n#include \"fol.h\"\nint user2() { return owned_fn() + stays_yaml(); }\n",
+        ),
+    ]
+}
+
+/// Review 2 (F4): `a.cpp`'s and `b.cpp`'s followers (one in a main file, one in a
+/// header) are both written from the root, so both includers write `uses.h`'s
+/// pair: one round, and `c.cpp`'s twelve more movers move too.
+#[test]
+fn wp361_shared_root_directive_followers_in_main_and_header() {
+    let (own, defs) = many(OWN_YAML, 12);
+    let mut files = shared_root_files(&own, "#pragma once\nusing namespace yaml;\n");
+    files.push(("c.cpp", defs.as_str()));
+    let patch =
+        assert_fallback_run("shared-root", &files, &["a.cpp", "b.cpp", "c.cpp"], (1, 0, false));
+    assert!(patch.contains("+namespace acme {\n int m0() {"), "{patch}");
+    assert!(added(&patch, &["using namespace ::acme;"]), "{patch}");
+}
+
+/// Review 2 (F4): the same with no extra movers.
+#[test]
+fn wp361_shared_root_directive_followers_in_main_and_header_small() {
+    let files = shared_root_files(OWN_YAML, "#pragma once\nusing namespace yaml;\n");
+    let patch =
+        assert_fallback_run("shared-root-small", &files, &["a.cpp", "b.cpp"], (1, 0, false));
+    assert!(added(&patch, &["using namespace ::acme;"]), "{patch}");
+}
+
+/// Review 2 (F4), the demoting includer: `b.cpp`'s follower is spelled by a macro,
+/// so `b.cpp` keeps its text and demotes `uses.h`'s pair, which `a.cpp` writes.
+/// The demotion claims the pair's site, the contest adds `uses.h`'s directive to
+/// the fallback set (no pin), and the second round withholds the pair in every
+/// includer: Clang accepts both units, and verify reports the dropped nomination.
+#[test]
+fn wp361_demoted_pair_in_a_shared_header_falls_back() {
+    let files = shared_root_files(
+        OWN_YAML,
+        "#pragma once\n#define YAML_NS yaml\nusing namespace YAML_NS;\n",
+    );
+    let patch = assert_fallback_run("shared-demote", &files, &["a.cpp", "b.cpp"], (2, 1, true));
+    assert!(!patch.contains("using namespace ::acme;"), "{patch}");
 }

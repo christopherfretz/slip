@@ -199,15 +199,16 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         classifier,
         rows,
         dtor_conflicts,
-        (after_image, withheld),
+        udir::Image { set: after_image, withheld, demoted, sites: dir_sites },
         udir_counters,
         mut claims,
         notes,
+        rooted_via,
     ) = loop {
         let (
             classifier,
             RowsOut { rows, dtor_conflicts, kept_rooted, foreign_targets, .. },
-            (after_image, withheld),
+            image,
             udir_counters,
         ) = udir::classify(
             unit,
@@ -225,6 +226,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 &slip_kiln::kiln::ast::NsCounterfactual::NONE,
             )
         });
+        let after_image = &image.set;
         let retained_requal = OnceCell::new();
         let mut claims: Vec<Claim> = Vec::new();
         let mut notes: Vec<(FileId, u64, u64, Vec<u8>)> = Vec::new();
@@ -362,6 +364,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     };
                     let stance = rooted_target_pins(ast, row, &after_image, stance);
                     let stance = kept_rooted_pins(ast, row, &kept_rooted, stance);
+                    if let Some(off) = kept_rooted_site(ast, row, &kept_rooted, &image.sites)
+                        && matches!(stance, Stance::Replace { .. })
+                    {
+                        notes.push((file, at.lo, at.hi, fallback_note(off)));
+                    }
                     claims.push(Claim { anchor: row.id, at, stance, x_arm: false });
                 }
                 RowClass::X => {
@@ -425,10 +432,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             classifier,
             rows,
             dtor_conflicts,
-            (after_image, withheld),
+            image,
             udir_counters,
             claims,
             notes,
+            kept_rooted.into_iter().flat_map(|(_, via)| via).collect::<HashSet<DeclId>>(),
         );
     };
     for (file, lo, hi, note) in notes {
@@ -633,7 +641,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             }
         }
     }
-    write_directive_edits(&after_image, &withheld, builder, files, &mut counters)?;
+    let image = (&after_image, &withheld, &demoted, &dir_sites);
+    write_directive_edits(image, &rooted_via, builder, files, &mut counters)?;
     for (name, n) in udir_counters {
         *counters.entry(name.to_owned()).or_default() += n;
     }
@@ -650,19 +659,31 @@ pub fn write_claims_declining<L: BasisPartLoader>(
 /// `replace` of the target's root components; a `pair` is an insertion after the
 /// directive's `;`, bound to it, rank 2 (design 09 §7). A `retarget` whose range the
 /// plan already claims fails closed. A pair `withheld` (WP-351: unpaired for a
-/// declarator Kiln does not certify through it) is a `keep` claim at its insertion
-/// site, so an observer of the same directive that writes the pair contests it and
-/// the plan settles one image for the directive's file.
+/// declarator Kiln does not certify through it; WP-361: in the plan's directive
+/// fallback set) is a `keep` claim at its insertion site, so an observer of the
+/// same directive that writes the pair contests it and the plan settles one image
+/// for the directive's file. So is a pair the walks `demoted` (WP-361): its
+/// directive is kept as written here, and another includer's pair would change
+/// what it nominates. Its claim carries the fallback note ([`fallback_note`]), so
+/// that contest adds the directive to the fallback set rather than pinning. So
+/// does the insertion of a pair a kept directive's target written from the global
+/// namespace was found through (`rooted_via`): this observer keeps that pair only
+/// because it writes the target so.
 fn write_directive_edits(
-    after_image: &udir::AfterImage,
-    withheld: &udir::AfterImage,
+    (after_image, withheld, demoted, sites): (
+        &udir::AfterImage,
+        &udir::AfterImage,
+        &udir::AfterImage,
+        &udir::DirectiveSites,
+    ),
+    rooted_via: &HashSet<DeclId>,
     builder: &mut MigrateClaimBuilder,
     files: &dyn Fn(FileId) -> Option<FileRef>,
     counters: &mut BTreeMap<String, u64>,
 ) -> Result<(), String> {
     let mut edits: Vec<(&DeclId, &udir::Applied)> = after_image.iter().collect();
     edits.sort_unstable_by_key(|(d, _)| **d);
-    for (_, applied) in edits {
+    for (d, applied) in edits {
         match &applied.edit {
             udir::UdirEdit::Retarget { file, lo, hi, pieces } => {
                 if !builder.stances_at(*file, *lo, *hi).is_empty() {
@@ -723,14 +744,23 @@ fn write_directive_edits(
                     notes: Vec::new(),
                 };
                 builder.push_insertion(*file, claim, None, files)?;
+                if rooted_via.contains(d)
+                    && let Some((_, off)) = sites.get(d)
+                {
+                    builder.push_note(*file, *semi_lo, *at, fallback_note(*off));
+                }
                 *counters.entry("m4.rq.udir.edits.pair".to_owned()).or_default() += 1;
             }
         }
     }
-    let mut kept: Vec<(&DeclId, &udir::Applied)> = withheld.iter().collect();
-    kept.sort_unstable_by_key(|(d, _)| **d);
-    for (_, applied) in kept {
-        let udir::UdirEdit::Pair { file, at, .. } = &applied.edit else { continue };
+    let mut kept: Vec<(&DeclId, &udir::Applied, bool)> = withheld
+        .iter()
+        .map(|(d, a)| (d, a, false))
+        .chain(demoted.iter().map(|(d, a)| (d, a, true)))
+        .collect();
+    kept.sort_unstable_by_key(|(d, _, _)| **d);
+    for (d, applied, demoted) in kept {
+        let udir::UdirEdit::Pair { file, at, semi_lo, .. } = &applied.edit else { continue };
         let (side, rank) = udir::PAIR_ORDER;
         let claim = InsertClaim {
             file: 0,
@@ -748,9 +778,42 @@ fn write_directive_edits(
             notes: Vec::new(),
         };
         builder.push_insertion(*file, claim, None, files)?;
-        *counters.entry("m4.rq.udir.edits.pair_kept".to_owned()).or_default() += 1;
+        if !demoted {
+            *counters.entry("m4.rq.udir.edits.pair_kept".to_owned()).or_default() += 1;
+            continue;
+        }
+        if let Some((_, off)) = sites.get(d) {
+            builder.push_note(*file, *semi_lo, *at, fallback_note(*off));
+        }
+        *counters.entry("m4.rq.udir.edits.pair_demoted".to_owned()).or_default() += 1;
     }
     Ok(())
+}
+
+/// WP-361: the note on a claim whose contest adds the directive at `offset` of
+/// the claim's file to the plan's directive fallback set: a kept directive's
+/// target written from the global namespace (at the target's site), a pair such a
+/// target was found through, and a pair demoted by the walks (both at the
+/// directive's `;`). The run reads it from the
+/// edit set ([`crate::relocate::harness::directive_contests`]).
+pub(in crate::relocate) fn fallback_note(offset: u64) -> Vec<u8> {
+    format!("{FALLBACK_NOTE}{offset}").into_bytes()
+}
+
+/// The prefix of [`fallback_note`]'s message.
+pub(in crate::relocate) const FALLBACK_NOTE: &str = "directive_fallback: ";
+
+/// WP-361: the place of the kept directive whose target `row` writes from the
+/// global namespace ([`kept_rooted_pins`]), if it is one.
+fn kept_rooted_site(
+    ast: &Ast,
+    row: &Row,
+    kept_rooted: &[(DeclId, Vec<DeclId>)],
+    sites: &udir::DirectiveSites,
+) -> Option<u64> {
+    let r = ast.written_refs.get(row.id);
+    let d = r.enclosing.filter(|d| kept_rooted.iter().any(|(k, _)| k == d))?;
+    (r.role == RefRole::UsingDirective).then(|| sites.get(&d).map(|(_, off)| *off))?
 }
 
 /// Merges a second claim at one site: refuse over replace over keep, pins
@@ -925,13 +988,21 @@ fn rooted_target_pins(
 
 /// WP-361: a kept directive's target written from the global namespace names no
 /// unit the fold knows (its found declaration is a namespace, its holder the
-/// directive), so its claim pins nothing. Only a main file's directive is so
-/// written ([`super::rows`]); were another unit to include that file and keep
-/// the text, the contest is `pin none`: pinning the subjects of the pairs it was
-/// found through cannot cure it (another mover keys the pair each round).
-fn kept_rooted_pins(ast: &Ast, row: &Row, kept_rooted: &[DeclId], mut stance: Stance) -> Stance {
+/// directive), so its claim pins nothing: pinning the subjects of the pairs it was
+/// found through cannot cure a contest over it (another mover keys the pair each
+/// round). Its claim carries the fallback note ([`fallback_note`]), so another
+/// includer's `keep` there adds the directive to the plan's fallback set, and from
+/// the next round every includer keeps it as written ([`super::rows`]).
+fn kept_rooted_pins(
+    ast: &Ast,
+    row: &Row,
+    kept_rooted: &[(DeclId, Vec<DeclId>)],
+    mut stance: Stance,
+) -> Stance {
     let r = ast.written_refs.get(row.id);
-    if r.role != RefRole::UsingDirective || !r.enclosing.is_some_and(|d| kept_rooted.contains(&d)) {
+    if r.role != RefRole::UsingDirective
+        || !r.enclosing.is_some_and(|d| kept_rooted.iter().any(|(k, _)| *k == d))
+    {
         return stance;
     }
     if let Stance::Replace { pins, .. } | Stance::Refuse { pins, .. } = &mut stance {
