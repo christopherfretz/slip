@@ -2416,10 +2416,26 @@ fn wp343_run_edited(
     tus: &[&str],
     every_edited: bool,
 ) -> (String, Value, Value) {
+    wp343_run_rebuilt(tag, files, tus, every_edited, None)
+}
+
+/// [`wp343_run_edited`], with `rebuilt` (a subdirectory of the sources) passed to
+/// `migrate run` as `--rebuilt` (WP-379): the build writes its files, so no edit
+/// may touch them.
+fn wp343_run_rebuilt(
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    every_edited: bool,
+    rebuilt: Option<&str>,
+) -> (String, Value, Value) {
     let root = test_root(&format!("wp343-{tag}"));
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
+    if let Some(r) = rebuilt {
+        fs::create_dir_all(src.join(r)).unwrap();
+    }
     for (path, text) in files {
         fs::write(src.join(path), text).unwrap();
     }
@@ -2447,6 +2463,9 @@ fn wp343_run_edited(
         ("--relative-to", &src),
     ] {
         args.extend([flag.into(), path.into()]);
+    }
+    if let Some(r) = rebuilt {
+        args.extend([OsString::from("--rebuilt"), src.join(r).into()]);
     }
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag}: migrate run: {out}\n{err}");
@@ -2834,3 +2853,6 @@ mod wp366_tier1_gstr;
 
 #[path = "migrate_run/wp378_namespace_pin.rs"]
 mod wp378_namespace_pin;
+
+#[path = "migrate_run/wp379_rebuilt_pair.rs"]
+mod wp379_rebuilt_pair;

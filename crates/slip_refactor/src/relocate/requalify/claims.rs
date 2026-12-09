@@ -248,6 +248,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     // does not certify (`declarator_placement_unknown`) through a pair is walked
     // again with that pair not written (`unpaired`): pinning the pair's subjects
     // cannot cure it, since a pair stands while its nominee has a movers' part.
+    // WP-379: so is a name in a rebuilt file P0 would edit through a pair.
     let mut unpaired: HashSet<DeclId> = HashSet::new();
     let (
         classifier,
@@ -565,6 +566,18 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     else {
                         continue;
                     };
+                    // WP-379: the build writes a rebuilt name's bytes, so no
+                    // round can respell it. A pair on its routes makes the
+                    // namespace it finds through the directive have a second
+                    // side (`Intrinsic` at file scope under `using namespace
+                    // llvm;` finds `llvm::Intrinsic` and, through the pair,
+                    // `mason::Intrinsic`), and no pin can take that away while
+                    // the nominee keeps a movers' part (WP-351). The unit is
+                    // walked again with those pairs not written; the name is
+                    // still refused when it would be edited without them.
+                    if reason == Reason::Rebuilt {
+                        unpair.extend(route_pairs(row, after_image));
+                    }
                     let rooted = classifier.rooted(row.id, &mut ns_cache);
                     let pins = holder_and_found(&classifier, ast, keys, row.id, rooted);
                     claims.push(Claim::one(row.id, at, Stance::Refuse { reason, pins }, true));
@@ -1242,7 +1255,8 @@ fn route_pins(ast: &Ast, keys: &Keys<'_>, row: &Row) -> Pins {
 
 /// WP-351: the directives on `row`'s routes that the after-image pairs (Kiln's
 /// recorded routes), which the claims walk again unpaired when `row` is a
-/// declarator Kiln does not certify through them.
+/// declarator Kiln does not certify through them, or (WP-379) a name in a
+/// rebuilt file P0 would edit.
 fn route_pairs(row: &Row, after_image: &udir::AfterImage) -> Vec<DeclId> {
     row.route_decls
         .iter()
