@@ -16687,3 +16687,6 @@ fn rq_t1_to_component_is_a_macro() {
     let text = engine_text(&done, "m.cpp");
     assert!(text.contains("C(legacy::f())"), "{text}");
 }
+
+#[path = "zz_review_366/render.rs"]
+mod zz_review_366_render;
