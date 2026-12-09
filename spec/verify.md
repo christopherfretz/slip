@@ -2335,11 +2335,42 @@ bit 2 of its flags set (`digest.md` §11), which this step reads.
   operand binds another entity, the operand unit differs.
 
 A failed substitution attempt (`digest.md` §2.5, WP-318) sets unit flag
-bit 3. An unmatched attempt gives a `derived_changed` finding even when
-its parent is missing or the counterpart supplies no success evidence.
-An attempt present on both sides compares the exact unit digests. A
-successful match with the same key has a different outcome in its
-stream. Indeterminacy takes precedence in either comparison.
+bit 3. An attempt present on both sides with equal digests is no
+difference. A successful match with the same key has a different
+outcome in its stream. Indeterminacy takes precedence in either
+comparison. An unmatched attempt (on one side only, or with another
+digest on the other side) gives a `derived_changed` finding even when
+its parent is missing or the counterpart supplies no success evidence,
+except when the selection it fed is shown unchanged (WP-345,
+`spec/landed/verify/WP-345.md`). That is the relaxed-pair rule
+(step 2r) carried to the attempt a lost candidate leaves: step 2r
+accepts a set site that lost a candidate when the selection is the
+same, and this accepts the lost candidate's failed attempt on the same
+evidence. The key's every unmatched unit, in each image that has it,
+must be a failed attempt whose places that image's walk proves
+(`slip_digest::Output::attempts`, part of no digest): every place Kiln
+links the key to (Kiln §18.14.12, WP-4790) is the head row of the
+construct that performed the selection (a call's or member access's
+name, an operator, a converting constructor's or conversion function's
+token-less row, a range-for's implicit call) and names the function it
+selected, and its holder
+(the row's enclosing declaration, a specialisation's row's
+specialisation; a template's pattern is held by the template) has a
+unit the walk wrote. Then every unit of every
+holder (its own, its operand unit, its resolved and `default_argument`
+units) must be the same in both images: equal and determinate, or a
+pair step 2r accepted, or among no group compared (§4.1). Those units
+write what each construct selected, so the selection is the same. A key
+Kiln flags `PLACE_INCOMPLETE` (an `unswept:*` site, all its places rows
+that record no selected function, an exemption) proves nothing; so
+does a key with no place, a place that is a substitution or a
+specialisation's own entry, and a place whose row records no selected
+function (a type row, an on-demand token-less row, a row that names
+nothing or what is not a function: its entity is an equal tag at
+operand site 9 and in G-pat's `sel`, whatever was selected). The
+finding then stays, and it is `derived_changed`, which step 5's R1
+never waives. The rule needs step 2r's context (`RelaxedContext`): a
+comparison without it keeps every unmatched attempt a finding.
 
 Why one side only with a parent on both sides is always a difference
 that matters, never a removal to excuse: every binding of a name in an
@@ -2374,6 +2405,9 @@ finding, rather than verified:
   operator in a closure the attempt instantiated, that the other side
   never makes. The operand unit of the candidate's namespace is then on
   one side only (`crates/slip_digest/tests/differ/_/subst-failed-closure-default-arg`).
+  WP-345 does not lift this one: it accepts the attempt's own unit when
+  the selection it fed is unchanged, not an operand unit the attempt
+  leaves on one side.
 
 A transform that needs one of them declares it through a later package,
 which says what is compared instead
@@ -3950,6 +3984,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.outcome.waived` | keys the `by_outcome` section waives (§4 step 5, WP-342): the verdict's `total`; present only with the section |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
+| `verify.relaxed.attempts_accepted`, `.attempts_unproven` | keys of failed substitution attempts whose units differ (§4 step 3, WP-345): accepted through the selection they fed, and kept as a finding because their places prove nothing or a unit of their holders differs; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has
 `verify.findings` and the eight by kind always (the job writes them with

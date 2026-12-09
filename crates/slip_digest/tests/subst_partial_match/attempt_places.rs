@@ -1,0 +1,390 @@
+//! WP-345. What a failed attempt's selection places prove
+//! (`Output::attempts`): the units of the entities that hold the head rows
+//! Kiln links the key to (Kiln §18.14.12), or why they prove nothing.
+
+use super::*;
+use slip_kiln::kiln::ast::DeclId;
+use slip_kiln::kiln::ast::written_refs::{PlaceIncomplete, RefRole, SelectionPlace};
+
+/// The one attempt feed of `o`.
+fn the_feed(o: &Output) -> &slip_model::relaxed::AttemptFeed {
+    let [f] = o.attempts.as_slice() else { panic!("expected one attempt feed: {:?}", o.attempts) };
+    f
+}
+
+/// The key of the unit named `name`.
+fn key_named(o: &Output, name: &str) -> Digest {
+    let keys: Vec<Digest> = o.names.iter().filter(|(_, n)| n == name).map(|(k, _)| *k).collect();
+    let [k] = keys.as_slice() else { panic!("no one unit named {name}: {:?}", o.names) };
+    *k
+}
+
+/// The holders of `o`'s one feed; panics when it proves nothing.
+fn holders(o: &Output) -> &[Digest] {
+    match &the_feed(o).holders {
+        Ok(h) => h,
+        Err(why) => panic!("the places prove nothing: {why}"),
+    }
+}
+
+fn why(o: &Output) -> &'static str {
+    match &the_feed(o).holders {
+        Ok(h) => panic!("the places prove: {h:?}"),
+        Err(why) => why,
+    }
+}
+
+/// The feed is the attempt unit's: its key and digest are a unit's with
+/// flag bit 3.
+fn assert_is_the_attempt_unit(o: &Output) {
+    let f = the_feed(o);
+    let found = o.digests.groups.iter().flat_map(|g| g.units.iter().flatten()).any(|u| {
+        u.key == f.key
+            && u.digest == f.digest
+            && u.flags & slip_model::digests::Unit::SUBSTITUTION_ATTEMPT != 0
+    });
+    assert!(found, "no attempt unit {f:?}");
+}
+
+const CONV: &str = "
+namespace legacy {
+struct A {};
+struct Conv {
+  template <class C, class = typename C::iterator> Conv(C &&) {}
+  Conv(const A &) {}
+};
+Conv make();
+void take(Conv) {}
+BODY
+}";
+
+fn conv(body: &str) -> String {
+    CONV.replace("BODY", body)
+}
+
+/// The `raw_ostream` shape (`operator<<(OStream &&, const T &)` constrained
+/// on `OStream` not being a reference): the operator row proves, held by
+/// the caller.
+#[test]
+fn operator_row_proves_through_its_caller() {
+    let src = "
+template <bool B, class T> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <class T> struct is_reference { static constexpr bool value = false; };
+template <class T> struct is_reference<T &> { static constexpr bool value = true; };
+namespace lib { struct stream { stream &operator<<(long) { return *this; } }; }
+namespace legacy {
+template <class OS, class T>
+typename enable_if<!is_reference<OS>::value, OS &&>::type operator<<(OS &&os, const T &) {
+  return static_cast<OS &&>(os);
+}
+int use(lib::stream &o) { o << 7; return 0; }
+}";
+    let (o, _) = digest_cpp(src, &RuleTable::empty(), &[]);
+    assert_is_the_attempt_unit(&o);
+    assert!(holders(&o).contains(&key_named(&o, "legacy::use(lib::stream &)")), "{:?}", o.attempts);
+}
+
+/// The `function_ref` shape: the converting constructor template, tried for
+/// the overload the call does not select, links at the call row.
+#[test]
+fn call_row_of_a_converting_constructor_proves() {
+    let src = "
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <class T> T &&declval();
+template <class F> struct function_ref;
+template <class R> struct function_ref<R()> {
+  template <class C>
+  function_ref(C &&, enable_if_t<sizeof(decltype(declval<C>()())) == sizeof(R)> * = nullptr) {}
+  function_ref(const function_ref &) = default;
+};
+struct Meta { int a, b; };
+namespace legacy {
+void begin(function_ref<int()>) {}
+void begin(function_ref<Meta()>) {}
+void use(function_ref<int()> d) { begin(d); }
+}";
+    let (o, _) = digest_cpp(src, &RuleTable::empty(), &[]);
+    let use_key = key_named(&o, "legacy::use(function_ref<int ()>)");
+    // Two keys: the constructor of each specialisation, both tried at the call.
+    assert!(!o.attempts.is_empty());
+    for f in &o.attempts {
+        let Ok(h) = &f.holders else { panic!("the places prove nothing: {f:?}") };
+        assert!(h.contains(&use_key), "{f:?}");
+    }
+}
+
+/// A converting constructor's token-less row (a copy-initialisation, a
+/// return) proves, held by the function it is in.
+#[test]
+fn converting_constructor_row_proves() {
+    let (o, _) = digest_cpp(&conv("Conv r1() { return A{}; }"), &RuleTable::empty(), &[]);
+    assert_is_the_attempt_unit(&o);
+    let h = holders(&o);
+    assert!(h.contains(&key_named(&o, "legacy::r1()")), "{h:?}");
+    // Every unit of the holder, and nothing else: its own unit and its
+    // operand unit, not the constructor's or the class's.
+    assert!(!h.contains(&key_named(&o, "legacy::Conv")), "{h:?}");
+}
+
+/// A call inside a function template's specialisation: the place is the
+/// specialisation's row, held by the specialisation.
+#[test]
+fn specialisation_row_proves_through_the_specialisation() {
+    let src = "
+namespace legacy {
+struct X {};
+template <class T> auto f(T t, int) -> decltype(probe(t), 1) { return 1; }
+template <class T> int f(T, long) { return 2; }
+template <class T> int g(T x) { return f(x, 0L); }
+int use() { return g(X{}); }
+}";
+    let (o, _) = digest_cpp(src, &RuleTable::empty(), &[]);
+    let h = holders(&o);
+    let spec: Vec<Digest> =
+        o.names.iter().filter(|(_, n)| n.starts_with("legacy::g<")).map(|(k, _)| *k).collect();
+    assert!(!spec.is_empty() && spec.iter().any(|k| h.contains(k)), "{h:?} {:?}", o.names);
+    assert!(!h.contains(&key_named(&o, "legacy::use()")), "{h:?}");
+}
+
+/// A key Kiln flags `unswept:type-head` (tried at a type-headed
+/// construct, `decltype(make())(a)`) proves nothing, though it is also
+/// linked at a call row that would.
+#[test]
+fn unswept_key_proves_nothing() {
+    let body = "void use(const A &a) { take(a); auto v = decltype(make())(a); (void)v; }";
+    let (o, _) = inspect_cpp(&conv(body), &RuleTable::empty(), &[], |ast| {
+        let refs = &ast.written_refs;
+        let (id, _) = refs
+            .subst_keys()
+            .find(|(_, k)| k.kind == SubstKind::Deduction)
+            .expect("the constructor's attempt");
+        assert!(!refs.subst_attempt_places(id).is_empty(), "linked at the call");
+        assert!(refs.subst_place_incomplete(id).is_some_and(PlaceIncomplete::is_unswept));
+    });
+    assert_eq!(why(&o), "place/unswept");
+}
+
+/// A key all of whose places record no selected function (a
+/// new-expression's type row) is flagged by Kiln and proves nothing.
+#[test]
+fn unrecorded_selection_proves_nothing() {
+    let body = "Conv *r2(const A &a) { return new Conv(a); }";
+    let (o, _) = digest_cpp(&conv(body), &RuleTable::empty(), &[]);
+    assert_eq!(why(&o), "place/incomplete");
+}
+
+/// A type row among the places (the new-expression's), beside a row that
+/// would prove: the type row records the class, not the constructor, so
+/// the key proves nothing (its entity is an equal tag at site 9 and in
+/// G-pat's `sel`, whatever was selected).
+#[test]
+fn a_type_row_among_the_places_proves_nothing() {
+    let body = "void use(const A &a) { take(a); delete new Conv(a); }";
+    let (o, _) = inspect_cpp(&conv(body), &RuleTable::empty(), &[], |ast| {
+        let refs = &ast.written_refs;
+        let (id, _) = refs
+            .subst_keys()
+            .find(|(_, k)| k.kind == SubstKind::Deduction)
+            .expect("the constructor's attempt");
+        assert_eq!(refs.subst_place_incomplete(id), None);
+    });
+    assert_eq!(why(&o), "place/no-selection");
+}
+
+/// The JSON `Value` shape: a converting constructor template of the type
+/// a non-member `operator!=` takes, tried while the range-for's implicit
+/// `__begin != __end` is resolved. The place is the range-for's token-less
+/// inequality row, held by the function the loop is in.
+#[test]
+fn range_for_inequality_row_proves_through_its_function() {
+    let src = "
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+namespace legacy {
+struct Val {
+  template <class T, class = enable_if_t<sizeof(T) == 1>> Val(const T &) {}
+};
+bool operator!=(const Val &, const Val &);
+template <class K> struct It {
+  int i;
+  It &operator++() { ++i; return *this; }
+  int operator*() const { return i; }
+  bool operator!=(const It &o) const { return i != o.i; }
+};
+struct Box {
+  It<Val> begin() const { return {0}; }
+  It<Val> end() const { return {3}; }
+};
+int sum(const Box &b) { int n = 0; for (int x : b) n += x; return n; }
+}";
+    let (o, _) = digest_cpp(src, &RuleTable::empty(), &[]);
+    let key = key_named(
+        &o,
+        "bindings in deduction of template <class, class> \
+         legacy::Val::Val(const type-parameter-0-0 &)<legacy::It<legacy::Val>>",
+    );
+    let [f] = &o.attempts.iter().filter(|f| f.key == key).collect::<Vec<_>>()[..] else {
+        panic!("no one feed of the deduction: {:?}", o.attempts)
+    };
+    let Ok(h) = &f.holders else { panic!("the places prove nothing: {f:?}") };
+    assert_eq!(h, &[key_named(&o, "legacy::sum(const legacy::Box &)")], "{f:?}");
+}
+
+/// The JSON `fromJSON(const Value &, std::map<std::string, T> &, Path)`
+/// shape: the range-for is in a function template and its range is not
+/// dependent, so Kiln places the attempt at the pattern's row. The
+/// pattern's units are its template's, which write what the loop's `!=`
+/// selected: another selected `!=` gives the template another digest.
+#[test]
+fn range_for_in_a_function_template_is_held_by_the_template() {
+    let src = "
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+namespace legacy {
+struct Val {
+  template <class T, class = enable_if_t<sizeof(T) == 1>> Val(const T &) {}
+};
+bool operator!=(const Val &, const Val &);
+template <class K> struct It {
+  int i;
+  It &operator++() { ++i; return *this; }
+  int operator*() const { return i; }
+  bool operator!=(const It &o) const { return i != o.i; }
+  NE
+};
+struct Box {
+  It<Val> begin() const { return {0}; }
+  It<Val> end() const { return {3}; }
+};
+template <class T> int sum(const Box &b, T) { int n = 0; for (int x : b) n += x; return n; }
+}";
+    let name = "template <class> int legacy::sum(const legacy::Box &, type-parameter-0-0)";
+    let (o, _) = digest_cpp(&src.replace("NE", ""), &RuleTable::empty(), &[]);
+    let key = key_named(
+        &o,
+        "bindings in deduction of template <class, class> \
+         legacy::Val::Val(const type-parameter-0-0 &)<legacy::It<legacy::Val>>",
+    );
+    let [f] = &o.attempts.iter().filter(|f| f.key == key).collect::<Vec<_>>()[..] else {
+        panic!("no one feed of the deduction: {:?}", o.attempts)
+    };
+    let sum = key_named(&o, name);
+    assert_eq!(f.holders, Ok(vec![sum]), "{f:?}");
+    // A better `!=` (no conversion of `this`) is selected instead.
+    let (p, _) = digest_cpp(
+        &src.replace("NE", "bool operator!=(const It &o) { return i != o.i; }"),
+        &RuleTable::empty(),
+        &[],
+    );
+    let unit = |o: &Output| {
+        let d = o.digests.groups.iter().flat_map(|g| g.units.iter().flatten());
+        d.filter(|u| u.key == sum).map(|u| u.digest).collect::<Vec<_>>()
+    };
+    assert_eq!(key_named(&p, name), sum);
+    assert!(!unit(&o).is_empty());
+    assert_ne!(unit(&o), unit(&p));
+}
+
+/// The rows Kiln links a key to besides a call's, a member access's or an
+/// operator's: an explicit instantiation's or a friend's declarator-id
+/// (`SpecTarget`, `Elaborated`) names the function template, not a
+/// function, and a specialisation's row is only ever an expression's. So
+/// the role check of `written_row_proves` and of the `Spec` arm decides
+/// nothing `is_function` does not already (docs/wp/WP-345.md, MI and MO);
+/// this pins that premise. A key tried at such a declarator and at a call
+/// proves nothing.
+#[test]
+fn declarator_rows_name_the_template_and_spec_rows_are_expressions() {
+    let ab = "
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+namespace legacy {
+template <class T, class = enable_if_t<sizeof(T) == 1>> int f(T *) { return 1; }
+template <class T> int f(T) { return 2; }
+struct M {};
+template <class T, class = enable_if_t<sizeof(T) == 1>> int operator+(M, T *) { return 1; }
+template <class T> int operator+(M, T) { return 2; }
+struct N {
+  template <class T, class = enable_if_t<sizeof(T) == 1>> int h(T *) { return 1; }
+  template <class T> int h(T) { return 2; }
+};
+BODY
+}";
+    let cases = [
+        (
+            "explicit instantiation",
+            "template int f(int *);\nint use() { int x; return f(&x); }",
+            true,
+        ),
+        (
+            "friend",
+            "struct S { friend int f<>(int *); };\nint use() { int x; return f(&x); }",
+            true,
+        ),
+        (
+            "call in a specialisation",
+            "template <class T> int g(T t) { return f(t); }\nint use() { int x; return g(&x); }",
+            false,
+        ),
+        (
+            "operator in a specialisation",
+            "template <class T> int g(T t) { return M{} + t; }\nint use() { int x; return g(&x); }",
+            false,
+        ),
+        (
+            "member call in a specialisation",
+            "template <class T> int g(T t) { return N{}.h(t); }\nint use() { int x; return g(&x); }",
+            false,
+        ),
+    ];
+    for (name, body, declarator) in cases {
+        let mut seen = (0, 0);
+        let (o, _) = inspect_cpp(&ab.replace("BODY", body), &RuleTable::empty(), &[], |ast| {
+            let refs = &ast.written_refs;
+            let function =
+                |d: Option<DeclId>| d.is_some_and(|d| ast.decls.get(d).kind().is_function());
+            let expression =
+                |r: RefRole| matches!(r, RefRole::Expr | RefRole::Member | RefRole::Operator);
+            for (id, k) in refs.subst_keys() {
+                if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+                    continue;
+                }
+                for &p in refs.subst_attempt_places(id) {
+                    match p {
+                        SelectionPlace::Written(w) => {
+                            let r = refs.get(w);
+                            if !expression(r.role) {
+                                seen.0 += 1;
+                                assert!(!function(r.entity), "{name}: {r:?}");
+                            }
+                        }
+                        SelectionPlace::Spec(s) => {
+                            seen.1 += 1;
+                            let role = refs.get(refs.spec(s).entry).role;
+                            assert!(expression(role), "{name}: {role:?}");
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        });
+        if declarator {
+            assert!(seen.0 > 0, "{name}: no declarator row");
+            let proving: Vec<_> = o.attempts.iter().filter(|f| f.holders.is_ok()).collect();
+            assert!(proving.is_empty(), "{name}: {proving:?}");
+            assert!(
+                o.attempts.iter().any(|f| f.holders == Err("place/no-selection")),
+                "{name}: {:?}",
+                o.attempts
+            );
+        } else {
+            assert!(seen.1 > 0, "{name}: no specialisation row");
+        }
+    }
+}

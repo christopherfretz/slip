@@ -17,9 +17,9 @@ use slip_model::digests::{
 use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
-    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, ChangedSite, RelaxedSite, RelaxedUnit,
-    SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE, SetElem, SiteKind,
-    pattern_digest, set_payload_digest_checked,
+    Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, ChangedSite, RelaxedSite,
+    RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE, SetElem,
+    SiteKind, pattern_digest, set_payload_digest_checked,
 };
 use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
 
@@ -301,6 +301,14 @@ pub struct RelaxedStats {
     /// `verify.relaxed.refused`: pairs where both units had a `RelaxedUnit` yet
     /// step 2r did not accept them.
     pub refused: u64,
+    /// `verify.relaxed.attempts_accepted`: keys of failed substitution
+    /// attempts that differ and whose selection places' units are equal
+    /// in both images or accepted pairs (§4 step 3; WP-345).
+    pub attempts_accepted: u64,
+    /// `verify.relaxed.attempts_unproven`: keys of failed substitution
+    /// attempts that differ and that step 3 keeps as a finding because
+    /// their places prove nothing or a unit of them differs (WP-345).
+    pub attempts_unproven: u64,
 }
 
 /// Inputs to step 2r (`spec/verify.md` §4 step 2r; `m4-trusted-base-gaps.md` §1.2).
@@ -318,6 +326,11 @@ pub struct RelaxedContext<'a> {
     pub namespace_rule_used: bool,
     /// Whether a string site's claim index holds in both parses of this observer (§4.3).
     pub claim_holds: &'a dyn Fn(u64) -> bool,
+    /// What the pre-image's failed attempts' selection places prove,
+    /// sorted by `(key, digest)` (§4 step 3; WP-345).
+    pub pre_attempts: &'a [AttemptFeed],
+    /// The same for the post-image.
+    pub post_attempts: &'a [AttemptFeed],
 }
 
 impl fmt::Debug for RelaxedContext<'_> {
@@ -1277,6 +1290,7 @@ pub fn compare_groups_full(
 
     // §4 step 3 and 2r, over V. No exemption applies to a derived key.
     let parents = operand_parents(&before, &after, &derived);
+    let mut attempts = Vec::new();
     let (only_pre, only_post, operands_one_sided) = compare_derived(
         &derived,
         &step4,
@@ -1287,7 +1301,43 @@ pub fn compare_groups_full(
         &mut accepted,
         &mut relaxed_stats,
         &parents,
+        &mut attempts,
     )?;
+    if let Some(cx) = relaxed
+        && !attempts.is_empty()
+    {
+        let mut declared: Vec<(Digest, &[Occ<'_>], &[Occ<'_>])> = Vec::new();
+        runs(
+            &before.declared,
+            &after.declared,
+            |o| o.key,
+            |key, pk, qk| {
+                declared.push((key, pk, qk));
+            },
+        );
+        let mut settled: Vec<Digest> = accepted.iter().map(|a| a.key).collect();
+        settled.sort_unstable();
+        let equal = |key: Digest| -> bool {
+            if settled.binary_search(&key).is_ok() {
+                return true;
+            }
+            [&declared, &derived].into_iter().all(|set| {
+                match set.binary_search_by_key(&key, |&(k, _, _)| k) {
+                    Ok(i) => unit_equal(set[i].1, set[i].2),
+                    Err(_) => true,
+                }
+            })
+        };
+        for key in attempts {
+            let (pk, qk) = derived_runs(key);
+            if attempt_proven(key, pk, qk, cx, &equal) {
+                relaxed_stats.attempts_accepted += 1;
+            } else {
+                relaxed_stats.attempts_unproven += 1;
+                findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
+            }
+        }
+    }
 
     findings.sort_by(|a, b| (a.kind.rank(), &a.file, a.key).cmp(&(b.kind.rank(), &b.file, b.key)));
     accepted.sort_by_key(|a| (a.class, a.key));
@@ -1319,6 +1369,7 @@ fn compare_derived(
     accepted: &mut Vec<Accepted>,
     relaxed_stats: &mut RelaxedStats,
     parents: &HashMap<Digest, (bool, bool)>,
+    attempts: &mut Vec<Digest>,
 ) -> Result<(u64, u64, u64), CompareError> {
     let (mut only_pre, mut only_post) = (0u64, 0u64);
     let mut operands_one_sided = 0u64;
@@ -1340,15 +1391,26 @@ fn compare_derived(
                     accepted.push(acc);
                     continue;
                 }
+                // A failed attempt that differs: decided once every key
+                // is compared, through the selection it fed (WP-345).
+                if relaxed.is_some() && pk.iter().chain(qk).any(|o| o.substitution_attempt) {
+                    attempts.push(key);
+                    continue;
+                }
                 findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
             }
             // Step 4 took the key: it is a difference, not a count.
             _ if step4.binary_search(&key).is_ok() => {}
-            // A missing counterpart never discharges a recorded failed attempt.
+            // A missing counterpart never discharges a recorded failed
+            // attempt: only the selection it fed, unchanged, does (WP-345).
             _ if pk.iter().any(|o| o.substitution_attempt && r.contains(&o.digest))
                 || qk.iter().any(|o| o.substitution_attempt && a.contains(&o.digest)) =>
             {
-                findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
+                if relaxed.is_some() {
+                    attempts.push(key);
+                } else {
+                    findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
+                }
             }
             // An operand unit on one side only (WP-156 fix round 5): a
             // difference unless its parent is on that side only too.
@@ -1371,6 +1433,64 @@ fn compare_derived(
         }
     }
     Ok((only_pre, only_post, operands_one_sided))
+}
+
+/// Whether the units of one key, `pk` in the pre-image and `qk` in the
+/// post-image, are the same: all determinate, and equal multisets.
+fn unit_equal(pk: &[Occ<'_>], qk: &[Occ<'_>]) -> bool {
+    if pk.iter().chain(qk).any(|o| o.indeterminate) {
+        return false;
+    }
+    let (r, a) = differences(pk, qk);
+    r.is_empty() && a.is_empty()
+}
+
+/// §4 step 3 for a failed substitution attempt `key` whose units differ
+/// (`pk`, `qk`; WP-345): whether every unit that one image has and the
+/// other has not is a failed attempt whose selection places that image's
+/// walk proves (`AttemptFeed::holders` is `Ok`), and every unit of their
+/// holders is the same in both images (`equal`: equal units, or a pair
+/// step 2r accepted, or a key among no group compared). The relaxed-pair
+/// rule (§4 step 2r) accepts a set that lost a candidate while the
+/// selection is the same; this accepts the attempt the lost candidate
+/// left, on the same evidence.
+fn attempt_proven(
+    key: Digest,
+    pk: &[Occ<'_>],
+    qk: &[Occ<'_>],
+    cx: &RelaxedContext<'_>,
+    equal: &dyn Fn(Digest) -> bool,
+) -> bool {
+    let (r, a) = differences(pk, qk);
+    let side_proven = |occs: &[Occ<'_>], unmatched: &[Digest], feeds: &[AttemptFeed]| {
+        unmatched.iter().all(|&d| {
+            occs.iter().filter(|o| o.digest == d).all(|o| o.substitution_attempt)
+                && attempt_holders_equal(key, d, feeds, equal)
+        })
+    };
+    side_proven(pk, &r, cx.pre_attempts) && side_proven(qk, &a, cx.post_attempts)
+}
+
+/// Whether the image's feeds of attempt unit `(key, digest)` all prove
+/// their places, through holders that `equal` holds of; `false` when the
+/// image gives none.
+fn attempt_holders_equal(
+    key: Digest,
+    digest: Digest,
+    feeds: &[AttemptFeed],
+    equal: &dyn Fn(Digest) -> bool,
+) -> bool {
+    let start = feeds.partition_point(|f| (f.key, f.digest) < (key, digest));
+    let mine = feeds[start..].iter().take_while(|f| f.key == key && f.digest == digest);
+    let mut any = false;
+    for f in mine {
+        any = true;
+        match &f.holders {
+            Ok(holders) if !holders.is_empty() && holders.iter().all(|&h| equal(h)) => {}
+            Ok(_) | Err(_) => return false,
+        }
+    }
+    any
 }
 
 /// Where the parent of each one-sided operand unit of `derived` is
