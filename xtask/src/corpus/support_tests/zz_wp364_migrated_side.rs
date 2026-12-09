@@ -16,8 +16,7 @@ fn zz_wp364_migrated_side_with_a_curve_patch() {
     let repo = crate::repo_root();
     let corpora = rows::load(&repo).unwrap();
     let c = rows::find(&corpora, CORPUS).unwrap();
-    let root =
-        corpus::corpus_root(&repo, std::env::var_os("SLIP_CORPUS_DIR").as_deref()).unwrap();
+    let root = corpus::corpus_root(&repo, std::env::var_os("SLIP_CORPUS_DIR").as_deref()).unwrap();
     let shared = Layout::new(&root, &c.name);
     let path = std::env::var_os("PATH").unwrap();
     let tools = Tools::find(c, Some(&path)).unwrap();
@@ -39,7 +38,7 @@ fn zz_wp364_migrated_side_with_a_curve_patch() {
     let closure = run.configure(&base).unwrap();
     eprintln!("closure: {} targets, {} units", closure.targets.len(), closure.units.len());
     let mut log: Vec<u8> = Vec::new();
-    let (bb, bruns) = baseline(&run, &base, &closure.binary, &mut log).unwrap();
+    let (bb, bruns) = baseline(&run, &base, &closure, &mut log).unwrap();
     eprintln!("{}", String::from_utf8_lossy(&log));
     eprintln!("baseline build: {:?}", built_json(&bb));
     // The patch's run may still be going: wait for its summary (written last).
@@ -56,7 +55,7 @@ fn zz_wp364_migrated_side_with_a_curve_patch() {
         "migrated closure same: {}",
         mclosure.units == closure.units && mclosure.targets == closure.targets
     );
-    let mb = run.build(&migr).unwrap();
+    let mb = run.build(&migr, &closure.units).unwrap();
     eprintln!("migrated build ok {} failures {}", mb.ok, mb.failures.len());
     let mut no_unit = 0;
     let mut no_error = 0;
@@ -79,8 +78,9 @@ fn zz_wp364_migrated_side_with_a_curve_patch() {
         .collect();
     let ran = mrun.as_ref().is_some_and(|r| r.tests.is_some());
     eprintln!("status: {}", run_status(true, true, &cmp, &failures, ran));
-    eprintln!("SUMMARY {}", summary_line(&cmp, &failures, ran));
-    fs::write(work.join("zz-summary.txt"), summary_line(&cmp, &failures, ran)).unwrap();
-    run.reap(&base).unwrap();
-    run.reap(&migr).unwrap();
+    eprintln!("SUMMARY {}", summary_line(&cmp, &failures, &mb.not_compiled, ran));
+    fs::write(work.join("zz-summary.txt"), summary_line(&cmp, &failures, &mb.not_compiled, ran))
+        .unwrap();
+    reap_side(&run.tools.chmod, &base).unwrap();
+    reap_side(&run.tools.chmod, &migr).unwrap();
 }
