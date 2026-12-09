@@ -1004,14 +1004,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             | (_, RowClass::L | RowClass::X | RowClass::O | RowClass::A | RowClass::T) => None,
             (_, RowClass::D | RowClass::N) => classes[last].1,
         };
-        // A declarative name in a replacement list is never written (its
-        // landing is refused `declarative`, WP-373): a directive's target there
-        // keeps the directive as written, as when the name was class X.
-        let body_d = class == RowClass::D
-            && site.is_some()
-            && self.body_site(chain[last], wr.get(chain[last]), cx.file_cache).is_some();
-        let written =
-            site.is_some() && !body_d && matches!(outcome.proposal, Proposal::Spell { .. });
+        let written = self.written(site, outcome.proposal, class, chain[last], cx.file_cache);
         self.demote_after_walk(anchor, terminal, walked, applied, written, cx);
         let mut through: Vec<DeclId> = cx.through.drain(mark_through..).collect();
         through.sort_unstable();
@@ -1605,6 +1598,25 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
         let path = cx.ns_cache.path_with_anon(self.ast, f);
         (path.len() > self.rule.from.len() && path.starts_with(&self.rule.from)).then_some(path)
+    }
+
+    /// Whether the image writes the name whose outcome row is `id`: it has a
+    /// claim site and P0 spells it. WP-373: a declarative name written in a
+    /// replacement list is never written (its landing is refused
+    /// `declarative`), so a directive's target there keeps the directive as
+    /// written, as when the name was class X.
+    fn written(
+        &self,
+        site: Option<Site>,
+        proposal: Proposal,
+        class: RowClass,
+        id: WrittenRefId,
+        file_cache: &mut FileCache<'_>,
+    ) -> bool {
+        site.is_some()
+            && matches!(proposal, Proposal::Spell { .. })
+            && !(class == RowClass::D
+                && self.body_site(id, self.ast.written_refs.get(id), file_cache).is_some())
     }
 
     /// U1 (WP-305): a name with no anchor (a directive's or alias's target) whose walk
