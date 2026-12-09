@@ -646,7 +646,7 @@ fn s7_1_line_break_in_a_define_is_refused() {
     let mut s = set(&[("/t/a.h", pre)], vec![edit(0, 13, 19, vec![ident(b"g")])]).0;
     s.edits[0].pieces = vec![ident(b"g\n")];
     let m = s.validate().expect_err("an identifier piece with a line break is invalid");
-    assert!(m.to_string().contains("not one plain identifier"), "{m}");
+    assert!(m.contains("not one plain identifier"), "{m}");
     // Without a line break: written.
     let b = built(&[("/t/a.h", pre)], vec![edit(0, 13, 19, vec![spell(1, b"new::f")])]);
     assert_eq!(b.blobs[0].1, b"#define F(x) new::f(x)\nint v = F(1);\n");
@@ -664,4 +664,50 @@ fn s7_1_line_break_in_a_define_is_refused() {
     let at = tri.windows(6).position(|w| w == b"old::h").expect("old::h") as u64;
     let (s, id, mem) = set(&[("/t/c.h", tri)], vec![edit(0, at, at + 6, vec![lit(b"a\nb")])]);
     assert!(matches!(build(&s, id, &mem), Err(ApplyError::Invalid(m)) if m.contains("directive")));
+}
+
+// §7.1 (WP-369): what the line-break check keeps. A line break written
+// after a splice continues the directive's line, so the rest of the
+// directive is still in it. An edit that holds a whole directive, from
+// its first token to its line ending, rewrites it: what it writes there
+// is its own, a directive or not.
+#[test]
+fn s7_1_line_break_kept_after_a_splice_or_over_a_whole_directive() {
+    let pre: &[u8] = b"#define F(x) old::f(x)\nint v = F(1);\n";
+    let b = built(&[("/t/a.h", pre)], vec![edit(0, 13, 19, vec![lit(b"new::\\\nf")])]);
+    assert_eq!(b.blobs[0].1, b"#define F(x) new::\\\nf(x)\nint v = F(1);\n");
+    let b = built(
+        &[("/t/a.h", pre)],
+        vec![edit(0, 0, 22, vec![lit(b"#define F(x) (x)\n#define G 1")])],
+    );
+    assert_eq!(b.blobs[0].1, b"#define F(x) (x)\n#define G 1\nint v = F(1);\n");
+    let b = built(&[("/t/a.h", pre)], vec![edit(0, 0, 22, vec![lit(b"int f(int);\nint F(int)")])]);
+    assert_eq!(b.blobs[0].1, b"int f(int);\nint F(int)\nint v = F(1);\n");
+    // Inside the directive, without a splice: refused.
+    let (s, id, mem) = set(&[("/t/a.h", pre)], vec![edit(0, 13, 19, vec![lit(b"new::\nf")])]);
+    assert!(matches!(build(&s, id, &mem), Err(ApplyError::Invalid(m)) if m.contains("directive")));
+}
+
+// §7.1 (WP-369) with apply's fix round 13: where more than 16 readings of
+// the file are live at once, an edit that writes a line break there is
+// refused, as an insertion is. Sixteen `#include <R"dj(>` lines are each
+// read as a header name and as a raw string literal running to a
+// `// )dj"` line below. With fifteen, the same edit is written.
+#[test]
+fn s7_1_line_break_where_too_many_readings_are_live_is_refused() {
+    let file = |n: usize| {
+        let lines = (0..n).map(|j| format!("#include <R\"d{j}(>\n"));
+        let closers = (0..n).map(|j| format!("// )d{j}\"\n"));
+        lines.chain(closers).collect::<String>() + "int ins_t;\n"
+    };
+    let try_at = |pre: &str| {
+        let at = pre.find("// )d0").expect("the first closer") as u64 + 3;
+        let (s, id, mem) =
+            set(&[("/t/a.cc", pre.as_bytes())], vec![edit(0, at, at + 1, vec![lit(b")\n")])]);
+        build(&s, id, &mem)
+    };
+    assert!(
+        matches!(try_at(&file(16)), Err(ApplyError::Invalid(m)) if m.contains("line break into a preprocessing directive"))
+    );
+    assert!(try_at(&file(15)).is_ok());
 }

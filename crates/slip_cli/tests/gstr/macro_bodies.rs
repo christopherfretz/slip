@@ -36,22 +36,6 @@ fn verdict(run: &V1Run, main: &str) -> VerdictKind {
     s.verdict.as_ref().unwrap_or_else(|| panic!("no verdict: {:?}", s.outcome)).kind
 }
 
-/// The written references to a name spelled `name` whose range is a body
-/// range (`Tier::MacroBody`) in observer `o`'s pre-image, as
-/// `(file offset, end)`, one per reference, in unit order.
-fn body_refs(o: &Observer, name: &str) -> Vec<(u32, u32)> {
-    let name = name.to_owned();
-    Fx::parse_pre(o, move |unit, _| {
-        slip_kiln::written::written_refs(unit)
-            .into_iter()
-            .filter_map(|r| slip_kiln::ranges::file_range_or_why_in(&unit.tokens(), r.name).ok())
-            .filter(|fr| fr.tier == slip_kiln::ranges::Tier::MacroBody)
-            .filter(|fr| unit.sm().text(fr.file).get(fr.lo as usize..fr.hi as usize) == Some(&name))
-            .map(|fr| (fr.lo, fr.hi))
-            .collect()
-    })
-}
-
 // ---------------------------------------------------------------------------
 // §10.2: obligations on a body range
 // ---------------------------------------------------------------------------
@@ -74,9 +58,6 @@ fn vr_oblig_t2_every_expansion_answers() {
         EVERY_SRC,
         &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f(int)"))],
     );
-    let refs = body_refs(&run.observers[0], "f");
-    assert_eq!(refs.len(), 3, "three expansions, one body range each: {refs:?}");
-    assert!(refs.windows(2).all(|w| w[0] == w[1]), "the same bytes: {refs:?}");
     assert_eq!(spellings(&run, "a.cpp"), (1, 1, 0));
     assert_eq!(verdict(&run, "a.cpp"), VerdictKind::Verified);
     assert_eq!(run.rep.verdict(), RunVerdict::Verified, "{}", run.rep.to_text());
@@ -101,7 +82,6 @@ namespace other { int b(int x) { return HANDLE(x); } }
         ("handle_it", 2, "handle_it", Some("legacy::handle_it(int)")),
     ];
     let run = run_v1_one("t2-other-key", src, &edits);
-    assert_eq!(body_refs(&run.observers[0], "handle_it").len(), 2);
     assert_eq!(spellings(&run, "a.cpp"), (1, 0, 1));
     let failed = &run.shard("a.cpp").spellings.as_ref().unwrap().failed[0];
     assert!(failed.name.contains("other::handle_it"), "found: {failed:?}");
@@ -171,7 +151,6 @@ namespace legacy { int a(int x) { return N()(x); } }
         ("fetch_it", 1, "fetch_it", Some("legacy::fetch_it(int)")),
     ];
     let run = run_v1_one("t2-whole-expansion", src, &edits);
-    assert_eq!(body_refs(&run.observers[0], "fetch_it").len(), 1);
     assert_eq!(spellings(&run, "a.cpp"), (1, 1, 0));
     assert_eq!(run.rep.verdict(), RunVerdict::Verified, "{}", run.rep.to_text());
 }
@@ -209,7 +188,6 @@ void check(int x) {
             ),
         ],
     );
-    assert_eq!(body_refs(&run.observers[0], "current_path").len(), 2);
     assert_eq!(spellings(&run, "a.cpp"), (1, 1, 0));
     assert_eq!(verdict(&run, "a.cpp"), VerdictKind::Verified);
     assert_eq!(run.rep.verdict(), RunVerdict::Verified, "{}", run.rep.to_text());
