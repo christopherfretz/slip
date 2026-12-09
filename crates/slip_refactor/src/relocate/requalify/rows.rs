@@ -1004,7 +1004,14 @@ impl<'u, 'c> Classifier<'u, 'c> {
             | (_, RowClass::L | RowClass::X | RowClass::O | RowClass::A | RowClass::T) => None,
             (_, RowClass::D | RowClass::N) => classes[last].1,
         };
-        let written = site.is_some() && matches!(outcome.proposal, Proposal::Spell { .. });
+        // A declarative name in a replacement list is never written (its
+        // landing is refused `declarative`, WP-373): a directive's target there
+        // keeps the directive as written, as when the name was class X.
+        let body_d = class == RowClass::D
+            && site.is_some()
+            && self.body_site(chain[last], wr.get(chain[last]), cx.file_cache).is_some();
+        let written =
+            site.is_some() && !body_d && matches!(outcome.proposal, Proposal::Spell { .. });
         self.demote_after_walk(anchor, terminal, walked, applied, written, cx);
         let mut through: Vec<DeclId> = cx.through.drain(mark_through..).collect();
         through.sort_unstable();

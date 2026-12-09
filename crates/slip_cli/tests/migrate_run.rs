@@ -1077,7 +1077,9 @@ fn instantiation_readers() -> &'static InstantiationReaders {
         .unwrap();
         fs::write(
             src.join("user.cpp"),
-            "#include \"declarations.h\"\n#define BOX legacy::cl::Box\nint main() { return BOX<int>{legacy::cl::sibling()}.value; }\n",
+            // The macro writes the name's qualifier and its argument the
+            // terminal (`crossing`): no tier-2 site claims it, so it pins Box.
+            "#include \"declarations.h\"\n#define BOX(T) legacy::cl::T\nint main() { return BOX(Box)<int>{legacy::cl::sibling()}.value; }\n",
         )
         .unwrap();
         let db = write_cdb(
@@ -1322,7 +1324,8 @@ fn design_11_explicit_instantiation_readers_map_with_a_healthy_observer() {
     assert_eq!(get_u64(round, "planned"), Some(1));
 }
 
-// Design 11 T6. The macro pins Box in round one. Until Kiln WP-4738 its
+// Design 11 T6. The macro pins Box in round one (a name it writes across
+// its body and an argument, which no site claims). Until Kiln WP-4738 its
 // out-of-line explicit instantiation then failed the round-two map (ledger
 // row 120). It now maps in both rounds and stays where it is written.
 #[test]
