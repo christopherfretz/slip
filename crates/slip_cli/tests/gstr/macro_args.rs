@@ -536,3 +536,9 @@ void check() { ASSERT(F(legacy::f)()); }
     );
     assert_mismatch_changed_on("whole-expansion", &run, "a.cpp", "check");
 }
+
+// Review probes.
+mod zz_review_wp365 {
+    use super::*;
+    include!("zz_review_wp365.rs");
+}
