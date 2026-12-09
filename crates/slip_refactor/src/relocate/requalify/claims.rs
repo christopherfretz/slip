@@ -1208,9 +1208,7 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
             ));
         }
         (Stance::Refuse { pins: a, .. }, Stance::Refuse { pins: b, .. }) => {
-            a.units.extend(b.units);
-            a.names.extend(b.names);
-            a.paired_movers.extend(b.paired_movers);
+            a.union(b);
             prev.x_arm |= c.x_arm;
         }
         (
@@ -1834,9 +1832,7 @@ fn combine_landings(
             });
             let Some((reason, mut pins)) = refusals.next() else { return Ok(None) };
             for (_, p) in refusals {
-                pins.units.extend(p.units);
-                pins.names.extend(p.names);
-                pins.paired_movers.extend(p.paired_movers);
+                pins.union(p);
             }
             Stance::Refuse { reason, pins }
         }
@@ -2055,20 +2051,56 @@ mod tests {
     #[test]
     fn rq_t0_clash_pins_union_every_field() {
         let key = |s: &str| (slip_model::hash::content_digest(s.as_bytes()), s.to_owned());
+        let (a, b) = (Symbol::from_index(1), Symbol::from_index(2));
         let mut pins = Pins {
             units: vec![DeclId::new(1)],
-            names: Vec::new(),
+            names: vec![a],
             paired_movers: vec![key("a")],
             non_units: vec![DeclId::new(3)],
         };
         pins.union(Pins {
             units: vec![DeclId::new(2)],
-            names: Vec::new(),
+            names: vec![b],
             paired_movers: vec![key("b")],
             non_units: vec![DeclId::new(4)],
         });
         assert_eq!(pins.units, [DeclId::new(1), DeclId::new(2)]);
+        assert_eq!(pins.names, [a, b]);
         assert_eq!(pins.paired_movers, [key("a"), key("b")]);
         assert_eq!(pins.non_units, [DeclId::new(3), DeclId::new(4)]);
+    }
+
+    /// Two refusals of one site merge to the union of their pins, every field:
+    /// a second refusal's route namespaces (`non_units`) survive the merge
+    /// (WP-375 review: `merge` and `combine_landings` union through
+    /// [`Pins::union`]).
+    #[test]
+    fn rq_merge_refuse_refuse_keeps_every_pin_field() {
+        use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+        let snippet = Snippet {
+            files: &[("m.cpp", "namespace n { int v; } int w = n::v;\n")],
+            main: "m.cpp",
+            include: &[],
+            std: "c++17",
+        };
+        parse_with_tables(&snippet, &Extra::default(), |parsed| {
+            let (anchor, _) = parsed.ast.written_refs.iter().next().expect("a written ref");
+            let at = At { file: parsed.main_file, lo: 0, hi: 1, tier: 0, macro_site: None };
+            let refuse = |unit: u32, non_unit: u32| Stance::Refuse {
+                reason: Reason::UsesDisagree,
+                pins: Pins {
+                    units: vec![DeclId::new(unit)],
+                    non_units: vec![DeclId::new(non_unit)],
+                    ..Pins::default()
+                },
+            };
+            let mut prev = Claim::one(anchor, at.clone(), refuse(1, 3), false);
+            merge(&mut prev, Claim::one(anchor, at, refuse(2, 4), false)).expect("merges");
+            let Stance::Refuse { pins, .. } = prev.stance else { panic!("still a refusal") };
+            assert_eq!(pins.units, [DeclId::new(1), DeclId::new(2)]);
+            assert_eq!(pins.non_units, [DeclId::new(3), DeclId::new(4)]);
+        })
+        .expect("parses");
     }
 }
