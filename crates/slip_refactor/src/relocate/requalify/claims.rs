@@ -61,9 +61,9 @@ use super::propose::{self, Decision, Judge};
 use super::rows::{Cause, Classifier, Proposal, Row, RowClass, RowsOut, Site};
 use super::spell::{self, Ask};
 use super::world::{Side, World};
-use super::{MAX_NS_DEPTH, no_unit, retained, udir};
+use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
-use crate::relocate::{FileCache, NsCache, namespace_scope_unit, unit_key};
+use crate::relocate::{FileCache, NsCache, namespace_scope_unit};
 
 /// Where a claim is: its file range, tier bits and outermost invocation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,13 +115,6 @@ struct Pins {
     /// The route declarations [`route_pins`] leaves out because they are no unit
     /// (a namespace): the members fact keys no unit for them.
     non_units: Vec<DeclId>,
-    /// WP-378: the holder and found declarations [`holder_and_found`] leaves out
-    /// because they are no unit ([`no_unit`]: a namespace, the translation unit).
-    /// A name Kiln records no declaration holding (`enclosing` is the namespace:
-    /// spec/ast.md §18.3, a name in an explicit instantiation of a function or
-    /// variable) has no holder unit; its refusal pins the movers among its found
-    /// units, else nothing, with the cause counted (`m4.rq.pin_none.no_unit_holder`).
-    scopes: Vec<DeclId>,
 }
 
 /// One claim before it is written.
@@ -740,6 +733,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 &independent,
                 &mut movers_by_name,
             )?
+            .keys
             .is_empty()
             {
                 curing_sites.push(site);
@@ -808,7 +802,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     &mut file_cache,
                     &pins,
                     &mut movers_by_name,
-                )?;
+                )?
+                .keys;
                 for (k, disp) in &keys_pinned {
                     builder.ensure_subject(*k, disp.clone());
                 }
@@ -826,7 +821,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 if deferred {
                     pins.paired_movers.clear();
                 }
-                let keys_pinned = resolve_pins(
+                let Movers { keys: keys_pinned, set_aside } = resolve_pins(
                     unit,
                     &mut world,
                     keys,
@@ -843,7 +838,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     // (a namespace) has no pin the fold can key; a named map error,
                     // never a silent `pin none`.
                     if !pins.non_units.is_empty()
-                        && !movers(
+                        && movers(
                             unit,
                             &mut world,
                             keys,
@@ -851,7 +846,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             &mut file_cache,
                             pins.non_units.iter().copied(),
                         )?
-                        .is_empty()
+                        .set_aside
                     {
                         return Err(format!(
                             "requalify: route_pins_empty: a `{}` refusal at {file:?}+{lo}..{hi} \
@@ -863,17 +858,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     // which was pinned before and stopped the next fold (`unit_unknown`).
                     // The site stays refused for its reason, with no pin: its cause is
                     // counted, never silent.
-                    if !pins.scopes.is_empty()
-                        && !movers(
-                            unit,
-                            &mut world,
-                            keys,
-                            basis,
-                            &mut file_cache,
-                            pins.scopes.iter().copied(),
-                        )?
-                        .is_empty()
-                    {
+                    if set_aside {
                         *counters.entry("m4.rq.pin_none.no_unit_holder".to_owned()).or_default() +=
                             1;
                     }
@@ -1158,7 +1143,6 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
             a.units.extend(b.units);
             a.names.extend(b.names);
             a.paired_movers.extend(b.paired_movers);
-            a.scopes.extend(b.scopes);
             prev.x_arm |= c.x_arm;
         }
         (
@@ -1173,7 +1157,6 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
             }
             pa.units.extend(pb.units);
             pa.names.extend(pb.names);
-            pa.scopes.extend(pb.scopes);
         }
         (_, s) => {
             if rank(&s) > rank(&prev.stance) {
@@ -1338,13 +1321,11 @@ fn kept_rooted_pins(
 /// §11.9 (1): the holder's unit (unless `rooted`: 195-Ka §4, `mb1`) and the
 /// units of the found declarations.
 ///
-/// Only units are pins (WP-378, as [`route_pins`] since WP-300): a namespace or the
-/// translation unit ([`no_unit`]) is no unit of the members fact, so the fold would
-/// stop on its key (`unit_unknown`). Kiln's holder (`enclosing`, spec/ast.md §18.3)
-/// is a namespace when no declaration holds the name: an explicit instantiation of
-/// a function or variable declares nothing, so its names are the namespace's. A
-/// found declaration is one when the name is a namespace's (`legacy` in
-/// `legacy::f`). Both go to `scopes`, never to `units`.
+/// Either can be a namespace (WP-378): Kiln's holder (`enclosing`, spec/ast.md
+/// §18.3) is one when no declaration holds the name (an explicit instantiation of
+/// a function or variable declares nothing, so its names are the namespace's), a
+/// found declaration when the name is a namespace's (`legacy` in `legacy::f`).
+/// [`movers`] never makes either a pin.
 fn holder_and_found(
     classifier: &Classifier<'_, '_>,
     ast: &Ast,
@@ -1362,8 +1343,7 @@ fn holder_and_found(
     if !rooted && let Some(h) = r.enclosing {
         units.push(namespace_scope_unit(ast, keys, h));
     }
-    let (scopes, units) = units.into_iter().partition(|&u| no_unit(ast, u));
-    Pins { units, names: row_names(ast, id), scopes, ..Pins::default() }
+    Pins { units, names: row_names(ast, id), ..Pins::default() }
 }
 
 /// The pin set of a refusal (§11.9, RQ-11): the movers among the units of (1);
@@ -1378,19 +1358,16 @@ fn resolve_pins<L: BasisPartLoader>(
     file_cache: &mut FileCache<'_>,
     pins: &Pins,
     movers_by_name: &mut Option<HashMap<Symbol, Vec<DeclId>>>,
-) -> Result<Vec<(Digest, String)>, String> {
+) -> Result<Movers, String> {
     let ast = unit.ast();
     let mut first = movers(unit, world, keys, basis, file_cache, pins.units.iter().copied())?;
     if !pins.paired_movers.is_empty() {
-        first.extend(pins.paired_movers.iter().cloned());
-        first.sort_by_key(|(key, _)| *key);
-        first.dedup_by_key(|(key, _)| *key);
+        first.keys.extend(pins.paired_movers.iter().cloned());
+        first.keys.sort_by_key(|(key, _)| *key);
+        first.keys.dedup_by_key(|(key, _)| *key);
     }
-    if !first.is_empty() {
+    if !first.keys.is_empty() || pins.names.is_empty() {
         return Ok(first);
-    }
-    if pins.names.is_empty() {
-        return Ok(Vec::new());
     }
     let index = movers_by_name.get_or_insert_with(|| {
         let mut m: HashMap<Symbol, Vec<DeclId>> = HashMap::new();
@@ -1412,34 +1389,8 @@ fn resolve_pins<L: BasisPartLoader>(
         .flatten()
         .map(|&d| namespace_scope_unit(ast, keys, d))
         .collect();
-    movers(unit, world, keys, basis, file_cache, named.into_iter())
-}
-
-/// The keys and display names of the movers among `units`, sorted, deduped.
-fn movers<L: BasisPartLoader>(
-    unit: &Unit<'_>,
-    world: &mut World<'_>,
-    keys: &mut Keys<'_>,
-    basis: &mut BasisLookup<'_, L>,
-    file_cache: &mut FileCache<'_>,
-    units: impl Iterator<Item = DeclId>,
-) -> Result<Vec<(Digest, String)>, String> {
-    let ast = unit.ast();
-    let sm = unit.sm();
-    let mut out: BTreeMap<Digest, String> = BTreeMap::new();
-    for e in units {
-        if world.side(e) == Side::Out {
-            continue;
-        }
-        let Some(k) = unit_key(ast, sm, keys, file_cache, e) else { continue };
-        if out.contains_key(&k) {
-            continue;
-        }
-        if !basis.is_stay(&k)? {
-            out.insert(k, slip_digest::display_name(ast, e));
-        }
-    }
-    Ok(out.into_iter().collect())
+    let named = movers(unit, world, keys, basis, file_cache, named.into_iter())?;
+    Ok(Movers { keys: named.keys, set_aside: first.set_aside || named.set_aside })
 }
 
 /// The identifier a component's found declaration is named by, if one.
@@ -1691,7 +1642,6 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
         notes.extend(l.notes.iter().cloned());
         all.units.extend(l.pins.units.iter().copied());
         all.names.extend(l.pins.names.iter().copied());
-        all.scopes.extend(l.pins.scopes.iter().copied());
         if let Some(g) = fired(l) {
             *counters.entry(format!("m4.rq.t1.{}", g.cause)).or_default() += 1;
             notes.insert(format!("cause {}", g.cause).into_bytes());
@@ -1720,7 +1670,6 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
                 pins.units.extend(p.units);
                 pins.names.extend(p.names);
                 pins.paired_movers.extend(p.paired_movers);
-                pins.scopes.extend(p.scopes);
             }
             Stance::Refuse { reason, pins }
         }
