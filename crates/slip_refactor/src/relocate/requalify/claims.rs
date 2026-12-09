@@ -1763,6 +1763,41 @@ fn one_obligation(pieces: Vec<Piece>) -> Vec<Piece> {
     vec![Piece::Spelled { key: *key, text }]
 }
 
+/// A tier-2 site's `replace`, kept only when Kiln's fates of its tokens admit
+/// it ([`bodies::judge`]): else refused with the first cause's reason, every
+/// cause noted and counted, the `replace`'s pins (the union over every
+/// landing). An admitted stringized landing notes its stringizing macro.
+fn fates_guard(
+    unit: &Unit<'_>,
+    body: &BodySite,
+    stance: Stance,
+    notes: &mut BTreeSet<Vec<u8>>,
+    counters: &mut BTreeMap<String, u64>,
+) -> Stance {
+    let Stance::Replace { pieces, rung, unkeyed, pins } = stance else { return stance };
+    let judged = bodies::site_fates(unit, &body.keys).map(|t| bodies::judge(&t, &body.received));
+    let causes = match judged {
+        Err(cause) => BTreeSet::from([cause]),
+        Ok(j) if !j.causes.is_empty() => j.causes,
+        Ok(j) => {
+            for m in bodies::stringizers(unit, &j.stringized) {
+                let mut note = b"stringized ".to_vec();
+                note.extend(m);
+                notes.insert(note);
+            }
+            BTreeSet::new()
+        }
+    };
+    let Some(first) = causes.first() else {
+        return Stance::Replace { pieces, rung, unkeyed, pins };
+    };
+    for c in &causes {
+        *counters.entry(format!("m4.rq.t2.{}", c.name())).or_default() += 1;
+        notes.insert(format!("cause {}", c.name()).into_bytes());
+    }
+    Stance::Refuse { reason: first.reason(), pins }
+}
+
 /// The landings of one tier-1 or tier-2 site in one observer as one claim
 /// (§11.8 rules 1 to 4, [`landings::combine`]; tier 2 always at rung 3):
 /// `votes` the landings, notes their union. A refusal of any landing refuses
@@ -1869,33 +1904,9 @@ fn combine_landings(
         Combined::Disagree => Stance::Refuse { reason: Reason::UsesDisagree, pins: all },
     };
     // Tier 2: the lemma's (C), (P) and (S) from Kiln's fates, before writing.
-    let stance = match (body, stance) {
-        (Some(b), Stance::Replace { pieces, rung, unkeyed, pins }) => {
-            let judged = bodies::site_fates(unit, &b.keys).map(|t| bodies::judge(&t, &b.received));
-            let causes = match judged {
-                Err(cause) => BTreeSet::from([cause]),
-                Ok(j) if !j.causes.is_empty() => j.causes,
-                Ok(j) => {
-                    for m in bodies::stringizers(unit, &j.stringized) {
-                        let mut note = b"stringized ".to_vec();
-                        note.extend(m);
-                        notes.insert(note);
-                    }
-                    BTreeSet::new()
-                }
-            };
-            match causes.first() {
-                None => Stance::Replace { pieces, rung, unkeyed, pins },
-                Some(first) => {
-                    for c in &causes {
-                        *counters.entry(format!("m4.rq.t2.{}", c.name())).or_default() += 1;
-                        notes.insert(format!("cause {}", c.name()).into_bytes());
-                    }
-                    Stance::Refuse { reason: first.reason(), pins }
-                }
-            }
-        }
-        (_, stance) => stance,
+    let stance = match body {
+        Some(b) => fates_guard(unit, b, stance, &mut notes, counters),
+        None => stance,
     };
     *counters.entry(format!("m4.rq.{stage}.sites")).or_default() += 1;
     Some(Claim { anchor, at, stance, x_arm: false, votes: n, notes })

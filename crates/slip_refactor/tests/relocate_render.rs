@@ -16827,7 +16827,10 @@ fn assert_t2_line(done: &Done, rel: &str, want: &str) {
 /// notes the stringizing macro and G-str proves the strings.
 #[test]
 fn rq_t2_local_macro_40_expansions() {
-    let calls: String = (0..40).map(|i| format!("  F({i}, {}ull);\n", i * 3)).collect();
+    let mut calls = String::new();
+    for i in 0..40 {
+        let _ = writeln!(calls, "  F({i}, {}ull);", i * 3);
+    }
     let src = format!(
         "#include \"gtest_llvm19.h\"\n{GTEST_COMPARE}namespace legacy {{ inline unsigned long long h3(int n) {{ return n * 3ull; }} }}\nvoid check() {{\n#define F(len, expected) EXPECT_EQ(expected, legacy::h3(len))\n{calls}#undef F\n}}\n"
     );
@@ -17025,8 +17028,9 @@ fn rq_t2_never_expanded_is_uncovered() {
 
 /// An owned macro expanded in a read-only header and in an owned file: both
 /// expansions are landings and vote. The read-only one cannot be pinned; its
-/// use holds `legacy::f` in place (a dependency), so it votes `keep`, the
-/// owned landing keeps too, and the body is not edited while `g` moves.
+/// use holds `legacy::f` in place (a dependency; declared `stay` for verify),
+/// so it votes `keep`, the owned landing keeps too, and the body is not edited
+/// while `g` moves.
 #[test]
 fn rq_t2_expanded_in_read_only_file_votes() {
     let files = [
@@ -17043,7 +17047,8 @@ fn rq_t2_expanded_in_read_only_file_votes() {
             "#include \"dep/use.h\"\nnamespace legacy { inline int g() { return 0; } }\nint main() { return dep_use() + CALLF + legacy::g() - 2; }\n",
         ),
     ];
-    let done = converge("rq_t2_ro_votes", &files, &one("m.cpp"), "");
+    // `slip verify` reads the stay of `legacy::f` from the policy (§9.2).
+    let done = converge("rq_t2_ro_votes", &files, &one("m.cpp"), "stay legacy::f\n");
     assert_t1_verified("rq_t2_ro_votes", &done, &["m.cpp"]);
     assert_t2_line(&done, "own.h", "#define CALLF legacy::f()");
     assert!(engine_text(&done, "m.cpp").contains("acme::g()"), "{}", t1_images(&done));

@@ -1832,37 +1832,44 @@ impl<'u, 'c> Classifier<'u, 'c> {
         if r.flags & REF_INEXACT != 0 || !whole.lo.is_macro() || !whole.hi.is_macro() {
             return None;
         }
-        let b = ranges::body_range(self.unit, whole)?;
-        let fr = b.range;
+        let body = ranges::body_range(self.unit, whole)?;
+        let fr = body.range;
         if file_cache.class(fr.file) != FileClass::Owned {
             return None;
         }
         let sites = Sites::new(self.unit, file_cache.ownership);
         let mut cur = id;
         for _ in 0..MAX_CHAIN {
-            let c = wr.get(cur);
-            if c.flags & REF_INEXACT != 0 {
+            let comp = wr.get(cur);
+            if comp.flags & REF_INEXACT != 0 {
                 return None;
             }
-            let t = ranges::token_range_or_why(self.unit, c.range).ok()?;
-            if t.file != fr.file || t.tier != Tier::MacroBody || t.lo < fr.lo || t.hi > fr.hi {
+            let tok = ranges::token_range_or_why(self.unit, comp.range).ok()?;
+            if tok.file != fr.file
+                || tok.tier != Tier::MacroBody
+                || tok.lo < fr.lo
+                || tok.hi > fr.hi
+            {
                 return None;
             }
-            let ident = c
+            let ident = comp
                 .found
-                .or(c.entity)
-                .or_else(|| found_decls(wr, cur, c).and_then(|set| set.first().copied()))
+                .or(comp.entity)
+                .or_else(|| found_decls(wr, cur, comp).and_then(|set| set.first().copied()))
                 .and_then(|d| self.ast.decls.get(d).name().as_ident());
             if let Some(sym) = ident {
                 let text = self.ast.symbols().as_str(sym).as_bytes();
-                if sites.body_token(c.range, text) != Some((t.file, t.lo, t.hi)) {
+                if sites.body_token(comp.range, text) != Some((tok.file, tok.lo, tok.hi)) {
                     return None;
                 }
             }
-            match c.qualifier.link() {
+            match comp.qualifier.link() {
                 QualLink::Entry(q) => cur = q,
                 QualLink::None | QualLink::Global | QualLink::Specifier => {
-                    return Some(((fr.file, fr.lo, fr.hi), BodyKey { def: b.def, toks: b.toks }));
+                    return Some((
+                        (fr.file, fr.lo, fr.hi),
+                        BodyKey { def: body.def, toks: body.toks },
+                    ));
                 }
             }
         }
