@@ -1707,6 +1707,9 @@ pub fn run(
 }
 
 #[cfg(test)]
+mod zz_wp364_migrated_side;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
