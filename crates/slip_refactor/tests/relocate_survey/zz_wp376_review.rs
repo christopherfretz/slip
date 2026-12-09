@@ -90,3 +90,23 @@ fn zz_wp376_dependent_member_shapes() {
     }
     assert!(bad.is_empty(), "associated namespaces no specialization guarantees: {bad:#?}");
 }
+
+/// The uninstantiated-specialization check must look at every class in Kiln's set, not
+/// only the first: here `Base` comes first and `Later<int>` (never instantiated) second.
+/// Kills the mutant `set.classes.first()` in place of `set.classes.iter().any(..)`.
+#[test]
+fn zz_wp376_uninstantiated_spec_not_first_class_is_unknown() {
+    const SRC2: &str = r"
+namespace legacy {
+namespace outer { template<class... Ts> struct Outer {}; }
+namespace base { struct Base {}; }
+namespace inst { template<class T> struct Later : base::Base {}; }
+template<class T> int later2_hook(outer::Outer<T, base::Base, inst::Later<int>>) { return 1; }
+}
+";
+    let fx = SurveyFixture::build("zz-wp376-b", &[("a.cpp", SRC2)], &[("a.cpp", &[])], false);
+    let sigs = fx.signatures(0, "a.cpp");
+    let r = sigs.entries.iter().find(|e| e.name == "later2_hook").expect("row");
+    assert!(r.assoc_unknown, "Later<int> is never instantiated: the row is unknown: {r:#?}");
+    assert!(r.assoc_entities.is_empty() && r.assoc_namespaces.is_empty(), "{r:#?}");
+}
