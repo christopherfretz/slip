@@ -1,0 +1,6 @@
+changed Mid
+changed Mid::h() const
+added Mid::<shadow QFn::fn(int)>
+added Mid::<using QFn::fn>
+removed Mid::<shadow PFn::fn(int)>
+removed Mid::<using PFn::fn>
