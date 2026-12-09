@@ -4213,8 +4213,10 @@ empty message.
   (a test matching a failure message, a registry keyed by `#x`) behaves as
   before. Every such unit is reported as a `strings_changed` note (and becomes
   a finding under `--strict-strings`). Known fail-closed coverage limits
-  (reported as `changed`, never falsely verified): nested macro arguments such
-  as `ASSERT(F(legacy::f)())`, a line splice directly before a token such as
+  (reported as `changed`, never falsely verified): a name that is the whole
+  expansion of an invocation nested in the argument, such as
+  `ASSERT(F(legacy::f)())` with `#define F(x) x` (Kiln's file range for it is
+  the invocation), a line splice directly before a token such as
   `acme::T \\\nacme::C` (without indentation after the splice), a span on
   `legacy::g` inside `::legacy::g`, a span over a full template-id
   `legacy::f<int>`, and a requalified macro body forwarded through `XSTR`.
