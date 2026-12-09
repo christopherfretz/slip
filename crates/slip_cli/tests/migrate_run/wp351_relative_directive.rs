@@ -506,23 +506,83 @@ pub(super) fn contested_header_target_run() -> &'static SoftRun {
     })
 }
 
-/// The convergence review's repro (`SlowDynamicAPInt.cpp`'s `SlowDynamicAPInt
-/// detail::operator+(...)`): once the first directive is paired, `detail` would
-/// find both `legacy::detail` and `acme::detail`, so a stayer's declarator
-/// written through it would be respelled from the root, which Kiln does not
-/// certify for an operator (`declarator_placement_unknown`). Pinning the pair's
-/// subjects cannot cure it (a pair stands while its nominee keeps a movers'
-/// part), so every round pinned more movers and the run never converged. The
-/// pair is not written instead: the declarator is kept, the rooted follower is
-/// still paired, and the first round's plan is accepted.
+/// The convergence review's repro, reduced from `SlowDynamicAPInt.cpp`: once the
+/// first directive is paired, `detail` would find both `legacy::detail` and
+/// `acme::detail`, so a stayer's declarator written through it would be
+/// respelled from the root, which Kiln does not certify for a class member's
+/// operator with a class return type (`declarator_placement_unknown`). Pinning
+/// the pair's subjects cannot cure it (a pair stands while its nominee keeps a
+/// movers' part), so every round pinned more movers and the run never converged.
+/// The pair is not written instead: the declarator is kept, the rooted follower
+/// is still paired, and the first round's plan is accepted.
+///
+/// The repro's own declarator, a namespace-scope `Big detail::operator+`, is
+/// certified in its parenthesized rooted form since Kiln WP-4963
+/// (`wp351_namespace_operator_declarator_through_a_pair_is_rooted`); a class
+/// member's operator keeps the unrooted form only.
 #[test]
 fn wp351_uncertified_declarator_through_a_pair_unpairs_it() {
+    let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
+        struct Big { int v; Big operator+(long b) const; };\n}\n}\n";
+    let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+        namespace detail { int moving_detail(); }\n}\n";
+    let (patch, report, summary) = wp343_run_summary(
+        "uncertified-declarator",
+        &[
+            ("dep/keep.h", dep),
+            ("own.h", own),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nusing namespace legacy;\nusing namespace detail;\n\
+                 namespace legacy { int owned_fn() { return 1; } \
+                 namespace detail { int moving_detail() { return 2; } } }\n\
+                 Big detail::Big::operator+(long b) const { return Big{v + int(b)}; }\n\
+                 int user() { return owned_fn() + dep_anchor() + moving_detail() + (Big{1} + 2).v; }\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    assert!(
+        patch.contains("\n using namespace legacy;\n-using namespace detail;\n")
+            && added(
+                &patch,
+                &["using namespace ::legacy::detail;", "using namespace ::acme::detail;"]
+            )
+            && !patch.contains("using namespace ::acme;\n"),
+        "{patch}"
+    );
+    assert!(
+        !patch.contains("-Big detail::Big::operator+")
+            || patch.contains("\n+Big detail::Big::operator+(long b) const"),
+        "{patch}"
+    );
+    // Converged in the first round, every surveyed proposal emitted.
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(1), "{summary:?}");
+    // The first directive keeps only the stayers' part, as WP-343 keeps an
+    // unpaired directive: verify reports that nomination and nothing else.
+    let Some(Value::Array(groups)) = get_field(get_field(&report, "findings").unwrap(), "groups")
+    else {
+        panic!("{report:?}")
+    };
+    let names: Vec<_> = groups.iter().filter_map(|g| get_str(g, "name")).collect();
+    assert!(names.iter().all(|n| n.starts_with("<using_directive legacy")), "{names:?}\n{patch}");
+}
+
+/// Kiln WP-4963 (the convergence review's repro as written): a namespace-scope
+/// operator declarator `Big detail::operator+` through the pair is certified in
+/// its parenthesized rooted form, so the pair is written, the declarator names
+/// `::legacy::detail::operator+` from the root, and the first round verifies.
+/// Before WP-4963 it unpaired the directive as the member operator above does.
+#[test]
+fn wp351_namespace_operator_declarator_through_a_pair_is_rooted() {
     let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
         struct Big { int v; };\nBig operator+(const Big &a, long b);\n}\n}\n";
     let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
         namespace detail { int moving_detail(); }\n}\n";
     let (patch, report, summary) = wp343_run_summary(
-        "uncertified-declarator",
+        "rooted-operator-declarator",
         &[
             ("dep/keep.h", dep),
             ("own.h", own),
@@ -541,43 +601,85 @@ fn wp351_uncertified_declarator_through_a_pair_unpairs_it() {
         patch.contains("\n using namespace legacy;\n-using namespace detail;\n")
             && added(
                 &patch,
-                &["using namespace ::legacy::detail;", "using namespace ::acme::detail;"]
-            )
-            && !patch.contains("using namespace ::acme;\n"),
+                &[
+                    "using namespace ::acme;",
+                    "using namespace ::legacy::detail;",
+                    "using namespace ::acme::detail;"
+                ]
+            ),
         "{patch}"
     );
     assert!(
-        !patch.contains("-Big detail::operator+")
-            || patch.contains("\n+Big detail::operator+(const Big &a, long b)"),
+        patch.contains("\n+Big (::legacy::detail::operator+)(const Big &a, long b) {"),
         "{patch}"
     );
-    // Converged in the first round, every surveyed proposal emitted.
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     assert_eq!(get_u64(&summary, "rounds_run"), Some(1), "{summary:?}");
-    // The first directive keeps only the stayers' part, as WP-343 keeps an
-    // unpaired directive: verify reports that nomination and nothing else.
-    let Some(Value::Array(groups)) = get_field(get_field(&report, "findings").unwrap(), "groups")
-    else {
-        panic!("{report:?}")
-    };
-    let names: Vec<_> = groups.iter().filter_map(|g| get_str(g, "name")).collect();
-    assert!(names.iter().all(|n| n.starts_with("<using_directive legacy")), "{names:?}\n{patch}");
+    wp343_verified("rooted-operator-declarator", &report, &patch);
+}
+
+/// Kiln WP-4963, header shape: both includers of `uses.h` define a namespace-scope
+/// operator through its pair (the overloads `operator+(const Big &, long)` and
+/// `operator+(const Big &, int)`). Each declarator is certified rooted, so no
+/// includer unpairs the header's pair: `uses.h` gets the pair and the rooted
+/// follower, each declarator is written `Big (::legacy::detail::operator+)`, and
+/// the first round verifies. Before WP-4963 every includer unpaired it
+/// (`wp351_header_pair_unpaired_by_every_includer_is_kept`'s shape).
+#[test]
+fn wp351_header_namespace_operator_declarators_are_rooted_in_every_includer() {
+    let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
+        struct Big { int v; };\nBig operator+(const Big &a, long b);\n\
+        Big operator+(const Big &a, int b);\n}\n}\n";
+    let a = "#include \"uses.h\"\nnamespace legacy { int owned_fn() { return 1; } \
+        namespace detail { int moving_detail() { return 2; } } }\n\
+        Big detail::operator+(const Big &a, long b) { return Big{a.v + int(b)}; }\n\
+        int user() { return owned_fn() + dep_anchor() + moving_detail() + (Big{1} + 2L).v; }\n";
+    let b = "#include \"uses.h\"\nBig detail::operator+(const Big &a, int b) { return Big{a.v + b}; }\n\
+             int user2() { return owned_fn() + moving_detail() + (Big{1} + 2).v; }\n";
+    let files = [
+        ("dep/keep.h", dep),
+        ("own.h", HDR_OWN),
+        ("uses.h", HDR_USES),
+        ("a.cpp", a),
+        ("b.cpp", b),
+    ];
+    let (patch, report, summary) =
+        wp343_run_summary("hdr-rooted-operators", &files, &["a.cpp", "b.cpp"]);
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(1), "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    assert_eq!(round_sites(&summary, 1, "contested"), 0, "{summary:?}");
+    assert!(
+        added(
+            &patch,
+            &[
+                "using namespace ::acme;",
+                "using namespace ::legacy::detail;",
+                "using namespace ::acme::detail;"
+            ]
+        ),
+        "{patch}"
+    );
+    assert!(
+        patch.contains("\n+Big (::legacy::detail::operator+)(const Big &a, long b) {")
+            && patch.contains("\n+Big (::legacy::detail::operator+)(const Big &a, int b) {"),
+        "{patch}"
+    );
+    wp343_verified("hdr-rooted-operators", &report, &patch);
 }
 
 /// The header shape of the convergence rule: both directives in `uses.h`, the
-/// stayer's operator declarator `Big detail::operator+` that Kiln does not certify
-/// through `legacy`'s pair in `a.cpp` only.
+/// stayer's member operator declarator `Big detail::Big::operator+` that Kiln does
+/// not certify through `legacy`'s pair in `a.cpp` only.
 const HDR_DEP: &str = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
-    struct Big { int v; };\nBig operator+(const Big &a, long b);\n}\n}\n";
+    struct Big { int v; Big operator+(long b) const; };\n}\n}\n";
 const HDR_OWN: &str = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
     namespace detail { int moving_detail(); }\n}\n";
 const HDR_USES: &str =
     "#pragma once\n#include \"own.h\"\nusing namespace legacy;\nusing namespace detail;\n";
 const HDR_DEFS: &str = "namespace legacy { int owned_fn() { return 1; } \
     namespace detail { int moving_detail() { return 2; } } }\n";
-const HDR_OPERATOR: &str =
-    "Big detail::operator+(const Big &a, long b) { return Big{a.v + int(b)}; }\n";
+const HDR_OPERATOR: &str = "Big detail::Big::operator+(long b) const { return Big{v + int(b)}; }\n";
 const HDR_B: &str =
     "#include \"uses.h\"\nint user2() { return owned_fn() + moving_detail() + dep_anchor(); }\n";
 
@@ -753,10 +855,10 @@ fn wp351_header_pair_every_includer_writes_is_verified() {
 fn wp351_header_pair_unpaired_by_every_includer_is_kept() {
     let a = hdr_a("#include \"uses.h\"\n");
     let dep = HDR_DEP.replace(
-        "Big operator+(const Big &a, long b);",
-        "Big operator+(const Big &a, long b);\nBig operator+(const Big &a, int b);",
+        "Big operator+(long b) const;",
+        "Big operator+(long b) const; Big operator+(int b) const;",
     );
-    let b = "#include \"uses.h\"\nBig detail::operator+(const Big &a, int b) { return Big{a.v + b}; }\n\
+    let b = "#include \"uses.h\"\nBig detail::Big::operator+(int b) const { return Big{v + b}; }\n\
              int user2() { return owned_fn() + moving_detail(); }\n";
     let files = [
         ("dep/keep.h", dep.as_str()),
