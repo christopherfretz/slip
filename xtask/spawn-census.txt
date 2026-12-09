@@ -12,6 +12,7 @@ xtask/src/corpus.rs 2 gate
 xtask/src/corpus/build_env.rs 2 build
 xtask/src/corpus/migrate.rs 5 subject
 xtask/src/corpus/rename.rs 1 subject
+xtask/src/corpus/support_tests.rs 5 build
 xtask/src/corpus/survey.rs 1 subject
 xtask/src/fscheck.rs 1 gate
 xtask/src/lint/oracle_spawn.rs 1 gate
