@@ -16,6 +16,8 @@
 mod common;
 #[path = "relocate_survey/owned_refs.rs"]
 mod owned_refs;
+#[path = "relocate_survey/zz_wp376_review.rs"]
+mod zz_wp376_review;
 
 use common::{oracle, proc};
 
