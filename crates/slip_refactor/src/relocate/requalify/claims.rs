@@ -1829,10 +1829,7 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
             }
             Stance::Refuse { reason, pins }
         }
-        Combined::Keep => landings
-            .iter()
-            .filter_map(claimed)
-            .find(|s| matches!(s, Stance::Keep | Stance::KeepSpelling(_)))?,
+        Combined::Keep => kept(landings, all),
         Combined::Replace { pieces, rooted: false } => {
             let Stance::Replace { pieces: _, rung, unkeyed, pins: _ } = landings
                 .iter()
@@ -1866,6 +1863,22 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
     }
     *counters.entry("m4.rq.t1.sites".to_owned()).or_default() += 1;
     Some(Claim { anchor, at, stance, x_arm: false, votes: n, notes })
+}
+
+/// The keep of a site whose landings keep. A certified retained spelling (only
+/// a tier-0 reading has one, WP-375) is kept with its key, as [`merge`] ranks
+/// it over a plain keep; two keys are two entities, which no one keep answers:
+/// `refuse(uses_disagree)`, pinned by the union over the landings (`all`).
+fn kept(landings: &[Landing], all: Pins) -> Stance {
+    let mut keys = landings.iter().filter_map(|l| match l.want {
+        Want::Claim(Stance::KeepSpelling(k)) => Some(k),
+        _ => None,
+    });
+    match keys.next() {
+        None => Stance::Keep,
+        Some(k) if keys.all(|o| o == k) => Stance::KeepSpelling(k),
+        Some(_) => Stance::Refuse { reason: Reason::UsesDisagree, pins: all },
+    }
 }
 
 /// Where the landings of one site claim (`spec/edits.md` §4.3): the site, the
