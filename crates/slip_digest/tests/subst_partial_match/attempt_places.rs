@@ -3,6 +3,7 @@
 //! Kiln links the key to (Kiln §18.14.12), or why they prove nothing.
 
 use super::*;
+use slip_kiln::kiln::ast::written_refs::PlaceIncomplete;
 
 /// The one attempt feed of `o`.
 fn the_feed(o: &Output) -> &slip_model::relaxed::AttemptFeed {
@@ -60,7 +61,7 @@ fn conv(body: &str) -> String {
     CONV.replace("BODY", body)
 }
 
-/// The raw_ostream shape (`operator<<(OStream &&, const T &)` constrained
+/// The `raw_ostream` shape (`operator<<(OStream &&, const T &)` constrained
 /// on `OStream` not being a reference): the operator row proves, held by
 /// the caller.
 #[test]
@@ -83,7 +84,7 @@ int use(lib::stream &o) { o << 7; return 0; }
     assert!(holders(&o).contains(&key_named(&o, "legacy::use(lib::stream &)")), "{:?}", o.attempts);
 }
 
-/// The function_ref shape: the converting constructor template, tried for
+/// The `function_ref` shape: the converting constructor template, tried for
 /// the overload the call does not select, links at the call row.
 #[test]
 fn call_row_of_a_converting_constructor_proves() {
@@ -160,7 +161,7 @@ fn unswept_key_proves_nothing() {
             .find(|(_, k)| k.kind == SubstKind::Deduction)
             .expect("the constructor's attempt");
         assert!(!refs.subst_attempt_places(id).is_empty(), "linked at the call");
-        assert!(refs.subst_place_incomplete(id).is_some_and(|r| r.is_unswept()));
+        assert!(refs.subst_place_incomplete(id).is_some_and(PlaceIncomplete::is_unswept));
     });
     assert_eq!(why(&o), "place/unswept");
 }

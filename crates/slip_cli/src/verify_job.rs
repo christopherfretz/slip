@@ -1155,6 +1155,18 @@ struct Post {
     outcome: Option<Result<ByOutcome, outcome::Refused>>,
 }
 
+/// Step 2r's counters (`spec/verify.md` §7.2), each written only when non-zero.
+fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 6] {
+    [
+        ("verify.relaxed.accepted", stats.accepted),
+        ("verify.relaxed.patterns", stats.patterns),
+        ("verify.relaxed.strings", stats.strings),
+        ("verify.relaxed.refused", stats.refused),
+        ("verify.relaxed.attempts_accepted", stats.attempts_accepted),
+        ("verify.relaxed.attempts_unproven", stats.attempts_unproven),
+    ]
+}
+
 impl Post {
     /// After step 1: the parse's counters (taken from `shard`) and the
     /// walk's, its `digests`, and its rule use. §9.1: `rule_use` in every
@@ -1292,16 +1304,13 @@ impl Post {
             ("verify.traces.unstable", unstable),
             ("verify.traces.panicked", panicked),
             ("verify.invalid.unmarked.pre", pre_unmarked),
-            ("verify.relaxed.accepted", relaxed_stats.accepted),
-            ("verify.relaxed.patterns", relaxed_stats.patterns),
-            ("verify.relaxed.strings", relaxed_stats.strings),
-            ("verify.relaxed.refused", relaxed_stats.refused),
-            ("verify.relaxed.attempts_accepted", relaxed_stats.attempts_accepted),
-            ("verify.relaxed.attempts_unproven", relaxed_stats.attempts_unproven),
             (slip_verify::run::CMDLINE_SKIPPED_COUNTER, cmdline_skipped_count),
             (slip_verify::run::PREDEFINE_SKIPPED_COUNTER, predefine_skipped_count),
             (slip_verify::run::CMDLINE_ONCE_GUARD_COUNTER, cmdline_once_guard_count),
-        ] {
+        ]
+        .into_iter()
+        .chain(relaxed_counters(&relaxed_stats))
+        {
             if value > 0 {
                 counters.push(Counter { name: name.to_owned(), value });
             }

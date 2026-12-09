@@ -166,18 +166,17 @@ pub(crate) fn feeds(w: &Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
                         }
                     }
                 }
-                match why {
-                    Some(e) => Err(e),
-                    None => {
-                        keys.sort_unstable();
-                        keys.dedup();
-                        Ok(keys)
-                    }
+                if let Some(e) = why {
+                    Err(e)
+                } else {
+                    keys.sort_unstable();
+                    keys.dedup();
+                    Ok(keys)
                 }
             }
         };
         out.push(AttemptFeed { key: u.key, digest: u.digest, holders });
     }
-    out.sort_by(|a, b| (a.key, a.digest).cmp(&(b.key, b.digest)));
+    out.sort_by_key(|a| (a.key, a.digest));
     out
 }
