@@ -1674,6 +1674,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 .and_then(|d| self.ast.decls.get(d).name().as_ident());
             if let Some(sym) = ident {
                 let text = self.ast.symbols().as_str(sym).as_bytes();
+                // Beyond the range: the token's bytes are its spelling (not a
+                // line splice or a UCN) in a clean owned file.
                 match sites.name_token(c.range, text) {
                     Located::At { file, tier: tiers::T1, .. } if file == fr.file => {}
                     _ => return None,

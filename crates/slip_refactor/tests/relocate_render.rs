@@ -16687,3 +16687,118 @@ fn rq_t1_to_component_is_a_macro() {
     let text = engine_text(&done, "m.cpp");
     assert!(text.contains("C(legacy::f())"), "{text}");
 }
+
+// Review of WP-366, F1: every landing a tier-1 claim writes through passes its
+// own chain and class checks, a keep that rule 3 raises to rung 3 included.
+// `names.def`'s `NAME(dep_anchor)` lands in `legacy::stays` (kept by P0)
+// through a definition of `NAME` that varies, and in the moving
+// `legacy::local_mover`, where P0 spells `legacy::dep_anchor`; rooted they
+// agree on `::legacy::dep_anchor`. `relocate_requalify`'s `rq_t1_claim_raised_*`
+// read the claims.
+
+const RAISED_DEF: &str = "NAME(dep_anchor)\n";
+
+/// `m.cpp` of a raised-keep case: `prelude` before the namespace, `keep` the
+/// definition of `NAME` in `legacy::stays`' namespace, `main_expr` the exit.
+fn raised_cpp(prelude: &str, keep: &str, main_expr: &str) -> String {
+    format!(
+        "{prelude}namespace legacy {{\nint dep_anchor();\nint dep_anchor_tag = 7;\n#define NAME(n) {keep}\n#include \"names.def\"\n#undef NAME\n}}\nnamespace legacy {{\ninline int local_mover() {{ return 0\n#define NAME(n) + n()\n#include \"names.def\"\n; }}\n}}\nint legacy::dep_anchor() {{ return 1; }}\nint main() {{ return {main_expr}; }}\n"
+    )
+}
+
+/// The raised keep's chain has a `##` hop (`n##_tag`): rule 3's edit would
+/// make the pasted token `::legacy::dep_anchor_tag` (7), no longer `stays`'
+/// parameter (exit 0 becomes 6). `refuse(pasted)`, `names.def` unchanged.
+#[test]
+fn rq_t1_raised_keep_paste_refuses_pasted() {
+    let cpp = raised_cpp(
+        "",
+        "inline int stays(int dep_anchor_tag) { return n() + n##_tag; }",
+        "legacy::stays(1) + legacy::local_mover() - 3",
+    );
+    let files = [("names.def", RAISED_DEF), ("m.cpp", cpp.as_str())];
+    let policy = "stay legacy::dep_anchor\nstay legacy::dep_anchor_tag\nstay legacy::stays\n";
+    let done = converge("rq_t1_raised_paste", &files, &one("m.cpp"), policy);
+    assert_t1_refused("rq_t1_raised_paste", &done, "pasted");
+    assert_eq!(engine_text(&done, "names.def"), RAISED_DEF);
+    assert_eq!(t1_count(&done, "m4.rq.t1.paste_hop"), 1);
+}
+
+/// The raised keep's chain passes a `__VA_OPT__` use: `refuse(crossing)`,
+/// cause `va_opt`.
+#[test]
+fn rq_t1_raised_keep_va_opt_refuses_crossing() {
+    let cpp = raised_cpp(
+        "#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\n",
+        "inline int stays(int k) { return V(n()) + k; }",
+        "legacy::stays(1) + legacy::local_mover() - 3",
+    );
+    let files = [("names.def", RAISED_DEF), ("m.cpp", cpp.as_str())];
+    let policy = "stay legacy::dep_anchor\nstay legacy::stays\n";
+    let done = converge("rq_t1_raised_va_opt", &files, &one("m.cpp"), policy);
+    assert_t1_refused("rq_t1_raised_va_opt", &done, "crossing");
+    assert_eq!(engine_text(&done, "names.def"), RAISED_DEF);
+    assert_eq!(t1_count(&done, "m4.rq.t1.va_opt"), 1);
+}
+
+/// The raised keep is class D (the declarator-id of a redeclaration, `int
+/// n();`): `refuse(crossing)`, cause `declarative`, never `int
+/// ::legacy::dep_anchor();` inside `namespace legacy`.
+#[test]
+fn rq_t1_raised_keep_declarative_refuses_crossing() {
+    let cpp = raised_cpp("", "int n();", "legacy::local_mover() - 1");
+    let files = [("names.def", RAISED_DEF), ("m.cpp", cpp.as_str())];
+    let done = converge("rq_t1_raised_decl", &files, &one("m.cpp"), "stay legacy::dep_anchor\n");
+    assert_t1_refused("rq_t1_raised_decl", &done, "crossing");
+    assert_eq!(engine_text(&done, "names.def"), RAISED_DEF);
+    assert_eq!(t1_count(&done, "m4.rq.t1.declarative"), 1);
+}
+
+/// The raised keep's chain stringizes the argument (`#n`): legal (design
+/// macro-sites §6 A1, a stringized use is a note): the rung-3 edit is written,
+/// clang accepts it with the same exit, and the one change verify sees in the
+/// tree form is the string in `legacy::stays`, which G-str proves by overlay
+/// (`migrate_run`'s `wp366_t1_raised_keep_stringized_overlay_verified`).
+#[test]
+fn rq_t1_raised_keep_stringized_is_edited() {
+    let cpp = raised_cpp(
+        "",
+        "inline int stays(int k) { const char *s = #n; (void)s; return n() + k; }",
+        "legacy::stays(1) + legacy::local_mover() - 3",
+    );
+    let files = [("names.def", RAISED_DEF), ("m.cpp", cpp.as_str())];
+    let policy = "stay legacy::dep_anchor\nstay legacy::stays\n";
+    let done = converge("rq_t1_raised_str", &files, &one("m.cpp"), policy);
+    assert_eq!(engine_text(&done, "names.def"), "NAME(::legacy::dep_anchor)\n");
+    let (pre, post) = case_exits(&done, &["m.cpp"]);
+    assert!(pre.is_some() && pre == post, "exit pre={pre:?} post={post:?}");
+    assert_t1_verified_by_overlay("rq_t1_raised_str", &done, "legacy::stays(int)");
+    assert_eq!(t1_count(&done, "m4.rq.t1.stringized"), 1);
+}
+
+/// Two observers that disagree: in `a.cpp` the site's landings are the
+/// pasting keep and the mover (raised by rule 3); in `b.cpp` they are a clean
+/// keep and a mover, which agree on the same rooted text. Before the fix both
+/// observers claimed `replace ::legacy::dep_anchor` and the site was written;
+/// now `a.cpp` refuses it `pasted`, and the site is refused, unchanged.
+#[test]
+fn rq_t1_raised_keep_two_tus_disagree_refuses() {
+    let a = raised_cpp(
+        "",
+        "inline int stays(int dep_anchor_tag) { return n() + n##_tag; }",
+        "legacy::stays(1) + legacy::local_mover() - 3",
+    )
+    .replace("int main()", "int a_main()");
+    let b = "namespace legacy {\nint dep_anchor();\n#define NAME(n) inline int stays_b() { return n(); }\n#include \"names.def\"\n#undef NAME\n}\nnamespace legacy {\ninline int other_mover() { return 0\n#define NAME(n) + n()\n#include \"names.def\"\n; }\n}\nint main() { return legacy::stays_b() + legacy::other_mover() - 2; }\n";
+    let a = a.replace("int legacy::dep_anchor() { return 1; }\n", "");
+    let files = [
+        ("names.def", RAISED_DEF),
+        ("a.cpp", a.as_str()),
+        ("b.cpp", &format!("{b}int legacy::dep_anchor() {{ return 1; }}\n")),
+    ];
+    let obs = [("a.cpp", &[][..]), ("b.cpp", &[][..])];
+    let policy = "stay legacy::dep_anchor\nstay legacy::dep_anchor_tag\nstay legacy::stays\nstay legacy::stays_b\n";
+    let done = converge("rq_t1_raised_two_tus", &files, &obs, policy);
+    assert_t1_refused("rq_t1_raised_two_tus", &done, "pasted");
+    assert_eq!(engine_text(&done, "names.def"), RAISED_DEF);
+}

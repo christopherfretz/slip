@@ -15,7 +15,9 @@
 //!   Kiln's record ([`super::landings::chain`]: `pasted`, `crossing` with a
 //!   cause, `stringized <macro>` notes), and the landings of one site in one
 //!   observer give one claim with `votes` the landings (§11.8 rules 1 to 4).
-//!   A class D landing refuses `crossing` (cause `declarative`).
+//!   A class D landing refuses `crossing` (cause `declarative`). Every landing
+//!   the claim writes through passes these checks, a keep raised by rule 3
+//!   included ([`combine_landings`]).
 //! - **X** (195-Ka §4): a name P0 would edit is refused `macro_body`, `rebuilt`
 //!   or `crossing` at the outermost invocation (`m4.rq.x_refused_p0`), or
 //!   `not_plain` when it is a whole expansion; a name in a read-only file is
@@ -87,6 +89,19 @@ struct Landing {
     /// §11.9 (1) of the landing: its holder and found declarations.
     pins: Pins,
     notes: BTreeSet<Vec<u8>>,
+    /// What refuses the site when the combined claim writes through this
+    /// landing (§11.8): a fault of its own chain, or class D at tier 1. Read
+    /// for every class D or N landing, whether or not it edits on its own;
+    /// [`combine_landings`] applies it to every landing the claim writes.
+    guard: Option<Guard>,
+}
+
+/// A landing's refusal, should the site's claim write through it (§11.8;
+/// design macro-sites §6 A1): the reason and its cause note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Guard {
+    reason: Reason,
+    cause: &'static str,
 }
 
 /// The units a refusal pins first (§11.9 (1)), and the names its step (3)
@@ -317,39 +332,47 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         }
                     };
                     let mut landing_notes = BTreeSet::new();
+                    let mut guard = None;
                     if argument {
                         // What the landing's own chain shows (§11.8): a `##` hop
                         // refuses `pasted`; a `__VA_OPT__` use or a chain the
                         // record does not show whole refuses `crossing`; and a
                         // declarative name at tier 1 refuses `crossing` until
                         // Kiln certifies placement inside an invocation (KM-3).
-                        // Only a landing P0 would edit is refused, as class X
-                        // was (§11.4): a name that keeps writes nothing.
-                        let edits = propose::proposes_edit(row.proposal);
-                        let refusal = match landing_chain(unit, ast, row.id) {
-                            Err(_) if !edits => None,
-                            Err(fault) => Some((fault_reason(fault), fault.name())),
+                        // It is read for a landing that keeps too: rule 3 may
+                        // raise it, and `combine_landings` refuses the site when
+                        // the claim writes through a guarded landing.
+                        guard = match landing_chain(unit, ast, row.id) {
+                            Err(fault) => Some(Guard::of(fault)),
                             Ok(stringized) => {
                                 for m in stringized {
                                     let mut note = b"stringized ".to_vec();
                                     note.extend(m);
                                     landing_notes.insert(note);
                                 }
-                                (edits && row.class == RowClass::D)
-                                    .then_some((Reason::Crossing, "declarative"))
+                                (row.class == RowClass::D).then_some(Guard {
+                                    reason: Reason::Crossing,
+                                    cause: "declarative",
+                                })
                             }
                         };
-                        if let Some((reason, cause)) = refusal {
-                            *t1_counters.entry(format!("m4.rq.t1.{cause}")).or_default() += 1;
-                            landing_notes.insert(format!("cause {cause}").into_bytes());
+                        // A landing P0 would edit writes through itself: it is
+                        // refused here, never spelled.
+                        if let Some(g) = guard
+                            && propose::proposes_edit(row.proposal)
+                        {
                             let pins = holder_and_found(&classifier, ast, keys, row.id, false);
                             landings_at.entry(site).or_default().push(Landing {
                                 anchor: row.id,
                                 at,
-                                want: Want::Claim(Stance::Refuse { reason, pins: pins.clone() }),
+                                want: Want::Claim(Stance::Refuse {
+                                    reason: g.reason,
+                                    pins: pins.clone(),
+                                }),
                                 rooted: None,
                                 pins,
                                 notes: landing_notes,
+                                guard,
                             });
                             continue;
                         }
@@ -521,6 +544,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         rooted,
                         pins,
                         notes: landing_notes,
+                        guard,
                     });
                 }
                 RowClass::X => {
@@ -555,6 +579,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             rooted: None,
                             pins,
                             notes: BTreeSet::new(),
+                            guard: None,
                         });
                         continue;
                     }
@@ -585,6 +610,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             rooted: None,
                             pins: holder_and_found(&classifier, ast, keys, row.id, false),
                             notes: BTreeSet::new(),
+                            guard: None,
                         });
                     }
                 }
@@ -1386,11 +1412,14 @@ fn landing_chain(
     Err(Fault::RecordGap)
 }
 
-/// The refusal a chain fault gives (design macro-sites §6 A1).
-fn fault_reason(fault: Fault) -> Reason {
-    match fault {
-        Fault::PasteHop => Reason::Pasted,
-        Fault::VaOpt | Fault::RecordGap => Reason::Crossing,
+impl Guard {
+    /// The refusal a chain fault gives (design macro-sites §6 A1).
+    fn of(fault: Fault) -> Guard {
+        let reason = match fault {
+            Fault::PasteHop => Reason::Pasted,
+            Fault::VaOpt | Fault::RecordGap => Reason::Crossing,
+        };
+        Guard { reason, cause: fault.name() }
     }
 }
 
@@ -1422,7 +1451,10 @@ fn one_obligation(pieces: Vec<Piece>) -> Vec<Piece> {
 /// The landings of one tier-1 site in one observer as one claim (§11.8 rules
 /// 1 to 4, [`landings::combine`]): `votes` the landings, notes their union. A
 /// refusal of any landing refuses the site with every refusing landing's
-/// pins; `uses_disagree` pins the union over every landing (§11.9).
+/// pins; `uses_disagree` pins the union over every landing (§11.9). A
+/// `replace` writes through every claiming landing: when one is guarded (its
+/// chain, its class), the site refuses with the first guard's reason and
+/// cause notes and counters, pinned by the union over every landing.
 fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) -> Option<Claim> {
     let votes: Vec<landings::Vote<Vec<Piece>>> = landings
         .iter()
@@ -1438,9 +1470,18 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
                 }
             },
             rooted: l.rooted.clone(),
+            guarded: l.guard.is_some(),
         })
         .collect();
     let combined = landings::combine(&votes);
+    // The guards that refuse: a landing that edits on its own was refused
+    // unspelled; a `replace` the landings combine to writes through every
+    // claiming landing, a keep raised to rung 3 by rule 3 included
+    // (`Refused { through }`).
+    let through = matches!(combined, Combined::Refused { through: true });
+    let fired = |l: &Landing| {
+        l.guard.filter(|_| through || matches!(l.want, Want::Claim(Stance::Refuse { .. })))
+    };
     let first = landings.first()?;
     let (anchor, at) = (first.anchor, first.at.clone());
     let n = landings.len() as u64;
@@ -1450,6 +1491,10 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
         notes.extend(l.notes.iter().cloned());
         all.units.extend(l.pins.units.iter().copied());
         all.names.extend(l.pins.names.iter().copied());
+        if let Some(g) = fired(l) {
+            *counters.entry(format!("m4.rq.t1.{}", g.cause)).or_default() += 1;
+            notes.insert(format!("cause {}", g.cause).into_bytes());
+        }
     }
     let claimed = |l: &Landing| match &l.want {
         Want::Claim(s) => Some(s.clone()),
@@ -1457,7 +1502,14 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
     };
     let stance = match combined {
         Combined::Nothing => return None,
-        Combined::Refused => {
+        // The edit is refused because it would write through a guarded keep:
+        // the first guard's reason, pinned like `uses_disagree` by the union
+        // over every landing (the edits' subjects cure it, by keeping).
+        Combined::Refused { through: true } => {
+            let reason = landings.iter().find_map(fired)?.reason;
+            Stance::Refuse { reason, pins: all }
+        }
+        Combined::Refused { through: false } => {
             let mut refusals = landings.iter().filter_map(|l| match claimed(l) {
                 Some(Stance::Refuse { reason, pins }) => Some((reason, pins)),
                 _ => None,
@@ -1603,5 +1655,27 @@ fn a_applied(
                 changed = true;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Each chain fault's refusal and cause (design macro-sites §6 A1). A record
+    // gap cannot be made by a case that compiles (`REGROUPED` is error recovery;
+    // a restored or imported state needs a PCH or a module; truncation needs
+    // 2^28 expansions), so its guard is pinned here, and
+    // `landings::rq_t1_combine_guards_every_landing_written` pins that any guard
+    // refuses a landing the claim writes through.
+    #[test]
+    fn rq_t1_guard_of_each_fault() {
+        let got = |f| {
+            let g = Guard::of(f);
+            (g.reason, g.cause)
+        };
+        assert_eq!(got(Fault::PasteHop), (Reason::Pasted, "paste_hop"));
+        assert_eq!(got(Fault::VaOpt), (Reason::Crossing, "va_opt"));
+        assert_eq!(got(Fault::RecordGap), (Reason::Crossing, "record_gap"));
     }
 }

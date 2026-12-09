@@ -133,7 +133,10 @@ pub(super) enum Combined<P> {
     /// No landing makes a claim (every one class L, O or A, never edited).
     Nothing,
     /// Some landing refuses: the first refusal's reason, every refusal's pins.
-    Refused,
+    /// `through`: no landing refuses on its own, but the landings combine to a
+    /// `replace` that writes through a guarded landing (a keep raised by rule
+    /// 3), and every guarded landing refuses.
+    Refused { through: bool },
     /// Every claiming landing keeps.
     Keep,
     /// Every landing that claims writes these pieces at the written rung (rule
@@ -152,6 +155,9 @@ pub(super) struct Vote<P> {
     /// The landing's rooted spelling (rung 3, toward its own found view), when
     /// one could be written; asked only when the landings differ.
     pub(super) rooted: Option<P>,
+    /// Its own chain or class refuses it should the claim write through it
+    /// (a `##` hop, `__VA_OPT__`, a record gap, class D at tier 1).
+    pub(super) guarded: bool,
 }
 
 /// A landing's own stance, abstracted.
@@ -162,8 +168,23 @@ pub(super) enum Stance<P> {
     Replace(P),
 }
 
-/// §11.8 rules 1 to 4 over the landings of one site.
+/// §11.8 rules 1 to 4 over the landings of one site. A `replace` writes
+/// through every claiming landing, so it stands only when no landing is
+/// guarded: every landing written through passes its own checks, whichever
+/// rule raised it.
 pub(super) fn combine<P: Clone + PartialEq>(votes: &[Vote<P>]) -> Combined<P> {
+    match rules(votes) {
+        Combined::Replace { .. }
+            if votes.iter().any(|v| v.guarded && matches!(v.want, Want::Claim(_))) =>
+        {
+            Combined::Refused { through: true }
+        }
+        c => c,
+    }
+}
+
+/// Rules 1 to 4, before the guards of the landings written through.
+fn rules<P: Clone + PartialEq>(votes: &[Vote<P>]) -> Combined<P> {
     let claims: Vec<&Stance<P>> = votes
         .iter()
         .filter_map(|v| match &v.want {
@@ -172,7 +193,7 @@ pub(super) fn combine<P: Clone + PartialEq>(votes: &[Vote<P>]) -> Combined<P> {
         })
         .collect();
     if claims.iter().any(|s| matches!(s, Stance::Refuse)) {
-        return Combined::Refused;
+        return Combined::Refused { through: false };
     }
     let never = claims.len() < votes.len();
     let edits: Vec<&P> = claims
@@ -211,7 +232,12 @@ mod tests {
     use super::*;
 
     fn v(want: Want<Stance<u8>>, rooted: Option<u8>) -> Vote<u8> {
-        Vote { want, rooted }
+        Vote { want, rooted, guarded: false }
+    }
+
+    /// A landing whose chain or class refuses it should it be written.
+    fn g(want: Want<Stance<u8>>, rooted: Option<u8>) -> Vote<u8> {
+        Vote { want, rooted, guarded: true }
     }
 
     // §11.8 rules 1 to 4 (design macro-sites §1.3).
@@ -230,7 +256,7 @@ mod tests {
         // A refusal wins.
         assert_eq!(
             c(vec![v(Want::Claim(Refuse), None), v(Want::Claim(Replace(1)), Some(1))]),
-            Combined::Refused
+            Combined::Refused { through: false }
         );
         // Rule 2.
         assert_eq!(
@@ -254,6 +280,50 @@ mod tests {
         );
         assert_eq!(
             c(vec![v(Want::Claim(Keep), None), v(Want::Claim(Replace(2)), Some(2))]),
+            Combined::Disagree
+        );
+    }
+
+    // Every landing a `replace` writes through passes its own guard, whichever
+    // rule raised it (review of WP-366, F1): a guarded keep refuses the site
+    // when rule 3 would raise it, and only then.
+    #[test]
+    fn rq_t1_combine_guards_every_landing_written() {
+        use Stance::{Keep, Replace};
+        let c = |w: Vec<Vote<u8>>| combine(&w);
+        // Rule 3 raises a guarded keep: refused through it.
+        assert_eq!(
+            c(vec![g(Want::Claim(Keep), Some(3)), v(Want::Claim(Replace(2)), Some(3))]),
+            Combined::Refused { through: true }
+        );
+        // In either order, and with a guarded edit that rule 3 raises too.
+        assert_eq!(
+            c(vec![v(Want::Claim(Replace(1)), Some(3)), g(Want::Claim(Keep), Some(3))]),
+            Combined::Refused { through: true }
+        );
+        assert_eq!(
+            c(vec![v(Want::Claim(Replace(1)), Some(3)), g(Want::Claim(Replace(2)), Some(3))]),
+            Combined::Refused { through: true }
+        );
+        // Rule 2 writes through every landing as well.
+        assert_eq!(
+            c(vec![g(Want::Claim(Replace(2)), None), v(Want::Claim(Replace(2)), None)]),
+            Combined::Refused { through: true }
+        );
+        // Nothing written: a guarded keep is no refusal.
+        assert_eq!(c(vec![g(Want::Claim(Keep), None), v(Want::Claim(Keep), None)]), Combined::Keep);
+        assert_eq!(c(vec![g(Want::Claim(Keep), Some(3))]), Combined::Keep);
+        // Rules 1 and 4 write nothing either.
+        assert_eq!(
+            c(vec![
+                v(Want::Never, None),
+                g(Want::Claim(Keep), None),
+                v(Want::Claim(Replace(2)), Some(2))
+            ]),
+            Combined::Disagree
+        );
+        assert_eq!(
+            c(vec![g(Want::Claim(Keep), Some(3)), v(Want::Claim(Replace(2)), Some(4))]),
             Combined::Disagree
         );
     }

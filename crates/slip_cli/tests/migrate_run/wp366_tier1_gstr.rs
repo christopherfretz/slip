@@ -15,14 +15,33 @@ const GTEST_LLVM19: &str = include_str!("../gstr/gtest_llvm19.h");
 /// fixture, then `slip verify --overlay` over its last overlay; returns the
 /// post image of `main.cpp`, the overlay, and the verify report.
 fn migrate_and_verify(tag: &str, main: &str) -> (String, Overlay, Value) {
+    migrate_and_verify_with(tag, main, &[], None)
+}
+
+/// [`migrate_and_verify`] with more source files beside `main.cpp` and a
+/// policy.
+fn migrate_and_verify_with(
+    tag: &str,
+    main: &str,
+    files: &[(&str, &str)],
+    policy: Option<&str>,
+) -> (String, Overlay, Value) {
     let root = test_root(tag);
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
     fs::write(src.join("gtest_llvm19.h"), GTEST_LLVM19).unwrap();
+    for (rel, text) in files {
+        fs::write(src.join(rel), text).unwrap();
+    }
     let main_path = src.join("main.cpp");
     fs::write(&main_path, main).unwrap();
     let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["main.cpp"]);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    if let Some(policy) = policy {
+        let path = root.join("policy");
+        fs::write(&path, policy).unwrap();
+        args.extend([OsString::from("--policy"), path.into()]);
+    }
     for (flag, path) in [
         ("--db", &cdb),
         ("--owned", &src),
@@ -80,7 +99,12 @@ fn migrate_and_verify(tag: &str, main: &str) -> (String, Overlay, Value) {
 /// obligation passed, and the main file's edits are each one spelled piece
 /// (one obligation per edit, `spec/landed/migrate/WP-366.md` §3).
 fn assert_t1_overlay_verified(tag: &str, main: &str, want: &[&str]) {
-    let (post, overlay, report) = migrate_and_verify(tag, main);
+    assert_report_verified(tag, migrate_and_verify(tag, main), want);
+}
+
+/// The checks of [`assert_t1_overlay_verified`] on a run's result.
+fn assert_report_verified(tag: &str, run: (String, Overlay, Value), want: &[&str]) {
+    let (post, overlay, report) = run;
     for w in want {
         assert!(post.contains(w), "{tag}: `{w}` not in\n{post}");
     }
@@ -138,4 +162,28 @@ fn wp366_t1_invocation_nested_in_arg_overlay_verified() {
         &main,
         &["EXPECT_TRUE(LLVM_LIKELY(acme::x));"],
     );
+}
+
+/// Review of WP-366, F1, the legal variant (`relocate_render`'s
+/// `rq_t1_raised_keep_stringized_is_edited`): `names.def`'s `NAME(dep_anchor)`
+/// lands in `legacy::stays` (kept), through a `NAME` that stringizes it, and in
+/// the moving `legacy::local_mover`; rule 3 raises the keep to rung 3, and the
+/// string in `stays` changes. G-str proves it by overlay.
+#[test]
+fn wp366_t1_raised_keep_stringized_overlay_verified() {
+    let def = "NAME(dep_anchor)\n";
+    let main = "namespace legacy {\nint dep_anchor();\n#define NAME(n) inline int stays(int k) { const char *s = #n; (void)s; return n() + k; }\n#include \"names.def\"\n#undef NAME\n}\nnamespace legacy {\ninline int local_mover() { return 0\n#define NAME(n) + n()\n#include \"names.def\"\n; }\n}\nint legacy::dep_anchor() { return 1; }\nint main() { return legacy::stays(1) + legacy::local_mover() - 3; }\n";
+    let tag = "wp366-raised-keep-stringized";
+    let run = migrate_and_verify_with(
+        tag,
+        main,
+        &[("names.def", def)],
+        Some("stay legacy::dep_anchor\nstay legacy::stays\n"),
+    );
+    let (_, overlay, _) = &run;
+    assert!(
+        overlay.files.iter().any(|f| f.path.ends_with(b"names.def")),
+        "{tag}: names.def not in the overlay"
+    );
+    assert_report_verified(tag, run, &["acme::local_mover()"]);
 }
