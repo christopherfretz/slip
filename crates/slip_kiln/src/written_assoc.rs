@@ -392,7 +392,7 @@ pub(crate) fn is_class_kind(k: DeclKind) -> bool {
 /// Explicit specialisations forward-declared without a definition
 /// (`template<> struct H<int>;`) are not implicitly instantiated by ADL
 /// (`[temp.inst]/2`), so they are treated like incomplete non-template classes.
-fn is_uninstantiated_spec(ast: &Ast, c: DeclId) -> bool {
+pub fn is_uninstantiated_specialization(ast: &Ast, c: DeclId) -> bool {
     if ast.definition(c).is_some() {
         return false;
     }
@@ -732,7 +732,7 @@ fn expand_record(
     // specialisation — Slip does not instantiate templates.
     let def = match ast.definition(c) {
         Some(def) => def,
-        None if is_uninstantiated_spec(ast, c) => {
+        None if is_uninstantiated_specialization(ast, c) => {
             return Err(AssocUnknown::UninstantiatedSpecialization);
         }
         None => return Ok(CachedAssoc { set: builder.finish(), height: max_h }),
@@ -754,7 +754,7 @@ fn expand_record(
                 if bases_walked.insert(bf) {
                     match ast.definition(b) {
                         Some(bdef) => stack.push(bdef),
-                        None if is_uninstantiated_spec(ast, b) => {
+                        None if is_uninstantiated_specialization(ast, b) => {
                             return Err(AssocUnknown::UninstantiatedSpecialization);
                         }
                         None => {}
