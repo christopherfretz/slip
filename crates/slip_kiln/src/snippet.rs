@@ -1298,6 +1298,7 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         dump_expr_extents,
         dump_stmt_extents,
         dump_pp_record_source_order,
+        dump_pp_record_fates,
         working_directory,
         work_dir,
         written_ref_keys,
@@ -1414,13 +1415,15 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         // The written-reference table recorded without a dump
         // (`-fkiln-written-refs`, Kiln WP-2320), two dumps
         // (`-fkiln-dump-expr-extents`, Kiln WP-2327;
-        // `-fkiln-dump-pp-record=source-order`, Kiln WP-2112), and the
+        // `-fkiln-dump-pp-record=source-order`, Kiln WP-2112;
+        // `-fkiln-dump-pp-record=fates`, Kiln WP-4967), and the
         // directory relative paths open against (`-working-directory`,
         // Kiln WP-2121; `work_dir` is no command-line option, it is
         // `-working-directory` resolved).
         written_refs,
         dump_expr_extents,
         dump_pp_record_source_order,
+        dump_pp_record_fates,
         working_directory,
         work_dir,
         // Kiln 60fb5ab9d: two tables recorded for a tooling client (the
