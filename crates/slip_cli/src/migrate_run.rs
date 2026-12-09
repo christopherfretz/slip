@@ -126,10 +126,10 @@ struct RoundSummary {
     hf_roots: u64,
     /// M-0 (macro viability §3.5): of the pins this round added, those only refused
     /// macro sites pin (`macro=true` in `pins-explain.<round>`); the round's refused
-    /// macro sites with `pin none`; and its accepted edits at a macro site by tier
-    /// (1 = argument, 2 = replacement list).
+    /// macro sites with `pin none`, by class (as `pin_none_by_reason`); and its
+    /// accepted edits at a macro site by tier (1 = argument, 2 = replacement list).
     macro_held: u64,
-    macro_pin_none: u64,
+    macro_pin_none: BTreeMap<String, u64>,
     macro_edited_t1: u64,
     macro_edited_t2: u64,
     block_refusals: BTreeMap<String, u64>,
@@ -417,7 +417,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     pins_hf_only: 0,
                     hf_roots: 0,
                     macro_held: 0,
-                    macro_pin_none: 0,
+                    macro_pin_none: BTreeMap::new(),
                     macro_edited_t1: 0,
                     macro_edited_t2: 0,
                     block_refusals: BTreeMap::from([(reason.clone(), tracks.len() as u64)]),
@@ -719,7 +719,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             pins_hf_only: split.hf_only,
             hf_roots: split.hf_roots,
             macro_held,
-            macro_pin_none: by_class.macro_pin_none,
+            macro_pin_none: by_class.macro_pin_none.clone(),
             macro_edited_t1: macro_edits.tier1,
             macro_edited_t2: macro_edits.tier2,
             block_refusals: counts.block_refusals,
@@ -1062,12 +1062,13 @@ impl PinBudget {
 
 /// The macro line of a run (M-0, macro viability §3.5): the entities refused macro
 /// sites alone keep in the old root (the pins every round added that only such sites
-/// pin), and the last round's refused macro sites with `pin none` and accepted edits
-/// at a macro site by tier (the last round's edit set is the one applied).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// pin), and the last round's refused macro sites with `pin none` (by class) and
+/// accepted edits at a macro site by tier (the last round's edit set is the one
+/// applied).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct MacroLine {
     held: u64,
-    pin_none: u64,
+    pin_none: BTreeMap<String, u64>,
     edited_t1: u64,
     edited_t2: u64,
 }
@@ -1077,7 +1078,7 @@ impl MacroLine {
         let last = rounds.last();
         MacroLine {
             held: rounds.iter().map(|r| r.macro_held).sum(),
-            pin_none: last.map_or(0, |r| r.macro_pin_none),
+            pin_none: last.map(|r| r.macro_pin_none.clone()).unwrap_or_default(),
             edited_t1: last.map_or(0, |r| r.macro_edited_t1),
             edited_t2: last.map_or(0, |r| r.macro_edited_t2),
         }
@@ -1579,7 +1580,8 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("pins_hf_only", json_u64(rs.pins_hf_only)),
         ("hf_roots", json_u64(rs.hf_roots)),
         ("macro_held", json_u64(rs.macro_held)),
-        ("macro_pin_none", json_u64(rs.macro_pin_none)),
+        ("macro_pin_none", json_u64(rs.macro_pin_none.values().sum())),
+        ("macro_pin_none_by_reason", map_to_json(&rs.macro_pin_none)),
         ("macro_edited_t1", json_u64(rs.macro_edited_t1)),
         ("macro_edited_t2", json_u64(rs.macro_edited_t2)),
         ("block_refusals", map_to_json(&rs.block_refusals)),
@@ -1656,7 +1658,8 @@ fn render_summary_json(
         ("pin_budget", json_u64(budget.budget)),
         ("pins_over_budget", Value::Bool(budget.over())),
         ("macro_held", json_u64(macro_line.held)),
-        ("macro_pin_none", json_u64(macro_line.pin_none)),
+        ("macro_pin_none", json_u64(macro_line.pin_none.values().sum())),
+        ("macro_pin_none_by_reason", map_to_json(&macro_line.pin_none)),
         ("macro_edited_t1", json_u64(macro_line.edited_t1)),
         ("macro_edited_t2", json_u64(macro_line.edited_t2)),
         ("overlay", opt_str(overlay_id.map(|d| d.to_string()).as_deref())),
@@ -2115,15 +2118,16 @@ mod tests {
     /// tier from the last round, whose edit set is the one applied.
     #[test]
     fn wp382_macro_line_sums_held_and_reads_the_last_round() {
-        let r = |held, pin_none, t1, t2| RoundSummary {
+        let r = |held, pin_none: u64, t1, t2| RoundSummary {
             macro_held: held,
-            macro_pin_none: pin_none,
+            macro_pin_none: BTreeMap::from([("macro_body".to_owned(), pin_none)]),
             macro_edited_t1: t1,
             macro_edited_t2: t2,
             ..RoundSummary::default()
         };
         let line = MacroLine::of(&[r(5, 2, 0, 0), r(7, 3, 0, 0), r(0, 1, 4, 6)]);
-        assert_eq!(line, MacroLine { held: 12, pin_none: 1, edited_t1: 4, edited_t2: 6 });
+        let pin_none = BTreeMap::from([("macro_body".to_owned(), 1)]);
+        assert_eq!(line, MacroLine { held: 12, pin_none, edited_t1: 4, edited_t2: 6 });
         assert_eq!(MacroLine::of(&[]), MacroLine::default());
     }
 }

@@ -500,6 +500,10 @@ impl MigrateFixture {
             ("pins_over_budget".to_owned(), Value::Bool(true)),
             ("macro_held".to_owned(), Value::Int(2)),
             ("macro_pin_none".to_owned(), Value::Int(1)),
+            (
+                "macro_pin_none_by_reason".to_owned(),
+                Value::Object(vec![("pasted".to_owned(), Value::Int(1))]),
+            ),
             ("macro_edited_t1".to_owned(), Value::Int(3)),
             ("macro_edited_t2".to_owned(), Value::Int(4)),
             ("overlay".to_owned(), ov_id.map_or(Value::Null, |id| Value::Str(id.to_string()))),
@@ -2161,8 +2165,8 @@ fn history_records_movers_and_budget() {
 /// `max_rounds` is `unfinished`, not a result, and does not fail the command. Each
 /// per-round field is required of every round. WP-382 (M-0, macro viability §3.5):
 /// the point also carries the summary's macro line, `macro_held`, `macro_pin_none`
-/// and `macro_edited_t1`/`_t2`, each copied from its own field (no two equal in the
-/// fixture, so a swap is seen).
+/// with `macro_pin_none_by_reason` (its sum), and `macro_edited_t1`/`_t2`, each
+/// copied from its own field (no two equal in the fixture, so a swap is seen).
 #[test]
 fn history_records_floor_sites_and_pin_split() {
     let fx = MigrateFixture::new(false);
@@ -2190,6 +2194,7 @@ fn history_records_floor_sites_and_pin_split() {
         ("hf_roots", per_round(&[1, 0])),
         ("macro_held", Value::Int(2)),
         ("macro_pin_none", Value::Int(1)),
+        ("macro_pin_none_by_reason", counts(&[("pasted", 1)])),
         ("macro_edited_t1", Value::Int(3)),
         ("macro_edited_t2", Value::Int(4)),
     ];
@@ -2326,6 +2331,8 @@ fn malformed_migration_summary_cannot_default_to_evidence() {
         (None, "macro_pin_none", Some(Value::Int(-1))),
         (None, "macro_edited_t1", None),
         (None, "macro_edited_t2", Some(Value::Str("4".into()))),
+        (None, "macro_pin_none_by_reason", None),
+        (None, "macro_pin_none_by_reason", Some(Value::Object(vec![]))),
     ] {
         let mut summary = original.clone();
         let at = match file {

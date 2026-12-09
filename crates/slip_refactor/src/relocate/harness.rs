@@ -298,8 +298,10 @@ pub struct PinsByClass {
     pub macro_keys: BTreeSet<Digest>,
     /// M-0: the keys some refusal without a macro pins.
     pub other_keys: BTreeSet<Digest>,
-    /// M-0: the `pin none` refusals with a macro.
-    pub macro_pin_none: u64,
+    /// M-0: the `pin none` refusals with a macro, by class (the class names the
+    /// tier where the reason does, `spec/edits.md` §2.2: `macro_body` is tier 2,
+    /// `pasted` tier 3, `crossing` X).
+    pub macro_pin_none: BTreeMap<String, u64>,
 }
 
 impl PinsByClass {
@@ -368,7 +370,9 @@ pub fn pins_by_class_except(edit_set: &EditSet, cured: &DirectiveContests) -> Pi
         e.0 += 1;
         if pins.is_empty() {
             e.1 += 1;
-            out.macro_pin_none += u64::from(in_macro);
+            if in_macro {
+                *out.macro_pin_none.entry(class.clone()).or_default() += 1;
+            }
             if let Some(
                 PinSite::Range(Place { file, .. }) | PinSite::Insert(InsertSite { file, .. }),
             ) = site
@@ -622,12 +626,12 @@ mod tests {
         assert_eq!(p.keys.len(), 3);
     }
 
-    /// M-0: `macro_pin_none` counts the `pin none` refusals with a macro only, of
-    /// any reason; the other `pin none` site counts in its class alone.
+    /// M-0: `macro_pin_none` counts the `pin none` refusals with a macro only, by
+    /// class; the other `pin none` site counts in its class alone.
     #[test]
     fn wp382_macro_pin_none_counts_macro_sites_only() {
         let p = pins_by_class(&refused());
-        assert_eq!(p.macro_pin_none, 1, "{p:?}");
+        assert_eq!(p.macro_pin_none, BTreeMap::from([("pasted".to_owned(), 1)]), "{p:?}");
         let all: u64 = p.classes.values().map(|c| c.1).sum();
         assert_eq!(all, 2, "{p:?}");
         // A cured directive contest pins nothing and is never `pin none`.
@@ -649,8 +653,9 @@ mod tests {
             ranges: [Place { file: 0, lo: 60, hi: 62 }].into_iter().collect(),
             ..DirectiveContests::default()
         };
-        assert_eq!(pins_by_class_except(&contest, &cured).macro_pin_none, 0);
-        assert_eq!(pins_by_class(&contest).macro_pin_none, 1);
+        assert_eq!(pins_by_class_except(&contest, &cured).macro_pin_none, BTreeMap::new());
+        let contested = BTreeMap::from([("contested".to_owned(), 1)]);
+        assert_eq!(pins_by_class(&contest).macro_pin_none, contested);
     }
 
     /// M-0: accepted edits at a macro site by tier, an edit claimed at tiers 0 and
