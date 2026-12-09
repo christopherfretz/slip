@@ -17,24 +17,28 @@
 //! records every directive line (`spec/landed/api/WP-084.md` "Until Kiln
 //! answers"; Kiln request KL1, ledger row 17).
 //!
+//! **Tier 2 is Kiln's too** (WP-369, macro-site design V2): where
+//! `editable_file_range` gives no range, the bytes a span's tokens are
+//! written as in a replacement list, and the definition, are Kiln's
+//! `PpRecord::written_range` (Kiln WP-4966, `spec/pp.md` "Written
+//! ranges"), its `Place::Body` answer ([`body_range`],
+//! [`written_range_or_why`]). It needs the unit's preprocessing record,
+//! so it is asked through a [`Unit`], never through [`Tokens`]: the
+//! functions over [`Tokens`] answer tiers 0 and 1 only.
+//!
 //! What is Slip's:
 //!
-//! - **The tier** of a range Kiln gives, which Kiln's answer does not
-//!   carry. It is derived from Kiln's own two rules,
-//!   `file_loc_at_macro_start` and `file_loc_at_macro_end`: when each end
-//!   of the span passes its rule (a file location passes both) Kiln's
-//!   answer came from its rules 1 to 3 on the span as given, and the
-//!   range is [`Tier::File`]; when Kiln answered and that is not so, the
-//!   answer came through its rule 4 (both ends in macro-argument entries
-//!   of one use of one parameter, moved to where the argument is
-//!   written), and the range is [`Tier::MacroArgument`].
+//! - **The tier** of a tier-0 or tier-1 range Kiln's `editable_file_range`
+//!   gives, which that answer does not carry ([`derived_tier`]; INTERIM,
+//!   until `written_range` answers `editable_file_range`'s rules 1 to 3
+//!   with their place, when the tier is Kiln's place too).
 //! - **Unit order** ([`unit_order`]), which Kiln has no function for.
 
 use std::cmp::Ordering;
 
 use std::collections::HashMap;
 
-use crate::kiln::pp::PpRecord;
+use crate::kiln::pp::{DefIx, Place, PpRecord};
 use crate::kiln::source::{FileId, FileOrigin, Loc, SourceManager, Span};
 use crate::{Tokens, Unit};
 
@@ -108,6 +112,13 @@ pub enum Tier {
     /// Bytes inside one argument of one macro invocation, standing for
     /// one use of that argument (editing them edits every use).
     MacroArgument = 1,
+    /// Bytes inside the replacement list of one macro definition, standing
+    /// for the span's tokens in every expansion of it (editing them edits
+    /// every expansion): Kiln's `written_range` `Place::Body` answer
+    /// ([`body_range`]; WP-369). Given only by the functions that take a
+    /// [`Unit`] ([`written_range_or_why`]), never by those over
+    /// [`Tokens`].
+    MacroBody = 2,
 }
 
 /// A run of bytes of one file, and its tier.
@@ -238,13 +249,103 @@ fn range_or_why(
     if touches_directive(sm.text(file).as_bytes(), lo as usize, hi as usize) {
         return Err(NoRange::Directive);
     }
-    // Kiln's rules 1 to 3 on the span as given: each end that is a macro
-    // location passes its rule (both rules are the identity on a file
-    // location). Otherwise Kiln answered through rule 4.
+    Ok(FileRange { file, lo, hi, tier: derived_tier(sm, span) })
+}
+
+/// INTERIM: the tier of the range `editable_file_range` gave for `span`
+/// (`spec/edits.md` §2.2), which that answer does not carry. Kiln's rules
+/// 1 to 3 on the span as given: each end that is a macro location passes
+/// its rule (`file_loc_at_macro_start`, `file_loc_at_macro_end`; both are
+/// the identity on a file location), and the range is [`Tier::File`].
+/// Otherwise Kiln answered through rule 4 (both ends in macro-argument
+/// entries of one use of one parameter, moved to where the argument is
+/// written), and the range is [`Tier::MacroArgument`].
+///
+/// This is the one place Slip derives a tier. It goes when Kiln's
+/// `PpRecord::written_range` answers `editable_file_range`'s rules 1 to 3
+/// with their place (`File`, or `Arg` for an invocation written in an
+/// argument; Kiln WP-4966, the widening asked in Kiln PR #1539): the tier
+/// is then that place, as it already is for [`Tier::MacroBody`].
+fn derived_tier(sm: &SourceManager, span: Span) -> Tier {
     let whole = sm.file_loc_at_macro_start(span.lo).is_some()
         && sm.file_loc_at_macro_end(span.hi).is_some();
-    let tier = if whole { Tier::File } else { Tier::MacroArgument };
-    Ok(FileRange { file, lo, hi, tier })
+    if whole { Tier::File } else { Tier::MacroArgument }
+}
+
+/// A tier-2 range ([`Tier::MacroBody`]): Kiln's `PpRecord::written_range`
+/// answer `Place::Body` for a span (Kiln WP-4966, `spec/pp.md` "Written
+/// ranges" W1, W3), with the definition and the body tokens it covers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct BodyRange {
+    /// The bytes, at [`Tier::MacroBody`]: inside the definition's
+    /// replacement list, holding no line break but a line splice's.
+    pub range: FileRange,
+    /// The definition whose replacement list holds them.
+    pub def: DefIx,
+    /// Its first and last body token the bytes cover (inclusive).
+    pub toks: (u32, u32),
+}
+
+/// The bytes `span`'s tokens are written as in a replacement list, or
+/// `None`: Kiln's `PpRecord::written_range` of `span` when its place is
+/// `Place::Body` (WP-369). `None` when the unit kept no preprocessing
+/// record, for an empty span, and for every other answer of Kiln's (a
+/// refusal, `File`, `Arg`).
+///
+/// Kiln's `Ok` is W1: replacing the bytes replaces exactly the span's
+/// tokens, in every expansion of the definition, and nothing else; the
+/// bytes are inside the replacement list and hold no line break but a
+/// line splice's. So neither the interim directive-line refusal nor the
+/// recorded conditional lines apply: the bytes are on a `#define` line by
+/// construction, and Kiln answers `Directive` for one that holds a line
+/// break.
+///
+/// It does not look at the file's origin, its load report or its bytes
+/// (`not_owned`, `file_recoded`, `not_plain` are the callers').
+pub fn body_range(unit: &Unit<'_>, span: Span) -> Option<BodyRange> {
+    if span.lo == span.hi {
+        return None;
+    }
+    let record = unit.pp_record()?;
+    let sm = unit.sm();
+    let w = record.written_range(sm, span).ok()?;
+    let Place::Body { def, toks } = w.place else { return None };
+    if w.lo >= w.hi || sm.is_written_in_scratch_space(sm.loc(w.file, w.lo)) {
+        return None;
+    }
+    let range = FileRange { file: w.file, lo: w.lo, hi: w.hi, tier: Tier::MacroBody };
+    Some(BodyRange { range, def, toks })
+}
+
+/// The file range of `span` at any tier: [`file_range_or_why_in`] over the
+/// unit's tokens (tiers 0 and 1, as there), and, where Kiln's
+/// `editable_file_range` gives no range ([`NoRange::Kiln`]), the span's
+/// bytes in a replacement list at [`Tier::MacroBody`] ([`body_range`];
+/// WP-369, macro-site design V2). Every other refusal stands, and a span
+/// `editable_file_range` answers keeps that answer: a name that is a whole
+/// expansion of an object-like macro (`f` of `#define N f`) keeps the
+/// invocation `N`, at tier 0.
+///
+/// # Errors
+///
+/// [`file_range_or_why_in`]'s; [`NoRange::Kiln`] also when Kiln's
+/// `written_range` has no body range for the span.
+pub fn written_range_or_why(unit: &Unit<'_>, span: Span) -> Result<FileRange, NoRange> {
+    match file_range_or_why_in(&unit.tokens(), span) {
+        Err(NoRange::Kiln) => body_range(unit, span).map(|b| b.range).ok_or(NoRange::Kiln),
+        r => r,
+    }
+}
+
+/// [`file_range`] at any tier: the tokens from the one at `first` to the
+/// one at `last`, as there, and their range by [`written_range_or_why`].
+pub fn written_range(unit: &Unit<'_>, first: Loc, last: Loc) -> Option<FileRange> {
+    let tokens = unit.tokens();
+    if !tokens.is_token_start(first) || !tokens.is_token_start(last) {
+        return None;
+    }
+    let end = tokens.token_end(last)?;
+    written_range_or_why(unit, Span::new(first, end)).ok()
 }
 
 /// [`file_range_or_why`] of a span that must be **one token** (a name
@@ -269,27 +370,6 @@ pub fn token_range_or_why(unit: &Unit<'_>, span: Span) -> Result<FileRange, NoRa
     } else {
         Err(NoRange::NotOneToken)
     }
-}
-
-/// Where the characters of `span` are written, for a person to look at:
-/// Kiln's `editable_file_range` of the span's two ends taken to their
-/// spelling (`SourceManager::spelling_loc`), with none of this module's
-/// refusals but an empty, reversed or `<scratch space>` answer. It is
-/// **not** a range that may be edited: it is how `slip_kiln::sites` gives
-/// a `macro_body` refusal the token's bytes in the macro's definition
-/// (`spec/edits.md` §4.2), which lie on a `#define` line that
-/// [`file_range_of_span`] refuses. Added by WP-068. `None` when the two
-/// ends are not spelled in one buffer, in order.
-pub fn spelled_range(sm: &SourceManager, span: Span) -> Option<(FileId, u32, u32)> {
-    let written = Span::new(sm.spelling_loc(span.lo), sm.spelling_loc(span.hi));
-    if !written.lo.is_valid() || !written.hi.is_valid() {
-        return None;
-    }
-    let (file, lo, hi) = sm.editable_file_range(written)?;
-    if lo >= hi || sm.is_written_in_scratch_space(sm.loc(file, lo)) {
-        return None;
-    }
-    Some((file, lo, hi))
 }
 
 /// The file range of the tokens from the one at `first` to the one at

@@ -26,7 +26,8 @@ use slip_kiln::kiln::ast::ids::ExprId;
 use slip_kiln::kiln::lex::Token;
 use slip_kiln::kiln::source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 use slip_kiln::ranges::{
-    FileRange, Tier, file_range, file_range_of_span, file_range_of_span_in, unit_order,
+    FileRange, Tier, body_range, file_range, file_range_of_span, file_range_of_span_in,
+    file_range_or_why_in, unit_order, written_range_or_why,
 };
 use slip_kiln::snippet::{self, Extra, Parsed, Snippet};
 
@@ -1403,6 +1404,7 @@ fn check_entry(
                 return Err(diff("tier 1, inside the invocation", &want, got));
             }
         }
+        Tier::MacroBody => return Err("a tier-2 range over the unit's tokens".into()),
     }
     Ok(())
 }
@@ -2149,4 +2151,247 @@ fn s5_4_test4_property_over_llvm_units() {
         all.add(tally);
     }
     assert!(all.failures.is_empty(), "{}", all.report());
+}
+
+// ---------------------------------------------------------------------
+// WP-369 (macro-site design V2): tier 2, the bytes of a span's tokens in
+// a replacement list, from Kiln's `PpRecord::written_range`.
+
+mod common;
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;
+
+/// The production parse of `src` (a [`slip_kiln::tree::Tree`] of its files,
+/// with Kiln's preprocessing record and tables, which a snippet's unit does
+/// not keep), `f` on its unit and the tree's root.
+fn with_recorded_unit<R: Send>(
+    src: &Source,
+    f: impl FnOnce(&slip_kiln::Unit<'_>, &str) -> R + Send,
+) -> R {
+    let files: Vec<(&str, &[u8])> =
+        src.files.iter().map(|(p, t)| (p.as_str(), t.as_bytes())).collect();
+    let parent = case_scratch::Scratch::from_root(common::work_root, "ranges-tree").unwrap();
+    let tree = slip_kiln::tree::Tree::new(&parent, "t2", &files).unwrap();
+    let root = tree.root().to_str().unwrap().to_owned();
+    let obs = tree.observer(&src.main, &src.std, &[]);
+    let mut o = slip_kiln::ParseOptions::default();
+    o.written = true;
+    o.pp_record = true;
+    let (shard, r) = tree.parse(&obs, &o, |u| f(u, &root)).unwrap();
+    assert_eq!(shard.outcome.status, slip_model::Status::Ok, "{:?}", shard.outcome);
+    r.expect("a parse happened")
+}
+
+/// A tier-2 range as the test reads it: the file's snippet path and the
+/// bytes.
+type Placed = (String, u32, u32);
+
+/// The snippet path of `file` in a tree rooted at `root`.
+fn tree_path(u: &slip_kiln::Unit<'_>, root: &str, file: FileId) -> String {
+    let p = u.sm().file_name(file);
+    let rel = p.strip_prefix(root).map_or(p, |r| r.trim_start_matches('/'));
+    rel.strip_prefix("./").unwrap_or(rel).to_owned()
+}
+
+/// `written_range_or_why` of every expression, written reference and
+/// declaration name of the unit of `src`, with the span's text: the
+/// tier-2 answers, and a failure for any span whose tier-0/1 answer
+/// (`file_range_or_why_in`) it does not keep.
+fn body_answers(src: &Source) -> (Vec<(Placed, String)>, Vec<String>) {
+    with_recorded_unit(src, |u, root| {
+        let ast = u.ast();
+        let mut spans: Vec<Span> = Vec::new();
+        for k in 1..=ast.exprs.len() {
+            let Some(e) = u32::try_from(k).ok().and_then(ExprId::try_new) else { continue };
+            let (first, last) = (ast.begin_loc(e), ast.end_loc(e));
+            if let Some(end) = u.token_end(last) {
+                spans.push(Span::new(first, end));
+            }
+        }
+        spans.extend(ast.written_refs.iter().map(|(_, w)| w.range));
+        spans.extend(ast.decl_extents.iter().map(|(_, d)| d.name));
+        spans.retain(|s| s.lo.is_valid() && s.lo < s.hi);
+        spans.sort_by_key(|s| (s.lo.to_raw(), s.hi.to_raw()));
+        spans.dedup();
+        let mut found = Vec::new();
+        let mut failures = Vec::new();
+        for s in spans {
+            let text = u.sm().span_text(s).unwrap_or("<?>").to_owned();
+            let w = written_range_or_why(u, s);
+            match file_range_or_why_in(&u.tokens(), s) {
+                Err(slip_kiln::ranges::NoRange::Kiln) => {}
+                t => {
+                    if t != w {
+                        failures.push(format!("`{text}`: tiers 0/1 {t:?}, written {w:?}"));
+                    }
+                    continue;
+                }
+            }
+            let Ok(r) = w else { continue };
+            if r.tier != Tier::MacroBody {
+                failures.push(format!("`{text}`: only a tier-2 range is added: {r:?}"));
+                continue;
+            }
+            let b = body_range(u, s).expect("a tier-2 range is a body range");
+            assert_eq!(b.range, r);
+            found.push(((tree_path(u, root, r.file), r.lo, r.hi), text));
+        }
+        found.sort();
+        found.dedup();
+        (found, failures)
+    })
+}
+
+/// A token after phase 4, for the tier-2 oracle: its text, where its first
+/// character is spelled (snippet path and offset; `None` in scratch space
+/// or outside every snippet file).
+type Spelled = (String, Option<(String, u32)>);
+
+/// The tokens of `src` after phase 4, with where each is spelled, and the
+/// preprocessing errors.
+fn spelled_tokens(src: &Source) -> Result<(Vec<Spelled>, u32), String> {
+    src.with(|s, e| {
+        snippet::preprocess(s, e, |pre| {
+            let sm = pre.sm;
+            let toks = pre
+                .tokens
+                .iter()
+                .map(|t| {
+                    let at = sm.spelling_loc(t.span.lo);
+                    let place = (!sm.is_written_in_scratch_space(at))
+                        .then(|| sm.offset_of(at))
+                        .flatten()
+                        .and_then(|(f, off)| Some((pre.path(f)?.to_owned(), off)));
+                    (spelling(sm, t), place)
+                })
+                .collect();
+            (toks, pre.errors)
+        })
+    })
+}
+
+/// W1 (Kiln `spec/pp.md` "Written ranges") for the tier-2 range `r` of
+/// `src`, by preprocessing an edited copy: with the bytes of `r` replaced
+/// by the marker, every landing of them (a maximal run of tokens spelled
+/// in `r`, covering it from its first byte to its last) becomes the
+/// marker, a token spelled in scratch space may change (a `#` or `##`
+/// result), and nothing else changes; the preprocessing errors are the
+/// same. `Ok` with the number of landings.
+fn check_body_range(
+    src: &Source,
+    before: &(Vec<Spelled>, u32),
+    r: &Placed,
+) -> Result<usize, String> {
+    let (path, lo, hi) = r;
+    let text = &src.files.iter().find(|(p, _)| p == path).ok_or("no such file")?.1;
+    let (name, with) = marker(&text[*lo as usize..*hi as usize]);
+    let after = src.replaced(path, *lo as usize, *hi as usize, &with).spellings()?;
+    if after.errors != before.1 {
+        return Err(format!("preprocessing errors {} became {}", before.1, after.errors));
+    }
+    let toks = &before.0;
+    let in_r = |k: usize| {
+        toks[k].1.as_ref().is_some_and(|(p, off)| p == path && *lo <= *off && *off < *hi)
+    };
+    let mut want: Vec<Option<String>> = Vec::new();
+    let mut landings = 0;
+    let mut k = 0;
+    while k < toks.len() {
+        if !in_r(k) {
+            want.push(toks[k].1.is_some().then(|| toks[k].0.clone()));
+            k += 1;
+            continue;
+        }
+        // One landing: tokens spelled in order from `lo`, with only white
+        // space (or a line splice) between them, up to `hi`.
+        let mut end = *lo;
+        let start = k;
+        while k < toks.len() && in_r(k) {
+            let off = toks[k].1.as_ref().unwrap().1;
+            let gap = &text.as_bytes()[end as usize..off as usize];
+            if off < end
+                || (k > start || off != *lo) && !gap.iter().all(|b| b" \t\\\r\n".contains(b))
+            {
+                return Err(format!("landing at token {start} is not the bytes in order"));
+            }
+            end = off + u32::try_from(toks[k].0.len()).unwrap();
+            k += 1;
+        }
+        if toks[start].1.as_ref().unwrap().1 != *lo || end != *hi {
+            return Err(format!("landing at token {start} is not the whole range"));
+        }
+        want.push(Some(name.clone()));
+        landings += 1;
+    }
+    if landings == 0 {
+        return Err("no landing".into());
+    }
+    let fits = want.len() == after.text.len()
+        && want.iter().zip(&after.text).all(|(w, g)| w.as_ref().is_none_or(|w| w == g));
+    if !fits {
+        let want: Vec<String> =
+            want.into_iter().map(|w| w.unwrap_or_else(|| "<made>".into())).collect();
+        return Err(diff("tier 2", &want, &after.text));
+    }
+    Ok(landings)
+}
+
+/// Snippets with names written in replacement lists, for the tier-2
+/// property.
+const BODY_SNIPPETS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "namespace legacy { int f(int); int g; }\n\
+         #define CALL(x) legacy::f(x) + legacy::g\n\
+         #define OBJ legacy::f(1) * 2\n\
+         #define TWICE(x) (legacy::f(x) + legacy::f(x))\n\
+         int a = CALL(1) + CALL(2) + OBJ;\nint b = TWICE(a) + OBJ;\n",
+        &[],
+    ),
+    (
+        "#define S(x) #x\n#define XS(x) S(x)\n#define ID(x) x\n#define CAT(a, b) a ## b\n\
+         namespace n { int h(int); int hv, hvx; }\n\
+         #define BODY(x) ID(n::h)(x) + n::hv\n#define STRB() XS(n::h(0))\n\
+         #define PASTE() CAT(n::hv, x)\n\
+         const char* s = STRB();\nint v = BODY(1) + BODY(BODY(2));\nint w = PASTE() + n::h(0);\n",
+        &[],
+    ),
+    (
+        "#include \"h.h\"\nint a = HB(1);\n#undef HB\n#define HB(x) value - helper(x)\n\
+         int b = HB(2) + HB(3);\n",
+        &[(
+            "h.h",
+            "int helper(int); extern int value;\n#define HB(x) \\\n  helper(x) + \\\n  value\n",
+        )],
+    ),
+];
+
+/// WP-369 (macro-site design V2, test `ranges_written_range_property`):
+/// every tier-2 range `written_range_or_why` gives satisfies Kiln's W1, by
+/// preprocessing an edited copy ([`check_body_range`]); every span that has
+/// a tier-0 or tier-1 answer keeps it (the tier-0/1 rules are unchanged);
+/// and the snippet's own tier-0/1 property ([`property`]) still holds. The
+/// counts are pinned: a lost range is a failure.
+#[test]
+fn ranges_written_range_property() {
+    let mut counts = Vec::new();
+    for (k, (main, headers)) in BODY_SNIPPETS.iter().enumerate() {
+        let src = Source::new(main, headers);
+        let (found, failures) = body_answers(&src);
+        assert!(failures.is_empty(), "snippet {k}: {failures:#?}");
+        let before = spelled_tokens(&src).unwrap();
+        let mut landings = 0;
+        for (r, text) in &found {
+            match check_body_range(&src, &before, r) {
+                Ok(n) => landings += n,
+                Err(e) => panic!("snippet {k}: `{text}` at {r:?}: {e}"),
+            }
+        }
+        let t = property(&src, &format!("snippet {k}"));
+        assert!(t.failures.is_empty() && t.skipped.is_empty(), "snippet {k}: {}", t.report());
+        eprintln!("snippet {k}: {found:?}");
+        counts.push([found.len(), landings]);
+    }
+    eprintln!("[tier-2 ranges, landings] per snippet: {counts:?}");
+    assert_eq!(counts, [[18, 30], [7, 19], [4, 6]]);
 }

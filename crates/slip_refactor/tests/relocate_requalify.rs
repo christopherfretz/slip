@@ -597,8 +597,8 @@ fn macro_roots(
             Located::At { tier: tiers::T0, macro_site: None, .. } => continue,
             Located::At { file, lo, hi, tier, .. } => (Some((file, lo, hi)), tier),
             Located::Refused { .. } => {
-                let spelled = ranges::spelled_range(unit.sm(), ext.name)
-                    .map(|(f, lo, hi)| (f, u64::from(lo), u64::from(hi)));
+                let spelled = ranges::body_range(unit, ext.name)
+                    .map(|b| (b.range.file, u64::from(b.range.lo), u64::from(b.range.hi)));
                 (spelled, tiers::T2)
             }
         };

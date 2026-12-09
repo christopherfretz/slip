@@ -694,8 +694,10 @@ fn overlay_walk<'o>(
         let mut base = l.parse_options();
         base.lookups = true;
         let mut options = job_parse_options_for(&params.declared, base, sites_on);
-        // As in `post_walk`: the record under any rule (WP-180).
-        options.pp_record |= !rules.is_empty();
+        // As in `post_walk`: the record under any rule (WP-180). And under
+        // any spelled obligation: a name range in a replacement list (tier
+        // 2) is Kiln's `PpRecord::written_range` (§10.2; WP-369).
+        options.pp_record |= !rules.is_empty() || !l.overlay().spellings.is_empty();
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
             Side::Post,

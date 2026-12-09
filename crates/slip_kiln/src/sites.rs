@@ -7,7 +7,8 @@
 //! [`ranges`](crate::ranges) for a span Kiln gave (a name's span, the one
 //! token of an invocation's name): [`ranges::token_range_or_why`],
 //! [`ranges::file_range`], and for a `macro_body` refusal, which points
-//! into a `#define` line, [`ranges::spelled_range`]. What `sites` adds is
+//! into a `#define` line, [`ranges::body_range`] (Kiln's
+//! `PpRecord::written_range`, WP-369). What `sites` adds is
 //! read from Kiln's source manager as facts: where the token is written
 //! (the tier, which Kiln has no function for: `expansion_info`,
 //! `immediate_spelling_loc`, `spelling_loc`, `is_written_in_scratch_space`,
@@ -144,8 +145,9 @@ impl<'u, 'r> Sites<'u, 'r> {
     ///    is not `ranges`' tier: `not_plain`.
     ///
     /// The refusal's `at`: for `macro_body` the token's bytes in the
-    /// definition (`ranges::spelled_range`; the invocation's name when
-    /// there are none); for `not_owned` and `not_plain` the range of rule
+    /// definition (`ranges::body_range`, which needs the unit's
+    /// preprocessing record; the invocation's name when there are none);
+    /// for `not_owned` and `not_plain` the range of rule
     /// 2; for every other reason the invocation's name token. No `at` is
     /// given in a buffer that is not a file, nor in one whose load report
     /// is not clean (its offsets would not be the file's).
@@ -171,7 +173,8 @@ impl<'u, 'r> Sites<'u, 'r> {
         let (arg, in_file) = match self.written(name.lo) {
             Written::File(arg, in_file) => (arg, in_file),
             Written::Not(Reason::MacroBody, tier) => {
-                let body = ranges::spelled_range(sm, name);
+                let body = ranges::body_range(self.unit, name)
+                    .map(|b| (b.range.file, b.range.lo, b.range.hi));
                 return refused(Reason::MacroBody, tier, body.or(invocation));
             }
             Written::Not(reason, tier) => return refused(reason, tier, invocation),

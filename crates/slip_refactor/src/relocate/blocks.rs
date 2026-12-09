@@ -1030,7 +1030,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
             Located::Refused { reason: SiteReason::MacroBody, tier, at, macro_site } => {
                 if !needs_rename
                     && let Some((def_file, def_lo, def_hi)) =
-                        owned_macro_body_token(sm, ext.name, old_ident, &mut file_cache)
+                        owned_macro_body_token(unit, ext.name, old_ident, &mut file_cache)
                 {
                     // `macro_site` is set iff the invocation is in `def_file`.
                     let body_macro = invocation_macro_site(unit, ext.name.lo, def_file);
@@ -1465,12 +1465,14 @@ pub(in crate::relocate) fn opening_file_span(
 /// If `name` is spelled as a plain token matching `old_ident` inside a clean,
 /// owned macro definition file, returns `Some((def_file, lo, hi))`.
 fn owned_macro_body_token(
-    sm: &SourceManager,
+    unit: &Unit<'_>,
     name: Span,
     old_ident: &[u8],
     file_cache: &mut FileCache<'_>,
 ) -> Option<(FileId, u64, u64)> {
-    let (def_file, lo, hi) = ranges::spelled_range(sm, name)?;
+    let sm = unit.sm();
+    let body = ranges::body_range(unit, name)?;
+    let (def_file, lo, hi) = (body.range.file, body.range.lo, body.range.hi);
     if !file_cache.is_owned(def_file) || !sm.load_report(def_file).is_clean() {
         return None;
     }

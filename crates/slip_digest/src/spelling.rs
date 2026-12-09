@@ -15,8 +15,10 @@
 //!
 //! - **Nothing is computed a second way.** The written references are
 //!   `slip_kiln::written::written_refs`, the name range of one is
-//!   `slip_kiln::ranges::file_range_of_span` (Kiln's
-//!   `editable_file_range`), the origin of a referent is
+//!   `slip_kiln::ranges::written_range_or_why` (Kiln's
+//!   `editable_file_range` at tiers 0 and 1; where that gives none,
+//!   Kiln's `PpRecord::written_range` body range at tier 2, WP-369), the
+//!   origin of a referent is
 //!   `slip_kiln::written::origin`, and the key of an origin is
 //!   [`Keys::key_id`] under the run's rules ([`Keys::with_rules`]), so
 //!   it is the key the walk of the same parse gives the entity. Whether a
@@ -41,6 +43,7 @@ use std::collections::{HashMap, HashSet};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::pp::{DefIx, ExpIx, Origin};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::ranges::{self, FileRange};
 use slip_kiln::written::{self, Role, WrittenRef};
@@ -181,7 +184,17 @@ pub fn check_spellings(
 /// - no recorded name without a referent (dependent or unresolved) answers that
 ///   range (`lo >= pre_lo && hi == pre_hi`), and
 /// - every resolved written reference with exact whole range `[m.pre_lo, m.pre_hi)`
-///   has an origin whose unmapped, non-colliding pre-image key equals `m.key`.
+///   has an origin whose unmapped, non-colliding pre-image key equals `m.key`;
+/// - when that range is in a replacement list (a tier-2 range, Kiln's
+///   `PpRecord::written_range` `Place::Body`; WP-369, macro-site design V2),
+///   every such reference is one of that definition's, and **every expansion**
+///   of the definition the unit's preprocessing record holds
+///   (`PpRecord::expansions_of`) gives at least one of them: a reference whose
+///   first token Kiln's record traces (`PpRecord::origin`, through argument
+///   hops) to a body token of that expansion. An expansion whose copy of the
+///   bytes no recorded reference names (`XSTR(NAME())`: only stringised,
+///   design proof `mb3`; a use Kiln does not record) leaves the claim
+///   unproved, and the literal strict.
 pub fn check_pre_string_claims(
     unit: &Unit<'_>,
     input: &Input<'_>,
@@ -204,8 +217,9 @@ pub fn check_pre_string_claims(
     let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
 
     // Resolved written references with their exact whole written range
-    // (qualifier and any leading `::` or `~` included).
-    let mut resolved: Vec<(Vec<u8>, u32, u32, DeclId)> = Vec::new();
+    // (qualifier and any leading `::` or `~` included), and for a range in a
+    // replacement list, its definition and the expansion the reference is of.
+    let mut resolved: Vec<Resolved> = Vec::new();
     for r in written::written_refs(unit) {
         if !takes_part(r.role) {
             continue;
@@ -219,7 +233,10 @@ pub fn check_pre_string_claims(
         if path.is_empty() {
             continue;
         }
-        resolved.push((path.clone(), fr.lo, fr.hi, r.referent));
+        let body = (fr.tier == ranges::Tier::MacroBody)
+            .then(|| body_ref(unit, &r, destructor))
+            .map(|b| b.unwrap_or(BodyRef { def: None, exp: None }));
+        resolved.push((path.clone(), fr.lo, fr.hi, r.referent, body));
     }
 
     // Dependent / unresolved names (names without a referent): fail closed if
@@ -229,7 +246,7 @@ pub fn check_pre_string_claims(
         if !takes_part(d.role) {
             continue;
         }
-        let Some(fr) = ranges::file_range_of_span_in(&unit.tokens(), d.name) else { continue };
+        let Ok(fr) = ranges::written_range_or_why(unit, d.name) else { continue };
         if !text_is_bytes(sm, fr.file) {
             continue;
         }
@@ -266,22 +283,93 @@ pub fn check_pre_string_claims(
         }
         let mut saw_any = false;
         let mut all_match = true;
-        for (p, lo, hi, referent) in &resolved {
+        // Tier 2: the definition, and the expansions the references are of.
+        let mut bodies: Vec<&BodyRef> = Vec::new();
+        let mut in_file = false;
+        for (p, lo, hi, referent, body) in &resolved {
             if p != &m.file || *lo != pre_lo || *hi != pre_hi {
                 continue;
             }
             saw_any = true;
+            match body {
+                Some(b) => bodies.push(b),
+                None => in_file = true,
+            }
             let origin = written::origin(unit, *referent);
             if check.key(origin) != Some(m.key) {
                 all_match = false;
                 break;
             }
         }
-        if saw_any && all_match {
+        if saw_any && all_match && (bodies.is_empty() || every_expansion(unit, &bodies, in_file)) {
             held.insert(m.claim_id);
         }
     }
     held
+}
+
+/// A resolved reference of [`check_pre_string_claims`]: the path, the
+/// bytes of its whole written range, its referent, and for a range in a
+/// replacement list its [`BodyRef`].
+type Resolved = (Vec<u8>, u32, u32, DeclId, Option<BodyRef>);
+
+/// A reference whose whole written range is in a replacement list
+/// ([`check_pre_string_claims`], WP-369): the definition Kiln's
+/// `written_range` places the range in, and the expansion of it the
+/// reference's first token is a body token of. `None` in either when Kiln's
+/// record does not say.
+struct BodyRef {
+    def: Option<DefIx>,
+    exp: Option<ExpIx>,
+}
+
+/// The [`BodyRef`] of the reference `r`, whose whole written range is a
+/// tier-2 range: the definition from Kiln's `written_range`
+/// (`ranges::body_range`), the expansion by following Kiln's
+/// `PpRecord::origin` of the reference's first token through its argument
+/// hops (`Origin::Arg`'s `from`) to the body token it is a copy of
+/// (`Origin::Body`), which must be of an expansion of that definition.
+fn body_ref(unit: &Unit<'_>, r: &WrittenRef, destructor: bool) -> Option<BodyRef> {
+    let start = r.written_start(destructor)?;
+    let def = ranges::body_range(unit, Span::new(start, r.name.hi))?.def;
+    let pp = unit.pp_record()?;
+    let sm = unit.sm();
+    let mut at = start;
+    // Every hop moves to an older entry; the bound only guards a malformed
+    // table.
+    for _ in 0..MAX_BODY_HOPS {
+        match pp.origin(sm, at) {
+            Origin::Body { exp, .. } => {
+                let exp = (pp.exp(exp).def == def).then_some(exp);
+                return Some(BodyRef { def: Some(def), exp });
+            }
+            Origin::Arg { from, .. } if from != at => at = from,
+            _ => break,
+        }
+    }
+    Some(BodyRef { def: Some(def), exp: None })
+}
+
+/// Bound on the argument hops [`body_ref`] follows.
+const MAX_BODY_HOPS: usize = 4096;
+
+/// Whether the references `bodies` (every reference with one exact tier-2
+/// range) are of one definition and every expansion of it in the unit's
+/// record gives at least one of them; `in_file`: some reference with that
+/// range is not of a replacement list (never, for bytes of a `#define`;
+/// refused all the same).
+fn every_expansion(unit: &Unit<'_>, bodies: &[&BodyRef], in_file: bool) -> bool {
+    let Some(pp) = unit.pp_record() else { return false };
+    let Some(def) = bodies.first().and_then(|b| b.def) else { return false };
+    if in_file || bodies.iter().any(|b| b.def != Some(def) || b.exp.is_none()) {
+        return false;
+    }
+    let mut got: Vec<ExpIx> = bodies.iter().filter_map(|b| b.exp).collect();
+    got.sort_unstable();
+    got.dedup();
+    let mut all: Vec<ExpIx> = pp.expansions_of(def).collect();
+    all.sort_unstable();
+    !all.is_empty() && got == all
 }
 
 /// Whole written range of `r`, qualifier (and any leading `::`, unlinked
@@ -292,7 +380,7 @@ pub fn check_pre_string_claims(
 /// when Kiln recorded none.
 fn whole_written_range(unit: &Unit<'_>, r: &WrittenRef, destructor: bool) -> Option<FileRange> {
     let start = r.written_start(destructor)?;
-    ranges::file_range_of_span_in(&unit.tokens(), Span::new(start, r.name.hi))
+    ranges::written_range_or_why(unit, Span::new(start, r.name.hi)).ok()
 }
 
 /// `found_name` of a name Kiln records without a referent because it is
@@ -380,11 +468,10 @@ fn placed_refs(unit: &Unit<'_>, input: &Input<'_>) -> Vec<Placed> {
     names.sort_by(|a, b| ranges::unit_order(sm, a.0.lo, b.0.lo));
     let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
     let mut out = Vec::new();
-    let tokens = unit.tokens();
     for (name, referent, unresolved, role, first) in names {
-        let Some(fr) = ranges::file_range_of_span_in(&tokens, name) else { continue };
+        let Ok(fr) = ranges::written_range_or_why(unit, name) else { continue };
         let first = first
-            .and_then(|f| ranges::file_range(unit, f, f))
+            .and_then(|f| ranges::written_range(unit, f, f))
             .filter(|r| r.file == fr.file)
             .map(|r| r.lo);
         if !text_is_bytes(sm, fr.file) {
@@ -678,7 +765,7 @@ impl Check<'_, '_> {
 
     /// The file of a placed name (by its name's start).
     fn file_of_placed(&self, p: &Placed) -> Option<FileId> {
-        ranges::file_range(self.unit, p.name_lo, p.name_lo).map(|r| r.file)
+        ranges::written_range(self.unit, p.name_lo, p.name_lo).map(|r| r.file)
     }
 
     /// The key of `origin` under the rules, or `None` when it has none or

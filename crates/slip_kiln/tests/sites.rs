@@ -97,6 +97,7 @@ fn describe(u: &Unit<'_>, sites: &Sites<'_, '_>, root: &str, span: Span, spellin
             let rt = match r.tier {
                 Tier::File => T0,
                 Tier::MacroArgument => T1,
+                Tier::MacroBody => panic!("`file_range_of_span` gives no tier-2 range"),
             };
             assert_eq!((r.file, u64::from(r.lo), u64::from(r.hi), rt), (file, lo, hi, tier));
             Got::At {
@@ -160,6 +161,10 @@ fn off(src: &str, ctx: &str, word: &str) -> usize {
 fn written() -> ParseOptions<'static> {
     let mut o = ParseOptions::default();
     o.written = true;
+    // A `macro_body` refusal's bytes in the definition are Kiln's
+    // `PpRecord::written_range` (`ranges::body_range`, WP-369), as in the
+    // map's parse, which records it.
+    o.pp_record = true;
     o
 }
 
