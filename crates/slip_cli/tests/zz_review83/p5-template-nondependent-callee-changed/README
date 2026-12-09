@@ -1,0 +1,4 @@
+REVIEW PROBE (WP-345, attack: a candidate that vanishes changes the selection). Moving the
+code out of `outer` loses a failed template candidate AND the non-template winner, so the
+selection at the place the failed attempt fed changes (clang++-19: both compile, exit codes
+differ or the selection differs in an unevaluated operand). The attempt must stay a finding.

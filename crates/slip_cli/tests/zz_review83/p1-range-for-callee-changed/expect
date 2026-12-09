@@ -1,0 +1,3 @@
+states mismatch
+finding changed outer::legacy::sum(const lib::Box &)
+finding derived_changed bindings in deduction of template <class, class> outer::Val::Val(const type-parameter-0-0 &)<lib::It<int>>
