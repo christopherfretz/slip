@@ -63,7 +63,10 @@ const MX_CD: &str = "#define MX(a) a\ntemplate <class T> struct CD { MX(void_t<t
 /// synthesized unit (`bg_gic2`, V2), to a class (`r3a`, MF1), to a decided
 /// unit (`pm3`), with a row beside it (`bg_implicit_default`); and the
 /// round's own variants: a miss keyed to a declaration of another file,
-/// owned and read-only, and to a function whose unit decides it.
+/// owned and read-only, and to a function whose unit decides it. Since
+/// Kiln WP-4850 the implicit guide's default template argument of
+/// `bg_gic2` and `bg_implicit_default` has its row; their miss roles moved
+/// to [`HOLE_MISSES`]' `bg_hole_param` and `bg_hole_param_default`.
 pub const MISSES: &[Case<'static>] = &[
     Case::new(
         "bg_gic2",
@@ -130,8 +133,33 @@ const HOLE_CD: &str = concat!(
 /// Kiln WP-4477 each macro-spelled `T::X` of [`MISSES`] has its own row,
 /// so their misses are gone. A miss keyed to a decided unit (`pm3`'s
 /// role), to a declaration of another file, owned and read-only, and to a
-/// function whose unit decides it. Proofs: `wp347/`.
+/// function whose unit decides it. Proofs: `wp347/`. Since Kiln WP-4850
+/// rows `bg_gic2`'s default, the same declarator as a constructor
+/// template's parameter is the miss keyed to an undecided implicit guide
+/// (`bg_hole_param`, V2's role), alone and beside the default's row
+/// (`bg_hole_param_default`, `bg_implicit_default`'s role). Proofs:
+/// `wp367/`.
 pub const HOLE_MISSES: &[Case<'static>] = &[
+    Case::new(
+        "bg_hole_param",
+        "wp367/bg_hole_param.cpp",
+        Rejects,
+        concat!(
+            "template <class T> struct D { template <class U> D(T, U, ",
+            "void (*(*)(int (*[sizeof(VT(typename U::X) *)])(int)))(typename U::X)",
+            " = nullptr) {} D(int, n::S) {} };\nD d{1, n::S{}};\n"
+        ),
+    ),
+    Case::new(
+        "bg_hole_param_default",
+        "wp367/bg_hole_param_default.cpp",
+        Rejects,
+        concat!(
+            "template <class T> struct D { template <class U, class = VT(typename U::X)> D(T, U, ",
+            "void (*(*)(int (*[sizeof(VT(typename U::X) *)])(int)))(typename U::X)",
+            " = nullptr) {} D(int, n::S) {} };\nD d{1, n::S{}};\n"
+        ),
+    ),
     Case::new(
         "hole_member",
         "wp347/hole_member.cpp",

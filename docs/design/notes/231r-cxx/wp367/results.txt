@@ -1,0 +1,5 @@
+# WP-367: clang 19 (-std=c++20 -fsyntax-only) on the implicit-guide HOLE_MISSES proofs of
+# crates/slip_digest/tests/common/head231r_cases.rs. A, B: the images;
+# PROOF-B: -DPROOF -DB fires the static_assert on Base::X (PROVED).
+bg_hole_param c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED
+bg_hole_param_default c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED
