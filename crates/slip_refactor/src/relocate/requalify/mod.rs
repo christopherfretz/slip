@@ -336,6 +336,10 @@ pub(super) struct Movers {
     /// Whether a moving declaration was left out because it is no unit
     /// ([`no_unit`]): a namespace or the translation unit (WP-378).
     pub(super) set_aside: bool,
+    /// Whether a unit was left out because the basis keeps it already (it
+    /// stays): a pin set with no mover and this set can name no pin that
+    /// would cure its site (WP-378, `m4.rq.pin_none.units_stay`).
+    pub(super) stayed: bool,
 }
 
 /// The movers among `units` (a unit inside the root, π not `Out`, the basis does
@@ -343,8 +347,9 @@ pub(super) struct Movers {
 /// pins (claims, by every stance and arm, and the macro-body sites). A namespace or
 /// the translation unit is never one (WP-378, `spec/landed/migrate/WP-378.md`): no
 /// members fact records it as a unit, so the next fold would stop on its key
-/// (`unit_unknown`). One that moves is reported in [`Movers::set_aside`] so its
-/// site's `pin none` names the cause.
+/// (`unit_unknown`). One that moves is reported in [`Movers::set_aside`], and a
+/// unit the basis keeps in [`Movers::stayed`], so a site left with no pin names
+/// its cause.
 pub(super) fn movers<L: BasisPartLoader>(
     unit: &Unit<'_>,
     world: &mut World<'_>,
@@ -357,12 +362,17 @@ pub(super) fn movers<L: BasisPartLoader>(
     let sm = unit.sm();
     let mut out: BTreeMap<Digest, String> = BTreeMap::new();
     let mut set_aside = false;
+    let mut stayed = false;
     for e in units {
         if world.side(e) == Side::Out {
             continue;
         }
         let Some(k) = unit_key(ast, sm, keys, file_cache, e) else { continue };
-        if out.contains_key(&k) || basis.is_stay(&k)? {
+        if out.contains_key(&k) {
+            continue;
+        }
+        if basis.is_stay(&k)? {
+            stayed = true;
             continue;
         }
         if no_unit(ast, e) {
@@ -371,7 +381,7 @@ pub(super) fn movers<L: BasisPartLoader>(
         }
         out.insert(k, slip_digest::display_name(ast, e));
     }
-    Ok(Movers { keys: out.into_iter().collect(), set_aside })
+    Ok(Movers { keys: out.into_iter().collect(), set_aside, stayed })
 }
 
 /// A declaration the members fact keys no unit for, whatever `unit_key` gives it

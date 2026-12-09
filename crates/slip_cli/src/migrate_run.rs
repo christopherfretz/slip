@@ -557,7 +557,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     }
                 } else if (c.name == "m4.rq.p0_split"
                     || c.name == "m4.rq.p0_view_split"
-                    || c.name == "m4.rq.pin_none.no_unit_holder")
+                    || c.name == "m4.rq.pin_none.no_unit_holder"
+                    || c.name == "m4.rq.pin_none.units_stay")
                     && c.value > 0
                 {
                     *requalify_refusals.entry(c.name.clone()).or_insert(0) += c.value;
@@ -1090,9 +1091,10 @@ fn stay_explain_text(fold_out: &FoldOutput) -> String {
 /// (`class TAB sites=… TAB pin_none=… TAB pins=… TAB only=…`, `only` counting the keys
 /// no other class pins), then a line per blocking refused site in the set's order
 /// (`site TAB cause TAB reason TAB file TAB lo TAB hi TAB name TAB pins=… TAB obs=… TAB
-/// macro=true|false`, an insertion site's `lo` and `hi` both its offset; WP-295,
-/// conv-plan-2 §2), then a line per pinned key (`pin TAB key TAB sites=… TAB
-/// classes=a,b`), by key.
+/// macro=true|false TAB none=…`, an insertion site's `lo` and `hi` both its offset;
+/// WP-295, conv-plan-2 §2; `none` the causes a site with no pin was noted with,
+/// comma-separated, else empty, WP-378), then a line per pinned key (`pin TAB key
+/// TAB sites=… TAB classes=a,b`), by key.
 fn pins_explain_text(
     edit_set: &EditSet,
     p: &slip_refactor::relocate::harness::PinsByClass,
@@ -1101,6 +1103,7 @@ fn pins_explain_text(
     use slip_model::editset::InsertSite;
     use std::fmt::Write as _;
     let mut out = String::new();
+    let causes = slip_refactor::relocate::harness::pin_none_causes(edit_set);
     for (class, (sites, none, keys)) in &p.classes {
         let only = keys.iter().filter(|k| p.keys.get(*k).is_some_and(|e| e.0.len() == 1)).count();
         let _ = writeln!(
@@ -1116,9 +1119,16 @@ fn pins_explain_text(
             .and_then(|i| edit_set.files.get(i))
             .map_or(String::new(), |f| String::from_utf8_lossy(&f.path).into_owned());
         let pins = site.and_then(|s| edit_set.pins_of(s)).map_or(0, <[_]>::len);
+        let none = match r.file {
+            Some(file) if pins == 0 => causes
+                .get(&Place { file, lo: r.lo, hi: r.hi })
+                .map(|c| c.iter().map(String::as_str).collect::<Vec<_>>().join(","))
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
         let _ = writeln!(
             out,
-            "site\t{}\t{}\t{file}\t{}\t{}\t{}\tpins={pins}\tobs={}\tmacro={}",
+            "site\t{}\t{}\t{file}\t{}\t{}\t{}\tpins={pins}\tobs={}\tmacro={}\tnone={none}",
             r.cause.name(),
             r.reason.name(),
             r.lo,

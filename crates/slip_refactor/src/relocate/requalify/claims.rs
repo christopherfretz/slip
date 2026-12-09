@@ -821,7 +821,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 if deferred {
                     pins.paired_movers.clear();
                 }
-                let Movers { keys: keys_pinned, set_aside } = resolve_pins(
+                let Movers { keys: keys_pinned, set_aside, stayed } = resolve_pins(
                     unit,
                     &mut world,
                     keys,
@@ -833,6 +833,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 if deferred && keys_pinned.is_empty() {
                     continue;
                 }
+                let mut none_cause = None;
                 if keys_pinned.is_empty() {
                     // WP-300: a refusal whose only movers on its routes are no unit
                     // (a namespace) has no pin the fold can key; a named map error,
@@ -854,13 +855,17 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             reason.name()
                         ));
                     }
-                    // WP-378: its holder (or a found declaration) is a moving namespace,
-                    // which was pinned before and stopped the next fold (`unit_unknown`).
-                    // The site stays refused for its reason, with no pin: its cause is
-                    // counted, never silent.
-                    if set_aside {
-                        *counters.entry("m4.rq.pin_none.no_unit_holder".to_owned()).or_default() +=
-                            1;
+                    // WP-378: the site stays refused for its reason, with no pin; its
+                    // cause is counted and noted at the site, never silent.
+                    // `no_unit_holder`: its holder (or a found declaration) is a moving
+                    // namespace, which was pinned before and stopped the next fold
+                    // (`unit_unknown`). `units_stay`: every unit it names stays
+                    // already, so no pin cures it (a name Kiln holds by a declaration
+                    // whose unit stays, though the text moves: an explicit
+                    // instantiation's parameter types until Kiln WP-5011).
+                    none_cause = pin_none_cause(set_aside, stayed);
+                    if let Some(cause) = none_cause {
+                        *counters.entry(format!("m4.rq.pin_none.{cause}")).or_default() += 1;
                     }
                     *counters.entry("m4.rq.pin_none".to_owned()).or_default() += 1;
                 }
@@ -879,6 +884,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     macro_site,
                     files,
                 )?;
+                if let Some(cause) = none_cause {
+                    builder.push_note(file, lo, hi, format!("{PIN_NONE_NOTE}{cause}").into_bytes());
+                }
                 finish(builder, &mut counters);
                 *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
                 if c.x_arm {
@@ -1107,6 +1115,25 @@ pub(in crate::relocate) fn fallback_note(offset: u64) -> Vec<u8> {
 
 /// The prefix of [`fallback_note`]'s message.
 pub(in crate::relocate) const FALLBACK_NOTE: &str = "directive_fallback: ";
+
+/// The prefix of the note a `pin none` refusal carries at its site, followed by
+/// its cause (WP-378; [`pin_none_cause`]): `pins-explain` shows it.
+pub(in crate::relocate) const PIN_NONE_NOTE: &str = "pin_none: ";
+
+/// The cause of a refusal left with no pin (WP-378), from what [`movers`] left
+/// out of its pin set: `no_unit_holder` when a moving namespace or translation
+/// unit was set aside (it would have been the pin, but is no unit),
+/// `units_stay` when a unit it names stays already (the basis keeps it, so no
+/// pin cures the site). `None`: neither (no unit inside the root to name).
+fn pin_none_cause(set_aside: bool, stayed: bool) -> Option<&'static str> {
+    if set_aside {
+        Some("no_unit_holder")
+    } else if stayed {
+        Some("units_stay")
+    } else {
+        None
+    }
+}
 
 /// WP-361: the place of the kept directive whose target `row` writes from the
 /// global namespace ([`kept_rooted_pins`]), if it is one.
@@ -1390,7 +1417,11 @@ fn resolve_pins<L: BasisPartLoader>(
         .map(|&d| namespace_scope_unit(ast, keys, d))
         .collect();
     let named = movers(unit, world, keys, basis, file_cache, named.into_iter())?;
-    Ok(Movers { keys: named.keys, set_aside: first.set_aside || named.set_aside })
+    Ok(Movers {
+        keys: named.keys,
+        set_aside: first.set_aside || named.set_aside,
+        stayed: first.stayed || named.stayed,
+    })
 }
 
 /// The identifier a component's found declaration is named by, if one.
