@@ -16807,3 +16807,278 @@ fn rq_t1_raised_keep_two_tus_disagree_refuses() {
     assert_t1_refused("rq_t1_raised_two_tus", &done, "pasted");
     assert_eq!(engine_text(&done, "names.def"), RAISED_DEF);
 }
+
+// ===================================================================================
+// WP-373 (macro-sites design §6 B1): names written in a macro's replacement list
+// (tier 2), `spec/migrate.md` §11.8, `spec/landed/migrate/WP-373.md`. Each case is
+// judged by clang 19 and, in the verify target, by `slip verify` when the engine
+// writes an image.
+
+/// The engine's image edits `rel`'s replacement list to `want` (a whole line).
+fn assert_t2_line(done: &Done, rel: &str, want: &str) {
+    let text = engine_text(done, rel);
+    assert!(text.lines().any(|l| l == want), "want `{want}`\n{}", t1_images(done));
+}
+
+/// The `xxhashTest` shape (proof `b1`): a macro local to a function, its body an
+/// `EXPECT_EQ` over gtest's real chain, expanded 40 times. One `replace` in the
+/// `#define`, rooted, voted by its 40 landings; the body's tokens are also
+/// stringized by `GTEST_PRED_FORMAT2_` beside their delivered rows, so the claim
+/// notes the stringizing macro and G-str proves the strings.
+#[test]
+fn rq_t2_local_macro_40_expansions() {
+    let calls: String = (0..40).map(|i| format!("  F({i}, {}ull);\n", i * 3)).collect();
+    let src = format!(
+        "#include \"gtest_llvm19.h\"\n{GTEST_COMPARE}namespace legacy {{ inline unsigned long long h3(int n) {{ return n * 3ull; }} }}\nvoid check() {{\n#define F(len, expected) EXPECT_EQ(expected, legacy::h3(len))\n{calls}#undef F\n}}\n"
+    );
+    let files = [("gtest_llvm19.h", GTEST_LLVM19), ("m.cpp", src.as_str())];
+    let done = converge("rq_t2_local_40", &files, &one("m.cpp"), "");
+    assert_t1_verified_by_overlay("rq_t2_local_40", &done, "check()");
+    assert_t2_line(&done, "m.cpp", "#define F(len, expected) EXPECT_EQ(expected, ::acme::h3(len))");
+    // The fixture's gtest header is owned: the names its own replacement lists
+    // write (`::testing::internal::EqHelper::Compare`, ...) are tier-2 sites
+    // too, kept. `F`'s is the one `replace`.
+    assert!(t1_count(&done, "m4.rq.t2.landings") >= 40);
+    assert_eq!(t1_count(&done, "m4.rq.t2.rung3"), 1);
+    assert_eq!(t1_count(&done, "m4.rq.t2.stringized"), 1);
+}
+
+/// A macro redefined after `#undef` is two definitions: two sites, each edited
+/// by its own landings.
+#[test]
+fn rq_t2_two_definitions_after_undef_two_sites() {
+    let src = "namespace legacy { inline int f() { return 1; } inline int g() { return 2; } }\n#define V legacy::f()\ninline int a() { return V; }\n#undef V\n#define V legacy::g()\ninline int b() { return V; }\nint main() { return a() + b() - 3; }\n";
+    let done = converge("rq_t2_undef", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_verified("rq_t2_undef", &done, &["m.cpp"]);
+    assert_t2_line(&done, "m.cpp", "#define V ::acme::f()");
+    assert_t2_line(&done, "m.cpp", "#define V ::acme::g()");
+    assert_eq!((t1_count(&done, "m4.rq.t2.landings"), t1_count(&done, "m4.rq.t2.sites")), (2, 2));
+}
+
+/// `push_macro` / `pop_macro` restore a definition: its expansions before and
+/// after are landings of one site.
+#[test]
+fn rq_t2_push_pop_one_site() {
+    let src = "namespace legacy { inline int f() { return 1; } }\n#define V legacy::f()\ninline int a() { return V; }\n#pragma push_macro(\"V\")\n#undef V\n#define V 0\ninline int b() { return V; }\n#pragma pop_macro(\"V\")\ninline int c() { return V; }\nint main() { return a() + b() + c() - 2; }\n";
+    let done = converge("rq_t2_push_pop", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_verified("rq_t2_push_pop", &done, &["m.cpp"]);
+    assert_t2_line(&done, "m.cpp", "#define V ::acme::f()");
+    assert_eq!((t1_count(&done, "m4.rq.t2.landings"), t1_count(&done, "m4.rq.t2.sites")), (2, 1));
+}
+
+/// Proof `b2`'s source: one body name expanded in two contexts, at file scope
+/// and in `other`, which has a namespace `acme` of its own. Relative,
+/// `acme::f()` names `other::acme::f` in the second; the site is always written
+/// rooted (`::acme::f()`), which is right in both.
+const B2: &str = "namespace legacy { inline int f() { return 1; } }\nnamespace other { namespace acme { inline int f() { return 5; } } }\n#define V legacy::f()\ninline int g1() { return V; }\nnamespace other { inline int g2() { return V; } }\nint main() { return g1() + other::g2() - 2; }\n";
+
+/// Proof `b2` on a source the engine migrates (`B2` itself declares `acme`,
+/// which `to_ambiguous` refuses): one body name expanded at file scope and in
+/// `other`, where `legacy` is an alias of `::legacy` that stays with
+/// `legacy::k`. The landings are written once, rooted: `::acme::x::f()`, one
+/// rung-3 `replace`. (`slip verify` reports the alias's target as changed, as
+/// at tier 0: `assert_alias_target_changed`.)
+#[test]
+fn rq_t2_two_contexts_rooted_agrees() {
+    let src = "namespace legacy { namespace x { inline int f() { return 1; } } inline int k() { return 0; } }\nnamespace other { namespace legacy = ::legacy; }\n#define V legacy::x::f()\ninline int g1() { return V; }\nnamespace other { inline int g2() { return V; } }\nint main() { return g1() + other::g2() + legacy::k() - 2; }\n";
+    let done = converge("rq_t2_two_contexts", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::k\n");
+    assert_alias_target_changed("rq_t2_two_contexts", &done);
+    assert_t2_line(&done, "m.cpp", "#define V ::acme::x::f()");
+    assert_eq!((t1_count(&done, "m4.rq.t2.landings"), t1_count(&done, "m4.rq.t2.rung3")), (2, 1));
+}
+
+/// The mutant of `rq_t2_two_contexts_rooted_agrees` that writes the body
+/// unrooted (`acme::f()`): clang accepts it and the second expansion binds
+/// `other::acme::f` (exit 4); `slip verify` rejects it.
+#[test]
+fn rq_t2_mutant_unrooted_verify_rejects() {
+    let root = test_root("rq_t2_mutant_unrooted");
+    let post = B2
+        .replace("namespace legacy { inline int f()", "namespace acme { inline int f()")
+        .replace("#define V legacy::f()", "#define V acme::f()");
+    let pair = ("unrooted", &[("m.cpp", B2)][..], &[("m.cpp", post.as_str())][..], &["m.cpp"][..]);
+    let (_, a, b) = link_pair_policy(&root, &pair, "");
+    assert_eq!((a, b), (Some(0), Some(4)), "the mutant changes the value");
+    if let Some(o) = pair_verify(&root, "unrooted", &["m.cpp"], "") {
+        assert!(
+            matches!(&o, verify_cli::Outcome::Rejected(r)
+                if r.lines.last().map(String::as_str) == Some("verdict not_verified")),
+            "{o:?}"
+        );
+    }
+}
+
+/// `mb2`: one body name whose two expansions bind two entities (the second
+/// through `other::legacy`, an alias of `::legacy::inner`). No single text is
+/// right: `refuse(uses_disagree)`, never the first landing's edit.
+#[test]
+fn rq_t2_two_expansions_two_entities_refuses() {
+    let src = "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\n#define V legacy::v\ninline int f1() { return V; }\nnamespace other { inline int f2() { return V; } }\nint main() { return f1() * 10 + other::f2() == 12 ? 0 : 1; }\n";
+    let done = converge("rq_t2_two_entities", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_refused("rq_t2_two_entities", &done, "uses_disagree");
+}
+
+/// `mb3`: an expansion that only stringizes the body (`XSTR(NAME)`) beside one
+/// that delivers it: the string has no row of this name in its expansion,
+/// `refuse(macro_body)`, cause `stringized_only`.
+#[test]
+fn rq_t2_stringized_only_refuses() {
+    let src = "#define STR(x) #x\n#define XSTR(x) STR(x)\nnamespace legacy { inline int f() { return 1; } }\n#define NAME legacy::f\ninline const char *name() { return XSTR(NAME); }\ninline int call() { return NAME(); }\nint main() { return call() - 1 + (name()[0] == 'l' ? 0 : 1); }\n";
+    let done = converge("rq_t2_str_only", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_refused("rq_t2_str_only", &done, "macro_body");
+    assert_eq!(t1_count(&done, "m4.rq.t2.stringized_only"), 1);
+}
+
+/// (P): a body name whose last token is a `##` operand in one expansion
+/// (`XCAT(NAME, x)` makes `legacy::fx`): `refuse(pasted)`, cause `pasted`.
+#[test]
+fn rq_t2_pasted_use_refuses() {
+    let src = "namespace legacy { inline int f() { return 1; } inline int fx() { return 2; } }\n#define NAME legacy::f\n#define CAT(a, b) a##b\n#define XCAT(a, b) CAT(a, b)\ninline int call() { return NAME(); }\ninline int pasted() { return XCAT(NAME, x)(); }\nint main() { return call() + pasted() - 3; }\n";
+    let done = converge("rq_t2_pasted", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_refused("rq_t2_pasted", &done, "pasted");
+    assert_eq!(t1_count(&done, "m4.rq.t2.pasted"), 1);
+}
+
+/// (P): a body name consumed by `#if` in one expansion (the argument of
+/// `__has_cpp_attribute`, which is macro-expanded and takes a scoped name):
+/// `refuse(macro_body)`, cause `directive_use`; the `main` landing alone would
+/// be written `::acme::f`. (An unqualified body name, the only kind `#if`
+/// otherwise reads, between a stayer and a mover is held by the plan.)
+#[test]
+fn rq_t2_used_in_if_refuses() {
+    let src = "#define F legacy::f\nnamespace legacy { inline int f() { return 1; } }\n#if __has_cpp_attribute(F)\n#error unreachable\n#endif\nint main() { return F() - 1; }\n";
+    let done = converge("rq_t2_if", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_refused("rq_t2_if", &done, "macro_body");
+    assert_eq!(t1_count(&done, "m4.rq.t2.directive_use"), 1);
+}
+
+/// (C), WA-K2's class head: one expansion of the body name declares a class
+/// (`struct NAME` in `other`), which no row of this name records; another,
+/// in the staying `legacy::s`, would be respelled. `refuse(macro_body)`,
+/// cause `use_unrecorded`.
+#[test]
+fn rq_t2_declaring_use_refuses() {
+    let src = "#define NAME T\nnamespace legacy { struct T { int v = 1; }; inline int s() { NAME t; return t.v; } }\nnamespace other { struct NAME { int v = 2; }; }\nint main() { return legacy::s() + other::T{}.v - 3; }\n";
+    let done = converge("rq_t2_declaring", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::s\n");
+    assert_t1_refused("rq_t2_declaring", &done, "macro_body");
+    assert_eq!(t1_count(&done, "m4.rq.t2.use_unrecorded"), 1);
+}
+
+/// (P), invoked on rescan: `FN`'s `G` is the name of the function-like macro
+/// `G` when `CALL` puts `(` after it, and a function's name in `(FN)(1)`.
+/// `refuse(macro_body)`, cause `invoked`.
+#[test]
+fn rq_t2_invoked_on_rescan_refuses() {
+    let src = "namespace legacy { inline int G_impl(int x) { return x; } inline int G(int x) { return x + 1; } }\n#define G(n) G_impl(n)\n#define FN legacy::G\n#define CALL(f) f(1)\ninline int a() { return (FN)(1); }\ninline int b() { return CALL(FN); }\nint main() { return a() + b() - 3; }\n";
+    let done = converge("rq_t2_invoked", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_refused("rq_t2_invoked", &done, "macro_body");
+    assert_eq!(t1_count(&done, "m4.rq.t2.invoked"), 1);
+}
+
+/// §5.4 across observers: a header's body name means `legacy::f` in `a.cpp`
+/// (respelled) and `other::f` in `b.cpp` (a block-scope alias; kept). Reduce
+/// makes the site `contested` and pins the `replace`'s subject; the site is
+/// counted by `m4.rq.t2.contested`.
+#[test]
+fn rq_t2_two_tus_disagree_contested_pins() {
+    let files = [
+        (
+            "d.h",
+            "#pragma once\nnamespace legacy { inline int f() { return 1; } }\nnamespace other { inline int f() { return 7; } }\n#define CALL legacy::f()\n",
+        ),
+        ("a.cpp", "#include \"d.h\"\nint a() { return CALL; }\n"),
+        (
+            "b.cpp",
+            "#include \"d.h\"\nint main() { namespace legacy = ::other; return CALL - 7; }\n",
+        ),
+    ];
+    let obs = [("a.cpp", &[][..]), ("b.cpp", &[][..])];
+    let done = converge("rq_t2_contested", &files, &obs, "");
+    assert_t1_refused("rq_t2_contested", &done, "contested");
+    let e = engine(&done);
+    let pinned: Vec<&String> = e
+        .refusals
+        .iter()
+        .zip(&e.refusal_subjects)
+        .filter(|(r, _)| r.starts_with("contested d.h"))
+        .map(|(_, s)| s)
+        .collect();
+    assert!(
+        pinned.iter().any(|s| s.as_str() == "legacy::f()"),
+        "{:?} {:?}",
+        e.refusals,
+        e.refusal_subjects
+    );
+    assert_eq!(t1_count(&done, "m4.rq.t2.contested"), 1);
+}
+
+/// A definition no observer expands has no landing: no claim, its bytes stay
+/// (uncovered), and the image is verified.
+#[test]
+fn rq_t2_never_expanded_is_uncovered() {
+    let src = "namespace legacy { inline int f() { return 1; } }\n#define UNUSED legacy::f()\nint main() { return legacy::f() - 1; }\n";
+    let done = converge("rq_t2_unexpanded", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_verified("rq_t2_unexpanded", &done, &["m.cpp"]);
+    assert_t2_line(&done, "m.cpp", "#define UNUSED legacy::f()");
+    assert_eq!(t1_count(&done, "m4.rq.t2.sites"), 0);
+}
+
+/// An owned macro expanded in a read-only header and in an owned file: both
+/// expansions are landings and vote. The read-only one cannot be pinned; its
+/// use holds `legacy::f` in place (a dependency), so it votes `keep`, the
+/// owned landing keeps too, and the body is not edited while `g` moves.
+#[test]
+fn rq_t2_expanded_in_read_only_file_votes() {
+    let files = [
+        (
+            "own.h",
+            "#pragma once\nnamespace legacy { inline int f() { return 1; } }\n#define CALLF legacy::f()\n",
+        ),
+        (
+            "dep/use.h",
+            "#pragma once\n#include \"../own.h\"\ninline int dep_use() { return CALLF; }\n",
+        ),
+        (
+            "m.cpp",
+            "#include \"dep/use.h\"\nnamespace legacy { inline int g() { return 0; } }\nint main() { return dep_use() + CALLF + legacy::g() - 2; }\n",
+        ),
+    ];
+    let done = converge("rq_t2_ro_votes", &files, &one("m.cpp"), "");
+    assert_t1_verified("rq_t2_ro_votes", &done, &["m.cpp"]);
+    assert_t2_line(&done, "own.h", "#define CALLF legacy::f()");
+    assert!(engine_text(&done, "m.cpp").contains("acme::g()"), "{}", t1_images(&done));
+    assert_eq!((t1_count(&done, "m4.rq.t2.landings"), t1_count(&done, "m4.rq.t2.sites")), (2, 1));
+}
+
+/// `#ifdef A` picks the body: each definition is its own site, and only the
+/// expanded one votes in each observer (`a.cpp` with `-DA`, `b.cpp` without).
+#[test]
+fn rq_t2_conditional_definitions_per_tu() {
+    let files = [
+        (
+            "h.h",
+            "#pragma once\nnamespace legacy { inline int f() { return 1; } inline int g() { return 2; } }\n#ifdef A\n#define V legacy::f()\n#else\n#define V legacy::g()\n#endif\nstatic int use() { return V; }\n",
+        ),
+        ("a.cpp", "#include \"h.h\"\nint a() { return use(); }\n"),
+        ("b.cpp", "#include \"h.h\"\nint main() { return use() - 2; }\n"),
+    ];
+    let obs = [("a.cpp", &["-DA"][..]), ("b.cpp", &[][..])];
+    let done = converge("rq_t2_conditional", &files, &obs, "");
+    assert_t1_verified("rq_t2_conditional", &done, &["a.cpp", "b.cpp"]);
+    assert_t2_line(&done, "h.h", "#define V ::acme::f()");
+    assert_t2_line(&done, "h.h", "#define V ::acme::g()");
+    assert_eq!(t1_count(&done, "m4.rq.t2.sites"), 2);
+}
+
+/// A body token that is a parameter is no name of the body: `legacy::T` with
+/// `T` an argument is written in two places (Kiln's `Mixed`), `crossing`, and
+/// no tier-2 site. (When the name is the whole expansion, `MK(Y) y;`, Kiln
+/// writes it as the invocation's bytes, and the first component refuses it,
+/// `macro_body`: `rq_t1_mixed_body_and_arg_name_stays_crossing`.)
+#[test]
+fn rq_t2_body_token_is_parameter_crossing() {
+    let src = "#define MK(T) legacy::T{}\nnamespace legacy { struct Y { int v = 0; }; }\nint main() { auto y = MK(Y); return y.v; }\n";
+    let done = converge("rq_t2_param", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_refused("rq_t2_param", &done, "crossing");
+    assert_eq!(t1_count(&done, "m4.rq.t2.sites"), 0);
+}

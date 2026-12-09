@@ -15,7 +15,8 @@
 //! - **The respellable allow-list (row 112).** A name is respelled only when its
 //!   anchor ends the claim site and is one plain tier-0 identifier of an owned
 //!   file (tier 1 when the site is argument text, every component then at tier
-//!   1: `Row::landing`), or a plain tier-0 operator declarator-id with a
+//!   1: `Row::landing`; tier 2 when it is replacement-list text, every
+//!   component then a tier-2 token of an owned file: `Row::body`), or a plain tier-0 operator declarator-id with a
 //!   selected namespace route (WP-306). An unqualified identifier also starts its site. Every written
 //!   component before the anchor names
 //!   a namespace; and no component of the view is unnamed, or inline without
@@ -175,9 +176,11 @@ pub(super) struct Ask<'a> {
     pub(super) terminal: WrittenRefId,
     /// Its claim site (the whole written name, R12).
     pub(super) site: Site,
-    /// The site is tier-1 argument text (`Row::landing`): every component is
-    /// located at tier 1, not tier 0.
-    pub(super) argument: bool,
+    /// The site's tier: plain file text (`Tier::File`), argument text
+    /// (`Tier::MacroArgument`, `Row::landing`: every component located at
+    /// tier 1) or replacement-list text (`Tier::MacroBody`, `Row::body`:
+    /// every component a tier-2 token, `Sites::body_token`).
+    pub(super) tier: Tier,
     /// The namespace declarations each component before the anchor found
     /// (`Classifier::found`), leader first.
     pub(super) qualifiers: Vec<Vec<DeclId>>,
@@ -473,12 +476,23 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Result<AnchorPiece, Reaso
     if let Some(sym) = name.as_ident() {
         let text = ast.symbols().as_str(sym).as_bytes().to_vec();
         let (file, lo, hi) = ask.site;
-        let (f, l, h) = match ask.sites.name_token(r.range, &text) {
-            Located::At { file, lo, hi, tier: tiers::T0, macro_site: None } if !ask.argument => {
-                (file, lo, hi)
+        let (f, l, h) = if ask.tier == Tier::MacroBody {
+            let (f, l, h) = ask.sites.body_token(r.range, &text).ok_or(Reason::SpellRejected)?;
+            (f, u64::from(l), u64::from(h))
+        } else {
+            match ask.sites.name_token(r.range, &text) {
+                Located::At { file, lo, hi, tier: tiers::T0, macro_site: None }
+                    if ask.tier == Tier::File =>
+                {
+                    (file, lo, hi)
+                }
+                Located::At { file, lo, hi, tier: tiers::T1, .. }
+                    if ask.tier == Tier::MacroArgument =>
+                {
+                    (file, lo, hi)
+                }
+                _ => return Err(Reason::SpellRejected),
             }
-            Located::At { file, lo, hi, tier: tiers::T1, .. } if ask.argument => (file, lo, hi),
-            _ => return Err(Reason::SpellRejected),
         };
         let l = u32::try_from(l).map_err(|_| Reason::SpellRejected)?;
         if f != file || h != u64::from(hi) || l < lo {
@@ -558,7 +572,7 @@ fn only_tokens(
 ) -> Result<(), Reason> {
     let ast = ask.unit.ast();
     let (file, lo, hi) = ask.site;
-    let tier = if ask.argument { Tier::MacroArgument } else { Tier::File };
+    let tier = ask.tier;
     let mut at = lo;
     for (i, &c) in qualifiers.iter().enumerate() {
         let r = token_range_or_why(ask.unit, ast.written_refs.get(c).range)

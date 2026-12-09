@@ -6,6 +6,7 @@
 //! counters `m4.rq.*` ([`survey`]). [`ContestTally`] counts, across observers, the
 //! sites in shared headers where observers' P0 proposals differ.
 
+mod bodies;
 pub mod claims;
 mod landings;
 pub mod propose;

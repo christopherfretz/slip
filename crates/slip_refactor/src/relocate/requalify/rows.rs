@@ -47,6 +47,7 @@ use slip_kiln::kiln::ast::written_refs::{
     RefLookup, RefRole, RefUdirPath, Route, RouteKind, RouteState, WrittenRef, WrittenRefId,
     WrittenRefs,
 };
+use slip_kiln::kiln::pp::DefIx;
 use slip_kiln::kiln::source::{FileId, Span};
 use slip_kiln::ranges::{self, Tier};
 use slip_kiln::sites::{Located, Sites};
@@ -59,6 +60,15 @@ use super::world::{Side, World};
 
 /// A written name's file and byte range.
 pub type Site = (FileId, u32, u32);
+
+/// Kiln's body site of a name written in a replacement list (tier 2,
+/// `PpRecord::written_range`'s `Place::Body`; design macro-sites §1.4): the
+/// definition and its first and last body token the name's bytes cover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BodyKey {
+    pub def: DefIx,
+    pub toks: (u32, u32),
+}
 
 /// Bound on every walk up a context or qualifier chain.
 const MAX_CHAIN: usize = 1024;
@@ -195,9 +205,14 @@ pub struct Row {
     /// argument text of one macro invocation in an owned file, every component
     /// located there ([`Classifier::argument_site`]). Each such name is one
     /// landing of that site in this observer (`spec/migrate.md` §11.8,
-    /// `spec/landed/migrate/WP-366.md`, design macro-sites §1.3); `None` for a
-    /// name written at tier 0 or class X.
+    /// `spec/landed/migrate/WP-366.md`, design macro-sites §1.3); or its
+    /// tier-2 site when the whole written name is consecutive tokens of one
+    /// macro's replacement list in an owned file ([`Self::body`],
+    /// [`Classifier::body_site`]; design macro-sites §1.4). `None` for a name
+    /// written at tier 0 or class X.
     pub landing: Option<Site>,
+    /// With [`Self::landing`] at tier 2: Kiln's body site of the name.
+    pub body: Option<BodyKey>,
     /// On the row that carries its name's outcome: the sides of every `need` of
     /// its walk, `Out` included (design 253r §3, `contested_split`; WP-253 FR1
     /// ruling 2), sorted, each once; empty on every other row.
@@ -800,12 +815,20 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let named = self.name_outcome(chain, cx)?;
         let Named { classes, last, outcome, demanded, site, class, hold_gap, through, route_decls } =
             named;
-        // A name written wholly in one macro argument: its row is a landing of
-        // that tier-1 site (§11.8), whatever its class but X.
-        let landing = if class == RowClass::X {
-            None
+        // A name written wholly in one macro argument, or in one macro's
+        // replacement list: its row is a landing of that tier-1 or tier-2
+        // site (§11.8), whatever its class but X.
+        let (landing, body) = if class == RowClass::X {
+            (None, None)
         } else {
-            self.argument_site(chain[last], wr.get(chain[last]), cx.file_cache)
+            let (id, r) = (chain[last], wr.get(chain[last]));
+            match self.argument_site(id, r, cx.file_cache) {
+                Some(site) => (Some(site), None),
+                None => match self.body_site(id, r, cx.file_cache) {
+                    Some((site, key)) => (Some(site), Some(key)),
+                    None => (None, None),
+                },
+            }
         };
         let proposal = outcome.proposal;
         let terminal = chain[chain.len() - 1];
@@ -826,6 +849,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     at,
                     site: None,
                     landing: None,
+                    body: None,
                     demanded: Vec::new(),
                     unseen: None,
                     through: Vec::new(),
@@ -844,6 +868,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                         at,
                         site,
                         landing,
+                        body,
                         demanded: demanded.clone(),
                         unseen: outcome.unseen,
                         through: through.clone(),
@@ -1768,8 +1793,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
     }
 
     /// The row's whole written name (its qualifier included) as plain tier-0
-    /// text of an owned file with an exact range, or as tier-1 argument text of
-    /// one ([`Self::argument_site`]), or `None` (§11.3 X).
+    /// text of an owned file with an exact range, as tier-1 argument text of
+    /// one ([`Self::argument_site`]), or as tier-2 replacement-list text of one
+    /// ([`Self::body_site`]), or `None` (§11.3 X).
     pub(in crate::relocate) fn editable(
         &self,
         id: WrittenRefId,
@@ -1777,7 +1803,70 @@ impl<'u, 'c> Classifier<'u, 'c> {
         file_cache: &mut FileCache<'_>,
     ) -> Option<Site> {
         let whole = Span::new(self.ast.written_refs.qualified_lo(id), r.range.hi);
-        self.editable_span(whole, r, file_cache).or_else(|| self.argument_site(id, r, file_cache))
+        self.editable_span(whole, r, file_cache)
+            .or_else(|| self.argument_site(id, r, file_cache))
+            .or_else(|| self.body_site(id, r, file_cache).map(|(site, _)| site))
+    }
+
+    /// Tier 2 (`spec/migrate.md` §11.3, §11.8; `spec/edits.md` §2.2; design
+    /// macro-sites §1.4): the row's whole written name (its qualifier
+    /// included) when it is consecutive tokens of one macro's replacement
+    /// list in an owned file, and Kiln's body site of it. Every fact is
+    /// Kiln's: the whole name's range is `PpRecord::written_range`'s
+    /// `Place::Body` ([`ranges::body_range`]: both ends in one replacement
+    /// list, the definition and the body tokens covered; Slip infers no
+    /// contiguity), the row's range exact; and each component from the leader
+    /// through the row is one token of that range at tier 2, its bytes its
+    /// spelling in a clean owned file (`Sites::body_token`). A component that
+    /// is a parameter (argument text), made by `#` or `##`, or written in
+    /// another definition gives no `Place::Body` for the whole name (`Mixed`,
+    /// `Made`): the name is class X.
+    pub(in crate::relocate) fn body_site(
+        &self,
+        id: WrittenRefId,
+        r: &WrittenRef,
+        file_cache: &mut FileCache<'_>,
+    ) -> Option<(Site, BodyKey)> {
+        let wr = &self.ast.written_refs;
+        let whole = Span::new(wr.qualified_lo(id), r.range.hi);
+        if r.flags & REF_INEXACT != 0 || !whole.lo.is_macro() || !whole.hi.is_macro() {
+            return None;
+        }
+        let b = ranges::body_range(self.unit, whole)?;
+        let fr = b.range;
+        if file_cache.class(fr.file) != FileClass::Owned {
+            return None;
+        }
+        let sites = Sites::new(self.unit, file_cache.ownership);
+        let mut cur = id;
+        for _ in 0..MAX_CHAIN {
+            let c = wr.get(cur);
+            if c.flags & REF_INEXACT != 0 {
+                return None;
+            }
+            let t = ranges::token_range_or_why(self.unit, c.range).ok()?;
+            if t.file != fr.file || t.tier != Tier::MacroBody || t.lo < fr.lo || t.hi > fr.hi {
+                return None;
+            }
+            let ident = c
+                .found
+                .or(c.entity)
+                .or_else(|| found_decls(wr, cur, c).and_then(|set| set.first().copied()))
+                .and_then(|d| self.ast.decls.get(d).name().as_ident());
+            if let Some(sym) = ident {
+                let text = self.ast.symbols().as_str(sym).as_bytes();
+                if sites.body_token(c.range, text) != Some((t.file, t.lo, t.hi)) {
+                    return None;
+                }
+            }
+            match c.qualifier.link() {
+                QualLink::Entry(q) => cur = q,
+                QualLink::None | QualLink::Global | QualLink::Specifier => {
+                    return Some(((fr.file, fr.lo, fr.hi), BodyKey { def: b.def, toks: b.toks }));
+                }
+            }
+        }
+        None
     }
 
     /// Tier 1 (`spec/migrate.md` §11.3; `spec/edits.md` §2.2; design

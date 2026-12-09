@@ -1155,11 +1155,11 @@ fn rq_row_class_read_only_or_uneditable() {
         &[
             (
                 "dep/dep.h",
-                "namespace legacy {\ninline int d() { return 1; }\ninline int e() { return d(); }\n}\n",
+                "namespace legacy {\ninline int d() { return 1; }\ninline int e() { return d(); }\n}\n#define DCALL legacy::d()\n",
             ),
             (
                 "a.cpp",
-                "#include \"dep/dep.h\"\n#define CALL legacy::d()\nint g() { return CALL; }\nint h() { return legacy::d(); }\n",
+                "#include \"dep/dep.h\"\n#define CALL legacy::d()\nint g() { return CALL; }\nint h() { return legacy::d(); }\nint k() { return DCALL; }\n",
             ),
         ],
         Some("dep"),
@@ -1168,8 +1168,18 @@ fn rq_row_class_read_only_or_uneditable() {
     let d = dump(&s);
     let ro = s.rows.iter().find(|r| r.file == "dep.h" && r.line == 3).expect(&d);
     assert_eq!(ro.class, RowClass::X, "a row in a read-only file\n{d}");
+    // A read-only macro's replacement list (`DCALL`): X.
+    let ro_mac: Vec<&RowView> =
+        s.rows.iter().filter(|r| r.line == 5 && r.file == "a.cpp").collect();
+    assert!(
+        !ro_mac.is_empty() && ro_mac.iter().all(|r| r.class == RowClass::X),
+        "a read-only macro's row\n{d}"
+    );
+    // An owned macro's replacement list (`CALL`) is tier-2 text (WP-373): N,
+    // the anchor with a site.
     let mac: Vec<&RowView> = s.rows.iter().filter(|r| r.line == 3 && r.file == "a.cpp").collect();
-    assert!(!mac.is_empty() && mac.iter().all(|r| r.class == RowClass::X), "a macro's row\n{d}");
+    assert!(!mac.is_empty() && mac.iter().all(|r| r.class == RowClass::N), "a macro's row\n{d}");
+    assert!(mac.iter().any(|r| r.role == "expr" && r.site), "{d}");
     assert_eq!(s.row(4, "legacy::d").class, RowClass::N, "plain owned text\n{d}");
 }
 
@@ -2219,8 +2229,9 @@ fn rq_p0_split_two_sides() {
 }
 
 /// FR3 F1 (N1): class X reads the whole written name. A qualifier spelled by a
-/// macro (`LG::f()`) makes the name's row X although `f` is file text, and the
-/// qualifier's row X too.
+/// macro (`LG::f()`) makes the name's row X although `f` is file text. The
+/// qualifier's own row is `LG`'s replacement list alone, tier-2 text (WP-373):
+/// N, with no site of its own (it is no anchor).
 #[test]
 fn rq_row_class_x_macro_qualifier() {
     let s = case(
@@ -2236,8 +2247,9 @@ fn rq_row_class_x_macro_qualifier() {
     let on3: Vec<&RowView> = s.rows.iter().filter(|r| r.line == 3 && r.role != "redecl").collect();
     assert!(on3.iter().any(|r| r.role == "expr"), "{d}");
     assert!(on3.iter().any(|r| r.role == "nns"), "{d}");
+    assert!(on3.iter().filter(|r| r.role == "expr").all(|r| r.class == RowClass::X), "{d}");
     assert!(
-        on3.iter().filter(|r| r.role == "expr" || r.role == "nns").all(|r| r.class == RowClass::X),
+        on3.iter().filter(|r| r.role == "nns").all(|r| r.class == RowClass::N && !r.site),
         "{d}"
     );
     assert!(s.sites.is_empty(), "{d}\n{}", site_dump(&s));
@@ -3158,17 +3170,15 @@ fn rq_contest_c_linkage_is_contested_side() {
     assert_eq!(t.contested(), 0, "{t:?}\n{d}");
 }
 
-/// `m4.rq.x.body_sites` and `m4.rq.x.body_pins` (design 195-Ka §4): an owned
-/// macro whose replacement list spells a whole name with P0 `Spell` is one body
-/// site however many observers expand it. Its pins are the movers among the
-/// found declarations' units, and the holder's unit only when the name is not
-/// rooted: `::legacy::f()` in the mover `h` pins `f` only, not `h`; `a::g()`
-/// (not rooted: `legacy::a` is below the root) in the stayer `k` pins `g`, and
-/// not `k`, which is no mover. A body whose name keeps (`f()` in the mover `h`)
-/// is no site, nor is a name spelled in a macro argument (`ID(::legacy::f())`:
-/// tier 1, classed by its role since WP-366, `spec/migrate.md` §11.8,
-/// `spec/landed/migrate/WP-366.md`). (An unqualified body name between a stayer
-/// and a mover is held by the plan, WP-234, so it keeps.)
+/// `m4.rq.x.body_sites` and `m4.rq.x.body_pins` (design 195-Ka §4) count the
+/// class X names whose every component is a token of an owned replacement
+/// list. Since WP-373 such a name is tier-2 text (`spec/migrate.md` §11.8): an
+/// owned macro whose replacement list spells a whole name is class N with a
+/// landing of one site, however many observers expand it, and no body site.
+/// `::legacy::f()` in the mover `h` and in `b.cpp` is one site; `a::g()` in the
+/// stayer `k` another (written rooted, `::acme::a::g()`); `f()` (keep) in the
+/// mover `h` a third, which keeps; a name spelled in a macro argument
+/// (`ID(::legacy::f())`) is tier 1 (`spec/landed/migrate/WP-366.md`).
 #[test]
 fn rq_x_body_site_counters() {
     let files = [
@@ -3187,20 +3197,25 @@ fn rq_x_body_site_counters() {
     for s in &seen {
         assert!(s.h_violations.is_empty(), "{:?}\n{d}", s.h_violations);
         for r in s.rows.iter().filter(|r| r.text == "<macro>") {
-            // Line 4 of `a.cpp` is `ID(::legacy::f())`: argument text, class N.
-            let argument = r.file == "a.cpp" && r.line == 4;
-            let class = if argument { RowClass::N } else { RowClass::X };
-            assert_eq!(r.class, class, "{d}");
-            assert_eq!(r.site, argument && r.role == "expr", "{d}");
+            assert_eq!(r.class, RowClass::N, "{d}");
+            assert_eq!(r.site, r.role == "expr", "{d}");
         }
+        assert!(s.body_sites.is_empty(), "{:?}\n{d}", s.body_sites);
     }
-    assert_eq!(seen[0].body_sites.len(), 2, "{:?}\n{d}", seen[0].body_sites);
-    assert_eq!(seen[1].body_sites.len(), 1, "{:?}\n{d}", seen[1].body_sites);
     let t = tally(&seen);
-    assert_eq!((t.body_sites(), t.body_pins()), (2, 2), "{t:?}\n{d}");
-    let pins: Vec<usize> = seen[0].body_sites.iter().map(|b| b.pins.len()).collect();
-    assert_eq!(pins, [1, 1], "{:?}\n{d}", seen[0].body_sites);
-    assert_ne!(seen[0].body_sites[0].pins, seen[0].body_sites[1].pins, "{d}");
+    assert_eq!((t.body_sites(), t.body_pins()), (0, 0), "{t:?}\n{d}");
+    let c = seen[0].claim("own.h", "a::g");
+    assert_eq!(
+        (c.stance, c.image.as_str(), c.tiers),
+        (Stance::Replace, "::acme::a::g", 4),
+        "{c:?}\n{d}"
+    );
+    let c = seen[1].claim("own.h", "::legacy::f");
+    assert_eq!(
+        (c.stance, c.image.as_str(), c.tiers),
+        (Stance::Replace, "::acme::f", 4),
+        "{c:?}\n{d}"
+    );
 }
 
 /// RQ-2, RQ-14: a written name is one chain; a row qualifying two rows is a fork,
@@ -5455,20 +5470,39 @@ fn rq_shadow_rerooted_declarator_keeps() {
     assert_eq!(s.counters["m4.rq.unseen.shadow_dead"], 0, "{d}");
 }
 
-/// 253r3 §4: `s3` with `using legacy::a::T;` written by a macro. The declarator
-/// needs an edit it cannot have (no claim site), so `T` through its shadow is
-/// `unseen (shadow_dead)`; `f`, whose declarator is not the macro's, keeps.
+/// 253r3 §4: `s3` with `using legacy::a::T;` written by a read-only header's
+/// macro. The declarator needs an edit it cannot have (no claim site), so `T`
+/// through its shadow is `unseen (shadow_dead)`; `f`, whose declarator is not
+/// the macro's, keeps. (An owned macro's replacement list is tier-2 text since
+/// WP-373: `rq_shadow_macro_declarator_has_a_tier2_site`.)
 #[test]
 fn rq_shadow_uneditable_declarator_is_unseen() {
-    let a = format!(
-        "#define USING_T using legacy::a::T;\n{}",
-        S3.replace("using legacy::a::T;", "USING_T")
-    );
-    let s = one("rq-s3m", &[("a.cpp", &a)], None, "");
+    let dep = "#pragma once\n#define USING_T using legacy::a::T;\n";
+    let a = format!("#include \"dep/u.h\"\n{}", S3.replace("using legacy::a::T;", "USING_T"));
+    let s = one("rq-s3m", &[("dep/u.h", dep), ("a.cpp", &a)], Some("dep"), "");
     let d = dump(&s);
     assert_eq!(got(&s, 3, "T"), "unseen (shadow_dead)", "{d}");
     assert_eq!(got(&s, 3, "f"), "keep", "{d}");
     assert_eq!(s.counters["m4.rq.unseen.shadow_dead"], 1, "{d}");
+}
+
+/// WP-373: `s3` with `using legacy::a::T;` written by an owned macro. The
+/// declarator is tier-2 text with a site, so `T` through its shadow is carried
+/// (`keep`), as in `rq_shadow_rerooted_declarator_keeps`; the declarator's own
+/// claim is the tier-2 site's.
+#[test]
+fn rq_shadow_macro_declarator_has_a_tier2_site() {
+    let a = format!(
+        "#define USING_T using legacy::a::T;\n{}",
+        S3.replace("using legacy::a::T;", "USING_T")
+    );
+    let s = one("rq-s3m-t2", &[("a.cpp", &a)], None, "");
+    let d = dump(&s);
+    assert_eq!(got(&s, 3, "T"), "keep", "{d}");
+    assert_eq!(got(&s, 3, "f"), "keep", "{d}");
+    assert_eq!(s.counters["m4.rq.unseen.shadow_dead"], 0, "{d}");
+    let c = s.claim("a.cpp", "legacy::a::T");
+    assert_eq!(c.tiers & 4, 4, "{c:?}\n{d}");
 }
 
 /// 253r3 §5 (proof `p2`): `legacy::f` declared by the read-only dependency and
@@ -5773,17 +5807,50 @@ fn refuses_at(s: &Seen, file: &str, text: &str) -> bool {
     s.claims().iter().any(|c| c.file == file && c.text == text && c.stance == Stance::Refuse)
 }
 
-/// 195-Ka §4 X arm, rooted (`mb1`): `::legacy::target` written by a macro body in a
-/// moving opening, `target` moving: P0 reroots; the body token is one text for every
-/// expansion, so the name is refused `macro_body` at the invocation, pinning only the
-/// found declaration's unit (never the holder, `use`).
+/// 195-Ka §4 X arm, rooted (`mb1`), now the fallback path of tier 2 (design
+/// macro-sites §6 B1): `::legacy::target` written by a read-only header's macro
+/// body in a moving opening, `target` moving: P0 reroots; the body's bytes cannot
+/// be edited, so the name is refused `macro_body` at the invocation, pinning only
+/// the found declaration's unit (never the holder, `use`). The owned twin is a
+/// tier-2 `replace` (`rq_t2_owned_rooted_body_is_replaced`).
 #[test]
-fn rq_x_macro_body_rooted_refuses_pins_found_only() {
-    let a = "#define CALL_T() ::legacy::target()\nnamespace legacy { inline int target() { return 1; } }\nnamespace legacy { inline int use() { return CALL_T(); } }\nint main() { return legacy::use() - 1; }\n";
-    let s = one("rq-x-rooted", &[("a.cpp", a)], None, "");
+fn rq_t2_macro_body_rooted_refusal_pins_found_only() {
+    let dep = "#pragma once\n#define CALL_T() ::legacy::target()\n";
+    let a = "#include \"dep/m.h\"\nnamespace legacy { inline int target() { return 1; } }\nnamespace legacy { inline int use() { return CALL_T(); } }\nint main() { return legacy::use() - 1; }\n";
+    let s = one("rq-x-rooted", &[("dep/m.h", dep), ("a.cpp", a)], Some("dep"), "");
     let d = dump(&s);
     let c = s.claim("a.cpp", "CALL_T");
     assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::MacroBody), "{c:?}\n{d}");
+    assert!(c.pins.iter().any(|p| p.contains("target")), "{c:?}");
+    assert!(!c.pins.iter().any(|p| p.contains("use")), "the holder is pinned: {c:?}");
+}
+
+/// The owned twin of `rq_t2_macro_body_rooted_refusal_pins_found_only`: the
+/// replacement list is tier-2 text, one rung-3 `replace` of it, tier bit 2.
+#[test]
+fn rq_t2_owned_rooted_body_is_replaced() {
+    let a = "#define CALL_T() ::legacy::target()\nnamespace legacy { inline int target() { return 1; } }\nnamespace legacy { inline int use() { return CALL_T(); } }\nint main() { return legacy::use() - 1; }\n";
+    let s = one("rq-t2-rooted", &[("a.cpp", a)], None, "");
+    let d = dump(&s);
+    let c = s.claim("a.cpp", "::legacy::target");
+    assert_eq!(
+        (c.stance, c.image.as_str(), c.tiers),
+        (Stance::Replace, "::acme::target", 4),
+        "{c:?}\n{d}"
+    );
+    assert!(!refuses_at(&s, "a.cpp", "CALL_T"), "{d}");
+}
+
+/// A tier-2 refusal of a name rooted as written (an expansion stringizes it
+/// alone: `stringized_only`) pins the found declaration's unit, never the
+/// holder's (195-Ka §4, `mb1`, read by every landing).
+#[test]
+fn rq_t2_rooted_body_refusal_pins_found_only() {
+    let a = "#define STR(x) #x\n#define XSTR(x) STR(x)\n#define T_NAME ::legacy::target\nnamespace legacy { inline int target() { return 1; } }\nnamespace legacy { inline int use() { return T_NAME() + (XSTR(T_NAME)[0] == ':' ? 0 : 1); } }\nint main() { return legacy::use() - 1; }\n";
+    let s = one("rq-t2-rooted-pins", &[("a.cpp", a)], None, "");
+    let d = dump(&s);
+    let c = s.claim("a.cpp", "::legacy::target");
+    assert_eq!((c.stance, c.reason, c.tiers), (Stance::Refuse, Reason::MacroBody, 4), "{c:?}\n{d}");
     assert!(c.pins.iter().any(|p| p.contains("target")), "{c:?}");
     assert!(!c.pins.iter().any(|p| p.contains("use")), "the holder is pinned: {c:?}");
 }
@@ -5822,11 +5889,24 @@ fn rq_x_macro_body_keeps_when_found_stays() {
 }
 
 /// 195-Ka §4: a macro invoked outside the root whose body names a mover
-/// (`legacy::target()` from `main`): refused `macro_body` at the invocation.
+/// (`legacy::target()` from `main`). Since WP-373 its replacement list is
+/// tier-2 text: the body is written rooted (`::acme::target`), tier bit 2; a
+/// read-only header's macro is still refused `macro_body` at the invocation.
 #[test]
 fn rq_x_macro_invoked_outside_root() {
     let a = "#define CALL_T() legacy::target()\nnamespace legacy { inline int target() { return 1; } }\nint main() { return CALL_T() - 1; }\n";
     let s = one("rq-x-out", &[("a.cpp", a)], None, "");
+    let c = s.claim("a.cpp", "legacy::target");
+    assert_eq!(
+        (c.stance, c.image.as_str(), c.tiers),
+        (Stance::Replace, "::acme::target", 4),
+        "{c:?}\n{}",
+        dump(&s)
+    );
+    let dep = "#pragma once\n#define CALL_T() legacy::target()\n";
+    let a =
+        format!("#include \"dep/m.h\"\n{}", a.replace("#define CALL_T() legacy::target()\n", ""));
+    let s = one("rq-x-out-ro", &[("dep/m.h", dep), ("a.cpp", &a)], Some("dep"), "");
     let c = s.claim("a.cpp", "CALL_T");
     assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::MacroBody), "{c:?}\n{}", dump(&s));
     assert!(c.pins.iter().any(|p| p.contains("target")), "{c:?}");

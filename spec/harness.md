@@ -1973,7 +1973,10 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   macro=true|false` per blocking refused site, in the edit set's order (an
   insertion site's `lo` and `hi` both its offset; `name` the subject's display
   name or empty), then a line `pin TAB <key> TAB sites=… TAB
-  classes=<a>,<b>` per pinned key, by key (WP-295).
+  classes=<a>,<b>` per pinned key, by key (WP-295), then a line `macro TAB
+  <name> TAB sites=<n> TAB pin_none=<n> TAB reasons=<a>,<b>` per macro whose
+  name a refused site's `macro` carries, by name: one line for a macro's many
+  sites (WP-373).
 - **Defaults and read-only corpus trees.** Relative paths given to `--owned`,
   `--readonly`, and `--rebuilt` resolve under `<corpus>` (`$SLIP_CORPUS_DIR`
   or `.corpus/<corpus>/`). For `llvm`, defaults match Design 195-Ka §6.2:

@@ -18,6 +18,16 @@
 //!   A class D landing refuses `crossing` (cause `declarative`). Every landing
 //!   the claim writes through passes these checks, a keep raised by rule 3
 //!   included ([`combine_landings`]).
+//! - **Tier 2** (§11.8, WP-373; design macro-sites §1.4): a D or N name written
+//!   wholly in one macro's replacement list is claimed there, at tier bit 2,
+//!   with the `#define`'s own name token as its `MacroSite`. Its rows in every
+//!   expansion are the landings of that site ([`Row::body`]); they combine by
+//!   rule 1 and then always at rung 3 (the rooted spelling), or refuse
+//!   `uses_disagree`. A `replace` is written only when Kiln's fates of every
+//!   token of the site show each landing is a row of this name, none pasted,
+//!   invoked, consumed by a directive or unrecorded, and each stringized one
+//!   beside a delivered row ([`super::bodies`]); else it refuses with the
+//!   cause. A class D landing refuses `macro_body` (cause `declarative`).
 //! - **X** (195-Ka §4): a name P0 would edit is refused `macro_body`, `rebuilt`
 //!   or `crossing` at the outermost invocation (`m4.rq.x_refused_p0`), or
 //!   `not_plain` when it is a whole expansion; a name in a read-only file is
@@ -47,8 +57,9 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
+use slip_kiln::kiln::pp::NoWritten;
 use slip_kiln::kiln::source::symbol::Symbol;
-use slip_kiln::kiln::source::{FileId, Span};
+use slip_kiln::kiln::source::{FileId, Loc, Span};
 use slip_kiln::ranges::{self, Tier};
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
 use slip_model::edits::{InsertClaim, InsertStance, MacroSite, Piece, Reason, TokenRange, tiers};
@@ -56,9 +67,10 @@ use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule};
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, FileRef};
 
+use super::bodies;
 use super::landings::{self, Combined, Fault, Want};
 use super::propose::{self, Decision, Judge};
-use super::rows::{Cause, Classifier, Proposal, Row, RowClass, RowsOut, Site};
+use super::rows::{BodyKey, Cause, Classifier, Proposal, Row, RowClass, RowsOut, Site};
 use super::spell::{self, Ask};
 use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, retained, udir};
@@ -75,8 +87,9 @@ struct At {
     macro_site: Option<MacroSite>,
 }
 
-/// One landing of a tier-1 site (§11.8; design macro-sites §1.3): a row whose
-/// whole written name is the site's argument bytes.
+/// One landing of a tier-1 or tier-2 site (§11.8; design macro-sites §1.3,
+/// §1.4): a row whose whole written name is the site's argument or
+/// replacement-list bytes.
 #[derive(Clone, Debug)]
 struct Landing {
     anchor: WrittenRefId,
@@ -84,7 +97,8 @@ struct Landing {
     /// Never edited (class L, O, A, or T with no edit), or its own stance.
     want: Want<Stance>,
     /// Its rooted spelling (rung 3 toward its own found view), when the site
-    /// has more than one landing and one could be written.
+    /// has more than one landing and one could be written, or (tier 2) when
+    /// some landing of the site edits.
     rooted: Option<Vec<Piece>>,
     /// §11.9 (1) of the landing: its holder and found declarations.
     pins: Pins,
@@ -94,6 +108,31 @@ struct Landing {
     /// for every class D or N landing, whether or not it edits on its own;
     /// [`combine_landings`] applies it to every landing the claim writes.
     guard: Option<Guard>,
+}
+
+/// A tier-2 site's body sites (one, or several definitions read from the same
+/// bytes) and the locations the parser received for its landings' components
+/// in this observer: what [`bodies::judge`]'s (C) reads.
+#[derive(Clone, Debug, Default)]
+struct BodySite {
+    keys: BTreeSet<BodyKey>,
+    received: HashSet<Loc>,
+}
+
+/// The locations of the components of the written name `anchor` heads, from
+/// the leader through the anchor: where the parser received each.
+fn components(ast: &Ast, anchor: WrittenRefId) -> Vec<Loc> {
+    let wr = &ast.written_refs;
+    let mut out = Vec::new();
+    let mut cur = anchor;
+    for _ in 0..MAX_NS_DEPTH {
+        out.push(wr.get(cur).range.lo);
+        match wr.get(cur).qualifier.link() {
+            QualLink::Entry(q) => cur = q,
+            QualLink::None | QualLink::Global | QualLink::Specifier => break,
+        }
+    }
+    out
 }
 
 /// A landing's refusal, should the site's claim write through it (§11.8;
@@ -148,7 +187,7 @@ struct Claim {
     /// The derivations it stands for (`spec/edits.md` §4.3): the landings of a
     /// tier-1 site (§11.8), else 1.
     votes: u64,
-    /// The claim's notes (`spec/edits.md` §4.2): a tier-1 site's
+    /// The claim's notes (`spec/edits.md` §4.2): a tier-1 or tier-2 site's
     /// `stringized <macro>` and `cause <cause>`.
     notes: BTreeSet<Vec<u8>>,
 }
@@ -292,19 +331,42 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         let mut landings_at: BTreeMap<Site, Vec<Landing>> = BTreeMap::new();
         let mut t1_counters: BTreeMap<String, u64> = BTreeMap::new();
         let mut landing_count: HashMap<Site, usize> = HashMap::new();
+        // Tier 2 (design macro-sites §1.4): each site's body sites and the
+        // locations the parser received for its landings' components (what
+        // the fates' (C) reads), and the sites some landing would edit.
+        let mut bodies_at: HashMap<Site, BodySite> = HashMap::new();
+        let mut body_edits: HashSet<Site> = HashSet::new();
         for row in &rows {
             if let Some(site) = row.landing
                 && !matches!(row.proposal, Proposal::Prefix | Proposal::Tail)
             {
                 *landing_count.entry(site).or_default() += 1;
+                if let Some(key) = row.body {
+                    let b = bodies_at.entry(site).or_default();
+                    b.keys.insert(key);
+                    b.received.extend(components(ast, row.id));
+                    if propose::proposes_edit(row.proposal) {
+                        body_edits.insert(site);
+                    }
+                }
             }
         }
+        // Whether a landing asks its rooted spelling: rule 3 at tier 1 (the
+        // site has more than one landing), always at tier 2 when the site has
+        // an edit.
+        let asks_rooted = |row: &Row, site: Site| {
+            if row.body.is_some() {
+                body_edits.contains(&site)
+            } else {
+                landing_count.get(&site).copied().unwrap_or(0) > 1
+            }
+        };
         // Rule 3 reads each landing's found view (π), asked before the rows'
         // spellings borrow the world.
         let mut found_views: HashMap<WrittenRefId, (Side, DeclId)> = HashMap::new();
         for row in &rows {
             if let Some(site) = row.landing
-                && landing_count.get(&site).copied().unwrap_or(0) > 1
+                && asks_rooted(row, site)
                 && let Some(v) = classifier.found_view(row.id, &mut world)
             {
                 found_views.insert(row.id, v);
@@ -316,14 +378,24 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             }
             let r = ast.written_refs.get(row.id);
             if row.landing.is_some() {
-                *t1_counters.entry("m4.rq.t1.landings".to_owned()).or_default() += 1;
+                let name =
+                    if row.body.is_some() { "m4.rq.t2.landings" } else { "m4.rq.t1.landings" };
+                *t1_counters.entry(name.to_owned()).or_default() += 1;
             }
             match row.class {
                 RowClass::D | RowClass::N => {
                     let Some(site) = row.site else { continue };
                     let (file, lo, hi) = site;
-                    let argument = row.landing == Some(site);
-                    let at = if argument {
+                    let body = row.body.filter(|_| row.landing == Some(site));
+                    let argument = row.landing == Some(site) && body.is_none();
+                    let tier = match (body, argument) {
+                        (Some(_), _) => Tier::MacroBody,
+                        (None, true) => Tier::MacroArgument,
+                        (None, false) => Tier::File,
+                    };
+                    let at = if let Some(key) = body {
+                        body_at(unit, site, key)
+                    } else if argument {
                         argument_at(unit, r.range.lo, site)
                     } else {
                         At {
@@ -359,6 +431,15 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 })
                             }
                         };
+                    } else if body.is_some() {
+                        // Tier 2: what each landing is, Kiln's fates say when
+                        // the site is written (`combine_landings`); a declarative
+                        // name in a replacement list needs Kiln's placement
+                        // certificates per landing (KM-3).
+                        guard = (row.class == RowClass::D)
+                            .then_some(Guard { reason: Reason::MacroBody, cause: "declarative" });
+                    }
+                    if argument || body.is_some() {
                         // A landing P0 would edit writes through itself: it is
                         // refused here, never spelled.
                         if let Some(g) = guard
@@ -431,7 +512,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 anchor: row.id,
                                 terminal: row.terminal,
                                 site,
-                                argument,
+                                tier,
                                 qualifiers,
                             };
                             match spell::spell(&ask, keys, rung, view_side, view) {
@@ -503,20 +584,21 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     {
                         notes.push((file, at.lo, at.hi, fallback_note(off)));
                     }
-                    if !argument {
+                    if !argument && body.is_none() {
                         claims.push(Claim::one(row.id, at, stance, false));
                         continue;
                     }
                     // Rule 3's rooted spelling, asked only when the site has
-                    // more than one landing.
-                    let rooted = if landing_count.get(&site).copied().unwrap_or(0) > 1
+                    // more than one landing (tier 1), or some landing edits
+                    // (tier 2, always rung 3).
+                    let rooted = if asks_rooted(row, site)
                         && !matches!(stance, Stance::Refuse { .. })
                     {
                         let target = match row.proposal {
                             Proposal::Spell { side, view } => Some((side, view)),
                             _ => found_views.get(&row.id).copied(),
                         };
-                        target.and_then(|(side, view)| {
+                        Some(target.ok_or(Reason::SpellRejected).and_then(|(side, view)| {
                             let ask = Ask {
                                 unit,
                                 rule,
@@ -528,16 +610,41 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 anchor: row.id,
                                 terminal: row.terminal,
                                 site,
-                                argument,
+                                tier,
                                 qualifiers: qualifier_sets(&classifier, ast, row.id),
                             };
                             match spell::spell(&ask, keys, spell::Rung::Full, side, view) {
-                                Ok(spell::Spelled::Replace(s)) => Some(one_obligation(s.pieces)),
-                                Ok(spell::Spelled::KeepCertified(_)) | Err(_) => None,
+                                Ok(spell::Spelled::Replace(s)) => Ok(one_obligation(s.pieces)),
+                                Ok(spell::Spelled::KeepCertified(_)) => Err(Reason::SpellRejected),
+                                Err(reason) => Err(reason),
                             }
-                        })
+                        }))
                     } else {
                         None
+                    };
+                    // A tier-2 landing whose rooted spelling cannot be written
+                    // refuses with the spelling's reason (it would be written
+                    // through); at tier 1 rule 4 reads it as no rooted spelling.
+                    // A tier-2 landing pins its holder only when the name is not
+                    // rooted as written (195-Ka §4, `mb1`): a refusal leaves the
+                    // body's bytes as they are.
+                    let written_rooted = body.is_some() && classifier.rooted(row.id, &mut ns_cache);
+                    let (stance, rooted) = match rooted {
+                        Some(Err(reason)) if body.is_some() => (
+                            Stance::Refuse {
+                                reason,
+                                pins: holder_and_found(
+                                    &classifier,
+                                    ast,
+                                    keys,
+                                    row.id,
+                                    written_rooted,
+                                ),
+                            },
+                            None,
+                        ),
+                        Some(r) => (stance, r.ok()),
+                        None => (stance, None),
                     };
                     let stance = match stance {
                         Stance::Replace { pieces, rung, unkeyed, pins } => {
@@ -545,7 +652,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         }
                         other => other,
                     };
-                    let pins = holder_and_found(&classifier, ast, keys, row.id, false);
+                    let pins = holder_and_found(&classifier, ast, keys, row.id, written_rooted);
                     landings_at.entry(site).or_default().push(Landing {
                         anchor: row.id,
                         at,
@@ -583,7 +690,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         };
                         landings_at.entry(site).or_default().push(Landing {
                             anchor: row.id,
-                            at: argument_at(unit, r.range.lo, site),
+                            at: landing_at(unit, r.range.lo, row, site),
                             want,
                             rooted: None,
                             pins,
@@ -614,7 +721,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     if let Some(site) = row.landing {
                         landings_at.entry(site).or_default().push(Landing {
                             anchor: row.id,
-                            at: argument_at(unit, r.range.lo, site),
+                            at: landing_at(unit, r.range.lo, row, site),
                             want: Want::Never,
                             rooted: None,
                             pins: holder_and_found(&classifier, ast, keys, row.id, false),
@@ -625,8 +732,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 }
             }
         }
-        for landings in landings_at.values() {
-            if let Some(c) = combine_landings(landings, &mut t1_counters) {
+        for (site, landings) in &landings_at {
+            if let Some(c) = combine_landings(unit, landings, bodies_at.get(site), &mut t1_counters)
+            {
                 claims.push(c);
             }
         }
@@ -763,7 +871,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         let finish = |builder: &mut MigrateClaimBuilder, counters: &mut BTreeMap<String, u64>| {
             builder.set_last_votes(votes);
             if claim_notes.iter().any(|n| n.starts_with(b"stringized ")) {
-                *counters.entry("m4.rq.t1.stringized".to_owned()).or_default() += 1;
+                let name = if tier & tiers::T2 != 0 {
+                    "m4.rq.t2.stringized"
+                } else {
+                    "m4.rq.t1.stringized"
+                };
+                *counters.entry(name.to_owned()).or_default() += 1;
             }
             for n in &claim_notes {
                 builder.note_last_claim(n.clone());
@@ -1470,20 +1583,29 @@ fn x_arm(
             }
         }
     }
+    // A name whose tokens Kiln writes in more than one place (`MK(T)` with
+    // body `legacy::T`): `crossing`, not the place of its first component
+    // (design macro-sites §1.4, §8; Kiln's `NoWritten::Mixed`).
+    let whole = Span::new(wr.qualified_lo(anchor), r.range.hi);
+    if reason == Some(Reason::MacroBody)
+        && unit
+            .pp_record()
+            .is_some_and(|pp| matches!(pp.written_range(sm, whole), Err(NoWritten::Mixed)))
+    {
+        reason = Some(Reason::Crossing);
+    }
     // Every component located (each a token of a file): the name is X only as
     // a whole. Kiln's range of the whole name is the invocation's bytes at tier
     // 0 when the name is the whole expansion (`ID(legacy::x)`: `not_plain`,
     // design macro-sites §8, until KM-2); otherwise its components are written
     // in more than one place (`crossing`).
-    let reason = reason.unwrap_or_else(|| {
-        let whole = Span::new(wr.qualified_lo(anchor), r.range.hi);
-        match ranges::file_range_or_why_in(&unit.tokens(), whole) {
+    let reason =
+        reason.unwrap_or_else(|| match ranges::file_range_or_why_in(&unit.tokens(), whole) {
             Ok(fr) if fr.tier == Tier::File && (whole.lo.is_macro() || whole.hi.is_macro()) => {
                 Reason::NotPlain
             }
             _ => Reason::Crossing,
-        }
-    });
+        });
     let at = anchor_at(unit, r.range.lo, reason, refused_at, main);
     Some((at, reason))
 }
@@ -1493,7 +1615,7 @@ fn x_arm(
 /// else the range the site check gave, else the main file's start.
 fn anchor_at(
     unit: &Unit<'_>,
-    lo: slip_kiln::kiln::source::Loc,
+    lo: Loc,
     reason: Reason,
     refused_at: Option<(FileId, u64, u64)>,
     main: FileId,
@@ -1526,6 +1648,9 @@ fn refusal_at(
     main: FileId,
 ) -> Option<At> {
     let r = unit.ast().written_refs.get(anchor);
+    if let Some((site, key)) = classifier.body_site(anchor, r, file_cache) {
+        return Some(body_at(unit, site, key));
+    }
     classifier
         .editable(anchor, r, file_cache)
         .map(|site| editable_at(unit, r.range.lo, site))
@@ -1538,7 +1663,7 @@ fn plain_at((file, lo, hi): Site) -> At {
 
 /// A claim at a tier-1 site (`Row::landing`): tier bit 1, and the outermost
 /// invocation the bytes are an argument of (`spec/edits.md` §4.2).
-fn argument_at(unit: &Unit<'_>, lo_loc: slip_kiln::kiln::source::Loc, site: Site) -> At {
+fn argument_at(unit: &Unit<'_>, lo_loc: Loc, site: Site) -> At {
     let (file, lo, hi) = site;
     At {
         file,
@@ -1551,8 +1676,34 @@ fn argument_at(unit: &Unit<'_>, lo_loc: slip_kiln::kiln::source::Loc, site: Site
 
 /// A row's claim at its editable range: tier 0 for file text, tier 1 for an
 /// argument's (a macro location).
-fn editable_at(unit: &Unit<'_>, lo_loc: slip_kiln::kiln::source::Loc, site: Site) -> At {
+fn editable_at(unit: &Unit<'_>, lo_loc: Loc, site: Site) -> At {
     if lo_loc.is_macro() { argument_at(unit, lo_loc, site) } else { plain_at(site) }
+}
+
+/// A claim at a tier-2 site (`Row::body`): tier bit 2, and the `#define`'s
+/// own name token as its `MacroSite` (`spec/edits.md` §4.2; design
+/// macro-sites §1.4), read from Kiln's definition.
+fn body_at(unit: &Unit<'_>, site: Site, key: BodyKey) -> At {
+    let (file, lo, hi) = site;
+    let macro_site = unit.pp_record().and_then(|pp| {
+        let name = pp.def(key.def).def.span();
+        let sm = unit.sm();
+        let (f, nlo) = sm.offset_of(name.lo)?;
+        let (g, nhi) = sm.offset_of(name.hi)?;
+        let text = sm.text(f).as_bytes().get(nlo as usize..nhi as usize)?;
+        (f == file && g == file)
+            .then(|| MacroSite { name_start: u64::from(nlo), name: text.to_vec() })
+    });
+    At { file, lo: u64::from(lo), hi: u64::from(hi), tier: tiers::T2, macro_site }
+}
+
+/// Where a landing of `site` is claimed: tier 2 for a row written in a
+/// replacement list, else tier 1.
+fn landing_at(unit: &Unit<'_>, lo_loc: Loc, row: &Row, site: Site) -> At {
+    match row.body {
+        Some(key) => body_at(unit, site, key),
+        None => argument_at(unit, lo_loc, site),
+    }
 }
 
 /// The chain of every component of the written name `anchor` heads (leader
@@ -1612,14 +1763,24 @@ fn one_obligation(pieces: Vec<Piece>) -> Vec<Piece> {
     vec![Piece::Spelled { key: *key, text }]
 }
 
-/// The landings of one tier-1 site in one observer as one claim (§11.8 rules
-/// 1 to 4, [`landings::combine`]): `votes` the landings, notes their union. A
-/// refusal of any landing refuses the site with every refusing landing's
-/// pins; `uses_disagree` pins the union over every landing (§11.9). A
-/// `replace` writes through every claiming landing: when one is guarded (its
-/// chain, its class), the site refuses with the first guard's reason and
-/// cause notes and counters, pinned by the union over every landing.
-fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) -> Option<Claim> {
+/// The landings of one tier-1 or tier-2 site in one observer as one claim
+/// (§11.8 rules 1 to 4, [`landings::combine`]; tier 2 always at rung 3):
+/// `votes` the landings, notes their union. A refusal of any landing refuses
+/// the site with every refusing landing's pins; `uses_disagree` pins the union
+/// over every landing (§11.9). A `replace` writes through every claiming
+/// landing: when one is guarded (its chain, its class), the site refuses with
+/// the first guard's reason and cause notes and counters, pinned by the union
+/// over every landing. At tier 2 (`body`), a `replace` is written only when
+/// Kiln's fates of the site's tokens admit it ([`bodies::judge`]); else the
+/// site refuses with the first cause's reason, every cause noted and counted,
+/// pinned by the union over every landing.
+fn combine_landings(
+    unit: &Unit<'_>,
+    landings: &[Landing],
+    body: Option<&BodySite>,
+    counters: &mut BTreeMap<String, u64>,
+) -> Option<Claim> {
+    let stage = if body.is_some() { "t2" } else { "t1" };
     let votes: Vec<landings::Vote<Vec<Piece>>> = landings
         .iter()
         .map(|l| landings::Vote {
@@ -1637,7 +1798,7 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
             guarded: l.guard.is_some(),
         })
         .collect();
-    let combined = landings::combine(&votes);
+    let combined = landings::combine(&votes, body.is_some());
     // The guards that refuse: a landing that edits on its own was refused
     // unspelled; a `replace` the landings combine to writes through every
     // claiming landing, a keep raised to rung 3 by rule 3 included
@@ -1656,7 +1817,7 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
         all.units.extend(l.pins.units.iter().copied());
         all.names.extend(l.pins.names.iter().copied());
         if let Some(g) = fired(l) {
-            *counters.entry(format!("m4.rq.t1.{}", g.cause)).or_default() += 1;
+            *counters.entry(format!("m4.rq.{stage}.{}", g.cause)).or_default() += 1;
             notes.insert(format!("cause {}", g.cause).into_bytes());
         }
     }
@@ -1701,13 +1862,42 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
             Stance::Replace { pieces, rung, unkeyed, pins: all }
         }
         Combined::Replace { pieces, rooted: true } => {
-            *counters.entry("m4.rq.t1.rung3".to_owned()).or_default() += 1;
+            *counters.entry(format!("m4.rq.{stage}.rung3")).or_default() += 1;
             let unkeyed = matches!(pieces.last(), Some(Piece::Identifier { key: None, .. }));
             Stance::Replace { pieces, rung: 3, unkeyed, pins: all }
         }
         Combined::Disagree => Stance::Refuse { reason: Reason::UsesDisagree, pins: all },
     };
-    *counters.entry("m4.rq.t1.sites".to_owned()).or_default() += 1;
+    // Tier 2: the lemma's (C), (P) and (S) from Kiln's fates, before writing.
+    let stance = match (body, stance) {
+        (Some(b), Stance::Replace { pieces, rung, unkeyed, pins }) => {
+            let judged = bodies::site_fates(unit, &b.keys).map(|t| bodies::judge(&t, &b.received));
+            let causes = match judged {
+                Err(cause) => BTreeSet::from([cause]),
+                Ok(j) if !j.causes.is_empty() => j.causes,
+                Ok(j) => {
+                    for m in bodies::stringizers(unit, &j.stringized) {
+                        let mut note = b"stringized ".to_vec();
+                        note.extend(m);
+                        notes.insert(note);
+                    }
+                    BTreeSet::new()
+                }
+            };
+            match causes.first() {
+                None => Stance::Replace { pieces, rung, unkeyed, pins },
+                Some(first) => {
+                    for c in &causes {
+                        *counters.entry(format!("m4.rq.t2.{}", c.name())).or_default() += 1;
+                        notes.insert(format!("cause {}", c.name()).into_bytes());
+                    }
+                    Stance::Refuse { reason: first.reason(), pins }
+                }
+            }
+        }
+        (_, stance) => stance,
+    };
+    *counters.entry(format!("m4.rq.{stage}.sites")).or_default() += 1;
     Some(Claim { anchor, at, stance, x_arm: false, votes: n, notes })
 }
 
@@ -1801,7 +1991,10 @@ fn a_applied(
                 claims[i].stance = stance;
             } else {
                 let at = if let Some(site) = row.site {
-                    editable_at(unit, wr.get(row.id).range.lo, site)
+                    match row.body.filter(|_| row.landing == Some(site)) {
+                        Some(key) => body_at(unit, site, key),
+                        None => editable_at(unit, wr.get(row.id).range.lo, site),
+                    }
                 } else {
                     let Some(at) = refusal_at(unit, sites, file_cache, classifier, row.id, main)
                     else {
