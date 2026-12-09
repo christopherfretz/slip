@@ -2491,6 +2491,7 @@ fn build_expr_presence(ast: &Ast) -> Vec<u8> {
     mark_ids(&mut ef, &tt.pseudo_dtor_name, EXPR_TEMPL);
     mark_ids(&mut ef, &tt.pseudo_dtor_first, EXPR_TEMPL);
     mark_ids(&mut ef, &tt.dependent_using_owner, EXPR_TEMPL);
+    mark_ids(&mut ef, &tt.dependent_member_found, EXPR_TEMPL);
     ef
 }
 

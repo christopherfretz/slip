@@ -608,6 +608,28 @@ fn a_left_out_found_set_marks_the_unit() {
     }
 }
 
+/// WP-363, from the WP-362 review: a `decltype` type whose `this->fn` has a
+/// recorded found set (`dependent_member_found`) and no owner
+/// (`dependent_using_owner`) is marked, as `h` of
+/// `a_left_out_found_set_marks_the_unit` is: the profile leaves the found set
+/// out, and the unit's list carries it.
+#[test]
+fn a_found_set_without_an_owner_marks_the_type() {
+    let src = "struct P { static constexpr int fn(int) { return 8; } };\n\
+               template<class M> struct Mid : M, P { using M::fn; using P::fn;\n\
+                 auto h() const -> decltype(this->fn(0)); };\n";
+    crate::decl_func::tests::with_walk(src, |w| {
+        let found: Vec<_> = w.ast.templates.dependent_member_found.iter().map(|(e, _)| e).collect();
+        assert_eq!(found.len(), 1, "one found set");
+        assert!(!w.ast.templates.dependent_using_owner.contains(found[0]), "and no owner");
+        let h =
+            crate::decl_func::tests::named(w, "h", slip_kiln::kiln::ast::decl::DeclKind::CXXMethod);
+        let q = w.ast.decls.get(h[0]).ty().expect("a type");
+        let t = w.type_digest(q, false);
+        assert!(t.spelling, "the found set marks the type");
+    });
+}
+
 /// `n` parameters, each typed by `decltype` of the one before used twice.
 fn chain(n: usize) -> String {
     let mut s = String::from("template<class T> auto f(T p0");

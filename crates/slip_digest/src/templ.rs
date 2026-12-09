@@ -529,7 +529,7 @@ pub(crate) fn expr_maps(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
 
 /// How many bytes [`expr_map_rows`] writes for an expression no map
 /// holds: one empty form per row (all zero).
-pub(crate) const EXPR_MAPS_EMPTY: usize = 9;
+pub(crate) const EXPR_MAPS_EMPTY: usize = 10;
 
 /// [`expr_maps`]' rows, each read from its map: the slow path.
 pub(crate) fn expr_map_rows(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
@@ -605,6 +605,17 @@ pub(crate) fn expr_map_rows(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     // other row holds, can decide it, so it is written as the class
     // itself, by its key (WP-353).
     w.write_ref_opt(s, tables.dependent_using_owner.get(e).copied());
+    // dependent_member_found: ref*sorted. The declarations an implicit
+    // dependent member reference found at the definition (Kiln WP-4869),
+    // which Kiln instantiates from: where the name is in no complete-class
+    // context, member order decides the set. Each is written as the entity
+    // it names, by its key, as Kiln's own signature check compares the set
+    // (`exact_map_equiv`, `same_entity_set_bijection`); a using-declaration
+    // the name was found through is how it was reached, as for
+    // `unresolved_found`. Empty when the map has no entry: Kiln records no
+    // empty set.
+    let found = ast.dependent_member_found(e);
+    w.write_refs_sorted(s, &found);
 }
 
 /// The `ref` of `size_of_pack_origin`: the pack a substituted `sizeof...`

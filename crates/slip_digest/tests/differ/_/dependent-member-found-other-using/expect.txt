@@ -1,0 +1,8 @@
+# `N::v` and `w` are not among the lines: the using-declaration's spelling
+# is not in the key. Both shadows are members of `Mid`.
+exact derived
+changed Mid
+removed Mid::<using MidFn::fn>
+added Mid::<using QFn::fn>
+derived-removed Mid<BaseFn>::<using MidFn::fn>
+derived-added Mid<BaseFn>::<using QFn::fn>

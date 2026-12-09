@@ -461,6 +461,10 @@ read_elsewhere sema_resolved_lookup differ/_/coawait-operand-alone (A) main.cpp:
 read_elsewhere sema_resolved_lookup differ/_/coawait-operand-alone (B) main.cpp:24:21 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/default-arguments-two-of-one-instantiation (A) main.cpp:12:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/default-arguments-two-of-one-instantiation (B) main.cpp:12:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/dependent-member-found-other-using (A) main.cpp:25:30 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/dependent-member-found-other-using (B) main.cpp:25:30 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/dependent-member-found-two-usings-inst (A) main.cpp:22:32 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/dependent-member-found-using-and-member (A) main.cpp:21:32 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/expansion-expansions-selection (A) main.cpp:9:47 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/expansion-expansions-selection (A) main.cpp:9:47 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/expansion-expansions-selection (B) main.cpp:6:47 UnresolvedLookupExpr
@@ -1809,10 +1813,10 @@ read_elsewhere sema_resolved_lookup equal/_/auto-deduced-specialization (A) main
 read_elsewhere sema_resolved_lookup equal/_/auto-deduced-specialization (B) main.cpp:4:10 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/backref-locals-renamed (A) main.cpp:8:58 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/backref-locals-renamed (B) main.cpp:6:58 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup equal/_/dependent-using-owner-known-limit-two-usings-inst (A) main.cpp:26:32 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup equal/_/dependent-using-owner-known-limit-two-usings-inst (B) main.cpp:26:32 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup equal/_/dependent-using-owner-known-limit-using-and-member (A) main.cpp:25:32 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup equal/_/dependent-using-owner-known-limit-using-and-member (B) main.cpp:25:32 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/dependent-member-found-alias-using (A) main.cpp:21:30 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/dependent-member-found-alias-using (B) main.cpp:21:30 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/dependent-member-found-using-order (A) main.cpp:23:30 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/dependent-member-found-using-order (B) main.cpp:23:30 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/expr-found-through-using (A) main.cpp:8:13 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/expr-key-independence (A) main.cpp:11:37 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/expr-key-independence (A) main.cpp:12:37 UnresolvedLookupExpr

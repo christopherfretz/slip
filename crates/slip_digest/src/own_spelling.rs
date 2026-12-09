@@ -91,6 +91,10 @@ pub(crate) enum Fact {
     /// (`TemplateTables` `dependent_using_owner`, Kiln WP-4773), which
     /// Kiln's profile does not hold (WP-353).
     Owner(DeclId),
+    /// The declarations an implicit dependent member reference found where
+    /// it was written (`TemplateTables` `dependent_member_found`, Kiln
+    /// WP-4869), never empty, which Kiln's profile does not hold.
+    MemberFound(Vec<DeclId>),
 }
 
 /// The kind tags of a list entry (§4.4 "Spellings").
@@ -103,6 +107,7 @@ pub(crate) const FACT_ROUND: u64 = 6;
 pub(crate) const FACT_REDECL: u64 = 7;
 pub(crate) const FACT_CONVERSION: u64 = 8;
 pub(crate) const FACT_OWNER: u64 = 9;
+pub(crate) const FACT_MEMBER_FOUND: u64 = 10;
 
 impl Fact {
     /// Whether the fact makes a list due: a non-empty set, or an alias
@@ -115,7 +120,8 @@ impl Fact {
             | Fact::Profile(_)
             | Fact::Round(_, _)
             | Fact::Conversion(_, _)
-            | Fact::Owner(_) => true,
+            | Fact::Owner(_)
+            | Fact::MemberFound(_) => true,
             Fact::Redecl(bs) => !bs.is_empty(),
         }
     }
@@ -397,6 +403,10 @@ fn encode_facts(
                         s.uv(FACT_OWNER);
                         w.write_ref(s, d);
                     }
+                    Fact::MemberFound(ds) => {
+                        s.uv(FACT_MEMBER_FOUND);
+                        w.write_refs_sorted(s, &ds);
+                    }
                     Fact::Profile(bytes) => {
                         s.uv(FACT_PROFILE).bytes(&bytes);
                     }
@@ -540,9 +550,11 @@ fn record_pending_undue_list(w: &mut Walk<'_>, facts: &[Fact]) {
             | Fact::Round(_, _)
             | Fact::Conversion(_, _)
             | Fact::Redecl(_)
-            | Fact::Owner(_) => {
+            | Fact::Owner(_)
+            | Fact::MemberFound(_) => {
                 unreachable!(
-                    "due == false excludes Alias, Profile, Round, Conversion, Redecl and Owner"
+                    "due == false excludes Alias, Profile, Round, Conversion, Redecl, Owner and \
+                     MemberFound"
                 )
             }
         }
@@ -581,7 +593,8 @@ fn write_relaxed_undue_list(w: &mut Walk<'_>, s: &Stream, facts: &[Fact]) {
             | Fact::Round(_, _)
             | Fact::Conversion(_, _)
             | Fact::Redecl(_)
-            | Fact::Owner(_) => false,
+            | Fact::Owner(_)
+            | Fact::MemberFound(_) => false,
         };
         any_site |= hit;
         is_site.push(hit);
@@ -622,9 +635,11 @@ fn write_relaxed_undue_list(w: &mut Walk<'_>, s: &Stream, facts: &[Fact]) {
             | Fact::Round(_, _)
             | Fact::Conversion(_, _)
             | Fact::Redecl(_)
-            | Fact::Owner(_) => {
+            | Fact::Owner(_)
+            | Fact::MemberFound(_) => {
                 unreachable!(
-                    "due == false excludes Alias, Profile, Round, Conversion, Redecl and Owner"
+                    "due == false excludes Alias, Profile, Round, Conversion, Redecl, Owner and \
+                     MemberFound"
                 )
             }
         }
@@ -2326,11 +2341,20 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
         }
         K::CXXDependentScopeMemberExpr => {
             // The class whose dependent using-declaration the name found
-            // (`dependent_using_owner`, `expr_profile`'s mark): member
-            // order can decide it, and the profile does not hold it.
-            if let Some(&o) = ast.templates.dependent_using_owner.get(e) {
+            // (`dependent_using_owner`) and the declarations it found at the
+            // definition (`dependent_member_found`), `expr_profile`'s mark:
+            // member order can decide them, and the profile does not hold
+            // them.
+            let owner = ast.templates.dependent_using_owner.get(e).copied();
+            let found = ast.dependent_member_found(e);
+            if owner.is_some() || !found.is_empty() {
                 record(e);
+            }
+            if let Some(o) = owner {
                 push(w, Fact::Owner(o));
+            }
+            if !found.is_empty() {
+                push(w, Fact::MemberFound(found));
             }
             kids.extend(ast.templates.expr_nns.get(e).copied().map(I::N));
             kids.extend(ast.templates.expr_targs.get(e).copied().map(I::A));

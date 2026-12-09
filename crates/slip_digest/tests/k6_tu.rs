@@ -165,7 +165,7 @@ fn s11_5_work_root() {
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
 
-// digest §4.3 "Local objects in a key" (WP-354): libstdc++ 14's
+// `spec/landed/digest/WP-354.md` "The form." (WP-354): libstdc++ 14's
 // `std::map::emplace` declares `auto&& [__a, __v] = ...` and asks
 // `__usable_key<decltype(__a)>`, whose default argument is a substitution
 // unit keyed by `decltype(__a)`. The key names the structured binding by
