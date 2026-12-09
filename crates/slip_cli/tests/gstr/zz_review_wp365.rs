@@ -114,3 +114,39 @@ fn zz_review_if_constexpr_discard_strict() {
     );
     assert_ne!(k, Some(VerdictKind::Verified), "{d}");
 }
+
+// Value-dependent reads in a template: the `ConstantExpr` has no stored
+// value, so only `by_value` (condition 1's second half) keeps the literal
+// strict. Pre image calls `foo` / `Pick<'l'>::v`, post `bar` / `Pick<'a'>::v`.
+
+#[test]
+fn zz_review_dependent_if_constexpr_strict() {
+    let (k, d) = zz_run(
+        "dep-if-constexpr",
+        "struct A { int foo(); int bar(); };\n\
+         template <class T> int h(T t) { if constexpr (sizeof(T) > 0 && FIRSTC(legacy::fs::cur()) == 'l') return t.foo(); else return t.bar(); }\n\
+         int g() { return h(A{}); }\n",
+    );
+    assert_ne!(k, Some(VerdictKind::Verified), "{d}");
+}
+
+#[test]
+fn zz_review_dependent_template_arg_strict() {
+    let (k, d) = zz_run(
+        "dep-template-arg",
+        "template <char C> struct Pick { static int v(); };\n\
+         template <class T> int k() { return Pick<(sizeof(T) > 0 ? FIRSTC(legacy::fs::cur()) : 'z')>::v(); }\n\
+         int g() { return k<int>(); }\n",
+    );
+    assert_ne!(k, Some(VerdictKind::Verified), "{d}");
+}
+
+#[test]
+fn zz_review_dependent_array_bound_strict() {
+    let (k, d) = zz_run(
+        "dep-bound",
+        "template <class T> unsigned long n() { char b[sizeof(T) + FIRSTC(legacy::fs::cur())]; return sizeof(b); }\n\
+         unsigned long g() { return n<int>(); }\n",
+    );
+    assert_ne!(k, Some(VerdictKind::Verified), "{d}");
+}
