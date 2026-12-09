@@ -1594,6 +1594,9 @@ pub struct EngineImage {
     pub post: BTreeMap<Vec<u8>, Vec<u8>>,
     /// Each refusal as `<reason> <abs path>+<lo>..<hi>`.
     pub refusals: Vec<String>,
+    /// Each refusal's subject, by display name (empty when it has none), in
+    /// the order of `refusals`.
+    pub refusal_subjects: Vec<String>,
     /// The `m4.*` counters, summed over observers.
     pub counters: BTreeMap<String, u64>,
 }
@@ -1694,7 +1697,9 @@ pub fn engine_image(
     );
     let edit_set = reduced.map_err(|e| format!("reduce: {e}"))?.edits;
     let mut refusals = Vec::new();
+    let mut refusal_subjects = Vec::new();
     for r in &edit_set.refusals {
+        refusal_subjects.push(r.display.clone().unwrap_or_default());
         let path = r.file.map_or_else(String::new, |fi| {
             String::from_utf8_lossy(&edit_set.files[fi as usize].path).into_owned()
         });
@@ -1717,5 +1722,5 @@ pub fn engine_image(
             }
         }
     }
-    Ok(EngineImage { state: edit_set.state, post, refusals, counters })
+    Ok(EngineImage { state: edit_set.state, post, refusals, refusal_subjects, counters })
 }

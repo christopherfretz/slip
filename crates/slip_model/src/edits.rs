@@ -227,6 +227,11 @@ pub enum Reason {
     /// A new leading global qualifier on a function or variable declarator
     /// lacks exact-site placement evidence (WP-323).
     DeclaratorPlacementUnknown = 50,
+    /// The landings of one name written in a macro argument need different
+    /// text in one observer, also when rooted: no one spelling of the written
+    /// bytes is right for every use of the argument (`migrate.md` §11.8, design
+    /// macro-sites §1.3 rule 4). Added by WP-366.
+    UsesDisagree = 51,
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.

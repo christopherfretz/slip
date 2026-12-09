@@ -85,6 +85,7 @@ impl Enumeration for Reason {
         (Reason::CommentInName, 48, "comment_in_name"),
         (Reason::DirectiveVisibilityUnknown, 49, "directive_visibility_unknown"),
         (Reason::DeclaratorPlacementUnknown, 50, "declarator_placement_unknown"),
+        (Reason::UsesDisagree, 51, "uses_disagree"),
     ];
     const UNLISTED: &'static str = "unlisted Reason value";
     const EXPECTED: &'static str = "expected one of \"none\", \"macro_body\", \"pasted\", \
@@ -95,7 +96,7 @@ impl Enumeration for Reason {
          \"stay_not_honoured\", \"route_unseen\", \"found_split\", \
          \"view_split\", \"tag_declares\", \"spell_rejected\", \"inline_view\", \
          \"unnamed_view\", \"shadow_declined\", \"comment_in_name\", \"directive_visibility_unknown\", \
-         \"declarator_placement_unknown\"";
+         \"declarator_placement_unknown\", \"uses_disagree\"";
 }
 
 impl Enumeration for Severity {
