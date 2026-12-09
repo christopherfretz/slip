@@ -1,5 +1,5 @@
 #include "side.h"
-// WP-156 fix round 2 (X3), fix round 3 (moved from `indeterminate`: `kiln/explicit-instantiation-written` is deleted): an explicit instantiation that writes its own `noexcept(e)`. `make(x)` binds to `lib::make` on side A and to `::make<lib::X>` on side B; its entry is a site-9 entry of the unit that holds it (L3, L5; the member's: the class the qualifier enters, KT1 2.9 (a)).
+// WP-156 fix round 2 (X3), fix round 3 (moved from `indeterminate`: `kiln/explicit-instantiation-written` is deleted): an explicit instantiation that writes its own `noexcept(e)`. `make(x)` binds to `lib::make` on side A and to `::make<lib::X>` on side B; its entry is a site-9 entry of the unit that holds it (L3, L5). Since Kiln WP-4880 the member's, `G6<int>::f`'s, is held by the context it is written in, the translation unit, as the other two are: before, by the class its qualifier enters (KT1 2.9 (a)).
 namespace lib { struct X {};
 #ifndef B
 int make(X);

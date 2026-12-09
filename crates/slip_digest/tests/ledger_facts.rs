@@ -201,16 +201,18 @@ fn a1_c03_decltype_auto_directive_noexcept() {
     make_held_by(&f, TU);
 }
 
-/// The class the qualifier enters is the implicit instantiation
-/// `GM<int>`: `enclosing` names a declaration of an instantiation here
-/// (KT1 2.9.4 as worded does not hold; §18.3 says so).
+/// Since Kiln WP-4880 the context the directive is written in, here the
+/// translation unit, holds its names, as for a function's directive
+/// (`a1_c01`). Before, the class the qualifier enters, the implicit
+/// instantiation `GM<int>`, held them, and `enclosing` named a
+/// declaration of an instantiation (KT1 2.9 fact (a)).
 #[test]
 fn a1_c27_member_directive_noexcept() {
     let f = cxx20(
         "template <class T> struct GM { auto f() noexcept(true) { return 1; } };\n\
          template auto GM<int>::f() noexcept(sizeof(make(x)) == 4);\n",
     );
-    make_held_by(&f, "CXXRecord GM<int>");
+    make_held_by(&f, TU);
     f.held("Nns", "ClassTemplate GM", &[TU]);
     f.held("SpecTarget", "CXXMethod GM<int>::f()", &[TU]);
 }
@@ -562,6 +564,26 @@ fn w7_specialized_member_qualifier() {
             .any(|r| r.role == "Nns" && r.entity == "ClassTemplate Q" && r.holder == "Var Q<4>::s"),
         "{f:#?}"
     );
+}
+
+/// KT1 2.9 fact (b), closed by Kiln WP-4880: the initializer of an
+/// explicit specialisation of a member and the trailing return type of
+/// one are held by the declaration, not by the class its qualifier
+/// enters (`Q<4>`, `QR<4>`), which is an implicit instantiation.
+#[test]
+fn wp367_fact_b_specialisation_held_by_the_declaration() {
+    let f = cxx20(
+        "template <int N> struct Q { static int s; };\n\
+         template <int N> int Q<N>::s = 0;\n\
+         template <> int Q<4>::s = make(x);\n",
+    );
+    make_held_by(&f, "Var Q<4>::s");
+    let f = cxx20(
+        "struct X1 { int a; };\n\
+         template <int N> struct QR { auto g(X1) -> int; };\n\
+         template <> auto QR<4>::g(X1) -> decltype(make(x)) { return 0; }\n",
+    );
+    make_held_by(&f, "CXXMethod QR<4>::g(X1)");
 }
 
 #[test]

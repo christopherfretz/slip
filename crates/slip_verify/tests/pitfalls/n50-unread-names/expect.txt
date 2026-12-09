@@ -1,4 +1,4 @@
-# N50 (WP-156 fix round 3): the holders fix round 2's review found unread (A1 to A4, G01's c10), and the two shapes fix round 2 refused (`at<sizeof(make(0))>`, `Q3<int, decltype(make(0))>::s`). The name is an entry of Kiln's written-reference table that no stream walks: a site-9 entry of the holder's operand unit (L3, L5), `derived_changed` on `bad`, `verified` on `good`. Subjects 1 to 3 are held by the namespace, 4 by the class the qualifier enters (KT1 2.9 (a)), 5 by the befriending class (2.9 (c)); since Kiln WP-3784 (WP-218) the friend's late-parsed `noexcept` is held by the friend declaration, so 5 is the friend unit's, inside the class. Subjects 13 to 17 (the design's 14 to 18: A5 is N51) are a type name alone, `X`, that moves to a type of the same size: L4's triggers T1 to T5 write it. Since Kiln WP-4018 (WP-241) the friend declaration owns a friend specialisation's prototype parameters, so subject 17's entry (`friend void ftn<>(int (*)[sizeof(X)])`) is the friend unit's, inside the class, as T5 writes it.
+# N50 (WP-156 fix round 3): the holders fix round 2's review found unread (A1 to A4, G01's c10), and the two shapes fix round 2 refused (`at<sizeof(make(0))>`, `Q3<int, decltype(make(0))>::s`). The name is an entry of Kiln's written-reference table that no stream walks: a site-9 entry of the holder's operand unit (L3, L5), `derived_changed` on `bad`, `verified` on `good`. Subjects 1 to 3 are held by the namespace, and since Kiln WP-4880 so is 4 (before, the class its qualifier enters, KT1 2.9 (a)), 5 by the befriending class (2.9 (c)); since Kiln WP-3784 (WP-218) the friend's late-parsed `noexcept` is held by the friend declaration, so 5 is the friend unit's, inside the class. Subjects 13 to 17 (the design's 14 to 18: A5 is N51) are a type name alone, `X`, that moves to a type of the same size: L4's triggers T1 to T5 write it. Since Kiln WP-4018 (WP-241) the friend declaration owns a friend specialisation's prototype parameters, so subject 17's entry (`friend void ftn<>(int (*)[sizeof(X)])`) is the friend unit's, inside the class, as T5 writes it.
 good: verified
 bad: mismatch derived_changed legacy::<operands> @ main.cpp:8
 good-2: verified
@@ -6,7 +6,7 @@ bad-2: mismatch derived_changed legacy::<operands> @ main.cpp:8
 good-3: verified
 bad-3: mismatch derived_changed legacy::<operands> @ main.cpp:8
 good-4: verified
-bad-4: mismatch derived_changed legacy::GM<int>::<operands> @ main.cpp:8
+bad-4: mismatch derived_changed legacy::<operands> @ main.cpp:8
 good-5: verified
 bad-5: mismatch derived_changed legacy::FN::<friend legacy::ftn<int>(int)>::<operands> @ main.cpp:8
 good-6: verified
