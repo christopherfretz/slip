@@ -103,3 +103,22 @@ fn zz_r375_rule3_across_tiers_judged() {
     assert_eq!(engine_text(&done, "names.def"), "NAME(::acme::x::f())\n");
     assert_eq!((t1_count(&done, "m4.rq.t1.rung3"), t1_count(&done, "m4.rq.t1.tier_unified")), (1, 1));
 }
+
+/// Settle's pins at a using-directive target: `h.inc`'s `using namespace legacy::x;`
+/// included as code twice in one observer, inside `other` (the alias
+/// `other::legacy = ::legacy::inner` makes it `legacy::inner::x`) and inside `third`
+/// (`legacy::x`). Two entities: the readings need two texts. Wanted: a refusal
+/// that pins something (never `pin_none`), never a map error, never wrong.
+#[test]
+fn zz_r375_t0_twice_directive_target() {
+    let files = [
+        ("h.inc", "using namespace legacy::x;\ninline int g() { return f(); }\n"),
+        (
+            "m.cpp",
+            "namespace legacy { namespace x { inline int f() { return 1; } } namespace inner { namespace x { inline int f() { return 2; } } } }\nnamespace other { namespace legacy = ::legacy::inner; }\nnamespace other {\n#include \"h.inc\"\n}\nnamespace third {\n#include \"h.inc\"\n}\nint main() { return other::g() * 10 + third::g() == 21 ? 0 : 1; }\n",
+        ),
+    ];
+    let done = converge("zz_r375_udir", &files, &one("m.cpp"), "");
+    let exits = zz_report("zz_r375_udir", &done, &["m.cpp"], &["h.inc"]);
+    zz_assert_not_wrong("zz_r375_udir", &done, exits);
+}
