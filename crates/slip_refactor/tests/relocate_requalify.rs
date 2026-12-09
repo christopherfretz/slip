@@ -6658,6 +6658,34 @@ fn rq_t1_claim_tier0_replace_beside_tier1_keep_refuses() {
     assert_eq!(c.notes, ["tier_clash NAME"], "{c:?}");
 }
 
+/// `m.cpp` of an X-macro case whose tier-0 reading is never edited:
+/// `names.def`'s `NAME(dep)` is read at tier 1 in the moving `legacy::mover`,
+/// where `dep` is the staying `legacy::dep` (P0 spells `legacy::dep`), and at
+/// tier 0 in `k2`, where `dep` is a local (class L).
+const T0_LOCAL_T1_EDIT: &str = "namespace legacy {\nint dep();\n}\nnamespace legacy {\ninline int mover() { return 0\n#define NAME(n) + n()\n#include \"names.def\"\n; }\n#undef NAME\n}\ninline int NAME(int x) { return x; }\ninline int k2() { int dep = 2; return\n#include \"names.def\"\n; }\nint legacy::dep() { return 1; }\nint main() { return legacy::mover() + k2() - 3; }\n";
+
+/// WP-375 (§11.8 rule 1): [`T0_LOCAL_T1_EDIT`]'s tier-0 reading is a local,
+/// never edited, beside a tier-1 reading that edits: the site refuses
+/// `uses_disagree`. Before WP-375 the tier-1 `replace` was written alone and the
+/// local's reading became `NAME(legacy::dep)`.
+#[test]
+fn rq_t1_claim_tier0_local_beside_tier1_edit_refuses() {
+    let s = one(
+        "rq-t1-t0-local",
+        &[("names.def", "NAME(dep)\n"), ("m.cpp", T0_LOCAL_T1_EDIT)],
+        None,
+        "stay legacy::dep\n",
+    );
+    let c = s.claim("names.def", "dep");
+    assert_eq!(
+        (c.stance, c.reason, c.tiers, c.votes),
+        (Stance::Refuse, Reason::UsesDisagree, tiers::T0 | tiers::T1, 2),
+        "{c:?}\n{}",
+        dump(&s)
+    );
+    assert_eq!(c.notes, ["tier_clash NAME"], "{c:?}");
+}
+
 /// WP-375 (§11.8), the same rule at tier 0: `body.inc` included twice as code
 /// in one observer, inside `namespace other` (where the alias `other::legacy`
 /// makes `legacy::v` name `legacy::inner::v`) and at file scope (`legacy::v`).

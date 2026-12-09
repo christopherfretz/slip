@@ -16740,6 +16740,25 @@ fn rq_t1_tier_clash_mutant_first_claim_wins_verify_rejects() {
     }
 }
 
+/// §11.8 rule 1 across tiers (WP-375): `NAME(dep)` read at tier 1 in the moving
+/// `legacy::mover` (spelled `legacy::dep`, which stays) and at tier 0 in `k2`,
+/// where `dep` is a local. The local is never edited: the site refuses
+/// `uses_disagree` and `names.def` is unchanged.
+#[test]
+fn rq_t1_tier0_local_beside_tier1_edit_refuses() {
+    let files = [
+        ("names.def", "NAME(dep)\n"),
+        (
+            "m.cpp",
+            "namespace legacy {\nint dep();\n}\nnamespace legacy {\ninline int mover() { return 0\n#define NAME(n) + n()\n#include \"names.def\"\n; }\n#undef NAME\n}\ninline int NAME(int x) { return x; }\ninline int k2() { int dep = 2; return\n#include \"names.def\"\n; }\nint legacy::dep() { return 1; }\nint main() { return legacy::mover() + k2() - 3; }\n",
+        ),
+    ];
+    let done = converge("rq_t1_t0_local", &files, &one("m.cpp"), "stay legacy::dep\n");
+    assert_t1_refused("rq_t1_t0_local", &done, "uses_disagree");
+    assert_eq!(engine_text(&done, "names.def"), "NAME(dep)\n");
+    assert_eq!(t1_count(&done, "m4.rq.t1.tier_clash"), 1);
+}
+
 /// The same rule at tier 0 (WP-375): `body.inc` included twice as code in one
 /// observer, inside `namespace other` (the alias `other::legacy` makes
 /// `legacy::v` name `legacy::inner::v`) and at file scope. Its two readings need
