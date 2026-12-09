@@ -78,7 +78,7 @@ impl Reason {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Located {
     /// Tier 0 or 1: the token's bytes in a file, editable. `lo..hi` and
-    /// the tier are `ranges::file_range_of_span`'s for the name's span.
+    /// the tier are `ranges::file_range_of_span_in`'s for the name's span.
     At { file: FileId, lo: u64, hi: u64, tier: u64, macro_site: Option<MacroSite> },
     /// It cannot be edited. `at` is the range a `refuse` claim carries
     /// (`spec/edits.md` §4.2); `None` is `[0, 0)` of the main file.

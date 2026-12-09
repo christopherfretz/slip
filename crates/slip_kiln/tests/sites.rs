@@ -7,7 +7,7 @@
 //! tables on, and owned but for `dep/` (`spec/harness.md` §6.2). Names are
 //! found by where their first character is spelled; every answer is
 //! rendered with the bytes of its ranges, and every `At` is checked
-//! against `ranges::file_range_of_span` (the package's last test
+//! against `ranges::file_range_of_span_in` (the package's last test
 //! obligation) in [`describe`].
 
 mod common;

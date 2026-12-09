@@ -1810,8 +1810,11 @@ fn name_rule_disagreements(unit: &slip_kiln::Unit<'_>, label: &str) -> (u64, Vec
     }
     let mut out = Vec::new();
     for (span, ident) in &names {
-        // The subject's `given`: a file Kiln did not recode.
+        // The subject's `given`: tier 0 or 1 (a name in a replacement list,
+        // tier 2, is no range of the API, `spec/api.md` §5.4 rule 5; the
+        // sites refuse it as `macro_body`), in a file Kiln did not recode.
         let mine = slip_script::kiln_subject::name_token(unit, *span, ident)
+            .filter(|fr| fr.tier != slip_kiln::ranges::Tier::MacroBody)
             .filter(|fr| sm.load_report(fr.file).is_clean())
             .map(|fr| (fr.file, u64::from(fr.lo), u64::from(fr.hi)));
         let theirs = match sites.name_token(*span, ident) {
