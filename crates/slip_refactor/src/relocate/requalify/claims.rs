@@ -120,6 +120,17 @@ struct Pins {
     non_units: Vec<DeclId>,
 }
 
+impl Pins {
+    /// Adds `other`'s pins to these, every field (§11.9: a refusal of readings
+    /// that disagree is pinned by the union over them).
+    fn union(&mut self, other: Pins) {
+        self.units.extend(other.units);
+        self.names.extend(other.names);
+        self.paired_movers.extend(other.paired_movers);
+        self.non_units.extend(other.non_units);
+    }
+}
+
 /// One claim before it is written.
 #[derive(Clone, Debug)]
 enum Stance {
@@ -638,7 +649,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             }
         }
         for landings in landings_at.values() {
-            if let Some(c) = combine_landings(landings, &mut t1_counters) {
+            if let Some(c) = combine_landings(landings, &mut t1_counters)? {
                 claims.push(c);
             }
         }
@@ -1160,10 +1171,7 @@ fn settle(
             r.votes += c.votes;
             r.notes.extend(c.notes);
             if let Stance::Refuse { pins, .. } = &mut r.stance {
-                pins.units.extend(p.units);
-                pins.names.extend(p.names);
-                pins.paired_movers.extend(p.paired_movers);
-                pins.non_units.extend(p.non_units);
+                pins.union(p);
             }
         }
         // The refusal stands where the first `replace` was.
@@ -1761,7 +1769,10 @@ fn one_obligation(pieces: Vec<Piece>) -> Vec<Piece> {
 /// `replace` writes through every claiming landing: when one is guarded (its
 /// chain, its class), the site refuses with the first guard's reason and
 /// cause notes and counters, pinned by the union over every landing.
-fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) -> Option<Claim> {
+fn combine_landings(
+    landings: &[Landing],
+    counters: &mut BTreeMap<String, u64>,
+) -> Result<Option<Claim>, String> {
     let votes: Vec<landings::Vote<Vec<Piece>>> = landings
         .iter()
         .map(|l| landings::Vote {
@@ -1788,8 +1799,8 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
     let fired = |l: &Landing| {
         l.guard.filter(|_| through || matches!(l.want, Want::Claim(Stance::Refuse { .. })))
     };
-    let first = landings.first()?;
-    let (anchor, at) = (first.anchor, claim_at(landings)?);
+    let (Some(first), Some(at)) = (landings.first(), claim_at(landings)) else { return Ok(None) };
+    let anchor = first.anchor;
     let two_tiers = at.tier.count_ones() > 1;
     let n = landings.len() as u64;
     let mut notes = BTreeSet::new();
@@ -1808,20 +1819,20 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
         Want::Never => None,
     };
     let stance = match combined {
-        Combined::Nothing => return None,
+        Combined::Nothing => return Ok(None),
         // The edit is refused because it would write through a guarded keep:
         // the first guard's reason, pinned like `uses_disagree` by the union
         // over every landing (the edits' subjects cure it, by keeping).
         Combined::Refused { through: true } => {
-            let reason = landings.iter().find_map(fired)?.reason;
-            Stance::Refuse { reason, pins: all }
+            let Some(g) = landings.iter().find_map(fired) else { return Ok(None) };
+            Stance::Refuse { reason: g.reason, pins: all }
         }
         Combined::Refused { through: false } => {
             let mut refusals = landings.iter().filter_map(|l| match claimed(l) {
                 Some(Stance::Refuse { reason, pins }) => Some((reason, pins)),
                 _ => None,
             });
-            let (reason, mut pins) = refusals.next()?;
+            let Some((reason, mut pins)) = refusals.next() else { return Ok(None) };
             for (_, p) in refusals {
                 pins.units.extend(p.units);
                 pins.names.extend(p.names);
@@ -1829,14 +1840,12 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
             }
             Stance::Refuse { reason, pins }
         }
-        Combined::Keep => kept(landings, all),
+        Combined::Keep => kept(landings, &at)?,
         Combined::Replace { pieces, rooted: false } => {
-            let Stance::Replace { pieces: _, rung, unkeyed, pins: _ } = landings
-                .iter()
-                .filter_map(claimed)
-                .find(|s| matches!(s, Stance::Replace { .. }))?
+            let Some(Stance::Replace { pieces: _, rung, unkeyed, pins: _ }) =
+                landings.iter().filter_map(claimed).find(|s| matches!(s, Stance::Replace { .. }))
             else {
-                return None;
+                return Ok(None);
             };
             Stance::Replace { pieces, rung, unkeyed, pins: all }
         }
@@ -1862,23 +1871,29 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
         *counters.entry("m4.rq.t1.tier_unified".to_owned()).or_default() += 1;
     }
     *counters.entry("m4.rq.t1.sites".to_owned()).or_default() += 1;
-    Some(Claim { anchor, at, stance, x_arm: false, votes: n, notes })
+    Ok(Some(Claim { anchor, at, stance, x_arm: false, votes: n, notes }))
 }
 
-/// The keep of a site whose landings keep. A certified retained spelling (only
-/// a tier-0 reading has one, WP-375) is kept with its key, as [`merge`] ranks
-/// it over a plain keep; two keys are two entities, which no one keep answers:
-/// `refuse(uses_disagree)`, pinned by the union over the landings (`all`).
-fn kept(landings: &[Landing], all: Pins) -> Stance {
-    let mut keys = landings.iter().filter_map(|l| match l.want {
-        Want::Claim(Stance::KeepSpelling(k)) => Some(k),
-        _ => None,
-    });
-    match keys.next() {
-        None => Stance::Keep,
-        Some(k) if keys.all(|o| o == k) => Stance::KeepSpelling(k),
-        Some(_) => Stance::Refuse { reason: Reason::UsesDisagree, pins: all },
+/// The keep of a site whose landings keep. A certified retained spelling
+/// (`KeepSpelling`) is Kiln's certificate that an unqualified C-linkage
+/// redeclarator keeps its spelling (WP-329, Kiln WP-4731). Kiln gives none at a
+/// declarator whose bytes are also read as macro argument text: the tier-0
+/// reading is refused `declarator_placement_unknown`
+/// (`rq_t1_claim_c_linkage_declarator_also_argument_text_uncertified`), and a
+/// declarator read at tier 1 is refused `crossing` (`rq_t1_claim_raised_keep_declarative`).
+/// So no landing of a site carries one: one here is a defect, never written as a
+/// plain keep (which drops its spelling obligation) nor as one reading's key, and
+/// the map fails closed, as [`merge`]'s "two names write different text" (WP-375
+/// review F2).
+fn kept(landings: &[Landing], at: &At) -> Result<Stance, String> {
+    if landings.iter().any(|l| matches!(l.want, Want::Claim(Stance::KeepSpelling(_)))) {
+        return Err(format!(
+            "requalify: a retained spelling at {:?}+{}..{} also read as macro argument \
+             text (fail closed)",
+            at.file, at.lo, at.hi
+        ));
     }
+    Ok(Stance::Keep)
 }
 
 /// Where the landings of one site claim (`spec/edits.md` §4.3): the site, the
@@ -2027,5 +2042,33 @@ mod tests {
         assert_eq!(got(Fault::PasteHop), (Reason::Pasted, "paste_hop"));
         assert_eq!(got(Fault::VaOpt), (Reason::Crossing, "va_opt"));
         assert_eq!(got(Fault::RecordGap), (Reason::Crossing, "record_gap"));
+    }
+
+    // WP-375 review F2 (`settle`): the refusal of tier-0 `replace`s that differ
+    // is pinned by the union of their pins, every field ([`Pins::union`]).
+    // `rq_claim_tier0_twice_two_texts_refuse_uses_disagree` pins the units; no
+    // case that compiles gives two such `replace`s different paired movers (a
+    // `replace` has them only as a rooted pair's subjects, and the fold decides a
+    // directive once for its written bytes, `udir`, so every reading carries the
+    // same) or any route namespace (only a refusal has them), so those fields
+    // are pinned here.
+    #[test]
+    fn rq_t0_clash_pins_union_every_field() {
+        let key = |s: &str| (slip_model::hash::content_digest(s.as_bytes()), s.to_owned());
+        let mut pins = Pins {
+            units: vec![DeclId::new(1)],
+            names: Vec::new(),
+            paired_movers: vec![key("a")],
+            non_units: vec![DeclId::new(3)],
+        };
+        pins.union(Pins {
+            units: vec![DeclId::new(2)],
+            names: Vec::new(),
+            paired_movers: vec![key("b")],
+            non_units: vec![DeclId::new(4)],
+        });
+        assert_eq!(pins.units, [DeclId::new(1), DeclId::new(2)]);
+        assert_eq!(pins.paired_movers, [key("a"), key("b")]);
+        assert_eq!(pins.non_units, [DeclId::new(3), DeclId::new(4)]);
     }
 }
