@@ -2419,6 +2419,26 @@ fn wp343_run_edited(
     wp343_run_rebuilt(tag, files, tus, every_edited, None)
 }
 
+/// Clang accepts each of `tus` on the image `vfs` overlays on `src`.
+fn wp343_compile_image(tag: &str, src: &Path, vfs: &Path, tus: &[&str], patch_text: &str) {
+    for tu in tus {
+        let output = oracle::oracle()
+            .compile()
+            .args(["-std=c++20", "-fsyntax-only"])
+            .arg(format!("-I{}", src.display()))
+            .arg("-ivfsoverlay")
+            .arg(vfs)
+            .arg(src.join(tu))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{tag}: {tu} post-image: {}\n{patch_text}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
 /// [`wp343_run_edited`], with `rebuilt` (a subdirectory of the sources) passed to
 /// `migrate run` as `--rebuilt` (WP-379): the build writes its files, so no edit
 /// may touch them.
@@ -2439,8 +2459,7 @@ fn wp343_run_rebuilt(
     for (path, text) in files {
         fs::write(src.join(path), text).unwrap();
     }
-    let clangxx = oracle::oracle();
-    let cdb = write_cdb(&src, clangxx.as_command_word(), tus);
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), tus);
     let migrate_store = root.join("migrate-store");
     let verify_store = root.join("verify-store");
     let (patch, vfs, decl, summary, report) = (
@@ -2470,22 +2489,7 @@ fn wp343_run_rebuilt(
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag}: migrate run: {out}\n{err}");
     let patch_text = fs::read_to_string(&patch).unwrap_or_default();
-    for tu in tus {
-        let output = clangxx
-            .compile()
-            .args(["-std=c++20", "-fsyntax-only"])
-            .arg(format!("-I{}", src.display()))
-            .arg("-ivfsoverlay")
-            .arg(&vfs)
-            .arg(src.join(tu))
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{tag}: {tu} post-image: {}\n{patch_text}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
+    wp343_compile_image(tag, &src, &vfs, tus, &patch_text);
     let mut args = os(&["parse", "-j", "1"]);
     for (flag, path) in [
         ("--db", cdb.as_path()),
