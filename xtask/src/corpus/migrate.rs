@@ -79,6 +79,10 @@ pub struct Options {
     pub slip: Option<PathBuf>,
     pub verify_timeout: Duration,
     pub keep: bool,
+    /// Whether a run that ends in an error keeps its work directory. The
+    /// command's `--keep` sets both; a caller that needs the patch of a
+    /// finished run sets only `keep`.
+    pub keep_failed: bool,
 }
 
 /// Environment inputs for [`run`] (injectable in tests).
@@ -471,6 +475,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             slip,
             verify_timeout: verify_timeout.unwrap_or(DEFAULT_VERIFY_TIMEOUT),
             keep,
+            keep_failed: keep,
         },
     ))
 }
@@ -650,7 +655,8 @@ pub fn run_recorded(
         out,
     );
 
-    let kept = if opts.keep {
+    let keep = if exec_result.is_ok() { opts.keep } else { opts.keep_failed };
+    let kept = if keep {
         say(out, &format!("kept {}", work_dir.display()));
         Some((work_dir, work_parent))
     } else {

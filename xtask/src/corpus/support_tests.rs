@@ -646,6 +646,10 @@ struct Built {
     measured: Measured,
     /// Each failed recipe, with the translation unit of an object file.
     failures: Vec<(BuildFailure, Option<String>)>,
+    /// The closure's units with no object file after the build: `make -k`
+    /// skips every target that depends on a failed one, so these were not
+    /// compiled (or failed), not compiled cleanly.
+    not_compiled: Vec<String>,
 }
 
 /// One run of the binary.
@@ -849,7 +853,7 @@ impl Run<'_> {
     }
 
     /// `make -k --output-sync=target SupportTests`, measured.
-    fn build(&self, side: &Side) -> Result<Built, String> {
+    fn build(&self, side: &Side, units: &BTreeSet<String>) -> Result<Built, String> {
         let layout = side.layout();
         let log = side.file("build.log");
         let usage = side.file("build.time");
@@ -886,7 +890,9 @@ impl Run<'_> {
                 (f, unit)
             })
             .collect();
-        Ok(Built { ok: status.success(), measured, failures })
+        let not_compiled =
+            not_compiled(&objects, units, |output| object_path(&layout.build, output).is_file());
+        Ok(Built { ok: status.success(), measured, failures, not_compiled })
     }
 
     /// Runs `binary` once with a JSON report, measured.
@@ -935,11 +941,6 @@ impl Run<'_> {
         let unfinished = unfinished_test(&String::from_utf8_lossy(&stdout));
         Ok(TestRun { exit, timed_out, measured, tests, unfinished })
     }
-
-    /// Makes a side writable again and removes its trees, keeping its logs.
-    fn reap(&self, side: &Side) -> Result<(), String> {
-        reap_side(&self.tools.chmod, side)
-    }
 }
 
 /// Removes a side's copy, build tree and run directories (its logs stay).
@@ -981,6 +982,98 @@ fn object_sources(layout: &Layout) -> Result<BTreeMap<String, String>, String> {
         }
     }
     Ok(map)
+}
+
+/// An object file's path: a compilation database's `output` is relative to
+/// the build tree's root.
+fn object_path(build: &Path, output: &str) -> PathBuf {
+    build.join(output)
+}
+
+/// The units with no object file: every unit none of whose objects
+/// `exists`, including a unit the compilation database does not list.
+pub fn not_compiled(
+    objects: &BTreeMap<String, String>,
+    units: &BTreeSet<String>,
+    exists: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let built: BTreeSet<&str> =
+        objects.iter().filter(|(o, _)| exists(o)).map(|(_, u)| u.as_str()).collect();
+    units.iter().filter(|u| !built.contains(u.as_str())).cloned().collect()
+}
+
+/// Whether the baseline built and ran twice, each run with a report and
+/// within its time.
+fn baseline_clean(built: &Built, runs: &[TestRun]) -> bool {
+    built.ok && runs.len() == 2 && runs.iter().all(|r| r.tests.is_some() && !r.timed_out)
+}
+
+/// What the migration changed: the units its fold blocked, and whether its
+/// final patch has any bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Change {
+    pub blocked: u64,
+    pub changed: bool,
+}
+
+impl Change {
+    /// Reads a `corpus migrate` result and its kept final patch.
+    pub fn of(mdoc: &Value, final_patch: Option<&Path>) -> Change {
+        Change {
+            blocked: mdoc.get("blocked_by_fold").and_then(Value::as_u64).unwrap_or(0),
+            changed: final_patch.is_some_and(|p| fs::metadata(p).is_ok_and(|m| m.len() > 0)),
+        }
+    }
+
+    /// A migration whose fold blocked units, or whose patch is empty (a plan
+    /// refused for `pin_none` blocks nothing and writes nothing), leaves the
+    /// sources the baseline's: there is no migrated side.
+    pub fn migrated_anything(self) -> bool {
+        self.blocked == 0 && self.changed
+    }
+}
+
+/// Reaps both sides and the migration's kept work directory on every way
+/// out of a run, unless the caller asked to keep them (`--keep`). Keeping is
+/// that request, never a side effect of an error.
+struct Reaper {
+    chmod: PathBuf,
+    sides: Vec<Side>,
+    kept: Option<(PathBuf, PathBuf)>,
+    keep: bool,
+    done: bool,
+}
+
+impl Reaper {
+    fn reap(&mut self) -> Result<(), String> {
+        self.done = true;
+        if self.keep {
+            return Ok(());
+        }
+        let mut first = Ok(());
+        for side in &self.sides {
+            if let Err(e) = reap_side(&self.chmod, side) {
+                first = first.and(Err(e));
+            }
+        }
+        if let Some((dir, parent)) = self.kept.take()
+            && dir.exists()
+            && let Err(e) = slip_run::remove_tree(&parent, &dir)
+        {
+            first = first.and(Err(e));
+        }
+        first
+    }
+}
+
+impl Drop for Reaper {
+    fn drop(&mut self) {
+        if !self.done
+            && let Err(e) = self.reap()
+        {
+            eprintln!("xtask corpus support-tests: {e}");
+        }
+    }
 }
 
 /// A unit of the migration's result: its source and its outcome.
@@ -1078,11 +1171,12 @@ pub fn migrate_result_path(repo: &Path, corpus: &str, from: &str, to: &str) -> P
 fn baseline(
     run: &Run<'_>,
     side: &Side,
-    binary: &Path,
+    closure: &Closure,
     out: &mut dyn Write,
 ) -> Result<(Built, Vec<TestRun>), String> {
+    let binary = &closure.binary;
     say(out, &format!("baseline: building {TARGET} (log {})", side.file("build.log").display()));
-    let built = run.build(side)?;
+    let built = run.build(side, &closure.units)?;
     say(
         out,
         &format!(
@@ -1131,6 +1225,8 @@ fn built_json(b: &Built) -> Value {
         ("ok", Value::Bool(b.ok)),
         ("measure", b.measured.json()),
         ("failures", failures_json(&b.failures)),
+        ("not_compiled_count", u64_val(b.not_compiled.len() as u64)),
+        ("not_compiled", Value::Array(b.not_compiled.iter().cloned().map(Value::Str).collect())),
     ])
 }
 
@@ -1187,6 +1283,7 @@ pub fn not_migrated_line(
 pub fn summary_line(
     c: &Comparison,
     failures: &[(String, Option<String>)],
+    not_compiled: &[String],
     migrated_ran: bool,
 ) -> String {
     use std::fmt::Write as _;
@@ -1208,13 +1305,15 @@ pub fn summary_line(
         .map(|(unit, error)| format!("{unit}: {}", error.as_deref().unwrap_or("(no error line)")))
         .collect();
     format!(
-        "tests {}, identical {}, differ {}{}, build failures {}{}, flakes {}{}{}",
+        "tests {}, identical {}, differ {}{}, build failures {}{}, not compiled {}{}, flakes {}{}{}",
         c.identical.len() + c.differ.len(),
         c.identical.len(),
         c.differ.len(),
         if differ.is_empty() { String::new() } else { format!(" ({})", list(&differ)) },
         broken.len(),
         if broken.is_empty() { String::new() } else { format!(" ({})", list(&broken)) },
+        not_compiled.len(),
+        if not_compiled.is_empty() { String::new() } else { format!(" ({})", list(not_compiled)) },
         c.flakes.len(),
         if c.flakes.is_empty() { String::new() } else { format!(" ({})", list(&c.flakes)) },
         if migrated_ran { "" } else { "; the migrated binary did not run" },
@@ -1268,6 +1367,14 @@ pub fn run(
     };
     let base = Side { name: "baseline", dir: work.join("baseline") };
     let migr = Side { name: "migrated", dir: work.join("migrated") };
+    // From here every way out reaps, unless `--keep` asked to keep.
+    let mut reaper = Reaper {
+        chmod: run.tools.chmod.clone(),
+        sides: vec![base.clone(), migr.clone()],
+        kept: None,
+        keep: opts.keep,
+        done: false,
+    };
     let out = Mutex::new(out);
     let mut main_out = Lines { out: &out, buf: Vec::new() };
 
@@ -1306,13 +1413,16 @@ pub fn run(
         verify_timeout: opts
             .verify_timeout
             .map_or(migrate::DEFAULT_VERIFY_TIMEOUT, Duration::from_secs),
+        // The patch is read after a run that returns; a failed run's work
+        // directory is kept only on request.
         keep: true,
+        keep_failed: opts.keep,
     };
     let mresult = migrate_result_path(repo, &c.name, &opts.from, &opts.to);
     let (baseline_done, migrated) = std::thread::scope(|s| {
         let worker = s.spawn(|| {
             let mut o = Lines { out: &out, buf: Vec::new() };
-            baseline(&run, &base, &closure.binary, &mut o)
+            baseline(&run, &base, &closure, &mut o)
         });
         say(
             &mut main_out,
@@ -1332,6 +1442,7 @@ pub fn run(
     let migrated = migrated.map_err(|e| match e {
         migrate::Failure::Usage(e) | migrate::Failure::Error(e) => format!("migration: {e}"),
     })?;
+    reaper.kept.clone_from(&migrated.kept);
     let (base_built, base_runs) = baseline_done?;
 
     // The migration's selection is the closure, unit for unit.
@@ -1364,17 +1475,14 @@ pub fn run(
     let final_patch = kept.as_ref().map(|(dir, _)| dir.join("final.patch"));
 
     // The baseline must have built and run twice with reports.
-    let baseline_clean = base_built.ok
-        && base_runs.len() == 2
-        && base_runs.iter().all(|r| r.tests.is_some() && !r.timed_out);
+    let baseline_clean = baseline_clean(&base_built, &base_runs);
 
     // A migration whose plan was refused (a fold error blocks every unit)
     // changed nothing: building its empty patch would only rebuild the
     // baseline, so there is no migrated side to compare.
-    let blocked = mdoc.get("blocked_by_fold").and_then(Value::as_u64).unwrap_or(0);
-    let changed =
-        final_patch.as_deref().is_some_and(|p| fs::metadata(p).is_ok_and(|m| m.len() > 0));
-    let migrated_anything = blocked == 0 && changed;
+    let change = Change::of(&mdoc, final_patch.as_deref());
+    let (blocked, changed) = (change.blocked, change.changed);
+    let migrated_anything = change.migrated_anything();
     if !migrated_anything {
         say(
             &mut main_out,
@@ -1403,7 +1511,7 @@ pub fn run(
             &mut main_out,
             &format!("{}: building {TARGET} (log {})", migr.name, migr.file("build.log").display()),
         );
-        migr_built = run.build(&migr)?;
+        migr_built = run.build(&migr, &closure.units)?;
         say(
             &mut main_out,
             &format!(
@@ -1455,7 +1563,7 @@ pub fn run(
             mdoc.get("stop_reason").and_then(Value::as_str).unwrap_or("?"),
         )
     } else {
-        summary_line(&cmp, &failures, migrated_ran)
+        summary_line(&cmp, &failures, &migr_built.not_compiled, migrated_ran)
     };
     let unit_json = |u: &&MigratedUnit| {
         obj(vec![
@@ -1585,13 +1693,8 @@ pub fn run(
         if let Some((dir, _)) = &kept {
             say(&mut main_out, &format!("kept {}", dir.display()));
         }
-    } else {
-        run.reap(&base)?;
-        run.reap(&migr)?;
-        if let Some((dir, parent)) = &kept {
-            slip_run::remove_tree(parent, dir)?;
-        }
     }
+    reaper.reap()?;
     say(&mut main_out, &line);
     if !baseline_clean {
         return Err(format!(
@@ -1723,9 +1826,9 @@ mod tests {
         let failures =
             [("llvm/lib/Support/X.cpp".to_owned(), Some("X.cpp:1:2: error: no".to_owned()))];
         assert_eq!(
-            summary_line(&c, &failures, true),
+            summary_line(&c, &failures, &[], true),
             "tests 2, identical 1, differ 1 (c.d pass->fail), build failures 1 \
-             (llvm/lib/Support/X.cpp: X.cpp:1:2: error: no), flakes 1 (f.g)"
+             (llvm/lib/Support/X.cpp: X.cpp:1:2: error: no), not compiled 0, flakes 1 (f.g)"
         );
     }
 
@@ -1778,6 +1881,153 @@ mod tests {
         let side = Side { name: "migrated", dir: PathBuf::from("wp364-never-prepared/migrated") };
         assert!(!side.dir.exists());
         assert_eq!(reap_side(Path::new("chmod"), &side), Ok(()));
+    }
+
+    fn scratch(label: &str) -> crate::case_scratch::Scratch {
+        crate::case_scratch::Scratch::in_absolute_test_root_or_temp(label, "").unwrap()
+    }
+
+    fn ran(tests: Option<&[(&str, TestOutcome)]>, timed_out: bool) -> TestRun {
+        TestRun { tests: tests.map(map), timed_out, ..TestRun::default() }
+    }
+
+    #[test]
+    fn wp364_baseline_clean_needs_two_reported_runs() {
+        use TestOutcome::Passed;
+        let ok = Built { ok: true, ..Built::default() };
+        let good = || ran(Some(&[("a.b", Passed)]), false);
+        assert!(baseline_clean(&ok, &[good(), good()]));
+        // A run that wrote no report (it crashed) is not clean, though it
+        // did not time out.
+        assert!(!baseline_clean(&ok, &[good(), ran(None, false)]));
+        assert!(!baseline_clean(&ok, &[good(), ran(Some(&[("a.b", Passed)]), true)]));
+        assert!(!baseline_clean(&ok, &[good()]));
+        assert!(!baseline_clean(&Built::default(), &[good(), good()]));
+    }
+
+    #[test]
+    fn wp364_migrated_anything_needs_bytes_and_no_fold_block() {
+        let dir = scratch("wp364-change");
+        let empty = dir.path().join("empty.patch");
+        let full = dir.path().join("final.patch");
+        fs::write(&empty, "").unwrap();
+        fs::write(&full, "--- a/x.cpp\n+++ b/x.cpp\n").unwrap();
+        let doc = |text: &str| json::parse(text.as_bytes()).unwrap();
+        // The plan was refused for pin_none: nothing blocked, nothing written.
+        let pin_none = doc(r#"{"stop_reason": "pin_none", "blocked_by_fold": 0}"#);
+        let change = Change::of(&pin_none, Some(&empty));
+        assert_eq!(change, Change { blocked: 0, changed: false });
+        assert!(!change.migrated_anything());
+        assert!(!Change::of(&pin_none, None).migrated_anything());
+        assert!(!Change::of(&pin_none, Some(&dir.path().join("absent.patch"))).migrated_anything());
+        assert!(Change::of(&pin_none, Some(&full)).migrated_anything());
+        // A fold error blocks units: their edits are not in the patch.
+        let folded = doc(r#"{"stop_reason": "fold_error", "blocked_by_fold": 3}"#);
+        assert_eq!(Change::of(&folded, Some(&full)), Change { blocked: 3, changed: true });
+        assert!(!Change::of(&folded, Some(&full)).migrated_anything());
+    }
+
+    #[test]
+    fn wp364_object_sources_maps_every_entry() {
+        let dir = scratch("wp364-objects");
+        let layout = Layout::new(dir.path(), "llvm");
+        fs::create_dir_all(&layout.build).unwrap();
+        let src = layout.src.display().to_string();
+        let db = format!(
+            r#"[
+  {{"directory": "x", "file": "{src}/llvm/lib/Support/A.cpp", "output": "lib/Support/A.cpp.o"}},
+  {{"directory": "x", "file": "{src}/llvm/unittests/Support/B.cpp", "output": "unittests/B.cpp.o"}},
+  {{"directory": "x", "file": "/elsewhere/C.cpp", "output": "C.cpp.o"}}
+]"#
+        );
+        fs::write(layout.database(), db).unwrap();
+        let objects = object_sources(&layout).unwrap();
+        let expected: BTreeMap<String, String> = [
+            ("lib/Support/A.cpp.o", "llvm/lib/Support/A.cpp"),
+            ("unittests/B.cpp.o", "llvm/unittests/Support/B.cpp"),
+        ]
+        .into_iter()
+        .map(|(o, u)| (o.to_owned(), u.to_owned()))
+        .collect();
+        assert_eq!(objects, expected);
+    }
+
+    #[test]
+    fn wp364_not_compiled_lists_units_without_objects() {
+        let objects: BTreeMap<String, String> =
+            [("a.o", "u/A.cpp"), ("b.o", "u/B.cpp"), ("b2.o", "u/B.cpp"), ("c.o", "u/C.cpp")]
+                .into_iter()
+                .map(|(o, u)| (o.to_owned(), u.to_owned()))
+                .collect();
+        let units: BTreeSet<String> =
+            ["u/A.cpp", "u/B.cpp", "u/C.cpp", "u/D.cpp"].into_iter().map(str::to_owned).collect();
+        // `make -k` skipped C (it depends on a failed target); D has no
+        // database entry; B has one of its two objects.
+        let built = ["a.o", "b2.o"];
+        assert_eq!(
+            not_compiled(&objects, &units, |o| built.contains(&o)),
+            vec!["u/C.cpp".to_owned(), "u/D.cpp".to_owned()]
+        );
+        assert!(not_compiled(&objects, &units, |_| true) == vec!["u/D.cpp".to_owned()]);
+        let c = compare(&BTreeMap::new(), &BTreeMap::new(), &BTreeMap::new());
+        let line = summary_line(&c, &[], &["u/C.cpp".to_owned(), "u/D.cpp".to_owned()], false);
+        assert_eq!(
+            line,
+            "tests 0, identical 0, differ 0, build failures 0, not compiled 2 (u/C.cpp, u/D.cpp), \
+             flakes 0; the migrated binary did not run"
+        );
+        let b = Built { not_compiled: vec!["u/C.cpp".to_owned()], ..Built::default() };
+        let j = built_json(&b);
+        assert_eq!(j.get("not_compiled_count").and_then(Value::as_u64), Some(1));
+        assert_eq!(j.get("not_compiled").and_then(Value::as_array).map(<[Value]>::len), Some(1));
+    }
+
+    /// The trees a prepared side holds, and the logs that outlive a reap.
+    fn prepared(dir: &Path) -> (Side, Vec<PathBuf>, PathBuf) {
+        let side = Side { name: "baseline", dir: dir.to_owned() };
+        let trees = vec![
+            side.layout().src.join("llvm"),
+            side.layout().build.join("lib"),
+            side.file("tmp"),
+            side.file("run1-home"),
+            side.file("run2-tmp"),
+        ];
+        for t in &trees {
+            fs::create_dir_all(t).unwrap();
+        }
+        let log = side.file("build.log");
+        fs::write(&log, "log").unwrap();
+        (side, trees, log)
+    }
+
+    fn reaper(sides: Vec<Side>, kept: Option<(PathBuf, PathBuf)>, keep: bool) -> Reaper {
+        Reaper { chmod: PathBuf::from("chmod"), sides, kept, keep, done: false }
+    }
+
+    #[test]
+    fn wp364_an_error_reaps_unless_kept() {
+        let dir = scratch("wp364-reaper");
+        let migrate = dir.path().join("migrate");
+        let work = migrate.join("tag");
+        fs::create_dir_all(&work).unwrap();
+        let (side, trees, log) = prepared(&dir.path().join("baseline"));
+        // A run that returns an error after both were made.
+        let failing = |keep: bool| -> Result<(), String> {
+            let _reaper = reaper(vec![side.clone()], Some((work.clone(), migrate.clone())), keep);
+            Err("the migration selected units outside the closure".to_owned())?;
+            Ok(())
+        };
+        assert!(failing(true).is_err());
+        assert!(trees.iter().all(|t| t.is_dir()) && work.is_dir());
+        assert!(failing(false).is_err());
+        assert!(trees.iter().all(|t| !t.exists()) && !work.exists());
+        assert!(log.is_file());
+
+        // A run that ends: reaping once is the whole job.
+        let (side, trees, _) = prepared(&dir.path().join("again"));
+        let mut r = reaper(vec![side], None, false);
+        assert_eq!(r.reap(), Ok(()));
+        assert!(r.done && trees.iter().all(|t| !t.exists()));
     }
 
     #[test]
