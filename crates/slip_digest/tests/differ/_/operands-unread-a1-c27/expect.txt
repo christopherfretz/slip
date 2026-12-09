@@ -1,5 +1,6 @@
 # WP-156 fix round 3 (L3, L5).
 exact derived
 removed lib::make(lib::X)
-derived-changed GM<int>::<operands>
+# Since Kiln WP-4880 the translation unit holds the entry, not the implicit instantiation GM<int>.
+derived-changed <order>::<operands>
 derived-added make<lib::X>(lib::X)

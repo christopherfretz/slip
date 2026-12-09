@@ -1653,10 +1653,15 @@ fn wp350_an_operand_key_the_tier_cannot_waive_is_not_named() {
 /// An implicit deduction guide's specialisation that Kiln misses a row in
 /// (the real instantiation for `n::S`) and that no unit decides: the miss
 /// is `<order>`'s to pay (design 231r §4 point 3), on its operand unit.
+/// Since Kiln WP-4850 a default template argument (`class =
+/// void_t<typename U::X>`) has its row, so the miss is a parameter's
+/// declarator Kiln still misses (head coverage's `bg_hole_param`).
 const ORDER_MISS_SRC: &str = "\
 template <class...> using void_t = void;
 namespace n { struct S { struct X {}; }; }
-template <class T> struct D { template <class U, class = void_t<typename U::X>> D(T, U) {} D(int, n::S) {} };
+template <class T> struct D { template <class U> D(T, U, \
+void (*(*)(int (*[sizeof(void_t<typename U::X> *)])(int)))(typename U::X) = nullptr) {} \
+D(int, n::S) {} };
 D d{1, n::S{}};
 ";
 

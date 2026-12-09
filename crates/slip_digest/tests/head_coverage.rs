@@ -80,19 +80,40 @@ fn partial_pair(p: &Pair, keys_off: (VerdictKind, usize, usize), name: &str) {
 // ---------------------------------------------------------------------
 // Item 1: miss conservation (design 231r §4).
 
-/// V2 (`bg_gic2`): the miss is keyed to the implicit guide's
-/// specialisation, a unit nothing decides. `<order>` pays it, and the
-/// second writing of `<order>`'s operand unit gives the same answer
-/// (mutant S3: the sweep computed per call).
+/// V2 (`bg_hole_param`; `bg_gic2` until Kiln WP-4850): the miss is keyed
+/// to the implicit guide's specialisation, a unit nothing decides.
+/// `<order>` pays it, and the second writing of `<order>`'s operand unit
+/// gives the same answer (mutant S3: the sweep computed per call).
 #[test]
 fn v2_implicit_guide_miss_swept() {
-    let c = case(MISSES, "bg_gic2");
+    let c = case(HOLE_MISSES, "bg_hole_param");
     let p = pair(c);
     assert_eq!(p.facts.misses, 1, "Kiln notes the miss: {p:#?}");
     not_verified(&p, c.name);
     assert!(p.order_has(SPEC_MISS), "<order> pays the miss: {p:#?}");
     let (_, same) = order_traced(c);
     assert!(same, "order() and order_again() differ on <order>'s operand unit");
+}
+
+/// `bg_gic2`, V2's fixture until Kiln WP-4850: the implicit guide's
+/// default template argument is found from the parameter that wrote it,
+/// so Kiln records its row and no miss. The row is `<order>`'s (the
+/// guide's specialisation, which no unit decides) and rejects the wrong
+/// image.
+#[test]
+fn wp367_implicit_guide_default_rowed_since_kiln_wp4850() {
+    let p = pair(case(MISSES, "bg_gic2"));
+    assert_eq!((p.facts.x_rows, p.facts.misses), (1, 0), "Kiln WP-4850 rows it: {p:#?}");
+    assert_eq!(p.verdict, VerdictKind::Mismatch, "rejected by the row: {p:#?}");
+    assert!(p.changed(ORDER_OPERANDS), "<order>'s operand unit changed: {p:#?}");
+    assert!(!p.any(SPEC_MISS), "nothing is owed: {p:#?}");
+    // With the constructor template the only one, its specialisation's
+    // unit has the constructor's row beside the guide's.
+    let p = pair(case(MISSES, "bg_implicit_default"));
+    assert_eq!((p.facts.x_rows, p.facts.misses), (2, 0), "Kiln WP-4850 rows it: {p:#?}");
+    assert_eq!(p.verdict, VerdictKind::Mismatch, "rejected by the rows: {p:#?}");
+    assert!(p.changed(ORDER_OPERANDS), "<order>'s operand unit changed: {p:#?}");
+    assert!(!p.any(SPEC_MISS), "nothing is owed: {p:#?}");
 }
 
 /// MF1 (`r3a_macro_explicit`, mutant R3): a macro-written `explicit`.
@@ -149,11 +170,12 @@ fn miss_keyed_to_decided_unit() {
     assert!(!p.order_has(SPEC_MISS), "the miss is not paid twice: {p:#?}");
 }
 
-/// `bg_implicit_default`: a row and a miss of one implicit guide; the
-/// row is compared and the miss is paid.
+/// `bg_hole_param_default` (`bg_implicit_default` until Kiln WP-4850): a
+/// row and a miss of one implicit guide; the row is compared and the miss
+/// is paid.
 #[test]
 fn g_implicit_guide_ctor_default() {
-    let c = case(MISSES, "bg_implicit_default");
+    let c = case(HOLE_MISSES, "bg_hole_param_default");
     let p = pair(c);
     assert!(p.facts.x_rows >= 1 && p.facts.misses >= 1, "a row and a miss: {p:#?}");
     not_verified(&p, c.name);
@@ -815,6 +837,6 @@ fn c4_written_several_times() {
 /// `<order>`'s operand unit's name, as `Output::names` gives it.
 #[test]
 fn order_operands_name() {
-    let p = pair(case(MISSES, "bg_gic2"));
+    let p = pair(case(HOLE_MISSES, "bg_hole_param"));
     assert!(p.pre_causes.iter().any(|(n, _)| n == ORDER_OPERANDS), "{p:#?}");
 }

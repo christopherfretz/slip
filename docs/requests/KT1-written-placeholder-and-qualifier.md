@@ -208,7 +208,10 @@ worded, or against §18.3 (a sixth, (f), was found in commit 5):
   `template auto GM<int>::f() noexcept(e);`, holds `e`'s names by the
   implicit instantiation `GM<int>` (the context the qualifier enters,
   as §18.3 says). Promise 4 is to read: "except the class an explicit
-  instantiation's qualifier enters".
+  instantiation's qualifier enters". Since Kiln WP-4880 (Slip WP-367)
+  the context the directive is written in holds them (here the
+  translation unit), and promise 4 holds as first worded. Kiln's §18.3
+  "Not holders" still says "the context its qualifier enters".
 - (b) Against §18.3 and 4: in `template <> int Q<4>::s = make(x);` and
   `template <> auto QR<4>::g(X1) -> decltype(make(x)) {...}`, the
   initializer's and the trailing return type's names are held by the
@@ -221,7 +224,9 @@ worded, or against §18.3 (a sixth, (f), was found in commit 5):
   site-9 entry there, the same on both sides; if the class's unit is
   not written, the entry is unclaimed and the translation unit fails
   closed. The corpus command counts the shape by its own label. Asked:
-  the declaration as the holder, as §18.3 says.
+  the declaration as the holder, as §18.3 says. Given by Kiln WP-4880
+  (Slip WP-367): the declaration holds the initializer's and the
+  trailing return type's names.
 - (c) Against §18.3: a late-parsed exception specification in a class
   (`struct ND { void f() noexcept(e); };`, a friend's `noexcept`) holds
   `e`'s names by the class, not by the function; a late-parsed default
