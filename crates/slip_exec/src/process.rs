@@ -866,3 +866,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "zz_wp377_order.rs"]
+mod zz_wp377_order;
