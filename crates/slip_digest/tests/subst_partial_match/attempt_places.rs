@@ -192,3 +192,43 @@ fn a_type_row_among_the_places_proves_nothing() {
     });
     assert_eq!(why(&o), "place/no-selection");
 }
+
+/// The JSON `Value` shape: a converting constructor template of the type
+/// a non-member `operator!=` takes, tried while the range-for's implicit
+/// `__begin != __end` is resolved. The place is the range-for's token-less
+/// inequality row, held by the function the loop is in.
+#[test]
+fn range_for_inequality_row_proves_through_its_function() {
+    let src = "
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+namespace legacy {
+struct Val {
+  template <class T, class = enable_if_t<sizeof(T) == 1>> Val(const T &) {}
+};
+bool operator!=(const Val &, const Val &);
+template <class K> struct It {
+  int i;
+  It &operator++() { ++i; return *this; }
+  int operator*() const { return i; }
+  bool operator!=(const It &o) const { return i != o.i; }
+};
+struct Box {
+  It<Val> begin() const { return {0}; }
+  It<Val> end() const { return {3}; }
+};
+int sum(const Box &b) { int n = 0; for (int x : b) n += x; return n; }
+}";
+    let (o, _) = digest_cpp(src, &RuleTable::empty(), &[]);
+    let key = key_named(
+        &o,
+        "bindings in deduction of template <class, class> \
+         legacy::Val::Val(const type-parameter-0-0 &)<legacy::It<legacy::Val>>",
+    );
+    let [f] = &o.attempts.iter().filter(|f| f.key == key).collect::<Vec<_>>()[..] else {
+        panic!("no one feed of the deduction: {:?}", o.attempts)
+    };
+    let Ok(h) = &f.holders else { panic!("the places prove nothing: {f:?}") };
+    assert_eq!(h, &[key_named(&o, "legacy::sum(const legacy::Box &)")], "{f:?}");
+}

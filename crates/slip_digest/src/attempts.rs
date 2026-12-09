@@ -7,8 +7,9 @@
 //! (`spec/verify.md` §4 step 3). Kiln links each `Deduction` or
 //! `PartialMatch` key to the places that tried it (Kiln §18.14.12,
 //! WP-4790): the head row of the construct that performed the selection
-//! (a call, an operator, a converting constructor, a conversion). This
-//! module says, for each attempt unit the walk wrote, which units hold
+//! (a call, an operator, a converting constructor, a conversion, a
+//! range-for's implicit call). This module says, for each attempt unit
+//! the walk wrote, which units hold
 //! those constructs: every unit of each holder entity (its own unit, its
 //! operand unit, its resolved and `default_argument` units). Those units
 //! write what each construct selected, so when they are equal in both
@@ -68,16 +69,27 @@ pub(crate) fn written_row_proves(ast: &Ast, role: RefRole, entity: Option<DeclId
 }
 
 /// Whether a token-less row of role `role` that selected `entity` records
-/// its selected function: a converting constructor or a conversion
-/// function. On-demand rows (an initialisation, a return, a throw, a
-/// new-expression's initialiser, a type query) do not.
+/// its selected function: a converting constructor, a conversion
+/// function, or one of a range-for's implicit calls (`begin`, `end`,
+/// `!=`, `++`, `*`; the walk writes each as the expression or the
+/// declaration it is, `stmt.rs`). On-demand rows (an initialisation, a
+/// return, a throw, a new-expression's initialiser, a type query) do not,
+/// nor do the roles this module has no test of.
 pub(crate) fn token_less_row_proves(
     ast: &Ast,
     role: TokenLessRole,
     entity: Option<DeclId>,
 ) -> bool {
-    matches!(role, TokenLessRole::ConvertingCtor | TokenLessRole::ConversionFunction)
-        && is_function(ast, entity)
+    matches!(
+        role,
+        TokenLessRole::ConvertingCtor
+            | TokenLessRole::ConversionFunction
+            | TokenLessRole::RangeBegin
+            | TokenLessRole::RangeEnd
+            | TokenLessRole::RangeNe
+            | TokenLessRole::RangeInc
+            | TokenLessRole::RangeDeref
+    ) && is_function(ast, entity)
 }
 
 fn is_function(ast: &Ast, entity: Option<DeclId>) -> bool {

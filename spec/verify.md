@@ -2352,7 +2352,8 @@ must be a failed attempt whose places that image's walk proves
 links the key to (Kiln §18.14.12, WP-4790) is the head row of the
 construct that performed the selection (a call's or member access's
 name, an operator, a converting constructor's or conversion function's
-token-less row) and names the function it selected, and its holder
+token-less row, a range-for's implicit call) and names the function it
+selected, and its holder
 (the row's enclosing declaration, a specialisation's row's
 specialisation) has a unit the walk wrote. Then every unit of every
 holder (its own, its operand unit, its resolved and `default_argument`

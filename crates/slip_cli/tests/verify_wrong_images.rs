@@ -1075,6 +1075,7 @@ wrong_images! {
     wp345_operator_candidate_left => "wp345/a1-operator-candidate-left";
     wp345_converting_constructor_candidate_left => "wp345/a2-converting-ctor-candidate-left";
     wp345_operator_callee_changed => "wp345/w3-operator-callee-changed";
+    wp345_range_for_candidate_left => "wp345/a4-range-for-candidate-left";
 }
 
 /// WP-238 (FD-1) and WP-241 (Kiln WP-4018, #1079, pin `647e2d61f`):
