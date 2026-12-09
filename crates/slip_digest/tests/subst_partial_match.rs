@@ -114,6 +114,8 @@ struct Table {
     /// digest's `digest.substitution.keys.<kind>` ([`assert_keys`]).
     keys: [usize; 5],
     nttp_types: usize,
+    /// Kiln WP-4986's base-clause keys.
+    base_clauses: usize,
     /// WP-4670 PR4's discarded deductions, counted separately from matches.
     deductions: Vec<SubstOutcome>,
     /// Each substitution unit's traced stream, by section.
@@ -166,6 +168,7 @@ fn kind_index(kind: SubstKind) -> usize {
         SubstKind::Alias => 4,
         SubstKind::Deduction => 5,
         SubstKind::NttpType => 6,
+        SubstKind::BaseClause => 7,
     }
 }
 
@@ -213,6 +216,8 @@ fn inspect_std(
                 t.deductions.push(k.outcome);
             } else if k.kind == SubstKind::NttpType {
                 t.nttp_types += 1;
+            } else if k.kind == SubstKind::BaseClause {
+                t.base_clauses += 1;
             } else {
                 t.keys[kind_index(k.kind)] += 1;
             }
@@ -317,6 +322,7 @@ fn assert_keys(out: &Output, table: &Table) {
     }
     assert_eq!(counter(out, "digest.substitution.keys.deduction"), table.deductions.len() as u64);
     assert_eq!(counter(out, "digest.substitution.keys.nttp_type"), table.nttp_types as u64);
+    assert_eq!(counter(out, "digest.substitution.keys.base_clause"), table.base_clauses as u64);
 }
 
 fn source(body: &str, ns: &str, member: &str) -> String {

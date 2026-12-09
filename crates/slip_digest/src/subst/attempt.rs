@@ -97,7 +97,10 @@ fn delegation(w: &mut Walk<'_>, s: &mut Stream, edge: SubstDelegation) {
                 s.uv(0).indeterminate(FAILURE);
             }
         }
-        SubstKind::PartialMatch | SubstKind::Satisfaction | SubstKind::Alias => {}
+        SubstKind::PartialMatch
+        | SubstKind::Satisfaction
+        | SubstKind::Alias
+        | SubstKind::BaseClause => {}
     }
     let target = refs.subst_delegation_key(edge);
     s.opt(target.is_some());
