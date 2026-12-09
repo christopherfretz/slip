@@ -1030,3 +1030,23 @@ pub(crate) fn counters(w: &Walk<'_>, out: &mut Vec<slip_model::Counter>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use slip_kiln::kiln::ast::written_refs::SubstKind;
+
+    use super::{SENTINEL, kind_word, slot_of};
+
+    /// A key's unit is named by Kiln's kind number and a sentinel by
+    /// [`SENTINEL`]: no kind Kiln has shares the sentinel's name, and each
+    /// kind has its own counter slot and word (Kiln WP-4986 added kind 7).
+    #[test]
+    fn kinds_and_the_sentinel_have_distinct_names() {
+        for kind in SubstKind::ALL {
+            assert_ne!(kind as u64, SENTINEL, "{kind:?}");
+            assert_eq!(slot_of(kind), kind as usize, "{kind:?}");
+            assert_ne!(kind_word(slot_of(kind)), "unknown", "{kind:?}");
+        }
+        assert_eq!(kind_word(slot_of(SubstKind::BaseClause)), "base_clause");
+    }
+}

@@ -329,6 +329,102 @@ fn alias_compares_each_binding_once() {
     assert_eq!(changes(&pre, &wrong), [(ALIAS_UNIT, "rows"), (ALIAS_UNIT, "slots")]);
 }
 
+/// Kiln WP-4986 keys a base-clause with a value-dependent argument
+/// (`SubstKind::BaseClause`, Kiln §18.14.11): one `Substituted` key per
+/// specialisation, one `Type` root slot per base. The digest reads it as a
+/// substitution unit (`spec/digest.md` §2.5). The base is `Z<4>` in every
+/// image; the unit and the specialisation's operands see `T::X` bind the
+/// inherited `Base::X`.
+#[test]
+fn base_clause_compares_its_binding() {
+    const UNIT: &str = "bindings in the base-clause of D<n::S>";
+    const BODY: &str = "template<int N> struct Z {};
+        template<class T> struct D : Z<sizeof(typename T::X)> {}; D<NS::S> v;";
+    let [pre, wrong, control] = mapped_binding(BODY);
+    for i in [&pre, &wrong, &control] {
+        assert_eq!(
+            i.facts,
+            [fact(SubstKind::BaseClause, None, 1, SubstOutcome::Substituted, &[RootTag::Type])]
+        );
+        assert_eq!(i.count("unread.base_clause"), 0);
+        i.assert_read("base_clause", 1, 1, 0);
+    }
+    assert_verdict(
+        &pre,
+        &wrong,
+        VerdictKind::Mismatch,
+        &[
+            (FindingKind::DerivedChanged, "D<n::S>::<definition>::<operands>"),
+            (FindingKind::DerivedChanged, UNIT),
+            (FindingKind::DerivedChanged, "D<n::S>::<operands>"),
+        ],
+    );
+    assert_eq!(changes(&pre, &wrong), [(UNIT, "rows"), (UNIT, "slots")]);
+}
+
+/// A BaseClause root holds one `Type` slot per base (Kiln §18.14.11). A
+/// slot of another tag refuses the unit (`substitution/root-tag`); the same
+/// key with `Type` slots only, of any count, is read.
+#[test]
+fn base_clause_root_holds_type_slots_only() {
+    const SRC: &str = "template<int N> struct Z {};
+        template<class T> struct D : Z<sizeof(T)> {};
+        template<class T> struct E : Z<sizeof(T)> {};
+        D<int> v; E<long> w;";
+    let rules = RuleTable::empty();
+    let control = image(SRC, &rules, false);
+    control.assert_read("base_clause", 2, 0, 0);
+    let root_tag = Cause::Unaccounted("substitution/root-tag");
+    type Root = fn(RootSlot) -> Vec<RootSlot>;
+    let roots: [(Root, Option<Cause>); 4] = [
+        (|base| vec![base], None),
+        (|base| vec![base, base], None),
+        (|_| vec![RootSlot::FAILED], Some(root_tag)),
+        (|base| vec![base, RootSlot::NOT_REACHED], Some(root_tag)),
+    ];
+    for (root, cause) in roots {
+        let injected = inspect(
+            SRC,
+            &rules,
+            false,
+            Some(&|ast| {
+                let e = ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        ast.decls.get(d).kind() == DeclKind::ClassTemplate
+                            && declaration_name(ast, d) == "E"
+                    })
+                    .expect("E");
+                let refs = &mut ast.written_refs;
+                let (id, key) = refs.subst_keys().find(|(_, k)| k.template != e).expect("D's key");
+                let base = refs.subst_root(id)[0];
+                assert_eq!(base.tag, RootTag::Type);
+                refs.commit_subst_with_account(
+                    SubstKind::BaseClause,
+                    SubstOutcome::Substituted,
+                    e,
+                    key.args,
+                    0,
+                    &[],
+                    &root(base),
+                    SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                )
+                .expect("new record");
+            }),
+        );
+        assert_eq!(injected.count("keys.base_clause"), 3);
+        assert_eq!(injected.count("units.base_clause"), 3);
+        let causes = named_causes(&injected);
+        match cause {
+            None => assert!(causes.is_empty(), "{causes:?}"),
+            Some(cause) => {
+                assert_eq!(causes, [("bindings in the base-clause of E<int>", cause)]);
+            }
+        }
+    }
+}
+
 /// WP-4658 records the settled selection even when the unused first argument
 /// is still dependent. The mapped digest compares the binding by alias key.
 #[test]
