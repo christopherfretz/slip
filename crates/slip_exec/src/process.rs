@@ -715,10 +715,14 @@ mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt as _;
 
-    fn sleeper() -> Command {
+    fn sh(script: &str) -> Command {
         let mut c = Command::new("sh");
-        c.args(["-c", "sleep 30; :"]);
+        c.args(["-c", script]);
         c
+    }
+
+    fn sleeper() -> Command {
+        sh("sleep 30; :")
     }
 
     /// §4 "Table", §7: the shutdown kills a registered child's whole group
@@ -817,9 +821,7 @@ mod tests {
     #[test]
     fn shutdown_does_not_count_a_reaped_child() {
         static T: Table = Table::new();
-        let mut c = Command::new("sh");
-        c.args(["-c", ":"]);
-        let child = Child::spawn_in(&T, &c, Io::null(), &Limits::default()).unwrap();
+        let child = Child::spawn_in(&T, &sh(":"), Io::null(), &Limits::default()).unwrap();
         // Reaped through the entry only, as `try_wait` does before it
         // removes the pid from the table.
         while child.entry.reap().unwrap().0.is_none() {
