@@ -976,6 +976,46 @@ fn survey_kind_16_wp376_known_limit_depth_bound_is_silent() {
     assert_eq!(deep.assoc_namespaces, vec![ns_box], "known limit: `deep` is past the bound");
 }
 
+/// WP-376 review: the never-instantiated-specialization check looks at every class in
+/// Kiln's set, not only the first. Here `Base` comes first in Kiln's discovery order and
+/// `Later<int>` (never instantiated, so its base is missing from the set) after it: the
+/// row is unknown, never a known incomplete set.
+#[test]
+fn survey_kind_16_wp376_uninstantiated_spec_not_first_class_is_unknown() {
+    const SRC: &str = r"
+namespace legacy {
+namespace outer { template<class... Ts> struct Outer {}; }
+namespace base { struct Base {}; }
+namespace inst { template<class T> struct Later : base::Base {}; }
+template<class T> int later2_hook(outer::Outer<T, base::Base, inst::Later<int>>) { return 1; }
+}
+";
+    let fx = SurveyFixture::build("wp376-later2", &[("a.cpp", SRC)], &[("a.cpp", &[])], false);
+    let sigs = fx.signatures(0, "a.cpp");
+    let r = sigs.entries.iter().find(|e| e.name == "later2_hook").expect("later2_hook row");
+    assert!(r.assoc_unknown, "`Later<int>` is never instantiated: the row is unknown: {r:#?}");
+    assert!(r.assoc_entities.is_empty() && r.assoc_namespaces.is_empty(), "{r:#?}");
+}
+
+/// WP-376 review: a non-dependent enumeration parameter brings the enumeration itself as
+/// the entity and its namespace (`[basic.lookup.argdep]`/3: an enumeration's associated
+/// namespace is the innermost enclosing namespace of its declaration).
+#[test]
+fn survey_kind_16_wp376_non_dependent_enum_entity() {
+    const SRC: &str = r"
+namespace legacy {
+namespace e { enum E { a }; }
+int enum_hook(e::E) { return 1; }
+}
+";
+    let fx = SurveyFixture::build("wp376-enum", &[("a.cpp", SRC)], &[("a.cpp", &[])], false);
+    let sigs = fx.signatures(0, "a.cpp");
+    let r = sigs.entries.iter().find(|e| e.name == "enum_hook").expect("enum_hook row");
+    assert!(!r.assoc_unknown, "{r:#?}");
+    assert_eq!(r.assoc_entities, vec![key_of_entity(&fx, 0, "a.cpp", "legacy::e::E")], "{r:#?}");
+    assert_eq!(r.assoc_namespaces, vec![vec![b"legacy".to_vec(), b"e".to_vec()]], "{r:#?}");
+}
+
 /// Kind 17 (`adl_uses`) row-level tests and variant probes (WA1 + SF2 + kills O6):
 /// - Operator on derived operand (`legacy::D : other::Base`) computes associated set from
 ///   operand types (`[D, Base]`, `[legacy, other]`), NOT callee parameter types (`[Base]`);
