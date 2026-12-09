@@ -4030,20 +4030,29 @@ emits no replacement.
 
 ### 11.8 Claims, votes and subjects
 
-One claim per claim site: refuse over replace over keep, pins unioned; two
-different `replace`s at a tier-0 site fail the map. A site written in a macro
-argument (tier 1) gives one claim per observer by the rules of its landings
-(`spec/landed/migrate/WP-366.md` §3). Every reading of its bytes in that
-observer is a landing, a reading of the same bytes as plain code (tier 0)
-included: an X-macro file included under a macro and again as code (WP-375).
-A tier-0 reading's `replace` is then written as one spelled piece like a
-tier-1 one, so readings that write the same text under the same key are one
-`replace` (rule 2) or agree rooted (rule 3), with `tiers` both bits and
-`votes` every reading. Readings that need different text, or a reading never
-edited beside one that edits, are `refuse(uses_disagree)` pinned by the union
-over the readings (rules 1 and 4), noted `tier_clash <macro>` and counted
-`m4.rq.t1.tier_clash`; a site so unified is counted `m4.rq.t1.tier_unified`.
-Neither is a map error. A `keep` at a site the block
+One claim per claim site: refuse over replace over keep, pins unioned. Two
+readings of one site in one observer that need different text are no map
+error and never one reading's text (WP-375):
+
+- A site written in a macro argument (tier 1) gives one claim per observer
+  by the rules of its landings (`spec/landed/migrate/WP-366.md` §3). Every
+  reading of its bytes in that observer is a landing, a reading of the same
+  bytes as plain code (tier 0) included: an X-macro file included under a
+  macro and again as code. A tier-0 reading's `replace` is then written as
+  one spelled piece like a tier-1 one, so readings that write the same text
+  under the same key are one `replace` (rule 2) or agree rooted (rule 3),
+  with `tiers` both bits and `votes` every reading (counted
+  `m4.rq.t1.tier_unified`). Readings that need different text, or a reading
+  never edited beside one that edits, are `refuse(uses_disagree)` pinned by
+  the union over the readings (rules 1 and 4), noted `tier_clash <macro>`
+  and counted `m4.rq.t1.tier_clash`.
+- At a tier-0 site (a file included twice as code, in two lookup contexts),
+  `replace`s with the same pieces are one claim; `replace`s that differ are
+  one `refuse(uses_disagree)`, pinned by the union of their pins, `votes`
+  their sum, counted `m4.rq.t0_clash`. No rooted unification is tried there,
+  and a `replace` beside a `keep` is still the `replace`.
+
+A `keep` at a site the block
 plan already claims adds nothing; a `replace` there fails the map. A
 `replace` is only made at the claim site of a class D or N row whose P0
 proposes an edit (§11.4). A refusal names its pins as its subjects. A
@@ -4095,6 +4104,8 @@ place, so nothing asks `placement_admissible`. The floor check (design
 | `m4.rq.x_refused_p0` | Class X refusals of a P0 edit (195-Ka §4) |
 | `m4.rq.pin_none` | Refusals with no pin (always present; on the suite only `inline_view` refusals whose route and holder all stay, WP-249 FR1, until KR-5) |
 | `m4.rq.uncertified` | 1 under `Judge::Deferred` |
+| `m4.rq.t0_clash` | Tier-0 sites whose `replace`s differ, refused `uses_disagree` (§11.8, WP-375) |
+| `m4.rq.t1.tier_unified`, `m4.rq.t1.tier_clash` | Tier-1 sites also read at tier 0 whose readings are one `replace`; that refuse `uses_disagree` (§11.8, WP-375) |
 
 ### 11.12 DU-1: names found through a using-directive path (WP-245, design 232r §3.4)
 
