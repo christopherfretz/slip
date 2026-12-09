@@ -15,13 +15,14 @@
 //!   three hops in, `#condition` one hop in), and a name inside a macro
 //!   invocation nested in the argument (`EXPECT_TRUE(LLVM_LIKELY(..))`).
 //!   Each test reads Kiln's record to show the stringised tokens are the
-//!   forwarded copies it names.
+//!   forwarded copies it names. Also a paste beside the name, not on it.
 //! - `mismatch`, finding `changed`: a stringised copy read at compile time
 //!   (`sizeof`, `static_assert`, a template argument), an observer in which
 //!   the argument is only stringised, a name whose edge token is pasted
 //!   before the argument is stringised, a stringised text that changes by
-//!   more than the respelled name, and a respelling that binds the
-//!   forwarded code copy to another entity.
+//!   more than the respelled name, a respelling that binds the forwarded
+//!   code copy to another entity, and (a known limit) a name that is the
+//!   whole expansion of an invocation nested in the argument.
 
 use super::*;
 
