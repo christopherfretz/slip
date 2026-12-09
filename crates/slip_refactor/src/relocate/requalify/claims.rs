@@ -580,7 +580,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 }
             }
         }
-        for (_, landings) in landings_at {
+        for landings in landings_at.values() {
             if let Some(c) = combine_landings(landings, &mut t1_counters) {
                 claims.push(c);
             }
@@ -1388,7 +1388,7 @@ fn fault_reason(fault: Fault) -> Reason {
 /// 1 to 4, [`landings::combine`]): `votes` the landings, notes their union. A
 /// refusal of any landing refuses the site with every refusing landing's
 /// pins; `uses_disagree` pins the union over every landing (§11.9).
-fn combine_landings(landings: Vec<Landing>, counters: &mut BTreeMap<String, u64>) -> Option<Claim> {
+fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) -> Option<Claim> {
     let votes: Vec<landings::Vote<Vec<Piece>>> = landings
         .iter()
         .map(|l| landings::Vote {
@@ -1411,7 +1411,7 @@ fn combine_landings(landings: Vec<Landing>, counters: &mut BTreeMap<String, u64>
     let n = landings.len() as u64;
     let mut notes = BTreeSet::new();
     let mut all = Pins::default();
-    for l in &landings {
+    for l in landings {
         notes.extend(l.notes.iter().cloned());
         all.units.extend(l.pins.units.iter().copied());
         all.names.extend(l.pins.names.iter().copied());

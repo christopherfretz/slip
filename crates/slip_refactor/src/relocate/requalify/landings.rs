@@ -1,5 +1,5 @@
-//! Names written in a macro argument (tier 1; `spec/migrate.md` §11.8; design
-//! macro-sites §1.3, package A1).
+//! Names written in a macro argument (tier 1; `spec/migrate.md` §11.8,
+//! `spec/landed/migrate/WP-366.md`; design macro-sites §1.3, package A1).
 //!
 //! A written token in argument text reaches the parser once per use of its
 //! parameter: each such *landing* is a row of its own, and every row of one

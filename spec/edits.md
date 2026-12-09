@@ -638,8 +638,8 @@ placement certificate (WP-323, `migrate.md` §11.5).
 Code 51, `uses_disagree`, refuses a name written in a macro argument
 whose landings in one observer need different text: one is never edited
 (a local, an operator, an argument-dependent call, a declaring tag) while
-another edits, or their rooted spellings differ (WP-366, `migrate.md`
-§11.8).
+another edits, or their rooted spellings differ (WP-366,
+`landed/migrate/WP-366.md` §3).
 
 **Pieces** are those of `api.md` §7.1, and mean what it says:
 

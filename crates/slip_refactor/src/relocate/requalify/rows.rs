@@ -194,8 +194,9 @@ pub struct Row {
     /// name's tier-1 site when the whole written name (through the anchor) is
     /// argument text of one macro invocation in an owned file, every component
     /// located there ([`Classifier::argument_site`]). Each such name is one
-    /// landing of that site in this observer (`spec/migrate.md` §11.8, design
-    /// macro-sites §1.3); `None` for a name written at tier 0 or class X.
+    /// landing of that site in this observer (`spec/migrate.md` §11.8,
+    /// `spec/landed/migrate/WP-366.md`, design macro-sites §1.3); `None` for a
+    /// name written at tier 0 or class X.
     pub landing: Option<Site>,
     /// On the row that carries its name's outcome: the sides of every `need` of
     /// its walk, `Out` included (design 253r §3, `contested_split`; WP-253 FR1
@@ -740,18 +741,15 @@ impl<'u, 'c> Classifier<'u, 'c> {
     ) -> Result<(Vec<Row>, bool), RowsError> {
         let wr = &self.ast.written_refs;
         let named = self.name_outcome(chain, cx)?;
-        let Named {
-            classes,
-            last,
-            outcome,
-            demanded,
-            site,
-            landing,
-            class,
-            hold_gap,
-            through,
-            route_decls,
-        } = named;
+        let Named { classes, last, outcome, demanded, site, class, hold_gap, through, route_decls } =
+            named;
+        // A name written wholly in one macro argument: its row is a landing of
+        // that tier-1 site (§11.8), whatever its class but X.
+        let landing = if class == RowClass::X {
+            None
+        } else {
+            self.argument_site(chain[last], wr.get(chain[last]), cx.file_cache)
+        };
         let proposal = outcome.proposal;
         let terminal = chain[chain.len() - 1];
         let rows = chain
@@ -868,7 +866,6 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 },
                 demanded: Vec::new(),
                 site: None,
-                landing: self.argument_site(chain[last], or, cx.file_cache),
                 class: RowClass::L,
                 hold_gap: false,
                 through: Vec::new(),
@@ -922,11 +919,6 @@ impl<'u, 'c> Classifier<'u, 'c> {
             | (_, RowClass::L | RowClass::X | RowClass::O | RowClass::A | RowClass::T) => None,
             (_, RowClass::D | RowClass::N) => classes[last].1,
         };
-        let landing = if class == RowClass::X {
-            None
-        } else {
-            self.argument_site(chain[last], or, cx.file_cache)
-        };
         let written = site.is_some() && matches!(outcome.proposal, Proposal::Spell { .. });
         self.demote_after_walk(anchor, terminal, walked, applied, written, cx);
         let mut through: Vec<DeclId> = cx.through.drain(mark_through..).collect();
@@ -935,18 +927,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let mut route_decls: Vec<DeclId> = cx.route_decls.drain(mark_route..).collect();
         route_decls.sort_unstable();
         route_decls.dedup();
-        Ok(Named {
-            classes,
-            last,
-            outcome,
-            demanded,
-            site,
-            landing,
-            class,
-            hold_gap,
-            through,
-            route_decls,
-        })
+        Ok(Named { classes, last, outcome, demanded, site, class, hold_gap, through, route_decls })
     }
 
     /// The routes of one walked component as events, and the found declaration
@@ -1833,7 +1814,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         found_decls(&self.ast.written_refs, id, r)
     }
 
-    /// The rooted target of a landing (`spec/migrate.md` §11.8 rule 3, RQ-17):
+    /// The rooted target of a landing (`spec/landed/migrate/WP-366.md` §3 rule 3, RQ-17):
     /// the side and the namespace view holding the anchor's found declarations,
     /// read as P0 reads its direct spelling (each one's π, and the one namespace
     /// that holds them all); `None` when they are on two sides, held by no one
@@ -1931,8 +1912,6 @@ struct Named {
     demanded: Vec<Side>,
     /// The name's claim site (class D or N, not a prefix).
     site: Option<Site>,
-    /// The name's tier-1 site, whatever its class but X ([`Row::landing`]).
-    landing: Option<Site>,
     /// The name's class.
     class: RowClass,
     /// Whether the name has a hold gap.

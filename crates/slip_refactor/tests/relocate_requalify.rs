@@ -3157,13 +3157,13 @@ fn rq_contest_c_linkage_is_contested_side() {
 /// macro whose replacement list spells a whole name with P0 `Spell` is one body
 /// site however many observers expand it. Its pins are the movers among the
 /// found declarations' units, and the holder's unit only when the name is not
-/// rooted: `::legacy::f()` in the mover `h` pins `f` only, not `h`; `a::g()` (not
-/// rooted: `legacy::a` is below the root) in the stayer `k` pins `g`, and not
-/// `k`, which is no mover. A body whose name keeps (`f()` in the mover `h`) is no
-/// site, nor is a name spelled in a macro argument (`ID(::legacy::f())`: tier 1,
-/// classed by its role since WP-366, `spec/migrate.md` §11.8). (An unqualified
-/// body name between a stayer and a mover is held by the plan, WP-234, so it
-/// keeps.)
+/// rooted: `::legacy::f()` in the mover `h` pins `f` only, not `h`; `a::g()`
+/// (not rooted: `legacy::a` is below the root) in the stayer `k` pins `g`, and
+/// not `k`, which is no mover. A body whose name keeps (`f()` in the mover `h`)
+/// is no site, nor is a name spelled in a macro argument (`ID(::legacy::f())`:
+/// tier 1, classed by its role since WP-366, `spec/migrate.md` §11.8,
+/// `spec/landed/migrate/WP-366.md`). (An unqualified body name between a stayer
+/// and a mover is held by the plan, WP-234, so it keeps.)
 #[test]
 fn rq_x_body_site_counters() {
     let files = [
@@ -6313,8 +6313,9 @@ fn wp306_block_directive_target_reads_function_context() {
 }
 
 // WP-366 (macro-sites design §6 A1): the claims of names written in a macro
-// argument, read at the requalifier (`spec/migrate.md` §11.8). The rendered,
-// judged cases are `relocate_render`'s `rq_t1_*`.
+// argument, read at the requalifier (`spec/migrate.md` §11.8,
+// `spec/landed/migrate/WP-366.md`). The rendered, judged cases are
+// `relocate_render`'s `rq_t1_*`.
 
 /// The one claim over `text` in `m.cpp` of a one-observer case.
 fn t1_claim(name: &str, src: &str, policy: &str, text: &str) -> ClaimView {

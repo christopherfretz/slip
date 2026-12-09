@@ -3383,7 +3383,7 @@ work with `unclassified row (RQ-2): role <role> at <file>+<offset>`.
 | Class | Matches | Kiln facts read |
 |---|---|---|
 | L local | the row's `found` (else `entity`) is a template parameter, a function parameter or a label, or its semantic context (a structured binding's included: one at namespace scope is a member of the namespace and not local, `rq_row_class_l_transparent_contexts`), past linkage specifications, `export` blocks and unscoped enumerations, is neither a namespace nor the translation unit (a block, class or scoped enumeration scope); a row with no `found` or `entity` of its own (a dependent row) whose found declarations (§11.1, the sources P0 reads) include one that is local by the same test (a dependent `legacy::C::sm(t)` whose definition set is `C::sm(int)`, `C::sm(long)`: lookup stops in the one scope it finds the name in, so the set is that scope's; `rq_row_class_l_dependent_class_member_set`); a row that found nothing and whose role is `member`, `designator` or `label` | `found`/`entity`, else the found declarations; the declaration's kind and context (Kiln `is_transparent`) |
-| X read-only / uneditable | the whole written name has no editable range in an owned file: Kiln marks it inexact (`REF_INEXACT`), the range is refused, its file is not owned, or an end is a macro location and the name is not wholly argument text (a component written in a replacement list or made by `##`, the name the whole expansion). A name wholly in one macro argument (tier 1: Kiln's range of the whole name is `MacroArgument`, every component from the leader through this row inexact-free, in that range, and located by `Sites::name_token` at tier 1) is classed by its role like file text, and its row is a *landing* of that argument site (§11.8; WP-366) | file class; the tier of the tokens (R8, R12) |
+| X read-only / uneditable | the whole written name has no tier-0 file range in an owned file: either end is a macro location, Kiln marks the range inexact (`REF_INEXACT`), the range is refused, it is a macro argument's, or its file is not owned | file class; the tier of the tokens (R8, R12) |
 | O operators, literal suffixes | role `operator` or `ud-suffix` (token-less selections are class O too, and are not rows) | `RefRole` |
 | A ADL | `how == Adl`; a dependent row whose definition's found set allows ADL; a row with a `SpecRef` whose `how == Adl` | `how`, found set flags, specialisation rows |
 | T declaring tags | role `elaborated` that is not a friend declarator (`struct S;` naming an existing `S`, an opaque enumeration redeclaration). Kiln's `ElaboratedOutcome` (`Found(E)` where every declaration of `E` is a moved elaborated use) is not readable yet: such a row is role `type` and is classed N (WP-248 handback) | `RefRole`, `enclosing` |
@@ -3415,8 +3415,7 @@ anchor's role (`legacy::C::f` in a qualified declarator-id is D although its
 anchor `C` is a type); else the anchor's class. The anchor row carries the
 name's class and P0; prefix and tail rows keep their own class and propose
 nothing (`prefix`, `tail`). Only an anchor whose name is class D or N has a
-claim site: its own whole written name's range, at tier 0 or, for a name in
-a macro argument, at tier 1 (§11.8). A tail is found in the
+claim site: its own whole written name's tier-0 range. A tail is found in the
 anchor's scope, so its spelling follows the anchor's and it is not asked
 again (design 195-Ka §3.1 does not name this outcome; it is `tail` here).
 
@@ -3866,13 +3865,8 @@ Class X (195-Ka §4): an owned name whose P0 is `spell` or `reroot` is
 `refuse(macro_body)` (tier 2), `refuse(rebuilt)` or `refuse(crossing)`, by the
 first component whose token `Sites::name_token` refuses, anchored at the
 outermost invocation when the name came from an expansion, else at the range
-the site check gave; a name in a read-only file is the fold's (`h_ro`). When
-every component is located, the name is X only as a whole: `refuse(not_plain)`
-when Kiln's range of the whole name is the invocation's bytes at tier 0 (the
-name is the whole expansion, `ID(legacy::x)`, until Kiln's `written_range`),
-else `refuse(crossing)` (its components are written in more than one place).
-Counted `m4.rq.x_refused_p0`. A name written wholly in a macro argument is not
-X (§11.3); its claim is §11.8's. Class T: P0's edit is `refuse(tag_declares)`.
+the site check gave; a name in a read-only file is the fold's (`h_ro`).
+Counted `m4.rq.x_refused_p0`. Class T: P0's edit is `refuse(tag_declares)`.
 Classes L, O and A are never edited and take no claim under J0.
 
 **A-applied** (RQ-24, 253r3 §4). A name whose walk trusted a using-shadow
@@ -4037,7 +4031,7 @@ emits no replacement.
 ### 11.8 Claims, votes and subjects
 
 One claim per claim site: refuse over replace over keep, pins unioned; two
-different `replace`s at one tier-0 site fail the map. A `keep` at a site the block
+different `replace`s at one site fail the map. A `keep` at a site the block
 plan already claims adds nothing; a `replace` there fails the map. A
 `replace` is only made at the claim site of a class D or N row whose P0
 proposes an edit (§11.4). A refusal names its pins as its subjects. A
@@ -4053,73 +4047,12 @@ The tests check that no `contested` range or insertion site of a driven case
 that reaches only the cases where two observers contest a site (WP-295 review,
 SF-3).
 
-**Names written in a macro argument (tier 1; WP-366, design macro-sites §1.3,
-package A1).** A token of argument text reaches the parser once per use of
-its parameter. Every class D or N, L, O, A or T row whose whole written name
-is the same argument bytes (§11.3) is a *landing* of that claim site; the
-landings are read per observer, over every inclusion of the file. Each landing
-is classed and proposed (P0) on its own, in its own lookup context. A landing
-of class D or N first reads its own chain from Kiln's preprocessing record,
-for every component from the leader through the anchor: each `Origin::Arg`
-hop back to the file, and at each hop every use of that parameter in that
-definition (`PpRecord::param_uses`). Nothing is inferred:
-
-- a use that is a `##` operand: the landing is `refuse(pasted)` (note `cause
-  paste_hop`, counted `m4.rq.t1.paste_hop`; it over-refuses a name interior
-  to the argument until Kiln's `fates`, package A3);
-- a use inside `__VA_OPT__`, an invocation Kiln flags `REGROUPED`, an origin
-  Kiln does not know, or a record with a gap (restored, imported, location
-  space exhausted, truncated): `refuse(crossing)`, note `cause va_opt` or
-  `cause record_gap`, counted `m4.rq.t1.<cause>`;
-- a stringized use: the claim carries the note `stringized <macro>` (counted
-  `m4.rq.t1.stringized` per claim); verify's G-str proves the string's change
-  (`digest.md` §9, WP-365);
-- a class D landing (a declarator-id or specialization target written in an
-  argument): `refuse(crossing)`, note `cause declarative`, counted
-  `m4.rq.t1.declarative`, until Kiln certifies placement inside an invocation.
-
-The landings of one site in one observer then give one claim (counted
-`m4.rq.t1.sites`; `m4.rq.t1.landings` counts landings), its `votes` the
-number of landings (`edits.md` §4.3) and its notes their union, at tier bit 1
-with the outermost invocation as its `macro` (`edits.md` §4.2). A refusal of
-any landing refuses the site (the first refusal's reason, the union of the
-refusals' pins); otherwise:
-
-1. If a landing is class L, O, A or T with no edit (never edited): when every
-   other landing keeps, the site keeps; when one proposes an edit, the site is
-   `refuse(uses_disagree)` (a rooted spelling would, for instance, switch an
-   argument-dependent call's lookup off). Only never-edited landings: no
-   claim.
-2. Every landing writes the same pieces: that claim.
-3. Otherwise every landing is raised to rung 3 (`::` and the whole path of the
-   view holding its own found declaration); identical: that `replace` at rung
-   3 (counted `m4.rq.t1.rung3`); a `keep` landing takes it exactly when its own
-   found declaration's view spells the same bytes.
-4. Still different: `refuse(uses_disagree)`, pinned by the union of §11.9's
-   pins over the landings.
-
-Across observers nothing changes: the site key is the file range, and reduce
-joins the observers' claims (`edits.md` §5.3, §5.4). An observer in which the
-argument is dropped or only stringized makes no claim there.
-
-**No completeness claim.** The landings are the rows Kiln gave. An argument
-copy that is no row of this name (a declaring use, a use that becomes a
-macro's name on rescan, a use only stringized in another observer) is not
-seen by the requalifier: it is verify's, which parses every observer of the
-edited bytes again and compares every unit, so such a copy is compared where
-it lands and the image is rejected, never `wrong`
-(`rq_t1_declaring_landing_verify_rejects`,
-`rq_t1_arg_invoked_on_rescan_verify_rejects`,
-`rq_t1_stringize_only_tu_fails_verify`). The forward record that turns these
-into map refusals is Kiln's `fates` (package A3).
-
 ### 11.9 Reasons and pins
 
-Reasons 40 to 51 (`spec/edits.md` §4.2): `route_unseen`, `found_split`,
+Reasons 40 to 50 (`spec/edits.md` §4.2): `route_unseen`, `found_split`,
 `view_split`, `tag_declares`, `spell_rejected`, `inline_view`,
 `unnamed_view`, `shadow_declined`, `comment_in_name`,
-`directive_visibility_unknown`, `declarator_placement_unknown`,
-`uses_disagree` (§11.8).
+`directive_visibility_unknown`, `declarator_placement_unknown`.
 
 - **RQ-11** A refusal pins by 11.9 in order; `pin none` is reported with the verdict.
 
@@ -4150,10 +4083,6 @@ place, so nothing asks `placement_admissible`. The floor check (design
 | `m4.rq.x_refused_p0` | Class X refusals of a P0 edit (195-Ka §4) |
 | `m4.rq.pin_none` | Refusals with no pin (always present; on the suite only `inline_view` refusals whose route and holder all stay, WP-249 FR1, until KR-5) |
 | `m4.rq.uncertified` | 1 under `Judge::Deferred` |
-| `m4.rq.t1.landings`, `m4.rq.t1.sites` | Rows that are landings of a tier-1 site; tier-1 sites given one claim (§11.8) |
-| `m4.rq.t1.rung3` | Tier-1 sites whose landings agree only rooted (§11.8 rule 3) |
-| `m4.rq.t1.stringized` | Claims written with a `stringized <macro>` note |
-| `m4.rq.t1.paste_hop`, `m4.rq.t1.va_opt`, `m4.rq.t1.record_gap`, `m4.rq.t1.declarative` | Tier-1 landings refused, by cause (§11.8) |
 
 ### 11.12 DU-1: names found through a using-directive path (WP-245, design 232r §3.4)
 

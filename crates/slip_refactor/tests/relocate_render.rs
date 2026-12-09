@@ -15115,7 +15115,8 @@ fn rq_variants() {
             Want::NoSilent,
         ),
         // A name written in a macro argument is a tier-1 claim site (WP-366,
-        // `spec/migrate.md` §11.8): respelled where it is written.
+        // `spec/migrate.md` §11.8, `spec/landed/migrate/WP-366.md`): respelled
+        // where it is written.
         (
             "rq_v_x_macro_arg_is_file_text",
             &[(
@@ -16148,9 +16149,10 @@ fn wp319_definition_time_directive_candidate_in_dependency_keeps_its_template() 
 }
 
 // ===================================================================================
-// WP-366 (macro-sites design §6 A1): names written in a macro argument (tier 1),
-// `spec/migrate.md` §11.8. Each case is judged by clang 19 and, in the verify
-// target, by `slip verify` when the engine writes an image.
+// WP-366 (macro-sites design §6 A1): names written in a macro argument (tier
+// 1), `spec/migrate.md` §11.8, `spec/landed/migrate/WP-366.md`. Each case is
+// judged by clang 19 and, in the verify target, by `slip verify` when the
+// engine writes an image.
 
 /// Google Test's assertion macros as LLVM 19.1.7 vendors them (WP-365's fixture).
 const GTEST_LLVM19: &str = include_str!("../../slip_cli/tests/gstr/gtest_llvm19.h");
