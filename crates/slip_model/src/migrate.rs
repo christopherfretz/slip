@@ -78,6 +78,9 @@ pub const FACT_KIND_ORDINARY_LOOKUP: u64 = 35;
 /// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
 /// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
 pub const BASIS_EXT_DESTINATION: u64 = 32;
+/// Root-level basis extension row kind 33 (WP-361): the plan's directive fallback
+/// set, a [`DirectiveFallback`]. Absent while the set is empty.
+pub const BASIS_EXT_DIRECTIVE_FALLBACK: u64 = 33;
 /// Per-file basis extension row kind 41 (design 194r §2.3, §2.6; WP-300, carried
 /// from WP-194 fix round 6): for each root opening of the file that the fold leaves
 /// to the map's wraps (`Mixed`, not refused, every stayer of its subtree covered by
@@ -2908,6 +2911,60 @@ impl DestinationExtension {
             return Err(malformed(0, "DestinationExtension is empty"));
         }
         Ok(DestinationExtension { prefixes })
+    }
+}
+
+/// Root-level basis extension row kind 33 ([`BASIS_EXT_DIRECTIVE_FALLBACK`],
+/// WP-361): the namespace-scope using-directives whose image a contest between
+/// includers left to the fallback, each by its file and the offset of its place
+/// as the survey records it (kind 21's `file_offset`). Every includer keeps such
+/// a directive as written: a follower is not written from the global namespace,
+/// and a pair is not written. The run only ever adds to it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct DirectiveFallback {
+    /// Strictly ascending by `(file, offset)`; not empty when encoded.
+    pub sites: Vec<(Vec<u8>, u64)>,
+}
+
+impl DirectiveFallback {
+    /// Whether the directive at `offset` of `file` is in the set.
+    pub fn contains(&self, file: &[u8], offset: u64) -> bool {
+        self.sites.binary_search_by(|(f, o)| f.as_slice().cmp(file).then(o.cmp(&offset))).is_ok()
+    }
+
+    /// Encodes to canonical bytes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        debug_assert!(!self.sites.is_empty() && self.sites.windows(2).all(|w| w[0] < w[1]));
+        let mut e = Encoder::new();
+        e.count(self.sites.len());
+        for (file, offset) in &self.sites {
+            e.bytes(file).uv(*offset);
+        }
+        e.into_bytes()
+    }
+
+    /// Decodes and validates from bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<DirectiveFallback, Error> {
+        let mut d = Decoder::new(bytes);
+        let n = d.count()?;
+        let mut sites: Vec<(Vec<u8>, u64)> = Vec::with_capacity(n.min(64));
+        for _ in 0..n {
+            let at = d.offset();
+            let file = d.bytes()?.to_vec();
+            let offset = d.uv()?;
+            if !is_file_path(&file) {
+                return Err(malformed(at, "DirectiveFallback file is not a file path"));
+            }
+            if sites.last().is_some_and(|last| *last >= (file.clone(), offset)) {
+                return Err(malformed(at, "DirectiveFallback sites are not strictly ascending"));
+            }
+            sites.push((file, offset));
+        }
+        d.finish()?;
+        if sites.is_empty() {
+            return Err(malformed(0, "DirectiveFallback is empty"));
+        }
+        Ok(DirectiveFallback { sites })
     }
 }
 
