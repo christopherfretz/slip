@@ -259,8 +259,9 @@ impl<'r> Parsed<'r> {
     }
 
     /// The unit as [`crate::parse_observer_with`]'s closure would see it
-    /// (`Unit::token_end`, `crate::ranges`): no preprocessing record and
-    /// no inputs, so `Unit::real_path` is `None` for every buffer.
+    /// (`Unit::token_end`, `crate::ranges`): with the preprocessing record
+    /// (WP-369) and no inputs, so `Unit::real_path` is `None` for every
+    /// buffer.
     pub fn unit(&self) -> &crate::Unit<'r> {
         &self.unit
     }
@@ -308,7 +309,10 @@ pub struct Extra<'a> {
 /// [`Snippet::files`]) is a wrong snippet.
 ///
 /// It is [`parse_with`] with [`Extra::default()`].
-pub fn parse<R>(snippet: &Snippet<'_>, f: impl FnOnce(&Parsed<'_>) -> R) -> Result<R, String> {
+pub fn parse<R: Send>(
+    snippet: &Snippet<'_>,
+    f: impl FnOnce(&Parsed<'_>) -> R + Send,
+) -> Result<R, String> {
     parse_on(snippet, &Extra::default(), None, false, f)
 }
 
@@ -321,10 +325,10 @@ pub fn parse<R>(snippet: &Snippet<'_>, f: impl FnOnce(&Parsed<'_>) -> R) -> Resu
 /// than the language, one that would make the result depend on the host,
 /// and a target the driver does not know; each named, before anything is
 /// parsed.
-pub fn parse_with<R>(
+pub fn parse_with<R: Send>(
     snippet: &Snippet<'_>,
     extra: &Extra<'_>,
-    f: impl FnOnce(&Parsed<'_>) -> R,
+    f: impl FnOnce(&Parsed<'_>) -> R + Send,
 ) -> Result<R, String> {
     parse_on(snippet, extra, None, false, f)
 }
@@ -334,10 +338,10 @@ pub fn parse_with<R>(
 /// `-fkiln-dump-written-refs -fkiln-decl-extents` record them without
 /// printing anything: the tests of what reads them (work package WP-084,
 /// test 6). Nothing else changes.
-pub fn parse_with_tables<R>(
+pub fn parse_with_tables<R: Send>(
     snippet: &Snippet<'_>,
     extra: &Extra<'_>,
-    f: impl FnOnce(&Parsed<'_>) -> R,
+    f: impl FnOnce(&Parsed<'_>) -> R + Send,
 ) -> Result<R, String> {
     parse_on(snippet, extra, None, true, f)
 }
@@ -345,47 +349,58 @@ pub fn parse_with_tables<R>(
 /// [`parse_with`] with the front end's thread given `stack` bytes instead
 /// of `kiln`'s default (`-fkiln-stack-size=`; the tests of the stack
 /// guard), and the two tables of [`parse_with_tables`] when `tables`.
-fn parse_on<R>(
+///
+/// `f` runs on the front end's thread while the preprocessor is alive, so
+/// that [`Parsed::unit`] has the unit's preprocessing record, as
+/// [`crate::parse_observer_with`]'s unit does (`crate::ranges` answers
+/// from it, WP-369).
+fn parse_on<R: Send>(
     snippet: &Snippet<'_>,
     extra: &Extra<'_>,
     stack: Option<usize>,
     tables: bool,
-    f: impl FnOnce(&Parsed<'_>) -> R,
+    f: impl FnOnce(&Parsed<'_>) -> R + Send,
 ) -> Result<R, String> {
     let checked = check(snippet)?;
     let mut lang = Language::new(snippet.std, extra)?;
     if let Some(bytes) = stack {
         lang.line.push(format!("-fkiln-stack-size={bytes}"));
     }
-    let done = on_front_end_thread(&lang, || {
-        front_end(snippet, &checked, &lang, tables, !extra.subst_keys_off)
-    })?;
-    let paths: HashMap<FileId, &str> =
-        done.loaded.iter().map(|&(file, index)| (file, snippet.files[index].0)).collect();
-    let parsed = Parsed {
-        sm: &done.sm,
-        ast: &done.ast,
-        oven: &done.oven,
-        main_file: done.main_file,
-        errors: done.errors,
-        warnings: done.warnings,
-        diagnostics: done.diagnostics,
-        paths: &paths,
-        inclusions: &done.inclusions,
-        unit: crate::Unit::of_snippet(
-            &done.ast,
-            &done.sm,
-            &done.oven,
-            &done.interner,
-            done.lex,
-            done.main_file,
-            snippet.main,
-            done.errors,
-        )
-        .with_inclusions(&done.inclusions),
-    };
-    catch_unwind(AssertUnwindSafe(|| f(&parsed)))
-        .map_err(|payload| format!("the callback panicked: {}", text_of(&*payload)))
+    let keys = !extra.subst_keys_off;
+    on_front_end_thread(&lang, || {
+        front_end(snippet, &checked, &lang, tables, keys, |done, record| {
+            let paths: HashMap<FileId, &str> = done
+                .loaded
+                .iter()
+                .map(|&(file, index)| (file, snippet.files[index].0))
+                .collect();
+            let parsed = Parsed {
+                sm: done.sm,
+                ast: &done.ast,
+                oven: &done.oven,
+                main_file: done.main_file,
+                errors: done.errors,
+                warnings: done.warnings,
+                diagnostics: done.diagnostics.clone(),
+                paths: &paths,
+                inclusions: &done.inclusions,
+                unit: crate::Unit::of_snippet(
+                    &done.ast,
+                    done.sm,
+                    &done.oven,
+                    &done.interner,
+                    done.lex,
+                    done.main_file,
+                    snippet.main,
+                    done.errors,
+                )
+                .with_inclusions(&done.inclusions)
+                .with_pp_record(record),
+            };
+            catch_unwind(AssertUnwindSafe(|| f(&parsed)))
+                .map_err(|payload| format!("the callback panicked: {}", text_of(&*payload)))
+        })
+    })?
 }
 
 /// Runs `work` on a thread with the stack `kiln` gives its compile thread
@@ -600,9 +615,9 @@ fn dir_of(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(d, _)| d)
 }
 
-/// What the front end's thread hands back: owned, so it can cross the join.
-struct Done {
-    sm: SourceManager,
+/// What the front end's parse gives its continuation, on its thread.
+struct Done<'s> {
+    sm: &'s SourceManager,
     ast: kiln_ast::Ast,
     oven: Oven,
     main_file: FileId,
@@ -1476,14 +1491,17 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
     checks.into_iter().find_map(|(changed, field)| changed.then_some(field))
 }
 
-/// The parse, on the front end's thread.
-fn front_end(
+/// The parse, on the front end's thread: `k` on what it gives and the
+/// preprocessing record, while the preprocessor that holds the record is
+/// alive.
+fn front_end<T>(
     snippet: &Snippet<'_>,
     checked: &Checked<'_>,
     lang: &Language,
     tables: bool,
     keys: bool,
-) -> Result<Done, String> {
+    k: impl FnOnce(&Done<'_>, Option<&kiln_pp::PpRecord>) -> T,
+) -> Result<T, String> {
     let sm = SourceManager::new();
     sm.set_macro_prefix_map(&lang.args.macro_prefix_map);
     sm.set_source_path_style(lang.args.source_path_style);
@@ -1505,7 +1523,7 @@ fn front_end(
         .map_err(|_| "the source manager's location space is exhausted".to_owned())?;
     let loaded = std::rc::Rc::new(std::cell::RefCell::new(vec![(main_file, checked.main)]));
 
-    let (tu, lex, inclusions, errors, warnings) = {
+    let out = {
         let engine = DiagEngine::new(&sm, &diag_opts, TextSink::new(buffer.clone(), &diag_opts));
         let mut ppo = lang.pp_options();
         ppo.pp_record = true;
@@ -1517,25 +1535,25 @@ fn front_end(
             parse_preprocessed(pp, Arc::clone(&interner), &engine, target, &popts, limits);
         let lex = *pp.lex_options();
         let inclusions = extract_inclusions(pp.record(), &sm, &interner, main_file)?;
-        drop(pp);
         engine.flush();
-        (tu, lex, inclusions, engine.error_count(), engine.warning_count())
+        let done = Done {
+            ast: tu.ast,
+            oven: tu.oven,
+            sm: &sm,
+            main_file,
+            errors: engine.error_count(),
+            warnings: engine.warning_count(),
+            diagnostics: buffer.contents(),
+            loaded: loaded.borrow().clone(),
+            interner: Arc::clone(&interner),
+            lex,
+            inclusions,
+        };
+        let out = k(&done, pp.record());
+        drop(pp);
+        out
     };
-    let diagnostics = buffer.contents();
-    let loaded = loaded.borrow().clone();
-    Ok(Done {
-        ast: tu.ast,
-        oven: tu.oven,
-        sm,
-        main_file,
-        errors,
-        warnings,
-        diagnostics,
-        loaded,
-        interner,
-        lex,
-        inclusions,
-    })
+    Ok(out)
 }
 
 /// Extracts the snippet's inclusion table from the preprocessor's record,

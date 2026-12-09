@@ -379,6 +379,13 @@ impl<'r> Unit<'r> {
     }
 
     /// Attaches extracted inclusion rows to a snippet unit.
+    /// This unit with the preprocessing record `record` (a snippet's
+    /// parse, which keeps it for its callback; WP-369).
+    pub(crate) fn with_pp_record(mut self, record: Option<&'r PpRecord>) -> Unit<'r> {
+        self.pp_record = record;
+        self
+    }
+
     pub(crate) fn with_inclusions(
         mut self,
         inclusions: &'r crate::inclusions::Inclusions,

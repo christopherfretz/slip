@@ -630,7 +630,7 @@ mod tests {
     use crate::subject::{Subject, Value};
 
     /// A subject with one call, and that call.
-    fn subject<R>(f: impl FnOnce(&KilnSubject<'_>, Expression) -> R) -> R {
+    fn subject<R: Send>(f: impl FnOnce(&KilnSubject<'_>, Expression) -> R + Send) -> R {
         let files = [("main.cpp", "int f(int);\nint g() { return f(1); }\n")];
         let snippet = Snippet { files: &files, main: "main.cpp", include: &[], std: "c++23" };
         parse_with_tables(&snippet, &Extra::default(), |p| {

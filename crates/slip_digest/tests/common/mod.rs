@@ -375,10 +375,10 @@ pub fn is_pending(dir: &Path) -> bool {
 /// Parses one side of the test in `dir` as [`digest_side`] does (the same
 /// files, header lines and switch) and calls `f` on the final AST, to read
 /// a Kiln record the pair's digests must not depend on.
-pub fn parse_side<R>(
+pub fn parse_side<R: Send>(
     dir: &Path,
     side: Side,
-    f: impl FnOnce(&slip_kiln::snippet::Parsed<'_>) -> R,
+    f: impl FnOnce(&slip_kiln::snippet::Parsed<'_>) -> R + Send,
 ) -> Result<R, String> {
     let (list, head) = side_files(&files(dir)?, side)?;
     let refs: Vec<(&str, &str)> = list.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();

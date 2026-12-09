@@ -64,10 +64,10 @@ fn read_dir_files(dir: &Path) -> BTreeMap<String, String> {
     out
 }
 
-fn with_side_parsed<R>(
+fn with_side_parsed<R: Send>(
     dir: &Path,
     side: common::Side,
-    f: impl FnOnce(&Parsed<'_>) -> R,
+    f: impl FnOnce(&Parsed<'_>) -> R + Send,
 ) -> Result<R, String> {
     let all = read_dir_files(dir);
     let (list, head) = common::side_files(&all, side)?;

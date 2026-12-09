@@ -68,7 +68,7 @@ fn order_operand_unit_gets_no_operands_word_whatever_the_class_of_its_miss() {
 
 /// Runs `f` on a walk of a translation unit that declares `alpha` and
 /// `beta`.
-fn with_walk(f: impl FnOnce(&mut super::Walk<'_>)) {
+fn with_walk(f: impl FnOnce(&mut super::Walk<'_>) + Send) {
     let files = [("main.cpp", "int alpha;\nint beta;\n")];
     let snippet = slip_kiln::snippet::Snippet {
         files: &files,

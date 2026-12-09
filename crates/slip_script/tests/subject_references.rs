@@ -22,7 +22,7 @@ use slip_script::subject::{Declaration, Entity, PlaceOf, Range, Reference, Subje
 
 /// Parses `files` (the first is the main file) with Kiln's two tables and
 /// calls `f` with the subject over it.
-fn with<R>(files: &[(&str, &str)], f: impl FnOnce(&Parsed<'_>, &KilnSubject<'_>) -> R) -> R {
+fn with<R: Send>(files: &[(&str, &str)], f: impl FnOnce(&Parsed<'_>, &KilnSubject<'_>) -> R + Send) -> R {
     let snippet = Snippet { files, main: files[0].0, include: &[""], std: "c++23" };
     parse_with_tables(&snippet, &Extra::default(), |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
@@ -33,7 +33,7 @@ fn with<R>(files: &[(&str, &str)], f: impl FnOnce(&Parsed<'_>, &KilnSubject<'_>)
     .expect("the snippet parses")
 }
 
-fn main_only<R>(src: &str, f: impl FnOnce(&Parsed<'_>, &KilnSubject<'_>) -> R) -> R {
+fn main_only<R: Send>(src: &str, f: impl FnOnce(&Parsed<'_>, &KilnSubject<'_>) -> R + Send) -> R {
     with(&[("main.cpp", src)], f)
 }
 
@@ -1363,7 +1363,7 @@ fn test_threads() -> usize {
 
 /// Parses one pair-test side with Kiln's tables, skipping unparseable sides
 /// while propagating callback and front-end panics.
-fn run_pair_side<R>(side: &Side, label: &str, f: impl FnOnce(&Parsed<'_>) -> R) -> Option<R> {
+fn run_pair_side<R: Send>(side: &Side, label: &str, f: impl FnOnce(&Parsed<'_>) -> R + Send) -> Option<R> {
     let files: Vec<(&str, &str)> =
         side.files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: &side.std };

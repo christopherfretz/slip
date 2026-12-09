@@ -77,7 +77,7 @@ mod tests {
     /// `main.cpp` (which defines `Y_H` and declares `legacy::T`) over
     /// read-only `dep/dep.h` (whose `#ifndef DEP_SKIP` is skipped by a
     /// macro derived from `Y_H`), parsed, for `f`.
-    fn fixture(f: impl FnOnce(&Input<'_>, &ReadOnlyFiles)) {
+    fn fixture(f: impl FnOnce(&Input<'_>, &ReadOnlyFiles) + Send) {
         let files = [
             ("dep/extra.h", ""),
             (

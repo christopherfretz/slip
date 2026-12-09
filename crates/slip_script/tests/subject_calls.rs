@@ -23,14 +23,14 @@ use slip_script::wire::{self, Errc};
 
 /// Parses `files` (the first is the main file) with the tables and calls
 /// `f` with the subject over it. The snippet must parse without error.
-fn with<R>(files: &[(&str, &str)], f: impl FnOnce(&Parsed<'_>, &KilnSubject<'_>) -> R) -> R {
+fn with<R: Send>(files: &[(&str, &str)], f: impl FnOnce(&Parsed<'_>, &KilnSubject<'_>) -> R + Send) -> R {
     with_args(files, &[], f)
 }
 
-fn with_args<R>(
+fn with_args<R: Send>(
     files: &[(&str, &str)],
     args: &[&str],
-    f: impl FnOnce(&Parsed<'_>, &KilnSubject<'_>) -> R,
+    f: impl FnOnce(&Parsed<'_>, &KilnSubject<'_>) -> R + Send,
 ) -> R {
     let snippet = Snippet { files, main: files[0].0, include: &[], std: "c++23" };
     let extra = Extra { args, target: None, ..Default::default() };
@@ -2438,7 +2438,7 @@ fn run_differential_parse(
     side: &Side,
     label: &str,
     d: &mut Diff,
-    f: impl FnOnce(&Parsed<'_>, &mut Diff),
+    f: impl FnOnce(&Parsed<'_>, &mut Diff) + Send,
 ) {
     let files: Vec<(&str, &str)> =
         side.files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();

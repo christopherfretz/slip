@@ -511,12 +511,12 @@ fn order_unit_key() {
 }
 
 /// Runs `f` on a walk over `src` (one file, `main.cpp`), with the AST.
-fn with_walk<R>(src: &str, f: impl FnOnce(&mut crate::walk::Walk<'_>) -> R) -> R {
+fn with_walk<R: Send>(src: &str, f: impl FnOnce(&mut crate::walk::Walk<'_>) -> R + Send) -> R {
     with_walk_std(src, "c++20", f)
 }
 
 /// [`with_walk`] in the language mode `std`.
-fn with_walk_std<R>(src: &str, std: &str, f: impl FnOnce(&mut crate::walk::Walk<'_>) -> R) -> R {
+fn with_walk_std<R: Send>(src: &str, std: &str, f: impl FnOnce(&mut crate::walk::Walk<'_>) -> R + Send) -> R {
     let files = [("main.cpp", src)];
     let snippet =
         slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std };
@@ -846,7 +846,7 @@ fn wp140_a_view_unit_only_where_its_key_differs() {
 /// Test only: edit one producer record in an otherwise identical AST.
 fn walk_hiding_record(
     src: &str,
-    hide: impl FnOnce(&mut slip_kiln::kiln::ast::Ast, &slip_kiln::kiln::source::SourceManager),
+    hide: impl FnOnce(&mut slip_kiln::kiln::ast::Ast, &slip_kiln::kiln::source::SourceManager) + Send,
 ) -> Output {
     use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 

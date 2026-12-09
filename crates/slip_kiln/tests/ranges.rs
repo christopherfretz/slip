@@ -216,7 +216,10 @@ impl Seen<'_, '_> {
 /// source managers disagree (a token whose text differs, a different
 /// number of expansion entries or buffers): then the locations of one are
 /// not the other's.
-fn with_unit<R>(src: &Source, f: impl FnOnce(&Seen<'_, '_>) -> R) -> Result<R, String> {
+fn with_unit<R: Send>(
+    src: &Source,
+    f: impl FnOnce(&Seen<'_, '_>) -> R + Send,
+) -> Result<R, String> {
     src.with(|s, e| {
         snippet::parse_with_tables(s, e, |p| {
             snippet::preprocess(s, e, |pre| {
@@ -250,7 +253,11 @@ fn with_unit<R>(src: &Source, f: impl FnOnce(&Seen<'_, '_>) -> R) -> Result<R, S
 
 /// [`with_unit`] of a `t.cpp`, which must parse.
 #[track_caller]
-fn unit<R>(main: &str, headers: &[(&str, &str)], f: impl FnOnce(&Seen<'_, '_>) -> R) -> R {
+fn unit<R: Send>(
+    main: &str,
+    headers: &[(&str, &str)],
+    f: impl FnOnce(&Seen<'_, '_>) -> R + Send,
+) -> R {
     with_unit(&Source::new(main, headers), f).unwrap_or_else(|e| panic!("{e}"))
 }
 

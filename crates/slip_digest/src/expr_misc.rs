@@ -1356,7 +1356,7 @@ mod tests {
     use crate::{Cause, Input};
 
     /// Runs `f` on the AST of `src` (`std` the language mode).
-    fn with(src: &str, std: &str, f: impl FnOnce(&Input<'_>, &RuleTable)) {
+    fn with(src: &str, std: &str, f: impl FnOnce(&Input<'_>, &RuleTable) + Send) {
         let files = [("main.cpp", src)];
         let snippet =
             slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std };
@@ -1406,7 +1406,7 @@ mod tests {
         kind: ExprKind,
         nth: usize,
         kind_fn: KindFn,
-        expected: impl FnOnce(&mut Walk<'_>, &mut Stream, ExprId),
+        expected: impl FnOnce(&mut Walk<'_>, &mut Stream, ExprId) + Send,
     ) {
         rows_std(src, "c++20", kind, nth, kind_fn, expected);
     }
@@ -1417,7 +1417,7 @@ mod tests {
         kind: ExprKind,
         nth: usize,
         kind_fn: KindFn,
-        expected: impl FnOnce(&mut Walk<'_>, &mut Stream, ExprId),
+        expected: impl FnOnce(&mut Walk<'_>, &mut Stream, ExprId) + Send,
     ) {
         with(src, std, |input, rules| {
             let all = of_kind(input, kind);

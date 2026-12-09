@@ -82,11 +82,11 @@ fn unmark(text: &str) -> (String, Vec<(u32, u32)>) {
 /// thread's stack, Kiln's 1 GiB default, is more than
 /// `slip_digest::STACK_SIZE`, as a worker's is). The file's subject path
 /// is its snippet path.
-fn with_unit<R>(
+fn with_unit<R: Send>(
     files: &[(&str, &str)],
     std: &str,
     tables: bool,
-    f: impl FnOnce(&slip_kiln::Unit<'_>, &Input<'_>) -> R,
+    f: impl FnOnce(&slip_kiln::Unit<'_>, &Input<'_>) -> R + Send,
 ) -> R {
     let owned: Vec<(String, String)> =
         files.iter().map(|(p, t)| ((*p).to_owned(), (*t).to_owned())).collect();
@@ -945,8 +945,14 @@ fn s10_6_unit_and_input_of_two_parses() {
     let call = src.rfind("f()").expect("f") as u32;
     let k = key(src, "f()");
     let ob = [Obligation { file: b"main.cpp".to_vec(), lo: call, hi: call + 1, key: k }];
-    with_unit(&[("main.cpp", src)], "c++20", true, |unit, _| {
-        with_unit(&[("main.cpp", src)], "c++20", true, |_, other| {
+    // The input of the first parse, the unit of the second: the unit (and
+    // its record) stays on the thread of its parse's callback.
+    with_unit(&[("main.cpp", src)], "c++20", true, |_, first| {
+        let (ast, sm, inclusions) = (first.ast, first.sm, first.inclusions);
+        let paths: Vec<Vec<u8>> = sm.file_ids().map(|f| (first.subject_path)(f)).collect();
+        with_unit(&[("main.cpp", src)], "c++20", true, |unit, _| {
+            let path = |f: FileId| paths.get(f.index()).cloned().unwrap_or_default();
+            let other = &Input { ast, sm, subject_path: &path, inclusions };
             let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 check_spellings(
                     unit,

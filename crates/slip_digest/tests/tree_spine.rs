@@ -43,7 +43,7 @@ fn on_walk_stack<R: Send>(f: impl FnOnce() -> R + Send) -> R {
     })
 }
 
-fn parse_cpp<R>(src: &str, std: &str, f: impl FnOnce(&Parsed<'_>) -> R) -> R {
+fn parse_cpp<R: Send>(src: &str, std: &str, f: impl FnOnce(&Parsed<'_>) -> R + Send) -> R {
     let files = [("main.cpp", src)];
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std };
     // Trees need Kiln's declaration extents (SF-C, WP-185 FR2).
@@ -54,11 +54,11 @@ fn parse_cpp<R>(src: &str, std: &str, f: impl FnOnce(&Parsed<'_>) -> R) -> R {
     .expect("snippet parses")
 }
 
-fn parse_files<R>(
+fn parse_files<R: Send>(
     files: &[(&str, &str)],
     main: &str,
     std: &str,
-    f: impl FnOnce(&Parsed<'_>) -> R,
+    f: impl FnOnce(&Parsed<'_>) -> R + Send,
 ) -> R {
     let snippet = Snippet { files, main, include: &[""], std };
     parse_with_tables(&snippet, &Extra::default(), |p| {
