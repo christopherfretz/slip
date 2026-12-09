@@ -498,6 +498,10 @@ impl MigrateFixture {
             ("pins_added".to_owned(), Value::Int(3)),
             ("pin_budget".to_owned(), Value::Int(1)),
             ("pins_over_budget".to_owned(), Value::Bool(true)),
+            ("macro_held".to_owned(), Value::Int(2)),
+            ("macro_pin_none".to_owned(), Value::Int(1)),
+            ("macro_edited_t1".to_owned(), Value::Int(3)),
+            ("macro_edited_t2".to_owned(), Value::Int(4)),
             ("overlay".to_owned(), ov_id.map_or(Value::Null, |id| Value::Str(id.to_string()))),
             (
                 "changed_files".to_owned(),
@@ -2155,7 +2159,10 @@ fn history_records_movers_and_budget() {
 /// judges decided. Of the fixture's four edited units, `indeterminate_tu.cpp` (verify
 /// `unverifiable`, so indeterminate) is not judged: `judged` is 3. A run stopped by
 /// `max_rounds` is `unfinished`, not a result, and does not fail the command. Each
-/// per-round field is required of every round.
+/// per-round field is required of every round. WP-382 (M-0, macro viability §3.5):
+/// the point also carries the summary's macro line, `macro_held`, `macro_pin_none`
+/// and `macro_edited_t1`/`_t2`, each copied from its own field (no two equal in the
+/// fixture, so a swap is seen).
 #[test]
 fn history_records_floor_sites_and_pin_split() {
     let fx = MigrateFixture::new(false);
@@ -2181,6 +2188,10 @@ fn history_records_floor_sites_and_pin_split() {
         ("pins_per_use", per_round(&[1, 0])),
         ("pins_hf_only", per_round(&[2, 0])),
         ("hf_roots", per_round(&[1, 0])),
+        ("macro_held", Value::Int(2)),
+        ("macro_pin_none", Value::Int(1)),
+        ("macro_edited_t1", Value::Int(3)),
+        ("macro_edited_t2", Value::Int(4)),
     ];
     for (key, value) in &expect {
         assert_eq!(get_field(&point, key), Some(value), "{key}: {point:?}");
@@ -2311,6 +2322,10 @@ fn malformed_migration_summary_cannot_default_to_evidence() {
         (None, "pins_added", None),
         (None, "pin_budget", Some(Value::Str("1".into()))),
         (None, "pins_over_budget", Some(Value::Int(1))),
+        (None, "macro_held", None),
+        (None, "macro_pin_none", Some(Value::Int(-1))),
+        (None, "macro_edited_t1", None),
+        (None, "macro_edited_t2", Some(Value::Str("4".into()))),
     ] {
         let mut summary = original.clone();
         let at = match file {

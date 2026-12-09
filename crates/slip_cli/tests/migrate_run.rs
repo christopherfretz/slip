@@ -2107,6 +2107,12 @@ fn wp329_refused_opening_does_not_pin_other_paired_movers() {
             Some(u64::from(refused)),
             "{tag}: {summary:?}"
         );
+        // WP-382 (M-0): the pin of a refused macro opening is macro-held (in round 1
+        // and in the run's line); H-F's pin at a plain opening is not.
+        let held = u64::from(reason == Some("macro_body"));
+        assert_eq!(get_u64(&rounds[0], "macro_held"), Some(held), "{tag}: {summary:?}");
+        assert_eq!(get_u64(&summary, "macro_held"), Some(held), "{tag}: {summary:?}");
+        assert_eq!(get_u64(&rounds[0], "macro_pin_none"), Some(0), "{tag}: {summary:?}");
         if let Some(reason) = reason {
             let sites = get_field(&rounds[0], "sites_by_reason").unwrap();
             assert_eq!(get_u64(sites, reason), Some(1), "{tag}: {summary:?}");
