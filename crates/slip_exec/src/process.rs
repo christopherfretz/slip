@@ -174,17 +174,19 @@ impl Entry {
 
     /// Records `reason` (the first one wins) and kills the group, unless the
     /// child is already reaped (then its pid may be reused: no signal).
-    /// Under the entry's lock, so it cannot be reaped in between.
-    fn kill(&self, reason: Option<Killed>) {
+    /// Under the entry's lock, so it cannot be reaped in between. Returns
+    /// whether it signalled.
+    fn kill(&self, reason: Option<Killed>) -> bool {
         let mut st = self.lock();
         if st.status.is_some() {
-            return;
+            return false;
         }
         if st.killed.is_none() {
             st.killed = reason;
         }
         kill_group(self.pid);
         let _ = st.child.kill();
+        true
     }
 
     /// Reaps the child if it has exited; `Ok(true)` if it was reaped by this
@@ -292,7 +294,7 @@ impl Child {
     /// Records `reason` (unless one is recorded already) and sends `SIGKILL`
     /// to the process group. Nothing happens to a child already reaped.
     pub fn kill(&self, reason: Killed) {
-        self.entry.kill(Some(reason));
+        let _ = self.entry.kill(Some(reason));
     }
 
     /// Why the supervisor killed it, if it did.
@@ -391,7 +393,7 @@ impl Drop for Child {
         if self.entry.lock().status.is_some() {
             return;
         }
-        self.entry.kill(None);
+        let _ = self.entry.kill(None);
         let _ = self.wait();
     }
 }
@@ -477,6 +479,9 @@ struct TableState {
     live: Vec<Arc<Entry>>,
     spawning: usize,
     shutdown: bool,
+    /// Children killed as they registered after the shutdown began (spawns
+    /// that were in flight when it began).
+    killed_late: usize,
 }
 
 static TABLE: Table = Table::new();
@@ -490,7 +495,12 @@ struct Spawning<'a>(&'a Table);
 impl Table {
     const fn new() -> Self {
         Self {
-            state: Mutex::new(TableState { live: Vec::new(), spawning: 0, shutdown: false }),
+            state: Mutex::new(TableState {
+                live: Vec::new(),
+                spawning: 0,
+                shutdown: false,
+                killed_late: 0,
+            }),
             changed: Condvar::new(),
         }
     }
@@ -524,7 +534,10 @@ impl Table {
     /// Sets the shutdown flag, kills the group of every live child
     /// (recording [`Killed::Signal`]), and reaps them, waiting at most
     /// `grace` until none is live and no spawn is in flight; a child spawned
-    /// meanwhile is killed as it registers. Returns how many were killed.
+    /// meanwhile is killed as it registers. Returns how many were killed,
+    /// the spawns in flight killed as they registered within `grace`
+    /// included (§4.1 "A spawn in flight is counted and killed as it
+    /// registers").
     fn shutdown(&self, grace: Duration) -> usize {
         let deadline = Instant::now() + grace;
         let entries: Vec<Arc<Entry>> = {
@@ -533,9 +546,7 @@ impl Table {
             self.changed.notify_all();
             st.live.clone()
         };
-        for e in &entries {
-            e.kill(Some(Killed::Signal));
-        }
+        let killed = entries.iter().filter(|e| e.kill(Some(Killed::Signal))).count();
         loop {
             // Reap here, so nothing depends on the owners still polling.
             let live: Vec<Arc<Entry>> = self.lock().live.clone();
@@ -546,18 +557,17 @@ impl Table {
             }
             let st = self.lock();
             if st.live.is_empty() && st.spawning == 0 {
-                break;
+                return killed + st.killed_late;
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                break;
+                return killed + st.killed_late;
             }
             let _ = self
                 .changed
                 .wait_timeout(st, left.min(Duration::from_millis(10)))
                 .unwrap_or_else(PoisonError::into_inner);
         }
-        entries.len()
     }
 
     /// `SIGKILL` to every live group without waiting, and every later spawn
@@ -593,16 +603,22 @@ impl Table {
 
 impl Spawning<'_> {
     /// Registers the spawned child, killing it at once if a shutdown started
-    /// meanwhile.
+    /// meanwhile. A late child stays in flight until its kill is counted, so
+    /// a shutdown waiting for the spawns in flight counts it.
     fn spawned(self, entry: &Arc<Entry>) {
         let table = self.0;
         let mut st = table.lock();
-        st.spawning -= 1;
         st.live.push(Arc::clone(entry));
         let late = st.shutdown;
+        if !late {
+            st.spawning -= 1;
+        }
         drop(st);
         if late {
-            entry.kill(Some(Killed::Signal));
+            let killed = entry.kill(Some(Killed::Signal));
+            let mut st = table.lock();
+            st.spawning -= 1;
+            st.killed_late += usize::from(killed);
         }
         table.changed.notify_all();
     }
@@ -699,10 +715,14 @@ mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt as _;
 
-    fn sleeper() -> Command {
+    fn sh(script: &str) -> Command {
         let mut c = Command::new("sh");
-        c.args(["-c", "sleep 30; :"]);
+        c.args(["-c", script]);
         c
+    }
+
+    fn sleeper() -> Command {
+        sh("sleep 30; :")
     }
 
     /// §4 "Table", §7: the shutdown kills a registered child's whole group
@@ -740,7 +760,9 @@ mod tests {
         let killed = rx
             .recv_timeout(Duration::from_mins(1))
             .expect("Table::shutdown hung (did not finish within 60s)");
-        assert_eq!(killed, 1);
+        // The registered child and the late one (§4.1 "A spawn in flight
+        // is counted and killed as it registers").
+        assert_eq!(killed, 2);
         assert!(T.pids().is_empty());
         let late = late.join().unwrap();
         assert_eq!(late.lock().status.and_then(|s| s.signal()), Some(9));
@@ -752,6 +774,76 @@ mod tests {
             .map(|_| ())
             .unwrap_err();
         assert_eq!(refused.kind(), io::ErrorKind::Interrupted);
+    }
+
+    /// §4.1 "A spawn in flight is counted and killed as it registers", §7.1
+    /// (`killed K` of the signal line): a child whose spawn began before the
+    /// shutdown and registers after it is in the count the shutdown returns,
+    /// not only killed. The interleaving is forced: the spawn is begun, the
+    /// shutdown starts, and only then does the child register. This is the
+    /// signal line's `killed 3 child process(es)` for five killed children
+    /// (WP-377).
+    #[test]
+    fn shutdown_counts_a_spawn_in_flight() {
+        static T: Table = Table::new();
+        let late = T.begin_spawn().unwrap();
+        let late = thread::spawn(move || {
+            let st = T
+                .changed
+                .wait_while(T.lock(), |st| !st.shutdown)
+                .unwrap_or_else(PoisonError::into_inner);
+            drop(st);
+            let c = sleeper().stdin(Stdio::null()).process_group_spawn();
+            let entry = Arc::new(Entry {
+                pid: c.id(),
+                state: Mutex::new(EntryState { child: c, status: None, killed: None }),
+            });
+            late.spawned(&entry);
+            entry
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(T.shutdown(Duration::from_mins(10)));
+        });
+        let killed = rx
+            .recv_timeout(Duration::from_mins(1))
+            .expect("Table::shutdown hung (did not finish within 60s)");
+        assert_eq!(killed, 1, "the spawn in flight is counted");
+        let late = late.join().unwrap();
+        assert_eq!(late.lock().status.and_then(|s| s.signal()), Some(9));
+        assert_eq!(late.lock().killed, Some(Killed::Signal));
+        assert!(T.pids().is_empty());
+    }
+
+    /// §7.1 `killed K`: a child already reaped when the shutdown starts (its
+    /// owner reaped it and has not yet removed it from the table) is not
+    /// signalled, so it is not counted.
+    #[test]
+    fn shutdown_does_not_count_a_reaped_child() {
+        static T: Table = Table::new();
+        let child = Child::spawn_in(&T, &sh(":"), Io::null(), &Limits::default()).unwrap();
+        // Reaped through the entry only, as `try_wait` does before it
+        // removes the pid from the table.
+        while child.entry.reap().unwrap().0.is_none() {
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(T.pids(), [child.id()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(T.shutdown(Duration::from_mins(10)));
+        });
+        // The owner removes it once the shutdown has started.
+        let st = T
+            .changed
+            .wait_while(T.lock(), |st| !st.shutdown)
+            .unwrap_or_else(PoisonError::into_inner);
+        drop(st);
+        T.remove(child.id());
+        let killed = rx
+            .recv_timeout(Duration::from_mins(1))
+            .expect("Table::shutdown hung (did not finish within 60s)");
+        assert_eq!(killed, 0);
+        assert_eq!(child.killed(), None);
     }
 
     /// §7: the immediate kill reaches every group and refuses later spawns.
