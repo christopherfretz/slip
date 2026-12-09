@@ -1070,6 +1070,9 @@ wrong_images! {
     // WP-4824 reads the `If_seed_seq` alias arguments as written. WP-362
     // replaces `<random>` with a stand-in of its `_If_seed_seq` shape.
     wp342_seed_seq_alias_in_the_tier => "wp342/c2-seed-seq";
+    // Kiln WP-4986 keys a dependent base-clause: c1-control's old images,
+    // whose default argument read `::value` through such a base, verify.
+    wp342_base_clause_keyed_verifies => "wp342/c3-base-clause-keyed";
     // WP-345: a failed attempt on one side only is compared through the
     // selection it fed (`spec/verify.md` §4 step 3).
     wp345_operator_candidate_left => "wp345/a1-operator-candidate-left";
