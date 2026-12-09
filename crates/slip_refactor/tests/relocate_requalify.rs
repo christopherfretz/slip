@@ -155,6 +155,12 @@ struct ClaimView {
     image: String,
     /// The refusal's pins, by display name (empty: `pin none`).
     pins: Vec<String>,
+    /// The claim's tier bits (`spec/edits.md` §4.2).
+    tiers: u64,
+    /// The derivations it stands for (§4.3).
+    votes: u64,
+    /// Its notes, as text.
+    notes: Vec<String>,
 }
 
 impl Seen {
@@ -497,7 +503,17 @@ fn claims_of(
                 .collect();
             pinned.sort();
             pinned.dedup();
-            ClaimView { file, text, stance: c.stance, reason: c.reason, image, pins: pinned }
+            ClaimView {
+                file,
+                text,
+                stance: c.stance,
+                reason: c.reason,
+                image,
+                pins: pinned,
+                tiers: c.tiers,
+                votes: c.votes,
+                notes: c.notes.iter().map(|n| String::from_utf8_lossy(n).into_owned()).collect(),
+            }
         })
         .collect())
 }

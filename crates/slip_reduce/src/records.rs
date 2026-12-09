@@ -591,6 +591,7 @@ pub(crate) fn reason_of(v: u64) -> Option<Reason> {
         48 => Some(Reason::CommentInName),
         49 => Some(Reason::DirectiveVisibilityUnknown),
         50 => Some(Reason::DeclaratorPlacementUnknown),
+        51 => Some(Reason::UsesDisagree),
         _ => None,
     })
 }

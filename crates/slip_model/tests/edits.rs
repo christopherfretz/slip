@@ -1267,6 +1267,8 @@ fn edits_reason_values() {
         (Reason::CommentInName, 48, "comment_in_name"),
         (Reason::DirectiveVisibilityUnknown, 49, "directive_visibility_unknown"),
         (Reason::DeclaratorPlacementUnknown, 50, "declarator_placement_unknown"),
+        // WP-366 (`migrate.md` §11.8 rule 4).
+        (Reason::UsesDisagree, 51, "uses_disagree"),
     ];
     for (reason, n, name) in all {
         assert_eq!(reason as u64, n, "{name}");

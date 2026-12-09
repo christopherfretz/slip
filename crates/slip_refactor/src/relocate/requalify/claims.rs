@@ -29,7 +29,7 @@
 //! `contested` refusal a `keep` elsewhere makes of it pins them (§8.3, WD4).
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
@@ -37,7 +37,8 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
-use slip_kiln::kiln::source::FileId;
+use slip_kiln::kiln::source::{FileId, Span};
+use slip_kiln::ranges::{self, Tier};
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
 use slip_model::edits::{InsertClaim, InsertStance, MacroSite, Piece, Reason, TokenRange, tiers};
@@ -45,8 +46,9 @@ use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule};
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, FileRef};
 
+use super::landings::{self, Combined, Fault, Want};
 use super::propose::{self, Decision, Judge};
-use super::rows::{Cause, Classifier, Proposal, Row, RowClass, RowsOut};
+use super::rows::{Cause, Classifier, Proposal, Row, RowClass, RowsOut, Site};
 use super::spell::{self, Ask};
 use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, retained, udir};
@@ -61,6 +63,22 @@ struct At {
     hi: u64,
     tier: u64,
     macro_site: Option<MacroSite>,
+}
+
+/// One landing of a tier-1 site (§11.8; design macro-sites §1.3): a row whose
+/// whole written name is the site's argument bytes.
+#[derive(Clone, Debug)]
+struct Landing {
+    anchor: WrittenRefId,
+    at: At,
+    /// Never edited (class L, O, A, or T with no edit), or its own stance.
+    want: Want<Stance>,
+    /// Its rooted spelling (rung 3 toward its own found view), when the site
+    /// has more than one landing and one could be written.
+    rooted: Option<Vec<Piece>>,
+    /// §11.9 (1) of the landing: its holder and found declarations.
+    pins: Pins,
+    notes: BTreeSet<Vec<u8>>,
 }
 
 /// The units a refusal pins first (§11.9 (1)), and the names its step (3)
@@ -104,6 +122,19 @@ struct Claim {
     stance: Stance,
     /// The claim is the X arm's (counted `m4.rq.x_refused_p0`).
     x_arm: bool,
+    /// The derivations it stands for (`spec/edits.md` §4.3): the landings of a
+    /// tier-1 site (§11.8), else 1.
+    votes: u64,
+    /// The claim's notes (`spec/edits.md` §4.2): a tier-1 site's
+    /// `stringized <macro>` and `cause <cause>`.
+    notes: BTreeSet<Vec<u8>>,
+}
+
+impl Claim {
+    /// One derivation's claim, with no notes.
+    fn one(anchor: WrittenRefId, at: At, stance: Stance, x_arm: bool) -> Claim {
+        Claim { anchor, at, stance, x_arm, votes: 1, notes: BTreeSet::new() }
+    }
 }
 
 /// [`write_claims_declining`] with no claim declined by hand: what `plan_unit`
@@ -203,6 +234,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         udir_counters,
         mut claims,
         notes,
+        t1_counters,
     ) = loop {
         let (
             classifier,
@@ -229,22 +261,87 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         let mut claims: Vec<Claim> = Vec::new();
         let mut notes: Vec<(FileId, u64, u64, Vec<u8>)> = Vec::new();
         let mut unpair: Vec<DeclId> = Vec::new();
+        // §11.8 (design macro-sites §1.3): the landings of each tier-1 site in
+        // this observer, combined after every row is read.
+        let mut landings_at: BTreeMap<Site, Vec<Landing>> = BTreeMap::new();
+        let mut t1_counters: BTreeMap<String, u64> = BTreeMap::new();
+        let mut landing_count: HashMap<Site, usize> = HashMap::new();
+        for row in &rows {
+            if let Some(site) = row.landing
+                && !matches!(row.proposal, Proposal::Prefix | Proposal::Tail)
+            {
+                *landing_count.entry(site).or_default() += 1;
+            }
+        }
+        // Rule 3 reads each landing's found view (π), asked before the rows'
+        // spellings borrow the world.
+        let mut found_views: HashMap<WrittenRefId, (Side, DeclId)> = HashMap::new();
+        for row in &rows {
+            if let Some(site) = row.landing
+                && landing_count.get(&site).copied().unwrap_or(0) > 1
+                && let Some(v) = classifier.found_view(row.id, &mut world)
+            {
+                found_views.insert(row.id, v);
+            }
+        }
         for row in &rows {
             if matches!(row.proposal, Proposal::Prefix | Proposal::Tail) {
                 continue;
             }
             let r = ast.written_refs.get(row.id);
+            if row.landing.is_some() {
+                *t1_counters.entry("m4.rq.t1.landings".to_owned()).or_default() += 1;
+            }
             match row.class {
                 RowClass::D | RowClass::N => {
                     let Some(site) = row.site else { continue };
                     let (file, lo, hi) = site;
-                    let at = At {
-                        file,
-                        lo: u64::from(lo),
-                        hi: u64::from(hi),
-                        tier: tiers::T0,
-                        macro_site: None,
+                    let argument = row.landing == Some(site);
+                    let at = if argument {
+                        argument_at(unit, r.range.lo, site)
+                    } else {
+                        At {
+                            file,
+                            lo: u64::from(lo),
+                            hi: u64::from(hi),
+                            tier: tiers::T0,
+                            macro_site: None,
+                        }
                     };
+                    let mut landing_notes = BTreeSet::new();
+                    if argument {
+                        // What the landing's own chain shows (§11.8): a `##` hop
+                        // refuses `pasted`; a `__VA_OPT__` use or a chain the
+                        // record does not show whole refuses `crossing`; and a
+                        // declarative name at tier 1 refuses `crossing` until
+                        // Kiln certifies placement inside an invocation (KM-3).
+                        let refusal = match landing_chain(unit, ast, row.id) {
+                            Err(fault) => Some((fault_reason(fault), fault.name())),
+                            Ok(stringized) => {
+                                for m in stringized {
+                                    let mut note = b"stringized ".to_vec();
+                                    note.extend(m);
+                                    landing_notes.insert(note);
+                                }
+                                (row.class == RowClass::D)
+                                    .then_some((Reason::Crossing, "declarative"))
+                            }
+                        };
+                        if let Some((reason, cause)) = refusal {
+                            *t1_counters.entry(format!("m4.rq.t1.{cause}")).or_default() += 1;
+                            landing_notes.insert(format!("cause {cause}").into_bytes());
+                            let pins = holder_and_found(&classifier, ast, keys, row.id, false);
+                            landings_at.entry(site).or_default().push(Landing {
+                                anchor: row.id,
+                                at,
+                                want: Want::Claim(Stance::Refuse { reason, pins: pins.clone() }),
+                                rooted: None,
+                                pins,
+                                notes: landing_notes,
+                            });
+                            continue;
+                        }
+                    }
                     let mut decision = propose::decide(row, propose::qualified(r.qualifier.link()));
                     if decline(row.id) && matches!(decision, Decision::Keep | Decision::Edit(_)) {
                         decision = Decision::Refuse(Reason::SpellRejected);
@@ -296,6 +393,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 anchor: row.id,
                                 terminal: row.terminal,
                                 site,
+                                argument,
                                 qualifiers,
                             };
                             match spell::spell(&ask, keys, rung, view_side, view) {
@@ -361,7 +459,51 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         }
                     };
                     let stance = rooted_target_pins(ast, row, &after_image, stance);
-                    claims.push(Claim { anchor: row.id, at, stance, x_arm: false });
+                    if !argument {
+                        claims.push(Claim::one(row.id, at, stance, false));
+                        continue;
+                    }
+                    // Rule 3's rooted spelling, asked only when the site has
+                    // more than one landing.
+                    let rooted = if landing_count.get(&site).copied().unwrap_or(0) > 1
+                        && !matches!(stance, Stance::Refuse { .. })
+                    {
+                        let target = match row.proposal {
+                            Proposal::Spell { side, view } => Some((side, view)),
+                            _ => found_views.get(&row.id).copied(),
+                        };
+                        target.and_then(|(side, view)| {
+                            let ask = Ask {
+                                unit,
+                                rule,
+                                sites: &sites,
+                                world: &world,
+                                requal: requal.as_ref(),
+                                retained: None,
+                                refuse_wrapped_retained: false,
+                                anchor: row.id,
+                                terminal: row.terminal,
+                                site,
+                                argument,
+                                qualifiers: qualifier_sets(&classifier, ast, row.id),
+                            };
+                            match spell::spell(&ask, keys, spell::Rung::Full, side, view) {
+                                Ok(spell::Spelled::Replace(s)) => Some(s.pieces),
+                                Ok(spell::Spelled::KeepCertified(_)) | Err(_) => None,
+                            }
+                        })
+                    } else {
+                        None
+                    };
+                    let pins = holder_and_found(&classifier, ast, keys, row.id, false);
+                    landings_at.entry(site).or_default().push(Landing {
+                        anchor: row.id,
+                        at,
+                        want: Want::Claim(stance),
+                        rooted,
+                        pins,
+                        notes: landing_notes,
+                    });
                 }
                 RowClass::X => {
                     if !propose::proposes_edit(row.proposal) {
@@ -374,15 +516,31 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     };
                     let rooted = classifier.rooted(row.id, &mut ns_cache);
                     let pins = holder_and_found(&classifier, ast, keys, row.id, rooted);
-                    claims.push(Claim {
-                        anchor: row.id,
-                        at,
-                        stance: Stance::Refuse { reason, pins },
-                        x_arm: true,
-                    });
+                    claims.push(Claim::one(row.id, at, Stance::Refuse { reason, pins }, true));
                 }
                 RowClass::T => {
-                    if !propose::proposes_edit(row.proposal) {
+                    let edit = propose::proposes_edit(row.proposal);
+                    if let Some(site) = row.landing {
+                        let pins = holder_and_found(&classifier, ast, keys, row.id, false);
+                        let want = if edit {
+                            Want::Claim(Stance::Refuse {
+                                reason: Reason::TagDeclares,
+                                pins: pins.clone(),
+                            })
+                        } else {
+                            Want::Never
+                        };
+                        landings_at.entry(site).or_default().push(Landing {
+                            anchor: row.id,
+                            at: argument_at(unit, r.range.lo, site),
+                            want,
+                            rooted: None,
+                            pins,
+                            notes: BTreeSet::new(),
+                        });
+                        continue;
+                    }
+                    if !edit {
                         continue;
                     }
                     let Some(at) =
@@ -391,15 +549,32 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         continue;
                     };
                     let pins = holder_and_found(&classifier, ast, keys, row.id, false);
-                    claims.push(Claim {
-                        anchor: row.id,
+                    claims.push(Claim::one(
+                        row.id,
                         at,
-                        stance: Stance::Refuse { reason: Reason::TagDeclares, pins },
-                        x_arm: false,
-                    });
+                        Stance::Refuse { reason: Reason::TagDeclares, pins },
+                        false,
+                    ));
                 }
                 // Never edited, never voted under J0: the judge is clang and verify.
-                RowClass::L | RowClass::O | RowClass::A => {}
+                // A landing of a tier-1 site still counts for §11.8 rule 1.
+                RowClass::L | RowClass::O | RowClass::A => {
+                    if let Some(site) = row.landing {
+                        landings_at.entry(site).or_default().push(Landing {
+                            anchor: row.id,
+                            at: argument_at(unit, r.range.lo, site),
+                            want: Want::Never,
+                            rooted: None,
+                            pins: holder_and_found(&classifier, ast, keys, row.id, false),
+                            notes: BTreeSet::new(),
+                        });
+                    }
+                }
+            }
+        }
+        for (_, landings) in landings_at {
+            if let Some(c) = combine_landings(landings, &mut t1_counters) {
+                claims.push(c);
             }
         }
         if unpair.iter().any(|d| !unpaired.contains(d)) {
@@ -414,13 +589,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             udir_counters,
             claims,
             notes,
+            t1_counters,
         );
     };
     for (file, lo, hi, note) in notes {
         builder.push_note(file, lo, hi, note);
     }
     builder.unpaired = unpaired;
-    let mut counters: BTreeMap<String, u64> = BTreeMap::new();
+    let mut counters: BTreeMap<String, u64> = t1_counters;
 
     for binding in dtor_conflicts {
         let id = binding.companion;
@@ -434,12 +610,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         if let Some(anchor) = binding.qualifier_anchor {
             pins.units.extend(holder_and_found(&classifier, ast, keys, anchor, false).units);
         }
-        claims.push(Claim {
-            anchor: id,
-            at,
-            stance: Stance::Refuse { reason: Reason::SpellRejected, pins },
-            x_arm: false,
-        });
+        claims.push(Claim::one(id, at, Stance::Refuse { reason: Reason::SpellRejected, pins }, false));
     }
 
     let mut movers_by_name: Option<HashMap<Symbol, Vec<DeclId>>> = None;
@@ -513,6 +684,17 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         u64::from(judge == Judge::Deferred);
     for c in by_site.into_values() {
         let At { file, lo, hi, tier, macro_site } = c.at;
+        let (votes, claim_notes) = (c.votes, c.notes);
+        // The votes and notes of the claim just pushed (`spec/edits.md` §4.3).
+        let finish = |builder: &mut MigrateClaimBuilder, counters: &mut BTreeMap<String, u64>| {
+            builder.set_last_votes(votes);
+            if claim_notes.iter().any(|n| n.starts_with(b"stringized ")) {
+                *counters.entry("m4.rq.t1.stringized".to_owned()).or_default() += 1;
+            }
+            for n in &claim_notes {
+                builder.note_last_claim(n.clone());
+            }
+        };
         // A site `plan_blocks` already claims (an invocation both anchor a
         // refusal at): a keep there adds nothing.
         let taken = !builder.stances_at(file, lo, hi).is_empty();
@@ -522,6 +704,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     continue;
                 }
                 builder.push_keep(file, lo, hi, tier, macro_site, files)?;
+                finish(builder, &mut counters);
                 if let Stance::KeepSpelling(key) = c.stance {
                     builder.retained_spellings.insert((file, lo, hi), key);
                 }
@@ -550,6 +733,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 }
                 let subjects: Vec<Digest> = keys_pinned.into_iter().map(|(k, _)| k).collect();
                 builder.push_replace(file, lo, hi, pieces, subjects, tier, macro_site, files)?;
+                finish(builder, &mut counters);
                 *counters.entry(format!("m4.rq.edits.rung{rung}")).or_default() += 1;
                 if unkeyed {
                     *counters.entry("m4.rq.edits.unkeyed".to_owned()).or_default() += 1;
@@ -611,6 +795,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     macro_site,
                     files,
                 )?;
+                finish(builder, &mut counters);
                 *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
                 if c.x_arm {
                     *counters.entry("m4.rq.x_refused_p0".to_owned()).or_default() += 1;
@@ -741,6 +926,8 @@ fn write_directive_edits(
 /// Merges a second claim at one site: refuse over replace over keep, pins
 /// unioned; two different replaces fail closed.
 fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
+    prev.notes.extend(c.notes);
+    prev.votes = prev.votes.max(c.votes);
     let rank = |s: &Stance| match s {
         Stance::Keep => 0,
         Stance::KeepSpelling(_) => 1,
@@ -1070,7 +1257,20 @@ fn x_arm(
             }
         }
     }
-    let reason = reason.unwrap_or(Reason::Crossing);
+    // Every component located (each a token of a file): the name is X only as
+    // a whole. Kiln's range of the whole name is the invocation's bytes at tier
+    // 0 when the name is the whole expansion (`ID(legacy::x)`: `not_plain`,
+    // design macro-sites §8, until KM-2); otherwise its components are written
+    // in more than one place (`crossing`).
+    let reason = reason.unwrap_or_else(|| {
+        let whole = Span::new(wr.qualified_lo(anchor), r.range.hi);
+        match ranges::file_range_or_why_in(&unit.tokens(), whole) {
+            Ok(fr) if fr.tier == Tier::File && (whole.lo.is_macro() || whole.hi.is_macro()) => {
+                Reason::NotPlain
+            }
+            _ => Reason::Crossing,
+        }
+    });
     let at = anchor_at(unit, r.range.lo, reason, refused_at, main);
     Some((at, reason))
 }
@@ -1115,12 +1315,139 @@ fn refusal_at(
     let r = unit.ast().written_refs.get(anchor);
     classifier
         .editable(anchor, r, file_cache)
-        .map(plain_at)
+        .map(|site| editable_at(unit, r.range.lo, site))
         .or_else(|| x_arm(unit, sites, file_cache, classifier, anchor, main).map(|(at, _)| at))
 }
 
-fn plain_at((file, lo, hi): super::rows::Site) -> At {
+fn plain_at((file, lo, hi): Site) -> At {
     At { file, lo: u64::from(lo), hi: u64::from(hi), tier: tiers::T0, macro_site: None }
+}
+
+/// A claim at a tier-1 site (`Row::landing`): tier bit 1, and the outermost
+/// invocation the bytes are an argument of (`spec/edits.md` §4.2).
+fn argument_at(unit: &Unit<'_>, lo_loc: slip_kiln::kiln::source::Loc, site: Site) -> At {
+    let (file, lo, hi) = site;
+    At {
+        file,
+        lo: u64::from(lo),
+        hi: u64::from(hi),
+        tier: tiers::T1,
+        macro_site: invocation_macro_site(unit, lo_loc, file),
+    }
+}
+
+/// A row's claim at its editable range: tier 0 for file text, tier 1 for an
+/// argument's (a macro location).
+fn editable_at(unit: &Unit<'_>, lo_loc: slip_kiln::kiln::source::Loc, site: Site) -> At {
+    if lo_loc.is_macro() { argument_at(unit, lo_loc, site) } else { plain_at(site) }
+}
+
+/// The chain of every component of the written name `anchor` heads (leader
+/// through anchor) back to its argument bytes ([`landings::chain`]): the
+/// macros that stringize it on the way, or the first fault.
+fn landing_chain(
+    unit: &Unit<'_>,
+    ast: &Ast,
+    anchor: WrittenRefId,
+) -> Result<BTreeSet<Vec<u8>>, Fault> {
+    let wr = &ast.written_refs;
+    let mut out = BTreeSet::new();
+    let mut cur = anchor;
+    for _ in 0..MAX_NS_DEPTH {
+        out.extend(landings::chain(unit, wr.get(cur).range.lo)?);
+        match wr.get(cur).qualifier.link() {
+            QualLink::Entry(q) => cur = q,
+            QualLink::None | QualLink::Global | QualLink::Specifier => return Ok(out),
+        }
+    }
+    Err(Fault::RecordGap)
+}
+
+/// The refusal a chain fault gives (design macro-sites §6 A1).
+fn fault_reason(fault: Fault) -> Reason {
+    match fault {
+        Fault::PasteHop => Reason::Pasted,
+        Fault::VaOpt | Fault::RecordGap => Reason::Crossing,
+    }
+}
+
+/// The landings of one tier-1 site in one observer as one claim (§11.8 rules
+/// 1 to 4, [`landings::combine`]): `votes` the landings, notes their union. A
+/// refusal of any landing refuses the site with every refusing landing's
+/// pins; `uses_disagree` pins the union over every landing (§11.9).
+fn combine_landings(
+    landings: Vec<Landing>,
+    counters: &mut BTreeMap<String, u64>,
+) -> Option<Claim> {
+    let votes: Vec<landings::Vote<Vec<Piece>>> = landings
+        .iter()
+        .map(|l| landings::Vote {
+            want: match &l.want {
+                Want::Never => Want::Never,
+                Want::Claim(Stance::Keep | Stance::KeepSpelling(_)) => {
+                    Want::Claim(landings::Stance::Keep)
+                }
+                Want::Claim(Stance::Refuse { .. }) => Want::Claim(landings::Stance::Refuse),
+                Want::Claim(Stance::Replace { pieces, .. }) => {
+                    Want::Claim(landings::Stance::Replace(pieces.clone()))
+                }
+            },
+            rooted: l.rooted.clone(),
+        })
+        .collect();
+    let combined = landings::combine(&votes);
+    let first = landings.first()?;
+    let (anchor, at) = (first.anchor, first.at.clone());
+    let n = landings.len() as u64;
+    let mut notes = BTreeSet::new();
+    let mut all = Pins::default();
+    for l in &landings {
+        notes.extend(l.notes.iter().cloned());
+        all.units.extend(l.pins.units.iter().copied());
+        all.names.extend(l.pins.names.iter().copied());
+    }
+    let claimed = |l: &Landing| match &l.want {
+        Want::Claim(s) => Some(s.clone()),
+        Want::Never => None,
+    };
+    let stance = match combined {
+        Combined::Nothing => return None,
+        Combined::Refused => {
+            let mut refusals = landings.iter().filter_map(|l| match claimed(l) {
+                Some(Stance::Refuse { reason, pins }) => Some((reason, pins)),
+                _ => None,
+            });
+            let (reason, mut pins) = refusals.next()?;
+            for (_, p) in refusals {
+                pins.units.extend(p.units);
+                pins.names.extend(p.names);
+                pins.paired_movers.extend(p.paired_movers);
+            }
+            Stance::Refuse { reason, pins }
+        }
+        Combined::Keep => landings
+            .iter()
+            .filter_map(claimed)
+            .find(|s| matches!(s, Stance::Keep | Stance::KeepSpelling(_)))?,
+        Combined::Replace { pieces, rooted: false } => {
+            let Stance::Replace { pieces: _, rung, unkeyed, pins: _ } = landings
+                .iter()
+                .filter_map(claimed)
+                .find(|s| matches!(s, Stance::Replace { .. }))?
+            else {
+                return None;
+            };
+            Stance::Replace { pieces, rung, unkeyed, pins: all }
+        }
+        Combined::Replace { pieces, rooted: true } => {
+            *counters.entry("m4.rq.t1.rung3".to_owned()).or_default() += 1;
+            let unkeyed = matches!(pieces.last(), Some(Piece::Identifier { key: None, .. }));
+            Stance::Replace { pieces, rung: 3, unkeyed, pins: all }
+        }
+        Combined::Disagree => Stance::Refuse { reason: Reason::UsesDisagree, pins: all },
+    };
+    *counters.entry("m4.rq.t1.sites".to_owned()).or_default() += 1;
+    Some(Claim { anchor, at, stance, x_arm: false, votes: n, notes })
 }
 
 /// A-applied (253r3 §4, RQ-24; WP-249 item 9): every name that trusted a
@@ -1212,14 +1539,8 @@ fn a_applied(
             if let Some(&i) = index.get(&row.id) {
                 claims[i].stance = stance;
             } else {
-                let at = if let Some((file, lo, hi)) = row.site {
-                    At {
-                        file,
-                        lo: u64::from(lo),
-                        hi: u64::from(hi),
-                        tier: tiers::T0,
-                        macro_site: None,
-                    }
+                let at = if let Some(site) = row.site {
+                    editable_at(unit, wr.get(row.id).range.lo, site)
                 } else {
                     let Some(at) = refusal_at(unit, sites, file_cache, classifier, row.id, main)
                     else {
@@ -1228,7 +1549,7 @@ fn a_applied(
                     at
                 };
                 index.insert(row.id, claims.len());
-                claims.push(Claim { anchor: row.id, at, stance, x_arm: false });
+                claims.push(Claim::one(row.id, at, stance, false));
             }
             if let Some(&u) = declarator_of.get(&row.id)
                 && !declined.contains_key(&u)
