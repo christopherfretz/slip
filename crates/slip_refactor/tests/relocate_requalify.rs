@@ -6811,3 +6811,7 @@ fn rq_t1_claim_token_not_its_spelling_is_class_x() {
         );
     }
 }
+
+// Review probes (WP-375 review follow-ups).
+#[path = "zz_review123/requalify.rs"]
+mod zz_review123;
