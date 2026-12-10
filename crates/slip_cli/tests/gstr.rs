@@ -3986,6 +3986,9 @@ mod macro_bodies;
 #[path = "gstr/macro_heads.rs"]
 mod macro_heads;
 
+#[path = "gstr/zz_head_fold.rs"]
+mod zz_head_fold;
+
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
