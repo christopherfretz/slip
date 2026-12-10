@@ -6811,3 +6811,94 @@ fn wp378_namespace_holder_alone_is_pin_none_with_its_cause() {
     let counters = s.claim_counters();
     assert_eq!(counters.get("m4.rq.pin_none.no_unit_holder"), Some(&1), "{counters:?}");
 }
+
+/// WP-379's reduced `IntrinsicImpl.inc` (`spec/landed/migrate/WP-379.md`): the
+/// owned part of `legacy::Intrinsic`, a generated per-target enumeration that
+/// stays (its opening is rebuilt), and the includer's directive. `IMPL` is the
+/// generated definition, written at file scope through the directive.
+const WP379_OWN: &str = "#pragma once\nnamespace legacy {\nint owned_fn();\n\
+    namespace Intrinsic {\ntypedef unsigned ID;\n\
+    enum IndependentIntrinsics : unsigned { not_intrinsic = 0, abs = 1 };\n\
+    ID getForBuiltin(const char *name);\n}\n}\n#include \"gen/IntrinsicsT.h\"\n";
+const WP379_TARGET: &str = "#pragma once\nnamespace legacy {\nnamespace Intrinsic {\n\
+    enum TIntrinsics : unsigned { t_add = 10 };\n}\n}\n";
+const WP379_IMPL: &str = "Intrinsic::ID Intrinsic::getForBuiltin(const char *name) {\n\
+    return *name == 't' ? unsigned(Intrinsic::t_add) : unsigned(Intrinsic::abs);\n}\n";
+/// What the generated definition's names find stays: the run's state from its
+/// second round on.
+const WP379_POLICY: &str = "stay legacy::Intrinsic::ID\nstay legacy::Intrinsic::getForBuiltin\n\
+    stay legacy::Intrinsic::IndependentIntrinsics\n";
+
+/// One round of the WP-379 shape, `impl` included by `a.cpp` after its directive
+/// from `impl_path`, with `gen` rebuilt.
+fn wp379_case(name: &str, impl_path: &str, impl_text: &str, a: &str) -> Seen {
+    run(&Case {
+        name,
+        files: &[
+            ("own.h", WP379_OWN),
+            ("gen/IntrinsicsT.h", WP379_TARGET),
+            (impl_path, impl_text),
+            ("a.cpp", a),
+        ],
+        readonly: None,
+        policy: WP379_POLICY,
+        mains: &["a.cpp"],
+        patch_a: None,
+        from: "legacy",
+        rebuilt: Some("gen"),
+        plants: &[],
+        wraps: Wraps::Wired,
+        whole: false,
+        decline: &[],
+    })
+    .pop()
+    .unwrap()
+}
+
+/// WP-379: the generated definition's file-scope names find only stayers, but
+/// the pair of `using namespace legacy;` gives `Intrinsic` a second side
+/// (`acme::Intrinsic`), so P0 would respell them from the root, in a rebuilt
+/// file: `rebuilt`, `pin none`, every round. The pair is not written instead
+/// (`m4.rq.udir.unpaired`): no claim refuses a name of the generated file.
+#[test]
+fn wp379_rebuilt_name_through_a_pair_unpairs_it() {
+    let a = "#include \"own.h\"\nusing namespace legacy;\n\
+        namespace legacy { int owned_fn() { return 1; } }\n\
+        #include \"gen/IntrinsicImpl.inc\"\n\
+        int user() { return owned_fn() + int(Intrinsic::getForBuiltin(\"t\")); }\n";
+    let s = wp379_case("wp379-unpair", "gen/IntrinsicImpl.inc", WP379_IMPL, a);
+    let refused: Vec<&ClaimView> = s
+        .claims()
+        .iter()
+        .filter(|c| c.file == "IntrinsicImpl.inc" && c.stance == Stance::Refuse)
+        .collect();
+    assert!(refused.is_empty(), "{refused:#?}\n{}", dump(&s));
+    let counters = s.claim_counters();
+    assert_eq!(counters.get("m4.rq.udir.unpaired"), Some(&1), "{counters:?}");
+    // The mover the includer names through the kept directive is written toward it.
+    let uses: Vec<&str> = s
+        .claims()
+        .iter()
+        .filter(|c| c.file == "a.cpp" && c.text == "owned_fn" && c.stance == Stance::Replace)
+        .map(|c| c.image.as_str())
+        .collect();
+    assert_eq!(uses, ["::acme::owned_fn"], "{}", dump(&s));
+}
+
+/// WP-379's rule is for `rebuilt` refusals only: the same definition written in
+/// an owned macro's body is the macro path's (`macro_body`, tier 2), and the pair
+/// is written.
+#[test]
+fn wp379_macro_body_name_through_a_pair_keeps_it() {
+    let defs =
+        format!("#pragma once\n#define DEFINE_GET_FOR_BUILTIN {}\n", WP379_IMPL.replace('\n', " "));
+    let a = "#include \"own.h\"\n#include \"defs.h\"\nusing namespace legacy;\n\
+        namespace legacy { int owned_fn() { return 1; } }\nDEFINE_GET_FOR_BUILTIN\n\
+        int user() { return owned_fn() + int(Intrinsic::getForBuiltin(\"t\")); }\n";
+    let s = wp379_case("wp379-macro", "defs.h", &defs, a);
+    let c = s.claim("a.cpp", "DEFINE_GET_FOR_BUILTIN");
+    assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::MacroBody), "{c:?}\n{}", dump(&s));
+    let counters = s.claim_counters();
+    assert_eq!(counters.get("m4.rq.udir.pair"), Some(&1), "{counters:?}");
+    assert_eq!(counters.get("m4.rq.udir.unpaired"), Some(&0), "{counters:?}");
+}
