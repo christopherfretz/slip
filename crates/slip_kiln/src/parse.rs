@@ -181,6 +181,69 @@ impl<'u> Tokens<'u> {
         (before.map(|s| self.kind_at(file, s)), after.map(|s| self.kind_at(file, s)))
     }
 
+    /// Whether replacing bytes `lo..hi` of `file` with `text` leaves every
+    /// token where it was, as Kiln's lexer lexes them (with the unit's
+    /// options, comments skipped): lexed as one run, the token that starts
+    /// last before `lo`, `text`, and the token that starts first at or after
+    /// `hi` (each with the blanks and comments between them) give exactly
+    /// the tokens that each of the three gives lexed alone. So no token of
+    /// `text` joins a neighbour, and no neighbour joins `text`: `:` then
+    /// `::acme` lexes `::` `:` (maximal munch), `<` then `::>` the digraph
+    /// `<:`. The lexer decides; no byte is read for its meaning here. False
+    /// when `lo..hi` is not a range of the file on character boundaries or
+    /// `text` is not UTF-8.
+    pub fn splice_keeps_tokens(&self, file: FileId, lo: u32, hi: u32, text: &[u8]) -> bool {
+        use crate::kiln::lex::{LexMode, Lexer, TokKind};
+        let src = self.sm.text(file);
+        let Ok(text) = std::str::from_utf8(text) else { return false };
+        let Ok(len) = u32::try_from(src.len()) else { return false };
+        if lo > hi || hi > len {
+            return false;
+        }
+        let starts = self.starts.of(file, || self.lex_starts(file));
+        let before = starts.partition_point(|&s| s < lo).checked_sub(1).map_or(lo, |i| starts[i]);
+        // Through the start of the token after the next one: the next token
+        // whole, with the blanks and comments after it.
+        let after = starts.get(starts.partition_point(|&s| s < hi) + 1).copied().unwrap_or(len);
+        let (Some(head), Some(tail)) =
+            (src.get(before as usize..lo as usize), src.get(hi as usize..after as usize))
+        else {
+            return false;
+        };
+        let cuts = [0, head.len(), head.len() + text.len(), head.len() + text.len() + tail.len()];
+        let Ok(cuts) = cuts.map(u32::try_from).into_iter().collect::<Result<Vec<u32>, _>>() else {
+            return false;
+        };
+        let sm = SourceManager::new();
+        let Ok(window) = sm.add_virtual("<splice>", format!("{head}{text}{tail}")) else {
+            return false;
+        };
+        let syms = Interner::new();
+        let base = sm.loc(window, 0);
+        let mut o = self.lex;
+        o.keep_comments = false;
+        let lex = |from: u32, to: u32| -> Option<Vec<(TokKind, u32, u32)>> {
+            let mut lx = Lexer::new_in_range(&sm, &syms, window, from..to, base, o);
+            lx.set_mode(LexMode::Normal);
+            let mut out = Vec::new();
+            loop {
+                let t = lx.next();
+                if t.kind == TokKind::Eof {
+                    return Some(out);
+                }
+                let lo = sm.same_entry_distance(base, t.span.lo)?;
+                let hi = sm.same_entry_distance(base, t.span.hi)?;
+                out.push((t.kind, lo, hi));
+            }
+        };
+        let mut alone = Vec::new();
+        for part in cuts.windows(2) {
+            let Some(tokens) = lex(part[0], part[1]) else { return false };
+            alone.extend(tokens);
+        }
+        lex(cuts[0], cuts[3]).is_some_and(|run| run == alone)
+    }
+
     /// The kind of the token at `at`, a token's location (a macro
     /// location is lexed where it is spelled). `None` when `at` is not
     /// the start of a token Kiln's lexer finds.

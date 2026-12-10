@@ -194,8 +194,53 @@ pub(super) struct Ask<'a> {
 /// The reason the name is not respelled: [`Reason::SpellRejected`] (the
 /// allow-list, row 112, or the path derivation, row 111),
 /// [`Reason::CommentInName`] (row 110), [`Reason::UnnamedView`] or
-/// [`Reason::InlineView`] (R4).
+/// [`Reason::InlineView`] (R4). [`Reason::SpellRejected`] too when the
+/// written pieces would not lex as written where they stand ([`spliced`]).
 pub(super) fn spell(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    rung: Rung,
+    side: Side,
+    view: DeclId,
+) -> Result<Spelled, Reason> {
+    let out = pieces_of(ask, keys, rung, side, view)?;
+    if let Spelled::Replace(r) = &out
+        && !spliced(ask, &r.pieces)
+    {
+        return Err(Reason::SpellRejected);
+    }
+    Ok(out)
+}
+
+/// Whether `pieces`, written over the claim site, leave every token where
+/// it is: Kiln's lexer lexes the token before the site, the pieces' bytes and
+/// the token after the site as it lexes each alone
+/// (`Tokens::splice_keeps_tokens`). A rooted spelling joins a `:` or `<`
+/// written right before the site (`c?0:legacy::f()` would become
+/// `c?0:::acme::f()`, which lexes `::` `:`), at every tier; the end of a
+/// spelling is the anchor as written, so nothing joins there, and the lexer
+/// is asked about both ends alike. A site that fails is refused
+/// `spell_rejected`, the spelling's own reason, rather than written with a
+/// separating blank: a blank is no part of a name's spelling (a stringized
+/// copy of a body token would change with it), and a site written so is
+/// rare.
+fn spliced(ask: &Ask<'_>, pieces: &[Piece]) -> bool {
+    let mut text = Vec::new();
+    for piece in pieces {
+        match piece {
+            Piece::Literal(bytes) => text.extend_from_slice(bytes),
+            Piece::Spelled { text: t, .. }
+            | Piece::Identifier { text: t, .. }
+            | Piece::Dependent { text: t, .. } => text.extend_from_slice(t),
+            Piece::Copy(_) => return false,
+        }
+    }
+    let (file, lo, hi) = ask.site;
+    ask.unit.tokens().splice_keeps_tokens(file, lo, hi, &text)
+}
+
+/// [`spell`] before its pieces are checked where they stand.
+fn pieces_of(
     ask: &Ask<'_>,
     keys: &mut Keys<'_>,
     rung: Rung,

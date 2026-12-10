@@ -17334,3 +17334,95 @@ fn rq_t2_body_token_is_parameter_crossing() {
     assert_t1_refused("rq_t2_param", &done, "crossing");
     assert_eq!(t1_count(&done, "m4.rq.t2.sites"), 0);
 }
+
+// WP-373 review round 1. F1, F2: a rooted spelling that Kiln's lexer would join
+// to the token before the site (`?0:` then `::acme::f` lexes `::` `:`) is
+// refused `spell_rejected` at every tier, never written; the claim site keeps
+// its bytes (`spell::spliced`, `Tokens::splice_keeps_tokens`). F3, F4: the
+// re-read guard of `bodies::site_fates` and `Classifier::body_site`'s
+// per-component `Sites::body_token` check.
+
+/// The engine refuses the round with `reason` and writes nothing: every
+/// source keeps its bytes, and the pre image compiles and runs.
+fn assert_t2_refused_as_written(tag: &str, done: &Done, reason: &str) {
+    assert_t1_refused(tag, done, reason);
+    let e = engine(done);
+    assert_eq!(e.pin_none, 0, "{tag}: pin_none {:?}", e.refusals);
+    for (rel, pre, _) in &done.fx.sources {
+        assert_eq!(&engine_text(done, rel), pre, "{tag}: {rel} written");
+    }
+    let (pre, _) = case_exits(done, &["m.cpp"]);
+    assert_eq!(pre, Some(0), "{tag}: the pre image compiles and runs");
+}
+
+/// F1: the body writes the name right after a ternary's `:`
+/// (`?0:legacy::f()`). Rooted, it would be `?0:::acme::f()`, which lexes
+/// `::` `:` and which clang and `slip verify` reject: `spell_rejected`.
+#[test]
+fn rq_t2_rooted_after_colon_in_ternary_refuses() {
+    let src = "namespace legacy { inline int f() { return 1; } }\n#define PICK(c) ((c)?0:legacy::f())\nint main() { return PICK(false) - 1; }\n";
+    let done = converge("rq_t2_colon", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t2_refused_as_written("rq_t2_colon", &done, "spell_rejected");
+}
+
+/// F1's other probe: a base clause's `:` with no blank (`struct N:legacy::B`).
+/// The base names a class in a declaration that the body writes: class D, so
+/// the site is refused `macro_body` (cause `declarative`) before any spelling
+/// is asked, and nothing is written there either.
+#[test]
+fn rq_t2_rooted_after_colon_in_base_clause_refuses() {
+    let src = "namespace legacy { struct B { int v = 1; }; }\n#define DERIVE(N) struct N:legacy::B{};\nDERIVE(D)\nint main() { return D{}.v - 1; }\n";
+    let done = converge("rq_t2_base", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t2_refused_as_written("rq_t2_base", &done, "macro_body");
+    assert_eq!(t1_count(&done, "m4.rq.t2.declarative"), 1);
+}
+
+/// F2, tier 0: an unqualified name in a staying function, after a `:` with no
+/// blank (`c?0:f()`), written at rung 3 would be `c?0:::acme::f()`:
+/// `spell_rejected`, as in a body.
+#[test]
+fn rq_t0_rooted_after_colon_refuses() {
+    let src = "namespace legacy { inline int f() { return 1; } inline int k(bool c) { return c?0:f(); } }\nint main() { return legacy::k(false) - 1; }\n";
+    let done = converge("rq_t0_colon", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::k\n");
+    assert_t2_refused_as_written("rq_t0_colon", &done, "spell_rejected");
+}
+
+/// F1's control: the same body with a blank after the `:` is written rooted,
+/// and clang 19 and `slip verify` accept the image.
+#[test]
+fn rq_t2_rooted_after_colon_and_blank_is_written() {
+    let src = "namespace legacy { inline int f() { return 1; } }\n#define PICK(c) ((c)?0: legacy::f())\nint main() { return PICK(false) - 1; }\n";
+    let done = converge("rq_t2_colon_blank", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_verified("rq_t2_colon_blank", &done, &["m.cpp"]);
+    assert_t2_line(&done, "m.cpp", "#define PICK(c) ((c)?0: ::acme::f())");
+}
+
+/// F3: a header with no guard read twice gives two definitions from the same
+/// bytes, one site. The first read's expansion delivers the name; the second
+/// read's only stringizes it (`XSTR(NAME)`). The site's fates are read from
+/// both definitions: `refuse(macro_body)`, cause `stringized_only`.
+#[test]
+fn rq_t2_unguarded_header_second_read_stringize_only_refuses() {
+    let files = [
+        ("h.h", "#define NAME legacy::f\n"),
+        (
+            "m.cpp",
+            "#define STR(x) #x\n#define XSTR(x) STR(x)\nnamespace legacy { inline int f() { return 1; } }\n#include \"h.h\"\ninline int call() { return NAME(); }\n#undef NAME\n#include \"h.h\"\ninline const char *name() { return XSTR(NAME); }\nint main() { return call() - 1 + (name()[0] == 'l' ? 0 : 1); }\n",
+        ),
+    ];
+    let done = converge("rq_t2_reread_str", &files, &one("m.cpp"), "");
+    assert_t2_refused_as_written("rq_t2_reread_str", &done, "macro_body");
+    assert_eq!(t1_count(&done, "m4.rq.t2.stringized_only"), 1);
+}
+
+/// F4: a body name whose first component is spelled across a line splice
+/// (`leg\` newline `acy::f`): its bytes are not its spelling
+/// (`Sites::body_token`), so it is no tier-2 site, and its invocation is
+/// refused `macro_body` as before.
+#[test]
+fn rq_t2_line_splice_in_body_name_refuses() {
+    let src = "namespace legacy { inline int f() { return 1; } }\n#define NAME leg\\\nacy::f\nint main() { return NAME() - 1; }\n";
+    let done = converge("rq_t2_splice", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t2_refused_as_written("rq_t2_splice", &done, "macro_body");
+    assert_eq!(t1_count(&done, "m4.rq.t2.sites"), 0);
+}
