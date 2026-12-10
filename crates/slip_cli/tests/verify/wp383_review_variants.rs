@@ -1,5 +1,8 @@
-//! WP-383 review round 1: explicit-instantiation shapes beyond the
-//! package's own variants, kept as permanent tests. They catch mutants
+//! WP-383 review rounds 1 and 2: explicit-instantiation shapes beyond the
+//! package's own variants, kept as permanent tests (`wp383_rv_*` from round
+//! 1, `wp383_rv2_*` from round 2: `extern template` alone and after a
+//! specialisation, in a header included twice, and function prototypes in
+//! arguments and parameter types). They catch mutants
 //! that narrow the holder predicate (`ledger::explicit_instantiation_holder`)
 //! or turn off its adopted-parameter branch, each of which lets a bad image
 //! verify. Each relocates `legacy` to `::acme` while the
@@ -217,5 +220,128 @@ fn wp383_rv_variable_template_array_type() {
         "template <int N> int va[N] = {};\ntemplate int va<sizeof($X)>[sizeof($X)];\n",
         "",
         &[],
+    );
+}
+
+#[test]
+fn wp383_rv2_extern_class_alone() {
+    probe(
+        "r2-extern_class_alone",
+        "",
+        "template <int N> struct C { int f() { return N; } };\nextern template struct C<sizeof($X)>;\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv2_extern_function_alone() {
+    probe(
+        "r2-extern_function_alone",
+        "",
+        "template <int N> int at() { return N; }\nextern template int at<sizeof($X)>();\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv2_extern_variable_alone() {
+    probe(
+        "r2-extern_variable_alone",
+        "",
+        "template <int N> int va = N;\nextern template int va<sizeof($X)>;\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv2_extern_member_class_alone() {
+    probe(
+        "r2-extern_member_class_alone",
+        "",
+        "template <int N> struct O { struct In { int h() { return N; } }; };\nextern template struct O<sizeof($X)>::In;\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv2_extern_class_after_spec() {
+    probe(
+        "r2-extern_class_after_spec",
+        "",
+        "template <int N> struct C { int f() { return N; } };\ntemplate <> struct C<4> { int f() { return 9; } };\nextern template struct C<sizeof($X)>;\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv2_nested_prototype_argument() {
+    probe(
+        "r2-nested_prototype_argument",
+        "",
+        "template <class F> void cb(F) {}\ntemplate void cb<void (*)(void (*)($X))>(void (*)(void (*)($X)));\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv2_prototype_in_parameter_type() {
+    probe(
+        "r2-prototype_in_parameter_type",
+        "",
+        "template <int N> int pf(void (*)(int (&)[N])) { return N; }\ntemplate int pf(void (*)(int (&)[sizeof($X)]));\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv2_member_prototype_in_parameter_type() {
+    probe(
+        "r2-member_prototype_in_parameter_type",
+        "",
+        "template <int N> struct QP { int g(void (*)(int (&)[N])) { return N; } };\ntemplate int QP<4>::g(void (*)(int (&)[sizeof($X)]));\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv2_prototype_param_default_free() {
+    probe(
+        "r2-prototype_param_default_free",
+        "",
+        "template <int N> int pd(int (*)(int (&)[N])) { return N; }\ntemplate int pd<sizeof($X)>(int (*)(int (&)[sizeof($X)]));\n",
+        "",
+        &[],
+    );
+}
+
+/// An `extern template` of a function in an owned header included twice.
+#[test]
+fn wp383_rv2_extern_function_header_twice() {
+    probe(
+        "r2-extern_function_header_twice",
+        "",
+        "template <int N> int at() { return N; }\n",
+        "#include \"inst.h\"\n#include \"inst.h\"\n",
+        &[("inst.h", "namespace $NS { extern template int at<sizeof($X)>(); }\n")],
+    );
+}
+
+/// An `extern template` of a class in an owned header included twice.
+#[test]
+fn wp383_rv2_extern_class_header_twice() {
+    probe(
+        "r2-extern_class_header_twice",
+        "",
+        "template <int N> struct C { int f() { return N; } };\n",
+        "#include \"inst.h\"\n#include \"inst.h\"\n",
+        &[("inst.h", "namespace $NS { extern template struct C<sizeof($X)>; }\n")],
     );
 }
