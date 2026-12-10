@@ -43,7 +43,7 @@ use std::collections::{HashMap, HashSet};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::DeclKind;
-use slip_kiln::kiln::pp::{DefIx, ExpIx, Origin};
+use slip_kiln::kiln::pp::{DefIx, DefSource, Definition, ExpIx, Origin, Written};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::ranges::{self, FileRange};
 use slip_kiln::written::{self, Role, WrittenRef};
@@ -193,27 +193,8 @@ pub fn check_spellings_and_heads(
     if !written::recorded(unit) {
         return not_seen();
     }
-    let WalkInputs { rules, read_only, existing, existing_local, existing_openings } = *walk;
     let placed = if obligations.is_empty() { Vec::new() } else { placed_refs(unit, input) };
-    let mut check = Check {
-        unit,
-        input,
-        keys: Keys::with_rules(
-            input,
-            rules,
-            read_only,
-            existing,
-            existing_local,
-            existing_openings,
-        ),
-        rules,
-        read_only,
-        existing,
-        existing_local,
-        existing_openings,
-        origins: HashMap::new(),
-        walk: None,
-    };
+    let mut check = Check::new(unit, input, walk);
     let spellings = obligations.iter().map(|ob| check.one(&placed, ob)).collect();
     let heads = if heads.is_empty() {
         Vec::new()
@@ -415,38 +396,128 @@ fn body_exp(unit: &Unit<'_>, start: Loc, def: DefIx) -> Option<ExpIx> {
     None
 }
 
+/// Where Kiln's record says one definition's replacement list is written,
+/// for the expected expansions of a head obligation
+/// (`spec/landed/verify/WP-385.md` §4 rule 4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Body {
+    /// Kiln's `PpRecord::body_tokens` of the whole list: the bytes
+    /// `[lo, hi)` of the file with subject path `path`.
+    Bytes { path: Vec<u8>, lo: u32, hi: u32 },
+    /// No byte of any source file: an empty list (no token, so no carrier
+    /// and no `hi`), or a list Kiln records as written outside every
+    /// source file (`DefSource::Builtin`, `Predefined`, `CommandLine`:
+    /// `<built-in>` and the command line, never a subject file).
+    Nowhere,
+    /// A list Kiln gives no bytes for (`body_tokens` is `None`) although
+    /// it may be written in a source file (`DefSource::File`,
+    /// `ForcedInclude`, `Restored`): its file is the one Kiln's record
+    /// places its `#` in (`Definition::hash`), by subject path; `None` when
+    /// the record places it in no file that has one. It may hold any
+    /// `hi` of that file, so a head there cannot be said complete.
+    Unknown(Option<Vec<u8>>),
+}
+
+/// The [`Body`] of every definition of the unit's record, indexed by
+/// `DefIx`; `None` when there is no record, or it does not cover the
+/// whole unit (not of `Full` scope, or a gap: `PpRecord::is_complete`,
+/// as `slip_kiln::readings` asks), so some definition or expansion may be
+/// missing from it and nothing can be said complete.
+fn def_bodies(unit: &Unit<'_>, input: &Input<'_>) -> Option<Vec<Body>> {
+    let pp = unit.pp_record()?;
+    if !pp.scope().is_full() || !pp.is_complete() {
+        return None;
+    }
+    let sm = unit.sm();
+    let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
+    let mut path_of =
+        |file: FileId| paths.entry(file).or_insert_with(|| (input.subject_path)(file)).clone();
+    let bodies = (0..pp.defs().len())
+        .map(|i| {
+            let def = DefIx::from_index(i);
+            let d = pp.def(def);
+            let n = d.def.body().len();
+            let Some(last) = n.checked_sub(1) else { return Body::Nowhere };
+            let whole = u32::try_from(last).ok().and_then(|last| pp.body_tokens(sm, def, 0, last));
+            body(whole, sm, d, &mut path_of)
+        })
+        .collect();
+    Some(bodies)
+}
+
+/// The [`Body`] of `d`, a definition with a token, from Kiln's answer
+/// `whole` to `body_tokens` for its whole list. Without bytes (`None`) it
+/// comes from its `DefSource` and the file of its `#`
+/// (`Definition::hash`). `path_of` gives a file's subject path.
+fn body(
+    whole: Option<Written>,
+    sm: &SourceManager,
+    d: &Definition,
+    path_of: &mut impl FnMut(FileId) -> Vec<u8>,
+) -> Body {
+    if let Some(w) = whole {
+        return Body::Bytes { path: path_of(w.file), lo: w.lo, hi: w.hi };
+    }
+    match d.source {
+        DefSource::Builtin | DefSource::Predefined | DefSource::CommandLine => Body::Nowhere,
+        DefSource::File | DefSource::ForcedInclude | DefSource::Restored => {
+            Body::Unknown(sm.offset_of(d.hash).map(|(f, _)| path_of(f)).filter(|p| !p.is_empty()))
+        }
+    }
+}
+
+/// For each head obligation, the definitions whose expansions must answer
+/// it: every one whose replacement list holds the obligation's `hi` in its
+/// file. A header read twice gives two definitions of the same bytes, and
+/// both count: every candidate is expected, none is chosen. A definition
+/// counted more only asks more expansions to answer. `None` (nothing can
+/// be said complete) when `bodies` is, or when a definition Kiln gives no
+/// bytes for may be in the obligation's file ([`Body::Unknown`]).
+fn expected_defs(bodies: Option<&[Body]>, heads: &[HeadObligation]) -> Vec<Option<Vec<DefIx>>> {
+    let Some(bodies) = bodies else { return vec![None; heads.len()] };
+    heads
+        .iter()
+        .map(|head| {
+            let mut defs = Vec::new();
+            for (i, body) in bodies.iter().enumerate() {
+                match body {
+                    Body::Bytes { path, lo, hi } => {
+                        if *path == head.file && *lo < head.hi && head.hi <= *hi {
+                            defs.push(DefIx::from_index(i));
+                        }
+                    }
+                    Body::Nowhere => {}
+                    Body::Unknown(path) => {
+                        if path.as_ref().is_none_or(|p| *p == head.file) {
+                            return None;
+                        }
+                    }
+                }
+            }
+            Some(defs)
+        })
+        .collect()
+}
+
 /// For each head obligation, every expansion that must answer it: the
-/// expansions (`PpRecord::expansions_of`) of every definition of the
-/// unit's record whose replacement list (Kiln's `PpRecord::body_tokens`)
-/// holds the obligation's `hi` in its file. A header read twice gives two
-/// definitions of the same bytes, and both count: every candidate is
-/// expected, none is chosen. A definition counted more only asks more
-/// expansions to answer. `None` when the unit has no record: nothing can
-/// be said complete.
+/// expansions (`PpRecord::expansions_of`) of its [`expected_defs`]. `None`
+/// when nothing can be said complete.
 fn expected_expansions(
     unit: &Unit<'_>,
     input: &Input<'_>,
     heads: &[HeadObligation],
 ) -> Vec<Option<Vec<ExpIx>>> {
-    let Some(pp) = unit.pp_record() else { return vec![None; heads.len()] };
-    let sm = unit.sm();
-    let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
-    let mut defs: Vec<Vec<DefIx>> = vec![Vec::new(); heads.len()];
-    for i in 0..pp.defs().len() {
-        let def = DefIx::from_index(i);
-        let n = pp.def(def).def.body().len();
-        let Some(last) = n.checked_sub(1).and_then(|l| u32::try_from(l).ok()) else { continue };
-        let Some(whole) = pp.body_tokens(sm, def, 0, last) else { continue };
-        let path = paths.entry(whole.file).or_insert_with(|| (input.subject_path)(whole.file));
-        for (h, head) in heads.iter().enumerate() {
-            if head.file == *path && whole.lo < head.hi && head.hi <= whole.hi {
-                defs[h].push(def);
-            }
-        }
-    }
-    defs.into_iter()
+    let bodies = def_bodies(unit, input);
+    expected_from(unit, &expected_defs(bodies.as_deref(), heads))
+}
+
+/// The expansions of each entry's definitions, sorted, without duplicates.
+fn expected_from(unit: &Unit<'_>, defs: &[Option<Vec<DefIx>>]) -> Vec<Option<Vec<ExpIx>>> {
+    defs.iter()
         .map(|ds| {
-            let mut exps: Vec<ExpIx> = ds.iter().flat_map(|&d| pp.expansions_of(d)).collect();
+            let pp = unit.pp_record()?;
+            let mut exps: Vec<ExpIx> =
+                ds.as_ref()?.iter().flat_map(|&d| pp.expansions_of(d)).collect();
             exps.sort_unstable();
             exps.dedup();
             Some(exps)
@@ -818,6 +889,32 @@ struct Check<'a, 'u> {
     walk: Option<Collisions>,
 }
 
+impl<'a, 'u> Check<'a, 'u> {
+    /// A check of `unit` with the keys computed under `walk`.
+    fn new(unit: &'a Unit<'u>, input: &'a Input<'a>, walk: &WalkInputs<'a>) -> Self {
+        let WalkInputs { rules, read_only, existing, existing_local, existing_openings } = *walk;
+        Check {
+            unit,
+            input,
+            keys: Keys::with_rules(
+                input,
+                rules,
+                read_only,
+                existing,
+                existing_local,
+                existing_openings,
+            ),
+            rules,
+            read_only,
+            existing,
+            existing_local,
+            existing_openings,
+            origins: HashMap::new(),
+            walk: None,
+        }
+    }
+}
+
 impl Check<'_, '_> {
     fn one(&mut self, placed: &[Placed], ob: &Obligation) -> Spelling {
         if ob.lo >= ob.hi || ob.file.is_empty() {
@@ -1041,7 +1138,9 @@ impl Check<'_, '_> {
         ties.dedup();
         // Fail-closed guards on Kiln's record: `untied`, a name in a
         // replacement list whose `origin` leads to no expansion of it; `None`,
-        // no record; a tie outside `want`, an expansion whose definition's
+        // no record, a record that does not cover the unit, or a definition
+        // Kiln gives no bytes for that may be in the obligation's file
+        // (`Body::Unknown`); a tie outside `want`, an expansion whose definition's
         // body does not hold `hi` (`body_tokens` of `exp(e).def`). Each
         // leaves the members incomplete, never held.
         let complete = !untied
@@ -1522,5 +1621,159 @@ mod tests {
             }
         })
         .expect("parses");
+    }
+
+    /// What a head obligation's definitions give when Kiln gives no bytes
+    /// for some (`spec/landed/verify/WP-385.md` §4 rule 4, the follow-up).
+    #[derive(Clone, Copy)]
+    enum Strip {
+        /// Kiln's bodies as they are.
+        Nothing,
+        /// Each definition of the file with this subject path made as Kiln
+        /// would record it with no bytes ([`body`] of a `None` answer, the
+        /// arm `def_bodies` takes, from its own record).
+        File(&'static [u8]),
+        /// Each definition of `defs.h` made one whose file Kiln does not
+        /// place.
+        Unplaced,
+        /// A record that does not cover the unit (no bodies), which lost
+        /// the expansions of `defs.h`'s definition.
+        Record,
+    }
+
+    /// The head obligation at the end of `FEATURE_##E` in `defs.h` (member
+    /// `FEATURE_AVX`), checked in one parse of `main.cpp`, which includes
+    /// it and expands its definition twice, once in the argument of its
+    /// own macro reached through a command-line one (`-D WRAP=HERE`). The
+    /// bodies are Kiln's, with `strip` applied first, and every carrier
+    /// tied to an expansion of a stripped definition dropped: with no
+    /// bytes for a body, no answer of its expansions reaches the check.
+    /// Without the rule those expansions would then be expected by no one
+    /// and the head complete, so not seen (neutral over the run).
+    fn head_with(strip: Strip) -> Vec<Spelling> {
+        let files = [
+            (
+                "main.cpp",
+                "namespace mason { namespace X86 { enum G { FEATURE_AVX }; } }\n\
+                 #define HERE(x) x\n\
+                 #include \"defs.h\"\n\
+                 int a = F(AVX);\n\
+                 int b = WRAP(F(AVX));\n",
+            ),
+            ("defs.h", "#define F(E) ::mason::X86::FEATURE_##E\n"),
+        ];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let extra = slip_kiln::snippet::Extra { defines: &["WRAP=HERE"], ..Default::default() };
+        slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let unit = p.unit();
+            let paths: Vec<Vec<u8>> =
+                p.sm.file_ids()
+                    .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
+                    .collect();
+            let path_of = |f: FileId| paths.get(f.index()).cloned().unwrap_or_default();
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path_of,
+                inclusions: Some(p.inclusions()),
+            };
+            let avx = p
+                .ast
+                .decls
+                .ids()
+                .find(|&d| crate::display_name(p.ast, d) == "mason::X86::FEATURE_AVX")
+                .expect("the enumerator");
+            let key = Keys::new(&input).key_id(avx).expect("a key");
+            let text = files[1].1;
+            let hi = (text.find("FEATURE_##E").expect("the carrier") + "FEATURE_##E".len()) as u32;
+            let head = HeadObligation {
+                file: b"defs.h".to_vec(),
+                hi,
+                members: vec![(b"FEATURE_AVX".to_vec(), key)],
+            };
+            let pp = unit.pp_record().expect("a record");
+            let mut bodies = def_bodies(unit, &input).expect("a record that covers the unit");
+            // Every kind the rule tells apart is in this record: bytes in
+            // each file, and a command-line definition with a token.
+            let in_file = |b: &Body, f: &[u8]| matches!(b, Body::Bytes { path, .. } if path == f);
+            assert!(bodies.iter().any(|b| in_file(b, b"defs.h")));
+            assert!(bodies.iter().any(|b| in_file(b, b"main.cpp")));
+            let wrap = (0..bodies.len())
+                .map(DefIx::from_index)
+                .find(|&d| pp.def(d).source == DefSource::CommandLine)
+                .expect("the -D definition");
+            assert_eq!(bodies[wrap.index()], Body::Nowhere, "-D: written in no source file");
+            let file = match strip {
+                Strip::Nothing => &b""[..],
+                Strip::File(file) => file,
+                Strip::Unplaced | Strip::Record => b"defs.h",
+            };
+            // The definitions Kiln gives no bytes for: no carrier from
+            // their bodies, and none tied to their expansions, reaches the
+            // check, so nothing answers those expansions.
+            let gone: Vec<DefIx> = (0..bodies.len())
+                .filter(|&i| in_file(&bodies[i], file))
+                .map(DefIx::from_index)
+                .collect();
+            for &d in &gone {
+                bodies[d.index()] = match strip {
+                    Strip::Unplaced => Body::Unknown(None),
+                    // The arm `def_bodies` takes when Kiln answers `None`.
+                    _ => body(None, p.sm, pp.def(d), &mut { path_of }),
+                };
+            }
+            if let Strip::File(file) = strip {
+                assert!(!gone.is_empty());
+                for &d in &gone {
+                    assert_eq!(bodies[d.index()], Body::Unknown(Some(file.to_vec())), "its `#`");
+                }
+            }
+            let bodies = match strip {
+                Strip::Record => None,
+                _ => Some(bodies.as_slice()),
+            };
+            let heads = [head];
+            let expected = expected_from(unit, &expected_defs(bodies, &heads));
+            let (rules, read_only) = (&RuleTable::empty(), ReadOnly::EVERY_FILE);
+            let (existing, existing_local, existing_openings) = (&[], &[], &[]);
+            let walk = WalkInputs { rules, read_only, existing, existing_local, existing_openings };
+            let mut check = Check::new(unit, &input, &walk);
+            let mut carried = carried_names(unit, &input);
+            for c in &mut carried {
+                c.carriers.retain(|k| match k.tie {
+                    Tie::Exp(e) => !gone.contains(&pp.exp(e).def),
+                    Tie::NotABody | Tie::Unknown => true,
+                });
+            }
+            check.head(&carried, &heads[0], expected[0].as_deref())
+        })
+        .expect("the snippet parses")
+    }
+
+    /// WP-385 follow-up (`spec/landed/verify/WP-385.md` §4 rule 4): a
+    /// definition with a token that Kiln gives no bytes for
+    /// (`body_tokens` is `None`) may hold the head's `hi`, so a head in
+    /// its file, or in any file when Kiln places it in none, is
+    /// incomplete, never held: its expansions would otherwise drop out of
+    /// the expected set and the head be complete with them unanswered,
+    /// so not seen. One in another file and a command-line definition
+    /// leave the head as it is.
+    #[test]
+    fn wp385_a_definition_with_no_bytes_makes_its_files_head_incomplete() {
+        assert_eq!(head_with(Strip::Nothing), vec![Spelling::Holds], "Kiln's bodies");
+        assert_eq!(
+            head_with(Strip::File(b"defs.h")),
+            vec![Spelling::Incomplete],
+            "the head's file"
+        );
+        assert_eq!(head_with(Strip::Unplaced), vec![Spelling::Incomplete], "no file");
+        assert_eq!(head_with(Strip::Record), vec![Spelling::Incomplete], "no whole record");
+        assert_eq!(head_with(Strip::File(b"main.cpp")), vec![Spelling::Holds], "another file");
     }
 }

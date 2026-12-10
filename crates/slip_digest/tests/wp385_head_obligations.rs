@@ -33,9 +33,19 @@ fn run(files: &[(&str, &str)], heads: &[Head<'_>]) -> Vec<Vec<Spelling>> {
 /// [`run`], with Kiln's written-name tables recorded only when `tables`. A
 /// head whose file is `""` takes its `hi` in the first file.
 fn run_on(tables: bool, files: &[(&str, &str)], heads: &[Head<'_>]) -> Vec<Vec<Spelling>> {
+    run_with(tables, &[], files, heads)
+}
+
+/// [`run_on`], with the command-line macros `defines` (`-D`).
+fn run_with(
+    tables: bool,
+    defines: &[&str],
+    files: &[(&str, &str)],
+    heads: &[Head<'_>],
+) -> Vec<Vec<Spelling>> {
     let snippet =
         slip_kiln::snippet::Snippet { files, main: files[0].0, include: &[""], std: "c++20" };
-    let extra = slip_kiln::snippet::Extra::default();
+    let extra = slip_kiln::snippet::Extra { defines, ..Default::default() };
     let check = |p: &slip_kiln::snippet::Parsed<'_>| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
         let paths: Vec<Vec<u8>> =
@@ -478,4 +488,23 @@ fn wp385_a_parse_that_cannot_check_leaves_members_incomplete() {
     assert_eq!(run_on(false, &files, &[at]), vec![vec![Spelling::Incomplete]]);
     let no_file = ("", "FEATURE_##E", &[AVX][..]);
     assert_eq!(run(&files, &[no_file]), vec![vec![Spelling::Incomplete]]);
+}
+
+/// Follow-up (`spec/landed/verify/WP-385.md` §4 rule 4): Kiln gives no
+/// bytes (`body_tokens` is `None`) for a command-line definition or a
+/// builtin, which every unit has. Kiln records them as written in no
+/// source file (`DefSource::CommandLine`, `Builtin`), so they hold no
+/// `hi` and the head is checked as before: here one expansion is in the
+/// argument of a macro a `-D` one names (`-D WRAP=ID`), and the other has
+/// a `-D` macro and a builtin beside it.
+#[test]
+fn wp385_command_line_definitions_leave_a_head_checked() {
+    let src = "namespace mason { namespace X86 { enum F { FEATURE_AVX }; } }\n\
+               #define F(E) ::mason::X86::FEATURE_##E\n\
+               #define ID(x) x\n\
+               int a = WRAP(F(AVX));\nint b = F(AVX) + CFG + __LINE__;\n";
+    let files = [("main.cpp", src)];
+    let at = ("main.cpp", "FEATURE_##E", &[AVX][..]);
+    let got = run_with(true, &["WRAP=ID", "CFG=1"], &files, &[at]);
+    assert_eq!(got, vec![vec![Spelling::Holds]]);
 }
