@@ -100,7 +100,9 @@ fn delegation(w: &mut Walk<'_>, s: &mut Stream, edge: SubstDelegation) {
         SubstKind::PartialMatch
         | SubstKind::Satisfaction
         | SubstKind::Alias
-        | SubstKind::BaseClause => {}
+        | SubstKind::BaseClause
+        | SubstKind::VarInit
+        | SubstKind::ConstexprBody => {}
     }
     let target = refs.subst_delegation_key(edge);
     s.opt(target.is_some());

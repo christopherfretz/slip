@@ -116,7 +116,12 @@ fn refusals() -> Vec<(&'static str, Vec<FileRef>, Spellings)> {
     let o = overlay();
     let a = inputs(&[0]);
     let ab = inputs(&[0, 1]);
-    let sp = |seen, held: Vec<Span>, failed: Vec<Failed>| Spellings { seen, held, failed };
+    let sp = |seen, held: Vec<Span>, failed: Vec<Failed>| Spellings {
+        seen,
+        held,
+        failed,
+        incomplete: vec![],
+    };
     let span = |first, count| Span { first, count };
     let fl = |index| Failed { index, found: Some(key(1)), name: String::new() };
     vec![
@@ -173,17 +178,23 @@ fn s10_4_refusal_reasons() {
         seen: 2,
         held: vec![],
         failed: vec![Failed { index: 7, found: None, name: String::new() }],
+        incomplete: vec![],
     };
     assert_eq!(
         fold().add(0, &a, &s).unwrap_err(),
         "spellings: obligation 7 is not one of the overlay's 3"
     );
-    let s = Spellings { seen: 2, held: vec![Span { first: 2, count: 1 }], failed: vec![] };
+    let s = Spellings {
+        seen: 2,
+        held: vec![Span { first: 2, count: 1 }],
+        failed: vec![],
+        incomplete: vec![],
+    };
     assert_eq!(
         fold().add(0, &a, &s).unwrap_err(),
         "spellings: obligation 2 is of /s/b.h, which the shard did not read"
     );
-    let s = Spellings { seen: 1, held: vec![], failed: vec![] };
+    let s = Spellings { seen: 1, held: vec![], failed: vec![], incomplete: vec![] };
     assert_eq!(
         fold().add(0, &a, &s).unwrap_err(),
         "spellings: seen is 1, but the files the shard read have 2 obligations"
@@ -217,7 +228,12 @@ fn s10_6_empty_overlay() {
     let mut f = Fold::new(&o);
     assert!(f.is_empty());
     assert_eq!(f.len(), 0);
-    f.add(0, &inputs(&[0, 1, 2]), &Spellings { seen: 0, held: vec![], failed: vec![] }).unwrap();
+    f.add(
+        0,
+        &inputs(&[0, 1, 2]),
+        &Spellings { seen: 0, held: vec![], failed: vec![], incomplete: vec![] },
+    )
+    .unwrap();
     assert!(f.finish().is_empty());
     assert_eq!(fold().len(), 3);
 }
@@ -232,9 +248,19 @@ fn s10_6_total_over_an_invalid_overlay() {
     let mut f = Fold::new(&o);
     let i = inputs(&[0, 1]);
     // Only file 0's two obligations are seen now.
-    let s = Spellings { seen: 2, held: vec![Span { first: 0, count: 2 }], failed: vec![] };
+    let s = Spellings {
+        seen: 2,
+        held: vec![Span { first: 0, count: 2 }],
+        failed: vec![],
+        incomplete: vec![],
+    };
     f.add(0, &i, &s).unwrap();
-    let bad = Spellings { seen: 2, held: vec![Span { first: 2, count: 1 }], failed: vec![] };
+    let bad = Spellings {
+        seen: 2,
+        held: vec![Span { first: 2, count: 1 }],
+        failed: vec![],
+        incomplete: vec![],
+    };
     assert!(f.add(1, &i, &bad).is_err());
     assert_eq!(
         f.finish(),
@@ -288,8 +314,12 @@ fn s10_4_fold_refusal_through_report_add() {
     let mut s = run.ok(0xa0, v.clone(), &[0], &[common::used(0, 0, 1)]);
     let i = s.inputs.clone().unwrap();
     // Obligation 2 is of /s/b.h, which this shard did not read.
-    s.spellings =
-        Some(Spellings { seen: 2, held: vec![Span { first: 2, count: 1 }], failed: vec![] });
+    s.spellings = Some(Spellings {
+        seen: 2,
+        held: vec![Span { first: 2, count: 1 }],
+        failed: vec![],
+        incomplete: vec![],
+    });
     s.validate().unwrap();
     r.add(&s.observer, b"/m/a0.cc", Some(&s), common::MAP_OK);
     assert_eq!(r.states()[6], 1, "failed");
@@ -339,8 +369,12 @@ fn s10_3_which_shards_are_folded() {
     // read.
     let mut s = run.unverifiable(0xa3, "post-image: why");
     s.inputs = Some(i.clone());
-    s.spellings =
-        Some(Spellings { seen: 2, held: vec![Span { first: 2, count: 1 }], failed: vec![] });
+    s.spellings = Some(Spellings {
+        seen: 2,
+        held: vec![Span { first: 2, count: 1 }],
+        failed: vec![],
+        incomplete: vec![],
+    });
     s.validate().unwrap();
     r.add(&s.observer, b"/m/a3.cc", Some(&s), common::MAP_OK);
     assert_eq!(r.states()[at(State::Unverifiable)], 1);

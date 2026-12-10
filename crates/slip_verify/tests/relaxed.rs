@@ -1743,6 +1743,7 @@ fn wp189_unwitnessed_site_produces_residue_and_requires_allow_residue() {
             spans: Vec::new(),
         }],
         spellings: Vec::new(),
+        heads: Vec::new(),
     };
     let overlay_id = content_id(&overlay.to_bytes()).expect("overlay id");
     h.image.clear();
@@ -2018,6 +2019,7 @@ fn wp188_fold_strings_report_and_strict_strings() {
             spans: Vec::new(),
         }],
         spellings: Vec::new(),
+        heads: Vec::new(),
     };
     let v1_id = content_id(&v1_overlay.to_bytes()).unwrap();
     let mut v2_overlay = v1_overlay.clone();

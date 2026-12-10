@@ -23,7 +23,9 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use slip_digest::map::{counters as walk_counters, with_input};
-use slip_digest::spelling::{Spelling, check_pre_string_claims, check_spellings};
+use slip_digest::spelling::{
+    Spelling, WalkInputs, check_pre_string_claims, check_spellings_and_heads,
+};
 use slip_digest::{
     Detail, MarkableEdit, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, Relax, RelaxScope,
     RelaxSide, RelaxTables, digest, digest_kept, digest_relaxed, markable_edits_from_overlay,
@@ -696,9 +698,11 @@ fn overlay_walk<'o>(
         base.lookups = true;
         let mut options = job_parse_options_for(&params.declared, base, sites_on);
         // As in `post_walk`: the record under any rule (WP-180). And under
-        // any spelled obligation: a name range in a replacement list (tier
-        // 2) is Kiln's `PpRecord::written_range` (§10.2; WP-369).
-        options.pp_record |= !rules.is_empty() || !l.overlay().spellings.is_empty();
+        // any obligation: a name range in a replacement list (tier 2) is
+        // Kiln's `PpRecord::written_range` (§10.2; WP-369), and a head
+        // obligation reads the record's body tokens and expansions (WP-385).
+        let obligated = l.overlay().obligation_count() != 0;
+        options.pp_record |= !rules.is_empty() || obligated;
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
             Side::Post,
@@ -736,19 +740,22 @@ fn overlay_walk<'o>(
                         ),
                         None => digest_kept(input, &options, kept),
                     };
-                    let checked = (!l.overlay().spellings.is_empty()).then(|| {
-                        let (obligations, indices) = l.obligations(unit.inputs())?;
-                        let ro = ReadOnly::files(&read_only);
-                        let res = check_spellings(
-                            unit,
-                            input,
+                    let checked = obligated.then(|| {
+                        let (obligations, mut indices) = l.obligations(unit.inputs())?;
+                        let (heads, head_indices) = l.heads(unit.inputs())?;
+                        let walk = WalkInputs {
                             rules,
-                            ro,
+                            read_only: ReadOnly::files(&read_only),
                             existing,
                             existing_local,
                             existing_openings,
-                            &obligations,
-                        );
+                        };
+                        let (mut res, by_head) =
+                            check_spellings_and_heads(unit, input, &walk, &obligations, &heads);
+                        // The members after the spellings, head by head:
+                        // the numbering of `Overlay::obligation`.
+                        res.extend(by_head.into_iter().flatten());
+                        indices.extend(head_indices);
                         Ok((res, indices))
                     });
                     (output, checked)
@@ -782,7 +789,7 @@ fn overlay_walk<'o>(
         let spellings = checked
             .map(|c| {
                 let (results, indices) = c?;
-                spellings_section(&results, &indices)
+                spellings_section(&results, &indices, loaded.overlay().spellings.len() as u64)
             })
             .transpose()?;
         let through = Through { loaded, read, spellings };
@@ -863,23 +870,29 @@ fn overlay_again<R: Send>(
     Ok((shard, value.filter(|_| ok)))
 }
 
-/// Section 26 (§10.4) from `check_spellings`'s answers, parallel to
-/// `indices` (each obligation's index in the overlay's `spellings`,
-/// ascending), and its counters `verify.spelling.*`.
+/// Section 26 (§10.4) from `check_spellings_and_heads`'s answers, parallel
+/// to `indices` (each obligation's number, `Overlay::obligation`,
+/// ascending; the head members' from `heads_at`, the overlay's number of
+/// `spellings`), with the head members left incomplete (section 50,
+/// `spec/landed/verify/WP-385.md` §5), and its counters
+/// `verify.spelling.*`.
 ///
 /// # Errors
 ///
-/// The answers are not one per obligation, or the indices not ascending: a
-/// defect, never a section that says less.
+/// The answers are not one per obligation, the indices not ascending, or a
+/// spelling (not a head member) incomplete: a defect, never a section that
+/// says less.
 fn spellings_section(
     results: &[Spelling],
     indices: &[u64],
+    heads_at: u64,
 ) -> Result<(Spellings, Vec<Counter>), String> {
     if results.len() != indices.len() || !indices.windows(2).all(|w| w[0] < w[1]) {
         return Err("the spelling checks are not one per obligation, in order".to_owned());
     }
     let mut held: Vec<Span> = Vec::new();
     let mut failed: Vec<Failed> = Vec::new();
+    let mut incomplete: Vec<u64> = Vec::new();
     for (result, &index) in results.iter().zip(indices) {
         match result {
             Spelling::Holds => match held.last_mut() {
@@ -887,6 +900,10 @@ fn spellings_section(
                 _ => held.push(Span { first: index, count: 1 }),
             },
             Spelling::NotSeen => {}
+            Spelling::Incomplete if index >= heads_at => incomplete.push(index),
+            Spelling::Incomplete => {
+                return Err(format!("the spelling check of obligation {index} is incomplete"));
+            }
             Spelling::Fails { found, found_name } => {
                 failed.push(Failed { index, found: *found, name: found_name.clone() });
             }
@@ -904,7 +921,7 @@ fn spellings_section(
     .iter()
     .map(|&(name, value)| Counter { name: name.to_owned(), value })
     .collect();
-    Ok((Spellings { seen, held, failed }, counters))
+    Ok((Spellings { seen, held, failed, incomplete }, counters))
 }
 
 /// Step 4 (§5.2): the pre-image parsed with detail for the groups of `G`,
