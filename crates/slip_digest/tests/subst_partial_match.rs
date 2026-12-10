@@ -116,6 +116,9 @@ struct Table {
     nttp_types: usize,
     /// Kiln WP-4986's base-clause keys.
     base_clauses: usize,
+    /// Kiln WP-4996's initializer and constant-evaluated body keys.
+    var_inits: usize,
+    constexpr_bodies: usize,
     /// WP-4670 PR4's discarded deductions, counted separately from matches.
     deductions: Vec<SubstOutcome>,
     /// Each substitution unit's traced stream, by section.
@@ -169,6 +172,8 @@ fn kind_index(kind: SubstKind) -> usize {
         SubstKind::Deduction => 5,
         SubstKind::NttpType => 6,
         SubstKind::BaseClause => 7,
+        SubstKind::VarInit => 8,
+        SubstKind::ConstexprBody => 9,
     }
 }
 
@@ -218,6 +223,10 @@ fn inspect_std(
                 t.nttp_types += 1;
             } else if k.kind == SubstKind::BaseClause {
                 t.base_clauses += 1;
+            } else if k.kind == SubstKind::VarInit {
+                t.var_inits += 1;
+            } else if k.kind == SubstKind::ConstexprBody {
+                t.constexpr_bodies += 1;
             } else {
                 t.keys[kind_index(k.kind)] += 1;
             }
@@ -323,6 +332,11 @@ fn assert_keys(out: &Output, table: &Table) {
     assert_eq!(counter(out, "digest.substitution.keys.deduction"), table.deductions.len() as u64);
     assert_eq!(counter(out, "digest.substitution.keys.nttp_type"), table.nttp_types as u64);
     assert_eq!(counter(out, "digest.substitution.keys.base_clause"), table.base_clauses as u64);
+    assert_eq!(counter(out, "digest.substitution.keys.var_init"), table.var_inits as u64);
+    assert_eq!(
+        counter(out, "digest.substitution.keys.constexpr_body"),
+        table.constexpr_bodies as u64
+    );
 }
 
 fn source(body: &str, ns: &str, member: &str) -> String {

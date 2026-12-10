@@ -520,6 +520,10 @@ impl<'n, 'w> Names<'n, 'w> {
                         format!("bindings in a non-type parameter type of {d}{args}")
                     }
                     SubstKind::BaseClause => format!("bindings in the base-clause of {d}{args}"),
+                    SubstKind::VarInit => format!("bindings in the initializer of {d}{args}"),
+                    SubstKind::ConstexprBody => {
+                        format!("bindings in the constant-evaluated body of {d}{args}")
+                    }
                 }
             }
             _ => format!("<substitution {}>", part.what.as_deref().unwrap_or("")),
