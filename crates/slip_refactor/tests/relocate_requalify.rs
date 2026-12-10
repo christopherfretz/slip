@@ -7063,7 +7063,9 @@ fn wp379_rebuilt_name_through_a_pair_unpairs_it() {
 
 /// WP-379's rule is for `rebuilt` refusals only: the same definition written in
 /// an owned macro's body is the macro path's (`macro_body`, tier 2), and the pair
-/// is written.
+/// is written. Since WP-373 the refusal is the body site's own: the
+/// definition's declarator name `Intrinsic::getForBuiltin` in `defs.h`, cause
+/// `declarative`, where the class X invocation was refused before.
 #[test]
 fn wp379_macro_body_name_through_a_pair_keeps_it() {
     let defs =
@@ -7072,8 +7074,19 @@ fn wp379_macro_body_name_through_a_pair_keeps_it() {
         namespace legacy { int owned_fn() { return 1; } }\nDEFINE_GET_FOR_BUILTIN\n\
         int user() { return owned_fn() + int(Intrinsic::getForBuiltin(\"t\")); }\n";
     let s = wp379_case("wp379-macro", "defs.h", &defs, a);
-    let c = s.claim("a.cpp", "DEFINE_GET_FOR_BUILTIN");
-    assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::MacroBody), "{c:?}\n{}", dump(&s));
+    let c = s.claim("defs.h", "Intrinsic::getForBuiltin");
+    assert_eq!(
+        (c.stance, c.reason, c.tiers),
+        (Stance::Refuse, Reason::MacroBody, 4),
+        "{c:?}\n{}",
+        dump(&s)
+    );
+    assert!(c.notes.iter().any(|n| n == "cause declarative"), "{c:?}");
+    assert!(
+        !s.claims().iter().any(|c| c.file == "a.cpp" && c.text == "DEFINE_GET_FOR_BUILTIN"),
+        "{}",
+        dump(&s)
+    );
     let counters = s.claim_counters();
     assert_eq!(counters.get("m4.rq.udir.pair"), Some(&1), "{counters:?}");
     assert_eq!(counters.get("m4.rq.udir.unpaired"), Some(&0), "{counters:?}");
