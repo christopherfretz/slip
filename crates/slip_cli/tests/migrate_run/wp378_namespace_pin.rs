@@ -11,9 +11,25 @@ use super::*;
 /// Runs `slip migrate run` (`legacy` to `acme`) over `own.h` and `a.cpp`; returns
 /// the summary and the store's pins explanation of each round, in order.
 fn wp378_run(tag: &str, own: &str, a: &str, policy: &str) -> (Value, Vec<String>) {
+    wp378_run_dep(tag, own, a, None, policy)
+}
+
+/// [`wp378_run`] with `dep`, when given, written to `dep/grt.h` beside the owned
+/// tree (read-only: `a.cpp` includes it as `../dep/grt.h`).
+fn wp378_run_dep(
+    tag: &str,
+    own: &str,
+    a: &str,
+    dep: Option<&str>,
+    policy: &str,
+) -> (Value, Vec<String>) {
     let root = test_root(tag);
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
+    if let Some(dep) = dep {
+        fs::create_dir(root.join("dep")).unwrap();
+        fs::write(root.join("dep/grt.h"), dep).unwrap();
+    }
     fs::write(src.join("own.h"), own).unwrap();
     fs::write(src.join("a.cpp"), a).unwrap();
     let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
@@ -62,6 +78,9 @@ fn wp378_none_causes(summary: &Value, n: usize) -> (Option<u64>, Option<u64>) {
     (get_u64(rq, "m4.rq.pin_none.no_unit_holder"), get_u64(rq, "m4.rq.pin_none.units_stay"))
 }
 
+/// The read-only header that defines `GRT` (`dep/grt.h`).
+const WP378_GRT: &str = "#pragma once\n#define GRT GR\n";
+
 /// The macro-body site at `INST(GR)` pins the two moving units its names find
 /// (`legacy::GR`, `legacy::R`), not their holder `legacy`; round 2 folds and
 /// the run completes.
@@ -87,13 +106,17 @@ fn wp378_instantiation_in_a_macro_pins_units_and_the_run_completes() {
 /// When every unit the names find stays, only the namespace holder would be
 /// left: the site is refused `macro_body` with no pin and its cause counted in
 /// the round record (`m4.rq.pin_none.no_unit_holder`), never a namespace key.
+/// `GRT` is a read-only header's macro, so its body name is class X (an owned
+/// macro's body is tier-2 text since WP-373, written rooted).
 #[test]
 fn wp378_namespace_holder_alone_is_counted_pin_none() {
     let own = "#pragma once\nnamespace legacy {\ntemplate<class T> struct R { static int h; };\n\
-        template<class T> int R<T>::h = 0;\nstruct G {};\nusing GR = G;\n}\n#define GRT GR\n";
-    let a = "#include \"own.h\"\nnamespace legacy { template int R<GRT>::h; }\n\
+        template<class T> int R<T>::h = 0;\nstruct G {};\nusing GR = G;\n}\n";
+    let a = "#include \"own.h\"\n#include \"../dep/grt.h\"\n\
+        namespace legacy { template int R<GRT>::h; }\n\
         int user() { return legacy::R<legacy::G>::h; }\n";
-    let (summary, pins) = wp378_run("wp378-holder", own, a, "stay legacy::GR\n");
+    let (summary, pins) =
+        wp378_run_dep("wp378-holder", own, a, Some(WP378_GRT), "stay legacy::GR\n");
     assert_eq!(get_str(&summary, "stop_reason"), Some("pin_none"), "{summary:?}");
     assert_eq!(wp378_none_causes(&summary, 1), (Some(1), None), "{summary:?}");
     let pins = &pins[0];
@@ -185,15 +208,18 @@ fn wp378_registry_pin_none_is_units_stay_never_no_unit_holder() {
 /// §11.9 order (RQ-11): when the holder, a moving nested namespace, is set
 /// aside and the unit the name finds stays, step (3) still runs: a moving
 /// `legacy::GR` declaring the written name is pinned, and the site is no
-/// `pin none`.
+/// `pin none`. `GRT` is read-only, as in
+/// [`wp378_namespace_holder_alone_is_counted_pin_none`].
 #[test]
 fn wp378_by_name_pins_after_the_namespace_holder_is_set_aside() {
     let own = "#pragma once\nnamespace legacy { using GR = long; namespace in {\n\
         template<class T> struct R { static int h; };\n\
-        template<class T> int R<T>::h = 0;\nstruct G {};\nusing GR = G;\n} }\n#define GRT GR\n";
-    let a = "#include \"own.h\"\nnamespace legacy { namespace in { template int R<GRT>::h; } }\n\
+        template<class T> int R<T>::h = 0;\nstruct G {};\nusing GR = G;\n} }\n";
+    let a = "#include \"own.h\"\n#include \"../dep/grt.h\"\n\
+        namespace legacy { namespace in { template int R<GRT>::h; } }\n\
         int user() { return legacy::in::R<legacy::in::G>::h + legacy::GR(0); }\n";
-    let (summary, pins) = wp378_run("wp378-byname", own, a, "stay legacy::in::GR\n");
+    let (summary, pins) =
+        wp378_run_dep("wp378-byname", own, a, Some(WP378_GRT), "stay legacy::in::GR\n");
     assert_eq!(wp378_none_causes(&summary, 1), (None, None), "{summary:?}");
     assert!(pins[0].contains("\tlegacy::GR\tpins=1\t"), "{}", pins[0]);
 }
