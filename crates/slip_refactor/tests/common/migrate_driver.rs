@@ -1642,6 +1642,7 @@ pub fn engine_image(
         .map_err(|e| format!("request content_id: {e}"))?;
     let mut shards: Vec<(Digest, Vec<u8>, String)> = Vec::with_capacity(observers.len());
     let mut counters: BTreeMap<String, u64> = BTreeMap::new();
+    let mut t2_sites = BTreeSet::new();
     for obs in observers {
         let obs_c = obs.clone();
         let rule_c = rule.clone();
@@ -1680,6 +1681,7 @@ pub fn engine_image(
         for c in &plan.counters {
             *counters.entry(c.name.clone()).or_default() += c.value;
         }
+        t2_sites.extend(slip_refactor::relocate::harness::t2_claim_sites([&plan.edits]));
         shard.consulted = Some(plan.consulted);
         shard.edits = Some(plan.edits);
         shard.pins = plan.pins;
@@ -1696,6 +1698,10 @@ pub fn engine_image(
         &ReduceOptions::new(scratch.to_path_buf()),
     );
     let edit_set = reduced.map_err(|e| format!("reduce: {e}"))?.edits;
+    let t2_contested = slip_refactor::relocate::harness::t2_contested(&edit_set, &t2_sites);
+    if t2_contested > 0 {
+        counters.insert("m4.rq.t2.contested".to_owned(), t2_contested);
+    }
     let mut refusals = Vec::new();
     let mut refusal_subjects = Vec::new();
     for r in &edit_set.refusals {

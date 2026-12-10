@@ -2490,3 +2490,39 @@ fn wp369_a_span_over_an_invocation_using_counter_is_refused() {
         assert_eq!(u.edit_of(("(", 1), (")", 1)), some("(5 + 0)", T0), "no invocation");
     });
 }
+
+/// `Tokens::splice_keeps_tokens` (WP-373 review round 1, F1 and F2): Kiln's
+/// lexer, not a byte rule, says whether text written over a range keeps every
+/// token where it was. A rooted name written after a `:` joins it (`:::` lexes
+/// `::` `:`); after a blank, or unrooted, it does not; after `<` the `<::`
+/// rule keeps `<` alone, unless `::` is followed by `>` (the digraph `<:`);
+/// and text whose last token joins the next one (`1:` before `:`) is refused
+/// at that end too.
+#[test]
+fn wp373_splice_keeps_tokens_is_the_lexers() {
+    let src = "namespace n { int f(); template <class T> struct A {}; }\n\
+               int g(bool c) { return c?0:n::f() + c? 0 :n::f(); }\nn::A<int> a;\n";
+    unit(src, &[], |u| {
+        let tokens = u.p.unit().tokens();
+        let at = |text: &str, n: usize| {
+            let t = u.toks[u.nth(text, n)].span;
+            let (file, lo) = u.sm().offset_of(t.lo).unwrap();
+            let (_, hi) = u.sm().offset_of(t.hi).unwrap();
+            (file, lo, hi)
+        };
+        // `n` of `c?0:n::f()`, then of `c? 0 :n::f()`.
+        let (file, lo, hi) = at("n", 1);
+        assert!(!tokens.splice_keeps_tokens(file, lo, hi, b"::acme"), "`:::acme`");
+        assert!(tokens.splice_keeps_tokens(file, lo, hi, b"acme"));
+        assert!(tokens.splice_keeps_tokens(file, lo, hi, b" ::acme"), "a blank between");
+        let (file, lo, hi) = at("n", 2);
+        assert!(!tokens.splice_keeps_tokens(file, lo, hi, b"::acme"), "`0 :::acme`");
+        let (file, lo, hi) = at("int", 2);
+        assert!(tokens.splice_keeps_tokens(file, lo, hi, b"::acme::B"), "`<::a` is `<` `::`");
+        assert!(!tokens.splice_keeps_tokens(file, lo, hi, b"::>"), "`<::>` is `<:` `:>`");
+        // The other end: `0` of `c?0:` written `1:` makes `1` `::`.
+        let (file, lo, hi) = at("0", 0);
+        assert!(!tokens.splice_keeps_tokens(file, lo, hi, b"1:"), "`1::` at the end");
+        assert!(tokens.splice_keeps_tokens(file, lo, hi, b"1"));
+    });
+}

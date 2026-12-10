@@ -136,26 +136,42 @@ pub(super) enum Stance<P> {
     Replace(P),
 }
 
+/// The two inputs of [`combine`] besides the votes, orthogonal (WP-373
+/// merged with WP-374).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Shape {
+    /// The site is replacement-list text (tier 2, design macro-sites §1.4):
+    /// rule 2 does not apply, so an edit is always the rooted spelling (rule
+    /// 3); a relative spelling is right in one expansion's context and wrong
+    /// in the next (proof `b2`).
+    pub(super) body: bool,
+    /// The site's own account (Kiln's fates, §1.2 (C), (P), (S)) refuses a
+    /// write of its tokens.
+    pub(super) site_guarded: bool,
+}
+
 /// §11.8 rules 1 to 4 over the landings of one site. A `replace` writes
 /// through every claiming landing, so it stands only when no landing is
 /// guarded: every landing written through passes its own checks, whichever
 /// rule raised it. It writes every copy of the site's tokens as well, so it
-/// stands only when the site is not guarded (`site_guarded`: §1.2 (C), (P)
-/// from Kiln's fates). A `keep`, rule 1 and rule 4 write nothing.
-pub(super) fn combine<P: Clone + PartialEq>(votes: &[Vote<P>], site_guarded: bool) -> Combined<P> {
-    match rules(votes) {
+/// stands only when the site is not guarded (`shape.site_guarded`: §1.2
+/// (C), (P) from Kiln's fates, at tier 1 or tier 2). A `keep`, rule 1 and
+/// rule 4 write nothing. `shape.body` (tier 2) only takes rule 2 away.
+pub(super) fn combine<P: Clone + PartialEq>(votes: &[Vote<P>], shape: Shape) -> Combined<P> {
+    match rules(votes, shape.body) {
         Combined::Replace { .. }
             if votes.iter().any(|v| v.guarded && matches!(v.want, Want::Claim(_))) =>
         {
             Combined::Refused { by: By::Through }
         }
-        Combined::Replace { .. } if site_guarded => Combined::Refused { by: By::Site },
+        Combined::Replace { .. } if shape.site_guarded => Combined::Refused { by: By::Site },
         c => c,
     }
 }
 
-/// Rules 1 to 4, before the guards of the landings written through.
-fn rules<P: Clone + PartialEq>(votes: &[Vote<P>]) -> Combined<P> {
+/// Rules 1 to 4, before the guards of the landings written through; rule 2
+/// only when `body` is false.
+fn rules<P: Clone + PartialEq>(votes: &[Vote<P>], body: bool) -> Combined<P> {
     let claims: Vec<&Stance<P>> = votes
         .iter()
         .filter_map(|v| match &v.want {
@@ -182,8 +198,8 @@ fn rules<P: Clone + PartialEq>(votes: &[Vote<P>]) -> Combined<P> {
     if never {
         return Combined::Disagree;
     }
-    // Rule 2: every landing writes the same bytes.
-    if edits.len() == claims.len() && edits.iter().all(|&p| p == first) {
+    // Rule 2: every landing writes the same bytes (tiers 0 and 1).
+    if !body && edits.len() == claims.len() && edits.iter().all(|&p| p == first) {
         return Combined::Replace { pieces: first.clone(), rooted: false };
     }
     // Rule 3: every landing raised to rung 3.
@@ -202,6 +218,11 @@ fn rules<P: Clone + PartialEq>(votes: &[Vote<P>]) -> Combined<P> {
 mod tests {
     use super::*;
 
+    /// A tier-1 site whose fates refuse a write.
+    const SITE: Shape = Shape { body: false, site_guarded: true };
+    /// A tier-2 site whose fates admit a write.
+    const BODY: Shape = Shape { body: true, site_guarded: false };
+
     fn v(want: Want<Stance<u8>>, rooted: Option<u8>) -> Vote<u8> {
         Vote { want, rooted, guarded: false }
     }
@@ -215,7 +236,7 @@ mod tests {
     #[test]
     fn rq_t1_combine_rules() {
         use Stance::{Keep, Refuse, Replace};
-        let c = |w: Vec<Vote<u8>>| combine(&w, false);
+        let c = |w: Vec<Vote<u8>>| combine(&w, Shape::default());
         // Only never-edited landings: no claim.
         assert_eq!(c(vec![v(Want::Never, None), v(Want::Never, None)]), Combined::Nothing);
         // Rule 1.
@@ -261,7 +282,7 @@ mod tests {
     #[test]
     fn rq_t1_combine_guards_every_landing_written() {
         use Stance::{Keep, Replace};
-        let c = |w: Vec<Vote<u8>>| combine(&w, false);
+        let c = |w: Vec<Vote<u8>>| combine(&w, Shape::default());
         // Rule 3 raises a guarded keep: refused through it.
         assert_eq!(
             c(vec![g(Want::Claim(Keep), Some(3)), v(Want::Claim(Replace(2)), Some(3))]),
@@ -299,6 +320,71 @@ mod tests {
         );
     }
 
+    // Tier 2 (design macro-sites §1.4): rule 1, then always rung 3. Two
+    // landings that write the same relative bytes are still raised to rung 3,
+    // and one that cannot be rooted makes them disagree.
+    #[test]
+    fn rq_t2_combine_always_rooted() {
+        use Stance::{Keep, Refuse, Replace};
+        let c = |w: Vec<Vote<u8>>| combine(&w, BODY);
+        assert_eq!(
+            c(vec![v(Want::Claim(Keep), Some(3)), v(Want::Claim(Keep), None)]),
+            Combined::Keep
+        );
+        assert_eq!(
+            c(vec![v(Want::Claim(Replace(2)), Some(3)), v(Want::Claim(Replace(2)), Some(3))]),
+            Combined::Replace { pieces: 3, rooted: true }
+        );
+        assert_eq!(
+            c(vec![v(Want::Claim(Replace(2)), Some(3)), v(Want::Claim(Replace(2)), None)]),
+            Combined::Disagree
+        );
+        assert_eq!(c(vec![v(Want::Claim(Replace(2)), None)]), Combined::Disagree);
+        assert_eq!(
+            c(vec![v(Want::Claim(Keep), Some(3)), v(Want::Claim(Replace(2)), Some(4))]),
+            Combined::Disagree
+        );
+        assert_eq!(
+            c(vec![v(Want::Never, Some(3)), v(Want::Claim(Replace(2)), Some(3))]),
+            Combined::Disagree
+        );
+        assert_eq!(
+            c(vec![v(Want::Claim(Refuse), None), v(Want::Claim(Replace(2)), Some(3))]),
+            Combined::Refused { by: By::Own }
+        );
+        assert_eq!(
+            c(vec![g(Want::Claim(Keep), Some(3)), v(Want::Claim(Replace(2)), Some(3))]),
+            Combined::Refused { by: By::Through }
+        );
+    }
+
+    // WP-373 merged with WP-374: the two inputs are orthogonal. A guarded
+    // body site refuses every `replace` by the site, as a tier-1 site does,
+    // and still never takes rule 2; a landing's own guard is named first.
+    #[test]
+    fn rq_t2_combine_body_site_guard() {
+        use Stance::{Keep, Refuse, Replace};
+        let both = Shape { body: true, site_guarded: true };
+        let s = |w: Vec<Vote<u8>>| combine(&w, both);
+        let site = Combined::Refused { by: By::Site };
+        // Rule 3 writes: refused by the site.
+        assert_eq!(
+            s(vec![v(Want::Claim(Replace(2)), Some(3)), v(Want::Claim(Replace(2)), Some(3))]),
+            site
+        );
+        // No rule 2 at tier 2: unrooted is rule 4 whatever the site says.
+        assert_eq!(s(vec![v(Want::Claim(Replace(2)), None)]), Combined::Disagree);
+        assert_eq!(s(vec![v(Want::Claim(Keep), None)]), Combined::Keep);
+        assert_eq!(
+            s(vec![v(Want::Claim(Refuse), None), v(Want::Claim(Replace(2)), Some(3))]),
+            Combined::Refused { by: By::Own }
+        );
+        assert_eq!(
+            s(vec![g(Want::Claim(Keep), Some(3)), v(Want::Claim(Replace(2)), Some(3))]),
+            Combined::Refused { by: By::Through }
+        );
+    }
+
     // WP-374 (design macro-sites §1.2 (C), (P), §6 A3): a site whose fates
     // refuse refuses every `replace` the landings combine to, by rule 2 or
     // rule 3, and nothing that writes nothing. A landing's own guard is named
@@ -306,7 +392,7 @@ mod tests {
     #[test]
     fn rq_t1_combine_site_guard_refuses_every_write() {
         use Stance::{Keep, Refuse, Replace};
-        let s = |w: Vec<Vote<u8>>| combine(&w, true);
+        let s = |w: Vec<Vote<u8>>| combine(&w, SITE);
         let site = Combined::Refused { by: By::Site };
         // Rule 2 and rule 3 write: refused by the site.
         assert_eq!(s(vec![v(Want::Claim(Replace(2)), None)]), site);
