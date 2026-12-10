@@ -5,7 +5,8 @@
 //! namespace: an explicit instantiation of a variable declares nothing
 //! (`spec/ast.md` §18.3). Round 1 pinned that namespace beside the found units,
 //! and round 2's fold stopped the run (`unit_unknown`: no members fact records a
-//! namespace as a unit).
+//! namespace as a unit). Since Kiln WP-5011 (WP-383) the directive's written
+//! declaration holds those names, so its unit is pinned instead.
 use super::*;
 
 /// Runs `slip migrate run` (`legacy` to `acme`) over `own.h` and `a.cpp`; returns
@@ -84,24 +85,50 @@ fn wp378_instantiation_in_a_macro_pins_units_and_the_run_completes() {
     assert!(pins.contains("\tlegacy::GR\tpins=2\t"), "{pins}");
 }
 
-/// When every unit the names find stays, only the namespace holder would be
-/// left: the site is refused `macro_body` with no pin and its cause counted in
-/// the round record (`m4.rq.pin_none.no_unit_holder`), never a namespace key.
+/// The `site` line of round `n`'s pin explanation that names `unit`.
+fn wp378_site<'a>(pins: &'a [String], n: usize, unit: &str) -> &'a str {
+    let text = &pins[n - 1];
+    let site: Vec<&str> = text
+        .lines()
+        .filter(|l| l.starts_with("site\t") && l.contains(&format!("\t{unit}\t")))
+        .collect();
+    assert_eq!(site.len(), 1, "{unit}: {text}");
+    site[0]
+}
+
+/// The run's single frozen observer and its cause.
+fn wp378_frozen_cause(summary: &Value) -> &str {
+    assert_eq!(get_str(summary, "plan_state"), Some("partial"), "{summary:?}");
+    let Some(Value::Array(changed)) = get_field(summary, "changed_files") else { panic!() };
+    assert!(changed.is_empty(), "{summary:?}");
+    let Some(Value::Array(frozen)) = get_field(summary, "frozen_observers") else { panic!() };
+    assert_eq!(frozen.len(), 1, "{summary:?}");
+    get_str(&frozen[0], "cause").unwrap()
+}
+
+/// WP-378's holder shape, flipped by Kiln WP-5011 (WP-383): the directive's
+/// written declaration, not the namespace, holds its names, so with
+/// `legacy::GR` kept the site pins the directive's unit `legacy::R`: no
+/// `pin none`, no cause counted.
+///
+/// KNOWN LIMIT (Slip, not WP-383's): with `legacy::R` kept, the next round's
+/// requalifier finds the block plan (π) moving `legacy::R` while the basis (σ)
+/// keeps it, a broken basis (RQ-1), and freezes the observer: fail closed, no
+/// file changed. `stay legacy::R` by policy freezes it the same way with a
+/// Kiln before WP-5011.
 #[test]
-fn wp378_namespace_holder_alone_is_counted_pin_none() {
+fn known_limit_wp383_directive_holder_pins_its_unit_then_the_observer_freezes() {
     let own = "#pragma once\nnamespace legacy {\ntemplate<class T> struct R { static int h; };\n\
         template<class T> int R<T>::h = 0;\nstruct G {};\nusing GR = G;\n}\n#define GRT GR\n";
     let a = "#include \"own.h\"\nnamespace legacy { template int R<GRT>::h; }\n\
         int user() { return legacy::R<legacy::G>::h; }\n";
     let (summary, pins) = wp378_run("wp378-holder", own, a, "stay legacy::GR\n");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("pin_none"), "{summary:?}");
-    assert_eq!(wp378_none_causes(&summary, 1), (Some(1), None), "{summary:?}");
-    let pins = &pins[0];
-    assert!(!pins.lines().any(|l| l.starts_with("pin\t")), "{pins}");
-    assert!(pins.contains("\tmacro_body\tsites=1\tpin_none=1\tpins=0\t"), "{pins}");
-    let site: Vec<&str> = pins.lines().filter(|l| l.starts_with("site\t")).collect();
-    assert_eq!(site.len(), 1, "{pins}");
-    assert!(site[0].ends_with("\tpins=0\tobs=1\tmacro=true\tnone=no_unit_holder"), "{pins}");
+    assert_eq!(wp378_none_causes(&summary, 1), (None, None), "{summary:?}");
+    let site = wp378_site(&pins, 1, "legacy::R");
+    assert!(site.starts_with("site\tsite_refused\tmacro_body\t"), "{site}");
+    assert!(site.ends_with("\tpins=1\tobs=1\tmacro=true\tnone="), "{site}");
+    let cause = wp378_frozen_cause(&summary);
+    assert_eq!(cause, "h_violation: broken basis (RQ-1): legacy::R (π m, σ s)", "{summary:?}");
 }
 
 /// LLVM's `LLVM_INSTANTIATE_REGISTRY`: a macro opens the namespace and
@@ -122,72 +149,67 @@ const WP378_REGISTRY: &str = "#pragma once\nnamespace legacy {\n\
 const WP378_REGISTRY_USER: &str = "#include \"own.h\"\nusing namespace legacy;\n\
     INSTREG(GCRegistry)\nint user() { return Registry<GCS>::Head ? 1 : 0; }\n";
 
-/// The stopping round's single refused site, a `crossing` at the invocation
-/// with no pin, named `units_stay` in the round record and in the pins
-/// explanation (never `no_unit_holder`, never a bare `pin none`).
-fn wp378_registry_stop_is_units_stay(summary: &Value, pins: &[String]) {
-    assert_eq!(get_str(summary, "stop_reason"), Some("pin_none"), "{summary:?}");
+/// The run completes refusal-free with no `pin none` in any round, and round
+/// 1's single refused site is the `macro_body` site at the invocation, with
+/// `site` its pin explanation line's tail.
+fn wp378_registry_completes(summary: &Value, pins: &[String], unit: &str, site: &str) {
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_str(summary, "plan_state"), Some("complete"), "{summary:?}");
     let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { panic!() };
-    let last = rounds.len();
-    let r = &rounds[last - 1];
-    assert_eq!(get_str(r, "stop_reason"), Some("pin_none"), "{summary:?}");
-    let by_reason = get_field(r, "pin_none_by_reason").unwrap();
-    assert_eq!(get_u64(by_reason, "crossing"), Some(1), "{summary:?}");
-    assert_eq!(wp378_none_causes(summary, last), (None, Some(1)), "{summary:?}");
-    let text = &pins[last - 1];
-    let site: Vec<&str> = text.lines().filter(|l| l.starts_with("site\t")).collect();
-    assert_eq!(site.len(), 1, "{text}");
-    assert!(site[0].starts_with("site\tsite_refused\tcrossing\t"), "{text}");
-    assert!(site[0].ends_with("\tpins=0\tobs=1\tmacro=true\tnone=units_stay"), "{text}");
+    for (n, r) in rounds.iter().enumerate() {
+        assert_eq!(get_field(r, "pin_none_by_reason"), Some(&Value::Object(vec![])), "{summary:?}");
+        assert_eq!(wp378_none_causes(summary, n + 1), (None, None), "{summary:?}");
+    }
+    let line = wp378_site(pins, 1, unit);
+    assert!(line.starts_with("site\tsite_refused\tmacro_body\t"), "{line}");
+    assert!(line.ends_with(site), "{line}");
 }
 
-/// KNOWN LIMIT (Kiln WP-5011, explicit-instantiation holders). With the
-/// typedef kept by policy (lib/IR's `llvm::GCRegistry`, pinned in round 1
-/// there), the instantiation of `add_node` writes `RC::node` in a parameter
-/// Kiln holds by its class's specialization (`Registry<GCS>`), so §11.9 (1)
-/// names `legacy::Registry` and `legacy::GCRegistry`, both staying, while the
-/// text moves with the namespace the macro opens. No pin cures it: the site is
-/// refused `crossing` with no pin and its cause named `units_stay`. When Kiln
-/// records the directive's declaration as the holder of these names and a pin
-/// package keys it, this site pins and this test flips.
+/// Was WP-378's known limit (`units_stay`), cured by Kiln WP-5011 (WP-383).
+/// With the typedef kept by policy (lib/IR's `llvm::GCRegistry`), the
+/// instantiation of `add_node` writes `RC::node` in a parameter Kiln now
+/// adopts onto the directive's written declaration, whose unit is
+/// `legacy::Registry`: the site pins it, and the next round completes.
 #[test]
-fn known_limit_wp378_registry_instantiation_parameter_is_pin_none_units_stay() {
+fn wp378_registry_instantiation_parameter_pins_the_directive_unit() {
     let (summary, pins) = wp378_run(
         "wp378-registry-stay",
         WP378_REGISTRY,
         WP378_REGISTRY_USER,
         "stay legacy::GCRegistry\n",
     );
-    wp378_registry_stop_is_units_stay(&summary, &pins);
+    wp378_registry_completes(
+        &summary,
+        &pins,
+        "legacy::Registry",
+        "\tpins=1\tobs=1\tmacro=true\tnone=",
+    );
 }
 
 /// The registry shape with nothing kept by policy: round 1 pins
-/// `legacy::GCRegistry` and `legacy::Registry` (the namespace holder of the
-/// other names set aside), and the next round stops on the same site,
-/// `units_stay`. No round counts
-/// `no_unit_holder`: that cause is a moving namespace or translation unit left
-/// out, and no `pin none` here has one.
+/// `legacy::GCRegistry` and `legacy::Registry` (the directive's unit, Kiln
+/// WP-5011), and the next round completes. Before WP-5011 (WP-378) it stopped
+/// `pin none` (`units_stay`) in round 2; no round ever counts `no_unit_holder`.
 #[test]
-fn wp378_registry_pin_none_is_units_stay_never_no_unit_holder() {
+fn wp378_registry_pins_both_units_and_completes() {
     let (summary, pins) = wp378_run("wp378-registry", WP378_REGISTRY, WP378_REGISTRY_USER, "");
-    wp378_registry_stop_is_units_stay(&summary, &pins);
-    assert!(
-        pins[0].contains("\tlegacy::GCRegistry\tpins=2\tobs=1\tmacro=true\tnone=\n"),
-        "{}",
-        pins[0]
+    wp378_registry_completes(
+        &summary,
+        &pins,
+        "legacy::GCRegistry",
+        "\tpins=2\tobs=1\tmacro=true\tnone=",
     );
-    let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else { panic!() };
-    for n in 1..=rounds.len() {
-        assert_eq!(wp378_none_causes(&summary, n).0, None, "round {n}: {summary:?}");
-    }
 }
 
-/// §11.9 order (RQ-11): when the holder, a moving nested namespace, is set
-/// aside and the unit the name finds stays, step (3) still runs: a moving
-/// `legacy::GR` declaring the written name is pinned, and the site is no
-/// `pin none`.
+/// WP-378's §11.9 order shape (RQ-11), flipped by Kiln WP-5011 (WP-383): the
+/// holder of the directive's names is its written declaration, no longer the
+/// moving nested namespace, so nothing is set aside and the site pins the
+/// directive's unit `legacy::in::R`, not by name (`legacy::GR`, step (3)).
+/// With `legacy::in::R` kept, the next round freezes the observer as
+/// [`known_limit_wp383_directive_holder_pins_its_unit_then_the_observer_freezes`]
+/// does.
 #[test]
-fn wp378_by_name_pins_after_the_namespace_holder_is_set_aside() {
+fn known_limit_wp383_nested_directive_holder_pins_its_unit_not_by_name() {
     let own = "#pragma once\nnamespace legacy { using GR = long; namespace in {\n\
         template<class T> struct R { static int h; };\n\
         template<class T> int R<T>::h = 0;\nstruct G {};\nusing GR = G;\n} }\n#define GRT GR\n";
@@ -195,5 +217,10 @@ fn wp378_by_name_pins_after_the_namespace_holder_is_set_aside() {
         int user() { return legacy::in::R<legacy::in::G>::h + legacy::GR(0); }\n";
     let (summary, pins) = wp378_run("wp378-byname", own, a, "stay legacy::in::GR\n");
     assert_eq!(wp378_none_causes(&summary, 1), (None, None), "{summary:?}");
-    assert!(pins[0].contains("\tlegacy::GR\tpins=1\t"), "{}", pins[0]);
+    let site = wp378_site(&pins, 1, "legacy::in::R");
+    assert!(site.starts_with("site\tsite_refused\tmacro_body\t"), "{site}");
+    assert!(site.ends_with("\tpins=1\tobs=1\tmacro=true\tnone="), "{site}");
+    assert!(!pins[0].contains("\tlegacy::GR\t"), "{}", pins[0]);
+    let cause = wp378_frozen_cause(&summary);
+    assert_eq!(cause, "h_violation: broken basis (RQ-1): legacy::in::R (π m, σ s)", "{summary:?}");
 }

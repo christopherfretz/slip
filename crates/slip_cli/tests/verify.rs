@@ -37,6 +37,8 @@ mod wp315_member_qualifier;
 mod wp327_namespace_operands;
 #[path = "verify/wp336_conversion_name.rs"]
 mod wp336_conversion_name;
+#[path = "verify/wp383_explicit_instantiation.rs"]
+mod wp383_explicit_instantiation;
 
 #[path = "verify/wp325_destructor.rs"]
 mod wp325_destructor;

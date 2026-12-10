@@ -2,4 +2,5 @@
 exact derived
 removed n::X
 removed n::X::a
-derived-changed n::<operands>
+# Kiln WP-5011: the directive's own written declaration holds its names, so they are the specialisation's operand unit's (WP-383 T6), no longer n's.
+derived-changed n::at<4>()::<operands>

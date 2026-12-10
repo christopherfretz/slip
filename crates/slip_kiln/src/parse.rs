@@ -1255,11 +1255,11 @@ mod tests {
     // `Sema::std_non_addr_warned`), WP-4832 (281), WP-4927 (282), WP-4854
     // (283), WP-4883 (284), WP-4907 (285), WP-4858 (286), WP-4901 (287),
     // WP-4931 (288), WP-4859 (289), WP-4913 (290), WP-4828 (291), WP-4899
-    // (292), WP-4790 (293), WP-4967 (294), WP-4966 (295) and WP-4986 (296)
-    // extend snapshots.
+    // (292), WP-4790 (293), WP-4967 (294), WP-4966 (295), WP-4986 (296)
+    // and WP-4976 (297, `SourceManager::volatile_locs`) extend snapshots.
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-296");
+        let base = test_dir("pch-297");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1278,8 +1278,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &296u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0xbd62_2376_f5a4_3f8eu64.to_le_bytes());
+        assert_eq!(&header[..4], &297u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0xabe5_8231_3bc4_f8e4u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
@@ -1328,7 +1328,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &189u32.to_le_bytes(), "expected current image format 189");
+        assert_eq!(&img.bytes[..4], &190u32.to_le_bytes(), "expected current image format 190");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1342,9 +1342,9 @@ mod tests {
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // The previous Slip pin, WP-380, used image format 188; Kiln WP-4986
-        // made it 189.
-        img.bytes[..4].copy_from_slice(&188u32.to_le_bytes());
+        // The previous Slip pin, WP-381, used image format 189; Kiln WP-4981
+        // made it 190.
+        img.bytes[..4].copy_from_slice(&189u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);

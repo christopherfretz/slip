@@ -1,15 +1,27 @@
 //! WP-327 prototype text owners and namespace operand keys.
 
 use super::{
-    Fixture, Value, assert_verdict, declare, get, groups, image, oracle, proc, run_bounded, states,
-    str_at, u64_at,
+    Fixture, Value, assert_verdict, declare, groups, image, oracle, proc, run_bounded, states,
+    u64_at,
 };
 
 fn verify_pair(name: &str, dep: &str, pre: &str, post: &str) -> (super::Out, Value) {
+    verify_files(name, dep, &[("main.cpp", pre, post)])
+}
+
+/// [`verify_pair`] with more owned files than `main.cpp` (the first),
+/// each `(name, pre, post)`.
+pub(super) fn verify_files(
+    name: &str,
+    dep: &str,
+    files: &[(&str, &str, &str)],
+) -> (super::Out, Value) {
     let fixture = Fixture::new(name);
     fixture.both("dep.h", dep);
-    fixture.write("s/main.cpp", pre);
-    fixture.write("post/main.cpp", post);
+    for (file, pre, post) in files {
+        fixture.write(&format!("s/{file}"), pre);
+        fixture.write(&format!("post/{file}"), post);
+    }
     fixture.db(&["main.cpp"]);
     for dir in ["s", "post"] {
         let binary = fixture.path(dir).join("program");
@@ -33,17 +45,7 @@ fn verify_pair(name: &str, dep: &str, pre: &str, post: &str) -> (super::Out, Val
     fixture.verify_report(&plan, &args)
 }
 
-fn assert_namespace_collision(out: &super::Out, report: &Value) {
-    assert_verdict(out, report, "not_verified");
-    assert_eq!(states(report), [0, 0, 1, 0, 0, 0, 0]);
-    assert_eq!(groups(report), [("derived_indeterminate".into(), "legacy::<operands>".into())]);
-    assert_eq!(u64_at(report, "findings.total"), 1);
-    let finding = &get(report, "findings.groups").as_array().unwrap()[0];
-    assert_eq!(str_at(finding, "where.pre.what"), "");
-    assert_eq!(str_at(finding, "where.post.what"), "collision");
-}
-
-fn assert_verified(out: &super::Out, report: &Value) {
+pub(super) fn assert_verified(out: &super::Out, report: &Value) {
     assert_verdict(out, report, "verified");
     assert_eq!(states(report), [1, 0, 0, 0, 0, 0, 0]);
     assert!(groups(report).is_empty(), "{out:?}");
@@ -131,10 +133,13 @@ int main() {
     assert_verified(&out, &report);
 }
 
-// Explicit function instantiations with no prototype ParmVar still contribute
-// directly to the namespace. WP-4702's record does not cover these rows.
+// Explicit function instantiations with no prototype ParmVar. Until Kiln
+// WP-5011 their names were the namespace's (T1), so the split namespace's
+// streams collided. Since WP-5011 each directive's written declaration
+// holds them, so they are its specialisation's operand unit's (WP-383 T6)
+// and the split namespace verifies (clang 19 builds and runs both sides).
 #[test]
-fn wp327_split_namespace_explicit_function_instantiations_currently_collide() {
+fn wp327_split_namespace_explicit_function_instantiations_verify() {
     let dep = "namespace legacy {
         struct Left {};
         template<class> int read() { return 7; }
@@ -153,13 +158,16 @@ int main() { return legacy::read<legacy::Left>() + legacy::write<legacy::Right>(
         .replace("legacy::write", "acme::write")
         .replace("legacy::Right", "acme::Right");
     let (out, report) = verify_pair("wp327-instantiations", dep, pre, &post);
-    assert_namespace_collision(&out, &report);
+    assert_verified(&out, &report);
 }
 
-// WP-4702 leaves the prototype ParmVars of explicit instantiations without
-// a WrittenRefs::prototype_param_owner. Split namespace streams still collide.
+// WP-4702 left the prototype ParmVars of explicit instantiations without
+// a WrittenRefs::prototype_param_owner, so split namespace streams
+// collided. Since Kiln WP-5011 the directive's written declaration holds
+// the prototype's names (§18.3.2), its specialisation's operand unit
+// writes them (WP-383 T6), and the split namespace verifies.
 #[test]
-fn wp327_split_namespace_unowned_explicit_instantiation_prototypes_still_collide() {
+fn wp327_split_namespace_explicit_instantiation_prototypes_verify() {
     let dep = "namespace legacy {
         using Left = int;
         template<class F> void kept(F) {}
@@ -174,7 +182,7 @@ fn wp327_split_namespace_unowned_explicit_instantiation_prototypes_still_collide
         int main() {}";
     let post = pre.replace("legacy", "acme");
     let (out, report) = verify_pair("wp327-instantiation-prototype", dep, pre, &post);
-    assert_namespace_collision(&out, &report);
+    assert_verified(&out, &report);
 }
 
 #[test]
@@ -208,7 +216,12 @@ fn wp327_retained_explicit_instantiation_binding_change_is_seen() {
     let (out, report) = verify_pair("wp327-retained-instantiation-binding", "", pre, &post);
     assert_verdict(&out, &report, "not_verified");
     assert_eq!(states(&report), [0, 0, 1, 0, 0, 0, 0]);
-    assert_eq!(groups(&report), [("derived_changed".into(), "library::<operands>".into())]);
+    // Since Kiln WP-5011 the directive's names are `keep<int>`'s (WP-383
+    // T6), no longer the namespace's.
+    assert_eq!(
+        groups(&report),
+        [("derived_changed".into(), "library::keep<int>(int &)::<operands>".into())]
+    );
     assert_eq!(u64_at(&report, "findings.total"), 1);
 }
 

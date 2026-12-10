@@ -32,7 +32,8 @@ template <class T, class U> concept Same = __is_same(T, U);
 ";
 
 const MAKE: &str = "Function lib::make(lib::X)";
-const TU: &str = "TranslationUnit (unnamed)";
+/// The directive's written declaration of `ga<int>` (Kiln WP-5011).
+const GA: &str = "Function ga<int>(int)";
 
 /// One entry, as text: its role, its entity and its holder (each
 /// `kind name`), whether its name is in a macro, its line.
@@ -169,8 +170,11 @@ fn make_held_by(f: &Facts, holder: &str) {
     }
 }
 
-// A1: a name in an explicit instantiation's `noexcept`, held by the
-// context the qualifier enters (§18.3 "Not holders").
+// A1: a name in an explicit instantiation's `noexcept`. Since Kiln
+// WP-5011 (§18.3, `take_explicit_inst_named`) a matched directive holds
+// its written parts on its own written declaration, a declaration of the
+// specialisation it names; before, the enclosing context held them
+// (WP-383 re-fixtures these as named flips).
 
 #[test]
 fn a1_c01_instantiation_directive_noexcept() {
@@ -178,8 +182,8 @@ fn a1_c01_instantiation_directive_noexcept() {
         "template <class T> auto ga(T) noexcept(true) { return 1; }\n\
          template auto ga<int>(int) noexcept(sizeof(make(x)) == 4);\n",
     );
-    make_held_by(&f, TU);
-    f.held("SpecTarget", "FunctionTemplate ga", &[TU]);
+    make_held_by(&f, GA);
+    f.held("SpecTarget", "FunctionTemplate ga", &[GA]);
 }
 
 #[test]
@@ -189,7 +193,7 @@ fn a1_c02_extern_directive_noexcept() {
          extern template auto gb<int>(int) noexcept(sizeof(make(x)) == 4);\n\
          int ub = gb(0);\n",
     );
-    make_held_by(&f, TU);
+    make_held_by(&f, "Function gb<int>(int)");
 }
 
 #[test]
@@ -198,23 +202,26 @@ fn a1_c03_decltype_auto_directive_noexcept() {
         "template <class T> decltype(auto) gc(T) noexcept(true) { return 1; }\n\
          template decltype(auto) gc<int>(int) noexcept(sizeof(make(x)) == 4);\n",
     );
-    make_held_by(&f, TU);
+    make_held_by(&f, "Function gc<int>(int)");
 }
 
-/// Since Kiln WP-4880 the context the directive is written in, here the
-/// translation unit, holds its names, as for a function's directive
-/// (`a1_c01`). Before, the class the qualifier enters, the implicit
-/// instantiation `GM<int>`, held them, and `enclosing` named a
-/// declaration of an instantiation (KT1 2.9 fact (a)).
+/// Since Kiln WP-5011 the directive's own written declaration of
+/// `GM<int>::f` holds its names (a per-directive redeclaration,
+/// `expl_inst_directive`), as for a function's directive (`a1_c01`).
+/// From Kiln WP-4880 to WP-5011 the context the directive is written in,
+/// the translation unit, held them; before WP-4880 the class the
+/// qualifier enters, the implicit instantiation `GM<int>` (KT1 2.9 fact
+/// (a)).
 #[test]
 fn a1_c27_member_directive_noexcept() {
     let f = cxx20(
         "template <class T> struct GM { auto f() noexcept(true) { return 1; } };\n\
          template auto GM<int>::f() noexcept(sizeof(make(x)) == 4);\n",
     );
-    make_held_by(&f, TU);
-    f.held("Nns", "ClassTemplate GM", &[TU]);
-    f.held("SpecTarget", "CXXMethod GM<int>::f()", &[TU]);
+    let f_ = "CXXMethod GM<int>::f()";
+    make_held_by(&f, f_);
+    f.held("Nns", "ClassTemplate GM", &[f_]);
+    f.held("SpecTarget", f_, &[f_]);
 }
 
 #[test]
@@ -224,7 +231,7 @@ fn a1_directive_in_a_namespace() {
          template <class T> auto ga(T) noexcept(true) { return 1; }\n\
          template auto ga<int>(int) noexcept(sizeof(make(x)) == 4);\n}\n",
     );
-    make_held_by(&f, "Namespace acme");
+    make_held_by(&f, "Function acme::ga<int>(int)");
 }
 
 /// A2: a friend specialisation's `noexcept` (late-parsed) and its
@@ -494,7 +501,7 @@ fn x3_function_directive_noexcept() {
         "template <class T> void g(T) noexcept(true) {}\n\
          template void g<int>(int) noexcept(sizeof(make(x)) == 4);\n",
     );
-    make_held_by(&f, TU);
+    make_held_by(&f, "Function g<int>(int)");
 }
 
 #[test]
@@ -621,13 +628,16 @@ fn q3_explicit_specialization_and_a_body() {
 }
 
 // W8, `at<3>` and T1: an explicit instantiation of a function is held by
-// the translation unit: its target, and its arguments' names.
+// the directive's written declaration of the specialisation (Kiln
+// WP-5011; the translation unit before): its target, and its arguments'
+// names.
 
 #[test]
 fn w8_directive_argument() {
     let f = cxx20("template <int N> int ft() { return N; }\ntemplate int ft<sizeof(make(x))>();\n");
-    make_held_by(&f, TU);
-    f.held("SpecTarget", "FunctionTemplate ft", &[TU]);
+    let ft = "Function ft<4>()";
+    make_held_by(&f, ft);
+    f.held("SpecTarget", "FunctionTemplate ft", &[ft]);
 }
 
 /// The fix round 2 STOP (a): `at<3>` writes the entry of `at` alone;
@@ -639,7 +649,7 @@ fn at3_directive_with_and_without_a_name() {
          extern template int at<3>();\n\
          template int at<sizeof(make(x))>();\n",
     );
-    f.held("SpecTarget", "FunctionTemplate at", &[TU, TU]);
+    f.held("SpecTarget", "FunctionTemplate at", &["Function at<3>()", "Function at<4>()"]);
     let lines: Vec<u32> =
         f.of("Expr", MAKE).iter().map(|r| r.line).filter(|&l| l >= f.body).collect();
     assert_eq!(lines, [8], "make on the second directive's line only: {f:#?}");
@@ -657,18 +667,22 @@ fn t1_directive_type_argument() {
     );
     let rows: Vec<&Row> = f.rows.iter().filter(|r| r.line == 8).collect();
     assert!(
-        rows.iter().any(|r| r.role == "Type" && r.entity == "CXXRecord X1" && r.holder == TU),
+        rows.iter().any(|r| r.role == "Type"
+            && r.entity == "CXXRecord X1"
+            && r.holder == "Function at<4>()"),
         "{f:#?}"
     );
 }
 
 /// B2's cr05: a member's explicit instantiation writes its qualifier and
-/// target, held by the translation unit.
+/// target, held by the directive's written declaration of the member
+/// (Kiln WP-5011; the translation unit before).
 #[test]
 fn b2_cr05_member_directive() {
     let f = cxx20("template <int N> struct QI { void f() {} };\ntemplate void QI<3>::f();\n");
-    f.held("Nns", "ClassTemplate QI", &[TU]);
-    f.held("SpecTarget", "CXXMethod QI<3>::f()", &[TU]);
+    let f_ = "CXXMethod QI<3>::f()";
+    f.held("Nns", "ClassTemplate QI", &[f_]);
+    f.held("SpecTarget", f_, &[f_]);
 }
 
 /// A thread-safety attribute's argument is an entry held by the

@@ -1,4 +1,4 @@
-# N49 (WP-156 fix round 2): the holders its second review found unread (X1 to X8), N47's shape. Read: the name binds otherwise, `derived_changed` (subjects 1, 4, 5, 6, 7). Not kept by Kiln (subjects 2, 3, 8): they failed closed on both trees until fix round 3, whose ledger writes the name at site 9 (L3, L5; the namespace's operand unit for the explicit instantiation of subject 3, which declares nothing, L4's T1). At the old pin, `bad` gave `derived_changed` and `good` verified.
+# N49 (WP-156 fix round 2): the holders its second review found unread (X1 to X8), N47's shape. Read: the name binds otherwise, `derived_changed` (subjects 1, 4, 5, 6, 7). Not kept by Kiln (subjects 2, 3, 8): they failed closed on both trees until fix round 3, whose ledger writes the name at site 9 (L3, L5; the namespace's operand unit for the explicit instantiation of subject 3, which declares nothing, L4's T1; since Kiln WP-5011 the directive's written declaration holds its names, so they are the specialisation's operand unit's, L4's T6, WP-383). At the old pin, `bad` gave `derived_changed` and `good` verified.
 # Kiln WP-4544 preserves the overload spelling in the two friend operands.
 # Their good images keep the callee and qualify the call.
 good: mismatch derived_changed legacy::F::<friend legacy::Q<4>::f()>::<operands> @ main.cpp:10
@@ -6,7 +6,7 @@ bad: mismatch derived_changed legacy::F::<friend legacy::Q<4>::f()>::<operands> 
 good-2: verified
 bad-2: mismatch derived_changed legacy::d()::<operands> @ main.cpp:10
 good-3: verified
-bad-3: mismatch derived_changed legacy::<operands> @ main.cpp:10
+bad-3: mismatch derived_changed legacy::g<int>(int)::<operands> @ main.cpp:10
 good-4: verified
 bad-4: mismatch derived_changed template <class> decltype(t , W2<sizeof (make(0))>()) legacy::f(type-parameter-0-0)::<operands> @ main.cpp:9
 good-5: verified

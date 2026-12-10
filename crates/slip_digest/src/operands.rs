@@ -410,6 +410,7 @@ enum NameWhy {
     T3,
     T4,
     T5,
+    T6,
 }
 
 impl NameWhy {
@@ -423,6 +424,7 @@ impl NameWhy {
             Self::T3 => "t3",
             Self::T4 => "t4",
             Self::T5 => "t5",
+            Self::T6 => "t6",
         }
     }
 
@@ -454,6 +456,10 @@ pub(crate) struct Counts {
     pub deduced: u64,
     /// Entries of a holder Kiln does not keep ([`Op::Unkept`]).
     pub unkept: u64,
+    /// Rows of a holder no stream reads ([`ledger::unread_holder`]) that
+    /// no trigger wrote: each makes its unit's operand unit indeterminate
+    /// ([`UNREAD`]), never claimed silently (`names.unread`).
+    pub unread: u64,
     /// Site-9 entries grouped by compact enum key (WP-210), materialized to
     /// counter strings once in [`counters`].
     name_entries: FastMap<(NameWhy, RefRole, Option<DeclKind>), u64>,
@@ -2329,6 +2335,7 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
     let mut out = Vec::new();
     let mut roots: Option<HashMap<(Loc, DeclId), ledger::PartOf>> = None;
     let mut defined: Option<bool> = None;
+    let mut unread = false;
     let triggers = if part.is_none() && slice.has_unjoined() {
         Triggers::of(w, &book.rows[range.clone()], e)
     } else {
@@ -2369,9 +2376,20 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
                     let why = triggers
                         .covers(ranges, refs, row)
                         .or_else(|| row.spec.map(|_| NameWhy::Unjoined))
-                        .or_else(|| prototype_name_trigger(w, row));
+                        .or_else(|| prototype_name_trigger(w, row))
+                        .or_else(|| explicit_instantiation_trigger(ast, row));
                     if let Some(why) = why {
                         write_row(w, count.then_some(why), row, &mut out);
+                    } else if row.holder.and_then(|h| ledger::unread_holder(ast, h)).is_some() {
+                        // No stream reads the holder's text and no
+                        // trigger wrote the row: it reaches no unit, so
+                        // the unit is indeterminate, never equal by
+                        // omission (`spec/landed/digest/WP-383.md`).
+                        w.op_counts.unread += 1;
+                        if !unread {
+                            unread = true;
+                            out.push(Op::Unkept(UNREAD));
+                        }
                     }
                     continue;
                 }
@@ -2428,6 +2446,8 @@ fn write_row(w: &mut Walk<'_>, why: Option<NameWhy>, row: &ledger::Row, out: &mu
         w.op_counts.spec_row(row);
     }
     let held = row.holder.or_else(|| row.spec.map(|x| refs.spec(x).spec));
+    #[cfg(test)]
+    WRITTEN.with(|v| v.borrow_mut().push((row.entry, row.holder)));
     out.push(Op::of_row(ast, row, held));
 }
 
@@ -2510,7 +2530,8 @@ enum Keyed {
 ///   [`order_names`]): every entry. Prototype parameters with those
 ///   lexical contexts keep T1 when their entries follow a recorded text
 ///   owner. What a namespace or the translation unit holds directly
-///   declares nothing (an explicit instantiation of a function or variable).
+///   declares nothing (since Kiln WP-5011, only an ill-formed explicit
+///   instantiation that matches nothing; a matched one is T6's).
 /// - **T1b**: a class one of whose members is named by an explicit
 ///   instantiation of its own: every entry the class itself holds.
 /// - **T2**: a declaration whose `Redecl` entry has a qualifier chain
@@ -2528,6 +2549,10 @@ enum Keyed {
 ///   holds (its own unit) or a prototype parameter it owns holds
 ///   ([`friend_specialisation_param`], Kiln WP-4018), and every entry of
 ///   its holder, the befriending class ([`befriends_specialisation`]).
+/// - **T6**: a row held by an explicit instantiation's written declaration
+///   or by a parameter adopted onto it ([`ledger::unread_holder`], Kiln
+///   WP-5011): every such row of the unit
+///   ([`explicit_instantiation_trigger`], `spec/landed/digest/WP-383.md`).
 ///
 /// T2, T4 and T5's ranges are a holder's, built once over the whole table
 /// (`ledger::Ledger::ranges`). A specialisation's own row (Kiln §18.9) is
@@ -2535,7 +2560,10 @@ enum Keyed {
 /// fix round 5, the coordinator's ruling 2) and, in none, written all the
 /// same (`unjoined`, fix round 6, ruling 1): no specialisation's row that
 /// no join takes is claimed silently. T1b is the unit's own class and
-/// decides the main table's entries only.
+/// decides the main table's entries only. A main-table row of a holder
+/// whose text no stream reads ([`ledger::unread_holder`]) that no trigger
+/// wrote is not claimed silently either: it makes the operand unit
+/// indeterminate ([`UNREAD`], `names.unread`).
 #[derive(Debug, Default)]
 struct Triggers {
     /// T1, T3, T4 for `new`, T5 for the befriending class: every entry
@@ -2613,6 +2641,22 @@ impl Triggers {
         let h = r.holder?;
         within(self.ranges.get(&h)).or_else(|| within(ledger.get(&h)))
     }
+}
+
+/// T6 ([`Triggers`]): a row held by the written declaration of an explicit
+/// instantiation directive or by a parameter adopted onto it
+/// ([`ledger::unread_holder`]). Kiln holds every written part of a matched
+/// explicit instantiation there (Kiln `spec/ast.md` §18.3, WP-5011); the
+/// specialisation's unit writes the specialisation, not the directive's
+/// text, so each of its rows is written at site 9 of that unit.
+fn explicit_instantiation_trigger(ast: &Ast, row: &ledger::Row) -> Option<NameWhy> {
+    #[cfg(test)]
+    if NO_T6.with(std::cell::Cell::get) {
+        return None;
+    }
+    let h = row.holder.filter(|_| row.spec.is_none())?;
+    (ledger::unread_holder(ast, h) == Some(ledger::Unread::ExplicitInstantiation))
+        .then_some(NameWhy::T6)
 }
 
 /// T5 ([`Triggers`]): whether `d` is a friend whose form is
@@ -2803,6 +2847,22 @@ pub(crate) fn order_names(w: &mut Walk<'_>) {
 /// L6: an entry of the ledger no unit decided (its unit was never
 /// written). `<order>`'s operand unit is indeterminate with it.
 pub(crate) const UNCLAIMED: Cause = Cause::Unaccounted("operands/unclaimed-name");
+
+#[cfg(test)]
+thread_local! {
+    /// Turns T6 off on this thread, so the tests of WP-383 see the net
+    /// refuse what T6 would have written.
+    pub(crate) static NO_T6: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Every row written at site 9 on this thread, as `(entry, holder)`.
+    pub(crate) static WRITTEN: std::cell::RefCell<Vec<(WrittenRefId, Option<DeclId>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A row whose holder's text no stream reads ([`ledger::unread_holder`])
+/// and that no trigger of L4 wrote: its unit's operand unit is
+/// indeterminate with it, counted `names.unread`
+/// (`spec/landed/digest/WP-383.md`).
+pub(crate) const UNREAD: Cause = Cause::Unaccounted("operands/unread-holder");
 
 /// L5's named over-refusal (WP-156 fix round 3, the coordinator's ruling
 /// on commit 4's STOP): a site-9 entry names a local entity that the
@@ -3248,6 +3308,7 @@ pub(crate) fn counters(w: &Walk<'_>, out: &mut Vec<slip_model::Counter>) {
     push("dependent", c.dependent);
     push("deduced", c.deduced);
     push("unkept", c.unkept);
+    push("names.unread", c.unread);
     push("names.undemanded", c.undemanded);
     for (k, v) in c.name_counters() {
         push(&format!("names.{k}"), v);

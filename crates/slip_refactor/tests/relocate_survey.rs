@@ -947,8 +947,10 @@ fn survey_kind_16_wp376_dependent_sets_from_kiln() {
 /// (Kiln `spec/ast.md` §29.2, "The type recursion stops past depth `MAX_ASSOC_DEPTH`") and
 /// says nothing of it, so a row whose parameter nests a class past that depth is known
 /// without the deep class's namespace. Slip's former walk made that row unknown. Kiln
-/// request: mark a truncated set incomplete, which Slip then reads as unknown. Until then
-/// the row is as Kiln answers; kind 16 is not yet read by the fold (S4 lands in M4-R2).
+/// WP-5009 now marks a truncated set incomplete (`AssocSet::is_incomplete`, reason
+/// `DepthLimit`) and leaves its contents as they were. Slip reads no incomplete mark yet,
+/// so the row is unchanged at that pin: still as Kiln answers it. Kind 16 is not yet read
+/// by the fold (S4 lands in M4-R2).
 #[test]
 fn survey_kind_16_wp376_known_limit_depth_bound_is_silent() {
     let mut ty = String::from("deep::Leaf<T>");
