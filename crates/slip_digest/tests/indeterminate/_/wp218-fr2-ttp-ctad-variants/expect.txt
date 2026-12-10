@@ -1,0 +1,4 @@
+# WP-313 reads the substitution records on both sides.
+# Kiln WP-5018: a requires-clause's `sizeof` of a class template
+# specialization (`H2<int>`, no fixed layout) charges the Satisfaction key.
+indeterminate bindings in the satisfaction of template <template <class> class> decltype(TT(i)) k(int) requires (sizeof(decltype(TT(i))) > 0)<H2>
