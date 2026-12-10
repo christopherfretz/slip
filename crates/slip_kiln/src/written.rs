@@ -84,7 +84,7 @@ use crate::kiln::source::{Loc, Span};
 
 pub use crate::written_assoc::{
     AssocSet, AssocSetResult, AssocUnknown, associated_set, associated_set_counted,
-    associated_set_of_types, collect_operand_types,
+    associated_set_of_types, collect_operand_types, is_uninstantiated_specialization,
 };
 pub use crate::written_ops::{
     CAUSE_DEPENDENT_OPERATOR_CALL, CAUSE_KILN_WALK_DISAGREEMENT, CAUSE_NO_EXTENT,

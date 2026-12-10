@@ -213,6 +213,7 @@ use slip_model::digests::{GroupClass, GroupSum};
 #[rustfmt::skip]
 pub(crate) mod tables;
 
+mod attempts;
 mod attrs;
 mod decl;
 mod decl_class;
@@ -456,6 +457,11 @@ pub struct Output {
     /// work package WP-187), sorted by `(class, key, digest)`. Empty when
     /// `Relax` is not given or no site fires.
     pub relaxed: Vec<RelaxedUnit>,
+    /// What each failed substitution attempt unit's selection places
+    /// prove (`attempts.rs`, WP-345), sorted by `(key, digest)`; part of
+    /// no digest and of no shard. The comparison reads it only through
+    /// step 2r's context (`spec/verify.md` §4 step 3).
+    pub attempts: Vec<slip_model::relaxed::AttemptFeed>,
     /// Named fail-closed causes for recording inputs absent from `Relax`
     /// (`spec/digest.md` §8; work package WP-187), sorted and deduplicated.
     /// Empty when `Relax` is not given or all recording inputs are present.

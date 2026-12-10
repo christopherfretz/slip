@@ -294,3 +294,22 @@ pub fn pattern_digest(
     }
     tagged_digest(RELAXED_PATTERN_TAG, e.as_bytes())
 }
+
+/// What one failed substitution attempt's selection places prove
+/// (`spec/verify.md` §4 step 3, "A failed substitution attempt"; WP-345).
+///
+/// The walk gives one per attempt unit it wrote (`slip_digest::Output::attempts`),
+/// sorted by `(key, digest)`. It is part of no digest and of no shard: the
+/// comparison reads it in the job that walked both images.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttemptFeed {
+    /// The attempt unit's key.
+    pub key: Digest,
+    /// The attempt unit's strict digest.
+    pub digest: Digest,
+    /// The keys of every unit of each entity that holds one of the
+    /// attempt's selection places, strictly ascending: the units whose
+    /// equality in both images shows the selection the attempt fed
+    /// unchanged. `Err` names why the places prove nothing.
+    pub holders: Result<Vec<Digest>, &'static str>,
+}

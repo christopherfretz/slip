@@ -1,0 +1,5 @@
+WRONG IMAGE (WP-345, the selection the attempt fed changes): a1 with a non-template
+`outer::operator<<(lib::stream &, int)` that wins `o << short` by promotion. Moving `use` out of
+`outer` loses both `outer` operators: the template's failed attempt is on the pre-image's side
+only, and the call now selects the member `operator<<(long)`. clang++-19: both compile; exit
+code 14 before, 7 after. The attempt stays a finding: its holder `use` differs.

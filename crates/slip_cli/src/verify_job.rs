@@ -41,7 +41,7 @@ use slip_model::names::{NameNote, Names, NamesEntry};
 use slip_model::overlay::Overlay;
 use slip_model::owned_lists::OwnedList;
 use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
-use slip_model::relaxed::{Accepted, RelaxedUnit};
+use slip_model::relaxed::{Accepted, AttemptFeed, RelaxedUnit};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
 use slip_model::verdict::{ByOutcome, FindingKind, Verdict, VerdictKind};
@@ -287,6 +287,7 @@ pub fn verify_caching<S: BuildHasher>(
         &g,
         &post.digests,
         &post.relaxed_units,
+        &post.attempts,
         post.relax_scope.as_ref(),
         ns_used,
         &edits,
@@ -924,6 +925,7 @@ fn pre_image(
     g: &[(GroupClass, Vec<u8>)],
     post_digests: &Digests,
     post_relaxed: &[RelaxedUnit],
+    post_attempts: &[AttemptFeed],
     post_relax_scope: Option<&RelaxScope>,
     namespace_rule_used: bool,
     edits: &[MarkableEdit],
@@ -1017,6 +1019,8 @@ fn pre_image(
                                 has_namespace_rule: true,
                                 namespace_rule_used,
                                 claim_holds: &claim_holds,
+                                pre_attempts: &out.attempts,
+                                post_attempts,
                             };
                             compare_groups_full(&pre_g, &post_g, post_alts, &exemptions, Some(&rcx))
                         } else {
@@ -1115,6 +1119,8 @@ struct Post {
     ownership: Option<(Vec<Digest>, Vec<Counter>)>,
     /// Post-image relaxed units from step 1 (`spec/digest.md` §8, WP-187).
     relaxed_units: Vec<RelaxedUnit>,
+    /// Post-image failed attempts' selection places from step 1 (WP-345).
+    attempts: Vec<AttemptFeed>,
     /// Used-namespace-rule scope from step 1 for step 4 (`spec/digest.md` §8.1, WP-189).
     relax_scope: Option<RelaxScope>,
     /// Section 45 (WP-187): accepted relaxed-pair differences from step 2r.
@@ -1149,6 +1155,18 @@ struct Post {
     /// The tier of §4 step 5 (WP-342): section 49 when the observer is
     /// in it, else the rule that kept it out.
     outcome: Option<Result<ByOutcome, outcome::Refused>>,
+}
+
+/// Step 2r's counters (`spec/verify.md` §7.2), each written only when non-zero.
+fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 6] {
+    [
+        ("verify.relaxed.accepted", stats.accepted),
+        ("verify.relaxed.patterns", stats.patterns),
+        ("verify.relaxed.strings", stats.strings),
+        ("verify.relaxed.refused", stats.refused),
+        ("verify.relaxed.attempts_accepted", stats.attempts_accepted),
+        ("verify.relaxed.attempts_unproven", stats.attempts_unproven),
+    ]
 }
 
 impl Post {
@@ -1206,6 +1224,7 @@ impl Post {
             existing_use,
             ownership: None,
             relaxed_units: output.relaxed,
+            attempts: output.attempts,
             relax_scope: output.relax_scope,
             relaxed: Vec::new(),
             relaxed_stats: RelaxedStats::default(),
@@ -1257,6 +1276,7 @@ impl Post {
             existing_use,
             ownership,
             relaxed_units: _,
+            attempts: _,
             relax_scope: _,
             relaxed,
             relaxed_stats,
@@ -1286,14 +1306,13 @@ impl Post {
             ("verify.traces.unstable", unstable),
             ("verify.traces.panicked", panicked),
             ("verify.invalid.unmarked.pre", pre_unmarked),
-            ("verify.relaxed.accepted", relaxed_stats.accepted),
-            ("verify.relaxed.patterns", relaxed_stats.patterns),
-            ("verify.relaxed.strings", relaxed_stats.strings),
-            ("verify.relaxed.refused", relaxed_stats.refused),
             (slip_verify::run::CMDLINE_SKIPPED_COUNTER, cmdline_skipped_count),
             (slip_verify::run::PREDEFINE_SKIPPED_COUNTER, predefine_skipped_count),
             (slip_verify::run::CMDLINE_ONCE_GUARD_COUNTER, cmdline_once_guard_count),
-        ] {
+        ]
+        .into_iter()
+        .chain(relaxed_counters(&relaxed_stats))
+        {
             if value > 0 {
                 counters.push(Counter { name: name.to_owned(), value });
             }

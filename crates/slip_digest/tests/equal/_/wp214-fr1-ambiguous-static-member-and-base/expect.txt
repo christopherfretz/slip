@@ -1,2 +1,0 @@
-# Clang 19 rejects side A ("member 'X' found in multiple base classes of different types") and accepts side B, so this is no finding. Kiln accepts A (Kiln defect 2, reported); the digest writes both patterns and both instantiations equal.
-# Expected to FAIL once Kiln fixes defect 2 (side A gets diagnosed, its record `failed`, the side indeterminate): then move this pair to `indeterminate/` (WP-214 re-check b, N1).
