@@ -1,43 +1,35 @@
 //! Names written in a macro argument (tier 1; `spec/migrate.md` §11.8,
-//! `spec/landed/migrate/WP-366.md`; design macro-sites §1.3, package A1).
+//! `spec/landed/migrate/WP-366.md`, `spec/landed/migrate/WP-374.md`; design
+//! macro-sites §1.3, packages A1 and A3).
 //!
 //! A written token in argument text reaches the parser once per use of its
 //! parameter: each such *landing* is a row of its own, and every row of one
 //! name whose whole written range is the same argument bytes
-//! ([`super::rows::Row::landing`]) is a landing of one claim site. This module
-//! reads what each landing's own chain shows, from Kiln's preprocessing record
-//! and nothing else ([`chain`]), and combines the landings of one site in one
-//! observer into one claim ([`combine`], §11.8 rules 1 to 4).
-//!
-//! **No completeness claim.** A1 reads the hops of the rows Kiln gave: an
-//! argument copy that is no row (a use of the parameter in a macro the row's
-//! own chain does not pass through, a declaring use) is not seen here. It is
-//! the judge's: verify parses every observer of the edited bytes again and
-//! compares every unit, so such a copy is compared where it lands. The forward
-//! record that closes this (Kiln's `fates`) is package A3.
-
-use std::collections::BTreeSet;
+//! ([`super::rows::Row::landing`]) is a landing of one claim site. The site's
+//! complete account is Kiln's forward record (`PpRecord::fates`, read in
+//! [`crate::relocate::fates`] and checked per site in `claims.rs`): every
+//! delivered copy is a row of this name at this site (C), and no copy is
+//! pasted, invoked, consumed by a directive or unrecorded (P). This module
+//! reads what each landing's own chain shows of `__VA_OPT__` ([`chain`]: the
+//! fates list a `__VA_OPT__` use as delivered or dropped, not as such), and
+//! combines the landings of one site in one observer into one claim
+//! ([`combine`], §11.8 rules 1 to 4).
 
 use slip_kiln::Unit;
-use slip_kiln::kiln::pp::{ExpFlags, Origin, ParamUse, RecordFlags};
+use slip_kiln::kiln::pp::Origin;
 use slip_kiln::kiln::source::Loc;
 
 /// Bound on the hops of one token's chain (each is to an older entry).
 const MAX_HOPS: usize = 1 << 12;
 
-/// Why a landing's chain refuses the site (design macro-sites §1.3, §8).
+/// Why a landing's own chain refuses the site (design macro-sites §1.3, §8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Fault {
-    /// A parameter the token is substituted for is a `##` operand in some use
-    /// (`refuse(pasted)`; over-refuses a token interior to the argument until
-    /// A3: `m4.rq.t1.paste_hop`).
-    PasteHop,
     /// A parameter the token is substituted for is used inside `__VA_OPT__`
     /// (`refuse(crossing)`, cause `va_opt`).
     VaOpt,
-    /// The record does not show the chain whole: a regrouped invocation, an
-    /// origin Kiln does not know, an incomplete record, or no record
-    /// (`refuse(crossing)`, cause `record_gap`).
+    /// The chain does not reach the file through argument hops, or there is
+    /// no record (`refuse(crossing)`, cause `record_gap`).
     RecordGap,
 }
 
@@ -45,69 +37,31 @@ impl Fault {
     /// The cause's name, in notes and counters.
     pub(super) fn name(self) -> &'static str {
         match self {
-            Fault::PasteHop => "paste_hop",
             Fault::VaOpt => "va_opt",
             Fault::RecordGap => "record_gap",
         }
     }
 }
 
-/// The record gaps under which an expansion chain is not shown whole: a
-/// restored or imported state, exhausted location space, a truncated record.
-/// (`SHADOW_INCOMPLETE` is about directive reads, not expansions.)
-const GAPS: [RecordFlags; 4] = [
-    RecordFlags::RESTORED,
-    RecordFlags::IMPORTED,
-    RecordFlags::LOC_SPACE_EXHAUSTED,
-    RecordFlags::TRUNCATED,
-];
-
 /// The chain of the token at `loc` from where the parser received it back to
 /// its bytes in a file (`PpRecord::origin`, one `Origin::Arg` hop per
 /// substitution), and at each hop every use of that parameter in that
-/// definition (`PpRecord::param_uses`). `Ok` holds the names of the macros
-/// that stringize a parameter on the chain (the claim's `stringized <macro>`
-/// notes); a `##` use, a `__VA_OPT__` use, or a chain the record does not show
-/// whole is `Err`.
-pub(super) fn chain(unit: &Unit<'_>, loc: Loc) -> Result<BTreeSet<Vec<u8>>, Fault> {
+/// definition (`PpRecord::param_uses`): a use inside `__VA_OPT__` is
+/// [`Fault::VaOpt`]. Paste edges, stringized copies, invocations and record
+/// gaps are the site's fates, not this chain's.
+pub(super) fn chain(unit: &Unit<'_>, loc: Loc) -> Result<(), Fault> {
     let Some(pp) = unit.pp_record() else { return Err(Fault::RecordGap) };
-    let gaps = pp.gaps();
-    if GAPS.iter().any(|&g| gaps.contains(g)) {
-        return Err(Fault::RecordGap);
-    }
     let sm = unit.sm();
-    let symbols = unit.ast().symbols();
-    let mut stringized = BTreeSet::new();
-    let mut fault: Option<Fault> = None;
+    let mut va_opt = false;
     let mut at = loc;
     for hop in 0..MAX_HOPS {
         match pp.origin(sm, at) {
             Origin::File(_) if hop > 0 => {
-                return match fault {
-                    Some(f) => Err(f),
-                    None => Ok(stringized),
-                };
+                return if va_opt { Err(Fault::VaOpt) } else { Ok(()) };
             }
             Origin::Arg { exp, arg, from, .. } => {
-                if pp.flags(exp).contains(ExpFlags::REGROUPED) {
-                    return Err(Fault::RecordGap);
-                }
                 let def = pp.exp(exp).def;
-                for u in pp.param_uses(def, arg as usize) {
-                    let f = match u.kind {
-                        ParamUse::PasteOperand => Some(Fault::PasteHop),
-                        _ if u.in_va_opt => Some(Fault::VaOpt),
-                        ParamUse::Stringized => {
-                            let name = symbols.as_str(pp.def(def).def.name());
-                            stringized.insert(name.as_bytes().to_vec());
-                            None
-                        }
-                        ParamUse::Plain => None,
-                    };
-                    if let Some(f) = f {
-                        fault = Some(fault.map_or(f, |g| g.min(f)));
-                    }
-                }
+                va_opt |= pp.param_uses(def, arg as usize).into_iter().any(|u| u.in_va_opt);
                 at = from;
             }
             _ => return Err(Fault::RecordGap),
@@ -132,11 +86,8 @@ pub(super) enum Want<S> {
 pub(super) enum Combined<P> {
     /// No landing makes a claim (every one class L, O or A, never edited).
     Nothing,
-    /// Some landing refuses: the first refusal's reason, every refusal's pins.
-    /// `through`: no landing refuses on its own, but the landings combine to a
-    /// `replace` that writes through a guarded landing (a keep raised by rule
-    /// 3), and every guarded landing refuses.
-    Refused { through: bool },
+    /// The site is refused, `by` whom.
+    Refused { by: By },
     /// Every claiming landing keeps.
     Keep,
     /// Every landing that claims writes these pieces at the written rung (rule
@@ -145,6 +96,23 @@ pub(super) enum Combined<P> {
     /// Rule 1 (a never-edited landing beside an edit) or rule 4 (the rooted
     /// spellings differ): `refuse(uses_disagree)`.
     Disagree,
+}
+
+/// Who refuses a site ([`Combined::Refused`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum By {
+    /// Some landing refuses on its own: the first refusal's reason, every
+    /// refusal's pins.
+    Own,
+    /// No landing refuses on its own, but the landings combine to a `replace`
+    /// that writes through a guarded landing (a keep raised by rule 3), and
+    /// every guarded landing refuses.
+    Through,
+    /// The landings combine to a `replace` that no landing's guard refuses,
+    /// and the site's own account refuses it (WP-374: a copy that is no row
+    /// of this name here, or one pasted, invoked, consumed by a directive or
+    /// unrecorded).
+    Site,
 }
 
 /// One landing as [`combine`] reads it.
@@ -156,7 +124,7 @@ pub(super) struct Vote<P> {
     /// one could be written; asked only when the landings differ.
     pub(super) rooted: Option<P>,
     /// Its own chain or class refuses it should the claim write through it
-    /// (a `##` hop, `__VA_OPT__`, a record gap, class D at tier 1).
+    /// (`__VA_OPT__`, a chain that does not reach the file, class D at tier 1).
     pub(super) guarded: bool,
 }
 
@@ -171,14 +139,17 @@ pub(super) enum Stance<P> {
 /// §11.8 rules 1 to 4 over the landings of one site. A `replace` writes
 /// through every claiming landing, so it stands only when no landing is
 /// guarded: every landing written through passes its own checks, whichever
-/// rule raised it.
-pub(super) fn combine<P: Clone + PartialEq>(votes: &[Vote<P>]) -> Combined<P> {
+/// rule raised it. It writes every copy of the site's tokens as well, so it
+/// stands only when the site is not guarded (`site_guarded`: §1.2 (C), (P)
+/// from Kiln's fates). A `keep`, rule 1 and rule 4 write nothing.
+pub(super) fn combine<P: Clone + PartialEq>(votes: &[Vote<P>], site_guarded: bool) -> Combined<P> {
     match rules(votes) {
         Combined::Replace { .. }
             if votes.iter().any(|v| v.guarded && matches!(v.want, Want::Claim(_))) =>
         {
-            Combined::Refused { through: true }
+            Combined::Refused { by: By::Through }
         }
+        Combined::Replace { .. } if site_guarded => Combined::Refused { by: By::Site },
         c => c,
     }
 }
@@ -193,7 +164,7 @@ fn rules<P: Clone + PartialEq>(votes: &[Vote<P>]) -> Combined<P> {
         })
         .collect();
     if claims.iter().any(|s| matches!(s, Stance::Refuse)) {
-        return Combined::Refused { through: false };
+        return Combined::Refused { by: By::Own };
     }
     let never = claims.len() < votes.len();
     let edits: Vec<&P> = claims
@@ -244,7 +215,7 @@ mod tests {
     #[test]
     fn rq_t1_combine_rules() {
         use Stance::{Keep, Refuse, Replace};
-        let c = |w: Vec<Vote<u8>>| combine(&w);
+        let c = |w: Vec<Vote<u8>>| combine(&w, false);
         // Only never-edited landings: no claim.
         assert_eq!(c(vec![v(Want::Never, None), v(Want::Never, None)]), Combined::Nothing);
         // Rule 1.
@@ -256,7 +227,7 @@ mod tests {
         // A refusal wins.
         assert_eq!(
             c(vec![v(Want::Claim(Refuse), None), v(Want::Claim(Replace(1)), Some(1))]),
-            Combined::Refused { through: false }
+            Combined::Refused { by: By::Own }
         );
         // Rule 2.
         assert_eq!(
@@ -290,25 +261,25 @@ mod tests {
     #[test]
     fn rq_t1_combine_guards_every_landing_written() {
         use Stance::{Keep, Replace};
-        let c = |w: Vec<Vote<u8>>| combine(&w);
+        let c = |w: Vec<Vote<u8>>| combine(&w, false);
         // Rule 3 raises a guarded keep: refused through it.
         assert_eq!(
             c(vec![g(Want::Claim(Keep), Some(3)), v(Want::Claim(Replace(2)), Some(3))]),
-            Combined::Refused { through: true }
+            Combined::Refused { by: By::Through }
         );
         // In either order, and with a guarded edit that rule 3 raises too.
         assert_eq!(
             c(vec![v(Want::Claim(Replace(1)), Some(3)), g(Want::Claim(Keep), Some(3))]),
-            Combined::Refused { through: true }
+            Combined::Refused { by: By::Through }
         );
         assert_eq!(
             c(vec![v(Want::Claim(Replace(1)), Some(3)), g(Want::Claim(Replace(2)), Some(3))]),
-            Combined::Refused { through: true }
+            Combined::Refused { by: By::Through }
         );
         // Rule 2 writes through every landing as well.
         assert_eq!(
             c(vec![g(Want::Claim(Replace(2)), None), v(Want::Claim(Replace(2)), None)]),
-            Combined::Refused { through: true }
+            Combined::Refused { by: By::Through }
         );
         // Nothing written: a guarded keep is no refusal.
         assert_eq!(c(vec![g(Want::Claim(Keep), None), v(Want::Claim(Keep), None)]), Combined::Keep);
@@ -325,6 +296,48 @@ mod tests {
         assert_eq!(
             c(vec![g(Want::Claim(Keep), Some(3)), v(Want::Claim(Replace(2)), Some(4))]),
             Combined::Disagree
+        );
+    }
+
+    // WP-374 (design macro-sites §1.2 (C), (P), §6 A3): a site whose fates
+    // refuse refuses every `replace` the landings combine to, by rule 2 or
+    // rule 3, and nothing that writes nothing. A landing's own guard is named
+    // first.
+    #[test]
+    fn rq_t1_combine_site_guard_refuses_every_write() {
+        use Stance::{Keep, Refuse, Replace};
+        let s = |w: Vec<Vote<u8>>| combine(&w, true);
+        let site = Combined::Refused { by: By::Site };
+        // Rule 2 and rule 3 write: refused by the site.
+        assert_eq!(s(vec![v(Want::Claim(Replace(2)), None)]), site);
+        assert_eq!(
+            s(vec![v(Want::Claim(Replace(2)), None), v(Want::Claim(Replace(2)), None)]),
+            site
+        );
+        assert_eq!(
+            s(vec![v(Want::Claim(Keep), Some(3)), v(Want::Claim(Replace(2)), Some(3))]),
+            site
+        );
+        // A keep, rules 1 and 4, no claim, and a landing's own refusal write
+        // nothing new: as without the site's guard.
+        assert_eq!(s(vec![v(Want::Claim(Keep), None)]), Combined::Keep);
+        assert_eq!(s(vec![v(Want::Never, None)]), Combined::Nothing);
+        assert_eq!(
+            s(vec![v(Want::Never, None), v(Want::Claim(Replace(2)), Some(2))]),
+            Combined::Disagree
+        );
+        assert_eq!(
+            s(vec![v(Want::Claim(Keep), Some(3)), v(Want::Claim(Replace(2)), Some(4))]),
+            Combined::Disagree
+        );
+        assert_eq!(
+            s(vec![v(Want::Claim(Refuse), None), v(Want::Claim(Replace(2)), None)]),
+            Combined::Refused { by: By::Own }
+        );
+        // A guarded landing written through is named before the site.
+        assert_eq!(
+            s(vec![g(Want::Claim(Keep), Some(3)), v(Want::Claim(Replace(2)), Some(3))]),
+            Combined::Refused { by: By::Through }
         );
     }
 }

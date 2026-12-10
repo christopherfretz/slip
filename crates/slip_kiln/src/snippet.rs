@@ -1280,7 +1280,6 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         pp_record_scope,
         pp_record_resolve_skipped,
         dump_pp_record,
-        dump_pp_record_fates: _,
         host_call_test_handler,
         host_calls_visible,
         env,
@@ -1289,6 +1288,7 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         dump_expr_extents,
         dump_stmt_extents,
         dump_pp_record_source_order,
+        dump_pp_record_fates,
         working_directory,
         work_dir,
         written_ref_keys,
@@ -1454,6 +1454,8 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         // Kiln 9ba2e8364 (batch 10): the friend-binding dump
         // (`-fkiln-dump-friend-bindings`, WP-4003).
         dump_friend_bindings,
+        // Kiln WP-4967: the fates dump (`-fkiln-dump-pp-record=fates`).
+        dump_pp_record_fates,
     );
     // The parts of three option groups that are files or reports; their
     // limits and the sanitizer set are the language's.

@@ -2650,6 +2650,10 @@ int dead = legacy::dbgs();
         unsub.iter().any(|r| r.tokens.contains(&b"inner_drop".to_vec())),
         "`KEEP_M(DROP3(legacy::inner_drop()))` must be reported (WA5): {unsub:#?}"
     );
+    // WP-374: an invocation written in a dropped argument (`ID_M(`, `DROP3(`) is
+    // `Invoked` in Kiln's fates, so no range holds that macro's name.
+    let names = [b"ID_M".to_vec(), b"DROP3".to_vec()];
+    assert!(!unsub.iter().any(|r| names.iter().any(|n| r.tokens.contains(n))), "{unsub:#?}");
     assert!(
         !unsub.iter().any(|r| r.tokens.contains(&b"kept_ok".to_vec())),
         "`WRAP_BOTH(legacy::kept_ok())` survived in A so must NOT be uncovered (WA5): {unsub:#?}"
