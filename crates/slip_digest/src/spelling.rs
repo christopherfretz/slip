@@ -1623,6 +1623,7 @@ mod tests {
 
     /// What a head obligation's definitions give when Kiln gives no bytes
     /// for some (`spec/landed/verify/WP-385.md` §4 rule 4, the follow-up).
+    #[derive(Clone, Copy)]
     enum Strip {
         /// Kiln's bodies as they are.
         Nothing,
@@ -1736,13 +1737,9 @@ mod tests {
             };
             let heads = [head];
             let expected = expected_from(unit, &expected_defs(bodies, &heads));
-            let walk = WalkInputs {
-                rules: &RuleTable::empty(),
-                read_only: ReadOnly::EVERY_FILE,
-                existing: &[],
-                existing_local: &[],
-                existing_openings: &[],
-            };
+            let (rules, read_only) = (&RuleTable::empty(), ReadOnly::EVERY_FILE);
+            let (existing, existing_local, existing_openings) = (&[], &[], &[]);
+            let walk = WalkInputs { rules, read_only, existing, existing_local, existing_openings };
             let mut check = Check::new(unit, &input, &walk);
             let mut carried = carried_names(unit, &input);
             for c in &mut carried {
