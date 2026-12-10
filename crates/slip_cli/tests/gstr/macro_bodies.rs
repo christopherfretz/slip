@@ -21,10 +21,13 @@
 //!   so a body range is seen (WP-369 review round 1, F4);
 //! - a post-image whose `#define` an edit broke with a line break is not
 //!   verified (apply refuses to write one, `spec/edits.md` §7.1; this pins
-//!   that verify does not accept it either).
+//!   that verify does not accept it either);
+//! - (WP-373) an observer whose only use of the body is a stringisation or
+//!   a directive rejects the edit that the requalifier refuses there
+//!   (`stringized_only`, `directive_use`).
 
 use super::macro_args::{
-    V1Run, assert_mismatch_changed_on, run_v1_one, run_v1_with, string_note_lines,
+    V1Run, assert_mismatch_changed_on, run_v1, run_v1_one, run_v1_with, string_note_lines,
 };
 use super::*;
 
@@ -299,4 +302,86 @@ int a(int x) { return CALL_F(x); }
     assert_eq!(shard.outcome.status, Status::Diagnosed, "{:?}", shard.outcome);
     assert!(shard.outcome.message.contains("expected unqualified-id"), "{:?}", shard.outcome);
     assert!(shard.verdict.is_none());
+}
+
+// ---------------------------------------------------------------------------
+// An observer whose every landing of the body is not code (WP-373)
+// ---------------------------------------------------------------------------
+
+/// The requalifier refuses a body site with a landing that only stringises
+/// the body (`stringized_only`, `rq_t2_stringized_only_refuses`). This pins
+/// that verify rejects the edit too, when one observer only stringises it:
+/// the header's `CALL()` is code in `code.cpp` (verified there) and only
+/// `XSTR(CALL())` in `text.cpp`, whose literal is strict: `changed` on `b`.
+#[test]
+fn vr_gstr_t2_stringize_only_observer_changed() {
+    let h = "\
+namespace legacy { int f(); }
+#define STR(x) #x
+#define XSTR(x) STR(x)
+#define CALL() legacy::f()
+";
+    let run = run_v1(
+        "t2-stringize-only-observer",
+        &[
+            ("h.h", h),
+            ("code.cpp", "#include \"h.h\"\nint a() { return CALL(); }\n"),
+            ("text.cpp", "#include \"h.h\"\nconst char *b() { return XSTR(CALL()); }\n"),
+        ],
+        &[("code.cpp", &[]), ("text.cpp", &[])],
+        &[
+            ("h.h", "legacy", 0, "acme", None),
+            ("h.h", "legacy::f", 0, "::acme::f", Some("legacy::f()")),
+        ],
+    );
+    assert_eq!(verdict(&run, "code.cpp"), VerdictKind::Verified);
+    assert_mismatch_changed_on("t2-stringize-only-observer", &run, "text.cpp", "b");
+}
+
+/// The requalifier refuses a body site with a landing that a directive
+/// consumes (`directive_use`, `rq_t2_used_in_if_refuses`). This pins that
+/// verify rejects the edit too, when one observer only reads the body in
+/// `#if`: `F` is code in `code.cpp` (verified there) and only the argument
+/// of `__has_cpp_attribute` in `dir.cpp`. The rooted spelling a tier-2 edit
+/// always writes (`::acme::f`) is no attribute name there: `dir.cpp` is not
+/// parsed, and the run is not verified.
+#[test]
+fn vr_t2_directive_only_observer_rejected() {
+    let h = "\
+namespace legacy { int f(); }
+#define F legacy::f
+";
+    let dir = "\
+#include \"h.h\"
+#if __has_cpp_attribute(F)
+int flag() { return 1; }
+#else
+int flag() { return 0; }
+#endif
+";
+    let run = run_v1(
+        "t2-directive-only-observer",
+        &[
+            ("h.h", h),
+            ("code.cpp", "#include \"h.h\"\nint a() { return F(); }\n"),
+            ("dir.cpp", dir),
+        ],
+        &[("code.cpp", &[]), ("dir.cpp", &[])],
+        &[
+            ("h.h", "legacy", 0, "acme", None),
+            ("h.h", "legacy::f", 0, "::acme::f", Some("legacy::f()")),
+        ],
+    );
+    assert_eq!(verdict(&run, "code.cpp"), VerdictKind::Verified);
+    let s = run.shard("dir.cpp");
+    assert_eq!(s.outcome.status, Status::Diagnosed, "{:?}", s.outcome);
+    assert!(
+        s.outcome
+            .message
+            .contains("builtin feature check macro requires a parenthesized identifier"),
+        "{:?}",
+        s.outcome
+    );
+    assert!(s.verdict.is_none());
+    assert_ne!(run.rep.verdict(), RunVerdict::Verified, "{}", run.rep.to_text());
 }

@@ -101,7 +101,9 @@ fn wp382_macro_pin_none_reaches_every_round_record() {
     let rounds = rounds_of(&summary);
     assert_eq!(get_str(&summary, "stop_reason"), Some("pin_none"), "{summary:?}");
     assert_eq!(rounds.len(), 2, "{summary:?}");
-    let by_reason = counts(&[("macro_body", 1)]);
+    // `s` in `CALL_S`'s replacement list is a tier-2 site (WP-373): refused
+    // by its rooted spelling's reason, not `macro_body` at the invocation.
+    let by_reason = counts(&[("inline_view", 1)]);
     for (tag, record) in [("round 1", &rounds[0]), ("round 2", &rounds[1]), ("summary", &summary)] {
         assert_eq!(get_u64(record, "macro_pin_none"), Some(1), "{tag}: {summary:?}");
         assert_eq!(

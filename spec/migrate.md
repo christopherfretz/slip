@@ -3788,6 +3788,9 @@ the units a refusal would hold: the movers among the units of its found
 declarations, and its holder's unit when the name is not rooted by its
 spelling (`m4.rq.x.body_pins`, distinct units; `rq_x_body_site_counters`).
 A macro argument, or a name with a component outside the body, is not one.
+Since WP-373 a name wholly in one owned replacement list is tier-2 text, not
+X (`spec/landed/migrate/WP-373.md` §1): these counters see only the owned
+body names Kiln gives no body range.
 
 RQ-4 holds except for dependent rows: their found declarations come from the
 definition's found set, whose `found` is the entity's first declaration when no
@@ -4063,6 +4066,11 @@ A `contested` site therefore pins them (§8.3): staying them takes the
 `replace` away in the next round, and the site is kept. A `replace` can have
 no such mover (its spelling can change because a namespace on its route
 moves, a using-directive hop for one); it then names no subject.
+Names written in a macro argument (tier 1) and in an owned macro's
+replacement list (tier 2) are claimed once per site per observer over all
+their landings: `spec/landed/migrate/WP-366.md` §3 and
+`spec/landed/migrate/WP-373.md` §2 to §4 (tier 2 always rooted, and checked
+against Kiln's `fates` before it is written).
 The tests check that no `contested` range or insertion site of a driven case
 (`relocate_refusals`, `relocate_blocks`, `relocate_render`) is `pin none`;
 that reaches only the cases where two observers contest a site (WP-295 review,
