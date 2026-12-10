@@ -344,6 +344,11 @@ pub(crate) fn explicit_instantiation_holder(ast: &Ast, d: DeclId) -> bool {
     misc.expl_inst_directive()
         || misc.expl_inst_dump_kind().is_some()
         || ast.spec_info(d).is_some_and(|(_, i)| {
+            // `ExplicitInstantiationDeclaration` decides no holder in any
+            // known shape (each `extern template` directive is a holder
+            // by its flag or dump kind); kept because it only widens the
+            // holders, the side that fails closed
+            // (`spec/landed/digest/WP-383.md`).
             matches!(
                 i.kind,
                 SpecKind::ExplicitInstantiationDeclaration
@@ -376,6 +381,9 @@ pub(crate) fn unread_holder(ast: &Ast, h: DeclId) -> Option<Unread> {
         .get(h)
         .ctx()
         .and_then(of)
+        // Kiln's record of a nested prototype parameter's owner (§18.3.2).
+        // Each one known also reaches the directive through its context,
+        // which Kiln does not promise; kept, as it only widens the holders.
         .or_else(|| ast.written_refs.prototype_param_owner(h).and_then(of))
 }
 
