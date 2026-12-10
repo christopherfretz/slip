@@ -66,8 +66,10 @@ use crate::walk::{FastMap, Walk};
 
 mod attempt;
 
-/// `k` of a sentinel (WP-153 §3.3, §6).
-pub(crate) const SENTINEL: u64 = 7;
+/// `k` of a sentinel (WP-153 §3.3, §6): 0, which names no Kiln kind
+/// (`SubstKind` counts from 1), so a sentinel never shares a name with a
+/// key's unit.
+pub(crate) const SENTINEL: u64 = 0;
 /// `form` 5: roots, rows and mapped delegation identities (267r2 §4.1).
 const FORM_B: u64 = 5;
 /// Counter slots for the known kinds and slot 0 for an unknown kind.
@@ -228,6 +230,7 @@ fn slot_of(kind: SubstKind) -> usize {
         SubstKind::Alias => 4,
         SubstKind::Deduction => 5,
         SubstKind::NttpType => 6,
+        SubstKind::BaseClause => 7,
     }
 }
 
@@ -266,6 +269,7 @@ fn kind_word(i: usize) -> &'static str {
         4 => "alias",
         5 => "deduction",
         6 => "nttp_type",
+        7 => "base_clause",
         _ => "unknown",
     }
 }
@@ -345,7 +349,8 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
             | SubstKind::Satisfaction
             | SubstKind::DefaultArg
             | SubstKind::Alias
-            | SubstKind::NttpType => true,
+            | SubstKind::NttpType
+            | SubstKind::BaseClause => true,
         };
         if !read {
             w.subst_counts.unread[i] += 1;
@@ -385,7 +390,7 @@ enum Subject {
     Uv(u64),
 }
 
-/// A sentinel (WP-153 §6): key `substitution` / root / `substitution(7)`
+/// A sentinel (WP-153 §6): key `substitution` / root / `substitution(0)`
 /// / the digest of the cause's word and its subject; derived, in the
 /// derived group of `file`; indeterminate for `cause`.
 fn sentinel(
@@ -469,7 +474,10 @@ fn disc(w: &mut Walk<'_>, key: SubstKey) -> Hashed {
                 s.uv(0).indeterminate(DEDUCTION_KEY);
             }
         }
-        SubstKind::PartialMatch | SubstKind::Satisfaction | SubstKind::Alias => {}
+        SubstKind::PartialMatch
+        | SubstKind::Satisfaction
+        | SubstKind::Alias
+        | SubstKind::BaseClause => {}
     })
 }
 
@@ -646,6 +654,10 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
             s.indeterminate(ROOT_TAG);
         }
         SubstKind::Deduction if !slots.is_empty() => {
+            s.indeterminate(ROOT_TAG);
+        }
+        // One `Type` slot per substituted base class (Kiln WP-4986).
+        SubstKind::BaseClause if slots.iter().any(|slot| slot.tag != RootTag::Type) => {
             s.indeterminate(ROOT_TAG);
         }
         _ => {}
@@ -1016,5 +1028,25 @@ pub(crate) fn counters(w: &Walk<'_>, out: &mut Vec<slip_model::Counter>) {
         for (i, &count) in counts.iter().enumerate() {
             push(format!("edges.{word}.{}", kind_word(i)), count);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use slip_kiln::kiln::ast::written_refs::SubstKind;
+
+    use super::{SENTINEL, kind_word, slot_of};
+
+    /// A key's unit is named by Kiln's kind number and a sentinel by
+    /// [`SENTINEL`]: no kind Kiln has shares the sentinel's name, and each
+    /// kind has its own counter slot and word (Kiln WP-4986 added kind 7).
+    #[test]
+    fn kinds_and_the_sentinel_have_distinct_names() {
+        for kind in SubstKind::ALL {
+            assert_ne!(kind as u64, SENTINEL, "{kind:?}");
+            assert_eq!(slot_of(kind), kind as usize, "{kind:?}");
+            assert_ne!(kind_word(slot_of(kind)), "unknown", "{kind:?}");
+        }
+        assert_eq!(kind_word(slot_of(SubstKind::BaseClause)), "base_clause");
     }
 }

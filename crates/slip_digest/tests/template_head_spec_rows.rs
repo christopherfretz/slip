@@ -1495,10 +1495,24 @@ CD<n::S> x;
 /// WP-350: the waivable class of Kiln's spec-row miss.
 const SPEC_MISS_DISCARDED: Cause = Cause::Unaccounted("kiln/spec-row-miss");
 
-/// A partial specialisation whose match fails for `PDepAgg<int>`: Kiln
-/// misses the designator `.a`'s row inside the discarded attempt and
-/// frames the miss `discarded-no-key` (Kiln WP-4788's own reproducer).
+/// A partial specialisation whose match fails for `P<int>` at a
+/// pseudo-destructor name (`~X`), a site Kiln cannot record (spec/ast.md
+/// §18.14.2): the attempt's scope is poisoned, no key commits, and Kiln
+/// frames the miss of `~X`'s row `discarded-no-key`.
 const DISCARDED_SRC: &str = "\
+template <class...> using void_t = void;
+template <class T> T &&dv();
+struct Agg { using X = Agg; };
+template <class T, class = void> struct P { static constexpr int v = 0; };
+template <class T> struct P<T, void_t<decltype(dv<T &>().~X())>> { static constexpr int v = 1; };
+static_assert(P<int>::v == 0);
+";
+
+/// The partial match that fails for `PDepAgg<int>` (Kiln WP-4788's own
+/// reproducer), `DISCARDED_SRC` until Kiln WP-4979: the failed designator
+/// `.a` now has an unresolved row in the attempt's failed key, so nothing
+/// is missed.
+const FAILED_DESIGNATOR_SRC: &str = "\
 template <class...> using void_t = void;
 struct Agg { int a; };
 template <class T, class = void> struct PDepAgg { static constexpr int v = 0; };
@@ -1506,6 +1520,17 @@ template <class T> struct PDepAgg<T, void_t<decltype(T{.a = 1})>> { static const
 static_assert(PDepAgg<Agg>::v == 1);
 static_assert(PDepAgg<int>::v == 0);
 ";
+
+/// Kiln WP-4979: a dependent field designator that fails in a partial
+/// match is a row of the failed key, not a miss, so the image owes no
+/// spec-row miss, nor any other cause.
+#[test]
+fn wp350_a_failed_designator_is_a_row_of_its_failed_key() {
+    let empty = RuleTable::empty();
+    let out = digest_cpp(&[("main.cpp", FAILED_DESIGNATOR_SRC)], "main.cpp", &empty, &[]);
+    assert!(miss_keys(&out).is_empty(), "{:?}", out.all_causes);
+    assert!(out.causes.is_empty(), "{:?}", out.causes);
+}
 
 /// A declarator Kiln WP-4477 still misses inside the real instantiation
 /// `CD<n::S>`: Kiln frames the miss `instantiation`.
