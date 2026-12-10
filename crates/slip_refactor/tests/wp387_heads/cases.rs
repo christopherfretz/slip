@@ -462,6 +462,47 @@ fn wp387_h5_macro_name_captures_body() {
     assert_refused_cause("wp387_h5_macro", &done, "macro_body", "m4.rq.t2.captured", "legacy::g()");
 }
 
+/// D3, a forwarded argument: `OUTER(Y)` passes `Y` on to `INNER`, whose
+/// list writes the head. Kiln's `origin` of the anchor's token leads
+/// through the argument hop to `INNER`'s parameter; the head is respelled
+/// in `INNER`'s list, `OUTER`'s unchanged.
+#[test]
+fn wp387_forwarded_argument_anchor_is_a_head_site() {
+    let src = "namespace legacy { struct Y { int v = 4; }; }\n#define INNER(T) legacy::T{}\n#define OUTER(T) INNER(T)\nint main() { return OUTER(Y).v - 4; }\n";
+    let done = converge("wp387_forward", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_verified("wp387_forward", &done, &["m.cpp"]);
+    assert_t2_line(&done, "m.cpp", "#define INNER(T) ::acme::T{}");
+    assert_t2_line(&done, "m.cpp", "#define OUTER(T) INNER(T)");
+}
+
+/// An argument hop inside the head's definition: `GET(N)`'s list passes
+/// `N` to `ID`, so Kiln's `origin` of the anchor's token is `ID`'s
+/// argument, whose `from` leads to `GET`'s parameter token after the head.
+/// The head is respelled in `GET`'s list.
+#[test]
+fn wp387_hop_to_the_heads_definition() {
+    let src = "namespace legacy { namespace X86 { inline int get_A() { return 1; } } }\n#define ID(x) x\n#define GET(N) legacy::X86::ID(N)()\nint main() { return GET(get_A) - 1; }\n";
+    let done = converge("wp387_hop", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_t1_verified("wp387_hop", &done, &["m.cpp"]);
+    assert_t2_line(&done, "m.cpp", "#define GET(N) ::acme::X86::ID(N)()");
+}
+
+/// A head site whose anchor has no identifier (`operator+`, an argument)
+/// has no member for its head obligation (§3.4): `refuse(macro_body)`,
+/// cause `record_gap`, never written without one.
+#[test]
+fn wp387_anchor_without_identifier_is_record_gap() {
+    let src = "namespace legacy { struct S { int v; }; inline int operator+(S a, S b) { return a.v + b.v; } }\n#define CALL(F) legacy::F\nint main() { legacy::S a{1}, b{2}; return CALL(operator+)(a, b) - 3; }\n";
+    let done = converge("wp387_gap", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_refused_cause(
+        "wp387_gap",
+        &done,
+        "macro_body",
+        "m4.rq.head.record_gap",
+        "legacy::operator+(legacy::S, legacy::S)",
+    );
+}
+
 /// H1 (a), C1 (`Attribute::ENUM_NAME`): the leader through the anchor
 /// written in one replacement list, the tail an argument. The tail no
 /// longer makes the name X: the site is the qualifier through the anchor,

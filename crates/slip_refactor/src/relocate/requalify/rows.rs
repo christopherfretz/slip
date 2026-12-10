@@ -976,22 +976,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             )
             .is_none()
         {
-            return Ok(Named {
-                classes,
-                last,
-                outcome: Outcome {
-                    proposal: Proposal::Keep,
-                    unseen: None,
-                    died_at_directive: None,
-                },
-                demanded: Vec::new(),
-                site: None,
-                class: RowClass::L,
-                hold_gap: false,
-                through: Vec::new(),
-                route_decls: Vec::new(),
-                head: None,
-            });
+            return Ok(Named::member_scope(classes, last));
         }
         let fail = |NoHolder| RowsError::NoHolder { id: chain[last], at: self.describe(or) };
         let start = match wr.get(chain[0]).qualifier.link() {
@@ -1032,22 +1017,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let unqualified = matches!(wr.get(chain[0]).qualifier.link(), QualLink::None);
         let hold_gap =
             unqualified && outcome.died_at_directive == Some(0) && outcome.unseen.is_none();
-        // H1 (design macro-viability §3.1): the tail never decides. A name
-        // whose anchor is not written where its head is, the head written in
-        // one replacement list, is a head site: its class is its anchor's
-        // role's, its site the head's bytes (H1 (b)).
-        let head = match anchor {
-            Some(a) if a > 0 && classes[a].0 == RowClass::X => {
-                self.head_site(chain, a, cx.file_cache).and_then(|(site, key, h)| {
-                    let class = self.class_by_role(chain[a], wr.get(chain[a])).ok()?;
-                    matches!(class, RowClass::D | RowClass::N).then(|| {
-                        classes[a] = (class, Some(site));
-                        (site, key, h)
-                    })
-                })
-            }
-            _ => None,
-        };
+        // H1 (design macro-viability §3.1): the tail never decides.
+        let head = anchor.and_then(|a| self.head_of(chain, a, &mut classes, cx.file_cache));
         let uneditable = classes[..=last].iter().any(|&(c, _)| c == RowClass::X);
         let class = name_class(classes[last].0, uneditable, self.is_d_terminal(tr));
         let site = match (outcome.proposal, class) {
@@ -1074,6 +1045,28 @@ impl<'u, 'c> Classifier<'u, 'c> {
             through,
             route_decls,
             head,
+        })
+    }
+
+    /// H1 (b) (design macro-viability §3.1): a name whose anchor `chain[a]`
+    /// (class X) is not written where its head is, the head written in one
+    /// replacement list, is a head site: its anchor's class is its role's
+    /// (D or N), its site the head's bytes, set in `classes`.
+    fn head_of(
+        &self,
+        chain: &[WrittenRefId],
+        a: usize,
+        classes: &mut [(RowClass, Option<Site>)],
+        file_cache: &mut FileCache<'_>,
+    ) -> Option<(Site, BodyKey, HeadAnchor)> {
+        if a == 0 || classes[a].0 != RowClass::X {
+            return None;
+        }
+        let (site, key, h) = self.head_site(chain, a, file_cache)?;
+        let class = self.class_by_role(chain[a], self.ast.written_refs.get(chain[a])).ok()?;
+        matches!(class, RowClass::D | RowClass::N).then(|| {
+            classes[a] = (class, Some(site));
+            (site, key, h)
         })
     }
 
@@ -2319,6 +2312,26 @@ struct Named {
     /// A head site (H1 (b)): its range, Kiln's body site of the head, and the
     /// head.
     head: Option<(Site, BodyKey, HeadAnchor)>,
+}
+
+impl Named {
+    /// A name whose anchor is its leader, a member of its qualifier's
+    /// operand's scope (`T::type` with `T` dependent): kept, class L, no
+    /// site.
+    fn member_scope(classes: Vec<(RowClass, Option<Site>)>, last: usize) -> Named {
+        Named {
+            classes,
+            last,
+            outcome: Outcome { proposal: Proposal::Keep, unseen: None, died_at_directive: None },
+            demanded: Vec::new(),
+            site: None,
+            class: RowClass::L,
+            hold_gap: false,
+            through: Vec::new(),
+            route_decls: Vec::new(),
+            head: None,
+        }
+    }
 }
 
 /// Each namespace alias's and written using-directive's target name (design

@@ -2204,6 +2204,25 @@ fn head_cause(unit: &Unit<'_>, ast: &Ast, anchor: WrittenRefId) -> Option<&'stat
     }
 }
 
+/// One landing's vote for [`landings::combine`]: its claim's stance (a
+/// spelled keep is a keep), its rooted spelling and whether a guard holds it.
+fn vote(l: &Landing) -> landings::Vote<Vec<Piece>> {
+    landings::Vote {
+        want: match &l.want {
+            Want::Never => Want::Never,
+            Want::Claim(Stance::Keep | Stance::KeepSpelling(_)) => {
+                Want::Claim(landings::Stance::Keep)
+            }
+            Want::Claim(Stance::Refuse { .. }) => Want::Claim(landings::Stance::Refuse),
+            Want::Claim(Stance::Replace { pieces, .. }) => {
+                Want::Claim(landings::Stance::Replace(pieces.clone()))
+            }
+        },
+        rooted: l.rooted.clone(),
+        guarded: l.guard.is_some(),
+    }
+}
+
 /// H2: the rung a head site's spelling takes: a reroot's written head led
 /// by `::` (`Rung::Reroot` in head mode), else the full path; a whole name's
 /// is `rung`.
@@ -2304,23 +2323,7 @@ fn combine_landings(
 ) -> Result<Option<Claim>, String> {
     let body = stage != Stage::T1;
     let stage = stage.name();
-    let votes: Vec<landings::Vote<Vec<Piece>>> = landings
-        .iter()
-        .map(|l| landings::Vote {
-            want: match &l.want {
-                Want::Never => Want::Never,
-                Want::Claim(Stance::Keep | Stance::KeepSpelling(_)) => {
-                    Want::Claim(landings::Stance::Keep)
-                }
-                Want::Claim(Stance::Refuse { .. }) => Want::Claim(landings::Stance::Refuse),
-                Want::Claim(Stance::Replace { pieces, .. }) => {
-                    Want::Claim(landings::Stance::Replace(pieces.clone()))
-                }
-            },
-            rooted: l.rooted.clone(),
-            guarded: l.guard.is_some(),
-        })
-        .collect();
+    let votes: Vec<landings::Vote<Vec<Piece>>> = landings.iter().map(vote).collect();
     let site_guard = site.and_then(|s| s.guard);
     let shape = landings::Shape { body, site_guarded: site_guard.is_some() };
     let combined = landings::combine(&votes, shape);
@@ -2403,9 +2406,6 @@ fn combine_landings(
             let unkeyed = matches!(pieces.last(), Some(Piece::Identifier { key: None, .. }));
             Stance::Replace { pieces, rung: 3, unkeyed, pins: all }
         }
-        // WP-375: readings at tier 0 and at tier 1 that need different text
-        // refuse the site as landings do, noted with the macro whose argument
-        // the bytes are, and counted.
         // H3 (design macro-viability §3.1): the landings of a head site need
         // different heads (or one is never edited): `family_split`, refused
         // `macro_body` and pinned by the movers among the landings' anchor
@@ -2418,6 +2418,9 @@ fn combine_landings(
             }
             Stance::Refuse { reason: Reason::MacroBody, pins: family }
         }
+        // WP-375: readings at tier 0 and at tier 1 that need different text
+        // refuse the site as landings do, noted with the macro whose argument
+        // the bytes are, and counted.
         Combined::Disagree => {
             if two_tiers {
                 *counters.entry("m4.rq.t1.tier_clash".to_owned()).or_default() += 1;
