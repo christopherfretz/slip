@@ -64,9 +64,9 @@ use super::propose::{self, Decision, Judge};
 use super::rows::{Cause, Classifier, Proposal, Row, RowClass, RowsOut, Site};
 use super::spell::{self, Ask};
 use super::world::{Side, World};
-use super::{MAX_NS_DEPTH, retained, udir};
+use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
-use crate::relocate::{FileCache, NsCache, namespace_scope_unit, unit_key};
+use crate::relocate::{FileCache, NsCache, namespace_scope_unit};
 
 /// Where a claim is: its file range, tier bits and outermost invocation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,6 +118,17 @@ struct Pins {
     /// The route declarations [`route_pins`] leaves out because they are no unit
     /// (a namespace): the members fact keys no unit for them.
     non_units: Vec<DeclId>,
+}
+
+impl Pins {
+    /// Adds `other`'s pins to these, every field (§11.9: a refusal of readings
+    /// that disagree is pinned by the union over them).
+    fn union(&mut self, other: Pins) {
+        self.units.extend(other.units);
+        self.names.extend(other.names);
+        self.paired_movers.extend(other.paired_movers);
+        self.non_units.extend(other.non_units);
+    }
 }
 
 /// One claim before it is written.
@@ -253,6 +264,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     // does not certify (`declarator_placement_unknown`) through a pair is walked
     // again with that pair not written (`unpaired`): pinning the pair's subjects
     // cannot cure it, since a pair stands while its nominee has a movers' part.
+    // WP-379: so is a name in a rebuilt file P0 would edit through a pair.
     let mut unpaired: HashSet<DeclId> = HashSet::new();
     let (
         classifier,
@@ -577,6 +589,18 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     else {
                         continue;
                     };
+                    // WP-379: the build writes a rebuilt name's bytes, so no
+                    // round can respell it. A pair on its routes makes the
+                    // namespace it finds through the directive have a second
+                    // side (`Intrinsic` at file scope under `using namespace
+                    // llvm;` finds `llvm::Intrinsic` and, through the pair,
+                    // `mason::Intrinsic`), and no pin can take that away while
+                    // the nominee keeps a movers' part (WP-351). The unit is
+                    // walked again with those pairs not written; the name is
+                    // still refused when it would be edited without them.
+                    if reason == Reason::Rebuilt {
+                        unpair.extend(route_pairs(row, after_image));
+                    }
                     let rooted = classifier.rooted(row.id, &mut ns_cache);
                     let pins = holder_and_found(&classifier, ast, keys, row.id, rooted);
                     claims.push(Claim::one(row.id, at, Stance::Refuse { reason, pins }, true));
@@ -638,7 +662,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             }
         }
         for landings in landings_at.values() {
-            if let Some(c) = combine_landings(landings, &mut t1_counters) {
+            if let Some(c) = combine_landings(landings, &mut t1_counters)? {
                 claims.push(c);
             }
         }
@@ -746,6 +770,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 &independent,
                 &mut movers_by_name,
             )?
+            .keys
             .is_empty()
             {
                 curing_sites.push(site);
@@ -814,7 +839,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     &mut file_cache,
                     &pins,
                     &mut movers_by_name,
-                )?;
+                )?
+                .keys;
                 for (k, disp) in &keys_pinned {
                     builder.ensure_subject(*k, disp.clone());
                 }
@@ -832,7 +858,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 if deferred {
                     pins.paired_movers.clear();
                 }
-                let keys_pinned = resolve_pins(
+                let Movers { keys: keys_pinned, set_aside, stayed } = resolve_pins(
                     unit,
                     &mut world,
                     keys,
@@ -844,12 +870,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 if deferred && keys_pinned.is_empty() {
                     continue;
                 }
+                let mut none_cause = None;
                 if keys_pinned.is_empty() {
                     // WP-300: a refusal whose only movers on its routes are no unit
                     // (a namespace) has no pin the fold can key; a named map error,
                     // never a silent `pin none`.
                     if !pins.non_units.is_empty()
-                        && !movers(
+                        && movers(
                             unit,
                             &mut world,
                             keys,
@@ -857,13 +884,25 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             &mut file_cache,
                             pins.non_units.iter().copied(),
                         )?
-                        .is_empty()
+                        .set_aside
                     {
                         return Err(format!(
                             "requalify: route_pins_empty: a `{}` refusal at {file:?}+{lo}..{hi} \
                              finds only namespaces to pin",
                             reason.name()
                         ));
+                    }
+                    // WP-378: the site stays refused for its reason, with no pin; its
+                    // cause is counted and noted at the site, never silent.
+                    // `no_unit_holder`: its holder (or a found declaration) is a moving
+                    // namespace, which was pinned before and stopped the next fold
+                    // (`unit_unknown`). `units_stay`: every unit it names stays
+                    // already, so no pin cures it (a name Kiln holds by a declaration
+                    // whose unit stays, though the text moves: an explicit
+                    // instantiation's parameter types until Kiln WP-5011).
+                    none_cause = pin_none_cause(set_aside, stayed);
+                    if let Some(cause) = none_cause {
+                        *counters.entry(format!("m4.rq.pin_none.{cause}")).or_default() += 1;
                     }
                     *counters.entry("m4.rq.pin_none".to_owned()).or_default() += 1;
                 }
@@ -882,6 +921,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     macro_site,
                     files,
                 )?;
+                if let Some(cause) = none_cause {
+                    builder.push_note(file, lo, hi, format!("{PIN_NONE_NOTE}{cause}").into_bytes());
+                }
                 finish(builder, &mut counters);
                 *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
                 if c.x_arm {
@@ -1111,6 +1153,25 @@ pub(in crate::relocate) fn fallback_note(offset: u64) -> Vec<u8> {
 /// The prefix of [`fallback_note`]'s message.
 pub(in crate::relocate) const FALLBACK_NOTE: &str = "directive_fallback: ";
 
+/// The prefix of the note a `pin none` refusal carries at its site, followed by
+/// its cause (WP-378; [`pin_none_cause`]): `pins-explain` shows it.
+pub(in crate::relocate) const PIN_NONE_NOTE: &str = "pin_none: ";
+
+/// The cause of a refusal left with no pin (WP-378), from what [`movers`] left
+/// out of its pin set: `no_unit_holder` when a moving namespace or translation
+/// unit was set aside (it would have been the pin, but is no unit),
+/// `units_stay` when a unit it names stays already (the basis keeps it, so no
+/// pin cures the site). `None`: neither (no unit inside the root to name).
+fn pin_none_cause(set_aside: bool, stayed: bool) -> Option<&'static str> {
+    if set_aside {
+        Some("no_unit_holder")
+    } else if stayed {
+        Some("units_stay")
+    } else {
+        None
+    }
+}
+
 /// WP-361: the place of the kept directive whose target `row` writes from the
 /// global namespace ([`kept_rooted_pins`]), if it is one.
 fn kept_rooted_site(
@@ -1160,10 +1221,7 @@ fn settle(
             r.votes += c.votes;
             r.notes.extend(c.notes);
             if let Stance::Refuse { pins, .. } = &mut r.stance {
-                pins.units.extend(p.units);
-                pins.names.extend(p.names);
-                pins.paired_movers.extend(p.paired_movers);
-                pins.non_units.extend(p.non_units);
+                pins.union(p);
             }
         }
         // The refusal stands where the first `replace` was.
@@ -1200,9 +1258,7 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
             ));
         }
         (Stance::Refuse { pins: a, .. }, Stance::Refuse { pins: b, .. }) => {
-            a.units.extend(b.units);
-            a.names.extend(b.names);
-            a.paired_movers.extend(b.paired_movers);
+            a.union(b);
             prev.x_arm |= c.x_arm;
         }
         (
@@ -1299,12 +1355,13 @@ fn route_pins(ast: &Ast, keys: &Keys<'_>, row: &Row) -> Pins {
     }
     let (units, non_units) =
         units.into_iter().partition(|&u| ast.decls.get(u).kind() != DeclKind::Namespace);
-    Pins { units, names: row_names(ast, row.id), non_units, paired_movers: Vec::new() }
+    Pins { units, names: row_names(ast, row.id), non_units, ..Pins::default() }
 }
 
 /// WP-351: the directives on `row`'s routes that the after-image pairs (Kiln's
 /// recorded routes), which the claims walk again unpaired when `row` is a
-/// declarator Kiln does not certify through them.
+/// declarator Kiln does not certify through them, or (WP-379) a name in a
+/// rebuilt file P0 would edit.
 fn route_pairs(row: &Row, after_image: &udir::AfterImage) -> Vec<DeclId> {
     row.route_decls
         .iter()
@@ -1382,6 +1439,12 @@ fn kept_rooted_pins(
 
 /// §11.9 (1): the holder's unit (unless `rooted`: 195-Ka §4, `mb1`) and the
 /// units of the found declarations.
+///
+/// Either can be a namespace (WP-378): Kiln's holder (`enclosing`, spec/ast.md
+/// §18.3) is one when no declaration holds the name (an explicit instantiation of
+/// a function or variable declares nothing, so its names are the namespace's), a
+/// found declaration when the name is a namespace's (`legacy` in `legacy::f`).
+/// [`movers`] never makes either a pin.
 fn holder_and_found(
     classifier: &Classifier<'_, '_>,
     ast: &Ast,
@@ -1399,7 +1462,7 @@ fn holder_and_found(
     if !rooted && let Some(h) = r.enclosing {
         units.push(namespace_scope_unit(ast, keys, h));
     }
-    Pins { units, names: row_names(ast, id), non_units: Vec::new(), paired_movers: Vec::new() }
+    Pins { units, names: row_names(ast, id), ..Pins::default() }
 }
 
 /// The pin set of a refusal (§11.9, RQ-11): the movers among the units of (1);
@@ -1414,19 +1477,16 @@ fn resolve_pins<L: BasisPartLoader>(
     file_cache: &mut FileCache<'_>,
     pins: &Pins,
     movers_by_name: &mut Option<HashMap<Symbol, Vec<DeclId>>>,
-) -> Result<Vec<(Digest, String)>, String> {
+) -> Result<Movers, String> {
     let ast = unit.ast();
     let mut first = movers(unit, world, keys, basis, file_cache, pins.units.iter().copied())?;
     if !pins.paired_movers.is_empty() {
-        first.extend(pins.paired_movers.iter().cloned());
-        first.sort_by_key(|(key, _)| *key);
-        first.dedup_by_key(|(key, _)| *key);
+        first.keys.extend(pins.paired_movers.iter().cloned());
+        first.keys.sort_by_key(|(key, _)| *key);
+        first.keys.dedup_by_key(|(key, _)| *key);
     }
-    if !first.is_empty() {
+    if !first.keys.is_empty() || pins.names.is_empty() {
         return Ok(first);
-    }
-    if pins.names.is_empty() {
-        return Ok(Vec::new());
     }
     let index = movers_by_name.get_or_insert_with(|| {
         let mut m: HashMap<Symbol, Vec<DeclId>> = HashMap::new();
@@ -1448,34 +1508,12 @@ fn resolve_pins<L: BasisPartLoader>(
         .flatten()
         .map(|&d| namespace_scope_unit(ast, keys, d))
         .collect();
-    movers(unit, world, keys, basis, file_cache, named.into_iter())
-}
-
-/// The keys and display names of the movers among `units`, sorted, deduped.
-fn movers<L: BasisPartLoader>(
-    unit: &Unit<'_>,
-    world: &mut World<'_>,
-    keys: &mut Keys<'_>,
-    basis: &mut BasisLookup<'_, L>,
-    file_cache: &mut FileCache<'_>,
-    units: impl Iterator<Item = DeclId>,
-) -> Result<Vec<(Digest, String)>, String> {
-    let ast = unit.ast();
-    let sm = unit.sm();
-    let mut out: BTreeMap<Digest, String> = BTreeMap::new();
-    for e in units {
-        if world.side(e) == Side::Out {
-            continue;
-        }
-        let Some(k) = unit_key(ast, sm, keys, file_cache, e) else { continue };
-        if out.contains_key(&k) {
-            continue;
-        }
-        if !basis.is_stay(&k)? {
-            out.insert(k, slip_digest::display_name(ast, e));
-        }
-    }
-    Ok(out.into_iter().collect())
+    let named = movers(unit, world, keys, basis, file_cache, named.into_iter())?;
+    Ok(Movers {
+        keys: named.keys,
+        set_aside: first.set_aside || named.set_aside,
+        stayed: first.stayed || named.stayed,
+    })
 }
 
 /// The identifier a component's found declaration is named by, if one.
@@ -1761,7 +1799,10 @@ fn one_obligation(pieces: Vec<Piece>) -> Vec<Piece> {
 /// `replace` writes through every claiming landing: when one is guarded (its
 /// chain, its class), the site refuses with the first guard's reason and
 /// cause notes and counters, pinned by the union over every landing.
-fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) -> Option<Claim> {
+fn combine_landings(
+    landings: &[Landing],
+    counters: &mut BTreeMap<String, u64>,
+) -> Result<Option<Claim>, String> {
     let votes: Vec<landings::Vote<Vec<Piece>>> = landings
         .iter()
         .map(|l| landings::Vote {
@@ -1788,8 +1829,8 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
     let fired = |l: &Landing| {
         l.guard.filter(|_| through || matches!(l.want, Want::Claim(Stance::Refuse { .. })))
     };
-    let first = landings.first()?;
-    let (anchor, at) = (first.anchor, claim_at(landings)?);
+    let (Some(first), Some(at)) = (landings.first(), claim_at(landings)) else { return Ok(None) };
+    let anchor = first.anchor;
     let two_tiers = at.tier.count_ones() > 1;
     let n = landings.len() as u64;
     let mut notes = BTreeSet::new();
@@ -1808,35 +1849,31 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
         Want::Never => None,
     };
     let stance = match combined {
-        Combined::Nothing => return None,
+        Combined::Nothing => return Ok(None),
         // The edit is refused because it would write through a guarded keep:
         // the first guard's reason, pinned like `uses_disagree` by the union
         // over every landing (the edits' subjects cure it, by keeping).
         Combined::Refused { through: true } => {
-            let reason = landings.iter().find_map(fired)?.reason;
-            Stance::Refuse { reason, pins: all }
+            let Some(g) = landings.iter().find_map(fired) else { return Ok(None) };
+            Stance::Refuse { reason: g.reason, pins: all }
         }
         Combined::Refused { through: false } => {
             let mut refusals = landings.iter().filter_map(|l| match claimed(l) {
                 Some(Stance::Refuse { reason, pins }) => Some((reason, pins)),
                 _ => None,
             });
-            let (reason, mut pins) = refusals.next()?;
+            let Some((reason, mut pins)) = refusals.next() else { return Ok(None) };
             for (_, p) in refusals {
-                pins.units.extend(p.units);
-                pins.names.extend(p.names);
-                pins.paired_movers.extend(p.paired_movers);
+                pins.union(p);
             }
             Stance::Refuse { reason, pins }
         }
-        Combined::Keep => kept(landings, all),
+        Combined::Keep => kept(landings, &at)?,
         Combined::Replace { pieces, rooted: false } => {
-            let Stance::Replace { pieces: _, rung, unkeyed, pins: _ } = landings
-                .iter()
-                .filter_map(claimed)
-                .find(|s| matches!(s, Stance::Replace { .. }))?
+            let Some(Stance::Replace { pieces: _, rung, unkeyed, pins: _ }) =
+                landings.iter().filter_map(claimed).find(|s| matches!(s, Stance::Replace { .. }))
             else {
-                return None;
+                return Ok(None);
             };
             Stance::Replace { pieces, rung, unkeyed, pins: all }
         }
@@ -1862,23 +1899,29 @@ fn combine_landings(landings: &[Landing], counters: &mut BTreeMap<String, u64>) 
         *counters.entry("m4.rq.t1.tier_unified".to_owned()).or_default() += 1;
     }
     *counters.entry("m4.rq.t1.sites".to_owned()).or_default() += 1;
-    Some(Claim { anchor, at, stance, x_arm: false, votes: n, notes })
+    Ok(Some(Claim { anchor, at, stance, x_arm: false, votes: n, notes }))
 }
 
-/// The keep of a site whose landings keep. A certified retained spelling (only
-/// a tier-0 reading has one, WP-375) is kept with its key, as [`merge`] ranks
-/// it over a plain keep; two keys are two entities, which no one keep answers:
-/// `refuse(uses_disagree)`, pinned by the union over the landings (`all`).
-fn kept(landings: &[Landing], all: Pins) -> Stance {
-    let mut keys = landings.iter().filter_map(|l| match l.want {
-        Want::Claim(Stance::KeepSpelling(k)) => Some(k),
-        _ => None,
-    });
-    match keys.next() {
-        None => Stance::Keep,
-        Some(k) if keys.all(|o| o == k) => Stance::KeepSpelling(k),
-        Some(_) => Stance::Refuse { reason: Reason::UsesDisagree, pins: all },
+/// The keep of a site whose landings keep. A certified retained spelling
+/// (`KeepSpelling`) is Kiln's certificate that an unqualified C-linkage
+/// redeclarator keeps its spelling (WP-329, Kiln WP-4731). Kiln gives none at a
+/// declarator whose bytes are also read as macro argument text: the tier-0
+/// reading is refused `declarator_placement_unknown`
+/// (`rq_t1_claim_c_linkage_declarator_also_argument_text_uncertified`), and a
+/// declarator read at tier 1 is refused `crossing` (`rq_t1_claim_raised_keep_declarative`).
+/// So no landing of a site carries one: one here is a defect, never written as a
+/// plain keep (which drops its spelling obligation) nor as one reading's key, and
+/// the map fails closed, as [`merge`]'s "two names write different text" (WP-375
+/// review F2).
+fn kept(landings: &[Landing], at: &At) -> Result<Stance, String> {
+    if landings.iter().any(|l| matches!(l.want, Want::Claim(Stance::KeepSpelling(_)))) {
+        return Err(format!(
+            "requalify: a retained spelling at {:?}+{}..{} also read as macro argument \
+             text (fail closed)",
+            at.file, at.lo, at.hi
+        ));
     }
+    Ok(Stance::Keep)
 }
 
 /// Where the landings of one site claim (`spec/edits.md` §4.3): the site, the
@@ -2027,5 +2070,118 @@ mod tests {
         assert_eq!(got(Fault::PasteHop), (Reason::Pasted, "paste_hop"));
         assert_eq!(got(Fault::VaOpt), (Reason::Crossing, "va_opt"));
         assert_eq!(got(Fault::RecordGap), (Reason::Crossing, "record_gap"));
+    }
+
+    // WP-375 review F2 (`settle`): the refusal of tier-0 `replace`s that differ
+    // is pinned by the union of their pins, every field ([`Pins::union`]).
+    // `rq_claim_tier0_twice_two_texts_refuse_uses_disagree` pins the units; no
+    // case that compiles gives two such `replace`s different paired movers (a
+    // `replace` has them only as a rooted pair's subjects, and the fold decides a
+    // directive once for its written bytes, `udir`, so every reading carries the
+    // same) or any route namespace (only a refusal has them), so those fields
+    // are pinned here.
+    #[test]
+    fn rq_t0_clash_pins_union_every_field() {
+        let key = |s: &str| (slip_model::hash::content_digest(s.as_bytes()), s.to_owned());
+        let (a, b) = (Symbol::from_index(1), Symbol::from_index(2));
+        let mut pins = Pins {
+            units: vec![DeclId::new(1)],
+            names: vec![a],
+            paired_movers: vec![key("a")],
+            non_units: vec![DeclId::new(3)],
+        };
+        pins.union(Pins {
+            units: vec![DeclId::new(2)],
+            names: vec![b],
+            paired_movers: vec![key("b")],
+            non_units: vec![DeclId::new(4)],
+        });
+        assert_eq!(pins.units, [DeclId::new(1), DeclId::new(2)]);
+        assert_eq!(pins.names, [a, b]);
+        assert_eq!(pins.paired_movers, [key("a"), key("b")]);
+        assert_eq!(pins.non_units, [DeclId::new(3), DeclId::new(4)]);
+    }
+
+    fn pin_key(s: &str) -> (Digest, String) {
+        (slip_model::hash::content_digest(s.as_bytes()), s.to_owned())
+    }
+
+    /// A refusal whose pins hold one entry in every field.
+    fn refuse_every_field(unit: u32, name: Symbol, mover: &str, non_unit: u32) -> Stance {
+        Stance::Refuse {
+            reason: Reason::UsesDisagree,
+            pins: Pins {
+                units: vec![DeclId::new(unit)],
+                names: vec![name],
+                paired_movers: vec![pin_key(mover)],
+                non_units: vec![DeclId::new(non_unit)],
+            },
+        }
+    }
+
+    /// Runs `f` with a real written-ref id and file from a parsed snippet.
+    fn with_anchor(f: impl FnOnce(WrittenRefId, FileId)) {
+        use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+        let snippet = Snippet {
+            files: &[("m.cpp", "namespace n { int v; } int w = n::v;\n")],
+            main: "m.cpp",
+            include: &[],
+            std: "c++17",
+        };
+        parse_with_tables(&snippet, &Extra::default(), |parsed| {
+            let (anchor, _) = parsed.ast.written_refs.iter().next().expect("a written ref");
+            f(anchor, parsed.main_file);
+        })
+        .expect("parses");
+    }
+
+    fn assert_every_pin_field(pins: &Pins, a: Symbol, b: Symbol) {
+        assert_eq!(pins.units, [DeclId::new(1), DeclId::new(2)]);
+        assert_eq!(pins.names, [a, b]);
+        assert_eq!(pins.paired_movers, [pin_key("a"), pin_key("b")]);
+        assert_eq!(pins.non_units, [DeclId::new(3), DeclId::new(4)]);
+    }
+
+    /// Two refusals of one site merge to the union of their pins, every field:
+    /// units, names, paired movers and route namespaces (`non_units`) all
+    /// survive (WP-375 review: `merge` unions through [`Pins::union`]).
+    #[test]
+    fn rq_merge_refuse_refuse_keeps_every_pin_field() {
+        let (a, b) = (Symbol::from_index(1), Symbol::from_index(2));
+        with_anchor(|anchor, file| {
+            let at = At { file, lo: 0, hi: 1, tier: 0, macro_site: None };
+            let mut prev = Claim::one(anchor, at.clone(), refuse_every_field(1, a, "a", 3), false);
+            merge(&mut prev, Claim::one(anchor, at, refuse_every_field(2, b, "b", 4), false))
+                .expect("merges");
+            let Stance::Refuse { pins, .. } = prev.stance else { panic!("still a refusal") };
+            assert_every_pin_field(&pins, a, b);
+        });
+    }
+
+    /// `combine_landings`' refusal loop (refusals not routed through a pair)
+    /// keeps every field of every refusing landing (WP-375 review:
+    /// `combine_landings` unions through [`Pins::union`]).
+    #[test]
+    fn rq_combine_landings_refusals_keep_every_pin_field() {
+        let (a, b) = (Symbol::from_index(1), Symbol::from_index(2));
+        with_anchor(|anchor, file| {
+            let landing = |tier: u64, want: Stance| Landing {
+                anchor,
+                at: At { file, lo: 0, hi: 1, tier, macro_site: None },
+                want: Want::Claim(want),
+                rooted: None,
+                pins: Pins::default(),
+                notes: BTreeSet::new(),
+                guard: None,
+            };
+            let landings = [
+                landing(0b10, refuse_every_field(1, a, "a", 3)),
+                landing(0b10, refuse_every_field(2, b, "b", 4)),
+            ];
+            let mut counters = BTreeMap::new();
+            let c = combine_landings(&landings, &mut counters).expect("combines").expect("a claim");
+            let Stance::Refuse { pins, .. } = c.stance else { panic!("a refusal") };
+            assert_every_pin_field(&pins, a, b);
+        });
     }
 }

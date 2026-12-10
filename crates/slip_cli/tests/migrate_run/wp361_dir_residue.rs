@@ -461,8 +461,11 @@ fn wp361_header_rooted_pair_bound_elsewhere_by_another_includer_completes() {
 
 /// Shape (c)'s boundary: an operator defined through a pair whose declarator
 /// Kiln certifies written from the global namespace (its return type ends in
-/// `&`, so `::` does not glue to it) is written so, and the pair stands. A class
-/// return type is the case Kiln certifies no form for
+/// `&`, so `::` does not glue to it) is written so, and the pair stands. With a
+/// class return type a namespace-scope operator takes the parenthesized rooted
+/// form (Kiln WP-4963,
+/// `wp351_namespace_operator_declarator_through_a_pair_is_rooted`); a class
+/// member's operator takes no rooted form
 /// (`wp351_uncertified_declarator_through_a_pair_unpairs_it`).
 #[test]
 fn wp361_operator_declarator_after_a_reference_return_is_rooted() {
@@ -656,7 +659,7 @@ fn wp361_inner_contest_with_many_movers_converges() {
 }
 
 /// Review 1 (F1): WP-351's header pair that one includer withholds for its
-/// operator declarator, with more movers in `legacy` than the pair's subjects
+/// member operator declarator, with more movers in `legacy` than the pair's subjects
 /// (`wp351_header_pair_contest_pins_only_the_pair_subjects`'s fixture). The
 /// first round pins the pair's two subjects, as on main. In the second, `b.cpp`
 /// writes the header's now-kept follower `using namespace detail;` from the root
@@ -666,7 +669,7 @@ fn wp361_inner_contest_with_many_movers_converges() {
 #[test]
 fn wp361_header_pair_contest_with_many_movers_converges() {
     let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
-        struct Big { int v; };\nBig operator+(const Big &a, long b);\n}\n}\n";
+        struct Big { int v; Big operator+(long b) const; };\n}\n}\n";
     let mut own = String::from(
         "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
          namespace detail { int moving_detail(); }\n",
@@ -680,7 +683,7 @@ fn wp361_header_pair_contest_with_many_movers_converges() {
     defs.push_str("}\n");
     let a = "#include \"uses.h\"\nnamespace legacy { int owned_fn() { return 1; } \
         namespace detail { int moving_detail() { return 2; } } }\n\
-        Big detail::operator+(const Big &a, long b) { return Big{a.v + int(b)}; }\n\
+        Big detail::Big::operator+(long b) const { return Big{v + int(b)}; }\n\
         int user() { return owned_fn() + dep_anchor() + moving_detail() + (Big{1} + 2).v; }\n";
     let files = [
         ("dep/keep.h", dep),

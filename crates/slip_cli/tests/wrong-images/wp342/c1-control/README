@@ -2,6 +2,10 @@ CONTROL: the rule's move, done right. Its only findings are two waivable substit
 (default argument 3 of kit::Head_base, substitution/unaccounted): the observer must be
 verified_by_outcome. Without it the wrong images below would be refused for an unrelated reason.
 kit::Head_base stands in for libstdc++'s std::_Head_base, without parsing the library: its
-defaulted bool parameter reads ::value through a base built on the builtin __is_empty, and the
-substitution of that default leaves Kiln's account positive. The wrong images use it the same way.
+defaulted bool parameter reads kit::is_empty<H>::value, a static member initialised by a call
+of the constexpr function template empty_v<H>() (the builtin __is_empty), and the substitution of
+that default leaves Kiln's account positive: Kiln charges an impure dependent constexpr call as a
+miss. The wrong images use it the same way. Before Kiln WP-4986 the value came from a base,
+constant<bool, __is_empty(T)>; WP-4986 keys that base-clause and the account closes
+(c3-base-clause-keyed).
 clang++-19 -std=c++17: both images compile; exit code 7 both.
