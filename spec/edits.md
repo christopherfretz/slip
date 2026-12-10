@@ -1842,15 +1842,29 @@ and does not remain at the old offset.
 
 **Line breaks in directives** (WP-369). An edit whose expansion holds a
 line break (`\n` or `\r`), whichever piece writes it (spelled, literal,
-dependent or a copy's text; an identifier piece holds none, §2.2), and
-whose range meets a preprocessing directive of its file under any of the
-readings above (from the directive's first token to its line ending, a
-spliced continuation included), or a stretch where apply follows more
-readings at once than it lexes, refuses the set as `Invalid`. The line
-break would end the directive there and change the file's directive
-structure: a tier-2 edit (§2.2) is inside a `#define`'s replacement
-list, where Kiln's range holds no line break but a splice's, and its
-replacement must not add one.
+dependent or a copy's text; an identifier piece holds none, §2.2), is
+looked at only when, under one of the readings above, it **ends inside a
+preprocessing directive** of its file (after the directive's first byte,
+at or before its line ending; a spliced continuation is part of the
+directive) **and does not hold all of it**. Such an edit refuses the set
+as `Invalid` unless the directive still runs to its end through it: the
+file's bytes before the edit, the expansion, then the directive's bytes
+after the edit, read the same way, must end in one directive, which
+starts at the directive's own start when the edit starts inside it. So:
+
+- a line break written right after a splice (a `\` the line break
+  continues) is kept: the directive goes on;
+- an edit that takes in the directive's line ending, or holds the whole
+  directive, is not looked at: it writes where the directive ends itself;
+- an edit that starts inside a directive and ends after it is not looked
+  at either (it takes in the line ending).
+
+Any other line break would end the directive there and change the file's
+directive structure: a tier-2 edit (§2.2) is inside a `#define`'s
+replacement list, where Kiln's range holds no line break but a splice's,
+and its replacement must not add one. An edit with a line break that
+meets a stretch where apply follows more readings at once than it lexes
+refuses the set as `Invalid` too.
 
 *Order.* At one offset, insertions are written in `(side, rank)` order:
 `after` before `before`, then ascending `rank`. A copy writes the
