@@ -6871,10 +6871,20 @@ fn wp378_explicit_instantiation_pins_found_units_never_the_namespace() {
         int user() { return R<G>::h ? 1 : 0; }\n";
     let s = one("wp378-inst", &[("own.h", WP378_OWN), ("a.cpp", a)], None, "");
     assert_refused_pins(&s, "a.cpp", "INST", Reason::MacroBody, &["legacy::GR", "legacy::R"]);
-    // The macro-body sites (§11.8) are `R` in each line of the body; each holds
-    // `legacy::R` alone, never the namespace that holds the instantiation's names.
+    // Since WP-373 the first line's `R` (the definition's qualifier, wholly in
+    // the owned replacement list) is a tier-2 site of its own (§11.8): a
+    // declarative name there refuses `macro_body` (cause `declarative`), pinned
+    // by `legacy::R` alone. The explicit instantiation's `R` is still class X,
+    // the one macro-body site, and it too holds `legacy::R` alone. Neither is
+    // the namespace that holds the instantiation's names.
+    let t2: Vec<&ClaimView> =
+        s.claims().iter().filter(|c| c.file == "own.h" && c.text == "R" && c.tiers == 4).collect();
+    assert_eq!(t2.len(), 1, "{:?}", s.claims());
+    assert_eq!((t2[0].stance, t2[0].reason), (Stance::Refuse, Reason::MacroBody), "{t2:?}");
+    assert_eq!(t2[0].pins, ["legacy::R"], "{t2:?}");
+    assert!(t2[0].notes.iter().any(|n| n == "cause declarative"), "{t2:?}");
     let pins: Vec<usize> = s.body_sites.iter().map(|b| b.pins.len()).collect();
-    assert_eq!(pins, [1, 1], "{:?}", s.body_sites);
+    assert_eq!(pins, [1], "{:?}", s.body_sites);
     let counters = s.claim_counters();
     assert_eq!(counters.get("m4.rq.pin_none.no_unit_holder"), None, "{counters:?}");
 }
@@ -6884,15 +6894,32 @@ fn wp378_explicit_instantiation_pins_found_units_never_the_namespace() {
 /// for its reason (`macro_body`) with no pin, its cause counted
 /// (`m4.rq.pin_none.no_unit_holder`), never a namespace key. The unit that holds
 /// the directive's text is the instantiation's (`legacy::R`); Kiln records no
-/// holder for these names but the namespace, so it is not pinned.
+/// holder for these names but the namespace, so it is not pinned. `GRT` is a
+/// read-only header's macro, so its body name is class X (an owned macro's
+/// body is tier-2 text since WP-373: below, it is written rooted).
 #[test]
 fn wp378_namespace_holder_alone_is_pin_none_with_its_cause() {
     let own = "#pragma once\nnamespace legacy {\ntemplate<class T> struct R { static int h; };\n\
-        template<class T> int R<T>::h = 0;\nstruct G {};\nusing GR = G;\n}\n#define GRT GR\n";
-    let a = "#include \"own.h\"\nnamespace legacy { template int R<GRT>::h; }\n\
+        template<class T> int R<T>::h = 0;\nstruct G {};\nusing GR = G;\n}\n";
+    let a = "#include \"own.h\"\n#include \"dep/grt.h\"\nnamespace legacy { template int R<GRT>::h; }\n\
         int user() { return legacy::R<legacy::G>::h; }\n";
-    let s = one("wp378-holder", &[("own.h", own), ("a.cpp", a)], None, "stay legacy::GR\n");
+    let files = [("own.h", own), ("dep/grt.h", "#pragma once\n#define GRT GR\n"), ("a.cpp", a)];
+    let s = one("wp378-holder", &files, Some("dep"), "stay legacy::GR\n");
     assert_refused_pins(&s, "a.cpp", "GRT", Reason::MacroBody, &[]);
     let counters = s.claim_counters();
     assert_eq!(counters.get("m4.rq.pin_none.no_unit_holder"), Some(&1), "{counters:?}");
+
+    // The same macro owned (WP-373): `GR` is a tier-2 site, written rooted
+    // (`::legacy::GR`, the stayer's rooted spelling), so nothing is refused.
+    let own = format!("{own}#define GRT GR\n");
+    let a = a.replace("#include \"dep/grt.h\"\n", "");
+    let s = one("wp378-holder-owned", &[("own.h", &own), ("a.cpp", &a)], None, "stay legacy::GR\n");
+    let c = s.claim("own.h", "GR");
+    assert_eq!(
+        (c.stance, c.image.as_str(), c.tiers),
+        (Stance::Replace, "::legacy::GR", 4),
+        "{:?}",
+        s.claims()
+    );
+    assert_eq!(s.claim_counters().get("m4.rq.pin_none.no_unit_holder"), None);
 }
