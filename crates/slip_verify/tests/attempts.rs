@@ -1,0 +1,305 @@
+//! WP-345: a failed substitution attempt that one image has and the other
+//! has not (or has with another digest) is compared through the selection
+//! it fed (`spec/verify.md` §4 step 3): accepted only when the walk of the
+//! image that has it proves its places (`AttemptFeed::holders`) and every
+//! unit of their holders is the same in both images, or a pair step 2r
+//! accepted.
+
+use slip_model::Digest;
+use slip_model::digests::{Group, GroupClass, Unit, group_digest};
+use slip_model::relaxed::AttemptFeed;
+use slip_model::verdict::FindingKind;
+use slip_verify::compare::{Comparison, Exemptions, RelaxedContext, compare_groups_relaxed};
+
+fn d(b: u8) -> Digest {
+    Digest([b; 32])
+}
+
+fn group(class: GroupClass, file: &[u8], mut units: Vec<Unit>) -> Group {
+    units.sort_by_key(|u| (u.key, u.digest));
+    let count = units.len() as u64;
+    let indeterminate = units.iter().filter(|u| u.is_indeterminate()).count() as u64;
+    let digest = group_digest(&units);
+    Group { class, file: file.to_vec(), count, indeterminate, digest, units: Some(units) }
+}
+
+fn unit(key: u8, dig: u8) -> Unit {
+    Unit { key: d(key), digest: d(dig), flags: 0 }
+}
+
+/// A failed attempt's unit: derived, flag bit 3.
+fn attempt(key: u8, dig: u8) -> Unit {
+    Unit { key: d(key), digest: d(dig), flags: Unit::SUBSTITUTION_ATTEMPT }
+}
+
+fn feed(key: u8, dig: u8, holders: Result<Vec<u8>, &'static str>) -> AttemptFeed {
+    AttemptFeed {
+        key: d(key),
+        digest: d(dig),
+        holders: holders.map(|h| h.into_iter().map(d).collect()),
+    }
+}
+
+const ATTEMPT: u8 = 0xa0;
+const CALLER: u8 = 0x10;
+const CALLER_OPERANDS: u8 = 0x11;
+
+/// The images: the caller's declared unit (`pre_caller`, `post_caller`
+/// digests), its operand unit (derived, equal), and the attempt on the
+/// pre-image only.
+fn run(
+    pre_caller: u8,
+    post_caller: u8,
+    pre_attempts: &[AttemptFeed],
+    post_attempts: &[AttemptFeed],
+    relaxed: bool,
+) -> Comparison {
+    let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, pre_caller)]);
+    let post_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, post_caller)]);
+    let pre_v =
+        group(GroupClass::Derived, b"a.cpp", vec![unit(CALLER_OPERANDS, 1), attempt(ATTEMPT, 2)]);
+    let post_v = group(GroupClass::Derived, b"a.cpp", vec![unit(CALLER_OPERANDS, 1)]);
+    let holds = |_: u64| false;
+    let cx = RelaxedContext {
+        pre: &[],
+        post: &[],
+        pre_alternates: &[],
+        has_namespace_rule: true,
+        namespace_rule_used: true,
+        claim_holds: &holds,
+        pre_attempts,
+        post_attempts,
+    };
+    compare_groups_relaxed(
+        &[&pre_d, &pre_v],
+        &[&post_d, &post_v],
+        &Exemptions::none(),
+        relaxed.then_some(&cx),
+    )
+    .expect("comparison")
+}
+
+fn attempt_finding(c: &Comparison) -> bool {
+    c.findings.iter().any(|f| f.kind == FindingKind::DerivedChanged && f.key == Some(d(ATTEMPT)))
+}
+
+#[test]
+fn one_sided_attempt_with_its_holders_equal_is_accepted() {
+    let feeds = [feed(ATTEMPT, 2, Ok(vec![CALLER, CALLER_OPERANDS]))];
+    let c = run(5, 5, &feeds, &[], true);
+    assert!(c.findings.is_empty(), "{:?}", c.findings);
+    assert_eq!(c.relaxed_stats.attempts_accepted, 1);
+    assert_eq!(c.relaxed_stats.attempts_unproven, 0);
+}
+
+/// A holder whose group no image's comparison is given (§4.1) is the
+/// same in both images.
+#[test]
+fn a_holder_outside_the_groups_compared_is_the_same() {
+    let feeds = [feed(ATTEMPT, 2, Ok(vec![CALLER, 0x77]))];
+    let c = run(5, 5, &feeds, &[], true);
+    assert!(c.findings.is_empty(), "{:?}", c.findings);
+}
+
+/// The selection the attempt fed changed (a vanished candidate that would
+/// have won, or any other change of the holder): the attempt stays a
+/// difference, with the holder's own.
+#[test]
+fn one_sided_attempt_with_a_holder_that_differs_is_a_finding() {
+    let feeds = [feed(ATTEMPT, 2, Ok(vec![CALLER, CALLER_OPERANDS]))];
+    let c = run(5, 6, &feeds, &[], true);
+    assert!(attempt_finding(&c), "{:?}", c.findings);
+    assert!(c.findings.iter().any(|f| f.kind == FindingKind::Changed && f.key == Some(d(CALLER))));
+    assert_eq!(c.relaxed_stats.attempts_unproven, 1);
+}
+
+/// Places that prove nothing (an `unswept:*` key, a row that records no
+/// selected function, …) keep the difference, whatever the holders.
+#[test]
+fn one_sided_attempt_whose_places_prove_nothing_is_a_finding() {
+    for why in ["place/unswept", "place/incomplete", "place/no-selection", "place/none"] {
+        let feeds = [feed(ATTEMPT, 2, Err(why))];
+        let c = run(5, 5, &feeds, &[], true);
+        assert!(attempt_finding(&c), "{why}: {:?}", c.findings);
+        assert_eq!(c.relaxed_stats.attempts_unproven, 1, "{why}");
+    }
+}
+
+/// No holder at all is no proof.
+#[test]
+fn one_sided_attempt_with_no_holder_is_a_finding() {
+    let feeds = [feed(ATTEMPT, 2, Ok(Vec::new()))];
+    let c = run(5, 5, &feeds, &[], true);
+    assert!(attempt_finding(&c), "{:?}", c.findings);
+}
+
+/// The feed must come from the image that has the attempt, for the same
+/// unit digest.
+#[test]
+fn a_feed_of_the_other_image_or_another_digest_is_no_proof() {
+    let other_image = [feed(ATTEMPT, 2, Ok(vec![CALLER]))];
+    let c = run(5, 5, &[], &other_image, true);
+    assert!(attempt_finding(&c), "{:?}", c.findings);
+    let other_digest = [feed(ATTEMPT, 3, Ok(vec![CALLER]))];
+    let c = run(5, 5, &other_digest, &[], true);
+    assert!(attempt_finding(&c), "{:?}", c.findings);
+}
+
+/// Two feeds of one unit: every one must prove.
+#[test]
+fn every_feed_of_the_unit_must_prove() {
+    let feeds = [feed(ATTEMPT, 2, Ok(vec![CALLER])), feed(ATTEMPT, 2, Err("place/unswept"))];
+    let c = run(5, 5, &feeds, &[], true);
+    assert!(attempt_finding(&c), "{:?}", c.findings);
+}
+
+/// Without step 2r's context (no namespace rule) nothing changes: the
+/// attempt is a finding, as before WP-345.
+#[test]
+fn without_the_relaxed_context_the_attempt_is_a_finding() {
+    let feeds = [feed(ATTEMPT, 2, Ok(vec![CALLER]))];
+    let c = run(5, 5, &feeds, &[], false);
+    assert!(attempt_finding(&c), "{:?}", c.findings);
+}
+
+/// An attempt on both sides with other digests: each side's unmatched
+/// unit needs its own image's proof.
+#[test]
+fn an_attempt_that_differs_needs_both_images_proof() {
+    let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5)]);
+    let pre_v = group(GroupClass::Derived, b"a.cpp", vec![attempt(ATTEMPT, 2)]);
+    let post_v = group(GroupClass::Derived, b"a.cpp", vec![attempt(ATTEMPT, 3)]);
+    let holds = |_: u64| false;
+    let both = [feed(ATTEMPT, 2, Ok(vec![CALLER]))];
+    let post_ok = [feed(ATTEMPT, 3, Ok(vec![CALLER]))];
+    let compare = |pre_attempts: &[AttemptFeed], post_attempts: &[AttemptFeed]| {
+        let cx = RelaxedContext {
+            pre: &[],
+            post: &[],
+            pre_alternates: &[],
+            has_namespace_rule: true,
+            namespace_rule_used: true,
+            claim_holds: &holds,
+            pre_attempts,
+            post_attempts,
+        };
+        compare_groups_relaxed(
+            &[&pre_d, &pre_v],
+            &[&pre_d, &post_v],
+            &Exemptions::none(),
+            Some(&cx),
+        )
+        .expect("comparison")
+    };
+    let c = compare(&both, &post_ok);
+    assert!(c.findings.is_empty(), "{:?}", c.findings);
+    let c = compare(&both, &[]);
+    assert!(attempt_finding(&c), "{:?}", c.findings);
+    let c = compare(&[], &post_ok);
+    assert!(attempt_finding(&c), "{:?}", c.findings);
+}
+
+/// A key whose unmatched unit on one side is not an attempt (a successful
+/// match against a failed one) is not this rule's: a finding.
+#[test]
+fn an_unmatched_unit_that_is_not_an_attempt_is_a_finding() {
+    let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5)]);
+    let pre_v = group(GroupClass::Derived, b"a.cpp", vec![attempt(ATTEMPT, 2)]);
+    let post_v = group(GroupClass::Derived, b"a.cpp", vec![unit(ATTEMPT, 3)]);
+    let holds = |_: u64| false;
+    let feeds = [feed(ATTEMPT, 2, Ok(vec![CALLER]))];
+    // Even a feed for the success (the walk gives none) is no proof.
+    let post_feeds = [feed(ATTEMPT, 3, Ok(vec![CALLER]))];
+    let cx = RelaxedContext {
+        pre: &[],
+        post: &[],
+        pre_alternates: &[],
+        has_namespace_rule: true,
+        namespace_rule_used: true,
+        claim_holds: &holds,
+        pre_attempts: &feeds,
+        post_attempts: &post_feeds,
+    };
+    let c = compare_groups_relaxed(
+        &[&pre_d, &pre_v],
+        &[&pre_d, &post_v],
+        &Exemptions::none(),
+        Some(&cx),
+    )
+    .expect("comparison");
+    assert!(attempt_finding(&c), "{:?}", c.findings);
+}
+
+/// A holder that is indeterminate in either image proves nothing, even
+/// with equal digests.
+#[test]
+fn an_indeterminate_holder_is_no_proof() {
+    let caller = Unit { key: d(CALLER), digest: d(5), flags: Unit::INDETERMINATE };
+    let pre_d = group(GroupClass::Declared, b"a.cpp", vec![caller]);
+    let pre_v = group(GroupClass::Derived, b"a.cpp", vec![attempt(ATTEMPT, 2)]);
+    let post_v = group(GroupClass::Derived, b"a.cpp", vec![]);
+    let holds = |_: u64| false;
+    let feeds = [feed(ATTEMPT, 2, Ok(vec![CALLER]))];
+    let cx = RelaxedContext {
+        pre: &[],
+        post: &[],
+        pre_alternates: &[],
+        has_namespace_rule: true,
+        namespace_rule_used: true,
+        claim_holds: &holds,
+        pre_attempts: &feeds,
+        post_attempts: &[],
+    };
+    let c = compare_groups_relaxed(
+        &[&pre_d, &pre_v],
+        &[&pre_d, &post_v],
+        &Exemptions::none(),
+        Some(&cx),
+    )
+    .expect("comparison");
+    assert!(attempt_finding(&c), "{:?}", c.findings);
+}
+
+/// A holder that differs only in a derived unit (a function template
+/// specialisation's `::<definition>` unit, where Kiln records a dependent
+/// call's selection) keeps the attempt a finding: both the declared and the
+/// derived units of every holder must be equal.
+#[test]
+fn one_sided_attempt_with_a_holder_that_differs_only_in_a_derived_unit_is_a_finding() {
+    const SPEC_DEFINITION: u8 = 0x12;
+    let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5)]);
+    let pre_v =
+        group(GroupClass::Derived, b"a.cpp", vec![unit(SPEC_DEFINITION, 3), attempt(ATTEMPT, 2)]);
+    let post_v = group(GroupClass::Derived, b"a.cpp", vec![unit(SPEC_DEFINITION, 4)]);
+    let holds = |_: u64| false;
+    let compare = |holders: Vec<u8>| {
+        let feeds = [feed(ATTEMPT, 2, Ok(holders))];
+        let cx = RelaxedContext {
+            pre: &[],
+            post: &[],
+            pre_alternates: &[],
+            has_namespace_rule: true,
+            namespace_rule_used: true,
+            claim_holds: &holds,
+            pre_attempts: &feeds,
+            post_attempts: &[],
+        };
+        compare_groups_relaxed(
+            &[&pre_d, &pre_v],
+            &[&pre_d, &post_v],
+            &Exemptions::none(),
+            Some(&cx),
+        )
+        .expect("comparison")
+    };
+    for holders in [vec![SPEC_DEFINITION], vec![CALLER, SPEC_DEFINITION]] {
+        let c = compare(holders.clone());
+        assert!(attempt_finding(&c), "{holders:?}: {:?}", c.findings);
+        assert_eq!(c.relaxed_stats.attempts_unproven, 1, "{holders:?}");
+        assert_eq!(c.relaxed_stats.attempts_accepted, 0, "{holders:?}");
+    }
+    // The control: a holder whose declared unit is all it has is accepted.
+    let c = compare(vec![CALLER]);
+    assert!(!attempt_finding(&c), "{:?}", c.findings);
+    assert_eq!(c.relaxed_stats.attempts_accepted, 1);
+}

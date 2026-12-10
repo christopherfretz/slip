@@ -38,6 +38,8 @@ use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::verdict::{FindingKind, VerdictKind};
 use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
+#[path = "subst_partial_match/attempt_places.rs"]
+mod attempt_places;
 #[path = "subst_partial_match/attempts.rs"]
 mod attempts;
 #[path = "subst_partial_match/recheck_cases.rs"]
