@@ -826,7 +826,10 @@ fn try_verify_with_rebuilt(
         args.extend(["--declared", "d.decl"]);
     }
     args.extend(image);
-    args.extend(["--findings", "100000", "--locate", "100", "--report", "rep.json"]);
+    // Every finding is located: the every-cause audit below reads a
+    // finding's causes from its location, and Kiln WP-5018's charges took
+    // a case past a cap of 100 (`wp319_size_impl_shadow`, 97 → 185).
+    args.extend(["--findings", "100000", "--locate", "100000", "--report", "rep.json"]);
     let out = run(bin, work, &args)?;
     if !matches!(out.status.code(), Some(0 | 1)) {
         return Err(format!("slip verify: {:?}: {}", out.status.code(), out.stderr.trim()));
