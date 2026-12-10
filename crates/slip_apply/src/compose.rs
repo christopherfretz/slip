@@ -48,6 +48,11 @@ pub(crate) struct Expansion {
     pub bytes: Vec<u8>,
     pub spells: Vec<Landing>,
     marks: Vec<(usize, Mark)>,
+    /// Whether [`Self::push_bytes`] or [`Self::append`] wrote a line break
+    /// (`\n` or `\r`). Kept as they write, so an expansion is never scanned
+    /// again where it is appended: a chain of copies is linear (§7.1 "Line
+    /// breaks in directives"; WP-369 review round 1, F5).
+    line_break: bool,
 }
 
 /// A line-structure mark at an offset of an expansion's bytes.
@@ -138,6 +143,7 @@ impl Expansion {
         if (self.bytes.len() as u64).saturating_add(slice.len() as u64) > limit {
             return Err(ApplyError::TooLarge(path.to_vec()));
         }
+        self.line_break |= slice.iter().any(|&b| b == b'\n' || b == b'\r');
         self.bytes.extend_from_slice(slice);
         Ok(())
     }
@@ -161,6 +167,7 @@ impl Expansion {
         );
         self.marks.extend(other.marks.iter().map(|&(at, m)| (at + shift, m)));
         self.bytes.extend_from_slice(&other.bytes);
+        self.line_break |= other.line_break;
         if let Some(a) = meet {
             self.merge_runs(a, b);
         }
@@ -417,7 +424,7 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Settled, ApplyErro
     let mut out = Expansion {
         bytes: Vec::with_capacity(raw.bytes.len() + 2 * raw.marks.len()),
         spells: Vec::with_capacity(raw.spells.len()),
-        marks: Vec::new(),
+        ..Expansion::default()
     };
     let mut runs: Vec<Run> = Vec::new();
     let mut regions: Vec<Region> = Vec::new();
@@ -1010,7 +1017,7 @@ impl<'a, 'b> Work<'a, 'b> {
         needed.sort_unstable_by_key(|&e| self.position[e]);
         for &e in &needed {
             let x = self.expand(e, &bytes, path)?;
-            if e < lay.edits() && x.bytes.iter().any(|&b| b == b'\n' || b == b'\r') {
+            if e < lay.edits() && x.line_break {
                 self.check_line_breaks(e, &bytes, &x.bytes)?;
             }
             if lay.inserts() == 0 {

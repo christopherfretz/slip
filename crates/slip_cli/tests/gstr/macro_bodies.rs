@@ -16,6 +16,9 @@
 //! - a name in a replacement list that gtest stringises (`F` shape) is a
 //!   note, and one that only `XSTR` stringises is strict;
 //! - a redefinition left unedited beside an edited one is not verified;
+//! - a verify job whose declared set has no rule still asks Kiln for the
+//!   preprocessing record when the overlay carries a spelled obligation,
+//!   so a body range is seen (WP-369 review round 1, F4);
 //! - a post-image whose `#define` an edit broke with a line break is not
 //!   verified (apply refuses to write one, `spec/edits.md` §7.1; this pins
 //!   that verify does not accept it either);
@@ -23,7 +26,9 @@
 //!   a directive rejects the edit that the requalifier refuses there
 //!   (`stringized_only`, `directive_use`).
 
-use super::macro_args::{V1Run, assert_mismatch_changed_on, run_v1, run_v1_one, string_note_lines};
+use super::macro_args::{
+    V1Run, assert_mismatch_changed_on, run_v1, run_v1_one, run_v1_with, string_note_lines,
+};
 use super::*;
 
 /// The shard's section 26 as `(seen, held, failed)` counts.
@@ -61,6 +66,25 @@ fn vr_oblig_t2_every_expansion_answers() {
         EVERY_SRC,
         &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f(int)"))],
     );
+    assert_eq!(spellings(&run, "a.cpp"), (1, 1, 0));
+    assert_eq!(verdict(&run, "a.cpp"), VerdictKind::Verified);
+    assert_eq!(run.rep.verdict(), RunVerdict::Verified, "{}", run.rep.to_text());
+}
+
+/// WP-369 review round 1 (F4): a verify job whose declared set has no rule
+/// and whose overlay carries one spelled obligation on a name in a
+/// replacement list (a spelled no-op of `legacy::f` in `CALL`'s body). The
+/// body range is Kiln's `PpRecord::written_range`, so the job must ask for
+/// the record although no rule does (`verify_job.rs`: `pp_record` under any
+/// spelled obligation): the obligation is seen and holds, and the run
+/// verifies.
+#[test]
+fn vr_oblig_t2_no_rules_spelled_body_obligation_verifies() {
+    let src = "namespace legacy { int f(int x); }\n#define CALL(x) legacy::f(x)\n\
+               int a() { return CALL(1); }\n";
+    let declared = Declared::new(vec![], vec![], vec![], vec![]).unwrap();
+    let edits = [("a.cpp", "legacy::f", 0, "legacy::f", Some("legacy::f(int)"))];
+    let run = run_v1_with("t2-no-rules", &[("a.cpp", src)], &[("a.cpp", &[])], &edits, &declared);
     assert_eq!(spellings(&run, "a.cpp"), (1, 1, 0));
     assert_eq!(verdict(&run, "a.cpp"), VerdictKind::Verified);
     assert_eq!(run.rep.verdict(), RunVerdict::Verified, "{}", run.rep.to_text());

@@ -1706,10 +1706,12 @@ fn x_arm(
         reason = Some(Reason::Crossing);
     }
     // Every component located (each a token of a file): the name is X only as
-    // a whole. Kiln's range of the whole name is the invocation's bytes at tier
-    // 0 when the name is the whole expansion (`ID(legacy::x)`: `not_plain`,
-    // design macro-sites §8, until KM-2); otherwise its components are written
-    // in more than one place (`crossing`).
+    // a whole. Kiln's range of the whole name (KM-2's `written_range`) is the
+    // invocation's bytes at tier 0 when the name is a whole expansion that is
+    // no one argument's text (`not_plain`, design macro-sites §8; a whole
+    // expansion of one argument, `ID(legacy::x)`, is that argument's bytes at
+    // tier 1); otherwise its components are written in more than one place
+    // (`crossing`).
     let reason =
         reason.unwrap_or_else(|| match ranges::file_range_or_why_in(&unit.tokens(), whole) {
             Ok(fr) if fr.tier == Tier::File && (whole.lo.is_macro() || whole.hi.is_macro()) => {

@@ -688,6 +688,34 @@ fn s7_1_line_break_kept_after_a_splice_or_over_a_whole_directive() {
     assert!(matches!(build(&s, id, &mem), Err(ApplyError::Invalid(m)) if m.contains("directive")));
 }
 
+// §7.1 (WP-369; review round 1, F5): a line break that only a nested
+// edit writes, through a copy that carries it, is the outer edit's line
+// break too. Whether an expansion holds one is kept as it is written, not
+// scanned again at each level, so the copy must pass it on: here the
+// define's body takes a copy of `b`'s `x y`, whose `x` an edit outside any
+// directive replaces by a line break. Two levels deep, the same.
+#[test]
+fn s7_1_line_break_from_a_nested_edit_through_a_copy_is_refused() {
+    let pre: &[u8] = b"#define F(x) old::f(x)\nint v = F(1);\n";
+    let other: &[u8] = b"x y";
+    let refused = |edits| {
+        let (s, id, mem) = set(&[("/t/a.h", pre), ("/t/b.h", other)], edits);
+        matches!(build(&s, id, &mem), Err(ApplyError::Invalid(m)) if m.contains("directive"))
+    };
+    assert!(refused(vec![edit(0, 13, 19, vec![copy(1, 0, 3)]), edit(1, 0, 1, vec![lit(b"\n")])]));
+    assert!(refused(vec![
+        edit(0, 13, 19, vec![copy(1, 0, 3)]),
+        edit(1, 0, 3, vec![lit(b"("), copy(1, 0, 3), lit(b")")]),
+        edit(1, 0, 1, vec![lit(b"\n")]),
+    ]));
+    // Without the nested line break: written.
+    let b = built(
+        &[("/t/a.h", pre), ("/t/b.h", other)],
+        vec![edit(0, 13, 19, vec![copy(1, 0, 3)]), edit(1, 0, 1, vec![lit(b"z")])],
+    );
+    assert_eq!(b.blobs[0].1, b"#define F(x) z y(x)\nint v = F(1);\n");
+}
+
 // §7.1 (WP-369) with apply's fix round 13: where more than 16 readings of
 // the file are live at once, an edit that writes a line break there is
 // refused, as an insertion is. Sixteen `#include <R"dj(>` lines are each
