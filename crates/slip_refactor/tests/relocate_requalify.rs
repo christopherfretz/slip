@@ -7192,3 +7192,135 @@ fn wp379_macro_body_name_through_a_pair_keeps_it() {
     assert_eq!(counters.get("m4.rq.udir.pair"), Some(&1), "{counters:?}");
     assert_eq!(counters.get("m4.rq.udir.unpaired"), Some(&0), "{counters:?}");
 }
+
+// ---------------------------------------------------------------------------
+// WP-389: an instantiated definition with no text of its own (§11.2 H)
+
+/// The shapes of the instantiated definition Kiln lists among the members of
+/// the opening its pattern is written in, with no text of its own: a static
+/// data member's out-of-line definition instantiated by a member directive
+/// (WP-378's `R`), by use (LLVM `Chrono.h`'s `detail::unit`), by a class
+/// directive (`PassManager.h`'s analysis proxies' `Key`) and through a member
+/// class template (`FunctionExtras.h`'s `UniqueFunctionBase`'s callbacks), and
+/// a static data member template's (the variable-template instance rule,
+/// WP-316). Each names `(tag, template, source)`; `m` moves, the template
+/// stays, so the root is renamed with wraps.
+const WP389_SHAPES: [(&str, &str, &str); 5] = [
+    (
+        "member-directive",
+        "R",
+        "template<class T> struct R { static int h; };\n\
+         template<class T> int R<T>::h = 0;\n\
+         int m() { return 1; }\n}\n\
+         namespace legacy { template int R<int>::h; }\n\
+         int u() { return legacy::R<int>::h + legacy::m(); }\n",
+    ),
+    (
+        "implicit",
+        "U",
+        "template<class T> struct U { static const char v[]; };\n\
+         template<class T> const char U<T>::v[] = \"\";\n\
+         int m() { return 1; }\n}\n\
+         int u() { return legacy::U<int>::v[0] + legacy::m(); }\n",
+    ),
+    (
+        "class-directive",
+        "P",
+        "template<class T> struct P { static int key; int f() { return key; } };\n\
+         template<class T> int P<T>::key;\n\
+         int m() { return 1; }\n}\n\
+         namespace legacy { template struct P<int>; }\n\
+         int u() { return legacy::P<int>().f() + legacy::m(); }\n",
+    ),
+    (
+        "member-class-template",
+        "UB",
+        "template<class R> struct UB { template<class C> struct H { static int cb; }; };\n\
+         template<class R> template<class C> int UB<R>::H<C>::cb = 0;\n\
+         int m() { return 1; }\n}\n\
+         int u() { return legacy::UB<int>::H<char>::cb + legacy::m(); }\n",
+    ),
+    (
+        "member-variable-template",
+        "V",
+        "template<class T> struct V { template<class U> static int t; };\n\
+         template<class T> template<class U> int V<T>::t = 0;\n\
+         int m() { return 1; }\n}\n\
+         int u() { return legacy::V<int>::t<char> + legacy::m(); }\n",
+    ),
+];
+
+/// WP-389 (`spec/migrate.md` §11.2 H): under a root renamed with wraps, an
+/// instantiated definition with no `decl_extents` row takes the segment of the
+/// definition Kiln records it was instantiated from (`Ast::instantiated_from`),
+/// the stayer segment its template is written in: π `S`, σ `S`, no break of H.
+/// It took `M` before (text in no segment), a broken basis (RQ-1) that froze
+/// the observer (lib/IR's `PassManager.cpp` and `PassTimingInfo.cpp`,
+/// SupportTests' `Chrono.cpp`).
+#[test]
+fn wp389_instantiated_definition_takes_its_patterns_segment() {
+    let mut broken = Vec::new();
+    for (tag, template, body) in WP389_SHAPES {
+        let src = format!("namespace legacy {{\n{body}");
+        let policy = format!("stay legacy::{template}\n");
+        let s = one(&format!("wp389-{tag}"), &[("a.cpp", &src)], None, &policy);
+        assert!(s.survey_error.is_none(), "{tag}: {:?}", s.survey_error);
+        if !s.h_violations.is_empty() || s.census.is_err() {
+            broken.push(format!("{tag}: {:?} {:?}", s.h_violations, s.census));
+            continue;
+        }
+        assert_eq!(s.counters["m4.rq.h_violation"], 0, "{tag}");
+        assert_eq!(s.side("legacy::m()", 4), Side::M, "{tag}: {:#?}", s.decls);
+        assert_eq!(s.side(&format!("legacy::{template}"), 2), Side::S, "{tag}: {:#?}", s.decls);
+    }
+    assert!(broken.is_empty(), "{broken:#?}");
+}
+
+/// WP-389's control: the placement is the pattern's, not a waiver. With the
+/// root renamed whole over the same stay (`Case::whole`), the instance takes the
+/// root's side (`M`) as its pattern does, and the basis is broken (RQ-1), as
+/// the template's own declarations break it.
+#[test]
+fn wp389_instantiated_definition_under_a_whole_rename_still_breaks_h() {
+    for (tag, template, body) in WP389_SHAPES {
+        let src = format!("namespace legacy {{\n{body}");
+        let s = one_whole(
+            &format!("wp389-whole-{tag}"),
+            &[("a.cpp", &src)],
+            None,
+            &format!("stay legacy::{template}\n"),
+        );
+        let err = s.census.as_ref().unwrap_err();
+        assert!(
+            err.starts_with(&format!(
+                "h_violation: broken basis (RQ-1): legacy::{template} (π m, σ s)"
+            )),
+            "{tag}: {err}"
+        );
+        // The template, its out-of-line definition and, but for the static
+        // data member template's (whose instance Kiln does not list in the
+        // opening), the instance: each member is judged, none is waived.
+        let n = if tag == "member-variable-template" { 2 } else { 3 };
+        assert_eq!(s.h_violations, vec![format!("legacy::{template}"); n], "{tag}");
+    }
+}
+
+/// WP-389: only an instance with no text of its own takes its pattern's
+/// segment. A member directive written in a wrapped opening has its own text
+/// (Kiln's `decl_extents`), in the stayer run of `a.cpp`'s opening, while the
+/// member it instantiates is written in `own.h`: the directive is placed by its
+/// own text, `S`, and the basis is honest.
+#[test]
+fn wp389_written_directive_keeps_its_own_segment() {
+    let own = "#pragma once\nnamespace legacy {\ntemplate<class T> struct R { static int h; };\n\
+        template<class T> int R<T>::h = 0;\n}\n";
+    let a = "#include \"own.h\"\nnamespace legacy {\nint m() { return 1; }\n\
+        template int R<int>::h;\n}\nint u() { return legacy::R<int>::h + legacy::m(); }\n";
+    let s =
+        one("wp389-written-directive", &[("own.h", own), ("a.cpp", a)], None, "stay legacy::R\n");
+    assert!(s.survey_error.is_none(), "{:?}", s.survey_error);
+    assert!(s.h_violations.is_empty(), "{:?}\n{:#?}", s.h_violations, s.decls);
+    assert!(s.census.is_ok(), "{:?}", s.census);
+    assert_eq!(s.side("legacy::m()", 3), Side::M, "{:#?}", s.decls);
+    assert_eq!(s.side("legacy::R<int>::h", 4), Side::S, "{:#?}", s.decls);
+}

@@ -473,11 +473,19 @@ impl<'u> World<'u> {
         let ast = self.ast;
         // Kiln lists implicit variable-template instances among an
         // opening's members. The written pattern locates their segment.
+        // Likewise an instantiated definition with no text of its own (no
+        // `decl_extents` row): a static data member's out-of-line definition
+        // instantiated for a specialisation, which Kiln lists in the opening of
+        // the definition it was instantiated from (`Ast::instantiated_from`).
         let mut carrier = if ast.decls.get(d).kind() == DeclKind::Var
             && let Some((_, spec)) = ast.spec_info(d)
             && spec.kind == SpecKind::ImplicitInstantiation
         {
             spec.from
+        } else if ast.decl_extents.get(d).is_none()
+            && let Some(pattern) = ast.instantiated_from(d)
+        {
+            pattern
         } else {
             ast.shadow_using(d).unwrap_or(d)
         };
