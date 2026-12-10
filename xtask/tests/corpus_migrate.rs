@@ -786,6 +786,9 @@ case "$cmd" in
     [ -n "$vfs" ] && cp "$STAGE/vfs.json" "$vfs"
     [ -n "$decl" ] && cp "$STAGE/declared.decl" "$decl"
     [ -n "$summary" ] && cp "$STAGE/summary.json" "$summary"
+    if [ -f "$STAGE/migrate-stderr" ]; then
+      cat "$STAGE/migrate-stderr" >&2
+    fi
     if [ -f "$STAGE/migrate-exit" ]; then
       exit "$(cat "$STAGE/migrate-exit")"
     fi
@@ -2101,6 +2104,64 @@ fn fold_errors_record_blocked_observers_except_unlisted_files() {
     assert_eq!(get_field(&point, "stop_reason").and_then(Value::as_str), Some("fold_error"));
     assert_eq!(get_field(&point, "status").and_then(Value::as_str), Some("error"));
     assert_eq!(get_u64(&point, "blocked_by_fold"), Some(6));
+}
+
+/// WP-378: a fold error's cause (the round's `fold_error_detail`, the error's own
+/// text) reaches the corpus log and the result's rounds, corpus paths relative;
+/// without it the log carries `slip`'s diagnostic, relative too. Before, both showed only the
+/// kind (`unit_unknown`) and the log dropped `slip`'s stderr.
+#[test]
+fn wp378_fold_error_detail_reaches_the_log_and_the_result() {
+    let fx = MigrateFixture::new(false);
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    *edit_field(&mut summary, "stop_reason") = Value::Str("fold_error".into());
+    *edit_field(&mut summary, "overlay") = Value::Null;
+    let detail = format!(
+        "fold: unit_unknown: owned stay-set unit legacy (00ab) is not in any members fact \
+         (at {}/dep/keep.h)",
+        fx.layout.src.display()
+    );
+    let Value::Array(rounds) = edit_field(&mut summary, "rounds") else { unreachable!() };
+    *edit_field(rounds.last_mut().unwrap(), "fold_error") = Value::Str("unit_unknown".into());
+    *edit_field(rounds.last_mut().unwrap(), "fold_error_detail") = Value::Str(detail);
+    let Value::Array(units) = edit_field(&mut summary, "units") else { unreachable!() };
+    for unit in units {
+        *edit_field(unit, "edited") = Value::Bool(false);
+        let reasons = Value::Array(vec![Value::Str("unit_unknown".into())]);
+        *edit_field(unit, "refusal_reasons") = reasons.clone();
+        *edit_field(unit, "final_refusal_reasons") = reasons;
+    }
+    write_json(&path, &summary);
+    fs::write(fx.stage.join("migrate-exit"), "1").unwrap();
+    let mut out = Vec::new();
+    assert!(!migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap());
+    let log = String::from_utf8_lossy(&out);
+    let relative = "fold: unit_unknown: owned stay-set unit legacy (00ab) is not in any members \
+                    fact (at dep/keep.h)";
+    assert!(log.contains(&format!("step migrate: fold error: {relative}\n")), "{log}");
+    let result = fixture_result(&fx);
+    let Some(Value::Array(rounds)) = get_field(&result, "rounds") else { panic!("{result:?}") };
+    let last = rounds.last().unwrap();
+    assert_eq!(get_field(last, "fold_error_detail").and_then(Value::as_str), Some(relative));
+    assert_eq!(migrate::fold_error_detail(get_field(&result, "rounds").unwrap()), Some(relative));
+    // A round record without the detail (an older `slip`): the log carries
+    // `slip`'s own diagnostic.
+    let Value::Array(rounds) = edit_field(&mut summary, "rounds") else { unreachable!() };
+    *edit_field(rounds.last_mut().unwrap(), "fold_error_detail") = Value::Null;
+    write_json(&path, &summary);
+    let stderr =
+        format!("slip: migrate run: fold: reading {}/dep/keep.h: gone\n", fx.layout.src.display());
+    fs::write(fx.stage.join("migrate-stderr"), stderr).unwrap();
+    let mut out = Vec::new();
+    assert!(!migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap());
+    let log = String::from_utf8_lossy(&out);
+    assert!(
+        log.contains(
+            "step migrate: fold error: slip: migrate run: fold: reading dep/keep.h: gone\n"
+        ),
+        "{log}"
+    );
 }
 
 /// WP-295 (D-C): the history point carries the last round's movers, stayers and stay
