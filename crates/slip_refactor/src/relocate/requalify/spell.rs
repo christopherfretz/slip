@@ -220,9 +220,12 @@ pub(super) fn spell(
 /// Whether `pieces`, written over the claim site, leave every token where
 /// it is: Kiln's lexer lexes the token before the site, the pieces' bytes and
 /// the token after the site as it lexes each alone
-/// (`Tokens::splice_keeps_tokens`). A rooted spelling joins a `:` or `<`
-/// written right before the site (`c?0:legacy::f()` would become
-/// `c?0:::acme::f()`, which lexes `::` `:`), at every tier; the end of a
+/// (`Tokens::splice_keeps_tokens`). A rooted spelling joins a `:` written
+/// right before the site (`c?0:legacy::f()` would become `c?0:::acme::f()`,
+/// which lexes `::` `:`), at every tier. A `<` joins only before `:::` or
+/// `::>` (the digraph rule, [lex.pptoken]/3.2: `<::` followed by anything
+/// else lexes `<` `::`), which a rooted spelling, `::` then an identifier,
+/// never is; the lexer is asked all the same. The end of a
 /// spelling is the anchor as written, so nothing joins there, and the lexer
 /// is asked about both ends alike. A site that fails is refused
 /// `spell_rejected`, the spelling's own reason, rather than written with a

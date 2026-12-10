@@ -175,3 +175,31 @@ fn wp387_p6a_family_split_pins_and_lands_together() {
     assert!(rounds >= 2, "{summary:?}");
     assert_verified("wp387_p6a", &overlay, &report, &posts);
 }
+
+/// C2 with a template anchor (the shape of `wp334`'s macro before it was
+/// made pasted): `BOX(Box)` writes the head `legacy::cl` in the list and
+/// the anchor as an argument. The head is respelled `::acme::cl`; the
+/// overlay's head lists `Box`, which holds.
+#[test]
+fn wp387_c2_template_anchor_head_verified() {
+    let src = "namespace legacy { namespace cl { template<class T> struct Box { T value; }; inline int sibling() { return 3; } } }\n\
+        #define BOX(T) legacy::cl::T\n\
+        int main() { return BOX(Box)<int>{legacy::cl::sibling()}.value - 3; }\n";
+    let (_, posts, overlay, report) = run_and_verify("wp387_c2_box", &[("m.cpp", src)], "");
+    assert!(posts[0].contains("#define BOX(T) ::acme::cl::T\n"), "{}", posts[0]);
+    assert_eq!(overlay.heads.len(), 1, "{:?}", overlay.heads);
+    let idents: Vec<&[u8]> = overlay.heads[0].members.iter().map(|m| &m.ident[..]).collect();
+    assert_eq!(idents, [&b"Box"[..]]);
+    assert_verified("wp387_c2_box", &overlay, &report, &posts);
+}
+
+/// H1 (a) on WP-378's registry shape: `RC::node` and `Registry<RC::type>`
+/// are no longer class X by their tails; the run pins `legacy::Registry`
+/// alone, completes, and its image verifies.
+#[test]
+fn wp387_h1a_registry_lands_verified() {
+    use super::wp378_namespace_pin::{WP378_REGISTRY, WP378_REGISTRY_USER};
+    let files = [("a.cpp", WP378_REGISTRY_USER), ("own.h", WP378_REGISTRY)];
+    let (_, posts, overlay, report) = run_and_verify("wp387_h1a_registry", &files, "");
+    assert_verified("wp387_h1a_registry", &overlay, &report, &posts);
+}

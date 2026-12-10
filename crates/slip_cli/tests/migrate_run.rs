@@ -1077,9 +1077,10 @@ fn instantiation_readers() -> &'static InstantiationReaders {
         .unwrap();
         fs::write(
             src.join("user.cpp"),
-            // The macro writes the name's qualifier and its argument the
-            // terminal (`crossing`): no tier-2 site claims it, so it pins Box.
-            "#include \"declarations.h\"\n#define BOX(T) legacy::cl::T\nint main() { return BOX(Box)<int>{legacy::cl::sibling()}.value; }\n",
+            // The macro's qualifier is made by `##` (R1, WP-387: refused
+            // `pasted`, as a head written whole would be a head site), so no
+            // site writes it, and it pins Box.
+            "#include \"declarations.h\"\n#define BOX(T) leg##acy::cl::T\nint main() { return BOX(Box)<int>{legacy::cl::sibling()}.value; }\n",
         )
         .unwrap();
         let db = write_cdb(

@@ -4071,6 +4071,10 @@ replacement list (tier 2) are claimed once per site per observer over all
 their landings: `spec/landed/migrate/WP-366.md` §3 and
 `spec/landed/migrate/WP-373.md` §2 to §4 (tier 2 always rooted, and checked
 against Kiln's `fates` before it is written).
+A name whose anchor is an argument or a `##` result and whose namespace
+qualifier is written in one owned replacement list is a head site: the
+qualifier alone is respelled rooted, every landing agreeing, and carries a
+head obligation (`spec/landed/migrate/WP-387.md`).
 The tests check that no `contested` range or insertion site of a driven case
 (`relocate_refusals`, `relocate_blocks`, `relocate_render`) is `pin none`;
 that reaches only the cases where two observers contest a site (WP-295 review,

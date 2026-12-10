@@ -2751,13 +2751,14 @@ mod tests {
                 rooted: None,
                 pins: Pins::default(),
                 guard: None,
+                family: None,
             };
             let landings = [
                 landing(0b10, refuse_every_field(1, a, "a", 3)),
                 landing(0b10, refuse_every_field(2, b, "b", 4)),
             ];
             let mut counters = BTreeMap::new();
-            let c = combine_landings(&landings, None, false, &mut counters)
+            let c = combine_landings(&landings, None, Stage::T1, &mut counters)
                 .expect("combines")
                 .expect("a claim");
             let Stance::Refuse { pins, .. } = c.stance else { panic!("a refusal") };
@@ -2780,6 +2781,7 @@ mod tests {
                 rooted: Some(Vec::new()),
                 pins: Pins::default(),
                 guard: None,
+                family: None,
             };
             let edit = || Stance::Replace {
                 pieces: Vec::new(),
@@ -2801,7 +2803,7 @@ mod tests {
             ];
             for (landings, want) in cases {
                 let mut counters = BTreeMap::new();
-                let c = combine_landings(&landings, Some(&site), true, &mut counters)
+                let c = combine_landings(&landings, Some(&site), Stage::T2, &mut counters)
                     .expect("combines")
                     .expect("a claim");
                 let Stance::Refuse { reason, .. } = c.stance else { panic!("a refusal") };

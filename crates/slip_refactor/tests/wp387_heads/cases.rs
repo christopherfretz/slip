@@ -191,8 +191,8 @@ int main() {
 ";
 
 /// The engine refuses with `reason`, a refusal noted with `cause` and
-/// counted `m4.rq.<stage>.<cause>` once, pinned by the subject `pin`; every
-/// file as written.
+/// counted `m4.rq.<stage>.<cause>` once, pinned by the subject `pin` alone;
+/// every file as written.
 fn assert_refused_cause(tag: &str, done: &Done, reason: &str, counter: &str, pin: &str) {
     let e = engine(done);
     let img = t1_images(done);
@@ -201,15 +201,14 @@ fn assert_refused_cause(tag: &str, done: &Done, reason: &str, counter: &str, pin
         "{tag}: want `{reason}`: {:?}\n{img}",
         e.refusals
     );
-    assert!(
-        e.refusals
-            .iter()
-            .zip(&e.refusal_subjects)
-            .any(|(r, s)| r.split(' ').next() == Some(reason) && s.as_str() == pin),
-        "{tag}: want `{pin}` pinned: {:?} {:?}\n{img}",
-        e.refusals,
-        e.refusal_subjects
-    );
+    let pinned: BTreeSet<&str> = e
+        .refusals
+        .iter()
+        .zip(&e.refusal_subjects)
+        .filter(|(r, _)| r.split(' ').next() == Some(reason))
+        .map(|(_, s)| s.as_str())
+        .collect();
+    assert_eq!(pinned, BTreeSet::from([pin]), "{tag}: {:?}\n{img}", e.refusals);
     assert_eq!(t1_count(done, counter), 1, "{tag}: {:?}\n{img}", e.counters);
     for (rel, pre, _) in &done.fx.sources {
         assert_eq!(&engine_text(done, rel), pre, "{tag}: {rel} written");
@@ -371,6 +370,24 @@ fn wp387_p6a_split_refuses_family_split() {
     );
 }
 
+/// p6a with a relative head inside a mover (`user`): the split refuses
+/// `family_split`, pinned by the family's mover `get_B` alone; the
+/// landings' holder `user` is no pin (pinning it would not reunite the
+/// family).
+#[test]
+fn wp387_p6a_split_relative_head_pins_the_family_only() {
+    let src = "namespace legacy {\nnamespace X86 { inline int get_A() { return 1; } inline int get_B() { return 2; } }\n#define GET(N) X86::get_##N()\ninline int user() { return GET(A) + GET(B); }\n}\nint main() { return legacy::user() == 3 ? 0 : 1; }\n";
+    let done =
+        converge("wp387_p6a_rel", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::X86::get_A\n");
+    assert_refused_cause(
+        "wp387_p6a_rel",
+        &done,
+        "macro_body",
+        "m4.rq.head.family_split",
+        "legacy::X86::get_B()",
+    );
+}
+
 /// p6a `-DTOGETHER` on the engine: the family pinned together (what the
 /// `family_split` pin gives the next round). Both landings keep; the head is
 /// as written, and the mover beside it moves.
@@ -399,6 +416,22 @@ int main() { return legacy_Foo_reg.v == 5 ? 0 : 1; }
 fn wp387_p6b_pasted_root_refuses() {
     let done = converge("wp387_p6b", &[("m.cpp", P6B)], &one("m.cpp"), "");
     assert_refused_cause("wp387_p6b", &done, "pasted", "m4.rq.head.pasted", "legacy::Foo");
+}
+
+/// R1, a head component made by `##`: the root `legacy` is a paste's
+/// result, so no byte of it is written to respell. `refuse(pasted)`, cause
+/// `pasted`, pinned by the found entity alone (rooted by its spelling).
+#[test]
+fn wp387_r1_pasted_head_component_refuses() {
+    let src = "namespace legacy { namespace X86 { inline int get_A() { return 1; } } }\n#define CAT(a, b) a##b\n#define GET CAT(leg, acy)::X86::get_A()\nint main() { return GET - 1; }\n";
+    let done = converge("wp387_r1_made", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_refused_cause(
+        "wp387_r1_made",
+        &done,
+        "pasted",
+        "m4.rq.head.pasted",
+        "legacy::X86::get_A()",
+    );
 }
 
 /// H5 at a head site: the rooted head `::legacy::X86` would write `legacy`
