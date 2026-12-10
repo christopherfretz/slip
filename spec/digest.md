@@ -3036,14 +3036,22 @@ five conditions hold (any failure keeps byte `0`, strict):
    comes either from the markable span's own bytes on that side or from
    macro-body bytes between two parameter substitutions outside every span,
    hence equal by the overlay span guard).
+   A `t_j` spelled in a `#define`'s replacement list (tier 2, `verify.md`
+   §10.2; WP-369) is matched the same way, by its spelling bytes, to a
+   markable edit at that body range; the pre-image claim (`verify.md` §4.4)
+   then requires the name's reference in every expansion of the definition
+   to have `K`, so a body token that one expansion only stringises
+   (`XSTR(CALL())`) or binds elsewhere keeps the literal strict.
 
 Fail-closed shapes (accepted at the cost of a `changed` finding): a span on
 `legacy::g` inside a global-qualified `::legacy::g` (only a span covering the
 full `::legacy::g` matches `whole_written_range`), a span covering a full
 template-id such as `legacy::f<int>` (only a span covering the template name
 `legacy::f` matches the written reference), a requalified macro body forwarded
-through `XSTR` (the edited tokens sit on a `#define` directive line, which
-produces no written-reference file range), a name that is the whole
+through `XSTR` where some expansion of the body is only stringised (the
+claim's every-expansion check, `verify.md` §4.4; before WP-369 the edited
+tokens on a `#define` line had no written-reference file range at all), a
+name that is the whole
 expansion of an invocation nested in the argument, such as
 `ASSERT(F(legacy::f)())` with `#define F(x) x` (Kiln's file range for it is
 the invocation, so the pre-image claim does not hold in step 4), and a

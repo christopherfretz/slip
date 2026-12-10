@@ -822,18 +822,31 @@ fn attack_a_file_entered_twice() {
 }
 
 // A name that is a macro expanding to one name (an object-like macro):
-// the reference's range is the invocation, at tier 0; it denotes what the
-// macro expands to.
+// the name is all of the replacement list, so its range is the list's
+// `other`, at tier 2 (Kiln's written range, WP-369; it was the invocation
+// `g`, at tier 0). The invocation's bytes are no reference's range: not
+// seen. At the list's bytes the reference denotes what the macro expands
+// to.
 #[test]
 fn attack_a_macro_spelled_as_the_name() {
     let src =
         "namespace a { int f(); }\nint other();\n#define g other\nint u() { return «g»(); }\n";
-    let got = one(src, &[Named("a::f()")]);
-    assert_eq!(fails(&got[0]).expect("fails").0, Some(key(src, "other()")));
-    assert_eq!(one(src, &[Named("other()")]), [Holds]);
+    assert_eq!(one(src, &[Named("a::f()")]), [NotSeen]);
+    assert_eq!(one(src, &[Named("other()")]), [NotSeen]);
+    let plain = src.replace(['«', '»'], "");
+    let at = plain.find("other\n").expect("the list") as u32;
+    let files = [("main.cpp", plain.as_str())];
+    let c = case(&files, &[]);
+    let body = |k| Obligation { file: b"main.cpp".to_vec(), lo: at, hi: at + 5, key: k };
+    let (_, got) = run_with(&c, &[body(key(&plain, "a::f()"))]);
+    assert_eq!(fails(&got[0]).expect("fails").0, Some(key(&plain, "other()")));
+    let (_, got) = run_with(&c, &[body(key(&plain, "other()"))]);
+    assert_eq!(got, [Holds]);
 }
 
-// A name inside a macro body (tier 2): no range, not seen, whatever it
+// A name inside a macro body (tier 2): its range is in the `#define`
+// (Kiln's `written_range`, `Place::Body`; WP-369), never the invocation's,
+// so an obligation at the invocation's bytes is not seen, whatever the name
 // denotes.
 #[test]
 fn attack_a_name_in_a_macro_body() {
@@ -1094,7 +1107,7 @@ fn roles_at(src: &str, lo: u32, hi: u32) -> Vec<Role> {
         slip_kiln::written::written_refs(unit)
             .into_iter()
             .filter(|r| {
-                slip_kiln::ranges::file_range_of_span(unit.sm(), r.name)
+                slip_kiln::ranges::file_range_of_span_in(&unit.tokens(), r.name)
                     .is_some_and(|f| (f.lo, f.hi) == (lo, hi))
             })
             .map(|r| r.role)

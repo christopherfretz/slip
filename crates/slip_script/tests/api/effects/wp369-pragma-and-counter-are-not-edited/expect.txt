@@ -1,0 +1,5 @@
+transform <id>
+edit 0 t.cpp:8:9-8:17 tiers 0 =
+report - note "call #0 extent: null, replace: invalid_handle"
+report - note "call #1 extent: null, replace: invalid_handle"
+report - note "call #2 extent, replace: returned"

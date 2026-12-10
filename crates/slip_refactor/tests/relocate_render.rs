@@ -16540,28 +16540,33 @@ fn rq_t1_invocation_nested_in_arg() {
     assert_eq!(t1_count(&done, "m4.rq.t1.stringized"), 1);
 }
 
-/// `ID(legacy::x)`: the name is the whole expansion, and Kiln's range of it is
-/// the invocation, not the argument: `refuse(not_plain)` until KM-2 (A4).
+/// `ID(legacy::x)`: the name is the whole expansion, and Kiln's range of it
+/// (KM-2, WP-369) is the argument at tier 1, so it is respelled there and
+/// verified (it was `refuse(not_plain)` at the invocation before KM-2).
 #[test]
-fn rq_t1_whole_expansion_is_not_plain() {
+fn rq_t1_whole_expansion_is_the_argument() {
     let src = "#define ID(e) e\nnamespace legacy { inline int x = 1; }\nint main() { return ID(legacy::x) - 1; }\n";
     let done = converge("rq_t1_whole_expansion", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_t1_refused("rq_t1_whole_expansion", &done, "not_plain");
+    assert_t1_verified("rq_t1_whole_expansion", &done, &["m.cpp"]);
+    assert!(engine_text(&done, "m.cpp").contains("return ID(acme::x) - 1;"));
+    assert_eq!(t1_count(&done, "m4.rq.t1.sites"), 1);
 }
 
 /// WP-365's strict shape: a name that is the whole expansion of an invocation
 /// nested in a stringized argument (`EXPECT_TRUE(F(legacy::f)())` with
-/// `#define F(x) x`). Kiln's range of the name is the invocation `F(legacy::f)`
-/// (KM-2): the name is not argument text, and its tier-0 spelling is
-/// rejected there (`spell_rejected`), so no edit is written that verify would
-/// have to reject.
+/// `#define F(x) x`). Kiln's range of the name (KM-2, WP-369) is the argument
+/// `legacy::f` of `F`, at tier 1, so it is respelled there like
+/// [`rq_t1_invocation_nested_in_arg`]: the stringized copy changes, and the
+/// image is verified by overlay (it was `spell_rejected` at the invocation
+/// before KM-2).
 #[test]
-fn rq_t1_whole_expansion_nested_in_stringized_arg_is_refused() {
+fn rq_t1_whole_expansion_nested_in_stringized_arg() {
     let src = "#include \"gtest_llvm19.h\"\n#define F(x) x\nnamespace legacy { inline bool f() { return true; } }\nvoid check() { EXPECT_TRUE(F(legacy::f)()); }\n";
     let files = [("gtest_llvm19.h", GTEST_LLVM19), ("m.cpp", src)];
     let done = converge("rq_t1_nested_whole", &files, &one("m.cpp"), "");
-    assert_t1_refused("rq_t1_nested_whole", &done, "spell_rejected");
-    assert!(engine_text(&done, "m.cpp").contains("EXPECT_TRUE(F(legacy::f)());"));
+    assert_t1_verified_by_overlay("rq_t1_nested_whole", &done, "check()");
+    assert!(engine_text(&done, "m.cpp").contains("EXPECT_TRUE(F(acme::f)());"));
+    assert_eq!(t1_count(&done, "m4.rq.t1.stringized"), 1);
 }
 
 /// A macro `#undef`ed and defined again: two invocations, two independent sites.

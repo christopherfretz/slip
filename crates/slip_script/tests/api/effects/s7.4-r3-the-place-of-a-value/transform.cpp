@@ -2,9 +2,10 @@
 // The place of an `info` (spec/api.md §7.4 rule 3): for a reference or an
 // expression its extent; for a declaration its name; for an entity the
 // name of its first written declaration. The reference from `ID(g)` is a
-// whole expansion: its place is the invocation, its own. The reference `g`
-// that `CALL_G` writes is not in tier 0 or 1: the report is attached to the
-// invocation that produced it and says so (`attached`). The callee of
+// whole expansion of the argument: its place is the argument's `g`, its
+// own extent at tier 1 (§5.4 rule 6). The reference `g` that `CALL_G`
+// writes is not in tier 0 or 1: the report is attached to the invocation
+// that produced it and says so (`attached`). The callee of
 // `tf(4)` is a specialisation, an entity with no written declaration: no
 // place.
 #include <slip/meta.h>

@@ -259,8 +259,9 @@ impl<'r> Parsed<'r> {
     }
 
     /// The unit as [`crate::parse_observer_with`]'s closure would see it
-    /// (`Unit::token_end`, `crate::ranges`): no preprocessing record and
-    /// no inputs, so `Unit::real_path` is `None` for every buffer.
+    /// (`Unit::token_end`, `crate::ranges`): with the preprocessing record
+    /// (WP-369) and no inputs, so `Unit::real_path` is `None` for every
+    /// buffer.
     pub fn unit(&self) -> &crate::Unit<'r> {
         &self.unit
     }
@@ -345,6 +346,11 @@ pub fn parse_with_tables<R>(
 /// [`parse_with`] with the front end's thread given `stack` bytes instead
 /// of `kiln`'s default (`-fkiln-stack-size=`; the tests of the stack
 /// guard), and the two tables of [`parse_with_tables`] when `tables`.
+///
+/// [`Parsed::unit`] has the unit's preprocessing record, as
+/// [`crate::parse_observer_with`]'s unit does (`crate::ranges` answers
+/// from it, WP-369): the front end's thread moves Kiln's record back with
+/// the rest of the finished state ([`Done::record`]).
 fn parse_on<R>(
     snippet: &Snippet<'_>,
     extra: &Extra<'_>,
@@ -382,7 +388,8 @@ fn parse_on<R>(
             snippet.main,
             done.errors,
         )
-        .with_inclusions(&done.inclusions),
+        .with_inclusions(&done.inclusions)
+        .with_pp_record(done.record.as_deref()),
     };
     catch_unwind(AssertUnwindSafe(|| f(&parsed)))
         .map_err(|payload| format!("the callback panicked: {}", text_of(&*payload)))
@@ -617,6 +624,9 @@ struct Done {
     lex: kiln_lex::LexOptions,
     /// Inclusion rows extracted from the preprocessing record (WP-180).
     inclusions: crate::inclusions::Inclusions,
+    /// The preprocessing record, taken from the preprocessor
+    /// (`Preprocessor::take_record`).
+    record: Option<Box<kiln_pp::PpRecord>>,
 }
 
 /// The language options of `kiln -std=<std> [--target=<t>] <args>
@@ -1508,7 +1518,7 @@ fn front_end(
         .map_err(|_| "the source manager's location space is exhausted".to_owned())?;
     let loaded = std::rc::Rc::new(std::cell::RefCell::new(vec![(main_file, checked.main)]));
 
-    let (tu, lex, inclusions, errors, warnings) = {
+    let (tu, lex, inclusions, record, errors, warnings) = {
         let engine = DiagEngine::new(&sm, &diag_opts, TextSink::new(buffer.clone(), &diag_opts));
         let mut ppo = lang.pp_options();
         ppo.pp_record = true;
@@ -1516,13 +1526,15 @@ fn front_end(
         let mut pp = Preprocessor::new(&sm, &engine, &interner, ppo);
         configure(&mut pp, snippet, checked, lang, &loaded, features);
         pp.enter_main_file(main_file);
-        let (tu, pp) =
+        let (tu, mut pp) =
             parse_preprocessed(pp, Arc::clone(&interner), &engine, target, &popts, limits);
         let lex = *pp.lex_options();
         let inclusions = extract_inclusions(pp.record(), &sm, &interner, main_file)?;
+        // Kiln's record, moved back with the rest (it is `Send`).
+        let record = pp.take_record();
         drop(pp);
         engine.flush();
-        (tu, lex, inclusions, engine.error_count(), engine.warning_count())
+        (tu, lex, inclusions, record, engine.error_count(), engine.warning_count())
     };
     let diagnostics = buffer.contents();
     let loaded = loaded.borrow().clone();
@@ -1538,6 +1550,7 @@ fn front_end(
         interner,
         lex,
         inclusions,
+        record,
     })
 }
 
