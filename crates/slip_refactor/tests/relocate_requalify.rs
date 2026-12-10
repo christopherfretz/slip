@@ -7033,3 +7033,5 @@ fn wp379_macro_body_name_through_a_pair_keeps_it() {
     assert_eq!(counters.get("m4.rq.udir.pair"), Some(&1), "{counters:?}");
     assert_eq!(counters.get("m4.rq.udir.unpaired"), Some(&0), "{counters:?}");
 }
+#[path = "zz_wp374_review/requalify.rs"]
+mod zz_wp374_review;

@@ -17036,3 +17036,5 @@ fn rq_t1_raised_keep_two_tus_disagree_refuses() {
     assert_t1_refused("rq_t1_raised_two_tus", &done, "pasted");
     assert_eq!(engine_text(&done, "names.def"), RAISED_DEF);
 }
+#[path = "zz_wp374_review/render.rs"]
+mod zz_wp374_review;
