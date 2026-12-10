@@ -23,7 +23,7 @@ use slip_model::Digest;
 use slip_model::overlay::Overlay;
 
 pub use build::{
-    POST_MAX, PreHead, build, build_into, build_into_with_kept_spellings,
+    POST_MAX, PreHead, build, build_counted, build_into, build_into_with_kept_spellings,
     build_into_with_obligations, one_name_per_file, plan,
 };
 #[doc(hidden)]

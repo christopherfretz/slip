@@ -135,6 +135,23 @@ pub fn build_into_with_obligations(
     heads: &[PreHead],
     sink: &mut dyn FnMut(&OverlayFile, &[u8]) -> std::io::Result<()>,
 ) -> Result<Overlay, ApplyError> {
+    build_counted(set, set_id, files, kept_spellings, heads, sink).map(|(overlay, _)| overlay)
+}
+
+/// [`build_into_with_obligations`], and the number of `#line` directives
+/// apply wrote: one after each run of insertions that no line could take
+/// (`spec/landed/edits/WP-390.md` §3). A migration reports it.
+///
+/// # Errors
+/// The errors of [`build_into_with_obligations`].
+pub fn build_counted(
+    set: &EditSet,
+    set_id: Digest,
+    files: &dyn Files,
+    kept_spellings: &[(Place, Digest)],
+    heads: &[PreHead],
+    sink: &mut dyn FnMut(&OverlayFile, &[u8]) -> std::io::Result<()>,
+) -> Result<(Overlay, u64), ApplyError> {
     let lay = layout(set)?;
     match formats::content_id(&set.to_bytes()) {
         Ok(id) if id == set_id => {}
@@ -214,6 +231,7 @@ pub fn build_into_with_obligations(
             }));
         }
     }
+    let line_directives = work.line_directives;
     drop(work);
     if !has_inserts {
         lay.for_each_spelled(|s| {
@@ -233,7 +251,7 @@ pub fn build_into_with_obligations(
     );
     let overlay = Overlay { edits: set_id, files: out_files, spellings, heads: head_out };
     debug_assert_eq!(overlay.validate(), Ok(()), "build makes a valid overlay");
-    Ok(overlay)
+    Ok((overlay, line_directives))
 }
 
 /// The head obligations by file and `hi`, each one's members by spelling
