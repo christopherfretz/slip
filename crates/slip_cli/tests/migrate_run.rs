@@ -2860,3 +2860,6 @@ mod wp378_namespace_pin;
 
 #[path = "migrate_run/wp379_rebuilt_pair.rs"]
 mod wp379_rebuilt_pair;
+
+#[path = "migrate_run/zz_wp379_wide_unpair.rs"]
+mod zz_wp379_wide_unpair;
