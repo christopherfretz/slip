@@ -995,6 +995,10 @@ mod tests {
     /// a replacement list to its own expansion's using-declaration, never
     /// the first one whose bytes hold it.
     #[test]
+    #[allow(
+        clippy::redundant_closure_for_method_calls,
+        reason = "the method path fixes `Check`'s lifetimes"
+    )]
     fn wp369_using_around_each_expansion_its_own_declaration() {
         let src = "namespace acme { int f(int); }\n#define U using acme::f;\n\
                    namespace x { U }\nnamespace y { U }\n";

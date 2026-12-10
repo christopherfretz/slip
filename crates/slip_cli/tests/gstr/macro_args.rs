@@ -59,7 +59,7 @@ pub(super) fn run_v1(
     mains: &[(&str, &[&str])],
     edits: &[V1Edit<'_>],
 ) -> V1Run {
-    run_v1_with(name, files, mains, edits, ns_declared("acme", "legacy", vec![]))
+    run_v1_with(name, files, mains, edits, &ns_declared("acme", "legacy", vec![]))
 }
 
 /// [`run_v1`] under the declared set `declared`.
@@ -68,7 +68,7 @@ pub(super) fn run_v1_with(
     files: &[(&str, &str)],
     mains: &[(&str, &[&str])],
     edits: &[V1Edit<'_>],
-    declared: Declared,
+    declared: &Declared,
 ) -> V1Run {
     let mut all: Vec<(&str, &str)> = vec![("gtest_llvm19.h", GTEST_LLVM19)];
     all.extend_from_slice(files);
@@ -101,7 +101,7 @@ pub(super) fn run_v1_with(
     }
     let folded: Vec<(&Observer, &Shard, Digest)> =
         observers.iter().zip(&shards).zip(&pre_ids).map(|((o, s), id)| (o, s, *id)).collect();
-    let rep = fx.fold_overlay(ovly_id, &overlay, &declared, decl_id.unwrap(), false, &folded);
+    let rep = fx.fold_overlay(ovly_id, &overlay, declared, decl_id.unwrap(), false, &folded);
     V1Run { fx, observers, shards, rep }
 }
 

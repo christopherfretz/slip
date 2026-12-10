@@ -81,7 +81,7 @@ fn vr_oblig_t2_no_rules_spelled_body_obligation_verifies() {
                int a() { return CALL(1); }\n";
     let declared = Declared::new(vec![], vec![], vec![], vec![]).unwrap();
     let edits = [("a.cpp", "legacy::f", 0, "legacy::f", Some("legacy::f(int)"))];
-    let run = run_v1_with("t2-no-rules", &[("a.cpp", src)], &[("a.cpp", &[])], &edits, declared);
+    let run = run_v1_with("t2-no-rules", &[("a.cpp", src)], &[("a.cpp", &[])], &edits, &declared);
     assert_eq!(spellings(&run, "a.cpp"), (1, 1, 0));
     assert_eq!(verdict(&run, "a.cpp"), VerdictKind::Verified);
     assert_eq!(run.rep.verdict(), RunVerdict::Verified, "{}", run.rep.to_text());
