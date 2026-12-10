@@ -17426,3 +17426,7 @@ fn rq_t2_line_splice_in_body_name_refuses() {
     assert_t2_refused_as_written("rq_t2_splice", &done, "macro_body");
     assert_eq!(t1_count(&done, "m4.rq.t2.sites"), 0);
 }
+
+/// Review probes (WP-373), round 2.
+#[path = "zz_review_108/r2.rs"]
+mod zz_review_108_r2;
