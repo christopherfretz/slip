@@ -227,7 +227,7 @@ pub(super) fn render_incomplete(s: &Spellings) -> Value {
 
 /// Section 50 from JSON.
 pub(super) fn read_incomplete(v: &Value, at: &At<'_>) -> JResult<Vec<u64>> {
-    read_list(v, at, |v, at| read_uv(v, at))
+    read_list(v, at, read_uv)
 }
 
 pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<Spellings> {

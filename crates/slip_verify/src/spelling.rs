@@ -232,26 +232,7 @@ impl Fold {
                 return Err(format!("spellings: obligation {} is held and failed", f.index));
             }
         }
-        // WP-385 §5: incomplete only of head members, strictly ascending,
-        // none held or failed.
-        for (j, &i) in s.incomplete.iter().enumerate() {
-            if j > 0 && s.incomplete[j - 1] >= i {
-                return Err(
-                    "spellings: incomplete obligations are not strictly ascending".to_owned()
-                );
-            }
-            if i >= n {
-                return Err(format!("spellings: obligation {i} is not one of the overlay's {n}"));
-            }
-            if (i as usize) < self.heads_at {
-                return Err(format!(
-                    "spellings: obligation {i} is incomplete, but is not a head obligation's member"
-                ));
-            }
-            if held(&s.held, i) || s.failed.binary_search_by(|f| f.index.cmp(&i)).is_ok() {
-                return Err(format!("spellings: obligation {i} is incomplete and held or failed"));
-            }
-        }
+        self.incomplete_ok(s)?;
         // That no more indices are held, failed or incomplete than `seen` follows from
         // the checks below: they are distinct, each is of a file read, and
         // `seen` must be the number of those files' obligations.
@@ -282,7 +263,7 @@ impl Fold {
         // and ascending with the file (the overlay's order) in each part:
         // the spellings, then the head obligations' members.
         let mut marks = Vec::new();
-        let (mut h, mut f, mut c) = (0, 0, 0);
+        let (mut h, mut f, mut inc) = (0, 0, 0);
         let parts = [0..self.heads_at, self.heads_at..self.file_of.len()];
         for (part, &file) in parts.iter().flat_map(|p| read.iter().map(move |f| (p, f))) {
             let of = &self.file_of[part.clone()];
@@ -296,14 +277,14 @@ impl Fold {
                 while f < s.failed.len() && s.failed[f].index < ix {
                     f += 1;
                 }
-                while c < s.incomplete.len() && s.incomplete[c] < ix {
-                    c += 1;
+                while inc < s.incomplete.len() && s.incomplete[inc] < ix {
+                    inc += 1;
                 }
                 let mark = if f < s.failed.len() && s.failed[f].index == ix {
                     Mark::Failed(f)
                 } else if h < s.held.len() && s.held[h].first <= ix {
                     Mark::Held
-                } else if c < s.incomplete.len() && s.incomplete[c] == ix {
+                } else if inc < s.incomplete.len() && s.incomplete[inc] == ix {
                     Mark::Incomplete
                 } else {
                     Mark::NotSeen
@@ -319,6 +300,31 @@ impl Fold {
             ));
         }
         Ok(marks)
+    }
+
+    /// WP-385 §5: the section's incomplete indices are head members of the
+    /// overlay, strictly ascending, none held or failed; or why not.
+    fn incomplete_ok(&self, s: &Spellings) -> Result<(), String> {
+        let n = self.slots.len() as u64;
+        for (j, &i) in s.incomplete.iter().enumerate() {
+            if j > 0 && s.incomplete[j - 1] >= i {
+                return Err(
+                    "spellings: incomplete obligations are not strictly ascending".to_owned()
+                );
+            }
+            if i >= n {
+                return Err(format!("spellings: obligation {i} is not one of the overlay's {n}"));
+            }
+            if (i as usize) < self.heads_at {
+                return Err(format!(
+                    "spellings: obligation {i} is incomplete, but is not a head obligation's member"
+                ));
+            }
+            if held(&s.held, i) || s.failed.binary_search_by(|f| f.index.cmp(&i)).is_ok() {
+                return Err(format!("spellings: obligation {i} is incomplete and held or failed"));
+            }
+        }
+        Ok(())
     }
 
     fn unread(&self, i: u64) -> String {
