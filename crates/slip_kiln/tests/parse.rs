@@ -716,7 +716,10 @@ fn with_embed<R: Send>(
     fx.write_bytes("d.bin", &[2, 3]);
     fx.write("main.c", "const unsigned char d[] = {\n#embed \"d.bin\"\n, 9 };\n");
     let o = fx.observer(".", &["cc", "-std=c23", "main.c"]);
-    let (shard, seen) = parse_observer_with(&o, Phase::Map, 3, ParseOptions::default(), |unit| {
+    // The record: `slip_kiln::ranges` answers from it (WP-369).
+    let mut opts = ParseOptions::default();
+    opts.pp_record = true;
+    let (shard, seen) = parse_observer_with(&o, Phase::Map, 3, opts, |unit| {
         let (sm, ast) = (unit.sm(), unit.ast());
         let firsts: Vec<_> = (1..=ast.exprs.len())
             .filter_map(|k| ExprId::try_new(u32::try_from(k).ok()?))
@@ -775,19 +778,22 @@ fn s1_embed_tokens_have_no_range_and_rank_where_the_directive_is() {
 #[test]
 fn s1_an_edit_inside_or_across_embed_bytes_has_no_range() {
     use slip_kiln::kiln::source::Span;
-    use slip_kiln::ranges::{NoRange, file_range_or_why};
+    use slip_kiln::ranges::{NoRange, file_range_or_why_in};
     let (inside, across) = with_embed(|unit, embedded, nine| {
         let sm = unit.sm();
+        let tokens = unit.tokens();
         let main = unit.main_file().expect("a main file");
         let open = u32::try_from(sm.text(main).find('{').expect("the brace")).unwrap();
         let inside: Vec<_> = embedded
             .iter()
-            .map(|&l| file_range_or_why(sm, Span::new(l, unit.token_end(l).expect("an end"))))
+            .map(|&l| {
+                file_range_or_why_in(&tokens, Span::new(l, unit.token_end(l).expect("an end")))
+            })
             .collect();
         let end = unit.token_end(nine).expect("the end of the 9");
         let across = [
-            file_range_or_why(sm, Span::new(sm.loc(main, open), end)),
-            file_range_or_why(sm, Span::new(embedded[0], end)),
+            file_range_or_why_in(&tokens, Span::new(sm.loc(main, open), end)),
+            file_range_or_why_in(&tokens, Span::new(embedded[0], end)),
         ];
         (inside, across)
     });

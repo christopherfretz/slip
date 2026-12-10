@@ -1783,9 +1783,10 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// Tier 1 (`spec/migrate.md` §11.3; `spec/edits.md` §2.2; design
     /// macro-sites §1.3): the row's whole written name (its qualifier included)
     /// when it is argument text of one macro invocation in an owned file. Every
-    /// fact is Kiln's: the whole name's range is `editable_file_range`'s rule 4
-    /// answer ([`Tier::MacroArgument`], both ends macro locations, the row's
-    /// range exact), and each component from the leader through the row is one
+    /// fact is Kiln's: the whole name's range is Kiln's written range in one
+    /// argument ([`Tier::MacroArgument`], `PpRecord::written_range`'s
+    /// `Place::Arg`, WP-369; both ends macro locations, the row's range
+    /// exact), and each component from the leader through the row is one
     /// token of that range at tier 1 ([`ranges::token_range_or_why`]), located
     /// there by `Sites::name_token` when it names an identifier. A component
     /// written in a replacement list, made by `#` or `##`, or in another

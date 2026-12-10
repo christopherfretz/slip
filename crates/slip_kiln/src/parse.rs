@@ -94,6 +94,9 @@ pub struct Tokens<'u> {
     /// The unit's recorded conditional directive lines, when its
     /// preprocessing record was kept ([`Unit::inclusions`]; WP-216).
     conds: Option<&'u crate::ranges::CondLines>,
+    /// The unit's preprocessing record, when kept ([`Unit::pp_record`]):
+    /// `crate::ranges` answers from its `written_range` (WP-369).
+    record: Option<&'u PpRecord>,
 }
 
 impl std::fmt::Debug for Tokens<'_> {
@@ -118,6 +121,12 @@ impl<'u> Tokens<'u> {
     /// kept; `None` otherwise.
     pub fn cond_lines(&self) -> Option<&'u crate::ranges::CondLines> {
         self.conds
+    }
+
+    /// The unit's preprocessing record ([`Unit::pp_record`]), when it was
+    /// kept; `None` otherwise.
+    pub fn pp_record(&self) -> Option<&'u PpRecord> {
+        self.record
     }
 
     /// The unit's lexer options.
@@ -379,6 +388,13 @@ impl<'r> Unit<'r> {
     }
 
     /// Attaches extracted inclusion rows to a snippet unit.
+    /// This unit with the preprocessing record `record` (a snippet's
+    /// parse, which keeps it for its callback; WP-369).
+    pub(crate) fn with_pp_record(mut self, record: Option<&'r PpRecord>) -> Unit<'r> {
+        self.pp_record = record;
+        self
+    }
+
     pub(crate) fn with_inclusions(
         mut self,
         inclusions: &'r crate::inclusions::Inclusions,
@@ -458,6 +474,7 @@ impl<'r> Unit<'r> {
             split_greaters: &self.ast.split_greaters,
             starts: &self.token_starts,
             conds: self.inclusions.map(|i| &i.cond_lines),
+            record: self.pp_record,
         }
     }
 

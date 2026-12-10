@@ -628,9 +628,14 @@ fn macro_roots(
         let (plant, tier) = match located {
             Located::At { tier: tiers::T0, macro_site: None, .. } => continue,
             Located::At { file, lo, hi, tier, .. } => (Some((file, lo, hi)), tier),
+            // A file token that is refused (a read-only header's opening,
+            // `not_owned`): its own bytes, the refusal's `at`.
+            Located::Refused {
+                tier: tiers::T0, macro_site: None, at: Some((f, lo, hi)), ..
+            } => (Some((f, lo, hi)), tiers::T2),
             Located::Refused { .. } => {
-                let spelled = ranges::spelled_range(unit.sm(), ext.name)
-                    .map(|(f, lo, hi)| (f, u64::from(lo), u64::from(hi)));
+                let spelled = ranges::body_range(unit, ext.name)
+                    .map(|b| (b.range.file, u64::from(b.range.lo), u64::from(b.range.hi)));
                 (spelled, tiers::T2)
             }
         };
@@ -6386,19 +6391,43 @@ fn rq_t1_claim_two_meanings_pins_union() {
     assert_eq!(c.pins, ["legacy::inner::v", "legacy::v"], "{c:?}");
 }
 
-/// What a landing's own chain shows refuses the site with its cause (design
-/// macro-sites §6 A1): a `##` use `pasted`; a `__VA_OPT__` use `crossing`; and
-/// a declarative name at tier 1 `crossing` (until Kiln's placement
-/// certificates inside an invocation, KM-3).
+/// The causes a site refuses with (design macro-sites §6 A1, A3): a landing's
+/// own chain through a `__VA_OPT__` use `crossing`; a declarative name at tier
+/// 1 `crossing` (until Kiln's placement certificates inside an invocation,
+/// KM-3); and from Kiln's fates (WP-374) a paste edge `pasted`, a copy invoked
+/// on rescan `crossing` (`invoked`), a delivered copy that is no row of the
+/// name (a declarator, a component of another name) `crossing`
+/// (`use_unrecorded`).
 #[test]
 fn rq_t1_claim_refusal_causes() {
     let cases: &[(&str, &str, &str, Reason, &str)] = &[
         (
-            "rq-t1-paste",
-            "namespace legacy { inline int v = 1; }\nint k_a = 5;\n#define TAIL(x) (k_##x)\nint a = 0;\nint main() { return TAIL(a + legacy::v) - 6; }\n",
-            "legacy::v",
+            "rq-t1-paste-edge",
+            "#define PV(e) ((e) + e##v)\nnamespace legacy { inline int k = 1; inline int kv = 2; }\nint main() { return PV(legacy::k) - 3; }\n",
+            "legacy::k",
             Reason::Pasted,
-            "cause paste_hop",
+            "cause paste_edge",
+        ),
+        (
+            "rq-t1-invoked",
+            "namespace legacy { inline int M(int n) { return n; } }\n#define M(n) (n + 100)\n#define CALL(f) (f(1) + (f)(2))\nnamespace legacy { inline int g() { return CALL(M); } }\nint main() { return legacy::g() - 103; }\n",
+            "M",
+            Reason::Crossing,
+            "cause invoked",
+        ),
+        (
+            "rq-t1-declaring",
+            "namespace legacy { inline int v = 1; }\n#define DU(n) (n + [] { [[maybe_unused]] int n = 0; return 0; }())\nnamespace legacy { inline int g() { return DU(v); } }\nint main() { return legacy::g() - 1; }\n",
+            "v",
+            Reason::Crossing,
+            "cause use_unrecorded",
+        ),
+        (
+            "rq-t1-other-name",
+            "namespace legacy { inline int f() { return 1; } }\nnamespace other { namespace legacy { inline int f() { return 2; } } }\n#define Q(x) (x() + other::x())\nint main() { return Q(legacy::f) - 3; }\n",
+            "legacy::f",
+            Reason::Crossing,
+            "cause use_unrecorded",
         ),
         (
             "rq-t1-va-opt",
@@ -6416,7 +6445,9 @@ fn rq_t1_claim_refusal_causes() {
         ),
     ];
     for &(name, src, text, reason, note) in cases {
-        let s = one(name, &[("m.cpp", src)], None, "");
+        // `g` stays, so its `M` or `v` is respelled toward what moves.
+        let policy = if text.contains("::") { "" } else { "stay legacy::g\n" };
+        let s = one(name, &[("m.cpp", src)], None, policy);
         let c =
             s.claims().iter().find(|c| c.text == text && c.tiers == tiers::T1).unwrap_or_else(
                 || panic!("{name}: no tier-1 claim over `{text}`: {:#?}", s.claims()),
@@ -6425,6 +6456,25 @@ fn rq_t1_claim_refusal_causes() {
         assert_eq!(c.notes, [note], "{name}: {c:?}");
         assert!(!c.pins.is_empty(), "{name}: {c:?}");
     }
+}
+
+/// A3 (proof `a3` interior): a name inside a pasted argument, away from its
+/// edges (`TAIL(a + legacy::v)` with `k_##x`), is no paste operand in Kiln's
+/// fates (F3): the claim is the `replace`, no cause noted.
+#[test]
+fn rq_t1_claim_paste_interior_replaced() {
+    let c = t1_claim(
+        "rq-t1-paste-interior",
+        "namespace legacy { inline int v = 1; }\nint k_a = 5;\n#define TAIL(x) (k_##x)\nint a = 0;\nint main() { return TAIL(a + legacy::v) - 6; }\n",
+        "",
+        "legacy::v",
+    );
+    assert_eq!(
+        (c.stance, c.image.as_str(), c.tiers, c.votes),
+        (Stance::Replace, "acme::v", tiers::T1, 1),
+        "{c:?}"
+    );
+    assert!(c.notes.is_empty(), "{c:?}");
 }
 
 /// §11.8 rule 1: a class A landing whose P0 alone would spell the name, beside a
@@ -6473,13 +6523,14 @@ fn rq_t1_raised(name: &str, prelude: &str, keep: &str, policy: &str) -> Seen {
     one(name, &[("names.def", "NAME(dep_anchor)\n"), ("m.cpp", &src)], None, policy)
 }
 
-/// F1: a keep raised by rule 3 is written through, so its chain is read like an
-/// edit's: a `##` hop (`n##_tag`) refuses `pasted`, never `replace
-/// ::legacy::dep_anchor` (votes 2), which would make the pasted token
-/// `::legacy::dep_anchor_tag` and stop it naming `stays`' parameter. The
+/// F1: a keep raised by rule 3 is written through, so every copy of the site is
+/// checked like an edit's: a paste edge (`n##_tag`, Kiln's fates: `Pasted`)
+/// refuses `pasted`, cause `paste_edge` (WP-374; A1 read it as a `##` hop),
+/// never `replace ::legacy::dep_anchor` (votes 2), which would make the pasted
+/// token `::legacy::dep_anchor_tag` and stop it naming `stays`' parameter. The
 /// rendered twin is `relocate_render`'s `rq_t1_raised_keep_paste_refuses_pasted`.
 #[test]
-fn rq_t1_claim_raised_keep_paste_hop() {
+fn rq_t1_claim_raised_keep_paste_edge() {
     let s = rq_t1_raised(
         "rq-t1-raised-paste",
         "",
@@ -6493,7 +6544,7 @@ fn rq_t1_claim_raised_keep_paste_hop() {
         "{c:?}\n{}",
         dump(&s)
     );
-    assert_eq!(c.notes, ["cause paste_hop"], "{c:?}");
+    assert_eq!(c.notes, ["cause paste_edge"], "{c:?}");
     assert!(!c.pins.is_empty(), "{c:?}");
 }
 
@@ -6547,21 +6598,76 @@ fn rq_t1_claim_raised_keep_stringized_is_noted() {
 }
 
 /// F2 (a): two landings of one site that refuse on their own, with different
-/// pins: through `P` (a `##` operand) it names `legacy::v`, through `V` (in
-/// `__VA_OPT__`), inside `namespace other`, the alias `other::legacy` makes it
+/// pins: through `V` (in `__VA_OPT__`) it names `legacy::v`, and inside
+/// `namespace other`, through `V` again, the alias `other::legacy` makes it
 /// `legacy::inner::v`. The site refuses with the first refusal's reason
-/// (`pasted`) and the union of the refusals' pins (§11.8, §11.9).
+/// (`crossing`) and the union of the refusals' pins (§11.8, §11.9). (Before
+/// WP-374 the first landing went through a `##` operand, `e + e##_t`; Kiln's
+/// fates make that paste edge the site's, `rq_t1_claim_site_guard_beside_own_refusal`.)
 #[test]
 fn rq_t1_claim_refusals_union_their_pins() {
     let c = t1_claim(
         "rq-t1-refusals-union",
+        "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\n#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\n#define BOTH(x) inline int f1() { return V(x); } namespace other { inline int f2() { return V(x); } }\nBOTH(legacy::v)\nint main() { return f1() * 10 + other::f2() == 12 ? 0 : 1; }\n",
+        "",
+        "legacy::v",
+    );
+    assert_eq!((c.stance, c.reason, c.votes), (Stance::Refuse, Reason::Crossing, 2), "{c:?}");
+    assert_eq!(c.pins, ["legacy::inner::v", "legacy::v"], "{c:?}");
+    assert_eq!(c.notes, ["cause va_opt"], "{c:?}");
+}
+
+/// A3: a site whose fates refuse (`v` is a paste edge through `P`) and whose
+/// other landing refuses on its own (`__VA_OPT__` through `V`): the landing's
+/// refusal is named (it writes nothing either way), and the site's guard is a
+/// cause too (it would refuse the edit the landing's cure leaves): both causes
+/// are noted and the refusal is pinned by the union over every landing.
+#[test]
+fn rq_t1_claim_site_guard_beside_own_refusal() {
+    let c = t1_claim(
+        "rq-t1-site-and-own",
         "namespace legacy { inline int v = 1; inline int v_t = 3; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\n#define P(e) (e + e##_t)\n#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\n#define BOTH(x) inline int f1() { return P(x); } namespace other { inline int f2() { return V(x); } }\nBOTH(legacy::v)\nint main() { return f1() * 10 + other::f2() == 42 ? 0 : 1; }\n",
         "",
         "legacy::v",
     );
-    assert_eq!((c.stance, c.reason, c.votes), (Stance::Refuse, Reason::Pasted, 2), "{c:?}");
+    assert_eq!((c.stance, c.reason, c.votes), (Stance::Refuse, Reason::Crossing, 2), "{c:?}");
     assert_eq!(c.pins, ["legacy::inner::v", "legacy::v"], "{c:?}");
-    assert_eq!(c.notes, ["cause paste_hop", "cause va_opt"], "{c:?}");
+    assert!(c.notes.iter().any(|n| n == "cause paste_edge"), "{c:?}");
+    assert!(c.notes.iter().any(|n| n == "cause va_opt"), "{c:?}");
+}
+
+/// The same site counted (review round 2): the site's cause and the landing's
+/// are each counted once.
+#[test]
+fn rq_t1_claim_site_guard_beside_own_refusal_counted() {
+    let src = "namespace legacy { inline int v = 1; inline int v_t = 3; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\n#define P(e) (e + e##_t)\n#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\n#define BOTH(x) inline int f1() { return P(x); } namespace other { inline int f2() { return V(x); } }\nBOTH(legacy::v)\nint main() { return f1() * 10 + other::f2() == 42 ? 0 : 1; }\n";
+    let s = one("rq-t1-site-and-own-counted", &[("m.cpp", src)], None, "");
+    let c = s.claim("m.cpp", "legacy::v");
+    assert_eq!(c.pins, ["legacy::inner::v", "legacy::v"], "{c:?}");
+    let counters = s.claim_counters();
+    assert_eq!(counters.get("m4.rq.t1.paste_edge"), Some(&1), "{counters:?}");
+    assert_eq!(counters.get("m4.rq.t1.va_opt"), Some(&1), "{counters:?}");
+}
+
+/// A keep raised by rule 3 written through a guarded landing (`By::Through`,
+/// review round 2): the keeping landing's chain passes `__VA_OPT__` (its own
+/// guard, cause `va_opt`) and its argument's last token is a `##` operand
+/// (`n##_tag`, the site's fates: cause `paste_edge`). The refusal names both
+/// causes and counts the site's.
+#[test]
+fn rq_t1_claim_site_guard_beside_raised_through() {
+    let s = rq_t1_raised(
+        "rq-t1-raised-through-site",
+        "#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\n",
+        "inline int stays(int dep_anchor_tag) { return V(n()) + n##_tag; }",
+        "stay legacy::dep_anchor\nstay legacy::dep_anchor_tag\nstay legacy::stays\n",
+    );
+    let c = s.claim("names.def", "dep_anchor");
+    assert_eq!(c.stance, Stance::Refuse, "{c:?}");
+    assert!(c.notes.iter().any(|n| n == "cause va_opt"), "{c:?}");
+    assert!(c.notes.iter().any(|n| n == "cause paste_edge"), "{c:?}");
+    let counters = s.claim_counters();
+    assert_eq!(counters.get("m4.rq.t1.paste_edge"), Some(&1), "{counters:?}");
 }
 
 /// `names.def`'s `NAME(f)` read twice in one observer: as argument text (tier

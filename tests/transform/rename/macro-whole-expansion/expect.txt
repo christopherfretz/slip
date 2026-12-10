@@ -10,10 +10,15 @@ transform <id>
 round 1
 map: selected 1, ok 1, not ok 0, failed runs 0
 edits <id>
-state refused
-edit 0 in 0 file(s); shared 0; most observers 0; nested 0
+state accepted
+edit 2 in 1 file(s); shared 0; most observers 1; nested 0
 kept 0; unresolved 0
-refused site_refused 1
+declared <id>: rules 1, exempt 0
+overlay <id>: files 1, spellings 1
+verify: verified 1, unchanged 0, mismatch 0, not_parsed 0, unverifiable 0, never_parsed 0, failed 0
+agreement: stale 0, unused rules 0
+spellings: passed 1, failed 0
+residue: dependent 0, not_compiled 0, not_planned 0; mentions 0
 result <id>
-state refused
-refusal site_refused not_plain: a.cpp:4:18: a::f(int) in macro ID (1 observer(s), first a.cpp)
+state verified
+written 1 file(s)

@@ -113,7 +113,7 @@ pub struct SiteProposal {
 pub struct BodySite {
     /// The canonical path of the file the macro is defined in.
     pub path: Vec<u8>,
-    /// The written name's bytes in the replacement list (`ranges::spelled_range`).
+    /// The written name's bytes in the replacement list (`ranges::body_range`).
     pub lo: u32,
     /// End of the range.
     pub hi: u32,
@@ -455,7 +455,7 @@ fn claim_sites(
 /// `m4.rq.x.body_pins`): every anchor row of a
 /// class X written name whose components, from the leader through the anchor,
 /// are each written in a macro's replacement list (`Sites::name_token`'s rule
-/// 1, `macro_body`), and whose bytes there (`ranges::spelled_range`) are in an
+/// 1, `macro_body`), and whose bytes there (`ranges::body_range`) are in an
 /// owned file. Its pins (§4): the movers among the units of the found
 /// declarations, and the holder's unit when the name is not rooted by its
 /// spelling ([`movers`]: never a namespace, WP-378).
@@ -473,7 +473,6 @@ fn body_sites<L: BasisPartLoader>(
 ) -> Result<Vec<BodySite>, String> {
     let ast = unit.ast();
     let wr = &ast.written_refs;
-    let sm = unit.sm();
     let sites = Sites::new(unit, ownership);
     let mut out = Vec::new();
     for row in rows {
@@ -503,7 +502,8 @@ fn body_sites<L: BasisPartLoader>(
             continue;
         }
         let whole = Span::new(wr.qualified_lo(row.id), r.range.hi);
-        let Some((file, lo, hi)) = ranges::spelled_range(sm, whole) else { continue };
+        let Some(body) = ranges::body_range(unit, whole) else { continue };
+        let (file, lo, hi) = (body.range.file, body.range.lo, body.range.hi);
         if file_cache.class(file) != FileClass::Owned {
             continue;
         }

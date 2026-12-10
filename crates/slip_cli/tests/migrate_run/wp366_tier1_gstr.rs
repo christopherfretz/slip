@@ -56,6 +56,11 @@ fn migrate_and_verify_with(
     assert_eq!(code, 0, "{tag}: {out}\n{err}");
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
+    // WP-382 (M-0): the macro line counts the respelled arguments as tier-1 macro
+    // edits, none at tier 2, and nothing held or `pin none`.
+    let line = ["macro_edited_t1", "macro_edited_t2", "macro_held", "macro_pin_none"]
+        .map(|k| get_u64(&summary, k).unwrap_or_else(|| panic!("{tag}: no {k}: {summary:?}")));
+    assert!(line[0] >= 1 && line[1..] == [0, 0, 0], "{tag}: {line:?}");
 
     let verify_store = root.join("verify-store");
     let mut args = os(&["parse", "-j", "1"]);

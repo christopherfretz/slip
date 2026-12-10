@@ -1,5 +1,5 @@
-# `ID(f)` with `#define ID(x) x`: the token is tier 1 and Kiln's range is the invocation, which is not the name: `refuse(not_plain)`, refused.
+# `ID(f)` with `#define ID(x) x`: a whole expansion of one argument is the argument (Kiln's `written_range`, `Place::Arg`), so `f` is tier 1 and renamed there, verified. (Before WP-369 the range was the invocation, `refuse(not_plain)`.)
 spec: edits §2.2
 spec: edits §2.3
 run: rename --from a::f --to g
-state: refused
+state: verified

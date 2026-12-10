@@ -8,7 +8,8 @@
 // a name that is not an identifier (`operator+`) and for one written with a
 // universal-character-name (`caf\u00e9`), whose name range is null. A
 // reference that is the whole expansion of an invocation (`f` from
-// `ID(f)`) has the invocation as its extent and a null name range.
+// `ID(f)`) has the argument's `f` as its extent and name range, at tier 1
+// (§5.4 rule 6).
 #include <slip/meta.h>
 
 using namespace slip;

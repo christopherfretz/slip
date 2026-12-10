@@ -486,9 +486,10 @@ impl KilnSubject<'_> {
     /// A file range of Kiln's as a range of the subject, when its buffer
     /// is a file of the subject that Kiln did not recode on loading
     /// (`spec/edits.md` §2.3, `file_recoded`: then Kiln's offsets are the
-    /// file's bytes').
+    /// file's bytes'), at tier 0 or 1: a range in a replacement list (tier
+    /// 2) is no range of the API (`spec/api.md` §5.4 rules 1 and 5).
     fn given(&self, fr: Option<FileRange>) -> Option<Given> {
-        let fr = fr?;
+        let fr = fr.filter(|r| r.tier != Tier::MacroBody)?;
         self.path(fr.file)?;
         if !self.sm.load_report(fr.file).is_clean() {
             return None;
