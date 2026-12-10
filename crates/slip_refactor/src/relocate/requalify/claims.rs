@@ -1916,8 +1916,9 @@ fn one_obligation(pieces: Vec<Piece>) -> Vec<Piece> {
 /// cause notes and counters, pinned by the union over every landing. The
 /// site's fates (`site`, WP-374) are a guard on the claim itself: a `replace`
 /// that no landing's own guard refuses is refused by the site's guard,
-/// counted once, pinned by the union; the site's `stringized <macro>` notes
-/// are the claim's.
+/// counted once, pinned by the union; beside a landing's own refusal it adds
+/// its cause and the union to that refusal. The site's `stringized <macro>`
+/// notes are the claim's.
 fn combine_landings(
     landings: &[Landing],
     site: Option<&SiteFates>,
@@ -1994,6 +1995,15 @@ fn combine_landings(
             let Some((reason, mut pins)) = refusals.next() else { return Ok(None) };
             for (_, p) in refusals {
                 pins.union(p);
+            }
+            // The site's fates refuse it as well (§1.2 (C), (P)): their cause
+            // is one more cause of the refusal, counted and noted, and the
+            // refusal is pinned by the union over every landing, as
+            // `By::Site`'s is (a landing's cure leaves the site's guard).
+            if let Some(g) = site_guard {
+                *counters.entry(format!("m4.rq.t1.{}", g.cause)).or_default() += 1;
+                notes.insert(format!("cause {}", g.cause).into_bytes());
+                pins.union(all);
             }
             Stance::Refuse { reason, pins }
         }

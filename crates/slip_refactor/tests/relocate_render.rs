@@ -16481,6 +16481,17 @@ fn rq_t1_stringized_only_makes_no_claim() {
     assert_eq!(t1_count(&done, "m4.rq.t1.stringize_only_runs"), 1);
 }
 
+/// Design macro-sites §6 A3 (`spec/landed/migrate/WP-374.md` §3): a
+/// stringize-only run that an invocation written inside the argument repeats
+/// (`ID_M(legacy::f)` inside `STRX(..)`: the same bytes are a run of `STRX`'s
+/// argument and of `ID_M`'s) is counted once (review round 1).
+#[test]
+fn rq_t1_stringize_only_nested_run_counted_once() {
+    let src = "namespace legacy { inline int f() { return 1; } }\n#define STR(x) #x\n#define STRX(x) STR(x)\n#define ID_M(x) x\nint main() { return sizeof(STRX(ID_M(legacy::f))) == 10 ? 0 : 1; }\n";
+    let done = converge("rq_t1_str_nested", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_eq!(t1_count(&done, "m4.rq.t1.stringize_only_runs"), 1);
+}
+
 /// Proof `a3` edge: the argument's last token is a `##` operand in the body
 /// (`e##v`): Kiln's fates list `k` as `Pasted`, so the site refuses `pasted`,
 /// cause `paste_edge` (the pasted `legacy::kv` is X, `crossing`).

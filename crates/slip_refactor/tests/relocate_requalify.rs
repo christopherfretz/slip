@@ -6614,8 +6614,9 @@ fn rq_t1_claim_refusals_union_their_pins() {
 
 /// A3: a site whose fates refuse (`v` is a paste edge through `P`) and whose
 /// other landing refuses on its own (`__VA_OPT__` through `V`): the landing's
-/// refusal is named (it writes nothing either way), with its pins; the site's
-/// guard would refuse the edit the landing's cure leaves.
+/// refusal is named (it writes nothing either way), and the site's guard is a
+/// cause too (it would refuse the edit the landing's cure leaves): both causes
+/// are noted and the refusal is pinned by the union over every landing.
 #[test]
 fn rq_t1_claim_site_guard_beside_own_refusal() {
     let c = t1_claim(
@@ -6625,8 +6626,9 @@ fn rq_t1_claim_site_guard_beside_own_refusal() {
         "legacy::v",
     );
     assert_eq!((c.stance, c.reason, c.votes), (Stance::Refuse, Reason::Crossing, 2), "{c:?}");
-    assert_eq!(c.pins, ["legacy::inner::v"], "{c:?}");
-    assert_eq!(c.notes, ["cause va_opt"], "{c:?}");
+    assert_eq!(c.pins, ["legacy::inner::v", "legacy::v"], "{c:?}");
+    assert!(c.notes.iter().any(|n| n == "cause paste_edge"), "{c:?}");
+    assert!(c.notes.iter().any(|n| n == "cause va_opt"), "{c:?}");
 }
 
 /// `names.def`'s `NAME(f)` read twice in one observer: as argument text (tier
