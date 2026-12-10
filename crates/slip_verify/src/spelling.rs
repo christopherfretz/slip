@@ -64,6 +64,10 @@ pub struct Fold {
     paths: Vec<Vec<u8>>,
     /// Per obligation, the index of its file.
     file_of: Vec<u64>,
+    /// Where the head obligations' members start in `file_of` (the
+    /// spellings before, sorted by file; the members after, sorted by file
+    /// too: `spec/landed/verify/WP-385.md`).
+    heads_at: usize,
     slots: Vec<Slot>,
 }
 
@@ -76,7 +80,8 @@ enum Mark {
 }
 
 impl Fold {
-    /// A fold over the obligations of `overlay` (its `spellings`, in order).
+    /// A fold over the obligations of `overlay`: its `spellings`, then the
+    /// members of its head obligations (WP-385), in order.
     ///
     /// The overlay is trusted to satisfy its invariants (`spec/edits.md`
     /// §7.1: files sorted, obligations sorted by file, each file an index):
@@ -86,8 +91,14 @@ impl Fold {
     pub fn new(overlay: &Overlay) -> Fold {
         Fold {
             paths: overlay.files.iter().map(|f| f.path.clone()).collect(),
-            file_of: overlay.spellings.iter().map(|o| o.file).collect(),
-            slots: vec![Slot::default(); overlay.spellings.len()],
+            file_of: overlay
+                .spellings
+                .iter()
+                .map(|o| o.file)
+                .chain(overlay.heads.iter().flat_map(|h| h.members.iter().map(|_| h.file)))
+                .collect(),
+            heads_at: overlay.spellings.len(),
+            slots: vec![Slot::default(); overlay.obligation_count()],
         }
     }
 
@@ -234,12 +245,15 @@ impl Fold {
             return Err(self.unread(f.index));
         }
         // The obligations of those files, which are contiguous per file
-        // and ascending with the file (the overlay's order).
+        // and ascending with the file (the overlay's order) in each part:
+        // the spellings, then the head obligations' members.
         let mut marks = Vec::new();
         let (mut h, mut f) = (0, 0);
-        for &file in &read {
-            let lo = self.file_of.partition_point(|&x| x < file as u64);
-            let hi = self.file_of.partition_point(|&x| x <= file as u64);
+        let parts = [0..self.heads_at, self.heads_at..self.file_of.len()];
+        for (part, &file) in parts.iter().flat_map(|p| read.iter().map(move |f| (p, f))) {
+            let of = &self.file_of[part.clone()];
+            let lo = part.start + of.partition_point(|&x| x < file as u64);
+            let hi = part.start + of.partition_point(|&x| x <= file as u64);
             for i in lo..hi {
                 let ix = i as u64;
                 while h < s.held.len() && s.held[h].first + s.held[h].count <= ix {

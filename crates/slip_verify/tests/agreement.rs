@@ -903,7 +903,7 @@ fn lists(cases: &[(&[u8], Case)]) -> (Vec<FileRef>, Vec<FileRef>, Overlay) {
             });
         }
     }
-    (pre, post, Overlay { edits: d(0x04), files, spellings: vec![] })
+    (pre, post, Overlay { edits: d(0x04), files, spellings: vec![], heads: Vec::new() })
 }
 
 // §5.3: every case of one path, 64 rows.
@@ -966,7 +966,7 @@ fn s5_3_guards_two_paths_exhaustive() {
 // one the post-image lists twice is checked once per entry.
 #[test]
 fn s5_3_guards_duplicate_entries() {
-    let o = Overlay { edits: d(0x04), files: vec![], spellings: vec![] };
+    let o = Overlay { edits: d(0x04), files: vec![], spellings: vec![], heads: Vec::new() };
     let p = b"/s/p.h";
     let a = entry(p, CONTENTS[0]);
     let b = entry(p, CONTENTS[1]);

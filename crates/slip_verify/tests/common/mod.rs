@@ -135,6 +135,7 @@ pub fn overlay() -> Overlay {
             Obligation { file: 0, lo: 5, hi: 9, key: key(0x41) },
             Obligation { file: 1, lo: 0, hi: 3, key: key(0x42) },
         ],
+        heads: Vec::new(),
     }
 }
 
@@ -152,11 +153,12 @@ pub fn post_input(o: &Overlay, i: usize) -> FileRef {
 /// The `spellings` section of a shard over `o` that read `inputs`, with
 /// obligations `held` holding and `failed` failing (index, found, name).
 pub fn section(o: &Overlay, inputs: &[FileRef], held: &[u64], failed: &[(u64, u8)]) -> Spellings {
-    let seen = o
-        .spellings
-        .iter()
+    // Every obligation (the spellings, then the head obligations' members,
+    // WP-385) of a file read.
+    let seen = (0..o.obligation_count())
+        .filter_map(|i| o.obligation(i))
         .filter(|ob| {
-            let p = &o.files[ob.file as usize].path;
+            let p = &o.files[ob.file() as usize].path;
             inputs.iter().any(|f| &f.path == p)
         })
         .count() as u64;

@@ -136,9 +136,41 @@ pub fn check_spellings(
     existing_openings: &[ExistingOpening],
     obligations: &[Obligation],
 ) -> Vec<Spelling> {
-    let not_seen = || vec![Spelling::NotSeen; obligations.len()];
-    if obligations.is_empty() {
-        return Vec::new();
+    let walk = WalkInputs { rules, read_only, existing, existing_local, existing_openings };
+    check_spellings_and_heads(unit, input, &walk, obligations, &[]).0
+}
+
+/// What the keys of [`check_spellings_and_heads`] are computed under: the
+/// walk's own rules, ownership and existing declarations (the arguments
+/// of [`check_spellings`]).
+#[derive(Clone, Copy, Debug)]
+pub struct WalkInputs<'a> {
+    pub rules: &'a RuleTable,
+    pub read_only: ReadOnly<'a>,
+    pub existing: &'a [Digest],
+    pub existing_local: &'a [ExistingLocal],
+    pub existing_openings: &'a [ExistingOpening],
+}
+
+/// [`check_spellings`] and the head obligations of the same parse
+/// (`spec/landed/verify/WP-385.md`; macro-viability design §3.4), sharing
+/// one key memo and at most one walk. The second result is parallel to
+/// `heads`, and each of its entries to the head's `members`.
+pub fn check_spellings_and_heads(
+    unit: &Unit<'_>,
+    input: &Input<'_>,
+    walk: &WalkInputs<'_>,
+    obligations: &[Obligation],
+    heads: &[HeadObligation],
+) -> (Vec<Spelling>, Vec<Vec<Spelling>>) {
+    let not_seen = || {
+        (
+            vec![Spelling::NotSeen; obligations.len()],
+            heads.iter().map(|h| vec![Spelling::NotSeen; h.members.len()]).collect(),
+        )
+    };
+    if obligations.is_empty() && heads.is_empty() {
+        return (Vec::new(), Vec::new());
     }
     if !std::ptr::eq(unit.ast(), input.ast) || !std::ptr::eq(unit.sm(), input.sm) {
         debug_assert!(false, "check_spellings: the unit and the input are of two parses");
@@ -147,7 +179,8 @@ pub fn check_spellings(
     if !written::recorded(unit) {
         return not_seen();
     }
-    let placed = placed_refs(unit, input);
+    let WalkInputs { rules, read_only, existing, existing_local, existing_openings } = *walk;
+    let placed = if obligations.is_empty() { Vec::new() } else { placed_refs(unit, input) };
     let mut check = Check {
         unit,
         input,
@@ -167,7 +200,241 @@ pub fn check_spellings(
         origins: HashMap::new(),
         walk: None,
     };
-    obligations.iter().map(|ob| check.one(&placed, ob)).collect()
+    let spellings = obligations.iter().map(|ob| check.one(&placed, ob)).collect();
+    let heads = if heads.is_empty() {
+        Vec::new()
+    } else {
+        let carried = carried_names(unit, input);
+        let expected = expected_expansions(unit, input, heads);
+        heads.iter().zip(&expected).map(|(h, e)| check.head(&carried, h, e.as_deref())).collect()
+    };
+    (spellings, heads)
+}
+
+/// A head obligation (`spec/landed/verify/WP-385.md`; macro-viability
+/// design §3.4, `HeadObligation := file, hi, members`): an edit wrote the
+/// namespace qualifier of names whose anchor (the first component naming
+/// neither a namespace nor an alias) is not written beside it, but made
+/// by `##` or delivered from a macro argument. `hi` is the end, in the
+/// post-image, of the anchor's **carrier**: the replacement-list tokens
+/// the anchor is made from or substituted for. Each member is an anchor's
+/// spelling and the key, in the pre-image's key space, of the entity it
+/// must denote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadObligation {
+    /// The subject path of the file.
+    pub file: Vec<u8>,
+    pub hi: u32,
+    /// `(ident, key)`, ascending by `ident`, no `ident` twice, none empty.
+    pub members: Vec<(Vec<u8>, Digest)>,
+}
+
+/// A recorded name that takes part (§10.2 rule 1) and the places it is
+/// carried from ([`carriers`]), for the head obligations.
+struct Carried {
+    /// The referent; `None` for a name without one.
+    referent: Option<DeclId>,
+    /// For a name without a referent: resolution failed.
+    unresolved: bool,
+    /// The name: its spelling is Kiln's text of this span.
+    name: Span,
+    carriers: Vec<Carrier>,
+}
+
+/// One place a name is written or carried from: the subject path and end
+/// of the bytes, and what ties it to an expansion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Carrier {
+    path: Vec<u8>,
+    hi: u32,
+    tie: Tie,
+}
+
+/// What ties a carrier to one expansion (never its bytes: every expansion
+/// of a definition has the same).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tie {
+    /// The bytes are not in a replacement list (tier 0 or 1).
+    NotABody,
+    /// Body tokens of this expansion's definition, in this expansion, by
+    /// Kiln's `PpRecord::origin`.
+    Exp(ExpIx),
+    /// Bytes in a replacement list whose expansion Kiln's record does not
+    /// give: the name is of no expansion that can be counted.
+    Unknown,
+}
+
+/// Every recorded name of the unit that takes part, in unit order (as
+/// [`placed_refs`]), with its carriers; names with none are left out.
+fn carried_names(unit: &Unit<'_>, input: &Input<'_>) -> Vec<Carried> {
+    type Name = (Span, Option<DeclId>, bool);
+    let sm = unit.sm();
+    let mut names: Vec<Name> = written::written_refs(unit)
+        .into_iter()
+        .filter(|r| takes_part(r.role))
+        .map(|r| (r.name, Some(r.referent), false))
+        .collect();
+    names.extend(
+        written::dependent_names(unit)
+            .into_iter()
+            .filter(|d| takes_part(d.role))
+            .map(|d| (d.name, None, d.unresolved)),
+    );
+    names.sort_by(|a, b| ranges::unit_order(sm, a.0.lo, b.0.lo));
+    let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
+    let mut out = Vec::new();
+    for (name, referent, unresolved) in names {
+        let carriers = carriers(unit, input, &mut paths, name);
+        if carriers.is_empty() {
+            continue;
+        }
+        out.push(Carried { referent, unresolved, name, carriers });
+    }
+    out
+}
+
+/// The places the name `name` is written or carried from, each from Kiln's
+/// record alone:
+///
+/// - its name range (`ranges`, Kiln's `PpRecord::written_range`), at any
+///   tier; in a replacement list tied to the expansion its first token is
+///   a body token of (as [`body_ref`]);
+/// - for each argument hop of its first token (`Origin::Arg`), the body
+///   token of the parameter it was substituted for (`use_tok`), tied to
+///   that hop's expansion;
+/// - at the end of the hops, the body tokens of the paste chain that made
+///   it (`Origin::Made`'s `body`), or the body token it is a copy of
+///   (`Origin::Body`), tied to that expansion.
+///
+/// Bytes are Kiln's `PpRecord::body_tokens` (KM-5). Nothing here decides a
+/// token boundary or a paste: a name answers a head obligation through any
+/// of its carriers, so a carrier more can only make it answer where it
+/// would have been missed.
+fn carriers(
+    unit: &Unit<'_>,
+    input: &Input<'_>,
+    paths: &mut HashMap<FileId, Vec<u8>>,
+    name: Span,
+) -> Vec<Carrier> {
+    let sm = unit.sm();
+    let mut out = Vec::new();
+    let mut push = |file: FileId, hi: u32, tie: Tie| {
+        if !text_is_bytes(sm, file) {
+            return;
+        }
+        let path = paths.entry(file).or_insert_with(|| (input.subject_path)(file));
+        if path.is_empty() {
+            return;
+        }
+        let c = Carrier { path: path.clone(), hi, tie };
+        if !out.contains(&c) {
+            out.push(c);
+        }
+    };
+    if let Ok(fr) = ranges::file_range_or_why_in(&unit.tokens(), name) {
+        let tie = if fr.tier == ranges::Tier::MacroBody {
+            ranges::body_range(unit, name)
+                .and_then(|b| body_exp(unit, name.lo, b.def))
+                .map_or(Tie::Unknown, Tie::Exp)
+        } else {
+            Tie::NotABody
+        };
+        push(fr.file, fr.hi, tie);
+    }
+    let Some(pp) = unit.pp_record() else { return out };
+    if !name.lo.is_macro() {
+        return out;
+    }
+    let mut at = name.lo;
+    for _ in 0..MAX_BODY_HOPS {
+        match pp.origin(sm, at) {
+            Origin::Arg { exp, use_tok, from, .. } => {
+                let def = pp.exp(exp).def;
+                if let Some(w) = pp.body_tokens(sm, def, use_tok, use_tok) {
+                    push(w.file, w.hi, Tie::Exp(exp));
+                }
+                if from == at || !from.is_macro() {
+                    break;
+                }
+                at = from;
+            }
+            Origin::Made { exp: Some(exp), body: Some((first, last)), .. } => {
+                let def = pp.exp(exp).def;
+                if let Some(w) = pp.body_tokens(sm, def, first, last) {
+                    push(w.file, w.hi, Tie::Exp(exp));
+                }
+                break;
+            }
+            Origin::Body { exp, tok } => {
+                let def = pp.exp(exp).def;
+                if let Some(w) = pp.body_tokens(sm, def, tok, tok) {
+                    push(w.file, w.hi, Tie::Exp(exp));
+                }
+                break;
+            }
+            _ => break,
+        }
+    }
+    out
+}
+
+/// The expansion of `def` whose body token the token at `start` is a copy
+/// of, through its argument hops (as [`body_ref`]); `None` when Kiln's
+/// record does not lead to one of `def`.
+fn body_exp(unit: &Unit<'_>, start: Loc, def: DefIx) -> Option<ExpIx> {
+    let pp = unit.pp_record()?;
+    let sm = unit.sm();
+    let mut at = start;
+    for _ in 0..MAX_BODY_HOPS {
+        match pp.origin(sm, at) {
+            Origin::Body { exp, .. } => return (pp.exp(exp).def == def).then_some(exp),
+            Origin::Arg { from, .. } if from != at => at = from,
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// For each head obligation, every expansion that must answer it: the
+/// expansions (`PpRecord::expansions_of`) of every definition of the
+/// unit's record with a replacement-list token that ends at the
+/// obligation's `hi` in its file (Kiln's `PpRecord::body_tokens`; a header
+/// read twice gives two definitions of the same bytes, and both count).
+/// `None` when the unit has no record: nothing can be said complete.
+fn expected_expansions(
+    unit: &Unit<'_>,
+    input: &Input<'_>,
+    heads: &[HeadObligation],
+) -> Vec<Option<Vec<ExpIx>>> {
+    let Some(pp) = unit.pp_record() else { return vec![None; heads.len()] };
+    let sm = unit.sm();
+    let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
+    let mut defs: Vec<Vec<DefIx>> = vec![Vec::new(); heads.len()];
+    for i in 0..pp.defs().len() {
+        let def = DefIx::from_index(i);
+        let n = pp.def(def).def.body().len();
+        let Some(last) = n.checked_sub(1).and_then(|l| u32::try_from(l).ok()) else { continue };
+        let Some(whole) = pp.body_tokens(sm, def, 0, last) else { continue };
+        let path = paths.entry(whole.file).or_insert_with(|| (input.subject_path)(whole.file));
+        for (h, head) in heads.iter().enumerate() {
+            if head.file != *path || head.hi <= whole.lo || head.hi > whole.hi {
+                continue;
+            }
+            let ends =
+                (0..=last).any(|t| pp.body_tokens(sm, def, t, t).is_some_and(|w| w.hi == head.hi));
+            if ends {
+                defs[h].push(def);
+            }
+        }
+    }
+    defs.into_iter()
+        .map(|ds| {
+            let mut exps: Vec<ExpIx> = ds.iter().flat_map(|&d| pp.expansions_of(d)).collect();
+            exps.sort_unstable();
+            exps.dedup();
+            Some(exps)
+        })
+        .collect()
 }
 
 /// Checks which markable edits' pre-image ranges hold as claim kind 1 in the
@@ -662,6 +929,107 @@ impl Check<'_, '_> {
                 single(self, k)
             }
         }
+    }
+
+    /// One head obligation in this observer, member by member
+    /// (`spec/landed/verify/WP-385.md`):
+    ///
+    /// - a name **answers** when one of its carriers is in the
+    ///   obligation's file and ends at `hi`;
+    /// - an answering name without a referent, or whose spelling is no
+    ///   member's, fails the whole obligation (every member), with what the
+    ///   first such name in unit order found;
+    /// - otherwise a member **fails** when an answering name with its
+    ///   spelling has an origin with another key, or none; it **holds**
+    ///   when at least one answering name has its spelling and every one
+    ///   has its key; else it is not seen;
+    /// - a member holds only when the answers are **complete**: every
+    ///   expansion in `expected` gives an answering name tied to it, and
+    ///   every answering name in a replacement list is tied to one of
+    ///   them. An expansion that gives none is one this observer cannot
+    ///   see, so it proves nothing: its holds are not seen.
+    fn head(
+        &mut self,
+        carried: &[Carried],
+        ob: &HeadObligation,
+        expected: Option<&[ExpIx]>,
+    ) -> Vec<Spelling> {
+        let mut out = vec![Spelling::NotSeen; ob.members.len()];
+        if ob.file.is_empty() || ob.members.is_empty() {
+            return out;
+        }
+        let mut whole: Option<Spelling> = None;
+        let mut ties: Vec<ExpIx> = Vec::new();
+        let mut untied = false;
+        for c in carried {
+            let mut answers = false;
+            for k in c.carriers.iter().filter(|k| k.path == ob.file && k.hi == ob.hi) {
+                answers = true;
+                match k.tie {
+                    Tie::NotABody => {}
+                    Tie::Exp(e) => ties.push(e),
+                    Tie::Unknown => untied = true,
+                }
+            }
+            if !answers {
+                continue;
+            }
+            let Some(referent) = c.referent else {
+                if whole.is_none() {
+                    let found_name =
+                        if c.unresolved { UNRESOLVED_FAILED } else { UNRESOLVED_DEPENDENT };
+                    whole =
+                        Some(Spelling::Fails { found: None, found_name: found_name.to_owned() });
+                }
+                continue;
+            };
+            let origin = written::origin(self.unit, referent);
+            let found = self.key(origin);
+            // The anchor's spelling as Kiln gives the row's span; compared
+            // whole, nothing is built from it. A span with no text is no
+            // member's.
+            let ident = self.unit.sm().span_text(c.name).map(str::as_bytes);
+            let Some(m) = ident.and_then(|t| {
+                ob.members.binary_search_by(|(ident, _)| ident.as_slice().cmp(t)).ok()
+            }) else {
+                if whole.is_none() {
+                    let found_name = self.name(found.as_ref(), origin);
+                    whole = Some(Spelling::Fails { found, found_name });
+                }
+                continue;
+            };
+            match &out[m] {
+                Spelling::Fails { .. } => {}
+                _ if found != Some(ob.members[m].1) => {
+                    let found_name = self.name(found.as_ref(), origin);
+                    out[m] = Spelling::Fails { found, found_name };
+                }
+                _ => out[m] = Spelling::Holds,
+            }
+        }
+        if let Some(fail) = whole {
+            for s in &mut out {
+                if !matches!(s, Spelling::Fails { .. }) {
+                    *s = fail.clone();
+                }
+            }
+            return out;
+        }
+        ties.sort_unstable();
+        ties.dedup();
+        let complete = !untied
+            && expected.is_some_and(|want| {
+                ties.iter().all(|e| want.binary_search(e).is_ok())
+                    && want.iter().all(|e| ties.binary_search(e).is_ok())
+            });
+        if !complete {
+            for s in &mut out {
+                if *s == Spelling::Holds {
+                    *s = Spelling::NotSeen;
+                }
+            }
+        }
+        out
     }
 
     /// Whether `a` comes before `b` in the unit (Kiln's locations,

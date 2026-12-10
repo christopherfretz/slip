@@ -915,6 +915,7 @@ fn overlay() -> Overlay {
             Obligation { file: 0, lo: 50, hi: 98, key: d(0x10) },
             Obligation { file: 2, lo: 0, hi: 1, key: d(0x11) },
         ],
+        heads: Vec::new(),
     }
 }
 
@@ -1177,6 +1178,7 @@ fn small_overlay() -> Overlay {
             spans: Vec::new(),
         }],
         spellings: vec![Obligation { file: 0, lo: 1, hi: 2, key: d(0x33) }],
+        heads: Vec::new(),
     }
 }
 

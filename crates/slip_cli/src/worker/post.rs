@@ -35,7 +35,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::sync::{Arc, OnceLock};
 
-use slip_digest::spelling::Obligation;
+use slip_digest::spelling::{HeadObligation, Obligation};
 use slip_exec::store::Store;
 use slip_model::{Digest, FileRef, Overlay};
 
@@ -333,6 +333,40 @@ impl<'o> Loaded<'o> {
                     key: o.key,
                 });
                 indices.push(index as u64);
+            }
+        }
+        Ok((out, indices))
+    }
+
+    /// The head obligations of the overlay files in `inputs` (WP-385), as
+    /// [`Loaded::obligations`] gives the spellings: as
+    /// `check_spellings_and_heads` takes them, each with the obligation
+    /// numbers of its members (after the `spellings`,
+    /// `Overlay::head_bases`). Ascending by number.
+    ///
+    /// # Errors
+    ///
+    /// A head obligation whose end does not fit the checker's `u32`.
+    pub fn heads(&self, inputs: &[FileRef]) -> Result<(Vec<HeadObligation>, Vec<u64>), String> {
+        let mut out = Vec::new();
+        let mut indices = Vec::new();
+        let bases = self.overlay.head_bases();
+        let mut files: Vec<usize> =
+            inputs.iter().filter_map(|f| self.overlay.find(&f.path)).collect();
+        files.sort_unstable();
+        files.dedup();
+        for file in files {
+            for index in self.overlay.heads_of(file) {
+                let h = &self.overlay.heads[index];
+                let hi = u32::try_from(h.hi).map_err(|_| {
+                    format!("a head obligation of the overlay {} ends past 4 GiB", self.id)
+                })?;
+                out.push(HeadObligation {
+                    file: self.overlay.files[file].path.clone(),
+                    hi,
+                    members: h.members.iter().map(|m| (m.ident.clone(), m.key)).collect(),
+                });
+                indices.extend((0..h.members.len()).map(|m| (bases[index] + m) as u64));
             }
         }
         Ok((out, indices))

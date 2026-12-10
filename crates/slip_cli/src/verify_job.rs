@@ -23,7 +23,9 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use slip_digest::map::{counters as walk_counters, with_input};
-use slip_digest::spelling::{Spelling, check_pre_string_claims, check_spellings};
+use slip_digest::spelling::{
+    Spelling, WalkInputs, check_pre_string_claims, check_spellings_and_heads,
+};
 use slip_digest::{
     Detail, MarkableEdit, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, Relax, RelaxScope,
     RelaxSide, RelaxTables, digest, digest_kept, digest_relaxed, markable_edits_from_overlay,
@@ -696,9 +698,11 @@ fn overlay_walk<'o>(
         base.lookups = true;
         let mut options = job_parse_options_for(&params.declared, base, sites_on);
         // As in `post_walk`: the record under any rule (WP-180). And under
-        // any spelled obligation: a name range in a replacement list (tier
-        // 2) is Kiln's `PpRecord::written_range` (§10.2; WP-369).
-        options.pp_record |= !rules.is_empty() || !l.overlay().spellings.is_empty();
+        // any obligation: a name range in a replacement list (tier 2) is
+        // Kiln's `PpRecord::written_range` (§10.2; WP-369), and a head
+        // obligation reads the record's body tokens and expansions (WP-385).
+        let obligated = l.overlay().obligation_count() != 0;
+        options.pp_record |= !rules.is_empty() || obligated;
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
             Side::Post,
@@ -736,19 +740,22 @@ fn overlay_walk<'o>(
                         ),
                         None => digest_kept(input, &options, kept),
                     };
-                    let checked = (!l.overlay().spellings.is_empty()).then(|| {
-                        let (obligations, indices) = l.obligations(unit.inputs())?;
-                        let ro = ReadOnly::files(&read_only);
-                        let res = check_spellings(
-                            unit,
-                            input,
+                    let checked = obligated.then(|| {
+                        let (obligations, mut indices) = l.obligations(unit.inputs())?;
+                        let (heads, head_indices) = l.heads(unit.inputs())?;
+                        let walk = WalkInputs {
                             rules,
-                            ro,
+                            read_only: ReadOnly::files(&read_only),
                             existing,
                             existing_local,
                             existing_openings,
-                            &obligations,
-                        );
+                        };
+                        let (mut res, by_head) =
+                            check_spellings_and_heads(unit, input, &walk, &obligations, &heads);
+                        // The members after the spellings, head by head:
+                        // the numbering of `Overlay::obligation`.
+                        res.extend(by_head.into_iter().flatten());
+                        indices.extend(head_indices);
                         Ok((res, indices))
                     });
                     (output, checked)

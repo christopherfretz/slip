@@ -513,6 +513,7 @@ impl World {
                     spans: Vec::new(),
                 }],
                 spellings: Vec::new(),
+                heads: Vec::new(),
             };
             st.publish_blob(POST.as_bytes()).unwrap();
             st.publish_object(Object::Overlay, &o.to_bytes()).unwrap()
