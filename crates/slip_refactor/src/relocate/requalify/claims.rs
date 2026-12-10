@@ -11,26 +11,36 @@
 //!   (R4's `inline_view` always refuses, pinning the route: WP-249 FR1).
 //! - **Tier 1** (§11.8, WP-366): a D or N name written wholly in a macro
 //!   argument is claimed where it is written, at tier bit 1. Its rows are the
-//!   *landings* of that site ([`Row::landing`]): each reads its own chain from
-//!   Kiln's record ([`super::landings::chain`]: `pasted`, `crossing` with a
-//!   cause, `stringized <macro>` notes), and the landings of one site in one
-//!   observer give one claim with `votes` the landings (§11.8 rules 1 to 4).
-//!   A class D landing refuses `crossing` (cause `declarative`). Every landing
-//!   the claim writes through passes these checks, a keep raised by rule 3
-//!   included ([`combine_landings`]). A row whose whole name is the same bytes
-//!   read as plain code (tier 0) in this observer is one more landing of the
-//!   site (WP-375, [`tier0_readings`]): an X-macro file included under a macro
-//!   and again as code gives one claim, never two `replace`s that differ.
+//!   *landings* of that site ([`Row::landing`]), and the landings of one site
+//!   in one observer give one claim with `votes` the landings (§11.8 rules 1
+//!   to 4). The site's account is complete from Kiln's fates (WP-374,
+//!   [`site_fates`]): a `replace` stands only when every delivered copy of
+//!   every component is a row of this name at this site (else `crossing`,
+//!   cause `use_unrecorded`) and no copy is pasted (`pasted`, cause
+//!   `paste_edge`), invoked, consumed by a directive or unrecorded
+//!   (`crossing`, causes `invoked`, `directive_use`, `record_gap`); a
+//!   stringized copy is a `stringized <macro>` note. Each landing's own chain
+//!   refuses a `__VA_OPT__` use ([`super::landings::chain`], `crossing`, cause
+//!   `va_opt`), and a class D landing refuses `crossing` (cause
+//!   `declarative`). Every landing the claim writes through passes these
+//!   checks, a keep raised by rule 3 included ([`combine_landings`]). A row
+//!   whose whole name is the same bytes read as plain code (tier 0) in this
+//!   observer is one more landing of the site (WP-375, [`tier0_readings`]): an
+//!   X-macro file included under a macro and again as code gives one claim,
+//!   never two `replace`s that differ.
 //! - **Tier 2** (§11.8, WP-373; design macro-sites §1.4): a D or N name written
 //!   wholly in one macro's replacement list is claimed there, at tier bit 2,
 //!   with the `#define`'s own name token as its `MacroSite`. Its rows in every
 //!   expansion are the landings of that site ([`Row::body`]); they combine by
 //!   rule 1 and then always at rung 3 (the rooted spelling), or refuse
-//!   `uses_disagree`. A `replace` is written only when Kiln's fates of every
-//!   token of the site show each landing is a row of this name, none pasted,
-//!   invoked, consumed by a directive or unrecorded, and each stringized one
-//!   beside a delivered row ([`super::bodies`]); else it refuses with the
-//!   cause. A class D landing refuses `macro_body` (cause `declarative`).
+//!   `uses_disagree`. The site's account is Kiln's fates of every token of the
+//!   site ([`super::bodies`]), and it guards the claim as a tier-1 site's does
+//!   ([`SiteFates`], [`combine_landings`]): each delivered landing a row of
+//!   this name (else cause `use_unrecorded`), none pasted (`pasted`), invoked,
+//!   consumed by a directive or unrecorded (`macro_body`, causes `invoked`,
+//!   `directive_use`, `record_gap`), and each stringized one beside a
+//!   delivered row (else `stringized_only`). A class D landing refuses
+//!   `macro_body` (cause `declarative`).
 //! - **X** (195-Ka §4): a name P0 would edit is refused `macro_body`, `rebuilt`
 //!   or `crossing` at the outermost invocation (`m4.rq.x_refused_p0`), or
 //!   `not_plain` when it is a whole expansion; a name in a read-only file is
@@ -60,7 +70,7 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
-use slip_kiln::kiln::pp::NoWritten;
+use slip_kiln::kiln::pp::{NoWritten, SpelledIn};
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc, Span};
 use slip_kiln::ranges::{self, Tier};
@@ -78,6 +88,7 @@ use super::spell::{self, Ask};
 use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
+use crate::relocate::fates::{self, Account, Block};
 use crate::relocate::{FileCache, NsCache, namespace_scope_unit};
 
 /// Where a claim is: its file range, tier bits and outermost invocation.
@@ -105,7 +116,6 @@ struct Landing {
     rooted: Option<Vec<Piece>>,
     /// §11.9 (1) of the landing: its holder and found declarations.
     pins: Pins,
-    notes: BTreeSet<Vec<u8>>,
     /// What refuses the site when the combined claim writes through this
     /// landing (§11.8): a fault of its own chain, or class D at tier 1. Read
     /// for every class D or N landing, whether or not it edits on its own;
@@ -120,22 +130,9 @@ struct Landing {
 struct BodySite {
     keys: BTreeSet<BodyKey>,
     received: HashSet<Loc>,
-}
-
-/// The locations of the components of the written name `anchor` heads, from
-/// the leader through the anchor: where the parser received each.
-fn components(ast: &Ast, anchor: WrittenRefId) -> Vec<Loc> {
-    let wr = &ast.written_refs;
-    let mut out = Vec::new();
-    let mut cur = anchor;
-    for _ in 0..MAX_NS_DEPTH {
-        out.push(wr.get(cur).range.lo);
-        match wr.get(cur).qualifier.link() {
-            QualLink::Entry(q) => cur = q,
-            QualLink::None | QualLink::Global | QualLink::Specifier => break,
-        }
-    }
-    out
+    /// A landing's components could not be read ([`components`]): the
+    /// account is not closed (`record_gap`).
+    gap: bool,
 }
 
 /// A landing's refusal, should the site's claim write through it (§11.8;
@@ -361,7 +358,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 if let Some(key) = row.body {
                     let b = bodies_at.entry(site).or_default();
                     b.keys.insert(key);
-                    b.received.extend(components(ast, row.id));
+                    match components(ast, row.id) {
+                        Some(cs) => {
+                            b.received.extend(cs.iter().map(|&c| ast.written_refs.get(c).range.lo));
+                        }
+                        None => b.gap = true,
+                    }
                     if propose::proposes_edit(row.proposal) {
                         body_edits.insert(site);
                     }
@@ -385,6 +387,26 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 landing_count.get(&site).copied().unwrap_or(0) > 1
             }
         };
+        // §11.8 (C) and (P) (WP-374): what Kiln's fates show of each tier-1
+        // site's written tokens, over every landing of it in this observer.
+        let mut site_anchors: BTreeMap<Site, Vec<WrittenRefId>> = BTreeMap::new();
+        for row in &rows {
+            if let Some(site) = row.landing
+                && row.body.is_none()
+                && !matches!(row.proposal, Proposal::Prefix | Proposal::Tail)
+            {
+                site_anchors.entry(site).or_default().push(row.id);
+            }
+        }
+        let mut site_reads: HashMap<Site, SiteFates> = site_anchors
+            .iter()
+            .map(|(&site, anchors)| (site, site_fates(unit, ast, anchors)))
+            .collect();
+        // Tier 2 (WP-373): the same account of each body site, from Kiln's
+        // fates of its replacement-list tokens ([`body_fates`]).
+        for (&site, body) in &bodies_at {
+            site_reads.insert(site, body_fates(unit, body));
+        }
         // Rule 3 reads each landing's found view (π), asked before the rows'
         // spellings borrow the world.
         let mut found_views: HashMap<WrittenRefId, (Side, DeclId)> = HashMap::new();
@@ -430,30 +452,24 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             macro_site: None,
                         }
                     };
-                    let mut landing_notes = BTreeSet::new();
                     let mut guard = None;
                     if argument {
-                        // What the landing's own chain shows (§11.8): a `##` hop
-                        // refuses `pasted`; a `__VA_OPT__` use or a chain the
-                        // record does not show whole refuses `crossing`; and a
-                        // declarative name at tier 1 refuses `crossing` until
-                        // Kiln certifies placement inside an invocation (KM-3).
-                        // It is read for a landing that keeps too: rule 3 may
-                        // raise it, and `combine_landings` refuses the site when
-                        // the claim writes through a guarded landing.
+                        // What the landing's own chain shows (§11.8): a
+                        // `__VA_OPT__` use or a chain that does not reach the
+                        // file refuses `crossing`; and a declarative name at
+                        // tier 1 refuses `crossing` until Kiln certifies
+                        // placement inside an invocation (KM-3). It is read for
+                        // a landing that keeps too: rule 3 may raise it, and
+                        // `combine_landings` refuses the site when the claim
+                        // writes through a guarded landing. The site's fates
+                        // (paste edges, invocations, directives, copies that are
+                        // no row) are [`site_fates`]', applied to the claim.
                         guard = match landing_chain(unit, ast, row.id) {
                             Err(fault) => Some(Guard::of(fault)),
-                            Ok(stringized) => {
-                                for m in stringized {
-                                    let mut note = b"stringized ".to_vec();
-                                    note.extend(m);
-                                    landing_notes.insert(note);
-                                }
-                                (row.class == RowClass::D).then_some(Guard {
-                                    reason: Reason::Crossing,
-                                    cause: "declarative",
-                                })
-                            }
+                            Ok(()) => (row.class == RowClass::D).then_some(Guard {
+                                reason: Reason::Crossing,
+                                cause: "declarative",
+                            }),
                         };
                     } else if body.is_some() {
                         // Tier 2: what each landing is, Kiln's fates say when
@@ -479,7 +495,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 }),
                                 rooted: None,
                                 pins,
-                                notes: landing_notes,
                                 guard,
                             });
                             continue;
@@ -683,7 +698,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         want: Want::Claim(stance),
                         rooted,
                         pins,
-                        notes: landing_notes,
                         guard,
                     });
                 }
@@ -730,7 +744,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             want,
                             rooted: None,
                             pins,
-                            notes: BTreeSet::new(),
                             guard: None,
                         });
                         continue;
@@ -761,7 +774,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             want: Want::Never,
                             rooted: None,
                             pins: holder_and_found(&classifier, ast, keys, row.id, false),
-                            notes: BTreeSet::new(),
                             guard: None,
                         });
                     }
@@ -769,8 +781,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             }
         }
         for (site, landings) in &landings_at {
+            let body = bodies_at.contains_key(site);
             if let Some(c) =
-                combine_landings(unit, landings, bodies_at.get(site), &mut t1_counters)?
+                combine_landings(landings, site_reads.get(site), body, &mut t1_counters)?
             {
                 claims.push(c);
             }
@@ -811,6 +824,19 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     }
     builder.unpaired = unpaired;
     let mut counters: BTreeMap<String, u64> = t1_counters;
+    // Design macro-sites §6 A3: owned argument text whose every copy is only
+    // stringized (or dropped) gets no row and no claim in this observer; an
+    // edit another observer writes there is verify's (§8). Counted, by run.
+    let pp = unit.pp_record();
+    let stringize_only = fates::argument_runs(
+        unit,
+        |f| file_cache.class(f) == FileClass::Owned,
+        |t| Account::of(pp, unit.sm(), t).stringize_only(),
+    )
+    .len() as u64;
+    if stringize_only > 0 {
+        *counters.entry("m4.rq.t1.stringize_only_runs".to_owned()).or_default() += stringize_only;
+    }
 
     for binding in dtor_conflicts {
         let id = binding.companion;
@@ -1886,36 +1912,130 @@ fn landing_at(unit: &Unit<'_>, lo_loc: Loc, row: &Row, site: Site) -> At {
     }
 }
 
-/// The chain of every component of the written name `anchor` heads (leader
-/// through anchor) back to its argument bytes ([`landings::chain`]): the
-/// macros that stringize it on the way, or the first fault.
-fn landing_chain(
-    unit: &Unit<'_>,
-    ast: &Ast,
-    anchor: WrittenRefId,
-) -> Result<BTreeSet<Vec<u8>>, Fault> {
+/// The components of the written name `anchor` heads, anchor first, back to
+/// its leader (`qualifier` entry links); `None` past [`MAX_NS_DEPTH`].
+fn components(ast: &Ast, anchor: WrittenRefId) -> Option<Vec<WrittenRefId>> {
     let wr = &ast.written_refs;
-    let mut out = BTreeSet::new();
+    let mut out = Vec::new();
     let mut cur = anchor;
     for _ in 0..MAX_NS_DEPTH {
-        out.extend(landings::chain(unit, wr.get(cur).range.lo)?);
+        out.push(cur);
         match wr.get(cur).qualifier.link() {
             QualLink::Entry(q) => cur = q,
-            QualLink::None | QualLink::Global | QualLink::Specifier => return Ok(out),
+            QualLink::None | QualLink::Global | QualLink::Specifier => return Some(out),
         }
     }
-    Err(Fault::RecordGap)
+    None
+}
+
+/// The chain of every component of the written name `anchor` heads (leader
+/// through anchor) back to its argument bytes ([`landings::chain`]): the
+/// first fault.
+fn landing_chain(unit: &Unit<'_>, ast: &Ast, anchor: WrittenRefId) -> Result<(), Fault> {
+    let wr = &ast.written_refs;
+    for c in components(ast, anchor).ok_or(Fault::RecordGap)? {
+        landings::chain(unit, wr.get(c).range.lo)?;
+    }
+    Ok(())
 }
 
 impl Guard {
     /// The refusal a chain fault gives (design macro-sites §6 A1).
     fn of(fault: Fault) -> Guard {
-        let reason = match fault {
-            Fault::PasteHop => Reason::Pasted,
-            Fault::VaOpt | Fault::RecordGap => Reason::Crossing,
-        };
-        Guard { reason, cause: fault.name() }
+        Guard { reason: Reason::Crossing, cause: fault.name() }
     }
+
+    /// The refusal a site's fates give (design macro-sites §1.2 (P), §6 A3).
+    fn of_block(block: Block) -> Guard {
+        match block {
+            Block::Pasted => Guard { reason: Reason::Pasted, cause: "paste_edge" },
+            Block::Invoked => Guard { reason: Reason::Crossing, cause: "invoked" },
+            Block::Directive => Guard { reason: Reason::Crossing, cause: "directive_use" },
+            Block::Unrecorded => Guard { reason: Reason::Crossing, cause: "record_gap" },
+        }
+    }
+
+    /// §1.2 (C): a delivered copy that is no row of this name at this site.
+    const USE_UNRECORDED: Guard = Guard { reason: Reason::Crossing, cause: "use_unrecorded" };
+}
+
+/// What Kiln's fates show of one tier-1 site (WP-374) or tier-2 site
+/// (WP-373, [`body_fates`]) in one observer (design macro-sites §1.2 (C),
+/// (P), (S), §6 A3, §1.4).
+#[derive(Clone, Debug, Default)]
+struct SiteFates {
+    /// Why a `replace` here would write a copy that is not a proved name.
+    guard: Option<Guard>,
+    /// The further causes, after the guard's, a tier-2 site's fates give:
+    /// noted and counted wherever the guard's cause is (empty at tier 1).
+    also: Vec<&'static str>,
+    /// `stringized <macro>`: the macros whose `#` made a string of the site's
+    /// tokens.
+    notes: BTreeSet<Vec<u8>>,
+}
+
+/// The fates of every written token of a tier-1 site: each component (leader
+/// through anchor) of each landing `anchors` names is a location the parser
+/// received; Kiln's `spelled_in` gives the argument token it was written as,
+/// and `fates` every copy of that token. (P): a pasted, invoked, directive or
+/// unrecorded copy refuses ([`Block`]). (C): each delivered copy must be one
+/// of the landings' component locations, else `use_unrecorded`. A landing
+/// location that is no `Delivered` of its written token, or that Kiln does
+/// not place in argument text, is a record that disagrees: `record_gap`.
+/// Stringized copies give the notes (§1.2 (S), verify's G-str proves them).
+fn site_fates(unit: &Unit<'_>, ast: &Ast, anchors: &[WrittenRefId]) -> SiteFates {
+    let wr = &ast.written_refs;
+    let sm = unit.sm();
+    let pp = unit.pp_record();
+    let mut rows: HashSet<Loc> = HashSet::new();
+    let mut written: BTreeMap<Loc, Vec<Loc>> = BTreeMap::new();
+    let mut gap = pp.is_none();
+    for &a in anchors {
+        let Some(cs) = components(ast, a) else {
+            gap = true;
+            continue;
+        };
+        for c in cs {
+            let l = wr.get(c).range.lo;
+            rows.insert(l);
+            match pp.map(|pp| pp.spelled_in(sm, l)) {
+                Some(SpelledIn::Arg(at)) => written.entry(at).or_default().push(l),
+                _ => gap = true,
+            }
+        }
+    }
+    let mut out = SiteFates::default();
+    let mut block: Option<Block> = None;
+    let mut unrowed = false;
+    for (&at, received) in &written {
+        let account = Account::of(pp, sm, at);
+        if let Some(b) = account.block() {
+            block = Some(block.map_or(b, |c| c.min(b)));
+        }
+        let delivered: HashSet<Loc> = account.delivered.iter().map(|&(_, l)| l).collect();
+        if received.iter().any(|l| !delivered.contains(l)) {
+            gap = true;
+        }
+        if delivered.iter().any(|l| !rows.contains(l)) {
+            unrowed = true;
+        }
+        if let Some(pp) = pp {
+            for &(_, made) in &account.stringized {
+                if let Some(def) = fates::stringizer(pp, sm, made) {
+                    let mut note = b"stringized ".to_vec();
+                    note.extend_from_slice(ast.symbols().as_str(pp.def(def).def.name()).as_bytes());
+                    out.notes.insert(note);
+                }
+            }
+        }
+    }
+    out.guard = match block {
+        Some(b) => Some(Guard::of_block(b)),
+        None if gap => Some(Guard::of_block(Block::Unrecorded)),
+        None if unrowed => Some(Guard::USE_UNRECORDED),
+        None => None,
+    };
+    out
 }
 
 /// A tier-1 respelling as one spelled piece: the whole name's text, keyed by
@@ -1943,62 +2063,60 @@ fn one_obligation(pieces: Vec<Piece>) -> Vec<Piece> {
     vec![Piece::Spelled { key: *key, text }]
 }
 
-/// A tier-2 site's `replace`, kept only when Kiln's fates of its tokens admit
-/// it ([`bodies::judge`]): else refused with the first cause's reason, every
-/// cause noted and counted, the `replace`'s pins (the union over every
-/// landing). An admitted stringized landing notes its stringizing macro.
-fn fates_guard(
-    unit: &Unit<'_>,
-    body: &BodySite,
-    stance: Stance,
-    notes: &mut BTreeSet<Vec<u8>>,
-    counters: &mut BTreeMap<String, u64>,
-) -> Stance {
-    let Stance::Replace { pieces, rung, unkeyed, pins } = stance else { return stance };
-    let judged = bodies::site_fates(unit, &body.keys).map(|t| bodies::judge(&t, &body.received));
+/// What Kiln's fates show of one tier-2 site in this observer (WP-373;
+/// design macro-sites §1.2 (C), (P), (S), §1.4), as a tier-1 site's
+/// [`SiteFates`]: (C), (P) and (S) over the fates of every token of the site
+/// ([`bodies::judge`]). The first cause is the site's guard (`pasted` for a
+/// paste, else `macro_body`); every other cause is noted and counted with it.
+/// An admitted stringized landing notes its stringizing macro.
+fn body_fates(unit: &Unit<'_>, body: &BodySite) -> SiteFates {
+    let judged = if body.gap {
+        Err(bodies::Cause::RecordGap)
+    } else {
+        bodies::site_fates(unit, &body.keys).map(|t| bodies::judge(&t, &body.received))
+    };
+    let mut out = SiteFates::default();
     let causes = match judged {
         Err(cause) => BTreeSet::from([cause]),
-        Ok(j) if !j.causes.is_empty() => j.causes,
         Ok(j) => {
             for m in bodies::stringizers(unit, &j.stringized) {
                 let mut note = b"stringized ".to_vec();
                 note.extend(m);
-                notes.insert(note);
+                out.notes.insert(note);
             }
-            BTreeSet::new()
+            j.causes
         }
     };
-    let Some(first) = causes.first() else {
-        return Stance::Replace { pieces, rung, unkeyed, pins };
-    };
-    for c in &causes {
-        *counters.entry(format!("m4.rq.t2.{}", c.name())).or_default() += 1;
-        notes.insert(format!("cause {}", c.name()).into_bytes());
-    }
-    Stance::Refuse { reason: first.reason(), pins }
+    let mut causes = causes.into_iter();
+    out.guard = causes.next().map(|c| Guard { reason: c.reason(), cause: c.name() });
+    out.also = causes.map(bodies::Cause::name).collect();
+    out
 }
 
 /// The landings of one tier-1 or tier-2 site in one observer as one claim
-/// (§11.8 rules 1 to 4, [`landings::combine`]; tier 2 always at rung 3):
-/// `votes` the landings, notes their union, `tiers` the union of their tiers
-/// and `macro` the least (`spec/edits.md` §4.3; tier 0 is a reading of the
-/// bytes as plain code, WP-375). Readings at both tiers that disagree are
-/// noted `tier_clash <macro>` and counted. A refusal of any landing refuses
-/// the site with every refusing landing's pins; `uses_disagree` pins the union
-/// over every landing (§11.9). A `replace` writes through every claiming
-/// landing: when one is guarded (its chain, its class), the site refuses with
-/// the first guard's reason and cause notes and counters, pinned by the union
-/// over every landing. At tier 2 (`body`), a `replace` is written only when
-/// Kiln's fates of the site's tokens admit it ([`bodies::judge`]); else the
-/// site refuses with the first cause's reason, every cause noted and counted,
-/// pinned by the union over every landing.
+/// (§11.8 rules 1 to 4, [`landings::combine`]; tier 2, `body`, always at rung
+/// 3): `votes` the landings, notes their union,
+/// `tiers` the union of their tiers and `macro` the least (`spec/edits.md`
+/// §4.3; tier 0 is a reading of the bytes as plain code, WP-375). Readings at
+/// both tiers that disagree are noted `tier_clash <macro>` and counted. A
+/// refusal of any landing refuses the site with every refusing landing's
+/// pins; `uses_disagree` pins the union over every landing (§11.9). A
+/// `replace` writes through every claiming landing: when one is guarded (its
+/// chain, its class), the site refuses with the first guard's reason and
+/// cause notes and counters, pinned by the union over every landing. The
+/// site's fates (`site`, WP-374) are a guard on the claim itself: a `replace`
+/// that no landing's own guard refuses is refused by the site's guard,
+/// counted once, pinned by the union; beside a landing's own refusal, or a
+/// write through a guarded landing, it adds its cause (and to an own refusal
+/// the union) to that refusal. The site's `stringized <macro>`
+/// notes are the claim's.
 fn combine_landings(
-    unit: &Unit<'_>,
     landings: &[Landing],
-    body: Option<&BodySite>,
+    site: Option<&SiteFates>,
+    body: bool,
     counters: &mut BTreeMap<String, u64>,
 ) -> Result<Option<Claim>, String> {
-    let stage = if body.is_some() { "t2" } else { "t1" };
+    let stage = if body { "t2" } else { "t1" };
     let votes: Vec<landings::Vote<Vec<Piece>>> = landings
         .iter()
         .map(|l| landings::Vote {
@@ -2016,12 +2134,14 @@ fn combine_landings(
             guarded: l.guard.is_some(),
         })
         .collect();
-    let combined = landings::combine(&votes, body.is_some());
+    let site_guard = site.and_then(|s| s.guard);
+    let shape = landings::Shape { body, site_guarded: site_guard.is_some() };
+    let combined = landings::combine(&votes, shape);
     // The guards that refuse: a landing that edits on its own was refused
     // unspelled; a `replace` the landings combine to writes through every
     // claiming landing, a keep raised to rung 3 by rule 3 included
     // (`Refused { through }`).
-    let through = matches!(combined, Combined::Refused { through: true });
+    let through = matches!(combined, Combined::Refused { by: landings::By::Through });
     let fired = |l: &Landing| {
         l.guard.filter(|_| through || matches!(l.want, Want::Claim(Stance::Refuse { .. })))
     };
@@ -2029,15 +2149,13 @@ fn combine_landings(
     let anchor = first.anchor;
     let two_tiers = at.tier.count_ones() > 1;
     let n = landings.len() as u64;
-    let mut notes = BTreeSet::new();
+    let mut notes = site.map(|s| s.notes.clone()).unwrap_or_default();
     let mut all = Pins::default();
     for l in landings {
-        notes.extend(l.notes.iter().cloned());
         all.units.extend(l.pins.units.iter().copied());
         all.names.extend(l.pins.names.iter().copied());
         if let Some(g) = fired(l) {
-            *counters.entry(format!("m4.rq.{stage}.{}", g.cause)).or_default() += 1;
-            notes.insert(format!("cause {}", g.cause).into_bytes());
+            note_cause(stage, g.cause, counters, &mut notes);
         }
     }
     let claimed = |l: &Landing| match &l.want {
@@ -2049,11 +2167,22 @@ fn combine_landings(
         // The edit is refused because it would write through a guarded keep:
         // the first guard's reason, pinned like `uses_disagree` by the union
         // over every landing (the edits' subjects cure it, by keeping).
-        Combined::Refused { through: true } => {
+        Combined::Refused { by: landings::By::Through } => {
             let Some(g) = landings.iter().find_map(fired) else { return Ok(None) };
+            // The site's fates refuse the edit too (§1.2 (C), (P)): their
+            // cause is one more cause of the refusal, counted and noted.
+            note_site(stage, site, counters, &mut notes);
             Stance::Refuse { reason: g.reason, pins: all }
         }
-        Combined::Refused { through: false } => {
+        // The edit would write a copy of the site that is not a proved name
+        // (§1.2 (C), (P)): the site's guard, counted once, pinned like
+        // `uses_disagree` by the union over every landing.
+        Combined::Refused { by: landings::By::Site } => {
+            let Some(g) = site_guard else { return Ok(None) };
+            note_site(stage, site, counters, &mut notes);
+            Stance::Refuse { reason: g.reason, pins: all }
+        }
+        Combined::Refused { by: landings::By::Own } => {
             let mut refusals = landings.iter().filter_map(|l| match claimed(l) {
                 Some(Stance::Refuse { reason, pins }) => Some((reason, pins)),
                 _ => None,
@@ -2061,6 +2190,14 @@ fn combine_landings(
             let Some((reason, mut pins)) = refusals.next() else { return Ok(None) };
             for (_, p) in refusals {
                 pins.union(p);
+            }
+            // The site's fates refuse it as well (§1.2 (C), (P)): their cause
+            // is one more cause of the refusal, counted and noted, and the
+            // refusal is pinned by the union over every landing, as
+            // `By::Site`'s is (a landing's cure leaves the site's guard).
+            if site_guard.is_some() {
+                note_site(stage, site, counters, &mut notes);
+                pins.union(all);
             }
             Stance::Refuse { reason, pins }
         }
@@ -2091,16 +2228,37 @@ fn combine_landings(
             Stance::Refuse { reason: Reason::UsesDisagree, pins: all }
         }
     };
-    // Tier 2: the lemma's (C), (P) and (S) from Kiln's fates, before writing.
-    let stance = match body {
-        Some(b) => fates_guard(unit, b, stance, &mut notes, counters),
-        None => stance,
-    };
     if two_tiers && matches!(stance, Stance::Replace { .. }) {
         *counters.entry("m4.rq.t1.tier_unified".to_owned()).or_default() += 1;
     }
     *counters.entry(format!("m4.rq.{stage}.sites")).or_default() += 1;
     Ok(Some(Claim { anchor, at, stance, x_arm: false, votes: n, notes }))
+}
+
+/// Every cause a site's fates give, its guard's first (a tier-2 site can give
+/// more than one, [`SiteFates::also`]), each as [`note_cause`].
+fn note_site(
+    stage: &str,
+    site: Option<&SiteFates>,
+    counters: &mut BTreeMap<String, u64>,
+    notes: &mut BTreeSet<Vec<u8>>,
+) {
+    let Some(s) = site else { return };
+    for c in s.guard.iter().map(|g| g.cause).chain(s.also.iter().copied()) {
+        note_cause(stage, c, counters, notes);
+    }
+}
+
+/// A requalifier refusal's cause: counted (`m4.rq.<stage>.<cause>`, `t1` or
+/// `t2`) and noted (`cause <cause>`).
+fn note_cause(
+    stage: &str,
+    cause: &str,
+    counters: &mut BTreeMap<String, u64>,
+    notes: &mut BTreeSet<Vec<u8>>,
+) {
+    *counters.entry(format!("m4.rq.{stage}.{cause}")).or_default() += 1;
+    notes.insert(format!("cause {cause}").into_bytes());
 }
 
 /// The keep of a site whose landings keep. A certified retained spelling
@@ -2271,9 +2429,26 @@ mod tests {
             let g = Guard::of(f);
             (g.reason, g.cause)
         };
-        assert_eq!(got(Fault::PasteHop), (Reason::Pasted, "paste_hop"));
         assert_eq!(got(Fault::VaOpt), (Reason::Crossing, "va_opt"));
         assert_eq!(got(Fault::RecordGap), (Reason::Crossing, "record_gap"));
+    }
+
+    // Each site fate's refusal and cause (design macro-sites §1.2 (C), (P),
+    // §6 A3). An `Unrecorded` fate needs a regrouped invocation (error
+    // recovery), a restored state (a PCH) or an exhausted record, which no
+    // case that compiles makes, so its guard is pinned here.
+    #[test]
+    fn rq_t1_guard_of_each_site_fate() {
+        let got = |b| {
+            let g = Guard::of_block(b);
+            (g.reason, g.cause)
+        };
+        assert_eq!(got(Block::Pasted), (Reason::Pasted, "paste_edge"));
+        assert_eq!(got(Block::Invoked), (Reason::Crossing, "invoked"));
+        assert_eq!(got(Block::Directive), (Reason::Crossing, "directive_use"));
+        assert_eq!(got(Block::Unrecorded), (Reason::Crossing, "record_gap"));
+        let g = Guard::USE_UNRECORDED;
+        assert_eq!((g.reason, g.cause), (Reason::Crossing, "use_unrecorded"));
     }
 
     // WP-375 review F2 (`settle`): the refusal of tier-0 `replace`s that differ
@@ -2323,9 +2498,8 @@ mod tests {
         }
     }
 
-    /// Runs `f` with a real written-ref id, its file and its unit from a
-    /// parsed snippet.
-    fn with_anchor(f: impl FnOnce(WrittenRefId, FileId, &Unit<'_>)) {
+    /// Runs `f` with a real written-ref id and file from a parsed snippet.
+    fn with_anchor(f: impl FnOnce(WrittenRefId, FileId)) {
         use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
         let snippet = Snippet {
             files: &[("m.cpp", "namespace n { int v; } int w = n::v;\n")],
@@ -2335,7 +2509,7 @@ mod tests {
         };
         parse_with_tables(&snippet, &Extra::default(), |parsed| {
             let (anchor, _) = parsed.ast.written_refs.iter().next().expect("a written ref");
-            f(anchor, parsed.main_file, parsed.unit());
+            f(anchor, parsed.main_file);
         })
         .expect("parses");
     }
@@ -2353,7 +2527,7 @@ mod tests {
     #[test]
     fn rq_merge_refuse_refuse_keeps_every_pin_field() {
         let (a, b) = (Symbol::from_index(1), Symbol::from_index(2));
-        with_anchor(|anchor, file, _| {
+        with_anchor(|anchor, file| {
             let at = At { file, lo: 0, hi: 1, tier: 0, macro_site: None };
             let mut prev = Claim::one(anchor, at.clone(), refuse_every_field(1, a, "a", 3), false);
             merge(&mut prev, Claim::one(anchor, at, refuse_every_field(2, b, "b", 4), false))
@@ -2369,14 +2543,13 @@ mod tests {
     #[test]
     fn rq_combine_landings_refusals_keep_every_pin_field() {
         let (a, b) = (Symbol::from_index(1), Symbol::from_index(2));
-        with_anchor(|anchor, file, unit| {
+        with_anchor(|anchor, file| {
             let landing = |tier: u64, want: Stance| Landing {
                 anchor,
                 at: At { file, lo: 0, hi: 1, tier, macro_site: None },
                 want: Want::Claim(want),
                 rooted: None,
                 pins: Pins::default(),
-                notes: BTreeSet::new(),
                 guard: None,
             };
             let landings = [
@@ -2384,7 +2557,7 @@ mod tests {
                 landing(0b10, refuse_every_field(2, b, "b", 4)),
             ];
             let mut counters = BTreeMap::new();
-            let c = combine_landings(unit, &landings, None, &mut counters)
+            let c = combine_landings(&landings, None, false, &mut counters)
                 .expect("combines")
                 .expect("a claim");
             let Stance::Refuse { pins, .. } = c.stance else { panic!("a refusal") };

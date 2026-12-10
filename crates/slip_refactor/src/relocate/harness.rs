@@ -310,6 +310,15 @@ pub struct PinsByClass {
     /// The edit set's file indices of the `pin none` sites (a refusal of no site has
     /// no file and is not counted here).
     pub pin_none_files: BTreeSet<u64>,
+    /// M-0 (macro viability §3.5): the keys some refusal with a macro (`macro=true` in
+    /// the pin explanation) pins.
+    pub macro_keys: BTreeSet<Digest>,
+    /// M-0: the keys some refusal without a macro pins.
+    pub other_keys: BTreeSet<Digest>,
+    /// M-0: the `pin none` refusals with a macro, by class (the class names the
+    /// tier where the reason does, `spec/edits.md` §2.2: `macro_body` is tier 2,
+    /// `pasted` tier 3, `crossing` X).
+    pub macro_pin_none: BTreeMap<String, u64>,
 }
 
 impl PinsByClass {
@@ -335,6 +344,12 @@ impl PinsByClass {
         }
         PinSplit { per_use, hf_only, hf_roots: self.classes.get(Self::HF).map_or(0, |c| c.0) }
     }
+
+    /// M-0 (macro viability §3.5): whether `key` is held by a refused macro site
+    /// alone: a refusal with a macro pins it and no refusal without one does.
+    pub fn macro_only(&self, key: &Digest) -> bool {
+        self.macro_keys.contains(key) && !self.other_keys.contains(key)
+    }
 }
 
 /// See [`PinsByClass::split`].
@@ -357,7 +372,7 @@ pub fn pins_by_class_except(edit_set: &EditSet, cured: &DirectiveContests) -> Pi
     if edit_set.state == SetState::Accepted {
         return out;
     }
-    let mut note = |class: String, site: Option<PinSite>| {
+    let mut note = |class: String, site: Option<PinSite>, in_macro: bool| {
         let is_cured = match site {
             Some(PinSite::Range(at)) => cured.ranges.contains(&at),
             Some(PinSite::Insert(at)) => cured.inserts.contains(&at),
@@ -372,6 +387,9 @@ pub fn pins_by_class_except(edit_set: &EditSet, cured: &DirectiveContests) -> Pi
         e.0 += 1;
         if pins.is_empty() {
             e.1 += 1;
+            if in_macro {
+                *out.macro_pin_none.entry(class.clone()).or_default() += 1;
+            }
             if let Some(
                 PinSite::Range(Place { file, .. }) | PinSite::Insert(InsertSite { file, .. }),
             ) = site
@@ -379,6 +397,8 @@ pub fn pins_by_class_except(edit_set: &EditSet, cured: &DirectiveContests) -> Pi
                 out.pin_none_files.insert(file);
             }
         }
+        let held_by = if in_macro { &mut out.macro_keys } else { &mut out.other_keys };
+        held_by.extend(pins.iter().copied());
         for k in pins {
             e.2.insert(*k);
             let ke = out.keys.entry(*k).or_default();
@@ -394,7 +414,7 @@ pub fn pins_by_class_except(edit_set: &EditSet, cured: &DirectiveContests) -> Pi
             continue;
         }
         let site = r.file.map(|fi| PinSite::Range(Place { file: fi, lo: r.lo, hi: r.hi }));
-        note(class_of(r.cause, r.reason), site);
+        note(class_of(r.cause, r.reason), site, r.macro_site.is_some());
     }
     for r in &edit_set.insertions.refusals {
         if r.cause == Cause::NoEdit {
@@ -402,9 +422,25 @@ pub fn pins_by_class_except(edit_set: &EditSet, cured: &DirectiveContests) -> Pi
         }
         let site =
             PinSite::Insert(InsertSite { file: r.file, at: r.at, side: r.side, rank: r.rank });
-        note(class_of(r.cause, r.reason), Some(site));
+        note(class_of(r.cause, r.reason), Some(site), r.macro_site.is_some());
     }
     out
+}
+
+/// M-0 (macro viability §3.5): the accepted edits of a reduced [`EditSet`] at a macro
+/// site, by the tier they were claimed at (`spec/edits.md` §2.2): written in a macro
+/// argument (tier 1) or in a replacement list (tier 2). An edit claimed at both tiers
+/// counts in both; an insertion is never at a macro site.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MacroEdits {
+    pub tier1: u64,
+    pub tier2: u64,
+}
+
+/// See [`MacroEdits`].
+pub fn macro_edits_by_tier(edit_set: &EditSet) -> MacroEdits {
+    let count = |tier: u64| edit_set.edits.iter().filter(|e| e.tiers & tier != 0).count() as u64;
+    MacroEdits { tier1: count(tiers::T1), tier2: count(tiers::T2) }
 }
 
 /// Per-round refusal and wrap counts computed from a reduced [`EditSet`].
@@ -524,4 +560,182 @@ pub fn count_edit_set_refusals(edit_set: &EditSet) -> RoundRefusalCounts {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slip_model::FileRef;
+    use slip_model::edits::{MacroSite, PinEntry, Side};
+    use slip_model::editset::{Edit, InsertRefusal, Refusal, SCHEME, SetInsertions};
+
+    fn key(name: &[u8]) -> Digest {
+        slip_model::hash::content_digest(name)
+    }
+
+    fn set(state: SetState) -> EditSet {
+        EditSet {
+            scheme: SCHEME,
+            plan: Digest([1; 32]),
+            round: 1,
+            transform: Digest([2; 32]),
+            basis: Digest([3; 32]),
+            state,
+            files: vec![FileRef { path: b"/a.h".to_vec(), size: 100, content: key(b"a.h") }],
+            subjects: vec![],
+            rules: vec![],
+            edits: vec![],
+            groups: vec![],
+            changed: vec![],
+            kept: vec![],
+            unresolved: vec![],
+            refusals: vec![],
+            reports: vec![],
+            failures: vec![],
+            unparsed: vec![],
+            counters: vec![],
+            instances: vec![],
+            unresolved_reasons: vec![],
+            insertions: SetInsertions::default(),
+            pins: vec![],
+        }
+    }
+
+    fn in_macro(yes: bool) -> Option<MacroSite> {
+        yes.then(|| MacroSite { name_start: 0, name: b"M".to_vec() })
+    }
+
+    /// A refused set (macro viability §3.5, M-0): `a` is pinned by a macro site
+    /// alone, `b` by a macro site and by a site without a macro, `c` by an insertion
+    /// site in a macro; one macro site and one other site are `pin none`.
+    fn refused() -> EditSet {
+        let mut s = set(SetState::Refused);
+        let (a, b, c) = (key(b"a"), key(b"b"), key(b"c"));
+        let mut pins = vec![];
+        for (lo, reason, mac, keys) in [
+            (10, Reason::MacroBody, true, vec![a, b]),
+            (20, Reason::NotOwned, false, vec![b]),
+            (30, Reason::Pasted, true, vec![]),
+            (40, Reason::NotOwned, false, vec![]),
+        ] {
+            s.refusals.push(Refusal {
+                cause: Cause::SiteRefused,
+                file: Some(0),
+                lo,
+                hi: lo + 2,
+                reason,
+                subject: None,
+                display: None,
+                macro_site: in_macro(mac),
+                other: None,
+                observers: 1,
+                first: vec![],
+            });
+            let mut keys = keys;
+            keys.sort();
+            pins.push(PinEntry {
+                site: PinSite::Range(Place { file: 0, lo, hi: lo + 2 }),
+                pins: keys,
+                reasons: vec![reason],
+            });
+        }
+        let at = InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 };
+        s.insertions.refusals.push(InsertRefusal {
+            cause: Cause::SiteRefused,
+            file: 0,
+            at: 50,
+            side: Side::Before,
+            rank: 0,
+            reason: Reason::Crossing,
+            subject: None,
+            display: None,
+            macro_site: in_macro(true),
+            other: None,
+            other_insert: None,
+            observers: 1,
+            first: vec![],
+        });
+        pins.push(PinEntry {
+            site: PinSite::Insert(at),
+            pins: vec![c],
+            reasons: vec![Reason::Crossing],
+        });
+        pins.sort_by_key(|e| e.site);
+        s.pins = pins;
+        s
+    }
+
+    /// M-0: a key is macro-held only when every refusal that pins it has a macro; a
+    /// key a site without a macro also pins (`b`) is not, and neither is a key no
+    /// refusal pins.
+    #[test]
+    fn wp382_macro_held_needs_every_pinning_site_in_a_macro() {
+        let p = pins_by_class(&refused());
+        let held: Vec<bool> = [b"a", b"b", b"c", b"d"].map(|k| p.macro_only(&key(k))).to_vec();
+        assert_eq!(held, [true, false, true, false], "{p:?}");
+        // Every key is pinned, so counting all pins would give 3, not 2.
+        assert_eq!(p.keys.len(), 3);
+    }
+
+    /// M-0: `macro_pin_none` counts the `pin none` refusals with a macro only, by
+    /// class; the other `pin none` site counts in its class alone.
+    #[test]
+    fn wp382_macro_pin_none_counts_macro_sites_only() {
+        let p = pins_by_class(&refused());
+        assert_eq!(p.macro_pin_none, BTreeMap::from([("pasted".to_owned(), 1)]), "{p:?}");
+        let all: u64 = p.classes.values().map(|c| c.1).sum();
+        assert_eq!(all, 2, "{p:?}");
+        // A cured directive contest pins nothing and is never `pin none`.
+        let mut contest = set(SetState::Refused);
+        contest.refusals.push(Refusal {
+            cause: Cause::Contested,
+            file: Some(0),
+            lo: 60,
+            hi: 62,
+            reason: Reason::None,
+            subject: None,
+            display: None,
+            macro_site: in_macro(true),
+            other: None,
+            observers: 1,
+            first: vec![],
+        });
+        let cured = DirectiveContests {
+            ranges: [Place { file: 0, lo: 60, hi: 62 }].into_iter().collect(),
+            ..DirectiveContests::default()
+        };
+        assert_eq!(pins_by_class_except(&contest, &cured).macro_pin_none, BTreeMap::new());
+        let contested = BTreeMap::from([("contested".to_owned(), 1)]);
+        assert_eq!(pins_by_class(&contest).macro_pin_none, contested);
+    }
+
+    /// M-0: accepted edits at a macro site by tier, an edit claimed at tiers 0 and
+    /// 1 counting as tier 1 and a tier-0 edit in neither.
+    #[test]
+    fn wp382_macro_edits_split_by_tier() {
+        let mut s = set(SetState::Accepted);
+        for (lo, t) in [
+            (0, tiers::T1),
+            (10, tiers::T0 | tiers::T1),
+            (20, tiers::T1),
+            (30, tiers::T2),
+            (40, tiers::T0),
+        ] {
+            s.edits.push(Edit {
+                file: 0,
+                lo,
+                hi: lo + 2,
+                pieces: vec![],
+                subjects: vec![],
+                tiers: t,
+                macro_site: in_macro(t != tiers::T0),
+                notes: vec![],
+                observers: 1,
+                votes: 1,
+                first: vec![],
+            });
+        }
+        assert_eq!(macro_edits_by_tier(&s), MacroEdits { tier1: 3, tier2: 1 });
+        assert_eq!(macro_edits_by_tier(&set(SetState::Accepted)), MacroEdits::default());
+    }
 }

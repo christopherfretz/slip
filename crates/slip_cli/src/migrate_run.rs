@@ -45,7 +45,7 @@ use slip_reduce::fold::{
 };
 use slip_refactor::relocate::harness::{
     PinSplit, RefusalPins, collect_refusal_pins_except, count_edit_set_refusals,
-    directive_contests, pins_by_class_except, require_harness_gate,
+    directive_contests, macro_edits_by_tier, pins_by_class_except, require_harness_gate,
 };
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 
@@ -124,6 +124,14 @@ struct RoundSummary {
     pins_per_use: u64,
     pins_hf_only: u64,
     hf_roots: u64,
+    /// M-0 (macro viability §3.5): of the pins this round added, those only refused
+    /// macro sites pin (`macro=true` in `pins-explain.<round>`); the round's refused
+    /// macro sites with `pin none`, by class (as `pin_none_by_reason`); and its
+    /// accepted edits at a macro site by tier (1 = argument, 2 = replacement list).
+    macro_held: u64,
+    macro_pin_none: BTreeMap<String, u64>,
+    macro_edited_t1: u64,
+    macro_edited_t2: u64,
     block_refusals: BTreeMap<String, u64>,
     requalify_refusals: BTreeMap<String, u64>,
     contested: BTreeMap<String, u64>,
@@ -412,6 +420,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     pins_per_use: 0,
                     pins_hf_only: 0,
                     hf_roots: 0,
+                    macro_held: 0,
+                    macro_pin_none: BTreeMap::new(),
+                    macro_edited_t1: 0,
+                    macro_edited_t2: 0,
                     block_refusals: BTreeMap::from([(reason.clone(), tracks.len() as u64)]),
                     requalify_refusals: BTreeMap::new(),
                     contested: BTreeMap::new(),
@@ -662,6 +674,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             pins_explain_text(&edit_set, &by_class).as_bytes(),
         )?;
         let mut pins_added = 0u64;
+        let mut macro_held = 0u64;
         let mut frozen_added = 0u64;
         let mut fallback_added = 0u64;
         let step = next_step(
@@ -676,6 +689,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             Step::Stop(reason) => reason.to_owned(),
             Step::Continue(new_pins) => {
                 pins_added = new_pins.len() as u64;
+                macro_held = new_pins.iter().filter(|k| by_class.macro_only(k)).count() as u64;
                 pins.extend(new_pins);
                 let before = fallback.len();
                 fallback.extend(contests.sites);
@@ -687,6 +701,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 "continue".to_owned()
             }
         };
+        let macro_edits = macro_edits_by_tier(&edit_set);
         let fold_count =
             |name: &str| fold_out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value);
 
@@ -723,6 +738,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             pins_per_use: split.per_use,
             pins_hf_only: split.hf_only,
             hf_roots: split.hf_roots,
+            macro_held,
+            macro_pin_none: by_class.macro_pin_none.clone(),
+            macro_edited_t1: macro_edits.tier1,
+            macro_edited_t2: macro_edits.tier2,
             block_refusals: counts.block_refusals,
             requalify_refusals: counts.requalify_refusals,
             contested: counts.contested,
@@ -1059,6 +1078,31 @@ impl PinBudget {
 
     const fn over(self) -> bool {
         self.pins_added > self.budget
+    }
+}
+
+/// The macro line of a run (M-0, macro viability §3.5): the entities refused macro
+/// sites alone keep in the old root (the pins every round added that only such sites
+/// pin), and the last round's refused macro sites with `pin none` (by class) and
+/// accepted edits at a macro site by tier (the last round's edit set is the one
+/// applied).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct MacroLine {
+    held: u64,
+    pin_none: BTreeMap<String, u64>,
+    edited_t1: u64,
+    edited_t2: u64,
+}
+
+impl MacroLine {
+    fn of(rounds: &[RoundSummary]) -> Self {
+        let last = rounds.last();
+        MacroLine {
+            held: rounds.iter().map(|r| r.macro_held).sum(),
+            pin_none: last.map(|r| r.macro_pin_none.clone()).unwrap_or_default(),
+            edited_t1: last.map_or(0, |r| r.macro_edited_t1),
+            edited_t2: last.map_or(0, |r| r.macro_edited_t2),
+        }
     }
 }
 
@@ -1592,6 +1636,11 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("pins_per_use", json_u64(rs.pins_per_use)),
         ("pins_hf_only", json_u64(rs.pins_hf_only)),
         ("hf_roots", json_u64(rs.hf_roots)),
+        ("macro_held", json_u64(rs.macro_held)),
+        ("macro_pin_none", json_u64(rs.macro_pin_none.values().sum())),
+        ("macro_pin_none_by_reason", map_to_json(&rs.macro_pin_none)),
+        ("macro_edited_t1", json_u64(rs.macro_edited_t1)),
+        ("macro_edited_t2", json_u64(rs.macro_edited_t2)),
         ("block_refusals", map_to_json(&rs.block_refusals)),
         ("requalify_refusals", map_to_json(&rs.requalify_refusals)),
         ("contested", map_to_json(&rs.contested)),
@@ -1651,6 +1700,7 @@ fn render_summary_json(
     };
 
     let budget = PinBudget::of(rounds);
+    let macro_line = MacroLine::of(rounds);
     json_obj(vec![
         ("plan", Value::Str(plan_id.to_string())),
         ("tool_slip", Value::Str(tool.slip.clone())),
@@ -1665,6 +1715,11 @@ fn render_summary_json(
         ("pins_added", json_u64(budget.pins_added)),
         ("pin_budget", json_u64(budget.budget)),
         ("pins_over_budget", Value::Bool(budget.over())),
+        ("macro_held", json_u64(macro_line.held)),
+        ("macro_pin_none", json_u64(macro_line.pin_none.values().sum())),
+        ("macro_pin_none_by_reason", map_to_json(&macro_line.pin_none)),
+        ("macro_edited_t1", json_u64(macro_line.edited_t1)),
+        ("macro_edited_t2", json_u64(macro_line.edited_t2)),
         ("overlay", opt_str(overlay_id.map(|d| d.to_string()).as_deref())),
         ("changed_files", Value::Array(changed_json)),
         (
@@ -2114,5 +2169,23 @@ mod tests {
         assert!(!b.over());
         assert!(PinBudget::of(&[r(50, 2)]).over());
         assert_eq!(PinBudget::of(&[]), PinBudget { pins_added: 0, budget: 0 });
+    }
+
+    /// M-0 (macro viability §3.5; WP-382): the run's macro line sums the pins each
+    /// round added that macro sites alone hold, and takes `pin none` and the edits by
+    /// tier from the last round, whose edit set is the one applied.
+    #[test]
+    fn wp382_macro_line_sums_held_and_reads_the_last_round() {
+        let r = |held, pin_none: u64, t1, t2| RoundSummary {
+            macro_held: held,
+            macro_pin_none: BTreeMap::from([("macro_body".to_owned(), pin_none)]),
+            macro_edited_t1: t1,
+            macro_edited_t2: t2,
+            ..RoundSummary::default()
+        };
+        let line = MacroLine::of(&[r(5, 2, 0, 0), r(7, 3, 0, 0), r(0, 1, 4, 6)]);
+        let pin_none = BTreeMap::from([("macro_body".to_owned(), 1)]);
+        assert_eq!(line, MacroLine { held: 12, pin_none, edited_t1: 4, edited_t2: 6 });
+        assert_eq!(MacroLine::of(&[]), MacroLine::default());
     }
 }
