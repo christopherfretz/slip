@@ -26,6 +26,7 @@ pub use build::{
     POST_MAX, PreHead, build, build_counted, build_into, build_into_with_kept_spellings,
     build_into_with_obligations, one_name_per_file, plan,
 };
+pub use compose::LineCounts;
 #[doc(hidden)]
 #[doc(hidden)]
 pub use compose::{DirectiveScanWork, take_directive_scan_work};

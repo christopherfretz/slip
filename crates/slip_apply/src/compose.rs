@@ -405,11 +405,10 @@ struct Run {
     item_eol: Option<&'static [u8]>,
     /// The line ending of the insertion that ended last, not yet written.
     eol: Option<&'static [u8]>,
-    /// The run is written on the line it is on, with no line ending
-    /// (`spec/landed/edits/WP-390.md` §2): every insertion of it joins.
-    inline: bool,
-    /// The run wrote an insertion.
-    wrote: bool,
+    /// For a run written on the line it is on, with no line ending
+    /// (`spec/landed/edits/WP-390.md` §2: every insertion of it joins),
+    /// where its first text starts in the settled text.
+    inline: Option<usize>,
 }
 
 /// Whether `b` is white space that separates tokens: no space is written
@@ -426,28 +425,70 @@ fn line_breaks(bytes: &[u8], lo: usize, hi: usize) -> u64 {
         .count() as u64
 }
 
-/// Whether every insertion of the run opened at mark `open` joins: then
-/// the run is written inline.
-fn run_joins(marks: &[(usize, Mark)], open: usize) -> bool {
+/// Where the run opened at mark `open` closes, when every insertion of it
+/// joins ([`joins`]); `None` when one does not.
+fn run_joins(marks: &[(usize, Mark)], open: usize) -> Option<usize> {
     let mut depth = 0usize;
-    for &(_, m) in &marks[open..] {
+    for &(at, m) in &marks[open..] {
         match m {
             Mark::Open => depth += 1,
             Mark::Close => {
                 depth -= 1;
                 if depth == 0 {
-                    return true;
+                    return Some(at);
                 }
             }
             Mark::Item { join, .. } if depth == 1 => {
                 if !join {
-                    return false;
+                    return None;
                 }
             }
             Mark::Item { .. } | Mark::End => {}
         }
     }
     unreachable!("every run that opens is closed")
+}
+
+/// Whether the run opened at mark `open` is written inline: every
+/// insertion of it joins, and the directive rule of `spec/edits.md` §7.1
+/// (the same [`starts_directive`] reading) does not forbid its line:
+///
+/// - it is not at a line start before text that begins a directive (`#`,
+///   `%:`, `??=`, or a module or import line), which its text would push
+///   off the line start;
+/// - it is not on a directive's line (through splices), where its text
+///   would be read into the directive.
+///
+/// No insertion a migration writes is on either line (its bound tokens are
+/// code tokens); a hand-written set's may be. `out` is what is written
+/// before the run.
+fn inline_run(raw: &Expansion, open: usize, out: &[u8], readings: &[Reading]) -> bool {
+    let Some(close) = run_joins(&raw.marks, open) else {
+        return false;
+    };
+    let first = if out.starts_with(BOM) { BOM.len() } else { 0 };
+    let line_start = |end: usize| {
+        out[..end]
+            .iter()
+            .rposition(|&b| b == b'\n' || b == b'\r')
+            .map_or(first, |i| (i + 1).max(first))
+    };
+    let physical = line_start(out.len());
+    let at_line_start = out[physical..].iter().all(|&b| matches!(b, b' ' | b'\t'));
+    if at_line_start && starts_directive(&raw.bytes, close, readings) {
+        return false;
+    }
+    // The logical line the run is on: back over the splices that end the
+    // lines before it.
+    let mut logical = physical;
+    while logical > first && splice_open(&out[..logical]) {
+        let mut brk = logical - 1;
+        if brk > 0 && out[brk] == b'\n' && out[brk - 1] == b'\r' {
+            brk -= 1;
+        }
+        logical = line_start(brk);
+    }
+    !starts_directive(out, logical, readings)
 }
 
 /// Writes the line structure of every run of insertions in `raw`, the whole
@@ -487,6 +528,7 @@ fn run_joins(marks: &[(usize, Mark)], open: usize) -> bool {
 /// Returns the settled text, the [`Region`]s it rewrote (outside them, each
 /// byte of `raw` is written as it was, shifted) and the number of `#line`
 /// directives it wrote.
+#[allow(clippy::too_many_lines, reason = "one pass over the post-image, one arm per mark")]
 fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Settled, ApplyError> {
     let readings = Reading::of(&raw.bytes);
     let mut out = Expansion {
@@ -510,10 +552,10 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Settled, ApplyErro
         cur = at;
         k += 1;
         match mark {
-            Mark::Open if run_joins(&raw.marks, k - 1) => {
+            Mark::Open if inline_run(raw, k - 1, &out.bytes, readings) => {
                 let len = out.bytes.len();
                 Region::open(&mut regions, runs.is_empty(), (k - 1, at), (len, len));
-                if out.bytes.last().is_some_and(|&b| !separates(b)) {
+                if out.bytes.last().is_some_and(|&b| !separates(b)) && out.bytes != BOM {
                     out.push_bytes(b" ", limit, path)?;
                 }
                 runs.push(Run {
@@ -522,8 +564,7 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Settled, ApplyErro
                     pending_ws: Vec::new(),
                     item_eol: None,
                     eol: None,
-                    inline: true,
-                    wrote: false,
+                    inline: Some(out.bytes.len()),
                 });
             }
             Mark::Open => {
@@ -554,14 +595,13 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Settled, ApplyErro
                     pending_ws,
                     item_eol: None,
                     eol: None,
-                    inline: false,
-                    wrote: false,
+                    inline: None,
                 });
             }
             Mark::Item { eol, indent, .. } => {
                 let run = runs.last_mut().expect("an insertion is inside a run");
-                if run.inline {
-                    if run.wrote {
+                if let Some(start) = run.inline {
+                    if out.bytes.len() > start {
                         out.push_bytes(b" ", limit, path)?;
                     }
                     // The indentation is not written: no landing is in it.
@@ -570,7 +610,6 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Settled, ApplyErro
                     out.push_bytes(prev, limit, path)?;
                     out.close_splices(prev, limit, path)?;
                 }
-                run.wrote = true;
                 run.item_eol = Some(eol);
             }
             Mark::End => {
@@ -579,7 +618,7 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Settled, ApplyErro
             }
             Mark::Close => {
                 let run = runs.pop().expect("a run closes once");
-                if run.inline {
+                if run.inline.is_some() {
                     // At the end of the insertion that holds the run, what
                     // follows that insertion is its own run's to separate.
                     let holder_ends =
@@ -1071,9 +1110,19 @@ pub(crate) struct Work<'a, 'b> {
     /// For each file an edit writing a line break into was scanned for
     /// ([`Work::check_line_breaks`]): its scans, one per reading.
     line_scans: BTreeMap<usize, Vec<Lexed>>,
-    /// The `#line` directives [`settle`] wrote, over every post-image
-    /// (`spec/landed/edits/WP-390.md` §3).
-    pub line_directives: u64,
+    /// What the post-images did to line numbers (`spec/landed/edits/WP-390.md`
+    /// §3, §4).
+    pub line_counts: LineCounts,
+}
+
+/// What apply did to line numbers over one build (`spec/landed/edits/WP-390.md`
+/// §3, §4): the `#line` directives it wrote after runs of insertions no line
+/// could take, and the uses of replace edits whose text holds another number of
+/// line breaks than the bytes they replace (each shifts the lines after it).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LineCounts {
+    pub directives: u64,
+    pub shifted_edits: u64,
 }
 
 /// Result of [`Work::post_image`]: post-image bytes, spelled landings, and
@@ -1108,7 +1157,7 @@ impl<'a, 'b> Work<'a, 'b> {
             carrying_copies,
             post_max,
             line_scans: BTreeMap::new(),
-            line_directives: 0,
+            line_counts: LineCounts::default(),
         }
     }
 
@@ -1160,6 +1209,15 @@ impl<'a, 'b> Work<'a, 'b> {
             if e < lay.edits() && x.line_break {
                 self.check_line_breaks(e, &bytes, &x.bytes)?;
             }
+            if e < lay.edits() {
+                let edit = lay.edit(e);
+                let range = &bytes[&(edit.file as usize)];
+                let (lo, hi) = (edit.lo as usize, edit.hi as usize);
+                let was = line_breaks(&range[..hi], lo, hi);
+                if line_breaks(&x.bytes, 0, x.bytes.len()) != was {
+                    self.line_counts.shifted_edits += 1;
+                }
+            }
             if lay.inserts() == 0 {
                 debug_assert_eq!(
                     x.bytes.len() as u64,
@@ -1184,7 +1242,7 @@ impl<'a, 'b> Work<'a, 'b> {
             check_contexts(&post, path)?;
             let directives;
             (post, regions, directives) = settle(&post, self.post_max, path)?;
-            self.line_directives += directives;
+            self.line_counts.directives += directives;
         }
         let spans = root_spans(&items, &regions);
         debug_assert!(
