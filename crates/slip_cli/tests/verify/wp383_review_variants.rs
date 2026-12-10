@@ -2,7 +2,9 @@
 //! package's own variants, kept as permanent tests (`wp383_rv_*` from round
 //! 1, `wp383_rv2_*` from round 2: `extern template` alone and after a
 //! specialisation, in a header included twice, and function prototypes in
-//! arguments and parameter types). They catch mutants
+//! arguments and parameter types; `wp383_rv3_*` from round 3: prototypes in
+//! member templates' arguments, in a member's qualifier, in an `extern`
+//! class's argument and a variable template's). They catch mutants
 //! that narrow the holder predicate (`ledger::explicit_instantiation_holder`)
 //! or turn off its adopted-parameter branch, each of which lets a bad image
 //! verify. Each relocates `legacy` to `::acme` while the
@@ -343,5 +345,115 @@ fn wp383_rv2_extern_class_header_twice() {
         "template <int N> struct C { int f() { return N; } };\n",
         "#include \"inst.h\"\n#include \"inst.h\"\n",
         &[("inst.h", "namespace $NS { extern template struct C<sizeof($X)>; }\n")],
+    );
+}
+
+#[test]
+fn wp383_rv3_member_template_prototype_argument() {
+    probe(
+        "r3-mt-proto",
+        "",
+        "template <class T> struct M { template <class F> void m(F) {} };\ntemplate void M<int>::m<void (*)($X)>(void (*)($X));\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv3_member_template_prototype_no_args() {
+    probe(
+        "r3-mt-proto-noargs",
+        "",
+        "template <class T> struct M { template <class F> int g() { return 0; } };\ntemplate int M<int>::g<void (*)(void (*)($X))>();\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv3_static_member_prototype_qualifier() {
+    probe(
+        "r3-sm-proto",
+        "",
+        "template <class T> struct S { static int v; };\ntemplate <class T> int S<T>::v = 0;\ntemplate int S<void (*)($X)>::v;\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv3_member_class_prototype_qualifier() {
+    probe(
+        "r3-mc-proto",
+        "",
+        "template <class F> struct O { struct In { int h() { return 1; } }; };\ntemplate struct O<void (*)($X)>::In;\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv3_member_function_prototype_qualifier_and_param() {
+    probe(
+        "r3-mf-proto",
+        "",
+        "template <class F> struct P { int g(F) { return 0; } };\ntemplate int P<void (*)($X)>::g(void (*)($X));\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv3_class_prototype_argument() {
+    probe(
+        "r3-class-proto",
+        "",
+        "template <class F> struct K { int f() { return 0; } };\ntemplate struct K<void (*)($X)>;\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv3_extern_class_prototype_argument() {
+    probe(
+        "r3-extern-class-proto",
+        "",
+        "template <class F> struct K { int f() { return 0; } };\nextern template struct K<void (*)($X)>;\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv3_extern_class_decltype() {
+    probe(
+        "r3-extern-class-decltype",
+        "",
+        "template <int N> struct C { int f() { return N; } };\nextern template struct C<sizeof(decltype($X{}))>;\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv3_variable_prototype_argument() {
+    probe(
+        "r3-var-proto",
+        "",
+        "template <class F> int vf = 0;\ntemplate int vf<void (*)($X)>;\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv3_member_function_prototype_param_of_class_param() {
+    probe(
+        "r3-mf-nested-proto",
+        "",
+        "template <int N> struct R { int g(void (*)(void (*)(int (&)[N]))) { return N; } };\ntemplate int R<sizeof($X)>::g(void (*)(void (*)(int (&)[sizeof($X)])));\n",
+        "",
+        &[],
     );
 }
