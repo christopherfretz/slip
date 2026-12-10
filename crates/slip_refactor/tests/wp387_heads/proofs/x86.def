@@ -1,0 +1,12 @@
+// The shape of llvm/TargetParser/X86TargetParser.def.
+#ifndef X86_FEATURE_COMPAT
+#define X86_FEATURE_COMPAT(ENUM, STR, PRIORITY) X86_FEATURE(ENUM, STR)
+#endif
+#ifndef X86_FEATURE
+#define X86_FEATURE(ENUM, STR)
+#endif
+X86_FEATURE_COMPAT(CMOV, "cmov", 0)
+X86_FEATURE_COMPAT(AVX, "avx", 12)
+X86_FEATURE(NF, "nf")
+#undef X86_FEATURE_COMPAT
+#undef X86_FEATURE

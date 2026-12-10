@@ -17426,3 +17426,8 @@ fn rq_t2_line_splice_in_body_name_refuses() {
     assert_t2_refused_as_written("rq_t2_splice", &done, "macro_body");
     assert_eq!(t1_count(&done, "m4.rq.t2.sites"), 0);
 }
+
+/// WP-387 (design macro-viability §3.1, §3.2): head sites and X-macro `.def`
+/// uses, every proof line of p1, p2, p6a and p6b.
+#[path = "wp387_heads/cases.rs"]
+mod wp387_heads;

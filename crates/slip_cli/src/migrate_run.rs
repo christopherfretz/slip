@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use slip_apply::Blobs as _;
+use slip_apply::PreHead;
 use slip_exec::pool::{self, JobExtra, PoolError};
 use slip_exec::process::{self, ProcSampler};
 use slip_exec::signals;
@@ -37,6 +38,7 @@ use slip_model::keys::RuleTable;
 use slip_model::migrate::{
     BasisPartLoader, DirectiveFallback, MigrateRule, Policy, local_unit_key,
 };
+use slip_model::overlay::HeadMember;
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Digest, Observer, Phase, Shard, Status};
 use slip_reduce::fold::{
@@ -165,6 +167,10 @@ struct UnitTrack {
 }
 
 type RetainedSpellings = BTreeSet<(Vec<u8>, u64, u64, Digest)>;
+
+/// The members of the head obligations of a round's head-site edits
+/// (design macro-viability §3.4): `(path, carrier end, spelling, key)`.
+type HeadObligations = BTreeSet<(Vec<u8>, u64, Vec<u8>, Digest)>;
 
 #[derive(Clone, Debug, Default)]
 struct UnitRound {
@@ -356,6 +362,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut final_edit_set: Option<(Digest, EditSet)> = None;
     let mut final_fold: Option<FoldOutput> = None;
     let mut final_retained = RetainedSpellings::new();
+    let mut final_heads = HeadObligations::new();
 
     let blob_store = StoreFactBlobs(&store);
     let file_source = DiskFileSource;
@@ -509,6 +516,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         // Collect per-observer shards, requalify counters, indeterminate causes, and ContestTally.
         let mut tally = ContestTally::default();
         let mut retained = RetainedSpellings::new();
+        let mut heads = HeadObligations::new();
         let mut planned = 0u64;
         let mut unparsed = 0u64;
         let mut h_violation = 0u64;
@@ -533,7 +541,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 let sites = crate::worker::decode_site_proposals(&raw).map_err(Failure::Input)?;
                 tally.add(&sites);
                 if let Some(evidence) = track.rounds.last_mut() {
-                    record_proposals(&sites, shard.edits.as_ref(), evidence, &mut retained);
+                    record_proposals(
+                        &sites,
+                        shard.edits.as_ref(),
+                        evidence,
+                        &mut retained,
+                        &mut heads,
+                    );
                     let dropped = evidence.rq_dropped.values().sum::<u64>();
                     if dropped != 0 {
                         *requalify_refusals.entry("rq_unemitted".to_owned()).or_insert(0) +=
@@ -762,6 +776,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         final_edit_set = Some((edit_set_id, edit_set));
         final_fold = Some(fold_out);
         final_retained = retained;
+        final_heads = heads;
         final_stop_reason = stop_reason;
 
         if final_stop_reason != "continue" {
@@ -799,11 +814,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 .transpose()?;
             let blobs = StoreBlobs(&store);
             let kept = kept_spellings(edit_set, final_retained)?;
-            let built = slip_apply::build_into_with_kept_spellings(
+            let heads = head_obligations(edit_set, &final_heads)?;
+            let built = slip_apply::build_into_with_obligations(
                 edit_set,
                 *set_id,
                 &DiskFiles,
                 &kept,
+                &heads,
                 &mut |_, bytes| blobs.put(bytes).map(|_| ()),
             )
             .map_err(|e| Failure::Input(format!("migrate run: build overlay: {e:?}")))?;
@@ -1506,6 +1523,7 @@ fn record_proposals(
     edits: Option<&slip_model::edits::Edits>,
     round: &mut UnitRound,
     retained: &mut RetainedSpellings,
+    heads: &mut HeadObligations,
 ) {
     let has_retained = sites.iter().any(|site| site.retained_spelling.is_some());
     let claims: BTreeSet<_> = edits
@@ -1524,6 +1542,11 @@ fn record_proposals(
         if kind == "reroot" || kind.starts_with("spell_") {
             let target = (site.path.as_slice(), u64::from(site.lo), u64::from(site.hi));
             let counts = if claims.contains(&(target, Stance::Replace)) {
+                // A head site's edit carries its landing's member of the
+                // head obligation (design macro-viability §3.4).
+                if let Some(h) = &site.head {
+                    heads.insert((site.path.clone(), u64::from(h.hi), h.ident.clone(), h.key));
+                }
                 &mut round.rq_emitted
             } else if let Some(key) = site.retained_spelling
                 && kind.starts_with("spell_")
@@ -1552,6 +1575,25 @@ fn kept_spellings(set: &EditSet, retained: RetainedSpellings) -> Result<Vec<(Pla
             Ok((Place { file: file as u64, lo, hi }, key))
         })
         .collect()
+}
+
+/// The head obligations of the accepted set's head-site edits, by file and
+/// carrier end (`slip_apply::build_into_with_obligations` merges the members
+/// of one `(file, hi)`).
+fn head_obligations(set: &EditSet, heads: &HeadObligations) -> Result<Vec<PreHead>> {
+    let mut out: BTreeMap<(u64, u64), Vec<HeadMember>> = BTreeMap::new();
+    for (path, hi, ident, key) in heads {
+        let file = set.files.binary_search_by(|file| file.path.cmp(path)).map_err(|_| {
+            Failure::Input(format!(
+                "migrate run: head obligation missing file {}",
+                String::from_utf8_lossy(path)
+            ))
+        })?;
+        out.entry((file as u64, *hi))
+            .or_default()
+            .push(HeadMember { ident: ident.clone(), key: *key });
+    }
+    Ok(out.into_iter().map(|((file, hi), members)| PreHead { file, hi, members }).collect())
 }
 
 /// Formats clang's `-ivfsoverlay` JSON in the exact shape of `corpus rename`

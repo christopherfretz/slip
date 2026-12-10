@@ -2872,3 +2872,6 @@ mod wp379_rebuilt_pair;
 
 #[path = "migrate_run/wp382_macro_line.rs"]
 mod wp382_macro_line;
+
+#[path = "migrate_run/wp387_head_sites.rs"]
+mod wp387_head_sites;

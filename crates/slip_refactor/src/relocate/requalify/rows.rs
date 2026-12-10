@@ -47,7 +47,7 @@ use slip_kiln::kiln::ast::written_refs::{
     RefLookup, RefRole, RefUdirPath, Route, RouteKind, RouteState, WrittenRef, WrittenRefId,
     WrittenRefs,
 };
-use slip_kiln::kiln::pp::DefIx;
+use slip_kiln::kiln::pp::{DefIx, Origin};
 use slip_kiln::kiln::source::{FileId, Span};
 use slip_kiln::ranges::{self, Tier};
 use slip_kiln::sites::{Located, Sites};
@@ -68,6 +68,22 @@ pub type Site = (FileId, u32, u32);
 pub struct BodyKey {
     pub def: DefIx,
     pub toks: (u32, u32),
+}
+
+/// The head of a head site (design macro-viability §3.1, H1 (b)): a name
+/// whose anchor is not written where its namespace qualifier is (an argument
+/// used in a replacement list, or a `##` result), its qualifier written in
+/// one replacement list. The site is the qualifier's bytes; the anchor is
+/// never edited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeadAnchor {
+    /// The last row of the qualifier (the anchor's `qualifier` entry).
+    pub head: WrittenRefId,
+    /// The end of the anchor's carrier in the head's file (design §3.4):
+    /// the body token of the parameter that delivered it, or the body
+    /// tokens of its paste chain, in the head's definition, from Kiln's
+    /// `PpRecord::origin` and `PpRecord::body_tokens` (KM-5).
+    pub carrier_hi: u32,
 }
 
 /// Bound on every walk up a context or qualifier chain.
@@ -213,6 +229,10 @@ pub struct Row {
     pub landing: Option<Site>,
     /// With [`Self::landing`] at tier 2: Kiln's body site of the name.
     pub body: Option<BodyKey>,
+    /// With [`Self::landing`] at a head site (design macro-viability §3.1,
+    /// H1 (b)): the head, and the end of the anchor's carrier. The site and
+    /// [`Self::body`] are then the qualifier's, not the whole name's.
+    pub head: Option<HeadAnchor>,
     /// On the row that carries its name's outcome: the sides of every `need` of
     /// its walk, `Out` included (design 253r §3, `contested_split`; WP-253 FR1
     /// ruling 2), sorted, each once; empty on every other row.
@@ -813,13 +833,26 @@ impl<'u, 'c> Classifier<'u, 'c> {
     ) -> Result<(Vec<Row>, bool), RowsError> {
         let wr = &self.ast.written_refs;
         let named = self.name_outcome(chain, cx)?;
-        let Named { classes, last, outcome, demanded, site, class, hold_gap, through, route_decls } =
-            named;
+        let Named {
+            classes,
+            last,
+            outcome,
+            demanded,
+            site,
+            class,
+            hold_gap,
+            through,
+            route_decls,
+            head,
+        } = named;
         // A name written wholly in one macro argument, or in one macro's
         // replacement list: its row is a landing of that tier-1 or tier-2
         // site (§11.8), whatever its class but X.
         let (landing, body) = if class == RowClass::X {
             (None, None)
+        } else if let Some((site, key, _)) = head {
+            // H1 (b): the landing of the head's site.
+            (Some(site), Some(key))
         } else {
             let (id, r) = (chain[last], wr.get(chain[last]));
             match self.argument_site(id, r, cx.file_cache) {
@@ -850,6 +883,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     site: None,
                     landing: None,
                     body: None,
+                    head: None,
                     demanded: Vec::new(),
                     unseen: None,
                     through: Vec::new(),
@@ -869,6 +903,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                         site,
                         landing,
                         body,
+                        head: head.filter(|_| class != RowClass::X).map(|(_, _, h)| h),
                         demanded: demanded.clone(),
                         unseen: outcome.unseen,
                         through: through.clone(),
@@ -955,6 +990,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 hold_gap: false,
                 through: Vec::new(),
                 route_decls: Vec::new(),
+                head: None,
             });
         }
         let fail = |NoHolder| RowsError::NoHolder { id: chain[last], at: self.describe(or) };
@@ -996,8 +1032,23 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let unqualified = matches!(wr.get(chain[0]).qualifier.link(), QualLink::None);
         let hold_gap =
             unqualified && outcome.died_at_directive == Some(0) && outcome.unseen.is_none();
-        let uneditable = classes[..=last].iter().any(|&(c, _)| c == RowClass::X)
-            || self.editable(terminal, tr, cx.file_cache).is_none();
+        // H1 (design macro-viability §3.1): the tail never decides. A name
+        // whose anchor is not written where its head is, the head written in
+        // one replacement list, is a head site: its class is its anchor's
+        // role's, its site the head's bytes (H1 (b)).
+        let head = match anchor {
+            Some(a) if a > 0 && classes[a].0 == RowClass::X => {
+                self.head_site(chain, a, cx.file_cache).and_then(|(site, key, h)| {
+                    let class = self.class_by_role(chain[a], wr.get(chain[a])).ok()?;
+                    matches!(class, RowClass::D | RowClass::N).then(|| {
+                        classes[a] = (class, Some(site));
+                        (site, key, h)
+                    })
+                })
+            }
+            _ => None,
+        };
+        let uneditable = classes[..=last].iter().any(|&(c, _)| c == RowClass::X);
         let class = name_class(classes[last].0, uneditable, self.is_d_terminal(tr));
         let site = match (outcome.proposal, class) {
             (Proposal::Prefix, _)
@@ -1012,7 +1063,70 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let mut route_decls: Vec<DeclId> = cx.route_decls.drain(mark_route..).collect();
         route_decls.sort_unstable();
         route_decls.dedup();
-        Ok(Named { classes, last, outcome, demanded, site, class, hold_gap, through, route_decls })
+        Ok(Named {
+            classes,
+            last,
+            outcome,
+            demanded,
+            site,
+            class,
+            hold_gap,
+            through,
+            route_decls,
+            head,
+        })
+    }
+
+    /// H1 (b) (design macro-viability §3.1): the head site of the name
+    /// `chain` whose anchor is `chain[a]`. The head (leader through
+    /// `chain[a - 1]`) is consecutive tokens of one replacement list in an
+    /// owned file ([`Self::body_site`] of the head's last row), and the
+    /// anchor is not written there: Kiln's `origin` of its token is an
+    /// argument substituted for a parameter of that definition
+    /// (`Origin::Arg`) or a token a paste in it made (`Origin::Made`),
+    /// following argument substitutions inward. The carrier (that parameter's
+    /// body token, or the paste's operands) is Kiln's
+    /// `PpRecord::body_tokens`, after the head in its file. Anything else is
+    /// no head site.
+    fn head_site(
+        &self,
+        chain: &[WrittenRefId],
+        a: usize,
+        file_cache: &mut FileCache<'_>,
+    ) -> Option<(Site, BodyKey, HeadAnchor)> {
+        let wr = &self.ast.written_refs;
+        let head = chain[a - 1];
+        let (site, key) = self.body_site(head, wr.get(head), file_cache)?;
+        let pp = self.unit.pp_record()?;
+        let sm = self.unit.sm();
+        let mut at = wr.get(chain[a]).range.lo;
+        for _ in 0..MAX_CHAIN {
+            if !at.is_macro() {
+                return None;
+            }
+            let carrier = match pp.origin(sm, at) {
+                Origin::Arg { exp, use_tok, .. } if pp.exp(exp).def == key.def => {
+                    pp.body_tokens(sm, key.def, use_tok, use_tok)?
+                }
+                Origin::Arg { from, .. } if from != at => {
+                    at = from;
+                    continue;
+                }
+                Origin::Made { exp: Some(exp), body: Some((first, last)), .. }
+                    if pp.exp(exp).def == key.def =>
+                {
+                    pp.body_tokens(sm, key.def, first, last)?
+                }
+                _ => return None,
+            };
+            let (file, _, hi) = site;
+            return (carrier.file == file && carrier.lo >= hi).then_some((
+                site,
+                key,
+                HeadAnchor { head, carrier_hi: carrier.hi },
+            ));
+        }
+        None
     }
 
     /// The routes of one walked component as events, and the found declaration
@@ -2005,12 +2119,19 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let Some(site) = self.editable(id, r, file_cache) else {
             return Ok((RowClass::X, None));
         };
-        // O, A, T, D, N by Kiln's role and lookup kind; no default arm (RQ-2).
+        Ok((self.class_by_role(id, r)?, Some(site)))
+    }
+
+    /// O, A, T, D, N by Kiln's role and lookup kind (§11.3); no default arm
+    /// (RQ-2).
+    fn class_by_role(&self, id: WrittenRefId, r: &WrittenRef) -> Result<RowClass, Unclassified> {
+        let ast = self.ast;
+        let wr = &ast.written_refs;
         if matches!(r.role, RefRole::Operator | RefRole::UdSuffix) {
-            return Ok((RowClass::O, Some(site)));
+            return Ok(RowClass::O);
         }
         if is_adl(wr, id, r, &self.spec_adl) {
-            return Ok((RowClass::A, Some(site)));
+            return Ok(RowClass::A);
         }
         let class = match r.role {
             RefRole::Elaborated => {
@@ -2040,7 +2161,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 return Err(Unclassified { id, role: r.role, at: self.describe(r) });
             }
         };
-        Ok((class, Some(site)))
+        Ok(class)
     }
 
     /// Whether a name's terminal row makes the name class D (§11.3, RQ-14): a
@@ -2195,6 +2316,9 @@ struct Named {
     through: Vec<DeclId>,
     /// Every declaration on the routes the walk read.
     route_decls: Vec<DeclId>,
+    /// A head site (H1 (b)): its range, Kiln's body site of the head, and the
+    /// head.
+    head: Option<(Site, BodyKey, HeadAnchor)>,
 }
 
 /// Each namespace alias's and written using-directive's target name (design
