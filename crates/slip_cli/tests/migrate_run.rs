@@ -1878,7 +1878,7 @@ fn loop_pin_none_with_new_pins_continues() {
             .filter(|l| l.starts_with("site\t"))
             .map(|l| {
                 let c: Vec<&str> = l.split('\t').collect();
-                assert_eq!(c.len(), 10, "{l}");
+                assert_eq!(c.len(), 11, "{l}");
                 let file = c[3].rsplit('/').next().unwrap();
                 format!("{} {} {file} {}", c[1], c[2], c[7])
             })

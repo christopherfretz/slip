@@ -1238,10 +1238,10 @@ mod tests {
     // `Sema::std_non_addr_warned`), WP-4832 (281), WP-4927 (282), WP-4854
     // (283), WP-4883 (284), WP-4907 (285), WP-4858 (286), WP-4901 (287),
     // WP-4931 (288), WP-4859 (289), WP-4913 (290), WP-4828 (291), WP-4899
-    // (292) and WP-4790 (293) extend snapshots.
+    // (292), WP-4790 (293), WP-4967 (294) and WP-4966 (295) extend snapshots.
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-293");
+        let base = test_dir("pch-295");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1260,8 +1260,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &293u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0xe237_6712_b662_9d52u64.to_le_bytes());
+        assert_eq!(&header[..4], &295u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x2329_a585_a76d_fd50u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }

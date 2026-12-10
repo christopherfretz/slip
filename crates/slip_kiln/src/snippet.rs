@@ -1280,6 +1280,7 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         pp_record_scope,
         pp_record_resolve_skipped,
         dump_pp_record,
+        dump_pp_record_fates: _,
         host_call_test_handler,
         host_calls_visible,
         env,
