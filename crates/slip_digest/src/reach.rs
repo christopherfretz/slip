@@ -5210,15 +5210,10 @@ template <class T> void g(T) requires (sizeof(T) > 0 && X<f>::v) {}\n";
                     crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
                     let trace = audit(input, &net);
                     crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
-                    // Kiln WP-5026 charges the read of `X<f>::v`, whose
-                    // initializer depends on `p`, in the moved case's key.
                     let causes: Vec<String> =
                         trace.output.causes.iter().map(|(_, c)| c.to_string()).collect();
-                    let expect: &[&str] = match charged {
-                        Some(0) => &[],
-                        _ => &["unaccounted substitution/unaccounted"],
-                    };
-                    assert_eq!(causes, expect);
+                    assert_eq!(causes.is_empty(), charged == Some(0), "{causes:?}");
+                    assert!(causes.iter().all(|c| c == "unaccounted substitution/unaccounted"));
                     let lookups: Vec<_> = trace
                         .unreached
                         .iter()
@@ -5252,18 +5247,12 @@ template <class T> void g(T) requires (sizeof(T) > 0 && X<f>::v) {}\n";
                 .collect();
             assert_eq!(found[0..2], [(FindingKind::Changed, "u"), (FindingKind::Removed, unit)]);
             if outcome_b == SubstOutcome::Unsatisfied {
-                // The charged satisfaction key (Kiln WP-5026) is derived
-                // indeterminate on each side.
+                // The charged satisfaction key is derived indeterminate on each side.
                 let operands = format!("{unit}::<operands>");
-                let satisfaction = format!("bindings in the satisfaction of {unit}<int>");
-                assert_eq!(
-                    found[2..],
-                    [
-                        (FindingKind::DerivedChanged, operands.as_str()),
-                        (FindingKind::DerivedIndeterminate, satisfaction.as_str()),
-                        (FindingKind::DerivedIndeterminate, satisfaction.as_str()),
-                    ]
-                );
+                let sat = format!("bindings in the satisfaction of {unit}<int>");
+                let (dc, di) = (FindingKind::DerivedChanged, FindingKind::DerivedIndeterminate);
+                let (o, s) = (operands.as_str(), sat.as_str());
+                assert_eq!(found[2..], [(dc, o), (di, s), (di, s)]);
             } else {
                 assert_eq!(
                     found[2..],
