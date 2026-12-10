@@ -32,7 +32,6 @@ template <class T, class U> concept Same = __is_same(T, U);
 ";
 
 const MAKE: &str = "Function lib::make(lib::X)";
-const TU: &str = "TranslationUnit (unnamed)";
 /// The directive's written declaration of `ga<int>` (Kiln WP-5011).
 const GA: &str = "Function ga<int>(int)";
 
