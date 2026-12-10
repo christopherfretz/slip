@@ -2321,8 +2321,9 @@ mod tests {
         }
     }
 
-    /// Runs `f` with a real written-ref id and file from a parsed snippet.
-    fn with_anchor(f: impl FnOnce(WrittenRefId, FileId)) {
+    /// Runs `f` with a real written-ref id, its file and its unit from a
+    /// parsed snippet.
+    fn with_anchor(f: impl FnOnce(WrittenRefId, FileId, &Unit<'_>)) {
         use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
         let snippet = Snippet {
             files: &[("m.cpp", "namespace n { int v; } int w = n::v;\n")],
@@ -2332,7 +2333,7 @@ mod tests {
         };
         parse_with_tables(&snippet, &Extra::default(), |parsed| {
             let (anchor, _) = parsed.ast.written_refs.iter().next().expect("a written ref");
-            f(anchor, parsed.main_file);
+            f(anchor, parsed.main_file, parsed.unit());
         })
         .expect("parses");
     }
@@ -2350,7 +2351,7 @@ mod tests {
     #[test]
     fn rq_merge_refuse_refuse_keeps_every_pin_field() {
         let (a, b) = (Symbol::from_index(1), Symbol::from_index(2));
-        with_anchor(|anchor, file| {
+        with_anchor(|anchor, file, _| {
             let at = At { file, lo: 0, hi: 1, tier: 0, macro_site: None };
             let mut prev = Claim::one(anchor, at.clone(), refuse_every_field(1, a, "a", 3), false);
             merge(&mut prev, Claim::one(anchor, at, refuse_every_field(2, b, "b", 4), false))
@@ -2366,7 +2367,7 @@ mod tests {
     #[test]
     fn rq_combine_landings_refusals_keep_every_pin_field() {
         let (a, b) = (Symbol::from_index(1), Symbol::from_index(2));
-        with_anchor(|anchor, file| {
+        with_anchor(|anchor, file, unit| {
             let landing = |tier: u64, want: Stance| Landing {
                 anchor,
                 at: At { file, lo: 0, hi: 1, tier, macro_site: None },
@@ -2381,7 +2382,9 @@ mod tests {
                 landing(0b10, refuse_every_field(2, b, "b", 4)),
             ];
             let mut counters = BTreeMap::new();
-            let c = combine_landings(&landings, &mut counters).expect("combines").expect("a claim");
+            let c = combine_landings(unit, &landings, None, &mut counters)
+                .expect("combines")
+                .expect("a claim");
             let Stance::Refuse { pins, .. } = c.stance else { panic!("a refusal") };
             assert_every_pin_field(&pins, a, b);
         });
