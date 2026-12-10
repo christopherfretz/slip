@@ -1,0 +1,6 @@
+states mismatch
+tier 0
+refused r1
+finding changed outer::legacy::use(lib::stream &)
+finding derived_changed bindings in deduction of template <class, class> typename enable_if<!kit::is_reference<OS>::value, type-parameter-0-0 &&>::type outer::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<lib::stream &, short>
+findings 2

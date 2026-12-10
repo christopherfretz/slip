@@ -16670,6 +16670,120 @@ fn rq_t1_def_file_included_with_two_definitions() {
     assert_eq!((t1_count(&done, "m4.rq.t1.landings"), t1_count(&done, "m4.rq.t1.sites")), (4, 2));
 }
 
+// WP-375 (`spec/migrate.md` §11.8): an X-macro file read in one observer
+// once under a macro (tier 1) and once as code (tier 0). Every reading of the
+// site's bytes is a landing of it; `relocate_requalify`'s
+// `rq_t1_claim_tier0_and_tier1_*` read the claims.
+
+/// `NAME(legacy::f)` read at tier 1 (`NAME` a macro) and at tier 0 (`NAME` a
+/// function), both respelled `acme::f`: one `replace` at tiers 0 and 1, judged
+/// by clang and `slip verify`.
+#[test]
+fn rq_t1_tier0_and_tier1_same_text_unified() {
+    let files = [
+        ("names.def", "NAME(legacy::f)\n"),
+        (
+            "m.cpp",
+            "namespace legacy { inline int f() { return 1; } }\n#define NAME(e) + e()\ninline int a() { return 0\n#include \"names.def\"\n; }\n#undef NAME\ninline int NAME(int (*p)()) { return p(); }\ninline int b() { return 0 +\n#include \"names.def\"\n; }\nint main() { return a() + b() - 2; }\n",
+        ),
+    ];
+    let done = converge("rq_t1_t0_t1_unified", &files, &one("m.cpp"), "");
+    assert_t1_verified("rq_t1_t0_t1_unified", &done, &["m.cpp"]);
+    assert_eq!(engine_text(&done, "names.def"), "NAME(acme::f)\n");
+    assert_eq!(t1_count(&done, "m4.rq.t1.tier_unified"), 1);
+}
+
+/// `m.cpp` of an X-macro case whose two readings bind two entities: at tier 1
+/// inside `namespace other`, where the alias `other::legacy` makes
+/// `legacy::v` name `legacy::inner::v` (2), and at tier 0 at file scope,
+/// where it names `legacy::v` (1).
+const T0_T1_TWO_ENTITIES: &str = "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\nnamespace other {\n#define NAME(e) inline int f1() { return e; }\n#include \"names.def\"\n#undef NAME\n}\ninline int NAME(int x) { return x; }\ninline int f2() { return 0 +\n#include \"names.def\"\n; }\nint main() { return other::f1() * 10 + f2() == 21 ? 0 : 1; }\n";
+
+/// The readings of [`T0_T1_TWO_ENTITIES`] need two texts: the site refuses
+/// `uses_disagree` and `names.def` is unchanged.
+#[test]
+fn rq_t1_tier0_and_tier1_two_entities_refuses() {
+    let files = [("names.def", "NAME(legacy::v)\n"), ("m.cpp", T0_T1_TWO_ENTITIES)];
+    let done = converge("rq_t1_t0_t1_two", &files, &one("m.cpp"), "");
+    assert_t1_refused("rq_t1_t0_t1_two", &done, "uses_disagree");
+    assert_eq!(engine_text(&done, "names.def"), "NAME(legacy::v)\n");
+}
+
+/// [`T0_T1_TWO_ENTITIES`] with `legacy::inner::v` staying: the tier-1 reading
+/// keeps, the tier-0 reading would write `acme::v`. Before WP-375 the `replace`
+/// won over the `keep`; now the site refuses `uses_disagree`.
+#[test]
+fn rq_t1_tier0_replace_beside_tier1_keep_refuses() {
+    let files = [("names.def", "NAME(legacy::v)\n"), ("m.cpp", T0_T1_TWO_ENTITIES)];
+    let policy = "stay legacy::inner::v\n";
+    let done = converge("rq_t1_t0_t1_keep", &files, &one("m.cpp"), policy);
+    assert_t1_refused("rq_t1_t0_t1_keep", &done, "uses_disagree");
+    assert_eq!(engine_text(&done, "names.def"), "NAME(legacy::v)\n");
+}
+
+/// The mutant of `rq_t1_tier0_and_tier1_two_entities_refuses` that writes the
+/// tier-0 reading's text for the site (first claim wins, `NAME(acme::v)`):
+/// clang accepts it and its exit status changes (the tier-1 reading now names
+/// `acme::v`, 1, not `acme::inner::v`, 2); `slip verify` rejects it.
+#[test]
+fn rq_t1_tier_clash_mutant_first_claim_wins_verify_rejects() {
+    let root = test_root("rq_t1_tier_clash_mutant");
+    let pre = [("names.def", "NAME(legacy::v)\n"), ("m.cpp", T0_T1_TWO_ENTITIES)];
+    let post_m = T0_T1_TWO_ENTITIES
+        .replace("namespace legacy { inline int v", "namespace acme { inline int v")
+        .replace("namespace legacy = ::legacy::inner;", "namespace legacy = ::acme::inner;");
+    let post = [("names.def", "NAME(acme::v)\n"), ("m.cpp", post_m.as_str())];
+    let pair = ("first_wins", &pre[..], &post[..], &["m.cpp"][..]);
+    let (_, a, b) = link_pair_policy(&root, &pair, "");
+    assert_eq!((a, b), (Some(0), Some(1)), "the mutant changes the value");
+    if let Some(o) = pair_verify(&root, "first_wins", &["m.cpp"], "") {
+        assert!(
+            matches!(&o, verify_cli::Outcome::Rejected(r)
+                if r.lines.last().map(String::as_str) == Some("verdict not_verified")),
+            "{o:?}"
+        );
+    }
+}
+
+/// §11.8 rule 1 across tiers (WP-375): `NAME(dep)` read at tier 1 in the moving
+/// `legacy::mover` (spelled `legacy::dep`, which stays) and at tier 0 in `k2`,
+/// where `dep` is a local. The local is never edited: the site refuses
+/// `uses_disagree` and `names.def` is unchanged.
+#[test]
+fn rq_t1_tier0_local_beside_tier1_edit_refuses() {
+    let files = [
+        ("names.def", "NAME(dep)\n"),
+        (
+            "m.cpp",
+            "namespace legacy {\nint dep();\n}\nnamespace legacy {\ninline int mover() { return 0\n#define NAME(n) + n()\n#include \"names.def\"\n; }\n#undef NAME\n}\ninline int NAME(int x) { return x; }\ninline int k2() { int dep = 2; return\n#include \"names.def\"\n; }\nint legacy::dep() { return 1; }\nint main() { return legacy::mover() + k2() - 3; }\n",
+        ),
+    ];
+    let done = converge("rq_t1_t0_local", &files, &one("m.cpp"), "stay legacy::dep\n");
+    assert_t1_refused("rq_t1_t0_local", &done, "uses_disagree");
+    assert_eq!(engine_text(&done, "names.def"), "NAME(dep)\n");
+    assert_eq!(t1_count(&done, "m4.rq.t1.tier_clash"), 1);
+}
+
+/// The same rule at tier 0 (WP-375): `body.inc` included twice as code in one
+/// observer, inside `namespace other` (the alias `other::legacy` makes
+/// `legacy::v` name `legacy::inner::v`) and at file scope. Its two readings need
+/// two texts: the site refuses `uses_disagree` (no map error) and `body.inc` is
+/// unchanged.
+#[test]
+fn rq_t0_included_twice_two_entities_refuses() {
+    let files = [
+        ("body.inc", "inline int g() { return legacy::v; }\n"),
+        (
+            "m.cpp",
+            "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\nnamespace other {\n#include \"body.inc\"\n}\n#include \"body.inc\"\nint main() { return other::g() * 10 + g() == 21 ? 0 : 1; }\n",
+        ),
+    ];
+    let done = converge("rq_t0_twice_two", &files, &one("m.cpp"), "");
+    assert_t1_refused("rq_t0_twice_two", &done, "uses_disagree");
+    assert_eq!(engine_text(&done, "body.inc"), "inline int g() { return legacy::v; }\n");
+    assert_eq!(t1_count(&done, "m4.rq.t0_clash"), 1);
+}
+
 /// `mb2`'s `MK(T) legacy::T`: a name whose qualifier is written in the body and
 /// whose terminal is written in the argument has no one place; it stays class X
 /// and is refused by its first component (`macro_body`, §11.4), never edited.

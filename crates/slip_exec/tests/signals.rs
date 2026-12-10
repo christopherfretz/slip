@@ -249,7 +249,11 @@ fn run(case: &Case) -> (case_scratch::Scratch, Outcome) {
         "between" => {
             std::fs::read_to_string(dir.join("spawned")).is_ok_and(|t| t.lines().count() >= 20)
         }
-        // Five stubs hold the implicit token and the four pool bytes.
+        // Five stubs hold the implicit token and the four pool bytes. A stub
+        // writes its pid file once it runs, which can be before its spawn has
+        // registered it in the probe's table (WP-377): the shutdown counts
+        // such a spawn in flight as it registers, so `killed 5` holds either
+        // way.
         _ => (0..6).filter(|i| dir.join(format!("stub{i}.pid")).exists()).count() == 5,
     };
     wait_for(&format!("phase {}", case.phase), &mut g, phase_ready);

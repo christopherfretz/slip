@@ -1,0 +1,10 @@
+RIGHT IMAGE (WP-345, the JSON `Value` shape): `outer::operator!=(const Val &, const Val &)` is a
+candidate for the range-for's implicit `__begin != __end` in `outer::legacy::sum`, and trying it
+tries `Val`'s converting constructor template, whose deduction fails (`sizeof(lib::It<int>)` is
+not 1). Moving `sum` out of `outer` drops the operator from the candidates: the failed attempt is
+on the pre-image's side only. The loop selects `lib::It<int>::operator!=` in both images.
+clang++-19: both compile, exit code 7 both. Kiln places the attempt at the range-for's token-less
+inequality row; `sum`'s units are the same, so it is accepted (`spec/verify.md` §4 step 3).
+`none` gives the deduction's failed `enable_if_t<false, void>` in both images, as JSON.h's other
+constructors do: an alias attempt has no selection place of its own, so on one side only it would
+be a finding still.

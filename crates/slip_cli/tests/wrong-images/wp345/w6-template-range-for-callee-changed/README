@@ -1,0 +1,10 @@
+WRONG IMAGE (WP-345, the selection the attempt fed changes, in a specialisation's range-for):
+`app::sum` is a function template whose range-for over `lib::Box` is dependent, so its implicit
+`__begin != __end` is selected in the specialisation `sum<lib::Box>`. Argument-dependent lookup
+finds the inline namespace `lib::legacy`'s `operator!=` template, whose deduction fails
+(`sizeof(int)` is not 1), and its non-template `operator!=(It<int> &, const It<int> &)`, which
+beats the member by binding a non-const iterator. Moving `lib::legacy` out of `lib` loses both:
+the failed attempt is on the pre-image's side only, and the loop now selects the member. The
+template `sum` itself is the same in both images. clang++-19: both compile; exit code 5 before,
+7 after. Kiln places the attempt at the specialisation's token-less inequality row, held by the
+specialisation (not the template), whose definition unit differs: the attempt stays a finding.

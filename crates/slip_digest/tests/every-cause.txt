@@ -81,6 +81,10 @@ indeterminate/_/spelling-site-bit-int	A	template <class> void g(type-parameter-0
 indeterminate/_/spelling-site-bit-int	B	template <class> void g(type-parameter-0-0, _BitInt(sizeof (f(T())) * 8))::<operands>	unaccounted spelling/bit-int; unsupported kiln/bit-int-width
 indeterminate/_/typeof-unqual-adv-nesting	A	template <class> int deep_default_arm(type-parameter-0-0)::<operands>	undeclared_local; unsupported operands/dependent-body
 indeterminate/_/typeof-unqual-adv-nesting	B	template <class> int deep_default_arm(type-parameter-0-0)::<operands>	undeclared_local; unsupported operands/dependent-body
+indeterminate/_/wp214-fr1-ambiguous-member-typedefs	A	N::S::S<T>()	unsupported PatternMemInits/failed; unsupported PatternMemInitId/Ident
+indeterminate/_/wp214-fr1-ambiguous-member-typedefs	B	N::S::S<T>()	unsupported PatternMemInits/failed; unsupported PatternMemInitId/Ident
+indeterminate/_/wp214-fr1-ambiguous-static-member-and-base	A	N::S::S<T>()	unsupported PatternMemInits/failed; unsupported PatternMemInitId/Ident
+indeterminate/_/wp214-fr1-ambiguous-static-member-and-base	B	N::S::S<T>()	unsupported PatternMemInits/failed; unsupported PatternMemInitId/Ident
 indeterminate/_/wp214-fr1-invalid-ctor	A	S::S<T>(int)	error; unaccounted PatternMemInits/missing
 indeterminate/_/wp214-fr1-invalid-ctor	B	S::S<T>(int)	error; unaccounted PatternMemInits/missing
 indeterminate/_/wp214-fr1-static-member-hides-base	A	S::S<T>()	unsupported PatternMemInits/failed; unsupported PatternMemInitId/Ident

@@ -648,7 +648,10 @@ Code 51, `uses_disagree`, refuses a name written in a macro argument
 whose landings in one observer need different text: one is never edited
 (a local, an operator, an argument-dependent call, a declaring tag) while
 another edits, or their rooted spellings differ (WP-366,
-`landed/migrate/WP-366.md` §3).
+`landed/migrate/WP-366.md` §3). A reading of the same bytes as plain code
+in that observer is a landing too, and a name in a file read twice as code
+whose two readings need different text is refused the same way (WP-375,
+`migrate.md` §11.8).
 
 **Pieces** are those of `api.md` §7.1, and mean what it says:
 

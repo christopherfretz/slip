@@ -1,0 +1,8 @@
+states mismatch
+tier 0
+refused r1
+finding changed lib::legacy
+finding derived_changed app::sum<lib::Box>(const lib::Box &)::<definition>
+finding derived_changed bindings in alias kit::enable_if_t<false, void>
+finding derived_changed bindings in deduction of template <class, class> bool lib::legacy::operator!=(lib::It<type-parameter-0-0> &, const lib::It<type-parameter-0-0> &)<int>
+findings 4

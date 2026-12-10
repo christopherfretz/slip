@@ -856,6 +856,7 @@ mod tests {
             existing_use: slip_model::ExistingUse::default(),
             skipped_group_opener: None,
             relaxed: Vec::new(),
+            attempts: Vec::new(),
             relax_missing: Vec::new(),
             relax_scope: None,
             owned_lists: Vec::new(),
@@ -964,6 +965,7 @@ mod tests {
                     existing_use: slip_model::ExistingUse::default(),
                     skipped_group_opener: None,
                     relaxed: Vec::new(),
+                    attempts: Vec::new(),
                     relax_missing: Vec::new(),
                     relax_scope: None,
                 };
