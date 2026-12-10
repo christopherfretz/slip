@@ -2070,14 +2070,26 @@ mod tests {
         assert_eq!(pins.non_units, [DeclId::new(3), DeclId::new(4)]);
     }
 
-    /// Two refusals of one site merge to the union of their pins, every field:
-    /// a second refusal's route namespaces (`non_units`) survive the merge
-    /// (WP-375 review: `merge` and `combine_landings` union through
-    /// [`Pins::union`]).
-    #[test]
-    fn rq_merge_refuse_refuse_keeps_every_pin_field() {
-        use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+    fn pin_key(s: &str) -> (Digest, String) {
+        (slip_model::hash::content_digest(s.as_bytes()), s.to_owned())
+    }
 
+    /// A refusal whose pins hold one entry in every field.
+    fn refuse_every_field(unit: u32, name: Symbol, mover: &str, non_unit: u32) -> Stance {
+        Stance::Refuse {
+            reason: Reason::UsesDisagree,
+            pins: Pins {
+                units: vec![DeclId::new(unit)],
+                names: vec![name],
+                paired_movers: vec![pin_key(mover)],
+                non_units: vec![DeclId::new(non_unit)],
+            },
+        }
+    }
+
+    /// Runs `f` with a real written-ref id and file from a parsed snippet.
+    fn with_anchor(f: impl FnOnce(WrittenRefId, FileId)) {
+        use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
         let snippet = Snippet {
             files: &[("m.cpp", "namespace n { int v; } int w = n::v;\n")],
             main: "m.cpp",
@@ -2086,21 +2098,58 @@ mod tests {
         };
         parse_with_tables(&snippet, &Extra::default(), |parsed| {
             let (anchor, _) = parsed.ast.written_refs.iter().next().expect("a written ref");
-            let at = At { file: parsed.main_file, lo: 0, hi: 1, tier: 0, macro_site: None };
-            let refuse = |unit: u32, non_unit: u32| Stance::Refuse {
-                reason: Reason::UsesDisagree,
-                pins: Pins {
-                    units: vec![DeclId::new(unit)],
-                    non_units: vec![DeclId::new(non_unit)],
-                    ..Pins::default()
-                },
-            };
-            let mut prev = Claim::one(anchor, at.clone(), refuse(1, 3), false);
-            merge(&mut prev, Claim::one(anchor, at, refuse(2, 4), false)).expect("merges");
-            let Stance::Refuse { pins, .. } = prev.stance else { panic!("still a refusal") };
-            assert_eq!(pins.units, [DeclId::new(1), DeclId::new(2)]);
-            assert_eq!(pins.non_units, [DeclId::new(3), DeclId::new(4)]);
+            f(anchor, parsed.main_file);
         })
         .expect("parses");
+    }
+
+    fn assert_every_pin_field(pins: &Pins, a: Symbol, b: Symbol) {
+        assert_eq!(pins.units, [DeclId::new(1), DeclId::new(2)]);
+        assert_eq!(pins.names, [a, b]);
+        assert_eq!(pins.paired_movers, [pin_key("a"), pin_key("b")]);
+        assert_eq!(pins.non_units, [DeclId::new(3), DeclId::new(4)]);
+    }
+
+    /// Two refusals of one site merge to the union of their pins, every field:
+    /// units, names, paired movers and route namespaces (`non_units`) all
+    /// survive (WP-375 review: `merge` unions through [`Pins::union`]).
+    #[test]
+    fn rq_merge_refuse_refuse_keeps_every_pin_field() {
+        let (a, b) = (Symbol::from_index(1), Symbol::from_index(2));
+        with_anchor(|anchor, file| {
+            let at = At { file, lo: 0, hi: 1, tier: 0, macro_site: None };
+            let mut prev = Claim::one(anchor, at.clone(), refuse_every_field(1, a, "a", 3), false);
+            merge(&mut prev, Claim::one(anchor, at, refuse_every_field(2, b, "b", 4), false))
+                .expect("merges");
+            let Stance::Refuse { pins, .. } = prev.stance else { panic!("still a refusal") };
+            assert_every_pin_field(&pins, a, b);
+        });
+    }
+
+    /// `combine_landings`' refusal loop (refusals not routed through a pair)
+    /// keeps every field of every refusing landing (WP-375 review:
+    /// `combine_landings` unions through [`Pins::union`]).
+    #[test]
+    fn rq_combine_landings_refusals_keep_every_pin_field() {
+        let (a, b) = (Symbol::from_index(1), Symbol::from_index(2));
+        with_anchor(|anchor, file| {
+            let landing = |tier: u64, want: Stance| Landing {
+                anchor,
+                at: At { file, lo: 0, hi: 1, tier, macro_site: None },
+                want: Want::Claim(want),
+                rooted: None,
+                pins: Pins::default(),
+                notes: BTreeSet::new(),
+                guard: None,
+            };
+            let landings = [
+                landing(0b10, refuse_every_field(1, a, "a", 3)),
+                landing(0b10, refuse_every_field(2, b, "b", 4)),
+            ];
+            let mut counters = BTreeMap::new();
+            let c = combine_landings(&landings, &mut counters).expect("combines").expect("a claim");
+            let Stance::Refuse { pins, .. } = c.stance else { panic!("a refusal") };
+            assert_every_pin_field(&pins, a, b);
+        });
     }
 }
