@@ -267,6 +267,9 @@ mod walk;
 mod wp208_tests;
 #[cfg(test)]
 mod wp383_tests;
+#[cfg(test)]
+#[allow(dead_code)]
+mod zz_wp383_r4_tests;
 
 #[cfg(test)]
 mod tests;
