@@ -277,8 +277,9 @@ fn wp385_p2_each_definition_holds() {
 // expansion alone, then both in each order.
 // ---------------------------------------------------------------------------
 
-/// `acme::f_x(char)` declared between the two uses: in `a` the call finds
-/// `f_x(int)` alone, in `b` it finds `f_x(char)`.
+/// `acme::f_x(char)` declared before `b`: `a` passes an `int` and finds
+/// `f_x(int)` wherever it is, `b` passes a `char` and finds `f_x(char)`.
+/// So in `b` then `a`, a failing answer comes before a holding one.
 const DECL: &str = "namespace acme { int f_x(int); }\n";
 const LATER: &str = "namespace acme { int f_x(char); }\n";
 const FX: (&str, &str) = ("f_x", "acme::f_x(int)");
@@ -286,7 +287,7 @@ const FX: (&str, &str) = ("f_x", "acme::f_x(int)");
 /// The answers of a head `def` (whose carrier ends at the first `marker`)
 /// for `a` alone, `b` alone, `a` then `b`, and `b` then `a`.
 fn pairs(def: &str, marker: &str, use_a: &str, use_b: &str) -> [Vec<Spelling>; 4] {
-    let a = format!("int a(char c) {{ return {use_a}; }}\n");
+    let a = format!("int a(int c) {{ return {use_a}; }}\n");
     let b = format!("int b(char c) {{ return {use_b}; }}\n");
     let a_only = format!("{DECL}{def}{a}{LATER}");
     let b_only = format!("{DECL}{def}{LATER}{b}");
@@ -359,8 +360,8 @@ fn wp385_unresolved_answer_fails() {
 }
 
 // ---------------------------------------------------------------------------
-// Which expansions must answer: every definition with a token ending at
-// `hi`, a header read twice included.
+// Which expansions must answer: every definition whose replacement list
+// holds `hi`, a header read twice included.
 // ---------------------------------------------------------------------------
 
 /// `h.h` (no guard) defines `F` and is read twice: two definitions of the
@@ -378,4 +379,42 @@ fn wp385_a_header_read_twice_counts_both_definitions() {
     assert_eq!(got[0], vec![Spelling::Holds]);
     let got = run(&[("main.cpp", &hidden), ("h.h", h)], &[("h.h", "FEATURE_##E", &[AVX])]);
     assert_eq!(got[0], vec![Spelling::NotSeen]);
+}
+
+/// Two headers of the same layout: `a.h`'s carrier and `b.h`'s end at the
+/// same offset. A name carried from `b.h` does not answer `a.h`'s
+/// obligation, and `b.h`'s expansions are not `a.h`'s to answer.
+#[test]
+fn wp385_the_same_offset_in_another_file_does_not_answer() {
+    let a_h = "#define CALL(N, v) ::acme::f_##N(v)\n";
+    let b_h = "#define CALM(N, v) ::acme::g_##N(v)\n";
+    let main = "namespace acme { int f_x(int); int g_x(int); }\n\
+                #include \"a.h\"\n#include \"b.h\"\n\
+                int a(int c) { return CALL(x, c); }\n\
+                int b(int c) { return CALM(x, c); }\n";
+    let gx = ("g_x", "acme::g_x(int)");
+    let got = run(
+        &[("main.cpp", main), ("a.h", a_h), ("b.h", b_h)],
+        &[("a.h", "f_##N", &[FX]), ("b.h", "g_##N", &[gx])],
+    );
+    assert_eq!(got, vec![vec![Spelling::Holds], vec![Spelling::Holds]]);
+}
+
+/// A head obligation on text outside any replacement list: the written
+/// name answers by its name range, and no expansion is expected.
+#[test]
+fn wp385_an_obligation_outside_a_replacement_list_is_answered_by_the_name() {
+    let src = format!("{DECL}int a(int c) {{ return ::acme::f_x(c); }}\n");
+    assert_eq!(one(&src, "::acme::f_x", &[FX]), vec![Spelling::Holds]);
+    let wrong = format!("{DECL}{LATER}int a(char c) {{ return ::acme::f_x(c); }}\n");
+    assert!(fails(&one(&wrong, "::acme::f_x", &[FX])[0]));
+}
+
+/// The qualifier delivered by an argument, the anchor written in the body:
+/// the name's first token is a body token (`Origin::Body`), tied to its
+/// expansion. Each expansion alone, then both in each order.
+#[test]
+fn wp385_attack_body_anchor_qualifier_from_an_argument_two_expansions() {
+    let def = "#define CALL(Q, v) Q::f_x(v)\n";
+    assert_attack("body anchor", &pairs(def, "Q::f_x", "CALL(::acme, c)", "CALL(::acme, c)"));
 }

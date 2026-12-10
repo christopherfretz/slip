@@ -70,6 +70,17 @@ fn run_edits(
     edits: Vec<(&str, usize, Vec<TestPiece>)>,
     heads: &[TestHead<'_>],
 ) -> HeadRun {
+    run_declared(name, files, edits, heads, ns_declared("mason", "llvm", vec![]))
+}
+
+/// [`run_edits`] under `declared`.
+fn run_declared(
+    name: &str,
+    files: &[(&str, &str)],
+    edits: Vec<(&str, usize, Vec<TestPiece>)>,
+    heads: &[TestHead<'_>],
+    declared: Declared,
+) -> HeadRun {
     let fx = Fx::new(&format!("wp385-{name}"), files);
     let o = fx.observer("a.cpp", &[], 0);
     let pre_id = fx.map_and_publish(&o).1;
@@ -89,7 +100,6 @@ fn run_edits(
         })
         .collect();
     let (overlay, ovly_id) = fx.build_overlay_with_heads(&[("a.cpp", edits)], vec![], &heads);
-    let declared = ns_declared("mason", "llvm", vec![]);
     let (shard, decl_id) = fx.verify_overlay(&o, ovly_id, &overlay, declared.clone());
     let rep =
         fx.fold_overlay(ovly_id, &overlay, &declared, decl_id, false, &[(&o, &shard, pre_id)]);
@@ -427,16 +437,17 @@ fn wp385_unexpanded_head_stays_unseen() {
 // The review's attack: two expansions of one head
 // ---------------------------------------------------------------------------
 
-/// `CALL(x, c)` in `a`, before `llvm::f_x(char)` is declared, calls
-/// `f_x(int)`; in `b`, after, `f_x(char)`. The obligation says `f_x` is
-/// `f_x(int)`: `a`'s expansion alone holds, `b`'s alone fails, and both
-/// fail in either order. Both images are the same program under the
+/// `CALL(x, c)` in `a`, with an `int`, calls `f_x(int)` wherever it is; in
+/// `b`, with a `char` after `llvm::f_x(char)` is declared, `f_x(char)`. The
+/// obligation says `f_x` is `f_x(int)`: `a`'s expansion alone holds, `b`'s
+/// alone fails, and both fail in either order (in `ba` the failing answer
+/// comes first, the holding one after). Both images are the same program under the
 /// rename, so the obligation alone stands between the claim and a pass.
 #[test]
 fn wp385_two_expansions_one_resolving_elsewhere_fails() {
     let head = "namespace llvm { int f_x(int); }\n#define CALL(N, v) llvm::f_##N(v)\n";
     let later = "namespace llvm { int f_x(char); }\n";
-    let a = "int a(char c) { return CALL(x, c); }\n";
+    let a = "int a(int c) { return CALL(x, c); }\n";
     let b = "int b(char c) { return CALL(x, c); }\n";
     let cases = [
         ("a", format!("{head}{a}{later}"), "P"),
@@ -454,4 +465,30 @@ fn wp385_two_expansions_one_resolving_elsewhere_fails() {
         assert_eq!(run.outcomes(), *want, "{tag}: {}", run.rep.to_text());
         assert_eq!(run.rep.verdict() == RunVerdict::Verified, *want == "P", "{tag}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// The record under a head obligation alone
+// ---------------------------------------------------------------------------
+
+/// No rule: the qualifier respelled rooted, the same namespace. Nothing but
+/// the head obligation asks for Kiln's preprocessing record, and the
+/// observer reads it: the members hold and the run verifies.
+#[test]
+fn wp385_head_obligation_alone_reads_the_record() {
+    let src = "namespace llvm { enum E { FEATURE_AVX, FEATURE_CMOV }; }\n\
+               #define F(E) llvm::FEATURE_##E\n\
+               int main() { return F(AVX) + F(CMOV); }\n";
+    let none = Declared::new(vec![], vec![], vec![], vec![]).unwrap();
+    let members = [("FEATURE_AVX", "llvm::FEATURE_AVX"), ("FEATURE_CMOV", "llvm::FEATURE_CMOV")];
+    let run = run_declared(
+        "alone",
+        &[("a.cpp", src)],
+        vec![("llvm", 1, lit("::llvm"))],
+        &[("a.cpp", "FEATURE_##E", &members)],
+        none,
+    );
+    assert_eq!(run.section(), (2, 2, 0));
+    assert_eq!(run.outcomes(), "PP");
+    assert_eq!(run.rep.verdict(), RunVerdict::Verified, "{}", run.rep.to_text());
 }

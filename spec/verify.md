@@ -5630,7 +5630,7 @@ numbered after the `spellings`, head by head. A name answers when its
 anchor's carrier (its name range, the parameter body token an argument hop
 substituted it for, or its paste chain's body tokens, from Kiln's record)
 ends at `hi`; a member holds only when every expansion of the definitions
-with a body token ending at `hi` answered, each answer has a member's
+whose replacement list holds `hi` answered, each answer has a member's
 spelling, and every answer with the member's spelling has its key.
 
 ### 10.2 In one observer

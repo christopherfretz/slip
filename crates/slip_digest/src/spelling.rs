@@ -387,6 +387,9 @@ fn body_exp(unit: &Unit<'_>, start: Loc, def: DefIx) -> Option<ExpIx> {
     let mut at = start;
     for _ in 0..MAX_BODY_HOPS {
         match pp.origin(sm, at) {
+            // Kiln: a replacement-list name range's first token is a copy of
+            // that definition's body (`written_range`, `origin`); another
+            // definition is no tie (`Tie::Unknown`, so not complete).
             Origin::Body { exp, .. } => return (pp.exp(exp).def == def).then_some(exp),
             Origin::Arg { from, .. } if from != at => at = from,
             _ => return None,
@@ -397,10 +400,12 @@ fn body_exp(unit: &Unit<'_>, start: Loc, def: DefIx) -> Option<ExpIx> {
 
 /// For each head obligation, every expansion that must answer it: the
 /// expansions (`PpRecord::expansions_of`) of every definition of the
-/// unit's record with a replacement-list token that ends at the
-/// obligation's `hi` in its file (Kiln's `PpRecord::body_tokens`; a header
-/// read twice gives two definitions of the same bytes, and both count).
-/// `None` when the unit has no record: nothing can be said complete.
+/// unit's record whose replacement list (Kiln's `PpRecord::body_tokens`)
+/// holds the obligation's `hi` in its file. A header read twice gives two
+/// definitions of the same bytes, and both count: every candidate is
+/// expected, none is chosen. A definition counted more only asks more
+/// expansions to answer. `None` when the unit has no record: nothing can
+/// be said complete.
 fn expected_expansions(
     unit: &Unit<'_>,
     input: &Input<'_>,
@@ -417,12 +422,7 @@ fn expected_expansions(
         let Some(whole) = pp.body_tokens(sm, def, 0, last) else { continue };
         let path = paths.entry(whole.file).or_insert_with(|| (input.subject_path)(whole.file));
         for (h, head) in heads.iter().enumerate() {
-            if head.file != *path || head.hi <= whole.lo || head.hi > whole.hi {
-                continue;
-            }
-            let ends =
-                (0..=last).any(|t| pp.body_tokens(sm, def, t, t).is_some_and(|w| w.hi == head.hi));
-            if ends {
+            if head.file == *path && whole.lo < head.hi && head.hi <= whole.hi {
                 defs[h].push(def);
             }
         }
@@ -1017,6 +1017,11 @@ impl Check<'_, '_> {
         }
         ties.sort_unstable();
         ties.dedup();
+        // Fail-closed guards on Kiln's record: `untied`, a name in a
+        // replacement list whose `origin` leads to no expansion of it; `None`,
+        // no record; a tie outside `want`, an expansion whose definition's
+        // body does not hold `hi` (`body_tokens` of `exp(e).def`). Each
+        // leaves the members unseen, never held.
         let complete = !untied
             && expected.is_some_and(|want| {
                 ties.iter().all(|e| want.binary_search(e).is_ok())
