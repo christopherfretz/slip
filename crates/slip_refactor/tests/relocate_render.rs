@@ -17437,3 +17437,7 @@ fn rq_t2_line_splice_in_body_name_refuses() {
 /// uses, every proof line of p1, p2, p6a and p6b.
 #[path = "wp387_heads/cases.rs"]
 mod wp387_heads;
+
+/// Review round 2 probes (head sites).
+#[path = "wp387_heads/zz_review_r2_probes.rs"]
+mod zz_review_r2_probes;
