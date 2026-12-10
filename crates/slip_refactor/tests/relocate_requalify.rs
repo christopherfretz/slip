@@ -6732,6 +6732,70 @@ fn rq_claim_tier0_twice_two_texts_refuse_uses_disagree() {
     assert_eq!(c.pins, ["legacy::inner::v", "legacy::v"], "{c:?}");
 }
 
+/// `lookup.h` of the C-linkage cases below: `legacy::sys::c_fn` has C language
+/// linkage (WP-329's `wp329_retained_*` shape).
+const C_LINKAGE_LOOKUP: &str = "#pragma once\nnamespace legacy {\nint outside() { return 0; }\nnamespace sys {\nint moving() { return 0; }\nvoid run();\nextern \"C\" int c_fn(int);\nint moving2() { return 0; }\n}\n}\n";
+
+/// The tier-0 reading of `names.def`'s `DECL(c_fn)`: with `DECL` a type, the
+/// bytes declare `c_fn` (parenthesized), an unqualified redeclaration of the
+/// C-linkage `legacy::sys::c_fn` at file scope.
+const C_LINKAGE_T0: &str = "typedef int DECL;\nextern \"C++\" { extern \"C\"\n#include \"names.def\"\n(int x) { return x; } }\n";
+
+/// `main.cpp` of a C-linkage case: `body`, then a `main` that calls `extra`.
+fn c_linkage_main(body: &str, extra: &str) -> String {
+    format!(
+        "#include \"lookup.h\"\nusing namespace legacy;\nvoid sys::run() {{}}\n{body}int main() {{ sys::run(); return sys::c_fn(0){extra} + outside() + sys::moving() + sys::moving2(); }}\n"
+    )
+}
+
+/// WP-375 review F2 (`kept`): a certified retained spelling (WP-329, Kiln
+/// WP-4731) never reaches a site whose bytes are also macro argument text.
+/// `names.def`'s `DECL(c_fn)` read once as code, where it is an unqualified
+/// C-linkage redeclarator, keeps (Kiln certifies its spelling); read also at
+/// tier 1 (`DECL` a macro whose body calls its argument), Kiln answers the same
+/// query with no evidence and the site refuses `declarator_placement_unknown` at
+/// tiers 0 and 1, never a keep. So `kept` sees no `KeepSpelling`, and one there
+/// fails the map as a defect. Should Kiln certify this declarator, this test fails
+/// first: `kept` must then keep the key (one entity) and is tested here.
+#[test]
+fn rq_t1_claim_c_linkage_declarator_also_argument_text_uncertified() {
+    let t1 =
+        "#define DECL(n) inline int use() { return n(0); }\n#include \"names.def\"\n#undef DECL\n";
+    let cases = [
+        (
+            "rq-t1-c-linkage-t0-only",
+            c_linkage_main(C_LINKAGE_T0, ""),
+            Stance::Keep,
+            Reason::None,
+            tiers::T0,
+            1,
+        ),
+        (
+            "rq-t1-c-linkage-t0-t1",
+            c_linkage_main(&format!("{C_LINKAGE_T0}{t1}"), " + use()"),
+            Stance::Refuse,
+            Reason::DeclaratorPlacementUnknown,
+            tiers::T0 | tiers::T1,
+            2,
+        ),
+    ];
+    for (name, main, stance, reason, tiers, votes) in cases {
+        let files = [
+            ("lookup.h", C_LINKAGE_LOOKUP),
+            ("names.def", "DECL(c_fn)\n"),
+            ("main.cpp", main.as_str()),
+        ];
+        let s = one(name, &files, None, "stay legacy::sys::run\n");
+        let c = s.claim("names.def", "c_fn");
+        assert_eq!(
+            (c.stance, c.reason, c.tiers, c.votes),
+            (stance, reason, tiers, votes),
+            "{name}: {c:?}\n{}",
+            dump(&s)
+        );
+    }
+}
+
 /// §11.3 (WP-366 §1): each component of a tier-1 name must be located by
 /// `Sites::name_token` at tier 1, whose bytes must be the identifier's
 /// spelling. A line splice inside `legacy` and a UCN in `fé` make the
