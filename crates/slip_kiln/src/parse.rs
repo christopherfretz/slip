@@ -1262,11 +1262,13 @@ mod tests {
     // `TemplState::fn_spec_eval_miss`), WP-5035 (301, the skipped
     // `TemplState::nttp_default_parse`, schema hash only), WP-4999 (302,
     // the linked `CallerEvent::Inst` sets), WP-5037 (303,
-    // `WrittenRefs::member_default_spec_owners`) and WP-5026 (304,
-    // `TemplState::extent_miss`) extend snapshots.
+    // `WrittenRefs::member_default_spec_owners`), WP-5026 (304,
+    // `TemplState::extent_miss`), WP-5034 (305, the skipped
+    // `PpRecord::arg_pos`, schema hash only) and WP-5043 (306, the
+    // preprocessing record's fate logs) extend snapshots.
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-304");
+        let base = test_dir("pch-306");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1285,8 +1287,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &304u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0xe010_981c_4070_952bu64.to_le_bytes());
+        assert_eq!(&header[..4], &306u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0xc52b_2823_3929_ce0fu64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
