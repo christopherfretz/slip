@@ -168,6 +168,23 @@ impl DirectiveContests {
     }
 }
 
+/// WP-378: the cause each refused site's `pin none` was noted with, by its place:
+/// `no_unit_holder` or `units_stay` (`spec/landed/migrate/WP-378.md`), every one
+/// an observer gave, sorted.
+pub fn pin_none_causes(edit_set: &EditSet) -> BTreeMap<Place, BTreeSet<String>> {
+    let mut out: BTreeMap<Place, BTreeSet<String>> = BTreeMap::new();
+    for r in &edit_set.reports {
+        let Some(place) = r.report.place else { continue };
+        let Some(cause) =
+            r.report.message.strip_prefix(requalify::claims::PIN_NONE_NOTE.as_bytes())
+        else {
+            continue;
+        };
+        out.entry(place).or_default().insert(String::from_utf8_lossy(cause).into_owned());
+    }
+    out
+}
+
 /// WP-361: the directive contests of a reduced [`EditSet`] ([`DirectiveContests`]).
 pub fn directive_contests(edit_set: &EditSet) -> DirectiveContests {
     let mut out = DirectiveContests::default();
