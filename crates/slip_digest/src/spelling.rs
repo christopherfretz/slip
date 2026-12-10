@@ -365,6 +365,9 @@ fn carriers(
                 }
                 break;
             }
+            // Kiln gives a body token's copy a name range in the body too
+            // (`written_range`), so this carrier coincides with the first;
+            // it is the carrier when no range is given.
             Origin::Body { exp, tok } => {
                 let def = pp.exp(exp).def;
                 if let Some(w) = pp.body_tokens(sm, def, tok, tok) {
