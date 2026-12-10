@@ -1633,7 +1633,8 @@ mod tests {
         /// Each definition of `defs.h` made one whose file Kiln does not
         /// place.
         Unplaced,
-        /// No body at all: a record that does not cover the unit.
+        /// A record that does not cover the unit (no bodies), which lost
+        /// the expansions of `defs.h`'s definition.
         Record,
     }
 
@@ -1641,7 +1642,11 @@ mod tests {
     /// `FEATURE_AVX`), checked in one parse of `main.cpp`, which includes
     /// it and expands its definition twice, once in the argument of its
     /// own macro reached through a command-line one (`-D WRAP=HERE`). The
-    /// bodies are Kiln's, with `strip` applied first.
+    /// bodies are Kiln's, with `strip` applied first, and every carrier
+    /// tied to an expansion of a stripped definition dropped: with no
+    /// bytes for a body, no answer of its expansions reaches the check.
+    /// Without the rule those expansions would then be expected by no one
+    /// and the head complete, so not seen (neutral over the run).
     fn head_with(strip: Strip) -> Vec<Spelling> {
         let files = [
             (
@@ -1701,24 +1706,29 @@ mod tests {
                 .find(|&d| pp.def(d).source == DefSource::CommandLine)
                 .expect("the -D definition");
             assert_eq!(bodies[wrap.index()], Body::Nowhere, "-D: written in no source file");
-            match strip {
-                Strip::Nothing => {}
-                Strip::File(file) => {
-                    for (i, b) in bodies.iter_mut().enumerate() {
-                        if in_file(b, file) {
-                            *b = no_bytes(p.sm, pp.def(DefIx::from_index(i)), &mut { path_of });
-                            assert_eq!(*b, Body::Unknown(Some(file.to_vec())), "its `#`'s file");
-                        }
-                    }
+            let file = match strip {
+                Strip::Nothing => &b""[..],
+                Strip::File(file) => file,
+                Strip::Unplaced | Strip::Record => b"defs.h",
+            };
+            // The definitions Kiln gives no bytes for: no carrier from
+            // their bodies, and none tied to their expansions, reaches the
+            // check, so nothing answers those expansions.
+            let gone: Vec<DefIx> = (0..bodies.len())
+                .filter(|&i| in_file(&bodies[i], file))
+                .map(DefIx::from_index)
+                .collect();
+            for &d in &gone {
+                bodies[d.index()] = match strip {
+                    Strip::Unplaced => Body::Unknown(None),
+                    _ => no_bytes(p.sm, pp.def(d), &mut { path_of }),
+                };
+            }
+            if let Strip::File(file) = strip {
+                assert!(!gone.is_empty());
+                for &d in &gone {
+                    assert_eq!(bodies[d.index()], Body::Unknown(Some(file.to_vec())), "its `#`");
                 }
-                Strip::Unplaced => {
-                    for b in &mut bodies {
-                        if in_file(b, b"defs.h") {
-                            *b = Body::Unknown(None);
-                        }
-                    }
-                }
-                Strip::Record => {}
             }
             let bodies = match strip {
                 Strip::Record => None,
@@ -1734,7 +1744,13 @@ mod tests {
                 existing_openings: &[],
             };
             let mut check = Check::new(unit, &input, &walk);
-            let carried = carried_names(unit, &input);
+            let mut carried = carried_names(unit, &input);
+            for c in &mut carried {
+                c.carriers.retain(|k| match k.tie {
+                    Tie::Exp(e) => !gone.contains(&pp.exp(e).def),
+                    Tie::NotABody | Tie::Unknown => true,
+                });
+            }
             check.head(&carried, &heads[0], expected[0].as_deref())
         })
         .expect("the snippet parses")
@@ -1745,8 +1761,9 @@ mod tests {
     /// (`body_tokens` is `None`) may hold the head's `hi`, so a head in
     /// its file, or in any file when Kiln places it in none, is
     /// incomplete, never held: its expansions would otherwise drop out of
-    /// the expected set. One in another file, a command-line definition
-    /// and an empty one (the builtins) leave the head as it is.
+    /// the expected set and the head be complete with them unanswered,
+    /// so not seen. One in another file and a command-line definition
+    /// leave the head as it is.
     #[test]
     fn wp385_a_definition_with_no_bytes_makes_its_files_head_incomplete() {
         assert_eq!(head_with(Strip::Nothing), vec![Spelling::Holds], "Kiln's bodies");
