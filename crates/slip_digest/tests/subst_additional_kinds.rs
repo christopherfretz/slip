@@ -1684,7 +1684,7 @@ fn constexpr_body_is_read_and_follows_a_move() {
 #[test]
 fn var_init_and_constexpr_body_roots_are_empty() {
     let rules = RuleTable::empty();
-    let cases = [
+    let kinds = [
         (
             VAR_INIT,
             SubstKind::VarInit,
@@ -1700,7 +1700,7 @@ fn var_init_and_constexpr_body_roots_are_empty() {
             "bindings in the constant-evaluated body of ",
         ),
     ];
-    for (body, kind, word, other, prefix) in cases {
+    for (body, kind, word, other, prefix) in kinds {
         let src = format!("{HEAD}{body}").replace("NS", "n").replace("MEMBER", "X");
         let root_tag = Cause::Unaccounted("substitution/root-tag");
         let slots: [(&[RootSlot], Option<Cause>); 3] = [
