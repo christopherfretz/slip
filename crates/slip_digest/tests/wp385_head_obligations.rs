@@ -418,3 +418,21 @@ fn wp385_attack_body_anchor_qualifier_from_an_argument_two_expansions() {
     let def = "#define CALL(Q, v) Q::f_x(v)\n";
     assert_attack("body anchor", &pairs(def, "Q::f_x", "CALL(::acme, c)", "CALL(::acme, c)"));
 }
+
+/// Review round 1, F1: a whole name written in an outer definition's
+/// replacement list and passed as an argument of an inner one. Its name
+/// range's first token reaches the outer body through the inner argument
+/// hop (`Origin::Arg`'s `from`), which ties it to the outer expansion.
+/// Without that hop the name is untied, the answers are never complete,
+/// and the member is never held (mutant X6).
+#[test]
+fn wp385_written_anchor_forwarded_through_an_inner_argument_holds() {
+    let src = "namespace mason { int f_x(int); int f_x(int v) { return v; } }\n\
+               #define INNER(x) x\n\
+               #define OUTER(v) INNER(::mason::f_x)(v)\n\
+               int a = OUTER(1);\nint b = OUTER(2);\n";
+    assert_eq!(
+        one(src, "INNER(::mason::f_x", &[("f_x", "mason::f_x(int)")]),
+        vec![Spelling::Holds]
+    );
+}
