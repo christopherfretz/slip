@@ -1077,9 +1077,10 @@ fn instantiation_readers() -> &'static InstantiationReaders {
         .unwrap();
         fs::write(
             src.join("user.cpp"),
-            // The macro writes the name's qualifier and its argument the
-            // terminal (`crossing`): no tier-2 site claims it, so it pins Box.
-            "#include \"declarations.h\"\n#define BOX(T) legacy::cl::T\nint main() { return BOX(Box)<int>{legacy::cl::sibling()}.value; }\n",
+            // The macro's qualifier is made by `##` (R1, WP-387: refused
+            // `pasted`, as a head written whole would be a head site), so no
+            // site writes it, and it pins Box.
+            "#include \"declarations.h\"\n#define BOX(T) leg##acy::cl::T\nint main() { return BOX(Box)<int>{legacy::cl::sibling()}.value; }\n",
         )
         .unwrap();
         let db = write_cdb(
@@ -1324,8 +1325,11 @@ fn design_11_explicit_instantiation_readers_map_with_a_healthy_observer() {
     assert_eq!(get_u64(round, "planned"), Some(1));
 }
 
-// Design 11 T6. The macro pins Box in round one (a name it writes across
-// its body and an argument, which no site claims). Until Kiln WP-4738 its
+// Design 11 T6. The macro pins Box in round one: `BOX(T) leg##acy::cl::T`
+// makes its head's root by a paste, so the name is class X, refused
+// `pasted` (WP-387 §4, R1) and pinned by Box. Written `legacy::cl::T`, it
+// is a head site since WP-387 and is respelled, pinning nothing
+// (`wp387_c2_template_anchor_head_verified`). Until Kiln WP-4738 its
 // out-of-line explicit instantiation then failed the round-two map (ledger
 // row 120). It now maps in both rounds and stays where it is written.
 #[test]
@@ -2872,3 +2876,6 @@ mod wp379_rebuilt_pair;
 
 #[path = "migrate_run/wp382_macro_line.rs"]
 mod wp382_macro_line;
+
+#[path = "migrate_run/wp387_head_sites.rs"]
+mod wp387_head_sites;

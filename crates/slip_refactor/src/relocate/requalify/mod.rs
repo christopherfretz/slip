@@ -105,6 +105,21 @@ pub struct SiteProposal {
     /// design 253r §3, WP-253 FR1 ruling 2), sorted, each once:
     /// [`ContestTally`] reads them for `contested_split`.
     pub demanded: Vec<Side>,
+    /// At a head site (design macro-viability §3.1): this landing's member of
+    /// the site's head obligation (§3.4). A run whose accepted set replaces
+    /// the site gives the overlay the obligation.
+    pub head: Option<HeadProposal>,
+}
+
+/// One landing's share of a head obligation (design macro-viability §3.4,
+/// `spec/landed/verify/WP-385.md`): the end of its anchor's carrier in the
+/// site's file, the anchor's spelling and the key of the entity it denotes
+/// in the pre-image.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HeadProposal {
+    pub hi: u32,
+    pub ident: Vec<u8>,
+    pub key: Digest,
 }
 
 /// An owned macro-body site whose P0 is an edit (`Spell` or `Reroot`; design
@@ -446,6 +461,13 @@ fn claim_sites(
             found,
             found_refused,
             demanded: row.demanded.clone(),
+            head: row.head.and_then(|h| {
+                claims::head_member(unit, ast, keys, row).map(|(ident, key)| HeadProposal {
+                    hi: h.carrier_hi,
+                    ident,
+                    key,
+                })
+            }),
         });
     }
     Ok(sites)
@@ -999,6 +1021,7 @@ mod tests {
             found: Vec::new(),
             found_refused: false,
             demanded: Vec::new(),
+            head: None,
         }
     }
 

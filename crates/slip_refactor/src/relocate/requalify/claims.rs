@@ -70,7 +70,7 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
-use slip_kiln::kiln::pp::{NoWritten, SpelledIn};
+use slip_kiln::kiln::pp::{NoWritten, Place, SpelledIn};
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc, Span};
 use slip_kiln::ranges::{self, Tier};
@@ -121,6 +121,11 @@ struct Landing {
     /// for every class D or N landing, whether or not it edits on its own;
     /// [`combine_landings`] applies it to every landing the claim writes.
     guard: Option<Guard>,
+    /// A head site's landing (design macro-viability §3.1, H3): its anchor's
+    /// found declarations, without the holder: their movers pin a
+    /// `family_split` (the landings need different heads). The holder is
+    /// [`Pins::holders`]: pinned only when no anchor moves.
+    family: Option<Pins>,
 }
 
 /// A tier-2 site's body sites (one, or several definitions read from the same
@@ -154,6 +159,10 @@ struct Pins {
     /// The route declarations [`route_pins`] leaves out because they are no unit
     /// (a namespace): the members fact keys no unit for them.
     non_units: Vec<DeclId>,
+    /// Units whose movers pin only when `units` gives none, before step (3):
+    /// a `family_split`'s landings' holders (design macro-viability §3.1, H3,
+    /// `spec/landed/migrate/WP-387.md` §3).
+    holders: Vec<DeclId>,
 }
 
 impl Pins {
@@ -164,6 +173,7 @@ impl Pins {
         self.names.extend(other.names);
         self.paired_movers.extend(other.paired_movers);
         self.non_units.extend(other.non_units);
+        self.holders.extend(other.holders);
     }
 }
 
@@ -291,6 +301,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         return Err(format!("h_violation: broken basis (RQ-1): {}", names.join(", ")));
     }
     let mut ns_cache = NsCache::new(rule);
+    let macro_names: OnceCell<HashSet<Vec<u8>>> = OnceCell::new();
     let sites = Sites::new(unit, ownership);
     let main = unit.main_file().ok_or("unit has no main file")?;
 
@@ -358,7 +369,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 if let Some(key) = row.body {
                     let b = bodies_at.entry(site).or_default();
                     b.keys.insert(key);
-                    match components(ast, row.id) {
+                    // H4: a head site's fates are its head tokens' alone.
+                    match components(ast, row.head.map_or(row.id, |h| h.head)) {
                         Some(cs) => {
                             b.received.extend(cs.iter().map(|&c| ast.written_refs.get(c).range.lo));
                         }
@@ -424,8 +436,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             }
             let r = ast.written_refs.get(row.id);
             if row.landing.is_some() {
-                let name =
-                    if row.body.is_some() { "m4.rq.t2.landings" } else { "m4.rq.t1.landings" };
+                let name = match (row.head, row.body) {
+                    (Some(_), _) => "m4.rq.head.landings",
+                    (None, Some(_)) => "m4.rq.t2.landings",
+                    (None, None) => "m4.rq.t1.landings",
+                };
                 *t1_counters.entry(name.to_owned()).or_default() += 1;
             }
             match row.class {
@@ -496,6 +511,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 rooted: None,
                                 pins,
                                 guard,
+                                family: None,
                             });
                             continue;
                         }
@@ -508,6 +524,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         Decision::Nothing => continue,
                         Decision::Keep => Stance::Keep,
                         Decision::Edit(rung) => {
+                            // H2: a head site's edit is always rooted (a
+                            // reroot's written head led by `::`).
+                            let rung = head_rung(row, rung);
                             let (view_side, view) = match row.proposal {
                                 Proposal::Spell { side, view } => (side, view),
                                 // A reroot reads no view.
@@ -553,6 +572,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 site,
                                 tier,
                                 qualifiers,
+                                head: row.head.is_some(),
                             };
                             match spell::spell(&ask, keys, rung, view_side, view) {
                                 Ok(spell::Spelled::Replace(s)) => Stance::Replace {
@@ -630,11 +650,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     // Rule 3's rooted spelling, asked only when the site has
                     // more than one landing (tier 1), or some landing edits
                     // (tier 2, always rung 3).
+                    let mut cause = None;
                     let rooted = if asks_rooted(row, site)
                         && !matches!(stance, Stance::Refuse { .. })
                     {
                         let target = match row.proposal {
                             Proposal::Spell { side, view } => Some((side, view)),
+                            Proposal::Reroot if row.head.is_some() => Some((Side::S, ast.tu)),
                             _ => found_views.get(&row.id).copied(),
                         };
                         Some(target.ok_or(Reason::SpellRejected).and_then(|(side, view)| {
@@ -651,8 +673,27 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 site,
                                 tier,
                                 qualifiers: qualifier_sets(&classifier, ast, row.id),
+                                head: row.head.is_some(),
                             };
-                            match spell::spell(&ask, keys, spell::Rung::Full, side, view) {
+                            let rung = head_rung(row, spell::Rung::Full);
+                            match spell::spell(&ask, keys, rung, side, view) {
+                                // H5, before the pieces join into one.
+                                Ok(spell::Spelled::Replace(s))
+                                    if body.is_some_and(|key| {
+                                        let inserted = match row.head {
+                                            Some(_) => &s.pieces[..],
+                                            // The anchor's piece, last, is
+                                            // written there already.
+                                            None => {
+                                                s.pieces.split_last().map_or(&[][..], |(_, q)| q)
+                                            }
+                                        };
+                                        captured(unit, key, inserted, &macro_names)
+                                    }) =>
+                                {
+                                    cause = Some("captured");
+                                    Err(Reason::MacroBody)
+                                }
                                 Ok(spell::Spelled::Replace(s)) => Ok(one_obligation(s.pieces)),
                                 Ok(spell::Spelled::KeepCertified(_)) => Err(Reason::SpellRejected),
                                 Err(reason) => Err(reason),
@@ -668,6 +709,26 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     // rooted as written (195-Ka §4, `mb1`): a refusal leaves the
                     // body's bytes as they are.
                     let written_rooted = body.is_some() && classifier.rooted(row.id, &mut ns_cache);
+                    // H5 (design macro-viability §3.1; also every tier-2 site,
+                    // a finding on WP-373): no identifier the rooted spelling
+                    // writes into a replacement list is a parameter of the
+                    // definition or a macro's name (`captured`). A head
+                    // site's anchor needs a key for its head obligation
+                    // (§3.4): without one, `record_gap`.
+                    let rooted = match (rooted, body) {
+                        (Some(Ok(_)), Some(_))
+                            if row.head.is_some()
+                                && head_member(unit, ast, keys, row).is_none() =>
+                        {
+                            cause = Some("record_gap");
+                            Some(Err(Reason::MacroBody))
+                        }
+                        (r, _) => r,
+                    };
+                    let guard = match cause {
+                        Some(cause) => Some(Guard { reason: Reason::MacroBody, cause }),
+                        None => guard,
+                    };
                     let (stance, rooted) = match rooted {
                         Some(Err(reason)) if body.is_some() => (
                             Stance::Refuse {
@@ -692,6 +753,17 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         other => other,
                     };
                     let pins = holder_and_found(&classifier, ast, keys, row.id, written_rooted);
+                    let family = row.head.map(|_| {
+                        let mut family = holder_and_found(&classifier, ast, keys, row.id, true);
+                        family.holders = ast
+                            .written_refs
+                            .get(row.id)
+                            .enclosing
+                            .map(|h| namespace_scope_unit(ast, keys, h))
+                            .into_iter()
+                            .collect();
+                        family
+                    });
                     landings_at.entry(site).or_default().push(Landing {
                         anchor: row.id,
                         at,
@@ -699,6 +771,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         rooted,
                         pins,
                         guard,
+                        family,
                     });
                 }
                 RowClass::X => {
@@ -724,7 +797,16 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     }
                     let rooted = classifier.rooted(row.id, &mut ns_cache);
                     let pins = holder_and_found(&classifier, ast, keys, row.id, rooted);
-                    claims.push(Claim::one(row.id, at, Stance::Refuse { reason, pins }, true));
+                    // Design macro-viability §3.1, R1: why a name with a head
+                    // is no head site, a named cause; a head made by a paste
+                    // or an argument also pasted is `pasted`.
+                    let head = head_cause(unit, ast, row.id);
+                    let reason = if head == Some("pasted") { Reason::Pasted } else { reason };
+                    let mut claim = Claim::one(row.id, at, Stance::Refuse { reason, pins }, true);
+                    if let Some(cause) = head {
+                        note_cause("head", cause, &mut t1_counters, &mut claim.notes);
+                    }
+                    claims.push(claim);
                 }
                 RowClass::T => {
                     let edit = propose::proposes_edit(row.proposal);
@@ -745,6 +827,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             rooted: None,
                             pins,
                             guard: None,
+                            family: None,
                         });
                         continue;
                     }
@@ -775,15 +858,22 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             rooted: None,
                             pins: holder_and_found(&classifier, ast, keys, row.id, false),
                             guard: None,
+                            family: None,
                         });
                     }
                 }
             }
         }
         for (site, landings) in &landings_at {
-            let body = bodies_at.contains_key(site);
+            let stage = if landings.iter().any(|l| l.family.is_some()) {
+                Stage::Head
+            } else if bodies_at.contains_key(site) {
+                Stage::T2
+            } else {
+                Stage::T1
+            };
             if let Some(c) =
-                combine_landings(landings, site_reads.get(site), body, &mut t1_counters)?
+                combine_landings(landings, site_reads.get(site), stage, &mut t1_counters)?
             {
                 claims.push(c);
             }
@@ -891,11 +981,15 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     {
         for (&site, c) in &by_site {
             let Stance::Refuse { pins, .. } = &c.stance else { continue };
-            if pins.units.is_empty() && pins.names.is_empty() {
+            if pins.units.is_empty() && pins.names.is_empty() && pins.holders.is_empty() {
                 continue;
             }
-            let independent =
-                Pins { units: pins.units.clone(), names: pins.names.clone(), ..Pins::default() };
+            let independent = Pins {
+                units: pins.units.clone(),
+                names: pins.names.clone(),
+                holders: pins.holders.clone(),
+                ..Pins::default()
+            };
             if !resolve_pins(
                 unit,
                 &mut world,
@@ -1606,7 +1700,9 @@ fn holder_and_found(
 }
 
 /// The pin set of a refusal (§11.9, RQ-11): the movers among the units of (1);
-/// if none, the movers declaring the anchor's name (3); if none, empty
+/// if none, the movers among [`Pins::holders`] (a `family_split` whose anchors
+/// all stay: staying the moving holders lands every landing on a keep); if
+/// none, the movers declaring the anchor's name (3); if none, empty
 /// (`pin none`). A mover is a unit inside the root (π not `Out`) the basis does
 /// not keep in place; `(2)` is the judge's (K3).
 fn resolve_pins<L: BasisPartLoader>(
@@ -1624,6 +1720,16 @@ fn resolve_pins<L: BasisPartLoader>(
         first.keys.extend(pins.paired_movers.iter().cloned());
         first.keys.sort_by_key(|(key, _)| *key);
         first.keys.dedup_by_key(|(key, _)| *key);
+    }
+    if first.keys.is_empty() && !pins.holders.is_empty() {
+        let held = movers(unit, world, keys, basis, file_cache, pins.holders.iter().copied())?;
+        if !held.keys.is_empty() {
+            return Ok(Movers {
+                keys: held.keys,
+                set_aside: first.set_aside || held.set_aside,
+                stayed: first.stayed || held.stayed,
+            });
+        }
     }
     if !first.keys.is_empty() || pins.names.is_empty() {
         return Ok(first);
@@ -2093,6 +2199,136 @@ fn body_fates(unit: &Unit<'_>, body: &BodySite) -> SiteFates {
     out
 }
 
+/// Why a class X name with a namespace head is no head site (design
+/// macro-viability §3.1, H1; §3.5): `pasted` when a head component is made
+/// by a paste, or is an argument token a paste also reads (R1, proof p6b;
+/// Kiln's `spelled_in` and fates); else where Kiln writes the head:
+/// `mixed_head` when not in one place, `arg_head` / `file_head` when in one
+/// argument or as file text (not head sites in this package). `None` for a
+/// name with no head, or a head written in one replacement list (the name
+/// is X for another reason).
+fn head_cause(unit: &Unit<'_>, ast: &Ast, anchor: WrittenRefId) -> Option<&'static str> {
+    let wr = &ast.written_refs;
+    let QualLink::Entry(head) = wr.get(anchor).qualifier.link() else { return None };
+    let pp = unit.pp_record()?;
+    let sm = unit.sm();
+    for c in components(ast, head)? {
+        let l = wr.get(c).range.lo;
+        if !l.is_macro() {
+            continue;
+        }
+        let pasted = match pp.spelled_in(sm, l) {
+            SpelledIn::Made(..) => true,
+            SpelledIn::Arg(at) => Account::of(Some(pp), sm, at).block() == Some(Block::Pasted),
+            _ => false,
+        };
+        if pasted {
+            return Some("pasted");
+        }
+    }
+    let span = Span::new(wr.qualified_lo(head), wr.get(head).range.hi);
+    match pp.written_range(sm, span).map(|w| w.place) {
+        Ok(Place::Body { .. }) => None,
+        Ok(Place::Arg { .. }) => Some("arg_head"),
+        Ok(Place::File) => Some("file_head"),
+        Err(_) => Some("mixed_head"),
+    }
+}
+
+/// One landing's vote for [`landings::combine`]: its claim's stance (a
+/// spelled keep is a keep), its rooted spelling and whether a guard holds it.
+fn vote(l: &Landing) -> landings::Vote<Vec<Piece>> {
+    landings::Vote {
+        want: match &l.want {
+            Want::Never => Want::Never,
+            Want::Claim(Stance::Keep | Stance::KeepSpelling(_)) => {
+                Want::Claim(landings::Stance::Keep)
+            }
+            Want::Claim(Stance::Refuse { .. }) => Want::Claim(landings::Stance::Refuse),
+            Want::Claim(Stance::Replace { pieces, .. }) => {
+                Want::Claim(landings::Stance::Replace(pieces.clone()))
+            }
+        },
+        rooted: l.rooted.clone(),
+        guarded: l.guard.is_some(),
+    }
+}
+
+/// H2: the rung a head site's spelling takes: a reroot's written head led
+/// by `::` (`Rung::Reroot` in head mode), else the full path; a whole name's
+/// is `rung`.
+fn head_rung(row: &Row, rung: spell::Rung) -> spell::Rung {
+    match (row.head, row.proposal) {
+        (None, _) => rung,
+        (Some(_), Proposal::Reroot) => spell::Rung::Reroot,
+        (Some(_), _) => spell::Rung::Full,
+    }
+}
+
+/// Which kind of site [`combine_landings`] combines: its counters'
+/// `m4.rq.<stage>.*` prefix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    /// Argument text (tier 1).
+    T1,
+    /// Replacement-list text, the whole name (tier 2).
+    T2,
+    /// A head site (design macro-viability §3.1): replacement-list text, the
+    /// head alone.
+    Head,
+}
+
+impl Stage {
+    fn name(self) -> &'static str {
+        match self {
+            Stage::T1 => "t1",
+            Stage::T2 => "t2",
+            Stage::Head => "head",
+        }
+    }
+}
+
+/// H5 (design macro-viability §3.1): whether an identifier `pieces` insert
+/// into the replacement list of `key`'s definition would not stay inert
+/// there: the name of one of its parameters (it would be substituted), or
+/// of a macro the unit's record defines anywhere (it could be expanded; a
+/// superset of the macros defined at a landing). Both are Kiln's records.
+fn captured(
+    unit: &Unit<'_>,
+    key: BodyKey,
+    pieces: &[Piece],
+    macro_names: &OnceCell<HashSet<Vec<u8>>>,
+) -> bool {
+    let Some(pp) = unit.pp_record() else { return true };
+    let syms = unit.ast().symbols();
+    let names = macro_names.get_or_init(|| {
+        pp.defs().iter().map(|d| syms.as_str(d.def.name()).as_bytes().to_vec()).collect()
+    });
+    let params = pp.def(key.def).def.params();
+    pieces.iter().any(|p| match p {
+        Piece::Identifier { text, .. } => {
+            names.contains(text) || params.iter().any(|&s| syms.as_str(s).as_bytes() == &text[..])
+        }
+        _ => false,
+    })
+}
+
+/// A head site's member (design macro-viability §3.4): the anchor's
+/// spelling, Kiln's row's identifier, and the key of the anchor's entity
+/// in the pre-image key space. `None` when either is missing.
+pub(super) fn head_member(
+    unit: &Unit<'_>,
+    ast: &Ast,
+    keys: &mut Keys<'_>,
+    row: &Row,
+) -> Option<(Vec<u8>, Digest)> {
+    let r = ast.written_refs.get(row.id);
+    let named = r.found.or(r.entity)?;
+    let text = ast.symbols().as_str(ast.decls.get(named).name().as_ident()?).as_bytes().to_vec();
+    let key = keys.key_id(slip_kiln::written::origin(unit, r.entity?)).ok()?;
+    Some((text, key))
+}
+
 /// The landings of one tier-1 or tier-2 site in one observer as one claim
 /// (§11.8 rules 1 to 4, [`landings::combine`]; tier 2, `body`, always at rung
 /// 3): `votes` the landings, notes their union,
@@ -2113,27 +2349,12 @@ fn body_fates(unit: &Unit<'_>, body: &BodySite) -> SiteFates {
 fn combine_landings(
     landings: &[Landing],
     site: Option<&SiteFates>,
-    body: bool,
+    stage: Stage,
     counters: &mut BTreeMap<String, u64>,
 ) -> Result<Option<Claim>, String> {
-    let stage = if body { "t2" } else { "t1" };
-    let votes: Vec<landings::Vote<Vec<Piece>>> = landings
-        .iter()
-        .map(|l| landings::Vote {
-            want: match &l.want {
-                Want::Never => Want::Never,
-                Want::Claim(Stance::Keep | Stance::KeepSpelling(_)) => {
-                    Want::Claim(landings::Stance::Keep)
-                }
-                Want::Claim(Stance::Refuse { .. }) => Want::Claim(landings::Stance::Refuse),
-                Want::Claim(Stance::Replace { pieces, .. }) => {
-                    Want::Claim(landings::Stance::Replace(pieces.clone()))
-                }
-            },
-            rooted: l.rooted.clone(),
-            guarded: l.guard.is_some(),
-        })
-        .collect();
+    let body = stage != Stage::T1;
+    let stage = stage.name();
+    let votes: Vec<landings::Vote<Vec<Piece>>> = landings.iter().map(vote).collect();
     let site_guard = site.and_then(|s| s.guard);
     let shape = landings::Shape { body, site_guarded: site_guard.is_some() };
     let combined = landings::combine(&votes, shape);
@@ -2211,9 +2432,22 @@ fn combine_landings(
             Stance::Replace { pieces, rung, unkeyed, pins: all }
         }
         Combined::Replace { pieces, rooted: true } => {
-            *counters.entry(format!("m4.rq.{stage}.rung3")).or_default() += 1;
+            let written = if stage == "head" { "written" } else { "rung3" };
+            *counters.entry(format!("m4.rq.{stage}.{written}")).or_default() += 1;
             let unkeyed = matches!(pieces.last(), Some(Piece::Identifier { key: None, .. }));
             Stance::Replace { pieces, rung: 3, unkeyed, pins: all }
+        }
+        // H3 (design macro-viability §3.1): the landings of a head site need
+        // different heads (or one is never edited): `family_split`, refused
+        // `macro_body` and pinned by the movers among the landings' anchor
+        // entities, so that the family lands on one side (proof p6a).
+        Combined::Disagree if stage == "head" => {
+            note_cause(stage, "family_split", counters, &mut notes);
+            let mut family = Pins::default();
+            for l in landings {
+                family.union(l.family.clone().unwrap_or_else(|| l.pins.clone()));
+            }
+            Stance::Refuse { reason: Reason::MacroBody, pins: family }
         }
         // WP-375: readings at tier 0 and at tier 1 that need different text
         // refuse the site as landings do, noted with the macro whose argument
@@ -2468,17 +2702,20 @@ mod tests {
             names: vec![a],
             paired_movers: vec![key("a")],
             non_units: vec![DeclId::new(3)],
+            holders: vec![DeclId::new(5)],
         };
         pins.union(Pins {
             units: vec![DeclId::new(2)],
             names: vec![b],
             paired_movers: vec![key("b")],
             non_units: vec![DeclId::new(4)],
+            holders: vec![DeclId::new(6)],
         });
         assert_eq!(pins.units, [DeclId::new(1), DeclId::new(2)]);
         assert_eq!(pins.names, [a, b]);
         assert_eq!(pins.paired_movers, [key("a"), key("b")]);
         assert_eq!(pins.non_units, [DeclId::new(3), DeclId::new(4)]);
+        assert_eq!(pins.holders, [DeclId::new(5), DeclId::new(6)]);
     }
 
     fn pin_key(s: &str) -> (Digest, String) {
@@ -2494,6 +2731,7 @@ mod tests {
                 names: vec![name],
                 paired_movers: vec![pin_key(mover)],
                 non_units: vec![DeclId::new(non_unit)],
+                holders: vec![DeclId::new(non_unit + 2)],
             },
         }
     }
@@ -2519,6 +2757,7 @@ mod tests {
         assert_eq!(pins.names, [a, b]);
         assert_eq!(pins.paired_movers, [pin_key("a"), pin_key("b")]);
         assert_eq!(pins.non_units, [DeclId::new(3), DeclId::new(4)]);
+        assert_eq!(pins.holders, [DeclId::new(5), DeclId::new(6)]);
     }
 
     /// Two refusals of one site merge to the union of their pins, every field:
@@ -2551,13 +2790,14 @@ mod tests {
                 rooted: None,
                 pins: Pins::default(),
                 guard: None,
+                family: None,
             };
             let landings = [
                 landing(0b10, refuse_every_field(1, a, "a", 3)),
                 landing(0b10, refuse_every_field(2, b, "b", 4)),
             ];
             let mut counters = BTreeMap::new();
-            let c = combine_landings(&landings, None, false, &mut counters)
+            let c = combine_landings(&landings, None, Stage::T1, &mut counters)
                 .expect("combines")
                 .expect("a claim");
             let Stance::Refuse { pins, .. } = c.stance else { panic!("a refusal") };
@@ -2580,6 +2820,7 @@ mod tests {
                 rooted: Some(Vec::new()),
                 pins: Pins::default(),
                 guard: None,
+                family: None,
             };
             let edit = || Stance::Replace {
                 pieces: Vec::new(),
@@ -2601,7 +2842,7 @@ mod tests {
             ];
             for (landings, want) in cases {
                 let mut counters = BTreeMap::new();
-                let c = combine_landings(&landings, Some(&site), true, &mut counters)
+                let c = combine_landings(&landings, Some(&site), Stage::T2, &mut counters)
                     .expect("combines")
                     .expect("a claim");
                 let Stance::Refuse { reason, .. } = c.stance else { panic!("a refusal") };

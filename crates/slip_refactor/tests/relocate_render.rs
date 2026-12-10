@@ -16917,14 +16917,18 @@ fn known_limit_rq_t0_included_twice_replace_beside_keep_refuses() {
 }
 
 /// `mb2`'s `MK(T) legacy::T`: a name whose qualifier is written in the body and
-/// whose terminal is written in the argument has no one place; it stays class X
-/// and is refused by its first component (`macro_body`, §11.4), never edited.
+/// whose anchor is written in the argument has no one place. Before WP-387 it
+/// stayed class X and was refused `macro_body`; it is now a head site
+/// (`spec/landed/migrate/WP-387.md` §1): the qualifier alone is respelled
+/// rooted, and no tier-1 site is claimed.
 #[test]
-fn rq_t1_mixed_body_and_arg_name_stays_crossing() {
+fn rq_t1_mixed_body_and_arg_name_is_a_head_site() {
     let src = "#define MK(T) legacy::T\nnamespace legacy { struct Y { int v = 0; }; }\nint main() { MK(Y) y; return y.v; }\n";
     let done = converge("rq_t1_mixed", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_t1_refused("rq_t1_mixed", &done, "macro_body");
+    assert_t1_verified("rq_t1_mixed", &done, &["m.cpp"]);
+    assert_t2_line(&done, "m.cpp", "#define MK(T) ::acme::T");
     assert_eq!(t1_count(&done, "m4.rq.t1.sites"), 0);
+    assert_eq!(t1_count(&done, "m4.rq.head.written"), 1);
 }
 
 /// A `--to` component that is an object-like macro (`#define acme acme_impl`):
@@ -17323,16 +17327,18 @@ fn rq_t2_conditional_definitions_per_tu() {
 }
 
 /// A body token that is a parameter is no name of the body: `legacy::T` with
-/// `T` an argument is written in two places (Kiln's `Mixed`), `crossing`, and
-/// no tier-2 site. (When the name is the whole expansion, `MK(Y) y;`, Kiln
-/// writes it as the invocation's bytes, and the first component refuses it,
-/// `macro_body`: `rq_t1_mixed_body_and_arg_name_stays_crossing`.)
+/// `T` an argument is written in two places (Kiln's `Mixed`), and no tier-2
+/// site. Before WP-387 it was refused `crossing`; its head `legacy` is now a
+/// head site, respelled rooted, the anchor untouched
+/// (`rq_t1_mixed_body_and_arg_name_is_a_head_site` for the whole expansion).
 #[test]
-fn rq_t2_body_token_is_parameter_crossing() {
+fn rq_t2_body_token_is_parameter_head_site() {
     let src = "#define MK(T) legacy::T{}\nnamespace legacy { struct Y { int v = 0; }; }\nint main() { auto y = MK(Y); return y.v; }\n";
     let done = converge("rq_t2_param", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_t1_refused("rq_t2_param", &done, "crossing");
+    assert_t1_verified("rq_t2_param", &done, &["m.cpp"]);
+    assert_t2_line(&done, "m.cpp", "#define MK(T) ::acme::T{}");
     assert_eq!(t1_count(&done, "m4.rq.t2.sites"), 0);
+    assert_eq!(t1_count(&done, "m4.rq.head.written"), 1);
 }
 
 // WP-373 review round 1. F1, F2: a rooted spelling that Kiln's lexer would join
@@ -17426,3 +17432,8 @@ fn rq_t2_line_splice_in_body_name_refuses() {
     assert_t2_refused_as_written("rq_t2_splice", &done, "macro_body");
     assert_eq!(t1_count(&done, "m4.rq.t2.sites"), 0);
 }
+
+/// WP-387 (design macro-viability §3.1, §3.2): head sites and X-macro `.def`
+/// uses, every proof line of p1, p2, p6a and p6b.
+#[path = "wp387_heads/cases.rs"]
+mod wp387_heads;
