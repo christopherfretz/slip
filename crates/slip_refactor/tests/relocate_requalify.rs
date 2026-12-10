@@ -6631,6 +6631,40 @@ fn rq_t1_claim_site_guard_beside_own_refusal() {
     assert!(c.notes.iter().any(|n| n == "cause va_opt"), "{c:?}");
 }
 
+/// The same site counted (review round 2): the site's cause and the landing's
+/// are each counted once.
+#[test]
+fn rq_t1_claim_site_guard_beside_own_refusal_counted() {
+    let src = "namespace legacy { inline int v = 1; inline int v_t = 3; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\n#define P(e) (e + e##_t)\n#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\n#define BOTH(x) inline int f1() { return P(x); } namespace other { inline int f2() { return V(x); } }\nBOTH(legacy::v)\nint main() { return f1() * 10 + other::f2() == 42 ? 0 : 1; }\n";
+    let s = one("rq-t1-site-and-own-counted", &[("m.cpp", src)], None, "");
+    let c = s.claim("m.cpp", "legacy::v");
+    assert_eq!(c.pins, ["legacy::inner::v", "legacy::v"], "{c:?}");
+    let counters = s.claim_counters();
+    assert_eq!(counters.get("m4.rq.t1.paste_edge"), Some(&1), "{counters:?}");
+    assert_eq!(counters.get("m4.rq.t1.va_opt"), Some(&1), "{counters:?}");
+}
+
+/// A keep raised by rule 3 written through a guarded landing (`By::Through`,
+/// review round 2): the keeping landing's chain passes `__VA_OPT__` (its own
+/// guard, cause `va_opt`) and its argument's last token is a `##` operand
+/// (`n##_tag`, the site's fates: cause `paste_edge`). The refusal names both
+/// causes and counts the site's.
+#[test]
+fn rq_t1_claim_site_guard_beside_raised_through() {
+    let s = rq_t1_raised(
+        "rq-t1-raised-through-site",
+        "#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\n",
+        "inline int stays(int dep_anchor_tag) { return V(n()) + n##_tag; }",
+        "stay legacy::dep_anchor\nstay legacy::dep_anchor_tag\nstay legacy::stays\n",
+    );
+    let c = s.claim("names.def", "dep_anchor");
+    assert_eq!(c.stance, Stance::Refuse, "{c:?}");
+    assert!(c.notes.iter().any(|n| n == "cause va_opt"), "{c:?}");
+    assert!(c.notes.iter().any(|n| n == "cause paste_edge"), "{c:?}");
+    let counters = s.claim_counters();
+    assert_eq!(counters.get("m4.rq.t1.paste_edge"), Some(&1), "{counters:?}");
+}
+
 /// `names.def`'s `NAME(f)` read twice in one observer: as argument text (tier
 /// 1; `NAME` stringizes it) in `legacy::a`, and, once `NAME` is a function, as
 /// file text (tier 0) in `legacy::b`. Both keep. The two claims are one site

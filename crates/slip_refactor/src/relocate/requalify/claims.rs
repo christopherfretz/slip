@@ -1916,8 +1916,9 @@ fn one_obligation(pieces: Vec<Piece>) -> Vec<Piece> {
 /// cause notes and counters, pinned by the union over every landing. The
 /// site's fates (`site`, WP-374) are a guard on the claim itself: a `replace`
 /// that no landing's own guard refuses is refused by the site's guard,
-/// counted once, pinned by the union; beside a landing's own refusal it adds
-/// its cause and the union to that refusal. The site's `stringized <macro>`
+/// counted once, pinned by the union; beside a landing's own refusal, or a
+/// write through a guarded landing, it adds its cause (and to an own refusal
+/// the union) to that refusal. The site's `stringized <macro>`
 /// notes are the claim's.
 fn combine_landings(
     landings: &[Landing],
@@ -1961,8 +1962,7 @@ fn combine_landings(
         all.units.extend(l.pins.units.iter().copied());
         all.names.extend(l.pins.names.iter().copied());
         if let Some(g) = fired(l) {
-            *counters.entry(format!("m4.rq.t1.{}", g.cause)).or_default() += 1;
-            notes.insert(format!("cause {}", g.cause).into_bytes());
+            note_cause(g.cause, counters, &mut notes);
         }
     }
     let claimed = |l: &Landing| match &l.want {
@@ -1976,6 +1976,11 @@ fn combine_landings(
         // over every landing (the edits' subjects cure it, by keeping).
         Combined::Refused { by: landings::By::Through } => {
             let Some(g) = landings.iter().find_map(fired) else { return Ok(None) };
+            // The site's fates refuse the edit too (§1.2 (C), (P)): their
+            // cause is one more cause of the refusal, counted and noted.
+            if let Some(s) = site_guard {
+                note_cause(s.cause, counters, &mut notes);
+            }
             Stance::Refuse { reason: g.reason, pins: all }
         }
         // The edit would write a copy of the site that is not a proved name
@@ -1983,8 +1988,7 @@ fn combine_landings(
         // `uses_disagree` by the union over every landing.
         Combined::Refused { by: landings::By::Site } => {
             let Some(g) = site_guard else { return Ok(None) };
-            *counters.entry(format!("m4.rq.t1.{}", g.cause)).or_default() += 1;
-            notes.insert(format!("cause {}", g.cause).into_bytes());
+            note_cause(g.cause, counters, &mut notes);
             Stance::Refuse { reason: g.reason, pins: all }
         }
         Combined::Refused { by: landings::By::Own } => {
@@ -2001,8 +2005,7 @@ fn combine_landings(
             // refusal is pinned by the union over every landing, as
             // `By::Site`'s is (a landing's cure leaves the site's guard).
             if let Some(g) = site_guard {
-                *counters.entry(format!("m4.rq.t1.{}", g.cause)).or_default() += 1;
-                notes.insert(format!("cause {}", g.cause).into_bytes());
+                note_cause(g.cause, counters, &mut notes);
                 pins.union(all);
             }
             Stance::Refuse { reason, pins }
@@ -2039,6 +2042,13 @@ fn combine_landings(
     }
     *counters.entry("m4.rq.t1.sites".to_owned()).or_default() += 1;
     Ok(Some(Claim { anchor, at, stance, x_arm: false, votes: n, notes }))
+}
+
+/// A tier-1 refusal's cause: counted (`m4.rq.t1.<cause>`) and noted
+/// (`cause <cause>`).
+fn note_cause(cause: &str, counters: &mut BTreeMap<String, u64>, notes: &mut BTreeSet<Vec<u8>>) {
+    *counters.entry(format!("m4.rq.t1.{cause}")).or_default() += 1;
+    notes.insert(format!("cause {cause}").into_bytes());
 }
 
 /// The keep of a site whose landings keep. A certified retained spelling
