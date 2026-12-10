@@ -7839,28 +7839,22 @@ fn render_fr12_keyless_unheld_fails_closed() {
     let t = Tree::new(
         &t_parent,
         "fr12_unheld_pre",
-        &[
-            ("x2.h", x2.replace("x.h", "x2.h").as_bytes()),
-            ("y2.h", y2.replace("x.h", "x2.h").as_bytes()),
-            ("m2.cpp", m2.replace("y.h", "y2.h").as_bytes()),
-        ],
+        &[("x.h", x2.as_bytes()), ("y.h", y2.as_bytes()), ("m.cpp", m2.as_bytes())],
     )
     .expect("create tree");
-    for (srcs, exe) in [(&["m2.cpp"][..], "b.out")] {
-        let dir = t.root();
-        let o = cc
-            .link()
-            .args(["-std=c++20", "-Wno-everything"])
-            .arg(format!("-I{}", dir.display()))
-            .args(srcs.iter().map(|m| dir.join(m)))
-            .arg("-o")
-            .arg(dir.join(exe))
-            .output()
-            .expect("run clang++");
-        assert!(o.status.success(), "{exe}: {}", String::from_utf8_lossy(&o.stderr));
-        let st = proc::built(&dir.join(exe)).status().expect("run");
-        assert!(st.success(), "{exe} exits {st}");
-    }
+    let dir = t.root();
+    let o = cc
+        .link()
+        .args(["-std=c++20", "-Wno-everything"])
+        .arg(format!("-I{}", dir.display()))
+        .arg(dir.join("m.cpp"))
+        .arg("-o")
+        .arg(dir.join("b.out"))
+        .output()
+        .expect("run clang++");
+    assert!(o.status.success(), "b.out: {}", String::from_utf8_lossy(&o.stderr));
+    let st = proc::built(&dir.join("b.out")).status().expect("run");
+    assert!(st.success(), "b.out exits {st}");
 }
 
 // ===================================================================================
