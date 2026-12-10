@@ -151,3 +151,46 @@ fn zz_r2_alias_both() {
         assert!(matches!(nf, Spelling::Fails { .. }), "{nf:?}");
     }
 }
+
+// A lookup that fails when two declarations match (`one_of`) must not
+// refuse one written declaration: in a function template's body Kiln
+// instantiates the declaration (pattern + instantiation, one location).
+const UNUSED: (&str, &str) = ("dep.h", "namespace other { int g(char); }\n");
+const TPL_HEAD: &str = "namespace acme { int f(int); }\n";
+
+fn tpl(body: &str, inst: bool, marker: &str) -> Spelling {
+    let main = format!(
+        "{TPL_HEAD}template <class T> int g(T t) {{ {body} }}\n{}",
+        if inst { "int v = g(1);\n" } else { "" }
+    );
+    answer_with(&main, marker, UNUSED)
+}
+
+#[test]
+fn zz_r2_tpl_using_decl_instantiated_holds() {
+    let b = "using acme::f; return f(t);";
+    let (a, i) = (tpl(b, false, "{ using "), tpl(b, true, "{ using "));
+    eprintln!("using-decl: pattern only {a:?}; instantiated {i:?}");
+    assert_eq!(a, Spelling::Holds);
+    assert_eq!(i, Spelling::Holds, "instantiated");
+}
+
+#[test]
+fn zz_r2_tpl_using_directive_instantiated_holds() {
+    let b = "using namespace acme; return f(t);";
+    let m = "{ using namespace ";
+    let (a, i) = (tpl(b, false, m), tpl(b, true, m));
+    eprintln!("using-directive: pattern only {a:?}; instantiated {i:?}");
+    assert_eq!(a, Spelling::Holds);
+    assert_eq!(i, Spelling::Holds, "instantiated");
+}
+
+#[test]
+fn zz_r2_tpl_alias_instantiated_holds() {
+    let b = "namespace n = acme; return n::f(t);";
+    let m = "{ namespace n = ";
+    let (a, i) = (tpl(b, false, m), tpl(b, true, m));
+    eprintln!("alias: pattern only {a:?}; instantiated {i:?}");
+    assert_eq!(a, Spelling::Holds);
+    assert_eq!(i, Spelling::Holds, "instantiated");
+}
