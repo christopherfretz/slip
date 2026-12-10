@@ -344,11 +344,11 @@ pub(crate) fn explicit_instantiation_holder(ast: &Ast, d: DeclId) -> bool {
     misc.expl_inst_directive()
         || misc.expl_inst_dump_kind().is_some()
         || ast.spec_info(d).is_some_and(|(_, i)| {
-            // `ExplicitInstantiationDeclaration` decides no holder in any
-            // known shape (each `extern template` directive is a holder
-            // by its flag or dump kind); kept because it only widens the
-            // holders, the side that fails closed
-            // (`spec/landed/digest/WP-383.md`).
+            // `ExplicitInstantiationDeclaration` decides a lone
+            // `extern template` of a class: Kiln makes that directive's
+            // written declaration the specialisation itself, with no
+            // directive flag and no dump kind (Kiln `spec/ast.md` §4.1),
+            // and holds the directive's written rows on it (§18.3).
             matches!(
                 i.kind,
                 SpecKind::ExplicitInstantiationDeclaration
@@ -382,8 +382,12 @@ pub(crate) fn unread_holder(ast: &Ast, h: DeclId) -> Option<Unread> {
         .ctx()
         .and_then(of)
         // Kiln's record of a nested prototype parameter's owner (§18.3.2).
-        // Each one known also reaches the directive through its context,
-        // which Kiln does not promise; kept, as it only widens the holders.
+        // Such a parameter's context is the directive's namespace, so this
+        // branch is what reaches the directive. Its rows are also written
+        // by T1 (`prototype_name_trigger`: a parameter whose context is a
+        // namespace or the translation unit; directives are written only
+        // at namespace scope), so removing the branch alone changes no
+        // row; with T1 off, this branch is what writes them.
         .or_else(|| ast.written_refs.prototype_param_owner(h).and_then(of))
 }
 
