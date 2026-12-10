@@ -27,22 +27,22 @@
 use super::*;
 
 /// Google Test's assertion macros as LLVM 19.1.7 vendors them (verbatim).
-const GTEST_LLVM19: &str = include_str!("gtest_llvm19.h");
+pub(super) const GTEST_LLVM19: &str = include_str!("gtest_llvm19.h");
 
 /// One edit of a pair: `(file, needle, occurrence, replacement, key)`. A
 /// `key` names the pre-image entity of a spelled piece; `None` is a literal.
-type V1Edit<'a> = (&'a str, &'a str, usize, &'a str, Option<&'a str>);
+pub(super) type V1Edit<'a> = (&'a str, &'a str, usize, &'a str, Option<&'a str>);
 
 /// A verified or refused pair, folded into a one-round report.
-struct V1Run {
-    fx: Fx,
-    observers: Vec<Observer>,
-    shards: Vec<Shard>,
-    rep: Report,
+pub(super) struct V1Run {
+    pub(super) fx: Fx,
+    pub(super) observers: Vec<Observer>,
+    pub(super) shards: Vec<Shard>,
+    pub(super) rep: Report,
 }
 
 impl V1Run {
-    fn shard(&self, main: &str) -> &Shard {
+    pub(super) fn shard(&self, main: &str) -> &Shard {
         let p = self.fx.path(main);
         let i = self.observers.iter().position(|o| o.main.path == p).unwrap();
         &self.shards[i]
@@ -53,11 +53,22 @@ impl V1Run {
 /// in `mains` (`(main file, extra flags)`), builds the overlay of `edits`
 /// with `slip_apply::build`, verifies each observer and folds the report.
 /// Keys are looked up in the first observer's pre-image.
-fn run_v1(
+pub(super) fn run_v1(
     name: &str,
     files: &[(&str, &str)],
     mains: &[(&str, &[&str])],
     edits: &[V1Edit<'_>],
+) -> V1Run {
+    run_v1_with(name, files, mains, edits, &ns_declared("acme", "legacy", vec![]))
+}
+
+/// [`run_v1`] under the declared set `declared`.
+pub(super) fn run_v1_with(
+    name: &str,
+    files: &[(&str, &str)],
+    mains: &[(&str, &[&str])],
+    edits: &[V1Edit<'_>],
+    declared: &Declared,
 ) -> V1Run {
     let mut all: Vec<(&str, &str)> = vec![("gtest_llvm19.h", GTEST_LLVM19)];
     all.extend_from_slice(files);
@@ -81,7 +92,6 @@ fn run_v1(
         }
     }
     let (overlay, ovly_id) = fx.build_overlay(&by_file, keys);
-    let declared = ns_declared("acme", "legacy", vec![]);
     let mut shards = Vec::new();
     let mut decl_id = None;
     for o in &observers {
@@ -91,19 +101,23 @@ fn run_v1(
     }
     let folded: Vec<(&Observer, &Shard, Digest)> =
         observers.iter().zip(&shards).zip(&pre_ids).map(|((o, s), id)| (o, s, *id)).collect();
-    let rep = fx.fold_overlay(ovly_id, &overlay, &declared, decl_id.unwrap(), false, &folded);
+    let rep = fx.fold_overlay(ovly_id, &overlay, declared, decl_id.unwrap(), false, &folded);
     V1Run { fx, observers, shards, rep }
 }
 
 /// A one-file pair on `a.cpp` (which includes the gtest fixture).
-fn run_v1_one(name: &str, src: &str, edits: &[(&str, usize, &str, Option<&str>)]) -> V1Run {
+pub(super) fn run_v1_one(
+    name: &str,
+    src: &str,
+    edits: &[(&str, usize, &str, Option<&str>)],
+) -> V1Run {
     let edits: Vec<V1Edit<'_>> =
         edits.iter().map(|&(n, occ, r, k)| ("a.cpp", n, occ, r, k)).collect();
     run_v1(name, &[("a.cpp", src)], &[("a.cpp", &[])], &edits)
 }
 
 /// The note lines of §7.1 `strings_changed` in the report's text.
-fn string_note_lines(rep: &Report) -> Vec<String> {
+pub(super) fn string_note_lines(rep: &Report) -> Vec<String> {
     rep.to_text()
         .lines()
         .filter(|l| l.starts_with("note: stringised argument changed"))
@@ -113,7 +127,7 @@ fn string_note_lines(rep: &Report) -> Vec<String> {
 
 /// `verified` in the observer and the run, with exactly one
 /// `strings_changed` note (one key, one string site).
-fn assert_verified_one_note(tag: &str, run: &V1Run, main: &str) {
+pub(super) fn assert_verified_one_note(tag: &str, run: &V1Run, main: &str) {
     let s = run.shard(main);
     let v = s.verdict.as_ref().unwrap_or_else(|| panic!("{tag}: no verdict: {:?}", s.outcome));
     assert_eq!(v.kind, VerdictKind::Verified, "{tag}: {v:?}");
@@ -131,7 +145,7 @@ fn assert_verified_one_note(tag: &str, run: &V1Run, main: &str) {
 
 /// `mismatch` in the observer with a `changed` finding on the unit named
 /// `unit` (and no other), no string note, and a run that is not verified.
-fn assert_mismatch_changed_on(tag: &str, run: &V1Run, main: &str, unit: &str) {
+pub(super) fn assert_mismatch_changed_on(tag: &str, run: &V1Run, main: &str, unit: &str) {
     let s = run.shard(main);
     let v = s.verdict.as_ref().unwrap_or_else(|| panic!("{tag}: no verdict: {:?}", s.outcome));
     assert_eq!(v.kind, VerdictKind::Mismatch, "{tag}: {v:?}");
@@ -511,16 +525,16 @@ void check() { CHECK_TAIL(0 + legacy::v); }
     assert_verified_one_note("pasted-interior", &run, "a.cpp");
 }
 
-/// The known limit beside `vr_gstr_invocation_nested_in_arg`: a name that
-/// is the whole expansion of a nested invocation, `ASSERT(F(legacy::f)())`
-/// with `#define F(x) x`. Kiln's file range for the name's tokens is then
-/// the invocation `F(legacy::f)`, not the argument bytes, so the pre-image
-/// claim (an exact written range, `spec/verify.md` §4.4) does not hold and
-/// the stringised literal stays strict: `changed`, never `verified`. It
-/// waits for Kiln to answer a span's written range and place (macro-site
-/// design request KM-2).
+/// Beside `vr_gstr_invocation_nested_in_arg`: a name that is the whole
+/// expansion of a nested invocation, `ASSERT(F(legacy::f)())` with
+/// `#define F(x) x`. Kiln's range for the name's tokens (KM-2, WP-369) is
+/// the argument's bytes `legacy::f`, the edit's, so the pre-image claim
+/// (an exact written range, `spec/verify.md` §4.4) holds and the
+/// stringised literal `"F(legacy::f)()"` is one `strings_changed` note.
+/// (Before KM-2 the range was the invocation `F(legacy::f)`: the claim
+/// did not hold and the literal stayed strict, `changed`.)
 #[test]
-fn vr_gstr_whole_expansion_name_in_nested_arg_strict() {
+fn vr_gstr_whole_expansion_name_in_nested_arg() {
     let src = "\
 namespace legacy { int f(); }
 void fail(const char *);
@@ -537,5 +551,5 @@ void check() { ASSERT(F(legacy::f)()); }
             ("a.cpp", "legacy::f", 0, "acme::f", Some("legacy::f()")),
         ],
     );
-    assert_mismatch_changed_on("whole-expansion", &run, "a.cpp", "check");
+    assert_verified_one_note("whole-expansion", &run, "a.cpp");
 }

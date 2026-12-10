@@ -1,40 +1,39 @@
 //! The file range of a token span, its tier, and unit order
-//! (`spec/api.md` §1 and §5.4, `spec/edits.md` §2.2; work package WP-084,
-//! `spec/landed/api/WP-084.md`; split `>` located by WP-148).
+//! (`spec/api.md` §1 and §5.4, `spec/edits.md` §2.2; work packages
+//! WP-084, `spec/landed/api/WP-084.md`, and WP-369, `docs/wp/WP-369.md`;
+//! split `>` located by WP-148).
 //!
-//! **The range is Kiln's.** Which characters of a file editing a span of
-//! tokens edits is `SourceManager::editable_file_range` (Kiln
-//! `spec/source.md` "Editable file ranges"), and where a token ends is
-//! `kiln_lex::token_end_split` with `Ast::split_greaters` (Kiln
-//! `spec/lex.md` "End of a token", "Split `>` tokens", WP-2542, reached
-//! through [`Unit::token_end`]); whether a location starts a token is
-//! Kiln's lexer plus `Ast::split_greaters` ([`Unit::is_token_start`]).
-//! This module has no rule of its own for a range of file characters or
-//! for what a token is; it only refuses ranges Kiln gives: empty or
-//! reversed ones, ones in a `<scratch space>` buffer, ones that hold or
-//! are in a conditional directive line Kiln recorded ([`CondLines`],
+//! **The range and its tier are Kiln's.** Which characters of a file
+//! editing a span of tokens edits, and where they are written, are Kiln's
+//! `PpRecord::written_range` (Kiln WP-4966, `spec/pp.md` "Written
+//! ranges"): the bytes and their place, `File`, `Arg` or `Body`, which is
+//! the tier ([`Tier`]). It answers only where replacing the bytes replaces
+//! exactly the span's tokens, at every landing of them, and nothing else.
+//! Where a token ends is `kiln_lex::token_end_split` with
+//! `Ast::split_greaters` (Kiln `spec/lex.md` "End of a token", "Split `>`
+//! tokens", WP-2542, reached through [`Unit::token_end`]); whether a
+//! location starts a token is Kiln's lexer plus `Ast::split_greaters`
+//! ([`Unit::is_token_start`]). This module has no rule of its own for a
+//! range of file characters, its tier, or what a token is. It needs the
+//! unit's preprocessing record ([`Tokens::pp_record`]): without one there
+//! is no range.
+//!
+//! It only refuses ranges Kiln gives: empty or reversed ones, ones in a
+//! `<scratch space>` buffer, and, at tiers 0 and 1, ones that hold or are
+//! in a conditional directive line Kiln recorded ([`CondLines`],
 //! `PpRecord::conds`, WP-216), and the one interim refusal until Kiln
 //! records every directive line (`spec/landed/api/WP-084.md` "Until Kiln
-//! answers"; Kiln request KL1, ledger row 17).
+//! answers"; Kiln request KL1, ledger row 17). A tier-2 range is inside a
+//! `#define`'s replacement list by Kiln's answer, so neither applies.
 //!
-//! What is Slip's:
-//!
-//! - **The tier** of a range Kiln gives, which Kiln's answer does not
-//!   carry. It is derived from Kiln's own two rules,
-//!   `file_loc_at_macro_start` and `file_loc_at_macro_end`: when each end
-//!   of the span passes its rule (a file location passes both) Kiln's
-//!   answer came from its rules 1 to 3 on the span as given, and the
-//!   range is [`Tier::File`]; when Kiln answered and that is not so, the
-//!   answer came through its rule 4 (both ends in macro-argument entries
-//!   of one use of one parameter, moved to where the argument is
-//!   written), and the range is [`Tier::MacroArgument`].
-//! - **Unit order** ([`unit_order`]), which Kiln has no function for.
+//! What is Slip's: **unit order** ([`unit_order`]), which Kiln has no
+//! function for.
 
 use std::cmp::Ordering;
 
 use std::collections::HashMap;
 
-use crate::kiln::pp::PpRecord;
+use crate::kiln::pp::{DefIx, NoWritten, Place, PpRecord};
 use crate::kiln::source::{FileId, FileOrigin, Loc, SourceManager, Span};
 use crate::{Tokens, Unit};
 
@@ -99,15 +98,22 @@ impl CondLines {
     }
 }
 
-/// The tier of a file range (`spec/api.md` §5.4).
+/// The tier of a file range (`spec/api.md` §5.4, `spec/edits.md` §2.2):
+/// the place of Kiln's `written_range` answer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tier {
     /// Bytes written in a file, outside every macro argument; they may
-    /// hold whole macro invocations.
+    /// hold whole macro invocations (`Place::File`).
     File = 0,
     /// Bytes inside one argument of one macro invocation, standing for
-    /// one use of that argument (editing them edits every use).
+    /// one use of that argument (editing them edits every use;
+    /// `Place::Arg`). Also the argument's bytes when the span is the whole
+    /// expansion of an invocation (`foo` of `ID(foo)`).
     MacroArgument = 1,
+    /// Bytes inside the replacement list of one macro definition, standing
+    /// for the span's tokens in every expansion of it (editing them edits
+    /// every expansion; `Place::Body`, [`body_range`]; WP-369).
+    MacroBody = 2,
 }
 
 /// A run of bytes of one file, and its tier.
@@ -127,47 +133,16 @@ pub struct FileRange {
 
 /// The file range of the tokens `span` covers, for a span that already
 /// ends at the end of its last token (a written reference's `range`, a
-/// declaration extent's `name`), or `None`.
-///
-/// Kiln's `editable_file_range` of `span`, unchanged, with its tier (the
-/// module documentation). `None` for an empty span (version 0 of the API
-/// has no insertion point, `spec/api.md` §5.4), wherever Kiln gives none
-/// or an empty or reversed run, in a `<scratch space>` buffer (`#embed`'s
-/// tokens), and (INTERIM) for a range that holds or is in a directive
-/// line. A span that is one whole macro invocation is that invocation's
-/// bytes, at tier 0, also when its one token came from an argument
-/// (`ID(foo)` with `#define ID(x) x`: the seven bytes `ID(foo)`).
+/// declaration extent's `name`), or `None` ([`file_range_or_why_in`]).
 ///
 /// It does not look at the buffer's origin, its load report or its
 /// bytes: `not_a_file`, `file_recoded` and `not_plain` are the callers'
 /// (`spec/edits.md` §2.3).
-///
-/// It has no preprocessing record: a conditional directive line the
-/// interim scan does not see (`??=if`) is not refused. A reader that holds
-/// the unit's [`Tokens`] calls [`file_range_of_span_in`].
-pub fn file_range_of_span(sm: &SourceManager, span: Span) -> Option<FileRange> {
-    file_range_or_why(sm, span).ok()
-}
-
-/// [`file_range_of_span`], also refusing a range that holds or is in a
-/// conditional directive line Kiln recorded ([`Tokens::cond_lines`],
-/// [`CondLines`]; WP-216). The same answer when the unit kept no record.
 pub fn file_range_of_span_in(tokens: &Tokens<'_>, span: Span) -> Option<FileRange> {
     file_range_or_why_in(tokens, span).ok()
 }
 
-/// [`file_range_or_why`], also refusing with [`NoRange::Directive`] a range
-/// that holds or is in a conditional directive line Kiln recorded
-/// ([`file_range_of_span_in`]).
-///
-/// # Errors
-///
-/// [`NoRange`]: the first of its cases that holds, in its order.
-pub fn file_range_or_why_in(tokens: &Tokens<'_>, span: Span) -> Result<FileRange, NoRange> {
-    range_or_why(tokens.sm(), tokens.cond_lines(), span)
-}
-
-/// Why [`file_range_of_span`] gives no range (`spec/edits.md` §2.3: its
+/// Why [`file_range_of_span_in`] gives no range (`spec/edits.md` §2.3: its
 /// `directive` row is [`NoRange::Directive`]; every other case is
 /// `crossing`'s "Kiln gives no range"). Added by WP-068 so that
 /// `slip_kiln::sites` carries this module's answer instead of finding it
@@ -176,18 +151,23 @@ pub fn file_range_or_why_in(tokens: &Tokens<'_>, span: Span) -> Result<FileRange
 pub enum NoRange {
     /// The span is empty: version 0 of the API has no insertion point.
     Empty,
-    /// Kiln's `editable_file_range` gives none.
+    /// Kiln's `written_range` gives none (`Mixed`, `NotAFile`,
+    /// `Regrouped`, `Unknown`), or the unit kept no preprocessing record.
     Kiln,
     /// Kiln's range is empty or reversed.
     Reversed,
-    /// Kiln's range is in a `<scratch space>` buffer (`#embed`'s tokens).
+    /// Kiln's range is in a `<scratch space>` buffer, or Kiln answers
+    /// `Made`: an end of the span is a token made by `#`, `##`, a builtin
+    /// or `_Pragma`, or `#embed`'s.
     Scratch,
-    /// The range holds or is in a directive line: a conditional directive
-    /// line Kiln recorded ([`CondLines`], when the unit kept its record;
-    /// WP-216), or (INTERIM, decision 10 of `spec/landed/api/WP-084.md`)
-    /// a line whose first byte after blanks, splices and comments is `#`
-    /// or `%:` (a line of a raw string or a comment counts too, until Kiln
-    /// records every directive line: request KL1).
+    /// Kiln answers `Directive` (the bytes meet a directive's or a skipped
+    /// group's, or the span is in a directive, or a whole invocation in
+    /// it runs `_Pragma`); or, at tiers 0 and 1, the range holds or is in
+    /// a conditional directive line Kiln recorded ([`CondLines`]; WP-216),
+    /// or (INTERIM, decision 10 of `spec/landed/api/WP-084.md`) a line
+    /// whose first byte after blanks, splices and comments is `#` or `%:`
+    /// (a line of a raw string or a comment counts too, until Kiln records
+    /// every directive line: request KL1).
     Directive,
     /// The span is not one token: its range is not the range of the one
     /// token at its first location ([`token_range_or_why`]; added by the
@@ -195,29 +175,30 @@ pub enum NoRange {
     NotOneToken,
 }
 
-/// [`file_range_of_span`], with the reason when there is no range.
+/// The file range of `span` (any tier), with the reason when there is
+/// none: Kiln's `PpRecord::written_range` of `span` and its place, and
+/// the refusals of the module documentation.
 ///
 /// # Errors
 ///
 /// [`NoRange`]: the first of its cases that holds, in its order.
-pub fn file_range_or_why(sm: &SourceManager, span: Span) -> Result<FileRange, NoRange> {
-    range_or_why(sm, None, span)
+pub fn file_range_or_why_in(tokens: &Tokens<'_>, span: Span) -> Result<FileRange, NoRange> {
+    written(tokens, span).map(|(range, _)| range)
 }
 
-/// [`file_range_or_why`] with the unit's recorded conditional lines, when
-/// it has them.
-fn range_or_why(
-    sm: &SourceManager,
-    conds: Option<&CondLines>,
-    span: Span,
-) -> Result<FileRange, NoRange> {
+/// [`file_range_or_why_in`] with Kiln's place.
+fn written(tokens: &Tokens<'_>, span: Span) -> Result<(FileRange, Place), NoRange> {
     if span.lo == span.hi {
         return Err(NoRange::Empty);
     }
-    let (file, lo, hi) = sm.editable_file_range(span).ok_or(NoRange::Kiln)?;
-    // An AST node's end may lie before its begin (a structured binding's
-    // member reference begins at its name and ends at the `[`): such a
-    // span, or one Kiln maps to an empty or reversed range, is no range.
+    let sm = tokens.sm();
+    let record = tokens.pp_record().ok_or(NoRange::Kiln)?;
+    let w = record.written_range(sm, span).map_err(|e| match e {
+        NoWritten::Directive => NoRange::Directive,
+        NoWritten::Made => NoRange::Scratch,
+        _ => NoRange::Kiln,
+    })?;
+    let (file, lo, hi) = (w.file, w.lo, w.hi);
     if lo >= hi {
         return Err(NoRange::Reversed);
     }
@@ -225,29 +206,55 @@ fn range_or_why(
     if sm.is_written_in_scratch_space(sm.loc(file, lo)) {
         return Err(NoRange::Scratch);
     }
-    // A range that holds or is in a conditional directive line Kiln
-    // recorded, so also one that holds part of a skipped group of its
-    // inclusion (WP-216).
-    if conds.is_some_and(|c| c.touches(file, lo, hi)) {
-        return Err(NoRange::Directive);
+    let tier = match w.place {
+        Place::File => Tier::File,
+        Place::Arg { .. } => Tier::MacroArgument,
+        Place::Body { .. } => Tier::MacroBody,
+    };
+    if tier != Tier::MacroBody {
+        // A range that holds or is in a conditional directive line Kiln
+        // recorded, so also one that holds part of a skipped group of its
+        // inclusion (WP-216).
+        if tokens.cond_lines().is_some_and(|c| c.touches(file, lo, hi)) {
+            return Err(NoRange::Directive);
+        }
+        // INTERIM (until Kiln records every directive line, request KL1,
+        // ledger row 17; `spec/landed/api/WP-084.md` "Until Kiln
+        // answers"): a range that holds a directive line is no range.
+        if touches_directive(sm.text(file).as_bytes(), lo as usize, hi as usize) {
+            return Err(NoRange::Directive);
+        }
     }
-    // INTERIM (until Kiln records every directive line, request KL1,
-    // ledger row 17; `spec/landed/api/WP-084.md` "Until Kiln answers"): a
-    // range that holds a directive line is no range. It stays for the
-    // directives other than conditionals, and for a unit without a record.
-    if touches_directive(sm.text(file).as_bytes(), lo as usize, hi as usize) {
-        return Err(NoRange::Directive);
-    }
-    // Kiln's rules 1 to 3 on the span as given: each end that is a macro
-    // location passes its rule (both rules are the identity on a file
-    // location). Otherwise Kiln answered through rule 4.
-    let whole = sm.file_loc_at_macro_start(span.lo).is_some()
-        && sm.file_loc_at_macro_end(span.hi).is_some();
-    let tier = if whole { Tier::File } else { Tier::MacroArgument };
-    Ok(FileRange { file, lo, hi, tier })
+    Ok((FileRange { file, lo, hi, tier }, w.place))
 }
 
-/// [`file_range_or_why`] of a span that must be **one token** (a name
+/// A tier-2 range ([`Tier::MacroBody`]): Kiln's `PpRecord::written_range`
+/// answer `Place::Body` for a span (Kiln WP-4966, `spec/pp.md` "Written
+/// ranges" W1, W3), with the definition and the body tokens it covers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct BodyRange {
+    /// The bytes, at [`Tier::MacroBody`]: inside the definition's
+    /// replacement list, holding no line break but a line splice's.
+    pub range: FileRange,
+    /// The definition whose replacement list holds them.
+    pub def: DefIx,
+    /// Its first and last body token the bytes cover (inclusive).
+    pub toks: (u32, u32),
+}
+
+/// [`file_range_or_why_in`] of `span` when its tier is 2, with Kiln's
+/// definition and body tokens; `None` for every other answer.
+///
+/// It does not look at the file's origin, its load report or its bytes
+/// (`not_owned`, `file_recoded`, `not_plain` are the callers').
+pub fn body_range(unit: &Unit<'_>, span: Span) -> Option<BodyRange> {
+    match written(&unit.tokens(), span).ok()? {
+        (range, Place::Body { def, toks }) => Some(BodyRange { range, def, toks }),
+        _ => None,
+    }
+}
+
+/// [`file_range_or_why_in`] of a span that must be **one token** (a name
 /// token, `slip_kiln::sites`): the range of `span` when it is the range of
 /// the one token at `span.lo` ([`file_range`]`(unit, span.lo, span.lo)`,
 /// Kiln's end of that token), else [`NoRange::NotOneToken`].
@@ -256,12 +263,11 @@ fn range_or_why(
 /// ends (`n::m` with `#define m m`: Kiln's range over two file-location
 /// ends holds the whole invocation `m`), so the tokens between are not
 /// looked at by the range alone. When `span` itself has no range, that
-/// reason is given (a span of several tokens that [`file_range_or_why`]
-/// refuses is refused for that reason).
+/// reason is given.
 ///
 /// # Errors
 ///
-/// [`NoRange`]: [`file_range_or_why`]'s, or [`NoRange::NotOneToken`].
+/// [`NoRange`]: [`file_range_or_why_in`]'s, or [`NoRange::NotOneToken`].
 pub fn token_range_or_why(unit: &Unit<'_>, span: Span) -> Result<FileRange, NoRange> {
     let whole = file_range_or_why_in(&unit.tokens(), span)?;
     if file_range(unit, span.lo, span.lo) == Some(whole) {
@@ -269,27 +275,6 @@ pub fn token_range_or_why(unit: &Unit<'_>, span: Span) -> Result<FileRange, NoRa
     } else {
         Err(NoRange::NotOneToken)
     }
-}
-
-/// Where the characters of `span` are written, for a person to look at:
-/// Kiln's `editable_file_range` of the span's two ends taken to their
-/// spelling (`SourceManager::spelling_loc`), with none of this module's
-/// refusals but an empty, reversed or `<scratch space>` answer. It is
-/// **not** a range that may be edited: it is how `slip_kiln::sites` gives
-/// a `macro_body` refusal the token's bytes in the macro's definition
-/// (`spec/edits.md` §4.2), which lie on a `#define` line that
-/// [`file_range_of_span`] refuses. Added by WP-068. `None` when the two
-/// ends are not spelled in one buffer, in order.
-pub fn spelled_range(sm: &SourceManager, span: Span) -> Option<(FileId, u32, u32)> {
-    let written = Span::new(sm.spelling_loc(span.lo), sm.spelling_loc(span.hi));
-    if !written.lo.is_valid() || !written.hi.is_valid() {
-        return None;
-    }
-    let (file, lo, hi) = sm.editable_file_range(written)?;
-    if lo >= hi || sm.is_written_in_scratch_space(sm.loc(file, lo)) {
-        return None;
-    }
-    Some((file, lo, hi))
 }
 
 /// The file range of the tokens from the one at `first` to the one at

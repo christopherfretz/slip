@@ -1976,6 +1976,15 @@ struct PinRecord {
     pins_per_use: Vec<u64>,
     pins_hf_only: Vec<u64>,
     hf_roots: Vec<u64>,
+    /// M-0 (macro viability §3.5): the entities refused macro sites alone keep in
+    /// the old root, the last round's refused macro sites with `pin none` (and by
+    /// class), and its edits at a macro site by tier (1 = argument, 2 = replacement
+    /// list).
+    macro_held: u64,
+    macro_pin_none: u64,
+    macro_pin_none_by_reason: Value,
+    macro_edited_t1: u64,
+    macro_edited_t2: u64,
 }
 
 /// An object of non-negative counts in `round` and their sum.
@@ -2024,7 +2033,17 @@ impl PinRecord {
             pins_per_use: Vec::with_capacity(rounds.len()),
             pins_hf_only: Vec::with_capacity(rounds.len()),
             hf_roots: Vec::with_capacity(rounds.len()),
+            macro_held: summary_number(v, "macro_held")?,
+            macro_pin_none: summary_number(v, "macro_pin_none")?,
+            macro_pin_none_by_reason: round_counts(v, "macro_pin_none_by_reason")?.0,
+            macro_edited_t1: summary_number(v, "macro_edited_t1")?,
+            macro_edited_t2: summary_number(v, "macro_edited_t2")?,
         };
+        if round_counts(v, "macro_pin_none_by_reason")?.1 != rec.macro_pin_none {
+            return Err("migration summary `macro_pin_none` is not the sum of \
+                        `macro_pin_none_by_reason`"
+                .to_owned());
+        }
         for round in rounds {
             round_counts(round, "sites_by_reason")?;
             round_counts(round, "pin_none_by_reason")?;
@@ -2068,6 +2087,11 @@ impl PinRecord {
             ("pins_per_use", per_round(&self.pins_per_use)),
             ("pins_hf_only", per_round(&self.pins_hf_only)),
             ("hf_roots", per_round(&self.hf_roots)),
+            ("macro_held", u64_val(self.macro_held)),
+            ("macro_pin_none", u64_val(self.macro_pin_none)),
+            ("macro_pin_none_by_reason", self.macro_pin_none_by_reason.clone()),
+            ("macro_edited_t1", u64_val(self.macro_edited_t1)),
+            ("macro_edited_t2", u64_val(self.macro_edited_t2)),
         ]
     }
 }

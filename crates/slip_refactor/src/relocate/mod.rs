@@ -10,6 +10,7 @@ mod defined;
 mod destination;
 pub mod directives;
 mod existing;
+pub(crate) mod fates;
 #[doc(hidden)]
 pub mod harness;
 mod holds;

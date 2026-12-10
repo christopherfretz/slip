@@ -15,8 +15,9 @@
 //!
 //! - **Nothing is computed a second way.** The written references are
 //!   `slip_kiln::written::written_refs`, the name range of one is
-//!   `slip_kiln::ranges::file_range_of_span` (Kiln's
-//!   `editable_file_range`), the origin of a referent is
+//!   `slip_kiln::ranges::file_range_or_why_in` (Kiln's
+//!   `PpRecord::written_range` and its place, tiers 0 to 2, WP-369), the
+//!   origin of a referent is
 //!   `slip_kiln::written::origin`, and the key of an origin is
 //!   [`Keys::key_id`] under the run's rules ([`Keys::with_rules`]), so
 //!   it is the key the walk of the same parse gives the entity. Whether a
@@ -41,6 +42,7 @@ use std::collections::{HashMap, HashSet};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::pp::{DefIx, ExpIx, Origin};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::ranges::{self, FileRange};
 use slip_kiln::written::{self, Role, WrittenRef};
@@ -181,7 +183,17 @@ pub fn check_spellings(
 /// - no recorded name without a referent (dependent or unresolved) answers that
 ///   range (`lo >= pre_lo && hi == pre_hi`), and
 /// - every resolved written reference with exact whole range `[m.pre_lo, m.pre_hi)`
-///   has an origin whose unmapped, non-colliding pre-image key equals `m.key`.
+///   has an origin whose unmapped, non-colliding pre-image key equals `m.key`;
+/// - when that range is in a replacement list (a tier-2 range, Kiln's
+///   `PpRecord::written_range` `Place::Body`; WP-369, macro-site design V2),
+///   every such reference is one of that definition's, and **every expansion**
+///   of the definition the unit's preprocessing record holds
+///   (`PpRecord::expansions_of`) gives at least one of them: a reference whose
+///   first token Kiln's record traces (`PpRecord::origin`, through argument
+///   hops) to a body token of that expansion. An expansion whose copy of the
+///   bytes no recorded reference names (`XSTR(NAME())`: only stringised,
+///   design proof `mb3`; a use Kiln does not record) leaves the claim
+///   unproved, and the literal strict.
 pub fn check_pre_string_claims(
     unit: &Unit<'_>,
     input: &Input<'_>,
@@ -204,8 +216,9 @@ pub fn check_pre_string_claims(
     let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
 
     // Resolved written references with their exact whole written range
-    // (qualifier and any leading `::` or `~` included).
-    let mut resolved: Vec<(Vec<u8>, u32, u32, DeclId)> = Vec::new();
+    // (qualifier and any leading `::` or `~` included), and for a range in a
+    // replacement list, its definition and the expansion the reference is of.
+    let mut resolved: Vec<Resolved> = Vec::new();
     for r in written::written_refs(unit) {
         if !takes_part(r.role) {
             continue;
@@ -219,7 +232,10 @@ pub fn check_pre_string_claims(
         if path.is_empty() {
             continue;
         }
-        resolved.push((path.clone(), fr.lo, fr.hi, r.referent));
+        let body = (fr.tier == ranges::Tier::MacroBody)
+            .then(|| body_ref(unit, &r, destructor))
+            .map(|b| b.unwrap_or(BodyRef { def: None, exp: None }));
+        resolved.push((path.clone(), fr.lo, fr.hi, r.referent, body));
     }
 
     // Dependent / unresolved names (names without a referent): fail closed if
@@ -229,7 +245,7 @@ pub fn check_pre_string_claims(
         if !takes_part(d.role) {
             continue;
         }
-        let Some(fr) = ranges::file_range_of_span_in(&unit.tokens(), d.name) else { continue };
+        let Ok(fr) = ranges::file_range_or_why_in(&unit.tokens(), d.name) else { continue };
         if !text_is_bytes(sm, fr.file) {
             continue;
         }
@@ -266,22 +282,93 @@ pub fn check_pre_string_claims(
         }
         let mut saw_any = false;
         let mut all_match = true;
-        for (p, lo, hi, referent) in &resolved {
+        // Tier 2: the definition, and the expansions the references are of.
+        let mut bodies: Vec<&BodyRef> = Vec::new();
+        let mut in_file = false;
+        for (p, lo, hi, referent, body) in &resolved {
             if p != &m.file || *lo != pre_lo || *hi != pre_hi {
                 continue;
             }
             saw_any = true;
+            match body {
+                Some(b) => bodies.push(b),
+                None => in_file = true,
+            }
             let origin = written::origin(unit, *referent);
             if check.key(origin) != Some(m.key) {
                 all_match = false;
                 break;
             }
         }
-        if saw_any && all_match {
+        if saw_any && all_match && (bodies.is_empty() || every_expansion(unit, &bodies, in_file)) {
             held.insert(m.claim_id);
         }
     }
     held
+}
+
+/// A resolved reference of [`check_pre_string_claims`]: the path, the
+/// bytes of its whole written range, its referent, and for a range in a
+/// replacement list its [`BodyRef`].
+type Resolved = (Vec<u8>, u32, u32, DeclId, Option<BodyRef>);
+
+/// A reference whose whole written range is in a replacement list
+/// ([`check_pre_string_claims`], WP-369): the definition Kiln's
+/// `written_range` places the range in, and the expansion of it the
+/// reference's first token is a body token of. `None` in either when Kiln's
+/// record does not say.
+struct BodyRef {
+    def: Option<DefIx>,
+    exp: Option<ExpIx>,
+}
+
+/// The [`BodyRef`] of the reference `r`, whose whole written range is a
+/// tier-2 range: the definition from Kiln's `written_range`
+/// (`ranges::body_range`), the expansion by following Kiln's
+/// `PpRecord::origin` of the reference's first token through its argument
+/// hops (`Origin::Arg`'s `from`) to the body token it is a copy of
+/// (`Origin::Body`), which must be of an expansion of that definition.
+fn body_ref(unit: &Unit<'_>, r: &WrittenRef, destructor: bool) -> Option<BodyRef> {
+    let start = r.written_start(destructor)?;
+    let def = ranges::body_range(unit, Span::new(start, r.name.hi))?.def;
+    let pp = unit.pp_record()?;
+    let sm = unit.sm();
+    let mut at = start;
+    // Every hop moves to an older entry; the bound only guards a malformed
+    // table.
+    for _ in 0..MAX_BODY_HOPS {
+        match pp.origin(sm, at) {
+            Origin::Body { exp, .. } => {
+                let exp = (pp.exp(exp).def == def).then_some(exp);
+                return Some(BodyRef { def: Some(def), exp });
+            }
+            Origin::Arg { from, .. } if from != at => at = from,
+            _ => break,
+        }
+    }
+    Some(BodyRef { def: Some(def), exp: None })
+}
+
+/// Bound on the argument hops [`body_ref`] follows.
+const MAX_BODY_HOPS: usize = 4096;
+
+/// Whether the references `bodies` (every reference with one exact tier-2
+/// range) are of one definition and every expansion of it in the unit's
+/// record gives at least one of them; `in_file`: some reference with that
+/// range is not of a replacement list (never, for bytes of a `#define`;
+/// refused all the same).
+fn every_expansion(unit: &Unit<'_>, bodies: &[&BodyRef], in_file: bool) -> bool {
+    let Some(pp) = unit.pp_record() else { return false };
+    let Some(def) = bodies.first().and_then(|b| b.def) else { return false };
+    if in_file || bodies.iter().any(|b| b.def != Some(def) || b.exp.is_none()) {
+        return false;
+    }
+    let mut got: Vec<ExpIx> = bodies.iter().filter_map(|b| b.exp).collect();
+    got.sort_unstable();
+    got.dedup();
+    let mut all: Vec<ExpIx> = pp.expansions_of(def).collect();
+    all.sort_unstable();
+    !all.is_empty() && got == all
 }
 
 /// Whole written range of `r`, qualifier (and any leading `::`, unlinked
@@ -292,7 +379,7 @@ pub fn check_pre_string_claims(
 /// when Kiln recorded none.
 fn whole_written_range(unit: &Unit<'_>, r: &WrittenRef, destructor: bool) -> Option<FileRange> {
     let start = r.written_start(destructor)?;
-    ranges::file_range_of_span_in(&unit.tokens(), Span::new(start, r.name.hi))
+    ranges::file_range_or_why_in(&unit.tokens(), Span::new(start, r.name.hi)).ok()
 }
 
 /// `found_name` of a name Kiln records without a referent because it is
@@ -317,12 +404,13 @@ struct Placed {
     unresolved: bool,
     /// Its role.
     role: Role,
-    /// The start of its name.
+    /// The start of its name: Kiln's location, which tells the expansions
+    /// of one replacement list apart where the bytes cannot (every
+    /// expansion's copy of a body token has the one tier-2 range).
     name_lo: Loc,
-    /// For a reference: the offset, in the range's file, of the first
-    /// token of the whole written name (`WrittenRef::first`), when it is
-    /// in that file.
-    first: Option<u32>,
+    /// For a reference: Kiln's location of the first token of the whole
+    /// written name (`WrittenRef::first`).
+    first: Option<Loc>,
 }
 
 /// Whether a name of role `role` takes part (§10.2 rule 1): every role
@@ -380,13 +468,8 @@ fn placed_refs(unit: &Unit<'_>, input: &Input<'_>) -> Vec<Placed> {
     names.sort_by(|a, b| ranges::unit_order(sm, a.0.lo, b.0.lo));
     let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
     let mut out = Vec::new();
-    let tokens = unit.tokens();
     for (name, referent, unresolved, role, first) in names {
-        let Some(fr) = ranges::file_range_of_span_in(&tokens, name) else { continue };
-        let first = first
-            .and_then(|f| ranges::file_range(unit, f, f))
-            .filter(|r| r.file == fr.file)
-            .map(|r| r.lo);
+        let Ok(fr) = ranges::file_range_or_why_in(&unit.tokens(), name) else { continue };
         if !text_is_bytes(sm, fr.file) {
             continue;
         }
@@ -514,33 +597,36 @@ impl Check<'_, '_> {
         };
         match p.role {
             Role::UsingDirective | Role::NamespaceAlias => {
-                let Some(d) = self.referring_decl(p, ns) else { return Err(None) };
+                let Some(d) = self.referring_decl(p, ns)? else { return Err(None) };
                 let k = self.keys.ns_whole_key(d);
                 single(self, k)
             }
             Role::Nns => {
                 // In the qualifier of a using-declaration (whose name
                 // Kiln does not record, §10.7): R1 with its shadows.
-                if let Some(u) = self.using_around(p) {
+                if let Some(u) = self.using_around(p)? {
                     let found: Vec<DeclId> = ast.using_shadows(u).collect();
                     let k = self.keys.ns_found_key(ns, &found);
                     return single(self, k);
                 }
                 // The name this piece qualifies: the nearest reference
                 // after it whose written name starts at or before it, or
-                // an unresolved name before that.
-                let next_ref = placed
-                    .iter()
-                    .filter(|x| x.referent.is_some() && x.path == p.path && x.lo >= p.hi)
-                    .filter(|x| x.first.is_some_and(|f| f <= p.lo))
-                    .min_by_key(|x| x.lo);
-                let next_dep = placed
-                    .iter()
-                    .filter(|x| x.referent.is_none() && x.role == Role::Expr)
-                    .filter(|x| x.path == p.path && x.lo >= p.hi)
-                    .min_by_key(|x| x.lo);
+                // an unresolved name before that. Nearest in Kiln's
+                // locations (unit order), never by bytes: at tier 2 every
+                // expansion's names have the same bytes.
+                let after = |x: &Placed| x.path == p.path && self.before(p.name_lo, x.name_lo);
+                let next_ref = self.nearest(placed.iter().filter(|x| {
+                    x.referent.is_some()
+                        && after(x)
+                        && x.first.is_some_and(|f| !self.before(p.name_lo, f))
+                }));
+                let next_dep = self.nearest(
+                    placed
+                        .iter()
+                        .filter(|x| x.referent.is_none() && x.role == Role::Expr && after(x)),
+                );
                 if let Some(dep) = next_dep
-                    && next_ref.is_none_or(|r| dep.lo < r.lo)
+                    && next_ref.is_none_or(|r| self.before(dep.name_lo, r.name_lo))
                 {
                     let Some(found) = self.unresolved_found(dep.name_lo, ns) else {
                         return Err(None);
@@ -556,7 +642,7 @@ impl Check<'_, '_> {
                         single(self, k)
                     }
                     Role::UsingDecl => {
-                        let Some(u) = self.using_of(r, referent) else { return Err(None) };
+                        let Some(u) = self.using_of(r, referent)? else { return Err(None) };
                         let found: Vec<DeclId> = ast.using_shadows(u).collect();
                         let k = self.keys.ns_found_key(ns, &found);
                         single(self, k)
@@ -578,73 +664,73 @@ impl Check<'_, '_> {
         }
     }
 
-    /// The file offset of declaration `d`'s location, with its file.
-    fn decl_offset(&self, d: DeclId) -> Option<(FileId, u32)> {
-        let loc = self.input.ast.decls.get(d).loc();
-        let r = ranges::file_range(self.unit, loc, loc)?;
-        Some((r.file, r.lo))
+    /// Whether `a` comes before `b` in the unit (Kiln's locations,
+    /// `ranges::unit_order`).
+    fn before(&self, a: Loc, b: Loc) -> bool {
+        ranges::unit_order(self.unit.sm(), a, b) == std::cmp::Ordering::Less
+    }
+
+    /// Whether `at` is in `[lo, hi)` in unit order.
+    fn within(&self, at: Loc, lo: Loc, hi: Loc) -> bool {
+        lo.is_valid() && hi.is_valid() && !self.before(at, lo) && self.before(at, hi)
+    }
+
+    /// The placed name of `names` whose name comes first in unit order
+    /// (the first in `names` among names at one location: one token).
+    fn nearest<'p>(&self, names: impl Iterator<Item = &'p Placed>) -> Option<&'p Placed> {
+        names.fold(None, |best: Option<&Placed>, x| match best {
+            Some(b) if !self.before(x.name_lo, b.name_lo) => Some(b),
+            _ => Some(x),
+        })
+    }
+
+    /// The one declaration of `ds`, `Ok(None)` for none, `Err` when more
+    /// than one: a lookup that finds two declarations does not choose
+    /// (WP-369 review: a byte range is no identity).
+    fn one_of(ds: impl Iterator<Item = DeclId>) -> Result<Option<DeclId>, Option<Digest>> {
+        let mut ds = ds;
+        let first = ds.next();
+        if first.is_some() && ds.next().is_some() { Err(None) } else { Ok(first) }
     }
 
     /// The using-directive or namespace alias whose target piece is `p`:
-    /// the last one of the file at or before the piece that names `ns`.
-    fn referring_decl(&self, p: &Placed, ns: DeclId) -> Option<DeclId> {
+    /// the one whose whole declaration (Kiln's extent, in Kiln's locations)
+    /// holds the piece and whose target is `ns`. Tied to the piece's own
+    /// expansion by location, never by bytes; `Err` when two hold it.
+    fn referring_decl(&self, p: &Placed, ns: DeclId) -> Result<Option<DeclId>, Option<Digest>> {
         let ast = self.input.ast;
         let ns = self.keys.entity(ns);
-        let file = self.file_of_placed(p)?;
-        let mut best: Option<(u32, DeclId)> = None;
-        for d in ast.decls.ids() {
+        Self::one_of(ast.decls.ids().filter(|&d| {
             let k = ast.decls.get(d).kind();
-            if k != DeclKind::UsingDirective && k != DeclKind::NamespaceAlias {
-                continue;
-            }
-            let Some(t) = ast.using_target(d) else { continue };
-            if self.keys.entity(ast.resolve_alias(t)) != ns {
-                continue;
-            }
-            let Some((f, at)) = self.decl_offset(d) else { continue };
-            if f == file && at <= p.lo && best.is_none_or(|(b, _)| at > b) {
-                best = Some((at, d));
-            }
-        }
-        best.map(|(_, d)| d)
+            (k == DeclKind::UsingDirective || k == DeclKind::NamespaceAlias)
+                && ast.using_target(d).is_some_and(|t| self.keys.entity(ast.resolve_alias(t)) == ns)
+                && ast.decl_extent(d).is_some_and(|x| self.within(p.name_lo, x.full.lo, x.full.hi))
+        }))
     }
 
     /// The using-declaration whose name is the reference `r` (to
-    /// `referent`): the last one of the file at or before it that has a
-    /// shadow of `referent`.
-    fn using_of(&self, r: &Placed, referent: DeclId) -> Option<DeclId> {
+    /// `referent`): the one whose declared name Kiln records at `r`'s own
+    /// location and that has a shadow of `referent`; `Err` when two do.
+    fn using_of(&self, r: &Placed, referent: DeclId) -> Result<Option<DeclId>, Option<Digest>> {
         let ast = self.input.ast;
-        let file = self.file_of_placed(r)?;
         let target = self.keys.entity(ast.strip_shadow(referent));
-        let mut best: Option<(u32, DeclId)> = None;
-        for d in ast.decls.ids() {
-            if ast.decls.get(d).kind() != DeclKind::Using {
-                continue;
-            }
-            if !ast.using_shadows(d).any(|s| self.keys.entity(ast.strip_shadow(s)) == target) {
-                continue;
-            }
-            let Some((f, at)) = self.decl_offset(d) else { continue };
-            if f == file && at <= r.lo && best.is_none_or(|(b, _)| at > b) {
-                best = Some((at, d));
-            }
-        }
-        best.map(|(_, d)| d)
+        Self::one_of(ast.decls.ids().filter(|&d| {
+            ast.decls.get(d).kind() == DeclKind::Using
+                && ast.decl_extent(d).is_some_and(|x| x.name.lo == r.name_lo)
+                && ast.using_shadows(d).any(|s| self.keys.entity(ast.strip_shadow(s)) == target)
+        }))
     }
 
     /// The using-declaration whose written qualifier holds the piece `p`
-    /// (by its extent, `[qual, name.lo)`, in the piece's file).
-    fn using_around(&self, p: &Placed) -> Option<DeclId> {
+    /// (by its extent `[qual, name.lo)` in Kiln's locations, so each
+    /// expansion's piece finds its own expansion's declaration); `Err`
+    /// when two do.
+    fn using_around(&self, p: &Placed) -> Result<Option<DeclId>, Option<Digest>> {
         let ast = self.input.ast;
-        let file = self.file_of_placed(p)?;
-        ast.decls.ids().find(|&d| {
+        Self::one_of(ast.decls.ids().filter(|&d| {
             ast.decls.get(d).kind() == DeclKind::Using
-                && ast.decl_extent(d).is_some_and(|x| {
-                    x.qual.is_valid()
-                        && ranges::file_range(self.unit, x.qual, x.name.lo)
-                            .is_some_and(|r| r.file == file && r.lo <= p.lo && p.hi <= r.hi)
-                })
-        })
+                && ast.decl_extent(d).is_some_and(|x| self.within(p.name_lo, x.qual, x.name.lo))
+        }))
     }
 
     /// The found set of the qualified unresolved name whose name starts
@@ -674,11 +760,6 @@ impl Check<'_, '_> {
             }
         }
         None
-    }
-
-    /// The file of a placed name (by its name's start).
-    fn file_of_placed(&self, p: &Placed) -> Option<FileId> {
-        ranges::file_range(self.unit, p.name_lo, p.name_lo).map(|r| r.file)
     }
 
     /// The key of `origin` under the rules, or `None` when it has none or
@@ -853,6 +934,108 @@ mod tests {
         assert_eq!(whole_ranges(src, "a::c"), ["::a::c", "::\na::c", "::NS::c"]);
         assert_eq!(whole_ranges(src, "a::S::m"), ["decltype(s)::m", "decltype(s)::\nm", "a::S::m"]);
         assert_eq!(whole_ranges(src, "a::S::~S()"), ["~S", "compl S", "a::S::~S"]);
+    }
+
+    /// The declaration each lookup finds for each placed name of role
+    /// `role` written in the replacement list of `src`'s `#define` (one per
+    /// expansion), in unit order.
+    fn body_lookups(
+        src: &str,
+        role: Role,
+        look: impl Fn(&Check<'_, '_>, &Placed) -> Result<Option<DeclId>, Option<Digest>>,
+    ) -> Vec<Result<Option<DeclId>, Option<Digest>>> {
+        let files = [("main.cpp", src)];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let extra = slip_kiln::snippet::Extra::default();
+        let def = src.find("#define").expect("a #define") as u32;
+        let end = def + src[def as usize..].find('\n').expect("one line") as u32;
+        slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let path = |_f: FileId| b"main.cpp".to_vec();
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
+            let no_rules = RuleTable::empty();
+            let check = Check {
+                unit: p.unit(),
+                input: &input,
+                keys: Keys::new(&input),
+                rules: &no_rules,
+                read_only: ReadOnly::EVERY_FILE,
+                existing: &[],
+                existing_local: &[],
+                existing_openings: &[],
+                origins: HashMap::new(),
+                walk: None,
+            };
+            let placed = placed_refs(p.unit(), &input);
+            let pieces: Vec<&Placed> =
+                placed.iter().filter(|x| x.role == role && x.lo >= def && x.hi <= end).collect();
+            pieces.iter().map(|x| look(&check, x)).collect()
+        })
+        .expect("the snippet parses")
+    }
+
+    /// Each found declaration, two expansions: both found, and not one.
+    fn two_own(found: &[Result<Option<DeclId>, Option<Digest>>]) {
+        assert_eq!(found.len(), 2, "{found:?}");
+        let (Ok(Some(a)), Ok(Some(b))) = (&found[0], &found[1]) else { panic!("{found:?}") };
+        assert_ne!(a, b, "both expansions' pieces found one declaration");
+    }
+
+    /// WP-369 review round 1 (F1): `using_around` ties a qualifier piece in
+    /// a replacement list to its own expansion's using-declaration, never
+    /// the first one whose bytes hold it.
+    #[test]
+    #[allow(
+        clippy::redundant_closure_for_method_calls,
+        reason = "the method path fixes `Check`'s lifetimes"
+    )]
+    fn wp369_using_around_each_expansion_its_own_declaration() {
+        let src = "namespace acme { int f(int); }\n#define U using acme::f;\n\
+                   namespace x { U }\nnamespace y { U }\n";
+        two_own(&body_lookups(src, Role::Nns, |c, p| c.using_around(p)));
+    }
+
+    /// F1: `using_of` ties a using-declaration's name in a replacement list
+    /// to its own expansion's declaration (Kiln's location of the name).
+    #[test]
+    fn wp369_using_of_each_expansion_its_own_declaration() {
+        let src = "namespace acme { int f(int); }\n#define U using acme::f;\n\
+                   namespace x { U }\nnamespace y { U }\n";
+        two_own(&body_lookups(src, Role::UsingDecl, |c, p| {
+            c.using_of(p, p.referent.expect("a referent"))
+        }));
+    }
+
+    /// F1: `referring_decl` ties a using-directive's target in a
+    /// replacement list to its own expansion's directive.
+    #[test]
+    fn wp369_referring_decl_directive_each_expansion_its_own() {
+        let src = "namespace acme { int f(int); }\n#define D using namespace acme;\n\
+                   namespace x { D }\nnamespace y { D }\n";
+        two_own(&body_lookups(src, Role::UsingDirective, |c, p| {
+            c.referring_decl(p, p.referent.expect("a referent"))
+        }));
+    }
+
+    /// F1: `referring_decl` ties a namespace alias's target in a
+    /// replacement list to its own expansion's alias.
+    #[test]
+    fn wp369_referring_decl_alias_each_expansion_its_own() {
+        let src = "namespace acme { int f(int); }\n#define A(n) namespace n = acme;\n\
+                   A(p)\nA(q)\n";
+        two_own(&body_lookups(src, Role::NamespaceAlias, |c, p| {
+            c.referring_decl(p, p.referent.expect("a referent"))
+        }));
     }
 
     // §10.2 rule 1: every role takes part.

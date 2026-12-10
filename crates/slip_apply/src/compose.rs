@@ -48,6 +48,11 @@ pub(crate) struct Expansion {
     pub bytes: Vec<u8>,
     pub spells: Vec<Landing>,
     marks: Vec<(usize, Mark)>,
+    /// Whether [`Self::push_bytes`] or [`Self::append`] wrote a line break
+    /// (`\n` or `\r`). Kept as they write, so an expansion is never scanned
+    /// again where it is appended: a chain of copies is linear (§7.1 "Line
+    /// breaks in directives"; WP-369 review round 1, F5).
+    line_break: bool,
 }
 
 /// A line-structure mark at an offset of an expansion's bytes.
@@ -138,6 +143,7 @@ impl Expansion {
         if (self.bytes.len() as u64).saturating_add(slice.len() as u64) > limit {
             return Err(ApplyError::TooLarge(path.to_vec()));
         }
+        self.line_break |= slice.iter().any(|&b| b == b'\n' || b == b'\r');
         self.bytes.extend_from_slice(slice);
         Ok(())
     }
@@ -161,6 +167,7 @@ impl Expansion {
         );
         self.marks.extend(other.marks.iter().map(|&(at, m)| (at + shift, m)));
         self.bytes.extend_from_slice(&other.bytes);
+        self.line_break |= other.line_break;
         if let Some(a) = meet {
             self.merge_runs(a, b);
         }
@@ -417,7 +424,7 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Settled, ApplyErro
     let mut out = Expansion {
         bytes: Vec::with_capacity(raw.bytes.len() + 2 * raw.marks.len()),
         spells: Vec::with_capacity(raw.spells.len()),
-        marks: Vec::new(),
+        ..Expansion::default()
     };
     let mut runs: Vec<Run> = Vec::new();
     let mut regions: Vec<Region> = Vec::new();
@@ -925,6 +932,9 @@ pub(crate) struct Work<'a, 'b> {
     carrying_copies: Vec<Vec<usize>>,
     /// Maximum permitted post-image size in bytes (defaults to [`POST_MAX`]).
     post_max: u64,
+    /// For each file an edit writing a line break into was scanned for
+    /// ([`Work::check_line_breaks`]): its scans, one per reading.
+    line_scans: BTreeMap<usize, Vec<Lexed>>,
 }
 
 /// Result of [`Work::post_image`]: post-image bytes, spelled landings, and
@@ -958,6 +968,7 @@ impl<'a, 'b> Work<'a, 'b> {
             checked_files: vec![false; lay.set.files.len()],
             carrying_copies,
             post_max,
+            line_scans: BTreeMap::new(),
         }
     }
 
@@ -1006,6 +1017,9 @@ impl<'a, 'b> Work<'a, 'b> {
         needed.sort_unstable_by_key(|&e| self.position[e]);
         for &e in &needed {
             let x = self.expand(e, &bytes, path)?;
+            if e < lay.edits() && x.line_break {
+                self.check_line_breaks(e, &bytes, &x.bytes)?;
+            }
             if lay.inserts() == 0 {
                 debug_assert_eq!(
                     x.bytes.len() as u64,
@@ -1036,6 +1050,68 @@ impl<'a, 'b> Work<'a, 'b> {
             "compose emitted OVLY v2 spans that do not match pre/post bytes"
         );
         Ok((post.bytes, post.spells, spans))
+    }
+
+    /// `spec/edits.md` §7.1 (WP-369): an edit whose expansion `x` holds a
+    /// line break (whatever piece writes it: spelled, literal, identifier,
+    /// dependent or copy) and that ends inside a preprocessing directive of
+    /// its file, under any reading ([`scan`]), must leave the rest of that
+    /// directive in it: the file's bytes before the edit, `x`, then the
+    /// directive's bytes after the edit, read by the same [`scan`], must
+    /// hold one directive that runs to their end (from the directive's own
+    /// start when the edit starts inside it). A line splice in `x` keeps the
+    /// directive going; any other line break would end it there (a
+    /// `#define`'s replacement list: a tier-2 edit) and change the
+    /// directive structure of the file, which no edit may. An edit that
+    /// takes in the directive's line ending writes where the directive
+    /// ends itself. Refused too where apply follows too many readings at
+    /// once ([`Lexed::blind`]).
+    fn check_line_breaks(
+        &mut self,
+        e: usize,
+        bytes: &BTreeMap<usize, Vec<u8>>,
+        x: &[u8],
+    ) -> Result<(), ApplyError> {
+        let edit = self.lay.edit(e);
+        let file = edit.file as usize;
+        let text = &bytes[&file];
+        let readings = Reading::of(text);
+        let scans = self
+            .line_scans
+            .entry(file)
+            .or_insert_with(|| readings.iter().map(|&rd| scan(text, rd, &[], true)).collect());
+        let (lo, hi) = (edit.lo, edit.hi);
+        let refused = |l: &Lexed, rd: Reading| {
+            if blind_meets(&l.blind, lo, hi) {
+                return true;
+            }
+            l.directives.meeting(lo, hi).any(|d| {
+                // Only an edit that ends inside the directive's line, and
+                // does not hold its start and its end both.
+                if !(d.0 < hi && hi <= d.1) || (lo <= d.0 && hi >= d.1) {
+                    return false;
+                }
+                let mut t = Vec::with_capacity(lo as usize + x.len() + (d.1 - hi) as usize);
+                t.extend_from_slice(&text[..lo as usize]);
+                t.extend_from_slice(x);
+                t.extend_from_slice(&text[hi as usize..d.1 as usize]);
+                let end = t.len() as u64;
+                let after = scan(&t, rd, &[], true);
+                let at = lo + x.len() as u64;
+                !after
+                    .directives
+                    .meeting(end.saturating_sub(1), end)
+                    .any(|p| p.1 == end && if lo > d.0 { p.0 == d.0 } else { p.0 < at.max(lo + 1) })
+            })
+        };
+        if scans.iter().zip(readings.iter()).any(|(l, &rd)| refused(l, rd)) {
+            return Err(ApplyError::Invalid(format!(
+                "{}: edit {e} writes a line break into a preprocessing directive, which would \
+                 end it (spec/edits.md §7.1)",
+                String::from_utf8_lossy(&self.lay.set.files[file].path)
+            )));
+        }
+        Ok(())
     }
 
     /// The expansion of node `e` (replace or insert): its pieces in order.

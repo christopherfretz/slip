@@ -358,7 +358,8 @@ int g(int u, int v) { return d(MAX(u, v)) + WRAP(e(u, 5)) + ID(d(7)); }
 /// Rule 5 with macros: an argument that is a macro invocation has the
 /// invocation for extent (tier 0); a call and its arguments inside a
 /// macro argument have the bytes of the argument (tier 1); a call that is
-/// the whole expansion of an invocation has the invocation (§5.4 rule 6).
+/// the whole expansion of one argument has the argument's bytes, at tier
+/// 1 (§5.4 rule 6, WP-369).
 #[test]
 fn s6_7_rule5_arguments_and_macros() {
     with(&[("main.cpp", MACROS)], |_, s| {
@@ -373,11 +374,38 @@ fn s6_7_rule5_arguments_and_macros() {
         for a in s.arguments(es[0]).unwrap() {
             assert_eq!(s.tiers(range(s, a).unwrap()), Some([false, true]));
         }
-        // `ID(d(7))`: the whole expansion is the call; its range is the
-        // invocation, at tier 0; its argument is in the argument.
-        assert_eq!(ext(s, ds[1]).as_deref(), Some("ID(d(7))"));
-        assert_eq!(s.tiers(range(s, ds[1]).unwrap()), Some([true, false]));
+        // `ID(d(7))`: the whole expansion is the call, all of the
+        // argument: its range is the argument's `d(7)`, at tier 1.
+        assert_eq!(ext(s, ds[1]).as_deref(), Some("d(7)"));
+        assert_eq!(s.tiers(range(s, ds[1]).unwrap()), Some([false, true]));
         assert_eq!(args(s, ds[1]), some(&["7"]));
+    });
+}
+
+/// WP-369 (Kiln KM-2 r5): an extent whose bytes take in a whole invocation
+/// that runs `_Pragma("push_macro(...)")` or uses `__COUNTER__` is null, so
+/// no script edit replaces them: replacing them would change tokens
+/// outside the expression (the macro `pop_macro` gives back, the value a
+/// later `__COUNTER__` gives). The plain call keeps its extent. (The
+/// argument `2` beside `SAVE` has a range, but the token written before it
+/// is `SAVE`, not `(`: it is not shown to be all of the argument, so it has
+/// no extent either, as before.)
+#[test]
+fn wp369_an_extent_over_pragma_or_counter_invocations_is_null() {
+    let src = "int d(int);\n\
+               #define X 1\n\
+               #define SAVE _Pragma(\"push_macro(\\\"X\\\")\")\n\
+               #define RESTORE _Pragma(\"pop_macro(\\\"X\\\")\")\n\
+               #define NEXT __COUNTER__\n\
+               int g() { return d(SAVE 2) + d(NEXT + 0) + d(5 + 0); }\n\
+               #undef X\n#define X 3\nRESTORE\nint w = X + __COUNTER__;\n";
+    with(&[("main.cpp", src)], |_, s| {
+        let ds = calls_of(s, one(s, "d"));
+        let got: Vec<_> = ds.iter().map(|&x| ext(s, x)).collect();
+        assert_eq!(got, [None, None, Some("d(5 + 0)".to_owned())]);
+        assert_eq!(args(s, ds[0]), [None]);
+        assert_eq!(args(s, ds[1]), [None]);
+        assert_eq!(args(s, ds[2]), some(&["5 + 0"]));
     });
 }
 
@@ -1359,6 +1387,9 @@ fn on_disk<R: Send>(
     };
     let mut options = slip_kiln::ParseOptions::default();
     options.written = true;
+    // As the worker's map of a transform: the record, whose
+    // `written_range` gives the extents (WP-369).
+    options.pp_record = true;
     slip_kiln::parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
         let owned = |_: &[u8]| true;
         f(&KilnSubject::new(unit, &owned).expect("a unit with tables"))
@@ -1373,7 +1404,9 @@ fn on_disk<R: Send>(
 
 /// The place of an expression with an extent is its extent; of one whose
 /// tokens a macro's replacement list wrote, the invocation; of one with
-/// no extent and no macro, unnamed.
+/// no extent and no macro, unnamed. A call that is all of a replacement
+/// list (`CALL`) is tier 2 (§5.4 rule 6, WP-369): no extent, and its place
+/// is the invocation.
 #[test]
 fn s7_4_rule3_the_place_of_an_expression() {
     let src = "\
@@ -1390,9 +1423,11 @@ int a = f(1) + CALL + f(new int(3) != nullptr) + f(1
         let place = |x| s.place(Value::Expression(x));
         let PlaceOf::Own(r) = place(xs[0]) else { panic!("own") };
         assert_eq!(s.text(r), b"f(1)");
-        // `CALL` is the whole expansion: the call's extent is the
-        // invocation, its own place.
-        assert_eq!(ext(s, xs[1]).as_deref(), Some("CALL"));
+        // `CALL` is the whole expansion, all of the replacement list: no
+        // extent; the invocation is its nearest place.
+        assert_eq!(ext(s, xs[1]), None);
+        let PlaceOf::Nearest(r) = place(xs[1]) else { panic!("nearest") };
+        assert_eq!(s.text(r), b"CALL");
         // Its argument `2` is of no tier: its place is the invocation.
         let two = s.arguments(xs[1]).unwrap()[0];
         assert_eq!(ext(s, two), None);
