@@ -11,7 +11,7 @@ use slip_model::formats;
 use slip_model::hash::content_digest;
 pub use slip_model::landings::POST_MAX;
 use slip_model::landings::{Layout, LayoutError};
-use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile};
+use slip_model::overlay::{Content, HeadMember, HeadObligation, Obligation, Overlay, OverlayFile};
 
 use crate::compose::Work;
 use crate::{ApplyError, Built, Files};
@@ -102,6 +102,39 @@ pub fn build_into_with_kept_spellings(
     kept_spellings: &[(Place, Digest)],
     sink: &mut dyn FnMut(&OverlayFile, &[u8]) -> std::io::Result<()>,
 ) -> Result<Overlay, ApplyError> {
+    build_into_with_obligations(set, set_id, files, kept_spellings, &[], sink)
+}
+
+/// A head obligation in the pre-image (`spec/landed/verify/WP-385.md`):
+/// `file` an index of the edit set's files, `hi` the end of the anchor's
+/// carrier in its pre-image, `members` the anchors' spellings and the keys
+/// they denote there. The builder maps `hi` through the applied spans to
+/// the overlay's [`HeadObligation`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreHead {
+    pub file: u64,
+    pub hi: u64,
+    pub members: Vec<HeadMember>,
+}
+
+/// [`build_into_with_kept_spellings`] with head obligations: the edit map
+/// of WP-385. Head obligations at one `(file, hi)` merge into one, their
+/// members' union.
+///
+/// # Errors
+/// The errors of [`build_into_with_kept_spellings`], or a head obligation
+/// whose file is not one of the set's, whose `hi` is 0 or past the
+/// pre-image, whose carrier's last byte an edit replaces (the edit reaches
+/// the anchor), with no member or an empty spelling, or one spelling meant
+/// as two entities (`uses_disagree`).
+pub fn build_into_with_obligations(
+    set: &EditSet,
+    set_id: Digest,
+    files: &dyn Files,
+    kept_spellings: &[(Place, Digest)],
+    heads: &[PreHead],
+    sink: &mut dyn FnMut(&OverlayFile, &[u8]) -> std::io::Result<()>,
+) -> Result<Overlay, ApplyError> {
     let lay = layout(set)?;
     match formats::content_id(&set.to_bytes()) {
         Ok(id) if id == set_id => {}
@@ -119,16 +152,19 @@ pub fn build_into_with_kept_spellings(
         }
         kept_by_file.entry(place.file).or_default().insert((place, key));
     }
+    let heads_by_file = merge_heads(set, heads)?;
     let mut work = Work::new(&lay);
     let mut out_files = Vec::new();
     let has_inserts = !set.insertions.edits.is_empty();
     let mut overlay_index = vec![None; set.files.len()];
     let mut spellings = Vec::new();
+    let mut head_out = Vec::new();
     for (f, slot) in overlay_index.iter_mut().enumerate() {
         let kept = kept_by_file.get(&(f as u64));
+        let file_heads = heads_by_file.get(&(f as u64));
         let (post, spells, spans) = if lay.post_sizes[f].is_some() {
             work.post_image(f, files)?
-        } else if kept.is_some() {
+        } else if kept.is_some() || file_heads.is_some() {
             (read_checked(set, f, files)?, Vec::new(), Vec::new())
         } else {
             continue;
@@ -155,6 +191,18 @@ pub fn build_into_with_kept_spellings(
                 let (lo, hi) = kept_post_range(&entry, place)?;
                 spellings.push(Obligation { file: ofile, lo, hi, key });
             }
+        }
+        for (&hi, members) in file_heads.into_iter().flatten() {
+            let place = Place { file: f as u64, lo: hi - 1, hi };
+            let (_, hi) = kept_post_range(&entry, place).map_err(|_| {
+                ApplyError::Invalid(format!(
+                    "head obligation at {}:{hi}: an edit reaches the anchor's carrier",
+                    String::from_utf8_lossy(&file.path)
+                ))
+            })?;
+            let members =
+                members.iter().map(|(ident, &key)| HeadMember { ident: ident.clone(), key });
+            head_out.push(HeadObligation { file: ofile, hi, members: members.collect() });
         }
         out_files.push(entry);
         if has_inserts {
@@ -183,9 +231,49 @@ pub fn build_into_with_kept_spellings(
         spellings.windows(2).all(|w| w[0] < w[1]),
         "two landings of spelled text are distinct ranges of a post-image"
     );
-    let overlay = Overlay { edits: set_id, files: out_files, spellings };
+    let overlay = Overlay { edits: set_id, files: out_files, spellings, heads: head_out };
     debug_assert_eq!(overlay.validate(), Ok(()), "build makes a valid overlay");
     Ok(overlay)
+}
+
+/// The head obligations by file and `hi`, each one's members by spelling
+/// (`build_into_with_obligations`): one spelling with two keys at one
+/// `(file, hi)` is `uses_disagree`.
+type Heads = BTreeMap<u64, BTreeMap<u64, BTreeMap<Vec<u8>, Digest>>>;
+
+fn merge_heads(set: &EditSet, heads: &[PreHead]) -> Result<Heads, ApplyError> {
+    let mut out = Heads::new();
+    for h in heads {
+        let size = usize::try_from(h.file).ok().and_then(|f| set.files.get(f)).map(|f| f.size);
+        let Some(size) = size else {
+            return Err(ApplyError::Invalid(format!(
+                "head obligation file {} is not the set's",
+                h.file
+            )));
+        };
+        if h.hi == 0 || h.hi > size {
+            return Err(ApplyError::Invalid(format!(
+                "head obligation end {} is not within its pre-image",
+                h.hi
+            )));
+        }
+        if h.members.is_empty() || h.members.iter().any(|m| m.ident.is_empty()) {
+            return Err(ApplyError::Invalid(
+                "a head obligation has no member, or a member with no spelling".to_string(),
+            ));
+        }
+        let at = out.entry(h.file).or_default().entry(h.hi).or_default();
+        for m in &h.members {
+            if *at.entry(m.ident.clone()).or_insert(m.key) != m.key {
+                return Err(ApplyError::Invalid(format!(
+                    "head obligation at {}: `{}` meant as two entities (uses_disagree)",
+                    h.hi,
+                    String::from_utf8_lossy(&m.ident)
+                )));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Locate unchanged bytes using the last applied edit before the keep.

@@ -514,6 +514,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut h_violation = 0u64;
         let mut indeterminate: BTreeMap<String, u64> = BTreeMap::new();
         let mut requalify_refusals: BTreeMap<String, u64> = BTreeMap::new();
+        let mut t2_sites = BTreeSet::new();
 
         for (obs, track) in selected.iter().zip(tracks.iter_mut()) {
             track.proposed_edits_last_round = false;
@@ -574,9 +575,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     && c.value > 0
                 {
                     *requalify_refusals.entry(c.name.clone()).or_insert(0) += c.value;
+                } else if let Some(cause) = c.name.strip_prefix("m4.rq.t2.")
+                    && !T2_TALLIES.contains(&cause)
+                    && c.value > 0
+                {
+                    // A tier-2 site refused by its fates or a guard (WP-373).
+                    *requalify_refusals.entry(c.name.clone()).or_insert(0) += c.value;
                 }
             }
             if let Some(edits) = &shard.edits {
+                t2_sites.extend(slip_refactor::relocate::harness::t2_claim_sites([edits]));
                 for claim in &edits.claims {
                     match claim.stance {
                         Stance::Replace => {
@@ -643,6 +651,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if tally.contested_h() > 0 {
             *counts.contested.entry("rq_contested_h".to_owned()).or_insert(0) +=
                 tally.contested_h();
+        }
+        let t2_contested = slip_refactor::relocate::harness::t2_contested(&edit_set, &t2_sites);
+        if t2_contested > 0 {
+            *counts.contested.entry("m4.rq.t2.contested".to_owned()).or_insert(0) += t2_contested;
         }
 
         // Attribute edit-set refusals to every observer whose inputs contain the refused file.
@@ -1213,6 +1225,29 @@ fn pins_explain_text(
         let classes: Vec<&str> = classes.iter().map(String::as_str).collect();
         let _ = writeln!(out, "pin\t{k}\tsites={sites}\tclasses={}", classes.join(","));
     }
+    // The refused sites in macros, by macro (design macro-sites §7: "1 macro,
+    // 40 sites", not 40 lines): sites, those `pin none`, and their reasons.
+    let mut by_macro: BTreeMap<&[u8], (u64, u64, BTreeSet<&str>)> = BTreeMap::new();
+    for r in edit_set.refusals.iter().filter(|r| r.cause != Cause::NoEdit) {
+        let Some(m) = &r.macro_site else { continue };
+        let e = by_macro.entry(m.name.as_slice()).or_default();
+        e.0 += 1;
+        let site = r.file.map(|file| PinSite::Range(Place { file, lo: r.lo, hi: r.hi }));
+        if site.and_then(|s| edit_set.pins_of(s)).is_none_or(<[_]>::is_empty) {
+            e.1 += 1;
+        }
+        let why = if r.cause == Cause::SiteRefused { r.reason.name() } else { r.cause.name() };
+        e.2.insert(why);
+    }
+    for (name, (sites, none, why)) in &by_macro {
+        let why: Vec<&str> = why.iter().copied().collect();
+        let _ = writeln!(
+            out,
+            "macro\t{}\tsites={sites}\tpin_none={none}\treasons={}",
+            String::from_utf8_lossy(name),
+            why.join(",")
+        );
+    }
     out
 }
 
@@ -1238,6 +1273,10 @@ fn stay_seeds_by_rule(stay_set: &slip_model::migrate::StaySetPart) -> BTreeMap<S
     }
     out
 }
+
+/// The `m4.rq.t2.*` counters that tally sites and landings rather than name a
+/// refusal's cause (`spec/landed/migrate/WP-373.md`); the rest are causes.
+const T2_TALLIES: [&str; 4] = ["landings", "sites", "rung3", "stringized"];
 
 /// The rule's name in the history (`spec/migrate.md` §4.3).
 const fn stay_rule_name(r: slip_model::migrate::StayReason) -> &'static str {

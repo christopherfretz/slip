@@ -1485,7 +1485,7 @@ fn hand(fx: &Fx, set: Digest, entries: &[(Vec<u8>, &[u8], &[u8])]) -> (String, D
         })
         .collect();
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    let overlay = Overlay { edits: set, files, spellings: vec![] };
+    let overlay = Overlay { edits: set, files, spellings: vec![], heads: Vec::new() };
     let id = store.publish_object(Object::Overlay, &overlay.to_bytes()).unwrap();
     (fx.publish_result(&fx.result(set, Some(id), State::Verified)), id)
 }

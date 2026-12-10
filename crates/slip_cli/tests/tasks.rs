@@ -253,7 +253,7 @@ impl Tree {
         let mut files = vec![file("c.cpp", C_POST), file("v.h", V_POST)];
         files.extend_from_slice(extra);
         files.sort_by(|a, b| a.path.cmp(&b.path));
-        Overlay { edits: Digest([0x0e; 32]), files, spellings: Vec::new() }
+        Overlay { edits: Digest([0x0e; 32]), files, spellings: Vec::new(), heads: Vec::new() }
     }
 
     /// `c.cpp` mapped (no transform: the hand-made overlay has no request)
@@ -989,6 +989,7 @@ fn s5_1_two_entries_of_one_file_fail_the_job() {
         edits: Digest([0x0f; 32]),
         files: vec![tree.entry("m.h", m1, m2)],
         spellings: Vec::new(),
+        heads: Vec::new(),
     };
     let only = tree.put_overlay(&only, &[m2]);
     let shard = tree.verify_limit(&q_cpp, only, declared, None).unwrap();
@@ -997,6 +998,7 @@ fn s5_1_two_entries_of_one_file_fail_the_job() {
         edits: Digest([0x0f; 32]),
         files: vec![tree.entry("m.h", m1, m2), tree.entry("m2.h", m1, m1)],
         spellings: Vec::new(),
+        heads: Vec::new(),
     };
     let both = tree.put_overlay(&both, &[m2, m1]);
     let err = tree.verify_limit(&q_cpp, both, declared, None).unwrap_err();
@@ -1039,7 +1041,8 @@ fn s5_1_two_entries_of_one_file_in_two_cases_fail_the_job() {
     let w3: &[u8] = b"#define W 3\n";
     let mut files = vec![tree.entry("W.h", &w_h, &w_h), tree.entry("w.h", &w_h, w3)];
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    let both = Overlay { edits: Digest([0x0f; 32]), files, spellings: Vec::new() };
+    let both =
+        Overlay { edits: Digest([0x0f; 32]), files, spellings: Vec::new(), heads: Vec::new() };
     let both = tree.put_overlay(&both, &[&w_h, w3]);
     let err = tree.verify_limit(&k_cpp, both, declared, None).unwrap_err();
     assert!(err.contains("names one file twice"), "{err}");
@@ -1063,6 +1066,7 @@ fn s5_3_another_name_of_an_overlay_file() {
         edits: Digest([0x0f; 32]),
         files: vec![tree.entry("m.h", m1, m2)],
         spellings: Vec::new(),
+        heads: Vec::new(),
     };
     let only = tree.put_overlay(&only, &[m2]);
     let shard = tree.verify_limit(&o, only, declared, None).unwrap();
@@ -1096,7 +1100,8 @@ fn s5_1_an_overlay_file_gone_since_the_map_phase() {
     let c_alone: &[u8] = b"int c = 1;\n";
     let mut files = vec![tree.entry("c.cpp", &c_pre, c_alone), tree.entry("w.h", &w, w2)];
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    let not_read = Overlay { edits: Digest([0x0f; 32]), files, spellings: Vec::new() };
+    let not_read =
+        Overlay { edits: Digest([0x0f; 32]), files, spellings: Vec::new(), heads: Vec::new() };
     let not_read = tree.put_overlay(&not_read, &[c_alone, w2]);
     let shard = tree.verify_limit(&o, not_read, declared, None).unwrap();
     assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
@@ -1178,6 +1183,7 @@ fn s5_3_left_behind_in_the_overlay_form() {
         edits: Digest([0x0f; 32]),
         files: vec![tree.entry("c.cpp", &c_pre, c_post)],
         spellings: Vec::new(),
+        heads: Vec::new(),
     };
     let ovly = tree.put_overlay(&overlay, &[c_post]);
     let shard = tree.verify_limit(&o, ovly, declared, None).unwrap();
@@ -1239,7 +1245,8 @@ fn s5_1_a_diagnosed_parse_that_loading_fixes() {
     let mut files =
         vec![tree.entry("c.cpp", &c_pre, c_post), tree.entry("z.h", b"int zz = nope;\n", z_post)];
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    let overlay = Overlay { edits: Digest([0x0f; 32]), files, spellings: Vec::new() };
+    let overlay =
+        Overlay { edits: Digest([0x0f; 32]), files, spellings: Vec::new(), heads: Vec::new() };
     let ovly = tree.put_overlay(&overlay, &[c_post, z_post]);
     let shard = tree.verify_limit(&o, ovly, declared, None).unwrap();
     assert_eq!(kind(&shard), VerdictKind::Verified, "{}", reason(&shard));
@@ -1260,7 +1267,8 @@ fn s5_1_embed_of_an_overlay_file() {
     let (o, declared) = tree.map_publish("em.cpp", 10);
     let mut files = vec![tree.entry("em.cpp", pre, post), tree.entry("y.bin", b"ZZ", b"AB")];
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    let overlay = Overlay { edits: Digest([0x0f; 32]), files, spellings: Vec::new() };
+    let overlay =
+        Overlay { edits: Digest([0x0f; 32]), files, spellings: Vec::new(), heads: Vec::new() };
     let ovly = tree.put_overlay(&overlay, &[post, b"AB"]);
     let shard = tree.verify_limit(&o, ovly, declared, None).unwrap();
     assert_eq!(kind(&shard), VerdictKind::Verified, "{}", reason(&shard));

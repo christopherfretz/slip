@@ -11,7 +11,7 @@ use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::source::FileId;
 use slip_model::Digest;
-use slip_model::edits::{PinSite, Place, Reason, tiers};
+use slip_model::edits::{Edits, PinSite, Place, Reason, tiers};
 use slip_model::editset::{Cause, EditSet, InsertSite, SetState};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, BasisRoot, MigrateRule};
 use slip_model::transform::Ownership;
@@ -498,6 +498,40 @@ fn record_site_refusal(
         return;
     }
     *out.block_refusals.entry(cause.name().to_owned()).or_insert(0) += 1;
+}
+
+/// The tier-2 claim sites of the observers' sections, by path and range: the
+/// ranges of an owned replacement list some observer claimed at tier 2
+/// (`spec/migrate.md` §11.8, `spec/landed/migrate/WP-373.md`).
+pub fn t2_claim_sites<'a>(
+    sections: impl IntoIterator<Item = &'a Edits>,
+) -> BTreeSet<(Vec<u8>, u64, u64)> {
+    let mut out = BTreeSet::new();
+    for e in sections {
+        for c in e.claims.iter().filter(|c| c.tiers & tiers::T2 != 0) {
+            if let Some(f) = e.files.get(c.file as usize) {
+                out.insert((f.path.clone(), c.lo, c.hi));
+            }
+        }
+    }
+    out
+}
+
+/// `m4.rq.t2.contested` (design macro-sites §5.4 across observers, package B1):
+/// the edit set's `contested` and `divergent` refusals at a tier-2 claim site
+/// (`t2_sites`, [`t2_claim_sites`]). A map counter reads one observer; this one
+/// reads the reduced set.
+pub fn t2_contested(edit_set: &EditSet, t2_sites: &BTreeSet<(Vec<u8>, u64, u64)>) -> u64 {
+    edit_set
+        .refusals
+        .iter()
+        .filter(|r| matches!(r.cause, Cause::Contested | Cause::Divergent))
+        .filter(|r| {
+            r.file
+                .and_then(|fi| edit_set.files.get(fi as usize))
+                .is_some_and(|f| t2_sites.contains(&(f.path.clone(), r.lo, r.hi)))
+        })
+        .count() as u64
 }
 
 /// Counts block refusals by reason, contested refusals by kind, `stay_not_honoured`,

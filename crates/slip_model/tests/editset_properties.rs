@@ -382,7 +382,7 @@ fn gen_overlay(r: &mut Lcg) -> Overlay {
         spellings.sort();
         spellings.dedup();
     }
-    Overlay { edits: d(4), files, spellings }
+    Overlay { edits: d(4), files, spellings, heads: Vec::new() }
 }
 
 // spec/edits.md §6.1, §7.1, spec/model.md §10: a generated value that

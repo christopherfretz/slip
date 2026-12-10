@@ -12,9 +12,25 @@ use super::*;
 /// Runs `slip migrate run` (`legacy` to `acme`) over `own.h` and `a.cpp`; returns
 /// the summary and the store's pins explanation of each round, in order.
 fn wp378_run(tag: &str, own: &str, a: &str, policy: &str) -> (Value, Vec<String>) {
+    wp378_run_dep(tag, own, a, None, policy)
+}
+
+/// [`wp378_run`] with `dep`, when given, written to `dep/grt.h` beside the owned
+/// tree (read-only: `a.cpp` includes it as `../dep/grt.h`).
+fn wp378_run_dep(
+    tag: &str,
+    own: &str,
+    a: &str,
+    dep: Option<&str>,
+    policy: &str,
+) -> (Value, Vec<String>) {
     let root = test_root(tag);
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
+    if let Some(dep) = dep {
+        fs::create_dir(root.join("dep")).unwrap();
+        fs::write(root.join("dep/grt.h"), dep).unwrap();
+    }
     fs::write(src.join("own.h"), own).unwrap();
     fs::write(src.join("a.cpp"), a).unwrap();
     let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
@@ -63,6 +79,9 @@ fn wp378_none_causes(summary: &Value, n: usize) -> (Option<u64>, Option<u64>) {
     (get_u64(rq, "m4.rq.pin_none.no_unit_holder"), get_u64(rq, "m4.rq.pin_none.units_stay"))
 }
 
+/// The read-only header that defines `GRT` (`dep/grt.h`).
+const WP378_GRT: &str = "#pragma once\n#define GRT GR\n";
+
 /// The macro-body site at `INST(GR)` pins the two moving units its names find
 /// (`legacy::GR`, `legacy::R`), not their holder `legacy`; round 2 folds and
 /// the run completes.
@@ -85,14 +104,24 @@ fn wp378_instantiation_in_a_macro_pins_units_and_the_run_completes() {
     assert!(pins.contains("\tlegacy::GR\tpins=2\t"), "{pins}");
 }
 
-/// The `site` line of round `n`'s pin explanation that names `unit`.
-fn wp378_site<'a>(pins: &'a [String], n: usize, unit: &str) -> &'a str {
-    let text = &pins[n - 1];
-    let site: Vec<&str> = text
+/// The `site` lines of round `n`'s pin explanation that name `unit`, in `file`
+/// (`a.cpp` or `own.h`).
+fn wp378_sites_in<'a>(pins: &'a [String], n: usize, unit: &str, file: &str) -> Vec<&'a str> {
+    pins[n - 1]
         .lines()
-        .filter(|l| l.starts_with("site\t") && l.contains(&format!("\t{unit}\t")))
-        .collect();
-    assert_eq!(site.len(), 1, "{unit}: {text}");
+        .filter(|l| {
+            l.starts_with("site\t")
+                && l.contains(&format!("/src/{file}\t"))
+                && l.contains(&format!("\t{unit}\t"))
+        })
+        .collect()
+}
+
+/// The `site` line of round `n`'s pin explanation in `a.cpp` (the invocation)
+/// that names `unit`.
+fn wp378_site<'a>(pins: &'a [String], n: usize, unit: &str) -> &'a str {
+    let site = wp378_sites_in(pins, n, unit, "a.cpp");
+    assert_eq!(site.len(), 1, "{unit}: {}", pins[n - 1]);
     site[0]
 }
 
@@ -116,13 +145,18 @@ fn wp378_frozen_cause(summary: &Value) -> &str {
 /// keeps it, a broken basis (RQ-1), and freezes the observer: fail closed, no
 /// file changed. `stay legacy::R` by policy freezes it the same way with a
 /// Kiln before WP-5011.
+///
+/// `GRT` is a read-only header's macro, so its body name is class X (an owned
+/// macro's body is tier-2 text since WP-373, written rooted).
 #[test]
 fn known_limit_wp383_directive_holder_pins_its_unit_then_the_observer_freezes() {
     let own = "#pragma once\nnamespace legacy {\ntemplate<class T> struct R { static int h; };\n\
-        template<class T> int R<T>::h = 0;\nstruct G {};\nusing GR = G;\n}\n#define GRT GR\n";
-    let a = "#include \"own.h\"\nnamespace legacy { template int R<GRT>::h; }\n\
+        template<class T> int R<T>::h = 0;\nstruct G {};\nusing GR = G;\n}\n";
+    let a = "#include \"own.h\"\n#include \"../dep/grt.h\"\n\
+        namespace legacy { template int R<GRT>::h; }\n\
         int user() { return legacy::R<legacy::G>::h; }\n";
-    let (summary, pins) = wp378_run("wp378-holder", own, a, "stay legacy::GR\n");
+    let (summary, pins) =
+        wp378_run_dep("wp378-holder", own, a, Some(WP378_GRT), "stay legacy::GR\n");
     assert_eq!(wp378_none_causes(&summary, 1), (None, None), "{summary:?}");
     let site = wp378_site(&pins, 1, "legacy::R");
     assert!(site.starts_with("site\tsite_refused\tmacro_body\t"), "{site}");
@@ -150,8 +184,8 @@ const WP378_REGISTRY_USER: &str = "#include \"own.h\"\nusing namespace legacy;\n
     INSTREG(GCRegistry)\nint user() { return Registry<GCS>::Head ? 1 : 0; }\n";
 
 /// The run completes refusal-free with no `pin none` in any round, and round
-/// 1's single refused site is the `macro_body` site at the invocation, with
-/// `site` its pin explanation line's tail.
+/// 1's refused site at the invocation is a `macro_body` site, with `site` its
+/// pin explanation line's tail; the macro's body adds its two tier-2 sites.
 fn wp378_registry_completes(summary: &Value, pins: &[String], unit: &str, site: &str) {
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     assert_eq!(get_str(summary, "plan_state"), Some("complete"), "{summary:?}");
@@ -163,6 +197,16 @@ fn wp378_registry_completes(summary: &Value, pins: &[String], unit: &str, site: 
     let line = wp378_site(pins, 1, unit);
     assert!(line.starts_with("site\tsite_refused\tmacro_body\t"), "{line}");
     assert!(line.ends_with(site), "{line}");
+    // WP-373: `INSTREG` is an owned macro, so the qualifiers `Registry` of its
+    // two out-of-class definitions are tier-2 sites in `own.h`, declarative
+    // (`macro_body`), each pinned by `legacy::Registry` alone; they add no
+    // `pin none`.
+    let body = wp378_sites_in(pins, 1, "legacy::Registry", "own.h");
+    assert_eq!(body.len(), 2, "{}", pins[0]);
+    for l in body {
+        assert!(l.starts_with("site\tsite_refused\tmacro_body\t"), "{l}");
+        assert!(l.ends_with("\tpins=1\tobs=1\tmacro=true\tnone="), "{l}");
+    }
 }
 
 /// Was WP-378's known limit (`units_stay`), cured by Kiln WP-5011 (WP-383).
@@ -208,14 +252,19 @@ fn wp378_registry_pins_both_units_and_completes() {
 /// With `legacy::in::R` kept, the next round freezes the observer as
 /// [`known_limit_wp383_directive_holder_pins_its_unit_then_the_observer_freezes`]
 /// does.
+///
+/// `GRT` is a read-only header's macro, so its body name is class X (an owned
+/// macro's body is tier-2 text since WP-373, written rooted).
 #[test]
 fn known_limit_wp383_nested_directive_holder_pins_its_unit_not_by_name() {
     let own = "#pragma once\nnamespace legacy { using GR = long; namespace in {\n\
         template<class T> struct R { static int h; };\n\
-        template<class T> int R<T>::h = 0;\nstruct G {};\nusing GR = G;\n} }\n#define GRT GR\n";
-    let a = "#include \"own.h\"\nnamespace legacy { namespace in { template int R<GRT>::h; } }\n\
+        template<class T> int R<T>::h = 0;\nstruct G {};\nusing GR = G;\n} }\n";
+    let a = "#include \"own.h\"\n#include \"../dep/grt.h\"\n\
+        namespace legacy { namespace in { template int R<GRT>::h; } }\n\
         int user() { return legacy::in::R<legacy::in::G>::h + legacy::GR(0); }\n";
-    let (summary, pins) = wp378_run("wp378-byname", own, a, "stay legacy::in::GR\n");
+    let (summary, pins) =
+        wp378_run_dep("wp378-byname", own, a, Some(WP378_GRT), "stay legacy::in::GR\n");
     assert_eq!(wp378_none_causes(&summary, 1), (None, None), "{summary:?}");
     let site = wp378_site(&pins, 1, "legacy::in::R");
     assert!(site.starts_with("site\tsite_refused\tmacro_body\t"), "{site}");

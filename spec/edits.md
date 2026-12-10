@@ -2031,6 +2031,7 @@ post-image byte range, identical to one in a replacement (`verify.md` §10).
 Overlay := edits:     digest                  the edit set id
            files:     list<OverlayFile>       sorted by path, no two equal; not empty
            spellings: list<Obligation>        verify.md §10.1; sorted by (file, lo, hi, key), no two equal
+           heads:     list<HeadObligation>    verify.md §10.1 (WP-385); section 2, present only when not empty
 
 OverlayFile := path:  path                    real path: canonical, not `/` (§2.1)
                pre:   Content
@@ -2058,7 +2059,10 @@ container has no span and a version 2 container has at least one span; every
 span's `pre_lo <= pre_hi <= pre.size`, `post_lo <= post_hi <= post.size`, not
 empty in both coordinates (`pre_lo < pre_hi || post_lo < post_hi`), and spans
 of each file strictly ascending and disjoint in both coordinates; `spellings`
-strictly ascending; each `file` an index of `files`; `lo < hi <= post.size`.
+strictly ascending; each `file` an index of `files`; `lo < hi <= post.size`;
+then the head obligations' (`spec/landed/verify/WP-385.md` §2: a critical
+section `heads`, id 2, written only when not empty, so an overlay without one
+keeps its bytes and content id).
 
 **Span guard (trusted base, WP-188).** `slip_model`'s reader checks structural
 span invariants only; the verify job checks the spans against the pre and post
@@ -2604,7 +2608,7 @@ Stale := rule: uv, observer: digest, direct: uv, kept_via: uv     kept_via: WP-1
 
 Spellings := obligations: uv, passed: uv
              failed: list<FailedSpelling>     in the obligations' order
-FailedSpelling := obligation: uv              its index in the overlay's `spellings`
+FailedSpelling := obligation: uv              its number: an index in the overlay's `spellings`, or past them a head obligation's member (verify.md §10.1)
                   why:        denotes_other = 0 | unseen = 1
                   observers:  uv
                   first:      opt<digest>     absent for `unseen`

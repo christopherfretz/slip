@@ -964,11 +964,13 @@ fn assert_harness_plan_parity(
     survey: &Survey,
 ) {
     // The owned macro spells a reference from the read-only holder to a
-    // mover. The survey checks both units for stays.
+    // mover. Since WP-373 that is tier-2 text: a claim site of the survey, no
+    // class X body site.
+    assert!(survey.body_sites.is_empty(), "{:?}", survey.body_sites);
     assert!(
-        survey.body_sites.iter().any(|site| !site.pins.is_empty()),
-        "expected the owned macro body to pin a mover: {:?}",
-        survey.body_sites
+        survey.sites.iter().any(|site| site.path.ends_with(b"a.cpp") && site.proposal != "reroot"),
+        "expected the owned macro body's site: {:?}",
+        survey.sites
     );
     let ast = unit.ast();
     let holder = ast
@@ -979,7 +981,9 @@ fn assert_harness_plan_parity(
     let input =
         slip_digest::Input { ast, sm: unit.sm(), subject_path, inclusions: unit.inclusions() };
     let holder_id = slip_digest::query::Keys::new(&input).unit_id(holder).unwrap();
-    assert!(product.consulted.keys.binary_search(&consult_stay_key(&holder_id)).is_err());
+    // The holder's expansion is a landing of the tier-2 site, proposed by P0
+    // like any landing: the product plan reads the holder's stay (WP-373).
+    assert!(product.consulted.keys.binary_search(&consult_stay_key(&holder_id)).is_ok());
     assert_eq!(harness.edits, product.edits);
     assert_eq!(harness.pins, product.pins);
     assert_eq!(harness.consulted, product.consulted);
@@ -6254,12 +6258,15 @@ fn carried_to_wp_194_l7_d3_a_mixed_primary_moves_away_from_its_pinned_macro_spec
     let files = [("p.h", L7_P_MIXED), ("m.h", L7_M), ("a.cpp", a)];
     let lp = pin_loop("l7-d3", &rule(), "", &files, None);
     let pin = "legacy::yaml::SequenceElementTraits<int>";
-    // WP-249: the macro-written specialisation's name refuses at the invocation
-    // too, pinning (§11.9 (3)) every mover declaring the name it looks up: the
-    // primary as well as the specialisation.
+    // WP-249: the macro-written specialisation's name refuses, pinning (§11.9
+    // (3)) every mover declaring the name it looks up: the primary as well as
+    // the specialisation. Since WP-373 that name is tier-2 text, refused where
+    // it is written (`m.h`, a declaring landing); the invocation keeps the
+    // specialisation's own refusals.
     let r1 = BTreeSet::from([
-        format!("refuse(include_split) a.cpp:2:1 pin {pin}, legacy::yaml::SequenceElementTraits"),
-        format!("refuse(macro_body) a.cpp:2:1 pin {pin}, legacy::yaml::SequenceElementTraits"),
+        format!("refuse(include_split) a.cpp:2:1 pin {pin}"),
+        format!("refuse(macro_body) a.cpp:2:1 pin {pin}"),
+        format!("refuse(macro_body) m.h:3:77 pin {pin}, legacy::yaml::SequenceElementTraits"),
     ]);
     let r2 =
         BTreeSet::from(["refuse(stay_not_honoured) p.h:2:1 pin legacy::yaml::Hex8".to_owned()]);
@@ -6303,10 +6310,12 @@ fn k3_a_primary_alone_in_its_block_stays_with_its_pinned_macro_specialisation() 
     .unwrap();
     assert!(res.passed, "{}", res.summary());
     let lp = pin_loop("l7-d2", &rule(), "", &files, None);
-    // WP-249: the primary is pinned too (§11.9 (3), see `l7-d3`).
+    // WP-249: the primary is pinned too (§11.9 (3), see `l7-d3`), by the
+    // tier-2 refusal of the name in `m.h` (WP-373).
     let refused = [
-        format!("refuse(include_split) a.cpp:2:1 pin {pin}, legacy::yaml::SequenceElementTraits"),
-        format!("refuse(macro_body) a.cpp:2:1 pin {pin}, legacy::yaml::SequenceElementTraits"),
+        format!("refuse(include_split) a.cpp:2:1 pin {pin}"),
+        format!("refuse(macro_body) a.cpp:2:1 pin {pin}"),
+        format!("refuse(macro_body) m.h:3:77 pin {pin}, legacy::yaml::SequenceElementTraits"),
     ];
     let refused: Vec<&str> = refused.iter().map(String::as_str).collect();
     assert_refused_then_kept("l7-d2", &lp, &refused, &files, None);
@@ -6375,9 +6384,11 @@ fn k3_one_macro_writing_the_root_and_a_nested_opening_refuses_both() {
     let files = [("m.h", m), ("a.cpp", "#include \"m.h\"\nBOTH(int)\n")];
     let lp = pin_loop("m-both", &rule(), "", &files, None);
     let refused = [
-        // WP-249: the primary is pinned too (§11.9 (3), see `l7-d3`).
-        "refuse(include_split) a.cpp:2:1 pin legacy::yaml::Tr<int>, legacy::yaml::Tr",
-        "refuse(macro_body) a.cpp:2:1 pin legacy::yaml::Tr<int>, legacy::yaml::Tr",
+        // WP-249: the primary is pinned too (§11.9 (3), see `l7-d3`), by the
+        // tier-2 refusal of the name in `m.h` (WP-373).
+        "refuse(include_split) a.cpp:2:1 pin legacy::yaml::Tr<int>",
+        "refuse(macro_body) a.cpp:2:1 pin legacy::yaml::Tr<int>",
+        "refuse(macro_body) m.h:2:72 pin legacy::yaml::Tr<int>, legacy::yaml::Tr",
     ];
     assert_refused_then_kept("m-both", &lp, &refused, &files, None);
 }
