@@ -123,7 +123,8 @@ struct Landing {
     guard: Option<Guard>,
     /// A head site's landing (design macro-viability §3.1, H3): its anchor's
     /// found declarations, without the holder: their movers pin a
-    /// `family_split` (the landings need different heads).
+    /// `family_split` (the landings need different heads). The holder is
+    /// [`Pins::holders`]: pinned only when no anchor moves.
     family: Option<Pins>,
 }
 
@@ -158,6 +159,10 @@ struct Pins {
     /// The route declarations [`route_pins`] leaves out because they are no unit
     /// (a namespace): the members fact keys no unit for them.
     non_units: Vec<DeclId>,
+    /// Units whose movers pin only when `units` gives none, before step (3):
+    /// a `family_split`'s landings' holders (design macro-viability §3.1, H3,
+    /// `spec/landed/migrate/WP-387.md` §3).
+    holders: Vec<DeclId>,
 }
 
 impl Pins {
@@ -168,6 +173,7 @@ impl Pins {
         self.names.extend(other.names);
         self.paired_movers.extend(other.paired_movers);
         self.non_units.extend(other.non_units);
+        self.holders.extend(other.holders);
     }
 }
 
@@ -747,8 +753,17 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         other => other,
                     };
                     let pins = holder_and_found(&classifier, ast, keys, row.id, written_rooted);
-                    let family =
-                        row.head.map(|_| holder_and_found(&classifier, ast, keys, row.id, true));
+                    let family = row.head.map(|_| {
+                        let mut family = holder_and_found(&classifier, ast, keys, row.id, true);
+                        family.holders = ast
+                            .written_refs
+                            .get(row.id)
+                            .enclosing
+                            .map(|h| namespace_scope_unit(ast, keys, h))
+                            .into_iter()
+                            .collect();
+                        family
+                    });
                     landings_at.entry(site).or_default().push(Landing {
                         anchor: row.id,
                         at,
@@ -966,11 +981,15 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     {
         for (&site, c) in &by_site {
             let Stance::Refuse { pins, .. } = &c.stance else { continue };
-            if pins.units.is_empty() && pins.names.is_empty() {
+            if pins.units.is_empty() && pins.names.is_empty() && pins.holders.is_empty() {
                 continue;
             }
-            let independent =
-                Pins { units: pins.units.clone(), names: pins.names.clone(), ..Pins::default() };
+            let independent = Pins {
+                units: pins.units.clone(),
+                names: pins.names.clone(),
+                holders: pins.holders.clone(),
+                ..Pins::default()
+            };
             if !resolve_pins(
                 unit,
                 &mut world,
@@ -1681,7 +1700,9 @@ fn holder_and_found(
 }
 
 /// The pin set of a refusal (§11.9, RQ-11): the movers among the units of (1);
-/// if none, the movers declaring the anchor's name (3); if none, empty
+/// if none, the movers among [`Pins::holders`] (a `family_split` whose anchors
+/// all stay: staying the moving holders lands every landing on a keep); if
+/// none, the movers declaring the anchor's name (3); if none, empty
 /// (`pin none`). A mover is a unit inside the root (π not `Out`) the basis does
 /// not keep in place; `(2)` is the judge's (K3).
 fn resolve_pins<L: BasisPartLoader>(
@@ -1699,6 +1720,16 @@ fn resolve_pins<L: BasisPartLoader>(
         first.keys.extend(pins.paired_movers.iter().cloned());
         first.keys.sort_by_key(|(key, _)| *key);
         first.keys.dedup_by_key(|(key, _)| *key);
+    }
+    if first.keys.is_empty() && !pins.holders.is_empty() {
+        let held = movers(unit, world, keys, basis, file_cache, pins.holders.iter().copied())?;
+        if !held.keys.is_empty() {
+            return Ok(Movers {
+                keys: held.keys,
+                set_aside: first.set_aside || held.set_aside,
+                stayed: first.stayed || held.stayed,
+            });
+        }
     }
     if !first.keys.is_empty() || pins.names.is_empty() {
         return Ok(first);

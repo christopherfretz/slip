@@ -514,3 +514,137 @@ fn wp387_h1a_tail_from_argument_is_a_body_site() {
     assert_t1_verified("wp387_h1a", &done, &["m.cpp"]);
     assert_t2_line(&done, "m.cpp", "#define ATTR(ENUM_NAME) ::acme::Attribute::ENUM_NAME");
 }
+
+// Review round 1. Each case is refused with a real pin (never `pin none`)
+// and leaves every file as written.
+
+/// F1 (H3, `spec/landed/migrate/WP-387.md` §3): a relative head expanded in
+/// two scopes whose `X86` are different namespaces. Both anchors stay
+/// (policy), `a::user` moves and `b::user` stays: rooted, the landings need
+/// `::legacy::a::X86` and `::legacy::b::X86`, a split no anchor's move
+/// makes. The refusal is pinned by the moving holder `legacy::a::user()`:
+/// staying it makes both landings keep the head as written.
+#[test]
+fn wp387_family_split_without_a_moving_anchor_pins_the_holder() {
+    let src = "namespace legacy {\nnamespace a { namespace X86 { inline int get_A() { return 1; } } }\nnamespace b { namespace X86 { inline int get_A() { return 2; } } }\n#define GET(N) X86::get_##N()\nnamespace a { inline int user() { return GET(A); } }\nnamespace b { inline int user() { return GET(A); } }\n}\nint main() { return legacy::a::user() + legacy::b::user() - 3; }\n";
+    let policy = "stay legacy::a::X86::get_A\nstay legacy::b::X86::get_A\nstay legacy::b::user\n";
+    let done = converge("wp387_split_holder", &[("m.cpp", src)], &one("m.cpp"), policy);
+    assert_eq!(engine(&done).pin_none, 0);
+    assert_refused_cause(
+        "wp387_split_holder",
+        &done,
+        "macro_body",
+        "m4.rq.head.family_split",
+        "legacy::a::user()",
+    );
+}
+
+/// One head's bytes `legacy` land twice: `Q(Foo)` (a head site, `Foo`
+/// moves) and `Q(sub::Bar)` (its head `legacy::sub` is body and argument,
+/// no head site). `sub::Bar` stays. Writing `::acme` for `Foo` would make
+/// `Q(sub::Bar)` read `::acme::sub::Bar`: the site's fates refuse it
+/// (`use_unrecorded`), pinned by `legacy::Foo`.
+#[test]
+fn wp387_head_beside_mixed_head_landing_refuses() {
+    let src = "namespace legacy { struct Foo { int v = 1; }; namespace sub { struct Bar { int v = 2; }; } }\n#define Q(x) legacy::x\nint main() { Q(Foo) f; Q(sub::Bar) b; return f.v + b.v - 3; }\n";
+    let done = converge("wp387_mixed", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::sub::Bar\n");
+    assert_refused_cause(
+        "wp387_mixed",
+        &done,
+        "macro_body",
+        "m4.rq.head.use_unrecorded",
+        "legacy::Foo",
+    );
+}
+
+/// The same head's bytes land as a head site (`Q(get_B)`, moves) and with
+/// an anchor written as file text after an empty argument (`Q() get_A`,
+/// stays): `refuse(macro_body)`, cause `use_unrecorded`, pinned by
+/// `get_B`.
+#[test]
+fn wp387_head_beside_file_text_anchor_refuses() {
+    let src = "namespace legacy { namespace X86 { inline int get_A() { return 1; } inline int get_B() { return 2; } } }\n#define Q(x) legacy::X86::x\nint main() { return Q(get_B)() + Q() get_A() - 3; }\n";
+    let done =
+        converge("wp387_filetext", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::X86::get_A\n");
+    assert_refused_cause(
+        "wp387_filetext",
+        &done,
+        "macro_body",
+        "m4.rq.head.use_unrecorded",
+        "legacy::X86::get_B()",
+    );
+}
+
+/// p6a across two observers: `a.cpp` reads `GET(A)` (`get_A` stays),
+/// `b.cpp` reads `GET(B)` (`get_B` moves). Each observer's site agrees with
+/// itself (`b.cpp` writes the head, `a.cpp` keeps it); the reduce finds the
+/// two claims `contested`, pinned by `get_B`. Nothing is written.
+#[test]
+fn wp387_family_split_across_observers_is_contested() {
+    const H: &str = "#pragma once\nnamespace legacy { namespace X86 { inline int get_A() { return 1; } inline int get_B() { return 2; } } }\n#define GET(N) legacy::X86::get_##N()\n";
+    let a = "#include \"h.h\"\nint a() { return GET(A); }\n";
+    let b = "#include \"h.h\"\nint a();\nint main() { return a() + GET(B) - 3; }\n";
+    let done = converge(
+        "wp387_xobs",
+        &[("h.h", H), ("a.cpp", a), ("b.cpp", b)],
+        &[("a.cpp", &[][..]), ("b.cpp", &[][..])],
+        "stay legacy::X86::get_A\n",
+    );
+    assert_refused_cause(
+        "wp387_xobs",
+        &done,
+        "contested",
+        "m4.rq.head.written",
+        "legacy::X86::get_B()",
+    );
+    assert_eq!(t1_count(&done, "m4.rq.head.sites"), 2);
+}
+
+/// A stringized copy of a head-site expansion: `S(Q(Foo))` is
+/// `"legacy::Foo"`; respelling the head would change the string (and the
+/// exit). `refuse(macro_body)`, cause `stringized_only`, pinned by
+/// `legacy::Foo`.
+#[test]
+fn wp387_head_stringized_copy_refuses() {
+    let src = "namespace legacy { struct Foo { int v = 1; }; }\n#define Q(x) legacy::x\n#define S2(x) #x\n#define S(x) S2(x)\nint main() { Q(Foo) f; const char *s = S(Q(Foo)); return f.v + (s[0] == 'l' ? 0 : 7) - 1; }\n";
+    let done = converge("wp387_str", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_refused_cause(
+        "wp387_str",
+        &done,
+        "macro_body",
+        "m4.rq.head.stringized_only",
+        "legacy::Foo",
+    );
+}
+
+/// H5 with the `--to` name as a parameter: the rooted head `::acme::X86`
+/// would write `acme`, which `GET` substitutes. `refuse(macro_body)`, cause
+/// `captured`.
+#[test]
+fn wp387_h5_parameter_named_like_the_target() {
+    let src = "namespace legacy { namespace X86 { inline int get_A() { return 1; } } }\n#define GET(acme, N) (legacy::X86::get_##N() + acme)\nint main() { return GET(0, A) - 1; }\n";
+    let done = converge("wp387_h5acme", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_refused_cause(
+        "wp387_h5acme",
+        &done,
+        "macro_body",
+        "m4.rq.head.captured",
+        "legacy::X86::get_A()",
+    );
+}
+
+/// The token-join check at a head site: `:` right before the head
+/// (`?0:legacy::X86::...`). Rooted it would lex `:::`: `spell_rejected`,
+/// pinned by `get_A`.
+#[test]
+fn wp387_head_after_colon_is_spell_rejected() {
+    let src = "namespace legacy { namespace X86 { inline int get_A() { return 1; } } }\n#define GET(c, N) ((c)?0:legacy::X86::get_##N())\nint main() { return GET(false, A) - 1; }\n";
+    let done = converge("wp387_colon", &[("m.cpp", src)], &one("m.cpp"), "");
+    assert_refused_cause(
+        "wp387_colon",
+        &done,
+        "spell_rejected",
+        "m4.rq.head.sites",
+        "legacy::X86::get_A()",
+    );
+}

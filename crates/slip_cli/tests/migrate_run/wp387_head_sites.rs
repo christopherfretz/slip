@@ -203,3 +203,44 @@ fn wp387_h1a_registry_lands_verified() {
     let (_, posts, overlay, report) = run_and_verify("wp387_h1a_registry", &files, "");
     assert_verified("wp387_h1a_registry", &overlay, &report, &posts);
 }
+
+/// Review round 1, F2 (`spec/landed/migrate/WP-387.md` §6): a relative head
+/// `X86::` read by two landings. `m()` moves (its P0 an edit,
+/// `::legacy::X86`), `s()` stays (its P0 a keep, raised to the same rooted
+/// head by rule 3). The anchors differ (`get_A`, `get_B`) and both stay. The
+/// one written head carries the member of both landings, the raised keep's
+/// included; without `get_B` verify fails the obligation (WP-385 §4 rule 5:
+/// a spelling that is no member's fails every member).
+#[test]
+fn wp387_raised_keep_landing_has_a_member() {
+    let src = "namespace legacy {\nnamespace X86 { inline int get_A() { return 1; } inline int get_B() { return 2; } }\n#define GET(N) X86::get_##N()\ninline int m() { return GET(A); }\ninline int s() { return GET(B); }\n}\nint main() { return legacy::m() + legacy::s() - 3; }\n";
+    let policy = "stay legacy::X86::get_A\nstay legacy::X86::get_B\nstay legacy::s\n";
+    let (_, posts, overlay, report) =
+        run_and_verify("wp387_raised_keep", &[("m.cpp", src)], policy);
+    assert!(posts[0].contains("#define GET(N) ::legacy::X86::get_##N()\n"), "{}", posts[0]);
+    assert_eq!(overlay.heads.len(), 1, "{:?}", overlay.heads);
+    let idents: Vec<&[u8]> = overlay.heads[0].members.iter().map(|m| &m.ident[..]).collect();
+    assert_eq!(idents, [&b"get_A"[..], b"get_B"]);
+    assert_verified("wp387_raised_keep", &overlay, &report, &posts);
+}
+
+/// Review round 1, F1 (`spec/landed/migrate/WP-387.md` §3, H3): a relative
+/// head expanded in two scopes whose `X86` are different namespaces. Both
+/// anchors stay (policy), `a::user` moves and `b::user` stays: the rooted
+/// heads differ by the landings' holders, so no anchor moves. The
+/// `family_split` pins the moving holder `legacy::a::user()`; the next round
+/// keeps the head as written, the mover beside it (`other`) moves, and the
+/// run is refusal-free and verified.
+#[test]
+fn wp387_family_split_without_a_moving_anchor_lands() {
+    let src = "namespace legacy {\nnamespace a { namespace X86 { inline int get_A() { return 1; } } }\nnamespace b { namespace X86 { inline int get_A() { return 2; } } }\n#define GET(N) X86::get_##N()\nnamespace a { inline int user() { return GET(A); } }\nnamespace b { inline int user() { return GET(A); } }\ninline int other() { return 0; }\n}\nint main() { return legacy::a::user() + legacy::b::user() + legacy::other() - 3; }\n";
+    let policy = "stay legacy::a::X86::get_A\nstay legacy::b::X86::get_A\nstay legacy::b::user\n";
+    let (summary, posts, overlay, report) =
+        run_and_verify("wp387_split_no_mover", &[("m.cpp", src)], policy);
+    assert!(posts[0].contains("#define GET(N) X86::get_##N()\n"), "{}", posts[0]);
+    assert!(posts[0].contains("acme::other()"), "{}", posts[0]);
+    assert!(overlay.heads.is_empty(), "{:?}", overlay.heads);
+    let rounds = get_field(&summary, "rounds").and_then(Value::as_array).map_or(0, <[_]>::len);
+    assert!(rounds >= 2, "{summary:?}");
+    assert_verified("wp387_split_no_mover", &overlay, &report, &posts);
+}

@@ -1539,14 +1539,18 @@ fn record_proposals(
         .collect();
     for site in sites {
         let kind = site.proposal.split_whitespace().next().unwrap_or("");
+        let target = (site.path.as_slice(), u64::from(site.lo), u64::from(site.hi));
+        // A head site whose claim is a `replace` carries the member of every
+        // landing (design macro-viability §3.4): the head is written for each,
+        // a keep raised to the rooted head by rule 3 included, whatever this
+        // landing's own proposal.
+        if let Some(h) = &site.head
+            && claims.contains(&(target, Stance::Replace))
+        {
+            heads.insert((site.path.clone(), u64::from(h.hi), h.ident.clone(), h.key));
+        }
         if kind == "reroot" || kind.starts_with("spell_") {
-            let target = (site.path.as_slice(), u64::from(site.lo), u64::from(site.hi));
             let counts = if claims.contains(&(target, Stance::Replace)) {
-                // A head site's edit carries its landing's member of the
-                // head obligation (design macro-viability §3.4).
-                if let Some(h) = &site.head {
-                    heads.insert((site.path.clone(), u64::from(h.hi), h.ident.clone(), h.key));
-                }
                 &mut round.rq_emitted
             } else if let Some(key) = site.retained_spelling
                 && kind.starts_with("spell_")
