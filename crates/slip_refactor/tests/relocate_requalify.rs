@@ -6964,22 +6964,22 @@ fn wp378_explicit_instantiation_pins_found_units_never_the_namespace() {
     assert_eq!(counters.get("m4.rq.pin_none.no_unit_holder"), None, "{counters:?}");
 }
 
-/// WP-378: when the units the names find all stay (`legacy::GR`, by policy) and
-/// only their holder, the moving namespace, would be left, the site is refused
-/// for its reason (`macro_body`) with no pin, its cause counted
-/// (`m4.rq.pin_none.no_unit_holder`), never a namespace key. The unit that holds
-/// the directive's text is the instantiation's (`legacy::R`); Kiln records no
-/// holder for these names but the namespace, so it is not pinned.
+/// WP-378, flipped by Kiln WP-5011 (WP-383): the units the names find stay
+/// (`legacy::GR`, by policy), and the holder of the directive's names is no
+/// longer the namespace but the directive's written declaration, whose unit is
+/// the instantiation's (`legacy::R`, moving). The site is refused for its
+/// reason (`macro_body`) and pins that unit: it is no `pin none`, and no
+/// namespace is set aside (`m4.rq.pin_none.no_unit_holder` absent).
 #[test]
-fn wp378_namespace_holder_alone_is_pin_none_with_its_cause() {
+fn wp378_directive_holder_pins_its_unit_never_pin_none() {
     let own = "#pragma once\nnamespace legacy {\ntemplate<class T> struct R { static int h; };\n\
         template<class T> int R<T>::h = 0;\nstruct G {};\nusing GR = G;\n}\n#define GRT GR\n";
     let a = "#include \"own.h\"\nnamespace legacy { template int R<GRT>::h; }\n\
         int user() { return legacy::R<legacy::G>::h; }\n";
     let s = one("wp378-holder", &[("own.h", own), ("a.cpp", a)], None, "stay legacy::GR\n");
-    assert_refused_pins(&s, "a.cpp", "GRT", Reason::MacroBody, &[]);
+    assert_refused_pins(&s, "a.cpp", "GRT", Reason::MacroBody, &["legacy::R"]);
     let counters = s.claim_counters();
-    assert_eq!(counters.get("m4.rq.pin_none.no_unit_holder"), Some(&1), "{counters:?}");
+    assert_eq!(counters.get("m4.rq.pin_none.no_unit_holder"), None, "{counters:?}");
 }
 
 /// WP-379's reduced `IntrinsicImpl.inc` (`spec/landed/migrate/WP-379.md`): the
