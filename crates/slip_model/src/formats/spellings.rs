@@ -1,6 +1,11 @@
 //! The `spellings` section, id 26 of a verify shard (`spec/verify.md`
 //! §10.4). Work package WP-060; the order of checks, offsets and paths are
 //! `spec/landed/edits/WP-060.md` §5, the JSON form its §2.
+//!
+//! Its list `incomplete` (WP-385, `spec/landed/verify/WP-385.md` §5) is
+//! section 50, `incomplete`: present only when not empty and only with
+//! section 26, so a shard without one keeps its bytes, and a reader that
+//! predates it refuses a shard with one (an unknown critical section).
 
 use crate::json::Value;
 use crate::spellings::{Failed, Span, Spellings};
@@ -16,6 +21,9 @@ use super::common::{
 /// The section id (`spec/model.md` §8).
 pub(super) const ID: u64 = 26;
 
+/// The id of the section of `Spellings::incomplete` (WP-385).
+pub(super) const INCOMPLETE_ID: u64 = 50;
+
 /// Where an invariant is violated.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Loc {
@@ -24,6 +32,7 @@ pub(super) enum Loc {
     Held(usize),
     HeldCount(usize),
     Failed(usize),
+    Incomplete(usize),
 }
 
 impl Loc {
@@ -35,6 +44,7 @@ impl Loc {
             Loc::Held(i) => format!("{S}.held[{i}]"),
             Loc::HeldCount(i) => format!("{S}.held[{i}].count"),
             Loc::Failed(i) => format!("{S}.failed[{i}]"),
+            Loc::Incomplete(i) => format!("sections.incomplete[{i}]"),
         }
     }
 }
@@ -48,7 +58,8 @@ fn end(s: &Span) -> Option<u64> {
 /// phase and status; every span's count at least 1 and its end at most
 /// 2^64; spans ascending and no two touching (so no index is in `held`
 /// twice); `failed` strictly ascending by `index`; no failed index in
-/// `held`; at most `seen` indices in the two lists.
+/// `held`; `incomplete` (section 50) strictly ascending, none held, none
+/// failed; at most `seen` indices in the three lists.
 pub(super) fn violation(
     s: &Spellings,
     phase: Phase,
@@ -83,10 +94,22 @@ pub(super) fn violation(
     if let Some(i) = s.failed.iter().position(|f| in_held(f.index)) {
         return Some((Loc::Failed(i), "an index is both held and failed"));
     }
-    let total: u128 =
-        s.held.iter().map(|h| u128::from(h.count)).sum::<u128>() + s.failed.len() as u128;
+    if let Some(i) = (1..s.incomplete.len()).find(|&i| s.incomplete[i - 1] >= s.incomplete[i]) {
+        return Some((Loc::Incomplete(i), "incomplete is not strictly ascending"));
+    }
+    if let Some(i) = s.incomplete.iter().position(|&x| in_held(x)) {
+        return Some((Loc::Incomplete(i), "an index is both held and incomplete"));
+    }
+    if let Some(i) =
+        s.incomplete.iter().position(|&x| s.failed.binary_search_by(|f| f.index.cmp(&x)).is_ok())
+    {
+        return Some((Loc::Incomplete(i), "an index is both failed and incomplete"));
+    }
+    let total: u128 = s.held.iter().map(|h| u128::from(h.count)).sum::<u128>()
+        + s.failed.len() as u128
+        + s.incomplete.len() as u128;
     if total > u128::from(s.seen) {
-        return Some((Loc::Seen, "more obligations held or failed than seen"));
+        return Some((Loc::Seen, "more obligations held, failed or incomplete than seen"));
     }
     None
 }
@@ -110,6 +133,14 @@ pub(super) fn encode(e: &mut Encoder, s: &Spellings) {
     }
 }
 
+/// Section 50: `incomplete` as `list<uv>`.
+pub(super) fn encode_incomplete(e: &mut Encoder, s: &Spellings) {
+    e.count(s.incomplete.len());
+    for &i in &s.incomplete {
+        e.uv(i);
+    }
+}
+
 /// File offsets of what an invariant can name.
 #[derive(Debug, Default)]
 pub(super) struct Offsets {
@@ -117,6 +148,7 @@ pub(super) struct Offsets {
     held: Vec<usize>,
     count: Vec<usize>,
     failed: Vec<usize>,
+    incomplete: Vec<usize>,
 }
 
 impl Offsets {
@@ -126,6 +158,7 @@ impl Offsets {
             Loc::Held(i) => self.held[i],
             Loc::HeldCount(i) => self.count[i],
             Loc::Failed(i) => self.failed[i],
+            Loc::Incomplete(i) => self.incomplete[i],
         }
     }
 }
@@ -145,7 +178,19 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(Spellings, Offsets)> {
             name: d.str()?.to_owned(),
         })
     })?;
-    Ok((Spellings { seen, held, failed }, o))
+    Ok((Spellings { seen, held, failed, incomplete: Vec::new() }, o))
+}
+
+/// Section 50 into `s` (decoded from section 26, whose offsets are `o`);
+/// the first byte of its payload, where an empty list is refused.
+pub(super) fn decode_incomplete(
+    d: &mut Decoder<'_>,
+    s: &mut Spellings,
+    o: &mut Offsets,
+) -> Result<usize> {
+    let at = d.offset();
+    s.incomplete = dec_list(d, Some(&mut o.incomplete), Decoder::uv)?;
+    Ok(at)
 }
 
 // ---------------------------------------------------------------------------
@@ -175,6 +220,16 @@ pub(super) fn render(s: &Spellings) -> Value {
     ])
 }
 
+/// Section 50's JSON form: the list of indices.
+pub(super) fn render_incomplete(s: &Spellings) -> Value {
+    Value::Array(s.incomplete.iter().map(|&i| json_uv(i)).collect())
+}
+
+/// Section 50 from JSON.
+pub(super) fn read_incomplete(v: &Value, at: &At<'_>) -> JResult<Vec<u64>> {
+    read_list(v, at, |v, at| read_uv(v, at))
+}
+
 pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<Spellings> {
     let [seen, held, failed] = read_record(v, at, ["seen", "held", "failed"])?;
     Ok(Spellings {
@@ -194,5 +249,6 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<Spellings> {
                 name: read_str(name, &at.key("name"))?.to_owned(),
             })
         })?,
+        incomplete: Vec::new(),
     })
 }

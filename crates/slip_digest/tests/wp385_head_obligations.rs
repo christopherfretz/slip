@@ -27,9 +27,16 @@ type Head<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
 /// The answers of the heads `heads` in one parse of `files` (`main.cpp`
 /// first), each member's key that of the declaration displayed as given.
 fn run(files: &[(&str, &str)], heads: &[Head<'_>]) -> Vec<Vec<Spelling>> {
+    run_on(true, files, heads)
+}
+
+/// [`run`], with Kiln's written-name tables recorded only when `tables`. A
+/// head whose file is `""` takes its `hi` in the first file.
+fn run_on(tables: bool, files: &[(&str, &str)], heads: &[Head<'_>]) -> Vec<Vec<Spelling>> {
     let snippet =
         slip_kiln::snippet::Snippet { files, main: files[0].0, include: &[""], std: "c++20" };
-    slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
+    let extra = slip_kiln::snippet::Extra::default();
+    let check = |p: &slip_kiln::snippet::Parsed<'_>| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()
@@ -51,7 +58,7 @@ fn run(files: &[(&str, &str)], heads: &[Head<'_>]) -> Vec<Vec<Spelling>> {
         let obligations: Vec<HeadObligation> = heads
             .iter()
             .map(|&(file, marker, members)| {
-                let text = files.iter().find(|f| f.0 == file).expect("the file").1;
+                let text = files.iter().find(|f| f.0 == file).map_or(files[0].1, |f| f.1);
                 let hi = (text.find(marker).expect("marker") + marker.len()) as u32;
                 let mut members: Vec<(Vec<u8>, slip_model::Digest)> =
                     members.iter().map(|&(i, n)| (i.as_bytes().to_vec(), key_of(n))).collect();
@@ -68,7 +75,12 @@ fn run(files: &[(&str, &str)], heads: &[Head<'_>]) -> Vec<Vec<Spelling>> {
             existing_openings: &[],
         };
         check_spellings_and_heads(p.unit(), &input, &walk, &[], &obligations).1
-    })
+    };
+    if tables {
+        slip_kiln::snippet::parse_with_tables(&snippet, &extra, check)
+    } else {
+        slip_kiln::snippet::parse_with(&snippet, &extra, check)
+    }
     .unwrap()
 }
 
@@ -169,8 +181,10 @@ fn wp385_p1_identifier_with_no_member_fails() {
     assert!(found_name.contains("FEATURE_AVX"), "{found_name}");
 }
 
-/// A definition never expanded gives no answer: not seen. So does a `hi`
-/// that is the end of no carrier (one byte short).
+/// A definition never expanded gives no answer: not seen, which is neutral
+/// over the run. A `hi` that is the end of no carrier (one byte short) in
+/// a definition that is expanded is answered by no expansion: incomplete
+/// (review round 1, F2), never neutral.
 #[test]
 fn wp385_unexpanded_is_not_seen() {
     let src = "namespace mason { namespace X86 { enum F { FEATURE_AVX }; } }\n\
@@ -178,22 +192,33 @@ fn wp385_unexpanded_is_not_seen() {
     assert_eq!(one(src, "FEATURE_##E", &[AVX]), vec![Spelling::NotSeen]);
     let used = format!("{src}int a = F(AVX);\n");
     assert_eq!(one(&used, "FEATURE_##E", &[AVX]), vec![Spelling::Holds]);
-    assert_eq!(one(&used, "FEATURE_##", &[AVX]), vec![Spelling::NotSeen]);
+    assert_eq!(one(&used, "FEATURE_##", &[AVX]), vec![Spelling::Incomplete]);
 }
 
 /// An expansion that gives no name verify sees (its result only
 /// stringised, by `STR2(F(AVX))`) leaves the obligation incomplete: the
-/// expansion that does answer proves nothing alone, so the member is not
-/// seen, never held. Without the stringised use it holds.
+/// expansion that does answer proves nothing alone, so the member is
+/// incomplete, never held. Without the stringised use it holds.
+///
+/// Review round 1, F2: the hidden expansion's anchor may be any member's,
+/// so a member no name answers is incomplete too, not neutral; complete,
+/// it is not seen.
 #[test]
-fn wp385_an_expansion_seen_by_no_name_stays_unseen() {
-    let src = "namespace mason { namespace X86 { enum F { FEATURE_AVX }; } }\n\
+fn wp385_an_expansion_seen_by_no_name_is_incomplete() {
+    let src = "namespace mason { namespace X86 { enum F { FEATURE_AVX, FEATURE_CMOV }; } }\n\
                #define F(E) ::mason::X86::FEATURE_##E\n\
                #define STR(x) #x\n#define STR2(x) STR(x)\n\
                int a = F(AVX);\n";
     assert_eq!(one(src, "FEATURE_##E", &[AVX]), vec![Spelling::Holds]);
+    assert_eq!(one(src, "FEATURE_##E", &[AVX, CMOV]), vec![Spelling::Holds, Spelling::NotSeen]);
     let hidden = format!("{src}const char *s = STR2(F(AVX));\n");
-    assert_eq!(one(&hidden, "FEATURE_##E", &[AVX]), vec![Spelling::NotSeen]);
+    assert_eq!(one(&hidden, "FEATURE_##E", &[AVX]), vec![Spelling::Incomplete]);
+    assert_eq!(one(&hidden, "FEATURE_##E", &[AVX, CMOV]), vec![Spelling::Incomplete; 2]);
+    // A failing member still fails: `FEATURE_AVX` meant as `FEATURE_CMOV`.
+    let wrong = ("FEATURE_AVX", "mason::X86::FEATURE_CMOV");
+    let got = one(&hidden, "FEATURE_##E", &[wrong, CMOV]);
+    assert!(fails(&got[0]), "{got:?}");
+    assert_eq!(got[1], Spelling::Incomplete);
 }
 
 // ---------------------------------------------------------------------------
@@ -366,7 +391,8 @@ fn wp385_unresolved_answer_fails() {
 
 /// `h.h` (no guard) defines `F` and is read twice: two definitions of the
 /// same bytes. Both definitions' expansions answer: holds. When the second
-/// definition's only expansion gives no name, the obligation is not seen.
+/// definition's only expansion gives no name, the obligation is
+/// incomplete.
 #[test]
 fn wp385_a_header_read_twice_counts_both_definitions() {
     let h = "#define F(E) ::mason::X86::FEATURE_##E\n";
@@ -378,7 +404,7 @@ fn wp385_a_header_read_twice_counts_both_definitions() {
     let got = run(&[("main.cpp", &both), ("h.h", h)], &[("h.h", "FEATURE_##E", &[AVX])]);
     assert_eq!(got[0], vec![Spelling::Holds]);
     let got = run(&[("main.cpp", &hidden), ("h.h", h)], &[("h.h", "FEATURE_##E", &[AVX])]);
-    assert_eq!(got[0], vec![Spelling::NotSeen]);
+    assert_eq!(got[0], vec![Spelling::Incomplete]);
 }
 
 /// Two headers of the same layout: `a.h`'s carrier and `b.h`'s end at the
@@ -435,4 +461,21 @@ fn wp385_written_anchor_forwarded_through_an_inner_argument_holds() {
         one(src, "INNER(::mason::f_x", &[("f_x", "mason::f_x(int)")]),
         vec![Spelling::Holds]
     );
+}
+
+/// Review round 1, F2: a parse whose answers cannot be checked at all
+/// leaves every member incomplete, never neutral: one without Kiln's
+/// written-name tables, and a head with no file to place a carrier in.
+/// With the tables and the file, the same member holds.
+#[test]
+fn wp385_a_parse_that_cannot_check_leaves_members_incomplete() {
+    let src = "namespace mason { namespace X86 { enum F { FEATURE_AVX }; } }\n\
+               #define F(E) ::mason::X86::FEATURE_##E\n\
+               int a = F(AVX);\n";
+    let files = [("main.cpp", src)];
+    let at = ("main.cpp", "FEATURE_##E", &[AVX][..]);
+    assert_eq!(run(&files, &[at]), vec![vec![Spelling::Holds]]);
+    assert_eq!(run_on(false, &files, &[at]), vec![vec![Spelling::Incomplete]]);
+    let no_file = ("", "FEATURE_##E", &[AVX][..]);
+    assert_eq!(run(&files, &[no_file]), vec![vec![Spelling::Incomplete]]);
 }

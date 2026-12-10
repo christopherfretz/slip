@@ -12,7 +12,11 @@
 //!
 //! An obligation is never made to pass by what the fold does not know: it
 //! is `Passed` only when some section said it holds and none that it
-//! fails, and `Unseen` (a failure, §10.3) when no section said either.
+//! fails, and `Unseen` (a failure, §10.3) when no section said either. A
+//! head obligation's member that some section left incomplete is `Unseen`
+//! unless one failed it, whatever the others held
+//! (`spec/landed/verify/WP-385.md` §5): that observer has an expansion of
+//! the head no name answers, and no other observer's answer covers it.
 
 use slip_model::spellings::Spellings;
 use slip_model::{Digest, FileRef, Overlay};
@@ -28,7 +32,8 @@ pub enum Outcome {
     /// `position` given to [`Fold::add`]) of the first of them, and `found`
     /// and `name` are what that observer found (§10.4).
     DenotesOther { observers: u64, first: usize, found: Option<Digest>, name: String },
-    /// No observer held or failed it.
+    /// No observer held or failed it, or (a head obligation's member) some
+    /// observer read it and left it incomplete and none failed it.
     Unseen,
 }
 
@@ -53,6 +58,8 @@ struct Failure {
 #[derive(Clone, Debug, Default)]
 struct Slot {
     held: bool,
+    /// Some section left it incomplete (a head member, WP-385).
+    incomplete: bool,
     not_seen: u64,
     failed: Option<Failure>,
 }
@@ -76,6 +83,7 @@ pub struct Fold {
 enum Mark {
     NotSeen,
     Held,
+    Incomplete,
     Failed(usize),
 }
 
@@ -118,9 +126,11 @@ impl Fold {
     /// `Err`, and the fold unchanged, if the section breaks an invariant
     /// of §10.4 (spans ascending, not touching, of at least one index;
     /// failures strictly ascending; no index held and failed; no more
-    /// indices than `seen`); if it names an obligation the overlay does not
-    /// have; if it names one whose file `inputs` does not list; or if its
-    /// `seen` is not the number of obligations whose file `inputs` lists.
+    /// indices than `seen`); if its incomplete indices (WP-385) are not
+    /// strictly ascending, are held or failed, or are not head members; if
+    /// it names an obligation the overlay does not have; if it names one
+    /// whose file `inputs` does not list; or if its `seen` is not the
+    /// number of obligations whose file `inputs` lists.
     pub fn add(
         &mut self,
         position: usize,
@@ -145,6 +155,7 @@ impl Fold {
             match mark {
                 Mark::NotSeen => slot.not_seen = slot.not_seen.saturating_add(1),
                 Mark::Held => slot.held = true,
+                Mark::Incomplete => slot.incomplete = true,
                 Mark::Failed(f) => {
                     let f = &section.failed[f];
                     match &mut slot.failed {
@@ -221,7 +232,27 @@ impl Fold {
                 return Err(format!("spellings: obligation {} is held and failed", f.index));
             }
         }
-        // That no more indices are held or failed than `seen` follows from
+        // WP-385 §5: incomplete only of head members, strictly ascending,
+        // none held or failed.
+        for (j, &i) in s.incomplete.iter().enumerate() {
+            if j > 0 && s.incomplete[j - 1] >= i {
+                return Err(
+                    "spellings: incomplete obligations are not strictly ascending".to_owned()
+                );
+            }
+            if i >= n {
+                return Err(format!("spellings: obligation {i} is not one of the overlay's {n}"));
+            }
+            if (i as usize) < self.heads_at {
+                return Err(format!(
+                    "spellings: obligation {i} is incomplete, but is not a head obligation's member"
+                ));
+            }
+            if held(&s.held, i) || s.failed.binary_search_by(|f| f.index.cmp(&i)).is_ok() {
+                return Err(format!("spellings: obligation {i} is incomplete and held or failed"));
+            }
+        }
+        // That no more indices are held, failed or incomplete than `seen` follows from
         // the checks below: they are distinct, each is of a file read, and
         // `seen` must be the number of those files' obligations.
         // The overlay's files the shard read, ascending by index.
@@ -244,11 +275,14 @@ impl Fold {
         if let Some(f) = s.failed.iter().find(|f| !is_read(f.index)) {
             return Err(self.unread(f.index));
         }
+        if let Some(&i) = s.incomplete.iter().find(|&&i| !is_read(i)) {
+            return Err(self.unread(i));
+        }
         // The obligations of those files, which are contiguous per file
         // and ascending with the file (the overlay's order) in each part:
         // the spellings, then the head obligations' members.
         let mut marks = Vec::new();
-        let (mut h, mut f) = (0, 0);
+        let (mut h, mut f, mut c) = (0, 0, 0);
         let parts = [0..self.heads_at, self.heads_at..self.file_of.len()];
         for (part, &file) in parts.iter().flat_map(|p| read.iter().map(move |f| (p, f))) {
             let of = &self.file_of[part.clone()];
@@ -262,10 +296,15 @@ impl Fold {
                 while f < s.failed.len() && s.failed[f].index < ix {
                     f += 1;
                 }
+                while c < s.incomplete.len() && s.incomplete[c] < ix {
+                    c += 1;
+                }
                 let mark = if f < s.failed.len() && s.failed[f].index == ix {
                     Mark::Failed(f)
                 } else if h < s.held.len() && s.held[h].first <= ix {
                     Mark::Held
+                } else if c < s.incomplete.len() && s.incomplete[c] == ix {
+                    Mark::Incomplete
                 } else {
                     Mark::NotSeen
                 };
@@ -300,6 +339,9 @@ impl Fold {
                     found: f.found,
                     name: f.name.clone(),
                 },
+                // WP-385 §5: a member some observer left incomplete is
+                // unseen, whatever another held.
+                None if s.incomplete => Outcome::Unseen,
                 None if s.held => Outcome::Passed { not_seen: s.not_seen },
                 None => Outcome::Unseen,
             })

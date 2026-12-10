@@ -5739,6 +5739,10 @@ as theirs.
 (`spec/api.md` §7.2 rule 5): text that no observer resolves was written
 on a transform's word alone.
 
+A head obligation's member (§10.1) that some observer left incomplete,
+and that none failed, is `unseen` whatever the others held
+(`spec/landed/verify/WP-385.md` §5).
+
 ### 10.4 The `spellings` section
 
 Section **26** of a shard of phase `verify` (`spec/model.md` §8); present
@@ -5769,7 +5773,8 @@ list, as a shard that is not this run's.
 
 An overlay's head obligations (§10.1) are numbered after its `spellings`,
 member by member; `seen` counts the members of the head obligations of the
-files read too (`spec/landed/verify/WP-385.md` §5).
+files read too, and the members the observer left incomplete are section
+50, `incomplete` (`spec/landed/verify/WP-385.md` §5).
 
 Counters of the shard, beside those of §7.2: `verify.spelling.obligations`
 (`seen`), `verify.spelling.holds`, `verify.spelling.fails`,

@@ -11,7 +11,8 @@
 //!
 //! This is the trusted base. A wrong [`Spelling::Holds`] lets a broken
 //! refactor through as verified; a wrong `Fails` or `NotSeen` is a false
-//! alarm. So every doubt is `NotSeen` or `Fails`:
+//! alarm. So every doubt is `NotSeen` or `Fails` (for a head obligation's
+//! member, `Incomplete` or `Fails`: WP-385):
 //!
 //! - **Nothing is computed a second way.** The written references are
 //!   `slip_kiln::written::written_refs`, the name range of one is
@@ -76,6 +77,12 @@ pub enum Spelling {
     Holds,
     /// No name Kiln records answers.
     NotSeen,
+    /// A head obligation's member this observer read and cannot decide
+    /// (`spec/landed/verify/WP-385.md` §4 rule 5): the answers are not
+    /// complete, so what they say proves nothing alone, and no other
+    /// observer's hold may stand for this one. Never a spelled
+    /// obligation's answer.
+    Incomplete,
     /// Some answering reference's origin has another key, or none, or
     /// some answering name has no referent.
     Fails {
@@ -155,7 +162,12 @@ pub struct WalkInputs<'a> {
 /// [`check_spellings`] and the head obligations of the same parse
 /// (`spec/landed/verify/WP-385.md`; macro-viability design §3.4), sharing
 /// one key memo and at most one walk. The second result is parallel to
-/// `heads`, and each of its entries to the head's `members`.
+/// `heads`, and each of its entries to the head's `members`. A member is
+/// [`Spelling::Incomplete`] when this parse cannot answer every expansion
+/// that must answer it (`Check::head`), or cannot be checked at all (the
+/// unit and the input of two parses, no written-name tables): the caller
+/// passes only heads whose file the unit read, so each member is one this
+/// observer read. Spelled obligations are never `Incomplete`.
 pub fn check_spellings_and_heads(
     unit: &Unit<'_>,
     input: &Input<'_>,
@@ -163,10 +175,12 @@ pub fn check_spellings_and_heads(
     obligations: &[Obligation],
     heads: &[HeadObligation],
 ) -> (Vec<Spelling>, Vec<Vec<Spelling>>) {
+    // Nothing can be checked: the spellings are not seen, and the head
+    // members, which this observer read, are incomplete (WP-385 §4).
     let not_seen = || {
         (
             vec![Spelling::NotSeen; obligations.len()],
-            heads.iter().map(|h| vec![Spelling::NotSeen; h.members.len()]).collect(),
+            heads.iter().map(|h| vec![Spelling::Incomplete; h.members.len()]).collect(),
         )
     };
     if obligations.is_empty() && heads.is_empty() {
@@ -950,7 +964,11 @@ impl Check<'_, '_> {
     ///   expansion in `expected` gives an answering name tied to it, and
     ///   every answering name in a replacement list is tied to one of
     ///   them. An expansion that gives none is one this observer cannot
-    ///   see, so it proves nothing: its holds are not seen.
+    ///   see, and its anchor may be any member's, so the answers prove
+    ///   nothing: every member that does not fail is
+    ///   [`Spelling::Incomplete`], never held and never neutral, whether
+    ///   or not a name answered it. An obligation no expansion and no name
+    ///   answers is complete, and its members are not seen.
     fn head(
         &mut self,
         carried: &[Carried],
@@ -958,8 +976,9 @@ impl Check<'_, '_> {
         expected: Option<&[ExpIx]>,
     ) -> Vec<Spelling> {
         let mut out = vec![Spelling::NotSeen; ob.members.len()];
-        if ob.file.is_empty() || ob.members.is_empty() {
-            return out;
+        if ob.file.is_empty() {
+            // No file to place a carrier in: nothing can be said complete.
+            return vec![Spelling::Incomplete; ob.members.len()];
         }
         let mut whole: Option<Spelling> = None;
         let mut ties: Vec<ExpIx> = Vec::new();
@@ -1024,7 +1043,7 @@ impl Check<'_, '_> {
         // replacement list whose `origin` leads to no expansion of it; `None`,
         // no record; a tie outside `want`, an expansion whose definition's
         // body does not hold `hi` (`body_tokens` of `exp(e).def`). Each
-        // leaves the members unseen, never held.
+        // leaves the members incomplete, never held.
         let complete = !untied
             && expected.is_some_and(|want| {
                 ties.iter().all(|e| want.binary_search(e).is_ok())
@@ -1032,8 +1051,8 @@ impl Check<'_, '_> {
             });
         if !complete {
             for s in &mut out {
-                if *s == Spelling::Holds {
-                    *s = Spelling::NotSeen;
+                if !matches!(s, Spelling::Fails { .. }) {
+                    *s = Spelling::Incomplete;
                 }
             }
         }

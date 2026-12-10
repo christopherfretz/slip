@@ -50,6 +50,7 @@ const CMDLINE_SKIPPED: u64 = cmdline_skipped::ID;
 const READ_ONLY_CUTS: u64 = read_only_cuts::ID;
 const MADE_BY: u64 = made_by::ID;
 const BY_OUTCOME: u64 = by_outcome::ID;
+const INCOMPLETE: u64 = spellings::INCOMPLETE_ID;
 
 use super::MESSAGE_MAX;
 
@@ -429,6 +430,15 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         // `cmdline_skipped`.
         (RULE_USE, section(s.rule_use.as_ref(), agreement::encode_rule_use)),
         (BY_OUTCOME, section(s.by_outcome.as_ref(), by_outcome::encode)),
+        // `incomplete`, id 50 (WP-385): `spellings`' head members left
+        // incomplete, only when there is one.
+        (
+            INCOMPLETE,
+            section(
+                s.spellings.as_ref().filter(|x| !x.incomplete.is_empty()),
+                spellings::encode_incomplete,
+            ),
+        ),
         (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), read_only_cuts::encode)),
         (MADE_BY, section(s.made_by.as_ref(), made_by::encode)),
     ];
@@ -485,6 +495,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             CMDLINE_SKIPPED,
             RULE_USE,
             BY_OUTCOME,
+            INCOMPLETE,
             READ_ONLY_CUTS,
             MADE_BY,
         ],
@@ -522,6 +533,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         cmdline_skipped,
         rule_use,
         by_outcome_sec,
+        incomplete_sec,
         read_only_cuts,
         made_by,
     ] = opened.sections;
@@ -618,7 +630,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), at)
         }
     };
-    let (spellings, spellings_at) = match spellings {
+    let (mut spellings, mut spellings_at) = match spellings {
         None => (None, None),
         Some(mut d) => {
             let (v, at) = spellings::decode(&mut d)?;
@@ -626,6 +638,20 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    // `incomplete`, id 50 (WP-385): part of `spellings`, never empty.
+    if let Some(mut d) = incomplete_sec {
+        let (Some(x), Some(o)) = (spellings.as_mut(), spellings_at.as_mut()) else {
+            return Err(malformed(
+                d.offset(),
+                "an incomplete section in a shard with no spellings section",
+            ));
+        };
+        let at = spellings::decode_incomplete(&mut d, x, o)?;
+        d.finish()?;
+        if x.incomplete.is_empty() {
+            return Err(malformed(at, "an incomplete section is empty"));
+        }
+    }
     let (names, names_at) = match names {
         None => (None, None),
         Some(mut d) => {
@@ -928,7 +954,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 30] = [
+const SECTION_NAMES: [SectionName; 31] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -957,6 +983,7 @@ const SECTION_NAMES: [SectionName; 30] = [
     SectionName { id: CMDLINE_SKIPPED, name: "cmdline_skipped", required: false },
     SectionName { id: RULE_USE, name: "rule_use", required: false },
     SectionName { id: BY_OUTCOME, name: "by_outcome", required: false },
+    SectionName { id: INCOMPLETE, name: "incomplete", required: false },
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
     SectionName { id: MADE_BY, name: "made_by", required: false },
 ];
@@ -1068,6 +1095,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.by_outcome {
         sections.push(("by_outcome", by_outcome::render(x)));
     }
+    if let Some(x) = s.spellings.as_ref().filter(|x| !x.incomplete.is_empty()) {
+        sections.push(("incomplete", spellings::render_incomplete(x)));
+    }
     if let Some(x) = &s.read_only_cuts {
         sections.push(("read_only_cuts", read_only_cuts::render(x)));
     }
@@ -1113,6 +1143,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         cmdline_skipped,
         rule_use,
         by_outcome_sec,
+        incomplete_sec,
         read_only_cuts,
         made_by,
     ] = s.known
@@ -1169,8 +1200,20 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         binding.map(|v| agreement::read_binding(v, &sections.key("binding"))).transpose()?;
     let rule_use =
         rule_use.map(|v| agreement::read_rule_use(v, &sections.key("rule_use"))).transpose()?;
-    let spellings =
+    let mut spellings =
         spellings.map(|v| spellings::read(v, &sections.key("spellings"))).transpose()?;
+    // `incomplete`, id 50 (WP-385): part of `spellings`, never empty.
+    if let Some(v) = incomplete_sec {
+        let at = sections.key("incomplete");
+        let list = spellings::read_incomplete(v, &at)?;
+        let Some(x) = spellings.as_mut() else {
+            return Err(at.error("an incomplete section in a shard with no spellings section"));
+        };
+        if list.is_empty() {
+            return Err(at.error("an incomplete section is empty"));
+        }
+        x.incomplete = list;
+    }
     let names = names.map(|v| names::read(v, &sections.key("names"))).transpose()?;
     let negatives =
         negatives.map(|v| negatives::read(v, &sections.key("negatives"))).transpose()?;

@@ -310,6 +310,7 @@ fn insert_spelled_obligation_holds() {
         seen: 1,
         held: vec![slip_model::spellings::Span { first: 0, count: 1 }],
         failed: vec![],
+        incomplete: vec![],
     };
     let mut fold = Fold::new(&built.overlay);
     fold.add(0, &inputs, &section).unwrap();
@@ -587,7 +588,7 @@ fn insert_spelled_obligation_unseen_fails() {
     assert_eq!(verify_shard.verdict.as_ref().unwrap().kind, VerdictKind::Verified);
     assert_eq!(
         verify_shard.spellings,
-        Some(Spellings { seen: 1, held: vec![], failed: vec![] }),
+        Some(Spellings { seen: 1, held: vec![], failed: vec![], incomplete: vec![] }),
         "real verify worker must report 1 seen obligation with 0 held and 0 failed (unseen)"
     );
 

@@ -789,7 +789,7 @@ fn overlay_walk<'o>(
         let spellings = checked
             .map(|c| {
                 let (results, indices) = c?;
-                spellings_section(&results, &indices)
+                spellings_section(&results, &indices, loaded.overlay().spellings.len() as u64)
             })
             .transpose()?;
         let through = Through { loaded, read, spellings };
@@ -870,23 +870,29 @@ fn overlay_again<R: Send>(
     Ok((shard, value.filter(|_| ok)))
 }
 
-/// Section 26 (§10.4) from `check_spellings`'s answers, parallel to
-/// `indices` (each obligation's index in the overlay's `spellings`,
-/// ascending), and its counters `verify.spelling.*`.
+/// Section 26 (§10.4) from `check_spellings_and_heads`'s answers, parallel
+/// to `indices` (each obligation's number, `Overlay::obligation`,
+/// ascending; the head members' from `heads_at`, the overlay's number of
+/// `spellings`), with the head members left incomplete (section 50,
+/// `spec/landed/verify/WP-385.md` §5), and its counters
+/// `verify.spelling.*`.
 ///
 /// # Errors
 ///
-/// The answers are not one per obligation, or the indices not ascending: a
-/// defect, never a section that says less.
+/// The answers are not one per obligation, the indices not ascending, or a
+/// spelling (not a head member) incomplete: a defect, never a section that
+/// says less.
 fn spellings_section(
     results: &[Spelling],
     indices: &[u64],
+    heads_at: u64,
 ) -> Result<(Spellings, Vec<Counter>), String> {
     if results.len() != indices.len() || !indices.windows(2).all(|w| w[0] < w[1]) {
         return Err("the spelling checks are not one per obligation, in order".to_owned());
     }
     let mut held: Vec<Span> = Vec::new();
     let mut failed: Vec<Failed> = Vec::new();
+    let mut incomplete: Vec<u64> = Vec::new();
     for (result, &index) in results.iter().zip(indices) {
         match result {
             Spelling::Holds => match held.last_mut() {
@@ -894,6 +900,10 @@ fn spellings_section(
                 _ => held.push(Span { first: index, count: 1 }),
             },
             Spelling::NotSeen => {}
+            Spelling::Incomplete if index >= heads_at => incomplete.push(index),
+            Spelling::Incomplete => {
+                return Err(format!("the spelling check of obligation {index} is incomplete"));
+            }
             Spelling::Fails { found, found_name } => {
                 failed.push(Failed { index, found: *found, name: found_name.clone() });
             }
@@ -911,7 +921,7 @@ fn spellings_section(
     .iter()
     .map(|&(name, value)| Counter { name: name.to_owned(), value })
     .collect();
-    Ok((Spellings { seen, held, failed }, counters))
+    Ok((Spellings { seen, held, failed, incomplete }, counters))
 }
 
 /// Step 4 (§5.2): the pre-image parsed with detail for the groups of `G`,

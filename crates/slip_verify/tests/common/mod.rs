@@ -176,6 +176,7 @@ pub fn section(o: &Overlay, inputs: &[FileRef], held: &[u64], failed: &[(u64, u8
             .iter()
             .map(|&(index, n)| Failed { index, found: Some(key(n)), name: format!("other{n}") })
             .collect(),
+        incomplete: vec![],
     }
 }
 

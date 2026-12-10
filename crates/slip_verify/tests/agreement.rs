@@ -528,7 +528,12 @@ fn s9_3_spellings_present_exactly_with_obligations() {
     assert!(good.spellings.is_none());
     assert_eq!(state_of(&run, &good), State::Verified);
     let mut s = good;
-    s.spellings = Some(slip_model::spellings::Spellings { seen: 0, held: vec![], failed: vec![] });
+    s.spellings = Some(slip_model::spellings::Spellings {
+        seen: 0,
+        held: vec![],
+        failed: vec![],
+        incomplete: vec![],
+    });
     assert_eq!(state_of(&run, &s), State::Failed);
 }
 
@@ -1171,7 +1176,12 @@ fn s9_3_refused_shard_says_why() {
     s.spellings = None;
     cases.push((&with_overlay, s, "the shard has no spellings"));
     let mut s = verified(&no_obligation);
-    s.spellings = Some(slip_model::spellings::Spellings { seen: 0, held: vec![], failed: vec![] });
+    s.spellings = Some(slip_model::spellings::Spellings {
+        seen: 0,
+        held: vec![],
+        failed: vec![],
+        incomplete: vec![],
+    });
     cases.push((&no_obligation, s, "the shard has spellings and the run has no obligation"));
     for (run, mut s, want) in cases {
         if s.outcome.status == Status::Ok {
@@ -1202,8 +1212,12 @@ fn s10_4_fold_refusal_says_why() {
         }
         let mut s = run.ok(0xa0, v, &[0], &[]);
         // Obligation 2 is of /s/b.h, which this shard did not read.
-        s.spellings =
-            Some(Spellings { seen: 2, held: vec![Span { first: 2, count: 1 }], failed: vec![] });
+        s.spellings = Some(Spellings {
+            seen: 2,
+            held: vec![Span { first: 2, count: 1 }],
+            failed: vec![],
+            incomplete: vec![],
+        });
         s.validate().unwrap();
         let (message, line) = refusal(&run, &s);
         assert_eq!(

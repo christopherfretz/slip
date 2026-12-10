@@ -22,7 +22,9 @@
 //! - a definition never expanded leaves its obligation unseen, and the run
 //!   is not verified;
 //! - two expansions of one head, one resolving to another overload: the
-//!   obligation fails (each alone: the one holds, the other fails).
+//!   obligation fails (each alone: the one holds, the other fails);
+//! - a member one observer leaves incomplete (an expansion only
+//!   stringised) is unseen over the run, though another observer holds it.
 
 use super::*;
 use slip_verify::spelling::Outcome;
@@ -489,4 +491,88 @@ fn wp385_head_obligation_alone_reads_the_record() {
     assert_eq!(run.section(), (2, 2, 0));
     assert_eq!(run.outcomes(), "PP");
     assert_eq!(run.rep.verdict(), RunVerdict::Verified, "{}", run.rep.to_text());
+}
+
+// ---------------------------------------------------------------------------
+// Review round 1, F2: a member left incomplete in one observer is unseen
+// over the run, whatever another observer held.
+// ---------------------------------------------------------------------------
+
+const FOLD_H: &str = "\
+#pragma once
+namespace llvm { namespace X86 { enum F { FEATURE_AVX = 3 }; } }
+#define F(E) ::llvm::X86::FEATURE_##E
+#define STR(x) #x
+#define STR2(x) STR(x)
+";
+/// One plain expansion: holds, complete.
+const FOLD_A: &str = "#include \"h.h\"\nint main() { return F(AVX) == 3 ? 0 : 1; }\n";
+/// One plain expansion and one only stringised, read at run time.
+const FOLD_B: &str = "#include \"h.h\"\n\
+int g() { return F(AVX); }\n\
+const char *s = STR2(F(AVX));\n\
+int main() { return g() == 3 && s[2] == 'l' ? 0 : 1; }\n";
+
+/// Verifies the observers `mains` over one overlay of `h.h` (every `llvm`
+/// respelled `mason`) with one head obligation at `FEATURE_##E`, and folds
+/// them: each member's outcome as a letter (`P` passed, `F` failed, `U`
+/// unseen), the run's verdict, and each shard's verdict and section.
+fn fold_observers(name: &str, mains: &[&str]) -> (String, RunVerdict, Vec<String>) {
+    let files = [("h.h", FOLD_H), ("a.cpp", FOLD_A), ("b.cpp", FOLD_B)];
+    let fx = Fx::new(&format!("wp385-head-fold-{name}"), &files);
+    let obs: Vec<Observer> = mains.iter().map(|m| fx.observer(m, &[], 0)).collect();
+    let pres: Vec<Digest> = obs.iter().map(|o| fx.map_and_publish(o).1).collect();
+    let hi = (FOLD_H.find("FEATURE_##E").unwrap() + "FEATURE_##E".len()) as u64;
+    let key = fx.pre_key(&obs[0], "llvm::X86::FEATURE_AVX");
+    let members = vec![HeadMember { ident: b"FEATURE_AVX".to_vec(), key }];
+    let edits: Vec<(&str, usize, Vec<TestPiece>)> =
+        (0..FOLD_H.matches("llvm").count()).map(|i| ("llvm", i, lit("mason"))).collect();
+    let (overlay, ovly_id) =
+        fx.build_overlay_with_heads(&[("h.h", edits)], vec![], &[("h.h", hi, members)]);
+    let declared = ns_declared("mason", "llvm", vec![]);
+    let mut shards = Vec::new();
+    let mut decl_id = Digest([0; 32]);
+    for o in &obs {
+        let (s, d) = fx.verify_overlay(o, ovly_id, &overlay, declared.clone());
+        decl_id = d;
+        shards.push(s);
+    }
+    let kinds: Vec<String> = shards
+        .iter()
+        .map(|s| format!("{:?} {:?}", s.verdict.as_ref().map(|v| v.kind), s.spellings))
+        .collect();
+    let list: Vec<(&Observer, &Shard, Digest)> =
+        obs.iter().zip(&shards).zip(&pres).map(|((o, s), p)| (o, s, *p)).collect();
+    let rep = fx.fold_overlay(ovly_id, &overlay, &declared, decl_id, false, &list);
+    let letters = rep
+        .spellings()
+        .iter()
+        .map(|o| match o {
+            Outcome::Passed { .. } => 'P',
+            Outcome::DenotesOther { .. } => 'F',
+            Outcome::Unseen => 'U',
+        })
+        .collect();
+    (letters, rep.verdict(), kinds)
+}
+
+/// `a` alone: the member holds and the run verifies. `b` alone: one of its
+/// expansions is only stringised, so the member is incomplete (section 50
+/// lists it), unseen over the run. Both: `a`'s hold does not cover `b`'s
+/// unanswered expansion, so the member is unseen
+/// (`spec/landed/verify/WP-385.md` §5), not passed; `b`'s changed string
+/// literal also rejects the run.
+#[test]
+fn wp385_a_member_left_incomplete_in_one_observer_is_unseen() {
+    let a = fold_observers("a", &["a.cpp"]);
+    assert_eq!(a.0, "P", "a alone holds: {:?}", a.2);
+    assert_eq!(a.1, RunVerdict::Verified, "{:?}", a.2);
+    let b = fold_observers("b", &["b.cpp"]);
+    assert_eq!(b.0, "U", "b alone: incomplete, unseen: {:?}", b.2);
+    assert!(b.2[0].contains("incomplete: [0]"), "{:?}", b.2);
+    for mains in [["a.cpp", "b.cpp"], ["b.cpp", "a.cpp"]] {
+        let ab = fold_observers(&mains.join("-"), &mains);
+        assert_eq!(ab.0, "U", "{mains:?}: incomplete in b, held in a: {:?}", ab.2);
+        assert_ne!(ab.1, RunVerdict::Verified, "{mains:?}");
+    }
 }
