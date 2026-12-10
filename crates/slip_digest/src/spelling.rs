@@ -43,7 +43,7 @@ use std::collections::{HashMap, HashSet};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::DeclKind;
-use slip_kiln::kiln::pp::{DefIx, DefSource, Definition, ExpIx, Origin};
+use slip_kiln::kiln::pp::{DefIx, DefSource, Definition, ExpIx, Origin, Written};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::ranges::{self, FileRange};
 use slip_kiln::written::{self, Role, WrittenRef};
@@ -439,23 +439,25 @@ fn def_bodies(unit: &Unit<'_>, input: &Input<'_>) -> Option<Vec<Body>> {
             let n = d.def.body().len();
             let Some(last) = n.checked_sub(1) else { return Body::Nowhere };
             let whole = u32::try_from(last).ok().and_then(|last| pp.body_tokens(sm, def, 0, last));
-            match whole {
-                Some(w) => Body::Bytes { path: path_of(w.file), lo: w.lo, hi: w.hi },
-                None => no_bytes(sm, d, &mut path_of),
-            }
+            body(whole, sm, d, &mut path_of)
         })
         .collect();
     Some(bodies)
 }
 
-/// The [`Body`] of `d`, a definition with a token that Kiln gives no
-/// bytes for (`body_tokens` is `None`), from its `DefSource` and the file
-/// of its `#` (`Definition::hash`). `path_of` gives a file's subject path.
-fn no_bytes(
+/// The [`Body`] of `d`, a definition with a token, from Kiln's answer
+/// `whole` to `body_tokens` for its whole list. Without bytes (`None`) it
+/// comes from its `DefSource` and the file of its `#`
+/// (`Definition::hash`). `path_of` gives a file's subject path.
+fn body(
+    whole: Option<Written>,
     sm: &SourceManager,
     d: &Definition,
     path_of: &mut impl FnMut(FileId) -> Vec<u8>,
 ) -> Body {
+    if let Some(w) = whole {
+        return Body::Bytes { path: path_of(w.file), lo: w.lo, hi: w.hi };
+    }
     match d.source {
         DefSource::Builtin | DefSource::Predefined | DefSource::CommandLine => Body::Nowhere,
         DefSource::File | DefSource::ForcedInclude | DefSource::Restored => {
@@ -1628,8 +1630,8 @@ mod tests {
         /// Kiln's bodies as they are.
         Nothing,
         /// Each definition of the file with this subject path made as Kiln
-        /// would record it with no bytes ([`no_bytes`], from its own
-        /// record).
+        /// would record it with no bytes ([`body`] of a `None` answer, the
+        /// arm `def_bodies` takes, from its own record).
         File(&'static [u8]),
         /// Each definition of `defs.h` made one whose file Kiln does not
         /// place.
@@ -1722,7 +1724,8 @@ mod tests {
             for &d in &gone {
                 bodies[d.index()] = match strip {
                     Strip::Unplaced => Body::Unknown(None),
-                    _ => no_bytes(p.sm, pp.def(d), &mut { path_of }),
+                    // The arm `def_bodies` takes when Kiln answers `None`.
+                    _ => body(None, p.sm, pp.def(d), &mut { path_of }),
                 };
             }
             if let Strip::File(file) = strip {
