@@ -426,6 +426,7 @@ impl MigrateFixture {
                 edits: content_digest(b"stage-edits"),
                 files: ov_files,
                 spellings: Vec::new(),
+                heads: Vec::new(),
             };
             let oid = (!ov.files.is_empty())
                 .then(|| store.publish_object(Object::Overlay, &ov.to_bytes()).unwrap());

@@ -5620,6 +5620,19 @@ list of its overlay, sorted by `(file, lo, hi, key)` with no two equal;
 an obligation is named by its index in that list. An image of the tree
 form has no obligation.
 
+**Head obligations** (WP-385; `spec/landed/verify/WP-385.md`). An edit at
+a head site writes the namespace qualifier of names whose anchor is made by
+`##` or delivered from a macro argument, so the name has no name range in
+the replacement list. The overlay's `heads` carry, per such site, the end
+`hi` of the anchor's carrier and the members `(ident, key)`: each anchor
+spelling and the entity it is meant to denote. Each member is an obligation,
+numbered after the `spellings`, head by head. A name answers when its
+anchor's carrier (its name range, the parameter body token an argument hop
+substituted it for, or its paste chain's body tokens, from Kiln's record)
+ends at `hi`; a member holds only when every expansion of the definitions
+whose replacement list holds `hi` answered, each answer has a member's
+spelling, and every answer with the member's spelling has its key.
+
 ### 10.2 In one observer
 
 In the parse of §5.2 step 1, after the walk, for every obligation whose
@@ -5726,6 +5739,10 @@ as theirs.
 (`spec/api.md` §7.2 rule 5): text that no observer resolves was written
 on a transform's word alone.
 
+A head obligation's member (§10.1) that some observer left incomplete,
+and that none failed, is `unseen` whatever the others held
+(`spec/landed/verify/WP-385.md` §5).
+
 ### 10.4 The `spellings` section
 
 Section **26** of a shard of phase `verify` (`spec/model.md` §8); present
@@ -5754,6 +5771,11 @@ overlay's obligations or whose file the shard's `inputs` do not list, and
 a `seen` that is not the number of obligations whose file the `inputs`
 list, as a shard that is not this run's.
 
+An overlay's head obligations (§10.1) are numbered after its `spellings`,
+member by member; `seen` counts the members of the head obligations of the
+files read too, and the members the observer left incomplete are section
+50, `incomplete` (`spec/landed/verify/WP-385.md` §5).
+
 Counters of the shard, beside those of §7.2: `verify.spelling.obligations`
 (`seen`), `verify.spelling.holds`, `verify.spelling.fails`,
 `verify.spelling.not_seen`; all four present when the section is.
@@ -5769,7 +5791,9 @@ Counters of the shard, beside those of §7.2: `verify.spelling.obligations`
 ```
 
 `failed` is in the obligations' order. `lo` and `hi` are offsets in the
-post-image file. In the text, after the lines of §9.4:
+post-image file. A head obligation's member (§10.1) has `hi` and `ident` in
+place of `lo` and `hi`, and its text line `<file>:<hi> head <ident>` in place
+of `<file>:<lo>-<hi>` (`spec/landed/verify/WP-385.md` §5). In the text, after the lines of §9.4:
 
 ```
 spelling obligations <n> passed <n> failed <n>

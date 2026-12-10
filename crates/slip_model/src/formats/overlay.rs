@@ -1,11 +1,17 @@
 //! The overlay, kind `OVLY` (`spec/edits.md` §7.1, `spec/verify.md` §10.1).
 //! Work package WP-061 (version 1) and WP-188 (version 2: per-file edit
 //! `spans`); the order of checks, the messages and the JSON form are
-//! `spec/landed/edits/WP-061.md` §3 and `spec/edits.md` §7.1.
+//! `spec/landed/edits/WP-061.md` §3 and `spec/edits.md` §7.1. The head
+//! obligations are WP-385's critical section `heads`, present only when
+//! there is one (`spec/landed/verify/WP-385.md`): an overlay without one is
+//! byte for byte what it was, and a reader that predates them rejects an
+//! overlay with one (an unknown critical section) rather than dropping it.
 
 use crate::Digest;
 use crate::json::Value;
-use crate::overlay::{Content, Obligation, Overlay, OverlayFile, OverlaySpan};
+use crate::overlay::{
+    Content, HeadMember, HeadObligation, Obligation, Overlay, OverlayFile, OverlaySpan,
+};
 use crate::transform::is_file_path;
 use crate::wire::{Decoder, Encoder};
 
@@ -21,6 +27,8 @@ use super::{
 
 /// The section id (§7.1).
 const OVERLAY: u64 = 1;
+/// The head obligations (WP-385): critical, written only when not empty.
+const HEADS: u64 = 2;
 
 /// The version an overlay is written in: version 2 iff any file carries
 /// `spans`, else version 1 (preserving version 1 bytes and content ids).
@@ -34,6 +42,8 @@ enum Loc {
     File(usize),
     Span(usize, usize),
     Spelling(usize),
+    Head(usize),
+    Member(usize, usize),
 }
 
 impl Loc {
@@ -44,6 +54,8 @@ impl Loc {
             Loc::File(i) => format!("{S}.files[{i}]"),
             Loc::Span(i, j) => format!("{S}.files[{i}].spans[{j}]"),
             Loc::Spelling(i) => format!("{S}.spellings[{i}]"),
+            Loc::Head(i) => format!("sections.heads[{i}]"),
+            Loc::Member(i, j) => format!("sections.heads[{i}].members[{j}]"),
         }
     }
 }
@@ -53,7 +65,9 @@ impl Loc {
 /// version/spans rules (`OVLY` v2: spans in bounds, non-empty in at least one
 /// coordinate, strictly ascending and disjoint in both coordinates);
 /// `spellings` strictly ascending, each `file` an index of `files`,
-/// `lo < hi <= post.size`.
+/// `lo < hi <= post.size`; `heads` strictly ascending by `(file, hi)`, each
+/// `file` an index of `files`, `0 < hi <= post.size`, its members not
+/// empty, each `ident` not empty, strictly ascending by `ident`.
 fn violation(x: &Overlay, version: u32) -> Option<(Loc, &'static str)> {
     if x.files.is_empty() {
         return Some((Loc::Files, "an overlay has no file"));
@@ -120,6 +134,31 @@ fn violation(x: &Overlay, version: u32) -> Option<(Loc, &'static str)> {
             "an obligation's range is empty or not within its post-image",
         ));
     }
+    let h = &x.heads;
+    if let Some(i) = (1..h.len()).find(|&i| (h[i - 1].file, h[i - 1].hi) >= (h[i].file, h[i].hi)) {
+        return Some((Loc::Head(i), "heads are not strictly ascending by (file, hi)"));
+    }
+    let post = |o: &HeadObligation| {
+        usize::try_from(o.file).ok().and_then(|i| x.files.get(i)).map(|f| f.post.size)
+    };
+    if let Some(i) = h.iter().position(|o| post(o).is_none()) {
+        return Some((Loc::Head(i), "a head obligation's file is not the index of a file"));
+    }
+    if let Some(i) = h.iter().position(|o| !(0 < o.hi && post(o).is_some_and(|n| o.hi <= n))) {
+        return Some((Loc::Head(i), "a head obligation's end is not within its post-image"));
+    }
+    if let Some(i) = h.iter().position(|o| o.members.is_empty()) {
+        return Some((Loc::Head(i), "a head obligation has no member"));
+    }
+    for (i, o) in h.iter().enumerate() {
+        if let Some(j) = o.members.iter().position(|m| m.ident.is_empty()) {
+            return Some((Loc::Member(i, j), "a member's identifier is empty"));
+        }
+        let m = &o.members;
+        if let Some(j) = (1..m.len()).find(|&j| m[j - 1].ident >= m[j].ident) {
+            return Some((Loc::Member(i, j), "members are not strictly ascending by identifier"));
+        }
+    }
     None
 }
 
@@ -154,7 +193,18 @@ pub(super) fn encode_as(x: &Overlay, extras: &[Extra<'_>], version: u32) -> Vec<
     for o in &x.spellings {
         e.uv(o.file).uv(o.lo).uv(o.hi).digest(&o.key);
     }
-    seal(Overlay::KIND, version, &[(OVERLAY, e.as_bytes())], extras)
+    if x.heads.is_empty() {
+        return seal(Overlay::KIND, version, &[(OVERLAY, e.as_bytes())], extras);
+    }
+    let mut h = Encoder::new();
+    h.count(x.heads.len());
+    for o in &x.heads {
+        h.uv(o.file).uv(o.hi).count(o.members.len());
+        for m in &o.members {
+            h.bytes(&m.ident).digest(&m.key);
+        }
+    }
+    seal(Overlay::KIND, version, &[(OVERLAY, e.as_bytes()), (HEADS, h.as_bytes())], extras)
 }
 
 fn dec_content(d: &mut Decoder<'_>) -> Result<Content> {
@@ -163,9 +213,9 @@ fn dec_content(d: &mut Decoder<'_>) -> Result<Content> {
 
 /// The overlay, its unknown ignorable sections, its content id, and its container version.
 pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Overlay, Vec<Extra<'_>>, Digest, u32)> {
-    let opened = open(bytes, Overlay::KIND, Overlay::VERSION, [OVERLAY])?;
+    let opened = open(bytes, Overlay::KIND, Overlay::VERSION, [OVERLAY, HEADS])?;
     let version = opened.version;
-    let [section] = opened.sections;
+    let [section, heads_section] = opened.sections;
     let mut d = super::required(section, opened.end, "overlay has no overlay section")?;
     let edits = d.digest()?;
     let files_at = d.offset();
@@ -196,13 +246,38 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Overlay, Vec<Extra<'_>>,
         Ok(Obligation { file: d.uv()?, lo: d.uv()?, hi: d.uv()?, key: d.digest()? })
     })?;
     d.finish()?;
-    let x = Overlay { edits, files, spellings };
+    let mut head_offsets = Vec::new();
+    let mut member_offsets: Vec<Vec<usize>> = Vec::new();
+    let mut heads_at = opened.end;
+    let heads = match heads_section {
+        None => Vec::new(),
+        Some(mut d) => {
+            heads_at = d.offset();
+            let heads = dec_list(&mut d, Some(&mut head_offsets), |d| {
+                let (file, hi) = (d.uv()?, d.uv()?);
+                let mut m_offs = Vec::new();
+                let members = dec_list(d, Some(&mut m_offs), |d| {
+                    Ok(HeadMember { ident: d.bytes()?.to_vec(), key: d.digest()? })
+                })?;
+                member_offsets.push(m_offs);
+                Ok(HeadObligation { file, hi, members })
+            })?;
+            d.finish()?;
+            if heads.is_empty() {
+                return Err(malformed(heads_at, "a heads section has no head obligation"));
+            }
+            heads
+        }
+    };
+    let x = Overlay { edits, files, spellings, heads };
     if let Some((l, what)) = violation(&x, version) {
         let at = match l {
             Loc::Files => files_at,
             Loc::File(i) => file_offsets[i],
             Loc::Span(i, j) => span_offsets[i][j],
             Loc::Spelling(i) => spelling_offsets[i],
+            Loc::Head(i) => head_offsets.get(i).copied().unwrap_or(heads_at),
+            Loc::Member(i, j) => member_offsets[i][j],
         };
         return Err(malformed(at, what));
     }
@@ -218,13 +293,18 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Overlay, Vec<Extra<'_>>, Digest)> 
 // ---------------------------------------------------------------------------
 // JSON
 
-const NAMES: [SectionName; 1] = [SectionName { id: OVERLAY, name: "overlay", required: true }];
+const NAMES: [SectionName; 2] = [
+    SectionName { id: OVERLAY, name: "overlay", required: true },
+    SectionName { id: HEADS, name: "heads", required: false },
+];
 const FIELDS: [&str; 3] = ["edits", "files", "spellings"];
 const FILE_V1: [&str; 3] = ["path", "pre", "post"];
 const FILE_V2: [&str; 4] = ["path", "pre", "post", "spans"];
 const CONTENT: [&str; 2] = ["size", "content"];
 const SPAN: [&str; 4] = ["pre_lo", "pre_hi", "post_lo", "post_hi"];
 const OBLIGATION: [&str; 4] = ["file", "lo", "hi", "key"];
+const HEAD: [&str; 3] = ["file", "hi", "members"];
+const MEMBER: [&str; 2] = ["ident", "key"];
 
 fn json_content(c: &Content) -> Value {
     record(CONTENT, [json_uv(c.size), json_digest(&c.content)])
@@ -268,7 +348,23 @@ pub(super) fn render_as(x: &Overlay, extras: &[Extra<'_>], version: u32) -> Valu
         .collect();
     let overlay =
         record(FIELDS, [json_digest(&x.edits), Value::Array(files), Value::Array(spellings)]);
-    render_container(Overlay::KIND, version, &NAMES, vec![("overlay", overlay)], extras)
+    let mut known = vec![("overlay", overlay)];
+    if !x.heads.is_empty() {
+        let heads = x
+            .heads
+            .iter()
+            .map(|o| {
+                let members = o
+                    .members
+                    .iter()
+                    .map(|m| record(MEMBER, [json_bytes(&m.ident), json_digest(&m.key)]))
+                    .collect();
+                record(HEAD, [json_uv(o.file), json_uv(o.hi), Value::Array(members)])
+            })
+            .collect();
+        known.push(("heads", Value::Array(heads)));
+    }
+    render_container(Overlay::KIND, version, &NAMES, known, extras)
 }
 
 fn read_content(v: &Value, at: &At<'_>) -> JResult<Content> {
@@ -293,7 +389,7 @@ fn read_span(v: &Value, at: &At<'_>) -> JResult<OverlaySpan> {
 pub(super) fn read_versioned(v: &Value) -> JResult<(Overlay, OwnedExtras, u32)> {
     let s = read_container(v, Overlay::KIND, Overlay::VERSION, &NAMES)?;
     let version = s.version;
-    let [Some(section)] = s.known else {
+    let [Some(section), heads] = s.known else {
         unreachable!("read_container returns every required section")
     };
     let root = At::Root;
@@ -330,11 +426,38 @@ pub(super) fn read_versioned(v: &Value) -> JResult<(Overlay, OwnedExtras, u32)> 
                 key: read_digest(key, &at.key("key"))?,
             })
         })?,
+        heads: match heads {
+            None => Vec::new(),
+            Some(v) => read_heads(v, &sections.key("heads"))?,
+        },
     };
     if let Some((l, what)) = violation(&x, version) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
     }
     Ok((x, s.extras, version))
+}
+
+/// The `heads` section: not empty when present (an overlay without head
+/// obligations has no such section).
+fn read_heads(v: &Value, at: &At<'_>) -> JResult<Vec<HeadObligation>> {
+    let heads = read_list(v, at, |v, at| {
+        let [file, hi, members] = read_record(v, at, HEAD)?;
+        Ok(HeadObligation {
+            file: read_uv(file, &at.key("file"))?,
+            hi: read_uv(hi, &at.key("hi"))?,
+            members: read_list(members, &at.key("members"), |v, at| {
+                let [ident, key] = read_record(v, at, MEMBER)?;
+                Ok(HeadMember {
+                    ident: read_bytes(ident, &at.key("ident"))?,
+                    key: read_digest(key, &at.key("key"))?,
+                })
+            })?,
+        })
+    })?;
+    if heads.is_empty() {
+        return Err(at.error("a heads section has no head obligation"));
+    }
+    Ok(heads)
 }
 
 /// The overlay and the unknown ignorable sections of a JSON rendering.

@@ -217,6 +217,26 @@ impl<'u, 'r> Sites<'u, 'r> {
         }
     }
 
+    /// Tier 2 (`spec/edits.md` §2.2; design macro-sites §1.4, WP-373): the
+    /// bytes of the name token `name` when Kiln writes it in a macro's
+    /// replacement list ([`ranges::token_range_or_why`] at
+    /// [`Tier::MacroBody`], `PpRecord::written_range`'s `Place::Body`), in
+    /// an owned file read from disk whose text is its bytes, and those
+    /// bytes are `spelling` (not a line splice or a UCN). `None` otherwise:
+    /// [`Self::name_token`] then gives the refusal.
+    pub fn body_token(&self, name: Span, spelling: &[u8]) -> Option<(FileId, u32, u32)> {
+        let r = ranges::token_range_or_why(self.unit, name).ok()?;
+        if r.tier != Tier::MacroBody
+            || !self.is_file(r.file)
+            || !self.is_owned(r.file)
+            || !self.is_clean(r.file)
+        {
+            return None;
+        }
+        let bytes = self.unit.sm().text(r.file).as_bytes().get(r.lo as usize..r.hi as usize);
+        (bytes == Some(spelling)).then_some((r.file, r.lo, r.hi))
+    }
+
     /// The `FileRef` (real path, size, content digest of the original
     /// bytes) of a file a claim names: the shard's `inputs` entry of the
     /// buffer. `None` for a buffer that is not a file.

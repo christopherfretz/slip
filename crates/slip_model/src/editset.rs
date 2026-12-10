@@ -66,7 +66,7 @@ pub struct Edit {
     pub pieces: Vec<Piece>,
     /// Sorted, no two equal.
     pub subjects: Vec<KeyId>,
-    /// `edits::tiers`: tier 0 or 1 bits, not 0.
+    /// `edits::tiers`: tier 0, 1 or 2 bits, not 0.
     pub tiers: u64,
     /// Absent if `tiers` is tier 0 alone. `macro` in the spec.
     pub macro_site: Option<MacroSite>,
