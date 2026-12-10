@@ -184,6 +184,11 @@ pub(super) struct Ask<'a> {
     /// The namespace declarations each component before the anchor found
     /// (`Classifier::found`), leader first.
     pub(super) qualifiers: Vec<Vec<DeclId>>,
+    /// `site` is a head site's (`Row::head`; design macro-viability §3.1,
+    /// H2): the head's bytes, leader through the last qualifier component,
+    /// without the `::` before the anchor. The spelling is the rooted path
+    /// of the view alone ([`head_pieces`]); the anchor is not written.
+    pub(super) head: bool,
 }
 
 /// The pieces of a `Spell` toward `view` on `side` at `rung` (`Written` or
@@ -215,9 +220,12 @@ pub(super) fn spell(
 /// Whether `pieces`, written over the claim site, leave every token where
 /// it is: Kiln's lexer lexes the token before the site, the pieces' bytes and
 /// the token after the site as it lexes each alone
-/// (`Tokens::splice_keeps_tokens`). A rooted spelling joins a `:` or `<`
-/// written right before the site (`c?0:legacy::f()` would become
-/// `c?0:::acme::f()`, which lexes `::` `:`), at every tier; the end of a
+/// (`Tokens::splice_keeps_tokens`). A rooted spelling joins a `:` written
+/// right before the site (`c?0:legacy::f()` would become `c?0:::acme::f()`,
+/// which lexes `::` `:`), at every tier. A `<` joins only before `:::` or
+/// `::>` (the digraph rule, [lex.pptoken]/3.2: `<::` followed by anything
+/// else lexes `<` `::`), which a rooted spelling, `::` then an identifier,
+/// never is; the lexer is asked all the same. The end of a
 /// spelling is the anchor as written, so nothing joins there, and the lexer
 /// is asked about both ends alike. A site that fails is refused
 /// `spell_rejected`, the spelling's own reason, rather than written with a
@@ -252,8 +260,11 @@ fn pieces_of(
     if components.len() != ask.qualifiers.len() + 1 {
         return Err(Reason::SpellRejected);
     }
+    if ask.head {
+        return head_pieces(ask, &components[..components.len() - 1], global, rung, side, view);
+    }
     let anchor = anchor_piece(ask, keys)?;
-    only_tokens(ask, &components[..components.len() - 1], global, anchor.lo)?;
+    only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo))?;
     let unqualified = components.len() == 1 && !global;
     let needs_declarator_proof =
         side == Side::M && !global && function_or_variable_declarator(ast, ask.terminal);
@@ -613,7 +624,7 @@ fn only_tokens(
     ask: &Ask<'_>,
     qualifiers: &[WrittenRefId],
     global: bool,
-    anchor_lo: u32,
+    anchor_lo: Option<u32>,
 ) -> Result<(), Reason> {
     let ast = ask.unit.ast();
     let (file, lo, hi) = ask.site;
@@ -631,11 +642,58 @@ fn only_tokens(
         }
         at = r.hi;
     }
+    // A head site ends at its last qualifier component (H2).
+    let Some(anchor_lo) = anchor_lo else {
+        return if qualifiers.is_empty() || at != hi { Err(Reason::SpellRejected) } else { Ok(()) };
+    };
     let want = if !qualifiers.is_empty() || global { 2 } else { 0 };
     if anchor_lo.checked_sub(at) != Some(want) {
         return Err(Reason::CommentInName);
     }
     Ok(())
+}
+
+/// H2 (design macro-viability §3.1): the pieces of a head site, the rooted
+/// path of `view` on `side` (`::` and its components, each an identifier
+/// without a key), always rung 3; for a `Reroot` (`rung`), the written
+/// head with its root respelled, led by `::`. The head's tokens are the site's alone,
+/// separated by exactly `::` ([`only_tokens`]); an inline component the
+/// head does not write is `inline_view` (R4), as for a whole name. The
+/// anchor's identity is the head obligation's (§3.4), not a piece's.
+fn head_pieces(
+    ask: &Ask<'_>,
+    qualifiers: &[WrittenRefId],
+    global: bool,
+    rung: Rung,
+    side: Side,
+    view: DeclId,
+) -> Result<Spelled, Reason> {
+    let ast = ask.unit.ast();
+    only_tokens(ask, qualifiers, global, None)?;
+    if rung == Rung::Reroot {
+        // The written head is rooted by its spelling (its leader names the
+        // root or a namespace above it): its root respelled, led by `::`.
+        let (_, path) = reroot(ask, true)?;
+        return Ok(Spelled::Replace(head_replacement(path)));
+    }
+    let image = image_path(ask, side, view)?;
+    let written: Vec<DeclId> =
+        ask.qualifiers.iter().filter_map(|set| one_namespace(ast, set).map(|(ns, _)| ns)).collect();
+    if image.iter().any(|c| c.inline && !written.contains(&c.ns)) {
+        return Err(Reason::InlineView);
+    }
+    Ok(Spelled::Replace(head_replacement(image.into_iter().map(|c| c.text).collect())))
+}
+
+/// A head's pieces: `::` before each component of `path`, each an
+/// identifier without a key; rung 3.
+fn head_replacement(path: Vec<Vec<u8>>) -> Replacement {
+    let mut pieces = Vec::with_capacity(path.len() * 2);
+    for text in path {
+        pieces.push(Piece::Literal(b"::".to_vec()));
+        pieces.push(Piece::Identifier { text, key: None });
+    }
+    Replacement { pieces, rung: 3, unkeyed: false }
 }
 
 /// The single namespace a qualifier component's found set names, if one.
