@@ -256,7 +256,7 @@ fn dependent() -> (Option<Digest>, String) {
 fn fails(s: &Spelling) -> Option<(Option<Digest>, String)> {
     match s {
         Spelling::Fails { found, found_name } => Some((*found, found_name.clone())),
-        Holds | NotSeen => None,
+        Holds | NotSeen | Spelling::Incomplete => None,
     }
 }
 

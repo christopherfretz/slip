@@ -606,6 +606,7 @@ fn fold_results(
             spans: Vec::new(),
         }],
         spellings: vec![],
+        heads: Vec::new(),
     };
     let overlay_id = content_id(&overlay.to_bytes()).expect("overlay id");
     let header = Header {

@@ -193,8 +193,12 @@ impl Tree {
                     })
                     .collect();
                 entries.sort_by(|a, b| a.path.cmp(&b.path));
-                let overlay =
-                    Overlay { edits: Digest([0x0e; 32]), files: entries, spellings: Vec::new() };
+                let overlay = Overlay {
+                    edits: Digest([0x0e; 32]),
+                    files: entries,
+                    spellings: Vec::new(),
+                    heads: Vec::new(),
+                };
                 overlay.validate().unwrap();
                 let id = self.store.publish_object(Object::Overlay, &overlay.to_bytes()).unwrap();
                 Image::overlay(id, Arc::new(overlay))

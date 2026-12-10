@@ -29,7 +29,7 @@ use slip_model::editset::{Edit, EditSet, SCHEME, SetInsertions, SetState};
 use slip_model::formats::content_id;
 use slip_model::hash::content_digest;
 use slip_model::keys::{KeyKind, Name, Parent, Rule};
-use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile, OverlaySpan};
+use slip_model::overlay::{Content, HeadMember, Obligation, Overlay, OverlayFile, OverlaySpan};
 use slip_model::transform::Ownership;
 use slip_model::verdict::{FindingKind, VerdictKind};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Shard, Status};
@@ -239,6 +239,19 @@ impl Fx {
         file_edits: &[FileEditSpec<'_>],
         keys: Vec<Digest>,
     ) -> (Overlay, Digest) {
+        self.build_overlay_with_heads(file_edits, keys, &[])
+    }
+
+    /// [`Fx::build_overlay`] with head obligations (WP-385): each
+    /// `(file, hi, members)` in the pre-image of `file` (one of the edited
+    /// files), built with `slip_apply::build_into_with_obligations`.
+    #[allow(clippy::needless_pass_by_value)]
+    fn build_overlay_with_heads(
+        &self,
+        file_edits: &[FileEditSpec<'_>],
+        keys: Vec<Digest>,
+        heads: &[(&str, u64, Vec<HeadMember>)],
+    ) -> (Overlay, Digest) {
         let mut files = Vec::new();
         let mut edits = Vec::new();
         let mut sorted_files: Vec<_> = file_edits.iter().collect();
@@ -309,13 +322,33 @@ impl Fx {
         };
         set.validate().unwrap();
         let set_id = content_id(&set.to_bytes()).unwrap();
-        let built = slip_apply::build(&set, set_id, &Disk).unwrap();
-        for (_, blob) in &built.blobs {
+        let heads: Vec<slip_apply::PreHead> = heads
+            .iter()
+            .map(|(rel, hi, members)| slip_apply::PreHead {
+                file: sorted_files.iter().position(|f| f.0 == *rel).expect("an edited file") as u64,
+                hi: *hi,
+                members: members.clone(),
+            })
+            .collect();
+        let mut blobs = Vec::new();
+        let overlay = slip_apply::build_into_with_obligations(
+            &set,
+            set_id,
+            &Disk,
+            &[],
+            &heads,
+            &mut |_, b| {
+                blobs.push(b.to_vec());
+                Ok(())
+            },
+        )
+        .unwrap();
+        for blob in &blobs {
             self.store.publish_blob(blob).unwrap();
         }
-        let ovly_bytes = built.overlay.to_bytes();
+        let ovly_bytes = overlay.to_bytes();
         let ovly_id = self.store.publish_object(Object::Overlay, &ovly_bytes).unwrap();
-        (built.overlay, ovly_id)
+        (overlay, ovly_id)
     }
 
     fn publish_overlay(&self, overlay: &Overlay, blobs: &[&[u8]]) -> Digest {
@@ -1185,6 +1218,7 @@ SPLIT(acme::f() + 1)
                 ],
             }],
             spellings: vec![Obligation { file: 0, lo: post_ins_lo, hi: post_ins_hi, key: key_f }],
+            heads: Vec::new(),
         };
         // Note: two consecutive empty pre ranges at `pre_ins` violate OVLY v2
         // strict ordering, so collapse to a single pure-insertion case:
@@ -1259,6 +1293,7 @@ SPLIT(acme::f+ 0)
                 ],
             }],
             spellings: vec![Obligation { file: 0, lo: ins_post_lo, hi: ins_post_hi, key: key_fi }],
+            heads: Vec::new(),
         };
         let ov_i_id = fx_i.publish_overlay(&ov_i, &[post_i.as_bytes()]);
         // Verify markable_edits_from_overlay refuses empty pre range!
@@ -1417,6 +1452,7 @@ void check() { ASSERT( acme::f() == 0); }
                 ],
             }],
             spellings: vec![Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f2 }],
+            heads: Vec::new(),
         };
         let ov_id = fx2.publish_overlay(&ov, &[post_sp.as_bytes()]);
         let (shard, _) = fx2.verify_overlay(&o2, ov_id, &ov, ns_declared("acme", "legacy", vec![]));
@@ -1499,6 +1535,7 @@ void check() { ASSERT(lacme::f() == 0); }
                 ],
             }],
             spellings: vec![Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f }],
+            heads: Vec::new(),
         };
         let edits = markable_edits_from_overlay(&ov);
         assert_eq!(edits.len(), 1);
@@ -2309,6 +2346,7 @@ void check() {
                 ],
             }],
             spellings: vec![Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f }],
+            heads: Vec::new(),
         };
         let ov_id = fx.publish_overlay(&ov, &[post.as_bytes()]);
         let (shard, _) = fx.verify_overlay(&o, ov_id, &ov, ns_declared("acme", "legacy", vec![]));
@@ -2349,6 +2387,7 @@ void check() {
                 ],
             }],
             spellings: vec![Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f }],
+            heads: Vec::new(),
         };
         let ov_id = fx.publish_overlay(&ov, &[post.as_bytes()]);
         let (shard, _) = fx.verify_overlay(&o, ov_id, &ov, ns_declared("acme", "legacy", vec![]));
@@ -2894,6 +2933,7 @@ void check() {
                 Obligation { file: 0, lo: post_lo, hi: post_hi, key: bogus_key },
                 Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f },
             ],
+            heads: Vec::new(),
         };
         assert!(
             markable_edits_from_overlay(&ov).is_empty(),
@@ -2981,6 +3021,7 @@ void check() {
                 ],
             }],
             spellings: vec![Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f }],
+            heads: Vec::new(),
         };
         let edits = markable_edits_from_overlay(&ov);
         assert_eq!(edits.len(), 1);
@@ -3941,6 +3982,14 @@ mod macro_args;
 
 #[path = "gstr/macro_bodies.rs"]
 mod macro_bodies;
+
+#[path = "gstr/macro_heads.rs"]
+mod macro_heads;
+
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;

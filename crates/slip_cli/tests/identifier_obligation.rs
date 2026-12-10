@@ -306,6 +306,7 @@ fn wp132_a_keyed_identifier_piece_that_denotes_another_entity_fails_located(out:
         seen: 1,
         held: vec![],
         failed: vec![Failed { index: 0, found: Some(*found), name: found_name.clone() }],
+        incomplete: vec![],
     };
     let mut fold = Fold::new(o);
     fold.add(0, &inputs, &section).expect("the section is placed");

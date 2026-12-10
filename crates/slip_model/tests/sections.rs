@@ -275,6 +275,11 @@ fn raw_sections(s: &Shard) -> Vec<(u64, Vec<u8>)> {
     if let Some(r) = &s.rule_use {
         out.push((48, raw_rule_use(r).0));
     }
+    // 50 (WP-385): the spellings' incomplete head members, only when not
+    // empty.
+    if let Some(x) = s.spellings.as_ref().filter(|x| !x.incomplete.is_empty()) {
+        out.push((50, raw_incomplete(&x.incomplete)));
+    }
     if let Some(x) = &s.edits {
         // Only an empty section: `tests/edits.rs` encodes the rest. Section
         // 32 since WP-139 (17 before `instances`).
@@ -422,6 +427,16 @@ fn raw_spellings(x: &Spellings) -> (Vec<u8>, Vec<usize>, Vec<usize>, Vec<usize>)
         e.str(&f.name);
     }
     (e.into_bytes(), held, counts, failed)
+}
+
+/// The payload of an incomplete section (50, WP-385): `list<uv>`.
+fn raw_incomplete(x: &[u64]) -> Vec<u8> {
+    let mut e = Encoder::new();
+    e.count(x.len());
+    for &i in x {
+        e.uv(i);
+    }
+    e.into_bytes()
 }
 
 /// The file offset of the payload of section `id`, read from the framing.
@@ -1823,6 +1838,7 @@ fn spellings() -> Spellings {
             Failed { index: 10, found: Some(d(0x84)), name: "::old::T".to_owned() },
             Failed { index: 500, found: None, name: "f".to_owned() },
         ],
+        incomplete: vec![],
     }
 }
 
@@ -1857,7 +1873,12 @@ fn m2_sections_round_trip() {
         ..sample_verify_shard(verified())
     });
     round_trip(&Shard {
-        spellings: Some(Spellings { seen: 0, held: Vec::new(), failed: Vec::new() }),
+        spellings: Some(Spellings {
+            seen: 0,
+            held: Vec::new(),
+            failed: Vec::new(),
+            incomplete: vec![],
+        }),
         ..sample_verify_shard(verified())
     });
     // The largest span and a span ending at 2^64.
@@ -2024,6 +2045,93 @@ fn m2_sections_phase_and_status() {
     // The spellings' (26) before the rule_use's (48, WP-220 fix round 2).
     let s = Shard { phase: Phase::Map, verdict: None, binding: None, ..m2_shard() };
     rejected_at(&s, "sections.spellings", 26, 0);
+}
+
+// ---------------------------------------------------------------------------
+// WP-385 review round 1 (F2): section 50, `incomplete`, the head members the
+// observer read and left incomplete (`spec/landed/verify/WP-385.md` §5).
+// Part of `Spellings`; present only when not empty and only with section 26.
+
+fn with_incomplete(incomplete: Vec<u64>) -> Shard {
+    let mut s = m2_shard();
+    s.spellings.as_mut().unwrap().incomplete = incomplete;
+    s
+}
+
+/// Round trips with one, its JSON a section of its own after `rule_use`;
+/// a shard without one has no section 50 (`round_trip` compares with the
+/// test's encoder, which writes none for an empty list), so its bytes are
+/// those it had before.
+#[test]
+fn wp385_incomplete_section_round_trips() {
+    let s = with_incomplete(vec![11 + 200, 600, 1 << 60]);
+    round_trip(&s);
+    assert_eq!(&s.to_bytes()[payload_at(&s.to_bytes(), 50)..][..2], &[3, 0xd3]);
+    round_trip(&m2_shard());
+    let v = s.to_json();
+    let sections = v.get("sections").unwrap().as_object().unwrap();
+    let names: Vec<&str> = sections.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(names[names.len() - 2..], ["rule_use", "incomplete"]);
+    let list = v.get("sections").unwrap().get("incomplete").unwrap().as_array().unwrap();
+    assert_eq!(list.len(), 3);
+    assert_eq!(list[2].as_str(), Some("1152921504606846976"));
+}
+
+/// The invariants of the list, each at its entry: strictly ascending, none
+/// held, none failed; and the three lists at most `seen`.
+#[test]
+fn wp385_incomplete_invariants() {
+    // seen 1000; held 0..10 and 11..211; failed 10 and 500.
+    let what = rejected_at(&with_incomplete(vec![600, 600]), "sections.incomplete[1]", 50, 3);
+    assert!(what.contains("not strictly ascending"), "{what}");
+    let what = rejected_at(&with_incomplete(vec![700, 600]), "sections.incomplete[1]", 50, 3);
+    assert!(what.contains("not strictly ascending"), "{what}");
+    let what = rejected_at(&with_incomplete(vec![5]), "sections.incomplete[0]", 50, 1);
+    assert!(what.contains("held and incomplete"), "{what}");
+    let what = rejected_at(&with_incomplete(vec![210, 211]), "sections.incomplete[0]", 50, 1);
+    assert!(what.contains("held and incomplete"), "{what}");
+    let what = rejected_at(&with_incomplete(vec![211, 500]), "sections.incomplete[1]", 50, 3);
+    assert!(what.contains("failed and incomplete"), "{what}");
+    // 212 held or failed, so a `seen` of 213 leaves room for one more.
+    let mut s = with_incomplete(vec![600]);
+    s.spellings.as_mut().unwrap().seen = 213;
+    s.validate().unwrap();
+    s.spellings.as_mut().unwrap().incomplete = vec![600, 601];
+    let what = rejected_at(&s, "sections.spellings.seen", 26, 0);
+    assert!(what.contains("than seen"), "{what}");
+}
+
+/// An empty section 50, or one with no section 26, is malformed at its
+/// payload's first byte (JSON: `sections.incomplete`).
+#[test]
+fn wp385_incomplete_section_empty_or_alone() {
+    let mut sections = raw_sections(&m2_shard());
+    sections.push((50, raw_incomplete(&[])));
+    let bytes = sealed(&sections);
+    let e = Shard::from_bytes(&bytes).unwrap_err();
+    assert_eq!((e.kind, e.offset), (ErrorKind::Malformed, payload_at(&bytes, 50)));
+    assert!(e.what.contains("is empty"), "{e}");
+    let alone = Shard { spellings: None, ..m2_shard() };
+    let mut sections = raw_sections(&alone);
+    sections.push((50, raw_incomplete(&[300])));
+    let bytes = sealed(&sections);
+    let e = Shard::from_bytes(&bytes).unwrap_err();
+    assert_eq!((e.kind, e.offset), (ErrorKind::Malformed, payload_at(&bytes, 50)));
+    assert!(e.what.contains("no spellings section"), "{e}");
+    // JSON.
+    let mut v = with_incomplete(vec![300]).to_json();
+    set(&mut v, &["sections", "incomplete"], parse("[]"));
+    let j = Shard::from_json(&v).unwrap_err();
+    assert_eq!(j.path, "sections.incomplete");
+    assert!(j.message.contains("is empty"), "{j:?}");
+    let mut v = with_incomplete(vec![300]).to_json();
+    let Value::Object(m) = &mut v else { unreachable!() };
+    let sections = &mut m.iter_mut().find(|(k, _)| k == "sections").unwrap().1;
+    let Value::Object(m) = sections else { unreachable!() };
+    m.retain(|(k, _)| k != "spellings");
+    let j = Shard::from_json(&v).unwrap_err();
+    assert_eq!(j.path, "sections.incomplete");
+    assert!(j.message.contains("no spellings section"), "{j:?}");
 }
 
 // spec/verify.md §9.1, §9.2: uses strictly ascending by rule; no use with
