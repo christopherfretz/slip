@@ -382,12 +382,13 @@ pub(crate) fn unread_holder(ast: &Ast, h: DeclId) -> Option<Unread> {
         .ctx()
         .and_then(of)
         // Kiln's record of a nested prototype parameter's owner (§18.3.2).
-        // Such a parameter's context is the directive's namespace, so this
-        // branch is what reaches the directive. Its rows are also written
-        // by T1 (`prototype_name_trigger`: a parameter whose context is a
-        // namespace or the translation unit; directives are written only
-        // at namespace scope), so removing the branch alone changes no
-        // row; with T1 off, this branch is what writes them.
+        // Such a parameter's redeclaration context is a namespace,
+        // possibly through a linkage specification, so this branch is what
+        // reaches the directive. Its rows are also written by T1
+        // (`prototype_name_trigger`: a parameter whose redeclaration
+        // context is a namespace or the translation unit; directives are
+        // written only at namespace scope), so removing the branch alone
+        // changes no row; with T1 off, this branch is what writes them.
         .or_else(|| ast.written_refs.prototype_param_owner(h).and_then(of))
 }
 

@@ -36,4 +36,11 @@ pub struct Spellings {
     pub held: Vec<Span>,
     /// Strictly ascending by `index`.
     pub failed: Vec<Failed>,
+    /// The head obligations' members this observer read and left
+    /// incomplete (`spec/landed/verify/WP-385.md` §5): an expansion of the
+    /// head that no name answers, so what the others answer proves nothing.
+    /// Strictly ascending, none held or failed; never a spelling's index
+    /// (the fold checks that against the overlay). On the wire, section
+    /// 50, `incomplete`, present only when this is not empty.
+    pub incomplete: Vec<u64>,
 }

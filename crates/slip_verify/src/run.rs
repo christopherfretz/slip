@@ -34,6 +34,7 @@ use slip_model::agreement::{How, RuleUse};
 use slip_model::declared::{Declared, ExistingLocal};
 use slip_model::json::Value;
 use slip_model::names::NameNote;
+use slip_model::overlay::ObligationAt;
 use slip_model::relaxed::{CHANGED_EXPOSED, UnwitnessedPattern};
 use slip_model::text_escape::escape;
 use slip_model::verdict::{ByOutcome, Finding, FindingKind, Site, Verdict, VerdictKind, Where};
@@ -3194,18 +3195,28 @@ impl Report {
             .failed_spellings()
             .into_iter()
             .map(|f| {
-                let ob = &o.overlay.spellings[f.index];
-                obj(vec![
-                    ("file", bytes(o.fold.path_of(f.index))),
-                    ("lo", uv(ob.lo)),
-                    ("hi", uv(ob.hi)),
-                    ("key", digest(&ob.key)),
+                let Some(ob) = o.overlay.obligation(f.index) else {
+                    unreachable!("the fold has one outcome per obligation of the overlay")
+                };
+                // A spelling's range, or a head obligation's end and the
+                // member's spelling (WP-385).
+                let place = match ob {
+                    ObligationAt::Spelled(s) => vec![("lo", uv(s.lo)), ("hi", uv(s.hi))],
+                    ObligationAt::Head(h, m) => {
+                        vec![("hi", uv(h.hi)), ("ident", bytes(&m.ident))]
+                    }
+                };
+                let mut fields = vec![("file", bytes(o.fold.path_of(f.index)))];
+                fields.extend(place);
+                fields.extend([
+                    ("key", digest(&ob.key())),
                     ("why", Value::Str(f.why.to_owned())),
                     ("observers", uv(f.observers)),
                     ("first", f.first.map_or(Value::Null, bytes)),
                     ("found", opt_digest(f.found.as_ref())),
                     ("name", Value::Str(f.name.to_owned())),
-                ])
+                ]);
+                obj(fields)
             })
             .collect();
         obj(vec![
@@ -3928,16 +3939,22 @@ impl Report {
                 failed.len()
             );
             for f in failed.iter().take(TEXT_MAX) {
-                let ob = &o.overlay.spellings[f.index];
+                let Some(ob) = o.overlay.obligation(f.index) else {
+                    unreachable!("the fold has one outcome per obligation of the overlay")
+                };
+                let place = match ob {
+                    ObligationAt::Spelled(s) => format!("{}-{}", s.lo, s.hi),
+                    ObligationAt::Head(h, m) => {
+                        format!("{} head {}", h.hi, text(&String::from_utf8_lossy(&m.ident)))
+                    }
+                };
                 line(
                     out,
                     &format!(
-                        "spelling {} {}:{}-{} {} observers {}",
+                        "spelling {} {}:{place} {} observers {}",
                         f.why,
                         path(o.fold.path_of(f.index)),
-                        ob.lo,
-                        ob.hi,
-                        short(&ob.key),
+                        short(&ob.key()),
                         f.observers
                     ),
                     &[&text(f.name)],

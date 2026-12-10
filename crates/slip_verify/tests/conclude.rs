@@ -305,6 +305,21 @@ fn s8_5_report_of_another_run_is_none() {
     assert_eq!(c.spellings.passed, 0);
     assert!(c.spellings.failed.iter().all(|s| s.why == slip_model::result::Why::Unseen));
     assert_eq!(result_of(&c, &b.set, false, false, &[]).validate(), Ok(()));
+    // And with head obligations (WP-385): each member is an obligation,
+    // numbered after the spellings, and unseen.
+    let member =
+        |i: &str, k| slip_model::overlay::HeadMember { ident: i.as_bytes().to_vec(), key: d(k) };
+    o.heads = vec![slip_model::overlay::HeadObligation {
+        file: 0,
+        hi: 4,
+        members: vec![member("a", 0x70), member("b", 0x71)],
+    }];
+    o.validate().unwrap();
+    let c = conclude(&f, Some(&o));
+    assert_eq!(c.spellings.obligations, 5);
+    assert_eq!(c.spellings.failed.len(), 5);
+    assert!(c.spellings.failed.iter().all(|s| s.why == slip_model::result::Why::Unseen));
+    assert_eq!(result_of(&c, &b.set, false, false, &[]).validate(), Ok(()));
     // Made with one overlay, concluded with another.
     let run = Run::new(vec![], Some(overlay()));
     let mut r = run.report();
@@ -934,7 +949,7 @@ fn random_run(g: &mut Rng, set: &EditSet) -> (Option<Report>, u64, Bad, Option<O
                 None => overlay_inputs(
                     &pre,
                     &post,
-                    &Overlay { edits: d(4), files: vec![], spellings: vec![] },
+                    &Overlay { edits: d(4), files: vec![], spellings: vec![], heads: Vec::new() },
                 ),
             };
             // Every entry is the overlay's or the pre shard's, so another

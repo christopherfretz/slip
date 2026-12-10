@@ -56,6 +56,57 @@ pub struct Obligation {
     pub key: KeyId,
 }
 
+/// One member of a [`HeadObligation`]: an anchor's spelling and the
+/// entity it is meant to denote (WP-385).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HeadMember {
+    /// The anchor's spelling: an identifier, compared whole; not empty.
+    pub ident: Vec<u8>,
+    /// The entity meant, in the key space of the pre-image.
+    pub key: KeyId,
+}
+
+/// A head obligation (`spec/landed/verify/WP-385.md`; macro-viability
+/// design §3.4): an edit wrote the namespace qualifier of names whose
+/// anchor is made by `##` or delivered from a macro argument, and `hi` is
+/// where the anchor's carrier ends in the post-image. The derived order is
+/// the overlay's: `(file, hi, members)`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HeadObligation {
+    /// Index into the overlay's `files`.
+    pub file: u64,
+    /// `0 < hi <=` the file's `post.size`.
+    pub hi: u64,
+    /// Strictly ascending by `ident` (no spelling twice); not empty.
+    pub members: Vec<HeadMember>,
+}
+
+/// One obligation of an overlay by its number ([`Overlay::obligation`]):
+/// a spelling, or one member of a head obligation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObligationAt<'a> {
+    Spelled(&'a Obligation),
+    Head(&'a HeadObligation, &'a HeadMember),
+}
+
+impl ObligationAt<'_> {
+    /// The index of its file in the overlay's `files`.
+    pub fn file(&self) -> u64 {
+        match self {
+            ObligationAt::Spelled(o) => o.file,
+            ObligationAt::Head(h, _) => h.file,
+        }
+    }
+
+    /// The entity meant, in the key space of the pre-image.
+    pub fn key(&self) -> KeyId {
+        match self {
+            ObligationAt::Spelled(o) => o.key,
+            ObligationAt::Head(_, m) => m.key,
+        }
+    }
+}
+
 /// The overlay (§7.1).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Overlay {
@@ -65,6 +116,10 @@ pub struct Overlay {
     pub files: Vec<OverlayFile>,
     /// Sorted by `(file, lo, hi, key)`, no two equal.
     pub spellings: Vec<Obligation>,
+    /// Strictly ascending by `(file, hi)` (WP-385). Its members are
+    /// obligations too, numbered after `spellings`
+    /// ([`Overlay::obligation_count`]).
+    pub heads: Vec<HeadObligation>,
 }
 
 impl Overlay {
@@ -80,6 +135,52 @@ impl Overlay {
         let index = index as u64;
         let lo = self.spellings.partition_point(|o| o.file < index);
         let hi = self.spellings.partition_point(|o| o.file <= index);
+        lo..hi
+    }
+
+    /// The number of obligations a verify shard's `spellings` section
+    /// numbers (`spec/verify.md` §10.4, WP-385): the `spellings`, then the
+    /// members of every head obligation, head by head, in order.
+    pub fn obligation_count(&self) -> usize {
+        self.spellings.len() + self.heads.iter().map(|h| h.members.len()).sum::<usize>()
+    }
+
+    /// The obligation numbered `index` ([`Overlay::obligation_count`]):
+    /// `None` past the last.
+    pub fn obligation(&self, index: usize) -> Option<ObligationAt<'_>> {
+        if let Some(o) = self.spellings.get(index) {
+            return Some(ObligationAt::Spelled(o));
+        }
+        let mut at = index - self.spellings.len();
+        for h in &self.heads {
+            if let Some(m) = h.members.get(at) {
+                return Some(ObligationAt::Head(h, m));
+            }
+            at -= h.members.len();
+        }
+        None
+    }
+
+    /// The obligation numbers of each head obligation's members: head `h`'s
+    /// member `m` is `bases[h] + m` (after the `spellings`).
+    pub fn head_bases(&self) -> Vec<usize> {
+        let mut at = self.spellings.len();
+        self.heads
+            .iter()
+            .map(|h| {
+                let base = at;
+                at += h.members.len();
+                base
+            })
+            .collect()
+    }
+
+    /// The head obligations of the file at `index`, as a range of indices
+    /// of `heads` (they are sorted by file); empty if it has none.
+    pub fn heads_of(&self, index: usize) -> Range<usize> {
+        let index = index as u64;
+        let lo = self.heads.partition_point(|o| o.file < index);
+        let hi = self.heads.partition_point(|o| o.file <= index);
         lo..hi
     }
 

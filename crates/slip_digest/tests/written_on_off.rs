@@ -210,17 +210,24 @@ fn assert_substitution_presence(off_digest: &slip_digest::Output, on_digest: &sl
 const DEDUCTION_UNIT: &str = "bindings in deduction of ";
 
 /// The names of typed substitution units (`spec/digest.md` §2.5).
-const SUBSTITUTION_UNITS: [&str; 6] = [
+const SUBSTITUTION_UNITS: [&str; 7] = [
     "bindings in the match of ",
     "bindings in alias ",
     "bindings in default argument ",
     "bindings in the satisfaction of ",
     DEDUCTION_UNIT,
     "bindings in the base-clause of ",
+    // Kiln WP-4996: `std::__new_allocator<T>::_M_max_size()`'s body,
+    // instantiated for constant evaluation (`ConstexprBody`).
+    "bindings in the constant-evaluated body of ",
 ];
+
+/// Kiln WP-4996's `VarInit` units: none in this fixture.
+const VAR_INIT_UNIT: &str = "bindings in the initializer of ";
 
 fn is_substitution(name: &str) -> bool {
     name.starts_with("<substitution")
+        || name.starts_with(VAR_INIT_UNIT)
         || SUBSTITUTION_UNITS.iter().any(|&prefix| name.starts_with(prefix))
 }
 

@@ -288,7 +288,7 @@ pub fn conclude(facts: &Facts<'_>, overlay: Option<&Overlay>) -> Concluded {
     let refused = facts.set.state == SetState::Refused;
     let spellings = match overlay {
         Some(o) if !refused => {
-            let n = o.spellings.len() as u64;
+            let n = o.obligation_count() as u64;
             Spellings { obligations: n, passed: 0, failed: (0..n).map(unseen).collect() }
         }
         _ => Spellings::default(),

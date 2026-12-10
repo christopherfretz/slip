@@ -1662,6 +1662,7 @@ fn wp136_unmarked_invalid_pre_image_and_unchanged() {
             spans: Vec::new(),
         }],
         spellings: Vec::new(),
+        heads: Vec::new(),
     };
     let mut r_unch = Report::new(header(vec![], 1), &Declared::none());
     r_unch.overlay(d(0xbb), &overlay);
