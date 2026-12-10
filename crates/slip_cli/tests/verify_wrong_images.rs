@@ -1075,6 +1075,13 @@ wrong_images! {
     // Kiln WP-5018 charges the base-clause's `__is_empty`, a builtin trait
     // outside the pure list: they verify by outcome.
     wp342_base_clause_keyed_by_outcome_since_kiln_wp5018 => "wp342/c3-base-clause-keyed";
+    // Kiln WP-5018 charges `__is_convertible` (not a pure type trait) in a
+    // base-clause key that only the pre-image forms (the moved candidate's
+    // constructor constraint), so R4 refuses the outcome tier (K1 of
+    // `docs/wp/WP-386.md`, LLVM's `FileOutputBuffer.cpp`). Flips to verified
+    // once Kiln accounts the charge (WP-5033 for a class operand).
+    wp386_k1_one_sided_is_convertible_refused_since_kiln_wp5018 => "wp386/k1-is-convertible-base-clause";
+    wp386_k1_string_operand_refused_since_kiln_wp5018 => "wp386/k1-is-convertible-base-clause-string";
     // WP-345: a failed attempt on one side only is compared through the
     // selection it fed (`spec/verify.md` §4 step 3).
     wp345_operator_candidate_left => "wp345/a1-operator-candidate-left";

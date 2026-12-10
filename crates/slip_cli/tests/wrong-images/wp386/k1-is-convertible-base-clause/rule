@@ -1,0 +1,2 @@
+relocate a => :: b
+kept a::begin(ref<Str ()>)
