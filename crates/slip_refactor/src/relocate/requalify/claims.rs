@@ -2702,17 +2702,20 @@ mod tests {
             names: vec![a],
             paired_movers: vec![key("a")],
             non_units: vec![DeclId::new(3)],
+            holders: vec![DeclId::new(5)],
         };
         pins.union(Pins {
             units: vec![DeclId::new(2)],
             names: vec![b],
             paired_movers: vec![key("b")],
             non_units: vec![DeclId::new(4)],
+            holders: vec![DeclId::new(6)],
         });
         assert_eq!(pins.units, [DeclId::new(1), DeclId::new(2)]);
         assert_eq!(pins.names, [a, b]);
         assert_eq!(pins.paired_movers, [key("a"), key("b")]);
         assert_eq!(pins.non_units, [DeclId::new(3), DeclId::new(4)]);
+        assert_eq!(pins.holders, [DeclId::new(5), DeclId::new(6)]);
     }
 
     fn pin_key(s: &str) -> (Digest, String) {
@@ -2728,6 +2731,7 @@ mod tests {
                 names: vec![name],
                 paired_movers: vec![pin_key(mover)],
                 non_units: vec![DeclId::new(non_unit)],
+                holders: vec![DeclId::new(non_unit + 2)],
             },
         }
     }
@@ -2753,6 +2757,7 @@ mod tests {
         assert_eq!(pins.names, [a, b]);
         assert_eq!(pins.paired_movers, [pin_key("a"), pin_key("b")]);
         assert_eq!(pins.non_units, [DeclId::new(3), DeclId::new(4)]);
+        assert_eq!(pins.holders, [DeclId::new(5), DeclId::new(6)]);
     }
 
     /// Two refusals of one site merge to the union of their pins, every field:
