@@ -29,6 +29,7 @@ use slip_model::migrate::{
 };
 use slip_model::transform::FileClass;
 
+use super::fates;
 use super::keyless::{Holder, unit_holding};
 use super::survey_names::loc_line_col;
 use super::{FileCache, NsCache, unit_key};
@@ -439,31 +440,14 @@ fn collect_uncovered(
     out
 }
 
-/// WA5: detects macro arguments dropped at ANY nesting depth (including
-/// `LLVM_DEBUG(x)` -> `DEBUG_WITH_TYPE("t", x)` -> `do {} while (false)`).
-///
-/// For every macro expansion invoked at an owned site, tracks which `(exp, arg, use_tok)`
-/// substitutions are consumed as arguments of inner macro expansions. Any substitution
-/// NOT consumed by an inner macro reaches the final expansion stream, marking all
-/// underlying file tokens reachable through `Origin::Arg` chains as covered. An owned
-/// argument range whose tokens are never covered is reported as `UnsubstitutedArg`.
-#[allow(clippy::too_many_lines, reason = "transitive multi-depth macro argument survival analysis")]
-fn get_use_toks<'a>(
-    pp: &PpRecord,
-    cache: &'a mut HashMap<(DefIx, usize), Vec<u32>>,
-    def_ix: DefIx,
-    p: usize,
-) -> &'a [u32] {
-    cache
-        .entry((def_ix, p))
-        .or_insert_with(|| pp.param_uses(def_ix, p).into_iter().map(|u| u.tok).collect())
-        .as_slice()
-}
-
-#[allow(
-    clippy::too_many_lines,
-    reason = "three-phase nested macro argument survival and pre-expansion liveness walk"
-)]
+/// WA5: macro arguments dropped at any nesting depth (`assert(x)` under
+/// `NDEBUG`, `LLVM_DEBUG(x)` -> `DEBUG_WITH_TYPE("t", x)` -> `do {} while
+/// (false)`), from Kiln's fates (WP-374, design macro-sites §5 KM-1): each run
+/// of an owned argument's written tokens of which no copy reaches the parser
+/// or a directive, every fate `Dropped` or a made token (`#x`, `x##y`) whose
+/// own fates are ([`fates::reaches_nothing`]). A token with an `Unrecorded`
+/// fate is no answer and belongs to no run. Kiln's record replaces the walk of
+/// substitutions and pre-expansions this derived before.
 fn collect_unsubstituted_args(
     unit: &Unit<'_>,
     pp: &PpRecord,
@@ -471,195 +455,16 @@ fn collect_unsubstituted_args(
     push_range: &mut impl FnMut(Vec<u8>, FileId, u64, u64, UncoveredCause),
 ) {
     let sm = unit.sm();
-    // Collect expansions invoked at owned file sites (including nested expansions of
-    // read-only macros invoked from owned code).
-    let mut owned_exps: Vec<ExpIx> = Vec::new();
-    for (idx, exp) in pp.exps().iter().enumerate() {
-        if matches!(file_cache.expansion_class(sm, exp.name), Some((_, FileClass::Owned))) {
-            owned_exps.push(ExpIx::from_index(idx));
+    let runs = fates::argument_runs(
+        unit,
+        |f| file_cache.class(f) == FileClass::Owned,
+        |t| fates::reaches_nothing(pp, sm, t),
+    );
+    for (fid, lo, hi) in runs {
+        if let Some(file) = file_cache.path(fid).map(<[u8]>::to_vec) {
+            push_range(file, fid, u64::from(lo), u64::from(hi), UncoveredCause::UnsubstitutedArg);
         }
     }
-    if owned_exps.is_empty() {
-        return;
-    }
-
-    // Lazily cache `param_uses(def, p)` body-token indices per `(DefIx, param_idx)`.
-    let mut param_uses_cache: HashMap<(DefIx, usize), Vec<u32>> = HashMap::new();
-
-    // 1. Mark every `(exp, arg, use_tok)` substitution that was consumed as an argument of
-    //    an inner function-like macro expansion (following `Origin::Arg` transitively, plus
-    //    `Origin::Made` body ranges for `#`/`##` tokens passed into an inner macro).
-    let mut consumed_uses: HashSet<(ExpIx, u32, u32)> = HashSet::new();
-    for &child_exp in &owned_exps {
-        for arg in pp.args(child_exp) {
-            for &tok_loc in arg.toks {
-                if !tok_loc.is_macro() {
-                    continue;
-                }
-                let mut cur = tok_loc;
-                for _ in 0..64 {
-                    match pp.origin(sm, cur) {
-                        Origin::Arg { exp, arg: p, use_tok, from, .. } => {
-                            consumed_uses.insert((exp, p, use_tok));
-                            if from.is_macro() {
-                                cur = from;
-                            } else {
-                                break;
-                            }
-                        }
-                        Origin::Made { exp: Some(exp), body: Some((blo, bhi)), .. } => {
-                            let def_ix = pp.exp(exp).def;
-                            let n_params = pp.defs()[def_ix.index()].def.params().len();
-                            for p in 0..n_params {
-                                for &utok in get_use_toks(pp, &mut param_uses_cache, def_ix, p) {
-                                    if utok >= blo && utok <= bhi {
-                                        consumed_uses.insert((exp, p as u32, utok));
-                                    }
-                                }
-                            }
-                            break;
-                        }
-                        _ => break,
-                    }
-                }
-            }
-        }
-    }
-
-    // 1b. Track tokens eaten by a child expansion during pre-expansion of a parent
-    //     expansion's argument (e.g. `KEEP_M(DROP3(x))` or `KEEP_M(ID_M(x))`): the child
-    //     expansion (not the parent) owns whether those tokens survive.
-    let mut preexpanded_arg_toks: HashMap<ExpIx, HashSet<Loc>> = HashMap::new();
-    for &child_exp in &owned_exps {
-        if let Some(parent_exp) = pp.parent(child_exp) {
-            let set = preexpanded_arg_toks.entry(parent_exp).or_default();
-            for arg in pp.args(child_exp) {
-                for &tok_loc in arg.toks {
-                    if !tok_loc.is_macro() {
-                        set.insert(tok_loc);
-                    }
-                }
-            }
-        }
-    }
-
-    // 2. Every argument with at least one unconsumed substitution use reaches the final
-    //    expansion stream; mark all underlying owned file tokens of its `arg.toks` covered
-    //    (excluding raw tokens eaten by a pre-expanded child macro in that argument).
-    let mut covered_file_locs: HashSet<Loc> = HashSet::new();
-    let mut direct_surviving: HashSet<(ExpIx, usize)> = HashSet::new();
-    for &exp_ix in &owned_exps {
-        let def_ix = pp.exp(exp_ix).def;
-        if !pp.defs()[def_ix.index()].def.is_function_like() {
-            continue;
-        }
-        let eaten_by_child = preexpanded_arg_toks.get(&exp_ix);
-        for (p, arg) in pp.args(exp_ix).enumerate() {
-            if arg.toks.is_empty() {
-                continue;
-            }
-            let use_toks = get_use_toks(pp, &mut param_uses_cache, def_ix, p);
-            let survives_here =
-                use_toks.iter().any(|&utok| !consumed_uses.contains(&(exp_ix, p as u32, utok)));
-            if survives_here {
-                direct_surviving.insert((exp_ix, p));
-                for &tok_loc in arg.toks {
-                    if !tok_loc.is_macro() && eaten_by_child.is_some_and(|s| s.contains(&tok_loc)) {
-                        continue;
-                    }
-                    if let Some(floc) = trace_to_file_loc(pp, sm, tok_loc) {
-                        covered_file_locs.insert(floc);
-                    }
-                }
-            }
-        }
-    }
-
-    // 3. Collect candidate uncovered spans from non-surviving arguments whose underlying
-    //    owned file tokens were never covered by any surviving substitution.
-    let mut candidates: BTreeMap<Vec<u8>, Vec<(FileId, u64, u64)>> = BTreeMap::new();
-    for &exp_ix in &owned_exps {
-        let def_ix = pp.exp(exp_ix).def;
-        if !pp.defs()[def_ix.index()].def.is_function_like() {
-            continue;
-        }
-        for (p, arg) in pp.args(exp_ix).enumerate() {
-            if arg.toks.is_empty() || direct_surviving.contains(&(exp_ix, p)) {
-                continue;
-            }
-            // Direct owned-file argument span (e.g. `LLVM_DEBUG(legacy::dbgs())`,
-            // `RO_ASSERT(legacy::dbgs())`, `PASS(ID(legacy::dbgs()))`, `KEEP(DROP(x))`).
-            if !arg.span.lo.is_macro() && !arg.span.hi.is_macro() {
-                let any_covered = arg.toks.iter().any(|&t| covered_file_locs.contains(&t));
-                if !any_covered
-                    && let Some((file, fid, lo, hi)) =
-                        span_with_fid_in_owned_file(sm, arg.span, file_cache)
-                {
-                    candidates.entry(file).or_default().push((fid, lo, hi));
-                }
-                continue;
-            }
-            // Nested macro argument (e.g. `DROP_SECOND(a, b)` inside variadic
-            // `PASS(1, legacy::dbgs())`): trace each arg token back to its file loc.
-            let mut by_file: HashMap<FileId, (u64, u64)> = HashMap::new();
-            let mut any_covered = false;
-            for &tok_loc in arg.toks {
-                let Some(floc) = trace_to_file_loc(pp, sm, tok_loc) else { continue };
-                if covered_file_locs.contains(&floc) {
-                    any_covered = true;
-                    continue;
-                }
-                let Some((fid, lo)) = sm.offset_of(floc) else { continue };
-                if file_cache.class(fid) != FileClass::Owned {
-                    continue;
-                }
-                let end_loc = unit.token_end(floc).unwrap_or(floc);
-                let hi = sm.offset_of(end_loc).map_or(lo.saturating_add(1), |(_, o)| o.max(lo + 1));
-                by_file
-                    .entry(fid)
-                    .and_modify(|(cur_lo, cur_hi)| {
-                        *cur_lo = (*cur_lo).min(u64::from(lo));
-                        *cur_hi = (*cur_hi).max(u64::from(hi));
-                    })
-                    .or_insert((u64::from(lo), u64::from(hi)));
-            }
-            if !any_covered {
-                for (fid, (lo, hi)) in by_file {
-                    if let Some(file) = file_cache.path(fid).map(<[u8]>::to_vec) {
-                        candidates.entry(file).or_default().push((fid, lo, hi));
-                    }
-                }
-            }
-        }
-    }
-
-    // 4. Emit maximal uncovered argument spans per file (absorbing nested sub-spans
-    //    such as `legacy::dbgs()` inside `ID(legacy::dbgs())` when the outer arg is dropped).
-    for (file, mut spans) in candidates {
-        spans.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| b.2.cmp(&a.2)));
-        let mut kept: Vec<(FileId, u64, u64)> = Vec::new();
-        for s in spans {
-            if kept.last().is_some_and(|k| k.1 <= s.1 && s.2 <= k.2) {
-                continue;
-            }
-            kept.push(s);
-        }
-        for (fid, lo, hi) in kept {
-            push_range(file.clone(), fid, lo, hi, UncoveredCause::UnsubstitutedArg);
-        }
-    }
-}
-
-/// Follows `Origin::Arg { from, .. }` transitively to the underlying `Origin::File` location.
-fn trace_to_file_loc(pp: &PpRecord, sm: &SourceManager, mut loc: Loc) -> Option<Loc> {
-    for _ in 0..64 {
-        match pp.origin(sm, loc) {
-            Origin::File(floc) => return Some(floc),
-            Origin::Arg { from, .. } => loc = from,
-            _ => return None,
-        }
-    }
-    None
 }
 
 /// Properly-nested interval index for O(log N + depth) innermost-opening lookup.
