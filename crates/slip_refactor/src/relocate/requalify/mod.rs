@@ -473,7 +473,6 @@ fn body_sites<L: BasisPartLoader>(
 ) -> Result<Vec<BodySite>, String> {
     let ast = unit.ast();
     let wr = &ast.written_refs;
-    let sm = unit.sm();
     let sites = Sites::new(unit, ownership);
     let mut out = Vec::new();
     for row in rows {
