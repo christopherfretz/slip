@@ -231,6 +231,8 @@ fn slot_of(kind: SubstKind) -> usize {
         SubstKind::Deduction => 5,
         SubstKind::NttpType => 6,
         SubstKind::BaseClause => 7,
+        SubstKind::VarInit => 8,
+        SubstKind::ConstexprBody => 9,
     }
 }
 
@@ -270,6 +272,8 @@ fn kind_word(i: usize) -> &'static str {
         5 => "deduction",
         6 => "nttp_type",
         7 => "base_clause",
+        8 => "var_init",
+        9 => "constexpr_body",
         _ => "unknown",
     }
 }
@@ -350,7 +354,9 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
             | SubstKind::DefaultArg
             | SubstKind::Alias
             | SubstKind::NttpType
-            | SubstKind::BaseClause => true,
+            | SubstKind::BaseClause
+            | SubstKind::VarInit
+            | SubstKind::ConstexprBody => true,
         };
         if !read {
             w.subst_counts.unread[i] += 1;
@@ -477,7 +483,9 @@ fn disc(w: &mut Walk<'_>, key: SubstKey) -> Hashed {
         SubstKind::PartialMatch
         | SubstKind::Satisfaction
         | SubstKind::Alias
-        | SubstKind::BaseClause => {}
+        | SubstKind::BaseClause
+        | SubstKind::VarInit
+        | SubstKind::ConstexprBody => {}
     })
 }
 
@@ -658,6 +666,11 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
         }
         // One `Type` slot per substituted base class (Kiln WP-4986).
         SubstKind::BaseClause if slots.iter().any(|slot| slot.tag != RootTag::Type) => {
+            s.indeterminate(ROOT_TAG);
+        }
+        // An empty root: what the initializer or the body bound is in the
+        // key's rows and delegations alone (Kiln WP-4996).
+        SubstKind::VarInit | SubstKind::ConstexprBody if !slots.is_empty() => {
             s.indeterminate(ROOT_TAG);
         }
         _ => {}
@@ -1039,7 +1052,8 @@ mod tests {
 
     /// A key's unit is named by Kiln's kind number and a sentinel by
     /// [`SENTINEL`]: no kind Kiln has shares the sentinel's name, and each
-    /// kind has its own counter slot and word (Kiln WP-4986 added kind 7).
+    /// kind has its own counter slot and word (Kiln WP-4986 added kind 7,
+    /// WP-4996 kinds 8 and 9).
     #[test]
     fn kinds_and_the_sentinel_have_distinct_names() {
         for kind in SubstKind::ALL {
@@ -1048,5 +1062,7 @@ mod tests {
             assert_ne!(kind_word(slot_of(kind)), "unknown", "{kind:?}");
         }
         assert_eq!(kind_word(slot_of(SubstKind::BaseClause)), "base_clause");
+        assert_eq!(kind_word(slot_of(SubstKind::VarInit)), "var_init");
+        assert_eq!(kind_word(slot_of(SubstKind::ConstexprBody)), "constexpr_body");
     }
 }

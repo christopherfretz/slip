@@ -1012,7 +1012,7 @@ asks for the written-reference table; a key adds no `specs()` row
 rows. Its kind is `substitution`, its parent is the unit of Kiln's
 `SubstKey::template` (`D`), and its name is `substitution(k)` for Kiln's
 kind number: 1 PartialMatch, 2 Satisfaction, 3 DefaultArg, 4 Alias,
-5 Deduction, 6 NttpType, 7 BaseClause.
+5 Deduction, 6 NttpType, 7 BaseClause, 8 VarInit, 9 ConstexprBody.
 The discriminator writes the key's canonical arguments as a
 specialisation's (`digest-kinds.md` §3.3). A DefaultArg or NttpType
 discriminator first writes the zero-based parameter position from Kiln's
@@ -1025,7 +1025,8 @@ file is `D`'s. It
 inherits `D`'s key cause and the discriminator's cause, and goes with
 its owner when keys collide (`units::mark_part_collisions`). A report
 names the partial match, satisfaction check, default argument, alias,
-deduction or non-type parameter type with its arguments, and numbers default parameters from one.
+deduction, non-type parameter type, base-clause, initializer or
+constant-evaluated body with its arguments, and numbers default parameters from one.
 
 **The stream walks the key's root, rows and delegations.** Kiln keeps
 two records of what a completed substitution bound (Kiln `spec/ast.md` §18.14.2,
@@ -1204,7 +1205,8 @@ The reader reads every outcome Kiln's `SubstOutcome::allows` permits for
 a kind (Kiln §18.14.3): PartialMatch, Alias, DefaultArg and NttpType keys
 that are `Substituted` or `Failed`, Satisfaction keys that are
 `Substituted` or `Unsatisfied`, Deduction keys that are `Failed` or
-`Rejected`, and BaseClause keys that are `Substituted`. Kiln commits no
+`Rejected`, and BaseClause, VarInit and ConstexprBody keys that are
+`Substituted`. Kiln commits no
 key for a successful deduction, so a completed Deduction key is the one
 kind it refuses. An NttpType key
 (Kiln WP-4720, §18.14.1) is the substitution of a non-trivial dependent
@@ -1215,7 +1217,17 @@ pack expansion or a base type Kiln does not prove pure. Its arguments are
 the specialization's, it has no parameter position, and its root holds
 one `Type` slot per substituted base class. A key that reads an inherited
 member through such a base delegates to it; the delegation is never
-trivial, so it writes the target's discriminator. A key or
+trivial, so it writes the target's discriminator. A VarInit key (Kiln
+WP-4996, §18.14.11) is the substitution of a static data member's or a
+variable template specialization's value-dependent initializer, a
+ConstexprBody key the instantiation of a dependent `constexpr` or
+`consteval` function's body for constant evaluation. Their arguments
+are the specialization's (or the enclosing class specialization's), they
+have no parameter position, and their root is empty: what the
+initializer or the body bound is in the key's rows and delegations.
+Kiln commits either only when its own account is 0, under its closed
+grammars (default-deny); a key that reads such a variable or evaluates
+such a call delegates to it. A key or
 delegation Kiln marks incomplete still refuses, through the account
 (`substitution/unaccounted`, `substitution/no-account`) or its divergence
 mark (`substitution/diverged`, Kiln §18.14.11 and §18.14.12). It checks
@@ -1245,8 +1257,9 @@ ids below that count): one sentinel per such file, by its path.
 
 Inside a unit, these make the unit indeterminate:
 - a root slot of an unknown tag or a root count that disagrees with the
-  Alias, DefaultArg, NttpType or Deduction contract, or a BaseClause slot
-  that is not `Type` (`substitution/root-tag`);
+  Alias, DefaultArg, NttpType or Deduction contract, a BaseClause slot
+  that is not `Type`, or any VarInit or ConstexprBody slot
+  (`substitution/root-tag`);
 - an argument a root cannot hold, including a DefaultArg Args slot with
   other than one argument (`substitution/root-argument`);
 - a DefaultArg parameter without a recorded position (`substitution/parameter`);
@@ -3804,7 +3817,7 @@ comparison of unit sets (`verify.md`).
 | `digest.bytes` | bytes of unit, type and key streams hashed |
 | `digest.indeterminate.<cause>` | indeterminate keys whose first cause is of this kind: `error`, `unsupported`, `unaccounted`, `collision`, `undeclared_local`, `visibility_by_use`, and `pending` while the walk has areas not yet written. Present only when not 0 |
 | `digest.indeterminate.pending.<area>` | of the `pending` ones, by area. Goes with `Cause::Pending` |
-| `digest.substitution.keys`, `.keys.<kind>` | keys from Kiln's substitution table (§2.5), by kind (`partial_match`, `satisfaction`, `default_arg`, `alias`, `deduction`, `nttp_type`, `base_clause`). Present only when not 0, as each `digest.substitution` counter |
+| `digest.substitution.keys`, `.keys.<kind>` | keys from Kiln's substitution table (§2.5), by kind (`partial_match`, `satisfaction`, `default_arg`, `alias`, `deduction`, `nttp_type`, `base_clause`, `var_init`, `constexpr_body`). Present only when not 0, as each `digest.substitution` counter |
 | `digest.substitution.units`, `.units.<kind>` | substitution units written |
 | `digest.substitution.unread.<kind>` | committed keys this reader does not handle: a completed `deduction` |
 | `digest.substitution.unkeyed.<kind>` | rows marked as reached without a key scope, by kind (`alias`, `default_arg`, `satisfaction`, `nttp_type`). One `substitution/unkeyed` sentinel per marked kind |
