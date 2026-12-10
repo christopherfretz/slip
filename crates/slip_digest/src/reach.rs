@@ -1707,11 +1707,28 @@ impl SemaLookupCtx<'_> {
         !in_fn && self.locator.unit_at(self.w, n.loc()) == Some((owner_decl, owner_idx))
     }
 
+    /// Whether no stream reads the syntax that owns `r_id`: it is unowned
+    /// in [`ExprOwnerMap`], or each of its owners is a parameter Kiln
+    /// adopts onto an explicit instantiation's written declaration (Kiln
+    /// `spec/ast.md` §18.3, WP-5011), whose text the specialisation's unit
+    /// does not write: its names are site-9 entries (T6, WP-383), so
+    /// [`Self::site9_written`] is the proof the lookup is read.
+    fn unread_owned(&self, r_id: ExprId) -> bool {
+        let ast = self.w.ast;
+        self.expr_owners.is_unowned(r_id)
+            || self.expr_owners.owners(r_id).all(|d| {
+                ast.decls.get(d).kind() == DeclKind::ParmVar
+                    && crate::operands::ledger::unread_holder(ast, d)
+                        == Some(crate::operands::ledger::Unread::ExplicitInstantiation)
+            })
+    }
+
     /// Whether the walk wrote a site-9 entry named at `loc` into the
     /// operand unit of `owner`'s entity, of an entity whose declaration
     /// encloses it, or of `<order>` (the ledger's holder of an entry the
-    /// enclosing namespace or the translation unit holds, L4's T1: an
-    /// explicit instantiation's, a `using enum`'s): the only path by which a
+    /// enclosing namespace or the translation unit holds, L4's T1: a
+    /// `using enum`'s; an explicit instantiation's is T6's, in its
+    /// specialisation's unit, Kiln WP-5011): the only path by which a
     /// lookup that Kiln keeps in no declaration's syntax (a dead orphan,
     /// unowned in [`ExprOwnerMap`]) is read (WP-122 FR3, MF2). Never for
     /// `owner == None`; never an entry of another unit (a specialisation's
@@ -1805,7 +1822,7 @@ fn is_sema_resolved_lookup(
                     && ctx.nondep_declrefs_at_loc.get(&loc).is_some_and(|rs| {
                         rs.iter().any(|&r_id| {
                             r_id.index() > e.index()
-                                && ((ctx.expr_owners.is_unowned(r_id)
+                                && ((ctx.unread_owned(r_id)
                                     && ctx.expr_owners.is_unowned(e)
                                     && ctx.site9_written(loc, owner))
                                     || (unit_state == UnitStatus::NonTemplated

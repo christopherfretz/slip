@@ -206,16 +206,28 @@ relocate	fr11_wj2_fr_tmpl_stay_k_r/zz_everify#1	post	derived_indeterminate bindi
 relocate	fr11_wj2_fr_tmpl_stay_k_r/zz_everify#1	pre	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
 relocate	fr11_wj2_fr_tmpl_stay_k_r/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
 relocate	fr11_wj2_fr_tmpl_stay_k_r/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr11_wj2_inst_arg_none_f/zz_everify#1	post	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr11_wj2_inst_arg_none_f/zz_everify#1	pre	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
 relocate	fr11_wj2_inst_arg_none_f/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
 relocate	fr11_wj2_inst_arg_none_f/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr11_wj2_inst_arg_none_r/zz_everify#1	post	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr11_wj2_inst_arg_none_r/zz_everify#1	pre	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
 relocate	fr11_wj2_inst_arg_none_r/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
 relocate	fr11_wj2_inst_arg_none_r/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr11_wj2_inst_arg_stay_k_f/zz_everify#1	post	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr11_wj2_inst_arg_stay_k_f/zz_everify#1	pre	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
 relocate	fr11_wj2_inst_arg_stay_k_f/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
 relocate	fr11_wj2_inst_arg_stay_k_f/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr11_wj2_inst_arg_stay_k_r/zz_everify#1	post	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr11_wj2_inst_arg_stay_k_r/zz_everify#1	pre	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
 relocate	fr11_wj2_inst_arg_stay_k_r/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
 relocate	fr11_wj2_inst_arg_stay_k_r/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr11_wj2_inst_arg_stay_sp_f/zz_everify#1	post	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr11_wj2_inst_arg_stay_sp_f/zz_everify#1	pre	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
 relocate	fr11_wj2_inst_arg_stay_sp_f/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
 relocate	fr11_wj2_inst_arg_stay_sp_f/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr11_wj2_inst_arg_stay_sp_r/zz_everify#1	post	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr11_wj2_inst_arg_stay_sp_r/zz_everify#1	pre	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
 relocate	fr11_wj2_inst_arg_stay_sp_r/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
 relocate	fr11_wj2_inst_arg_stay_sp_r/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
 relocate	fr11_wj2_inst_deduced_none_f/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of legacy::C<int>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
@@ -390,6 +402,86 @@ relocate	fr12_wk1_alias_stay_k_f/zz_verify#1	post	derived_indeterminate bindings
 relocate	fr12_wk1_alias_stay_k_f/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
 relocate	fr12_wk1_alias_stay_k_r/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
 relocate	fr12_wk1_alias_stay_k_r/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_f/zz_everify#1	post	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_f/zz_everify#1	post	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_f/zz_everify#1	post	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))::<definition>	unaccounted key/cycle; undeclared_local
+relocate	fr12_wk1_directive_none_f/zz_everify#1	post	derived_indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))::<operands>	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_f/zz_everify#1	post	indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_f/zz_everify#1	pre	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_f/zz_everify#1	pre	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_f/zz_everify#1	pre	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))::<definition>	unaccounted key/cycle; undeclared_local
+relocate	fr12_wk1_directive_none_f/zz_everify#1	pre	derived_indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))::<operands>	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_f/zz_everify#1	pre	indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_f/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_f/zz_verify#1	post	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_f/zz_verify#1	post	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))::<definition>	unaccounted key/cycle; undeclared_local
+relocate	fr12_wk1_directive_none_f/zz_verify#1	post	derived_indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))::<operands>	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_f/zz_verify#1	post	indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_f/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_f/zz_verify#1	pre	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_f/zz_verify#1	pre	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))::<definition>	unaccounted key/cycle; undeclared_local
+relocate	fr12_wk1_directive_none_f/zz_verify#1	pre	derived_indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))::<operands>	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_f/zz_verify#1	pre	indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_r/zz_everify#1	post	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_r/zz_everify#1	post	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_r/zz_everify#1	post	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))::<definition>	unaccounted key/cycle; undeclared_local
+relocate	fr12_wk1_directive_none_r/zz_everify#1	post	derived_indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))::<operands>	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_r/zz_everify#1	post	indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_r/zz_everify#1	pre	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_r/zz_everify#1	pre	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_r/zz_everify#1	pre	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))::<definition>	unaccounted key/cycle; undeclared_local
+relocate	fr12_wk1_directive_none_r/zz_everify#1	pre	derived_indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))::<operands>	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_r/zz_everify#1	pre	indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_r/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_r/zz_verify#1	post	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_r/zz_verify#1	post	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))::<definition>	unaccounted key/cycle; undeclared_local
+relocate	fr12_wk1_directive_none_r/zz_verify#1	post	derived_indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))::<operands>	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_r/zz_verify#1	post	indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_r/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_r/zz_verify#1	pre	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_r/zz_verify#1	pre	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))::<definition>	unaccounted key/cycle; undeclared_local
+relocate	fr12_wk1_directive_none_r/zz_verify#1	pre	derived_indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))::<operands>	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_none_r/zz_verify#1	pre	indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_f/zz_everify#1	post	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_f/zz_everify#1	post	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_f/zz_everify#1	post	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))::<definition>	unaccounted key/cycle; undeclared_local
+relocate	fr12_wk1_directive_stay_k_f/zz_everify#1	post	derived_indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))::<operands>	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_f/zz_everify#1	post	indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_f/zz_everify#1	pre	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_f/zz_everify#1	pre	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_f/zz_everify#1	pre	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))::<definition>	unaccounted key/cycle; undeclared_local
+relocate	fr12_wk1_directive_stay_k_f/zz_everify#1	pre	derived_indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))::<operands>	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_f/zz_everify#1	pre	indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_f/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_f/zz_verify#1	post	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_f/zz_verify#1	post	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))::<definition>	unaccounted key/cycle; undeclared_local
+relocate	fr12_wk1_directive_stay_k_f/zz_verify#1	post	derived_indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))::<operands>	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_f/zz_verify#1	post	indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_f/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_f/zz_verify#1	pre	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_f/zz_verify#1	pre	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))::<definition>	unaccounted key/cycle; undeclared_local
+relocate	fr12_wk1_directive_stay_k_f/zz_verify#1	pre	derived_indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))::<operands>	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_f/zz_verify#1	pre	indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_r/zz_everify#1	post	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_r/zz_everify#1	post	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_r/zz_everify#1	post	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))::<definition>	unaccounted key/cycle; undeclared_local
+relocate	fr12_wk1_directive_stay_k_r/zz_everify#1	post	derived_indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))::<operands>	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_r/zz_everify#1	post	indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_r/zz_everify#1	pre	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_r/zz_everify#1	pre	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_r/zz_everify#1	pre	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))::<definition>	unaccounted key/cycle; undeclared_local
+relocate	fr12_wk1_directive_stay_k_r/zz_everify#1	pre	derived_indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))::<operands>	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_r/zz_everify#1	pre	indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_r/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_r/zz_verify#1	post	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_r/zz_verify#1	post	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))::<definition>	unaccounted key/cycle; undeclared_local
+relocate	fr12_wk1_directive_stay_k_r/zz_verify#1	post	derived_indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))::<operands>	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_r/zz_verify#1	post	indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_r/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_r/zz_verify#1	pre	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_r/zz_verify#1	pre	derived_indeterminate legacy::rf<legacy::(lambda)>(legacy::(lambda))::<definition>	unaccounted key/cycle; undeclared_local
+relocate	fr12_wk1_directive_stay_k_r/zz_verify#1	pre	derived_indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))::<operands>	undeclared_local; unaccounted key/cycle
+relocate	fr12_wk1_directive_stay_k_r/zz_verify#1	pre	indeterminate legacy::sp<legacy::(lambda)>(legacy::(lambda))	undeclared_local; unaccounted key/cycle
 relocate	fr12_wk1_var_none_f/zz_everify#1	post	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
 relocate	fr12_wk1_var_none_f/zz_everify#1	pre	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
 relocate	fr12_wk1_var_none_f/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<legacy::(lambda)>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle

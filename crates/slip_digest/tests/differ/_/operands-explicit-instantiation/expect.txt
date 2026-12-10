@@ -1,7 +1,12 @@
 # WP-156 fix round 3 (L3 to L5).
 exact derived
 removed lib::make(lib::X)
-derived-changed <order>::<operands>
+# Kiln WP-5011: the directive's own written declaration holds its names, so they are the specialisation's operand unit's (WP-383 T6), no longer <order>'s.
+derived-changed Q<4>::f()::<operands>
+derived-changed fn<QN<4>::In>(QN<4>::In)::<operands>
+derived-changed ft<4>()::<operands>
+derived-changed fx<Wr<int>>(Wr<int>)::<operands>
+derived-changed vt<int>::<operands>
 derived-changed QI<4>::In::<operands>
 derived-changed R<4>::<operands>
 derived-added make<lib::X>(lib::X)

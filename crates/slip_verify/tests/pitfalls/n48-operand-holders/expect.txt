@@ -1,4 +1,4 @@
-# N48: the holders of a written type that WP-156's first delivery did not read (its review's W1 to W11; fix round 1), N47's shape. Read: the name binds otherwise, `derived_changed`. Not kept by Kiln (subjects 3, 7, 8, 10): they failed closed on both trees until fix round 3, whose ledger writes the name at site 9 (L3, L5; the namespace's operand unit for the explicit instantiation of subject 8, which declares nothing, L4's T1). At the old pin, `bad` gave `derived_changed` and `good` verified.
+# N48: the holders of a written type that WP-156's first delivery did not read (its review's W1 to W11; fix round 1), N47's shape. Read: the name binds otherwise, `derived_changed`. Not kept by Kiln (subjects 3, 7, 8, 10): they failed closed on both trees until fix round 3, whose ledger writes the name at site 9 (L3, L5; the namespace's operand unit for the explicit instantiation of subject 8, which declares nothing, L4's T1; since Kiln WP-5011 the directive's written declaration holds its names, so they are the specialisation's operand unit's, L4's T6, WP-383). At the old pin, `bad` gave `derived_changed` and `good` verified.
 # Kiln WP-4703 reports no signature ABI effect for these calls.
 # The good images qualify the call and keep the selected callee.
 good: verified
@@ -16,7 +16,7 @@ bad-6: mismatch derived_changed legacy::U::<using W2<sizeof (make(0))>::f>::<ope
 good-7: verified
 bad-7: mismatch derived_changed legacy::Q<4>::s::<operands> @ main.cpp:10
 good-8: verified
-bad-8: mismatch derived_changed legacy::<operands> @ main.cpp:10
+bad-8: mismatch derived_changed legacy::ft<4>()::<operands> @ main.cpp:10
 good-9: verified
 bad-9: mismatch derived_changed legacy::r::<operands> @ main.cpp:9
 good-10: verified

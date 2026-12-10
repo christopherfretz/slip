@@ -265,6 +265,8 @@ mod value;
 mod walk;
 #[cfg(test)]
 mod wp208_tests;
+#[cfg(test)]
+mod wp383_tests;
 
 #[cfg(test)]
 mod tests;

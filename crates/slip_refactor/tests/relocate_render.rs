@@ -7080,9 +7080,11 @@ fn render_fr11_keyless_adl_tied() {
 }
 
 /// WJ2 from text no keyed unit holds: a `static_assert` (content-keyed) in another
-/// opening, and an explicit instantiation whose argument is a keyless class template
-/// (a use held by the namespace: recorded at its position). The opening holding the use
-/// is pinned with it.
+/// opening, whose opening is pinned with it. And an explicit instantiation whose argument
+/// is a keyless class template: until Kiln WP-5011 a use held by the namespace, recorded
+/// at its position, so the opening holding it (and `Q` in it) was pinned; since WP-5011
+/// the directive's written declaration, a declaration of `sp`, holds it, so `sp` stays
+/// with the directive and `Q`, beside it, moves.
 #[test]
 fn render_fr11_keyless_users_in_text() {
     let x = rf_x(true, false);
@@ -7125,7 +7127,13 @@ fn render_fr11_keyless_users_in_text() {
         &[("x.h", &xc), ("y.cpp", yc), ("m.cpp", mc)],
         &["y.cpp", "m.cpp"],
         &[("none", ""), P_K, ("stay_sp", "stay legacy::sp\n")],
-        |pn, r| assert!(stays_either(r, "legacy::Q"), "{pn}:\n{}", r.summary()),
+        |pn, r| {
+            assert!(
+                stays_either(r, "legacy::sp") && !stays_either(r, "legacy::Q"),
+                "{pn}:\n{}",
+                r.summary()
+            );
+        },
     );
 }
 
@@ -7769,29 +7777,44 @@ fn render_fr12_keyless_holder_rows() {
     }
 }
 
-/// WK1 and WK2 fail closed when the declaration the tie needs is held by no unit: ADL
-/// through a closure written in an explicit instantiation's declarator (a parameter of
-/// no function), and a namespace alias declared in a `static_assert`'s lambda (owned by
-/// the namespace's own text). Both pre images compile, link and run.
+/// WK1 since Kiln WP-5011: ADL through a closure written in an explicit instantiation's
+/// declarator. Before WP-5011 the closure's parameter was a parameter of no function, so
+/// the bringer was held by no declaration and the fold failed closed (WK2 below still
+/// does). WP-5011 adopts the directive's parameters onto its written declaration (Kiln
+/// `spec/ast.md` §18.3.2): the bringer is held, so the fold ties the directive (a
+/// declaration of `sp`) to `rf` and it stays with it, while `Q`, beside it in the opening,
+/// moves. The images compile, link and run; verify leaves them indeterminate (the closure's
+/// specialisations, class `I_requires` in `relocate_render.p1`), so this fails closed one
+/// step later than before, never wrong.
 #[test]
-#[allow(clippy::many_single_char_names, reason = "the files are named x, a, b and the like")]
-fn render_fr12_keyless_unheld_fails_closed() {
+fn render_fr12_keyless_directive_closure_holds_the_bringer() {
     let x = "#pragma once\nnamespace legacy {\nstruct K { int v; };\ntemplate <class T> int sp(T t) { return rf(t); }\n}\n";
     let r = format!("#pragma once\n#include \"x.h\"\nnamespace legacy {{\n{RF}}}\n");
     let y = "#include \"r.h\"\nnamespace legacy {\ntemplate int sp(decltype([] { return 0; }));\nstruct Q { int v = 2; };\n}\n\
-             int yv() { return legacy::Q{}.v; }\n";
-    let m = "#include \"r.h\"\nint yv();\nint main() { return yv() == 2 && legacy::K{}.v == 0 ? 0 : 1; }\n";
-    let (_tree, _scratch, e) = fold_error(
-        "fr12_wk1_unheld",
+             int yv() { return $(legacy::Q){}.v; }\n";
+    let m = "#include \"r.h\"\nint yv();\nint main() { return yv() == 2 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    fr11_case(
+        "fr12_wk1_directive",
         &[("x.h", x), ("r.h", &r), ("y.cpp", y), ("m.cpp", m)],
-        &[("y.cpp", &[]), ("m.cpp", &[])],
-        "",
+        &["y.cpp", "m.cpp"],
+        &KL_POLS,
+        |pn, d| {
+            assert!(
+                stays_either(d, "legacy::sp") && !stays_either(d, "legacy::Q"),
+                "{pn}: the directive stays with `rf`, `Q` moves:\n{}",
+                d.summary()
+            );
+        },
     );
-    assert!(
-        e.starts_with("extract: lookup_unknown: ADL bringer ")
-            && e.contains("is held by no declaration"),
-        "{e}"
-    );
+}
+
+/// WK2 fails closed when the declaration the tie needs is held by no unit: a namespace
+/// alias declared in a `static_assert`'s lambda (owned by the namespace's own text). The
+/// pre image compiles, links and runs. (WK1, ADL through a closure written in an explicit
+/// instantiation's declarator, failed closed here too until Kiln WP-5011 held its bringer:
+/// `render_fr12_keyless_directive_closure_holds_the_bringer`.)
+#[test]
+fn render_fr12_keyless_unheld_fails_closed() {
     let rfc =
         "template <class T> requires ([] { return true; }()) constexpr int rf(T) { return 3; }\n";
     let x2 = format!("#pragma once\nnamespace legacy {{\n{rfc}struct K {{ int v; }};\n}}\n");
@@ -7817,17 +7840,13 @@ fn render_fr12_keyless_unheld_fails_closed() {
         &t_parent,
         "fr12_unheld_pre",
         &[
-            ("x.h", x.as_bytes()),
-            ("r.h", r.as_bytes()),
-            ("y.cpp", y.as_bytes()),
-            ("m.cpp", m.as_bytes()),
             ("x2.h", x2.replace("x.h", "x2.h").as_bytes()),
             ("y2.h", y2.replace("x.h", "x2.h").as_bytes()),
             ("m2.cpp", m2.replace("y.h", "y2.h").as_bytes()),
         ],
     )
     .expect("create tree");
-    for (srcs, exe) in [(&["y.cpp", "m.cpp"][..], "a.out"), (&["m2.cpp"][..], "b.out")] {
+    for (srcs, exe) in [(&["m2.cpp"][..], "b.out")] {
         let dir = t.root();
         let o = cc
             .link()

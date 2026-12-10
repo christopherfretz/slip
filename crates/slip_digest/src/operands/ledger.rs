@@ -12,6 +12,7 @@ use std::hash::BuildHasherDefault;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendTarget, VarPlaceholder};
 use slip_kiln::kiln::ast::expr::ExprKind as K;
 use slip_kiln::kiln::ast::friend_form::{FriendFormAnswer, FriendFormFlags, FriendFormKind};
+use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::{TemplateName, TypeView};
 use slip_kiln::kiln::ast::written_refs::{
     REF_DEPENDENT, REF_UNRESOLVED, RefRole, SPEC_BUILTIN, SpecMissFrame, SpecRef, SpecRefId,
@@ -309,6 +310,73 @@ pub(crate) fn takes_part(ast: &Ast, r: &WrittenRef) -> Option<DeclId> {
         DeclKind::Namespace | DeclKind::NamespaceAlias => None,
         _ => Some(e),
     }
+}
+
+/// Why a holder's written text is kept in Kiln's written-reference table
+/// alone: no stream of any unit reads it as written, so a row it holds
+/// that no join takes reaches no unit unless one of L4's triggers writes
+/// it ([`unread_holder`]; `spec/landed/digest/WP-383.md`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unread {
+    /// The written declaration of an explicit instantiation directive, or
+    /// a parameter adopted onto it (Kiln `spec/ast.md` §18.3, WP-5011):
+    /// the unit writes the specialisation, never the directive's
+    /// decl-specifiers, declarator, template-id or exception
+    /// specification (T6).
+    ExplicitInstantiation,
+    /// A friend whose form is `Specialization`, or a prototype parameter
+    /// it owns (Kiln WP-4018): its declarator is linked to no function
+    /// (T5).
+    FriendSpecialisation,
+}
+
+/// Whether `d` is the written declaration of an explicit instantiation
+/// directive, the declaration that holds its written parts (Kiln
+/// `spec/ast.md` §18.3, WP-5011, read from Kiln's records alone): a
+/// per-directive redeclaration (`DeclMisc::expl_inst_directive`, a
+/// function, variable, member or member class directive, WP-4738), a
+/// class redeclaration of a directive that follows an explicit
+/// specialisation (`DeclMisc::expl_inst_dump_kind`), or a declaration of
+/// a specialisation whose kind is an explicit instantiation (the
+/// specialisation the directive named, `take_explicit_inst_named`).
+pub(crate) fn explicit_instantiation_holder(ast: &Ast, d: DeclId) -> bool {
+    let misc = ast.decls.get(d).misc();
+    misc.expl_inst_directive()
+        || misc.expl_inst_dump_kind().is_some()
+        || ast.spec_info(d).is_some_and(|(_, i)| {
+            matches!(
+                i.kind,
+                SpecKind::ExplicitInstantiationDeclaration
+                    | SpecKind::ExplicitInstantiationDefinition
+            )
+        })
+}
+
+/// [`Unread`]: whether Kiln keeps the written text of holder `h` in the
+/// written-reference table alone. A parameter is the declaration's it is
+/// adopted onto (its context) or whose prototype it is (Kiln
+/// `WrittenRefs::prototype_param_owner`, §18.3.2).
+pub(crate) fn unread_holder(ast: &Ast, h: DeclId) -> Option<Unread> {
+    let of = |d: DeclId| {
+        if explicit_instantiation_holder(ast, d) {
+            Some(Unread::ExplicitInstantiation)
+        } else if super::friend_specialisation(ast, d) {
+            Some(Unread::FriendSpecialisation)
+        } else {
+            None
+        }
+    };
+    if let Some(u) = of(h) {
+        return Some(u);
+    }
+    if ast.decls.get(h).kind() != DeclKind::ParmVar {
+        return None;
+    }
+    ast.decls
+        .get(h)
+        .ctx()
+        .and_then(of)
+        .or_else(|| ast.written_refs.prototype_param_owner(h).and_then(of))
 }
 
 /// What a per-specialisation row with no entity says (Kiln §18.9.1,
