@@ -328,15 +328,69 @@ fn key_segments(segments: Vec<(Vec<u8>, bool)>) -> Vec<Vec<u8>> {
     segments.into_iter().filter(|(_, elided)| !elided).map(|(name, _)| name).collect()
 }
 
-/// The owned macro-body sites of a unit whose P0 is an edit (`Spell` or
-/// `Reroot`; design 195-Ka §4, counters `m4.rq.x.body_sites` and
-/// `m4.rq.x.body_pins`): every anchor row of a
-/// class X written name whose components, from the leader through the anchor,
-/// are each written in a macro's replacement list (`Sites::name_token`'s rule
-/// 1, `macro_body`), and whose bytes there (`ranges::spelled_range`) are in an
-/// owned file. Its pins (§4): the movers among the units of the found
-/// declarations, and the holder's unit when the name is not rooted by its
-/// spelling.
+/// The movers among some declarations, as pin keys (`spec/migrate.md` §11.9).
+#[derive(Debug, Default)]
+pub(super) struct Movers {
+    /// The keys and display names, sorted, deduped.
+    pub(super) keys: Vec<(Digest, String)>,
+    /// Whether a moving declaration was left out because it is no unit
+    /// ([`no_unit`]): a namespace or the translation unit (WP-378).
+    pub(super) set_aside: bool,
+    /// Whether a unit was left out because the basis keeps it already (it
+    /// stays): a pin set with no mover and this set can name no pin that
+    /// would cure its site (WP-378, `m4.rq.pin_none.units_stay`).
+    pub(super) stayed: bool,
+}
+
+/// The movers among `units` (a unit inside the root, π not `Out`, the basis does
+/// not keep), as pin keys: the one place the requalifier turns declarations into
+/// pins (claims, by every stance and arm, and the macro-body sites). A namespace or
+/// the translation unit is never one (WP-378, `spec/landed/migrate/WP-378.md`): no
+/// members fact records it as a unit, so the next fold would stop on its key
+/// (`unit_unknown`). One that moves is reported in [`Movers::set_aside`], and a
+/// unit the basis keeps in [`Movers::stayed`], so a site left with no pin names
+/// its cause.
+pub(super) fn movers<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    world: &mut World<'_>,
+    keys: &mut Keys<'_>,
+    basis: &mut BasisLookup<'_, L>,
+    file_cache: &mut FileCache<'_>,
+    units: impl Iterator<Item = DeclId>,
+) -> Result<Movers, String> {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let mut out: BTreeMap<Digest, String> = BTreeMap::new();
+    let mut set_aside = false;
+    let mut stayed = false;
+    for e in units {
+        if world.side(e) == Side::Out {
+            continue;
+        }
+        let Some(k) = unit_key(ast, sm, keys, file_cache, e) else { continue };
+        if out.contains_key(&k) {
+            continue;
+        }
+        if basis.is_stay(&k)? {
+            stayed = true;
+            continue;
+        }
+        if no_unit(ast, e) {
+            set_aside = true;
+            continue;
+        }
+        out.insert(k, slip_digest::display_name(ast, e));
+    }
+    Ok(Movers { keys: out.into_iter().collect(), set_aside, stayed })
+}
+
+/// A declaration the members fact keys no unit for, whatever `unit_key` gives it
+/// (WP-378): a namespace (its openings are blocks, its members the units) or the
+/// translation unit.
+fn no_unit(ast: &Ast, d: DeclId) -> bool {
+    matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+}
+
 /// The claim sites of `rows` with what each observer found there (RQ-14, design
 /// 195-Ka §3.3): the [`ContestTally`]'s input from this unit.
 fn claim_sites(
@@ -396,6 +450,15 @@ fn claim_sites(
     Ok(sites)
 }
 
+/// The owned macro-body sites of a unit whose P0 is an edit (`Spell` or
+/// `Reroot`; design 195-Ka §4, counters `m4.rq.x.body_sites` and
+/// `m4.rq.x.body_pins`): every anchor row of a
+/// class X written name whose components, from the leader through the anchor,
+/// are each written in a macro's replacement list (`Sites::name_token`'s rule
+/// 1, `macro_body`), and whose bytes there (`ranges::spelled_range`) are in an
+/// owned file. Its pins (§4): the movers among the units of the found
+/// declarations, and the holder's unit when the name is not rooted by its
+/// spelling ([`movers`]: never a namespace, WP-378).
 #[allow(clippy::too_many_arguments)]
 fn body_sites<L: BasisPartLoader>(
     unit: &Unit<'_>,
@@ -456,18 +519,8 @@ fn body_sites<L: BasisPartLoader>(
         {
             units.push(namespace_scope_unit(ast, keys, h));
         }
-        let mut pins = Vec::new();
-        for e in units {
-            if world.side(e) == Side::Out {
-                continue;
-            }
-            let Some(k) = unit_key(ast, sm, keys, file_cache, e) else { continue };
-            if !basis.is_stay(&k)? {
-                pins.push(k);
-            }
-        }
-        pins.sort_unstable();
-        pins.dedup();
+        let pins = movers(unit, world, keys, basis, file_cache, units.into_iter())?;
+        let pins = pins.keys.into_iter().map(|(k, _)| k).collect();
         out.push(BodySite { path, lo, hi, pins });
     }
     Ok(out)

@@ -72,10 +72,10 @@ use super::propose::{self, Decision, Judge};
 use super::rows::{Cause, Classifier, Proposal, Row, RowClass, RowsOut, Site};
 use super::spell::{self, Ask};
 use super::world::{Side, World};
-use super::{MAX_NS_DEPTH, retained, udir};
+use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
 use crate::relocate::fates::{self, Account, Block};
-use crate::relocate::{FileCache, NsCache, namespace_scope_unit, unit_key};
+use crate::relocate::{FileCache, NsCache, namespace_scope_unit};
 
 /// Where a claim is: its file range, tier bits and outermost invocation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -771,6 +771,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 &independent,
                 &mut movers_by_name,
             )?
+            .keys
             .is_empty()
             {
                 curing_sites.push(site);
@@ -839,7 +840,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     &mut file_cache,
                     &pins,
                     &mut movers_by_name,
-                )?;
+                )?
+                .keys;
                 for (k, disp) in &keys_pinned {
                     builder.ensure_subject(*k, disp.clone());
                 }
@@ -857,7 +859,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 if deferred {
                     pins.paired_movers.clear();
                 }
-                let keys_pinned = resolve_pins(
+                let Movers { keys: keys_pinned, set_aside, stayed } = resolve_pins(
                     unit,
                     &mut world,
                     keys,
@@ -869,12 +871,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 if deferred && keys_pinned.is_empty() {
                     continue;
                 }
+                let mut none_cause = None;
                 if keys_pinned.is_empty() {
                     // WP-300: a refusal whose only movers on its routes are no unit
                     // (a namespace) has no pin the fold can key; a named map error,
                     // never a silent `pin none`.
                     if !pins.non_units.is_empty()
-                        && !movers(
+                        && movers(
                             unit,
                             &mut world,
                             keys,
@@ -882,13 +885,25 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             &mut file_cache,
                             pins.non_units.iter().copied(),
                         )?
-                        .is_empty()
+                        .set_aside
                     {
                         return Err(format!(
                             "requalify: route_pins_empty: a `{}` refusal at {file:?}+{lo}..{hi} \
                              finds only namespaces to pin",
                             reason.name()
                         ));
+                    }
+                    // WP-378: the site stays refused for its reason, with no pin; its
+                    // cause is counted and noted at the site, never silent.
+                    // `no_unit_holder`: its holder (or a found declaration) is a moving
+                    // namespace, which was pinned before and stopped the next fold
+                    // (`unit_unknown`). `units_stay`: every unit it names stays
+                    // already, so no pin cures it (a name Kiln holds by a declaration
+                    // whose unit stays, though the text moves: an explicit
+                    // instantiation's parameter types until Kiln WP-5011).
+                    none_cause = pin_none_cause(set_aside, stayed);
+                    if let Some(cause) = none_cause {
+                        *counters.entry(format!("m4.rq.pin_none.{cause}")).or_default() += 1;
                     }
                     *counters.entry("m4.rq.pin_none".to_owned()).or_default() += 1;
                 }
@@ -907,6 +922,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     macro_site,
                     files,
                 )?;
+                if let Some(cause) = none_cause {
+                    builder.push_note(file, lo, hi, format!("{PIN_NONE_NOTE}{cause}").into_bytes());
+                }
                 finish(builder, &mut counters);
                 *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
                 if c.x_arm {
@@ -1136,6 +1154,25 @@ pub(in crate::relocate) fn fallback_note(offset: u64) -> Vec<u8> {
 /// The prefix of [`fallback_note`]'s message.
 pub(in crate::relocate) const FALLBACK_NOTE: &str = "directive_fallback: ";
 
+/// The prefix of the note a `pin none` refusal carries at its site, followed by
+/// its cause (WP-378; [`pin_none_cause`]): `pins-explain` shows it.
+pub(in crate::relocate) const PIN_NONE_NOTE: &str = "pin_none: ";
+
+/// The cause of a refusal left with no pin (WP-378), from what [`movers`] left
+/// out of its pin set: `no_unit_holder` when a moving namespace or translation
+/// unit was set aside (it would have been the pin, but is no unit),
+/// `units_stay` when a unit it names stays already (the basis keeps it, so no
+/// pin cures the site). `None`: neither (no unit inside the root to name).
+fn pin_none_cause(set_aside: bool, stayed: bool) -> Option<&'static str> {
+    if set_aside {
+        Some("no_unit_holder")
+    } else if stayed {
+        Some("units_stay")
+    } else {
+        None
+    }
+}
+
 /// WP-361: the place of the kept directive whose target `row` writes from the
 /// global namespace ([`kept_rooted_pins`]), if it is one.
 fn kept_rooted_site(
@@ -1324,7 +1361,7 @@ fn route_pins(ast: &Ast, keys: &Keys<'_>, row: &Row) -> Pins {
     }
     let (units, non_units) =
         units.into_iter().partition(|&u| ast.decls.get(u).kind() != DeclKind::Namespace);
-    Pins { units, names: row_names(ast, row.id), non_units, paired_movers: Vec::new() }
+    Pins { units, names: row_names(ast, row.id), non_units, ..Pins::default() }
 }
 
 /// WP-351: the directives on `row`'s routes that the after-image pairs (Kiln's
@@ -1407,6 +1444,12 @@ fn kept_rooted_pins(
 
 /// §11.9 (1): the holder's unit (unless `rooted`: 195-Ka §4, `mb1`) and the
 /// units of the found declarations.
+///
+/// Either can be a namespace (WP-378): Kiln's holder (`enclosing`, spec/ast.md
+/// §18.3) is one when no declaration holds the name (an explicit instantiation of
+/// a function or variable declares nothing, so its names are the namespace's), a
+/// found declaration when the name is a namespace's (`legacy` in `legacy::f`).
+/// [`movers`] never makes either a pin.
 fn holder_and_found(
     classifier: &Classifier<'_, '_>,
     ast: &Ast,
@@ -1424,7 +1467,7 @@ fn holder_and_found(
     if !rooted && let Some(h) = r.enclosing {
         units.push(namespace_scope_unit(ast, keys, h));
     }
-    Pins { units, names: row_names(ast, id), non_units: Vec::new(), paired_movers: Vec::new() }
+    Pins { units, names: row_names(ast, id), ..Pins::default() }
 }
 
 /// The pin set of a refusal (§11.9, RQ-11): the movers among the units of (1);
@@ -1439,19 +1482,16 @@ fn resolve_pins<L: BasisPartLoader>(
     file_cache: &mut FileCache<'_>,
     pins: &Pins,
     movers_by_name: &mut Option<HashMap<Symbol, Vec<DeclId>>>,
-) -> Result<Vec<(Digest, String)>, String> {
+) -> Result<Movers, String> {
     let ast = unit.ast();
     let mut first = movers(unit, world, keys, basis, file_cache, pins.units.iter().copied())?;
     if !pins.paired_movers.is_empty() {
-        first.extend(pins.paired_movers.iter().cloned());
-        first.sort_by_key(|(key, _)| *key);
-        first.dedup_by_key(|(key, _)| *key);
+        first.keys.extend(pins.paired_movers.iter().cloned());
+        first.keys.sort_by_key(|(key, _)| *key);
+        first.keys.dedup_by_key(|(key, _)| *key);
     }
-    if !first.is_empty() {
+    if !first.keys.is_empty() || pins.names.is_empty() {
         return Ok(first);
-    }
-    if pins.names.is_empty() {
-        return Ok(Vec::new());
     }
     let index = movers_by_name.get_or_insert_with(|| {
         let mut m: HashMap<Symbol, Vec<DeclId>> = HashMap::new();
@@ -1473,34 +1513,12 @@ fn resolve_pins<L: BasisPartLoader>(
         .flatten()
         .map(|&d| namespace_scope_unit(ast, keys, d))
         .collect();
-    movers(unit, world, keys, basis, file_cache, named.into_iter())
-}
-
-/// The keys and display names of the movers among `units`, sorted, deduped.
-fn movers<L: BasisPartLoader>(
-    unit: &Unit<'_>,
-    world: &mut World<'_>,
-    keys: &mut Keys<'_>,
-    basis: &mut BasisLookup<'_, L>,
-    file_cache: &mut FileCache<'_>,
-    units: impl Iterator<Item = DeclId>,
-) -> Result<Vec<(Digest, String)>, String> {
-    let ast = unit.ast();
-    let sm = unit.sm();
-    let mut out: BTreeMap<Digest, String> = BTreeMap::new();
-    for e in units {
-        if world.side(e) == Side::Out {
-            continue;
-        }
-        let Some(k) = unit_key(ast, sm, keys, file_cache, e) else { continue };
-        if out.contains_key(&k) {
-            continue;
-        }
-        if !basis.is_stay(&k)? {
-            out.insert(k, slip_digest::display_name(ast, e));
-        }
-    }
-    Ok(out.into_iter().collect())
+    let named = movers(unit, world, keys, basis, file_cache, named.into_iter())?;
+    Ok(Movers {
+        keys: named.keys,
+        set_aside: first.set_aside || named.set_aside,
+        stayed: first.stayed || named.stayed,
+    })
 }
 
 /// The identifier a component's found declaration is named by, if one.
