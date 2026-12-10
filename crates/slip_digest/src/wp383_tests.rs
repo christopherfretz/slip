@@ -25,8 +25,10 @@ use crate::{Cause, Detail, Input, Options, Output};
 /// function's: review round 1), and a lone `extern template` of a class,
 /// whose written declaration is the specialisation itself, kind
 /// `ExplicitInstantiationDeclaration` with no directive flag or dump kind
-/// (Kiln `spec/ast.md` §4.1, §18.3; review round 3).
-const SHAPES: &str = r"
+/// (Kiln `spec/ast.md` §4.1, §18.3; review round 3), and a directive
+/// inside a linkage specification, whose nested prototype parameters have
+/// the `LinkageSpec` as context (review round 4).
+const SHAPES: &str = r#"
 namespace dep { struct X { int a; }; template <class T> struct W {}; }
 struct X { int b; };
 constexpr int make(X) { return 1; }
@@ -81,8 +83,12 @@ template <int N> struct QP { int f(int (*)[N]) { return N; } };
 template int QP<4>::f(int (*)[sizeof(X)]);
 template <int N> struct E { int f() { return N; } };
 extern template struct E<sizeof(X)>;
+extern "C++" {
+template <class F> void lk(F) {}
+template void lk<void (*)(X)>(void (*)(X));
 }
-";
+}
+"#;
 
 /// The parts of the walk of [`SHAPES`] the tests read.
 struct Walked {
@@ -100,12 +106,19 @@ struct Walked {
     /// Those of `in_directives` no site-9 entry wrote under any holder.
     directive_unwritten: Vec<String>,
     /// The holders of `in_directives` rows that are function-prototype
-    /// parameters whose context is a namespace (Kiln gives a nested
-    /// prototype parameter of a directive its namespace as context and the
-    /// directive as `prototype_param_owner`, §18.3.2), counted per row.
+    /// parameters whose redeclaration context is a namespace (Kiln gives a
+    /// nested prototype parameter of a directive the directive's enclosing
+    /// context, a namespace possibly through a linkage specification, and
+    /// the directive as `prototype_param_owner`, §18.3.2), counted per row.
     prototype_rows: u64,
     /// Those of `prototype_rows` no site-9 entry wrote.
     prototype_unwritten: Vec<String>,
+    /// The holders of `in_directives` rows that are prototype parameters
+    /// (Kiln `prototype_param_owner`) whose context is a `LinkageSpec`,
+    /// counted per row.
+    linkage_rows: u64,
+    /// Those of `linkage_rows` no site-9 entry wrote.
+    linkage_unwritten: Vec<String>,
     /// Site-9 entries written under T6.
     t6: u64,
     /// `names.unread`.
@@ -186,6 +199,8 @@ fn read(w: &Walk<'_>, o: &Output) -> Walked {
     let mut directive_unwritten = Vec::new();
     let mut prototype_rows = 0;
     let mut prototype_unwritten = Vec::new();
+    let mut linkage_rows = 0;
+    let mut linkage_unwritten = Vec::new();
     for (id, r) in refs.iter() {
         if ledger::takes_part(ast, r).is_none() {
             continue;
@@ -199,7 +214,20 @@ fn read(w: &Walk<'_>, o: &Output) -> Walked {
         in_directives += 1;
         for &h in refs.holders(id) {
             let d = ast.decls.get(h);
-            let ns_ctx = d.ctx().is_some_and(|c| ast.decls.get(c).kind() == DeclKind::Namespace);
+            let ns_ctx = d.ctx().is_some_and(|c| {
+                ast.decls.get(ast.redecl_context(c)).kind() == DeclKind::Namespace
+            });
+            let ls_ctx = d.ctx().is_some_and(|c| ast.decls.get(c).kind() == DeclKind::LinkageSpec);
+            if d.kind() == DeclKind::ParmVar && ls_ctx && refs.prototype_param_owner(h).is_some() {
+                linkage_rows += 1;
+                if !written.contains(&(id, Some(h))) {
+                    linkage_unwritten.push(format!(
+                        "{:?} of {}",
+                        r.role,
+                        crate::display_name(ast, h)
+                    ));
+                }
+            }
             if d.kind() == DeclKind::ParmVar && ns_ctx {
                 prototype_rows += 1;
                 if !written.contains(&(id, Some(h))) {
@@ -236,6 +264,8 @@ fn read(w: &Walk<'_>, o: &Output) -> Walked {
         directive_unwritten,
         prototype_rows,
         prototype_unwritten,
+        linkage_rows,
+        linkage_unwritten,
         t6: counter("digest.operands.names.trigger.t6"),
         unread: counter("digest.operands.names.unread"),
         operands,
@@ -361,13 +391,14 @@ fn wp383_the_net_counts_every_unwritten_row_on_a_directive_line() {
     );
 }
 
-/// A directive's nested prototype parameters (context: the namespace;
-/// owner: the directive) have their rows written by T1
-/// (`prototype_name_trigger`, a parameter whose context is a namespace or
-/// the translation unit), not T6: with T6 off each is still written.
-/// Directives are written only at namespace scope, so T1 reaches every
-/// one; this is why `unread_holder`'s `prototype_param_owner` branch
-/// decides no row (review round 3, F4).
+/// A directive's nested prototype parameters (redeclaration context: a
+/// namespace, possibly through a linkage specification; owner: the
+/// directive) have their rows written by T1 (`prototype_name_trigger`, a
+/// parameter whose redeclaration context is a namespace or the translation
+/// unit), not T6: with T6 off each is still written. Directives are
+/// written only at namespace scope, so T1 reaches every one; this is why
+/// `unread_holder`'s `prototype_param_owner` branch alone decides no row
+/// (review round 3, F4).
 #[test]
 fn wp383_a_directives_prototype_parameter_rows_are_written_by_t1() {
     let got = walked(true);
@@ -376,5 +407,21 @@ fn wp383_a_directives_prototype_parameter_rows_are_written_by_t1() {
         got.prototype_unwritten.is_empty(),
         "prototype-parameter rows of a directive T1 did not write: {:?}",
         got.prototype_unwritten
+    );
+}
+
+/// A directive inside `extern "C++" { ... }`: its nested prototype
+/// parameters have the `LinkageSpec` as context, and T1 still writes their
+/// rows with T6 off, because `prototype_name_trigger` tests the
+/// redeclaration context, which skips the linkage specification. Fails if
+/// T1 tests the raw context instead (review round 4, F5).
+#[test]
+fn wp383_linkage_spec_prototype_parameters_are_written_by_t1() {
+    let got = walked(true);
+    assert!(got.linkage_rows > 0, "no LinkageSpec-context prototype parameter row");
+    assert!(
+        got.linkage_unwritten.is_empty(),
+        "LinkageSpec-context prototype-parameter rows T1 did not write: {:?}",
+        got.linkage_unwritten
     );
 }
