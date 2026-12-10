@@ -519,6 +519,7 @@ impl<'n, 'w> Names<'n, 'w> {
                     SubstKind::NttpType => {
                         format!("bindings in a non-type parameter type of {d}{args}")
                     }
+                    SubstKind::BaseClause => format!("bindings in the base-clause of {d}{args}"),
                 }
             }
             _ => format!("<substitution {}>", part.what.as_deref().unwrap_or("")),

@@ -28,7 +28,8 @@ public:
 private:
   U x;
 };
-template <class T> struct is_empty : constant<bool, __is_empty(T)> {};
+template <class T> constexpr bool empty_v() { return __is_empty(T); }
+template <class T> struct is_empty { static constexpr bool value = empty_v<T>(); };
 template <unsigned I, class H, bool = is_empty<H>::value> struct Head_base { H head; };
 struct seed_seq {
   using result_type = unsigned;

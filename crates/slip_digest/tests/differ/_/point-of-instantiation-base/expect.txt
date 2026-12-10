@@ -11,3 +11,4 @@ derived-added N::B2::B2()::<exception_spec>
 derived-removed N::B1::B1()
 derived-removed N::B1::B1()::<definition>
 derived-removed N::B1::B1()::<exception_spec>
+derived-changed bindings in the base-clause of S<N::A>

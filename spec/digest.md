@@ -1012,7 +1012,7 @@ asks for the written-reference table; a key adds no `specs()` row
 rows. Its kind is `substitution`, its parent is the unit of Kiln's
 `SubstKey::template` (`D`), and its name is `substitution(k)` for Kiln's
 kind number: 1 PartialMatch, 2 Satisfaction, 3 DefaultArg, 4 Alias,
-5 Deduction, 6 NttpType.
+5 Deduction, 6 NttpType, 7 BaseClause.
 The discriminator writes the key's canonical arguments as a
 specialisation's (`digest-kinds.md` §3.3). A DefaultArg or NttpType
 discriminator first writes the zero-based parameter position from Kiln's
@@ -1186,7 +1186,8 @@ expression as substituted, not the converted value; the value is in
 `disc`, which holds the canonical, converted arguments.
 
 **What fails closed.** A sentinel is a derived unit, kind
-`substitution`, parent the root, name `substitution(7)`, indeterminate:
+`substitution`, parent the root, name `substitution(0)`, indeterminate
+(0 is no Kiln kind, so a sentinel never shares a key's name):
 
 | When | Cause (`Unaccounted`) | One per |
 |---|---|---|
@@ -1202,11 +1203,19 @@ expression as substituted, not the converted value; the value is in
 The reader reads every outcome Kiln's `SubstOutcome::allows` permits for
 a kind (Kiln §18.14.3): PartialMatch, Alias, DefaultArg and NttpType keys
 that are `Substituted` or `Failed`, Satisfaction keys that are
-`Substituted` or `Unsatisfied`, and Deduction keys that are `Failed` or
-`Rejected`. Kiln commits no key for a successful deduction, so a
-completed Deduction key is the one kind it refuses. An NttpType key
+`Substituted` or `Unsatisfied`, Deduction keys that are `Failed` or
+`Rejected`, and BaseClause keys that are `Substituted`. Kiln commits no
+key for a successful deduction, so a completed Deduction key is the one
+kind it refuses. An NttpType key
 (Kiln WP-4720, §18.14.1) is the substitution of a non-trivial dependent
-non-type parameter type at a template's prior arguments. A key or
+non-type parameter type at a template's prior arguments. A BaseClause key
+(Kiln WP-4986 and WP-4994, §18.14.11) is the substitution of a class
+template specialization's, or a member class's, base-clause that has a
+pack expansion or a base type Kiln does not prove pure. Its arguments are
+the specialization's, it has no parameter position, and its root holds
+one `Type` slot per substituted base class. A key that reads an inherited
+member through such a base delegates to it; the delegation is never
+trivial, so it writes the target's discriminator. A key or
 delegation Kiln marks incomplete still refuses, through the account
 (`substitution/unaccounted`, `substitution/no-account`) or its divergence
 mark (`substitution/diverged`, Kiln §18.14.11 and §18.14.12). It checks
@@ -1236,7 +1245,8 @@ ids below that count): one sentinel per such file, by its path.
 
 Inside a unit, these make the unit indeterminate:
 - a root slot of an unknown tag or a root count that disagrees with the
-  Alias, DefaultArg, NttpType or Deduction contract (`substitution/root-tag`);
+  Alias, DefaultArg, NttpType or Deduction contract, or a BaseClause slot
+  that is not `Type` (`substitution/root-tag`);
 - an argument a root cannot hold, including a DefaultArg Args slot with
   other than one argument (`substitution/root-argument`);
 - a DefaultArg parameter without a recorded position (`substitution/parameter`);
@@ -3786,7 +3796,7 @@ comparison of unit sets (`verify.md`).
 | `digest.bytes` | bytes of unit, type and key streams hashed |
 | `digest.indeterminate.<cause>` | indeterminate keys whose first cause is of this kind: `error`, `unsupported`, `unaccounted`, `collision`, `undeclared_local`, `visibility_by_use`, and `pending` while the walk has areas not yet written. Present only when not 0 |
 | `digest.indeterminate.pending.<area>` | of the `pending` ones, by area. Goes with `Cause::Pending` |
-| `digest.substitution.keys`, `.keys.<kind>` | keys from Kiln's substitution table (§2.5), by kind (`partial_match`, `satisfaction`, `default_arg`, `alias`, `deduction`, `nttp_type`). Present only when not 0, as each `digest.substitution` counter |
+| `digest.substitution.keys`, `.keys.<kind>` | keys from Kiln's substitution table (§2.5), by kind (`partial_match`, `satisfaction`, `default_arg`, `alias`, `deduction`, `nttp_type`, `base_clause`). Present only when not 0, as each `digest.substitution` counter |
 | `digest.substitution.units`, `.units.<kind>` | substitution units written |
 | `digest.substitution.unread.<kind>` | committed keys this reader does not handle: a completed `deduction` |
 | `digest.substitution.unkeyed.<kind>` | rows marked as reached without a key scope, by kind (`alias`, `default_arg`, `satisfaction`, `nttp_type`). One `substitution/unkeyed` sentinel per marked kind |
