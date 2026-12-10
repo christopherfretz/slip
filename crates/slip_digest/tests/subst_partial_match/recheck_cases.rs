@@ -7,7 +7,9 @@
 //! bind `Base`'s; rules `h -> X`, `h7 -> k`, `h6 -> K`) and the control
 //! (`-Dn=m`, rule `m -> n`).
 
-use super::review_cases::{RefRole, proof_case, proof_image, proof_rename_rule};
+use super::review_cases::{
+    RefRole, charged_proof_case, proof_case, proof_image, proof_rename_rule,
+};
 use super::*;
 
 macro_rules! r1 {
@@ -134,19 +136,20 @@ fn verifies(name: &str, source: &str) {
 // ---- Step 4 (MF-1): re-check 1's controls and probes ----
 
 /// Re-check 1's control for `wa2b_bound_qualifier_argument`: the same
-/// qualifier in a template argument, no array bound.
+/// qualifier in a template argument, no array bound. Kiln WP-5018 charges
+/// the `sizeof` of `W<...>`, a class template specialization.
 #[test]
 fn wa2_control_no_bound_type() {
     let source = r1!("wa2_control_no_bound_type");
-    proof_case(source, RefRole::Type, &["n", "S", "X"], &[Rows]);
+    charged_proof_case(source, RefRole::Type, &["n", "S", "X"], &[Rows]);
 }
 
 /// Re-check 1's control for `wa2b_bound_value_binding`: the value binding
-/// outside a bound.
+/// outside a bound. Kiln WP-5018 charges the `sizeof` of `W<T::k>`.
 #[test]
 fn wa2_control_no_bound_value() {
     let source = r1!("wa2_control_no_bound_value");
-    proof_case(source, RefRole::Expr, &["n", "S", "k"], &[Slots, Rows]);
+    charged_proof_case(source, RefRole::Expr, &["n", "S", "k"], &[Slots, Rows]);
 }
 
 #[test]

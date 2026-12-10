@@ -1,0 +1,5 @@
+states indeterminate_only mismatch
+findings 1
+finding derived_indeterminate bindings in the base-clause of is_convertible<Str, Meta>
+tier 0
+refused r4

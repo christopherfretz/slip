@@ -55,23 +55,57 @@ pub(super) fn proof_rename_rule() -> RuleTable {
 }
 
 pub(super) fn proof_case(source: &str, kind: RefRole, path: &[&str], carried: &[Section]) {
+    proof_case_as(source, kind, path, carried, false);
+}
+
+/// A binding proof whose match key Kiln WP-5018 charges: a `noexcept`
+/// operand, the `sizeof` of a class template specialization or a variable
+/// template read in the partial's arguments. The binding row is still
+/// recorded and the sections still carry it, but the key is indeterminate
+/// (`substitution/unaccounted`) on every side, so the wrong image and the
+/// control get the same verdict: a mismatch whose one finding is that
+/// key, derived indeterminate. The strict proof is lost until Kiln
+/// accounts the charge; it does not turn into a verified wrong image.
+pub(super) fn charged_proof_case(source: &str, kind: RefRole, path: &[&str], carried: &[Section]) {
+    proof_case_as(source, kind, path, carried, true);
+}
+
+fn proof_case_as(source: &str, kind: RefRole, path: &[&str], carried: &[Section], charged: bool) {
     let (pre, table) = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
         assert_bound_row(ast, kind, path);
     });
-    assert!(!causes(&pre).iter().any(|(name, _)| name.starts_with(UNIT_NAME)));
+    let unit: Vec<Cause> = causes(&pre)
+        .into_iter()
+        .filter(|(name, _)| name.starts_with(UNIT_NAME))
+        .map(|(_, cause)| cause)
+        .collect();
+    let expected: &[Cause] =
+        if charged { &[Cause::Unaccounted("substitution/unaccounted")] } else { &[] };
+    assert_eq!(unit, expected, "{path:?}");
     let (post, post_table) = proof_image(source, "B", &proof_rename_rule());
     let (control, control_table) = proof_image(source, "n=m", &relocate_rule());
     assert_sections(&format!("{path:?}"), &table, &post_table, &control_table, carried);
     let wrong = compare(&pre, &post);
     assert_eq!(wrong.kind, VerdictKind::Mismatch, "{wrong:?}");
-    assert!(
-        wrong.findings.iter().any(|(kind, name)| {
-            *kind == FindingKind::DerivedChanged && name.starts_with(UNIT_NAME)
-        }),
-        "{wrong:?}"
-    );
     let verdict = compare(&pre, &control);
-    assert_eq!(verdict.kind, VerdictKind::Verified, "{verdict:?}");
+    if charged {
+        for pair in [&wrong, &verdict] {
+            assert!(
+                matches!(&pair.findings[..], [(FindingKind::DerivedIndeterminate, name)]
+                    if name.starts_with(UNIT_NAME)),
+                "{pair:?}"
+            );
+        }
+        assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
+    } else {
+        assert!(
+            wrong.findings.iter().any(|(kind, name)| {
+                *kind == FindingKind::DerivedChanged && name.starts_with(UNIT_NAME)
+            }),
+            "{wrong:?}"
+        );
+        assert_eq!(verdict.kind, VerdictKind::Verified, "{verdict:?}");
+    }
     assert_row_count(&pre, &table);
     assert_row_count(&post, &post_table);
     assert_row_count(&control, &control_table);
@@ -83,9 +117,16 @@ pub(super) fn proof_image(source: &str, define: &str, rules: &RuleTable) -> (Out
 
 macro_rules! binding_proof {
     ($test:ident, $fixture:literal, [$($carried:ident),+], $role:ident, $($member:literal),+) => {
+        binding_proof!(@ proof_case, $test, $fixture, [$($carried),+], $role, $($member),+);
+    };
+    // Kiln WP-5018 charges the match key (`charged_proof_case`).
+    (charged $test:ident, $fixture:literal, [$($carried:ident),+], $role:ident, $($member:literal),+) => {
+        binding_proof!(@ charged_proof_case, $test, $fixture, [$($carried),+], $role, $($member),+);
+    };
+    (@ $case:ident, $test:ident, $fixture:literal, [$($carried:ident),+], $role:ident, $($member:literal),+) => {
         #[test]
         fn $test() {
-            proof_case(
+            $case(
                 include_str!(concat!("../../../../docs/design/notes/267r-cxx/", $fixture, ".cpp")),
                 RefRole::$role,
                 &["n", "S", $($member),+],
@@ -123,8 +164,9 @@ binding_proof!(wa2a_ttp_in_bound, "wa2a_ttp_in_bound", [Rows], Template, "X", "Z
 binding_proof!(wa2b_bound_sizeof_type, "wa2b_bound_sizeof_type", [Slots, Rows], Type, "X");
 binding_proof!(wa2b_bound_in_type_root, "wa2b_bound_in_type_root", [Slots, Rows], Type, "X");
 binding_proof!(wa2b_bound_qualifier_argument, "wa2b_bound_qualifier_argument", [Rows], Type, "X");
+// Kiln WP-5018: a variable template read (`vt<typename T::X>`).
 binding_proof!(
-    wa2b_bound_variable_template,
+    charged wa2b_bound_variable_template,
     "wa2b_bound_variable_template",
     [Slots, Rows],
     Type,
@@ -154,7 +196,8 @@ fn head_nttp_type() {
 }
 
 binding_proof!(r_bound_in_function_type, "r_bound_in_function_type", [Slots, Rows], Expr, "k");
-binding_proof!(r_noexcept_operand, "r_noexcept_operand", [Slots, Rows], Type, "X");
+// Kiln WP-5018: a `noexcept` operand.
+binding_proof!(charged r_noexcept_operand, "r_noexcept_operand", [Slots, Rows], Type, "X");
 binding_proof!(r_alignof_in_bound, "r_alignof_in_bound", [Slots, Rows], Type, "X");
 
 /// Kiln WP-4256 records the designator's member lookup.
@@ -773,11 +816,23 @@ fn every_position_binds() {
                 static_assert(P<n::S>::v == 1);"
             );
             let carried: &[Section] = if IN_SLOTS[i][j] { &[Slots, Rows] } else { &[Rows] };
-            proof_case(&source, role, &path, carried);
+            // Kiln WP-5018 charges a `noexcept` operand (row 3) under
+            // every wrapper.
+            if constructions_charged(i) {
+                charged_proof_case(&source, role, &path, carried);
+            } else {
+                proof_case(&source, role, &path, carried);
+            }
             cases += 1;
         }
     }
     assert_eq!(cases, 36);
+}
+
+/// The rows of `positions.tsv` whose match key Kiln WP-5018 charges: the
+/// `noexcept` operand.
+fn constructions_charged(row: usize) -> bool {
+    row == 3
 }
 
 #[test]
