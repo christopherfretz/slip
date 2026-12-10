@@ -2829,3 +2829,6 @@ mod wp361_dir_residue;
 
 #[path = "migrate_run/wp366_tier1_gstr.rs"]
 mod wp366_tier1_gstr;
+
+#[path = "migrate_run/wp382_macro_line.rs"]
+mod wp382_macro_line;
