@@ -1,6 +1,7 @@
 namespace kit {
 template <class T, T v> struct constant { static constexpr T value = v; };
-template <class T> struct is_empty : constant<bool, __is_empty(T)> {};
+template <class T> constexpr bool empty_v() { return __is_empty(T); }
+template <class T> struct is_empty { static constexpr bool value = empty_v<T>(); };
 template <unsigned I, class H, bool = is_empty<H>::value> struct Head_base { H head; };
 template <class...> using void_t = void;
 template <class A, class B> struct tuple : Head_base<0, A>, Head_base<1, B> {

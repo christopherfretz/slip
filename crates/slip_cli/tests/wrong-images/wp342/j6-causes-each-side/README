@@ -1,7 +1,7 @@
 TIER, with other causes in each image. kit::H's default argument calls pick((T *)0), found by
-argument-dependent lookup where H<I, X> is named, and reads ::value through a base built on
-__is_empty (substitution/unaccounted). Default argument 3 is substituted again each time H<I, X>
-is named. The post declares pick(void *) and pick(X *) at other points: before, a2 sees an overload
+argument-dependent lookup where H<I, X> is named, and reads kit::is_empty<T>::value, initialised
+by a constexpr call (substitution/unaccounted; c1-control). Default argument 3 is substituted
+again each time H<I, X> is named. The post declares pick(void *) and pick(X *) at other points: before, a2 sees an overload
 a1 did not (key <0, X> diverged in the pre only); after, b2 sees one b1 did not (key <1, X> diverged
 in the post only). Each key's first substitution, and so its unit, is the same in both images; c
 names H<2, X> after every overload in both, so the operands H's default argument bound agree.

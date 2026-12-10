@@ -1,7 +1,8 @@
 namespace acme { inline int unrelated() { return 0; } }
 namespace kit {
 template <class T, T v> struct constant { static constexpr T value = v; };
-template <class T> struct is_empty : constant<bool, __is_empty(T)> {};
+template <class T> constexpr bool empty_v() { return __is_empty(T); }
+template <class T> struct is_empty { static constexpr bool value = empty_v<T>(); };
 template <unsigned I, class T, bool = is_empty<T>::value || sizeof(pick((T *)0)) == 1> struct H { int h; };
 }
 namespace legacy {

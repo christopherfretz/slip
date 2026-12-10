@@ -6817,6 +6817,70 @@ fn rq_claim_tier0_twice_two_texts_refuse_uses_disagree() {
     assert_eq!(c.pins, ["legacy::inner::v", "legacy::v"], "{c:?}");
 }
 
+/// `lookup.h` of the C-linkage cases below: `legacy::sys::c_fn` has C language
+/// linkage (WP-329's `wp329_retained_*` shape).
+const C_LINKAGE_LOOKUP: &str = "#pragma once\nnamespace legacy {\nint outside() { return 0; }\nnamespace sys {\nint moving() { return 0; }\nvoid run();\nextern \"C\" int c_fn(int);\nint moving2() { return 0; }\n}\n}\n";
+
+/// The tier-0 reading of `names.def`'s `DECL(c_fn)`: with `DECL` a type, the
+/// bytes declare `c_fn` (parenthesized), an unqualified redeclaration of the
+/// C-linkage `legacy::sys::c_fn` at file scope.
+const C_LINKAGE_T0: &str = "typedef int DECL;\nextern \"C++\" { extern \"C\"\n#include \"names.def\"\n(int x) { return x; } }\n";
+
+/// `main.cpp` of a C-linkage case: `body`, then a `main` that calls `extra`.
+fn c_linkage_main(body: &str, extra: &str) -> String {
+    format!(
+        "#include \"lookup.h\"\nusing namespace legacy;\nvoid sys::run() {{}}\n{body}int main() {{ sys::run(); return sys::c_fn(0){extra} + outside() + sys::moving() + sys::moving2(); }}\n"
+    )
+}
+
+/// WP-375 review F2 (`kept`): a certified retained spelling (WP-329, Kiln
+/// WP-4731) never reaches a site whose bytes are also macro argument text.
+/// `names.def`'s `DECL(c_fn)` read once as code, where it is an unqualified
+/// C-linkage redeclarator, keeps (Kiln certifies its spelling); read also at
+/// tier 1 (`DECL` a macro whose body calls its argument), Kiln answers the same
+/// query with no evidence and the site refuses `declarator_placement_unknown` at
+/// tiers 0 and 1, never a keep. So `kept` sees no `KeepSpelling`, and one there
+/// fails the map as a defect. Should Kiln certify this declarator, this test fails
+/// first: `kept` must then keep the key (one entity) and is tested here.
+#[test]
+fn rq_t1_claim_c_linkage_declarator_also_argument_text_uncertified() {
+    let t1 =
+        "#define DECL(n) inline int use() { return n(0); }\n#include \"names.def\"\n#undef DECL\n";
+    let cases = [
+        (
+            "rq-t1-c-linkage-t0-only",
+            c_linkage_main(C_LINKAGE_T0, ""),
+            Stance::Keep,
+            Reason::None,
+            tiers::T0,
+            1,
+        ),
+        (
+            "rq-t1-c-linkage-t0-t1",
+            c_linkage_main(&format!("{C_LINKAGE_T0}{t1}"), " + use()"),
+            Stance::Refuse,
+            Reason::DeclaratorPlacementUnknown,
+            tiers::T0 | tiers::T1,
+            2,
+        ),
+    ];
+    for (name, main, stance, reason, tiers, votes) in cases {
+        let files = [
+            ("lookup.h", C_LINKAGE_LOOKUP),
+            ("names.def", "DECL(c_fn)\n"),
+            ("main.cpp", main.as_str()),
+        ];
+        let s = one(name, &files, None, "stay legacy::sys::run\n");
+        let c = s.claim("names.def", "c_fn");
+        assert_eq!(
+            (c.stance, c.reason, c.tiers, c.votes),
+            (stance, reason, tiers, votes),
+            "{name}: {c:?}\n{}",
+            dump(&s)
+        );
+    }
+}
+
 /// §11.3 (WP-366 §1): each component of a tier-1 name must be located by
 /// `Sites::name_token` at tier 1, whose bytes must be the identifier's
 /// spelling. A line splice inside `legacy` and a UCN in `fé` make the
@@ -6922,4 +6986,95 @@ fn wp378_namespace_holder_alone_is_pin_none_with_its_cause() {
         s.claims()
     );
     assert_eq!(s.claim_counters().get("m4.rq.pin_none.no_unit_holder"), None);
+}
+
+/// WP-379's reduced `IntrinsicImpl.inc` (`spec/landed/migrate/WP-379.md`): the
+/// owned part of `legacy::Intrinsic`, a generated per-target enumeration that
+/// stays (its opening is rebuilt), and the includer's directive. `IMPL` is the
+/// generated definition, written at file scope through the directive.
+const WP379_OWN: &str = "#pragma once\nnamespace legacy {\nint owned_fn();\n\
+    namespace Intrinsic {\ntypedef unsigned ID;\n\
+    enum IndependentIntrinsics : unsigned { not_intrinsic = 0, abs = 1 };\n\
+    ID getForBuiltin(const char *name);\n}\n}\n#include \"gen/IntrinsicsT.h\"\n";
+const WP379_TARGET: &str = "#pragma once\nnamespace legacy {\nnamespace Intrinsic {\n\
+    enum TIntrinsics : unsigned { t_add = 10 };\n}\n}\n";
+const WP379_IMPL: &str = "Intrinsic::ID Intrinsic::getForBuiltin(const char *name) {\n\
+    return *name == 't' ? unsigned(Intrinsic::t_add) : unsigned(Intrinsic::abs);\n}\n";
+/// What the generated definition's names find stays: the run's state from its
+/// second round on.
+const WP379_POLICY: &str = "stay legacy::Intrinsic::ID\nstay legacy::Intrinsic::getForBuiltin\n\
+    stay legacy::Intrinsic::IndependentIntrinsics\n";
+
+/// One round of the WP-379 shape, `impl` included by `a.cpp` after its directive
+/// from `impl_path`, with `gen` rebuilt.
+fn wp379_case(name: &str, impl_path: &str, impl_text: &str, a: &str) -> Seen {
+    run(&Case {
+        name,
+        files: &[
+            ("own.h", WP379_OWN),
+            ("gen/IntrinsicsT.h", WP379_TARGET),
+            (impl_path, impl_text),
+            ("a.cpp", a),
+        ],
+        readonly: None,
+        policy: WP379_POLICY,
+        mains: &["a.cpp"],
+        patch_a: None,
+        from: "legacy",
+        rebuilt: Some("gen"),
+        plants: &[],
+        wraps: Wraps::Wired,
+        whole: false,
+        decline: &[],
+    })
+    .pop()
+    .unwrap()
+}
+
+/// WP-379: the generated definition's file-scope names find only stayers, but
+/// the pair of `using namespace legacy;` gives `Intrinsic` a second side
+/// (`acme::Intrinsic`), so P0 would respell them from the root, in a rebuilt
+/// file: `rebuilt`, `pin none`, every round. The pair is not written instead
+/// (`m4.rq.udir.unpaired`): no claim refuses a name of the generated file.
+#[test]
+fn wp379_rebuilt_name_through_a_pair_unpairs_it() {
+    let a = "#include \"own.h\"\nusing namespace legacy;\n\
+        namespace legacy { int owned_fn() { return 1; } }\n\
+        #include \"gen/IntrinsicImpl.inc\"\n\
+        int user() { return owned_fn() + int(Intrinsic::getForBuiltin(\"t\")); }\n";
+    let s = wp379_case("wp379-unpair", "gen/IntrinsicImpl.inc", WP379_IMPL, a);
+    let refused: Vec<&ClaimView> = s
+        .claims()
+        .iter()
+        .filter(|c| c.file == "IntrinsicImpl.inc" && c.stance == Stance::Refuse)
+        .collect();
+    assert!(refused.is_empty(), "{refused:#?}\n{}", dump(&s));
+    let counters = s.claim_counters();
+    assert_eq!(counters.get("m4.rq.udir.unpaired"), Some(&1), "{counters:?}");
+    // The mover the includer names through the kept directive is written toward it.
+    let uses: Vec<&str> = s
+        .claims()
+        .iter()
+        .filter(|c| c.file == "a.cpp" && c.text == "owned_fn" && c.stance == Stance::Replace)
+        .map(|c| c.image.as_str())
+        .collect();
+    assert_eq!(uses, ["::acme::owned_fn"], "{}", dump(&s));
+}
+
+/// WP-379's rule is for `rebuilt` refusals only: the same definition written in
+/// an owned macro's body is the macro path's (`macro_body`, tier 2), and the pair
+/// is written.
+#[test]
+fn wp379_macro_body_name_through_a_pair_keeps_it() {
+    let defs =
+        format!("#pragma once\n#define DEFINE_GET_FOR_BUILTIN {}\n", WP379_IMPL.replace('\n', " "));
+    let a = "#include \"own.h\"\n#include \"defs.h\"\nusing namespace legacy;\n\
+        namespace legacy { int owned_fn() { return 1; } }\nDEFINE_GET_FOR_BUILTIN\n\
+        int user() { return owned_fn() + int(Intrinsic::getForBuiltin(\"t\")); }\n";
+    let s = wp379_case("wp379-macro", "defs.h", &defs, a);
+    let c = s.claim("a.cpp", "DEFINE_GET_FOR_BUILTIN");
+    assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::MacroBody), "{c:?}\n{}", dump(&s));
+    let counters = s.claim_counters();
+    assert_eq!(counters.get("m4.rq.udir.pair"), Some(&1), "{counters:?}");
+    assert_eq!(counters.get("m4.rq.udir.unpaired"), Some(&0), "{counters:?}");
 }

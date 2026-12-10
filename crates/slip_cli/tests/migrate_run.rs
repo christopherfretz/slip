@@ -2419,15 +2419,50 @@ fn wp343_run_edited(
     tus: &[&str],
     every_edited: bool,
 ) -> (String, Value, Value) {
+    wp343_run_rebuilt(tag, files, tus, every_edited, None)
+}
+
+/// Clang accepts each of `tus` on the image `vfs` overlays on `src`.
+fn wp343_compile_image(tag: &str, src: &Path, vfs: &Path, tus: &[&str], patch_text: &str) {
+    for tu in tus {
+        let output = oracle::oracle()
+            .compile()
+            .args(["-std=c++20", "-fsyntax-only"])
+            .arg(format!("-I{}", src.display()))
+            .arg("-ivfsoverlay")
+            .arg(vfs)
+            .arg(src.join(tu))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{tag}: {tu} post-image: {}\n{patch_text}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+/// [`wp343_run_edited`], with `rebuilt` (a subdirectory of the sources) passed to
+/// `migrate run` as `--rebuilt` (WP-379): the build writes its files, so no edit
+/// may touch them.
+fn wp343_run_rebuilt(
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    every_edited: bool,
+    rebuilt: Option<&str>,
+) -> (String, Value, Value) {
     let root = test_root(&format!("wp343-{tag}"));
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
+    if let Some(r) = rebuilt {
+        fs::create_dir_all(src.join(r)).unwrap();
+    }
     for (path, text) in files {
         fs::write(src.join(path), text).unwrap();
     }
-    let clangxx = oracle::oracle();
-    let cdb = write_cdb(&src, clangxx.as_command_word(), tus);
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), tus);
     let migrate_store = root.join("migrate-store");
     let verify_store = root.join("verify-store");
     let (patch, vfs, decl, summary, report) = (
@@ -2451,25 +2486,13 @@ fn wp343_run_edited(
     ] {
         args.extend([flag.into(), path.into()]);
     }
+    if let Some(r) = rebuilt {
+        args.extend([OsString::from("--rebuilt"), src.join(r).into()]);
+    }
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag}: migrate run: {out}\n{err}");
     let patch_text = fs::read_to_string(&patch).unwrap_or_default();
-    for tu in tus {
-        let output = clangxx
-            .compile()
-            .args(["-std=c++20", "-fsyntax-only"])
-            .arg(format!("-I{}", src.display()))
-            .arg("-ivfsoverlay")
-            .arg(&vfs)
-            .arg(src.join(tu))
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{tag}: {tu} post-image: {}\n{patch_text}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
+    wp343_compile_image(tag, &src, &vfs, tus, &patch_text);
     let mut args = os(&["parse", "-j", "1"]);
     for (flag, path) in [
         ("--db", cdb.as_path()),
@@ -2837,3 +2860,6 @@ mod wp366_tier1_gstr;
 
 #[path = "migrate_run/wp378_namespace_pin.rs"]
 mod wp378_namespace_pin;
+
+#[path = "migrate_run/wp379_rebuilt_pair.rs"]
+mod wp379_rebuilt_pair;
