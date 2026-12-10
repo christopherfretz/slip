@@ -661,16 +661,16 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
         {
             s.indeterminate(ROOT_TAG);
         }
-        SubstKind::Deduction if !slots.is_empty() => {
+        // An empty root: a Deduction attempt's, and a VarInit or
+        // ConstexprBody key's, whose initializer or body bound is in the
+        // key's rows and delegations alone (Kiln WP-4996).
+        SubstKind::Deduction | SubstKind::VarInit | SubstKind::ConstexprBody
+            if !slots.is_empty() =>
+        {
             s.indeterminate(ROOT_TAG);
         }
         // One `Type` slot per substituted base class (Kiln WP-4986).
         SubstKind::BaseClause if slots.iter().any(|slot| slot.tag != RootTag::Type) => {
-            s.indeterminate(ROOT_TAG);
-        }
-        // An empty root: what the initializer or the body bound is in the
-        // key's rows and delegations alone (Kiln WP-4996).
-        SubstKind::VarInit | SubstKind::ConstexprBody if !slots.is_empty() => {
             s.indeterminate(ROOT_TAG);
         }
         _ => {}

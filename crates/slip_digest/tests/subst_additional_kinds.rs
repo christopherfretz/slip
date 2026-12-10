@@ -1575,3 +1575,185 @@ fn trivial_nttp_type_edge_records_the_parameter_position() {
     assert_eq!(first[..first.len() - 1], second[..second.len() - 1], "{edges:?}");
     assert_verdict(&image, &image, VerdictKind::Verified, &[]);
 }
+
+/// Kiln WP-4996's R1 shape (`has_FormatProvider`): a static data member
+/// whose initializer is `sizeof` of a call that probes a member's address.
+/// `Sig` names `T::X`, which binds `NS::S`'s own `X` and, with it renamed
+/// away, the inherited `Base::X`.
+const VAR_INIT: &str = "struct OutStream {}; struct StrView {};
+    template <class T, T> struct SameType;
+    template <class T> struct format_provider;
+    template <> struct format_provider<NS::S> {
+        static void format(const NS::S::MEMBER &, OutStream &, StrView);
+    };
+    template <class T> class has_fp {
+    public:
+        typedef void (*Sig)(const typename T::X &, OutStream &, StrView);
+        template <class U> static char test(SameType<Sig, &U::format> *);
+        template <class U> static double test(...);
+        static bool const value = (sizeof(test<format_provider<T>>(0)) == 1);
+    };
+    constexpr bool b = has_fp<NS::S>::value;";
+
+/// Kiln WP-4996's R2 shape (`std::__call_is_nothrow`): a `constexpr`
+/// function whose body is `noexcept` of a call of a fixed functor.
+const CONSTEXPR_BODY: &str = "template <class T> T &&declval() noexcept;
+    template <class Fn, class... Args> constexpr bool call_is_nt() {
+        return noexcept(declval<Fn>()(declval<Args>()...));
+    }
+    namespace NS { struct F { unsigned long operator()(int) const noexcept; }; }
+    constexpr bool b = call_is_nt<const NS::F &, const int &>();";
+
+/// The traced sections of the unit named `unit` that differ between `pre`
+/// and `post` (the unit sets themselves may differ).
+fn unit_changes(pre: &Image, post: &Image, unit: &str) -> Vec<&'static str> {
+    let key = pre.output.names.iter().find(|(_, n)| n == unit).expect("unit in pre").0;
+    let (a, b) = (&pre.sections[&key], &post.sections[&key]);
+    a.iter().filter(|&(section, bytes)| bytes != &b[section]).map(|(&section, _)| section).collect()
+}
+
+/// Kiln WP-4996 keys a static data member's dependent initializer
+/// (`SubstKind::VarInit`, Kiln §18.14.11): one `Substituted` key with an
+/// empty root, its rows the initializer's lookups. The digest reads it as
+/// a substitution unit (`spec/digest.md` §2.5). Moving the namespace
+/// verifies; with `n::S::X` renamed away, `Sig` binds the inherited
+/// `Base::X`, the probe's deduction fails, and the unit's rows and edges
+/// carry it.
+#[test]
+fn var_init_compares_its_binding() {
+    const UNIT: &str = "bindings in the initializer of has_fp::value<n::S>";
+    let (moved, renamed) = rules();
+    let source = format!("{HEAD}{VAR_INIT}");
+    let pre = image(&source.replace("NS", "n").replace("MEMBER", "X"), &RuleTable::empty(), true);
+    let control = image(&source.replace("NS", "m").replace("MEMBER", "X"), &moved, true);
+    let wrong = image(&source.replace("NS", "n").replace("MEMBER", "h"), &renamed, true);
+    for i in [&pre, &control] {
+        assert_eq!(i.facts, [fact(SubstKind::VarInit, None, 1, SubstOutcome::Substituted, &[])]);
+        assert_eq!(i.count("unread.var_init"), 0);
+        i.assert_read("var_init", 1, 1, 1);
+    }
+    assert_verdict(&pre, &control, VerdictKind::Verified, &[]);
+    assert_eq!(
+        wrong.facts,
+        [
+            fact(SubstKind::Deduction, None, 2, SubstOutcome::Failed, &[]),
+            fact(SubstKind::VarInit, None, 1, SubstOutcome::Substituted, &[]),
+        ]
+    );
+    assert_eq!(wrong.output.causes, [], "unexpected indeterminate cause");
+    let (kind, findings) = compare(&pre, &wrong);
+    assert_eq!(kind, VerdictKind::Mismatch);
+    assert!(
+        findings.iter().any(|(k, n)| *k == FindingKind::DerivedChanged && n == UNIT),
+        "{findings:?}"
+    );
+    assert_eq!(unit_changes(&pre, &wrong, UNIT), ["edges", "rows"]);
+}
+
+/// Kiln WP-4996 keys a dependent `constexpr` body instantiated for
+/// constant evaluation (`SubstKind::ConstexprBody`): one `Substituted` key
+/// with an empty root, its rows the body's lookups (`declval` twice and the
+/// functor's `operator()`). The digest reads it; moving the namespace that
+/// holds the functor verifies.
+#[test]
+fn constexpr_body_is_read_and_follows_a_move() {
+    const UNIT: &str = "bindings in the constant-evaluated body of \
+        template <class, class...> bool call_is_nt()<const n::F &, const int &>";
+    let (moved, _) = rules();
+    let pre = image(&CONSTEXPR_BODY.replace("NS", "n"), &RuleTable::empty(), true);
+    let control = image(&CONSTEXPR_BODY.replace("NS", "m"), &moved, true);
+    for i in [&pre, &control] {
+        assert_eq!(
+            i.facts,
+            [fact(SubstKind::ConstexprBody, None, 3, SubstOutcome::Substituted, &[])]
+        );
+        assert_eq!(i.count("unread.constexpr_body"), 0);
+        i.assert_read("constexpr_body", 1, 3, 1);
+    }
+    assert!(pre.output.names.iter().any(|(_, n)| n == UNIT), "{:?}", pre.output.names);
+    assert_verdict(&pre, &control, VerdictKind::Verified, &[]);
+    assert_eq!(changes(&pre, &control), []);
+}
+
+/// A `VarInit` or `ConstexprBody` root is empty (Kiln §18.14.11): what the
+/// initializer or the body bound is in the rows and delegations alone. A
+/// key with any root slot refuses its unit (`substitution/root-tag`); the
+/// same key with an empty root is read. The injected key copies Kiln's
+/// key, rows and account onto another template of the fixture
+/// (`format_provider`, `declval`), so that it has a unit of its own.
+#[test]
+fn var_init_and_constexpr_body_roots_are_empty() {
+    let rules = RuleTable::empty();
+    let cases = [
+        (
+            VAR_INIT,
+            SubstKind::VarInit,
+            "var_init",
+            "format_provider",
+            "bindings in the initializer of ",
+        ),
+        (
+            CONSTEXPR_BODY,
+            SubstKind::ConstexprBody,
+            "constexpr_body",
+            "declval",
+            "bindings in the constant-evaluated body of ",
+        ),
+    ];
+    for (body, kind, word, other, prefix) in cases {
+        let src = format!("{HEAD}{body}").replace("NS", "n").replace("MEMBER", "X");
+        let root_tag = Cause::Unaccounted("substitution/root-tag");
+        let slots: [(&[RootSlot], Option<Cause>); 3] = [
+            (&[], None),
+            (&[RootSlot::NOT_REACHED], Some(root_tag)),
+            (&[RootSlot::FAILED, RootSlot::FAILED], Some(root_tag)),
+        ];
+        for (root, cause) in slots {
+            let injected = inspect(
+                &src,
+                &rules,
+                false,
+                Some(&|ast| {
+                    let d = ast
+                        .decls
+                        .ids()
+                        .find(|&d| {
+                            matches!(
+                                ast.decls.get(d).kind(),
+                                DeclKind::ClassTemplate | DeclKind::FunctionTemplate
+                            ) && declaration_name(ast, d) == other
+                        })
+                        .expect("the other template");
+                    let refs = &mut ast.written_refs;
+                    let (id, key) =
+                        refs.subst_keys().find(|(_, k)| k.kind == kind).expect("Kiln's key");
+                    assert!(refs.subst_root(id).is_empty(), "Kiln's root is empty");
+                    let rows = refs.subst_rows(id).to_vec();
+                    refs.commit_subst_with_account(
+                        kind,
+                        SubstOutcome::Substituted,
+                        d,
+                        key.args,
+                        0,
+                        &rows,
+                        root,
+                        SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                    )
+                    .expect("new record");
+                }),
+            );
+            assert_eq!(injected.count(&format!("keys.{word}")), 2);
+            assert_eq!(injected.count(&format!("units.{word}")), 2);
+            let causes = named_causes(&injected);
+            match cause {
+                None => assert!(causes.is_empty(), "{causes:?}"),
+                Some(cause) => {
+                    assert_eq!(causes.len(), 1, "{causes:?}");
+                    let (name, actual) = causes[0];
+                    assert!(name.starts_with(prefix) && name.contains(other), "{name}");
+                    assert_eq!(actual, cause);
+                }
+            }
+        }
+    }
+}
