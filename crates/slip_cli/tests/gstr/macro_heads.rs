@@ -70,7 +70,7 @@ fn run_edits(
     edits: Vec<(&str, usize, Vec<TestPiece>)>,
     heads: &[TestHead<'_>],
 ) -> HeadRun {
-    run_declared(name, files, edits, heads, ns_declared("mason", "llvm", vec![]))
+    run_declared(name, files, edits, heads, &ns_declared("mason", "llvm", vec![]))
 }
 
 /// [`run_edits`] under `declared`.
@@ -79,7 +79,7 @@ fn run_declared(
     files: &[(&str, &str)],
     edits: Vec<(&str, usize, Vec<TestPiece>)>,
     heads: &[TestHead<'_>],
-    declared: Declared,
+    declared: &Declared,
 ) -> HeadRun {
     let fx = Fx::new(&format!("wp385-{name}"), files);
     let o = fx.observer("a.cpp", &[], 0);
@@ -101,8 +101,7 @@ fn run_declared(
         .collect();
     let (overlay, ovly_id) = fx.build_overlay_with_heads(&[("a.cpp", edits)], vec![], &heads);
     let (shard, decl_id) = fx.verify_overlay(&o, ovly_id, &overlay, declared.clone());
-    let rep =
-        fx.fold_overlay(ovly_id, &overlay, &declared, decl_id, false, &[(&o, &shard, pre_id)]);
+    let rep = fx.fold_overlay(ovly_id, &overlay, declared, decl_id, false, &[(&o, &shard, pre_id)]);
     HeadRun { fx, overlay, shard, rep }
 }
 
@@ -172,8 +171,7 @@ fn clang_runs(dir: &Path, files: &[(String, Vec<u8>)]) {
         .output()
         .unwrap();
     assert!(out.status.success(), "clang 19: {}", String::from_utf8_lossy(&out.stderr));
-    #[allow(clippy::disallowed_methods, reason = "runs the program clang built")]
-    let status = std::process::Command::new(&exe).status().unwrap();
+    let status = proc::built(&exe).status().unwrap();
     assert!(status.success(), "the program clang built exits {status}");
 }
 
@@ -486,7 +484,7 @@ fn wp385_head_obligation_alone_reads_the_record() {
         &[("a.cpp", src)],
         vec![("llvm", 1, lit("::llvm"))],
         &[("a.cpp", "FEATURE_##E", &members)],
-        none,
+        &none,
     );
     assert_eq!(run.section(), (2, 2, 0));
     assert_eq!(run.outcomes(), "PP");

@@ -3988,6 +3988,8 @@ mod macro_heads;
 
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
