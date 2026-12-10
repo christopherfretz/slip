@@ -210,12 +210,13 @@ fn assert_substitution_presence(off_digest: &slip_digest::Output, on_digest: &sl
 const DEDUCTION_UNIT: &str = "bindings in deduction of ";
 
 /// The names of typed substitution units (`spec/digest.md` §2.5).
-const SUBSTITUTION_UNITS: [&str; 5] = [
+const SUBSTITUTION_UNITS: [&str; 6] = [
     "bindings in the match of ",
     "bindings in alias ",
     "bindings in default argument ",
     "bindings in the satisfaction of ",
     DEDUCTION_UNIT,
+    "bindings in the base-clause of ",
 ];
 
 fn is_substitution(name: &str) -> bool {
