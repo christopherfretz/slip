@@ -137,10 +137,18 @@ struct Seen {
     /// `World::build` on the plan plus each of the case's planted `replace`s.
     planted: Vec<Result<(), String>>,
     /// The requalifier's claims on the unwaived plan (WP-249), or its error.
-    claims: Result<Vec<ClaimView>, String>,
+    claims: Result<Claims, String>,
     /// The fold's block refusals, as (file base name, kind), in file then block order
     /// (set by [`run`]; review 245 MF-1).
     fold_refusals: Vec<(String, BlockRefusalKind)>,
+}
+
+/// The requalifier's claims on one unit, and the counters its claim pass adds
+/// (`m4.rq.pin_none.*`, WP-378).
+#[derive(Debug)]
+struct Claims {
+    views: Vec<ClaimView>,
+    counters: BTreeMap<String, u64>,
 }
 
 /// One claim of the requalifier (WP-249), as a test reads it.
@@ -166,7 +174,12 @@ struct ClaimView {
 impl Seen {
     /// The requalifier's claims (panics on its error).
     fn claims(&self) -> &[ClaimView] {
-        self.claims.as_ref().unwrap_or_else(|e| panic!("write_claims: {e}"))
+        &self.claims.as_ref().unwrap_or_else(|e| panic!("write_claims: {e}")).views
+    }
+
+    /// The counters the requalifier's claim pass adds (panics on its error).
+    fn claim_counters(&self) -> &BTreeMap<String, u64> {
+        &self.claims.as_ref().unwrap_or_else(|e| panic!("write_claims: {e}")).counters
     }
 
     /// The one claim over `text` in `file`.
@@ -427,7 +440,8 @@ fn observe(
 }
 
 /// The requalifier's claims over the unwaived block plan (WP-249), with the anchors
-/// written `<line>:<text>` in `decline` declined.
+/// written `<line>:<text>` in `decline` declined, and the counters the claim pass
+/// adds.
 fn claims_of(
     unit: &Unit<'_>,
     own: &Ownership,
@@ -436,7 +450,7 @@ fn claims_of(
     fref: &FileRefs<'_>,
     sp: &dyn Fn(FileId) -> Vec<u8>,
     decline: &[String],
-) -> Result<Vec<ClaimView>, String> {
+) -> Result<Claims, String> {
     let mut b = try_plan(unit, own, basis, r, fref, sp, false)?;
     let input = slip_digest::Input {
         ast: unit.ast(),
@@ -463,9 +477,10 @@ fn claims_of(
         Judge::Deferred,
         &declined,
     )?;
-    let (edits, pins, _) = b.finish(content_digest(b"rq"));
+    let (edits, pins, counters) = b.finish(content_digest(b"rq"));
     let pins = pins.unwrap_or_default();
-    Ok(edits
+    let counters = counters.into_iter().map(|c| (c.name, c.value)).collect();
+    let views = edits
         .claims
         .iter()
         .map(|c| {
@@ -515,7 +530,8 @@ fn claims_of(
                 notes: c.notes.iter().map(|n| String::from_utf8_lossy(n).into_owned()).collect(),
             }
         })
-        .collect())
+        .collect();
+    Ok(Claims { views, counters })
 }
 
 type FileRefs<'a> = dyn Fn(FileId) -> Option<slip_model::FileRef> + 'a;
@@ -6746,4 +6762,52 @@ fn rq_t1_claim_token_not_its_spelling_is_class_x() {
             "{name}: {c:?}"
         );
     }
+}
+
+/// WP-378's owned template and the macro that instantiates its static data
+/// member (LLVM's `LLVM_INSTANTIATE_REGISTRY` shape): the macro opens the
+/// namespace itself, so the names of its explicit instantiation are held by that
+/// namespace (Kiln: an explicit instantiation of a function or variable declares
+/// nothing, `spec/ast.md` §18.3).
+const WP378_OWN: &str = "#pragma once\nnamespace legacy {\n\
+    template<class T> struct R { static T* h; typedef T type; typedef T node; };\n\
+    struct G {};\nusing GR = R<G>;\n}\n\
+    #define INST(C) namespace legacy { \\\n\
+    template<class T> T* R<T>::h = nullptr; \\\n\
+    template C::node* R<C::type>::h; }\n";
+
+/// WP-378 (`spec/landed/migrate/WP-378.md`): the macro-body refusal at `INST(GR)`
+/// pins the moving units its names find, `legacy::GR` and `legacy::R`, never their
+/// holder, the namespace `legacy`; nor do its body sites (`m4.rq.x.body_pins`). Before, it also pinned `legacy`, which no members
+/// fact records as a unit: the next fold stopped the run (`unit_unknown`).
+#[test]
+fn wp378_explicit_instantiation_pins_found_units_never_the_namespace() {
+    let a = "#include \"own.h\"\nusing namespace legacy;\nINST(GR)\n\
+        int user() { return R<G>::h ? 1 : 0; }\n";
+    let s = one("wp378-inst", &[("own.h", WP378_OWN), ("a.cpp", a)], None, "");
+    assert_refused_pins(&s, "a.cpp", "INST", Reason::MacroBody, &["legacy::GR", "legacy::R"]);
+    // The macro-body sites (§11.8) are `R` in each line of the body; each holds
+    // `legacy::R` alone, never the namespace that holds the instantiation's names.
+    let pins: Vec<usize> = s.body_sites.iter().map(|b| b.pins.len()).collect();
+    assert_eq!(pins, [1, 1], "{:?}", s.body_sites);
+    let counters = s.claim_counters();
+    assert_eq!(counters.get("m4.rq.pin_none.no_unit_holder"), None, "{counters:?}");
+}
+
+/// WP-378: when the units the names find all stay (`legacy::GR`, by policy) and
+/// only their holder, the moving namespace, would be left, the site is refused
+/// for its reason (`macro_body`) with no pin, its cause counted
+/// (`m4.rq.pin_none.no_unit_holder`), never a namespace key. The unit that holds
+/// the directive's text is the instantiation's (`legacy::R`); Kiln records no
+/// holder for these names but the namespace, so it is not pinned.
+#[test]
+fn wp378_namespace_holder_alone_is_pin_none_with_its_cause() {
+    let own = "#pragma once\nnamespace legacy {\ntemplate<class T> struct R { static int h; };\n\
+        template<class T> int R<T>::h = 0;\nstruct G {};\nusing GR = G;\n}\n#define GRT GR\n";
+    let a = "#include \"own.h\"\nnamespace legacy { template int R<GRT>::h; }\n\
+        int user() { return legacy::R<legacy::G>::h; }\n";
+    let s = one("wp378-holder", &[("own.h", own), ("a.cpp", a)], None, "stay legacy::GR\n");
+    assert_refused_pins(&s, "a.cpp", "GRT", Reason::MacroBody, &[]);
+    let counters = s.claim_counters();
+    assert_eq!(counters.get("m4.rq.pin_none.no_unit_holder"), Some(&1), "{counters:?}");
 }
