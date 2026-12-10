@@ -114,8 +114,8 @@ fn wp378_frozen_cause(summary: &Value) -> &str {
 /// KNOWN LIMIT (Slip, not WP-383's): with `legacy::R` kept, the next round's
 /// requalifier finds the block plan (π) moving `legacy::R` while the basis (σ)
 /// keeps it, a broken basis (RQ-1), and freezes the observer: fail closed, no
-/// file changed. `stay legacy::R` by policy freezes it the same way at the
-/// Kiln pin before WP-5011.
+/// file changed. `stay legacy::R` by policy freezes it the same way with a
+/// Kiln before WP-5011.
 #[test]
 fn known_limit_wp383_directive_holder_pins_its_unit_then_the_observer_freezes() {
     let own = "#pragma once\nnamespace legacy {\ntemplate<class T> struct R { static int h; };\n\
