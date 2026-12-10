@@ -894,6 +894,13 @@ fn execute_run(
             summary.units.len()
         ),
     );
+    if fold_failed {
+        // WP-378: the fold error's cause, from the last round's record, else from
+        // `slip`'s own diagnostic; corpus paths made relative.
+        let detail = fold_error_detail(&summary.rounds_raw).unwrap_or_else(|| stderr.trim());
+        let detail = strip_prefixes(detail, &corpus_prefixes(layout));
+        say(out, &format!("step migrate: fold error: {detail}"));
+    }
 
     // Load the plan from `migrate-store` so clang runs exact compile commands.
     let plan_id = Digest::from_hex(&summary.plan_id)
@@ -1670,6 +1677,15 @@ fn verify_status(report: &Value) -> Option<i32> {
         "verified" => Some(0),
         "not_verified" => Some(1),
         "incomplete" => Some(4),
+        _ => None,
+    }
+}
+
+/// The last round's `fold_error_detail` (WP-378): the fold error's own text,
+/// which names its cause, where the round's `fold_error` is only its kind.
+pub fn fold_error_detail(rounds: &Value) -> Option<&str> {
+    match get_field(members(rounds)?.last()?, "fold_error_detail")? {
+        Value::Str(detail) if !detail.is_empty() => Some(detail),
         _ => None,
     }
 }

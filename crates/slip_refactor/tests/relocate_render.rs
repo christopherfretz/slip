@@ -16772,24 +16772,80 @@ fn rq_t1_tier0_local_beside_tier1_edit_refuses() {
     assert_eq!(t1_count(&done, "m4.rq.t1.tier_clash"), 1);
 }
 
-/// The same rule at tier 0 (WP-375): `body.inc` included twice as code in one
-/// observer, inside `namespace other` (the alias `other::legacy` makes
-/// `legacy::v` name `legacy::inner::v`) and at file scope. Its two readings need
-/// two texts: the site refuses `uses_disagree` (no map error) and `body.inc` is
-/// unchanged.
+/// `body.inc` (`legacy::v`) included twice as code in one observer, inside
+/// `namespace other` (the alias `other::legacy` makes `legacy::v` name
+/// `legacy::inner::v`) and at file scope.
+const T0_TWICE_TWO_ENTITIES: &str = "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\nnamespace other {\n#include \"body.inc\"\n}\n#include \"body.inc\"\nint main() { return other::g() * 10 + g() == 21 ? 0 : 1; }\n";
+
+/// The same rule at tier 0 (WP-375): [`T0_TWICE_TWO_ENTITIES`]'s two readings
+/// need two texts: the site refuses `uses_disagree` (no map error) and
+/// `body.inc` is unchanged.
 #[test]
 fn rq_t0_included_twice_two_entities_refuses() {
-    let files = [
-        ("body.inc", "inline int g() { return legacy::v; }\n"),
-        (
-            "m.cpp",
-            "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\nnamespace other {\n#include \"body.inc\"\n}\n#include \"body.inc\"\nint main() { return other::g() * 10 + g() == 21 ? 0 : 1; }\n",
-        ),
-    ];
+    let files =
+        [("body.inc", "inline int g() { return legacy::v; }\n"), ("m.cpp", T0_TWICE_TWO_ENTITIES)];
     let done = converge("rq_t0_twice_two", &files, &one("m.cpp"), "");
     assert_t1_refused("rq_t0_twice_two", &done, "uses_disagree");
     assert_eq!(engine_text(&done, "body.inc"), "inline int g() { return legacy::v; }\n");
     assert_eq!(t1_count(&done, "m4.rq.t0_clash"), 1);
+}
+
+/// §11.8 rule 3 across tiers (WP-375 review, F1; the two-tier twin of
+/// `rq_t1_arg_twice_unifies_at_rung_3`): `names.def`'s `NAME(legacy::x::f())` is
+/// read at tier 1 inside `other` (through the alias `other::legacy = ::legacy`,
+/// which stays with `legacy::k`) and at tier 0 at file scope. The readings differ
+/// at their own rungs (`acme::x::f()` against `legacy::x::f()` through the alias)
+/// and agree rooted: one rung-3 `replace` `NAME(::acme::x::f())` at tiers 0 and 1.
+/// Judged: clang 19 accepts the image, it exits as the pre image, and `slip verify`
+/// reports only the alias (the verdict of `assert_alias_target_changed`, which holds
+/// at tier 0 alone: `rq_t1_rung3_tier0_twin`).
+#[test]
+fn rq_t1_tier0_and_tier1_agree_rooted_unify_at_rung_3() {
+    let src = "namespace legacy { namespace x { inline int f() { return 1; } } inline int k() { return 0; } }\nnamespace other { namespace legacy = ::legacy; }\nnamespace other {\n#define NAME(e) inline int g2() { return e; }\n#include \"names.def\"\n#undef NAME\n}\ninline int NAME(int x) { return x; }\ninline int g1() { return 0 +\n#include \"names.def\"\n; }\nint main() { return g1() + other::g2() + legacy::k() - 2; }\n";
+    let files = [("names.def", "NAME(legacy::x::f())\n"), ("m.cpp", src)];
+    let done = converge("rq_t1_t0_t1_rung3", &files, &one("m.cpp"), "stay legacy::k\n");
+    assert_alias_target_changed("rq_t1_t0_t1_rung3", &done);
+    assert_eq!(engine_text(&done, "names.def"), "NAME(::acme::x::f())\n");
+    let counts = ["m4.rq.t1.rung3", "m4.rq.t1.tier_unified"].map(|k| t1_count(&done, k));
+    assert_eq!(counts, [1, 1]);
+}
+
+/// [`T0_TWICE_TWO_ENTITIES`] with `legacy::inner::v` staying (WP-375 review,
+/// F3): the reading inside `other` keeps, the file-scope reading would write
+/// `acme::v`. Both readings are tier 0, where the claim map still ranks `replace`
+/// over `keep` (only a tier-1 site refuses them,
+/// `rq_t1_tier0_replace_beside_tier1_keep_refuses`):
+/// the image writes `acme::v`, which the kept reading binds to `::acme::v` (1,
+/// not 2). It is never wrong: clang 19 rejects it (link) and `slip verify`
+/// rejects it, with every refusal pinned.
+#[test]
+fn rq_t0_included_twice_replace_beside_keep_not_wrong() {
+    let files =
+        [("body.inc", "inline int g() { return legacy::v; }\n"), ("m.cpp", T0_TWICE_TWO_ENTITIES)];
+    let done = converge("rq_t0_twice_keep", &files, &one("m.cpp"), "stay legacy::inner::v\n");
+    let e = engine(&done);
+    assert_eq!(e.pin_none, 0, "rq_t0_twice_keep: pin_none");
+    assert!(e.accepted && e.edited && !e.clang_ok, "rq_t0_twice_keep: {:?}", e.refusals);
+    if verify_target() {
+        assert_eq!(e.verified, Some(false), "rq_t0_twice_keep: verify");
+    }
+}
+
+/// The case above (known limit, WP-375 review F3): wanted is the tier-1 rule at
+/// tier 0, `refuse(uses_disagree)` pinned by the union over both readings, with
+/// `body.inc` unchanged (`rq_t0_included_twice_two_entities_refuses`). Today
+/// tier 0 ranks `replace` over `keep` and writes `acme::v`; the image is
+/// rejected, never accepted silently (the test above). Asserts today's behaviour.
+#[test]
+fn known_limit_rq_t0_included_twice_replace_beside_keep_refuses() {
+    let files =
+        [("body.inc", "inline int g() { return legacy::v; }\n"), ("m.cpp", T0_TWICE_TWO_ENTITIES)];
+    let done = converge("rq_t0_twice_keep_r", &files, &one("m.cpp"), "stay legacy::inner::v\n");
+    let e = engine(&done);
+    assert!(e.refusals.is_empty(), "rq_t0_twice_keep_r: {:?}", e.refusals);
+    assert_eq!(t1_count(&done, "m4.rq.t0_clash"), 0);
+    assert_eq!(engine_text(&done, "body.inc"), "inline int g() { return acme::v; }\n");
+    assert!(!e.clang_ok, "rq_t0_twice_keep_r: never accepted silently");
 }
 
 /// `mb2`'s `MK(T) legacy::T`: a name whose qualifier is written in the body and
