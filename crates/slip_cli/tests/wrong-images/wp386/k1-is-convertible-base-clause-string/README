@@ -1,0 +1,8 @@
+NAMED FLIP, Kiln WP-5018 (K1 of docs/wp/WP-386.md), the std::string variant of
+k1-is-convertible-base-clause: Str is std::string and Meta a class with an int member, as in LLVM's
+FileOutputBuffer.cpp (is_convertible<std::string, llvm::TimeTraceMetadata>). The same one-sided
+base-clause key keeps the observer out of the verified-by-outcome tier (R4), with eleven more
+charged library keys from <string>. Before Kiln WP-5018 (Kiln 500ee506e) the image was verified;
+at Kiln WP-5033 (40cfa0976) the std::string operand still charges. The expect pins today's
+refusal; the test fails visibly once Kiln accounts the charge.
+clang++-19 -std=c++17: both images compile.
