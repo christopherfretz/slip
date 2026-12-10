@@ -669,6 +669,13 @@ fn check_invariant_counters(side: Side, errors: u32, output: &Output) -> Result<
     // WP-156 fix round 3 (L6): every written name of the ledger is
     // decided by the unit that holds it, in every fixture of every runner.
     zero(output, side, "digest.operands.names.unclaimed")?;
+    // WP-383 (`spec/landed/digest/WP-383.md`): no written name of a holder
+    // whose text no stream reads (an explicit instantiation's, a friend
+    // specialisation's) is left to the net, in every fixture of every runner.
+    let unread = output.counters.iter().find(|c| c.name == "digest.operands.names.unread");
+    if let Some(c) = unread.filter(|c| c.value != 0) {
+        return Err(format!("side {side:?}: digest.operands.names.unread is {}, not 0", c.value));
+    }
     // WP-136 (`spec/digest.md` §10, §12): an observer with no error
     // diagnostic must have no invalid declaration without Kiln's
     // `subst_failed` mark.

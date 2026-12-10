@@ -7054,25 +7054,25 @@ fn wp378_explicit_instantiation_pins_found_units_never_the_namespace() {
     assert_eq!(counters.get("m4.rq.pin_none.no_unit_holder"), None, "{counters:?}");
 }
 
-/// WP-378: when the units the names find all stay (`legacy::GR`, by policy) and
-/// only their holder, the moving namespace, would be left, the site is refused
-/// for its reason (`macro_body`) with no pin, its cause counted
-/// (`m4.rq.pin_none.no_unit_holder`), never a namespace key. The unit that holds
-/// the directive's text is the instantiation's (`legacy::R`); Kiln records no
-/// holder for these names but the namespace, so it is not pinned. `GRT` is a
-/// read-only header's macro, so its body name is class X (an owned macro's
-/// body is tier-2 text since WP-373: below, it is written rooted).
+/// WP-378, flipped by Kiln WP-5011 (WP-383): the units the names find stay
+/// (`legacy::GR`, by policy), and the holder of the directive's names is no
+/// longer the namespace but the directive's written declaration, whose unit is
+/// the instantiation's (`legacy::R`, moving). The site is refused for its
+/// reason (`macro_body`) and pins that unit: it is no `pin none`, and no
+/// namespace is set aside (`m4.rq.pin_none.no_unit_holder` absent).
+/// `GRT` is a read-only header's macro, so its body name is class X (an owned
+/// macro's body is tier-2 text since WP-373: below, it is written rooted).
 #[test]
-fn wp378_namespace_holder_alone_is_pin_none_with_its_cause() {
+fn wp378_directive_holder_pins_its_unit_never_pin_none() {
     let own = "#pragma once\nnamespace legacy {\ntemplate<class T> struct R { static int h; };\n\
         template<class T> int R<T>::h = 0;\nstruct G {};\nusing GR = G;\n}\n";
     let a = "#include \"own.h\"\n#include \"dep/grt.h\"\nnamespace legacy { template int R<GRT>::h; }\n\
         int user() { return legacy::R<legacy::G>::h; }\n";
     let files = [("own.h", own), ("dep/grt.h", "#pragma once\n#define GRT GR\n"), ("a.cpp", a)];
     let s = one("wp378-holder", &files, Some("dep"), "stay legacy::GR\n");
-    assert_refused_pins(&s, "a.cpp", "GRT", Reason::MacroBody, &[]);
+    assert_refused_pins(&s, "a.cpp", "GRT", Reason::MacroBody, &["legacy::R"]);
     let counters = s.claim_counters();
-    assert_eq!(counters.get("m4.rq.pin_none.no_unit_holder"), Some(&1), "{counters:?}");
+    assert_eq!(counters.get("m4.rq.pin_none.no_unit_holder"), None, "{counters:?}");
 
     // The same macro owned (WP-373): `GR` is a tier-2 site, written rooted
     // (`::legacy::GR`, the stayer's rooted spelling), so nothing is refused.
