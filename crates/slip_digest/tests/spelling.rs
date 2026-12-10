@@ -844,7 +844,9 @@ fn attack_a_macro_spelled_as_the_name() {
     assert_eq!(got, [Holds]);
 }
 
-// A name inside a macro body (tier 2): no range, not seen, whatever it
+// A name inside a macro body (tier 2): its range is in the `#define`
+// (Kiln's `written_range`, `Place::Body`; WP-369), never the invocation's,
+// so an obligation at the invocation's bytes is not seen, whatever the name
 // denotes.
 #[test]
 fn attack_a_name_in_a_macro_body() {
