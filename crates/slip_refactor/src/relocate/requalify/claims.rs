@@ -2564,4 +2564,53 @@ mod tests {
             assert_every_pin_field(&pins, a, b);
         });
     }
+
+    /// A tier-2 site whose fates give more than one cause (WP-373 merged with
+    /// WP-374): the site refuses with the first cause's reason, and every
+    /// cause is noted and counted at `t2`, by the site (`By::Site`) and beside
+    /// a landing's own refusal (`By::Own`).
+    #[test]
+    fn rq_t2_site_notes_every_cause() {
+        let a = Symbol::from_index(1);
+        with_anchor(|anchor, file| {
+            let landing = |want: Stance| Landing {
+                anchor,
+                at: At { file, lo: 0, hi: 1, tier: tiers::T2, macro_site: None },
+                want: Want::Claim(want),
+                rooted: Some(Vec::new()),
+                pins: Pins::default(),
+                guard: None,
+            };
+            let edit = || Stance::Replace {
+                pieces: Vec::new(),
+                rung: 3,
+                unkeyed: false,
+                pins: Pins::default(),
+            };
+            let site = SiteFates {
+                guard: Some(Guard { reason: Reason::Pasted, cause: "pasted" }),
+                also: vec!["use_unrecorded"],
+                notes: BTreeSet::new(),
+            };
+            let cases = [
+                ([landing(edit()), landing(edit())], Reason::Pasted),
+                (
+                    [landing(refuse_every_field(1, a, "a", 3)), landing(edit())],
+                    Reason::UsesDisagree,
+                ),
+            ];
+            for (landings, want) in cases {
+                let mut counters = BTreeMap::new();
+                let c = combine_landings(&landings, Some(&site), true, &mut counters)
+                    .expect("combines")
+                    .expect("a claim");
+                let Stance::Refuse { reason, .. } = c.stance else { panic!("a refusal") };
+                assert_eq!(reason, want);
+                for cause in ["pasted", "use_unrecorded"] {
+                    assert!(c.notes.contains(format!("cause {cause}").as_bytes()), "{cause}");
+                    assert_eq!(counters.get(&format!("m4.rq.t2.{cause}")), Some(&1), "{cause}");
+                }
+            }
+        });
+    }
 }
