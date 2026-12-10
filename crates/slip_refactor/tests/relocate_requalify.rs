@@ -7256,7 +7256,7 @@ const WP389_SHAPES: [(&str, &str, &str); 5] = [
 /// the stayer segment its template is written in: π `S`, σ `S`, no break of H.
 /// It took `M` before (text in no segment), a broken basis (RQ-1) that froze
 /// the observer (lib/IR's `PassManager.cpp` and `PassTimingInfo.cpp`,
-/// SupportTests' `Chrono.cpp`).
+/// `SupportTests`' `Chrono.cpp`).
 #[test]
 fn wp389_instantiated_definition_takes_its_patterns_segment() {
     let mut broken = Vec::new();
