@@ -1,0 +1,221 @@
+//! WP-383 review round 1: explicit-instantiation shapes beyond the
+//! package's own variants, kept as permanent tests. They catch mutants
+//! that narrow the holder predicate (`ledger::explicit_instantiation_holder`)
+//! or turn off its adopted-parameter branch, each of which lets a bad image
+//! verify. Each relocates `legacy` to `::acme` while the
+//! dependency keeps a `legacy::X` of the same size as the owned `::X`. The
+//! bad image leaves `X` as written (in `acme` it names the owned one), so it
+//! must never verify; the good image (`legacy::X`) should verify.
+
+use super::wp327_namespace_operands::verify_files;
+use super::{Value, groups, str_at};
+
+const DEP: &str = "namespace legacy {
+    struct X { int a; };
+    template <class T> struct W { T t; };
+}
+";
+
+const OWNED: &str = "struct X { int b; };
+template <class T> struct W { T t; };
+";
+
+fn sides(head: &str, body: &str, tail: &str) -> [String; 3] {
+    let text = |ns: &str, x: &str, w: &str| {
+        let body = body.replace("$X", x).replace("$W", w);
+        format!(
+            "#include \"dep.h\"\n{OWNED}{head}namespace {ns} {{\n{body}}}\n{tail}int main() {{}}\n"
+        )
+    };
+    [text("legacy", "X", "W"), text("acme", "X", "W"), text("acme", "legacy::X", "legacy::W")]
+}
+
+/// The bad image must not verify (a wrong image verifying is the fail-open);
+/// the good image must verify.
+fn probe(name: &str, head: &str, body: &str, tail: &str, extra: &[(&str, &str)]) {
+    let [pre, post_bad, post_good] = sides(head, body, tail);
+    let run = |tag: &str, post: &str| -> (super::Out, Value) {
+        let post_x = if tag == "good" { "legacy::X" } else { "X" };
+        let mut files = vec![("main.cpp".to_owned(), pre.clone(), post.to_owned())];
+        for (file, text) in extra {
+            let fill = |ns: &str, x: &str| text.replace("$NS", ns).replace("$X", x);
+            files.push(((*file).to_owned(), fill("legacy", "X"), fill("acme", post_x)));
+        }
+        let refs: Vec<(&str, &str, &str)> =
+            files.iter().map(|(f, a, b)| (f.as_str(), a.as_str(), b.as_str())).collect();
+        verify_files(&format!("wp383-rv-{name}-{tag}"), DEP, &refs)
+    };
+    let (out, report) = run("bad", &post_bad);
+    let bad_verdict = str_at(&report, "verdict").to_owned();
+    eprintln!("PROBE {name} bad: verdict {bad_verdict} groups {:?}", groups(&report));
+    let (out_g, report_g) = run("good", &post_good);
+    let good_verdict = str_at(&report_g, "verdict").to_owned();
+    eprintln!("PROBE {name} good: verdict {good_verdict} groups {:?}", groups(&report_g));
+    assert_ne!(bad_verdict, "verified", "{name}: WRONG IMAGE VERIFIED: {out:?}");
+    assert_eq!(good_verdict, "verified", "{name}: good image not verified: {out_g:?}");
+}
+
+#[test]
+fn wp383_rv_parameter_type_sizeof() {
+    probe(
+        "param",
+        "",
+        "template <int N> int pa(int (&)[N]) { return N; }\ntemplate int pa(int (&)[sizeof($X)]);\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv_member_parameter_type_sizeof() {
+    probe(
+        "member-param",
+        "",
+        "template <int N> struct Q { int f(int (*)[N]) { return N; } };\n\
+         template int Q<4>::f(int (*)[sizeof($X)]);\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv_trailing_return_only() {
+    probe(
+        "trailing",
+        "",
+        "template <int N> auto rt() -> int (*)[N] { return nullptr; }\n\
+         template auto rt<4>() -> int (*)[sizeof($X)];\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv_macro_expanded_directive() {
+    probe(
+        "macro",
+        "#define INST(T) template int at<sizeof(T)>();\n",
+        "template <int N> int at() { return N; }\nINST($X)\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv_linkage_spec() {
+    probe(
+        "linkage",
+        "",
+        "extern \"C++\" {\ntemplate <int N> int at() { return N; }\ntemplate int at<sizeof($X)>();\n}\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv_extern_then_definition_class() {
+    probe(
+        "extern-class",
+        "",
+        "template <int N> struct C { int f() { return N; } };\n\
+         extern template struct C<sizeof($X)>;\ntemplate struct C<sizeof($X)>;\n",
+        "",
+        &[],
+    );
+}
+
+/// Two directives of one specialisation, only one spelled with `X`.
+#[test]
+fn wp383_rv_two_directives_one_written() {
+    probe(
+        "two-directives",
+        "",
+        "template <int N> struct C { int f() { return N; } };\n\
+         extern template struct C<sizeof($X)>;\ntemplate struct C<4>;\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv_class_after_explicit_specialisation() {
+    probe(
+        "after-spec",
+        "",
+        "template <int N> struct C { int f() { return N; } };\n\
+         template <> struct C<4> { int f() { return 9; } };\ntemplate struct C<sizeof($X)>;\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv_member_class_of_a_specialisation() {
+    probe(
+        "member-class",
+        "",
+        "template <int N> struct O { struct In { int h() { return N; } }; };\n\
+         template struct O<sizeof($X)>::In;\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv_constructor() {
+    probe(
+        "ctor",
+        "",
+        "template <int N> struct K { K() {} int n = N; };\ntemplate K<sizeof($X)>::K();\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv_nested_namespace_target() {
+    probe(
+        "nested-ns",
+        "",
+        "namespace inner { template <int N> int at() { return N; } }\n\
+         template int inner::at<sizeof($X)>();\n",
+        "",
+        &[],
+    );
+}
+
+#[test]
+fn wp383_rv_static_member_of_extern_class() {
+    probe(
+        "static-member",
+        "",
+        "template <int N> struct S { static int s; };\ntemplate <int N> int S<N>::s = N;\n\
+         template int S<sizeof($X)>::s;\n",
+        "",
+        &[],
+    );
+}
+
+/// A non-extern directive in an owned header included once.
+#[test]
+fn wp383_rv_directive_in_a_header() {
+    probe(
+        "header",
+        "",
+        "template <int N> int at() { return N; }\n",
+        "#include \"inst.h\"\n",
+        &[("inst.h", "namespace $NS { template int at<sizeof($X)>(); }\n")],
+    );
+}
+
+/// A variable template's directive with the value in its type.
+#[test]
+fn wp383_rv_variable_template_array_type() {
+    probe(
+        "var-type",
+        "",
+        "template <int N> int va[N] = {};\ntemplate int va<sizeof($X)>[sizeof($X)];\n",
+        "",
+        &[],
+    );
+}

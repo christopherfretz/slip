@@ -18,8 +18,10 @@ use crate::{Cause, Detail, Input, Options, Output};
 /// return type, a deduced one), `extern template` then `template`, a
 /// class, a variable, a member function, a static data member, a member
 /// class, a member template, one in an inline namespace, one after an
-/// explicit specialisation (no effect, which Clang warns of), and a parameter whose type
-/// holds a function prototype.
+/// explicit specialisation (a function's and a class's: no effect, which
+/// Clang warns of), a parameter whose type holds a function prototype, and
+/// a parameter whose type alone names `X` (a function's and a member
+/// function's: review round 1).
 const SHAPES: &str = r"
 namespace dep { struct X { int a; }; template <class T> struct W {}; }
 struct X { int b; };
@@ -66,6 +68,13 @@ template <> int sp<X>() { return 1; }
 template int sp<X>();
 template <class F> void cb(F) {}
 template void cb<void (*)(X)>(void (*)(X));
+template <int N> struct CS { int f() { return N; } };
+template <> struct CS<4> { int f() { return 9; } };
+template struct CS<sizeof(X)>;
+template <int N> int pa(int (&)[N]) { return N; }
+template int pa(int (&)[sizeof(X)]);
+template <int N> struct QP { int f(int (*)[N]) { return N; } };
+template int QP<4>::f(int (*)[sizeof(X)]);
 }
 ";
 
@@ -77,6 +86,13 @@ struct Walked {
     rows: u64,
     /// Those of `rows` no site-9 entry wrote (by any trigger, or unmet).
     unwritten: Vec<String>,
+    /// The rows of Kiln's table that take part and are written on a line
+    /// of [`SHAPES`] that is an explicit-instantiation directive, found
+    /// from the text alone ([`directive_lines`]): independent of the
+    /// ledger's predicate, so a holder it misses is still here.
+    in_directives: u64,
+    /// Those of `in_directives` no site-9 entry wrote under any holder.
+    directive_unwritten: Vec<String>,
     /// Site-9 entries written under T6.
     t6: u64,
     /// `names.unread`.
@@ -152,6 +168,30 @@ fn read(w: &Walk<'_>, o: &Output) -> Walked {
             }
         }
     }
+    let lines = directive_lines(SHAPES);
+    let mut in_directives = 0;
+    let mut directive_unwritten = Vec::new();
+    for (id, r) in refs.iter() {
+        if ledger::takes_part(ast, r).is_none() {
+            continue;
+        }
+        let lo = r.range.lo;
+        let floc = if lo.is_macro() { w.sm.expansion_loc(lo) } else { lo };
+        let Some((_, off)) = w.sm.offset_of(floc) else { continue };
+        if !lines.iter().any(|l| l.contains(&off)) {
+            continue;
+        }
+        in_directives += 1;
+        if !written.iter().any(|&(e, _)| e == id) {
+            let e = r.entity.map(|e| crate::display_name(ast, e));
+            let at = &SHAPES[off as usize..];
+            directive_unwritten.push(format!(
+                "{:?} {e:?} at {:?}",
+                r.role,
+                at.lines().next().unwrap_or("")
+            ));
+        }
+    }
     let counter = |n: &str| o.counters.iter().find(|c| c.name == n).map_or(0, |c| c.value);
     let mut operands = BTreeMap::new();
     for (k, n) in &o.names {
@@ -163,10 +203,30 @@ fn read(w: &Walk<'_>, o: &Output) -> Walked {
     Walked {
         rows,
         unwritten,
+        in_directives,
+        directive_unwritten,
         t6: counter("digest.operands.names.trigger.t6"),
         unread: counter("digest.operands.names.unread"),
         operands,
     }
+}
+
+/// The byte ranges of the lines of `text` that are explicit-instantiation
+/// directives (`template` not followed by `<`, or `extern template`),
+/// read from the text: the test's own account, not Kiln's or the ledger's.
+fn directive_lines(text: &str) -> Vec<std::ops::Range<u32>> {
+    let mut out = Vec::new();
+    let mut at = 0u32;
+    for line in text.split_inclusive('\n') {
+        let t = line.trim_start();
+        if t.starts_with("extern template ")
+            || (t.starts_with("template ") && !t.starts_with("template <"))
+        {
+            out.push(at..at + line.len() as u32);
+        }
+        at += line.len() as u32;
+    }
+    out
 }
 
 /// The specialisations [`SHAPES`] instantiates explicitly, as their
@@ -189,6 +249,9 @@ const SPECIALISATIONS: &[&str] = &[
     "legacy::in::ii<X>()",
     "legacy::sp<X>()",
     "legacy::cb<void (*)(X)>(void (*)(X))",
+    "legacy::CS<4>",
+    "legacy::pa<4>(int (&)[4])",
+    "legacy::QP<4>::f(int (*)[4])",
 ];
 
 /// T6: every row of an explicit instantiation's holder in Kiln's table
@@ -232,4 +295,37 @@ fn wp383_a_row_no_trigger_writes_is_refused_not_dropped() {
             other => panic!("{s}: {other:?}; the operand units: {:?}", got.operands),
         }
     }
+}
+
+/// The no-drop check, independent of the predicate T6 and the net share
+/// (review round 1, F2): every taking-part row written on a directive's
+/// line, found from the text, is written at site 9. A holder
+/// [`ledger::unread_holder`] missed leaves its rows here unwritten, so
+/// this fails where the two tests above, which select their rows by that
+/// predicate, pass.
+#[test]
+fn wp383_every_row_on_a_directive_line_is_written() {
+    let got = walked(false);
+    assert!(got.in_directives >= got.rows, "{} of {}", got.in_directives, got.rows);
+    assert!(
+        got.directive_unwritten.is_empty(),
+        "rows on a directive's line no site-9 entry wrote: {:?}",
+        got.directive_unwritten
+    );
+}
+
+/// The net, judged by the same independent row set: with T6 off, every
+/// row on a directive's line no other trigger writes is counted
+/// (`names.unread`), one for one, so a holder the predicate misses is
+/// caught as a shortfall, never claimed as read.
+#[test]
+fn wp383_the_net_counts_every_unwritten_row_on_a_directive_line() {
+    let got = walked(true);
+    assert!(!got.directive_unwritten.is_empty());
+    assert_eq!(
+        got.unread,
+        got.directive_unwritten.len() as u64,
+        "every row on a directive's line no trigger writes counted: {:?}",
+        got.directive_unwritten
+    );
 }
