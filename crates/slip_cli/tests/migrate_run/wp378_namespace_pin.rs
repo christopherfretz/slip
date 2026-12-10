@@ -157,9 +157,11 @@ fn wp378_none_causes(summary: &Value, n: usize) -> (Option<u64>, Option<u64>) {
 /// The read-only header that defines `GRT` (`dep/grt.h`).
 const WP378_GRT: &str = "#pragma once\n#define GRT GR\n";
 
-/// The macro-body site at `INST(GR)` pins the two moving units its names find
-/// (`legacy::GR`, `legacy::R`), not their holder `legacy`; round 2 folds and
-/// the run completes.
+/// The macro-body site at `INST(GR)` pins the moving unit its names find
+/// (`legacy::R`), not their holder `legacy`; round 2 folds and the run
+/// completes. Since WP-387 (H1 (a): the tail never decides) `C::node` is the
+/// argument `GR` at tier 1 with its tail in the body, no longer class X, so
+/// `legacy::GR` is no pin.
 #[test]
 fn wp378_instantiation_in_a_macro_pins_units_and_the_run_completes() {
     let own = "#pragma once\nnamespace legacy {\n\
@@ -175,8 +177,8 @@ fn wp378_instantiation_in_a_macro_pins_units_and_the_run_completes() {
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     let pins = &pins[0];
     let pin_lines = pins.lines().filter(|l| l.starts_with("pin\t")).count();
-    assert_eq!(pin_lines, 2, "{pins}");
-    assert!(pins.contains("\tlegacy::GR\tpins=2\t"), "{pins}");
+    assert_eq!(pin_lines, 1, "{pins}");
+    assert!(pins.contains("\tlegacy::R\tpins=1\t"), "{pins}");
 }
 
 /// The `site` lines of round `n`'s pin explanation that name `unit`, in `file`
@@ -260,7 +262,7 @@ fn wp389_directive_holder_pins_its_unit_then_round_2_maps() {
 /// explicitly instantiates a class template's static members, one of them a
 /// member function whose parameter type is written `RC::node` (`RC` the macro's
 /// argument).
-const WP378_REGISTRY: &str = "#pragma once\nnamespace legacy {\n\
+pub(super) const WP378_REGISTRY: &str = "#pragma once\nnamespace legacy {\n\
     template<class T> class Registry { public: typedef T type; class node { public: node* Next; };\n\
     static node* Head; static void add_node(node* N); };\n\
     struct GCS {};\ntypedef Registry<GCS> GCRegistry;\n}\n\
@@ -271,7 +273,7 @@ const WP378_REGISTRY: &str = "#pragma once\nnamespace legacy {\n\
     template void Registry<RC::type>::add_node(RC::node*); \\\n  }\n";
 
 /// The user of [`WP378_REGISTRY`]'s macro.
-const WP378_REGISTRY_USER: &str = "#include \"own.h\"\nusing namespace legacy;\n\
+pub(super) const WP378_REGISTRY_USER: &str = "#include \"own.h\"\nusing namespace legacy;\n\
     INSTREG(GCRegistry)\nint user() { return Registry<GCS>::Head ? 1 : 0; }\n";
 
 /// The run completes refusal-free with no `pin none` in any round, and round
@@ -291,9 +293,11 @@ fn wp378_registry_completes(summary: &Value, pins: &[String], unit: &str, site: 
     // WP-373: `INSTREG` is an owned macro, so the qualifiers `Registry` of its
     // two out-of-class definitions are tier-2 sites in `own.h`, declarative
     // (`macro_body`), each pinned by `legacy::Registry` alone; they add no
-    // `pin none`.
+    // `pin none`. Since WP-387 (H1 (a)) so are the two `Registry<RC::type>`
+    // of the explicit instantiations: their template argument from `RC` no
+    // longer makes them class X.
     let body = wp378_sites_in(pins, 1, "legacy::Registry", "own.h");
-    assert_eq!(body.len(), 2, "{}", pins[0]);
+    assert_eq!(body.len(), 4, "{}", pins[0]);
     for l in body {
         assert!(l.starts_with("site\tsite_refused\tmacro_body\t"), "{l}");
         assert!(l.ends_with("\tpins=1\tobs=1\tmacro=true\tnone="), "{l}");
@@ -322,17 +326,20 @@ fn wp378_registry_instantiation_parameter_pins_the_directive_unit() {
 }
 
 /// The registry shape with nothing kept by policy: round 1 pins
-/// `legacy::GCRegistry` and `legacy::Registry` (the directive's unit, Kiln
-/// WP-5011), and the next round completes. Before WP-5011 (WP-378) it stopped
-/// `pin none` (`units_stay`) in round 2; no round ever counts `no_unit_holder`.
+/// `legacy::Registry` (the directive's unit, Kiln WP-5011), and the next
+/// round completes. Before WP-5011 (WP-378) it stopped `pin none`
+/// (`units_stay`) in round 2; no round ever counts `no_unit_holder`. Before
+/// WP-387 `RC::node` was class X and also pinned `legacy::GCRegistry`; its
+/// anchor is now the argument at tier 1 (H1 (a)), and the image verifies
+/// (`wp387_h1a_registry_lands_verified`).
 #[test]
 fn wp378_registry_pins_both_units_and_completes() {
     let (summary, pins) = wp378_run("wp378-registry", WP378_REGISTRY, WP378_REGISTRY_USER, "");
     wp378_registry_completes(
         &summary,
         &pins,
-        "legacy::GCRegistry",
-        "\tpins=2\tobs=1\tmacro=true\tnone=",
+        "legacy::Registry",
+        "\tpins=1\tobs=1\tmacro=true\tnone=",
     );
 }
 

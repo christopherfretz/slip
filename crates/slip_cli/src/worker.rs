@@ -728,6 +728,14 @@ pub(crate) fn encode_site_proposals(
         for &side in &s.demanded {
             e.u8(encode_side(side));
         }
+        match &s.head {
+            Some(h) => {
+                e.u8(1).uv(u64::from(h.hi)).bytes(&h.ident).digest(&h.key);
+            }
+            None => {
+                e.u8(0);
+            }
+        }
     }
     e.into_bytes()
 }
@@ -766,6 +774,17 @@ pub(crate) fn decode_site_proposals(
         for _ in 0..demanded_len {
             demanded.push(decode_side(d.u8().map_err(|e| e.to_string())?)?);
         }
+        let head = match d.u8().map_err(|e| e.to_string())? {
+            0 => None,
+            1 => {
+                let hi = d.uv().map_err(|e| e.to_string())?;
+                let hi = u32::try_from(hi).map_err(|_| "head hi exceeds u32".to_owned())?;
+                let ident = d.bytes().map_err(|e| e.to_string())?.to_vec();
+                let key = d.digest().map_err(|e| e.to_string())?;
+                Some(slip_refactor::relocate::requalify::HeadProposal { hi, ident, key })
+            }
+            _ => return Err("invalid head obligation tag".to_owned()),
+        };
         out.push(slip_refactor::relocate::requalify::SiteProposal {
             path,
             lo,
@@ -776,6 +795,7 @@ pub(crate) fn decode_site_proposals(
             found,
             found_refused,
             demanded,
+            head,
         });
     }
     Ok(out)
