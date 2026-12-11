@@ -2226,14 +2226,18 @@ per target (WP-392). The code is `xtask/src/corpus/targets.rs`.
   lower-case letters, digits, `-` and `_`, each starting with a letter or a
   digit. Its keys: `corpus` (a table of `bench/corpora.toml`), `from`, `to`,
   `tier` (`landing`, `daily`, `nightly`, `weekly` or `manual`) and `state`
-  (`planned`, `bring-up`, `met` or `parked`), all required; the selection,
+  (`planned`, `bring-up`, `met` or `parked`), all required and non-empty;
+  a `parked` target's `why` and `until` (both required for `parked`,
+  refused on any other state); the selection,
   `tests` (test binaries: the union of their link closures) or `only`
   (substrings of a unit's path), never both, neither selecting every unit of
   the database; `owned`, `readonly`, `rebuilt` (as `corpus migrate`'s flags,
   with its defaults when empty); `max_rounds` (default 8), `jobs`; `policy`
   (a policy file relative to the repository, `spec/migrate.md` §7); the
   witnesses `moved` and `stayed`; `budget_minutes`, `budget_rss_gb`. Strings,
-  arrays of strings and non-negative integers only.
+  arrays of strings and non-negative integers only; a line that is neither
+  a header nor `key = value` (nor the rest of a value spanning lines) is an
+  error, never dropped.
 - **Array tables** `[[<name>.<list>]]`, each entry with its subject, a `why`
   and an `until`, all non-empty: `excluded` (`unit`, a closure unit relative
   to the corpus's `src/`, kept out of the migration; only with `tests`),
@@ -2243,8 +2247,8 @@ per target (WP-392). The code is `xtask/src/corpus/targets.rs`.
   and runs the tests; a run does not use them yet. A run checks the
   witnesses (§6.6.2).
 - **Inheritance.** `base = "<target>"` inherits every key and array table of
-  that target (transitively) except `base`, `tier` and `state`, which every
-  target states itself. A key or an array table the target writes replaces
+  that target (transitively) except `base`, `tier`, `state`, `why` and
+  `until`, which every target states itself. A key or an array table the target writes replaces
   the inherited one. A `base` that names no target or makes a cycle is an
   error.
 - **The lint** (`targets`, §3) refuses what the bullets above refuse, a
@@ -2252,7 +2256,8 @@ per target (WP-392). The code is `xtask/src/corpus/targets.rs`.
   unknown corpus. `target` commands refuse a registry the lint refuses.
 - **`list`** prints one line per target: name, tier, state, corpus, the
   migration (with its policy) and the selection.
-- **`run`** runs §6.6's pipeline (`run_recorded`) on the target's row.
+- **`run`** runs §6.6's pipeline (`run_recorded`) on the target's row. A
+  `parked` target is refused, with its `why` and `until`.
   - A target with `tests` configures a scratch build of the corpus
     (`$CARGO_TARGET_DIR/corpus-targets/<target>/`, else `target/`; removed
     after unless `--keep`) with the corpus row's cmake arguments and a file

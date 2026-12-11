@@ -219,11 +219,11 @@ tier = "nightly"
 state = "planned"
 
 [support.only-sys]                # B5: a nested namespace moves
-# Its policy is `only llvm::sys::*`, a directive the policy language does
-# not have yet (design: the `only` directive); the policy key is added with it.
 base = "support"
 tier = "manual"
-state = "planned"
+state = "parked"
+why = "its policy is `only llvm::sys::*`, and the policy language has no `only` directive yet: run now, it would be support's migration under B5's name"
+until = "the policy language has the `only` directive; its policy key comes with it"
 
 [support.rename-sys]              # B6: rename of a namespace that is not the root
 base = "support"

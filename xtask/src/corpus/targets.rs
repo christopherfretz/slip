@@ -67,11 +67,13 @@ const KEYS: &[&str] = &[
     "stayed",
     "budget_minutes",
     "budget_rss_gb",
+    "why",
+    "until",
 ];
 
 /// The keys a target never inherits from its `base`: what a target is
-/// scheduled as and where it stands are its own.
-const OWN_KEYS: &[&str] = &["base", "tier", "state"];
+/// scheduled as and where it stands (and why it is parked) are its own.
+const OWN_KEYS: &[&str] = &["base", "tier", "state", "why", "until"];
 
 /// The array tables of a target (`[[<target>.<kind>]]`) and the key that
 /// names each entry's subject.
@@ -107,6 +109,10 @@ pub struct Target {
     pub rebuilt: Vec<String>,
     pub tier: String,
     pub state: String,
+    /// Why a `parked` target is parked, and until what (both required for
+    /// `parked`, refused otherwise).
+    pub why: Option<String>,
+    pub until: Option<String>,
     pub max_rounds: u64,
     pub jobs: Option<u64>,
     /// A policy file, relative to the repository root.
@@ -187,7 +193,10 @@ enum Slot {
 /// Splits `text` into its target tables, by header.
 fn read_tables(text: &str) -> (BTreeMap<String, Raw>, Vec<Problem>) {
     let (headers, entries) = manifest::parse(text);
-    let mut problems = Vec::new();
+    let mut problems: Vec<Problem> = manifest::stray_lines(text)
+        .into_iter()
+        .map(|line| Problem::new(line, "neither a `[table]` header nor `key = value`"))
+        .collect();
     let mut raw: BTreeMap<String, Raw> = BTreeMap::new();
     let mut slots: Vec<(usize, Slot)> = Vec::with_capacity(headers.len());
     for h in &headers {
@@ -324,18 +333,30 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
             problems.push(Problem::new(m.line, format!("`{name}` has no `{key}`")));
             return String::new();
         };
-        string(e).unwrap_or_else(|msg| {
-            problems.push(Problem::new(e.line, msg));
-            String::new()
-        })
+        match string(e) {
+            Ok(s) if s.is_empty() => {
+                problems.push(Problem::new(e.line, format!("`{name}`: `{key}` is empty")));
+                s
+            }
+            Ok(s) => s,
+            Err(msg) => {
+                problems.push(Problem::new(e.line, msg));
+                String::new()
+            }
+        }
     };
     let (corpus, from, to, tier, state) =
         (req("corpus"), req("from"), req("to"), req("tier"), req("state"));
     let mut opt_string = |key: &str| -> Option<String> {
         let e = m.keys.get(key)?;
-        string(e).map_err(|msg| problems.push(Problem::new(e.line, msg))).ok()
+        let s = string(e).map_err(|msg| problems.push(Problem::new(e.line, msg))).ok()?;
+        if s.is_empty() {
+            problems.push(Problem::new(e.line, format!("`{name}`: `{key}` is empty")));
+        }
+        Some(s)
     };
     let (base, policy) = (opt_string("base"), opt_string("policy"));
+    let (why, until) = (opt_string("why"), opt_string("until"));
     let mut list = |key: &str| -> Vec<String> {
         m.keys.get(key).map_or_else(Vec::new, |e| {
             array(e).unwrap_or_else(|msg| {
@@ -370,6 +391,19 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
         problems.push(Problem::new(
             line_of("state"),
             format!("`{name}`: state `{state}` is not one of {}", STATES.join(", ")),
+        ));
+    }
+    if state == "parked" {
+        for (key, v) in [("why", &why), ("until", &until)] {
+            if v.is_none() {
+                problems
+                    .push(Problem::new(m.line, format!("`{name}` is parked and has no `{key}`")));
+            }
+        }
+    } else if why.is_some() || until.is_some() {
+        problems.push(Problem::new(
+            line_of(if why.is_some() { "why" } else { "until" }),
+            format!("`{name}` has `why`/`until`, which only a parked target states"),
         ));
     }
     if !tests.is_empty() && !only.is_empty() {
@@ -424,6 +458,8 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
         rebuilt,
         tier,
         state,
+        why,
+        until,
         max_rounds: max_rounds.unwrap_or(migrate::DEFAULT_MAX_ROUNDS),
         jobs,
         policy,
@@ -848,10 +884,28 @@ fn closure_selection(
         return Err(format!("cmake failed ({status}); the log is {}", log.display()));
     }
     let model = closure::read_codemodel(&build)?;
+    let db = fs::read(layout.database())
+        .map_err(|e| format!("cannot read {}: {e}", layout.database().display()))?;
+    select(t, &model, &build, &layout.source_dir(c), &layout.src, &db)
+}
+
+/// The selection of `t` from `model`, the codemodel of the scratch build
+/// `build`: the union of the link closures of its tests, less its excluded
+/// units (an excluded unit outside the closure is an error), and the
+/// entries of the corpus database `db` for the rest. Units are relative to
+/// `src`; the codemodel's sources to `source_dir`.
+fn select(
+    t: &Target,
+    model: &BTreeMap<String, closure::TargetInfo>,
+    build: &Path,
+    source_dir: &Path,
+    src: &Path,
+    db: &[u8],
+) -> Result<Selection, String> {
     let mut targets = BTreeSet::new();
     let mut units = BTreeSet::new();
     for test in &t.tests {
-        let cl = closure::closure_of(&model, &build, &layout.source_dir(c), &layout.src, test)?;
+        let cl = closure::closure_of(model, build, source_dir, src, test)?;
         targets.extend(cl.targets);
         units.extend(cl.units);
     }
@@ -863,9 +917,7 @@ fn closure_selection(
             ));
         }
     }
-    let db = fs::read(layout.database())
-        .map_err(|e| format!("cannot read {}: {e}", layout.database().display()))?;
-    let (database, missing) = filter_database(&db, &layout.src, &units)?;
+    let (database, missing) = filter_database(db, src, &units)?;
     Ok(Selection { targets: targets.into_iter().collect(), units, missing, database })
 }
 
@@ -891,10 +943,17 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
     }
 }
 
-/// Runs `target run`; returns the measured verdict.
-pub fn run(repo: &Path, o: &RunOptions, env: &Env, out: &mut dyn Write) -> Result<bool, Failure> {
-    let targets = load(repo).map_err(Failure::Error)?;
-    let t = find(&targets, &o.target).map_err(Failure::Usage)?;
+/// Refuses a run of `t` under `o` that cannot be measured: a parked target,
+/// or a target with tests whose tests would have to run.
+fn runnable(t: &Target, o: &RunOptions) -> Result<(), Failure> {
+    if t.state == "parked" {
+        return Err(Failure::Usage(format!(
+            "`{}` is parked: {} (until {})",
+            t.name,
+            t.why.as_deref().unwrap_or_default(),
+            t.until.as_deref().unwrap_or_default()
+        )));
+    }
     if !t.tests.is_empty() && !o.no_tests && !o.plan_only {
         return Err(Failure::Usage(format!(
             "`{}` has tests, and this harness does not build or run them yet: pass --no-tests \
@@ -902,6 +961,14 @@ pub fn run(repo: &Path, o: &RunOptions, env: &Env, out: &mut dyn Write) -> Resul
             t.name
         )));
     }
+    Ok(())
+}
+
+/// Runs `target run`; returns the measured verdict.
+pub fn run(repo: &Path, o: &RunOptions, env: &Env, out: &mut dyn Write) -> Result<bool, Failure> {
+    let targets = load(repo).map_err(Failure::Error)?;
+    let t = find(&targets, &o.target).map_err(Failure::Usage)?;
+    runnable(t, o)?;
     let mut opts = migrate_options(repo, t, o);
     let mut selection = vec![
         ("target_tests", Value::Array(t.tests.iter().cloned().map(Value::Str).collect())),
@@ -1398,7 +1465,7 @@ mod tests {
             "[root.child]\nbase = \"root\"\ntier = \"nightly\"\nstate = \"planned\"\n\
              tests = [\"T2\", \"T3\"]\n\
              [root.child.grand]\nbase = \"root.child\"\ntier = \"manual\"\nstate = \"parked\"\n\
-             to = \"other\"\n\
+             why = \"w\"\nuntil = \"u\"\nto = \"other\"\n\
              [[root.child.grand.excluded]]\nunit = \"lib/y.cpp\"\nwhy = \"Slip package P-2\"\n\
              until = \"P-2 lands\"\n",
         );
@@ -1506,6 +1573,148 @@ mod tests {
         }
     }
 
+    /// F3 of review round 1: a parked target says why and until what, its
+    /// own (not inherited), and `target run` refuses it (`run`).
+    #[test]
+    fn a_parked_target_states_why_and_until_and_only_a_parked_one_does() {
+        let parked = registry(
+            "[root.p]\nbase = \"root\"\ntier = \"manual\"\nstate = \"parked\"\n\
+             why = \"no `only` directive\"\nuntil = \"the directive lands\"\n\
+             [root.p.q]\nbase = \"root.p\"\ntier = \"manual\"\nstate = \"planned\"\n",
+        );
+        assert_eq!(problems(&parked), Vec::<String>::new());
+        let targets = parse(&parked).unwrap();
+        assert_eq!(target(&targets, "root.p").until.as_deref(), Some("the directive lands"));
+        assert_eq!(target(&targets, "root.p.q").why, None, "why/until are not inherited");
+        for (body, want) in [
+            ("state = \"parked\"\nuntil = \"u\"\n", "`root.x` is parked and has no `why`"),
+            ("state = \"parked\"\nwhy = \"w\"\n", "`root.x` is parked and has no `until`"),
+            ("state = \"planned\"\nwhy = \"w\"\n", "only a parked target states"),
+            ("state = \"parked\"\nwhy = \"\"\nuntil = \"u\"\n", "`root.x`: `why` is empty"),
+        ] {
+            let text = registry(&format!("[root.x]\nbase = \"root\"\ntier = \"manual\"\n{body}"));
+            let got = problems(&text);
+            assert!(got.iter().any(|p| p.contains(want)), "{body:?}: {got:?}");
+        }
+    }
+
+    /// Writes a codemodel-v2 file API reply into `build`: `targets` are
+    /// (id, name, dependency ids, compiled sources).
+    fn write_reply(build: &Path, targets: &[(&str, &str, &[&str], &[&str])]) {
+        let reply = build.join(".cmake/api/v1/reply");
+        fs::create_dir_all(&reply).unwrap();
+        let s = |v: &str| Value::Str(v.to_owned());
+        let obj = |e: Vec<(&str, Value)>| {
+            Value::Object(e.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+        };
+        let write = |name: &str, v: &Value| {
+            fs::write(reply.join(name), json::write_pretty(v).unwrap()).unwrap();
+        };
+        let jsonfile = |name: &str| obj(vec![("jsonFile", s(name))]);
+        write(
+            "index-2.json",
+            &obj(vec![("reply", obj(vec![("codemodel-v2", jsonfile("codemodel-v2.json"))]))]),
+        );
+        let mut listed = Vec::new();
+        for (id, name, deps, sources) in targets {
+            let file = format!("target-{name}.json");
+            listed.push(obj(vec![("id", s(id)), ("jsonFile", s(&file))]));
+            let doc = obj(vec![
+                ("name", s(name)),
+                (
+                    "dependencies",
+                    Value::Array(deps.iter().map(|d| obj(vec![("id", s(d))])).collect()),
+                ),
+                (
+                    "sources",
+                    Value::Array(
+                        sources
+                            .iter()
+                            .map(|p| {
+                                obj(vec![("path", s(p)), ("compileGroupIndex", Value::Int(0))])
+                            })
+                            .collect(),
+                    ),
+                ),
+                ("artifacts", Value::Array(vec![obj(vec![("path", s(&format!("bin/{name}")))])])),
+            ]);
+            write(&file, &doc);
+        }
+        write(
+            "codemodel-v2.json",
+            &obj(vec![(
+                "configurations",
+                Value::Array(vec![obj(vec![("targets", Value::Array(listed))])]),
+            )]),
+        );
+    }
+
+    /// F1 of review round 1: the selection after the configure, from a file
+    /// API reply: the union of the tests' closures, less the excluded units,
+    /// and their database entries; an excluded unit outside the closure is
+    /// an error.
+    #[test]
+    fn a_closure_target_selects_the_union_of_its_tests_less_the_excluded() {
+        let scratch =
+            crate::case_scratch::Scratch::in_absolute_test_root_or_temp("wp-targets-select", "")
+                .unwrap();
+        let build = scratch.path().join("build");
+        write_reply(
+            &build,
+            &[
+                ("t1#", "T1", &["lib#"], &["unittests/a.cpp"]),
+                ("t2#", "T2", &["lib#", "g#"], &["unittests/b.cpp"]),
+                ("lib#", "Lib", &[], &["lib/l.cpp"]),
+                ("g#", "gtest", &[], &["/c/tiny/src/third-party/g.cc"]),
+                ("x#", "Other", &[], &["lib/x.cpp"]),
+            ],
+        );
+        let model = closure::read_codemodel(&build).unwrap();
+        let (source_dir, src) = (Path::new("/c/tiny/src/llvm"), Path::new("/c/tiny/src"));
+        let entry = |f: &str| {
+            format!(
+                "{{\"directory\":\"/c/tiny/build\",\"file\":\"/c/tiny/src/{f}\",\"command\":\"cc\"}}"
+            )
+        };
+        let db = format!(
+            "[\n{}\n]\n",
+            [
+                "llvm/lib/x.cpp",
+                "llvm/unittests/a.cpp",
+                "third-party/g.cc",
+                "llvm/lib/l.cpp",
+                "llvm/unittests/b.cpp"
+            ]
+            .map(entry)
+            .join(",\n")
+        );
+        let text = "[t]\ncorpus = \"tiny\"\nfrom = \"legacy\"\nto = \"acme\"\ntests = [\"T1\", \"T2\"]\n\
+                    tier = \"manual\"\nstate = \"planned\"\n\
+                    [[t.excluded]]\nunit = \"third-party/g.cc\"\nwhy = \"w\"\nuntil = \"u\"\n\
+                    [t.one]\nbase = \"t\"\ntests = [\"T1\"]\ntier = \"manual\"\nstate = \"planned\"\n\
+                    [[t.one.excluded]]\nunit = \"llvm/lib/x.cpp\"\nwhy = \"w\"\nuntil = \"u\"\n";
+        let targets = parse(text).unwrap();
+        let sel =
+            select(target(&targets, "t"), &model, &build, source_dir, src, db.as_bytes()).unwrap();
+        assert_eq!(sel.targets, ["Lib", "T1", "T2", "gtest"]);
+        assert_eq!(
+            sel.units.iter().map(String::as_str).collect::<Vec<_>>(),
+            ["llvm/lib/l.cpp", "llvm/unittests/a.cpp", "llvm/unittests/b.cpp"],
+            "the union of both closures, without the excluded gtest unit"
+        );
+        assert!(sel.missing.is_empty());
+        let want = format!(
+            "[\n{}\n]\n",
+            ["llvm/unittests/a.cpp", "llvm/lib/l.cpp", "llvm/unittests/b.cpp"]
+                .map(entry)
+                .join(",\n")
+        );
+        assert_eq!(String::from_utf8(sel.database).unwrap(), want);
+        let err = select(target(&targets, "t.one"), &model, &build, source_dir, src, db.as_bytes())
+            .unwrap_err();
+        assert!(err.contains("excludes `llvm/lib/x.cpp`, which is not in the closure"), "{err}");
+    }
+
     #[test]
     fn a_base_cycle_and_excluded_without_tests_are_refused() {
         let text = "[a]\nbase = \"b\"\ntier = \"manual\"\nstate = \"planned\"\n\
@@ -1560,7 +1769,6 @@ mod tests {
             "tp.dependency-stays",
             "support.stay-sys",
             "support.stay-vocab",
-            "support.only-sys",
             "support.rename-sys",
             "object.rename-yaml",
             "lib-support-slice",
@@ -1568,6 +1776,11 @@ mod tests {
         ] {
             assert_eq!(target(&targets, name).state, "planned", "{name}");
         }
+        // B5 waits for the `only` directive: no run may record support's
+        // migration under its name.
+        let only_sys = target(&targets, "support.only-sys");
+        assert_eq!(only_sys.state, "parked");
+        assert!(only_sys.until.as_deref().is_some_and(|u| u.contains("`only` directive")));
         assert_eq!(target(&targets, "leaves").tests.len(), 16);
         assert_eq!(target(&targets, "codegen").tests.len(), 21);
         // The registry row reproduces `corpus support-tests`'s selection.
