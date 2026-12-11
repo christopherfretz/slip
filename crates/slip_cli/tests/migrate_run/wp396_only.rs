@@ -16,7 +16,7 @@ fn sources(dir: &Path) -> Vec<String> {
     let mut files: Vec<String> = fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .filter(|f| f.ends_with(".cpp"))
+        .filter(|f| Path::new(f).extension().is_some_and(|e| e == "cpp"))
         .collect();
     files.sort();
     files

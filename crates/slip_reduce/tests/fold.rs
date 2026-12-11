@@ -8919,11 +8919,11 @@ struct OnlyFacts {
 fn only_facts() -> OnlyFacts {
     const FILE: &[u8] = b"/src/a.h";
     let (a, b, c, top, member, h_raw, g_raw) = (d(1), d(2), d(3), d(4), d(5), d(6), d(7));
-    let (h, g) = (local_unit_key(&h_raw, FILE), local_unit_key(&g_raw, FILE));
+    let (h_key, g_key) = (local_unit_key(&h_raw, FILE), local_unit_key(&g_raw, FILE));
     let mut store = BTreeMap::new();
-    let mut m = only_entry(member, KeyKind::Function, "legacy::sys::A::m", &["legacy", "sys"]);
-    m.is_unit = false;
-    m.unit = Some(a);
+    let mut mem = only_entry(member, KeyKind::Function, "legacy::sys::A::m", &["legacy", "sys"]);
+    mem.is_unit = false;
+    mem.unit = Some(a);
     let blob = put_blob(
         &mut store,
         &FactBlob::new(
@@ -8935,7 +8935,7 @@ fn only_facts() -> OnlyFacts {
                         only_entry(b, KeyKind::Class, "legacy::sys::B", &["legacy", "sys"]),
                         only_entry(c, KeyKind::Class, "legacy::sys::C", &["legacy", "sys", "v2"]),
                         only_entry(top, KeyKind::Class, "legacy::Top", &["legacy"]),
-                        m,
+                        mem,
                     ],
                     local: vec![
                         only_entry(
@@ -8953,12 +8953,12 @@ fn only_facts() -> OnlyFacts {
                     ],
                 }
                 .into_row(),
-                members_row(&[a, b, c, top, h, g]),
+                members_row(&[a, b, c, top, h_key, g_key]),
             ],
         ),
     );
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))] };
-    OnlyFacts { store, shards, a, b, c, top, member, h, g }
+    OnlyFacts { store, shards, a, b, c, top, member, h: h_key, g: g_key }
 }
 
 fn fold_only(f: &OnlyFacts, policy: &str) -> Result<FoldOutput, FoldError> {
