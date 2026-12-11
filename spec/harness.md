@@ -2363,8 +2363,9 @@ migration and compares them test by test (WP-399, generalising WP-364's
   the migration froze is named by `frozen`. A baseline that is not clean
   ends the run in an error.
 - **The baseline cache.** A clean baseline (closures, both runs' outcomes,
-  build records; no trees) is kept under `<target dir>/baseline/<corpus>/<key>/`
-  and reused by a later run of the same key, which then builds no baseline.
+  build records; no trees) is kept under `<root>/<corpus>/<key>/`, the root
+  `$SLIP_BUILD_ROOT/baseline` when that is set (checkouts share it), else
+  `<target dir>/baseline`, and reused by a later run of the same key, which then builds no baseline.
   The key is the corpus's configure stamp (commit and every cmake
   argument), the real path and content digest of `cc`, `c++`, `cmake` and
   `make`, the C++ compiler's `--version` and `#include <...>` search list,
