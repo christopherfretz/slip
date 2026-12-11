@@ -1,6 +1,6 @@
 //! The breadth target registry, `bench/targets.toml`, and
 //! `cargo xtask corpus target list|run|sweep|plot` (`spec/harness.md` §6.6.1,
-//! §6.6.2).
+//! §6.6.2, §6.6.3).
 //!
 //! A target is one table of the registry: a corpus, a migration (`from`,
 //! `to`, an optional policy), an ownership, and a selection, either the
@@ -25,6 +25,7 @@ use std::time::Duration;
 use slip_model::json::{self, Value};
 use slip_model::migrate::Policy;
 
+use crate::corpus::asked::{Asked, Witness};
 use crate::corpus::build_env::{BuildEnv, Jobserver};
 use crate::corpus::closure;
 use crate::corpus::migrate::{self, Database, Env, Failure, Options, Record, TargetRecord};
@@ -1115,6 +1116,7 @@ pub fn run(
         history,
         selection,
         result_fields,
+        witnesses: witnesses(t),
         defer_history: false,
     }));
     let migrated = migrate::run_recorded(repo, &t.corpus, &opts, env, &record, out)?;
@@ -1126,6 +1128,16 @@ pub fn run(
         say(out, &format!("kept {} (under {})", dir.display(), parent.display()));
     }
     Ok(migrated.passed)
+}
+
+/// The witnesses of `t`, `moved` then `stayed`, each in registry order.
+pub fn witnesses(t: &Target) -> Vec<Witness> {
+    let one = |asked, names: &[String]| {
+        names.iter().map(move |n| Witness { asked, name: n.clone() }).collect::<Vec<_>>()
+    };
+    let mut w = one(Asked::Moved, &t.moved);
+    w.extend(one(Asked::Stayed, &t.stayed));
+    w
 }
 
 /// The text line of a run (`spec/harness.md` §6.6.1), from its history
@@ -1177,6 +1189,18 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
         .and_then(<[Value]>::last)
         .and_then(|r| num(r, "wraps"));
     put("wraps", wraps.map(|n| n.to_string()));
+    // §6.6.2: policy entries asked / honoured, witnesses ok / failed, and verify's kept
+    // keys held / via / held by none.
+    let pair = |a: &str, b: &str| num(point, a).zip(num(point, b)).map(|(a, b)| format!("{a}/{b}"));
+    put("policy", pair("policy_entries", "policy_honoured"));
+    put("witnesses", pair("witnesses_ok", "witnesses_failed"));
+    put(
+        "kept",
+        num(point, "kept_held")
+            .zip(num(point, "kept_via"))
+            .zip(num(point, "kept_held_0"))
+            .map(|((h, v), z)| format!("{h}/{v}/{z}")),
+    );
     if let Some(phases) = result.and_then(|r| r.get("phases")) {
         for (label, key) in [
             ("survey", "survey"),
@@ -1615,7 +1639,7 @@ mod tests {
         let read = |rel: &str| match rel {
             "bench/corpora.toml" => Some(CORPORA.to_owned()),
             "p/root.policy" => Some("stay legacy::keep\n".to_owned()),
-            "p/bad.policy" => Some("only legacy::sys::*\n".to_owned()),
+            "p/bad.policy" => Some("frobnicate legacy::sys::*\n".to_owned()),
             _ => None,
         };
         check(text, &read).into_iter().map(|p| format!("{}: {}", p.line, p.message)).collect()
@@ -1680,7 +1704,7 @@ mod tests {
             ("base = \"nobody\"\n", "`base` names no target `nobody`"),
             (
                 "policy = \"p/bad.policy\"\n",
-                "`t`: p/bad.policy: policy: only legacy::sys::*: unknown entry",
+                "`t`: p/bad.policy: policy: frobnicate legacy::sys::*: unknown entry",
             ),
             ("policy = \"p/missing.policy\"\n", "`t`: policy file p/missing.policy does not exist"),
             ("corpus = \"huge\"\n", "`t`: corpus `huge` is not a table of bench/corpora.toml"),

@@ -339,7 +339,7 @@ fn s3_landed() {
 fn s3_targets() {
     let f = Fixture::new("tg");
     f.write("bench/corpora.toml", "[tiny]\nkiln = \"tiny\"\n");
-    f.write("bench/p/only.policy", "only legacy::sys::*\n");
+    f.write("bench/p/only.policy", "frobnicate legacy::sys::*\n");
     f.write("bench/p/stay.policy", "stay legacy::sys::*\n");
     let row = "corpus = \"tiny\"\nfrom = \"legacy\"\nto = \"acme\"\ntier = \"manual\"\n";
     f.write(
@@ -376,7 +376,7 @@ fn s3_targets() {
     assert_eq!(
         lint(&f),
         [
-            "bench/targets.toml:1: targets: `good`: bench/p/only.policy: policy: only \
+            "bench/targets.toml:1: targets: `good`: bench/p/only.policy: policy: frobnicate \
              legacy::sys::*: unknown entry",
             "bench/targets.toml:8: targets: `far`: corpus `huge` is not a table of \
              bench/corpora.toml",

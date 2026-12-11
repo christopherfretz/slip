@@ -13,6 +13,16 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `stay-s3-policy-entry` | §4 S3; §3.1 (`stay`); §5.1 M3; §6.2 R4 | `M4-C1` |
 | `stay-s3-policy-names-nothing` | §3.1 (`slip: policy: <entry> names no entity`, input error status 3) | `M4-C1` |
 | `migrate-policy-unknown-entry` | §3.1, §4 S5, §20 (`slip: policy: <line>: unknown entry`, input error status 3; ruling 4) | `M4-C1` |
+| `only-nested-namespace-moves` | §3.1 (`only <namespace>::*`); §4 S3 (`outside_only`) | `WP-396` |
+| `only-one-entity-moves` | §3.1 (`only <entity>`); §4 S3 (`outside_only`) | `WP-396` |
+| `only-and-stay-on-one-unit` | §3.1 (`stay` wins over `only`); §4 S3 | `WP-396` |
+| `only-unit-kept-by-s7` | §3.1 (`only`); §4 S3, S7 | `WP-396` |
+| `only-names-nothing` | §3.1 (`slip: policy: only <target> names no entity`, input error status 3) | `WP-396` |
+| `only-wildcard-reaches-unnamed-and-inline` | §3.1 (`only <namespace>::*` reach); §8 (unnamed and inline namespaces inside) | `WP-396` |
+| `only-wildcard-inline-segment-written` | §3.1 (wildcard path writes inline segments); §8 | `WP-396` |
+| `only-wildcard-inline-segment-elided-names-nothing` | §3.1 (an elided inline segment names nothing, input error status 3) | `WP-396` |
+| `only-tu-local-units-stay` | §4 S3 (`outside_only` over TU-local units); §8 | `WP-396` |
+| `survey-only-stayers-reported` | §11.1 section 2 (`policy bindings:` and `notes:` for `only` stayers) | `WP-396` |
 | `stay-s7-specialisation-of-pinned-template` | §4 S7; §5.1 M4; §6.2 R4 | `M4-C1` |
 | `stay-member-stays-with-unit` | §2 (unit of movement); §4; §5.1 M4, M5 | `M4-C1` |
 | `stay-nested-namespace-view` | §2 (view); §4; §5.1 M3 | `M4-C1` |

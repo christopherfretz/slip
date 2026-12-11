@@ -1,0 +1,6 @@
+spec: migrate §4.2
+spec: migrate §7
+run: migrate --from legacy --to acme
+state: verified
+policy: policy.txt
+xfail: needs M4-C1

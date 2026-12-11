@@ -1,5 +1,5 @@
 //! Tests before and after for a registry target with `tests`
-//! (`spec/harness.md` §6.6.2, the generalisation of `corpus support-tests`,
+//! (`spec/harness.md` §6.6.3, the generalisation of `corpus support-tests`,
 //! WP-364).
 //!
 //! One baseline copy and build, one migrated copy and build, each building
@@ -585,7 +585,7 @@ pub fn binary_line(b: &BinaryResult) -> String {
 }
 
 /// What a run of a target's tests found, for its history line and its text
-/// line (`spec/harness.md` §6.6.2).
+/// line (`spec/harness.md` §6.6.3).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TestsSummary {
     pub status: String,
@@ -897,6 +897,7 @@ pub fn run(
                 ("missing", strings(&missing)),
             ]),
         )],
+        witnesses: targets::witnesses(t),
         defer_history: true,
     }));
     let (built_baseline, migrated) = std::thread::scope(|s| {
@@ -1325,7 +1326,7 @@ mod tests {
         cache_key("llvm", stamp, &[("make", make.to_owned())], compiler, &names(tests))
     }
 
-    /// H-2 (§6.6.2): the cache key changes with the corpus's commit or
+    /// H-2 (§6.6.3): the cache key changes with the corpus's commit or
     /// configure, any tool's bytes, the compiler's version or search path,
     /// and the tests; the directory's second half is the tests' alone.
     #[test]

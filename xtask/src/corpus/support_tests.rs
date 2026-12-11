@@ -1,5 +1,5 @@
 //! `cargo xtask corpus support-tests` (`docs/wp/WP-364.md`), now an alias of
-//! `cargo xtask corpus target run support` (`spec/harness.md` §6.6.2), and
+//! `cargo xtask corpus target run support` (`spec/harness.md` §6.6.3), and
 //! the pieces tests before and after are made of: copies of the corpus
 //! sources, their configure and build, gtest's JSON report, the per-test
 //! comparison and the reaper. [`crate::corpus::target_tests`] runs them for
