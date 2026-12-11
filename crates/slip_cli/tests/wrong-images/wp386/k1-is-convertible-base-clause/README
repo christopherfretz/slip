@@ -1,10 +1,10 @@
-NAMED FLIP, Kiln WP-5018 (K1 of docs/wp/WP-386.md): LLVM's FileOutputBuffer.cpp in small. The plan
-moves a::begin(ref<Meta()>) into namespace b while the call a::begin(d) stays with
-a::begin(ref<Str()>), so only the pre-image tries the moved candidate and forms ref<Meta()>'s
-constructor constraint is_convertible<Str, Meta>. Kiln WP-5018 charges __is_convertible (a builtin
-trait outside the pure list) in that base-clause key, so the key is indeterminate in the pre-image
-and absent from the post-image: a key on one side only, which keeps the observer out of the
-verified-by-outcome tier (R4). Before Kiln WP-5018 (Kiln 500ee506e) the image was verified. The
-image is right; the expect pins today's refusal, and the test fails visibly (flips to verified)
-once Kiln accounts the charge (Kiln WP-5033 proves the class operand).
+NAMED FLIP, Kiln WP-5018 then WP-5033 (K1 of docs/wp/WP-386.md, accepted in docs/wp/WP-392.md):
+LLVM's FileOutputBuffer.cpp in small. The plan moves a::begin(ref<Meta()>) into namespace b while
+the call a::begin(d) stays with a::begin(ref<Str()>), so only the pre-image tries the moved
+candidate and forms ref<Meta()>'s constructor constraint is_convertible<Str, Meta>. Kiln WP-5018
+charged __is_convertible (a builtin trait outside the pure list) in that base-clause key, so the
+key was indeterminate in the pre-image and absent from the post-image: a key on one side only,
+which kept the observer out of the verified-by-outcome tier (R4). Kiln WP-5033 proves the trait
+through the extents it reads: both operands are complete classes, nothing missed, and the key's
+account closes. The image is verified, as it was before Kiln WP-5018 (Kiln 500ee506e).
 clang++-19 -std=c++17: both images compile.

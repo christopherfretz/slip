@@ -75,7 +75,7 @@ rule without `created acme` rejected the right image too, with the same finding)
   `std::mt19937` seeded from a `std::seed_seq`, is in the tier since Kiln WP-4824 reads the
   arguments of libstdc++'s `_If_seed_seq` aliases as written.
 - wp386: named flips of Kiln WP-5018 (`docs/wp/WP-386.md`, K1). `k1-is-convertible-base-clause` is
-  LLVM's `FileOutputBuffer.cpp` in small: a right image whose pre-image alone forms a charged
-  `is_convertible` base-clause key, refused at R4 (`refused r4`, not in the tier);
-  `-string` is the same with a `std::string` operand. Each flips to verified when Kiln accounts
-  the charge.
+  LLVM's `FileOutputBuffer.cpp` in small: a right image whose pre-image alone forms an
+  `is_convertible` base-clause key, refused at R4 while Kiln charged it; `-string` is the same
+  with a `std::string` operand. Both are verified since Kiln accounts the trait: WP-5033 for the
+  class operand, WP-5061 for `std::string` (`docs/wp/WP-392.md`).
