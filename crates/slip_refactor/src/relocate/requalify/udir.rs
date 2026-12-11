@@ -77,6 +77,9 @@ pub(super) enum UdirEdit {
         subjects: Vec<(Digest, String)>,
         /// WP-351: the kept directive's target is written from the global namespace.
         rooted: bool,
+        /// WP-400: with a guard, the namespace path under `--from` it opens under
+        /// `--to` (the nominee's).
+        guard: Option<Vec<Vec<u8>>>,
     },
 }
 
@@ -458,6 +461,7 @@ fn pair_edit(
         path,
         subjects: subjects.to_vec(),
         rooted,
+        guard: guard.then(|| rest.to_vec()),
     })
 }
 
@@ -509,8 +513,15 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
             .filter(|(_, a)| matches!(a.edit, UdirEdit::Pair { rooted: true, .. }))
             .map(|(&d, _)| d)
             .collect();
+        let guarded = set
+            .values()
+            .filter_map(|a| match &a.edit {
+                UdirEdit::Pair { guard: Some(rest), .. } => Some(rest.clone()),
+                _ => None,
+            })
+            .collect();
         let classifier =
-            Classifier::with_after_image(unit, rule, decisions, rooted, fallen.clone());
+            Classifier::with_after_image(unit, rule, (decisions, guarded), rooted, fallen.clone());
         let out = classifier.rows(world, file_cache, ns_cache).map_err(rows_error)?;
         let before = set.len();
         for d in &out.demote {

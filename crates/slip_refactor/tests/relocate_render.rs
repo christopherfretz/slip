@@ -17996,3 +17996,132 @@ int h() { return call(L{}) + call(lam); }
         assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)), "{tag}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// WP-400: the namespaces a guard opens are in P0's view. A guard (WP-343,
+// `pair_guarded`) is an empty opening of the image nominee, `namespace acme {
+// namespace remarks { } }`, written in front of the image directive. With `using
+// namespace ::acme;` (a pair of `using namespace legacy;`) before it, a written
+// leader `remarks` found through the kept directive also finds `acme::remarks` in
+// the image. P0 read the image's namespaces from the unit's openings alone, so it
+// kept `remarks::Magic` and clang rejected the image ("reference to 'remarks' is
+// ambiguous", ir-small's `YAMLRemarkParser.cpp` and `YAMLRemarkSerializer.cpp`).
+
+/// The staying namespace member read through a leader, and a unit that declares
+/// the namespace's only mover (so the reading unit's directive is guarded).
+const WP400_H: &str = "#pragma once
+namespace legacy { namespace remarks { constexpr int Magic = 7; } }
+namespace legacy { namespace yaml { namespace remarks { constexpr int Deep = 9; } } }
+";
+const WP400_M: &str = "#include \"h.h\"
+int g();
+namespace legacy { namespace remarks { int other() { return 0; } } }
+namespace legacy { namespace yaml { namespace remarks { int deep() { return 0; } } } }
+namespace legacy { int mm() { return 0; } }
+int main() { return g() + legacy::remarks::other() + legacy::yaml::remarks::deep() - 7; }
+";
+
+/// Converges `files` (with `h.h` and `m.cpp`) under each policy, and checks that
+/// one of `files` carries the guard, the engine's image of `rel` writes no `gone`
+/// and holds every `kept`, and the image compiles,
+/// exits as the pre image does and is verified.
+fn wp400_case(tag: &str, files: &[(&str, &str)], rel: &str, gone: &[&str], kept: &[&str]) {
+    let mut all = vec![("h.h", WP400_H), ("m.cpp", WP400_M)];
+    all.extend_from_slice(files);
+    let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[][..]), ("m.cpp", &[][..])];
+    let stay = "stay legacy::remarks::Magic\nstay legacy::yaml::remarks::Deep";
+    for (i, policy) in [stay.to_string(), format!("{stay}\nstay legacy::mm")].iter().enumerate() {
+        let done = converge(&format!("{tag}_{i}"), &all, &obs, policy);
+        let run = engine(&done);
+        let text = engine_text(&done, rel);
+        assert!(run.accepted && run.clang_ok, "{:?}\n{text}\n{}", run.refusals, done.summary());
+        let guarded = files.iter().any(|(f, _)| {
+            engine_text(&done, f).contains("namespace acme { namespace remarks { } }")
+                || engine_text(&done, f).contains("namespace acme { namespace yaml {")
+        });
+        assert!(guarded, "no guard:\n{text}");
+        for g in gone {
+            assert!(!text.contains(g), "{g} kept:\n{text}");
+        }
+        for k in kept {
+            assert!(text.contains(k), "{k} not written:\n{text}");
+        }
+        assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
+        if verify_target() {
+            assert_eq!(run.verified, Some(true), "{}", done.summary());
+        }
+    }
+}
+
+/// WP-400, the repro: `remarks::Magic` through `using namespace legacy;` in a unit
+/// whose `using namespace legacy::remarks;` is guarded is respelled.
+#[test]
+fn wp400_guard_opened_leader_respelled() {
+    let a = "#include \"h.h\"
+using namespace legacy;
+using namespace legacy::remarks;
+int g() { return remarks::Magic; }
+";
+    wp400_case("wp400_tu", &[("a.cpp", a)], "a.cpp", &["return remarks::Magic"], &[]);
+}
+
+/// WP-400: the kept directive that finds the leader is in a header the unit
+/// includes; the guarded directive is in the unit.
+#[test]
+fn wp400_leader_through_a_header_directive_respelled() {
+    let u = "#pragma once
+#include \"h.h\"
+using namespace legacy;
+";
+    let a = "#include \"u.h\"
+using namespace legacy::remarks;
+int g() { return remarks::Magic; }
+";
+    wp400_case("wp400_hdr", &[("u.h", u), ("a.cpp", a)], "a.cpp", &["return remarks::Magic"], &[]);
+}
+
+/// WP-400: both directives, and so the guard, are in a header; the leader is read
+/// in the unit.
+#[test]
+fn wp400_guard_in_a_header_respelled() {
+    let u = "#pragma once
+#include \"h.h\"
+using namespace legacy;
+using namespace legacy::remarks;
+";
+    let a = "#include \"u.h\"
+int g() { return remarks::Magic; }
+";
+    wp400_case(
+        "wp400_hguard",
+        &[("u.h", u), ("a.cpp", a)],
+        "a.cpp",
+        &["return remarks::Magic"],
+        &[],
+    );
+}
+
+/// WP-400: a nested guard, `namespace acme { namespace yaml { namespace remarks {
+/// } } }`, opens `acme::yaml` too: the leader `yaml` of `yaml::remarks::Deep` is
+/// another name than the nominee's.
+#[test]
+fn wp400_nested_guard_opens_its_leader() {
+    let a = "#include \"h.h\"
+using namespace legacy;
+using namespace legacy::yaml::remarks;
+int g() { return yaml::remarks::Deep - 2; }
+";
+    wp400_case("wp400_nested", &[("a.cpp", a)], "a.cpp", &["return yaml::remarks::Deep"], &[]);
+}
+
+/// WP-400: a stayer read through the guarded directive itself (`Magic`, found in
+/// `legacy::remarks` alone) is not ambiguous and is kept as written.
+#[test]
+fn wp400_name_through_the_guarded_directive_kept() {
+    let a = "#include \"h.h\"
+using namespace legacy;
+using namespace legacy::remarks;
+int g() { return Magic; }
+";
+    wp400_case("wp400_plain", &[("a.cpp", a)], "a.cpp", &[], &["return Magic;"]);
+}

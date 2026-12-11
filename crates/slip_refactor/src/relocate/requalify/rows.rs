@@ -416,6 +416,9 @@ pub(in crate::relocate) struct Classifier<'u, 'c> {
     /// between includers over one of them, [`super::udir::fallback_set`]): a kept
     /// one is never written from the global namespace ([`Self::kept_rooted_view`]).
     fallback: HashSet<DeclId>,
+    /// WP-400: the namespaces the after-image's guards open, each the image
+    /// nominee's path under `--from` (what [`super::udir`] writes after `--to`).
+    guarded: Vec<Vec<Vec<u8>>>,
 }
 
 /// One event of a component's route (design 253r §2.2, 253r2 §2.2),
@@ -608,11 +611,12 @@ enum Read {
 
 impl<'u, 'c> Classifier<'u, 'c> {
     /// A classifier for `unit` under `rule` that walks with U1's after-image
-    /// directive set `udirs` (WP-305; empty: every directive as written).
+    /// directive set `udirs` (WP-305; empty: every directive as written) and the
+    /// namespaces its guards open, `guarded` (WP-400).
     pub(in crate::relocate) fn with_after_image(
         unit: &'u Unit<'u>,
         rule: &'c MigrateRule,
-        udirs: HashMap<DeclId, DirectiveAfter>,
+        (udirs, guarded): (HashMap<DeclId, DirectiveAfter>, Vec<Vec<Vec<u8>>>),
         rooted: HashSet<DeclId>,
         fallback: HashSet<DeclId>,
     ) -> Classifier<'u, 'c> {
@@ -631,6 +635,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             udirs,
             rooted,
             fallback,
+            guarded,
         }
     }
 
@@ -1538,6 +1543,17 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 e.0 |= s;
                 e.1 |= m;
             }
+            // WP-400: a guard (WP-343, `pair_guarded`) opens the image nominee and
+            // each namespace above it under `--to`: in the image they are declared
+            // on `M` in this unit, whether or not a mover is. (The root's `M` is
+            // read nowhere.)
+            for rest in &self.guarded {
+                for len in 1..=rest.len() {
+                    let mut p = self.rule.from.clone();
+                    p.extend_from_slice(&rest[..len]);
+                    map.entry(p).or_default().1 = true;
+                }
+            }
             cx.presence = Some(map);
         }
         cx.presence.as_ref().and_then(|m| m.get(path).copied()).unwrap_or((false, false))
@@ -2319,6 +2335,7 @@ struct WalkCx<'w, 'u, 'n, 'f> {
     bringers: Vec<DeclId>,
     /// U1 (WP-305): for each namespace under the root, not the root, whether some
     /// opening of it is placed `S` and some `M` in this unit (built on first use).
+    /// The openings the after-image's guards write are `M` (WP-400).
     presence: Option<NsPresence>,
     /// U1: the after-image directives the routes walked used, in the order met;
     /// each name takes its own share.
