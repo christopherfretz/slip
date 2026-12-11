@@ -1113,7 +1113,7 @@ fn assert_image_contains(overlay: &Path, file: &str, needle: &str) {
 }
 
 const BOX_DEFINITION: &str = "namespace legacy { namespace cl { template class Box<int>; } }";
-const BOX_DECLARATION: &str = "} namespace legacy { namespace cl {\nint before() { return 0; }\n\
+const BOX_DECLARATION: &str = "} namespace legacy { namespace cl { int before() { return 0; }\n\
      template<class T> struct Box { T value; };\nextern template class Box<int>;\n";
 
 // Design 11 T1, T7 and T8 named their reader failures after the explicit
@@ -2588,11 +2588,7 @@ fn wp343_tu_directive_reaching_only_stayers_is_paired() {
         ],
         &["a.cpp"],
     );
-    assert!(
-        patch.contains("\n using namespace legacy;\n")
-            && patch.contains("\n+using namespace ::acme;\n"),
-        "{patch}"
-    );
+    assert!(patch.contains("\n+using namespace legacy; using namespace ::acme;\n"), "{patch}");
     assert!(!patch.contains("namespace acme { }"), "{patch}");
     wp343_verified("stayers-only", &report, &patch);
 }
@@ -2618,8 +2614,7 @@ fn wp343_tu_directive_without_the_movers_view_is_guarded() {
         &["a.cpp"],
     );
     assert!(
-        patch.contains("\n using namespace legacy;\n")
-            && patch.contains("\n+namespace acme { } using namespace ::acme;\n"),
+        patch.contains("\n+using namespace legacy; namespace acme { } using namespace ::acme;\n"),
         "{patch}"
     );
     // The use through the directive is kept: the pair serves it.
@@ -2651,9 +2646,10 @@ fn wp343_nested_nominee_is_guarded() {
         &["a.cpp"],
     );
     assert!(
-        patch.contains("\n using namespace legacy::sys;\n")
-            && patch
-                .contains("\n+namespace acme { namespace sys { } } using namespace ::acme::sys;\n"),
+        patch.contains(
+            "\n+using namespace legacy::sys; namespace acme { namespace sys { } } \
+             using namespace ::acme::sys;\n"
+        ),
         "{patch}"
     );
     wp343_verified("nested", &report, &patch);
@@ -2680,8 +2676,8 @@ fn wp343_directive_in_a_header_is_guarded_for_every_includer() {
     );
     assert!(
         patch.contains(
-            "--- uses.h\n+++ uses.h\n@@ -1,3 +1,4 @@\n #pragma once\n #include \"own.h\"\n \
-             using namespace legacy;\n+namespace acme { } using namespace ::acme;\n"
+            "--- uses.h\n+++ uses.h\n@@ -1,3 +1,3 @@\n #pragma once\n #include \"own.h\"\n\
+             -using namespace legacy;\n+using namespace legacy; namespace acme { } using namespace ::acme;\n"
         ),
         "{patch}"
     );
@@ -2879,3 +2875,6 @@ mod wp382_macro_line;
 
 #[path = "migrate_run/wp387_head_sites.rs"]
 mod wp387_head_sites;
+
+#[path = "migrate_run/wp390_line_neutral.rs"]
+mod wp390_line_neutral;

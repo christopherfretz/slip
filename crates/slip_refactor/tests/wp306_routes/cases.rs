@@ -112,8 +112,8 @@ fn wp306_owned_directives_with_old_view_are_paired() {
     assert!(image.contains("::acme::detail::operator+="), "{image}");
     assert!(
         image.contains(
-            "using namespace legacy;\nnamespace acme { } using namespace ::acme;\n\
-             using namespace ::legacy::detail;\nusing namespace ::acme::detail;\n"
+            "using namespace legacy; namespace acme { } using namespace ::acme;\n\
+             using namespace ::legacy::detail; using namespace ::acme::detail;\n"
         ),
         "{image}"
     );

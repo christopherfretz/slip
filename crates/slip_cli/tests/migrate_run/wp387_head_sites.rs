@@ -244,3 +244,83 @@ fn wp387_family_split_without_a_moving_anchor_lands() {
     assert!(rounds >= 2, "{summary:?}");
     assert_verified("wp387_split_no_mover", &overlay, &report, &posts);
 }
+
+/// The `S6` pins a round's stay set took (`stay-explain.<round>`), by name.
+fn s6_pins(store: &Path, round: usize) -> Vec<String> {
+    let stays = fs::read_to_string(store.join(format!("stay-explain.{round}"))).unwrap();
+    stays
+        .lines()
+        .filter_map(|row| row.strip_prefix("S6\tpin\t"))
+        .map(|row| row.split('\t').next().unwrap().to_owned())
+        .collect()
+}
+
+/// Review round 2, F5: a refusal that pins a pair's subjects (the relative
+/// target `sys` of `using namespace sys;`, written from the root behind the
+/// inline `legacy::v1`: `inline_view`, which pins the pair's subject
+/// `legacy::sys::moving_sys()`) beside F1's holder-only `family_split` in the
+/// same unit. The split is an independent cure (its holder `legacy::a::user()`
+/// is a mover), so the pair's pins wait a round: the first round pins the
+/// holder only, and the second the pair's subject. Without the holders in
+/// the curing check, the first round would pin both.
+#[test]
+fn wp387_family_split_holder_defers_a_pair_refusal() {
+    const DEP: &str = "#pragma once\nnamespace legacy {\nint dep_anchor();\ninline namespace v1 {\n\
+        namespace sys {\nint stays_sys();\n}\n}\n}\n";
+    const OWN: &str = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+        inline namespace v1 {\nnamespace sys { int moving_sys(); }\n}\n}\n";
+    const A: &str = "#include \"own.h\"\nusing namespace legacy;\nusing namespace sys;\n\
+        namespace legacy { int owned_fn() { return 1; } namespace sys { int moving_sys() { return 2; } } }\n\
+        namespace legacy {\n\
+        namespace a { namespace X86 { inline int get_A() { return 1; } } }\n\
+        namespace b { namespace X86 { inline int get_A() { return 2; } } }\n\
+        #define GET(N) X86::get_##N()\n\
+        namespace a { inline int user() { return GET(A); } }\n\
+        namespace b { inline int user() { return GET(A); } }\n}\n\
+        int user() { return owned_fn() + dep_anchor() + stays_sys() + moving_sys() + legacy::a::user() + legacy::b::user(); }\n";
+    let root = test_root("wp387_split_defers_pair");
+    let src = root.join("src");
+    fs::create_dir_all(src.join("dep")).unwrap();
+    for (rel, text) in [("dep/keep.h", DEP), ("own.h", OWN), ("a.cpp", A)] {
+        fs::write(src.join(rel), text).unwrap();
+    }
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
+    let policy = root.join("policy");
+    fs::write(
+        &policy,
+        "stay legacy::a::X86::get_A\nstay legacy::b::X86::get_A\nstay legacy::b::user\n",
+    )
+    .unwrap();
+    let store = root.join("store");
+    let summary = root.join("summary.json");
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    for (flag, path) in [
+        ("--policy", &policy),
+        ("--db", &cdb),
+        ("--owned", &src),
+        ("--readonly", &src.join("dep")),
+        ("--store", &store),
+        ("--vfs", &root.join("vfs.json")),
+        ("--summary", &summary),
+    ] {
+        args.extend([OsString::from(flag), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{out}\n{err}");
+    let summary = json::parse(&fs::read(summary).unwrap()).unwrap();
+    let rounds = get_field(&summary, "rounds").and_then(Value::as_array).unwrap();
+    assert!(rounds.len() >= 3, "{summary:?}");
+    let sites = |round: usize, reason: &str| {
+        get_field(&rounds[round], "sites_by_reason").and_then(|s| get_u64(s, reason))
+    };
+    // Round 1: the split refuses and pins its holder; the pair's refusal waits.
+    assert_eq!(sites(0, "macro_body"), Some(1), "{summary:?}");
+    assert_eq!(sites(0, "inline_view"), None, "{summary:?}");
+    assert_eq!(get_u64(&rounds[0], "pins_added"), Some(1), "{summary:?}");
+    assert_eq!(s6_pins(&store, 2), ["legacy::a::user()"]);
+    // Round 2: the holder stays, and the pair's refusal pins its subject.
+    assert_eq!(sites(1, "macro_body"), None, "{summary:?}");
+    assert_eq!(sites(1, "inline_view"), Some(1), "{summary:?}");
+    assert_eq!(get_u64(&rounds[1], "pins_added"), Some(1), "{summary:?}");
+    assert_eq!(s6_pins(&store, 3), ["legacy::a::user()", "legacy::sys::moving_sys()"]);
+}
