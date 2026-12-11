@@ -2326,13 +2326,17 @@ and `wrong` are unchanged by it. Code: `xtask/src/corpus/asked.rs`.
   `moves`, one of the fold's movers) and `held`, one object per other unit:
   `unit`, `name`, and the `rule` and `arm` of its stay explanation
   (`FoldOutput::stay_why`, the line of `stay-explain.<round>`; `-` and
-  `outside` for a unit neither held nor moved, no owned unit under
-  `--from`). Nothing is derived again: the bindings and the explanation are
+  `outside` for a unit the stay set does not hold that is no mover either:
+  not owned, or not under `--from`). Nothing is derived again: the bindings and the explanation are
   the fold's. `null` without a fold (a fold error); `[]` without a policy.
-- **The sides** (the summary's `sides`): `movers` and `stayers`, the unit ids
-  of the owned units under `--from` the last round's stay set does not and
-  does hold, sorted (the units `m4.fold.movers` and `m4.fold.stayers` count,
-  `FoldOutput::mover_units` and `stayer_units`); `null` without a fold.
+- **The sides** (the summary's `sides`), unit ids, sorted: `movers`, the
+  owned units under `--from` the last round's stay set does not hold (the
+  units `m4.fold.movers` counts, `FoldOutput::mover_units`), and `stayers`,
+  every unit the stay set holds (the keys of `stay-explain.<round>`): the
+  owned units `m4.fold.stayers` counts and the rest, read-only dependencies
+  (S1) included. "Ended as a stayer" has one meaning: a `stay` entry's unit
+  is achieved, a `stayed` witness's unit passes, and the unit has a stay
+  explanation line, exactly when it is in `stayers`. `null` without a fold.
 - **Witnesses.** A registry target's `moved` and `stayed` names are bound by
   the product, never by the harness: after `slip migrate run`, and before the
   judges, each is passed to `slip units --plan <the run's plan> --store <its
@@ -2363,7 +2367,8 @@ and `wrong` are unchanged by it. Code: `xtask/src/corpus/asked.rs`.
   `held_0_keys`), each `null` without a source. The history line gains
   `policy_entries` and `policy_honoured` (an entry is honoured when no unit
   is held) when the summary has a policy report, `witnesses_ok` and
-  `witnesses_failed` always, and `kept_held`, `kept_via` and `kept_held_0`
+  `witnesses_failed` when the witnesses were checked (the line prints `-`
+  for a target without witnesses or a run without a fold), and `kept_held`, `kept_via` and `kept_held_0`
   when verify ran. `corpus migrate`'s result and line change only by these
   fields.
 
@@ -3708,16 +3713,20 @@ such tests prints which kind each root is, and fails in the same case.
   `slip migrate run` and counts `unjudged`, and the refusal of a target
   with tests without `--no-tests`.
 - `xtask/src/corpus/asked.rs` (unit tests), `xtask/tests/corpus_migrate.rs`
-  (`target_run_*witness*`) and `crates/slip_cli/tests/migrate_run/wp397_policy_asked.rs`
+  (`target_run_*witness*`) and `crates/slip_cli/tests/migrate_run/wp397_*.rs`
   — §6.6.2: a witness on each side, a unit outside both sides, a witness
   binding nothing named in the error, batches within 64 that count a
   needle's other observers, the kept counts and the policy counts; a run
   that binds its witnesses with `slip units` on its own plan and store and
   prints `policy`, `witnesses` and `kept`, one whose witness ended on the
-  other side (`vacuous`, `wrong` 0), and one whose witness binds nothing; a
-  real `slip migrate run` whose policy entries are honoured, held by S7 and
-  held by a pin, and whose report and sides agree with its
-  `stay-explain.<round>`.
+  other side (`vacuous`, `wrong` 0), one whose witness binds nothing, and
+  one whose fold failed (no witness checked, `witnesses=-`); a real `slip
+  migrate run` whose policy entries are honoured, held by S7 and held by a
+  pin, and whose report and sides agree with its `stay-explain.<round>`;
+  the real `slip units --name` binding what the fold bound, on the side the
+  summary reports; and a read-only dependency the stay set holds (S1) that
+  the policy report, the sides and the stay explanation all count a
+  stayer.
 - `xtask/tests/corpus.rs` — §8: rows and their Kiln pins, every
   malformed-row error, the committed `llvm` row (§8.1); root and layout
   (§8.2); `path`, `list` and usage errors through the binary (§8.3); the

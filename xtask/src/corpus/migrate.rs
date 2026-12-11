@@ -1612,9 +1612,15 @@ fn asked_fields(
             ("policy_honoured", u64_val(p.honoured)),
         ]);
     }
-    let w = witnesses.unwrap_or_default();
-    let ok = w.iter().filter(|r| r.ok()).count() as u64;
-    f.extend([("witnesses_ok", u64_val(ok)), ("witnesses_failed", u64_val(w.len() as u64 - ok))]);
+    // Only when the witnesses were checked: a run without witnesses, or whose fold
+    // failed, writes none (the line's `-`).
+    if let Some(w) = witnesses {
+        let ok = w.iter().filter(|r| r.ok()).count() as u64;
+        f.extend([
+            ("witnesses_ok", u64_val(ok)),
+            ("witnesses_failed", u64_val(w.len() as u64 - ok)),
+        ]);
+    }
     if let Some(k) = kept {
         f.extend([
             ("kept_held", u64_val(k.held)),

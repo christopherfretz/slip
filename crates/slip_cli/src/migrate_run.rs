@@ -1861,12 +1861,16 @@ fn policy_report_json(fold: &FoldOutput) -> Value {
     Value::Array(entries)
 }
 
-/// The last round's movers and stayers by unit id (WP-397; `FoldOutput::mover_units`,
-/// `stayer_units`): what the harness looks a witness's units up in.
+/// The last round's movers and stayers by unit id (WP-397): what the harness looks a
+/// witness's units up in. The movers are `FoldOutput::mover_units`; the stayers are every
+/// unit the stay set holds (`FoldOutput::stay_why`, the keys of `stay-explain.<round>`),
+/// read-only dependencies (S1) included, as the policy report counts a `stay` achieved.
 fn sides_json(fold: &FoldOutput) -> Value {
     let ids =
         |keys: &[Digest]| Value::Array(keys.iter().map(|k| Value::Str(k.to_string())).collect());
-    json_obj(vec![("movers", ids(&fold.mover_units)), ("stayers", ids(&fold.stayer_units))])
+    let stayers: Vec<Digest> =
+        fold.stay_why.iter().map(|w| w.key).collect::<BTreeSet<_>>().into_iter().collect();
+    json_obj(vec![("movers", ids(&fold.mover_units)), ("stayers", ids(&stayers))])
 }
 
 fn frozen_observers_json(explain: Option<&FrozenExplain>) -> Value {

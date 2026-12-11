@@ -4991,3 +4991,39 @@ fn target_run_refuses_a_parked_target() {
     );
     assert!(!fx.stage.join("slip-args").exists(), "nothing ran");
 }
+
+/// R-1 review (§6.6.2): a target whose fold failed checks no witness, and says
+/// so: the line prints `witnesses=-` and the history line has no witness
+/// counts, never `0/0`.
+#[test]
+fn target_run_fold_error_checks_no_witness_and_prints_dash() {
+    let fx = witness_fixture();
+    stage_asked(&fx, &[], &[], &[]);
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    *edit_field(&mut summary, "stop_reason") = Value::Str("fold_error".into());
+    *edit_field(&mut summary, "overlay") = Value::Null;
+    *edit_field(&mut summary, "sides") = Value::Null;
+    *edit_field(&mut summary, "policy") = Value::Null;
+    let Value::Array(units) = edit_field(&mut summary, "units") else { unreachable!() };
+    for unit in units {
+        *edit_field(unit, "edited") = Value::Bool(false);
+        let reasons = Value::Array(vec![Value::Str("to_not_namespace".into())]);
+        *edit_field(unit, "refusal_reasons") = reasons.clone();
+        *edit_field(unit, "final_refusal_reasons") = reasons;
+    }
+    write_json(&path, &summary);
+    fs::write(fx.stage.join("migrate-exit"), "1").unwrap();
+    let mut out = Vec::new();
+    assert!(
+        !targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out).unwrap()
+    );
+    let line = target_line(&out);
+    for part in [" witnesses=- ", " policy=- ", " status=error "] {
+        assert!(line.contains(part), "{part}: {line}");
+    }
+    let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    assert!(!args.lines().any(|l| l.starts_with("units ")), "{args}");
+    let history = fs::read_to_string(fx.repo.join("curves/mini-witness.jsonl")).unwrap();
+    assert!(!history.contains("witnesses_"), "{history}");
+}

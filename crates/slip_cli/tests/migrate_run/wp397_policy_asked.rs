@@ -118,7 +118,8 @@ fn wp397_summary_reports_each_policy_entry_asked_against_achieved() {
 /// WP-397: the summary's counts agree with the stay explanation they are
 /// taken from: a held unit is a line of `stay-explain.<last round>` with that
 /// rule and arm, a unit that stayed as asked is a line, one that moved as asked
-/// is no line and is a mover; and the sides are the round's movers and stayers.
+/// is no line and is a mover; the movers are the round's, and the stayers are
+/// exactly the units of the stay explanation (the round's owned stayers among them).
 #[test]
 fn wp397_policy_report_and_sides_agree_with_the_stay_explanation() {
     let (root, summary) = policy_run("wp397-cross");
@@ -127,8 +128,11 @@ fn wp397_policy_report_and_sides_agree_with_the_stay_explanation() {
     let (movers, stayers) = (ids(sides, "movers"), ids(sides, "stayers"));
     let last = rounds_of(&summary).last().unwrap();
     assert_eq!(get_u64(last, "movers"), Some(movers.len() as u64));
-    assert_eq!(get_u64(last, "stayers"), Some(stayers.len() as u64));
-    assert!(stayers.iter().all(|k| lines.contains_key(k)), "every stayer has a stay line");
+    assert!(get_u64(last, "stayers").unwrap() <= stayers.len() as u64);
+    assert!(
+        stayers.iter().eq(lines.keys()),
+        "the stayers are the stay explanation's units: {stayers:?} {lines:?}"
+    );
     assert!(movers.iter().all(|k| !lines.contains_key(k)), "no mover has one");
     assert!(movers.windows(2).all(|w| w[0] < w[1]) && stayers.windows(2).all(|w| w[0] < w[1]));
     let mut checked = 0;

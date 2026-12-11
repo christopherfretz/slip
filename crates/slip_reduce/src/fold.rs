@@ -754,10 +754,9 @@ pub struct FoldOutput {
     /// explanation, `spec/harness.md` §6.6).
     pub stay_why: Vec<StayWhy>,
     /// WP-397: the owned units under `--from` the stay set does not hold (the movers,
-    /// `m4.fold.movers` of them), and those it holds (`m4.fold.stayers`), each sorted.
-    /// Diagnostic, as `stay_why` is: no part of the basis.
+    /// `m4.fold.movers` of them), sorted. Diagnostic, as `stay_why` is: no part of the
+    /// basis.
     pub mover_units: Vec<Digest>,
-    pub stayer_units: Vec<Digest>,
     /// WP-295: the files whose use record (`used_declared_only`) is incomplete, sorted.
     pub incomplete_use_files: Vec<Vec<u8>>,
     /// Design 11 §1.7: frozen observers and their direct S8 evidence.
@@ -2240,7 +2239,7 @@ fn fold_from_summary(
     let checked = |info: &EntityInfo| info.ever_owned && info.ever_unit;
     // WP-295 (D-C): the owned units under `--from`, split by the stay set, for the pin
     // budget and the convergence history (`m4.fold.movers`, `m4.fold.stayers`).
-    // WP-397: the units themselves, for the run summary's sides and policy report.
+    // WP-397: the movers themselves, for the run summary's sides and policy report.
     let (mut mover_units, mut stayer_units) = (BTreeSet::new(), BTreeSet::new());
     for (key, info) in &entities {
         if !checked(info) {
@@ -3200,7 +3199,6 @@ fn fold_from_summary(
         unlisted_root_files,
         stay_why,
         mover_units: mover_units.into_iter().collect(),
-        stayer_units: stayer_units.into_iter().collect(),
         incomplete_use_files: incomplete_use_files.into_iter().collect(),
         frozen_explain: FrozenExplain { observers: frozen_observers, movers, stayers, s8_units },
         counters: [
