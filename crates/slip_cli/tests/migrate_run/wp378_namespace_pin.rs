@@ -252,7 +252,7 @@ fn wp389_directive_holder_pins_its_unit_then_round_2_maps() {
     for line in [
         " namespace legacy { template int R<GRT>::h; }\n",
         "+int user() { return legacy::R<acme::G>::h; }\n",
-        " template<class T> int R<T>::h = 0;\n+} namespace acme {\n struct G {};\n",
+        "+template<class T> int R<T>::h = 0; } namespace acme {\n struct G {};\n",
     ] {
         assert!(patch.contains(line), "{line}\n{patch}");
     }
@@ -373,7 +373,45 @@ fn wp389_nested_directive_holder_pins_its_unit_not_by_name() {
     let patch = wp389_judge(tag, &root);
     for line in [
         " namespace legacy { namespace in { template int R<GRT>::h; } }\n",
-        "+}} namespace legacy { namespace in {\n template<class T> struct R",
+        "+}} namespace legacy { namespace in { template<class T> struct R { static int h; };\n",
+    ] {
+        assert!(patch.contains(line), "{line}\n{patch}");
+    }
+}
+
+/// WP-389's rule reaches every instance with no text
+/// (`spec/landed/migrate/WP-389.md`): the members of `R<int>`, its nested
+/// class's static member and the hidden friend `g(R<int>)` take `R`'s stayer
+/// side, so in the mover `m` the ADL call `g(r)` (class A) and the member call
+/// `r.f()` (class L) propose `spell_s` (`relocate_requalify`'s
+/// `wp389_every_textless_instance_takes_its_patterns_side`). Neither has a
+/// site: the run completes in one round, the apply leaves both calls as
+/// written, and Clang and `slip verify` accept the image.
+#[test]
+fn wp389_every_textless_instance_maps_and_verifies() {
+    let a = "namespace legacy {\n\
+        template<class T> struct R { static int h; int f(); struct I { static int k; }; \
+        enum E { e0 }; friend int g(R) { return 2; } };\n\
+        template<class T> int R<T>::h = 0;\n\
+        template<class T> int R<T>::f() { return h; }\n\
+        template<class T> int R<T>::I::k = 0;\n\
+        int m() { R<int> r; return g(r) + R<int>::h + r.f() + R<int>::I::k + R<int>::e0; }\n\
+        }\n\
+        template struct legacy::R<char>;\n\
+        int u() { return legacy::R<long>::h + legacy::m(); }\n";
+    let tag = "wp389-reach";
+    let (root, summary, _) = wp378_run_in(tag, "#pragma once\n", a, None, "stay legacy::R\n");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else { panic!() };
+    assert_eq!(rounds.len(), 1, "{summary:?}");
+    assert_eq!(get_u64(&rounds[0], "h_violation"), Some(0), "{summary:?}");
+    let patch = wp389_judge(tag, &root);
+    for line in [
+        "+int m() { ::legacy::R<int> r; return g(r) + ::legacy::R<int>::h + r.f() + \
+         ::legacy::R<int>::I::k + ::legacy::R<int>::e0; }\n",
+        "+int u() { return legacy::R<long>::h + acme::m(); }\n",
+        " template struct legacy::R<char>;\n",
     ] {
         assert!(patch.contains(line), "{line}\n{patch}");
     }
