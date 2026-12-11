@@ -17715,3 +17715,7 @@ fn wp398_dependent_call_through_split_namespace_refused() {
     assert_eq!(run.refusal_subjects, ["legacy::support::endian::read"]);
     assert_eq!(case_exits(&done, &["main.cpp", "r.cpp"]), (Some(0), Some(0)));
 }
+
+/// Review probes (zz, not for merge).
+#[path = "zz_review155/cases.rs"]
+mod zz_review155;
