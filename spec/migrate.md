@@ -3473,7 +3473,8 @@ for each component c, leader through anchor:
         f is a using-shadow:                 need(π(f));  not carried(f) → Unseen (shadow_dead)
         otherwise (c is the anchor):         need(θ(f))                                (no θ → Unseen (placement))
         the route is argument-dependent (Kiln `AdlNamespace { ns }`) and Kiln records bringers of ns (WP-398):
-            for each bringer b of ns:         cur := θ(b);  need(θ(f))                  (no θ(b) → Unseen (placement))
+            for each bringer b of ns, c(b) its namespace-scope carrier:
+                                              cur := θ(c(b));  need(θ(f))               (no θ(c(b)) → Unseen (placement))
     the component, by the first rule that matches (RQ-26):
         some route is Unseen                                   → Unseen (the first such route's cause, in Kiln's route order)
         c is a step and two alive routes left different views  → Unseen (step_disagree)
@@ -3489,8 +3490,13 @@ need(p):  alive iff p == Out or p == cur;  else Dead
 - **An argument-dependent route is read from its bringers** (WP-398,
   `spec/landed/migrate/WP-398.md`). Its lookup is made in `ns` as the
   associated entities that bring `ns` place it ([basic.lookup.argdep]/2), not
-  from the call's holder: the route enters the view θ(b) of each bringer `b`
-  Kiln records for `ns` (`kiln/spec/ast.md` §18.7.4) and needs θ(f) there.
+  from the call's holder: the route enters the view θ(c(b)) for each bringer
+  `b` Kiln records for `ns` (`kiln/spec/ast.md` §18.7.4) and needs θ(f) there.
+  c(b) is `b`'s namespace-scope carrier: `b` for a namespace member, else the
+  class or function at namespace scope on its chain of semantic parents (a
+  nested class's outermost class; a local class's or a lambda's closure type's
+  enclosing function or class), since a class's associated namespace is the
+  innermost namespace enclosing it.
   Every bringer must hold (a conjunction, stricter than the lookup hold's
   `adl_ns`, §4). With no bringer recorded the route is read as before: the
   found declaration alone, from `cur`. The route's other effects on the image

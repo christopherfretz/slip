@@ -1419,8 +1419,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// An argument-dependent route (Kiln's `AdlNamespace { ns }`, WP-398): its
     /// lookup is made in `ns` as each entity that brings `ns` to the call places
     /// it ([basic.lookup.argdep]/2), never from the call's holder. For each
-    /// bringer the route enters the view of the bringer's θ (no θ: `unseen`,
-    /// `placement`) and runs the found declaration's events `found` there; every
+    /// bringer the route enters the view of θ of the bringer's namespace-scope
+    /// carrier ([`namespace_scope_carrier`]; no θ: `unseen`, `placement`) and runs the found declaration's events `found` there; every
     /// bringer must hold, as every route of an anchor must. This is the lookup
     /// hold's `adl_ns` route read for one written name (`spec/migrate.md` kind 7).
     fn adl_route(
@@ -1431,6 +1431,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
     ) -> Vec<Event> {
         let mut route = Vec::with_capacity(bringers.len() * (found.len() + 1));
         for &b in bringers {
+            let b = namespace_scope_carrier(self.ast, b);
             cx.route_decls.push(b);
             match self.need_found(b, cx) {
                 Event::Need(side) => route.push(Event::Enter(View::brought(side))),
@@ -2982,6 +2983,29 @@ fn adl_bringers(wr: &WrittenRefs, id: WrittenRefId, rt: &Route) -> Option<Vec<De
     let RouteKind::AdlNamespace { ns } = rt.kind else { return None };
     let bringers = wr.adl_set(id)?.bringers(ns);
     (!bringers.is_empty()).then(|| bringers.to_vec())
+}
+
+/// The declaration whose semantic parent is a namespace (or the translation
+/// unit, or a linkage specification or export at namespace scope) on `d`'s chain
+/// of semantic parents: `d` itself for a namespace member, the enclosing class for
+/// a nested class, and for a local class or a lambda's closure type the class or
+/// function at namespace scope that encloses it. A class's associated namespace
+/// is the innermost namespace enclosing it ([basic.lookup.argdep]/2), and that
+/// namespace lands in the image where this declaration does. `d` when the chain
+/// passes its bound.
+fn namespace_scope_carrier(ast: &Ast, d: DeclId) -> DeclId {
+    let mut cur = d;
+    for _ in 0..256 {
+        let Some(parent) = ast.decls.get(cur).ctx() else { return cur };
+        match ast.decls.get(parent).kind() {
+            DeclKind::Namespace
+            | DeclKind::TranslationUnit
+            | DeclKind::LinkageSpec
+            | DeclKind::Export => return cur,
+            _ => cur = parent,
+        }
+    }
+    d
 }
 
 fn is_adl(

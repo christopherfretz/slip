@@ -17586,6 +17586,45 @@ int g() { R r; S s; return f(r, s) + f(s, r); }
     }
 }
 
+/// WP-398, a bringer with no namespace-scope text: a lambda's closure type
+/// brings the namespace that encloses its function ([basic.lookup.argdep]/2),
+/// read at the function's θ. `call(1, [](int v) { ... })` in `P::g`, defined at
+/// file scope under `using namespace legacy;`, finds the staying `call` by
+/// ordinary lookup and through the closure: both hold, so the call is kept
+/// (before reading the closure through its function, the route was `unseen`
+/// and refused the plan, `route_unseen`; lib/Support's `any_of` and
+/// `handleErrors` calls).
+#[test]
+fn wp398_lambda_bringer_read_through_its_function() {
+    let h = "#pragma once
+namespace legacy {
+template <class F> int call(int x, F f) { return f(x); }
+int other();
+struct P { int g(); };
+}
+";
+    let a = "#include \"h.h\"
+namespace legacy { int other() { return 1; } }
+using namespace legacy;
+int P::g() { return call(1, [](int v) { return v; }) + call(1, [](int v) { return other() + v; }); }
+";
+    let m = "#include \"h.h\"\nint main() { legacy::P p; return p.g() - 3; }\n";
+    let files = [("h.h", h), ("a.cpp", a), ("m.cpp", m)];
+    let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[][..]), ("m.cpp", &[][..])];
+    let done = converge("wp398_lambda", &files, &obs, "stay legacy::P\nstay legacy::call");
+    let run = engine(&done);
+    assert!(run.accepted && run.edited && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    let text = engine_text(&done, "a.cpp");
+    assert!(
+        text.contains("int P::g() { return call(1, [](int v) { return v; }) + call(1,"),
+        "{text}"
+    );
+    assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+}
+
 /// `MsgPackReader.cpp`'s `endian::read<T, Endianness>(Current)`, reduced: a
 /// dependent call through `using namespace legacy::support;` whose namespace
 /// `endian` splits (`other` stays).
