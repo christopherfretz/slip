@@ -378,3 +378,6 @@ fn wp389_nested_directive_holder_pins_its_unit_not_by_name() {
         assert!(patch.contains(line), "{line}\n{patch}");
     }
 }
+
+#[path = "zz_wp389_probe.rs"]
+mod zz_wp389_probe;
