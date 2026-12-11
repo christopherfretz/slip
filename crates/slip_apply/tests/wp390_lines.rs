@@ -20,7 +20,7 @@ use std::io;
 
 use slip_apply::{Files, LineCounts, build_counted};
 use slip_model::edits::{Piece, Side, TokenRange, tiers};
-use slip_model::editset::{EditSet, InsertEdit, SCHEME, SetInsertions, SetState};
+use slip_model::editset::{Edit, EditSet, InsertEdit, SCHEME, SetInsertions, SetState};
 use slip_model::formats;
 use slip_model::hash::content_digest;
 use slip_model::{Digest, FileRef};
@@ -56,7 +56,14 @@ fn ins(at: usize, side: Side, (lo, hi): (usize, usize), text: &str) -> InsertEdi
 }
 
 /// The post-image of `pre` with `inss`, and what apply did to its lines.
-fn apply(pre: &str, mut inss: Vec<InsertEdit>) -> (String, LineCounts) {
+fn apply(pre: &str, inss: Vec<InsertEdit>) -> (String, LineCounts) {
+    apply_edits(pre, vec![], inss)
+}
+
+/// The post-image of `pre` with `edits` and `inss`, and what apply did to
+/// its lines.
+fn apply_edits(pre: &str, mut edits: Vec<Edit>, mut inss: Vec<InsertEdit>) -> (String, LineCounts) {
+    edits.sort_by_key(|e| (e.file, e.lo, e.hi));
     inss.sort_by_key(|e| (e.file, e.at, e.side, e.rank));
     let path = b"/src/a.cc".to_vec();
     let set = EditSet {
@@ -73,7 +80,7 @@ fn apply(pre: &str, mut inss: Vec<InsertEdit>) -> (String, LineCounts) {
         }],
         subjects: vec![],
         rules: vec![],
-        edits: vec![],
+        edits,
         groups: vec![],
         changed: vec![],
         kept: vec![],
@@ -221,4 +228,22 @@ fn wp390_line_directive_fallback() {
     );
     assert_eq!(counts, LineCounts { directives: 1, shifted_edits: 0 });
     assert_eq!(run("fallback", &post), 0, "{post}");
+}
+
+/// A replace edit whose text holds another number of line breaks than the
+/// bytes it replaces shifts every line after it: apply writes it as it is
+/// (a migration writes none) and counts it; one that keeps the count is not
+/// counted.
+#[test]
+fn wp390_line_shifting_edit_is_counted() {
+    let pre = "int a = 1;\nint b = 2;\nint c = 3;\n";
+    let at = |s: &str| pre.find(s).unwrap() as u64;
+    let edits = vec![
+        common::edit(0, at("1;"), at("1;") + 1, vec![common::lit(b"1 +\n0")]),
+        common::edit(0, at("2;"), at("2;") + 1, vec![common::lit(b"4")]),
+        common::edit(0, at(";\nint c"), at("int c"), vec![common::lit(b"; ")]),
+    ];
+    let (post, counts) = apply_edits(pre, edits, vec![]);
+    assert_eq!(post, "int a = 1 +\n0;\nint b = 4; int c = 3;\n");
+    assert_eq!(counts, LineCounts { directives: 0, shifted_edits: 2 });
 }
