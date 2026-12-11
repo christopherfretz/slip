@@ -103,3 +103,65 @@ fn zz_wp397_real_units_name_binds_as_the_fold_and_lands_in_sides() {
     ];
     assert_eq!(seen, want);
 }
+
+/// A read-only dependency the stay set holds (S1): the policy report counts a
+/// `stay` entry on it as achieved (its unit has a `stay-explain` line), but the
+/// summary's `sides` leave it out (owned units only), so a registry `stayed`
+/// witness on the same entity is `outside` and makes the run `vacuous`. The
+/// two outputs of WP-397 should agree on where one entity ended.
+#[test]
+fn zz_wp397_readonly_stayer_agrees_between_policy_report_and_sides() {
+    let root = test_root("zz-wp397-readonly");
+    let (src, ext) = (root.join("src"), root.join("ext"));
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(&ext).unwrap();
+    fs::write(ext.join("e.h"), "#pragma once\nnamespace legacy { inline int e() { return 3; } }\n")
+        .unwrap();
+    fs::write(src.join("h.h"), "#pragma once\nnamespace legacy { inline int m() { return 2; } }\n")
+        .unwrap();
+    fs::write(
+        src.join("a.cpp"),
+        "#include \"h.h\"\n#include \"../ext/e.h\"\nint u() { return legacy::m() + legacy::e(); }\n",
+    )
+    .unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
+    let pf = root.join("policy.txt");
+    fs::write(&pf, "stay legacy::e\nmoves legacy::m\n").unwrap();
+    let summary_path = root.join("summary.json");
+    let mut args = os(&["migrate", "run", "--db"]);
+    args.push(cdb.into());
+    args.extend(os(&["--from", "legacy", "--to", "acme", "--owned"]));
+    args.push(src.clone().into());
+    args.push("--readonly".into());
+    args.push(ext.clone().into());
+    for (flag, p) in [
+        ("--store", root.join("store")),
+        ("--rounds-dir", root.join("rounds")),
+        ("--summary", summary_path.clone()),
+        ("--vfs", root.join("vfs.json")),
+        ("--policy", pf),
+    ] {
+        args.push(flag.into());
+        args.push(p.into());
+    }
+    args.extend(os(&["-j", "1"]));
+    let out = proc::program(env!("CARGO_BIN_EXE_slip"))
+        .args(&args)
+        .env("SLIP_HARNESS", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let summary = json::parse(&fs::read(&summary_path).unwrap()).unwrap();
+    let Some(Value::Array(entries)) = get_field(&summary, "policy") else { panic!() };
+    let stay = entries.iter().find(|e| get_str(e, "asked") == Some("stay")).unwrap();
+    assert_eq!(get_u64(stay, "achieved"), Some(1), "the policy report: `stay legacy::e` honoured");
+    let ids = units_named(&root, &summary, "legacy::e");
+    assert_eq!(ids, id_set(stay, "bound"));
+    let sides = get_field(&summary, "sides").unwrap();
+    let stayers = id_set(sides, "stayers");
+    assert!(
+        ids.is_subset(&stayers),
+        "a `stayed = [\"legacy::e\"]` witness would be `outside` (vacuous) although the policy \
+         report says the entry was honoured: sides={sides:?}"
+    );
+}
