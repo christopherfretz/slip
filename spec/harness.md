@@ -2215,6 +2215,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
 cargo xtask corpus target list
 cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--keep]
         [-j <n>] [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
+        [--test-timeout <seconds>] [--fresh-baseline]
+cargo xtask corpus target sweep --tier <tier> [the options of run but --plan-only,
+        --no-tests, --keep and --fresh-baseline]
 cargo xtask corpus target plot [--history-dir <dir>]
 ```
 
@@ -2241,10 +2244,12 @@ per target (WP-392). The code is `xtask/src/corpus/targets.rs`.
   and an `until`, all non-empty: `excluded` (`unit`, a closure unit relative
   to the corpus's `src/`, kept out of the migration; only with `tests`),
   `frozen` (`unit`), `patch` (`path`, a companion patch) and `expected_diff`
-  (`test`, with an `owner` once the target is `met`). `frozen`, `patch`,
-  `expected_diff` and the witnesses are recorded here and read by the
-  packages that build and run the tests and check the witnesses; a run does
-  not use them yet.
+  (`test`, `<test binary>:<Suite.Name>` with a binary of the target's
+  `tests`, and an `owner` once the target is `met`). `patch` and
+  `expected_diff` need `tests`; a companion patch is a file of the
+  repository, applied with `patch -p0` to the corpus's `src/`. A run with
+  tests uses `frozen`, `patch` and `expected_diff` (§6.6.2); the witnesses
+  are recorded here and not checked yet.
 - **Inheritance.** `base = "<target>"` inherits every key and array table of
   that target (transitively) except `base`, `tier`, `state`, `why` and
   `until`, which every target states itself. A key or an array table the target writes replaces
@@ -2269,8 +2274,8 @@ per target (WP-392). The code is `xtask/src/corpus/targets.rs`.
     as `compile_commands.json` in the run's work directory and passed as
     `--db` to `slip migrate run` and `slip parse`; no `--only` is passed.
     Closure units with no database entry are printed and recorded. Such a
-    target runs only with `--no-tests` or `--plan-only`: building and
-    running its tests before and after is not done yet, and is refused.
+    target runs its tests before and after (§6.6.2) unless `--no-tests` or
+    `--plan-only` is given.
   - `--policy <file>` goes to `slip migrate run` when the row has a policy;
     the selection records it (relative to the repository) and, for a
     filtered database, `database: "filtered"`.
@@ -2298,7 +2303,11 @@ per target (WP-392). The code is `xtask/src/corpus/targets.rs`.
     (the last round's), the wall time of each phase (`survey`, `plan`,
     `apply`, `coord`, `clang`, `verify`), `wall`, `rss_sum` and `rss_max`
     (GiB), and `plan_only=true` for a plan-only run; `-` for what the run
-    did not record.
+    did not record. A run with tests adds §6.6.2's fields.
+- **`sweep --tier <tier>`** runs `run` on every target of the tier that is
+  not parked, in the registry's order, each whatever the one before did,
+  then prints `<target>: passed`, `failed` or `error: <message>` for each.
+  It passes when every run passed.
 - **`plot`** reads every `<history-dir>/*.jsonl` as `corpus migrate-plot`
   reads a history; a line whose `target` is not its file's is an error. It
   prints a table of each target's last point (runs, commit, units,
@@ -2306,6 +2315,83 @@ per target (WP-392). The code is `xtask/src/corpus/targets.rs`.
   `bench/results/targets/history.svg`: one series per target of
   verified + vbo % (not for plan-only points) and of moved %, a red ring on
   each point with `wrong` above 0.
+
+### 6.6.2 A target's tests before and after
+
+`target run` of a target with `tests` (and neither `--no-tests` nor
+`--plan-only`) builds and runs each test binary before and after the
+migration and compares them test by test (WP-399, generalising WP-364's
+`corpus support-tests`). The code is `xtask/src/corpus/target_tests.rs`;
+`corpus support-tests llvm --from llvm --to mason` is an alias of
+`target run support` (another migration is refused).
+
+- **The sides.** The work directory (`$CARGO_TARGET_DIR/corpus-targets/<target>/`,
+  else `target/`) holds `baseline/` and `migrated/`, each a copy of the
+  corpus's `src/` (all but `.git`), made read-only, configured with the
+  corpus row's cmake arguments and a file API query in its own `build/`.
+  The baseline's codemodel gives each binary's closure (§6.6.1); their
+  union, less `excluded`, is the filtered database the migration runs on.
+  The migration runs beside the baseline's builds.
+- **Builds.** One binary after another, `make -k --output-sync=target <T>`
+  under `time -v`, with the caller's `MAKEFLAGS` jobserver and nothing
+  else: the harness passes no `-j` of its own. A baseline binary that
+  builds runs twice, a migrated one once, each with a gtest JSON report,
+  its own `HOME` and `TMPDIR`, and `--test-timeout` (default 1800 s).
+- **The migrated side** is the copy with the migration's `final.patch`
+  applied (`patch -p0`). Every file under a `readonly` entry (the longest
+  `owned`/`readonly` entry covering a path decides) must then be
+  byte-identical to the corpus's, symlinks by target; any change is
+  `readonly_edited`. Then the companion patches apply, in order. A
+  migration whose patch is empty or whose fold blocked a unit leaves no
+  migrated side: `not_migrated`.
+- **Per test.** Tests whose two baseline runs disagree are flakes and left
+  out. A test whose outcome differs, or that one side lacks, is:
+  `declared` when `expected_diff` names `<binary>:<test>`; otherwise
+  `wrong` when every closure unit of the binary is `verified`,
+  `verified_by_outcome` or `unchanged` (a unit kept out of the migration,
+  excluded or without a database entry, excuses nothing); otherwise a
+  plain difference. A migrated binary that fails to build makes each of
+  its tests a plain difference, never `wrong`, never `same`; one that
+  builds and writes no report is a difference on each test, `wrong` on
+  accepted code. A binary's status is the worst of `build_failed`,
+  `wrong`, `no_report`, `differ`, `declared`, `same`.
+- **The status**, worst first: `baseline_failed` (a baseline binary did not
+  build, or a run wrote no report of at least one test or timed out),
+  `not_migrated`, `wrong`, `readonly_edited`, `differ` (a difference,
+  failed build or missing report), `declared`, `same`. The run passes when
+  the migration passes, the status is `same` or `declared`, and every unit
+  the migration froze is named by `frozen`. A baseline that is not clean
+  ends the run in an error.
+- **The baseline cache.** A clean baseline (closures, both runs' outcomes,
+  build records; no trees) is kept under `<target dir>/baseline/<corpus>/<key>/`
+  and reused by a later run of the same key, which then builds no baseline.
+  The key is the corpus's configure stamp (commit and every cmake
+  argument), the real path and content digest of `cc`, `c++`, `cmake` and
+  `make`, the C++ compiler's `--version` and `#include <...>` search list,
+  the test binaries in order and the cache's version; the whole key text is
+  compared, not only its digest. A new entry removes the entries of the
+  same tests under other keys. A corpus without a configure stamp is not
+  cached; `--fresh-baseline` does not reuse. Known limit: a system header
+  package updated without a change to these tools or the search list is
+  not detected; pass `--fresh-baseline` after one.
+- **Results.** `bench/results/targets/<target>.tests.json`: the status,
+  a summary line, the counts, the baseline's source (`built` or `cached`)
+  and key, the closure, the migration's status and totals, the read-only
+  check, the companion patches, `frozen` (declared and unlisted),
+  `expected_unused`, and per binary its status, build and run records and
+  the `identical` count, `differ`, `declared` and `wrong` (test, baseline,
+  migrated outcome), flakes and unaccepted units. The migration's own
+  result (§6.6.1) is written as before; the run appends one history line,
+  §6.6.1's with a `tests` object of the counts, also when it ends in an
+  error. The run's line adds the tests' `wrong` to `wrong=` and prints
+  `tests=` (the status), `baseline=`, `binaries=`, `same=`, `differ=`,
+  `declared=`, `tests_wrong=`, `flaky=`, `build_failed=`, `not_compiled=`,
+  `readonly_edited=` and `frozen_unlisted=`.
+- **Reaping.** Every way out removes both sides' sources, build trees and
+  scratch (logs stay) and the migration's work directory, unless `--keep`.
+- Known limit: verify's notes of changed names and strings
+  (`spec/verify.md` §4.4) are not in the migration's result, so a
+  `declared` entry is not checked against them.
 
 ## 7. Performance records
 

@@ -35,6 +35,7 @@ pub mod rename;
 pub mod rows;
 pub mod support_tests;
 pub mod survey;
+pub mod target_tests;
 pub mod targets;
 
 use build_env::{BuildEnv, Jobserver};

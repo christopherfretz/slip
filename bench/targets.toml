@@ -1,4 +1,5 @@
-# The breadth targets of `cargo xtask corpus target` (spec/harness.md §6.6.1).
+# The breadth targets of `cargo xtask corpus target` (spec/harness.md §6.6.1,
+# §6.6.2 for a target with tests).
 # One table per target, keyed by its name (dot-separated parts of lower-case
 # letters, digits, `-` and `_`).
 #
@@ -28,9 +29,13 @@
 # `until` (a condition somebody can check):
 #   [[<t>.excluded]]       unit = a closure unit kept out of the migration
 #   [[<t>.frozen]]         unit = a unit the plan may freeze
-#   [[<t>.patch]]          path = a companion patch applied after final.patch
-#   [[<t>.expected_diff]]  test = a test id whose outcome may differ; `owner`
-#                          is required once the target is met
+#   `patch` and `expected_diff` need `tests` (spec/harness.md §6.6.2):
+#   [[<t>.patch]]          path = a companion patch, a repository file applied
+#                          with `patch -p0` to the corpus's src/ after
+#                          final.patch
+#   [[<t>.expected_diff]]  test = `<test binary>:<Suite.Name>`, a test whose
+#                          outcome may differ (counted `declared`, not
+#                          `wrong`); `owner` is required once the target is met
 #
 # Units and witnesses are measured, never guessed: every target below is
 # `planned` until its first run.

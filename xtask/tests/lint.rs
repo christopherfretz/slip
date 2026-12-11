@@ -356,6 +356,10 @@ fn s3_targets() {
         lint(&f),
         [
             "bench/targets.toml:18: targets: `bad`: unknown key `colour`",
+            "bench/targets.toml:20: targets: `bad.expected_diff` is about tests, and `bad` has \
+             no `tests`",
+            "bench/targets.toml:20: targets: `bad.expected_diff`: `A.b` is not `<test \
+             binary>:<Suite.Name>` with a binary of `tests`",
             "bench/targets.toml:20: targets: `bad` is met and its expected difference `A.b` has \
              no `owner`",
             "bench/targets.toml:24: targets: `bad.frozen`: an entry without `until`",

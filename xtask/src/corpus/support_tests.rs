@@ -1,8 +1,9 @@
-//! `cargo xtask corpus support-tests` (`docs/wp/WP-364.md`): a second witness
-//! beside `slip verify`. It builds LLVM's `SupportTests` gtest binary from
-//! the pristine corpus sources and from the sources the curve's migration
-//! pipeline (`corpus migrate`, `spec/harness.md` §6.6) rewrites, runs both,
-//! and compares the outcome of every test.
+//! `cargo xtask corpus support-tests` (`docs/wp/WP-364.md`), now an alias of
+//! `cargo xtask corpus target run support` (`spec/harness.md` §6.6.2), and
+//! the pieces tests before and after are made of: copies of the corpus
+//! sources, their configure and build, gtest's JSON report, the per-test
+//! comparison and the reaper. [`crate::corpus::target_tests`] runs them for
+//! any registry target with tests.
 //!
 //! ```text
 //! cargo xtask corpus support-tests llvm --from <ns> --to <ns> [--work <dir>]
@@ -10,23 +11,10 @@
 //!         [--test-timeout <seconds>] [--keep]
 //! ```
 //!
-//! 1. **Baseline.** A copy of the corpus sources (never the corpus tree
-//!    itself) is made read-only, configured as the corpus row says, and
-//!    `make -k SupportTests` builds the binary, which runs twice with
-//!    `--gtest_output=json`. A test whose outcome differs between the two
-//!    runs is a flake: listed, and left out of the comparison.
-//! 2. **Migrated.** The link closure is read from the `CMake` file API: every
-//!    target `SupportTests` depends on, and every source they compile. The
-//!    migration runs over exactly those translation units (`--only` with
-//!    each one's path), through the curve's own pipeline, into a result file
-//!    of its own and with no history line. Its `final.patch` is applied to a
-//!    fresh copy, which is built and run once.
-//! 3. **Compare.** Per test, not per exit code or count: a test present on
-//!    one side only is a difference.
-//!
-//! The builds use the `Unix Makefiles` generator of `CMake` and no `-j`: GNU make
-//! takes its jobs from the caller's `MAKEFLAGS` jobserver FIFO
-//! (`spec/harness.md` §5), so the builds share the host's pool.
+//! `--from` and `--to` must be the `support` row's. The builds use the `Unix
+//! Makefiles` generator of `CMake` and no `-j`: GNU make takes its jobs from
+//! the caller's `MAKEFLAGS` jobserver FIFO (`spec/harness.md` §5), so the
+//! builds share the host's pool.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -40,9 +28,10 @@ use std::time::{Duration, Instant};
 use slip_model::json::{self, Value};
 
 use crate::corpus::build_env::{BuildEnv, Jobserver};
-use crate::corpus::closure::{self, Closure, read_closure, read_json, root_relative};
-use crate::corpus::migrate::{self, Record};
-use crate::corpus::{self, Corpus, Layout, find_tool, rows};
+use crate::corpus::closure::{self, TargetInfo, read_codemodel, read_json, root_relative};
+use crate::corpus::migrate;
+use crate::corpus::targets::{self, RunOptions};
+use crate::corpus::{self, Corpus, Layout, find_tool};
 use crate::slip_run;
 use crate::transform::run::{Bounded, run_measured};
 
@@ -51,50 +40,13 @@ usage: cargo xtask corpus support-tests llvm --from <ns> --to <ns> [--work <dir>
                [--slip <path>] [-j <n>] [--max-rounds <n>] [--verify-timeout <seconds>]
                [--test-timeout <seconds>] [--keep]";
 
-/// The gtest binary built and compared.
-pub const TARGET: &str = "SupportTests";
-
-/// The corpus that has [`TARGET`].
+/// The corpus of the `support` target.
 pub const CORPUS: &str = "llvm";
 
-/// What the migration owns: the curve's `src/llvm`, and LLVM's copy of
-/// googletest, whose LLVM-written printers (`gtest/internal/custom/`) and
-/// test main name the migrated namespace. Both are in the link closure.
-pub const OWNED: [&str; 2] = ["src/llvm", "src/third-party/unittest"];
+/// The registry target the alias runs.
+pub const TARGET: &str = "support";
 
-/// The curve's own selection: its translation units are reported apart
-/// from the extra ones the closure adds.
-pub const CURVE_ONLY: &str = "llvm/lib/Support/";
-
-/// Closure units kept out of the migration, each with its reason. Such a
-/// unit builds from unmigrated sources against the migrated headers: a
-/// dependency that never migrates. Every entry names the condition that
-/// removes it.
-pub const EXCLUDED: [(&str, &str); 1] = [(
-    "third-party/unittest/googletest/src/gtest-all.cc",
-    "Kiln records no ROUTES_COMPLETE for an explicit function template \
-     specialization used as a value (`Delete<TestEventListener>` in gtest.cc; \
-     probe branch probes/wp364-gtest-routes), and that observer error refuses \
-     the whole plan; drop this exclusion when the Kiln record lands",
-)];
-
-/// Splits the closure's units into the migration's selection and the
-/// [`EXCLUDED`] ones (with their reasons).
-pub fn select<'a>(
-    units: impl IntoIterator<Item = &'a String>,
-) -> (Vec<&'a String>, Vec<(&'a String, &'static str)>) {
-    let mut selected = Vec::new();
-    let mut excluded = Vec::new();
-    for u in units {
-        match EXCLUDED.iter().find(|(e, _)| *e == u.as_str()) {
-            Some((_, why)) => excluded.push((u, *why)),
-            None => selected.push(u),
-        }
-    }
-    (selected, excluded)
-}
-
-const DEFAULT_TEST_TIMEOUT: Duration = Duration::from_mins(30);
+pub const DEFAULT_TEST_TIMEOUT: Duration = Duration::from_mins(30);
 
 /// Parsed options.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,7 +69,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
         _ => return Err("missing corpus".to_owned()),
     };
     if corpus != CORPUS {
-        return Err(format!("only `{CORPUS}` has a `{TARGET}` target, not `{corpus}`"));
+        return Err(format!("only `{CORPUS}` has the `{TARGET}` target, not `{corpus}`"));
     }
     let positive = |arg: &str, v: &str| {
         v.parse::<u64>()
@@ -207,10 +159,13 @@ impl TestOutcome {
             Self::NotRun => "notrun",
         }
     }
-}
 
-fn outcome_name(o: Option<TestOutcome>) -> &'static str {
-    o.map_or("absent", TestOutcome::name)
+    /// The outcome [`TestOutcome::name`] names.
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::Passed, Self::Failed, Self::Skipped, Self::NotRun]
+            .into_iter()
+            .find(|o| o.name() == name)
+    }
 }
 
 /// The tests of a gtest `--gtest_output=json` report, by `Suite.Name`.
@@ -409,23 +364,23 @@ pub fn parse_time_v(text: &str) -> Usage {
 }
 
 // ---------------------------------------------------------------------------
-// The run
+// The pieces of a run
 
 /// The tools a run needs, resolved on `PATH`.
 #[derive(Debug)]
-struct Tools {
-    cmake: PathBuf,
-    make: PathBuf,
-    patch: PathBuf,
-    cp: PathBuf,
-    chmod: PathBuf,
-    time: PathBuf,
-    cc: PathBuf,
-    cxx: PathBuf,
+pub(crate) struct Tools {
+    pub(crate) cmake: PathBuf,
+    pub(crate) make: PathBuf,
+    pub(crate) patch: PathBuf,
+    pub(crate) cp: PathBuf,
+    pub(crate) chmod: PathBuf,
+    pub(crate) time: PathBuf,
+    pub(crate) cc: PathBuf,
+    pub(crate) cxx: PathBuf,
 }
 
 impl Tools {
-    fn find(c: &Corpus, path: Option<&std::ffi::OsStr>) -> Result<Self, String> {
+    pub(crate) fn find(c: &Corpus, path: Option<&std::ffi::OsStr>) -> Result<Self, String> {
         let t = |name: &str| find_tool(name, path);
         Ok(Self {
             cmake: t("cmake")?,
@@ -440,27 +395,26 @@ impl Tools {
     }
 }
 
-/// One side's directory: `<work>/<side>/{src,build}` and its logs.
+/// One side's directory: `<work>/<side>/{src,build,tmp}` and its logs.
 #[derive(Debug, Clone)]
-struct Side {
-    name: &'static str,
-    dir: PathBuf,
+pub(crate) struct Side {
+    pub(crate) dir: PathBuf,
 }
 
 impl Side {
-    fn layout(&self) -> Layout {
+    pub(crate) fn layout(&self) -> Layout {
         Layout { dir: self.dir.clone(), src: self.dir.join("src"), build: self.dir.join("build") }
     }
-    fn file(&self, name: &str) -> PathBuf {
+    pub(crate) fn file(&self, name: &str) -> PathBuf {
         self.dir.join(name)
     }
 }
 
 /// A measured step.
 #[derive(Debug, Clone, Default)]
-struct Measured {
-    wall_ns: u64,
-    usage: Usage,
+pub(crate) struct Measured {
+    pub(crate) wall_ns: u64,
+    pub(crate) usage: Usage,
 }
 
 impl Measured {
@@ -473,33 +427,33 @@ impl Measured {
     }
 }
 
-/// A build of [`TARGET`].
+/// A build of one test binary.
 #[derive(Debug, Clone, Default)]
-struct Built {
-    ok: bool,
-    measured: Measured,
+pub(crate) struct Built {
+    pub(crate) ok: bool,
+    pub(crate) measured: Measured,
     /// Each failed recipe, with the translation unit of an object file.
-    failures: Vec<(BuildFailure, Option<String>)>,
+    pub(crate) failures: Vec<(BuildFailure, Option<String>)>,
     /// The closure's units with no object file after the build: `make -k`
     /// skips every target that depends on a failed one, so these were not
     /// compiled (or failed), not compiled cleanly.
-    not_compiled: Vec<String>,
+    pub(crate) not_compiled: Vec<String>,
 }
 
-/// One run of the binary.
+/// One run of a binary.
 #[derive(Debug, Clone, Default)]
-struct TestRun {
-    exit: Option<i32>,
-    timed_out: bool,
-    measured: Measured,
+pub(crate) struct TestRun {
+    pub(crate) exit: Option<i32>,
+    pub(crate) timed_out: bool,
+    pub(crate) measured: Measured,
     /// `None` when the binary wrote no report (it crashed or timed out).
-    tests: Option<BTreeMap<String, TestOutcome>>,
+    pub(crate) tests: Option<BTreeMap<String, TestOutcome>>,
     /// The last test the binary started and did not finish, from its output.
-    unfinished: Option<String>,
+    pub(crate) unfinished: Option<String>,
 }
 
 impl TestRun {
-    fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         let count = |o: TestOutcome| {
             self.tests.as_ref().map_or(0, |t| t.values().filter(|v| **v == o).count() as u64)
         };
@@ -536,9 +490,9 @@ pub fn unfinished_test(stdout: &str) -> Option<String> {
 
 /// Writes whole lines to a shared writer, so the two threads of a run do
 /// not interleave within a line.
-struct Lines<'a, 'w> {
-    out: &'a Mutex<&'w mut (dyn Write + Send)>,
-    buf: Vec<u8>,
+pub(crate) struct Lines<'a, 'w> {
+    pub(crate) out: &'a Mutex<&'w mut (dyn Write + Send)>,
+    pub(crate) buf: Vec<u8>,
 }
 
 impl Write for Lines<'_, '_> {
@@ -557,28 +511,24 @@ impl Write for Lines<'_, '_> {
     }
 }
 
-fn say(out: &mut dyn Write, line: &str) {
-    let _ = writeln!(out, "support-tests: {line}");
-}
-
-fn obj(entries: Vec<(&str, Value)>) -> Value {
+pub(crate) fn obj(entries: Vec<(&str, Value)>) -> Value {
     Value::Object(entries.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
-fn u64_val(v: u64) -> Value {
+pub(crate) fn u64_val(v: u64) -> Value {
     Value::Int(i128::from(v))
 }
 
-fn secs(ns: u64) -> f64 {
+pub(crate) fn secs(ns: u64) -> f64 {
     Duration::from_nanos(ns).as_secs_f64()
 }
 
-fn elapsed_ns(start: Instant) -> u64 {
+pub(crate) fn elapsed_ns(start: Instant) -> u64 {
     u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
 /// Runs `cmd` with its output to `log`; returns its status.
-fn run_to_log(
+pub(crate) fn run_to_log(
     cmd: &mut Command,
     what: &str,
     log: &Path,
@@ -593,7 +543,11 @@ fn run_to_log(
         .map_err(|e| format!("cannot run {what}: {e}"))
 }
 
-fn checked(status: std::process::ExitStatus, what: &str, log: &Path) -> Result<(), String> {
+pub(crate) fn checked(
+    status: std::process::ExitStatus,
+    what: &str,
+    log: &Path,
+) -> Result<(), String> {
     if status.success() {
         Ok(())
     } else {
@@ -601,16 +555,21 @@ fn checked(status: std::process::ExitStatus, what: &str, log: &Path) -> Result<(
     }
 }
 
+/// A file name part for a test binary's logs and reports.
+fn file_part(target: &str) -> String {
+    target.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
+}
+
 /// Everything a run shares.
-struct Run<'a> {
-    corpus: &'a Corpus,
+pub(crate) struct Run<'a> {
+    pub(crate) corpus: &'a Corpus,
     /// The corpus's own files: read, never written.
-    shared: Layout,
-    tools: Tools,
-    jobs: Jobserver,
-    path: OsString,
-    work: PathBuf,
-    test_timeout: Duration,
+    pub(crate) shared: Layout,
+    pub(crate) tools: Tools,
+    pub(crate) jobs: Jobserver,
+    pub(crate) path: OsString,
+    pub(crate) work: PathBuf,
+    pub(crate) test_timeout: Duration,
 }
 
 impl Run<'_> {
@@ -620,8 +579,8 @@ impl Run<'_> {
     }
 
     /// A fresh copy of the corpus sources (every top-level entry but
-    /// `.git`) with `patch` applied, then made read-only.
-    fn prepare(&self, side: &Side, patch: Option<&Path>) -> Result<(), String> {
+    /// `.git`), still writable.
+    pub(crate) fn copy(&self, side: &Side) -> Result<(), String> {
         slip_run::remove_tree(&self.work, &side.dir)?;
         let src = side.layout().src;
         fs::create_dir_all(&src).map_err(|e| format!("cannot create {}: {e}", src.display()))?;
@@ -641,23 +600,36 @@ impl Run<'_> {
             "cp",
             &log,
         )?;
-        checked(status, "copying the corpus sources", &log)?;
-        if let Some(patch) = patch {
-            let log = side.file("patch.log");
-            let status = run_to_log(
-                Command::new(&self.tools.patch)
-                    .args(["-p0", "--forward", "--batch", "--no-backup-if-mismatch", "-d"])
-                    .arg(&src)
-                    .arg("-i")
-                    .arg(patch),
-                "patch",
-                &log,
-            )?;
-            checked(status, "applying the migration's final.patch", &log)?;
-        }
+        checked(status, "copying the corpus sources", &log)
+    }
+
+    /// Applies `patch` (paths relative to the sources, `-p0`) to `side`'s
+    /// copy; `n` numbers its log, `what` names it in an error.
+    pub(crate) fn apply(
+        &self,
+        side: &Side,
+        patch: &Path,
+        n: usize,
+        what: &str,
+    ) -> Result<(), String> {
+        let log = side.file(&format!("patch{n}.log"));
+        let status = run_to_log(
+            Command::new(&self.tools.patch)
+                .args(["-p0", "--forward", "--batch", "--no-backup-if-mismatch", "-d"])
+                .arg(side.layout().src)
+                .arg("-i")
+                .arg(patch),
+            "patch",
+            &log,
+        )?;
+        checked(status, &format!("applying {what}"), &log)
+    }
+
+    /// Makes `side`'s copy read-only.
+    pub(crate) fn seal(&self, side: &Side) -> Result<(), String> {
         let log = side.file("chmod.log");
         let status = run_to_log(
-            Command::new(&self.tools.chmod).arg("-R").arg("a-w").arg(&src),
+            Command::new(&self.tools.chmod).arg("-R").arg("a-w").arg(side.layout().src),
             "chmod",
             &log,
         )?;
@@ -665,8 +637,8 @@ impl Run<'_> {
     }
 
     /// Configures `side` as the corpus row says, with a file API query, and
-    /// reads [`TARGET`]'s closure.
-    fn configure(&self, side: &Side) -> Result<Closure, String> {
+    /// reads its codemodel.
+    pub(crate) fn configure(&self, side: &Side) -> Result<BTreeMap<String, TargetInfo>, String> {
         let layout = side.layout();
         closure::write_query(&layout.build)?;
         let args = corpus::cmake_args(self.corpus, &layout, &self.tools.cc, &self.tools.cxx);
@@ -678,14 +650,21 @@ impl Run<'_> {
             &log,
         )?;
         checked(status, "cmake", &log)?;
-        read_closure(&layout.build, &layout.source_dir(self.corpus), &layout.src, TARGET)
+        read_codemodel(&layout.build)
     }
 
-    /// `make -k --output-sync=target SupportTests`, measured.
-    fn build(&self, side: &Side, units: &BTreeSet<String>) -> Result<Built, String> {
+    /// `make -k --output-sync=target <target>`, measured; `units` are the
+    /// target's closure units.
+    pub(crate) fn build(
+        &self,
+        side: &Side,
+        target: &str,
+        units: &BTreeSet<String>,
+    ) -> Result<Built, String> {
         let layout = side.layout();
-        let log = side.file("build.log");
-        let usage = side.file("build.time");
+        let part = file_part(target);
+        let log = side.file(&format!("{part}.build.log"));
+        let usage = side.file(&format!("{part}.build.time"));
         let env = self.env(&side.file("tmp"))?;
         let start = Instant::now();
         // No `-j`: make takes its jobs from the MAKEFLAGS jobserver FIFO.
@@ -695,7 +674,7 @@ impl Run<'_> {
                 .arg("-o")
                 .arg(&usage)
                 .arg(&self.tools.make)
-                .args(["-k", "--output-sync=target", TARGET])
+                .args(["-k", "--output-sync=target", target])
                 .current_dir(&layout.build),
             "make",
             &log,
@@ -709,7 +688,7 @@ impl Run<'_> {
         let mut failures: Vec<BuildFailure> = parse_build_log(&text);
         if !status.success() && failures.is_empty() {
             let last = text.lines().rev().find(|l| l.contains("***")).map(str::to_owned);
-            failures.push(BuildFailure { target: TARGET.to_owned(), first_error: last });
+            failures.push(BuildFailure { target: target.to_owned(), first_error: last });
         }
         let objects = object_sources(&layout)?;
         let failures = failures
@@ -724,13 +703,21 @@ impl Run<'_> {
         Ok(Built { ok: status.success(), measured, failures, not_compiled })
     }
 
-    /// Runs `binary` once with a JSON report, measured.
-    fn run_tests(&self, side: &Side, binary: &Path, n: usize) -> Result<TestRun, String> {
-        let report = side.file(&format!("run{n}.json"));
-        let usage = side.file(&format!("run{n}.time"));
+    /// Runs `target`'s `binary` once with a JSON report, measured; `n`
+    /// numbers the run.
+    pub(crate) fn run_tests(
+        &self,
+        side: &Side,
+        target: &str,
+        binary: &Path,
+        n: usize,
+    ) -> Result<TestRun, String> {
+        let part = format!("{}.run{n}", file_part(target));
+        let report = side.file(&format!("{part}.json"));
+        let usage = side.file(&format!("{part}.time"));
         let _ = fs::remove_file(&report);
-        let home = side.file(&format!("run{n}-home"));
-        let tmp = side.file(&format!("run{n}-tmp"));
+        let home = side.file("tmp").join(format!("{part}-home"));
+        let tmp = side.file("tmp").join(format!("{part}-tmp"));
         for d in [&home, &tmp] {
             fs::create_dir_all(d).map_err(|e| format!("cannot create {}: {e}", d.display()))?;
         }
@@ -752,7 +739,7 @@ impl Run<'_> {
         let wall_ns = elapsed_ns(start);
         let usage = parse_time_v(&fs::read_to_string(&usage).unwrap_or_default());
         let measured = Measured { wall_ns, usage };
-        let log = side.file(&format!("run{n}.log"));
+        let log = side.file(&format!("{part}.log"));
         let (exit, timed_out, stdout) = match ran {
             Ok(f) => {
                 let mut text = f.stdout;
@@ -772,9 +759,10 @@ impl Run<'_> {
     }
 }
 
-/// Removes a side's copy, build tree and run directories (its logs stay).
-/// A side that was never prepared (no migrated side) has nothing to reap.
-fn reap_side(chmod: &Path, side: &Side) -> Result<(), String> {
+/// Removes a side's copy, build tree and scratch (the runs' homes and
+/// temporary directories are in it); its logs stay. A side that was never
+/// prepared has nothing to reap.
+pub(crate) fn reap_side(chmod: &Path, side: &Side) -> Result<(), String> {
     if !side.dir.exists() {
         return Ok(());
     }
@@ -786,11 +774,6 @@ fn reap_side(chmod: &Path, side: &Side) -> Result<(), String> {
     }
     for d in [src, side.layout().build, side.file("tmp")] {
         slip_run::remove_tree(&side.dir, &d)?;
-    }
-    for n in 1..=2 {
-        for d in [side.file(&format!("run{n}-home")), side.file(&format!("run{n}-tmp"))] {
-            slip_run::remove_tree(&side.dir, &d)?;
-        }
     }
     Ok(())
 }
@@ -831,10 +814,12 @@ pub fn not_compiled(
     units.iter().filter(|u| !built.contains(u.as_str())).cloned().collect()
 }
 
-/// Whether the baseline built and ran twice, each run with a report and
-/// within its time.
-fn baseline_clean(built: &Built, runs: &[TestRun]) -> bool {
-    built.ok && runs.len() == 2 && runs.iter().all(|r| r.tests.is_some() && !r.timed_out)
+/// Whether a binary's baseline built and ran twice, each run with a report
+/// of at least one test and within its time.
+pub(crate) fn baseline_clean(built: &Built, runs: &[TestRun]) -> bool {
+    built.ok
+        && runs.len() == 2
+        && runs.iter().all(|r| r.tests.as_ref().is_some_and(|t| !t.is_empty()) && !r.timed_out)
 }
 
 /// What the migration changed: the units its fold blocked, and whether its
@@ -865,16 +850,16 @@ impl Change {
 /// Reaps both sides and the migration's kept work directory on every way
 /// out of a run, unless the caller asked to keep them (`--keep`). Keeping is
 /// that request, never a side effect of an error.
-struct Reaper {
-    chmod: PathBuf,
-    sides: Vec<Side>,
-    kept: Option<(PathBuf, PathBuf)>,
-    keep: bool,
-    done: bool,
+pub(crate) struct Reaper {
+    pub(crate) chmod: PathBuf,
+    pub(crate) sides: Vec<Side>,
+    pub(crate) kept: Option<(PathBuf, PathBuf)>,
+    pub(crate) keep: bool,
+    pub(crate) done: bool,
 }
 
 impl Reaper {
-    fn reap(&mut self) -> Result<(), String> {
+    pub(crate) fn reap(&mut self) -> Result<(), String> {
         self.done = true;
         if self.keep {
             return Ok(());
@@ -900,7 +885,7 @@ impl Drop for Reaper {
         if !self.done
             && let Err(e) = self.reap()
         {
-            eprintln!("xtask corpus support-tests: {e}");
+            eprintln!("xtask corpus target: {e}");
         }
     }
 }
@@ -930,111 +915,7 @@ pub fn migrate_units(doc: &Value) -> Result<Vec<MigratedUnit>, String> {
         .collect()
 }
 
-/// Outcome totals of `units`, by outcome name.
-fn totals(units: &[&MigratedUnit]) -> Value {
-    let mut by: BTreeMap<&str, u64> = BTreeMap::new();
-    for u in units {
-        *by.entry(u.outcome.as_str()).or_default() += 1;
-    }
-    let mut entries = vec![("total".to_owned(), u64_val(units.len() as u64))];
-    entries.extend(by.into_iter().map(|(k, v)| (k.to_owned(), u64_val(v))));
-    Value::Object(entries)
-}
-
-/// Entry point for `cargo xtask corpus support-tests`.
-pub fn main(repo: &Path, args: &[String]) -> ExitCode {
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("{USAGE}");
-        return ExitCode::SUCCESS;
-    }
-    let (name, opts) = match parse_args(args) {
-        Ok(parsed) => parsed,
-        Err(e) => {
-            eprintln!("xtask corpus support-tests: {e}\n{USAGE}");
-            return ExitCode::from(2);
-        }
-    };
-    let env = migrate::Env {
-        corpus_dir: std::env::var_os("SLIP_CORPUS_DIR"),
-        target_dir: std::env::var_os("CARGO_TARGET_DIR"),
-        path: std::env::var_os("PATH"),
-        probe_cache: None,
-    };
-    let jobs = match Jobserver::of_caller(std::env::var_os("MAKEFLAGS").as_deref()) {
-        Ok(j) => j,
-        Err(e) => {
-            eprintln!("xtask corpus support-tests: {e}");
-            return ExitCode::from(2);
-        }
-    };
-    let mut stdout = std::io::stdout();
-    match run(repo, &name, &opts, &env, jobs, &mut stdout) {
-        Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => ExitCode::from(1),
-        Err(e) => {
-            eprintln!("xtask corpus support-tests: {e}");
-            ExitCode::from(2)
-        }
-    }
-}
-
-/// The result file of the support-tests run.
-pub fn result_path(repo: &Path, corpus: &str, from: &str, to: &str) -> PathBuf {
-    repo.join("bench").join("results").join(format!(
-        "{corpus}.support-tests.{}-{}.json",
-        migrate::ns_slug(from),
-        migrate::ns_slug(to)
-    ))
-}
-
-/// The result file of the support-tests run's migration (never the curve's).
-pub fn migrate_result_path(repo: &Path, corpus: &str, from: &str, to: &str) -> PathBuf {
-    repo.join("bench").join("results").join(format!(
-        "{corpus}.support-tests.migrate.{}-{}.json",
-        migrate::ns_slug(from),
-        migrate::ns_slug(to)
-    ))
-}
-
-/// The baseline: build, then two runs.
-fn baseline(
-    run: &Run<'_>,
-    side: &Side,
-    closure: &Closure,
-    out: &mut dyn Write,
-) -> Result<(Built, Vec<TestRun>), String> {
-    let binary = &closure.binary;
-    say(out, &format!("baseline: building {TARGET} (log {})", side.file("build.log").display()));
-    let built = run.build(side, &closure.units)?;
-    say(
-        out,
-        &format!(
-            "baseline: build {} in {:.0}s",
-            if built.ok { "ok" } else { "FAILED" },
-            secs(built.measured.wall_ns)
-        ),
-    );
-    if !built.ok {
-        return Ok((built, Vec::new()));
-    }
-    let mut runs = Vec::new();
-    for n in 1..=2 {
-        let r = run.run_tests(side, binary, n)?;
-        say(
-            out,
-            &format!(
-                "baseline: run {n}: exit {:?}, {} tests in {:.0}s",
-                r.exit,
-                r.tests.as_ref().map_or(0, BTreeMap::len),
-                secs(r.measured.wall_ns)
-            ),
-        );
-        runs.push(r);
-    }
-    Ok((built, runs))
-}
-
-fn failures_json(failures: &[(BuildFailure, Option<String>)]) -> Value {
+pub(crate) fn failures_json(failures: &[(BuildFailure, Option<String>)]) -> Value {
     Value::Array(
         failures
             .iter()
@@ -1049,7 +930,7 @@ fn failures_json(failures: &[(BuildFailure, Option<String>)]) -> Value {
     )
 }
 
-fn built_json(b: &Built) -> Value {
+pub(crate) fn built_json(b: &Built) -> Value {
     obj(vec![
         ("ok", Value::Bool(b.ok)),
         ("measure", b.measured.json()),
@@ -1057,27 +938,6 @@ fn built_json(b: &Built) -> Value {
         ("not_compiled_count", u64_val(b.not_compiled.len() as u64)),
         ("not_compiled", Value::Array(b.not_compiled.iter().cloned().map(Value::Str).collect())),
     ])
-}
-
-/// The run's status: `baseline_failed`, `not_migrated` (the migration
-/// changed nothing, so nothing was compared), `same` (the migrated binary
-/// built and ran, and every non-flaky test kept its outcome) or `differ`.
-pub fn run_status(
-    baseline_clean: bool,
-    migrated_anything: bool,
-    c: &Comparison,
-    failures: &[(String, Option<String>)],
-    migrated_ran: bool,
-) -> &'static str {
-    if !baseline_clean {
-        "baseline_failed"
-    } else if !migrated_anything {
-        "not_migrated"
-    } else if c.differ.is_empty() && failures.is_empty() && migrated_ran {
-        "same"
-    } else {
-        "differ"
-    }
 }
 
 /// With no migrated side: the baseline's flakes, and nothing compared.
@@ -1092,450 +952,49 @@ pub fn baseline_only(
     }
 }
 
-/// The summary line of a migration that changed nothing: no test is
-/// compared, so none is identical and none differs.
-pub fn not_migrated_line(
-    tests: usize,
-    c: &Comparison,
-    plan_state: &str,
-    stop_reason: &str,
-) -> String {
-    format!(
-        "tests {tests}, not compared: the migration changed nothing (plan {plan_state}, \
-         stop {stop_reason}), flakes {}{}",
-        c.flakes.len(),
-        if c.flakes.is_empty() { String::new() } else { format!(" ({})", c.flakes.join(", ")) },
-    )
+/// The `target run` options of `support-tests <args>`: the `support` row
+/// with the old command's overrides. `from` and `to` must be the row's.
+pub fn alias_options(repo: &Path, args: &[String]) -> Result<RunOptions, String> {
+    let (_, o) = parse_args(args)?;
+    let registry = targets::load(repo)?;
+    let t = targets::find(&registry, TARGET)?;
+    if (o.from.as_str(), o.to.as_str()) != (t.from.as_str(), t.to.as_str()) {
+        return Err(format!(
+            "`support-tests` runs the registry target `{TARGET}` ({} -> {}): for another \
+             migration add a target to {}",
+            t.from,
+            t.to,
+            targets::REGISTRY
+        ));
+    }
+    Ok(RunOptions {
+        target: TARGET.to_owned(),
+        jobs: o.jobs,
+        slip: o.slip,
+        verify_timeout: o.verify_timeout.map(Duration::from_secs),
+        keep: o.keep,
+        test_timeout: Some(o.test_timeout),
+        max_rounds: Some(o.max_rounds),
+        work: o.work,
+        ..RunOptions::default()
+    })
 }
 
-/// The one summary line.
-pub fn summary_line(
-    c: &Comparison,
-    failures: &[(String, Option<String>)],
-    not_compiled: &[String],
-    migrated_ran: bool,
-) -> String {
-    use std::fmt::Write as _;
-    const SHOWN: usize = 20;
-    let list = |names: &[String]| {
-        let mut s = names.iter().take(SHOWN).cloned().collect::<Vec<_>>().join(", ");
-        if names.len() > SHOWN {
-            let _ = write!(s, ", and {} more in the result file", names.len() - SHOWN);
+/// Entry point for `cargo xtask corpus support-tests`: `corpus target run
+/// support`.
+pub fn main(repo: &Path, args: &[String]) -> ExitCode {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    let opts = match alias_options(repo, args) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("xtask corpus support-tests: {e}\n{USAGE}");
+            return ExitCode::from(2);
         }
-        s
     };
-    let differ: Vec<String> = c
-        .differ
-        .iter()
-        .map(|d| format!("{} {}->{}", d.test, outcome_name(d.baseline), outcome_name(d.migrated)))
-        .collect();
-    let broken: Vec<String> = failures
-        .iter()
-        .map(|(unit, error)| format!("{unit}: {}", error.as_deref().unwrap_or("(no error line)")))
-        .collect();
-    format!(
-        "tests {}, identical {}, differ {}{}, build failures {}{}, not compiled {}{}, flakes {}{}{}",
-        c.identical.len() + c.differ.len(),
-        c.identical.len(),
-        c.differ.len(),
-        if differ.is_empty() { String::new() } else { format!(" ({})", list(&differ)) },
-        broken.len(),
-        if broken.is_empty() { String::new() } else { format!(" ({})", list(&broken)) },
-        not_compiled.len(),
-        if not_compiled.is_empty() { String::new() } else { format!(" ({})", list(not_compiled)) },
-        c.flakes.len(),
-        if c.flakes.is_empty() { String::new() } else { format!(" ({})", list(&c.flakes)) },
-        if migrated_ran { "" } else { "; the migrated binary did not run" },
-    )
-}
-
-/// Runs the whole witness. `Ok(true)`: the migrated binary built and every
-/// non-flaky test has its baseline outcome.
-#[allow(clippy::too_many_lines)]
-pub fn run(
-    repo: &Path,
-    name: &str,
-    opts: &Options,
-    env: &migrate::Env,
-    jobs: Jobserver,
-    out: &mut (dyn Write + Send),
-) -> Result<bool, String> {
-    let total = Instant::now();
-    let corpora = rows::load(repo)?;
-    let c = rows::find(&corpora, name)?;
-    let root = corpus::corpus_root(repo, env.corpus_dir.as_deref())?;
-    let shared = Layout::new(&root, &c.name);
-    if !shared.src.is_dir() || !shared.database().is_file() {
-        return Err(format!(
-            "{} is not fetched and configured: run `cargo xtask corpus configure {}`",
-            shared.dir.display(),
-            c.name
-        ));
-    }
-    let path = env.path.clone().unwrap_or_default();
-    let tools = Tools::find(c, Some(&path))?;
-    let work = match &opts.work {
-        Some(w) => w.clone(),
-        None => env
-            .target_dir
-            .as_deref()
-            .filter(|v| !v.is_empty())
-            .map_or_else(|| repo.join("target"), PathBuf::from)
-            .join("support-tests")
-            .join(&c.name),
-    };
-    fs::create_dir_all(&work).map_err(|e| format!("cannot create {}: {e}", work.display()))?;
-    let run = Run {
-        corpus: c,
-        shared: shared.clone(),
-        tools,
-        jobs,
-        path,
-        work: work.clone(),
-        test_timeout: opts.test_timeout,
-    };
-    let base = Side { name: "baseline", dir: work.join("baseline") };
-    let migr = Side { name: "migrated", dir: work.join("migrated") };
-    // From here every way out reaps, unless `--keep` asked to keep.
-    let mut reaper = Reaper {
-        chmod: run.tools.chmod.clone(),
-        sides: vec![base.clone(), migr.clone()],
-        kept: None,
-        keep: opts.keep,
-        done: false,
-    };
-    let out = Mutex::new(out);
-    let mut main_out = Lines { out: &out, buf: Vec::new() };
-
-    // 1. Baseline copy, configure, closure.
-    say(&mut main_out, &format!("{}: copying {} (read-only)", base.name, shared.src.display()));
-    run.prepare(&base, None)?;
-    let closure = run.configure(&base)?;
-    let curve: Vec<&String> = closure.units.iter().filter(|u| u.starts_with(CURVE_ONLY)).collect();
-    say(
-        &mut main_out,
-        &format!(
-            "closure of {TARGET}: {} targets ({}), {} units ({} of them {CURVE_ONLY})",
-            closure.targets.len(),
-            closure.targets.join(" "),
-            closure.units.len(),
-            curve.len()
-        ),
-    );
-
-    let (selection, excluded) = select(&closure.units);
-    for (u, why) in &excluded {
-        say(&mut main_out, &format!("migration: excluded {u}: {why}"));
-    }
-
-    // 2. The baseline build and runs, beside the migration.
-    let mopts = migrate::Options {
-        from: opts.from.clone(),
-        to: opts.to.clone(),
-        owned: OWNED.iter().map(PathBuf::from).collect(),
-        readonly: Vec::new(),
-        rebuilt: Vec::new(),
-        only: selection.iter().map(|u| shared.src.join(u).display().to_string()).collect(),
-        max_rounds: opts.max_rounds,
-        jobs: opts.jobs,
-        slip: opts.slip.clone(),
-        verify_timeout: opts
-            .verify_timeout
-            .map_or(migrate::DEFAULT_VERIFY_TIMEOUT, Duration::from_secs),
-        // The patch is read after a run that returns; a failed run's work
-        // directory is kept only on request.
-        keep: true,
-        keep_failed: opts.keep,
-        policy: None,
-        database: migrate::Database::Corpus,
-        plan_only: false,
-    };
-    let mresult = migrate_result_path(repo, &c.name, &opts.from, &opts.to);
-    let (baseline_done, migrated) = std::thread::scope(|s| {
-        let worker = s.spawn(|| {
-            let mut o = Lines { out: &out, buf: Vec::new() };
-            baseline(&run, &base, &closure, &mut o)
-        });
-        say(
-            &mut main_out,
-            &format!("migration: {} units, result {}", mopts.only.len(), mresult.display()),
-        );
-        let m = migrate::run_recorded(
-            repo,
-            &c.name,
-            &mopts,
-            env,
-            &Record::ResultOnly(mresult.clone()),
-            &mut main_out,
-        );
-        let b = worker.join().unwrap_or_else(|_| Err("the baseline thread panicked".to_owned()));
-        (b, m)
-    });
-    let migrated = migrated.map_err(|e| match e {
-        migrate::Failure::Usage(e) | migrate::Failure::Error(e) => format!("migration: {e}"),
-    })?;
-    reaper.kept.clone_from(&migrated.kept);
-    let (base_built, base_runs) = baseline_done?;
-
-    // The migration's selection is the closure, unit for unit.
-    let mdoc = read_json(&migrated.result)?;
-    let units = migrate_units(&mdoc)?;
-    let selected: BTreeSet<&str> = units.iter().map(|u| u.main.as_str()).collect();
-    let over: Vec<&str> =
-        selected.iter().copied().filter(|m| !closure.units.contains(*m)).collect();
-    if !over.is_empty() {
-        return Err(format!(
-            "the migration selected units outside the closure: {}",
-            over.join(", ")
-        ));
-    }
-    let not_migrated: Vec<&String> =
-        selection.iter().copied().filter(|u| !selected.contains(u.as_str())).collect();
-    let (curve_units, extra_units): (Vec<&MigratedUnit>, Vec<&MigratedUnit>) =
-        units.iter().partition(|u| u.main.starts_with(CURVE_ONLY));
-    say(
-        &mut main_out,
-        &format!(
-            "migration: status {}, {} units selected, {} excluded, {} closure units not selected",
-            mdoc.get("status").and_then(Value::as_str).unwrap_or("?"),
-            units.len(),
-            excluded.len(),
-            not_migrated.len()
-        ),
-    );
-    let kept = migrated.kept.clone();
-    let final_patch = kept.as_ref().map(|(dir, _)| dir.join("final.patch"));
-
-    // The baseline must have built and run twice with reports.
-    let baseline_clean = baseline_clean(&base_built, &base_runs);
-
-    // A migration whose plan was refused (a fold error blocks every unit)
-    // changed nothing: building its empty patch would only rebuild the
-    // baseline, so there is no migrated side to compare.
-    let change = Change::of(&mdoc, final_patch.as_deref());
-    let (blocked, changed) = (change.blocked, change.changed);
-    let migrated_anything = change.migrated_anything();
-    if !migrated_anything {
-        say(
-            &mut main_out,
-            &format!(
-                "migration changed nothing (blocked_by_fold {blocked}, stop_reason {}): \
-                 no migrated side",
-                mdoc.get("stop_reason").and_then(Value::as_str).unwrap_or("?")
-            ),
-        );
-    }
-
-    let mut migr_built = Built::default();
-    let mut migr_run: Option<TestRun> = None;
-    let mut migr_closure_same = None;
-    if baseline_clean && migrated_anything {
-        let final_patch = final_patch.as_deref().ok_or("the migration kept no work directory")?;
-        say(
-            &mut main_out,
-            &format!("{}: copying and applying {}", migr.name, final_patch.display()),
-        );
-        run.prepare(&migr, Some(final_patch))?;
-        let mclosure = run.configure(&migr)?;
-        migr_closure_same =
-            Some(mclosure.units == closure.units && mclosure.targets == closure.targets);
-        say(
-            &mut main_out,
-            &format!("{}: building {TARGET} (log {})", migr.name, migr.file("build.log").display()),
-        );
-        migr_built = run.build(&migr, &closure.units)?;
-        say(
-            &mut main_out,
-            &format!(
-                "{}: build {} in {:.0}s, {} failed recipe(s)",
-                migr.name,
-                if migr_built.ok { "ok" } else { "FAILED" },
-                secs(migr_built.measured.wall_ns),
-                migr_built.failures.len()
-            ),
-        );
-        if migr_built.ok {
-            let r = run.run_tests(&migr, &mclosure.binary, 1)?;
-            say(
-                &mut main_out,
-                &format!(
-                    "{}: run: exit {:?}, {} tests in {:.0}s",
-                    migr.name,
-                    r.exit,
-                    r.tests.as_ref().map_or(0, BTreeMap::len),
-                    secs(r.measured.wall_ns)
-                ),
-            );
-            migr_run = Some(r);
-        }
-    }
-
-    // 3. Compare.
-    let empty = BTreeMap::new();
-    let first = base_runs.first().and_then(|r| r.tests.as_ref()).unwrap_or(&empty);
-    let second = base_runs.get(1).and_then(|r| r.tests.as_ref()).unwrap_or(&empty);
-    let mtests = migr_run.as_ref().and_then(|r| r.tests.as_ref()).unwrap_or(&empty);
-    let cmp = if migrated_anything {
-        compare(first, second, mtests)
-    } else {
-        baseline_only(first, second)
-    };
-    let failures: Vec<(String, Option<String>)> = migr_built
-        .failures
-        .iter()
-        .map(|(f, unit)| (unit.clone().unwrap_or_else(|| f.target.clone()), f.first_error.clone()))
-        .collect();
-    let migrated_ran = migr_run.as_ref().is_some_and(|r| r.tests.is_some());
-    let status = run_status(baseline_clean, migrated_anything, &cmp, &failures, migrated_ran);
-    let line = if status == "not_migrated" {
-        not_migrated_line(
-            first.len(),
-            &cmp,
-            mdoc.get("plan_state").and_then(Value::as_str).unwrap_or("?"),
-            mdoc.get("stop_reason").and_then(Value::as_str).unwrap_or("?"),
-        )
-    } else {
-        summary_line(&cmp, &failures, &migr_built.not_compiled, migrated_ran)
-    };
-    let unit_json = |u: &&MigratedUnit| {
-        obj(vec![
-            ("main", Value::Str(u.main.clone())),
-            ("outcome", Value::Str(u.outcome.clone())),
-            ("cause", u.cause.clone().map_or(Value::Null, Value::Str)),
-        ])
-    };
-    let slip_digest = mdoc.get("slip_digest").cloned().unwrap_or(Value::Null);
-    let doc = obj(vec![
-        ("corpus", Value::Str(c.name.clone())),
-        ("target", Value::Str(TARGET.to_owned())),
-        ("commit", mdoc.get("commit").cloned().unwrap_or(Value::Null)),
-        ("kiln_pin", mdoc.get("kiln_pin").cloned().unwrap_or(Value::Null)),
-        ("slip_digest", slip_digest),
-        ("from", Value::Str(opts.from.clone())),
-        ("to", Value::Str(opts.to.clone())),
-        ("status", Value::Str(status.to_owned())),
-        ("summary", Value::Str(line.clone())),
-        (
-            "closure",
-            obj(vec![
-                (
-                    "targets",
-                    Value::Array(closure.targets.iter().cloned().map(Value::Str).collect()),
-                ),
-                ("units", u64_val(closure.units.len() as u64)),
-                ("curve_units", u64_val(curve.len() as u64)),
-                ("extra_units", u64_val((closure.units.len() - curve.len()) as u64)),
-                (
-                    "excluded",
-                    Value::Array(
-                        excluded
-                            .iter()
-                            .map(|(u, why)| {
-                                obj(vec![
-                                    ("unit", Value::Str((*u).clone())),
-                                    ("reason", Value::Str((*why).to_owned())),
-                                ])
-                            })
-                            .collect(),
-                    ),
-                ),
-                (
-                    "not_selected",
-                    Value::Array(not_migrated.iter().map(|u| Value::Str((*u).clone())).collect()),
-                ),
-                ("migrated_side_same", migr_closure_same.map_or(Value::Null, Value::Bool)),
-            ]),
-        ),
-        (
-            "migration",
-            obj(vec![
-                (
-                    "result",
-                    Value::Str(
-                        migrated
-                            .result
-                            .strip_prefix(repo)
-                            .unwrap_or(&migrated.result)
-                            .display()
-                            .to_string(),
-                    ),
-                ),
-                ("status", mdoc.get("status").cloned().unwrap_or(Value::Null)),
-                ("plan_state", mdoc.get("plan_state").cloned().unwrap_or(Value::Null)),
-                ("stop_reason", mdoc.get("stop_reason").cloned().unwrap_or(Value::Null)),
-                ("blocked_by_fold", u64_val(blocked)),
-                ("changed", Value::Bool(changed)),
-                ("wall_ns", mdoc.get("wall_ns").cloned().unwrap_or(Value::Null)),
-                ("peak_rss_max", mdoc.get("peak_rss_max").cloned().unwrap_or(Value::Null)),
-                ("curve_totals", totals(&curve_units)),
-                ("extra_totals", totals(&extra_units)),
-                ("extra_units", Value::Array(extra_units.iter().map(unit_json).collect())),
-            ]),
-        ),
-        (
-            "baseline",
-            obj(vec![
-                ("build", built_json(&base_built)),
-                ("runs", Value::Array(base_runs.iter().map(TestRun::json).collect())),
-            ]),
-        ),
-        (
-            "migrated",
-            obj(vec![
-                ("build", built_json(&migr_built)),
-                ("runs", Value::Array(migr_run.iter().map(TestRun::json).collect())),
-            ]),
-        ),
-        (
-            "compare",
-            obj(vec![
-                ("tests", u64_val((cmp.identical.len() + cmp.differ.len()) as u64)),
-                ("identical", u64_val(cmp.identical.len() as u64)),
-                (
-                    "differ",
-                    Value::Array(
-                        cmp.differ
-                            .iter()
-                            .map(|d| {
-                                obj(vec![
-                                    ("test", Value::Str(d.test.clone())),
-                                    ("baseline", Value::Str(outcome_name(d.baseline).to_owned())),
-                                    ("migrated", Value::Str(outcome_name(d.migrated).to_owned())),
-                                ])
-                            })
-                            .collect(),
-                    ),
-                ),
-                ("flakes", Value::Array(cmp.flakes.iter().cloned().map(Value::Str).collect())),
-            ]),
-        ),
-        ("wall_s", Value::Float(secs(elapsed_ns(total)))),
-    ]);
-    let res = result_path(repo, &c.name, &opts.from, &opts.to);
-    if let Some(parent) = res.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-    }
-    let text = json::write_pretty(&doc).map_err(|e| format!("cannot serialize the result: {e}"))?;
-    fs::write(&res, text.as_bytes()).map_err(|e| format!("cannot write {}: {e}", res.display()))?;
-    say(&mut main_out, &format!("result {}", res.strip_prefix(repo).unwrap_or(&res).display()));
-
-    if opts.keep {
-        say(&mut main_out, &format!("kept {}", work.display()));
-        if let Some((dir, _)) = &kept {
-            say(&mut main_out, &format!("kept {}", dir.display()));
-        }
-    }
-    reaper.reap()?;
-    say(&mut main_out, &line);
-    if !baseline_clean {
-        return Err(format!(
-            "the baseline did not build and run cleanly; see {} and {}",
-            base.file("build.log").display(),
-            res.display()
-        ));
-    }
-    Ok(status == "same")
+    targets::run_main(repo, &opts)
 }
 
 #[cfg(test)]
@@ -1567,6 +1026,24 @@ mod tests {
         ] {
             assert!(parse_args(&args(bad)).is_err(), "{bad}");
         }
+    }
+
+    /// H-2: `support-tests` is `target run support`: the old flags map to
+    /// the run's options, and another migration is refused.
+    #[test]
+    fn support_tests_is_an_alias_of_target_run_support() {
+        let repo = crate::repo_root();
+        let o = alias_options(
+            &repo,
+            &args("llvm --from llvm --to mason -j 4 --keep --test-timeout 60 --max-rounds 3"),
+        )
+        .unwrap();
+        assert_eq!(o.target, "support");
+        assert_eq!((o.jobs, o.keep, o.max_rounds), (Some(4), true, Some(3)));
+        assert_eq!(o.test_timeout, Some(Duration::from_mins(1)));
+        assert!(!o.no_tests && !o.plan_only);
+        let e = alias_options(&repo, &args("llvm --from llvm --to acme")).unwrap_err();
+        assert!(e.contains("registry target `support`"), "{e}");
     }
 
     fn report(cases: &str) -> Vec<u8> {
@@ -1648,69 +1125,9 @@ mod tests {
     }
 
     #[test]
-    fn wp364_summary_line_names_differences() {
-        use TestOutcome::{Failed, Passed};
-        let c = compare(
-            &map(&[("a.b", Passed), ("c.d", Passed), ("f.g", Passed)]),
-            &map(&[("a.b", Passed), ("c.d", Passed), ("f.g", Failed)]),
-            &map(&[("a.b", Passed), ("c.d", Failed)]),
-        );
-        let failures =
-            [("llvm/lib/Support/X.cpp".to_owned(), Some("X.cpp:1:2: error: no".to_owned()))];
-        assert_eq!(
-            summary_line(&c, &failures, &[], true),
-            "tests 2, identical 1, differ 1 (c.d pass->fail), build failures 1 \
-             (llvm/lib/Support/X.cpp: X.cpp:1:2: error: no), not compiled 0, flakes 1 (f.g)"
-        );
-    }
-
-    #[test]
-    fn wp364_status_never_same_without_a_migration() {
-        use TestOutcome::Passed;
-        let same =
-            compare(&map(&[("a.b", Passed)]), &map(&[("a.b", Passed)]), &map(&[("a.b", Passed)]));
-        assert_eq!(run_status(true, true, &same, &[], true), "same");
-        // A refused plan leaves the sources pristine: identical tests prove nothing.
-        assert_eq!(run_status(true, false, &same, &[], true), "not_migrated");
-        let base = map(&[("a.b", Passed), ("a.c", Passed)]);
-        let flaky = map(&[("a.b", Passed), ("a.c", TestOutcome::Failed)]);
-        let c = baseline_only(&base, &flaky);
-        assert!(c.identical.is_empty() && c.differ.is_empty());
-        assert_eq!(c.flakes, ["a.c"]);
-        assert_eq!(
-            not_migrated_line(2, &c, "refused", "pin_none"),
-            "tests 2, not compared: the migration changed nothing (plan refused, stop pin_none), \
-             flakes 1 (a.c)"
-        );
-        assert_eq!(run_status(false, true, &same, &[], true), "baseline_failed");
-        assert_eq!(run_status(true, true, &same, &[], false), "differ");
-        let failed = [("u.cpp".to_owned(), None)];
-        assert_eq!(run_status(true, true, &same, &failed, true), "differ");
-    }
-
-    #[test]
-    fn wp364_exclusion_is_named() {
-        let units: Vec<String> = [
-            "llvm/lib/Support/APInt.cpp",
-            "third-party/unittest/googletest/src/gtest-all.cc",
-            "third-party/unittest/UnitTestMain/TestMain.cpp",
-        ]
-        .map(str::to_owned)
-        .to_vec();
-        let (selected, excluded) = select(&units);
-        assert_eq!(selected, [&units[0], &units[2]]);
-        assert_eq!(excluded.len(), 1);
-        assert_eq!(excluded[0].0, &units[1]);
-        // Every exclusion says why and when it goes.
-        for (_, why) in EXCLUDED {
-            assert!(why.contains("ROUTES_COMPLETE") && why.contains("drop this exclusion when"));
-        }
-    }
-
-    #[test]
     fn wp364_reap_skips_an_unprepared_side() {
         // Never created: the side was not prepared.
-        let side = Side { name: "migrated", dir: PathBuf::from("wp364-never-prepared/migrated") };
+        let side = Side { dir: PathBuf::from("wp364-never-prepared/migrated") };
         assert!(!side.dir.exists());
         assert_eq!(reap_side(Path::new("chmod"), &side), Ok(()));
     }
@@ -1735,6 +1152,8 @@ mod tests {
         assert!(!baseline_clean(&ok, &[good(), ran(Some(&[("a.b", Passed)]), true)]));
         assert!(!baseline_clean(&ok, &[good()]));
         assert!(!baseline_clean(&Built::default(), &[good(), good()]));
+        // H-2: a report of no test proves nothing.
+        assert!(!baseline_clean(&ok, &[good(), ran(Some(&[]), false)]));
     }
 
     #[test]
@@ -1801,13 +1220,6 @@ mod tests {
             vec!["u/C.cpp".to_owned(), "u/D.cpp".to_owned()]
         );
         assert!(not_compiled(&objects, &units, |_| true) == vec!["u/D.cpp".to_owned()]);
-        let c = compare(&BTreeMap::new(), &BTreeMap::new(), &BTreeMap::new());
-        let line = summary_line(&c, &[], &["u/C.cpp".to_owned(), "u/D.cpp".to_owned()], false);
-        assert_eq!(
-            line,
-            "tests 0, identical 0, differ 0, build failures 0, not compiled 2 (u/C.cpp, u/D.cpp), \
-             flakes 0; the migrated binary did not run"
-        );
         let b = Built { not_compiled: vec!["u/C.cpp".to_owned()], ..Built::default() };
         let j = built_json(&b);
         assert_eq!(j.get("not_compiled_count").and_then(Value::as_u64), Some(1));
@@ -1816,18 +1228,17 @@ mod tests {
 
     /// The trees a prepared side holds, and the logs that outlive a reap.
     fn prepared(dir: &Path) -> (Side, Vec<PathBuf>, PathBuf) {
-        let side = Side { name: "baseline", dir: dir.to_owned() };
+        let side = Side { dir: dir.to_owned() };
         let trees = vec![
             side.layout().src.join("llvm"),
             side.layout().build.join("lib"),
-            side.file("tmp"),
-            side.file("run1-home"),
-            side.file("run2-tmp"),
+            side.file("tmp").join("SupportTests.run1-home"),
+            side.file("tmp").join("SupportTests.run2-tmp"),
         ];
         for t in &trees {
             fs::create_dir_all(t).unwrap();
         }
-        let log = side.file("build.log");
+        let log = side.file("SupportTests.build.log");
         fs::write(&log, "log").unwrap();
         (side, trees, log)
     }
