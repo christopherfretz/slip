@@ -2879,3 +2879,6 @@ mod wp382_macro_line;
 
 #[path = "migrate_run/wp387_head_sites.rs"]
 mod wp387_head_sites;
+
+#[path = "migrate_run/wp388_injected_base.rs"]
+mod wp388_injected_base;
