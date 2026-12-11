@@ -12,6 +12,7 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -35,6 +36,7 @@ use xtask::corpus::migrate::{
     resolve_ownership, result_path, tally_outcomes,
 };
 use xtask::corpus::migrate_plot::{self, parse_history_jsonl, svg_path};
+use xtask::corpus::targets::{self, RunOptions};
 
 const KILN_ROWS: &str = "[mini_project]\nurl = \"https://example.org/mini.git\"\ntag = \"v1.0\"\n";
 
@@ -739,6 +741,9 @@ shift
 if [ -f "$STAGE/record-slip-cwds" ]; then
   printf '%s\t%s\n' "$cmd" "$(pwd -P)" >> "$STAGE/slip-cwds"
 fi
+if [ -f "$STAGE/record-slip-args" ]; then
+  printf '%s %s\n' "$cmd" "$*" >> "$STAGE/slip-args"
+fi
 emit_run_records() {{
   if [ -f "$STAGE/$cmd-run-record" ]; then
     SLIP_FIXTURE_RUN_RECORD_FROM="$STAGE/$cmd-run-record" \
@@ -871,6 +876,19 @@ case "$cmd" in
       exit "$(cat "$STAGE/verify-exit")"
     fi
     exit {verify_exit}
+    ;;
+  units)
+    name=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --name) name="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    if [ -f "$STAGE/units/$name" ]; then
+      cat "$STAGE/units/$name"
+    fi
+    exit 0
     ;;
   *)
     echo "unexpected slip command $cmd" >&2
@@ -1660,6 +1678,7 @@ fn history_parser_handles_blank_lines_and_rejects_corrupt_jsonl() {
             clang_rejected: 1,
             unchanged: 0,
             indeterminate: 0,
+            unjudged: 0,
         }
     );
     assert!(parse_history_jsonl("{not valid json").is_err());
@@ -4514,4 +4533,497 @@ fn classify_unit_places_the_outcome_tier() {
     ];
     let t = tally_outcomes(&units).unwrap();
     assert_eq!((t.total, t.verified, t.verified_by_outcome, t.sum()), (2, 1, 1, 2));
+}
+
+/// The registry rows of the target tests: the fixture's whole corpus, with
+/// a policy, and a child that inherits it.
+const MINI_TARGETS: &str = "[mini-all]\ncorpus = \"mini\"\nfrom = \"legacy\"\nto = \"acme\"\n\
+     owned = [\"src\"]\nreadonly = [\"src/dep\"]\ntier = \"manual\"\nstate = \"planned\"\n\
+     policy = \"bench/policies/keep.policy\"\n\
+     [mini-all.child]\nbase = \"mini-all\"\ntier = \"manual\"\nstate = \"planned\"\n";
+
+fn target_fixture() -> MigrateFixture {
+    let fx = MigrateFixture::new(false);
+    fs::write(fx.stage.join("record-slip-args"), []).unwrap();
+    fs::write(fx.stage.join("record-slip-cwds"), []).unwrap();
+    fs::create_dir_all(fx.repo.join("bench/policies")).unwrap();
+    fs::write(fx.repo.join("bench/policies/keep.policy"), "stay legacy::dep_anchor\n").unwrap();
+    fs::write(fx.repo.join("bench/targets.toml"), MINI_TARGETS).unwrap();
+    fx
+}
+
+fn target_options(fx: &MigrateFixture, target: &str) -> RunOptions {
+    RunOptions {
+        target: target.to_owned(),
+        jobs: Some(1),
+        slip: Some(fx.slip.clone()),
+        history_dir: Some(PathBuf::from("curves")),
+        ..RunOptions::default()
+    }
+}
+
+/// H-1: `corpus target run` runs `corpus migrate`'s pipeline on a registry
+/// row, passes its policy to `slip migrate run`, and records the run in the
+/// target's own result file and history file (appended, in `--history-dir`),
+/// never in the curve's.
+#[test]
+fn target_run_records_its_own_result_and_history_and_passes_the_policy() {
+    let fx = target_fixture();
+    let opts = target_options(&fx, "mini-all.child");
+    let mut out = Vec::new();
+    assert!(targets::run(&fx.repo, &opts, &fx.env(), &mut out).unwrap());
+    let transcript = String::from_utf8_lossy(&out).into_owned();
+    let line = transcript.lines().find(|l| l.starts_with("target=")).unwrap();
+    assert!(line.starts_with("target=mini-all.child "), "{transcript}");
+    for part in [" units=6 ", " verified=1 ", " wrong=0 ", " movers=40->37 ", " moved=92.5% "] {
+        assert!(line.contains(part), "{part}: {line}");
+    }
+
+    let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    let migrate_args = args.lines().find(|l| l.starts_with("migrate ")).unwrap();
+    let policy = fx.repo.join("bench/policies/keep.policy");
+    assert!(migrate_args.contains(&format!(" --policy {}", policy.display())), "{args}");
+
+    let result = targets::result_path(&fx.repo, "mini-all.child");
+    let doc = json::parse(&fs::read(&result).unwrap()).unwrap();
+    let Value::Object(fields) = &doc else { panic!("result is not an object") };
+    assert_eq!(fields[0], ("target".to_owned(), Value::Str("mini-all.child".to_owned())));
+    let totals = get_field(&doc, "totals").unwrap();
+    assert_eq!(get_u64(totals, "total"), Some(6));
+    assert_eq!(get_u64(totals, "verified"), Some(1));
+    assert!(get_field(totals, "unjudged").is_none());
+    let selection = get_field(&doc, "selection").unwrap();
+    assert_eq!(
+        get_field(selection, "policy").and_then(Value::as_str),
+        Some("bench/policies/keep.policy")
+    );
+    assert!(get_field(selection, "database").is_none());
+
+    let history = fx.repo.join("curves/mini-all.child.jsonl");
+    let first = fs::read_to_string(&history).unwrap();
+    assert_eq!(first.lines().count(), 1);
+    assert!(first.starts_with("{\"target\":\"mini-all.child\","), "{first}");
+    assert!(!history_path(&fx.repo, "mini").exists(), "the curve's history is not written");
+    assert!(!result_path(&fx.repo, "mini", "legacy", "acme").exists());
+
+    let mut out = Vec::new();
+    assert!(targets::run(&fx.repo, &opts, &fx.env(), &mut out).unwrap());
+    let both = fs::read_to_string(&history).unwrap();
+    assert_eq!(both.lines().count(), 2);
+    assert!(both.starts_with(&first), "the first line is kept as written");
+    let points = parse_history_jsonl(&both).unwrap();
+    assert_eq!(points[1].target.as_deref(), Some("mini-all.child"));
+    assert_eq!((points[1].movers_round1, points[1].movers_final), (40, 37));
+}
+
+/// H-1: `--plan-only` stops after `slip migrate run`: no judge runs, and every
+/// unit a judge would decide is `unjudged`; the others keep their outcome.
+#[test]
+fn target_run_plan_only_runs_no_judge() {
+    let fx = target_fixture();
+    let opts = RunOptions { plan_only: true, ..target_options(&fx, "mini-all") };
+    let mut out = Vec::new();
+    assert!(targets::run(&fx.repo, &opts, &fx.env(), &mut out).unwrap());
+    let cwds = fs::read_to_string(fx.stage.join("slip-cwds")).unwrap();
+    let commands: Vec<&str> = cwds.lines().map(|l| l.split('\t').next().unwrap()).collect();
+    assert_eq!(commands, ["migrate"], "no parse, verify or toolchain probe");
+    let doc = json::parse(&fs::read(targets::result_path(&fx.repo, "mini-all")).unwrap()).unwrap();
+    let totals = get_field(&doc, "totals").unwrap();
+    assert_eq!(get_u64(totals, "total"), Some(6));
+    assert_eq!(get_u64(totals, "unjudged"), Some(4));
+    assert_eq!(get_u64(totals, "refused"), Some(1));
+    assert_eq!(get_u64(totals, "unchanged"), Some(1));
+    assert_eq!(get_u64(totals, "verified"), Some(0));
+    assert_eq!(get_field(&doc, "plan_only"), Some(&Value::Bool(true)));
+    let history = fs::read_to_string(fx.repo.join("curves/mini-all.jsonl")).unwrap();
+    let points = parse_history_jsonl(&history).unwrap();
+    assert!(points[0].plan_only);
+    assert_eq!(points[0].totals.unjudged, 4);
+    let line = String::from_utf8_lossy(&out)
+        .lines()
+        .find(|l| l.starts_with("target="))
+        .unwrap()
+        .to_owned();
+    assert!(line.contains(" unjudged=4 ") && line.ends_with(" plan_only=true"), "{line}");
+}
+
+/// H-1: a target with tests is refused without `--no-tests` (tests before and
+/// after are not run yet), and an unknown target names the list command.
+#[test]
+fn target_run_refuses_tests_and_unknown_targets() {
+    let fx = target_fixture();
+    fs::write(
+        fx.repo.join("bench/targets.toml"),
+        format!("{MINI_TARGETS}[mini-tests]\nbase = \"mini-all\"\ntests = [\"T\"]\ntier = \"manual\"\nstate = \"planned\"\n"),
+    )
+    .unwrap();
+    let mut out = Vec::new();
+    let err = targets::run(&fx.repo, &target_options(&fx, "mini-tests"), &fx.env(), &mut out);
+    assert!(matches!(&err, Err(Failure::Usage(m)) if m.contains("pass --no-tests")), "{err:?}");
+    let err = targets::run(&fx.repo, &target_options(&fx, "nobody"), &fx.env(), &mut out);
+    assert!(matches!(&err, Err(Failure::Usage(m)) if m.contains("target list")), "{err:?}");
+    assert!(!fx.stage.join("slip-args").exists(), "nothing ran");
+}
+
+/// The witness rows of `mini-all` (§6.6.2): `ok_fn` must move, `dep_anchor`
+/// must stay.
+const MINI_WITNESSES: &str = "[mini-witness]\nbase = \"mini-all\"\ntier = \"manual\"\nstate = \"planned\"\n\
+     moved = [\"legacy::ok_fn\"]\nstayed = [\"legacy::dep_anchor\"]\n";
+
+/// A unit id of 64 digits `c`.
+fn unit_id(c: char) -> String {
+    std::iter::repeat_n(c, 64).collect()
+}
+
+/// Stages `slip units --name <name>` to print `ids` as `--fields` lines, and the
+/// summary's `sides` and `policy`, and the report's kept keys.
+fn stage_asked(fx: &MigrateFixture, units: &[(&str, &[&str])], movers: &[&str], stayers: &[&str]) {
+    let dir = fx.stage.join("units");
+    fs::create_dir_all(&dir).unwrap();
+    for (name, ids) in units {
+        let mut text = String::new();
+        for id in *ids {
+            writeln!(text, "{id}\t{id}\tfunction\tdeclared\t-\t{name}\t-\t{name}()").unwrap();
+        }
+        fs::write(dir.join(name), text).unwrap();
+    }
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    let strs = |v: &[&str]| Value::Array(v.iter().map(|x| Value::Str((*x).to_owned())).collect());
+    *edit_field(&mut summary, "sides") =
+        object(&[("movers", strs(movers)), ("stayers", strs(stayers))]);
+    *edit_field(&mut summary, "policy") = json::parse(
+        br#"[{"entry":"stay legacy::dep_anchor","form":"name","asked":"stay","units":1,"bound":["x"],"achieved":1,"held":[]},
+             {"entry":"moves legacy::mover","form":"name","asked":"move","units":1,"bound":["y"],"achieved":0,
+              "held":[{"unit":"y","name":"legacy::mover()","rule":"S6","arm":"pin"}]}]"#,
+    )
+    .unwrap();
+    write_json(&path, &summary);
+    let path = fx.stage.join("verify-report.json");
+    let mut report = read_json(&path);
+    *edit_field(&mut report, "agreement") = json::parse(
+        br#"{"rules":1,"kept":[{"key":"k1","name":"legacy::dep_anchor()","held":2,"via":0,"unfit":0},
+                              {"key":"k2","name":null,"held":0,"via":0,"unfit":0}]}"#,
+    )
+    .unwrap();
+    write_json(&path, &report);
+}
+
+fn witness_fixture() -> MigrateFixture {
+    let fx = target_fixture();
+    fs::write(fx.repo.join("bench/targets.toml"), format!("{MINI_TARGETS}{MINI_WITNESSES}"))
+        .unwrap();
+    fx
+}
+
+fn target_line(out: &[u8]) -> String {
+    String::from_utf8_lossy(out).lines().find(|l| l.starts_with("target=")).unwrap().to_owned()
+}
+
+/// R-1 (§6.6.2): the harness binds each witness through `slip units --name`
+/// over the run's own plan and store, looks its units up in the run's sides,
+/// and prints the policy entries asked / honoured, the witnesses ok / failed
+/// and verify's kept keys held / via / held by none.
+#[test]
+fn target_run_checks_witnesses_and_prints_policy_and_kept() {
+    let fx = witness_fixture();
+    let (a, b) = (unit_id('a'), unit_id('b'));
+    let (a, b) = (a.as_str(), b.as_str());
+    stage_asked(&fx, &[("legacy::ok_fn", &[a]), ("legacy::dep_anchor", &[b])], &[a], &[b]);
+    let mut out = Vec::new();
+    assert!(
+        targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out).unwrap()
+    );
+    let line = target_line(&out);
+    for part in [" policy=2/1 ", " witnesses=2/0 ", " kept=1/0/1 ", " status=ok "] {
+        assert!(line.contains(part), "{part}: {line}");
+    }
+    // One `slip units` per witness (the fixture's six observers are one batch), on the
+    // run's plan and store, every observer selected.
+    let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    let units: Vec<&str> = args.lines().filter(|l| l.starts_with("units ")).collect();
+    assert_eq!(units.len(), 2, "{args}");
+    for l in &units {
+        assert!(l.contains(" --fields --name legacy::") && l.contains("/migrate-store "), "{l}");
+        assert_eq!(l.matches(" --only ").count(), 6, "{l}");
+    }
+    let doc =
+        json::parse(&fs::read(targets::result_path(&fx.repo, "mini-witness")).unwrap()).unwrap();
+    let Some(Value::Array(w)) = get_field(&doc, "witnesses") else { panic!("{doc:?}") };
+    assert_eq!(w.len(), 2);
+    assert!(w.iter().all(|w| get_field(w, "ok") == Some(&Value::Bool(true))), "{w:?}");
+    let kept = get_field(&doc, "kept").unwrap();
+    assert_eq!((get_u64(kept, "keys"), get_u64(kept, "held_0")), (Some(2), Some(1)));
+    assert!(matches!(get_field(&doc, "policy"), Some(Value::Array(p)) if p.len() == 2));
+    let history = fs::read_to_string(fx.repo.join("curves/mini-witness.jsonl")).unwrap();
+    for field in [
+        "\"witnesses_ok\":2",
+        "\"witnesses_failed\":0",
+        "\"policy_honoured\":1",
+        "\"kept_held_0\":1",
+    ] {
+        assert!(history.contains(field), "{field}: {history}");
+    }
+}
+
+/// R-1 (§6.6.2): a witness whose unit ended on the other side fails the run
+/// with status `vacuous`, never `wrong`, and names it.
+#[test]
+fn target_run_failed_witness_is_vacuous_not_wrong() {
+    let fx = witness_fixture();
+    let (a, b) = (unit_id('a'), unit_id('b'));
+    let (a, b) = (a.as_str(), b.as_str());
+    // `ok_fn`'s unit stayed.
+    stage_asked(&fx, &[("legacy::ok_fn", &[a]), ("legacy::dep_anchor", &[b])], &[], &[a, b]);
+    let mut out = Vec::new();
+    assert!(
+        !targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out).unwrap()
+    );
+    let text = String::from_utf8_lossy(&out).into_owned();
+    assert!(
+        text.contains("WITNESS FAILED: moved `legacy::ok_fn`: aaaaaaaaaaaaaaaa stayer"),
+        "{text}"
+    );
+    let line = target_line(&out);
+    for part in [" witnesses=1/1 ", " wrong=0 ", " status=vacuous "] {
+        assert!(line.contains(part), "{part}: {line}");
+    }
+    let doc =
+        json::parse(&fs::read(targets::result_path(&fx.repo, "mini-witness")).unwrap()).unwrap();
+    assert_eq!(get_field(&doc, "status").and_then(Value::as_str), Some("vacuous"));
+    assert_eq!(get_u64(get_field(&doc, "totals").unwrap(), "wrong"), Some(0));
+}
+
+/// R-1 (§6.6.2): a witness that binds no unit is an error naming it.
+#[test]
+fn target_run_witness_binding_nothing_is_an_error_naming_it() {
+    let fx = witness_fixture();
+    let a = unit_id('a');
+    let a = a.as_str();
+    stage_asked(&fx, &[("legacy::ok_fn", &[a])], &[a], &[]);
+    let mut out = Vec::new();
+    let err = targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out);
+    assert!(
+        matches!(&err, Err(Failure::Error(m)) if m.contains("stayed `legacy::dep_anchor`") && !m.contains("ok_fn")),
+        "{err:?}"
+    );
+}
+
+/// Writes a codemodel-v2 file API reply into `reply`: `targets` are (id,
+/// name, dependency ids, compiled sources).
+fn write_file_api_reply(reply: &Path, targets: &[(&str, &str, &[&str], Vec<String>)]) {
+    fs::create_dir_all(reply).unwrap();
+    let s = |v: &str| Value::Str(v.to_owned());
+    let write = |name: &str, v: &Value| write_json(&reply.join(name), v);
+    let json_file = |name: &str| object(&[("jsonFile", s(name))]);
+    write(
+        "index-1.json",
+        &object(&[("reply", object(&[("codemodel-v2", json_file("codemodel-v2.json"))]))]),
+    );
+    let mut listed = Vec::new();
+    for (id, name, deps, sources) in targets {
+        let file = format!("target-{name}.json");
+        listed.push(object(&[("id", s(id)), ("jsonFile", s(&file))]));
+        let deps = deps.iter().map(|d| object(&[("id", s(d))])).collect();
+        let sources = sources
+            .iter()
+            .map(|p| object(&[("path", s(p)), ("compileGroupIndex", Value::Int(0))]))
+            .collect();
+        let artifacts = vec![object(&[("path", s(&format!("bin/{name}")))])];
+        write(
+            &file,
+            &object(&[
+                ("name", s(name)),
+                ("dependencies", Value::Array(deps)),
+                ("sources", Value::Array(sources)),
+                ("artifacts", Value::Array(artifacts)),
+            ]),
+        );
+    }
+    let configuration = object(&[("targets", Value::Array(listed))]);
+    write("codemodel-v2.json", &object(&[("configurations", Value::Array(vec![configuration]))]));
+}
+
+/// H-1, review round 1 F1: a target with `tests` runs on a filtered
+/// compilation database. A stand-in cmake answers the file API query with
+/// two tests' closures; the union, less the excluded unit, selects the
+/// fixture's six units and not a seventh database entry outside the
+/// closure. `slip migrate run` and `slip parse` both get that database
+/// (`<work>/compile_commands.json`) as `--db`, and no `--only`.
+#[test]
+fn target_run_with_tests_passes_its_filtered_database_to_migrate_and_parse() {
+    let fx = target_fixture();
+    // A seventh entry the closure does not have.
+    let unrelated = fx.layout.src.join("unrelated_tu.cpp");
+    fs::write(&unrelated, "int unrelated() { return 0; }\n").unwrap();
+    let Value::Array(mut entries) = read_json(&fx.layout.database()) else { panic!() };
+    let fixture_entries = entries.clone();
+    let mut extra = entries[0].clone();
+    let Value::Object(fields) = &mut extra else { panic!() };
+    for (k, v) in fields.iter_mut() {
+        if k == "file" {
+            *v = Value::Str(unrelated.display().to_string());
+        }
+    }
+    entries.insert(1, extra);
+    write_json(&fx.layout.database(), &Value::Array(entries));
+
+    let unit = |name: &str| fx.layout.src.join(name).display().to_string();
+    let reply = fx.stage.join("file-api-reply");
+    write_file_api_reply(
+        &reply,
+        &[
+            ("t1#", "T1", &["a#"], vec![unit("ok_tu.cpp")]),
+            ("t2#", "T2", &["a#", "b#"], vec![unit("unchanged_tu.cpp")]),
+            ("a#", "A", &[], vec![unit("refused_tu.cpp"), unit("clang_rejected_tu.cpp")]),
+            (
+                "b#",
+                "B",
+                &[],
+                vec![unit("verify_rejected_tu.cpp"), unit("indeterminate_tu.cpp"), unit("gen.cpp")],
+            ),
+            ("x#", "Unrelated", &[], vec![unit("unrelated_tu.cpp")]),
+        ],
+    );
+    let bin = fx.stage.join("cmake-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let cmake = bin.join("cmake");
+    fs::write(
+        &cmake,
+        format!(
+            "#!/bin/sh\nset -eu\nmkdir -p .cmake/api/v1/reply\ncp {}/* .cmake/api/v1/reply/\n",
+            reply.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&cmake, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut env = fx.env();
+    let mut path = OsString::from(&bin);
+    path.push(":");
+    path.push(env.path.clone().unwrap_or_default());
+    env.path = Some(path);
+
+    fs::write(
+        fx.repo.join("bench/targets.toml"),
+        format!(
+            "{MINI_TARGETS}[mini-tests]\nbase = \"mini-all\"\ntests = [\"T1\", \"T2\"]\n\
+             tier = \"manual\"\nstate = \"planned\"\n\
+             [[mini-tests.excluded]]\nunit = \"gen.cpp\"\nwhy = \"w\"\nuntil = \"u\"\n"
+        ),
+    )
+    .unwrap();
+    let opts = RunOptions { no_tests: true, keep: true, ..target_options(&fx, "mini-tests") };
+    let mut out = Vec::new();
+    let passed = targets::run(&fx.repo, &opts, &env, &mut out);
+    let transcript = String::from_utf8_lossy(&out).into_owned();
+    assert!(passed.is_ok(), "{passed:?}\n{transcript}");
+    assert!(
+        transcript.contains("closure: 4 target(s), 6 unit(s), 1 excluded, 0 without a database"),
+        "{transcript}"
+    );
+
+    let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    let db_of = |command: &str| -> PathBuf {
+        let line = args.lines().find(|l| l.starts_with(command)).unwrap();
+        assert!(!line.contains("--only"), "{line}");
+        let at = line.find(" --db ").unwrap() + " --db ".len();
+        PathBuf::from(line[at..].split(' ').next().unwrap())
+    };
+    let db = db_of("migrate ");
+    assert_eq!(db.file_name().unwrap(), "compile_commands.json");
+    assert_ne!(db, fx.layout.database(), "{args}");
+    assert_eq!(db_of("parse "), db, "{args}");
+    assert_eq!(read_json(&db), Value::Array(fixture_entries), "the closure's entries, in order");
+
+    let doc = read_json(&targets::result_path(&fx.repo, "mini-tests"));
+    let selection = get_field(&doc, "selection").unwrap();
+    assert_eq!(get_field(selection, "database").and_then(Value::as_str), Some("filtered"));
+    assert!(
+        get_field(selection, "only").and_then(Value::as_array).is_some_and(<[Value]>::is_empty)
+    );
+    let closure = get_field(&doc, "closure").unwrap();
+    assert_eq!(get_field(closure, "missing"), Some(&Value::Array(Vec::new())));
+}
+
+/// H-1, review round 1 F1: a filtered database is checked as the corpus's
+/// is before `slip` sees it.
+#[test]
+fn a_filtered_database_that_is_not_a_compilation_database_is_refused() {
+    let fx = target_fixture();
+    let registry = targets::load(&fx.repo).unwrap();
+    let t = targets::find(&registry, "mini-all").unwrap();
+    let mut opts = targets::migrate_options(&fx.repo, t, &target_options(&fx, "mini-all"));
+    opts.database = migrate::Database::Filtered(b"[{\"file\": \"a.cpp\"}]".to_vec());
+    let mut out = Vec::new();
+    let err = migrate::run_recorded(
+        &fx.repo,
+        "mini",
+        &opts,
+        &fx.env(),
+        &migrate::Record::Curve,
+        &mut out,
+    );
+    assert!(
+        matches!(&err, Err(Failure::Error(m)) if m.contains("entry 0: missing `directory`")),
+        "{err:?}"
+    );
+    assert!(!fx.stage.join("slip-args").exists(), "slip did not run");
+}
+
+/// H-1, review round 1 F3: a parked target does not run; the refusal says
+/// why and until what.
+#[test]
+fn target_run_refuses_a_parked_target() {
+    let fx = target_fixture();
+    fs::write(
+        fx.repo.join("bench/targets.toml"),
+        format!(
+            "{MINI_TARGETS}[mini-all.parked]\nbase = \"mini-all\"\ntier = \"manual\"\n\
+             state = \"parked\"\nwhy = \"no `only` directive\"\nuntil = \"it lands\"\n"
+        ),
+    )
+    .unwrap();
+    let mut out = Vec::new();
+    let err = targets::run(&fx.repo, &target_options(&fx, "mini-all.parked"), &fx.env(), &mut out);
+    assert!(
+        matches!(&err, Err(Failure::Usage(m)) if m == "`mini-all.parked` is parked: no `only` directive (until it lands)"),
+        "{err:?}"
+    );
+    assert!(!fx.stage.join("slip-args").exists(), "nothing ran");
+}
+
+/// R-1 review (§6.6.2): a target whose fold failed checks no witness, and says
+/// so: the line prints `witnesses=-` and the history line has no witness
+/// counts, never `0/0`.
+#[test]
+fn target_run_fold_error_checks_no_witness_and_prints_dash() {
+    let fx = witness_fixture();
+    stage_asked(&fx, &[], &[], &[]);
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    *edit_field(&mut summary, "stop_reason") = Value::Str("fold_error".into());
+    *edit_field(&mut summary, "overlay") = Value::Null;
+    *edit_field(&mut summary, "sides") = Value::Null;
+    *edit_field(&mut summary, "policy") = Value::Null;
+    let Value::Array(units) = edit_field(&mut summary, "units") else { unreachable!() };
+    for unit in units {
+        *edit_field(unit, "edited") = Value::Bool(false);
+        let reasons = Value::Array(vec![Value::Str("to_not_namespace".into())]);
+        *edit_field(unit, "refusal_reasons") = reasons.clone();
+        *edit_field(unit, "final_refusal_reasons") = reasons;
+    }
+    write_json(&path, &summary);
+    fs::write(fx.stage.join("migrate-exit"), "1").unwrap();
+    let mut out = Vec::new();
+    assert!(
+        !targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out).unwrap()
+    );
+    let line = target_line(&out);
+    for part in [" witnesses=- ", " policy=- ", " status=error "] {
+        assert!(line.contains(part), "{part}: {line}");
+    }
+    let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    assert!(!args.lines().any(|l| l.starts_with("units ")), "{args}");
+    let history = fs::read_to_string(fx.repo.join("curves/mini-witness.jsonl")).unwrap();
+    assert!(!history.contains("witnesses_"), "{history}");
 }

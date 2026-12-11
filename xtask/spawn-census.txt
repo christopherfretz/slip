@@ -9,6 +9,7 @@ xtask/src/bin/fake-slip.rs 2 gate
 xtask/src/census.rs 1 gate
 xtask/src/ci_env_exec.rs 1 gate
 xtask/src/corpus.rs 2 gate
+xtask/src/corpus/asked.rs 1 subject
 xtask/src/corpus/build_env.rs 2 build
 xtask/src/corpus/migrate.rs 5 subject
 xtask/src/corpus/rename.rs 1 subject

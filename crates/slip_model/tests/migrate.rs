@@ -2676,3 +2676,107 @@ fn own_g_ownership_rebuilt_opening_wire_and_s1g_reason() {
     let sbytes = stay.to_bytes();
     assert_eq!(StaySetPart::from_bytes(&sbytes).unwrap(), stay);
 }
+
+// ---------------------------------------------------------------------------
+// Policy directive `only` (`spec/migrate.md` §7)
+
+/// §7: `only` takes the target forms of `stay` (`<namespace>::*`, a name, `@<hex>`),
+/// canonicalised the same way; entries sort by `(kind, target)` with `only` (code 4)
+/// after every other kind, so a policy without `only` keeps its order and encoding.
+#[test]
+fn policy_only_parse_validate_and_canonical_order() {
+    let h = "0123456789abcdef";
+    let text = format!(
+        "only ::legacy::sys::*   # nested namespace\n\
+         stay legacy::sys::Keep\n\
+         only legacy::f(int *)\n\
+         only @{h}\n\
+         adl-hook swap\n"
+    );
+    let p = Policy::parse(&text).unwrap();
+    assert_eq!(
+        p.entries,
+        vec![
+            PolicyEntry { kind: PolicyKind::Stay, target: "legacy::sys::Keep".to_owned() },
+            PolicyEntry { kind: PolicyKind::AdlHook, target: "swap".to_owned() },
+            PolicyEntry { kind: PolicyKind::Only, target: format!("@{h}") },
+            PolicyEntry { kind: PolicyKind::Only, target: "legacy::f(int *)".to_owned() },
+            PolicyEntry { kind: PolicyKind::Only, target: "legacy::sys::*".to_owned() },
+        ]
+    );
+    assert!(p.validate().is_ok());
+    assert_eq!(
+        p.to_string(),
+        format!(
+            "stay legacy::sys::Keep\nadl-hook swap\nonly @{h}\nonly legacy::f(int *)\n\
+             only legacy::sys::*\n"
+        )
+    );
+    assert_eq!(Policy::parse(&p.to_string()).unwrap(), p);
+    assert_eq!(PolicyKind::Only.code(), 4);
+    assert_eq!(PolicyKind::from_code(4), Some(PolicyKind::Only));
+    assert_eq!(PolicyKind::from_code(5), None);
+    assert_eq!(PolicyKind::Only.directive(), "only");
+    assert_eq!(PolicyKind::Only.name(), "only");
+
+    // The same unit in `stay` and `only` is two entries (`stay` wins in the fold);
+    // the same `only` twice is a duplicate.
+    assert_eq!(Policy::parse("stay legacy::A\nonly legacy::A\n").unwrap().entries.len(), 2);
+    let e = Policy::parse("only legacy::sys::*\nonly ::legacy::sys::*\n").unwrap_err();
+    assert_eq!(e.line, 2);
+    assert!(e.message.contains("duplicate policy entry `only legacy::sys::*`"), "{e}");
+    // Missing target, a wildcard over a path that is not plain identifiers, and a
+    // directive that only looks like `only`.
+    assert_eq!(
+        Policy::parse("only\n").unwrap_err().message,
+        "directive `only` is missing a target"
+    );
+    assert_eq!(Policy::parse("\nonly legacy::C<int>::*\n").unwrap_err().line, 2);
+    assert_eq!(
+        Policy::parse("only-namespace legacy::sys\n").unwrap_err().to_string(),
+        "policy: only-namespace legacy::sys: unknown entry"
+    );
+    // `moves` and `adl-hook` still take no wildcard; the message names both forms.
+    let e = Policy::parse("moves legacy::sys::*\n").unwrap_err();
+    assert_eq!(
+        e.message,
+        "wildcard `*` is only supported as `stay <namespace>::*` or `only <namespace>::*`"
+    );
+
+    // `validate` (the basis decoders' guard) accepts an `only` wildcard and key, and
+    // refuses an `only` entry out of order.
+    let out_of_order = Policy {
+        entries: vec![
+            PolicyEntry { kind: PolicyKind::Only, target: "legacy::sys::*".to_owned() },
+            PolicyEntry { kind: PolicyKind::Stay, target: "legacy::A".to_owned() },
+        ],
+    };
+    assert_eq!(out_of_order.validate().unwrap_err().0, 1);
+    let bad_wild = Policy {
+        entries: vec![PolicyEntry {
+            kind: PolicyKind::Only,
+            target: "legacy::C<int>::*".to_owned(),
+        }],
+    };
+    assert_eq!(bad_wild.validate().unwrap_err(), (0, "wildcard namespace path is not valid"));
+
+    // The basis root carries `only` entries through bytes and JSON (kind `only`, code 4).
+    let root = BasisRoot {
+        rule: rule(),
+        policy: p.clone(),
+        observers: vec![d(0x10)],
+        stay_set: d(1),
+        residents: d(2),
+        pins: d(3),
+        files: Vec::new(),
+        extensions: Vec::new(),
+    };
+    let bytes = root.to_bytes();
+    assert_eq!(BasisRoot::from_bytes(&bytes).unwrap(), root);
+    assert_eq!(BasisRoot::from_json(&root.to_json()).unwrap(), root);
+    let text = dump(&bytes).unwrap();
+    assert!(text.contains("\"only\""), "{text}");
+    let mut without = root.clone();
+    without.policy.entries.retain(|e| e.kind != PolicyKind::Only);
+    assert_ne!(without.root_digest(), root.root_digest());
+}

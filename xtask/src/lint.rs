@@ -19,6 +19,7 @@ mod rust_tokens;
 mod spawn_census;
 mod specs;
 mod swallowed_result;
+mod targets;
 mod test_scratch;
 mod wp_files;
 
@@ -49,6 +50,7 @@ pub const LINTS: &[&str] = &[
     "oracle-spawn",
     "spawn-census",
     "test-scratch",
+    "targets",
 ];
 
 /// One violation of one lint.
@@ -109,6 +111,7 @@ pub fn check(repo: &Repo) -> Vec<Violation> {
         oracle_spawn::check(repo),
         spawn_census::check(repo),
         test_scratch::check(repo),
+        targets::check(repo),
     ];
     let mut all = Vec::new();
     for mut group in groups {

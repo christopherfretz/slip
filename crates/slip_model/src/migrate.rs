@@ -310,9 +310,19 @@ pub enum PolicyKind {
     Moves = 2,
     /// `adl-hook <name>`: names an ADL hook looked up with no written reference (S4).
     AdlHook = 3,
+    /// `only <entity>` or `only <namespace>::*`: an allow-list. With at least one `only`
+    /// entry, every owned unit under `--from` that no `only` entry binds stays (S3, arm
+    /// `outside_only`); `stay` wins over `only` (`spec/migrate.md` §4.2, §4.3).
+    Only = 4,
 }
 
 impl PolicyKind {
+    /// Whether the directive names entities by the target forms of `stay` (`@<hex>`,
+    /// `<namespace>::*`, a name or a label; `spec/migrate.md` §7): `stay` and `only`.
+    pub const fn takes_wildcard(self) -> bool {
+        matches!(self, PolicyKind::Stay | PolicyKind::Only)
+    }
+
     /// Wire code.
     pub const fn code(self) -> u64 {
         self as u64
@@ -324,6 +334,7 @@ impl PolicyKind {
             1 => Some(PolicyKind::Stay),
             2 => Some(PolicyKind::Moves),
             3 => Some(PolicyKind::AdlHook),
+            4 => Some(PolicyKind::Only),
             _ => None,
         }
     }
@@ -334,6 +345,7 @@ impl PolicyKind {
             PolicyKind::Stay => "stay",
             PolicyKind::Moves => "moves",
             PolicyKind::AdlHook => "adl-hook",
+            PolicyKind::Only => "only",
         }
     }
 
@@ -343,6 +355,7 @@ impl PolicyKind {
             PolicyKind::Stay => "stay",
             PolicyKind::Moves => "moves",
             PolicyKind::AdlHook => "adl_hook",
+            PolicyKind::Only => "only",
         }
     }
 }
@@ -427,8 +440,8 @@ impl Policy {
     /// `09-namespace-migration.md` §3.1).
     ///
     /// Comments start with `#` and run to end of line; blank lines are ignored.
-    /// Only `stay` (including `stay <namespace>::*`), `moves` and `adl-hook`
-    /// are accepted; any other directive fails with `policy: <trimmed-line>: unknown entry`.
+    /// Only `stay` (including `stay <namespace>::*`), `moves`, `adl-hook` and `only`
+    /// (including `only <namespace>::*`) are accepted; any other directive fails with `policy: <trimmed-line>: unknown entry`.
     /// Entries are sorted canonically so file line order does not affect the
     /// basis digest.
     pub fn parse(text: &str) -> Result<Policy, PolicyParseError> {
@@ -452,6 +465,7 @@ impl Policy {
                 "stay" => PolicyKind::Stay,
                 "moves" => PolicyKind::Moves,
                 "adl-hook" => PolicyKind::AdlHook,
+                "only" => PolicyKind::Only,
                 _ => {
                     return Err(PolicyParseError {
                         line: line_no,
@@ -492,7 +506,10 @@ impl Policy {
             }
             if let Some(hex) = e.target.strip_prefix('@') {
                 if e.kind == PolicyKind::AdlHook {
-                    return Err((i, "key target `@<key>` is only supported on `stay` and `moves`"));
+                    return Err((
+                        i,
+                        "key target `@<key>` is only supported on `stay`, `moves` and `only`",
+                    ));
                 }
                 if !unit_ref::is_valid_hex_prefix(hex) {
                     return Err((
@@ -501,11 +518,11 @@ impl Policy {
                     ));
                 }
             } else if is_wildcard_target(&e.target) {
-                if e.kind != PolicyKind::Stay {
-                    return Err((i, "wildcard `*` is only supported on `stay`"));
+                if !e.kind.takes_wildcard() {
+                    return Err((i, "wildcard `*` is only supported on `stay` and `only`"));
                 }
                 if parse_namespace_path(&e.target[..e.target.len() - 3]).is_err() {
-                    return Err((i, "stay wildcard namespace path is not valid"));
+                    return Err((i, "wildcard namespace path is not valid"));
                 }
             }
             if i > 0 && self.entries[i - 1] >= *e {
@@ -557,7 +574,8 @@ fn parse_policy_target(
             return Err(PolicyParseError {
                 line: line_no,
                 text: None,
-                message: "key target `@<key>` is only supported on `stay` and `moves`".to_owned(),
+                message: "key target `@<key>` is only supported on `stay`, `moves` and `only`"
+                    .to_owned(),
             });
         }
         if !unit_ref::is_valid_hex_prefix(hex) {
@@ -599,11 +617,13 @@ fn parse_policy_target(
     // `legacy::operator*` and `legacy::P<type-parameter-0-0 *>` are names a `stay`
     // can name.
     if is_wildcard_target(target) {
-        if kind != PolicyKind::Stay {
+        if !kind.takes_wildcard() {
             return Err(PolicyParseError {
                 line: line_no,
                 text: None,
-                message: "wildcard `*` is only supported as `stay <namespace>::*`".to_owned(),
+                message: "wildcard `*` is only supported as `stay <namespace>::*` or \
+                          `only <namespace>::*`"
+                    .to_owned(),
             });
         }
         let ns_part = &target[..target.len() - 3];

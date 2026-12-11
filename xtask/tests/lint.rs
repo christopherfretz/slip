@@ -331,6 +331,55 @@ fn s3_landed() {
     );
 }
 
+// §3 `targets` (§6.6.1, WP-392): `bench/targets.toml` refuses an unknown
+// key, an entry without `until`, an unowned expected difference of a met
+// target, a policy `Policy::parse` rejects and an unknown corpus; a
+// repository without the registry has nothing to check.
+#[test]
+fn s3_targets() {
+    let f = Fixture::new("tg");
+    f.write("bench/corpora.toml", "[tiny]\nkiln = \"tiny\"\n");
+    f.write("bench/p/only.policy", "frobnicate legacy::sys::*\n");
+    f.write("bench/p/stay.policy", "stay legacy::sys::*\n");
+    let row = "corpus = \"tiny\"\nfrom = \"legacy\"\nto = \"acme\"\ntier = \"manual\"\n";
+    f.write(
+        "bench/targets.toml",
+        &format!(
+            "[good]\n{row}state = \"planned\"\npolicy = \"bench/p/stay.policy\"\n\
+             [good.child]\nbase = \"good\"\ntier = \"daily\"\nstate = \"bring-up\"\n\
+             [bad]\n{row}state = \"met\"\ncolour = \"red\"\n\
+             [[bad.expected_diff]]\ntest = \"A.b\"\nwhy = \"T2\"\nuntil = \"never\"\n\
+             [[bad.frozen]]\nunit = \"a.cpp\"\nwhy = \"Kiln request K-1\"\n"
+        ),
+    );
+    assert_eq!(
+        lint(&f),
+        [
+            "bench/targets.toml:18: targets: `bad`: unknown key `colour`",
+            "bench/targets.toml:20: targets: `bad` is met and its expected difference `A.b` has \
+             no `owner`",
+            "bench/targets.toml:24: targets: `bad.frozen`: an entry without `until`",
+        ]
+    );
+    f.write(
+        "bench/targets.toml",
+        &format!(
+            "[good]\n{row}state = \"planned\"\npolicy = \"bench/p/only.policy\"\n\
+             [far]\n{row}state = \"planned\"\n"
+        )
+        .replace("[far]\ncorpus = \"tiny\"", "[far]\ncorpus = \"huge\""),
+    );
+    assert_eq!(
+        lint(&f),
+        [
+            "bench/targets.toml:1: targets: `good`: bench/p/only.policy: policy: frobnicate \
+             legacy::sys::*: unknown entry",
+            "bench/targets.toml:8: targets: `far`: corpus `huge` is not a table of \
+             bench/corpora.toml",
+        ]
+    );
+}
+
 // §3 `wp`: title, the five lines and their values, `Needs` naming files.
 #[test]
 fn s3_wp() {
@@ -1812,4 +1861,82 @@ fn wp289_kept_failures_expire_after_twenty_four_hours() {
         assert!(root.join("kept-23h/.kept-failure").is_file(), "{root:?}");
         assert!(!expired.exists(), "{root:?}");
     }
+}
+
+/// The registry rows of the `targets` refusals below (review round 1 of
+/// WP-392, F2): a policy file and the corpus they name.
+const TARGET_ROW: &str = "corpus = \"tiny\"\nfrom = \"legacy\"\nto = \"acme\"\n";
+
+fn target_problems(text: &str) -> Vec<String> {
+    let read = |rel: &str| match rel {
+        "bench/corpora.toml" => Some("[tiny]\nkiln = \"tiny\"\n".to_owned()),
+        "bench/p/stay.policy" => Some("stay legacy::sys::*\n".to_owned()),
+        _ => None,
+    };
+    xtask::corpus::targets::check(text, &read)
+        .into_iter()
+        .map(|p| format!("{}: {}", p.line, p.message))
+        .collect()
+}
+
+/// §6.6.1: every target has its `tier` and `state` from the allowed values;
+/// an empty string is neither.
+#[test]
+fn s3_targets_an_empty_tier_or_state_is_refused() {
+    for (tier, state, want) in
+        [("", "planned", "5: `t`: `tier` is empty"), ("manual", "", "6: `t`: `state` is empty")]
+    {
+        let text = format!("[t]\n{TARGET_ROW}tier = \"{tier}\"\nstate = \"{state}\"\n");
+        assert_eq!(target_problems(&text), [want], "tier {tier:?} state {state:?}");
+    }
+}
+
+/// A migration from or to the empty namespace cannot run: the lint refuses
+/// it rather than `slip migrate run` after a configure.
+#[test]
+fn s3_targets_an_empty_from_or_to_is_refused() {
+    for (from, to, want) in
+        [("", "acme", "3: `t`: `from` is empty"), ("legacy", "", "4: `t`: `to` is empty")]
+    {
+        let text = format!(
+            "[t]\ncorpus = \"tiny\"\nfrom = \"{from}\"\nto = \"{to}\"\ntier = \"manual\"\n\
+             state = \"planned\"\n"
+        );
+        assert_eq!(target_problems(&text), [want], "from {from:?} to {to:?}");
+    }
+}
+
+/// A line that is neither a header nor `key = value` (here a `policy`
+/// written without `=`) is refused, not dropped: dropped, the target would
+/// run with no policy and the lint would say nothing.
+#[test]
+fn s3_targets_a_line_that_is_not_a_key_is_refused() {
+    for line in ["policy \"bench/p/stay.policy\"", "policy: \"bench/p/stay.policy\"", "[base"] {
+        let text = format!(
+            "[base]\n{TARGET_ROW}tier = \"manual\"\nstate = \"planned\"\n\
+             [base.stay]\nbase = \"base\"\ntier = \"manual\"\nstate = \"planned\"\n{line}\n\
+             owned = [\n  \"src\",  # a value over lines is one entry\n\n]\n"
+        );
+        assert_eq!(
+            target_problems(&text),
+            ["11: neither a `[table]` header nor `key = value`"],
+            "{line:?}"
+        );
+    }
+}
+
+/// Inheritance of a policy is the design's (every key but `base`, `tier`,
+/// `state`, `why`, `until`), and `target list` shows it on the child.
+#[test]
+fn s3_targets_an_inherited_policy_is_shown_by_list() {
+    use xtask::corpus::targets::{parse, render_list};
+    let text = format!(
+        "[base]\n{TARGET_ROW}tier = \"manual\"\nstate = \"planned\"\n\
+         policy = \"bench/p/stay.policy\"\n\
+         [base.child]\nbase = \"base\"\ntier = \"manual\"\nstate = \"planned\"\n"
+    );
+    assert_eq!(target_problems(&text), none());
+    let list = render_list(&parse(&text).unwrap());
+    let child = list.lines().find(|l| l.starts_with("base.child ")).unwrap();
+    assert!(child.contains("policy bench/p/stay.policy"), "{list}");
 }
