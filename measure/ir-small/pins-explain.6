@@ -1,0 +1,9 @@
+class	crossing	sites=1	pin_none=1	pins=0	only=0
+class	spell_rejected	sites=5	pin_none=5	pins=0	only=0
+site	site_refused	spell_rejected	src/llvm/lib/BinaryFormat/MsgPackReader.cpp	5733	5745		pins=0	obs=1	macro=false	none=units_stay
+site	site_refused	spell_rejected	src/llvm/lib/BinaryFormat/MsgPackReader.cpp	6108	6120		pins=0	obs=1	macro=false	none=units_stay
+site	site_refused	spell_rejected	src/llvm/lib/BinaryFormat/MsgPackReader.cpp	6471	6483		pins=0	obs=1	macro=false	none=units_stay
+site	site_refused	spell_rejected	src/llvm/lib/BinaryFormat/MsgPackReader.cpp	6836	6848		pins=0	obs=1	macro=false	none=units_stay
+site	site_refused	spell_rejected	src/llvm/lib/BinaryFormat/MsgPackReader.cpp	7168	7180		pins=0	obs=1	macro=false	none=units_stay
+site	site_refused	crossing	src/llvm/lib/IR/SafepointIRVerifier.cpp	8594	8620		pins=0	obs=1	macro=true	none=units_stay
+macro	INITIALIZE_PASS_DEPENDENCY	sites=1	pin_none=1	reasons=crossing
