@@ -1560,6 +1560,8 @@ struct EngineRun {
     refusals: Vec<String>,
     /// Each refusal's subject by display name (empty: none), as `refusals`.
     refusal_subjects: Vec<String>,
+    /// Every pin of the set's site refusals, by display name (sorted, no two equal).
+    pins: Vec<String>,
     /// The planner's `m4.*` counters, summed over observers.
     counters: BTreeMap<String, u64>,
     /// Requalifier refusals that had no mover to pin.
@@ -1679,6 +1681,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
             accepted: false,
             refusals,
             refusal_subjects: img.refusal_subjects.clone(),
+            pins: img.pins.clone(),
             counters: img.counters.clone(),
             pin_none,
             clang_ok: false,
@@ -1718,6 +1721,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
             accepted: true,
             refusals,
             refusal_subjects: img.refusal_subjects.clone(),
+            pins: img.pins.clone(),
             counters: img.counters.clone(),
             pin_none,
             clang_ok,
@@ -1840,6 +1844,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         accepted: true,
         refusals,
         refusal_subjects: img.refusal_subjects.clone(),
+        pins: img.pins.clone(),
         counters: img.counters.clone(),
         pin_none,
         clang_ok,
@@ -17730,6 +17735,84 @@ fn wp398_dependent_call_through_paired_namespace_pins_its_mover() {
     let text = engine_text(&done, "r.cpp");
     // `endian::read` as written (`Endianness`, a mover, is spelled).
     assert!(text.contains("(int)endian::read<T, ::acme::msgpack::Endianness>(Current)"), "{text}");
+    assert_eq!(case_exits(&done, &["main.cpp", "r.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// WP-398, the paired namespace's movers are every unit it holds: with ten
+/// functions `s0`..`s9` declared in `legacy::support` (the nominee of `using
+/// namespace legacy::support`) beside `endian`, `endian::read` staying with
+/// `Reader` leaves the namespace split until all of them stay. The refusal pins
+/// every moving unit of the nominee in this unit, not only those U1 names as the
+/// pair's subjects (a sample of eight at most: a large nominee was pinned eight
+/// movers a round, and the corpus ran out of rounds); with them staying the pair
+/// is gone and the call is kept.
+#[test]
+fn wp398_paired_nominee_pins_every_mover() {
+    let fns = (0..10)
+        .map(|i| format!("inline int s{i}() {{ return {i}; }}\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    let e = WP398_E.replace(
+        "inline int other() { return 0; }\n}",
+        &format!("inline int other() {{ return 0; }}\n}}\n{fns}"),
+    );
+    let c = WP398_C.replace("endian::other()", "endian::other() + s0()");
+    let files =
+        [("e.h", e.as_str()), ("r.h", WP398_R), ("r.cpp", c.as_str()), ("main.cpp", WP398_M)];
+    let obs: Vec<(&str, &[&str])> = vec![("main.cpp", &[][..]), ("r.cpp", &[][..])];
+    let stay = "stay legacy::support::endian::read\nstay legacy::msgpack::Reader";
+    let done = converge("wp398_nominee", &files, &obs, stay);
+    let run = engine(&done);
+    let lo = c.find("endian::read<T").unwrap();
+    let site = format!("spell_rejected r.cpp+{lo}..{}", lo + "endian::read".len());
+    assert_eq!(run.refusals, [site], "{}", done.summary());
+    assert_eq!(run.pin_none, 0, "{}", done.summary());
+    let mut want: Vec<String> = (0..10).map(|i| format!("legacy::support::s{i}()")).collect();
+    want.push("legacy::support::endian::other()".to_owned());
+    for w in &want {
+        assert!(run.pins.contains(w), "{w} is not pinned: {:?}", run.pins);
+    }
+    let cured: String =
+        want.iter().fold(stay.to_owned(), |p, w| format!("{p}\nstay {}", w.trim_end_matches("()")));
+    let done = converge("wp398_nominee_cured", &files, &obs, &cured);
+    let run = engine(&done);
+    assert!(run.accepted && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    assert_eq!(run.pin_none, 0, "{}", done.summary());
+    let text = engine_text(&done, "r.cpp");
+    assert!(text.contains("(int)endian::read<T, ::acme::msgpack::Endianness>(Current)"), "{text}");
+    assert_eq!(case_exits(&done, &["main.cpp", "r.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// WP-398, a mover of the paired namespace that this unit does not see: `far`,
+/// in `legacy::support`, is declared in `main.cpp` only, so it keeps the pair in
+/// `r.cpp` once every member `r.cpp` holds stays. The refusal then pins the
+/// pair's subjects as U1 keys them (the nominee's movers corpus-wide), not
+/// nothing; with `far` staying too the call is kept.
+#[test]
+fn wp398_paired_nominee_mover_elsewhere_pinned() {
+    let m = format!(
+        "{WP398_M}namespace legacy {{ namespace support {{ int far() {{ return 0; }} }} }}\n"
+    );
+    let files = [("e.h", WP398_E), ("r.h", WP398_R), ("r.cpp", WP398_C), ("main.cpp", m.as_str())];
+    let obs: Vec<(&str, &[&str])> = vec![("main.cpp", &[][..]), ("r.cpp", &[][..])];
+    let stay = "stay legacy::support::endian::read\nstay legacy::msgpack::Reader\nstay legacy::support::endian::other";
+    let done = converge("wp398_far", &files, &obs, stay);
+    let run = engine(&done);
+    let lo = WP398_C.find("endian::read<T").unwrap();
+    let site = format!("spell_rejected r.cpp+{lo}..{}", lo + "endian::read".len());
+    assert_eq!(run.refusals, [site], "{}", done.summary());
+    assert_eq!(run.pins, ["legacy::support::far()"], "{}", done.summary());
+    assert_eq!(run.pin_none, 0, "{}", done.summary());
+    let done =
+        converge("wp398_far_cured", &files, &obs, &format!("{stay}\nstay legacy::support::far"));
+    let run = engine(&done);
+    assert!(run.accepted && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
     assert_eq!(case_exits(&done, &["main.cpp", "r.cpp"]), (Some(0), Some(0)));
     if verify_target() {
         assert_eq!(run.verified, Some(true), "{}", done.summary());

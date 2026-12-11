@@ -166,8 +166,13 @@ struct Pins {
     /// Movers already keyed by U1 for paired directives on this name's routes
     /// that pin only when `units` and `holders` give none, before step (3): a
     /// name P0 would spell that cannot be spelled (WP-398) is kept as written
-    /// once the namespace its route finds through the directive is whole.
+    /// once the directive's nominee is whole and the directive unpaired.
     paired_fallback: Vec<(Digest, String)>,
+    /// With `paired_fallback`, the units declared in this unit in the nominee
+    /// (not the root) of such a directive or below it ([`nominee_units`]): its
+    /// movers, every one of which keeps the pair (U1 pairs a directive whose
+    /// nominee has a movers' part), not only those U1 sampled.
+    paired_units: Vec<DeclId>,
 }
 
 impl Pins {
@@ -180,6 +185,7 @@ impl Pins {
         self.non_units.extend(other.non_units);
         self.holders.extend(other.holders);
         self.paired_fallback.extend(other.paired_fallback);
+        self.paired_units.extend(other.paired_units);
     }
 }
 
@@ -307,6 +313,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         return Err(format!("h_violation: broken basis (RQ-1): {}", names.join(", ")));
     }
     let mut ns_cache = NsCache::new(rule);
+    // The units each paired nominee holds ([`nominee_units_of`]), built on first use.
+    let mut nominee_units: HashMap<DeclId, Vec<DeclId>> = HashMap::new();
     let macro_names: OnceCell<HashSet<Vec<u8>>> = OnceCell::new();
     let sites = Sites::new(unit, ownership);
     let main = unit.main_file().ok_or("unit has no main file")?;
@@ -630,13 +638,30 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 // WP-398: a pair on its routes splits the
                                 // namespace the name finds through the
                                 // directive; staying the pair's movers keeps
-                                // the name as written.
+                                // the name as written. Only when no other
+                                // pin would (`paired_fallback`), so a refused
+                                // opening elsewhere in the unit does not hold
+                                // it back: the refusal would pin nothing.
                                 Err(reason) => {
                                     let mut pins =
                                         holder_and_found(&classifier, ast, keys, row.id, false);
-                                    if !has_refused_openings {
-                                        pins.paired_fallback =
-                                            paired_route_movers(row, after_image);
+                                    pins.paired_fallback = paired_route_movers(row, after_image);
+                                    for nominee in paired_nominees(ast, row, after_image) {
+                                        pins.paired_units.extend(
+                                            nominee_units
+                                                .entry(nominee)
+                                                .or_insert_with(|| {
+                                                    nominee_units_of(
+                                                        ast,
+                                                        keys,
+                                                        &mut ns_cache,
+                                                        &rule.from,
+                                                        nominee,
+                                                    )
+                                                })
+                                                .iter()
+                                                .copied(),
+                                        );
                                     }
                                     Stance::Refuse { reason, pins }
                                 }
@@ -1651,6 +1676,43 @@ fn paired_route_movers(row: &Row, after_image: &udir::AfterImage) -> Vec<(Digest
         .collect()
 }
 
+/// WP-398: the namespaces nominated by the directives U1 pairs on `row`'s routes.
+fn paired_nominees(ast: &Ast, row: &Row, after_image: &udir::AfterImage) -> Vec<DeclId> {
+    route_pairs(row, after_image).into_iter().filter_map(|d| ast.using_target(d)).collect()
+}
+
+/// WP-398: the units declared in this unit in namespace `nominee` or below it,
+/// none when `nominee` is the root (`from`): staying them all would keep the
+/// root whole. A namespace member's unit ([`namespace_scope_unit`]); which of
+/// them move is [`movers`]'.
+fn nominee_units_of(
+    ast: &Ast,
+    keys: &Keys<'_>,
+    ns_cache: &mut NsCache,
+    from: &[Vec<u8>],
+    nominee: DeclId,
+) -> Vec<DeclId> {
+    let path = ns_cache.path_with_anon(ast, nominee);
+    if path.as_slice() == from || !path.starts_with(from) {
+        return Vec::new();
+    }
+    let mut units: Vec<DeclId> = ast
+        .decls
+        .ids()
+        .filter(|&d| {
+            ast.decls.get(d).kind() != DeclKind::Namespace
+                && ast.decls.get(d).ctx().is_some_and(|p| {
+                    ast.decls.get(p).kind() == DeclKind::Namespace
+                        && ns_cache.path_with_anon(ast, p).starts_with(&path)
+                })
+        })
+        .map(|d| namespace_scope_unit(ast, keys, d))
+        .collect();
+    units.sort_unstable();
+    units.dedup();
+    units
+}
+
 /// WP-351: the target of a directive whose pair writes it from the global
 /// namespace names no unit (its found declaration is a namespace, its holder the
 /// directive): its claim pins the pair's subjects, the movers U1 keyed for it, so
@@ -1762,11 +1824,16 @@ fn resolve_pins<L: BasisPartLoader>(
             });
         }
     }
-    if first.keys.is_empty() && !pins.paired_fallback.is_empty() {
-        let mut keys = pins.paired_fallback.clone();
+    if first.keys.is_empty() && !(pins.paired_fallback.is_empty() && pins.paired_units.is_empty()) {
+        let paired =
+            movers(unit, world, keys, basis, file_cache, pins.paired_units.iter().copied())?;
+        let mut keys = paired.keys;
+        keys.extend(pins.paired_fallback.iter().cloned());
         keys.sort_by_key(|(key, _)| *key);
         keys.dedup_by_key(|(key, _)| *key);
-        return Ok(Movers { keys, set_aside: first.set_aside, stayed: first.stayed });
+        if !keys.is_empty() {
+            return Ok(Movers { keys, set_aside: first.set_aside, stayed: first.stayed });
+        }
     }
     if !first.keys.is_empty() || pins.names.is_empty() {
         return Ok(first);
@@ -2741,6 +2808,7 @@ mod tests {
             non_units: vec![DeclId::new(3)],
             holders: vec![DeclId::new(5)],
             paired_fallback: vec![key("c")],
+            paired_units: vec![DeclId::new(7)],
         };
         pins.union(Pins {
             units: vec![DeclId::new(2)],
@@ -2749,6 +2817,7 @@ mod tests {
             non_units: vec![DeclId::new(4)],
             holders: vec![DeclId::new(6)],
             paired_fallback: vec![key("d")],
+            paired_units: vec![DeclId::new(8)],
         });
         assert_eq!(pins.units, [DeclId::new(1), DeclId::new(2)]);
         assert_eq!(pins.names, [a, b]);
@@ -2756,6 +2825,7 @@ mod tests {
         assert_eq!(pins.non_units, [DeclId::new(3), DeclId::new(4)]);
         assert_eq!(pins.holders, [DeclId::new(5), DeclId::new(6)]);
         assert_eq!(pins.paired_fallback, [key("c"), key("d")]);
+        assert_eq!(pins.paired_units, [DeclId::new(7), DeclId::new(8)]);
     }
 
     fn pin_key(s: &str) -> (Digest, String) {
@@ -2773,6 +2843,7 @@ mod tests {
                 non_units: vec![DeclId::new(non_unit)],
                 holders: vec![DeclId::new(non_unit + 2)],
                 paired_fallback: vec![pin_key(&format!("{mover}f"))],
+                paired_units: vec![DeclId::new(non_unit + 4)],
             },
         }
     }
@@ -2800,6 +2871,7 @@ mod tests {
         assert_eq!(pins.non_units, [DeclId::new(3), DeclId::new(4)]);
         assert_eq!(pins.holders, [DeclId::new(5), DeclId::new(6)]);
         assert_eq!(pins.paired_fallback, [pin_key("af"), pin_key("bf")]);
+        assert_eq!(pins.paired_units, [DeclId::new(7), DeclId::new(8)]);
     }
 
     /// Two refusals of one site merge to the union of their pins, every field:
