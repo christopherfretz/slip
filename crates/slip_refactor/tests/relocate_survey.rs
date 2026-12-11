@@ -3104,3 +3104,6 @@ fn survey_provisional_collision_note_names_first_five() {
 }
 
 use common::case_scratch;
+
+#[path = "relocate_survey/zz_review_kind20.rs"]
+mod zz_review_kind20;
