@@ -225,6 +225,10 @@ fn adl_hold_r1_defaulted_eq() {
 /// WP-4696 and WP-4712 account for the `__match_cv_qualifiers` defaults and
 /// clear their transitive refusals through `__copy_cv`, `__condres_cvref`
 /// and `__common_ref_impl`. The P1 pin retains the independent findings.
+/// Kiln WP-5026 (extent accounting) charges two more `<compare>` keys on
+/// both sides, `common_comparison_category_t<strong_ordering,
+/// partial_ordering>` and `__compares_as<strong_ordering, partial_ordering>`:
+/// the pin lists them, and the rejection stays indeterminate-only.
 #[test]
 fn adl_hold_r2_co_await() {
     let x = format!(
