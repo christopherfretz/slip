@@ -1,0 +1,6 @@
+relocate legacy => :: acme
+kept legacy::detector
+kept legacy::is_detected
+kept legacy::HasF
+kept legacy::h(int)
+kept legacy::use()

@@ -6,7 +6,7 @@
 //! preconditions on its inputs are those of §4.2.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 use slip_model::Digest;
@@ -1328,11 +1328,38 @@ pub fn compare_groups_full(
                 }
             })
         };
-        for key in attempts {
+        // Each key's own places first, then the substitutions it was made
+        // in (WP-391): a key with `Subst` places is proven when each outer
+        // key is the same in both images or is itself proven, a differing
+        // attempt or a substitution lost on one side (no finding of its
+        // own) whose places prove. The least fixed point: a chain that ends
+        // nowhere, or a cycle, proves nothing.
+        debug_assert!(attempts.is_sorted(), "attempt keys ascending");
+        let mut own: BTreeMap<Digest, Option<Vec<Digest>>> = BTreeMap::new();
+        let mut todo: Vec<(Digest, bool)> = attempts.iter().map(|&k| (k, true)).collect();
+        while let Some((key, attempt)) = todo.pop() {
+            if own.contains_key(&key) {
+                continue;
+            }
             let (pk, qk) = derived_runs(key);
-            if attempt_proven(key, pk, qk, cx, &equal) {
+            let proof = if attempt || pk.is_empty() != qk.is_empty() {
+                attempt_proven(key, pk, qk, cx, &equal, attempt)
+            } else {
+                None
+            };
+            for &o in proof.iter().flatten() {
+                if !own.contains_key(&o) && !equal(o) {
+                    todo.push((o, attempts.binary_search(&o).is_ok()));
+                }
+            }
+            own.insert(key, proof);
+        }
+        let proven = outers_proven(&own, &equal);
+        for key in attempts {
+            if proven.contains(&key) {
                 relaxed_stats.attempts_accepted += 1;
             } else {
+                let (pk, qk) = derived_runs(key);
                 relaxed_stats.attempts_unproven += 1;
                 findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
             }
@@ -1454,43 +1481,94 @@ fn unit_equal(pk: &[Occ<'_>], qk: &[Occ<'_>]) -> bool {
 /// rule (§4 step 2r) accepts a set that lost a candidate while the
 /// selection is the same; this accepts the attempt the lost candidate
 /// left, on the same evidence.
+///
+/// `Some` with the keys of the substitutions those units were made in
+/// (`AttemptFeed::outers`, WP-391), which [`outers_proven`] decides;
+/// `None` when the key is not proven. With `attempt` false, `key` is an
+/// outer key of one image only (WP-391): its units need not be attempts.
 fn attempt_proven(
     key: Digest,
     pk: &[Occ<'_>],
     qk: &[Occ<'_>],
     cx: &RelaxedContext<'_>,
     equal: &dyn Fn(Digest) -> bool,
-) -> bool {
+    attempt: bool,
+) -> Option<Vec<Digest>> {
     let (r, a) = differences(pk, qk);
-    let side_proven = |occs: &[Occ<'_>], unmatched: &[Digest], feeds: &[AttemptFeed]| {
-        unmatched.iter().all(|&d| {
-            occs.iter().filter(|o| o.digest == d).all(|o| o.substitution_attempt)
-                && attempt_holders_equal(key, d, feeds, equal)
-        })
-    };
-    side_proven(pk, &r, cx.pre_attempts) && side_proven(qk, &a, cx.post_attempts)
+    let mut outers = Vec::new();
+    for (occs, unmatched, feeds) in [(pk, &r, cx.pre_attempts), (qk, &a, cx.post_attempts)] {
+        for &d in unmatched {
+            if attempt && !occs.iter().filter(|o| o.digest == d).all(|o| o.substitution_attempt) {
+                return None;
+            }
+            outers.extend(attempt_holders_equal(key, d, feeds, equal)?);
+        }
+    }
+    outers.sort_unstable();
+    outers.dedup();
+    Some(outers)
 }
 
 /// Whether the image's feeds of attempt unit `(key, digest)` all prove
-/// their places, through holders that `equal` holds of; `false` when the
+/// their places, through holders that `equal` holds of: `Some` with the
+/// keys of the substitutions it was made in, `None` when a feed proves
+/// nothing, when one has neither a holder nor an outer key, or when the
 /// image gives none.
 fn attempt_holders_equal(
     key: Digest,
     digest: Digest,
     feeds: &[AttemptFeed],
     equal: &dyn Fn(Digest) -> bool,
-) -> bool {
+) -> Option<Vec<Digest>> {
     let start = feeds.partition_point(|f| (f.key, f.digest) < (key, digest));
     let mine = feeds[start..].iter().take_while(|f| f.key == key && f.digest == digest);
     let mut any = false;
+    let mut outers = Vec::new();
     for f in mine {
         any = true;
         match &f.holders {
-            Ok(holders) if !holders.is_empty() && holders.iter().all(|&h| equal(h)) => {}
-            Ok(_) | Err(_) => return false,
+            Ok(holders)
+                if !(holders.is_empty() && f.outers.is_empty())
+                    && holders.iter().all(|&h| equal(h)) =>
+            {
+                outers.extend_from_slice(&f.outers);
+            }
+            Ok(_) | Err(_) => return None,
         }
     }
-    any
+    any.then_some(outers)
+}
+
+/// §4 step 3, the substitutions an attempt was made in (WP-391): the keys
+/// of `own` that are proven, given what [`attempt_proven`] gave each. A key
+/// is proven when its own places are and every outer key is: a key of
+/// `own` when it is proven, any other when its units are the same in both
+/// images (`equal`). The least fixed point, so a key on a cycle, or whose
+/// chain reaches an outer that is neither, is not proven.
+fn outers_proven(
+    own: &BTreeMap<Digest, Option<Vec<Digest>>>,
+    equal: &dyn Fn(Digest) -> bool,
+) -> BTreeSet<Digest> {
+    let mut proven = BTreeSet::new();
+    loop {
+        let mut grew = false;
+        for (&key, outers) in own {
+            let Some(outers) = outers else { continue };
+            if proven.contains(&key) {
+                continue;
+            }
+            if outers
+                .iter()
+                .all(|o| if own.contains_key(o) { proven.contains(o) } else { equal(*o) })
+            {
+                proven.insert(key);
+                grew = true;
+            }
+        }
+        if !grew {
+            return proven;
+        }
+    }
 }
 
 /// Where the parent of each one-sided operand unit of `derived` is

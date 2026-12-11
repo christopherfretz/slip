@@ -1,0 +1,7 @@
+WRONG IMAGE (WP-391, the selection the outer attempt fed changes): a1's templates in `outer`,
+with `::h(long)` beside them. Moving `use` out of `outer` without requalifying its call loses
+both `outer::h`: the deduction of `outer::h<int>` and the attempts made inside it (the bindings
+of `HasF<int>` and `enable_if_t<false, int>`, the match of `detector`) are on the pre-image's
+side only, and the call now selects `::h(long)`. clang++-19: both compile; exit code 2 before,
+4 after. The deduction's holder `use` differs, so it is not proven, and neither is any attempt
+made in it: each stays a finding. Observed at `-fclang-compat=19`.
