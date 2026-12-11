@@ -942,10 +942,9 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
     }
 }
 
-/// Runs `target run`; returns the measured verdict.
-pub fn run(repo: &Path, o: &RunOptions, env: &Env, out: &mut dyn Write) -> Result<bool, Failure> {
-    let targets = load(repo).map_err(Failure::Error)?;
-    let t = find(&targets, &o.target).map_err(Failure::Usage)?;
+/// Refuses a run of `t` under `o` that cannot be measured: a parked target,
+/// or a target with tests whose tests would have to run.
+fn runnable(t: &Target, o: &RunOptions) -> Result<(), Failure> {
     if t.state == "parked" {
         return Err(Failure::Usage(format!(
             "`{}` is parked: {} (until {})",
@@ -961,6 +960,14 @@ pub fn run(repo: &Path, o: &RunOptions, env: &Env, out: &mut dyn Write) -> Resul
             t.name
         )));
     }
+    Ok(())
+}
+
+/// Runs `target run`; returns the measured verdict.
+pub fn run(repo: &Path, o: &RunOptions, env: &Env, out: &mut dyn Write) -> Result<bool, Failure> {
+    let targets = load(repo).map_err(Failure::Error)?;
+    let t = find(&targets, &o.target).map_err(Failure::Usage)?;
+    runnable(t, o)?;
     let mut opts = migrate_options(repo, t, o);
     let mut selection = vec![
         ("target_tests", Value::Array(t.tests.iter().cloned().map(Value::Str).collect())),
