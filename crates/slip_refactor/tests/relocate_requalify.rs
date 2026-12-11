@@ -117,6 +117,9 @@ struct Seen {
     _fixture: Option<std::sync::Arc<(Tree, case_scratch::Scratch)>>,
     rows: Vec<RowView>,
     decls: Vec<DeclView>,
+    /// π of every declaration with no `decl_extents` row for which Kiln records
+    /// `instantiated_from` (WP-389), by display name; `line` is its pattern's.
+    instances: Vec<DeclView>,
     h_violations: Vec<String>,
     counters: BTreeMap<String, u64>,
     census: Result<(), String>,
@@ -223,6 +226,14 @@ impl Seen {
         found[0]
     }
 
+    /// π of the instance with no text `name` whose pattern is on `line` (WP-389).
+    fn instance_side(&self, name: &str, line: u32) -> Side {
+        let found: Vec<&DeclView> =
+            self.instances.iter().filter(|d| d.name == name && d.line == line).collect();
+        assert!(found.len() == 1, "{name} line {line}: {:#?}", self.instances);
+        found[0].side
+    }
+
     fn side(&self, name: &str, line: u32) -> Side {
         let found: Vec<&DeclView> =
             self.decls.iter().filter(|d| d.name == name && d.line == line).collect();
@@ -308,6 +319,7 @@ fn failed_survey(e: String) -> Seen {
         _fixture: None,
         rows: Vec::new(),
         decls: Vec::new(),
+        instances: Vec::new(),
         h_violations: Vec::new(),
         counters: BTreeMap::new(),
         census: Err(e.clone()),
@@ -371,12 +383,7 @@ fn observe(
             World::build(unit, r, own, &b).map(|_| ())
         })
         .collect();
-    let mut decls = Vec::new();
-    for d in ast.decls.ids() {
-        let Some(ext) = ast.decl_extents.get(d) else { continue };
-        let (_, line) = line_of(unit, ext.name.lo);
-        decls.push(DeclView { name: slip_digest::display_name(ast, d), line, side: world.side(d) });
-    }
+    let (decls, instances) = placed(unit, &mut world);
 
     // Every row of Kiln's table, once each, in `WrittenRefId` order (§11.1, RQ-2).
     let ids: Vec<WrittenRefId> = survey.rows.iter().map(|row| row.id).collect();
@@ -422,6 +429,7 @@ fn observe(
         _fixture: None,
         rows,
         decls,
+        instances,
         h_violations: survey.h_violations.iter().map(|v| v.unit.clone()).collect(),
         counters: survey.counters.iter().map(|c| (c.name.clone(), c.value)).collect(),
         census,
@@ -437,6 +445,27 @@ fn observe(
         claims,
         fold_refusals: Vec::new(),
     }
+}
+
+/// π of every declaration with an extent, by display name and line, and of
+/// every one with none for which Kiln records `instantiated_from` (WP-389),
+/// by display name and its pattern's line.
+fn placed(unit: &Unit<'_>, world: &mut World<'_>) -> (Vec<DeclView>, Vec<DeclView>) {
+    let ast = unit.ast();
+    let mut decls = Vec::new();
+    let mut instances = Vec::new();
+    for d in ast.decls.ids() {
+        let mut view =
+            |line| DeclView { name: slip_digest::display_name(ast, d), line, side: world.side(d) };
+        if let Some(ext) = ast.decl_extents.get(d) {
+            decls.push(view(line_of(unit, ext.name.lo).1));
+        } else if let Some(pattern) = ast.instantiated_from(d) {
+            instances.push(view(
+                ast.decl_extents.get(pattern).map_or(0, |e| line_of(unit, e.name.lo).1),
+            ));
+        }
+    }
+    (decls, instances)
 }
 
 /// The requalifier's claims over the unwaived block plan (WP-249), with the anchors
@@ -7204,4 +7233,196 @@ fn wp379_macro_body_name_through_a_pair_keeps_it() {
     let counters = s.claim_counters();
     assert_eq!(counters.get("m4.rq.udir.pair"), Some(&1), "{counters:?}");
     assert_eq!(counters.get("m4.rq.udir.unpaired"), Some(&0), "{counters:?}");
+}
+
+// ---------------------------------------------------------------------------
+// WP-389: an instantiated definition with no text of its own (§11.2 H)
+
+/// The shapes of the instantiated definition Kiln lists among the members of
+/// the opening its pattern is written in, with no text of its own: a static
+/// data member's out-of-line definition instantiated by a member directive
+/// (WP-378's `R`), by use (LLVM `Chrono.h`'s `detail::unit`), by a class
+/// directive (`PassManager.h`'s analysis proxies' `Key`) and through a member
+/// class template (`FunctionExtras.h`'s `UniqueFunctionBase`'s callbacks), and
+/// a static data member template's (the variable-template instance rule,
+/// WP-316). Each names `(tag, template, source)`; `m` moves, the template
+/// stays, so the root is renamed with wraps.
+const WP389_SHAPES: [(&str, &str, &str); 5] = [
+    (
+        "member-directive",
+        "R",
+        "template<class T> struct R { static int h; };\n\
+         template<class T> int R<T>::h = 0;\n\
+         int m() { return 1; }\n}\n\
+         namespace legacy { template int R<int>::h; }\n\
+         int u() { return legacy::R<int>::h + legacy::m(); }\n",
+    ),
+    (
+        "implicit",
+        "U",
+        "template<class T> struct U { static const char v[]; };\n\
+         template<class T> const char U<T>::v[] = \"\";\n\
+         int m() { return 1; }\n}\n\
+         int u() { return legacy::U<int>::v[0] + legacy::m(); }\n",
+    ),
+    (
+        "class-directive",
+        "P",
+        "template<class T> struct P { static int key; int f() { return key; } };\n\
+         template<class T> int P<T>::key;\n\
+         int m() { return 1; }\n}\n\
+         namespace legacy { template struct P<int>; }\n\
+         int u() { return legacy::P<int>().f() + legacy::m(); }\n",
+    ),
+    (
+        "member-class-template",
+        "UB",
+        "template<class R> struct UB { template<class C> struct H { static int cb; }; };\n\
+         template<class R> template<class C> int UB<R>::H<C>::cb = 0;\n\
+         int m() { return 1; }\n}\n\
+         int u() { return legacy::UB<int>::H<char>::cb + legacy::m(); }\n",
+    ),
+    (
+        "member-variable-template",
+        "V",
+        "template<class T> struct V { template<class U> static int t; };\n\
+         template<class T> template<class U> int V<T>::t = 0;\n\
+         int m() { return 1; }\n}\n\
+         int u() { return legacy::V<int>::t<char> + legacy::m(); }\n",
+    ),
+];
+
+/// WP-389 (`spec/migrate.md` §11.2 H): under a root renamed with wraps, an
+/// instantiated definition with no `decl_extents` row takes the segment of the
+/// definition Kiln records it was instantiated from (`Ast::instantiated_from`),
+/// the stayer segment its template is written in: π `S`, σ `S`, no break of H.
+/// It took `M` before (text in no segment), a broken basis (RQ-1) that froze
+/// the observer (lib/IR's `PassManager.cpp` and `PassTimingInfo.cpp`,
+/// `SupportTests`' `Chrono.cpp`).
+#[test]
+fn wp389_instantiated_definition_takes_its_patterns_segment() {
+    let mut broken = Vec::new();
+    for (tag, template, body) in WP389_SHAPES {
+        let src = format!("namespace legacy {{\n{body}");
+        let policy = format!("stay legacy::{template}\n");
+        let s = one(&format!("wp389-{tag}"), &[("a.cpp", &src)], None, &policy);
+        assert!(s.survey_error.is_none(), "{tag}: {:?}", s.survey_error);
+        if !s.h_violations.is_empty() || s.census.is_err() {
+            broken.push(format!("{tag}: {:?} {:?}", s.h_violations, s.census));
+            continue;
+        }
+        assert_eq!(s.counters["m4.rq.h_violation"], 0, "{tag}");
+        assert_eq!(s.side("legacy::m()", 4), Side::M, "{tag}: {:#?}", s.decls);
+        assert_eq!(s.side(&format!("legacy::{template}"), 2), Side::S, "{tag}: {:#?}", s.decls);
+    }
+    assert!(broken.is_empty(), "{broken:#?}");
+}
+
+/// WP-389's control: the placement is the pattern's, not a waiver. With the
+/// root renamed whole over the same stay (`Case::whole`), the instance takes the
+/// root's side (`M`) as its pattern does, and the basis is broken (RQ-1), as
+/// the template's own declarations break it.
+#[test]
+fn wp389_instantiated_definition_under_a_whole_rename_still_breaks_h() {
+    for (tag, template, body) in WP389_SHAPES {
+        let src = format!("namespace legacy {{\n{body}");
+        let s = one_whole(
+            &format!("wp389-whole-{tag}"),
+            &[("a.cpp", &src)],
+            None,
+            &format!("stay legacy::{template}\n"),
+        );
+        let err = s.census.as_ref().unwrap_err();
+        assert!(
+            err.starts_with(&format!(
+                "h_violation: broken basis (RQ-1): legacy::{template} (π m, σ s)"
+            )),
+            "{tag}: {err}"
+        );
+        // The template, its out-of-line definition and, but for the static
+        // data member template's (whose instance Kiln does not list in the
+        // opening), the instance: each member is judged, none is waived.
+        let n = if tag == "member-variable-template" { 2 } else { 3 };
+        assert_eq!(s.h_violations, vec![format!("legacy::{template}"); n], "{tag}");
+    }
+}
+
+/// WP-389: only an instance with no text of its own takes its pattern's
+/// segment. A member directive written in a wrapped opening has its own text
+/// (Kiln's `decl_extents`), in the stayer run of `a.cpp`'s opening, while the
+/// member it instantiates is written in `own.h`: the directive is placed by its
+/// own text, `S`, and the basis is honest.
+#[test]
+fn wp389_written_directive_keeps_its_own_segment() {
+    let own = "#pragma once\nnamespace legacy {\ntemplate<class T> struct R { static int h; };\n\
+        template<class T> int R<T>::h = 0;\n}\n";
+    let a = "#include \"own.h\"\nnamespace legacy {\nint m() { return 1; }\n\
+        template int R<int>::h;\n}\nint u() { return legacy::R<int>::h + legacy::m(); }\n";
+    let s =
+        one("wp389-written-directive", &[("own.h", own), ("a.cpp", a)], None, "stay legacy::R\n");
+    assert!(s.survey_error.is_none(), "{:?}", s.survey_error);
+    assert!(s.h_violations.is_empty(), "{:?}\n{:#?}", s.h_violations, s.decls);
+    assert!(s.census.is_ok(), "{:?}", s.census);
+    assert_eq!(s.side("legacy::m()", 3), Side::M, "{:#?}", s.decls);
+    assert_eq!(s.side("legacy::R<int>::h", 4), Side::S, "{:#?}", s.decls);
+}
+
+/// WP-389's rule is every instance with no text: π of a member Kiln lists with
+/// no `decl_extents` row and an `instantiated_from` declaration is its
+/// pattern's segment, wherever Kiln lists it (`spec/landed/migrate/WP-389.md`).
+/// Here that is a class template kept by the basis (`stay legacy::R`) in a
+/// root wrapped because `m` moves: the members of `R<int>` (the member
+/// function, the nested class, its static member, the enumeration and its
+/// enumerator, the static data member) and the hidden friend `g(R<int>)` are
+/// all `S`, as their patterns in `R`'s text are. A row in `m`'s body that finds
+/// one of them from the mover's side then spells the stayer's name: the ADL
+/// call `g` (class A) and the member call `f` (class L) are `spell_s`.
+#[test]
+fn wp389_every_textless_instance_takes_its_patterns_side() {
+    let src = "namespace legacy {\n\
+        template<class T> struct R { static int h; int f(); struct I { static int k; }; \
+        enum E { e0 }; friend int g(R) { return 2; } };\n\
+        template<class T> int R<T>::h = 0;\n\
+        template<class T> int R<T>::f() { return h; }\n\
+        template<class T> int R<T>::I::k = 0;\n\
+        int m() { R<int> r; return g(r) + R<int>::h + r.f() + R<int>::I::k + R<int>::e0; }\n\
+        }\n\
+        template struct legacy::R<char>;\n\
+        int u() { return legacy::R<long>::h + legacy::m(); }\n";
+    let s = one("wp389-reach", &[("a.cpp", src)], None, "stay legacy::R\n");
+    assert!(s.survey_error.is_none(), "{:?}", s.survey_error);
+    assert!(s.h_violations.is_empty(), "{:?}\n{:#?}", s.h_violations, s.instances);
+    assert!(s.census.is_ok(), "{:?}", s.census);
+    assert_eq!(s.side("legacy::m()", 6), Side::M, "{:#?}", s.decls);
+    assert_eq!(s.side("legacy::R", 2), Side::S, "{:#?}", s.decls);
+    // The instances, by name and their pattern's line: members of `R<int>`
+    // (lexical context the specialisation), the hidden friend, and the
+    // instantiated out-of-line definitions (lexical context the opening).
+    for (name, line) in [
+        ("legacy::R<int>::h", 2),
+        ("legacy::R<int>::f()", 2),
+        ("legacy::R<int>::I", 2),
+        ("legacy::R<int>::E", 2),
+        ("legacy::R<int>::e0", 2),
+        ("legacy::g(legacy::R<int>)", 2),
+        ("legacy::R<int>::h", 3),
+        ("legacy::R<int>::I::k", 5),
+        ("legacy::R<long>::f()", 2),
+        ("legacy::g(legacy::R<long>)", 2),
+    ] {
+        assert_eq!(s.instance_side(name, line), Side::S, "{name}:{line}\n{:#?}", s.instances);
+    }
+    // `template struct legacy::R<char>;` is at file scope: the members of
+    // `R<char>` it instantiates there are outside every root opening.
+    for name in ["legacy::R<char>::f()", "legacy::R<char>::I", "legacy::g(legacy::R<char>)"] {
+        assert_eq!(s.instance_side(name, 2), Side::Out, "{name}\n{:#?}", s.instances);
+    }
+    // In the mover `m`, the rows that find an instance find it on the
+    // stayer's side, as `R` is found: no site (class A and L), `spell_s`.
+    let d = dump(&s);
+    let g = s.row(6, "g");
+    assert_eq!((g.class, g.proposal_text.as_str()), (RowClass::A, "spell_s"), "{d}");
+    let f = s.row(6, "f");
+    assert_eq!((f.class, f.proposal_text.as_str()), (RowClass::L, "spell_s"), "{d}");
+    assert!(!g.site && !f.site, "{d}");
 }
