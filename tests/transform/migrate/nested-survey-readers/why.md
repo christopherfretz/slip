@@ -6,6 +6,8 @@ respelled.
 - §5 macro audit: `LEG_F` (body `legacy::f()`) is edited and `LEG_CALL`
   (`legacy::fn()`) is crossing; `OUT_KEEP` and `OUT_CALL` name only `outer`
   and are neither. Read from the root, both `OUT_` macros were listed.
+  `LEG_UNUSED` is never expanded, so only its body's `legacy` lists it: a
+  pre-check reading the root skipped it.
 - §6 generated: `rel.inc` writes `legacy::y()` (the renamed component first)
   and `rooted.inc` writes `outer::legacy::z()` (the root first); both name the
   renamed namespace inside the block that includes them, so both are

@@ -19,3 +19,4 @@ inline const char *names() {
 }
 }
 int main() { return outer::use_macros() + outer::legacy::rel_val() + outer::legacy::rooted_val() + outer::names()[0]; }
+#define LEG_UNUSED() legacy::y()

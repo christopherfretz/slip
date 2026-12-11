@@ -1594,7 +1594,7 @@ namespace legacy { int z() { return x; } }
 fn survey_kind_20_nested_rule_shadows_the_root_and_the_renamed_component() {
     let files: &[(&str, &str)] = &[(
         "a.cpp",
-        r#"
+        r"
 namespace outer {
 namespace legacy { inline int f() { return 1; } }
 namespace other {
@@ -1607,7 +1607,7 @@ struct S {
 };
 inline int h(int outer) { return outer + legacy::f(); }
 }
-"#,
+",
     )];
     let nested = MigrateRule::parse("outer::legacy", "outer::acme").unwrap();
     let fx =
