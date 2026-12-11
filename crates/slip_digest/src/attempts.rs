@@ -23,19 +23,35 @@
 //!   site, a key no place records the selection of, an exemption): its
 //!   links are not evidence;
 //! - the key has no place;
-//! - a place is a substitution or a specialisation's own entry (no
-//!   construct of its own);
+//! - a place is a specialisation's own entry (no construct of its own);
 //! - a place's row records no selected function: a type row, a template
 //!   or name-specifier row, an on-demand token-less row, a row that
 //!   names nothing or names what is not a function. Such a row's entity
 //!   is an equal tag in G-pat's `sel` and at operand site 9 whatever
 //!   was selected, so its equality is no proof;
 //! - a place's holder has no unit the walk wrote.
+//!
+//! An attempt made inside another substitution (an alias's bindings, a
+//! partial specialisation's match, a nested deduction) is linked to the
+//! key of that substitution (`SelectionPlace::Subst`, Kiln's
+//! `subst:<outer key>`; WP-391). Such a place gives the outer key's unit
+//! (`AttemptFeed::outers`), and the comparison proves the attempt when
+//! that unit is the same in both images, or is itself proven: a failed
+//! attempt, or a substitution lost on one side (an alias that succeeded
+//! inside a lost deduction), whose own places prove, up the chain Kiln
+//! records. So each outer key's unit gets a feed too, whatever its
+//! outcome. Nothing here works out which attempt made which: the link is
+//! Kiln's. It proves nothing when:
+//!
+//! - the outer key has no unit the walk wrote (a broken chain);
+//! - the key is not a `Deduction` or `PartialMatch` and a place is not a
+//!   substitution: such a place names where the key was substituted, not
+//!   a selection (Kiln §18.14.12, WP-4981).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use slip_kiln::kiln::ast::written_refs::{
-    RefRole, SelectionPlace, SubstKind, SubstOutcome, TokenLessRole,
+    RefRole, SelectionPlace, SubstKeyId, SubstKind, SubstOutcome, TokenLessRole,
 };
 use slip_kiln::kiln::ast::{Ast, DeclId};
 use slip_model::Digest;
@@ -50,12 +66,17 @@ pub(crate) const INCOMPLETE: &str = "place/incomplete";
 pub(crate) const UNSWEPT: &str = "place/unswept";
 /// Why: the key has no place.
 pub(crate) const NO_PLACE: &str = "place/none";
-/// Why: a place is a substitution or a specialisation's own entry.
+/// Why: a place is a specialisation's own entry.
 pub(crate) const NO_CONSTRUCT: &str = "place/no-construct";
 /// Why: a place's row records no selected function.
 pub(crate) const NO_SELECTION: &str = "place/no-selection";
 /// Why: a place's holder has no unit the walk wrote.
 pub(crate) const NO_HOLDER: &str = "place/no-holder-unit";
+/// Why: a place is a substitution whose key has no unit the walk wrote.
+pub(crate) const NO_OUTER: &str = "place/no-outer-unit";
+/// Why: the key is not a selection attempt and a place is not a
+/// substitution.
+pub(crate) const NOT_SELECTION: &str = "place/not-selection";
 
 /// One place, as [`place`] reads it: the holder whose units write the
 /// construct, or why it proves nothing.
@@ -121,16 +142,17 @@ fn place(ast: &Ast, p: SelectionPlace) -> Place {
             }
             t.spec.or(t.holder).ok_or(NO_HOLDER)
         }
-        SelectionPlace::Subst(_) | SelectionPlace::SpecEntry { .. } => Err(NO_CONSTRUCT),
+        // An outer substitution is no construct either: `proof` reads its key.
+        SelectionPlace::SpecEntry { .. } | SelectionPlace::Subst(_) => Err(NO_CONSTRUCT),
     }
 }
 
-/// The feeds of every failed attempt unit in `written`, sorted by
-/// `(key, digest)`; see the module documentation.
+/// The feeds of every failed attempt unit in `written`, and of every
+/// substitution unit an attempt was made in, up the chain (WP-391), sorted
+/// by `(key, digest)`; see the module documentation.
 pub(crate) fn feeds(w: &Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
     let ast = w.ast;
-    let refs = &ast.written_refs;
-    let attempts: Vec<(&Written, _)> = written
+    let attempts: Vec<(&Written, SubstKeyId)> = written
         .iter()
         .filter_map(|u| {
             let s = u.part.as_deref()?.substitution.as_ref()?;
@@ -140,10 +162,15 @@ pub(crate) fn feeds(w: &Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
     if attempts.is_empty() {
         return Vec::new();
     }
-    // The units of each entity, substitution units left out.
+    // The units of each entity, substitution units left out; the unit of
+    // each Kiln key.
     let mut by_entity: HashMap<DeclId, Vec<Digest>> = HashMap::new();
+    let mut by_subst: HashMap<SubstKeyId, &Written> = HashMap::new();
     for u in written {
-        if u.part.as_deref().is_some_and(|p| p.substitution.is_some()) {
+        if let Some(s) = u.part.as_deref().and_then(|p| p.substitution.as_ref()) {
+            if let Some(id) = s.key {
+                by_subst.insert(id, u);
+            }
             continue;
         }
         if let Some(e) = u.entity {
@@ -160,41 +187,70 @@ pub(crate) fn feeds(w: &Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
             .find_map(|d| by_entity.get(&d))
     };
     let mut out = Vec::with_capacity(attempts.len());
-    for (u, id) in attempts {
-        let k = refs.subst_key(id);
-        let holders = if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch)
-            || !matches!(k.outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
-        {
-            Err(NO_PLACE)
-        } else if let Some(why) = refs.subst_place_incomplete(id) {
-            Err(if why.is_unswept() { UNSWEPT } else { INCOMPLETE })
-        } else {
-            let places = refs.subst_attempt_places(id);
-            if places.is_empty() {
-                Err(NO_PLACE)
-            } else {
-                let mut keys = Vec::new();
-                let mut why = None;
-                for &p in places {
-                    match place(ast, p).and_then(|h| units_of(h).ok_or(NO_HOLDER)) {
-                        Ok(units) => keys.extend_from_slice(units),
-                        Err(e) => {
-                            why = Some(e);
-                            break;
-                        }
+    let mut seen: HashSet<SubstKeyId> = attempts.iter().map(|&(_, id)| id).collect();
+    // The attempts, then each outer key's unit not yet given a feed.
+    let mut todo: Vec<(&Written, SubstKeyId, bool)> =
+        attempts.into_iter().map(|(u, id)| (u, id, true)).collect();
+    while let Some((u, id, attempt)) = todo.pop() {
+        let (holders, outers) = match proof(ast, id, attempt, &units_of, &by_subst) {
+            Ok((mut holders, outers)) => {
+                holders.sort_unstable();
+                holders.dedup();
+                let mut keys: Vec<Digest> = Vec::with_capacity(outers.len());
+                for o in outers {
+                    let ou = by_subst[&o];
+                    keys.push(ou.key);
+                    if seen.insert(o) {
+                        todo.push((ou, o, false));
                     }
                 }
-                if let Some(e) = why {
-                    Err(e)
-                } else {
-                    keys.sort_unstable();
-                    keys.dedup();
-                    Ok(keys)
-                }
+                keys.sort_unstable();
+                keys.dedup();
+                (Ok(holders), keys)
             }
+            Err(why) => (Err(why), Vec::new()),
         };
-        out.push(AttemptFeed { key: u.key, digest: u.digest, holders });
+        out.push(AttemptFeed { key: u.key, digest: u.digest, holders, outers });
     }
     out.sort_by_key(|a| (a.key, a.digest));
     out
+}
+
+/// What the places of key `id` give (the units of their holders; the outers as Kiln's
+/// keys, each with a unit the walk wrote): every place must prove. A key
+/// given as an `attempt` must have failed; an outer key need not, since
+/// what it fed is what the attempt made in it fed.
+fn proof<'u>(
+    ast: &Ast,
+    id: SubstKeyId,
+    attempt: bool,
+    units_of: &dyn Fn(DeclId) -> Option<&'u Vec<Digest>>,
+    by_subst: &HashMap<SubstKeyId, &Written>,
+) -> Result<(Vec<Digest>, Vec<SubstKeyId>), &'static str> {
+    let refs = &ast.written_refs;
+    let k = refs.subst_key(id);
+    if attempt && !matches!(k.outcome, SubstOutcome::Failed | SubstOutcome::Rejected) {
+        return Err(NO_PLACE);
+    }
+    if let Some(why) = refs.subst_place_incomplete(id) {
+        return Err(if why.is_unswept() { UNSWEPT } else { INCOMPLETE });
+    }
+    let places = refs.subst_attempt_places(id);
+    if places.is_empty() {
+        return Err(NO_PLACE);
+    }
+    let selection = matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch);
+    let (mut holders, mut outers) = (Vec::new(), Vec::new());
+    for &p in places {
+        match p {
+            SelectionPlace::Subst(o) if by_subst.contains_key(&o) => outers.push(o),
+            SelectionPlace::Subst(_) => return Err(NO_OUTER),
+            _ if !selection => return Err(NOT_SELECTION),
+            _ => {
+                holders
+                    .extend_from_slice(place(ast, p).and_then(|h| units_of(h).ok_or(NO_HOLDER))?);
+            }
+        }
+    }
+    Ok((holders, outers))
 }

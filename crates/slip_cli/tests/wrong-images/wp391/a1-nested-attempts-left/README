@@ -1,0 +1,11 @@
+RIGHT IMAGE (WP-391, the SupportTests `HashBuilderTest.cpp` shape): the template `legacy::h`,
+constrained on `is_detected<HasF, T>`, moves to `acme`; `legacy::h(int)` and `legacy::use()`
+stay, so the call `h(3)` no longer finds the template. Its failed deduction for `int` is on the
+pre-image's side only, and so are the attempts made inside it: the bindings of the aliases
+`HasF<int>` and `enable_if_t<false, int>` and the match of the partial specialization of
+`detector`. Kiln links each of those to the key it was made in (`subst:<outer key>`), up to the
+deduction, which is placed at the call in `use()`. clang++-19: both compile, exit code 2 both.
+The deduction is accepted through `use()` (WP-345), and each nested attempt through it (WP-391).
+Observed at `-fclang-compat=19`: at 22, `h(int)` is a perfect match and `h` is never deduced.
+The two operand units of the alias templates (`HasF`, `is_detected`) stay `derived_changed`:
+they need Kiln's record of which substitution made them.
