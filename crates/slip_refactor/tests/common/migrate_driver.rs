@@ -858,6 +858,7 @@ fn run_pipeline_in(
                     | FoldError::ToNotNamespace { .. }
                     | FoldError::ToIsMacro { .. }
                     | FoldError::ToTail { .. }
+                    | FoldError::ToParent { .. }
                     | FoldError::UnlistedDeclaringFiles { .. }
             );
             let coord_dt = coord_cpu0.zip(thread_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));

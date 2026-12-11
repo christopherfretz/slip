@@ -141,6 +141,17 @@ impl SurveyFixture {
         readonly_dirs: &[&str],
         has_rebuilt: bool,
     ) -> SurveyFixture {
+        Self::build_with_rule(name, files, observers, readonly_dirs, has_rebuilt, &rule())
+    }
+
+    fn build_with_rule(
+        name: &str,
+        files: &[(&str, &str)],
+        observers: &[(&str, &[&str])],
+        readonly_dirs: &[&str],
+        has_rebuilt: bool,
+        r: &MigrateRule,
+    ) -> SurveyFixture {
         let owned_files: Vec<(&str, &[u8])> =
             files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
         let tree_parent =
@@ -167,7 +178,6 @@ impl SurveyFixture {
         let mut blobs = BTreeMap::new();
         let mut shard_items = Vec::new();
         let mut extracted = Vec::new();
-        let r = rule();
 
         for &(main, extra_args) in observers {
             check_clang_syntax(tree.root(), main, extra_args);
@@ -1571,6 +1581,46 @@ namespace legacy { int z() { return x; } }
         }),
         "function parameter shadowing `legacy` must have ShadowScopeKind::Function (kills O5): {shadows:?}"
     );
+}
+
+/// WP-394 (design breadth plan §4.2, the `rule.from[0]` audit): under a nested
+/// rule (`outer::legacy => outer::acme`) a path that names `--from` or `--to`
+/// begins with the root (`outer::acme::x`) or, written relative to the parent,
+/// with the renamed component (`acme::x` inside `outer`). Kind 20 lists a
+/// non-global scope declaring either: here a class member `acme`, a sibling
+/// namespace `legacy` and a parameter `outer`. Read from `from[0]` and `to[0]`
+/// alone (both `outer`), only the parameter was listed.
+#[test]
+fn survey_kind_20_nested_rule_shadows_the_root_and_the_renamed_component() {
+    let files: &[(&str, &str)] = &[(
+        "a.cpp",
+        r#"
+namespace outer {
+namespace legacy { inline int f() { return 1; } }
+namespace other {
+namespace legacy { inline int y() { return 2; } }
+inline int g() { return legacy::y(); }
+}
+struct S {
+  struct acme {};
+  int m() { return legacy::f(); }
+};
+inline int h(int outer) { return outer + legacy::f(); }
+}
+"#,
+    )];
+    let nested = MigrateRule::parse("outer::legacy", "outer::acme").unwrap();
+    let fx =
+        SurveyFixture::build_with_rule("wp394-k20", files, &[("a.cpp", &[])], &[], false, &nested);
+    let shadows = fx.shadows(0, "a.cpp");
+    for (ident, scope_kind) in [
+        (&b"acme"[..], ShadowScopeKind::Class),
+        (b"legacy", ShadowScopeKind::Namespace),
+        (b"outer", ShadowScopeKind::Function),
+    ] {
+        let entry = ShadowEntry { ident: ident.to_vec(), scope_kind };
+        assert!(shadows.entries.contains(&entry), "{entry:?} not in {shadows:?}");
+    }
 }
 
 /// Kind 19 (`root_entities`) row-level tests and variant probes (SF1 + SF2):
