@@ -1565,8 +1565,8 @@ fn rebuilt_file_opening_named_by(tag: &str, mac_file: &str, lists: &str) {
     assert!(d.fold_error.is_none() && d.accepted == Some(true) && d.post_ok, "{tag}: {}", d.why());
     assert_eq!(
         d.post("a.cpp"),
-        "#include \"gen/x.h\"\nnamespace acme {\n} namespace legacy {\n int h2() { return 1; }\n} \
-         namespace acme {\n int mv() { return 2; } }\nint main() { return legacy::h2() + acme::mv(); }\n",
+        "#include \"gen/x.h\"\nnamespace acme { } namespace legacy { int h2() { return 1; } } \
+         namespace acme { int mv() { return 2; } }\nint main() { return legacy::h2() + acme::mv(); }\n",
         "{tag}"
     );
 }

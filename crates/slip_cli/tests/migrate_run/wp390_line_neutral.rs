@@ -66,8 +66,7 @@ fn run(tag: &str, source: &str, policy: &str) -> Run {
         }
         assert_eq!(to.publish_object(Object::Overlay, &bytes).unwrap(), id);
         let i = overlay.find(main.as_os_str().as_bytes()).expect("the source is edited");
-        String::from_utf8(from.read_blob(&overlay.files[i].post.content).unwrap().unwrap())
-            .unwrap()
+        String::from_utf8(from.read_blob(&overlay.files[i].post.content).unwrap().unwrap()).unwrap()
     };
     let report = root.join("verify.json");
     let mut args = os(&["verify", "--plan", &plan, "--overlay", &id.to_string(), "-j", "1"]);
@@ -97,7 +96,13 @@ fn assert_kept(tag: &str, r: &Run, pre: &str) {
     assert_eq!(get_u64(&r.summary, "line_shifting_edits"), Some(0), "{tag}");
     assert_line_neutral(tag, pre, &r.post);
     assert_eq!(r.codes, (0, 0), "{tag}: the exit code changed\n{}", r.post);
-    assert_eq!(get_str(&r.report, "verdict"), Some("verified"), "{tag}: {:?}\n{}", r.report, r.post);
+    assert_eq!(
+        get_str(&r.report, "verdict"),
+        Some("verified"),
+        "{tag}: {:?}\n{}",
+        r.report,
+        r.post
+    );
 }
 
 /// The clang 19 `__LINE__` repro of WP-390 (bucket L): `CHECK()` expands to
