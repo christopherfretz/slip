@@ -17439,11 +17439,11 @@ fn rq_t2_line_splice_in_body_name_refuses() {
 mod wp387_heads;
 
 // ===================================================================================
-// WP-394: the ir-small closure floor (`spec/landed/migrate/WP-394.md`).
+// WP-398: the ir-small closure floor (`spec/landed/migrate/WP-398.md`).
 
 /// The pass-registration macros of LLVM's `PassSupport.h`, reduced:
 /// `INITIALIZE_PASS_DEPENDENCY` pastes the callee's name.
-const WP394_PS: &str = "#pragma once
+const WP398_PS: &str = "#pragma once
 #define INITIALIZE_PASS_BEGIN(passName) \\
   static void *initialize##passName##PassOnce(PassRegistry &Registry) {
 #define INITIALIZE_PASS_DEPENDENCY(depName) initialize##depName##Pass(Registry);
@@ -17457,7 +17457,7 @@ void initializeVerPass(PassRegistry &);
 int moving();
 }
 ";
-const WP394_DOM: &str = "#include \"ps.h\"
+const WP398_DOM: &str = "#include \"ps.h\"
 void legacy::initializeDomPass(PassRegistry &) {}
 int legacy::moving() { return 0; }
 int main() { legacy::PassRegistry r; legacy::initializeVerPass(r); return legacy::moving(); }
@@ -17465,7 +17465,7 @@ int main() { legacy::PassRegistry r; legacy::initializeVerPass(r); return legacy
 /// `SafepointIRVerifier.cpp:249`: the pasted `initializeDomPass(Registry)` is
 /// found by ordinary lookup through `using namespace legacy;` and by
 /// argument-dependent lookup (`PassRegistry`), at file scope.
-const WP394_VER_PASTED: &str = "#include \"ps.h\"
+const WP398_VER_PASTED: &str = "#include \"ps.h\"
 using namespace legacy;
 INITIALIZE_PASS_BEGIN(Ver)
 INITIALIZE_PASS_DEPENDENCY(Dom)
@@ -17473,28 +17473,29 @@ INITIALIZE_PASS_END(Ver)
 int ver_moving() { return moving(); }
 ";
 /// The same call written in the file's text.
-const WP394_VER_WRITTEN: &str = "#include \"ps.h\"
+const WP398_VER_WRITTEN: &str = "#include \"ps.h\"
 using namespace legacy;
 INITIALIZE_PASS_BEGIN(Ver)
 initializeDomPass(Registry);
 INITIALIZE_PASS_END(Ver)
 int ver_moving() { return moving(); }
 ";
-const WP394_PASS_POLICY: &str = "stay legacy::initializeDomPass\nstay legacy::initializeVerPass";
+const WP398_PASS_POLICY: &str = "stay legacy::initializeDomPass\nstay legacy::initializeVerPass";
 
-/// WP-394 (RQ-21, `spec/landed/migrate/WP-394.md`): a name that cannot be edited
-/// (class X, here a pasted callee) whose anchor has one route alive in the image
-/// is kept. The pasted call's ordinary route through the paired `using namespace
-/// legacy;` holds; its argument-dependent route, read as its found declaration
-/// alone from the file-scope holder, dies. Before WP-394 every route had to hold,
-/// so P0 proposed the direct spelling, the X arm refused it (`crossing`) and no pin
-/// could cure it (every unit it names stays: `pin none`, `units_stay`), which
-/// refused the whole edit set of the ir-small closure.
+/// WP-398 (`spec/landed/migrate/WP-398.md`): an argument-dependent route is read
+/// from the view of the entities that bring its namespace, not from the call's
+/// holder. The pasted call is found by ordinary lookup through `using namespace
+/// legacy;` and by argument-dependent lookup through `PassRegistry`; both stay
+/// with the callee, so both routes hold and the name is kept. Before WP-398 the
+/// argument-dependent route was read from the file-scope holder (`Out`) and died,
+/// so P0 proposed the direct spelling, the pasted name refused it (`crossing`) and
+/// no pin could cure it (`pin none`, `units_stay`): that refused the whole edit
+/// set of the ir-small closure.
 #[test]
-fn wp394_pasted_call_kept_through_one_route() {
-    let files = [("ps.h", WP394_PS), ("dom.cpp", WP394_DOM), ("ver.cpp", WP394_VER_PASTED)];
+fn wp398_pasted_call_kept_adl_route_from_bringers() {
+    let files = [("ps.h", WP398_PS), ("dom.cpp", WP398_DOM), ("ver.cpp", WP398_VER_PASTED)];
     let obs: Vec<(&str, &[&str])> = vec![("dom.cpp", &[][..]), ("ver.cpp", &[][..])];
-    let done = converge("wp394_pasted", &files, &obs, WP394_PASS_POLICY);
+    let done = converge("wp398_pasted", &files, &obs, WP398_PASS_POLICY);
     let run = engine(&done);
     assert!(run.accepted && run.edited && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
     assert!(run.refusals.is_empty(), "{:?}", run.refusals);
@@ -17508,19 +17509,78 @@ fn wp394_pasted_call_kept_through_one_route() {
     }
 }
 
-/// WP-394's narrowness: the same call written in text (class N) still needs every
-/// route to hold (design 253r2 §2.2 "each must hold" for an editable anchor), so it
-/// is spelled directly, as before.
+/// WP-398: the same call written in text is kept for the same reason (before
+/// WP-398 it was spelled `::legacy::initializeDomPass(Registry)`).
 #[test]
-fn wp394_written_call_still_spelled() {
-    let files = [("ps.h", WP394_PS), ("dom.cpp", WP394_DOM), ("ver.cpp", WP394_VER_WRITTEN)];
+fn wp398_written_call_kept_adl_route_from_bringers() {
+    let files = [("ps.h", WP398_PS), ("dom.cpp", WP398_DOM), ("ver.cpp", WP398_VER_WRITTEN)];
     let obs: Vec<(&str, &[&str])> = vec![("dom.cpp", &[][..]), ("ver.cpp", &[][..])];
-    let done = converge("wp394_written", &files, &obs, WP394_PASS_POLICY);
+    let done = converge("wp398_written", &files, &obs, WP398_PASS_POLICY);
     let run = engine(&done);
     assert!(run.accepted && run.edited && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
     let ver = engine_text(&done, "ver.cpp");
-    assert!(ver.contains("\n::legacy::initializeDomPass(Registry);\n"), "{ver}");
+    assert!(ver.contains("\ninitializeDomPass(Registry);\n"), "{ver}");
     assert_eq!(case_exits(&done, &["dom.cpp", "ver.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// WP-398, the bringer that moves away: `f(r, 0)` selects the template
+/// `f(T &, int)` of a read-only header (it stays), found by ordinary lookup through
+/// `using namespace legacy;` and by argument-dependent lookup through `R`, which
+/// moves with its hidden friend `f(R &, long)`. The argument-dependent route
+/// enters `R`'s view (`M`) and needs the template's (`S`): it is dead, so the call
+/// is spelled, although here the ordinary route alone would still select the
+/// template. Were the route kept alive while its namespace is lost, a call found
+/// only through it would select the friend; the planner never forms that image
+/// (S4 keeps `R` with the template), and verify rejects it
+/// (`wp398_kept_adl_call_resolving_elsewhere_is_seen`).
+#[test]
+fn wp398_bringer_moving_away_spells_call() {
+    let h = "#pragma once\nnamespace legacy { template <class T> int f(T &, int) { return 1; } }\n";
+    let a = "#include \"dep/h.h\"
+namespace legacy { struct R { friend int f(R &, long) { return 2; } }; }
+using namespace legacy;
+int g() { R r; return f(r, 0); }
+";
+    let m = "int g();\nint main() { return g() - 1; }\n";
+    let files = [("dep/h.h", h), ("a.cpp", a), ("m.cpp", m)];
+    let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[][..]), ("m.cpp", &[][..])];
+    let done = converge("wp398_bringer_away", &files, &obs, "");
+    let run = engine(&done);
+    assert!(run.accepted && run.edited && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    let text = engine_text(&done, "a.cpp");
+    assert!(text.contains("return ::legacy::f(r, 0);"), "{text}");
+    assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// WP-398: every entity that brings the namespace must hold. `f(r, s)` and
+/// `f(s, r)` select a template of a read-only header (it stays); `legacy` is
+/// brought by `R` (read-only, stays) and by `S`, which moves. The route through
+/// `S` is dead, so both calls are spelled, whichever argument brings `S`.
+#[test]
+fn wp398_every_bringer_must_hold() {
+    let h = "#pragma once
+namespace legacy { struct R {}; template <class A, class B> int f(A &, B &) { return 1; } }
+";
+    let a = "#include \"dep/h.h\"
+namespace legacy { struct S {}; }
+using namespace legacy;
+int g() { R r; S s; return f(r, s) + f(s, r); }
+";
+    let m = "int g();\nint main() { return g() - 2; }\n";
+    let files = [("dep/h.h", h), ("a.cpp", a), ("m.cpp", m)];
+    let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[][..]), ("m.cpp", &[][..])];
+    let done = converge("wp398_every_bringer", &files, &obs, "");
+    let run = engine(&done);
+    assert!(run.accepted && run.edited && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    let text = engine_text(&done, "a.cpp");
+    assert!(text.contains("return ::legacy::f(r, s) + ::legacy::f(s, r);"), "{text}");
+    assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
     if verify_target() {
         assert_eq!(run.verified, Some(true), "{}", done.summary());
     }
@@ -17529,7 +17589,7 @@ fn wp394_written_call_still_spelled() {
 /// `MsgPackReader.cpp`'s `endian::read<T, Endianness>(Current)`, reduced: a
 /// dependent call through `using namespace legacy::support;` whose namespace
 /// `endian` splits (`other` stays).
-const WP394_E: &str = "#pragma once
+const WP398_E: &str = "#pragma once
 namespace legacy {
 enum class endianness { big, little };
 namespace support { namespace endian {
@@ -17538,25 +17598,25 @@ template <typename V> V read(const void *p, endianness) { return *(const V *)p; 
 inline int other() { return 0; }
 }}}
 ";
-const WP394_R: &str = "#pragma once
+const WP398_R: &str = "#pragma once
 #include \"e.h\"
 namespace legacy { namespace msgpack {
 constexpr endianness Endianness = endianness::big;
 struct Reader { const char *Current; template <class T> int readInt(); int read(); };
 }}
 ";
-const WP394_C: &str = "#include \"r.h\"
+const WP398_C: &str = "#include \"r.h\"
 using namespace legacy;
 using namespace legacy::support;
 using namespace msgpack;
 template <class T> int Reader::readInt() { return (int)endian::read<T, Endianness>(Current); }
 int Reader::read() { return readInt<char>() + endian::other() + (int)endian::read<char, Endianness>(Current); }
 ";
-const WP394_M: &str = "#include \"r.h\"
+const WP398_M: &str = "#include \"r.h\"
 int main() { char c = 0; legacy::msgpack::Reader r{&c}; return r.read(); }
 ";
 
-/// WP-394, named limit (Kiln request; `spec/migrate.md` §11.4, Kiln WP-4464): the
+/// WP-398, named limit (Kiln request; `spec/migrate.md` §11.4, Kiln WP-4464): the
 /// dependent call's anchor has no found entity (Kiln records its definition set,
 /// §18.12, but no `found`), so its direct spelling is `spell_rejected`, which also
 /// keeps `rq_wp4464_dependent_operand_refused`'s shape refused: Slip cannot tell a
@@ -17564,12 +17624,12 @@ int main() { char c = 0; legacy::msgpack::Reader r{&c}; return r.read(); }
 /// The non-dependent call beside it is spelled. When Kiln says which dependent
 /// operands no mangled type holds, this site is spelled and this test flips.
 #[test]
-fn wp394_dependent_call_through_split_namespace_refused() {
-    let files = [("e.h", WP394_E), ("r.h", WP394_R), ("r.cpp", WP394_C), ("main.cpp", WP394_M)];
+fn wp398_dependent_call_through_split_namespace_refused() {
+    let files = [("e.h", WP398_E), ("r.h", WP398_R), ("r.cpp", WP398_C), ("main.cpp", WP398_M)];
     let obs: Vec<(&str, &[&str])> = vec![("main.cpp", &[][..]), ("r.cpp", &[][..])];
-    let done = converge("wp394_dependent", &files, &obs, "stay legacy::support::endian::other");
+    let done = converge("wp398_dependent", &files, &obs, "stay legacy::support::endian::other");
     let run = engine(&done);
-    let lo = WP394_C.find("endian::read<T").unwrap();
+    let lo = WP398_C.find("endian::read<T").unwrap();
     let site = format!("spell_rejected r.cpp+{lo}..{}", lo + "endian::read".len());
     assert!(!run.accepted, "{}", engine_text(&done, "r.cpp"));
     assert_eq!(run.refusals, [site], "{}", done.summary());

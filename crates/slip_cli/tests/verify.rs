@@ -45,6 +45,9 @@ mod wp383_review_variants;
 #[path = "verify/wp325_destructor.rs"]
 mod wp325_destructor;
 
+#[path = "verify/wp398_adl_bringer.rs"]
+mod wp398_adl_bringer;
+
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;

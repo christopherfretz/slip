@@ -487,6 +487,12 @@ mod view {
             View(Side::Out, false)
         }
 
+        /// An argument-dependent route's namespace as the entity that brings it
+        /// places it (WP-398): the bringer's θ.
+        pub(in crate::relocate::requalify) fn brought(side: Side) -> View {
+            View(side, false)
+        }
+
         /// U1 `retarget` (WP-305): the fold's decision for the directive, the third
         /// maker of a view. The image directive nominates the movers' view (`M`).
         pub(in crate::relocate::requalify) fn after_image() -> View {
@@ -586,8 +592,9 @@ enum Read {
     /// Lookup through a type-valued qualifier, in the named class.
     Member(Vec<DeclId>),
     Namespace {
-        /// Each route: its found declaration and its steps in path order.
-        routes: Vec<(DeclId, Vec<QualStep>)>,
+        /// Each route: its found declaration, its steps in path order, and for
+        /// an argument-dependent route the entities that bring its namespace.
+        routes: Vec<(DeclId, Vec<QualStep>, Option<Vec<DeclId>>)>,
         /// `step_multi` for the first-path record, `step_paths` for a `Qualified`
         /// set with a written directive step, else `None`.
         exposure: Option<Cause>,
@@ -1011,23 +1018,16 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let applied: Vec<DeclId> = cx.applied.drain(mark_applied..).collect();
         let walked = outcome.proposal;
         let outcome = self.target_respell(anchor, terminal, &applied, cx).unwrap_or(outcome);
-        // H1 (design macro-viability §3.1): the tail never decides.
-        let head = anchor.and_then(|a| self.head_of(chain, a, &mut classes, cx.file_cache));
-        let uneditable = classes[..=last].iter().any(|&(c, _)| c == RowClass::X);
-        let class = name_class(classes[last].0, uneditable, self.is_d_terminal(tr));
-        // WP-394 (RQ-21): a name that cannot be edited, walked as written.
-        let outcome = if class == RowClass::X && anchor.is_some() && outcome.proposal == walked {
-            self.uneditable_outcome(outcome, &components, start, found_set.as_ref(), cx)
-                .map_err(fail)?
-        } else {
-            outcome
-        };
         // 253r2 §2.6: an unqualified name whose walk died at a written
         // directive's `need` or a `Shift` (its leader's lookup) is a hold gap; its
         // outcome is the direct spelling.
         let unqualified = matches!(wr.get(chain[0]).qualifier.link(), QualLink::None);
         let hold_gap =
             unqualified && outcome.died_at_directive == Some(0) && outcome.unseen.is_none();
+        // H1 (design macro-viability §3.1): the tail never decides.
+        let head = anchor.and_then(|a| self.head_of(chain, a, &mut classes, cx.file_cache));
+        let uneditable = classes[..=last].iter().any(|&(c, _)| c == RowClass::X);
+        let class = name_class(classes[last].0, uneditable, self.is_d_terminal(tr));
         let site = match (outcome.proposal, class) {
             (Proposal::Prefix, _)
             | (_, RowClass::L | RowClass::X | RowClass::O | RowClass::A | RowClass::T) => None,
@@ -1035,8 +1035,12 @@ impl<'u, 'c> Classifier<'u, 'c> {
         };
         let written = self.written(site, outcome.proposal, class, chain[last], cx.file_cache);
         self.demote_after_walk(anchor, terminal, walked, applied, written, cx);
-        let through = drained_set(&mut cx.through, mark_through);
-        let route_decls = drained_set(&mut cx.route_decls, mark_route);
+        let mut through: Vec<DeclId> = cx.through.drain(mark_through..).collect();
+        through.sort_unstable();
+        through.dedup();
+        let mut route_decls: Vec<DeclId> = cx.route_decls.drain(mark_route..).collect();
+        route_decls.sort_unstable();
+        route_decls.dedup();
         Ok(Named {
             classes,
             last,
@@ -1149,9 +1153,13 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let step = is_step(self.ast, self.found(id, self.ast.written_refs.get(id)).as_deref());
         let mut routes = Vec::with_capacity(read_routes.len());
         let mut found = Vec::with_capacity(read_routes.len());
-        for (f, steps) in read_routes {
+        for (f, steps, bringers) in read_routes {
             let exposed = if step { exposure } else { None };
-            routes.push(self.route_events(f, &steps, unqualified, exposed, cx));
+            let events = self.route_events(f, &steps, unqualified, exposed, cx);
+            routes.push(match bringers {
+                Some(bringers) => self.adl_route(&bringers, &events, cx),
+                None => events,
+            });
             found.push(f);
         }
         // WP-300 with U1: a step whose routes all found one namespace (Kiln's route
@@ -1214,7 +1222,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             return Ok(Read::Namespace {
                 routes: read
                     .into_iter()
-                    .map(|rt| (rt.found, ast.qual_steps(rt).to_vec()))
+                    .map(|rt| (rt.found, ast.qual_steps(rt).to_vec(), adl_bringers(wr, id, rt)))
                     .collect(),
                 exposure: exposure(false, paths),
             });
@@ -1243,7 +1251,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
         if lookup != Lookup::Unqualified {
             return Ok(Read::Namespace {
-                routes: found.into_iter().map(|f| (f, Vec::new())).collect(),
+                routes: found.into_iter().map(|f| (f, Vec::new(), None)).collect(),
                 exposure: None,
             });
         }
@@ -1269,7 +1277,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             };
             let link = link.filter(|&d| !is_unnamed_namespace_directive(ast, d));
             let steps = first_path_steps(path, link)?;
-            routes.push((f, steps.into_iter().map(QualStep::Udir).collect()));
+            routes.push((f, steps.into_iter().map(QualStep::Udir).collect(), None));
         }
         Ok(Read::Namespace { routes, exposure: exposure(true, false) })
     }
@@ -1404,6 +1412,34 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 }
             }
             _ => route.push(self.need_found(f, cx)),
+        }
+        route
+    }
+
+    /// An argument-dependent route (Kiln's `AdlNamespace { ns }`, WP-398): its
+    /// lookup is made in `ns` as each entity that brings `ns` to the call places
+    /// it ([basic.lookup.argdep]/2), never from the call's holder. For each
+    /// bringer the route enters the view of the bringer's θ (no θ: `unseen`,
+    /// `placement`) and runs the found declaration's events `found` there; every
+    /// bringer must hold, as every route of an anchor must. This is the lookup
+    /// hold's `adl_ns` route read for one written name (`spec/migrate.md` kind 7).
+    fn adl_route(
+        &self,
+        bringers: &[DeclId],
+        found: &[Event],
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) -> Vec<Event> {
+        let mut route = Vec::with_capacity(bringers.len() * (found.len() + 1));
+        for &b in bringers {
+            cx.route_decls.push(b);
+            match self.need_found(b, cx) {
+                Event::Need(side) => route.push(Event::Enter(View::brought(side))),
+                other => {
+                    route.push(other);
+                    return route;
+                }
+            }
+            route.extend(found.iter().copied());
         }
         route
     }
@@ -1824,27 +1860,6 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// anchor that is a written using-directive's target (Kiln's
     /// `using-directive` row the directive holds): `spell` toward the nominee, or
     /// `unseen` with its cause.
-    /// WP-394 (RQ-21): a name that cannot be edited (`RowClass::X`) whose walk
-    /// proposes an edit keeps its meaning when one of its anchor's routes holds
-    /// in the image ([`AnchorRoutes::Any`]); otherwise its outcome stands. An
-    /// edit to it is refused whatever its spelling, so only `keep` is taken.
-    fn uneditable_outcome(
-        &self,
-        walked: Outcome,
-        components: &[Component],
-        start: Start,
-        found: Option<&AnchorFound>,
-        cx: &mut WalkCx<'_, '_, '_, '_>,
-    ) -> Result<Outcome, NoHolder> {
-        if !super::propose::proposes_edit(walked.proposal) {
-            return Ok(walked);
-        }
-        let (ast, from, ns_cache) = (self.ast, &self.rule.from, &mut *cx.ns_cache);
-        let under_root = |v| ns_cache.path_with_anon(ast, v).starts_with(from);
-        let any = outcome_reading(components, start, found, under_root, AnchorRoutes::Any)?;
-        Ok(if any.proposal == Proposal::Keep { any } else { walked })
-    }
-
     fn target_respell(
         &self,
         anchor: Option<usize>,
@@ -2658,37 +2673,6 @@ pub(super) fn combine(results: &[RouteResult], step: bool, cur: Option<Side>) ->
     }
 }
 
-/// How an anchor's routes are read (design 253r2 §2.2): each must hold, or
-/// any one (sound for an anchor, the design's note; taken only for a name
-/// that cannot be edited, `RowClass::X`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum AnchorRoutes {
-    /// Each selected route must hold.
-    Each,
-    /// One alive route holds the anchor.
-    Any,
-}
-
-/// The declarations pushed onto `v` since `mark`, taken off it, as a sorted set.
-fn drained_set(v: &mut Vec<DeclId>, mark: usize) -> Vec<DeclId> {
-    let mut set: Vec<DeclId> = v.drain(mark..).collect();
-    set.sort_unstable();
-    set.dedup();
-    set
-}
-
-/// [`combine`] for an anchor whose routes are read [`AnchorRoutes::Any`]: an
-/// unseen route is unseen as there; else one alive route leaves the view it
-/// started in; else the first death.
-fn combine_any(results: &[RouteResult], cur: Option<Side>) -> RouteResult {
-    if results.iter().any(|r| matches!(r, RouteResult::Alive(_)))
-        && !results.iter().any(|r| matches!(r, RouteResult::Unseen(_)))
-    {
-        return RouteResult::Alive(cur);
-    }
-    combine(results, false, cur)
-}
-
 /// One route's events run from `cur` (design 253r2 §2.2): `need(p)` (and a
 /// directive's) is alive iff `p` is `Out` or `cur`; the root's own name sets
 /// `cur` to `root_side` (and `used_root`); `Exposed` is unseen when reached with
@@ -2799,17 +2783,6 @@ pub(super) fn walk(
     root_side: Side,
     anchored: bool,
 ) -> Result<Walk, NoHolder> {
-    walk_reading(components, start, root_side, anchored, AnchorRoutes::Each)
-}
-
-/// [`walk`], its anchor's routes read as `anchor_routes` says.
-fn walk_reading(
-    components: &[Component],
-    start: Start,
-    root_side: Side,
-    anchored: bool,
-    anchor_routes: AnchorRoutes,
-) -> Result<Walk, NoHolder> {
     let first_unseen = components.iter().flatten().flatten().find_map(|e| match e {
         Event::Unseen(cause) => Some(*cause),
         _ => None,
@@ -2835,11 +2808,7 @@ fn walk_reading(
         }
         image = image_after;
         let step = anchor != Some(i);
-        let mut result = if !step && anchor_routes == AnchorRoutes::Any {
-            combine_any(&results, cur)
-        } else {
-            combine(&results, step, cur)
-        };
+        let mut result = combine(&results, step, cur);
         if result == RouteResult::Unseen(Cause::StepDisagree) {
             result = without_absent_routes(component, &results, cur).unwrap_or(result);
         }
@@ -2915,18 +2884,7 @@ pub(super) fn outcome(
     components: &[Component],
     start: Start,
     anchor: Option<&AnchorFound>,
-    under_root: impl FnMut(DeclId) -> bool,
-) -> Result<Outcome, NoHolder> {
-    outcome_reading(components, start, anchor, under_root, AnchorRoutes::Each)
-}
-
-/// [`outcome`], the anchor's routes read as `anchor_routes` says.
-fn outcome_reading(
-    components: &[Component],
-    start: Start,
-    anchor: Option<&AnchorFound>,
     mut under_root: impl FnMut(DeclId) -> bool,
-    anchor_routes: AnchorRoutes,
 ) -> Result<Outcome, NoHolder> {
     let anchored = anchor.is_some();
     let unseen = |cause| Outcome {
@@ -2934,15 +2892,13 @@ fn outcome_reading(
         unseen: Some(cause),
         died_at_directive: None,
     };
-    let ws = walk_reading(components, start, Side::S, anchored, anchor_routes)?;
+    let ws = walk(components, start, Side::S, anchored)?;
     if let Walk::Unseen(cause) = ws {
         return Ok(unseen(cause));
     }
     let passes_root = components.iter().flatten().flatten().any(|&e| e == Event::Root);
     let wm = match ws {
-        Walk::Dead(_) if passes_root => {
-            Some(walk_reading(components, start, Side::M, anchored, anchor_routes)?)
-        }
+        Walk::Dead(_) if passes_root => Some(walk(components, start, Side::M, anchored)?),
         Walk::Dead(_) | Walk::Alive { .. } | Walk::Unseen(_) => None,
     };
     if let Some(Walk::Unseen(cause)) = wm {
@@ -3018,6 +2974,16 @@ fn spec_adl_entries(wr: &WrittenRefs) -> HashSet<WrittenRefId> {
 /// parse since WP-267 turned the keys on; this test does not read them
 /// (`holds.rs` step 3 does). Kiln §18.14.8: keys on add no `specs()` row and
 /// remove none, so what this test reads is what it read with keys off.
+/// The entities that bring an argument-dependent route's namespace to the call
+/// (Kiln's ADL set, `spec/ast.md` §18.7.4): `Some` for an `AdlNamespace` route
+/// whose namespace has bringers, else `None` (the route is read as before WP-398:
+/// the found declaration alone, from the holder's view).
+fn adl_bringers(wr: &WrittenRefs, id: WrittenRefId, rt: &Route) -> Option<Vec<DeclId>> {
+    let RouteKind::AdlNamespace { ns } = rt.kind else { return None };
+    let bringers = wr.adl_set(id)?.bringers(ns);
+    (!bringers.is_empty()).then(|| bringers.to_vec())
+}
+
 fn is_adl(
     wr: &WrittenRefs,
     id: WrittenRefId,
@@ -3197,11 +3163,11 @@ mod tests {
     use super::super::world::Side;
     use super::RowClass;
     use super::{
-        AnchorFound, AnchorRoutes, Cause, Component, Death, Event, FirstPath, FoundKind, Lookup,
-        NoHolder, Outcome, Proposal, Start, View, Walk, anchor_of, carried_by, carries, denoted,
+        AnchorFound, Cause, Component, Death, Event, FirstPath, FoundKind, Lookup, NoHolder,
+        Outcome, Proposal, Start, View, Walk, anchor_of, carried_by, carries, denoted,
         ends_in_namespace_target, exposes, exposure, first_path_steps, found_decls, is_adl,
         name_class, not_in_scope_unseen, outcome, p0, placement_agrees, route_set_unseen,
-        spec_adl_entries, spell_toward, walk, walk_reading,
+        spec_adl_entries, spell_toward, walk,
     };
 
     /// `Event::Enter` of a hand-built view.
@@ -3629,6 +3595,31 @@ mod tests {
         assert_eq!(p0e(&[need(Out)], Start::Global), Proposal::Keep);
     }
 
+    /// WP-398: an argument-dependent route enters the view of each entity that
+    /// brings its namespace, then needs the found declaration there; it never
+    /// reads the holder. The pasted `initializeDomPass(Registry)` at file scope
+    /// (holder `Out`): the ordinary route through the paired directive and the
+    /// route brought by `PassRegistry` (`S`) both hold, so it is kept. A bringer
+    /// that moves away from a staying function kills its route (each route of an
+    /// anchor must hold), and every bringer must hold.
+    #[test]
+    fn rq_walk_adl_route_from_bringer() {
+        use Event::Need;
+        use Side::{M, Out, S};
+        let h = |s| Start::Holder(Some(s));
+        let adl = |bringers: &[Side], found| {
+            bringers.iter().flat_map(|&b| [Enter(b), Need(found)]).collect::<Vec<_>>()
+        };
+        let ordinary = vec![Need(Out), Enter(S), Need(S)];
+        assert_eq!(p0e(&[vec![ordinary.clone(), adl(&[S], S)]], h(Out)), Proposal::Keep);
+        assert_eq!(p0e(&[vec![adl(&[S], S)]], h(Out)), Proposal::Keep);
+        assert_eq!(p0e(&[vec![adl(&[M], M)]], h(S)), Proposal::Keep);
+        assert_eq!(p0e(&[vec![ordinary.clone(), adl(&[M], S)]], h(Out)), spell(S));
+        assert_eq!(p0e(&[vec![adl(&[S, M], S)]], h(S)), spell(S));
+        assert_eq!(p0e(&[vec![adl(&[M, S], S)]], h(S)), spell(S));
+        assert_eq!(p0e(&[vec![adl(&[Out], Out)]], h(M)), Proposal::Keep);
+    }
+
     /// `need(Out)` is alive whatever the view (mutant W11), and never reads the
     /// holder.
     #[test]
@@ -3740,51 +3731,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    /// An anchor read [`AnchorRoutes::Any`] (RQ-21; a name that cannot be
-    /// edited): an unseen route is still unseen, else one alive route holds
-    /// the anchor in the view it started in, else the first death. A step
-    /// reads every route either way.
-    #[test]
-    fn rq_walk_anchor_any_route_holds() {
-        use Event::{Exposed, Need};
-        use Side::{M, Out, S};
-        let routes = [
-            (vec![Enter(S)], Some(true)),
-            (vec![Need(M)], Some(true)),
-            (vec![Enter(Out)], Some(true)),
-            (vec![Need(S)], Some(false)),
-            (vec![Exposed(Cause::StepPaths)], None),
-        ];
-        let h = Start::Holder(Some(M));
-        for a in &routes {
-            for b in &routes {
-                let component: Component = vec![a.0.clone(), b.0.clone()];
-                let unseen = a.1.is_none() || b.1.is_none();
-                let alive = a.1 == Some(true) || b.1 == Some(true);
-                let want = if unseen {
-                    Walk::Unseen(Cause::StepPaths)
-                } else if alive {
-                    Walk::Alive { used_root: false, cur: Some(M) }
-                } else {
-                    Walk::Dead(Death::Need)
-                };
-                let one = std::slice::from_ref(&component);
-                assert_eq!(walk_reading(one, h, S, true, AnchorRoutes::Any), Ok(want));
-                assert_eq!(
-                    walk_reading(one, h, S, false, AnchorRoutes::Any),
-                    walk(one, h, S, false),
-                    "a step reads every route: {component:?}"
-                );
-            }
-        }
-        // A step before the anchor still decides: its death is the name's.
-        let step_dead = [vec![vec![Need(S)]], vec![vec![Need(M)], vec![Need(S)]]];
-        assert_eq!(
-            walk_reading(&step_dead, h, S, true, AnchorRoutes::Any),
-            Ok(Walk::Dead(Death::Need))
-        );
     }
 
     /// The order inside the total combination (design 253r3 §6): the first

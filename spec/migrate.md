@@ -3125,7 +3125,7 @@ Normative rules of this section:
 - **RQ-20** (C2) P0 walks the image only through declarations that stand in it byte for byte as written: a using-directive or alias, **wherever its target lies**, is trusted only when its own target name is alive as written (`denotes`, §11.1); a dead target is `unseen` (`alias_dead`), an unseen one `unseen` with its own cause.
 - **RQ-21** (C3) One route is enough for an anchor; a step needs every route when its views can part: reached from `cur = M` and denoting a non-root namespace under the root (an exposed step, §11.1). Without an exhaustive route set there it is `unseen`.
 - **RQ-22** (C4) A directive at `M` that denotes the `S` view moves the scope its nominated names appear in for unqualified lookup ([namespace.udir]/2): such a step is dead for an unqualified component (`Shift`). Qualified lookup is not affected.
-- **RQ-23** (design 253r3 §2) P0's outcome for a written name is a function of the events of its own components' routes and of facts obtained by walking the written names of the see-through declarations on them (a namespace alias, a written using-directive, a using-shadow). No view, liveness or side is concluded from a resolved entity (`resolve_alias`, a target's namespace, `strip_shadow`, `first`, `entity`). The view changes only at the start, at the root's own name, at a found namespace outside the root, and by `denotes`. `rq_inv_rows_reads_no_resolved_target` and `rq_inv_dead_written_name_never_keeps` hold it.
+- **RQ-23** (design 253r3 §2) P0's outcome for a written name is a function of the events of its own components' routes and of facts obtained by walking the written names of the see-through declarations on them (a namespace alias, a written using-directive, a using-shadow). No view, liveness or side is concluded from a resolved entity (`resolve_alias`, a target's namespace, `strip_shadow`, `first`, `entity`). The view changes only at the start, at the root's own name, at a found namespace outside the root, by `denotes`, and, on an argument-dependent route, at each entity that brings its namespace (WP-398: Kiln's ADL set, read as a record, not a resolved target). `rq_inv_rows_reads_no_resolved_target` and `rq_inv_dead_written_name_never_keeps` hold it.
 - **RQ-24** (253r3 §4) A using-shadow on a route is trusted only when its using-declarator's own outcome keeps its entity: `keep`, or `reroot`/`spell` at a claim site (`carried`, §11.1). Otherwise the name is `unseen` (`shadow_dead`).
 - **RQ-25** (253r3 §5) The side of a found declaration is θ (§11.2): its π when it is written in an opening of its own namespace, else the θ of the declaration it redeclares. π of a declaration written outside its namespace is never read as the side lookup finds it on.
 - **RQ-26** (253r3 §6) A step whose alive routes leave different views is `unseen` (`step_disagree`); no proposal is built on it. The combination of a component's routes is the total table of §11.3.
@@ -3472,6 +3472,8 @@ for each component c, leader through anchor:
         f is a namespace alias:              need(π(f));  cur := denotes(f)            (unseen → Unseen)
         f is a using-shadow:                 need(π(f));  not carried(f) → Unseen (shadow_dead)
         otherwise (c is the anchor):         need(θ(f))                                (no θ → Unseen (placement))
+        the route is argument-dependent (Kiln `AdlNamespace { ns }`) and Kiln records bringers of ns (WP-398):
+            for each bringer b of ns:         cur := θ(b);  need(θ(f))                  (no θ(b) → Unseen (placement))
     the component, by the first rule that matches (RQ-26):
         some route is Unseen                                   → Unseen (the first such route's cause, in Kiln's route order)
         c is a step and two alive routes left different views  → Unseen (step_disagree)
@@ -3484,6 +3486,18 @@ need(p):  alive iff p == Out or p == cur;  else Dead
   from the root's name, the holder, or an alias's `denotes`.
 - `need` is the only test. It reads π of a declaration on the route. It never
   asks what else the view holds.
+- **An argument-dependent route is read from its bringers** (WP-398,
+  `spec/landed/migrate/WP-398.md`). Its lookup is made in `ns` as the
+  associated entities that bring `ns` place it ([basic.lookup.argdep]/2), not
+  from the call's holder: the route enters the view θ(b) of each bringer `b`
+  Kiln records for `ns` (`kiln/spec/ast.md` §18.7.4) and needs θ(f) there.
+  Every bringer must hold (a conjunction, stricter than the lookup hold's
+  `adl_ns`, §4). With no bringer recorded the route is read as before: the
+  found declaration alone, from `cur`. The route's other effects on the image
+  (a candidate a moved namespace adds or loses) are not P0's: `slip verify`
+  compares the callee of every call, so a kept call that selects another
+  function is rejected, never accepted
+  (`wp398_kept_adl_call_resolving_elsewhere_is_seen`).
 - **Placement and view agree.** A found declaration whose θ (§11.2) is `Out`
   while the namespace holding it is under the root, or `S`/`M` while it is
   not, and an alias, directive or shadow whose π parts from its holding
