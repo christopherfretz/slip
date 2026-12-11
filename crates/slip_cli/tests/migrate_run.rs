@@ -2890,3 +2890,6 @@ mod wp394_nested_rule;
 
 #[path = "migrate_run/wp397_policy_asked.rs"]
 mod wp397_policy_asked;
+
+#[path = "migrate_run/zz_wp397_witness_e2e.rs"]
+mod zz_wp397_witness_e2e;
