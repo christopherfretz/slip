@@ -416,3 +416,6 @@ fn wp389_every_textless_instance_maps_and_verifies() {
         assert!(patch.contains(line), "{line}\n{patch}");
     }
 }
+
+#[path = "zz_wp389_r2_probe.rs"]
+mod zz_wp389_r2_probe;
