@@ -5,6 +5,9 @@
 # exactly these lines. A line is the masking audit's record that the first
 # cause, the one the census and the `indeterminate` lines show, does not
 # hide the causes after it.
+# Kiln WP-5026 (extent accounting) charges the lambda called in
+# `rules/wp158/requires-clause-lambda`'s requires-clause: its satisfaction
+# key lists `unaccounted substitution/unaccounted` after its first cause.
 differ/_/subst-failed-closure-default-arg	A	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
 differ/_/subst-failed-closure-default-arg	A	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)::<operands>	undeclared_local; unaccounted key/cycle; unsupported operands/dependent-body; unaccounted kiln/spec-row-miss
 differ/_/subst-failed-closure-default-arg	B	template <class> decltype(...(1) , t.size()) a::f(type-parameter-0-0)	undeclared_local; unaccounted key/cycle
@@ -157,7 +160,7 @@ rules/inert/unnamed-ordinal	A	W::(anonymous enum)	unaccounted key/name; collisio
 rules/inert/unnamed-ordinal	B	W::(anonymous enum)	unaccounted key/name; collision
 rules/wp158/class-tmpl-member-default-lambda	A	S<X>::g(int (*)(X))::<default_argument 0>	undeclared_local; unaccounted local/numbering
 rules/wp158/class-tmpl-member-default-lambda	B	S<X>::g(int (*)(X))::<default_argument 0>	undeclared_local; unaccounted local/numbering
-rules/wp158/requires-clause-lambda	A	bindings in the satisfaction of template <class> requires (sizeof (...(T())) > 0) int t(type-parameter-0-0)<X>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+rules/wp158/requires-clause-lambda	A	bindings in the satisfaction of template <class> requires (sizeof (...(T())) > 0) int t(type-parameter-0-0)<X>	undeclared_local; unaccounted local/numbering; unaccounted substitution/unaccounted; unaccounted key/cycle
 rules/wp158/requires-clause-lambda	A	template <class> requires (sizeof (...(T())) > 0) int t(type-parameter-0-0)::local(?)::operator()<X>(X) const	undeclared_local; unaccounted key/cycle
-rules/wp158/requires-clause-lambda	B	bindings in the satisfaction of template <class> requires (sizeof (...(T())) > 0) int t(type-parameter-0-0)<X>	undeclared_local; unaccounted local/numbering; unaccounted key/cycle
+rules/wp158/requires-clause-lambda	B	bindings in the satisfaction of template <class> requires (sizeof (...(T())) > 0) int t(type-parameter-0-0)<X>	undeclared_local; unaccounted local/numbering; unaccounted substitution/unaccounted; unaccounted key/cycle
 rules/wp158/requires-clause-lambda	B	template <class> requires (sizeof (...(T())) > 0) int t(type-parameter-0-0)::local(?)::operator()<X>(X) const	undeclared_local; unaccounted key/cycle

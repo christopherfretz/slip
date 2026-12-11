@@ -1496,10 +1496,25 @@ CD<n::S> x;
 const SPEC_MISS_DISCARDED: Cause = Cause::Unaccounted("kiln/spec-row-miss");
 
 /// A partial specialisation whose match fails for `P<int>` at a
-/// pseudo-destructor name (`~X`), a site Kiln cannot record (spec/ast.md
-/// §18.14.2): the attempt's scope is poisoned, no key commits, and Kiln
-/// frames the miss of `~X`'s row `discarded-no-key`.
+/// pseudo-destructor reached through the builtin `->` on a pointer
+/// (`dv<int *>()->~X()`), a site Kiln cannot record (spec/ast.md
+/// §18.14.2): the builtin `->` row is recorded only on success, so the
+/// failed key stays charged and Kiln frames the miss of `~X`'s row as
+/// discarded. Until Kiln WP-5030 this was `LATE_DESTRUCTOR_SRC`.
 const DISCARDED_SRC: &str = "\
+template <class...> using void_t = void;
+template <class T> T &&dv();
+struct Agg { using X = Agg; };
+template <class T, class = void> struct P { static constexpr int v = 0; };
+template <class T> struct P<T, void_t<decltype(dv<T *>()->~X())>> { static constexpr int v = 1; };
+static_assert(P<int>::v == 0);
+";
+
+/// `DISCARDED_SRC` until Kiln WP-5030: a late `~X` on a scalar object
+/// (`dv<int &>().~X()`) reads no class, so the failed attempt commits a
+/// complete `Failed` key with an unresolved row for `X`, and nothing is
+/// missed.
+const LATE_DESTRUCTOR_SRC: &str = "\
 template <class...> using void_t = void;
 template <class T> T &&dv();
 struct Agg { using X = Agg; };
@@ -1507,6 +1522,17 @@ template <class T, class = void> struct P { static constexpr int v = 0; };
 template <class T> struct P<T, void_t<decltype(dv<T &>().~X())>> { static constexpr int v = 1; };
 static_assert(P<int>::v == 0);
 ";
+
+/// Kiln WP-5030: a late pseudo-destructor name on a scalar that fails in
+/// a partial match commits its failed key, so the image owes no spec-row
+/// miss, nor any other cause.
+#[test]
+fn wp350_a_late_pseudo_destructor_on_a_scalar_is_a_row_of_its_failed_key() {
+    let empty = RuleTable::empty();
+    let out = digest_cpp(&[("main.cpp", LATE_DESTRUCTOR_SRC)], "main.cpp", &empty, &[]);
+    assert!(miss_keys(&out).is_empty(), "{:?}", out.all_causes);
+    assert!(out.causes.is_empty(), "{:?}", out.causes);
+}
 
 /// The partial match that fails for `PDepAgg<int>` (Kiln WP-4788's own
 /// reproducer), `DISCARDED_SRC` until Kiln WP-4979: the failed designator

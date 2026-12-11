@@ -1217,9 +1217,12 @@ impl<'u, 'c> Classifier<'u, 'c> {
             });
         }
         // Kiln's spec/ast.md §18.7.2 records an unqualified mem-initializer's
-        // base or delegating class as an injected class name found in class scope.
-        if r.role == RefRole::MemInit
-            && r.how == RefLookup::Injected
+        // base or delegating class as an injected class name found in class scope,
+        // and §18.2 (Kiln WP-5069) any other name that class-scope lookup finds as a
+        // base's injected-class-name: a friend, a class-key friend, a
+        // using-declaration's qualifier, a type, or the template name of a
+        // template-id ([temp.local]/1). Each is a class-scope find, written as is.
+        if r.how == RefLookup::Injected
             && matches!(r.qualifier.link(), QualLink::None)
             && let Some(found) = r.found.or(r.entity)
         {
