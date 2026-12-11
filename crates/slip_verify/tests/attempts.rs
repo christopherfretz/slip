@@ -548,3 +548,20 @@ fn wp391_a_lost_substitution_that_succeeded_carries_the_chain() {
     let c = run_nested((5, 5), units(), vec![unit(MID, 5)], &feeds, &both);
     assert!(changed(&c).contains(&d(NESTED)), "{:?}", c.findings);
 }
+
+/// An outer that is itself a differing attempt, on both sides with other
+/// digests, each proven at its call: it is decided as an attempt (each
+/// side by its own image's feed), not as a substitution lost on one side,
+/// and the attempt made in it follows.
+#[test]
+fn wp391_an_outer_attempt_on_both_sides_is_decided_as_an_attempt() {
+    let c = run_nested(
+        (5, 5),
+        vec![attempt(OUTER, 1), attempt(NESTED, 2)],
+        vec![attempt(OUTER, 6)],
+        &[feed(OUTER, 1, Ok(vec![CALLER])), nested(NESTED, 2, &[OUTER])],
+        &[feed(OUTER, 6, Ok(vec![CALLER]))],
+    );
+    assert!(c.findings.is_empty(), "{:?}", c.findings);
+    assert_eq!(c.relaxed_stats.attempts_accepted, 2);
+}
