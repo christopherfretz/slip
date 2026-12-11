@@ -921,7 +921,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &coordinator_metrics,
             &tracks,
             &frozen,
-            final_fold.as_ref().map(|fold| &fold.frozen_explain),
+            final_fold.as_ref(),
         );
         let text = json::write_pretty(&doc)
             .map_err(|e| Failure::Input(format!("migrate run: summary json: {e}")))?;
@@ -1732,8 +1732,9 @@ fn render_summary_json(
     coordinator: &PhaseMetrics,
     tracks: &[UnitTrack],
     frozen: &BTreeMap<Digest, FrozenMapFailure>,
-    frozen_explain: Option<&FrozenExplain>,
+    final_fold: Option<&FoldOutput>,
 ) -> Value {
+    let frozen_explain = final_fold.map(|fold| &fold.frozen_explain);
     let changed_json: Vec<Value> =
         changed_files.iter().map(|p| Value::Str(String::from_utf8_lossy(p).into_owned())).collect();
     let units_json: Vec<Value> = tracks
@@ -1773,6 +1774,8 @@ fn render_summary_json(
         ("macro_pin_none_by_reason", map_to_json(&macro_line.pin_none)),
         ("macro_edited_t1", json_u64(macro_line.edited_t1)),
         ("macro_edited_t2", json_u64(macro_line.edited_t2)),
+        ("policy", final_fold.map_or(Value::Null, policy_report_json)),
+        ("sides", final_fold.map_or(Value::Null, sides_json)),
         ("overlay", opt_str(overlay_id.map(|d| d.to_string()).as_deref())),
         ("changed_files", Value::Array(changed_json)),
         ("line_directives", json_u64(line_counts.directives)),
@@ -1789,6 +1792,76 @@ fn render_summary_json(
         ("rounds", Value::Array(rounds.iter().map(round_to_json).collect())),
         ("units", Value::Array(units_json)),
     ])
+}
+
+/// The policy asked against achieved (WP-397; design breadth-plan §4.3 (c), not a claim of
+/// verify): per `stay` or `moves` entry of the last round's fold, in policy order, its
+/// bound units (`FoldOutput::bindings`), how many ended on the side asked, and for each of
+/// the others the first rule and arm of the stay explanation that held it
+/// (`FoldOutput::stay_why`, the lines of `stay-explain.<round>`). A unit ends kept when
+/// the stay set holds it and moved when it is one of the fold's movers; a unit neither
+/// (no owned unit under `--from`) is held by no rule, `-` and arm `outside`.
+fn policy_report_json(fold: &FoldOutput) -> Value {
+    use slip_model::migrate::PolicyKind;
+    use slip_reduce::fold::PolicyTargetForm;
+    let why: BTreeMap<Digest, &slip_reduce::fold::StayWhy> =
+        fold.stay_why.iter().map(|w| (w.key, w)).collect();
+    let movers: BTreeSet<Digest> = fold.mover_units.iter().copied().collect();
+    let entries = fold
+        .bindings
+        .iter()
+        .map(|b| {
+            let stay = match b.entry.kind {
+                PolicyKind::Stay => true,
+                PolicyKind::Moves => false,
+                PolicyKind::AdlHook => {
+                    unreachable!("an adl-hook entry binds no unit (spec/migrate.md §4.2)")
+                }
+            };
+            let held: Vec<Value> = b
+                .units
+                .iter()
+                .filter(|u| if stay { !why.contains_key(*u) } else { !movers.contains(*u) })
+                .map(|u| {
+                    let w = why.get(u);
+                    json_obj(vec![
+                        ("unit", Value::Str(u.to_string())),
+                        ("name", Value::Str(w.map_or_else(String::new, |w| w.name.clone()))),
+                        (
+                            "rule",
+                            Value::Str(
+                                w.and_then(|w| w.rule).map_or("-", stay_rule_name).to_owned(),
+                            ),
+                        ),
+                        ("arm", Value::Str(w.map_or("outside", |w| w.arm.as_str()).to_owned())),
+                    ])
+                })
+                .collect();
+            let form = match b.form {
+                PolicyTargetForm::Key => "key",
+                PolicyTargetForm::Wildcard => "wildcard",
+                PolicyTargetForm::Name => "name",
+                PolicyTargetForm::Label => "label",
+            };
+            json_obj(vec![
+                ("entry", Value::Str(b.entry.to_string())),
+                ("form", Value::Str(form.to_owned())),
+                ("asked", Value::Str(if stay { "stay" } else { "move" }.to_owned())),
+                ("units", json_u64(b.units.len() as u64)),
+                ("bound", Value::Array(b.units.iter().map(|u| Value::Str(u.to_string())).collect())),
+                ("achieved", json_u64((b.units.len() - held.len()) as u64)),
+                ("held", Value::Array(held)),
+            ])
+        })
+        .collect();
+    Value::Array(entries)
+}
+
+/// The last round's movers and stayers by unit id (WP-397; `FoldOutput::mover_units`,
+/// `stayer_units`): what the harness looks a witness's units up in.
+fn sides_json(fold: &FoldOutput) -> Value {
+    let ids = |keys: &[Digest]| Value::Array(keys.iter().map(|k| Value::Str(k.to_string())).collect());
+    json_obj(vec![("movers", ids(&fold.mover_units)), ("stayers", ids(&fold.stayer_units))])
 }
 
 fn frozen_observers_json(explain: Option<&FrozenExplain>) -> Value {

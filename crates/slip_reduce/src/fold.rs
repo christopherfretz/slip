@@ -743,6 +743,11 @@ pub struct FoldOutput {
     /// WP-295: why each stay-set entry stays, in `stay_set.entries` order (the stay
     /// explanation, `spec/harness.md` §6.6).
     pub stay_why: Vec<StayWhy>,
+    /// WP-397: the owned units under `--from` the stay set does not hold (the movers,
+    /// `m4.fold.movers` of them), and those it holds (`m4.fold.stayers`), each sorted.
+    /// Diagnostic, as `stay_why` is: no part of the basis.
+    pub mover_units: Vec<Digest>,
+    pub stayer_units: Vec<Digest>,
     /// WP-295: the files whose use record (`used_declared_only`) is incomplete, sorted.
     pub incomplete_use_files: Vec<Vec<u8>>,
     /// Design 11 §1.7: frozen observers and their direct S8 evidence.
@@ -2216,15 +2221,16 @@ fn fold_from_summary(
     let checked = |info: &EntityInfo| info.ever_owned && info.ever_unit;
     // WP-295 (D-C): the owned units under `--from`, split by the stay set, for the pin
     // budget and the convergence history (`m4.fold.movers`, `m4.fold.stayers`).
-    let (mut movers, mut stayers) = (0u64, 0u64);
+    // WP-397: the units themselves, for the run summary's sides and policy report.
+    let (mut mover_units, mut stayer_units) = (BTreeSet::new(), BTreeSet::new());
     for (key, info) in &entities {
         if !checked(info) {
             continue;
         }
         if stay_set.contains_key(key) {
-            stayers += 1;
+            stayer_units.insert(*key);
         } else if all_member_units.contains(key) {
-            movers += 1;
+            mover_units.insert(*key);
         } else {
             return Err(FoldError::MoverUnknown { key: *key, name: Some(info.name.clone()) });
         }
@@ -2235,13 +2241,14 @@ fn fold_from_summary(
         }
         let scoped = local_unit_key(raw_key, file);
         if stay_set.contains_key(&scoped) {
-            stayers += 1;
+            stayer_units.insert(scoped);
         } else if all_member_units.contains(&scoped) {
-            movers += 1;
+            mover_units.insert(scoped);
         } else {
             return Err(FoldError::MoverUnknown { key: scoped, name: Some(info.name.clone()) });
         }
     }
+    let (movers, stayers) = (mover_units.len() as u64, stayer_units.len() as u64);
 
     let residents_part = ResidentsPart {
         existing: residents.keys().copied().collect(),
@@ -3173,6 +3180,8 @@ fn fold_from_summary(
         provisional_collisions,
         unlisted_root_files,
         stay_why,
+        mover_units: mover_units.into_iter().collect(),
+        stayer_units: stayer_units.into_iter().collect(),
         incomplete_use_files: incomplete_use_files.into_iter().collect(),
         frozen_explain: FrozenExplain { observers: frozen_observers, movers, stayers, s8_units },
         counters: [

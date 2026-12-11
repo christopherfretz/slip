@@ -876,6 +876,19 @@ case "$cmd" in
     fi
     exit {verify_exit}
     ;;
+  units)
+    name=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --name) name="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    if [ -f "$STAGE/units/$name" ]; then
+      cat "$STAGE/units/$name"
+    fi
+    exit 0
+    ;;
   *)
     echo "unexpected slip command $cmd" >&2
     exit 2
@@ -4649,4 +4662,130 @@ fn target_run_refuses_tests_and_unknown_targets() {
     let err = targets::run(&fx.repo, &target_options(&fx, "nobody"), &fx.env(), &mut out);
     assert!(matches!(&err, Err(Failure::Usage(m)) if m.contains("target list")), "{err:?}");
     assert!(!fx.stage.join("slip-args").exists(), "nothing ran");
+}
+
+/// The witness rows of `mini-all` (§6.6.2): `ok_fn` must move, `dep_anchor`
+/// must stay.
+const MINI_WITNESSES: &str = "[mini-witness]\nbase = \"mini-all\"\ntier = \"manual\"\nstate = \"planned\"\n\
+     moved = [\"legacy::ok_fn\"]\nstayed = [\"legacy::dep_anchor\"]\n";
+
+/// A unit id of 64 digits `c`.
+fn unit_id(c: char) -> String {
+    std::iter::repeat_n(c, 64).collect()
+}
+
+/// Stages `slip units --name <name>` to print `ids` as `--fields` lines, and the
+/// summary's `sides` and `policy`, and the report's kept keys.
+fn stage_asked(fx: &MigrateFixture, units: &[(&str, &[String])], movers: &[String], stayers: &[String]) {
+    let dir = fx.stage.join("units");
+    fs::create_dir_all(&dir).unwrap();
+    for (name, ids) in units {
+        let text: String = ids
+            .iter()
+            .map(|id| format!("{id}\t{id}\tfunction\tdeclared\t-\t{name}\t-\t{name}()\n"))
+            .collect();
+        fs::write(dir.join(name), text).unwrap();
+    }
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    let strs = |v: &[String]| Value::Array(v.iter().cloned().map(Value::Str).collect());
+    *edit_field(&mut summary, "sides") =
+        object(&[("movers", strs(movers)), ("stayers", strs(stayers))]);
+    *edit_field(&mut summary, "policy") = json::parse(
+        br#"[{"entry":"stay legacy::dep_anchor","form":"name","asked":"stay","units":1,"bound":["x"],"achieved":1,"held":[]},
+             {"entry":"moves legacy::mover","form":"name","asked":"move","units":1,"bound":["y"],"achieved":0,
+              "held":[{"unit":"y","name":"legacy::mover()","rule":"S6","arm":"pin"}]}]"#,
+    )
+    .unwrap();
+    write_json(&path, &summary);
+    let path = fx.stage.join("verify-report.json");
+    let mut report = read_json(&path);
+    *edit_field(&mut report, "agreement") = json::parse(
+        br#"{"rules":1,"kept":[{"key":"k1","name":"legacy::dep_anchor()","held":2,"via":0,"unfit":0},
+                              {"key":"k2","name":null,"held":0,"via":0,"unfit":0}]}"#,
+    )
+    .unwrap();
+    write_json(&path, &report);
+}
+
+fn witness_fixture() -> MigrateFixture {
+    let fx = target_fixture();
+    fs::write(fx.repo.join("bench/targets.toml"), format!("{MINI_TARGETS}{MINI_WITNESSES}")).unwrap();
+    fx
+}
+
+fn target_line(out: &[u8]) -> String {
+    String::from_utf8_lossy(out).lines().find(|l| l.starts_with("target=")).unwrap().to_owned()
+}
+
+/// R-1 (§6.6.2): the harness binds each witness through `slip units --name`
+/// over the run's own plan and store, looks its units up in the run's sides,
+/// and prints the policy entries asked / honoured, the witnesses ok / failed
+/// and verify's kept keys held / via / held by none.
+#[test]
+fn target_run_checks_witnesses_and_prints_policy_and_kept() {
+    let fx = witness_fixture();
+    let (a, b) = (unit_id('a'), unit_id('b'));
+    stage_asked(&fx, &[("legacy::ok_fn", &[a.clone()]), ("legacy::dep_anchor", &[b.clone()])], &[a.clone()], &[b.clone()]);
+    let mut out = Vec::new();
+    assert!(targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out).unwrap());
+    let line = target_line(&out);
+    for part in [" policy=2/1 ", " witnesses=2/0 ", " kept=1/0/1 ", " status=ok "] {
+        assert!(line.contains(part), "{part}: {line}");
+    }
+    // One `slip units` per witness (the fixture's six observers are one batch), on the
+    // run's plan and store, every observer selected.
+    let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    let units: Vec<&str> = args.lines().filter(|l| l.starts_with("units ")).collect();
+    assert_eq!(units.len(), 2, "{args}");
+    for l in &units {
+        assert!(l.contains(" --fields --name legacy::") && l.contains("/migrate-store "), "{l}");
+        assert_eq!(l.matches(" --only ").count(), 6, "{l}");
+    }
+    let doc = json::parse(&fs::read(targets::result_path(&fx.repo, "mini-witness")).unwrap()).unwrap();
+    let Some(Value::Array(w)) = get_field(&doc, "witnesses") else { panic!("{doc:?}") };
+    assert_eq!(w.len(), 2);
+    assert!(w.iter().all(|w| get_field(w, "ok") == Some(&Value::Bool(true))), "{w:?}");
+    let kept = get_field(&doc, "kept").unwrap();
+    assert_eq!((get_u64(kept, "keys"), get_u64(kept, "held_0")), (Some(2), Some(1)));
+    assert!(matches!(get_field(&doc, "policy"), Some(Value::Array(p)) if p.len() == 2));
+    let history = fs::read_to_string(fx.repo.join("curves/mini-witness.jsonl")).unwrap();
+    for field in ["\"witnesses_ok\":2", "\"witnesses_failed\":0", "\"policy_honoured\":1", "\"kept_held_0\":1"] {
+        assert!(history.contains(field), "{field}: {history}");
+    }
+}
+
+/// R-1 (§6.6.2): a witness whose unit ended on the other side fails the run
+/// with status `vacuous`, never `wrong`, and names it.
+#[test]
+fn target_run_failed_witness_is_vacuous_not_wrong() {
+    let fx = witness_fixture();
+    let (a, b) = (unit_id('a'), unit_id('b'));
+    // `ok_fn`'s unit stayed.
+    stage_asked(&fx, &[("legacy::ok_fn", &[a.clone()]), ("legacy::dep_anchor", &[b.clone()])], &[], &[a.clone(), b.clone()]);
+    let mut out = Vec::new();
+    assert!(!targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out).unwrap());
+    let text = String::from_utf8_lossy(&out).into_owned();
+    assert!(text.contains("WITNESS FAILED: moved `legacy::ok_fn`: aaaaaaaaaaaaaaaa stayer"), "{text}");
+    let line = target_line(&out);
+    for part in [" witnesses=1/1 ", " wrong=0 ", " status=vacuous "] {
+        assert!(line.contains(part), "{part}: {line}");
+    }
+    let doc = json::parse(&fs::read(targets::result_path(&fx.repo, "mini-witness")).unwrap()).unwrap();
+    assert_eq!(get_field(&doc, "status").and_then(Value::as_str), Some("vacuous"));
+    assert_eq!(get_u64(get_field(&doc, "totals").unwrap(), "wrong"), Some(0));
+}
+
+/// R-1 (§6.6.2): a witness that binds no unit is an error naming it.
+#[test]
+fn target_run_witness_binding_nothing_is_an_error_naming_it() {
+    let fx = witness_fixture();
+    let a = unit_id('a');
+    stage_asked(&fx, &[("legacy::ok_fn", &[a.clone()])], &[a.clone()], &[]);
+    let mut out = Vec::new();
+    let err = targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out);
+    assert!(
+        matches!(&err, Err(Failure::Error(m)) if m.contains("stayed `legacy::dep_anchor`") && !m.contains("ok_fn")),
+        "{err:?}"
+    );
 }
