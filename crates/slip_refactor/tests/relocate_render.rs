@@ -17625,6 +17625,44 @@ int P::g() { return call(1, [](int v) { return v; }) + call(1, [](int v) { retur
     }
 }
 
+/// WP-398, a bringer with no text of its own: `A<char>`, an implicit
+/// instantiation, brings `legacy` as its template does, so it is read at the
+/// template's θ. `f(A<char>{})` in the header's `g`, seen by two observers, is
+/// kept by both (read at the instance itself, its θ followed the observer's
+/// segments, and the observers contested the site: lib/Support's `toHex` in
+/// `StringExtras.h`).
+#[test]
+fn wp398_instance_bringer_read_at_its_template() {
+    let h = "#pragma once
+namespace legacy {
+template <class T> struct A { T t; };
+inline int f(A<char>) { return 1; }
+inline int g() { return f(A<char>{}); }
+int mover();
+}
+";
+    let a = "#include \"h.h\"
+namespace legacy { int mover() { return g() + 1; } }
+";
+    let b = "#include \"h.h\"\nint main() { return legacy::mover() + legacy::g() - 3; }\n";
+    let files = [("h.h", h), ("a.cpp", a), ("b.cpp", b)];
+    let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[][..]), ("b.cpp", &[][..])];
+    let done = converge(
+        "wp398_instance",
+        &files,
+        &obs,
+        "stay legacy::A\nstay legacy::f(legacy::A<char>)\nstay legacy::g()",
+    );
+    let run = engine(&done);
+    assert!(run.accepted && run.edited && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    let text = engine_text(&done, "h.h");
+    assert!(text.contains("inline int g() { return f(A<char>{}); }"), "{text}");
+    assert_eq!(case_exits(&done, &["a.cpp", "b.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+}
+
 /// `MsgPackReader.cpp`'s `endian::read<T, Endianness>(Current)`, reduced: a
 /// dependent call through `using namespace legacy::support;` whose namespace
 /// `endian` splits (`other` stays).

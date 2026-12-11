@@ -42,6 +42,7 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind};
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::written_refs::{
     DependentLookupKind, QualLink, QualStep, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS,
     RefLookup, RefRole, RefUdirPath, Route, RouteKind, RouteState, WrittenRef, WrittenRefId,
@@ -2991,21 +2992,39 @@ fn adl_bringers(wr: &WrittenRefs, id: WrittenRefId, rt: &Route) -> Option<Vec<De
 /// a nested class, and for a local class or a lambda's closure type the class or
 /// function at namespace scope that encloses it. A class's associated namespace
 /// is the innermost namespace enclosing it ([basic.lookup.argdep]/2), and that
-/// namespace lands in the image where this declaration does. `d` when the chain
-/// passes its bound.
+/// namespace lands in the image where this declaration does. An instantiation
+/// of a template (implicit or explicit, never an explicit specialization) has no
+/// text of its own: its template, as for its unit (W4). `d` when the chain passes
+/// its bound.
 fn namespace_scope_carrier(ast: &Ast, d: DeclId) -> DeclId {
     let mut cur = d;
     for _ in 0..256 {
-        let Some(parent) = ast.decls.get(cur).ctx() else { return cur };
+        let Some(parent) = ast.decls.get(cur).ctx() else { return instance_template(ast, cur) };
         match ast.decls.get(parent).kind() {
             DeclKind::Namespace
             | DeclKind::TranslationUnit
             | DeclKind::LinkageSpec
-            | DeclKind::Export => return cur,
+            | DeclKind::Export => return instance_template(ast, cur),
             _ => cur = parent,
         }
     }
     d
+}
+
+/// The template `d` is an instantiation of (implicit or explicit), else `d`.
+fn instance_template(ast: &Ast, d: DeclId) -> DeclId {
+    match ast.spec_info(d) {
+        Some((_, si))
+            if si.kind != SpecKind::ExplicitSpecialization
+                && matches!(
+                    ast.decls.get(si.template).kind(),
+                    DeclKind::ClassTemplate | DeclKind::FunctionTemplate | DeclKind::VarTemplate
+                ) =>
+        {
+            si.template
+        }
+        _ => d,
+    }
 }
 
 fn is_adl(

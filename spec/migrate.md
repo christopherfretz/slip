@@ -3495,8 +3495,8 @@ need(p):  alive iff p == Out or p == cur;  else Dead
   c(b) is `b`'s namespace-scope carrier: `b` for a namespace member, else the
   class or function at namespace scope on its chain of semantic parents (a
   nested class's outermost class; a local class's or a lambda's closure type's
-  enclosing function or class), since a class's associated namespace is the
-  innermost namespace enclosing it.
+  enclosing function or class; an instantiation's template, W4), since a
+  class's associated namespace is the innermost namespace enclosing it.
   Every bringer must hold (a conjunction, stricter than the lookup hold's
   `adl_ns`, §4). With no bringer recorded the route is read as before: the
   found declaration alone, from `cur`. The route's other effects on the image
