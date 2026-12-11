@@ -9,14 +9,14 @@ use super::*;
 
 /// What one end-to-end run gives: the summary, the post-image of the first
 /// file, the verify report, and the exit codes of the pre- and post-image.
-struct Run {
-    summary: Value,
-    post: String,
-    report: Value,
-    codes: (i32, i32),
+pub(super) struct Run {
+    pub(super) summary: Value,
+    pub(super) post: String,
+    pub(super) report: Value,
+    pub(super) codes: (i32, i32),
 }
 
-fn run(tag: &str, source: &str, policy: &str) -> Run {
+pub(super) fn run(tag: &str, source: &str, policy: &str) -> Run {
     let root = test_root(tag);
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
