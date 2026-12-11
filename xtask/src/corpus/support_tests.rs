@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -40,6 +40,7 @@ use std::time::{Duration, Instant};
 use slip_model::json::{self, Value};
 
 use crate::corpus::build_env::{BuildEnv, Jobserver};
+use crate::corpus::closure::{self, Closure, read_closure, read_json, root_relative};
 use crate::corpus::migrate::{self, Record};
 use crate::corpus::{self, Corpus, Layout, find_tool, rows};
 use crate::slip_run;
@@ -299,173 +300,6 @@ pub fn compare(
         }
     }
     c
-}
-
-// ---------------------------------------------------------------------------
-// The link closure, from CMake's file API (codemodel-v2)
-
-/// One target of the codemodel.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TargetInfo {
-    pub name: String,
-    /// The ids of the targets it depends on (link and build order).
-    pub dependencies: Vec<String>,
-    /// The sources it compiles, as the codemodel spells them (relative to
-    /// the top source directory, or absolute).
-    pub compiled: Vec<String>,
-    /// Its artifacts, relative to the build directory.
-    pub artifacts: Vec<String>,
-}
-
-/// Reads one target object of the codemodel (`target-*.json`).
-pub fn parse_target(doc: &Value) -> Result<TargetInfo, String> {
-    let name = doc.get("name").and_then(Value::as_str).ok_or("codemodel target has no name")?;
-    let ids = |key: &str, field: &str| -> Vec<String> {
-        doc.get(key)
-            .and_then(Value::as_array)
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|d| d.get(field).and_then(Value::as_str).map(str::to_owned))
-            .collect()
-    };
-    let compiled = doc
-        .get("sources")
-        .and_then(Value::as_array)
-        .unwrap_or_default()
-        .iter()
-        .filter(|s| s.get("compileGroupIndex").is_some())
-        .filter_map(|s| s.get("path").and_then(Value::as_str).map(str::to_owned))
-        .collect();
-    Ok(TargetInfo {
-        name: name.to_owned(),
-        dependencies: ids("dependencies", "id"),
-        compiled,
-        artifacts: ids("artifacts", "path"),
-    })
-}
-
-/// The link closure of the target named `root`: every target it depends
-/// on, transitively, by id, with itself.
-pub fn closure<'a>(
-    targets: &'a BTreeMap<String, TargetInfo>,
-    root: &str,
-) -> Result<Vec<&'a TargetInfo>, String> {
-    let start = targets
-        .iter()
-        .find(|(_, t)| t.name == root)
-        .map(|(id, _)| id.clone())
-        .ok_or_else(|| format!("the build has no target `{root}`"))?;
-    let mut seen = BTreeSet::new();
-    let mut stack = vec![start];
-    while let Some(id) = stack.pop() {
-        if !seen.insert(id.clone()) {
-            continue;
-        }
-        let t = targets.get(&id).ok_or_else(|| format!("codemodel: unknown target id `{id}`"))?;
-        stack.extend(t.dependencies.iter().cloned());
-    }
-    Ok(seen.iter().map(|id| &targets[id]).collect())
-}
-
-/// `path` (as the codemodel spells it, relative to `source_dir` or
-/// absolute) relative to `root`, with `/` separators; `Err` if it lies
-/// outside `root` or is not plain.
-pub fn root_relative(path: &str, source_dir: &Path, root: &Path) -> Result<String, String> {
-    let full = source_dir.join(path);
-    let mut parts: Vec<&std::ffi::OsStr> = Vec::new();
-    for c in full.components() {
-        match c {
-            Component::RootDir => parts.clear(),
-            Component::Normal(p) => parts.push(p),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                parts.pop();
-            }
-            Component::Prefix(_) => return Err(format!("{path}: not a Unix path")),
-        }
-    }
-    let plain: PathBuf = std::iter::once(Component::RootDir.as_os_str()).chain(parts).collect();
-    let rel = plain
-        .strip_prefix(root)
-        .map_err(|_| format!("{} is outside {}", plain.display(), root.display()))?;
-    rel.to_str().map(str::to_owned).ok_or_else(|| format!("{}: not UTF-8", rel.display()))
-}
-
-/// What the file API says about one build tree.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Closure {
-    /// The targets of the closure, sorted.
-    pub targets: Vec<String>,
-    /// Every source they compile, relative to the source root.
-    pub units: BTreeSet<String>,
-    /// [`TARGET`]'s binary.
-    pub binary: PathBuf,
-}
-
-const FILE_API_QUERY: &str = ".cmake/api/v1/query/codemodel-v2";
-const FILE_API_REPLY: &str = ".cmake/api/v1/reply";
-
-fn read_json(path: &Path) -> Result<Value, String> {
-    let bytes = fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    json::parse(&bytes).map_err(|e| format!("{}: invalid JSON: {e}", path.display()))
-}
-
-/// Reads the closure of [`TARGET`] from the file API reply in `build`.
-fn read_closure(build: &Path, source_dir: &Path, root: &Path) -> Result<Closure, String> {
-    let reply = build.join(FILE_API_REPLY);
-    let mut index = None;
-    for entry in
-        fs::read_dir(&reply).map_err(|e| format!("cannot read {}: {e}", reply.display()))?
-    {
-        let name = entry.map_err(|e| format!("{}: {e}", reply.display()))?.file_name();
-        let name = name.to_string_lossy().into_owned();
-        if name.starts_with("index-")
-            && Path::new(&name).extension().is_some_and(|e| e.eq_ignore_ascii_case("json"))
-        {
-            index = index.max(Some(name));
-        }
-    }
-    let index = index.ok_or_else(|| format!("{} has no index file", reply.display()))?;
-    let index = read_json(&reply.join(index))?;
-    let codemodel = index
-        .get("reply")
-        .and_then(|r| r.get("codemodel-v2"))
-        .and_then(|c| c.get("jsonFile"))
-        .and_then(Value::as_str)
-        .ok_or("file API index has no codemodel-v2 reply")?;
-    let codemodel = read_json(&reply.join(codemodel))?;
-    let listed = codemodel
-        .get("configurations")
-        .and_then(Value::as_array)
-        .and_then(<[Value]>::first)
-        .and_then(|c| c.get("targets"))
-        .and_then(Value::as_array)
-        .ok_or("codemodel has no configuration with targets")?;
-    let mut targets = BTreeMap::new();
-    for t in listed {
-        let (Some(id), Some(file)) =
-            (t.get("id").and_then(Value::as_str), t.get("jsonFile").and_then(Value::as_str))
-        else {
-            return Err("codemodel target without id or jsonFile".to_owned());
-        };
-        targets.insert(id.to_owned(), parse_target(&read_json(&reply.join(file))?)?);
-    }
-    let members = closure(&targets, TARGET)?;
-    let mut units = BTreeSet::new();
-    for t in &members {
-        for s in &t.compiled {
-            units.insert(root_relative(s, source_dir, root)?);
-        }
-    }
-    let binary = members
-        .iter()
-        .find(|t| t.name == TARGET)
-        .and_then(|t| t.artifacts.first())
-        .map(|a| build.join(a))
-        .ok_or_else(|| format!("codemodel: `{TARGET}` has no artifact"))?;
-    let mut names: Vec<String> = members.iter().map(|t| t.name.clone()).collect();
-    names.sort();
-    Ok(Closure { targets: names, units, binary })
 }
 
 // ---------------------------------------------------------------------------
@@ -834,12 +668,7 @@ impl Run<'_> {
     /// reads [`TARGET`]'s closure.
     fn configure(&self, side: &Side) -> Result<Closure, String> {
         let layout = side.layout();
-        let query = layout.build.join(FILE_API_QUERY);
-        if let Some(parent) = query.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-        }
-        fs::write(&query, b"").map_err(|e| format!("cannot write {}: {e}", query.display()))?;
+        closure::write_query(&layout.build)?;
         let args = corpus::cmake_args(self.corpus, &layout, &self.tools.cc, &self.tools.cxx);
         let log = side.file("configure.log");
         let env = self.env(&side.file("tmp"))?;
@@ -849,7 +678,7 @@ impl Run<'_> {
             &log,
         )?;
         checked(status, "cmake", &log)?;
-        read_closure(&layout.build, &layout.source_dir(self.corpus), &layout.src)
+        read_closure(&layout.build, &layout.source_dir(self.corpus), &layout.src, TARGET)
     }
 
     /// `make -k --output-sync=target SupportTests`, measured.
@@ -1417,6 +1246,9 @@ pub fn run(
         // directory is kept only on request.
         keep: true,
         keep_failed: opts.keep,
+        policy: None,
+        database: migrate::Database::Corpus,
+        plan_only: false,
     };
     let mresult = migrate_result_path(repo, &c.name, &opts.from, &opts.to);
     let (baseline_done, migrated) = std::thread::scope(|s| {
@@ -2093,76 +1925,5 @@ make: *** [Makefile:156: SupportTests] Error 2
         );
         assert_eq!(u, Usage { max_rss_kb: Some(123_456), cpu_s: Some(1.75) });
         assert_eq!(parse_time_v(""), Usage::default());
-    }
-
-    #[test]
-    fn wp364_closure_follows_dependencies() {
-        let target = |name: &str, deps: &[&str], srcs: &[&str]| {
-            let doc = obj(vec![
-                ("name", Value::Str(name.to_owned())),
-                (
-                    "dependencies",
-                    Value::Array(
-                        deps.iter()
-                            .map(|d| obj(vec![("id", Value::Str((*d).to_owned()))]))
-                            .collect(),
-                    ),
-                ),
-                (
-                    "sources",
-                    Value::Array(
-                        srcs.iter()
-                            .map(|s| {
-                                let mut e = vec![("path", Value::Str((*s).to_owned()))];
-                                if Path::new(s).extension().is_none_or(|e| e != "h") {
-                                    e.push(("compileGroupIndex", u64_val(0)));
-                                }
-                                obj(e)
-                            })
-                            .collect(),
-                    ),
-                ),
-            ]);
-            parse_target(&doc).unwrap()
-        };
-        let targets: BTreeMap<String, TargetInfo> = [
-            (
-                "t#",
-                target(
-                    TARGET,
-                    &["s#", "g#"],
-                    &["unittests/Support/A.cpp", "unittests/Support/A.h"],
-                ),
-            ),
-            ("s#", target("LLVMSupport", &["d#", "tg#"], &["lib/Support/B.cpp"])),
-            ("d#", target("LLVMDemangle", &[], &["lib/Demangle/C.cpp"])),
-            ("tg#", target("tablegen", &["s#"], &[])),
-            ("g#", target("llvm_gtest", &[], &["/r/third-party/unittest/gtest-all.cc"])),
-            ("x#", target("Unrelated", &[], &["lib/IR/D.cpp"])),
-        ]
-        .into_iter()
-        .map(|(id, t)| (id.to_owned(), t))
-        .collect();
-        let mut names: Vec<&str> =
-            closure(&targets, TARGET).unwrap().iter().map(|t| t.name.as_str()).collect();
-        names.sort_unstable();
-        assert_eq!(names, ["LLVMDemangle", "LLVMSupport", TARGET, "llvm_gtest", "tablegen"]);
-        assert_eq!(targets["t#"].compiled, ["unittests/Support/A.cpp"]);
-        assert!(closure(&targets, "Missing").is_err());
-    }
-
-    #[test]
-    fn wp364_root_relative() {
-        let (src, root) = (Path::new("/r/llvm"), Path::new("/r"));
-        assert_eq!(
-            root_relative("lib/Support/A.cpp", src, root).unwrap(),
-            "llvm/lib/Support/A.cpp"
-        );
-        assert_eq!(
-            root_relative("/r/third-party/unittest/x.cc", src, root).unwrap(),
-            "third-party/unittest/x.cc"
-        );
-        assert_eq!(root_relative("../cmake/y.c", src, root).unwrap(), "cmake/y.c");
-        assert!(root_relative("/elsewhere/z.c", src, root).is_err());
     }
 }

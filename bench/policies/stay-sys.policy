@@ -1,0 +1,3 @@
+# Target support.stay-sys (bench/targets.toml): everything of `llvm` moves
+# except the `llvm::sys` namespace.
+stay llvm::sys::*
