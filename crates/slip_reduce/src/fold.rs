@@ -416,6 +416,12 @@ pub enum FoldError {
     /// (`NamespaceDef`, WP-298's `openings::plain_opening`); lifting the refusal on
     /// it is Slip debt (ex-ledger row 38).
     ToTail { tail: String },
+    /// WP-394 (`spec/migrate.md` §4.6): a multi-component `--from` renames its last
+    /// component in place, so `--to` keeps the parent of `--from`. A `--to` under
+    /// another parent, or no longer than that parent (`outer::legacy => other::acme`,
+    /// `outer::legacy => acme`), is a cross-parent move, which no block disposition
+    /// writes: refused at the rule, before any map job (`to_parent`).
+    ToParent { parent: String, to: String },
     /// WP-193 K2 (`spec/migrate.md` §4.3): a reading the fold must account for has no
     /// record. An owned input of `observer`'s shard has no blob with a `ReadingFact`
     /// (`file`), the shard lists no inputs (`file` empty), or a blob of `file` records
@@ -558,6 +564,10 @@ impl fmt::Display for FoldError {
             FoldError::ToTail { tail } => write!(
                 f,
                 "fold: to_tail: `--to` writes `{tail}` past the parent of `--from`; a tail of more than one component is refused until Kiln records each opening's header (kiln/opening-header)"
+            ),
+            FoldError::ToParent { parent, to } => write!(
+                f,
+                "fold: to_parent: `--to` `{to}` is not under `{parent}`, the parent of `--from`; a multi-component `--from` renames its last component in place, so `--to` is `{parent}::<name>`"
             ),
             FoldError::MissingReading { .. } => self.missing_reading(f),
             FoldError::UnlistedDeclaringFiles { files } => {
@@ -1099,8 +1109,17 @@ fn validate_options(options: &FoldOptions) -> Result<(), FoldError> {
     if let Err((i, e)) = options.policy.validate() {
         return Err(FoldError::InvalidOptions(format!("policy[{i}]: {e}")));
     }
-    // K1: the components `--to` writes past the parent of `--from` (`rule.validate`
-    // has checked that `--from` is not empty).
+    // WP-394: `--to` keeps the parent of `--from` and names one more component
+    // (`rule.validate` has checked that `--from` is not empty). A root `--from` has
+    // the empty parent, which every `--to` keeps.
+    let parent = &options.rule.from[..options.rule.from.len() - 1];
+    if options.rule.to.len() <= parent.len() || !options.rule.to.starts_with(parent) {
+        return Err(FoldError::ToParent {
+            parent: MigrateRule::format_path(parent),
+            to: MigrateRule::format_path(&options.rule.to),
+        });
+    }
+    // K1: the components `--to` writes past the parent of `--from`.
     let tail = options.rule.to.len().saturating_sub(options.rule.from.len() - 1);
     if tail > 1 {
         let tail = MigrateRule::format_path(&options.rule.to[options.rule.from.len() - 1..]);

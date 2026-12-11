@@ -19,7 +19,8 @@ pub const FACT_KIND_ADL_USES: u64 = 17;
 pub const FACT_KIND_NAMES: u64 = 18;
 /// Fact kind 19: entities declared under `--from` and writes inside `--to`'s chain (S5, R11, S2 classes).
 pub const FACT_KIND_ROOT_ENTITIES: u64 = 19;
-/// Fact kind 20: non-global scopes shadowing `--from[0]` or `--to[0]` enclosing an owned file (R10 (c5)).
+/// Fact kind 20: non-global scopes shadowing the first or last component of
+/// `--from` or `--to` enclosing an owned file (R10 (c5); WP-394).
 pub const FACT_KIND_SHADOWS: u64 = 20;
 /// Fact kind 21: owned `using namespace` directives nominating a namespace under `--from` (U1).
 pub const FACT_KIND_DIRECTIVES: u64 = 21;
@@ -869,7 +870,8 @@ impl RootEntitiesFact {
 // ---------------------------------------------------------------------------
 // Kind 20: ShadowsFact
 
-/// Kind of non-global scope declaring `--from[0]` or `--to[0]` (`09` §3.3, R10 (c5)).
+/// Kind of non-global scope declaring the first or last component of `--from` or
+/// `--to` (`09` §3.3, R10 (c5); WP-394).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum ShadowScopeKind {

@@ -602,9 +602,12 @@ pub fn plan_blocks<L: BasisPartLoader>(
         rule.to.as_slice()
     } else {
         let parent_len = rule.from.len() - 1;
+        // WP-394: the fold refuses such a rule first (`to_parent`), before any map
+        // job; this is the same check for a caller that plans without the fold.
         if rule.to.len() < rule.from.len() || rule.to[..parent_len] != rule.from[..parent_len] {
             return Err(
-                "plan_blocks: multi-component `--from` with a different parent prefix than `--to` is not supported"
+                "plan_blocks: `--to` is not under the parent of a multi-component `--from` \
+                 (refused at the rule, to_parent)"
                     .to_owned(),
             );
         }

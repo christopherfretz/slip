@@ -1,0 +1,6 @@
+spec: migrate §10
+spec: namespace-migration §11.1
+run: migrate survey --from outer::legacy --to outer::acme
+state: survey
+owned: src
+rebuilt: gen
