@@ -22,6 +22,7 @@ use std::time::Duration;
 use slip_model::json::{self, Value};
 use slip_model::migrate::Policy;
 
+use crate::corpus::asked::{Asked, Witness};
 use crate::corpus::build_env::{BuildEnv, Jobserver};
 use crate::corpus::closure;
 use crate::corpus::migrate::{self, Database, Env, Failure, Options, Record, TargetRecord};
@@ -1047,6 +1048,7 @@ pub fn run(repo: &Path, o: &RunOptions, env: &Env, out: &mut dyn Write) -> Resul
         history,
         selection,
         result_fields,
+        witnesses: witnesses(t),
     }));
     let migrated = migrate::run_recorded(repo, &t.corpus, &opts, env, &record, out)?;
     let result = fs::read(&migrated.result).ok().and_then(|b| json::parse(&b).ok());
@@ -1057,6 +1059,16 @@ pub fn run(repo: &Path, o: &RunOptions, env: &Env, out: &mut dyn Write) -> Resul
         say(out, &format!("kept {} (under {})", dir.display(), parent.display()));
     }
     Ok(migrated.passed)
+}
+
+/// The witnesses of `t`, `moved` then `stayed`, each in registry order.
+pub fn witnesses(t: &Target) -> Vec<Witness> {
+    let one = |asked, names: &[String]| {
+        names.iter().map(move |n| Witness { asked, name: n.clone() }).collect::<Vec<_>>()
+    };
+    let mut w = one(Asked::Moved, &t.moved);
+    w.extend(one(Asked::Stayed, &t.stayed));
+    w
 }
 
 /// The text line of a run (`spec/harness.md` §6.6.1), from its history
@@ -1103,6 +1115,18 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
         .and_then(<[Value]>::last)
         .and_then(|r| num(r, "wraps"));
     put("wraps", wraps.map(|n| n.to_string()));
+    // §6.6.2: policy entries asked / honoured, witnesses ok / failed, and verify's kept
+    // keys held / via / held by none.
+    let pair = |a: &str, b: &str| num(point, a).zip(num(point, b)).map(|(a, b)| format!("{a}/{b}"));
+    put("policy", pair("policy_entries", "policy_honoured"));
+    put("witnesses", pair("witnesses_ok", "witnesses_failed"));
+    put(
+        "kept",
+        num(point, "kept_held")
+            .zip(num(point, "kept_via"))
+            .zip(num(point, "kept_held_0"))
+            .map(|((h, v), z)| format!("{h}/{v}/{z}")),
+    );
     if let Some(phases) = result.and_then(|r| r.get("phases")) {
         for (label, key) in [
             ("survey", "survey"),

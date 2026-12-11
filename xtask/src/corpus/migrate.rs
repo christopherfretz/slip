@@ -35,6 +35,7 @@ use slip_model::json::{self, Value};
 use slip_model::overlay::Overlay;
 use slip_model::{Digest, Language, Observer, Phase, Plan, RunRecord};
 
+use crate::corpus::asked::{self, KeptCounts, PolicyCounts, Sides, Witness, WitnessResult};
 use crate::corpus::{self, Corpus, Layout, judge, rename, rows};
 use crate::slip_run;
 use crate::transform::run::{Bounded, Finished, run_measured, run_sampled};
@@ -640,6 +641,8 @@ pub struct TargetRecord {
     pub selection: Vec<(&'static str, Value)>,
     /// Further fields of the result file only (the closure).
     pub result_fields: Vec<(&'static str, Value)>,
+    /// The registry's `moved` and `stayed` witnesses (§6.6.2).
+    pub witnesses: Vec<Witness>,
 }
 
 /// What [`run_recorded`] leaves behind.
@@ -1039,6 +1042,51 @@ fn execute_run(
             .into());
     }
 
+    // What was asked against what was achieved (§6.6.2): the fold's policy report,
+    // and each witness bound by `slip units --name` and looked up in the run's sides.
+    let policy = asked::policy_counts(&summary_val)?;
+    let mut witnesses: Option<Vec<WitnessResult>> = None;
+    if let Some(t) = target
+        && !t.witnesses.is_empty()
+        && !fold_failed
+    {
+        let sides = Sides::from_summary(&summary_val)?.ok_or_else(|| {
+            "the migration summary has no `sides` to check the witnesses against".to_owned()
+        })?;
+        let mains: Vec<Vec<u8>> =
+            selected_observers(&plan, &opts.only).map(|o| o.main.path.clone()).collect();
+        let pool = Pool::from_env();
+        let max_jobs = opts.jobs.unwrap_or_else(|| pool.jobs()).max(1);
+        say(out, &format!("step witnesses: started ({} witness(es))", t.witnesses.len()));
+        let bound = asked::bind_witnesses(
+            slip,
+            &migrate_store_dir,
+            &summary.plan_id,
+            &mains,
+            &t.witnesses,
+            &pool.with_jobs(max_jobs),
+            max_jobs,
+            opts.verify_timeout,
+        )?;
+        let results = asked::check_witnesses(&bound, &sides)?;
+        for r in results.iter().filter(|r| !r.ok()) {
+            let sides: Vec<String> =
+                r.wrong_side.iter().map(|(u, side)| format!("{} {side}", &u[..16])).collect();
+            say(
+                out,
+                &format!(
+                    "WITNESS FAILED: {} `{}`: {}",
+                    r.witness.asked.name(),
+                    r.witness.name,
+                    sides.join(", ")
+                ),
+            );
+        }
+        let ok = results.iter().filter(|r| r.ok()).count();
+        say(out, &format!("step witnesses: done ({ok} ok, {} failed)", results.len() - ok));
+        witnesses = Some(results);
+    }
+
     // `--plan-only` (`spec/harness.md` §6.6.1): no judge runs.
     let judged_units: Vec<&SummaryUnit> = summary
         .units
@@ -1118,6 +1166,7 @@ fn execute_run(
     let verify_start = Instant::now();
     let mut verify_verdicts: BTreeMap<String, VerifyVerdict> = BTreeMap::new();
     let mut verify_rss = RssPeaks::default();
+    let mut kept: Option<KeptCounts> = None;
     if !judged_units.is_empty()
         && let Some(ov_hex) = &summary.overlay_id
     {
@@ -1248,6 +1297,7 @@ fn execute_run(
             if verify_status(&report) == v_out.status.code() {
                 verify_verdicts = verdicts.unwrap_or_default();
             }
+            kept = Some(asked::kept_counts(&report)?);
         }
         say(out, &format!("step verify: done ({} unit(s))", verify_verdicts.len()));
     }
@@ -1377,8 +1427,13 @@ fn execute_run(
     // A run stopped by `max_rounds` did not reach its fixed point: a measurement, not
     // a result (WP-295, conv-plan-2 §2).
     let broken_plan = sound_plan && totals.broken > 0;
+    let vacuous = witnesses.as_ref().is_some_and(|w| w.iter().any(|r| !r.ok()));
     let status = if fold_failed || totals.wrong > 0 || broken_plan {
         "error"
+    } else if vacuous {
+        // A witness did not end on its side: the run proved less than the target
+        // asks (§6.6.2). Never `wrong`, which is verify's and clang's alone.
+        "vacuous"
     } else if summary.stop_reason == "max_rounds" {
         "unfinished"
     } else {
@@ -1410,6 +1465,9 @@ fn execute_run(
         ("rounds", relative_json(&summary.rounds_raw, &prefixes)),
         ("totals", totals_json(&totals)),
         ("wrong_by_outcome", u64_val(wrong_by_outcome)),
+        ("policy", policy.as_ref().map_or(Value::Null, |(p, _)| p.clone())),
+        ("witnesses", witnesses.as_deref().map_or(Value::Null, asked::witnesses_json)),
+        ("kept", kept.as_ref().map_or(Value::Null, asked::kept_json)),
         (
             "excluded_entries",
             obj(excluded_entries.into_iter().map(|(cause, n)| (cause, u64_val(n))).collect()),
@@ -1517,6 +1575,11 @@ fn execute_run(
         ("peak_rss_sum", u64_val(rss.sum)),
     ];
     history.extend(summary.pins.fields());
+    history.extend(asked_fields(
+        policy.as_ref().map(|(_, c)| *c),
+        witnesses.as_deref(),
+        kept.as_ref(),
+    ));
 
     if fold_failed {
         say(out, "corpus migrate: FAILED (fold_error)");
@@ -1524,12 +1587,48 @@ fn execute_run(
         say(out, &format!("corpus migrate: FAILED (wrong={})", totals.wrong));
     } else if broken_plan {
         say(out, &format!("corpus migrate: FAILED (broken={})", totals.broken));
+    } else if vacuous {
+        say(out, "corpus migrate: FAILED (vacuous: a witness did not end on its side)");
     } else if status == "unfinished" {
         say(out, "corpus migrate: unfinished (max_rounds; not a result)");
     } else {
         say(out, "corpus migrate: ok");
     }
-    Ok((status != "error", history))
+    Ok((!matches!(status, "error" | "vacuous"), history))
+}
+
+/// The history fields of §6.6.2: the policy entries asked and honoured, the
+/// witnesses ok and failed, and verify's kept keys held, via and held by none.
+/// A count the run has no source for (no fold, no verify report) is left out.
+fn asked_fields(
+    policy: Option<PolicyCounts>,
+    witnesses: Option<&[WitnessResult]>,
+    kept: Option<&KeptCounts>,
+) -> RunFields {
+    let mut f = Vec::new();
+    if let Some(p) = policy {
+        f.extend([
+            ("policy_entries", u64_val(p.entries)),
+            ("policy_honoured", u64_val(p.honoured)),
+        ]);
+    }
+    // Only when the witnesses were checked: a run without witnesses, or whose fold
+    // failed, writes none (the line's `-`).
+    if let Some(w) = witnesses {
+        let ok = w.iter().filter(|r| r.ok()).count() as u64;
+        f.extend([
+            ("witnesses_ok", u64_val(ok)),
+            ("witnesses_failed", u64_val(w.len() as u64 - ok)),
+        ]);
+    }
+    if let Some(k) = kept {
+        f.extend([
+            ("kept_held", u64_val(k.held)),
+            ("kept_via", u64_val(k.via)),
+            ("kept_held_0", u64_val(k.held_0.len() as u64)),
+        ]);
+    }
+    f
 }
 
 /// Appends one compact JSON line to the convergence history file (`O_APPEND`,
