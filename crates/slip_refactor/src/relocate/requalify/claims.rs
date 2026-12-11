@@ -163,6 +163,11 @@ struct Pins {
     /// a `family_split`'s landings' holders (design macro-viability §3.1, H3,
     /// `spec/landed/migrate/WP-387.md` §3).
     holders: Vec<DeclId>,
+    /// Movers already keyed by U1 for paired directives on this name's routes
+    /// that pin only when `units` and `holders` give none, before step (3): a
+    /// name P0 would spell that cannot be spelled (WP-398) is kept as written
+    /// once the namespace its route finds through the directive is whole.
+    paired_fallback: Vec<(Digest, String)>,
 }
 
 impl Pins {
@@ -174,6 +179,7 @@ impl Pins {
         self.paired_movers.extend(other.paired_movers);
         self.non_units.extend(other.non_units);
         self.holders.extend(other.holders);
+        self.paired_fallback.extend(other.paired_fallback);
     }
 }
 
@@ -500,7 +506,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         if let Some(g) = guard
                             && propose::proposes_edit(row.proposal)
                         {
-                            let pins = holder_and_found(&classifier, ast, keys, row.id, false);
+                            let pins = with_bringers(
+                                row,
+                                holder_and_found(&classifier, ast, keys, row.id, false),
+                            );
                             landings_at.entry(site).or_default().push(Landing {
                                 anchor: row.id,
                                 at,
@@ -618,10 +627,19 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     }
                                     Stance::Refuse { reason, pins }
                                 }
-                                Err(reason) => Stance::Refuse {
-                                    reason,
-                                    pins: holder_and_found(&classifier, ast, keys, row.id, false),
-                                },
+                                // WP-398: a pair on its routes splits the
+                                // namespace the name finds through the
+                                // directive; staying the pair's movers keeps
+                                // the name as written.
+                                Err(reason) => {
+                                    let mut pins =
+                                        holder_and_found(&classifier, ast, keys, row.id, false);
+                                    if !has_refused_openings {
+                                        pins.paired_fallback =
+                                            paired_route_movers(row, after_image);
+                                    }
+                                    Stance::Refuse { reason, pins }
+                                }
                             }
                         }
                         Decision::Refuse(reason) => {
@@ -796,7 +814,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         unpair.extend(route_pairs(row, after_image));
                     }
                     let rooted = classifier.rooted(row.id, &mut ns_cache);
-                    let pins = holder_and_found(&classifier, ast, keys, row.id, rooted);
+                    let pins = with_bringers(
+                        row,
+                        holder_and_found(&classifier, ast, keys, row.id, rooted),
+                    );
                     // Design macro-viability §3.1, R1: why a name with a head
                     // is no head site, a named cause; a head made by a paste
                     // or an argument also pasted is `pasted`.
@@ -1592,6 +1613,16 @@ fn route_pins(ast: &Ast, keys: &Keys<'_>, row: &Row) -> Pins {
     Pins { units, names: row_names(ast, row.id), non_units, ..Pins::default() }
 }
 
+/// WP-398: `pins` and the units of the carriers of the entities that bring an
+/// argument-dependent route's namespace to `row`'s name ([`Row::bringers`]). A
+/// name P0 would edit because a moving bringer took its route away is refused
+/// (`crossing`, `pasted`) with a pin that cures it: staying the bringer keeps
+/// the route. [`route_pins`] has them already (they are on the routes read).
+fn with_bringers(row: &Row, mut pins: Pins) -> Pins {
+    pins.units.extend(row.bringers.iter().copied());
+    pins
+}
+
 /// WP-351: the directives on `row`'s routes that the after-image pairs (Kiln's
 /// recorded routes), which the claims walk again unpaired when `row` is a
 /// declarator Kiln does not certify through them, or (WP-379) a name in a
@@ -1730,6 +1761,12 @@ fn resolve_pins<L: BasisPartLoader>(
                 stayed: first.stayed || held.stayed,
             });
         }
+    }
+    if first.keys.is_empty() && !pins.paired_fallback.is_empty() {
+        let mut keys = pins.paired_fallback.clone();
+        keys.sort_by_key(|(key, _)| *key);
+        keys.dedup_by_key(|(key, _)| *key);
+        return Ok(Movers { keys, set_aside: first.set_aside, stayed: first.stayed });
     }
     if !first.keys.is_empty() || pins.names.is_empty() {
         return Ok(first);
@@ -2703,6 +2740,7 @@ mod tests {
             paired_movers: vec![key("a")],
             non_units: vec![DeclId::new(3)],
             holders: vec![DeclId::new(5)],
+            paired_fallback: vec![key("c")],
         };
         pins.union(Pins {
             units: vec![DeclId::new(2)],
@@ -2710,12 +2748,14 @@ mod tests {
             paired_movers: vec![key("b")],
             non_units: vec![DeclId::new(4)],
             holders: vec![DeclId::new(6)],
+            paired_fallback: vec![key("d")],
         });
         assert_eq!(pins.units, [DeclId::new(1), DeclId::new(2)]);
         assert_eq!(pins.names, [a, b]);
         assert_eq!(pins.paired_movers, [key("a"), key("b")]);
         assert_eq!(pins.non_units, [DeclId::new(3), DeclId::new(4)]);
         assert_eq!(pins.holders, [DeclId::new(5), DeclId::new(6)]);
+        assert_eq!(pins.paired_fallback, [key("c"), key("d")]);
     }
 
     fn pin_key(s: &str) -> (Digest, String) {
@@ -2732,6 +2772,7 @@ mod tests {
                 paired_movers: vec![pin_key(mover)],
                 non_units: vec![DeclId::new(non_unit)],
                 holders: vec![DeclId::new(non_unit + 2)],
+                paired_fallback: vec![pin_key(&format!("{mover}f"))],
             },
         }
     }
@@ -2758,6 +2799,7 @@ mod tests {
         assert_eq!(pins.paired_movers, [pin_key("a"), pin_key("b")]);
         assert_eq!(pins.non_units, [DeclId::new(3), DeclId::new(4)]);
         assert_eq!(pins.holders, [DeclId::new(5), DeclId::new(6)]);
+        assert_eq!(pins.paired_fallback, [pin_key("af"), pin_key("bf")]);
     }
 
     /// Two refusals of one site merge to the union of their pins, every field:

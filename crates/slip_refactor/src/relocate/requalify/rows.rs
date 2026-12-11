@@ -42,7 +42,6 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind};
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::written_refs::{
     DependentLookupKind, QualLink, QualStep, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS,
     RefLookup, RefRole, RefUdirPath, Route, RouteKind, RouteState, WrittenRef, WrittenRefId,
@@ -56,7 +55,7 @@ use slip_model::edits::tiers;
 use slip_model::migrate::{DirectiveAfter, MigrateRule};
 use slip_model::transform::FileClass;
 
-use super::super::{FileCache, NsCache};
+use super::super::{FileCache, NsCache, namespace_scope_unit_by};
 use super::world::{Side, World};
 
 /// A written name's file and byte range.
@@ -255,6 +254,11 @@ pub struct Row {
     /// (253r3 §7 item 9, 253r2 §2.6; for `spell`, of an `inline_view` refusal,
     /// WP-249 FR1). Empty otherwise.
     pub route_decls: Vec<DeclId>,
+    /// Of those, the namespace-scope carriers of the entities that bring an
+    /// argument-dependent route's namespace to the call (WP-398), sorted, each
+    /// once: a refusal of the name pins their units, as staying a moving
+    /// bringer keeps its route alive. Empty when `route_decls` is.
+    pub bringers: Vec<DeclId>,
 }
 
 /// Why a written name is `unseen` (design 253r2 §2.3, §2.6; counted per cause as
@@ -677,6 +681,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             carried: HashMap::new(),
             through: Vec::new(),
             route_decls: Vec::new(),
+            bringers: Vec::new(),
             presence: None,
             applied: Vec::new(),
             demote: BTreeSet::new(),
@@ -851,6 +856,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             hold_gap,
             through,
             route_decls,
+            bringers,
             head,
         } = named;
         // A name written wholly in one macro argument, or in one macro's
@@ -872,6 +878,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
             }
         };
         let proposal = outcome.proposal;
+        // The routes' records stay with a row that can refuse through them.
+        let routed = matches!(outcome.unseen, Some(Cause::ShadowDead | Cause::StepDisagree))
+            || matches!(proposal, Proposal::Spell { .. });
         let terminal = chain[chain.len() - 1];
         if proposal == Proposal::Prefix && class == RowClass::D {
             self.note_foreign_target(terminal, classes[last].1, cx);
@@ -896,6 +905,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     unseen: None,
                     through: Vec::new(),
                     route_decls: Vec::new(),
+                    bringers: Vec::new(),
                 };
                 match i.cmp(&last) {
                     std::cmp::Ordering::Less => other(Proposal::Prefix),
@@ -915,15 +925,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
                         demanded: demanded.clone(),
                         unseen: outcome.unseen,
                         through: through.clone(),
-                        route_decls: if matches!(
-                            outcome.unseen,
-                            Some(Cause::ShadowDead | Cause::StepDisagree)
-                        ) || matches!(proposal, Proposal::Spell { .. })
-                        {
-                            route_decls.clone()
-                        } else {
-                            Vec::new()
-                        },
+                        route_decls: if routed { route_decls.clone() } else { Vec::new() },
+                        bringers: if routed { bringers.clone() } else { Vec::new() },
                     },
                     std::cmp::Ordering::Greater => other(Proposal::Tail),
                 }
@@ -947,6 +950,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         // a using-declarator takes its own share out before this one resumes).
         let mark_through = cx.through.len();
         let mark_route = cx.route_decls.len();
+        let mark_bringers = cx.bringers.len();
         let mark_applied = cx.applied.len();
         let mut classes = Vec::with_capacity(chain.len());
         let mut steps = Vec::with_capacity(chain.len());
@@ -1036,12 +1040,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
         };
         let written = self.written(site, outcome.proposal, class, chain[last], cx.file_cache);
         self.demote_after_walk(anchor, terminal, walked, applied, written, cx);
-        let mut through: Vec<DeclId> = cx.through.drain(mark_through..).collect();
-        through.sort_unstable();
-        through.dedup();
-        let mut route_decls: Vec<DeclId> = cx.route_decls.drain(mark_route..).collect();
-        route_decls.sort_unstable();
-        route_decls.dedup();
+        let through = drain_sorted(&mut cx.through, mark_through);
+        let route_decls = drain_sorted(&mut cx.route_decls, mark_route);
+        let bringers = drain_sorted(&mut cx.bringers, mark_bringers);
         Ok(Named {
             classes,
             last,
@@ -1052,6 +1053,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             hold_gap,
             through,
             route_decls,
+            bringers,
             head,
         })
     }
@@ -1421,7 +1423,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// lookup is made in `ns` as each entity that brings `ns` to the call places
     /// it ([basic.lookup.argdep]/2), never from the call's holder. For each
     /// bringer the route enters the view of θ of the bringer's namespace-scope
-    /// carrier ([`namespace_scope_carrier`]; no θ: `unseen`, `placement`) and runs the found declaration's events `found` there; every
+    /// carrier (its unit, [`namespace_scope_unit_by`]; no θ: `unseen`, `placement`)
+    /// and runs the found declaration's events `found` there; every
     /// bringer must hold, as every route of an anchor must. This is the lookup
     /// hold's `adl_ns` route read for one written name (`spec/migrate.md` kind 7).
     fn adl_route(
@@ -1432,8 +1435,10 @@ impl<'u, 'c> Classifier<'u, 'c> {
     ) -> Vec<Event> {
         let mut route = Vec::with_capacity(bringers.len() * (found.len() + 1));
         for &b in bringers {
-            let b = namespace_scope_carrier(self.ast, b);
+            let b =
+                namespace_scope_unit_by(self.ast, &|d| slip_digest::query::entity(self.ast, d), b);
             cx.route_decls.push(b);
+            cx.bringers.push(b);
             match self.need_found(b, cx) {
                 Event::Need(side) => route.push(Event::Enter(View::brought(side))),
                 other => {
@@ -1903,10 +1908,11 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
         // `denotes` walks the target once and records the answer; that walk's
         // records are the directive's, not this name's share.
-        let (through, route) = (cx.through.len(), cx.route_decls.len());
+        let (through, route, brought) = (cx.through.len(), cx.route_decls.len(), cx.bringers.len());
         let _ = self.denotes(d, cx);
         cx.through.truncate(through);
         cx.route_decls.truncate(route);
+        cx.bringers.truncate(brought);
         Some(match *cx.respell.get(&d)? {
             Ok((side, view)) => Outcome {
                 proposal: Proposal::Spell { side, view },
@@ -1934,7 +1940,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
         // A walk of `U` that reaches its own shadow reads the mark: false.
         cx.carried.insert(u, false);
-        let (mark_through, mark_route) = (cx.through.len(), cx.route_decls.len());
+        let (mark_through, mark_route, mark_bringers) =
+            (cx.through.len(), cx.route_decls.len(), cx.bringers.len());
         let answer = carried_by(self.declarators.get(&u).map(Vec::as_slice), |terminal| {
             let chain = self.chain_of(terminal).ok()?;
             let named = self.name_outcome(&chain, cx).ok()?;
@@ -1943,6 +1950,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         // The declarator's own walk is its name's, never the asking name's.
         cx.through.truncate(mark_through);
         cx.route_decls.truncate(mark_route);
+        cx.bringers.truncate(mark_bringers);
         cx.carried.insert(u, answer);
         answer
     }
@@ -2307,6 +2315,8 @@ struct WalkCx<'w, 'u, 'n, 'f> {
     /// The declarations on the routes walked, in the order met; each name takes
     /// its own share ([`Named::route_decls`]).
     route_decls: Vec<DeclId>,
+    /// Of those, the bringers' carriers ([`Named::bringers`]).
+    bringers: Vec<DeclId>,
     /// U1 (WP-305): for each namespace under the root, not the root, whether some
     /// opening of it is placed `S` and some `M` in this unit (built on first use).
     presence: Option<NsPresence>,
@@ -2353,6 +2363,8 @@ struct Named {
     through: Vec<DeclId>,
     /// Every declaration on the routes the walk read.
     route_decls: Vec<DeclId>,
+    /// The carriers of the bringers of its argument-dependent routes (WP-398).
+    bringers: Vec<DeclId>,
     /// A head site (H1 (b)): its range, Kiln's body site of the head, and the
     /// head.
     head: Option<(Site, BodyKey, HeadAnchor)>,
@@ -2373,6 +2385,7 @@ impl Named {
             hold_gap: false,
             through: Vec::new(),
             route_decls: Vec::new(),
+            bringers: Vec::new(),
             head: None,
         }
     }
@@ -2966,16 +2979,14 @@ fn spec_adl_entries(wr: &WrittenRefs) -> HashSet<WrittenRefId> {
     wr.specs().filter(|(_, s)| s.how == RefLookup::Adl).map(|(_, s)| s.entry).collect()
 }
 
-/// Class A's sources (§11.3): the row was found by argument-dependent lookup;
-/// it is dependent and its definition's found set allows it (Kiln §18.12.2);
-/// or a specialisation's row of it was found so (`spec_adl`, from
-/// [`spec_adl_entries`]). By Kiln §18.12.4 ("`r.how == Adl` implies `S` has
-/// `ADL`") the last source adds nothing to the second for an entry with a
-/// definition set; it is kept as the record Kiln gives, and pinned on hand-built
-/// rows. Keyed substitution rows (`SubstRef`, §18.14) are recorded in a Slip
-/// parse since WP-267 turned the keys on; this test does not read them
-/// (`holds.rs` step 3 does). Kiln §18.14.8: keys on add no `specs()` row and
-/// remove none, so what this test reads is what it read with keys off.
+/// The records `v` took from `mark` on (a name's own share), sorted, each once.
+fn drain_sorted(v: &mut Vec<DeclId>, mark: usize) -> Vec<DeclId> {
+    let mut out: Vec<DeclId> = v.drain(mark..).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// The entities that bring an argument-dependent route's namespace to the call
 /// (Kiln's ADL set, `spec/ast.md` §18.7.4): `Some` for an `AdlNamespace` route
 /// whose namespace has bringers, else `None` (the route is read as before WP-398:
@@ -2986,47 +2997,16 @@ fn adl_bringers(wr: &WrittenRefs, id: WrittenRefId, rt: &Route) -> Option<Vec<De
     (!bringers.is_empty()).then(|| bringers.to_vec())
 }
 
-/// The declaration whose semantic parent is a namespace (or the translation
-/// unit, or a linkage specification or export at namespace scope) on `d`'s chain
-/// of semantic parents: `d` itself for a namespace member, the enclosing class for
-/// a nested class, and for a local class or a lambda's closure type the class or
-/// function at namespace scope that encloses it. A class's associated namespace
-/// is the innermost namespace enclosing it ([basic.lookup.argdep]/2), and that
-/// namespace lands in the image where this declaration does. An instantiation
-/// of a template (implicit or explicit, never an explicit specialization) has no
-/// text of its own: its template, as for its unit (W4). `d` when the chain passes
-/// its bound.
-fn namespace_scope_carrier(ast: &Ast, d: DeclId) -> DeclId {
-    let mut cur = d;
-    for _ in 0..256 {
-        let Some(parent) = ast.decls.get(cur).ctx() else { return instance_template(ast, cur) };
-        match ast.decls.get(parent).kind() {
-            DeclKind::Namespace
-            | DeclKind::TranslationUnit
-            | DeclKind::LinkageSpec
-            | DeclKind::Export => return instance_template(ast, cur),
-            _ => cur = parent,
-        }
-    }
-    d
-}
-
-/// The template `d` is an instantiation of (implicit or explicit), else `d`.
-fn instance_template(ast: &Ast, d: DeclId) -> DeclId {
-    match ast.spec_info(d) {
-        Some((_, si))
-            if si.kind != SpecKind::ExplicitSpecialization
-                && matches!(
-                    ast.decls.get(si.template).kind(),
-                    DeclKind::ClassTemplate | DeclKind::FunctionTemplate | DeclKind::VarTemplate
-                ) =>
-        {
-            si.template
-        }
-        _ => d,
-    }
-}
-
+/// Class A's sources (§11.3): the row was found by argument-dependent lookup;
+/// it is dependent and its definition's found set allows it (Kiln §18.12.2);
+/// or a specialisation's row of it was found so (`spec_adl`, from
+/// [`spec_adl_entries`]). By Kiln §18.12.4 ("`r.how == Adl` implies `S` has
+/// `ADL`") the last source adds nothing to the second for an entry with a
+/// definition set; it is kept as the record Kiln gives, and pinned on hand-built
+/// rows. Keyed substitution rows (`SubstRef`, §18.14) are recorded in a Slip
+/// parse since WP-267 turned the keys on; this test does not read them
+/// (`holds.rs` step 3 does). Kiln §18.14.8: keys on add no `specs()` row and
+/// remove none, so what this test reads is what it read with keys off.
 fn is_adl(
     wr: &WrittenRefs,
     id: WrittenRefId,
