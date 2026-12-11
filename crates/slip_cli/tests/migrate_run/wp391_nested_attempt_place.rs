@@ -45,7 +45,7 @@ stay legacy::HasF
 stay legacy::h(int)
 stay legacy::use()
 ";
-    let r = super::wp390_line_neutral::run("wp391-nested-attempt", pre, policy);
+    let r = wp390_line_neutral::run("wp391-nested-attempt", pre, policy);
     assert_eq!(r.codes, (0, 0), "{}", r.post);
     assert_eq!(get_str(&r.report, "verdict"), Some("not_verified"), "{:?}", r.report);
     let Some(Value::Array(groups)) =

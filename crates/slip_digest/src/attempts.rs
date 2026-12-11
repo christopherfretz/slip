@@ -142,9 +142,8 @@ fn place(ast: &Ast, p: SelectionPlace) -> Place {
             }
             t.spec.or(t.holder).ok_or(NO_HOLDER)
         }
-        SelectionPlace::SpecEntry { .. } => Err(NO_CONSTRUCT),
-        // An outer substitution is no construct: `proof` reads its key.
-        SelectionPlace::Subst(_) => Err(NO_CONSTRUCT),
+        // An outer substitution is no construct either: `proof` reads its key.
+        SelectionPlace::SpecEntry { .. } | SelectionPlace::Subst(_) => Err(NO_CONSTRUCT),
     }
 }
 
@@ -248,7 +247,8 @@ fn proof<'u>(
             SelectionPlace::Subst(_) => return Err(NO_OUTER),
             _ if !selection => return Err(NOT_SELECTION),
             _ => {
-                holders.extend_from_slice(place(ast, p).and_then(|h| units_of(h).ok_or(NO_HOLDER))?)
+                holders
+                    .extend_from_slice(place(ast, p).and_then(|h| units_of(h).ok_or(NO_HOLDER))?);
             }
         }
     }

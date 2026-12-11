@@ -399,7 +399,7 @@ BODY
     }
 }
 
-/// WP-391's probe (the SupportTests `HashBuilderTest.cpp` shape) without
+/// WP-391's probe (the `SupportTests` `HashBuilderTest.cpp` shape) without
 /// the standard headers.
 const NESTED: &str = "
 template <bool B, class T = void> struct enable_if {};
@@ -421,9 +421,13 @@ inline int h(int) { return 2; }
 inline int use() { return h(3); }
 }";
 
+/// A feed by unit name: its holders' names (or why they prove nothing)
+/// and its outer keys' names.
+type Named = BTreeMap<String, (Result<Vec<String>, &'static str>, Vec<String>)>;
+
 /// The feeds of `o` by unit name: the holders' names (or why they prove
 /// nothing) and the outer keys' names.
-fn feeds_by_name(o: &Output) -> BTreeMap<String, (Result<Vec<String>, &'static str>, Vec<String>)> {
+fn feeds_by_name(o: &Output) -> Named {
     let name = |k: &Digest| {
         let names: Vec<&String> = o.names.iter().filter(|(x, _)| x == k).map(|(_, n)| n).collect();
         let [n] = names.as_slice() else { panic!("no one unit named for {k:?}: {names:?}") };
@@ -454,7 +458,7 @@ fn nested_attempts_are_linked_to_the_key_they_were_made_in() {
     let matched = "bindings in the match of legacy::detector<void, template-parameter-0-0, \
                    type-parameter-0-1...> for <void, legacy::HasF, int>";
     let none = || Ok(Vec::new());
-    let expected: BTreeMap<String, (Result<Vec<String>, &'static str>, Vec<String>)> = [
+    let expected: Named = [
         (deduction, (Ok(vec!["legacy::use()".to_owned()]), vec![])),
         (alias, (none(), vec![deduction.to_owned()])),
         (matched, (none(), vec![alias.to_owned()])),
