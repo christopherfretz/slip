@@ -5465,21 +5465,24 @@ fn rq_shadow_split_declarator_template_set() {
 /// Ledger row 107's class-scope side (`.build/impl-253/fr3/cxx/v2_*`): `using
 /// B::f;` in a moving class `D`, `B` the read-only `legacy::B`. The class-scope
 /// declarator and `d.f(1)` are class L (§4: not walked; the declarator is held
-/// by `D`), so the role test does not reach them; `B` (base and qualifier) is
-/// spelled toward its side (clang 19: pre 1, `keep` ill-formed, spelled 1).
+/// by `D`), so the role test does not reach them. The base `B` is spelled
+/// toward its side (clang 19: pre 1, `keep` ill-formed, spelled 1). Since Kiln
+/// WP-5069 the qualifier `B` of `using B::f;` is recorded as the base's
+/// injected-class-name (`how=injected`, `found` the base), a class-scope find
+/// that keeps (clang 19: `using B::f;` in the moved `D` gives 1, as the spelled
+/// `using ::legacy::B::f;` does).
 #[test]
 fn rq_shadow_class_scope_using_declarator_is_local() {
     let dep = "#pragma once\nnamespace legacy { struct B { int f(int) { return 1; } }; }\n";
     let a = "#include \"dep/d.h\"\nnamespace legacy { struct D : B { using B::f; int f(long) { return 2; } }; inline int g() { D d; return d.f(1); } }\nint main() { return legacy::g(); }\n";
     let s = one("rq-v2", &[("dep/d.h", dep), ("a.cpp", a)], Some("dep"), "");
     let d = dump(&s);
-    assert!(
-        s.rows
-            .iter()
-            .filter(|r| r.line == 2 && r.text == "B")
-            .all(|r| r.proposal_text == "spell_s legacy"),
-        "{d}"
-    );
+    let b: Vec<_> = s.rows.iter().filter(|r| r.line == 2 && r.text == "B").collect();
+    assert_eq!(b.len(), 2, "{d}");
+    for r in b {
+        let want = if r.role == "nns" { "keep" } else { "spell_s legacy" };
+        assert_eq!(r.proposal_text, want, "{d}");
+    }
     assert_eq!(s.row(2, "B::f").class, RowClass::L, "{d}");
     assert_eq!(s.row(2, "f").class, RowClass::L, "{d}");
 }

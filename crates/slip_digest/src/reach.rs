@@ -5152,6 +5152,9 @@ template <class T> int g(T t) { return f(t); }\nnamespace b {\n#include \"h.inc\
     // FR3 MF2: without an instantiated constraint, only the redeclaration
     // spelling (Rule 13) records the overload in the converted argument.
     // A committed Satisfaction root can supply that evidence independently.
+    // Since Kiln WP-5026 the moved case's key is charged (`X<f>::v` reads an
+    // initializer that depends on `p`); the trailing case's (`v = true`) is
+    // not.
     #[test]
     fn fr3_mf2_converted_arg_lookup_refused_without_rule_13() {
         use slip_kiln::kiln::ast::written_refs::{RootTag, SubstKind, SubstOutcome};
@@ -5167,13 +5170,14 @@ template <class T> requires (X<f>::v) int h(T) { return 0; }\n";
 template <void (*)(int)> struct X { static constexpr bool v = true; };\n\
 template <class T> void g(T) requires (sizeof(T) > 0 && X<f>::v);\nint u = (g(1), 0);\n\
 template <class T> void g(T) requires (sizeof(T) > 0 && X<f>::v) {}\n";
-        for (src, invocation, unit, roots, outcome_b) in [
+        for (src, invocation, unit, roots, outcome_b, charged) in [
             (
                 moved_req,
                 "int u = sizeof(h(1));\n",
                 "template <class> requires (X<f>::v) int h(type-parameter-0-0)",
                 1,
                 SubstOutcome::Unsatisfied,
+                Some(1),
             ),
             (
                 trailing_req,
@@ -5181,6 +5185,7 @@ template <class T> void g(T) requires (sizeof(T) > 0 && X<f>::v) {}\n";
                 "template <class> void g(type-parameter-0-0) requires (sizeof(T) > 0 && X<f>::v)",
                 2,
                 SubstOutcome::Substituted,
+                Some(0),
             ),
         ] {
             let rules = RuleTable::empty();
@@ -5197,7 +5202,7 @@ template <class T> void g(T) requires (sizeof(T) > 0 && X<f>::v) {}\n";
                         .collect();
                     let [(id, key)] = keys.as_slice() else { panic!("{keys:?}") };
                     assert_eq!(key.outcome, outcome);
-                    assert_eq!(key.unaccounted(), Some(0));
+                    assert_eq!(key.unaccounted(), charged, "{unit} {outcome:?}");
                     assert!(refs.subst_rows(*id).is_empty());
                     assert_eq!(refs.subst_root(*id).len(), roots);
                     assert!(refs.subst_root(*id).iter().all(|root| root.tag == RootTag::Expr));
@@ -5205,7 +5210,10 @@ template <class T> void g(T) requires (sizeof(T) > 0 && X<f>::v) {}\n";
                     crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
                     let trace = audit(input, &net);
                     crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
-                    assert_eq!(trace.output.causes, []);
+                    let causes: Vec<String> =
+                        trace.output.causes.iter().map(|(_, c)| c.to_string()).collect();
+                    assert_eq!(causes.is_empty(), charged == Some(0), "{causes:?}");
+                    assert!(causes.iter().all(|c| c == "unaccounted substitution/unaccounted"));
                     let lookups: Vec<_> = trace
                         .unreached
                         .iter()
@@ -5239,8 +5247,12 @@ template <class T> void g(T) requires (sizeof(T) > 0 && X<f>::v) {}\n";
                 .collect();
             assert_eq!(found[0..2], [(FindingKind::Changed, "u"), (FindingKind::Removed, unit)]);
             if outcome_b == SubstOutcome::Unsatisfied {
+                // The charged satisfaction key is derived indeterminate on each side.
                 let operands = format!("{unit}::<operands>");
-                assert_eq!(found[2..], [(FindingKind::DerivedChanged, operands.as_str())]);
+                let sat = format!("bindings in the satisfaction of {unit}<int>");
+                let (dc, di) = (FindingKind::DerivedChanged, FindingKind::DerivedIndeterminate);
+                let (o, s) = (operands.as_str(), sat.as_str());
+                assert_eq!(found[2..], [(dc, o), (di, s), (di, s)]);
             } else {
                 assert_eq!(
                     found[2..],
