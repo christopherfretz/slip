@@ -1,0 +1,1701 @@
+//! The breadth target registry, `bench/targets.toml`, and
+//! `cargo xtask corpus target list|run|plot` (`spec/harness.md` §6.6.1).
+//!
+//! A target is one table of the registry: a corpus, a migration (`from`,
+//! `to`, an optional policy), an ownership, and a selection, either the
+//! union of the link closures of its test binaries (`tests`) or substrings
+//! of the translation units' paths (`only`). A table may name a `base` and
+//! inherits every key of it but `base`, `tier` and `state`. `target run`
+//! runs the migration of `corpus migrate` (§6.6) on the target's selection
+//! and records the run in the target's own result file and history file.
+//! The file is read with the line reader of [`crate::lint::manifest`] in the
+//! subset of TOML `bench/corpora.toml` uses, with array tables added.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{ExitCode, Stdio};
+use std::time::Duration;
+
+use slip_model::json::{self, Value};
+use slip_model::migrate::Policy;
+
+use crate::corpus::build_env::{BuildEnv, Jobserver};
+use crate::corpus::closure;
+use crate::corpus::migrate::{self, Database, Env, Failure, Options, Record, TargetRecord};
+use crate::corpus::migrate_plot::{self, HistoryPoint};
+use crate::corpus::{self, Corpus, Layout, find_tool, rows};
+use crate::lint::manifest::{self, Entry};
+use crate::slip_run;
+
+/// The registry, relative to the repository root.
+pub const REGISTRY: &str = "bench/targets.toml";
+/// The default history directory, relative to the repository root.
+pub const HISTORY_DIR: &str = "bench/history/targets";
+
+pub const USAGE: &str = "\
+usage: cargo xtask corpus target list
+       cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--keep] [-j <n>]
+               [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
+       cargo xtask corpus target plot [--history-dir <dir>]";
+
+/// When a target runs (`spec/harness.md` §6.6.1).
+pub const TIERS: [&str; 5] = ["landing", "daily", "nightly", "weekly", "manual"];
+/// Where a target stands against the bar.
+pub const STATES: [&str; 4] = ["planned", "bring-up", "met", "parked"];
+
+/// The plain keys of a target table.
+const KEYS: &[&str] = &[
+    "base",
+    "corpus",
+    "from",
+    "to",
+    "tests",
+    "only",
+    "owned",
+    "readonly",
+    "rebuilt",
+    "tier",
+    "state",
+    "max_rounds",
+    "jobs",
+    "policy",
+    "moved",
+    "stayed",
+    "budget_minutes",
+    "budget_rss_gb",
+];
+
+/// The keys a target never inherits from its `base`: what a target is
+/// scheduled as and where it stands are its own.
+const OWN_KEYS: &[&str] = &["base", "tier", "state"];
+
+/// The array tables of a target (`[[<target>.<kind>]]`) and the key that
+/// names each entry's subject.
+const LISTS: [(&str, &str); 4] =
+    [("excluded", "unit"), ("frozen", "unit"), ("patch", "path"), ("expected_diff", "test")];
+
+/// One entry of a target's array table: a subject (a unit, a patch file, a
+/// test id), why it is there and the condition that removes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub subject: String,
+    pub why: String,
+    pub until: String,
+    /// `expected_diff` only: the Kiln request or Slip package that owns it.
+    pub owner: Option<String>,
+    pub line: usize,
+}
+
+/// One target, with its base's keys resolved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub name: String,
+    pub base: Option<String>,
+    pub corpus: String,
+    pub from: String,
+    pub to: String,
+    /// Test binaries: the selection is the union of their link closures.
+    pub tests: Vec<String>,
+    /// Substrings of a unit's path: the selection without tests.
+    pub only: Vec<String>,
+    pub owned: Vec<String>,
+    pub readonly: Vec<String>,
+    pub rebuilt: Vec<String>,
+    pub tier: String,
+    pub state: String,
+    pub max_rounds: u64,
+    pub jobs: Option<u64>,
+    /// A policy file, relative to the repository root.
+    pub policy: Option<String>,
+    /// Witnesses: entities that must end as movers, and as stayers.
+    pub moved: Vec<String>,
+    pub stayed: Vec<String>,
+    pub budget_minutes: Option<u64>,
+    pub budget_rss_gb: Option<u64>,
+    pub excluded: Vec<Item>,
+    pub frozen: Vec<Item>,
+    pub patch: Vec<Item>,
+    pub expected_diff: Vec<Item>,
+    /// The line of the target's table header.
+    pub line: usize,
+}
+
+/// A problem in the registry, at a line of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    pub line: usize,
+    pub message: String,
+}
+
+impl Problem {
+    fn new(line: usize, message: impl Into<String>) -> Self {
+        Self { line, message: message.into() }
+    }
+}
+
+/// One target table as written: its plain entries and its array tables.
+#[derive(Debug, Default)]
+struct Raw {
+    line: usize,
+    keys: BTreeMap<String, Entry>,
+    lists: BTreeMap<&'static str, Vec<BTreeMap<String, Entry>>>,
+    /// The line of each array table's first header.
+    list_lines: BTreeMap<&'static str, usize>,
+}
+
+/// Whether `name` is a target name: dot-separated parts of lower-case
+/// letters, digits, `-` and `_`, each starting with a letter or digit.
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.split('.').all(|part| {
+            part.bytes().next().is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+        })
+}
+
+/// Parses the registry `text`. Every problem is returned, each at its line.
+pub fn parse(text: &str) -> Result<Vec<Target>, Vec<Problem>> {
+    let (raw, mut problems) = read_tables(text);
+    let mut targets = Vec::with_capacity(raw.len());
+    for name in raw.keys() {
+        match resolve(name, &raw, &mut Vec::new()) {
+            Ok(merged) => match build(name, &merged) {
+                Ok(t) => targets.push(t),
+                Err(mut p) => problems.append(&mut p),
+            },
+            Err(p) => problems.push(p),
+        }
+    }
+    problems.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.message.cmp(&b.message)));
+    problems.dedup();
+    if problems.is_empty() { Ok(targets) } else { Err(problems) }
+}
+
+/// Where an entry goes: the table under the header above it.
+enum Slot {
+    Plain(String),
+    List(String, &'static str),
+    Nowhere,
+}
+
+/// Splits `text` into its target tables, by header.
+fn read_tables(text: &str) -> (BTreeMap<String, Raw>, Vec<Problem>) {
+    let (headers, entries) = manifest::parse(text);
+    let mut problems = Vec::new();
+    let mut raw: BTreeMap<String, Raw> = BTreeMap::new();
+    let mut slots: Vec<(usize, Slot)> = Vec::with_capacity(headers.len());
+    for h in &headers {
+        if h.array {
+            let kind = h.table.rsplit_once('.').and_then(|(t, k)| {
+                LISTS.iter().find(|(name, _)| *name == k).map(|(name, _)| (t, *name))
+            });
+            let Some((target, kind)) = kind else {
+                problems.push(Problem::new(
+                    h.line,
+                    format!(
+                        "`[[{}]]` is not `[[<target>.<list>]]` with a list of {}",
+                        h.table,
+                        LISTS.map(|(k, _)| k).join(", ")
+                    ),
+                ));
+                slots.push((h.line, Slot::Nowhere));
+                continue;
+            };
+            slots.push((h.line, Slot::List(target.to_owned(), kind)));
+        } else {
+            if !valid_name(&h.table) {
+                problems
+                    .push(Problem::new(h.line, format!("`[{}]` is not a target name", h.table)));
+                slots.push((h.line, Slot::Nowhere));
+                continue;
+            }
+            if raw.contains_key(&h.table) {
+                problems.push(Problem::new(h.line, format!("target `{}` appears twice", h.table)));
+                slots.push((h.line, Slot::Nowhere));
+                continue;
+            }
+            raw.insert(h.table.clone(), Raw { line: h.line, ..Raw::default() });
+            slots.push((h.line, Slot::Plain(h.table.clone())));
+        }
+    }
+    // Open each array table entry, in order, now that every target is known.
+    let mut open: Vec<Option<(String, &'static str, usize)>> = Vec::with_capacity(slots.len());
+    for (line, slot) in &slots {
+        match slot {
+            Slot::List(target, kind) => {
+                let Some(r) = raw.get_mut(target) else {
+                    problems.push(Problem::new(
+                        *line,
+                        format!("`[[{target}.{kind}]]` names no target `[{target}]`"),
+                    ));
+                    open.push(None);
+                    continue;
+                };
+                r.list_lines.entry(kind).or_insert(*line);
+                let list = r.lists.entry(kind).or_default();
+                list.push(BTreeMap::new());
+                open.push(Some((target.clone(), kind, list.len() - 1)));
+            }
+            Slot::Plain(_) | Slot::Nowhere => open.push(None),
+        }
+    }
+    for e in entries {
+        let at = slots.partition_point(|(line, _)| *line < e.line);
+        let Some(idx) = at.checked_sub(1) else {
+            problems.push(Problem::new(e.line, format!("`{}` is outside any target", e.key)));
+            continue;
+        };
+        let (line, key) = (e.line, e.key.clone());
+        let duplicate = match (&slots[idx].1, &open[idx]) {
+            (Slot::Plain(target), _) => {
+                raw.get_mut(target).is_some_and(|r| r.keys.insert(key.clone(), e).is_some())
+            }
+            (Slot::List(..), Some((target, kind, i))) => raw
+                .get_mut(target)
+                .and_then(|r| r.lists.get_mut(kind))
+                .and_then(|l| l.get_mut(*i))
+                .is_some_and(|m| m.insert(key.clone(), e).is_some()),
+            _ => false,
+        };
+        if duplicate {
+            problems.push(Problem::new(line, format!("key `{key}` appears twice")));
+        }
+    }
+    (raw, problems)
+}
+
+/// A target's table with its base chain's keys under its own (a list of
+/// the child replaces the base's list).
+#[derive(Debug, Default)]
+struct Merged {
+    keys: BTreeMap<String, Entry>,
+    lists: BTreeMap<&'static str, Vec<BTreeMap<String, Entry>>>,
+    line: usize,
+}
+
+fn resolve(
+    name: &str,
+    raw: &BTreeMap<String, Raw>,
+    chain: &mut Vec<String>,
+) -> Result<Merged, Problem> {
+    let r = &raw[name];
+    if chain.iter().any(|c| c == name) {
+        return Err(Problem::new(
+            r.line,
+            format!("`base` makes a cycle: {} -> {name}", chain.join(" -> ")),
+        ));
+    }
+    chain.push(name.to_owned());
+    let mut merged = match r.keys.get("base") {
+        Some(e) => {
+            let base = string(e).map_err(|m| Problem::new(e.line, m))?;
+            if !raw.contains_key(&base) {
+                return Err(Problem::new(e.line, format!("`base` names no target `{base}`")));
+            }
+            let mut m = resolve(&base, raw, chain)?;
+            m.keys.retain(|k, _| !OWN_KEYS.contains(&k.as_str()));
+            m
+        }
+        None => Merged::default(),
+    };
+    chain.pop();
+    merged.line = r.line;
+    merged.keys.extend(r.keys.iter().map(|(k, e)| (k.clone(), e.clone())));
+    merged.lists.extend(r.lists.iter().map(|(k, l)| (*k, l.clone())));
+    Ok(merged)
+}
+
+#[allow(clippy::too_many_lines, reason = "one check per key of the registry")]
+fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
+    let mut problems = Vec::new();
+    for (key, e) in &m.keys {
+        if !KEYS.contains(&key.as_str()) {
+            problems.push(Problem::new(e.line, format!("`{name}`: unknown key `{key}`")));
+        }
+    }
+    let mut req = |key: &str| -> String {
+        let Some(e) = m.keys.get(key) else {
+            problems.push(Problem::new(m.line, format!("`{name}` has no `{key}`")));
+            return String::new();
+        };
+        string(e).unwrap_or_else(|msg| {
+            problems.push(Problem::new(e.line, msg));
+            String::new()
+        })
+    };
+    let (corpus, from, to, tier, state) =
+        (req("corpus"), req("from"), req("to"), req("tier"), req("state"));
+    let mut opt_string = |key: &str| -> Option<String> {
+        let e = m.keys.get(key)?;
+        string(e).map_err(|msg| problems.push(Problem::new(e.line, msg))).ok()
+    };
+    let (base, policy) = (opt_string("base"), opt_string("policy"));
+    let mut list = |key: &str| -> Vec<String> {
+        m.keys.get(key).map_or_else(Vec::new, |e| {
+            array(e).unwrap_or_else(|msg| {
+                problems.push(Problem::new(e.line, msg));
+                Vec::new()
+            })
+        })
+    };
+    let (tests, only, owned, readonly, rebuilt, moved, stayed) = (
+        list("tests"),
+        list("only"),
+        list("owned"),
+        list("readonly"),
+        list("rebuilt"),
+        list("moved"),
+        list("stayed"),
+    );
+    let mut count = |key: &str| -> Option<u64> {
+        let e = m.keys.get(key)?;
+        integer(e).map_err(|msg| problems.push(Problem::new(e.line, msg))).ok()
+    };
+    let (max_rounds, jobs, budget_minutes, budget_rss_gb) =
+        (count("max_rounds"), count("jobs"), count("budget_minutes"), count("budget_rss_gb"));
+    let line_of = |key: &str| m.keys.get(key).map_or(m.line, |e| e.line);
+    if !tier.is_empty() && !TIERS.contains(&tier.as_str()) {
+        problems.push(Problem::new(
+            line_of("tier"),
+            format!("`{name}`: tier `{tier}` is not one of {}", TIERS.join(", ")),
+        ));
+    }
+    if !state.is_empty() && !STATES.contains(&state.as_str()) {
+        problems.push(Problem::new(
+            line_of("state"),
+            format!("`{name}`: state `{state}` is not one of {}", STATES.join(", ")),
+        ));
+    }
+    if !tests.is_empty() && !only.is_empty() {
+        problems.push(Problem::new(
+            line_of("only"),
+            format!("`{name}` has both `tests` and `only`: a selection is one or the other"),
+        ));
+    }
+    for (key, n) in [("max_rounds", max_rounds), ("jobs", jobs)] {
+        if n == Some(0) {
+            problems
+                .push(Problem::new(line_of(key), format!("`{name}`: `{key}` must be positive")));
+        }
+    }
+    let mut items = |kind, subject| items(name, m, kind, subject, &mut problems);
+    let (excluded, frozen, patch, expected_diff) = (
+        items("excluded", "unit"),
+        items("frozen", "unit"),
+        items("patch", "path"),
+        items("expected_diff", "test"),
+    );
+    if !excluded.is_empty() && tests.is_empty() {
+        problems.push(Problem::new(
+            excluded[0].line,
+            format!("`{name}.excluded` keeps units out of a closure, and `{name}` has no `tests`"),
+        ));
+    }
+    if state == "met" {
+        for d in expected_diff.iter().filter(|d| d.owner.as_deref().is_none_or(str::is_empty)) {
+            problems.push(Problem::new(
+                d.line,
+                format!(
+                    "`{name}` is met and its expected difference `{}` has no `owner`",
+                    d.subject
+                ),
+            ));
+        }
+    }
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    Ok(Target {
+        name: name.to_owned(),
+        base,
+        corpus,
+        from,
+        to,
+        tests,
+        only,
+        owned,
+        readonly,
+        rebuilt,
+        tier,
+        state,
+        max_rounds: max_rounds.unwrap_or(migrate::DEFAULT_MAX_ROUNDS),
+        jobs,
+        policy,
+        moved,
+        stayed,
+        budget_minutes,
+        budget_rss_gb,
+        excluded,
+        frozen,
+        patch,
+        expected_diff,
+        line: m.line,
+    })
+}
+
+/// The entries of `m`'s array table `kind`, each named by its `subject` key.
+fn items(
+    name: &str,
+    m: &Merged,
+    kind: &'static str,
+    subject: &str,
+    problems: &mut Vec<Problem>,
+) -> Vec<Item> {
+    let mut out = Vec::new();
+    for entry in m.lists.get(kind).map_or(&[][..], Vec::as_slice) {
+        let line = entry.values().map(|e| e.line).min().unwrap_or(m.line);
+        let mut field = |key: &str| -> Option<String> {
+            let e = entry.get(key)?;
+            string(e).map_err(|msg| problems.push(Problem::new(e.line, msg))).ok()
+        };
+        let (subj, why, until) = (field(subject), field("why"), field("until"));
+        let diff_owner = if kind == "expected_diff" { field("owner") } else { None };
+        for key in entry.keys() {
+            let known = key == subject
+                || key == "why"
+                || key == "until"
+                || (kind == "expected_diff" && key == "owner");
+            if !known {
+                problems.push(Problem::new(
+                    entry[key].line,
+                    format!("`{name}.{kind}`: unknown key `{key}`"),
+                ));
+            }
+        }
+        for (key, value) in [(subject, &subj), ("why", &why), ("until", &until)] {
+            if value.as_deref().is_none_or(|v| v.trim().is_empty()) {
+                problems
+                    .push(Problem::new(line, format!("`{name}.{kind}`: an entry without `{key}`")));
+            }
+        }
+        out.push(Item {
+            subject: subj.unwrap_or_default(),
+            why: why.unwrap_or_default(),
+            until: until.unwrap_or_default(),
+            owner: diff_owner,
+            line,
+        });
+    }
+    out
+}
+
+fn string(e: &Entry) -> Result<String, String> {
+    let v = e.value.trim();
+    let quoted = v.len() >= 2
+        && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\'')));
+    let s = manifest::strings(v);
+    if !quoted || s.len() != 1 {
+        return Err(format!("`{}` must be one string", e.key));
+    }
+    Ok(s.into_iter().next().unwrap_or_default())
+}
+
+fn integer(e: &Entry) -> Result<u64, String> {
+    let v = e.value.trim();
+    v.parse()
+        .ok()
+        .filter(|_| v.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or_else(|| format!("`{}` must be a non-negative integer", e.key))
+}
+
+fn array(e: &Entry) -> Result<Vec<String>, String> {
+    let v = e.value.trim();
+    if !(v.starts_with('[') && v.ends_with(']')) {
+        return Err(format!("`{}` must be an array of strings", e.key));
+    }
+    let mut out = Vec::new();
+    for item in manifest::array_items(v) {
+        let s = manifest::strings(item);
+        let quoted = item.len() >= 2
+            && ((item.starts_with('"') && item.ends_with('"'))
+                || (item.starts_with('\'') && item.ends_with('\'')));
+        if !quoted || s.len() != 1 {
+            return Err(format!("`{}` must be an array of strings", e.key));
+        }
+        out.extend(s);
+    }
+    Ok(out)
+}
+
+/// The problems `repo`'s registry has, beyond [`parse`]'s: a policy file
+/// that is missing or that `Policy::parse` rejects, a corpus that is not a
+/// table of `bench/corpora.toml`. `read` reads a repository file.
+pub fn check(text: &str, read: &dyn Fn(&str) -> Option<String>) -> Vec<Problem> {
+    let targets = match parse(text) {
+        Ok(t) => t,
+        Err(problems) => return problems,
+    };
+    let corpora: BTreeSet<String> = read(rows::CORPORA)
+        .map(|t| manifest::parse(&t).0.into_iter().map(|h| h.table).collect())
+        .unwrap_or_default();
+    let mut problems = Vec::new();
+    for t in &targets {
+        if !corpora.contains(&t.corpus) {
+            problems.push(Problem::new(
+                t.line,
+                format!("`{}`: corpus `{}` is not a table of {}", t.name, t.corpus, rows::CORPORA),
+            ));
+        }
+        if let Some(policy) = &t.policy {
+            match read(policy) {
+                None => problems.push(Problem::new(
+                    t.line,
+                    format!("`{}`: policy file {policy} does not exist", t.name),
+                )),
+                Some(text) => {
+                    if let Err(e) = Policy::parse(&text) {
+                        problems.push(Problem::new(t.line, format!("`{}`: {policy}: {e}", t.name)));
+                    }
+                }
+            }
+        }
+    }
+    problems
+}
+
+/// Loads `repo`'s registry, refusing it with every problem.
+pub fn load(repo: &Path) -> Result<Vec<Target>, String> {
+    let path = repo.join(REGISTRY);
+    let text =
+        fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let problems = check(&text, &|rel| fs::read_to_string(repo.join(rel)).ok());
+    if !problems.is_empty() {
+        return Err(problems.iter().fold(String::new(), |mut s, p| {
+            let _ = write!(s, "\n{REGISTRY}:{}: {}", p.line, p.message);
+            s
+        }));
+    }
+    parse(&text).map_err(|_| format!("{REGISTRY} does not parse"))
+}
+
+/// The target named `name`.
+pub fn find<'a>(targets: &'a [Target], name: &str) -> Result<&'a Target, String> {
+    targets.iter().find(|t| t.name == name).ok_or_else(|| {
+        format!("{REGISTRY} has no target `{name}` (`cargo xtask corpus target list`)")
+    })
+}
+
+// ---------------------------------------------------------------------------
+// The filtered compilation database
+
+/// The entries of the compilation database `db` whose `file` (resolved
+/// against the entry's `directory`) is one of `units`, relative to `src`:
+/// each entry byte for byte as the database writes it, in its order. Also
+/// returns the units no entry compiles.
+pub fn filter_database(
+    db: &[u8],
+    src: &Path,
+    units: &BTreeSet<String>,
+) -> Result<(Vec<u8>, Vec<String>), String> {
+    let mut kept: Vec<&[u8]> = Vec::new();
+    let mut found = BTreeSet::new();
+    for span in array_spans(db)? {
+        let entry = json::parse(span).map_err(|e| format!("compilation database: {e}"))?;
+        let (Some(dir), Some(file)) = (
+            entry.get("directory").and_then(Value::as_str),
+            entry.get("file").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        if let Ok(rel) = closure::root_relative(file, Path::new(dir), src)
+            && units.contains(&rel)
+        {
+            found.insert(rel);
+            kept.push(span);
+        }
+    }
+    let mut out = b"[\n".to_vec();
+    for (i, span) in kept.iter().enumerate() {
+        if i > 0 {
+            out.extend_from_slice(b",\n");
+        }
+        out.extend_from_slice(span);
+    }
+    out.extend_from_slice(b"\n]\n");
+    let missing = units.iter().filter(|u| !found.contains(*u)).cloned().collect();
+    Ok((out, missing))
+}
+
+/// The byte spans of the elements of the JSON array `text`, each trimmed.
+fn array_spans(text: &[u8]) -> Result<Vec<&[u8]>, String> {
+    let bad = |what: &str| Err(format!("compilation database: {what}"));
+    let mut i = text.iter().position(|b| !b.is_ascii_whitespace()).unwrap_or(text.len());
+    if text.get(i) != Some(&b'[') {
+        return bad("not a JSON array");
+    }
+    i += 1;
+    let mut spans = Vec::new();
+    let (mut depth, mut in_str, mut escaped) = (0usize, false, false);
+    let mut start: Option<usize> = None;
+    while i < text.len() {
+        let b = text[i];
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+        } else {
+            match b {
+                b'"' => {
+                    in_str = true;
+                    start.get_or_insert(i);
+                }
+                b'{' | b'[' => {
+                    depth += 1;
+                    start.get_or_insert(i);
+                }
+                b'}' | b']' if depth > 0 => depth -= 1,
+                b',' | b']' if depth == 0 => {
+                    if let Some(s) = start.take() {
+                        spans.push(text[s..i].trim_ascii_end());
+                    } else if b == b',' {
+                        return bad("an empty element");
+                    }
+                    if b == b']' {
+                        return if text[i + 1..].iter().all(u8::is_ascii_whitespace) {
+                            Ok(spans)
+                        } else {
+                            bad("text after the array")
+                        };
+                    }
+                }
+                b if b.is_ascii_whitespace() => {}
+                _ => {
+                    start.get_or_insert(i);
+                }
+            }
+        }
+        i += 1;
+    }
+    bad("the array is not closed")
+}
+
+// ---------------------------------------------------------------------------
+// `target list`
+
+/// The text of `target list`: one line per target.
+pub fn render_list(targets: &[Target]) -> String {
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "{:<26} {:<9} {:<8} {:<6} {:<16} selection",
+        "target", "tier", "state", "corpus", "migration"
+    );
+    for t in targets {
+        let selection = if !t.tests.is_empty() {
+            format!("tests {}", t.tests.join(" "))
+        } else if !t.only.is_empty() {
+            format!("only {}", t.only.join(" "))
+        } else {
+            "every unit".to_owned()
+        };
+        let mut migration = format!("{} -> {}", t.from, t.to);
+        if let Some(p) = &t.policy {
+            let _ = write!(migration, " policy {p}");
+        }
+        let _ = writeln!(
+            s,
+            "{:<26} {:<9} {:<8} {:<6} {:<16} {selection}",
+            t.name, t.tier, t.state, t.corpus, migration
+        );
+    }
+    s
+}
+
+// ---------------------------------------------------------------------------
+// `target run`
+
+/// The options of `target run`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RunOptions {
+    pub target: String,
+    pub plan_only: bool,
+    pub no_tests: bool,
+    pub keep: bool,
+    pub jobs: Option<usize>,
+    pub slip: Option<PathBuf>,
+    pub verify_timeout: Option<Duration>,
+    pub history_dir: Option<PathBuf>,
+}
+
+/// Parses the arguments after `corpus target run`.
+pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
+    let mut o = RunOptions::default();
+    let mut it = args.iter();
+    let positive = |arg: &str, v: &str| {
+        v.parse::<u64>()
+            .ok()
+            .filter(|n| *n > 0 && v.bytes().all(|b| b.is_ascii_digit()))
+            .ok_or_else(|| format!("{arg}: `{v}` is not a positive integer"))
+    };
+    while let Some(arg) = it.next() {
+        let mut value = || it.next().cloned().ok_or_else(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--plan-only" if !o.plan_only => o.plan_only = true,
+            "--no-tests" if !o.no_tests => o.no_tests = true,
+            "--keep" if !o.keep => o.keep = true,
+            "-j" if o.jobs.is_none() => {
+                let n = positive(arg, &value()?)?;
+                o.jobs = Some(usize::try_from(n).map_err(|e| format!("-j: {e}"))?);
+            }
+            "--slip" if o.slip.is_none() => o.slip = Some(PathBuf::from(value()?)),
+            "--verify-timeout" if o.verify_timeout.is_none() => {
+                o.verify_timeout = Some(Duration::from_secs(positive(arg, &value()?)?));
+            }
+            "--history-dir" if o.history_dir.is_none() => {
+                o.history_dir = Some(PathBuf::from(value()?));
+            }
+            "--plan-only" | "--no-tests" | "--keep" | "-j" | "--slip" | "--verify-timeout"
+            | "--history-dir" => return Err(format!("{arg} given twice")),
+            a if a.starts_with('-') => return Err(format!("unknown option {a}")),
+            a if o.target.is_empty() => a.clone_into(&mut o.target),
+            a => return Err(format!("unexpected argument `{a}`")),
+        }
+    }
+    if o.target.is_empty() {
+        return Err("missing target".to_owned());
+    }
+    Ok(o)
+}
+
+/// The history directory: `--history-dir` (relative to the repository),
+/// else [`HISTORY_DIR`].
+pub fn history_dir(repo: &Path, given: Option<&Path>) -> PathBuf {
+    match given {
+        Some(d) if d.is_absolute() => d.to_path_buf(),
+        Some(d) => repo.join(d),
+        None => repo.join(HISTORY_DIR),
+    }
+}
+
+/// A target's result file (`bench/results/targets/<target>.json`).
+pub fn result_path(repo: &Path, target: &str) -> PathBuf {
+    repo.join("bench").join("results").join("targets").join(format!("{target}.json"))
+}
+
+/// A target's history file in `dir`.
+pub fn history_file(dir: &Path, target: &str) -> PathBuf {
+    dir.join(format!("{target}.jsonl"))
+}
+
+/// What a closure target's selection is made of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Selection {
+    /// The codemodel targets of the closure, sorted.
+    pub targets: Vec<String>,
+    /// The closure's units, relative to the corpus's `src/`, less the
+    /// excluded ones.
+    pub units: BTreeSet<String>,
+    /// Closure units no database entry compiles.
+    pub missing: Vec<String>,
+    /// The filtered database.
+    pub database: Vec<u8>,
+}
+
+/// Configures a scratch build of `c` with a file API query, reads the
+/// closures of `t`'s tests, takes out the excluded units and filters the
+/// corpus database to the rest.
+fn closure_selection(
+    t: &Target,
+    c: &Corpus,
+    layout: &Layout,
+    scratch: &Path,
+    env: &Env,
+    out: &mut dyn Write,
+) -> Result<Selection, String> {
+    let path = env.path.clone().unwrap_or_default();
+    let cmake = find_tool("cmake", Some(&path))?;
+    let cc = find_tool(&c.c_compiler, Some(&path))?;
+    let cxx = find_tool(&c.cxx_compiler, Some(&path))?;
+    let jobs = Jobserver::of_caller(std::env::var_os("MAKEFLAGS").as_deref())?;
+    let parent = scratch.parent().ok_or("scratch directory has no parent")?;
+    slip_run::remove_tree(parent, scratch)?;
+    let build = scratch.join("build");
+    let tmp = scratch.join("tmp");
+    for d in [&build, &tmp] {
+        fs::create_dir_all(d).map_err(|e| format!("cannot create {}: {e}", d.display()))?;
+    }
+    closure::write_query(&build)?;
+    let configure =
+        Layout { dir: layout.dir.clone(), src: layout.src.clone(), build: build.clone() };
+    let args = corpus::cmake_args(c, &configure, &cc, &cxx);
+    let log = scratch.join("configure.log");
+    say(out, &format!("closure: configuring {} (log {})", t.name, log.display()));
+    let file =
+        fs::File::create(&log).map_err(|e| format!("cannot create {}: {e}", log.display()))?;
+    let err = file.try_clone().map_err(|e| format!("cannot open {}: {e}", log.display()))?;
+    let status = BuildEnv::new(&path, &tmp, &jobs)?
+        .command(&cmake)
+        .args(&args)
+        .current_dir(&build)
+        .stdin(Stdio::null())
+        .stdout(file)
+        .stderr(err)
+        .status()
+        .map_err(|e| format!("cannot run cmake: {e}"))?;
+    if !status.success() {
+        return Err(format!("cmake failed ({status}); the log is {}", log.display()));
+    }
+    let model = closure::read_codemodel(&build)?;
+    let mut targets = BTreeSet::new();
+    let mut units = BTreeSet::new();
+    for test in &t.tests {
+        let cl = closure::closure_of(&model, &build, &layout.source_dir(c), &layout.src, test)?;
+        targets.extend(cl.targets);
+        units.extend(cl.units);
+    }
+    for x in &t.excluded {
+        if !units.remove(&x.subject) {
+            return Err(format!(
+                "{REGISTRY}:{}: `{}` excludes `{}`, which is not in the closure",
+                x.line, t.name, x.subject
+            ));
+        }
+    }
+    let db = fs::read(layout.database())
+        .map_err(|e| format!("cannot read {}: {e}", layout.database().display()))?;
+    let (database, missing) = filter_database(&db, &layout.src, &units)?;
+    Ok(Selection { targets: targets.into_iter().collect(), units, missing, database })
+}
+
+/// The migration options of `t` under `o`.
+pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
+    let paths = |v: &[String]| v.iter().map(PathBuf::from).collect();
+    Options {
+        from: t.from.clone(),
+        to: t.to.clone(),
+        owned: paths(&t.owned),
+        readonly: paths(&t.readonly),
+        rebuilt: paths(&t.rebuilt),
+        only: t.only.clone(),
+        max_rounds: t.max_rounds,
+        jobs: o.jobs.or_else(|| t.jobs.and_then(|j| usize::try_from(j).ok())),
+        slip: o.slip.clone(),
+        verify_timeout: o.verify_timeout.unwrap_or(migrate::DEFAULT_VERIFY_TIMEOUT),
+        keep: o.keep,
+        keep_failed: o.keep,
+        policy: t.policy.as_ref().map(|p| repo.join(p)),
+        database: Database::Corpus,
+        plan_only: o.plan_only,
+    }
+}
+
+/// Runs `target run`; returns the measured verdict.
+pub fn run(repo: &Path, o: &RunOptions, env: &Env, out: &mut dyn Write) -> Result<bool, Failure> {
+    let targets = load(repo).map_err(Failure::Error)?;
+    let t = find(&targets, &o.target).map_err(Failure::Usage)?;
+    if !t.tests.is_empty() && !o.no_tests && !o.plan_only {
+        return Err(Failure::Usage(format!(
+            "`{}` has tests, and this harness does not build or run them yet: pass --no-tests \
+             (or --plan-only)",
+            t.name
+        )));
+    }
+    let mut opts = migrate_options(repo, t, o);
+    let mut selection = vec![
+        ("target_tests", Value::Array(t.tests.iter().cloned().map(Value::Str).collect())),
+        (
+            "excluded",
+            Value::Array(
+                t.excluded
+                    .iter()
+                    .map(|x| {
+                        Value::Object(vec![
+                            ("unit".to_owned(), Value::Str(x.subject.clone())),
+                            ("why".to_owned(), Value::Str(x.why.clone())),
+                            ("until".to_owned(), Value::Str(x.until.clone())),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+    ];
+    let mut result_fields = Vec::new();
+    let mut scratch = None;
+    if !t.tests.is_empty() {
+        let corpora = rows::load(repo).map_err(Failure::Error)?;
+        let c = rows::find(&corpora, &t.corpus).map_err(Failure::Error)?;
+        let root = corpus::corpus_root(repo, env.corpus_dir.as_deref()).map_err(Failure::Error)?;
+        let layout = Layout::new(&root, &c.name);
+        let base = env
+            .target_dir
+            .as_ref()
+            .map_or_else(|| repo.join("target"), PathBuf::from)
+            .join("corpus-targets");
+        let dir = base.join(&t.name);
+        let sel = closure_selection(t, c, &layout, &dir, env, out).map_err(Failure::Error)?;
+        scratch = Some((base, dir));
+        say(
+            out,
+            &format!(
+                "closure: {} target(s), {} unit(s), {} excluded, {} without a database entry",
+                sel.targets.len(),
+                sel.units.len(),
+                t.excluded.len(),
+                sel.missing.len()
+            ),
+        );
+        for m in sel.missing.iter().take(20) {
+            say(out, &format!("  no database entry: {m}"));
+        }
+        selection.push(("closure_units", Value::Int(i128::try_from(sel.units.len()).unwrap_or(0))));
+        result_fields.push((
+            "closure",
+            Value::Object(vec![
+                (
+                    "targets".to_owned(),
+                    Value::Array(sel.targets.iter().cloned().map(Value::Str).collect()),
+                ),
+                (
+                    "units".to_owned(),
+                    Value::Array(sel.units.iter().cloned().map(Value::Str).collect()),
+                ),
+                (
+                    "missing".to_owned(),
+                    Value::Array(sel.missing.iter().cloned().map(Value::Str).collect()),
+                ),
+            ]),
+        ));
+        opts.database = Database::Filtered(sel.database);
+    }
+    if let Some((base, dir)) = &scratch
+        && !o.keep
+    {
+        slip_run::remove_tree(base, dir).map_err(Failure::Error)?;
+    }
+    let history = history_file(&history_dir(repo, o.history_dir.as_deref()), &t.name);
+    let record = Record::Target(Box::new(TargetRecord {
+        name: t.name.clone(),
+        result: result_path(repo, &t.name),
+        history,
+        selection,
+        result_fields,
+    }));
+    let migrated = migrate::run_recorded(repo, &t.corpus, &opts, env, &record, out)?;
+    let result = fs::read(&migrated.result).ok().and_then(|b| json::parse(&b).ok());
+    say(out, &line(&migrated.point, result.as_ref()));
+    if let Some((dir, parent)) = &migrated.kept
+        && o.keep
+    {
+        say(out, &format!("kept {} (under {})", dir.display(), parent.display()));
+    }
+    Ok(migrated.passed)
+}
+
+/// The text line of a run (`spec/harness.md` §6.6.1), from its history
+/// point and its result file.
+pub fn line(point: &Value, result: Option<&Value>) -> String {
+    let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_u64);
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+    let mut fields: Vec<(&str, String)> = Vec::new();
+    let mut put =
+        |k: &'static str, v: Option<String>| fields.push((k, v.unwrap_or_else(|| "-".to_owned())));
+    put("target", text(point, "target"));
+    put("commit", text(point, "commit"));
+    put("kiln_pin", text(point, "kiln_pin"));
+    let totals = point.get("totals").cloned().unwrap_or(Value::Null);
+    for (label, key) in [
+        ("units", "total"),
+        ("verified", "verified"),
+        ("vbo", "verified_by_outcome"),
+        ("unchanged", "unchanged"),
+        ("indet", "indeterminate"),
+        ("verify_rejected", "verify_rejected"),
+        ("refused", "refused"),
+        ("frozen", "frozen"),
+        ("broken", "broken"),
+        ("unjudged", "unjudged"),
+        ("wrong", "wrong"),
+    ] {
+        let n = num(&totals, key);
+        if key == "unjudged" && n.is_none() {
+            continue;
+        }
+        put(label, Some(n.unwrap_or(0).to_string()));
+    }
+    put("status", text(point, "status"));
+    put("stop_reason", text(point, "stop_reason"));
+    put("rounds", num(point, "rounds").map(|n| n.to_string()));
+    let (r1, fin) = (num(point, "movers_round1"), num(point, "movers_final"));
+    put("movers", r1.zip(fin).map(|(a, b)| format!("{a}->{b}")));
+    put("moved", moved_pct(r1, fin).map(|p| format!("{p:.1}%")));
+    put("pins", num(point, "pins_added").map(|n| n.to_string()));
+    let wraps = result
+        .and_then(|r| r.get("rounds"))
+        .and_then(Value::as_array)
+        .and_then(<[Value]>::last)
+        .and_then(|r| num(r, "wraps"));
+    put("wraps", wraps.map(|n| n.to_string()));
+    if let Some(phases) = result.and_then(|r| r.get("phases")) {
+        for (label, key) in [
+            ("survey", "survey"),
+            ("plan", "plan"),
+            ("apply", "apply"),
+            ("coord", "coordinator"),
+            ("clang", "clang"),
+            ("verify", "verify"),
+        ] {
+            let wall = phases.get(key).and_then(|p| num(p, "wall_ns"));
+            fields.push((label, wall.map_or_else(|| "-".to_owned(), secs)));
+        }
+    }
+    let mut put =
+        |k: &'static str, v: Option<String>| fields.push((k, v.unwrap_or_else(|| "-".to_owned())));
+    put("wall", num(point, "wall_ns").map(secs));
+    put("rss_sum", num(point, "peak_rss_sum").map(gib));
+    put("rss_max", num(point, "peak_rss_max").map(gib));
+    if matches!(point.get("plan_only"), Some(Value::Bool(true))) {
+        put("plan_only", Some("true".to_owned()));
+    }
+    fields.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")
+}
+
+/// `moved %` (`movers_final / movers_round1`), when round 1 moved any.
+#[allow(clippy::cast_precision_loss, reason = "a display percentage over entity counts")]
+pub fn moved_pct(round1: Option<u64>, last: Option<u64>) -> Option<f64> {
+    match (round1, last) {
+        (Some(r1), Some(fin)) if r1 > 0 => Some((fin as f64) * 100.0 / (r1 as f64)),
+        _ => None,
+    }
+}
+
+#[allow(clippy::cast_precision_loss, reason = "a display duration")]
+fn secs(ns: u64) -> String {
+    format!("{:.0}s", (ns as f64) / 1e9)
+}
+
+#[allow(clippy::cast_precision_loss, reason = "a display size")]
+fn gib(bytes: u64) -> String {
+    format!("{:.1}G", (bytes as f64) / (1024.0 * 1024.0 * 1024.0))
+}
+
+fn say(out: &mut dyn Write, line: &str) {
+    let _ = writeln!(out, "{line}");
+}
+
+// ---------------------------------------------------------------------------
+// `target plot`
+
+/// The history of every target in `dir`: each `<target>.jsonl`, its points
+/// as `corpus migrate-plot` reads them. A line naming another target is an
+/// error.
+pub fn read_histories(dir: &Path) -> Result<BTreeMap<String, Vec<HistoryPoint>>, String> {
+    let mut out = BTreeMap::new();
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+        Err(e) => return Err(format!("cannot read {}: {e}", dir.display())),
+    };
+    for entry in entries {
+        let path = entry.map_err(|e| format!("{}: {e}", dir.display()))?.path();
+        let Some(name) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".jsonl"))
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        let text = fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let points = migrate_plot::parse_history_jsonl(&text)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        if let Some(p) = points.iter().find(|p| p.target.as_deref() != Some(name.as_str())) {
+            return Err(format!(
+                "{}: a line of target `{}` in the file of `{name}`",
+                path.display(),
+                p.target.as_deref().unwrap_or("(none)")
+            ));
+        }
+        out.insert(name, points);
+    }
+    Ok(out)
+}
+
+/// The table of `target plot`: each target's last point.
+pub fn render_table(histories: &BTreeMap<String, Vec<HistoryPoint>>) -> String {
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "{:<26} {:>4} {:<10} {:>6} {:>8} {:>6} {:>8} {:>5} {:>8}",
+        "target", "runs", "commit", "units", "ver+vbo%", "wrong", "moved%", "rnd", "wall_s"
+    );
+    for (name, points) in histories {
+        let Some(p) = points.last() else { continue };
+        let ver = if p.plan_only {
+            "-".to_owned()
+        } else {
+            format!("{:.1}", p.pct(p.totals.verified + p.totals.verified_by_outcome))
+        };
+        let moved = p.moved_pct().map_or_else(|| "-".to_owned(), |m| format!("{m:.1}"));
+        let _ = writeln!(
+            s,
+            "{:<26} {:>4} {:<10} {:>6} {:>8} {:>6} {:>8} {:>5} {:>8.0}",
+            name,
+            points.len(),
+            p.commit.chars().take(10).collect::<String>(),
+            p.totals.total,
+            ver,
+            p.totals.wrong,
+            moved,
+            p.rounds,
+            p.wall_secs()
+        );
+    }
+    s
+}
+
+/// A palette of series colours, reused in order.
+const COLORS: [&str; 8] =
+    ["#2563eb", "#16a34a", "#d97706", "#9333ea", "#0891b2", "#be123c", "#4d7c0f", "#475569"];
+
+/// The SVG of `target plot`: per target, verified + vbo % and moved % by
+/// run, and a red ring on each run with `wrong` above 0.
+#[allow(clippy::cast_precision_loss, reason = "plot coordinates")]
+pub fn render_svg(histories: &BTreeMap<String, Vec<HistoryPoint>>) -> String {
+    let (width, panel_h, left, top, gap) = (900.0, 260.0, 60.0, 40.0, 60.0);
+    let plot_w = width - left - 220.0;
+    let runs = histories.values().map(Vec::len).max().unwrap_or(0).max(2);
+    let x = |i: usize| left + plot_w * (i as f64) / ((runs - 1) as f64);
+    let height = top + 2.0 * panel_h + gap + 40.0;
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" font-family="sans-serif" font-size="12">"#
+    );
+    let _ = writeln!(s, r#"<rect width="100%" height="100%" fill="white"/>"#);
+    let panels = [
+        ("verified + verified_by_outcome %", 0.0),
+        ("moved % (movers final / round 1)", panel_h + gap),
+    ];
+    for (title, off) in panels {
+        let y0 = top + off;
+        let _ = writeln!(
+            s,
+            r##"<text x="{left}" y="{}" font-weight="bold">{title}</text><rect x="{left}" y="{y0}" width="{plot_w}" height="{panel_h}" fill="none" stroke="#999"/>"##,
+            y0 - 8.0
+        );
+        for pct in [0, 25, 50, 75, 100] {
+            let y = y0 + panel_h * (1.0 - f64::from(pct) / 100.0);
+            let _ = writeln!(
+                s,
+                r##"<line x1="{left}" y1="{y}" x2="{}" y2="{y}" stroke="#eee"/><text x="{}" y="{}" text-anchor="end">{pct}</text>"##,
+                left + plot_w,
+                left - 6.0,
+                y + 4.0
+            );
+        }
+    }
+    for (k, (name, points)) in histories.iter().enumerate() {
+        let color = COLORS[k % COLORS.len()];
+        let mut series = |off: f64, value: &dyn Fn(&HistoryPoint) -> Option<f64>| {
+            let coords: Vec<(f64, f64, bool)> = points
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| {
+                    value(p).map(|v| {
+                        (
+                            x(i),
+                            top + off + panel_h * (1.0 - v.clamp(0.0, 100.0) / 100.0),
+                            p.totals.wrong > 0,
+                        )
+                    })
+                })
+                .collect();
+            if coords.len() > 1 {
+                let pts: Vec<String> =
+                    coords.iter().map(|(a, b, _)| format!("{a:.1},{b:.1}")).collect();
+                let _ = writeln!(
+                    s,
+                    r#"<polyline points="{}" fill="none" stroke="{color}" stroke-width="2"/>"#,
+                    pts.join(" ")
+                );
+            }
+            for (a, b, wrong) in coords {
+                let _ = writeln!(s, r#"<circle cx="{a:.1}" cy="{b:.1}" r="3" fill="{color}"/>"#);
+                if wrong {
+                    let _ = writeln!(
+                        s,
+                        r##"<circle cx="{a:.1}" cy="{b:.1}" r="7" fill="none" stroke="#dc2626" stroke-width="2"/>"##
+                    );
+                }
+            }
+        };
+        series(0.0, &|p| {
+            (!p.plan_only).then(|| p.pct(p.totals.verified + p.totals.verified_by_outcome))
+        });
+        series(panel_h + gap, &HistoryPoint::moved_pct);
+        let ly = top + 14.0 * (k as f64) + 4.0;
+        let _ = writeln!(
+            s,
+            r#"<rect x="{}" y="{}" width="10" height="10" fill="{color}"/><text x="{}" y="{}">{}</text>"#,
+            left + plot_w + 16.0,
+            ly,
+            left + plot_w + 32.0,
+            ly + 9.0,
+            xml_escape(name)
+        );
+    }
+    let _ = writeln!(
+        s,
+        r##"<text x="{left}" y="{}" fill="#dc2626">a red ring: wrong &gt; 0 in that run</text></svg>"##,
+        height - 12.0
+    );
+    s
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// The SVG `target plot` writes.
+pub fn svg_path(repo: &Path) -> PathBuf {
+    repo.join("bench").join("results").join("targets").join("history.svg")
+}
+
+// ---------------------------------------------------------------------------
+// Entry point
+
+/// Runs `corpus target <args>` with an injectable `env` and `out`.
+pub fn dispatch(
+    repo: &Path,
+    args: &[String],
+    env: &Env,
+    out: &mut dyn Write,
+) -> Result<bool, Failure> {
+    match args.split_first() {
+        Some((cmd, rest)) if cmd == "list" => {
+            if let Some(a) = rest.first() {
+                return Err(Failure::Usage(format!("unexpected argument `{a}`")));
+            }
+            let targets = load(repo).map_err(Failure::Error)?;
+            let _ = out.write_all(render_list(&targets).as_bytes());
+            Ok(true)
+        }
+        Some((cmd, rest)) if cmd == "run" => {
+            let o = parse_run_args(rest).map_err(Failure::Usage)?;
+            run(repo, &o, env, out)
+        }
+        Some((cmd, rest)) if cmd == "plot" => {
+            let dir = match rest {
+                [] => None,
+                [flag, d] if flag == "--history-dir" => Some(PathBuf::from(d)),
+                _ => return Err(Failure::Usage("plot takes only --history-dir <dir>".to_owned())),
+            };
+            let dir = history_dir(repo, dir.as_deref());
+            let histories = read_histories(&dir).map_err(Failure::Error)?;
+            let _ = out.write_all(render_table(&histories).as_bytes());
+            let svg = svg_path(repo);
+            if let Some(parent) = svg.parent() {
+                fs::create_dir_all(parent).map_err(|e| {
+                    Failure::Error(format!("cannot create {}: {e}", parent.display()))
+                })?;
+            }
+            fs::write(&svg, render_svg(&histories))
+                .map_err(|e| Failure::Error(format!("cannot write {}: {e}", svg.display())))?;
+            say(out, &format!("svg {}", svg.strip_prefix(repo).unwrap_or(&svg).display()));
+            Ok(true)
+        }
+        Some((cmd, _)) => Err(Failure::Usage(format!("unknown target command `{cmd}`"))),
+        None => Err(Failure::Usage("missing target command".to_owned())),
+    }
+}
+
+/// Entry point for `cargo xtask corpus target`.
+pub fn main(repo: &Path, args: &[String]) -> ExitCode {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    let env = Env {
+        corpus_dir: std::env::var_os("SLIP_CORPUS_DIR"),
+        target_dir: std::env::var_os("CARGO_TARGET_DIR"),
+        path: std::env::var_os("PATH"),
+        probe_cache: None,
+    };
+    let mut stdout = std::io::stdout();
+    match dispatch(repo, args, &env, &mut stdout) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(Failure::Usage(e)) => {
+            eprintln!("xtask corpus target: {e}\n{USAGE}");
+            ExitCode::from(2)
+        }
+        Err(Failure::Error(e)) => {
+            eprintln!("xtask corpus target: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CORPORA: &str = "[tiny]\nkiln = \"tiny\"\n";
+
+    fn registry(body: &str) -> String {
+        format!(
+            "[root]\ncorpus = \"tiny\"\nfrom = \"legacy\"\nto = \"acme\"\ntests = [\"T1\"]\n\
+             owned = [\"src\"]\ntier = \"landing\"\nstate = \"met\"\njobs = 3\n\
+             policy = \"p/root.policy\"\n\
+             [[root.excluded]]\nunit = \"lib/x.cpp\"\nwhy = \"Kiln request K-1\"\nuntil = \"K-1 lands\"\n\
+             {body}"
+        )
+    }
+
+    fn problems(text: &str) -> Vec<String> {
+        let read = |rel: &str| match rel {
+            "bench/corpora.toml" => Some(CORPORA.to_owned()),
+            "p/root.policy" => Some("stay legacy::keep\n".to_owned()),
+            "p/bad.policy" => Some("only legacy::sys::*\n".to_owned()),
+            _ => None,
+        };
+        check(text, &read).into_iter().map(|p| format!("{}: {}", p.line, p.message)).collect()
+    }
+
+    fn target<'a>(targets: &'a [Target], name: &str) -> &'a Target {
+        find(targets, name).unwrap()
+    }
+
+    #[test]
+    fn base_inherits_every_key_but_tier_and_state() {
+        let text = registry(
+            "[root.child]\nbase = \"root\"\ntier = \"nightly\"\nstate = \"planned\"\n\
+             tests = [\"T2\", \"T3\"]\n\
+             [root.child.grand]\nbase = \"root.child\"\ntier = \"manual\"\nstate = \"parked\"\n\
+             to = \"other\"\n\
+             [[root.child.grand.excluded]]\nunit = \"lib/y.cpp\"\nwhy = \"Slip package P-2\"\n\
+             until = \"P-2 lands\"\n",
+        );
+        assert_eq!(problems(&text), Vec::<String>::new());
+        let targets = parse(&text).unwrap();
+        let child = target(&targets, "root.child");
+        assert_eq!(child.base.as_deref(), Some("root"));
+        assert_eq!((child.tier.as_str(), child.state.as_str()), ("nightly", "planned"));
+        assert_eq!(child.tests, ["T2", "T3"]);
+        // Inherited: the migration, the ownership, the policy, `jobs` and the
+        // array tables.
+        assert_eq!((child.corpus.as_str(), child.from.as_str()), ("tiny", "legacy"));
+        assert_eq!(child.owned, ["src"]);
+        assert_eq!(child.jobs, Some(3));
+        assert_eq!(child.policy.as_deref(), Some("p/root.policy"));
+        assert_eq!(child.excluded.len(), 1);
+        assert_eq!(child.excluded[0].subject, "lib/x.cpp");
+        assert_eq!(child.max_rounds, migrate::DEFAULT_MAX_ROUNDS);
+        // Two levels: the grandchild's own list replaces the inherited one.
+        let grand = target(&targets, "root.child.grand");
+        assert_eq!(grand.tests, ["T2", "T3"]);
+        assert_eq!(grand.to, "other");
+        assert_eq!(grand.state, "parked");
+        assert_eq!(
+            grand.excluded.iter().map(|x| x.subject.as_str()).collect::<Vec<_>>(),
+            ["lib/y.cpp"]
+        );
+    }
+
+    #[test]
+    fn a_target_without_tier_or_state_is_refused_even_with_a_base() {
+        let text = registry("[root.child]\nbase = \"root\"\n");
+        assert_eq!(
+            problems(&text),
+            ["15: `root.child` has no `state`", "15: `root.child` has no `tier`"]
+        );
+    }
+
+    #[test]
+    fn the_lint_refuses_each_rule_of_the_registry() {
+        let cases: &[(&str, &str)] = &[
+            ("colour = \"red\"\n", "`t`: unknown key `colour`"),
+            ("tier = \"hourly\"\n", "`t`: tier `hourly` is not one of"),
+            ("state = \"done\"\n", "`t`: state `done` is not one of"),
+            ("only = [\"lib/\"]\n", "`t` has both `tests` and `only`"),
+            ("base = \"nobody\"\n", "`base` names no target `nobody`"),
+            (
+                "policy = \"p/bad.policy\"\n",
+                "`t`: p/bad.policy: policy: only legacy::sys::*: unknown entry",
+            ),
+            ("policy = \"p/missing.policy\"\n", "`t`: policy file p/missing.policy does not exist"),
+            ("corpus = \"huge\"\n", "`t`: corpus `huge` is not a table of bench/corpora.toml"),
+            ("max_rounds = 0\n", "`t`: `max_rounds` must be positive"),
+            ("jobs = \"4\"\n", "`jobs` must be a non-negative integer"),
+            ("tests = \"T1\"\n", "`tests` must be an array of strings"),
+            (
+                "[[t.excluded]]\nunit = \"a.cpp\"\nwhy = \"Kiln request K-2\"\n",
+                "`t.excluded`: an entry without `until`",
+            ),
+            (
+                "[[t.frozen]]\nunit = \"a.cpp\"\nuntil = \"never\"\n",
+                "`t.frozen`: an entry without `why`",
+            ),
+            (
+                "[[t.patch]]\npath = \"a.patch\"\nwhy = \"w\"\nuntil = \"u\"\nwhen = \"now\"\n",
+                "`t.patch`: unknown key `when`",
+            ),
+            (
+                "[[t.expected_diff]]\ntest = \"A.b\"\nwhy = \"T2\"\nuntil = \"u\"\n",
+                "`t` is met and its expected difference `A.b` has no `owner`",
+            ),
+            ("[[t.colours]]\n", "`[[t.colours]]` is not `[[<target>.<list>]]`"),
+            ("[[nobody.excluded]]\n", "`[[nobody.excluded]]` names no target `[nobody]`"),
+            ("tier = \"daily\"\n", "key `tier` appears twice"),
+            ("[t]\n", "target `t` appears twice"),
+            ("[Bad_Name]\n", "`[Bad_Name]` is not a target name"),
+        ];
+        let base = "[t]\ncorpus = \"tiny\"\nfrom = \"legacy\"\nto = \"acme\"\ntests = [\"T1\"]\n\
+                    tier = \"landing\"\nstate = \"met\"\n";
+        for (extra, want) in cases {
+            let text = if extra.contains("tier = \"daily\"") {
+                format!("{base}{extra}")
+            } else if extra.starts_with("tier") || extra.starts_with("state") {
+                base.replace("tier = \"landing\"\n", "").replace("state = \"met\"\n", "")
+                    + "tier = \"landing\"\nstate = \"met\"\n"
+                    + &extra.replace("tier", "tier_").replace("state", "state_")
+            } else {
+                format!("{base}{extra}")
+            };
+            // Keys under test that replace a required one are written in its place.
+            let text = match *extra {
+                e if e.starts_with("tier = \"hourly\"") => {
+                    base.replace("\"landing\"", "\"hourly\"")
+                }
+                e if e.starts_with("state = \"done\"") => base.replace("\"met\"", "\"done\""),
+                e if e.starts_with("corpus") => base.replace("\"tiny\"", "\"huge\""),
+                e if e.starts_with("tests = \"") => base.replace("[\"T1\"]", "\"T1\""),
+                _ => text,
+            };
+            let got = problems(&text);
+            assert!(
+                got.iter().any(|p| p.contains(want)),
+                "{extra:?}: expected a problem containing {want:?}, got {got:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_base_cycle_and_excluded_without_tests_are_refused() {
+        let text = "[a]\nbase = \"b\"\ntier = \"manual\"\nstate = \"planned\"\n\
+                    [b]\nbase = \"a\"\ntier = \"manual\"\nstate = \"planned\"\n";
+        assert!(
+            problems(text).iter().any(|p| p.contains("`base` makes a cycle")),
+            "{:?}",
+            problems(text)
+        );
+        let text = "[s]\ncorpus = \"tiny\"\nfrom = \"legacy\"\nto = \"acme\"\nonly = [\"lib/\"]\n\
+                    tier = \"manual\"\nstate = \"planned\"\n\
+                    [[s.excluded]]\nunit = \"lib/a.cpp\"\nwhy = \"w\"\nuntil = \"u\"\n";
+        assert_eq!(
+            problems(text),
+            ["9: `s.excluded` keeps units out of a closure, and `s` has no `tests`"]
+        );
+    }
+
+    #[test]
+    fn an_owned_expected_diff_of_a_met_target_passes() {
+        let text = registry(
+            "[[root.expected_diff]]\ntest = \"PassManager.Name\"\n\
+             why = \"a pass name derived from the type's spelling\"\n\
+             until = \"never: the name is the namespace's\"\nowner = \"Slip package P-9\"\n",
+        );
+        assert_eq!(problems(&text), Vec::<String>::new());
+        let targets = parse(&text).unwrap();
+        assert_eq!(
+            target(&targets, "root").expected_diff[0].owner.as_deref(),
+            Some("Slip package P-9")
+        );
+    }
+
+    #[test]
+    fn the_repository_registry_passes_and_declares_every_design_target() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let text = fs::read_to_string(repo.join(REGISTRY)).unwrap();
+        let found = check(&text, &|rel| fs::read_to_string(repo.join(rel)).ok());
+        assert_eq!(found, Vec::new());
+        let targets = parse(&text).unwrap();
+        for name in [
+            "support",
+            "adt",
+            "ir-small",
+            "leaves",
+            "object",
+            "debuginfo",
+            "analysis",
+            "passes",
+            "codegen",
+            "support.dependents-stay",
+            "tp.dependency-stays",
+            "support.stay-sys",
+            "support.stay-vocab",
+            "support.only-sys",
+            "support.rename-sys",
+            "object.rename-yaml",
+            "lib-support-slice",
+            "lib-ir-slice",
+        ] {
+            assert_eq!(target(&targets, name).state, "planned", "{name}");
+        }
+        assert_eq!(target(&targets, "leaves").tests.len(), 16);
+        assert_eq!(target(&targets, "codegen").tests.len(), 21);
+        // The registry row reproduces `corpus support-tests`'s selection.
+        let support = target(&targets, "support");
+        assert_eq!(support.owned, super::super::support_tests::OWNED);
+        assert_eq!(
+            support.excluded.iter().map(|x| x.subject.as_str()).collect::<Vec<_>>(),
+            super::super::support_tests::EXCLUDED.map(|(u, _)| u)
+        );
+    }
+
+    #[test]
+    fn the_filtered_database_keeps_closure_entries_byte_for_byte() {
+        let src = Path::new("/c/tiny/src");
+        // Odd but valid spacing, an escaped quote and a bracket inside strings.
+        let db = concat!(
+            "[\n",
+            "{\n  \"directory\": \"/c/tiny/build/lib\",\n  \"command\": \"cc -DQ=\\\"]\\\" -c ../../src/lib/a.cpp\",\n  \"file\": \"../../src/lib/a.cpp\"\n},\n",
+            "{ \"directory\": \"/c/tiny/build\", \"file\": \"/c/tiny/src/lib/b.cpp\", \"arguments\": [\"cc\", \"{\"] }  ,\n",
+            "{\"directory\":\"/c/tiny/build\",\"file\":\"/elsewhere/c.cpp\",\"command\":\"cc\"},\n",
+            "{\"directory\":\"/c/tiny/build\",\"file\":\"/c/tiny/src/lib/a.cpp\",\"command\":\"cc -O2\"}\n",
+            "]\n"
+        );
+        let units: BTreeSet<String> =
+            ["lib/a.cpp", "lib/gone.cpp"].into_iter().map(str::to_owned).collect();
+        let (out, missing) = filter_database(db.as_bytes(), src, &units).unwrap();
+        let want = concat!(
+            "[\n",
+            "{\n  \"directory\": \"/c/tiny/build/lib\",\n  \"command\": \"cc -DQ=\\\"]\\\" -c ../../src/lib/a.cpp\",\n  \"file\": \"../../src/lib/a.cpp\"\n},\n",
+            "{\"directory\":\"/c/tiny/build\",\"file\":\"/c/tiny/src/lib/a.cpp\",\"command\":\"cc -O2\"}\n",
+            "]\n"
+        );
+        assert_eq!(String::from_utf8(out.clone()).unwrap(), want);
+        assert!(json::parse(&out).is_ok());
+        assert_eq!(missing, ["lib/gone.cpp"]);
+        let none = filter_database(b"[]", src, &BTreeSet::new()).unwrap();
+        assert_eq!(none, (b"[\n\n]\n".to_vec(), Vec::new()));
+        for bad in [&b"{}"[..], b"[{\"a\":1}", b"[{\"a\":1},,{}]", b"[{}] x"] {
+            assert!(
+                filter_database(bad, src, &units).is_err(),
+                "{:?}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+    }
+
+    #[test]
+    fn run_arguments() {
+        let args =
+            |a: &[&str]| parse_run_args(&a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+        let o = args(&[
+            "support",
+            "--no-tests",
+            "-j",
+            "4",
+            "--history-dir",
+            "curves",
+            "--verify-timeout",
+            "60",
+        ])
+        .unwrap();
+        assert_eq!(o.target, "support");
+        assert!(o.no_tests && !o.plan_only && !o.keep);
+        assert_eq!(o.jobs, Some(4));
+        assert_eq!(o.verify_timeout, Some(Duration::from_secs(60)));
+        assert_eq!(history_dir(Path::new("/r"), o.history_dir.as_deref()), Path::new("/r/curves"));
+        assert_eq!(history_dir(Path::new("/r"), None), Path::new("/r/bench/history/targets"));
+        assert_eq!(history_dir(Path::new("/r"), Some(Path::new("/abs"))), Path::new("/abs"));
+        assert!(args(&[]).is_err());
+        assert!(args(&["a", "b"]).is_err());
+        assert!(args(&["a", "-j", "0"]).is_err());
+        assert!(args(&["a", "--plan-only", "--plan-only"]).is_err());
+        assert!(args(&["a", "--bogus"]).is_err());
+    }
+
+    #[test]
+    fn the_line_prints_moved_percent() {
+        let point = json::parse(
+            br#"{"target":"t","commit":"abc","kiln_pin":"def","rounds":3,"stop_reason":"stuck","status":"ok",
+                "totals":{"total":10,"wrong":0,"verified":6,"verified_by_outcome":1,"refused":1,"verify_rejected":0,
+                "clang_rejected":0,"unchanged":2,"indeterminate":0},
+                "movers_round1":200,"movers_final":150,"pins_added":4,"wall_ns":61000000000,
+                "peak_rss_sum":2147483648,"peak_rss_max":1073741824}"#,
+        )
+        .unwrap();
+        let result = json::parse(
+            br#"{"rounds":[{"wraps":1},{"wraps":5}],"phases":{"survey":{"wall_ns":2000000000}}}"#,
+        )
+        .unwrap();
+        let l = line(&point, Some(&result));
+        assert!(
+            l.starts_with("target=t commit=abc kiln_pin=def units=10 verified=6 vbo=1 "),
+            "{l}"
+        );
+        for part in [
+            "wrong=0",
+            "movers=200->150",
+            "moved=75.0%",
+            "pins=4",
+            "wraps=5",
+            "survey=2s",
+            "plan=-",
+            "wall=61s",
+            "rss_sum=2.0G",
+            "rss_max=1.0G",
+        ] {
+            assert!(l.contains(part), "{part}: {l}");
+        }
+        assert!(!l.contains("unjudged"), "{l}");
+        assert_eq!(moved_pct(Some(0), Some(0)), None);
+    }
+
+    #[test]
+    fn plot_reads_one_history_per_target_and_refuses_a_foreign_line() {
+        let scratch =
+            crate::case_scratch::Scratch::in_absolute_test_root_or_temp("wp-targets-plot", "")
+                .unwrap();
+        let dir = scratch.path().join("curves");
+        let point = |target: &str, verified: u64, r1: u64, fin: u64, wrong: u64| {
+            format!(
+                "{{\"target\":\"{target}\",\"commit\":\"c\",\"kiln_pin\":\"k\",\"rounds\":2,\"status\":\"ok\",\
+                 \"totals\":{{\"total\":10,\"wrong\":{wrong},\"verified\":{verified},\"refused\":{},\
+                 \"verify_rejected\":0,\"clang_rejected\":0,\"unchanged\":0,\"indeterminate\":0}},\
+                 \"movers_round1\":{r1},\"movers_final\":{fin},\"wall_ns\":1}}\n",
+                10 - verified - wrong
+            )
+        };
+        let a = history_file(&dir, "a.one");
+        migrate::append_history_line(
+            &a,
+            &json::parse(point("a.one", 5, 100, 80, 0).as_bytes()).unwrap(),
+        )
+        .unwrap();
+        migrate::append_history_line(
+            &a,
+            &json::parse(point("a.one", 7, 100, 90, 1).as_bytes()).unwrap(),
+        )
+        .unwrap();
+        // Appending keeps the first line as it was.
+        let text = fs::read_to_string(&a).unwrap();
+        assert_eq!(text.lines().count(), 2);
+        assert!(text.starts_with("{\"target\":\"a.one\""));
+        fs::write(history_file(&dir, "b"), point("b", 9, 0, 0, 0)).unwrap();
+        let histories = read_histories(&dir).unwrap();
+        assert_eq!(histories.keys().collect::<Vec<_>>(), ["a.one", "b"]);
+        let table = render_table(&histories);
+        assert!(table.contains("a.one") && table.contains("90.0"), "{table}");
+        let svg = render_svg(&histories);
+        assert_eq!(svg.matches("<polyline").count(), 2, "{svg}");
+        // The run with `wrong` 1 is ringed in both panels.
+        assert_eq!(svg.matches("stroke=\"#dc2626\"").count(), 2, "{svg}");
+        fs::write(history_file(&dir, "c"), point("b", 9, 0, 0, 0)).unwrap();
+        let err = read_histories(&dir).unwrap_err();
+        assert!(err.contains("a line of target `b` in the file of `c`"), "{err}");
+        assert!(read_histories(&scratch.path().join("none")).unwrap().is_empty());
+    }
+}

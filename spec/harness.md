@@ -925,6 +925,7 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `oracle-spawn` | Protects Clippy's process rule against test attributes, Cargo manifest lint levels and extra Clippy configuration. It also checks test-tree scripts and the sole use of `user_config_premise` (§3.2, WP-283, Design 283r). |
 | `spawn-census` | Every file under `xtask/src/`, `crates/*/src/` and `tests/common/` that constructs a `Command` is listed in `xtask/spawn-census.txt` with its count and kind, and the counts are the files' (§3.2). |
 | `test-scratch` | Rust test code uses per-invocation scratch. A shared root source or process ID requires an applicable reason in a standalone line comment on the preceding line (§3.2). |
+| `targets` | `bench/targets.toml`, when present, follows §6.6.1: every key and array table is known, every target has its `tier` and `state` from the allowed values and a corpus of `bench/corpora.toml`, a `base` names a target and makes no cycle, an array-table entry has its subject, `why` and `until`, a `met` target's `expected_diff` entries have an `owner`, and every policy file a target names exists and `Policy::parse` accepts it (WP-392). |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -2207,6 +2208,99 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `% broken`, `% frozen`, `% refused`, `% verify_rejected`,
     `% clang_rejected`, `wrong` count, wall
     time, and peak RSS over time, and prints a plain-text table on stdout.
+
+### 6.6.1 The breadth target registry
+
+```
+cargo xtask corpus target list
+cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--keep]
+        [-j <n>] [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
+cargo xtask corpus target plot [--history-dir <dir>]
+```
+
+`bench/targets.toml` names the migrations the harness measures, one table
+per target (WP-392). The code is `xtask/src/corpus/targets.rs`.
+
+- **A target.** A table `[<name>]`; a name is dot-separated parts of
+  lower-case letters, digits, `-` and `_`, each starting with a letter or a
+  digit. Its keys: `corpus` (a table of `bench/corpora.toml`), `from`, `to`,
+  `tier` (`landing`, `daily`, `nightly`, `weekly` or `manual`) and `state`
+  (`planned`, `bring-up`, `met` or `parked`), all required; the selection,
+  `tests` (test binaries: the union of their link closures) or `only`
+  (substrings of a unit's path), never both, neither selecting every unit of
+  the database; `owned`, `readonly`, `rebuilt` (as `corpus migrate`'s flags,
+  with its defaults when empty); `max_rounds` (default 8), `jobs`; `policy`
+  (a policy file relative to the repository, `spec/migrate.md` §7); the
+  witnesses `moved` and `stayed`; `budget_minutes`, `budget_rss_gb`. Strings,
+  arrays of strings and non-negative integers only.
+- **Array tables** `[[<name>.<list>]]`, each entry with its subject, a `why`
+  and an `until`, all non-empty: `excluded` (`unit`, a closure unit relative
+  to the corpus's `src/`, kept out of the migration; only with `tests`),
+  `frozen` (`unit`), `patch` (`path`, a companion patch) and `expected_diff`
+  (`test`, with an `owner` once the target is `met`). `frozen`, `patch`,
+  `expected_diff` and the witnesses are recorded here and read by the
+  packages that build and run the tests and check the witnesses; a run does
+  not use them yet.
+- **Inheritance.** `base = "<target>"` inherits every key and array table of
+  that target (transitively) except `base`, `tier` and `state`, which every
+  target states itself. A key or an array table the target writes replaces
+  the inherited one. A `base` that names no target or makes a cycle is an
+  error.
+- **The lint** (`targets`, §3) refuses what the bullets above refuse, a
+  policy file that is missing or that `Policy::parse` rejects, and an
+  unknown corpus. `target` commands refuse a registry the lint refuses.
+- **`list`** prints one line per target: name, tier, state, corpus, the
+  migration (with its policy) and the selection.
+- **`run`** runs §6.6's pipeline (`run_recorded`) on the target's row.
+  - A target with `tests` configures a scratch build of the corpus
+    (`$CARGO_TARGET_DIR/corpus-targets/<target>/`, else `target/`; removed
+    after unless `--keep`) with the corpus row's cmake arguments and a file
+    API query, reads the link closure of each test binary as
+    `corpus support-tests` does (`xtask/src/corpus/closure.rs`), takes their
+    union, and removes the `excluded` units (an excluded unit outside the
+    closure is an error). The selection is a **filtered compilation
+    database**: the corpus database's entries whose `file`, resolved against
+    their `directory`, is a selected unit, byte for byte and in order, written
+    as `compile_commands.json` in the run's work directory and passed as
+    `--db` to `slip migrate run` and `slip parse`; no `--only` is passed.
+    Closure units with no database entry are printed and recorded. Such a
+    target runs only with `--no-tests` or `--plan-only`: building and
+    running its tests before and after is not done yet, and is refused.
+  - `--policy <file>` goes to `slip migrate run` when the row has a policy;
+    the selection records it (relative to the repository) and, for a
+    filtered database, `database: "filtered"`.
+  - `--plan-only` stops after `slip migrate run`: neither judge runs, and
+    every unit a judge would decide is `unjudged` (an eleventh outcome, in
+    the totals only when not zero, so `corpus migrate`'s results keep their
+    shape). The other units keep their outcome. The result and the history
+    line carry `plan_only: true`.
+  - `-j`, `--slip`, `--verify-timeout` and `--keep` are `corpus migrate`'s;
+    `-j` overrides the row's `jobs`.
+  - The result is `bench/results/targets/<target>.json` (§6.6's result with
+    `target` first, the selection's `target_tests`, `excluded` and
+    `closure_units`, and a `closure` object of the closure's targets, units
+    and units without a database entry). The history line, §6.6's with
+    `target` first, is appended to `<history-dir>/<target>.jsonl`;
+    `--history-dir` is relative to the repository, default
+    `bench/history/targets` (`merge=union`). `corpus migrate`'s result and
+    history are not written.
+  - Last, it prints the run's line, `key=value` pairs: `target`, `commit`,
+    `kiln_pin`, `units`, `verified`, `vbo`, `unchanged`, `indet`,
+    `verify_rejected`, `refused`, `frozen`, `broken`, `unjudged` (when
+    present), `wrong`, `status`, `stop_reason`, `rounds`, `movers` (round 1
+    `->` final), `moved` (`movers_final / movers_round1`, a percentage with
+    one decimal; `-` when round 1 moved none), `pins` (`pins_added`), `wraps`
+    (the last round's), the wall time of each phase (`survey`, `plan`,
+    `apply`, `coord`, `clang`, `verify`), `wall`, `rss_sum` and `rss_max`
+    (GiB), and `plan_only=true` for a plan-only run; `-` for what the run
+    did not record.
+- **`plot`** reads every `<history-dir>/*.jsonl` as `corpus migrate-plot`
+  reads a history; a line whose `target` is not its file's is an error. It
+  prints a table of each target's last point (runs, commit, units,
+  verified + vbo %, wrong, moved %, rounds, wall) and writes
+  `bench/results/targets/history.svg`: one series per target of
+  verified + vbo % (not for plan-only points) and of moved %, a red ring on
+  each point with `wrong` above 0.
 
 ## 7. Performance records
 
@@ -3537,6 +3631,17 @@ such tests prints which kind each root is, and fails in the same case.
   result file's members; counters that differ fail and leave the file,
   times do not; a failing `back` and a failing build keeping a copy that
   is a true copy; usage errors; the copy and the tree comparison.
+- `xtask/src/corpus/targets.rs` (unit tests) and `xtask/tests/corpus_migrate.rs`
+  (`target_run_*`) — §6.6.1: inheritance over two levels and what is not
+  inherited, each lint refusal, the repository's registry, the filtered
+  database byte for byte (spacing, escapes, an entry outside the root, a
+  unit without an entry, malformed arrays), the arguments, the line and
+  `moved %`, the plot's histories and its refusal of a foreign line; a run
+  over a local corpus with stand-in `slip` that passes the policy, writes
+  the target's result and appends to its history in `--history-dir`
+  (never the curve's), a `--plan-only` run that spawns only
+  `slip migrate run` and counts `unjudged`, and the refusal of a target
+  with tests without `--no-tests`.
 - `xtask/tests/corpus.rs` — §8: rows and their Kiln pins, every
   malformed-row error, the committed `llvm` row (§8.1); root and layout
   (§8.2); `path`, `list` and usage errors through the binary (§8.3); the

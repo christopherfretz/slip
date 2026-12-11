@@ -1,1 +1,2 @@
 /bench/history/*.migrate.history.jsonl merge=union
+/bench/history/targets/*.jsonl merge=union

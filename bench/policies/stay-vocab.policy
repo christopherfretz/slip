@@ -1,0 +1,14 @@
+# Target support.stay-vocab (bench/targets.toml): about twelve vocabulary
+# types stay in `llvm`, the rest moves.
+stay llvm::StringRef
+stay llvm::Twine
+stay llvm::raw_ostream
+stay llvm::ArrayRef
+stay llvm::MutableArrayRef
+stay llvm::SmallVector
+stay llvm::SmallVectorImpl
+stay llvm::Error
+stay llvm::Expected
+stay llvm::DenseMap
+stay llvm::StringMap
+stay llvm::SmallString

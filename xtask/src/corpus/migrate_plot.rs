@@ -30,6 +30,13 @@ pub struct HistoryPoint {
     pub s8_units: u64,
     pub wall_ns: u64,
     pub peak_rss: u64,
+    /// A registry target's line (`spec/harness.md` §6.6.1) names its target.
+    pub target: Option<String>,
+    /// Round 1's movers and the last round's (WP-295); 0 on a line without.
+    pub movers_round1: u64,
+    pub movers_final: u64,
+    /// A `--plan-only` target run: no judge ran.
+    pub plan_only: bool,
 }
 
 impl HistoryPoint {
@@ -40,6 +47,14 @@ impl HistoryPoint {
         } else {
             (count as f64) * 100.0 / (self.totals.total as f64)
         }
+    }
+
+    /// `moved %`: the share of round 1's movers that still move at the end
+    /// (`movers_final / movers_round1`); `None` when round 1 moved none.
+    #[allow(clippy::cast_precision_loss, reason = "display percentage over entity counts")]
+    pub fn moved_pct(&self) -> Option<f64> {
+        (self.movers_round1 > 0)
+            .then(|| (self.movers_final as f64) * 100.0 / (self.movers_round1 as f64))
     }
 
     #[allow(clippy::cast_precision_loss, reason = "display duration in seconds")]
@@ -97,6 +112,8 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
             clang_rejected: required("clang_rejected")?,
             unchanged: required("unchanged")?,
             indeterminate: required("indeterminate")?,
+            // A `--plan-only` target run (`spec/harness.md` §6.6.1).
+            unjudged: added_total("unjudged")?,
         };
         let sum = [
             totals.wrong,
@@ -109,6 +126,7 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
             totals.clang_rejected,
             totals.unchanged,
             totals.indeterminate,
+            totals.unjudged,
         ]
         .into_iter()
         .try_fold(0_u64, u64::checked_add);
@@ -141,6 +159,10 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
             s8_units: get_u64(&val, "s8_units").unwrap_or(0),
             wall_ns,
             peak_rss,
+            target: get_str(&val, "target").map(str::to_owned),
+            movers_round1: get_u64(&val, "movers_round1").unwrap_or(0),
+            movers_final: get_u64(&val, "movers_final").unwrap_or(0),
+            plan_only: matches!(get_field(&val, "plan_only"), Some(Value::Bool(true))),
         });
     }
     Ok(points)

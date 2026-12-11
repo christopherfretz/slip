@@ -331,6 +331,55 @@ fn s3_landed() {
     );
 }
 
+// §3 `targets` (§6.6.1, WP-392): `bench/targets.toml` refuses an unknown
+// key, an entry without `until`, an unowned expected difference of a met
+// target, a policy `Policy::parse` rejects and an unknown corpus; a
+// repository without the registry has nothing to check.
+#[test]
+fn s3_targets() {
+    let f = Fixture::new("tg");
+    f.write("bench/corpora.toml", "[tiny]\nkiln = \"tiny\"\n");
+    f.write("bench/p/only.policy", "only legacy::sys::*\n");
+    f.write("bench/p/stay.policy", "stay legacy::sys::*\n");
+    let row = "corpus = \"tiny\"\nfrom = \"legacy\"\nto = \"acme\"\ntier = \"manual\"\n";
+    f.write(
+        "bench/targets.toml",
+        &format!(
+            "[good]\n{row}state = \"planned\"\npolicy = \"bench/p/stay.policy\"\n\
+             [good.child]\nbase = \"good\"\ntier = \"daily\"\nstate = \"bring-up\"\n\
+             [bad]\n{row}state = \"met\"\ncolour = \"red\"\n\
+             [[bad.expected_diff]]\ntest = \"A.b\"\nwhy = \"T2\"\nuntil = \"never\"\n\
+             [[bad.frozen]]\nunit = \"a.cpp\"\nwhy = \"Kiln request K-1\"\n"
+        ),
+    );
+    assert_eq!(
+        lint(&f),
+        [
+            "bench/targets.toml:20: targets: `bad`: unknown key `colour`",
+            "bench/targets.toml:21: targets: `bad` is met and its expected difference `A.b` has \
+             no `owner`",
+            "bench/targets.toml:26: targets: `bad.frozen`: an entry without `until`",
+        ]
+    );
+    f.write(
+        "bench/targets.toml",
+        &format!(
+            "[good]\n{row}state = \"planned\"\npolicy = \"bench/p/only.policy\"\n\
+             [far]\n{row}state = \"planned\"\n"
+        )
+        .replace("[far]\ncorpus = \"tiny\"", "[far]\ncorpus = \"huge\""),
+    );
+    assert_eq!(
+        lint(&f),
+        [
+            "bench/targets.toml:1: targets: `good`: bench/p/only.policy: policy: only \
+             legacy::sys::*: unknown entry",
+            "bench/targets.toml:8: targets: `far`: corpus `huge` is not a table of \
+             bench/corpora.toml",
+        ]
+    );
+}
+
 // §3 `wp`: title, the five lines and their values, `Needs` naming files.
 #[test]
 fn s3_wp() {
