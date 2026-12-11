@@ -376,8 +376,18 @@ BODY
         });
         if declarator {
             assert!(seen.0 > 0, "{name}: no declarator row");
-            let proving: Vec<_> = o.attempts.iter().filter(|f| f.holders.is_ok()).collect();
+            let proving: Vec<_> =
+                o.attempts.iter().filter(|f| f.holders.is_ok() && f.outers.is_empty()).collect();
             assert!(proving.is_empty(), "{name}: {proving:?}");
+            // The alias of the default template argument is linked to the
+            // deduction it was made in (WP-391), which proves nothing.
+            for f in o.attempts.iter().filter(|f| !f.outers.is_empty()) {
+                for outer in &f.outers {
+                    let of: Vec<_> = o.attempts.iter().filter(|g| g.key == *outer).collect();
+                    assert!(!of.is_empty(), "{name}: {f:?}");
+                    assert!(of.iter().all(|g| g.holders.is_err()), "{name}: {of:?}");
+                }
+            }
             assert!(
                 o.attempts.iter().any(|f| f.holders == Err("place/no-selection")),
                 "{name}: {:?}",
@@ -386,5 +396,177 @@ BODY
         } else {
             assert!(seen.1 > 0, "{name}: no specialisation row");
         }
+    }
+}
+
+/// WP-391's probe (the `SupportTests` `HashBuilderTest.cpp` shape) without
+/// the standard headers.
+const NESTED: &str = "
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <class T> T &&declval();
+template <class...> using void_t = void;
+struct false_type { static constexpr bool value = false; };
+struct true_type { static constexpr bool value = true; };
+namespace legacy {
+template <class, template <class...> class Op, class... Args> struct detector { using value_t = false_type; };
+template <template <class...> class Op, class... Args>
+struct detector<void_t<Op<Args...>>, Op, Args...> { using value_t = true_type; };
+template <template <class...> class Op, class... Args>
+using is_detected = typename detector<void, Op, Args...>::value_t;
+template <class T> using HasF = decltype(declval<T>().f());
+template <class T> enable_if_t<is_detected<HasF, T>::value, int> h(const T &) { return 1; }
+inline int h(int) { return 2; }
+inline int use() { return h(3); }
+}";
+
+/// A feed by unit name: its holders' names (or why they prove nothing)
+/// and its outer keys' names.
+type Named = BTreeMap<String, (Result<Vec<String>, &'static str>, Vec<String>)>;
+
+/// The feeds of `o` by unit name: the holders' names (or why they prove
+/// nothing) and the outer keys' names.
+fn feeds_by_name(o: &Output) -> Named {
+    let name = |k: &Digest| {
+        let names: Vec<&String> = o.names.iter().filter(|(x, _)| x == k).map(|(_, n)| n).collect();
+        let [n] = names.as_slice() else { panic!("no one unit named for {k:?}: {names:?}") };
+        (*n).clone()
+    };
+    o.attempts
+        .iter()
+        .map(|f| {
+            let holders = f.holders.as_ref().map(|h| h.iter().map(name).collect()).map_err(|e| *e);
+            (name(&f.key), (holders, f.outers.iter().map(name).collect()))
+        })
+        .collect()
+}
+
+/// WP-391: each attempt made inside another substitution is linked to the
+/// key it was made in (`subst:<outer key>`), up to the deduction of
+/// `h<int>`, placed at the call in `use()`. The chain passes the alias
+/// `is_detected<HasF, int>`, which succeeded: its unit gets a feed too.
+/// At `-fclang-compat=22`, `h(int)` is a perfect match and `h` is never
+/// deduced: no attempt at all.
+#[test]
+fn nested_attempts_are_linked_to_the_key_they_were_made_in() {
+    let (o, _) = digest_cpp(NESTED, &RuleTable::empty(), &["-fclang-compat=19"]);
+    let deduction = "bindings in deduction of template <class> typename \
+                     enable_if<is_detected<legacy::HasF, T>::value, int>::type \
+                     legacy::h(const type-parameter-0-0 &)<int>";
+    let alias = "bindings in alias legacy::is_detected<legacy::HasF, int>";
+    let matched = "bindings in the match of legacy::detector<void, template-parameter-0-0, \
+                   type-parameter-0-1...> for <void, legacy::HasF, int>";
+    let none = || Ok(Vec::new());
+    let expected: Named = [
+        (deduction, (Ok(vec!["legacy::use()".to_owned()]), vec![])),
+        (alias, (none(), vec![deduction.to_owned()])),
+        (matched, (none(), vec![alias.to_owned()])),
+        ("bindings in alias legacy::HasF<int>", (none(), vec![matched.to_owned()])),
+        ("bindings in alias enable_if_t<false, int>", (none(), vec![deduction.to_owned()])),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v))
+    .collect();
+    assert_eq!(feeds_by_name(&o), expected);
+    let (o, _) = digest_cpp(NESTED, &RuleTable::empty(), &["-fclang-compat=22"]);
+    assert!(o.attempts.is_empty(), "{:?}", o.attempts);
+}
+
+/// WP-391, a broken chain: the alias is made inside the deduction of a
+/// generic lambda's call operator, a local template whose key the walk
+/// writes no unit for (`substitution/local`). Its outer has no unit, so it
+/// proves nothing; the deduction of `pick` it was tried under proves at its
+/// call as before.
+#[test]
+fn an_attempt_made_in_a_local_template_is_a_broken_chain() {
+    let src = "
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <class F> auto pick(F f) -> decltype(f(0), 1) { return 1; }
+inline int pick(...) { return 2; }
+namespace legacy {
+inline int use() {
+  auto l = [](auto x) -> enable_if_t<sizeof(x) == 0, int> { return 0; };
+  return pick(l);
+}
+}";
+    let (o, _) = digest_cpp(src, &RuleTable::empty(), &["-fclang-compat=19"]);
+    let feeds = feeds_by_name(&o);
+    assert_eq!(
+        feeds.get("bindings in alias enable_if_t<false, int>"),
+        Some(&(Err("place/no-outer-unit"), vec![])),
+        "{feeds:?}"
+    );
+    let pick = feeds
+        .iter()
+        .find(|(n, _)| {
+            n.starts_with("bindings in deduction of template <class> decltype(f(0) , 1) pick")
+        })
+        .expect("the deduction of pick");
+    assert!(pick.1.0.as_ref().is_ok_and(|h| h.contains(&"legacy::use()".to_owned())), "{feeds:?}");
+    assert_eq!(feeds.len(), 2, "{feeds:?}");
+}
+
+/// WP-391, chains that end at no proving place: the partial match of
+/// `detector` fails inside the alias `Det<int>`, which succeeds, and the
+/// chain is Kiln's up to `Det<int>` in each case. There it ends at a
+/// written template-id (an alias's place names where it was substituted,
+/// not a selection), at a key Kiln flags `unswept:spec-replay` (a static
+/// data member's or a variable template's initialiser), or at a base
+/// clause flagged `class-definition`. The top of the chain proves nothing,
+/// so the comparison proves nothing below it.
+#[test]
+fn a_chain_that_ends_at_no_proving_place_proves_nothing() {
+    let pre = "
+template <class T> T &&declval();
+template <class...> using void_t = void;
+struct false_type { static constexpr bool value = false; };
+struct true_type { static constexpr bool value = true; };
+template <class, template <class...> class Op, class... Args> struct detector { using value_t = false_type; };
+template <template <class...> class Op, class... Args>
+struct detector<void_t<Op<Args...>>, Op, Args...> { using value_t = true_type; };
+template <class T> using HasF = decltype(declval<T>().f());
+template <class T> using Det = typename detector<void, HasF, T>::value_t;
+";
+    let matched = "bindings in the match of detector<void, template-parameter-0-0, \
+                   type-parameter-0-1...> for <void, HasF, int>";
+    let det = "bindings in alias Det<int>";
+    for (body, top, why) in [
+        ("int use() { return Det<int>::value; }", det, "place/not-selection"),
+        (
+            "template <class T> struct S { static constexpr bool v = Det<T>::value; };\n\
+             int use() { return S<int>::v; }",
+            det,
+            "place/unswept",
+        ),
+        (
+            "template <class T> constexpr bool v = Det<T>::value;\nint use() { return v<int>; }",
+            det,
+            "place/unswept",
+        ),
+        (
+            "template <class T> struct S : Det<T> {};\nint use() { return S<int>::value; }",
+            "bindings in the base-clause of S<int>",
+            "place/incomplete",
+        ),
+    ] {
+        let (o, _) =
+            digest_cpp(&format!("{pre}{body}"), &RuleTable::empty(), &["-fclang-compat=19"]);
+        let feeds = feeds_by_name(&o);
+        let link = |name: &str, outer: &str| {
+            assert_eq!(
+                feeds.get(name),
+                Some(&(Ok(vec![]), vec![outer.to_owned()])),
+                "{body}: {feeds:?}"
+            );
+        };
+        link("bindings in alias HasF<int>", matched);
+        link(matched, det);
+        if top != det {
+            link(det, top);
+        }
+        assert_eq!(feeds.get(top), Some(&(Err(why), vec![])), "{body}: {feeds:?}");
     }
 }
