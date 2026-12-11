@@ -638,6 +638,118 @@ fn wb2_names_that_are_not_members_of_the_destination_s_parent_do_not_refuse() {
 // ---------------------------------------------------------------------------
 // SF-B1: the three views of one header.
 
+/// WP-394 (design breadth plan §4.2, the `nested-*` family): under a nested rule
+/// (`outer::legacy => outer::acme`) the new name `acme` captured by a local, by a
+/// member or by a sibling namespace of the parent is a block refusal
+/// (`to_ambiguous`), as under a root rule, and nothing is edited. Moving would
+/// make `acme::` at the capture site find the other entity, so only Kiln's
+/// lookup of the new spelling there could cure it; none is claimed.
+#[test]
+fn wp394_nested_rule_capture_of_the_new_name_is_refused() {
+    let nested = MigrateRule::parse("outer::legacy", "outer::acme").unwrap();
+    let legacy = "namespace outer {\nnamespace legacy {\nstruct T { int v = 1; };\ninline int f() { return 1; }\n}\n";
+    for (tag, a) in [
+        (
+            "local",
+            format!("{legacy}inline int g() {{ int acme = 2; return legacy::f() + acme; }}\n}}\n"),
+        ),
+        (
+            "member",
+            format!(
+                "{legacy}struct S {{\n  struct acme {{}};\n  int m() {{ return legacy::f(); }}\n}};\n}}\n"
+            ),
+        ),
+        (
+            "sibling",
+            format!(
+                "{legacy}namespace other {{\nnamespace acme {{ inline int z() {{ return 3; }} }}\n\
+                 inline int g() {{ return legacy::f() + acme::z(); }}\n}}\n}}\n"
+            ),
+        ),
+    ] {
+        let name = format!("wp394-capture-{tag}");
+        let files = [("a.cpp", a.as_str())];
+        let lp = pin_loop(&name, &nested, "", &files, None);
+        assert_ambiguous_kept(&name, &lp, &files, None);
+    }
+}
+
+/// WP-394 (the `nested-*` family): an inline `--from` under a nested rule. The
+/// opening keeps `inline` and renames its namespace; the name written through
+/// the inline namespace's parent (`outer::f()`) is respelled through the new
+/// name, as Kiln resolved it to `outer::legacy::f`. Clang accepts the image.
+/// (A unit of its own: an inline namespace must be inline at its first opening
+/// in every unit, so it shares no run with the other shapes.)
+#[test]
+fn wp394_nested_rule_inline_from_is_renamed_in_place() {
+    let nested = MigrateRule::parse("outer::legacy", "outer::acme").unwrap();
+    let a = "namespace outer {\ninline namespace legacy {\ninline int f() { return 1; }\n}\n}\n\
+             int use() { return outer::f() + outer::legacy::f(); }\n";
+    let lp = probe("wp394-inline", &nested, "", &[("a.cpp", a)], None);
+    assert_eq!(lp.end, End::Converged, "{:?}", lp.refusals);
+    assert_eq!(
+        post(&lp, "a.cpp"),
+        "namespace outer {\ninline namespace acme {\ninline int f() { return 1; }\n}\n}\n\
+         int use() { return outer::acme::f() + outer::acme::f(); }\n"
+    );
+}
+
+/// WP-394 (the `nested-*` family; follow-ups, not nested shapes): two shapes the
+/// plan finishes refusal-free with an image clang rejects, and the same under
+/// the root rule (`legacy => acme`) as under the nested one. Both fail closed:
+/// `slip verify` rejects the image (`not_parsed`, "expected namespace name").
+/// Pinned so that the flip is seen when the plan stops writing them.
+/// - An alias chain (`namespace L = outer::legacy; namespace M = L;`) to a
+///   namespace that moves whole: each use is respelled through the new name,
+///   and the alias is kept, naming a namespace that no longer exists (U3
+///   retargets no alias whose target is `--from` itself).
+/// - A using-directive for `--from` in one unit while another unit declares
+///   the destination already: the directive is kept and the uses through it are
+///   respelled, so the kept directive names nothing.
+#[test]
+fn wp394_known_fail_closed_shapes_alias_to_moved_and_directive_beside_destination() {
+    for (from, to, parent) in [("outer::legacy", "outer::acme", "outer::"), ("legacy", "acme", "")]
+    {
+        let r = MigrateRule::parse(from, to).unwrap();
+        let (open, close) =
+            if parent.is_empty() { ("", "") } else { ("namespace outer {\n", "}\n") };
+        let alias = format!(
+            "{open}namespace legacy {{\ninline int f() {{ return 1; }}\n}}\n{close}\
+             namespace L = {parent}legacy;\nnamespace M = L;\nint use() {{ return L::f() + M::f(); }}\n"
+        );
+        let dest = format!(
+            "{open}namespace acme {{ inline int e() {{ return 6; }} }}\nnamespace legacy {{\ninline int f() {{ return 1; }}\n}}\n{close}\
+             int u() {{ return {parent}legacy::f() + {parent}acme::e(); }}\n"
+        );
+        let directive = format!(
+            "{open}namespace legacy {{\ninline int g() {{ return 1; }}\n}}\n{close}\
+             using namespace {parent}legacy;\nint w() {{ return g(); }}\n"
+        );
+        for (tag, files, kept) in [
+            ("alias", vec![("a.cpp", alias.as_str())], format!("namespace L = {parent}legacy;")),
+            (
+                "directive",
+                vec![("a.cpp", dest.as_str()), ("b.cpp", directive.as_str())],
+                format!("using namespace {parent}legacy;"),
+            ),
+        ] {
+            let name = format!("wp394-fail-closed-{tag}-{}", from.len());
+            let lp = pin_loop(&name, &r, "", &files, None);
+            assert_eq!(lp.end, End::Converged, "{name}: {:?}", lp.refusals);
+            let image = lp.last.as_ref().unwrap().actual_post.clone();
+            let main = files.last().unwrap().0;
+            let text = post(&lp, main);
+            assert!(
+                text.contains(&kept) && text.contains(&format!("::{parent}acme::")),
+                "{name}: {text}"
+            );
+            let (_scratch, _tree, compiled) = compile(&name, &image, None);
+            let err = compiled.unwrap_err();
+            assert!(err.contains("expected namespace name"), "{name}: {err}");
+        }
+    }
+}
+
 #[test]
 fn sf_b1_three_views_of_one_header_converge_in_two_rounds() {
     // `x.h` read at global scope (a.cpp), inside `namespace other` (b.cpp) and inside

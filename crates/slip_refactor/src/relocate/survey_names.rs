@@ -80,8 +80,16 @@ pub(super) fn collect(
     let sm = unit.sm();
     let mut params: Option<HashMap<DeclId, DeclId>> = None;
 
-    let from_root = &rule.from[0];
-    let to_root = &rule.to[0];
+    // WP-394: under a nested rule (`outer::legacy => outer::acme`) a path that names
+    // `--from` or `--to` starts with the root (`outer::legacy::x`) or, written
+    // relative to the parent, with the renamed component (`legacy::x` inside
+    // `outer`). Both are first identifiers Slip may write or must read; under a
+    // root rule they are the same identifier.
+    let from_root = rule.from[0].as_slice();
+    let from_leaf = rule.from.last().map_or(from_root, Vec::as_slice);
+    let to_root = rule.to[0].as_slice();
+    let to_leaf = rule.to.last().map_or(to_root, Vec::as_slice);
+    let heads = [from_root, from_leaf, to_root, to_leaf];
 
     let mut names_by_file: BTreeMap<Vec<u8>, PerFileNames> = BTreeMap::new();
     let mut root_by_file: BTreeMap<Vec<u8>, PerFileRootEntities> = BTreeMap::new();
@@ -97,7 +105,7 @@ pub(super) fn collect(
 
     // Pass 1: discover namespaces under `--to` and compute their closure (inline + using-directives),
     // track which non-global scopes enclose places in owned files (for shadows),
-    // track shadow declarations of `from_root` / `to_root`, and collect `RootEntityEntry` + `GeneratedFact` openings.
+    // track shadow declarations of the `heads`, and collect `RootEntityEntry` + `GeneratedFact` openings.
     let mut to_ns_primary: HashSet<DeclId> = HashSet::new();
     let mut udir_edges: HashMap<DeclId, Vec<(DeclId, Vec<u8>)>> = HashMap::new();
     // Track owned file declarations only lazily for `ShadowsFact` (populated only if `shadow_decls` is non-empty!).
@@ -151,7 +159,7 @@ pub(super) fn collect(
             }
         }
 
-        // Shadow declarations: non-global scope declaring `from_root` or `to_root`
+        // Shadow declarations: non-global scope declaring one of the `heads`
         // (walking through transparent `LinkageSpec`/`Export` blocks, WA2 bug class).
         if let Some(parent_ctx) = transparent_enclosing_scope(ast, node.ctx())
             && ast.decls.get(parent_ctx).kind() != DeclKind::TranslationUnit
@@ -165,7 +173,7 @@ pub(super) fn collect(
             && let DeclNameView::Identifier(sym) = ast.names.view(node.name())
         {
             let ident_bytes = ast.symbols().as_str(sym).as_bytes();
-            if ident_bytes == from_root || ident_bytes == to_root {
+            if heads.contains(&ident_bytes) {
                 let scope_primary = ast.primary_context(parent_ctx);
                 let scope_kind = classify_shadow_scope(ast, scope_primary);
                 shadow_decls.push((scope_primary, ident_bytes.to_vec(), scope_kind));
@@ -383,7 +391,7 @@ pub(super) fn collect(
         if class == FileClass::Rebuilt {
             let g = gen_by_file.entry(file.clone()).or_default();
             if let Some(first_ident) = first_ident_at(sm, r.first)
-                && first_ident == *from_root
+                && (first_ident == from_root || first_ident == from_leaf)
             {
                 g.mentions_root_qualifier = true;
             }

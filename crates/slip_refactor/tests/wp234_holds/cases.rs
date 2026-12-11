@@ -125,6 +125,18 @@ fn run_full(
 }
 
 /// Like [`run_full`], with a custom `from => to` migration rule.
+/// WP-394 (`spec/landed/migrate/WP-394.md` §1): a `--to` outside the parent of a
+/// multi-component `--from` is an input error of the fold (`to_parent`), before any
+/// row is read.
+fn assert_to_parent(tag: &str, from: &str, to: &str, files: &[(&str, &str)]) {
+    let r = MigrateRule::parse(from, to).unwrap();
+    let fx = Fixture::build_rule(tag, &r, files, &one("m.cpp"));
+    let mut opts =
+        FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Wraps::Wired, Derived::Unwired);
+    let err = fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts).unwrap_err();
+    assert!(matches!(err, FoldError::ToParent { .. }), "{tag}: {err}");
+}
+
 fn run_full_rule(
     tag: &str,
     from: &str,
@@ -1064,27 +1076,14 @@ fn adl_hold_v6_v6m_v6n_bold_test() {
     assert_hold_golden("adl_hold_v6m", &r6m, &[]);
     assert!(!stays_either(&r6m, "outer::legacy::H"), "v6m: H must move:\n{}", r6m.summary());
 
-    // v6n: `outer` is NOT a prefix of `to = acme` -> bold test fails -> `ord_ns(fixed, H)` keeps `H`!
+    // v6n: `outer` is NOT a prefix of `to = acme`. Until WP-394 the bold test failed and
+    // `ord_ns(fixed, H)` kept `H`; such a rule is now refused at the rule (`to_parent`):
+    // a multi-component `--from` keeps its parent.
     let x6n = "namespace ext { enum E : unsigned { ex = 1, ey = 2 }; }\n\
                namespace outer { constexpr ext::E operator|(ext::E, ext::E) { return ext::E(0); } }\n\
                namespace outer::legacy { struct H { int v = int(unsigned(ext::ex | ext::ey)); }; struct K { int v; }; }\n";
     let m6n = "#include \"x.h\"\nint main() { return $(outer::legacy::H){}.v + $(outer::legacy::K){}.v; }\n";
-    let r6n = run_full_rule(
-        "adl_hold_v6n",
-        "outer::legacy",
-        "acme",
-        &[("x.h", x6n), ("m.cpp", m6n)],
-        &one("m.cpp"),
-        &["m.cpp"],
-        "",
-    );
-    assert_hold_golden(
-        "adl_hold_v6n",
-        &r6n,
-        &["x.h h_op holder=outer::legacy::H routes=[ord_ns(fixed)]"],
-    );
-    assert!(stays_either(&r6n, "outer::legacy::H"), "v6n: H must stay:\n{}", r6n.summary());
-    assert!(!stays_either(&r6n, "outer::legacy::K"), "v6n: K must move:\n{}", r6n.summary());
+    assert_to_parent("adl_hold_v6n", "outer::legacy", "acme", &[("x.h", x6n), ("m.cpp", m6n)]);
 }
 
 /// `v7` (F1 §7 `both_routes` + Design 227r §2.5 `static_assert` holder):
@@ -2672,17 +2671,14 @@ fn adl_hold_rv_p3_p4_p5_p6_two_view_and_using() {
                       namespace outer::legacy { struct S { unsigned v = unsigned(ext::ex | ext::ey); }; struct K { int v; }; }\n";
     let p3_outer_m = "#include \"x.h\"\n\
                       int main() { return int($(outer::legacy::S){}.v) + $(outer::legacy::K){}.v; }\n";
-    let r_outer = run_full_rule(
+    // `outer::legacy => acme` (the using-declaration in `outer` lost to `S` once it
+    // leaves `outer`) is refused at the rule since WP-394 (`to_parent`).
+    assert_to_parent(
         "adl_hold_rv_p3_outer",
         "outer::legacy",
         "acme",
         &[("x.h", p3_outer_x), ("m.cpp", p3_outer_m)],
-        &one("m.cpp"),
-        &["m.cpp"],
-        "",
     );
-    assert!(stays_either(&r_outer, "outer::legacy::S"), "{}", r_outer.summary());
-    assert!(!stays_either(&r_outer, "outer::legacy::K"), "{}", r_outer.summary());
 
     // p4: two-view named call (requalifier's row -> `g` does not over-stay).
     let p4_dep = "#pragma once\nnamespace legacy { inline int f(int) { return 1; } }\n";
