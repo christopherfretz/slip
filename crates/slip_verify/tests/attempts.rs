@@ -37,6 +37,7 @@ fn feed(key: u8, dig: u8, holders: Result<Vec<u8>, &'static str>) -> AttemptFeed
         key: d(key),
         digest: d(dig),
         holders: holders.map(|h| h.into_iter().map(d).collect()),
+        outers: Vec::new(),
     }
 }
 
@@ -302,4 +303,248 @@ fn one_sided_attempt_with_a_holder_that_differs_only_in_a_derived_unit_is_a_find
     let c = compare(vec![CALLER]);
     assert!(!attempt_finding(&c), "{:?}", c.findings);
     assert_eq!(c.relaxed_stats.attempts_accepted, 1);
+}
+
+// WP-391: an attempt made inside another substitution. Kiln links it to the
+// outer key (`subst:<outer key>`), and the walk gives that key's unit
+// (`AttemptFeed::outers`). The attempt is proven when every outer key is:
+// the same in both images, or itself a proven attempt, up the chain.
+
+const OUTER: u8 = 0xb0;
+const NESTED: u8 = 0xb1;
+const INNER: u8 = 0xb2;
+
+/// A feed whose places are all `Subst` ones: no holder, these outer keys.
+fn nested(key: u8, dig: u8, outers: &[u8]) -> AttemptFeed {
+    AttemptFeed {
+        key: d(key),
+        digest: d(dig),
+        holders: Ok(Vec::new()),
+        outers: outers.iter().copied().map(d).collect(),
+    }
+}
+
+/// The caller's declared unit (`pre_caller`, `post_caller` digests) and
+/// the derived units `pre_v`, `post_v`, compared with the feeds.
+fn run_nested(
+    (pre_caller, post_caller): (u8, u8),
+    pre_v: Vec<Unit>,
+    post_v: Vec<Unit>,
+    pre_attempts: &[AttemptFeed],
+    post_attempts: &[AttemptFeed],
+) -> Comparison {
+    let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, pre_caller)]);
+    let post_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, post_caller)]);
+    let pre_v = group(GroupClass::Derived, b"a.cpp", pre_v);
+    let post_v = group(GroupClass::Derived, b"a.cpp", post_v);
+    let holds = |_: u64| false;
+    let cx = RelaxedContext {
+        pre: &[],
+        post: &[],
+        pre_alternates: &[],
+        has_namespace_rule: true,
+        namespace_rule_used: true,
+        claim_holds: &holds,
+        pre_attempts,
+        post_attempts,
+    };
+    compare_groups_relaxed(&[&pre_d, &pre_v], &[&post_d, &post_v], &Exemptions::none(), Some(&cx))
+        .expect("comparison")
+}
+
+/// The keys of the `derived_changed` findings, ascending.
+fn changed(c: &Comparison) -> Vec<Digest> {
+    let mut v: Vec<Digest> = c
+        .findings
+        .iter()
+        .filter(|f| f.kind == FindingKind::DerivedChanged)
+        .filter_map(|f| f.key)
+        .collect();
+    v.sort_unstable();
+    v
+}
+
+/// The lost outer attempt (placed at the call in the caller, the same in
+/// both images) and the attempts made in it, on the pre-image only.
+fn lost_chain() -> Vec<Unit> {
+    vec![attempt(OUTER, 1), attempt(NESTED, 2), attempt(INNER, 3)]
+}
+
+/// The probe's shape: the outer deduction is accepted at its call, and the
+/// alias bindings and partial match made in it follow it up the chain.
+#[test]
+fn wp391_nested_attempt_follows_its_accepted_outer_up_the_chain() {
+    let feeds = [
+        feed(OUTER, 1, Ok(vec![CALLER])),
+        nested(NESTED, 2, &[OUTER]),
+        nested(INNER, 3, &[NESTED]),
+    ];
+    let c = run_nested((5, 5), lost_chain(), vec![], &feeds, &[]);
+    assert!(c.findings.is_empty(), "{:?}", c.findings);
+    assert_eq!(c.relaxed_stats.attempts_accepted, 3);
+    assert_eq!(c.relaxed_stats.attempts_unproven, 0);
+}
+
+/// An outer that is not proven (its places prove nothing, its holder
+/// changed, or it has no feed) leaves every attempt below it a finding.
+#[test]
+fn wp391_an_outer_that_is_not_proven_proves_nothing() {
+    let below = [nested(NESTED, 2, &[OUTER]), nested(INNER, 3, &[NESTED])];
+    let all = vec![d(OUTER), d(NESTED), d(INNER)];
+    for (label, outer, caller) in [
+        ("unswept", Some(feed(OUTER, 1, Err("place/unswept"))), (5, 5)),
+        ("holder changed", Some(feed(OUTER, 1, Ok(vec![CALLER]))), (5, 6)),
+        ("no feed", None, (5, 5)),
+    ] {
+        let mut feeds: Vec<AttemptFeed> = outer.into_iter().chain(below.clone()).collect();
+        feeds.sort_by_key(|f| (f.key, f.digest));
+        let c = run_nested(caller, lost_chain(), vec![], &feeds, &[]);
+        assert_eq!(changed(&c), all, "{label}: {:?}", c.findings);
+        assert_eq!(c.relaxed_stats.attempts_unproven, 3, "{label}");
+        assert_eq!(c.relaxed_stats.attempts_accepted, 0, "{label}");
+    }
+}
+
+/// An outer that differs between the images, as a unit that is no
+/// attempt (a successful substitution whose bindings changed): the attempt
+/// made in it is not proven.
+#[test]
+fn wp391_an_outer_that_differs_between_images_proves_nothing() {
+    let feeds = [nested(NESTED, 2, &[OUTER])];
+    let c = run_nested(
+        (5, 5),
+        vec![unit(OUTER, 1), attempt(NESTED, 2)],
+        vec![unit(OUTER, 9)],
+        &feeds,
+        &[],
+    );
+    assert_eq!(changed(&c), [d(OUTER), d(NESTED)], "{:?}", c.findings);
+    assert_eq!(c.relaxed_stats.attempts_unproven, 1);
+}
+
+/// An outer the same in both images proves the attempt made in it, on
+/// either side and with another digest on the other side.
+#[test]
+fn wp391_an_outer_the_same_in_both_images_proves() {
+    let c = run_nested(
+        (5, 5),
+        vec![unit(OUTER, 1), attempt(NESTED, 2)],
+        vec![unit(OUTER, 1), attempt(NESTED, 3)],
+        &[nested(NESTED, 2, &[OUTER])],
+        &[nested(NESTED, 3, &[OUTER])],
+    );
+    assert!(c.findings.is_empty(), "{:?}", c.findings);
+    assert_eq!(c.relaxed_stats.attempts_accepted, 1);
+    // Each side's unmatched unit needs its own image's link.
+    let c = run_nested(
+        (5, 5),
+        vec![unit(OUTER, 1), attempt(NESTED, 2)],
+        vec![unit(OUTER, 1), attempt(NESTED, 3)],
+        &[nested(NESTED, 2, &[OUTER])],
+        &[],
+    );
+    assert_eq!(changed(&c), [d(NESTED)], "{:?}", c.findings);
+}
+
+/// A chain that never reaches a construct place (a cycle, or a key
+/// linked to itself) proves nothing: the least fixed point.
+#[test]
+fn wp391_a_cycle_proves_nothing() {
+    let units = vec![attempt(NESTED, 2), attempt(INNER, 3)];
+    let cycle = [nested(NESTED, 2, &[INNER]), nested(INNER, 3, &[NESTED])];
+    let c = run_nested((5, 5), units.clone(), vec![], &cycle, &[]);
+    assert_eq!(changed(&c), [d(NESTED), d(INNER)], "{:?}", c.findings);
+    assert_eq!(c.relaxed_stats.attempts_unproven, 2);
+    let to_itself = [nested(NESTED, 2, &[NESTED])];
+    let c = run_nested((5, 5), vec![attempt(NESTED, 2)], vec![], &to_itself, &[]);
+    assert_eq!(changed(&c), [d(NESTED)], "{:?}", c.findings);
+    // A cycle hanging off a proven outer is still a cycle.
+    let feeds = [
+        feed(OUTER, 1, Ok(vec![CALLER])),
+        nested(NESTED, 2, &[OUTER, INNER]),
+        nested(INNER, 3, &[NESTED]),
+    ];
+    let c = run_nested((5, 5), lost_chain(), vec![], &feeds, &[]);
+    assert_eq!(changed(&c), [d(NESTED), d(INNER)], "{:?}", c.findings);
+    assert_eq!(c.relaxed_stats.attempts_accepted, 1);
+}
+
+/// A broken chain (the walk found no unit for the outer key) is a feed
+/// that proves nothing.
+#[test]
+fn wp391_a_broken_chain_proves_nothing() {
+    let feeds = [feed(OUTER, 1, Ok(vec![CALLER])), feed(NESTED, 2, Err("place/no-outer-unit"))];
+    let c = run_nested((5, 5), vec![attempt(OUTER, 1), attempt(NESTED, 2)], vec![], &feeds, &[]);
+    assert_eq!(changed(&c), [d(NESTED)], "{:?}", c.findings);
+}
+
+/// Every outer of a key must be proven, and so must every holder of a key
+/// with construct places beside its `Subst` ones.
+#[test]
+fn wp391_every_outer_and_holder_must_prove() {
+    // Two outers, one not proven.
+    let feeds = [
+        feed(OUTER, 1, Ok(vec![CALLER])),
+        nested(NESTED, 2, &[OUTER, INNER]),
+        feed(INNER, 3, Err("place/unswept")),
+    ];
+    let c = run_nested((5, 5), lost_chain(), vec![], &feeds, &[]);
+    assert_eq!(changed(&c), [d(NESTED), d(INNER)], "{:?}", c.findings);
+    // A holder beside the outer: it must be the same too.
+    let mixed = |holders: Vec<u8>| AttemptFeed {
+        key: d(NESTED),
+        digest: d(2),
+        holders: Ok(holders.into_iter().map(d).collect()),
+        outers: vec![d(OUTER)],
+    };
+    let units = || vec![unit(CALLER_OPERANDS, 1), attempt(OUTER, 1), attempt(NESTED, 2)];
+    let post = || vec![unit(CALLER_OPERANDS, 7)];
+    let feeds = [feed(OUTER, 1, Ok(vec![CALLER])), mixed(vec![CALLER_OPERANDS])];
+    let c = run_nested((5, 5), units(), post(), &feeds, &[]);
+    assert!(changed(&c).contains(&d(NESTED)), "{:?}", c.findings);
+    assert!(!changed(&c).contains(&d(OUTER)), "{:?}", c.findings);
+    let feeds = [feed(OUTER, 1, Ok(vec![CALLER])), mixed(vec![CALLER])];
+    let c = run_nested((5, 5), units(), post(), &feeds, &[]);
+    assert!(!changed(&c).contains(&d(NESTED)), "{:?}", c.findings);
+}
+
+/// No step 2r context: every unmatched attempt is a finding, nested or not.
+#[test]
+fn wp391_without_the_relaxed_context_a_nested_attempt_is_a_finding() {
+    let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5)]);
+    let pre_v = group(GroupClass::Derived, b"a.cpp", lost_chain());
+    let post_v = group(GroupClass::Derived, b"a.cpp", vec![]);
+    let c =
+        compare_groups_relaxed(&[&pre_d, &pre_v], &[&pre_d, &post_v], &Exemptions::none(), None)
+            .expect("comparison");
+    assert_eq!(changed(&c), [d(OUTER), d(NESTED), d(INNER)], "{:?}", c.findings);
+}
+
+/// The probe's chain passes a substitution that succeeded (the alias
+/// `is_detected<HasF, int>`, made in the lost deduction, in which the
+/// partial match was made): lost on one side, it is no finding of its own,
+/// and it proves what was made in it when its own places do.
+#[test]
+fn wp391_a_lost_substitution_that_succeeded_carries_the_chain() {
+    const MID: u8 = 0xb3;
+    let units = || vec![attempt(OUTER, 1), attempt(NESTED, 2), unit(MID, 4)];
+    let below = nested(NESTED, 2, &[MID]);
+    let mut feeds = vec![feed(OUTER, 1, Ok(vec![CALLER])), below.clone(), nested(MID, 4, &[OUTER])];
+    feeds.sort_by_key(|f| (f.key, f.digest));
+    let c = run_nested((5, 5), units(), vec![], &feeds, &[]);
+    assert!(c.findings.is_empty(), "{:?}", c.findings);
+    assert_eq!(c.relaxed_stats.attempts_accepted, 2);
+    // No feed of the succeeded substitution, or one that proves nothing.
+    for mid in [None, Some(feed(MID, 4, Err("place/not-selection")))] {
+        let mut feeds: Vec<AttemptFeed> =
+            [feed(OUTER, 1, Ok(vec![CALLER])), below.clone()].into_iter().chain(mid).collect();
+        feeds.sort_by_key(|f| (f.key, f.digest));
+        let c = run_nested((5, 5), units(), vec![], &feeds, &[]);
+        assert_eq!(changed(&c), [d(NESTED)], "{:?}", c.findings);
+    }
+    // On both sides with other digests, it changed: no proof, whatever its
+    // feeds say.
+    let both = [nested(MID, 5, &[OUTER])];
+    let c = run_nested((5, 5), units(), vec![unit(MID, 5)], &feeds, &both);
+    assert!(changed(&c).contains(&d(NESTED)), "{:?}", c.findings);
 }

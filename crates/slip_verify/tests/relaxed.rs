@@ -2172,6 +2172,7 @@ fn step_2r_pairs_prove_a_one_sided_attempt_they_hold() {
             key: d(0xa0),
             digest: d(0xa1),
             holders: Ok(holders.into_iter().map(d).collect()),
+            outers: Vec::new(),
         }];
         let cx = RelaxedContext {
             pre: &ru_pre,
