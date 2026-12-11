@@ -83,6 +83,36 @@ pub struct Options {
     /// command's `--keep` sets both; a caller that needs the patch of a
     /// finished run sets only `keep`.
     pub keep_failed: bool,
+    /// A policy file passed to `slip migrate run --policy` (`spec/migrate.md`
+    /// §7); `corpus migrate` passes none.
+    pub policy: Option<PathBuf>,
+    /// The compilation database the run reads: the corpus's own, or a
+    /// filtered copy written into the run's work directory.
+    pub database: Database,
+    /// Stop after the pin loop (`slip migrate run`): no judge runs, and every
+    /// unit a judge would decide is `unjudged`.
+    pub plan_only: bool,
+}
+
+/// The compilation database a run reads (`spec/harness.md` §6.6.1).
+#[derive(Clone, Default, PartialEq, Eq)]
+pub enum Database {
+    /// The corpus's `build/compile_commands.json`.
+    #[default]
+    Corpus,
+    /// These bytes, written as `compile_commands.json` into the run's work
+    /// directory and passed as `--db` (a registry target's closure,
+    /// `targets::filter_database`).
+    Filtered(Vec<u8>),
+}
+
+impl std::fmt::Debug for Database {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Database::Corpus => f.write_str("Corpus"),
+            Database::Filtered(bytes) => write!(f, "Filtered({} bytes)", bytes.len()),
+        }
+    }
 }
 
 /// Environment inputs for [`run`] (injectable in tests).
@@ -135,6 +165,9 @@ pub enum UnitOutcome {
     ClangRejected,
     Unchanged,
     Indeterminate,
+    /// A unit a judge would decide, in a `--plan-only` run (`spec/harness.md`
+    /// §6.6.1): no judge ran. `corpus migrate` never has one.
+    Unjudged,
 }
 
 impl UnitOutcome {
@@ -150,6 +183,7 @@ impl UnitOutcome {
             UnitOutcome::ClangRejected => "clang_rejected",
             UnitOutcome::Unchanged => "unchanged",
             UnitOutcome::Indeterminate => "indeterminate",
+            UnitOutcome::Unjudged => "unjudged",
         }
     }
 }
@@ -168,10 +202,12 @@ pub struct OutcomeTotals {
     pub clang_rejected: u64,
     pub unchanged: u64,
     pub indeterminate: u64,
+    /// Only a `--plan-only` run has any; written only when not zero.
+    pub unjudged: u64,
 }
 
 impl OutcomeTotals {
-    /// Sum of the ten outcome buckets. Always equals `total` when tallied by [`tally_outcomes`].
+    /// Sum of the eleven outcome buckets. Always equals `total` when tallied by [`tally_outcomes`].
     pub const fn sum(&self) -> u64 {
         self.wrong
             + self.broken
@@ -183,6 +219,7 @@ impl OutcomeTotals {
             + self.clang_rejected
             + self.unchanged
             + self.indeterminate
+            + self.unjudged
     }
 }
 
@@ -369,6 +406,7 @@ pub fn tally_outcomes(units: &[UnitResult]) -> Result<OutcomeTotals, String> {
             UnitOutcome::ClangRejected => totals.clang_rejected += 1,
             UnitOutcome::Unchanged => totals.unchanged += 1,
             UnitOutcome::Indeterminate => totals.indeterminate += 1,
+            UnitOutcome::Unjudged => totals.unjudged += 1,
         }
     }
     if totals.sum() != totals.total {
@@ -476,6 +514,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             verify_timeout: verify_timeout.unwrap_or(DEFAULT_VERIFY_TIMEOUT),
             keep,
             keep_failed: keep,
+            policy: None,
+            database: Database::Corpus,
+            plan_only: false,
         },
     ))
 }
@@ -573,16 +614,36 @@ pub fn run(repo: &Path, args: &[String], env: &Env, out: &mut dyn Write) -> Resu
 /// last-run JSON and appends its history line; `corpus support-tests`
 /// (WP-364) runs the same pipeline over a wider selection and writes its
 /// own result file and no history line, so the curve's numbers stay its own.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A registry target (`corpus target run`, `spec/harness.md` §6.6.1) writes
+/// its own result file and its own history file.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Record {
     /// [`result_path`] and [`history_path`].
     Curve,
     /// This result file only.
     ResultOnly(PathBuf),
+    /// A registry target's files.
+    Target(Box<TargetRecord>),
+}
+
+/// The files and the further fields of a registry target's run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TargetRecord {
+    /// The target's name: the first field of its result and of its history
+    /// line, so the lines of two targets never mix unnoticed.
+    pub name: String,
+    pub result: PathBuf,
+    /// The history file this run appends its line to.
+    pub history: PathBuf,
+    /// Further fields of the run's `selection` (the registry's `tests` and
+    /// `excluded`), in the result and the history line.
+    pub selection: Vec<(&'static str, Value)>,
+    /// Further fields of the result file only (the closure).
+    pub result_fields: Vec<(&'static str, Value)>,
 }
 
 /// What [`run_recorded`] leaves behind.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Migrated {
     /// The measured verdict (`status` is not `error`).
     pub passed: bool,
@@ -591,6 +652,8 @@ pub struct Migrated {
     /// With `--keep`: the run's work directory (it holds `final.patch`) and
     /// the directory it lies in, for [`slip_run::remove_tree`].
     pub kept: Option<(PathBuf, PathBuf)>,
+    /// The run's history point, whether or not a history file got it.
+    pub point: Value,
 }
 
 /// [`run`] with parsed options, recording as `record` says.
@@ -627,17 +690,43 @@ pub fn run_recorded(
     let run_tag = format!("{}-{}-{}", ns_slug(&opts.from), ns_slug(&opts.to), std::process::id());
     let (work_dir, work_parent) =
         make_work_dir(repo, &layout, &c.name, &run_tag, env).map_err(e)?;
+    let database = match &opts.database {
+        Database::Corpus => layout.database(),
+        Database::Filtered(bytes) => {
+            let path = work_dir.join("compile_commands.json");
+            let written = fs::write(&path, bytes)
+                .map_err(|err| format!("cannot write {}: {err}", path.display()))
+                .and_then(|()| rename::check_database(&path));
+            if let Err(err) = written {
+                let _ = slip_run::remove_tree(&work_parent, &work_dir);
+                return Err(Failure::Error(err));
+            }
+            path
+        }
+    };
 
-    let selection = selection_json(&layout, opts, &owned, &readonly, &rebuilt);
+    let mut selection = selection_json(repo, &layout, opts, &owned, &readonly, &rebuilt);
     let commit = git_head(repo);
     let kiln_pin = git_kiln_pin(repo);
-    let (result, history) = match record {
-        Record::Curve => (result_path(repo, &c.name, &opts.from, &opts.to), true),
-        Record::ResultOnly(path) => (path.clone(), false),
+    let (result, history, target) = match record {
+        Record::Curve => (
+            result_path(repo, &c.name, &opts.from, &opts.to),
+            Some(history_path(repo, &c.name)),
+            None,
+        ),
+        Record::ResultOnly(path) => (path.clone(), None, None),
+        Record::Target(t) => {
+            if let Value::Object(fields) = &mut selection {
+                fields.extend(t.selection.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
+            }
+            (t.result.clone(), Some(t.history.clone()), Some(&**t))
+        }
     };
     let exec_result = execute_run(
         repo,
         &result,
+        target,
+        &database,
         c,
         &layout,
         opts,
@@ -682,28 +771,35 @@ pub fn run_recorded(
                 ("peak_rss_sum", u64_val(0)),
                 ("wall_ns", u64_val(elapsed_ns(total_start))),
             ];
-            if history {
-                write_history(
-                    repo,
-                    name,
-                    &history_fields(point, opts, selection, commit, kiln_pin, slip_digest),
-                    out,
-                )
-                .map_err(|history| Failure::Error(format!("{message}; {history}")))?;
+            let point = history_fields(
+                point,
+                target.map(|t| t.name.as_str()),
+                opts,
+                selection,
+                commit,
+                kiln_pin,
+                slip_digest,
+            );
+            if let Some(history) = &history {
+                write_history(repo, history, &point, out)
+                    .map_err(|history| Failure::Error(format!("{message}; {history}")))?;
             }
             return Err(Failure::Error(message));
         }
     };
-    if history {
-        write_history(
-            repo,
-            name,
-            &history_fields(run_fields, opts, selection, commit, kiln_pin, slip_digest),
-            out,
-        )
-        .map_err(Failure::Error)?;
+    let point = history_fields(
+        run_fields,
+        target.map(|t| t.name.as_str()),
+        opts,
+        selection,
+        commit,
+        kiln_pin,
+        slip_digest,
+    );
+    if let Some(history) = &history {
+        write_history(repo, history, &point, out).map_err(Failure::Error)?;
     }
-    Ok(Migrated { passed, result, kept })
+    Ok(Migrated { passed, result, kept, point })
 }
 
 enum ExecuteFailure {
@@ -718,6 +814,7 @@ impl From<String> for ExecuteFailure {
 }
 
 fn selection_json(
+    repo: &Path,
     layout: &Layout,
     opts: &Options,
     owned: &[PathBuf],
@@ -732,23 +829,41 @@ fn selection_json(
                 .collect(),
         )
     };
-    obj(vec![
+    let mut fields = vec![
         ("owned", relative(owned)),
         ("readonly", relative(readonly)),
         ("rebuilt", relative(rebuilt)),
         ("only", Value::Array(opts.only.iter().cloned().map(Value::Str).collect())),
         ("max_rounds", u64_val(opts.max_rounds)),
-    ])
+    ];
+    // Only a run that has them records them: the curve's selection is as
+    // it was.
+    if let Some(policy) = &opts.policy {
+        fields.push(("policy", Value::Str(rel_display(&policy.display().to_string(), repo))));
+    }
+    if matches!(opts.database, Database::Filtered(_)) {
+        fields.push(("database", Value::Str("filtered".to_owned())));
+    }
+    obj(fields)
 }
 
 fn history_fields(
-    mut fields: Vec<(&'static str, Value)>,
+    run_fields: Vec<(&'static str, Value)>,
+    target: Option<&str>,
     opts: &Options,
     selection: Value,
     commit: String,
     kiln_pin: String,
     slip_digest: String,
 ) -> Value {
+    let mut fields = Vec::with_capacity(run_fields.len() + 10);
+    if let Some(target) = target {
+        fields.push(("target", Value::Str(target.to_owned())));
+    }
+    fields.extend(run_fields);
+    if opts.plan_only {
+        fields.push(("plan_only", Value::Bool(true)));
+    }
     fields.extend([
         ("date", Value::Str(utc_iso8601_now())),
         ("commit", Value::Str(commit)),
@@ -763,13 +878,12 @@ fn history_fields(
 
 fn write_history(
     repo: &Path,
-    name: &str,
+    path: &Path,
     entry: &Value,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    let path = history_path(repo, name);
-    append_history_line(&path, entry)?;
-    say(out, &format!("history {}", path.strip_prefix(repo).unwrap_or(&path).display()));
+    append_history_line(path, entry)?;
+    say(out, &format!("history {}", path.strip_prefix(repo).unwrap_or(path).display()));
     Ok(())
 }
 
@@ -779,6 +893,8 @@ type RunFields = Vec<(&'static str, Value)>;
 fn execute_run(
     repo: &Path,
     res_path: &Path,
+    target: Option<&TargetRecord>,
+    database: &Path,
     c: &Corpus,
     layout: &Layout,
     opts: &Options,
@@ -809,7 +925,7 @@ fn execute_run(
         "migrate".into(),
         "run".into(),
         "--db".into(),
-        layout.database().into(),
+        database.into(),
         "--from".into(),
         (&opts.from).into(),
         "--to".into(),
@@ -845,6 +961,9 @@ fn execute_run(
     }
     if let Some(j) = opts.jobs {
         m_args.extend(["-j".into(), j.to_string().into()]);
+    }
+    if let Some(policy) = &opts.policy {
+        m_args.extend(["--policy".into(), policy.into()]);
     }
 
     say(
@@ -920,8 +1039,12 @@ fn execute_run(
             .into());
     }
 
-    let judged_units: Vec<&SummaryUnit> =
-        summary.units.iter().filter(|u| needs_judges(u.edited, &u.round0_status)).collect();
+    // `--plan-only` (`spec/harness.md` §6.6.1): no judge runs.
+    let judged_units: Vec<&SummaryUnit> = summary
+        .units
+        .iter()
+        .filter(|u| !opts.plan_only && needs_judges(u.edited, &u.round0_status))
+        .collect();
     if summary.overlay_id.is_none() && judged_units.iter().any(|u| u.edited) {
         return Err("migration summary marks units edited without an overlay".to_owned().into());
     }
@@ -1006,7 +1129,7 @@ fn execute_run(
         let mut parse_args: Vec<OsString> = vec![
             "parse".into(),
             "--db".into(),
-            layout.database().into(),
+            database.into(),
             "--store".into(),
             verify_store_dir.clone().into(),
         ];
@@ -1163,7 +1286,11 @@ fn execute_run(
         {
             judged_by_outcome += 1;
         }
-        let (outcome, cause) = classify_unit(&ev);
+        let (outcome, cause) = if opts.plan_only && needs_judges(u.edited, &u.round0_status) {
+            (UnitOutcome::Unjudged, None)
+        } else {
+            classify_unit(&ev)
+        };
         if matches!(ev.clang, Some(ClangVerdict::Rejected { .. })) {
             clang_failed += 1;
             if sound_plan && outcome == UnitOutcome::Refused {
@@ -1228,6 +1355,9 @@ fn execute_run(
             totals.indeterminate
         ),
     );
+    if totals.unjudged > 0 {
+        say(out, &format!("unjudged={} (plan only: no judge ran)", totals.unjudged));
+    }
 
     // ----- Step 4: write last-run JSON & append history JSONL ----------------
     let total_wall_ns = elapsed_ns(total_start);
@@ -1255,7 +1385,7 @@ fn execute_run(
         "ok"
     };
 
-    let result_doc = obj(vec![
+    let mut result_doc = obj(vec![
         ("corpus", Value::Str(c.name.clone())),
         ("commit", Value::Str(commit.to_owned())),
         ("kiln_pin", Value::Str(kiln_pin.to_owned())),
@@ -1343,6 +1473,13 @@ fn execute_run(
         ),
     ]);
 
+    if let (Some(t), Value::Object(fields)) = (target, &mut result_doc) {
+        fields.insert(0, ("target".to_owned(), Value::Str(t.name.clone())));
+        if opts.plan_only {
+            fields.push(("plan_only".to_owned(), Value::Bool(true)));
+        }
+        fields.extend(t.result_fields.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
+    }
     if let Some(parent) = res_path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
@@ -2355,7 +2492,7 @@ fn build_top_causes(
 }
 
 fn totals_json(t: &OutcomeTotals) -> Value {
-    obj(vec![
+    let mut fields = vec![
         ("total", u64_val(t.total)),
         ("wrong", u64_val(t.wrong)),
         ("broken", u64_val(t.broken)),
@@ -2367,7 +2504,12 @@ fn totals_json(t: &OutcomeTotals) -> Value {
         ("clang_rejected", u64_val(t.clang_rejected)),
         ("unchanged", u64_val(t.unchanged)),
         ("indeterminate", u64_val(t.indeterminate)),
-    ])
+    ];
+    // The curve never has one, and its lines stay as they were.
+    if t.unjudged > 0 {
+        fields.push(("unjudged", u64_val(t.unjudged)));
+    }
+    obj(fields)
 }
 
 fn causes_json(causes: &BTreeMap<&'static str, BTreeMap<String, u64>>) -> Value {

@@ -1,0 +1,240 @@
+# The breadth targets of `cargo xtask corpus target` (spec/harness.md §6.6.1).
+# One table per target, keyed by its name (dot-separated parts of lower-case
+# letters, digits, `-` and `_`).
+#
+#   base          a target whose keys this one inherits (every key but
+#                 `base`, `tier` and `state`); a key or array table written
+#                 here replaces the inherited one
+#   corpus        a table of bench/corpora.toml
+#   from, to      the migration's namespaces
+#   tests         test binaries (CMake targets): the selection is the union of
+#                 their link closures, from the CMake file API, passed to
+#                 `slip` as a filtered compilation database
+#   only          substrings of a unit's path: the selection of a target
+#                 without tests (one or the other, never both; neither selects
+#                 every unit of the database)
+#   owned, readonly, rebuilt   as `corpus migrate`'s flags, relative to the
+#                 corpus directory
+#   tier          landing | daily | nightly | weekly | manual
+#   state         planned | bring-up | met | parked
+#   max_rounds    `--max-rounds` (default 8)
+#   jobs          `-j` (a run's `-j` overrides it)
+#   policy        a policy file (spec/migrate.md §7), relative to the
+#                 repository, passed as `slip migrate run --policy`
+#   moved, stayed witnesses: entities that must end as movers, and as stayers
+#   budget_minutes, budget_rss_gb   1.2 times the first measured run
+#
+# Array tables, every entry with `why` (a Kiln request or a Slip package) and
+# `until` (a condition somebody can check):
+#   [[<t>.excluded]]       unit = a closure unit kept out of the migration
+#   [[<t>.frozen]]         unit = a unit the plan may freeze
+#   [[<t>.patch]]          path = a companion patch applied after final.patch
+#   [[<t>.expected_diff]]  test = a test id whose outcome may differ; `owner`
+#                          is required once the target is met
+#
+# Units and witnesses are measured, never guessed: every target below is
+# `planned` until its first run.
+
+# ---------------------------------------------------------------------------
+# Lines without tests: `corpus migrate`'s selections
+
+[lib-support-slice]               # the curve: llvm/lib/Support
+corpus = "llvm"
+from = "llvm"
+to = "mason"
+only = ["llvm/lib/Support/"]
+owned = ["src/llvm"]
+rebuilt = ["build"]
+tier = "manual"
+state = "planned"
+
+[lib-ir-slice]                    # the diagnostic lib/IR slice
+base = "lib-support-slice"
+only = ["llvm/lib/IR/"]
+tier = "manual"
+state = "planned"
+
+# ---------------------------------------------------------------------------
+# Axis 1: more of LLVM, the same migration
+
+[support]                         # A0
+corpus = "llvm"
+from = "llvm"
+to = "mason"
+tests = ["SupportTests"]
+owned = ["src/llvm", "src/third-party/unittest"]
+readonly = []
+rebuilt = ["build"]
+tier = "landing"
+state = "planned"
+max_rounds = 8
+
+[[support.excluded]]
+unit = "third-party/unittest/googletest/src/gtest-all.cc"
+why = "Kiln records no ROUTES_COMPLETE for an explicit function template specialization used as a value (Delete<TestEventListener> in gtest.cc), and that observer error refuses the whole plan"
+until = "the Kiln record is at Slip's pin"
+
+[adt]                             # A1
+base = "support"
+tests = ["ADTTests"]
+tier = "daily"
+state = "planned"
+
+[ir-small]                        # A3
+base = "support"
+tests = ["AsmParserTests", "SandboxIRTests", "RemarksTests"]
+tier = "daily"
+state = "planned"
+
+[leaves]                          # A2
+base = "support"
+tests = [
+    "DemangleTests",
+    "BitstreamTests",
+    "TargetParserTests",
+    "BinaryFormatTests",
+    "TextAPITests",
+    "OptionTests",
+    "TableGenTests",
+    "DebugInfoMSFTests",
+    "DebugInfoCodeViewTests",
+    "FileCheckTests",
+    "TestingSupportTests",
+    "TestingADTTests",
+    "TestingAnnotationTests",
+    "CommandLineInitTests",
+    "LineEditorTests",
+    "DynamicLibraryTests",
+]
+tier = "nightly"
+state = "planned"
+
+[object]                          # A4
+base = "support"
+tests = [
+    "ObjectTests",
+    "ObjectYAMLTests",
+    "ObjCopyTests",
+    "XRayTests",
+    "InterfaceStubTests",
+    "X86MCTests",
+]
+tier = "nightly"
+state = "planned"
+
+[debuginfo]                       # A5
+base = "support"
+tests = [
+    "DebugInfoGSYMTests",
+    "DebugInfoPDBTests",
+    "DebugInfoSymbolizerTests",
+    "DebuginfodTests",
+    "ProfileDataTests",
+    "LLVMProfdataTests",
+]
+tier = "nightly"
+state = "planned"
+
+[analysis]                        # A6
+base = "support"
+tests = ["BitcodeTests", "LinkerTests", "VectorizeTests", "FuzzMutateTests", "IPOTests"]
+tier = "weekly"
+state = "planned"
+
+[passes]                          # A7
+base = "support"
+tests = [
+    "IRTests",
+    "AnalysisTests",
+    "ScalarTests",
+    "UtilsTests",
+    "CoroTests",
+    "InstrumentationTests",
+    "LLVMFrontendTests",
+    "PluginsTests",
+]
+tier = "weekly"
+state = "planned"
+
+[codegen]                         # A8
+base = "support"
+tests = [
+    "CodeGenTests",
+    "GlobalISelTests",
+    "MITests",
+    "MIRTests",
+    "X86Tests",
+    "AArch64Tests",
+    "MCTests",
+    "OrcJITTests",
+    "JITLinkTests",
+    "DebugInfoDWARFTests",
+    "CodeGenDataTests",
+    "DWARFLinkerParallelTests",
+    "DebugInfoBTFTests",
+    "DebugInfoLogicalViewTests",
+    "ExecutionEngineTests",
+    "MCJITTests",
+    "PassesBindingsTests",
+    "TargetMachineCTests",
+    "LLVMExegesisTests",
+    "LLVMMCATests",
+    "CFIVerifyTests",
+]
+tier = "weekly"
+state = "planned"
+
+# ---------------------------------------------------------------------------
+# Axis 2: other migration shapes on the SupportTests closure
+
+[support.dependents-stay]         # B1: the dependents keep the old root
+base = "support"
+readonly = ["src/llvm/unittests/Support", "src/third-party/unittest"]
+owned = ["src/llvm"]
+tier = "nightly"
+state = "planned"
+
+[tp.dependency-stays]             # B2: a dependency never migrates
+base = "support"
+tests = ["TargetParserTests", "SupportTests"]
+owned = [
+    "src/llvm/lib/TargetParser",
+    "src/llvm/include/llvm/TargetParser",
+    "src/llvm/unittests/TargetParser",
+]
+readonly = ["src/llvm", "src/third-party"]
+tier = "nightly"
+state = "planned"
+
+[support.stay-sys]                # B3: a sub-namespace stays
+base = "support"
+policy = "bench/policies/stay-sys.policy"
+tier = "nightly"
+state = "planned"
+
+[support.stay-vocab]              # B4: named entities stay
+base = "support"
+policy = "bench/policies/stay-vocab.policy"
+tier = "nightly"
+state = "planned"
+
+[support.only-sys]                # B5: a nested namespace moves
+base = "support"
+tier = "manual"
+state = "parked"
+why = "its policy is `only llvm::sys::*`, and the policy language has no `only` directive yet: run now, it would be support's migration under B5's name"
+until = "the policy language has the `only` directive; its policy key comes with it"
+
+[support.rename-sys]              # B6: rename of a namespace that is not the root
+base = "support"
+from = "llvm::sys"
+to = "llvm::msys"
+tier = "manual"
+state = "planned"
+
+[object.rename-yaml]              # B7: a traits namespace, after A4 is met
+base = "object"
+from = "llvm::yaml"
+to = "llvm::yml"
+tier = "manual"
+state = "planned"
