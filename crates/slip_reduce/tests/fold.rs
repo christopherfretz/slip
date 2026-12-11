@@ -9143,3 +9143,48 @@ fn policy_without_only_basis_digests_are_unchanged() {
         assert_eq!(out.root_digest.to_string(), want, "{policy:?}");
     }
 }
+
+/// §4.3 (`only`, arm `outside_only`): the seed covers OWNED units only ("every owned unit
+/// under `--from`, ... with `ever_owned` and `ever_unit`"). A unit under `--from` that every
+/// observer reads as a dependency (a read-only file) stays by S1 alone: the allow-list never
+/// seeds it, and `m4.fold.outside_only` does not count it.
+#[test]
+fn only_outside_seed_skips_dependency_units() {
+    let (a, top, dep) = (d(1), d(2), d(3));
+    let mut store = BTreeMap::new();
+    let owned = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/a.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        only_entry(a, KeyKind::Class, "legacy::sys::A", &["legacy", "sys"]),
+                        only_entry(top, KeyKind::Class, "legacy::Top", &["legacy"]),
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[a, top]),
+            ],
+        ),
+    );
+    let mut dep_entry = only_entry(dep, KeyKind::Class, "legacy::Dep", &["legacy"]);
+    dep_entry.dependency = true;
+    let ro = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/ro/dep.h".to_vec(),
+            vec![OwnershipFact { entities: vec![dep_entry], local: Vec::new() }.into_row()],
+        ),
+    );
+    let shards =
+        VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![owned, ro])))] };
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    opts.policy = Policy::parse("only legacy::sys::*\n").unwrap();
+    let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
+    assert!(!out.stay_set.contains(&a), "legacy::sys::A moves");
+    assert_eq!(out.stay_set.get(&top), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out.stay_set.get(&dep), Some(&[StayReason::S1Dependency][..]));
+    assert_eq!(only_counter(&out, "m4.fold.outside_only"), Some(1));
+}
