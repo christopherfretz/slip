@@ -17437,3 +17437,93 @@ fn rq_t2_line_splice_in_body_name_refuses() {
 /// uses, every proof line of p1, p2, p6a and p6b.
 #[path = "wp387_heads/cases.rs"]
 mod wp387_heads;
+
+// zz scratch (-155): MsgPackReader's `endian::read<T, Endianness>(Current)`.
+const ZZ155_E: &str = "#pragma once
+namespace legacy {
+enum class endianness { big, little };
+namespace support { namespace endian {
+template <typename V, endianness E> V read(const void *p) { return *(const V *)p; }
+template <typename V> V read(const void *p, endianness) { return *(const V *)p; }
+inline int other() { return 0; }
+}}}
+";
+const ZZ155_R: &str = "#pragma once
+#include \"e.h\"
+namespace legacy { namespace msgpack {
+constexpr endianness Endianness = endianness::big;
+struct Reader { const char *Current; template <class T> int readInt(); int read(); };
+}}
+";
+const ZZ155_C: &str = "#include \"r.h\"
+using namespace legacy;
+using namespace legacy::support;
+using namespace msgpack;
+template <class T> int Reader::readInt() { return (int)endian::read<T, Endianness>(Current); }
+int Reader::read() { return readInt<char>() + endian::other(); }
+";
+const ZZ155_M: &str = "#include \"r.h\"
+int main() { char c = 0; legacy::msgpack::Reader r{&c}; return r.read(); }
+";
+
+#[test]
+fn zz155_msgpack() {
+    let files = [("e.h", ZZ155_E), ("r.h", ZZ155_R), ("r.cpp", ZZ155_C), ("main.cpp", ZZ155_M)];
+    for (tag, policy) in [
+        ("zz155_all", ""),
+        ("zz155_other", "stay legacy::support::endian::other"),
+    ] {
+        let obs: Vec<(&str, &[&str])> = vec![("main.cpp", &[][..]), ("r.cpp", &[][..])];
+        let done = converge(tag, &files, &obs, policy);
+        let e = engine(&done);
+        eprintln!(
+            "ZZ {tag}: accepted={} edited={} clang_ok={} pin_none={} refusals={:?} subjects={:?}\n{}",
+            e.accepted, e.edited, e.clang_ok, e.pin_none, e.refusals, e.refusal_subjects, done.summary()
+        );
+        for (r, _) in files {
+            eprintln!("--- {r}\n{}", engine_text(&done, r));
+        }
+    }
+}
+
+// zz scratch (-155): SafepointIRVerifier's `INITIALIZE_PASS_DEPENDENCY`.
+const ZZ155_PS: &str = "#pragma once
+#define INITIALIZE_PASS_BEGIN(passName) \\
+  static void *initialize##passName##PassOnce(PassRegistry &Registry) {
+#define INITIALIZE_PASS_DEPENDENCY(depName) initialize##depName##Pass(Registry);
+#define INITIALIZE_PASS_END(passName) \\
+  return nullptr; } \\
+  void legacy::initialize##passName##Pass(PassRegistry &Registry) { initialize##passName##PassOnce(Registry); }
+namespace legacy { struct PassRegistry {}; void initializeDomPass(PassRegistry &); void initializeVerPass(PassRegistry &); }
+";
+const ZZ155_DOM: &str = "#include \"ps.h\"
+void legacy::initializeDomPass(PassRegistry &) {}
+int main() { legacy::PassRegistry r; legacy::initializeVerPass(r); return 0; }
+";
+const ZZ155_VER: &str = "#include \"ps.h\"
+using namespace legacy;
+INITIALIZE_PASS_BEGIN(Ver)
+INITIALIZE_PASS_DEPENDENCY(Dom)
+INITIALIZE_PASS_END(Ver)
+";
+
+#[test]
+fn zz155_pass() {
+    let files = [("ps.h", ZZ155_PS), ("dom.cpp", ZZ155_DOM), ("ver.cpp", ZZ155_VER)];
+    for (tag, policy) in [
+        ("zz155_pass_all", ""),
+        ("zz155_pass_dom", "stay legacy::initializeDomPass"),
+        ("zz155_pass_ver", "stay legacy::initializeVerPass"),
+    ] {
+        let obs: Vec<(&str, &[&str])> = vec![("dom.cpp", &[][..]), ("ver.cpp", &[][..])];
+        let done = converge(tag, &files, &obs, policy);
+        let e = engine(&done);
+        eprintln!(
+            "ZZ {tag}: accepted={} edited={} clang_ok={} pin_none={} refusals={:?} subjects={:?}\n{}",
+            e.accepted, e.edited, e.clang_ok, e.pin_none, e.refusals, e.refusal_subjects, done.summary()
+        );
+        for (r, _) in files {
+            eprintln!("--- {r}\n{}", engine_text(&done, r));
+        }
+    }
+}
