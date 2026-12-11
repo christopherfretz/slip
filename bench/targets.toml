@@ -85,6 +85,12 @@ base = "support"
 tests = ["AsmParserTests", "SandboxIRTests", "RemarksTests"]
 tier = "daily"
 state = "planned"
+# A partial move: `llvm::support` stays. Without it the plan refuses five
+# dependent `endian::read<T, Endianness>` calls in MsgPackReader.cpp
+# (`spell_rejected`, Kiln WP-4464; the policy file says why). Remove the
+# policy and these witnesses once Kiln WP-5114 is in Slip's Kiln pin.
+policy = "bench/policies/ir-small-keepout.policy"
+stayed = ["llvm::support::endian::read", "llvm::support::ulittle32_t", "llvm::msgpack::Reader"]
 
 [leaves]                          # A2
 base = "support"

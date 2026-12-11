@@ -1,0 +1,14 @@
+# Target ir-small (bench/targets.toml): a partial move. Everything of `llvm`
+# moves except the `llvm::support` namespace (the endian and format helpers).
+#
+# Why: MsgPackReader.cpp calls `endian::read<T, Endianness>(Current)` in
+# member templates of `msgpack::Reader`. The call is dependent, and its head
+# `endian` is found through the file's `using namespace llvm::support;`. The
+# plan keeps `Reader` (its units stay in every round-6 basis), so the call is
+# kept only while that directive is unchanged, which needs `llvm::support` on
+# one side. Split, the directive is paired and the call needs a qualified
+# spelling, which Slip refuses for a dependent call (Kiln WP-4464). Keeping
+# only `llvm::support::endian` leaves the namespace split and does not cure it.
+#
+# Remove this keep-out once Kiln WP-5114 is in Slip's Kiln pin.
+stay llvm::support::*
