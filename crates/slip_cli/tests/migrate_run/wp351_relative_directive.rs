@@ -53,13 +53,12 @@ fn wp351_relative_directive_after_a_tu_directive_is_written_from_the_root() {
         &["a.cpp"],
     );
     assert!(
-        patch.contains("\n using namespace legacy;\n-using namespace sys;\n")
+        patch.contains("\n-using namespace legacy;\n-using namespace sys;\n")
             && added(
                 &patch,
                 &[
-                    "using namespace ::acme;",
-                    "using namespace ::legacy::sys;",
-                    "using namespace ::acme::sys;",
+                    "using namespace legacy; using namespace ::acme;",
+                    "using namespace ::legacy::sys; using namespace ::acme::sys;",
                 ]
             ),
         "{patch}"
@@ -100,9 +99,8 @@ fn wp351_nested_relative_target_is_written_from_the_root() {
         added(
             &patch,
             &[
-                "using namespace ::acme;",
-                "using namespace ::legacy::sys::fs;",
-                "using namespace ::acme::sys::fs;",
+                "using namespace legacy; using namespace ::acme;",
+                "using namespace ::legacy::sys::fs; using namespace ::acme::sys::fs;",
             ]
         ),
         "{patch}"
@@ -136,9 +134,10 @@ fn wp351_relative_directive_in_a_header_is_written_for_every_includer() {
     );
     assert!(
         patch.contains(
-            "--- uses.h\n+++ uses.h\n@@ -1,4 +1,6 @@\n #pragma once\n #include \"own.h\"\n \
-             using namespace legacy;\n-using namespace sys;\n+using namespace ::acme;\n\
-             +using namespace ::legacy::sys;\n+using namespace ::acme::sys;\n"
+            "--- uses.h\n+++ uses.h\n@@ -1,4 +1,4 @@\n #pragma once\n #include \"own.h\"\n\
+             -using namespace legacy;\n-using namespace sys;\n\
+             +using namespace legacy; using namespace ::acme;\n\
+             +using namespace ::legacy::sys; using namespace ::acme::sys;\n"
         ),
         "{patch}"
     );
@@ -172,11 +171,9 @@ fn wp351_chain_of_three_relative_directives() {
         added(
             &patch,
             &[
-                "using namespace ::acme;",
-                "using namespace ::legacy::sys;",
-                "using namespace ::acme::sys;",
-                "using namespace ::legacy::sys::fs;",
-                "using namespace ::acme::sys::fs;",
+                "using namespace legacy; using namespace ::acme;",
+                "using namespace ::legacy::sys; using namespace ::acme::sys;",
+                "using namespace ::legacy::sys::fs; using namespace ::acme::sys::fs;",
             ]
         ),
         "{patch}"
@@ -262,8 +259,7 @@ fn wp351_relative_directive_without_the_movers_view_is_guarded() {
         added(
             &patch,
             &[
-                "using namespace ::legacy::sys;",
-                "namespace acme { namespace sys { } } using namespace ::acme::sys;",
+                "using namespace ::legacy::sys; namespace acme { namespace sys { } } using namespace ::acme::sys;"
             ]
         ),
         "{patch}"
@@ -309,9 +305,8 @@ fn wp351_overloads_hiding_and_adl_through_the_pairs_resolve_as_before() {
         added(
             &patch,
             &[
-                "using namespace ::acme;",
-                "using namespace ::legacy::sys;",
-                "using namespace ::acme::sys;",
+                "using namespace legacy; using namespace ::acme;",
+                "using namespace ::legacy::sys; using namespace ::acme::sys;",
             ]
         ),
         "{patch}"
@@ -348,7 +343,7 @@ fn wp351_relative_name_that_would_bind_elsewhere_is_written_exactly() {
         &["a.cpp"],
     );
     assert!(
-        added(&patch, &["using namespace ::legacy::sys;", "using namespace ::acme::sys;"]),
+        added(&patch, &["using namespace ::legacy::sys; using namespace ::acme::sys;"]),
         "{patch}"
     );
     assert!(!patch.contains("+int user() { return sys::"), "{patch}");
@@ -456,7 +451,10 @@ fn wp351_contested_header_target_pins_the_pair_subjects() {
         "{summary:?}"
     );
     assert!(!patch.contains("--- uses.h"), "{patch}");
-    assert!(patch.contains("\n+ int moving_sys() { return 2; }\n"), "{patch}");
+    assert!(
+        patch.contains("}} namespace legacy { namespace sys { int moving_sys() { return 2; } }}"),
+        "{patch}"
+    );
     // Both images compile (above); the header's first directive stays
     // unpaired (WP-343's decision), and verify reports only its nomination.
     let Some(Value::Array(groups)) = get_field(get_field(report, "findings").unwrap(), "groups")
@@ -546,7 +544,7 @@ fn wp351_uncertified_declarator_through_a_pair_unpairs_it() {
         patch.contains("\n using namespace legacy;\n-using namespace detail;\n")
             && added(
                 &patch,
-                &["using namespace ::legacy::detail;", "using namespace ::acme::detail;"]
+                &["using namespace ::legacy::detail; using namespace ::acme::detail;"]
             )
             && !patch.contains("using namespace ::acme;\n"),
         "{patch}"
@@ -598,13 +596,12 @@ fn wp351_namespace_operator_declarator_through_a_pair_is_rooted() {
         &["a.cpp"],
     );
     assert!(
-        patch.contains("\n using namespace legacy;\n-using namespace detail;\n")
+        patch.contains("\n-using namespace legacy;\n-using namespace detail;\n")
             && added(
                 &patch,
                 &[
-                    "using namespace ::acme;",
-                    "using namespace ::legacy::detail;",
-                    "using namespace ::acme::detail;"
+                    "using namespace legacy; using namespace ::acme;",
+                    "using namespace ::legacy::detail; using namespace ::acme::detail;"
                 ]
             ),
         "{patch}"
@@ -648,9 +645,8 @@ fn wp351_header_namespace_operator_declarators_are_rooted_in_every_includer() {
         added(
             &patch,
             &[
-                "using namespace ::acme;",
-                "using namespace ::legacy::detail;",
-                "using namespace ::acme::detail;"
+                "using namespace legacy; using namespace ::acme;",
+                "using namespace ::legacy::detail; using namespace ::acme::detail;"
             ]
         ),
         "{patch}"
@@ -804,9 +800,12 @@ fn wp351_header_pair_contest_pins_only_the_pair_subjects() {
     let patch = assert_header_pair_contested("hdr-many", &files, &["a.cpp", "b.cpp", "c.cpp"], 3);
     assert!(patch.contains("\n-namespace legacy {\n+namespace acme {\n int m0() {"), "{patch}");
     // The pinned subjects stay.
-    assert!(patch.contains("\n+} namespace legacy {\n int owned_fn();"), "{patch}");
     assert!(
-        patch.contains("}} namespace legacy { namespace detail {\n+ int moving_detail();"),
+        patch.contains("\n+} namespace legacy { int owned_fn(); } namespace acme {\n"),
+        "{patch}"
+    );
+    assert!(
+        patch.contains("}} namespace legacy { namespace detail { int moving_detail(); }}"),
         "{patch}"
     );
 }
@@ -833,9 +832,8 @@ fn wp351_header_pair_every_includer_writes_is_verified() {
         added(
             &patch,
             &[
-                "using namespace ::acme;",
-                "using namespace ::legacy::detail;",
-                "using namespace ::acme::detail;"
+                "using namespace legacy; using namespace ::acme;",
+                "using namespace ::legacy::detail; using namespace ::acme::detail;"
             ]
         ),
         "{patch}"
