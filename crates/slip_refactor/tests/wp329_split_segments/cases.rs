@@ -36,7 +36,7 @@ fn wp329_split_opening_retains_the_exact_declarator() {
     let header = engine_text(&done, "lookup.h");
     assert!(source.contains("using namespace ::acme;\nBox<int> legacy::vfs::f()"), "{source}");
     assert!(header.contains("namespace acme {\nnamespace vfs {\nint moving()"), "{header}");
-    assert!(header.contains("namespace legacy { namespace vfs {\nBox<int> f();"), "{header}");
+    assert!(header.contains("namespace legacy { namespace vfs { Box<int> f(); }}"), "{header}");
     assert_eq!(case_exits(&done, &["main.cpp"]), (Some(0), Some(0)));
     if verify_target() {
         assert_eq!(run.verified, Some(true), "{}", done.summary());
@@ -115,7 +115,7 @@ int main() { return legacy::read() + legacy::other(); }
     assert_eq!(run.pin_none, 0, "{}", done.summary());
     let image = engine_text(&done, "main.cpp");
     assert!(
-        image.contains("using namespace ::acme::vfs;\n} namespace legacy {\nint read()"),
+        image.contains("using namespace ::acme::vfs; } namespace legacy { int read()"),
         "{image}"
     );
     assert_eq!(case_exits(&done, &["main.cpp"]), (Some(0), Some(0)));
@@ -164,20 +164,13 @@ namespace acme {
 int outside() { return 0; }
 namespace vfs {
 int moving() { return 0; }
-}} namespace legacy { namespace vfs {
-int staying() { return 0; }
-Box<int> g();
-}} namespace acme { namespace vfs {
+}} namespace legacy { namespace vfs { int staying() { return 0; }
+Box<int> g(); }} namespace acme { namespace vfs {
 }
-using namespace legacy::vfs;
-using namespace ::acme::vfs;
-} namespace legacy {
-int read() { return ::acme::vfs::moving() + ::legacy::vfs::staying(); }
-} namespace acme {
+using namespace legacy::vfs; using namespace ::acme::vfs; } namespace legacy { int read() { return ::acme::vfs::moving() + ::legacy::vfs::staying(); } } namespace acme {
 int other() { return moving() + ::legacy::vfs::staying(); }
 }
-using namespace legacy;
-using namespace ::acme;
+using namespace legacy; using namespace ::acme;
 Box<int> legacy::vfs::g() { return {7}; }
 int main() { return ::legacy::vfs::g().value - 7 + legacy::read() + acme::other() + outside(); }
 ";

@@ -1270,6 +1270,8 @@ fn execute_run(
         ("plan_state", Value::Str(summary.plan_state.clone())),
         ("clang_failed", u64_val(clang_failed)),
         ("s8_units", u64_val(summary.s8_units)),
+        ("line_directives", summary.line_directives.map_or(Value::Null, u64_val)),
+        ("line_shifting_edits", summary.line_shifting_edits.map_or(Value::Null, u64_val)),
         ("frozen_observers", relative_json(&summary.frozen_observers, &prefixes)),
         (
             "ft1_unbound_pattern_fallback",
@@ -1349,6 +1351,9 @@ fn execute_run(
         .map_err(|e| format!("cannot serialize result json: {e}"))?;
     write_file_atomic(res_path, res_text.as_bytes())?;
     say(out, &format!("result {}", res_path.strip_prefix(repo).unwrap_or(res_path).display()));
+    if let (Some(n), Some(e)) = (summary.line_directives, summary.line_shifting_edits) {
+        say(out, &format!("lines: {n} #line written by apply, {e} line-shifting edit(s)"));
+    }
 
     let mut history = vec![
         ("rounds", u64_val(summary.rounds_run)),
@@ -1356,6 +1361,8 @@ fn execute_run(
         ("plan_state", Value::Str(summary.plan_state)),
         ("clang_failed", u64_val(clang_failed)),
         ("s8_units", u64_val(summary.s8_units)),
+        ("line_directives", summary.line_directives.map_or(Value::Null, u64_val)),
+        ("line_shifting_edits", summary.line_shifting_edits.map_or(Value::Null, u64_val)),
         (
             "ft1_unbound_pattern_fallback",
             summary.ft1_unbound_pattern_fallback.map_or(Value::Null, u64_val),
@@ -1946,6 +1953,11 @@ struct MigrateSummary {
     pins: PinRecord,
     overlay_id: Option<String>,
     changed_files: Vec<String>,
+    /// The `#line` directives apply wrote (WP-390); `None` from a slip that
+    /// does not report them.
+    line_directives: Option<u64>,
+    /// The uses of replace edits that shift lines (WP-390); `None` likewise.
+    line_shifting_edits: Option<u64>,
     rounds_raw: Value,
     survey: PhaseMetrics,
     plan: PhaseMetrics,
@@ -2160,6 +2172,12 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
         _ => return required(None, "overlay", "a string or null"),
     };
     let changed_files = summary_strings(v, "changed_files")?;
+    let line_directives = get_field(v, "line_directives")
+        .map(|_| summary_number(v, "line_directives"))
+        .transpose()?;
+    let line_shifting_edits = get_field(v, "line_shifting_edits")
+        .map(|_| summary_number(v, "line_shifting_edits"))
+        .transpose()?;
     let rounds_raw = summary_records(v, "rounds")?;
     if members(&rounds_raw).is_none_or(|rounds| rounds.len() as u64 != rounds_run) {
         return Err("migration summary `rounds_run` does not match `rounds`".to_owned());
@@ -2204,6 +2222,8 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
         pins,
         overlay_id,
         changed_files,
+        line_directives,
+        line_shifting_edits,
         rounds_raw,
         survey: phase("survey")?,
         plan: phase("plan")?,

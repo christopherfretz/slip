@@ -442,7 +442,7 @@ fn assert_wrapped_declarators(tag: &str, body: &str, policy: &str, spellings: &[
     assert!(done.dispositions("m.cpp").contains(&BlockDisposition::Mixed), "{}", done.summary());
     assert_eq!(engine(&done).pin_none, 0, "{}", done.summary());
     let image = engine_text(&done, "m.cpp");
-    assert!(image.contains("using namespace legacy;\nusing namespace ::acme;"), "{image}");
+    assert!(image.contains("using namespace legacy; using namespace ::acme;"), "{image}");
 }
 
 /// These cases exercise declarators with a W1 wrap and an added U1 directive.
@@ -638,7 +638,7 @@ fn wp328_whole_opening_retained_declarators() {
         assert!(dispositions.contains(&BlockDisposition::AllStayers), "{}", done.summary());
         assert!(!dispositions.contains(&BlockDisposition::Mixed), "{}", done.summary());
         let image = engine_text(&done, "m.cpp");
-        assert!(image.contains("using namespace legacy;\nusing namespace ::acme;"), "{image}");
+        assert!(image.contains("using namespace legacy; using namespace ::acme;"), "{image}");
     }
 }
 

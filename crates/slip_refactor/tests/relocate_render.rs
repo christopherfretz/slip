@@ -13899,7 +13899,7 @@ fn rq_n2_verify_rejects_correct_split_inline_images() {
             (Some(verify_cli::Outcome::Verified), None) => {
                 let post = post_of(&done, "m.cpp");
                 assert!(
-                    post.contains("using namespace legacy;\nusing namespace ::acme;\n"),
+                    post.contains("using namespace legacy; using namespace ::acme;\n"),
                     "{tag}: {post}"
                 );
             }
@@ -15850,7 +15850,7 @@ int main() { return sys2::mover() == 7 ? 0 : 1; }
     assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
     let image = engine_text(&done, "use.cpp");
     assert!(
-        image.contains("using namespace legacy;\nnamespace acme { } using namespace ::acme;\n"),
+        image.contains("using namespace legacy; namespace acme { } using namespace ::acme;\n"),
         "{image}"
     );
     assert!(image.contains("static_assert(sys2::mover() == 7);"), "{image}");

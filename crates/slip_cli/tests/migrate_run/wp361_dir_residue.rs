@@ -60,8 +60,14 @@ fn wp361_kept_follower_through_a_pair_is_written_from_the_root() {
         &["a.cpp"],
     );
     assert!(
-        patch.contains("\n using namespace legacy;\n-using namespace yaml;\n")
-            && added(&patch, &["using namespace ::acme;", "using namespace ::legacy::yaml;"]),
+        patch.contains("\n-using namespace legacy;\n-using namespace yaml;\n")
+            && added(
+                &patch,
+                &[
+                    "using namespace legacy; using namespace ::acme;",
+                    "using namespace ::legacy::yaml;"
+                ]
+            ),
         "{patch}"
     );
     wp343_verified("kept-follower", &report, &patch);
@@ -94,7 +100,7 @@ fn wp361_block_directive_through_a_pair_is_written_from_the_root() {
         &["a.cpp"],
     );
     assert!(
-        added(&patch, &["using namespace ::acme;"])
+        added(&patch, &["using namespace legacy; using namespace ::acme;"])
             && patch.contains("using namespace ::legacy::sys::fs; return stays_fs() + "),
         "{patch}"
     );
@@ -125,9 +131,9 @@ fn wp361_kept_follower_in_a_header_is_written_for_every_includer() {
     );
     assert!(
         patch.contains(
-            "--- uses.h\n+++ uses.h\n@@ -1,4 +1,5 @@\n #pragma once\n #include \"own.h\"\n \
-             using namespace legacy;\n-using namespace yaml;\n+using namespace ::acme;\n\
-             +using namespace ::legacy::yaml;\n"
+            "--- uses.h\n+++ uses.h\n@@ -1,4 +1,4 @@\n #pragma once\n #include \"own.h\"\n\
+             -using namespace legacy;\n-using namespace yaml;\n\
+             +using namespace legacy; using namespace ::acme;\n+using namespace ::legacy::yaml;\n"
         ),
         "{patch}"
     );
@@ -195,9 +201,8 @@ fn wp361_chain_with_a_split_follower_and_a_kept_follower() {
         added(
             &patch,
             &[
-                "using namespace ::acme;",
-                "using namespace ::legacy::sys;",
-                "using namespace ::acme::sys;",
+                "using namespace legacy; using namespace ::acme;",
+                "using namespace ::legacy::sys; using namespace ::acme::sys;",
                 "using namespace ::legacy::sys::fs;",
             ]
         ),
@@ -235,7 +240,10 @@ fn wp361_kept_follower_keeps_overloads_and_adl() {
         &["a.cpp"],
     );
     assert!(
-        added(&patch, &["using namespace ::acme;", "using namespace ::legacy::yaml;"]),
+        added(
+            &patch,
+            &["using namespace legacy; using namespace ::acme;", "using namespace ::legacy::yaml;"]
+        ),
         "{patch}"
     );
     wp343_verified("overloads", &report, &patch);
@@ -376,7 +384,9 @@ fn wp361_header_follower_bound_elsewhere_by_another_includer_completes() {
         (2, 0, 1),
     );
     assert!(
-        patch.contains("\n+}} namespace legacy { namespace yaml {\n int stays_yaml();"),
+        patch.contains(
+            "\n+}} namespace legacy { namespace yaml { int stays_yaml(); }} namespace acme { namespace yaml {\n"
+        ),
         "{patch}"
     );
 }
@@ -416,7 +426,8 @@ fn wp361_header_block_directive_bound_to_global_sys_elsewhere_completes() {
     );
     assert!(
         patch.contains(
-            "\n+}}} namespace legacy { namespace sys { namespace fs {\n+ int moving_fs();\n"
+            "\n+namespace sys { namespace fs { }}} namespace legacy { namespace sys { namespace fs { \
+             int moving_fs(); }}} namespace acme {"
         ),
         "{patch}"
     );
@@ -454,7 +465,10 @@ fn wp361_header_rooted_pair_bound_elsewhere_by_another_includer_completes() {
         (3, 1, 1),
     );
     assert!(
-        patch.contains("\n+}} namespace legacy { namespace sys {\n+ int moving_sys();\n"),
+        patch.contains(
+            "\n+namespace sys { }} namespace legacy { namespace sys { int moving_sys(); }} \
+             namespace acme { namespace sys { }\n"
+        ),
         "{patch}"
     );
 }
@@ -490,7 +504,7 @@ fn wp361_operator_declarator_after_a_reference_return_is_rooted() {
         &["a.cpp"],
     );
     assert!(
-        added(&patch, &["using namespace ::acme;"])
+        added(&patch, &["using namespace legacy; using namespace ::acme;"])
             && patch.contains("\n+Big &::legacy::detail::operator+=(Big &a, long b) {"),
         "{patch}"
     );
@@ -521,7 +535,7 @@ fn wp361_block_directive_in_a_moving_function_through_a_pair_is_written_from_the
         &["a.cpp"],
     );
     assert!(
-        added(&patch, &["using namespace ::acme;"])
+        added(&patch, &["using namespace legacy; using namespace ::acme;"])
             && patch.contains("int mover() { using namespace ::legacy::yaml; return "),
         "{patch}"
     );
@@ -942,7 +956,10 @@ fn wp361_header_follower_single_includer() {
         (1, 0, false),
     );
     assert!(
-        added(&patch, &["using namespace ::acme;", "using namespace ::legacy::yaml;"]),
+        added(
+            &patch,
+            &["using namespace legacy; using namespace ::acme;", "using namespace ::legacy::yaml;"]
+        ),
         "{patch}"
     );
 }
@@ -980,7 +997,7 @@ fn wp361_shared_root_directive_followers_in_main_and_header() {
     let patch =
         assert_fallback_run("shared-root", &files, &["a.cpp", "b.cpp", "c.cpp"], (1, 0, false));
     assert!(patch.contains("+namespace acme {\n int m0() {"), "{patch}");
-    assert!(added(&patch, &["using namespace ::acme;"]), "{patch}");
+    assert!(added(&patch, &["using namespace legacy; using namespace ::acme;"]), "{patch}");
 }
 
 /// Review 2 (F4): the same with no extra movers.
@@ -989,7 +1006,7 @@ fn wp361_shared_root_directive_followers_in_main_and_header_small() {
     let files = shared_root_files(OWN_YAML, "#pragma once\nusing namespace yaml;\n");
     let patch =
         assert_fallback_run("shared-root-small", &files, &["a.cpp", "b.cpp"], (1, 0, false));
-    assert!(added(&patch, &["using namespace ::acme;"]), "{patch}");
+    assert!(added(&patch, &["using namespace legacy; using namespace ::acme;"]), "{patch}");
 }
 
 /// Review 2 (F4), the demoting includer: `b.cpp`'s follower is spelled by a macro,
@@ -1196,12 +1213,15 @@ fn wp361_fallback_refusal_with_many_movers_is_bounded() {
     assert_eq!(pin_none_sites(&summary), 0, "{summary:?}");
     let limit = get_u64(&summary, "max_rounds").unwrap();
     assert!(rounds.len() as u64 <= limit + fallback_total(&summary, rounds.len()), "{summary:?}");
-    assert!(patch.contains("\n+ int moving_sys() { return 2; }\n"), "{patch}");
+    assert!(
+        patch.contains("}} namespace legacy { namespace sys { int moving_sys() { return 2; } }}"),
+        "{patch}"
+    );
     let c_moves =
         "\n-namespace legacy { namespace sys {\n+namespace acme { namespace sys {\n int m0()";
     assert!(patch.contains(c_moves), "{patch}");
-    let own_split = "\n+}} namespace legacy { namespace sys {\n int moving_sys();\n\
-        +}} namespace acme { namespace sys {\n int m0();\n";
+    let own_split = "\n+}} namespace legacy { namespace sys { int moving_sys(); }} \
+        namespace acme { namespace sys {\n int m0();\n";
     assert!(patch.contains(own_split), "{patch}");
 }
 
@@ -1229,7 +1249,10 @@ fn wp361_growth_rounds_do_not_count_toward_the_round_limit() {
     assert_eq!(per_round("fallback_added"), [1, 1, 0, 0], "{shown}");
     assert_eq!(per_round("pins_added"), [0, 0, 1, 0], "{shown}");
     assert_eq!(pin_none_sites(summary), 0, "{shown}");
-    assert!(patch.contains("\n+ int moving_sys() { return 2; }\n"), "{patch}");
+    assert!(
+        patch.contains("}} namespace legacy { namespace sys { int moving_sys() { return 2; } }}"),
+        "{patch}"
+    );
 }
 
 /// Known limit (review 4, F9), wanting a Kiln record: the openings of a
@@ -1309,7 +1332,13 @@ fn assert_stayers_after_the_directives(unit: &str) {
     assert_eq!(get_u64(summary, "rounds_run"), Some(1), "{shown}");
     assert_eq!(fallback_total(summary, 1), 0, "{shown}");
     assert!(
-        added(patch, &["using namespace ::acme;", "using namespace ::legacy::sys;"]),
+        added(
+            patch,
+            &[
+                "using namespace legacy; using namespace ::acme;",
+                "using namespace ::legacy::sys; using namespace ::acme::sys;"
+            ]
+        ),
         "{patch}"
     );
     assert_eq!(clang.len(), 2, "only the late includers fail: {shown}");

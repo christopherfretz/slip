@@ -13,7 +13,7 @@ pub use slip_model::landings::POST_MAX;
 use slip_model::landings::{Layout, LayoutError};
 use slip_model::overlay::{Content, HeadMember, HeadObligation, Obligation, Overlay, OverlayFile};
 
-use crate::compose::Work;
+use crate::compose::{LineCounts, Work};
 use crate::{ApplyError, Built, Files};
 
 fn map_layout_error(e: LayoutError) -> ApplyError {
@@ -135,6 +135,24 @@ pub fn build_into_with_obligations(
     heads: &[PreHead],
     sink: &mut dyn FnMut(&OverlayFile, &[u8]) -> std::io::Result<()>,
 ) -> Result<Overlay, ApplyError> {
+    build_counted(set, set_id, files, kept_spellings, heads, sink).map(|(overlay, _)| overlay)
+}
+
+/// [`build_into_with_obligations`], and what apply did to line numbers: the
+/// `#line` directives it wrote, one after each run of insertions that no line
+/// could take, and the uses of replace edits that shift lines
+/// (`spec/landed/edits/WP-390.md` §3, §4). A migration reports both.
+///
+/// # Errors
+/// The errors of [`build_into_with_obligations`].
+pub fn build_counted(
+    set: &EditSet,
+    set_id: Digest,
+    files: &dyn Files,
+    kept_spellings: &[(Place, Digest)],
+    heads: &[PreHead],
+    sink: &mut dyn FnMut(&OverlayFile, &[u8]) -> std::io::Result<()>,
+) -> Result<(Overlay, LineCounts), ApplyError> {
     let lay = layout(set)?;
     match formats::content_id(&set.to_bytes()) {
         Ok(id) if id == set_id => {}
@@ -214,6 +232,7 @@ pub fn build_into_with_obligations(
             }));
         }
     }
+    let line_counts = work.line_counts;
     drop(work);
     if !has_inserts {
         lay.for_each_spelled(|s| {
@@ -233,7 +252,7 @@ pub fn build_into_with_obligations(
     );
     let overlay = Overlay { edits: set_id, files: out_files, spellings, heads: head_out };
     debug_assert_eq!(overlay.validate(), Ok(()), "build makes a valid overlay");
-    Ok(overlay)
+    Ok((overlay, line_counts))
 }
 
 /// The head obligations by file and `hi`, each one's members by spelling

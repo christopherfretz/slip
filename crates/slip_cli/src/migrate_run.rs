@@ -790,6 +790,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let apply_start = Instant::now();
     let mut overlay_id: Option<Digest> = None;
     let mut changed_files: BTreeSet<Vec<u8>> = BTreeSet::new();
+    // What apply did to line numbers (`spec/landed/edits/WP-390.md` §3, §4).
+    let mut line_counts = slip_apply::LineCounts::default();
 
     if let Some((set_id, edit_set)) = &final_edit_set {
         if edit_set.state == SetState::Accepted {
@@ -815,7 +817,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let blobs = StoreBlobs(&store);
             let kept = kept_spellings(edit_set, final_retained)?;
             let heads = head_obligations(edit_set, &final_heads)?;
-            let built = slip_apply::build_into_with_obligations(
+            let (built, counts) = slip_apply::build_counted(
                 edit_set,
                 *set_id,
                 &DiskFiles,
@@ -824,6 +826,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &mut |_, bytes| blobs.put(bytes).map(|_| ()),
             )
             .map_err(|e| Failure::Input(format!("migrate run: build overlay: {e:?}")))?;
+            line_counts = counts;
             let ov_id = store
                 .publish_object(Object::Overlay, &built.to_bytes())
                 .map_err(|e| commands::store_failure(store.root(), &e))?;
@@ -910,6 +913,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             plan_state,
             overlay_id,
             &changed_files,
+            line_counts,
             &rounds,
             &survey_metrics,
             &plan_metrics,
@@ -926,9 +930,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let _ = writeln!(
         out,
-        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} frozen, {unfrozen_failed} unfrozen-failed",
+        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed",
         rounds.len(),
         changed_files.len(),
+        line_counts.directives,
+        line_counts.shifted_edits,
         frozen.len(),
     );
     Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
@@ -1718,6 +1724,7 @@ fn render_summary_json(
     plan_state: &str,
     overlay_id: Option<Digest>,
     changed_files: &BTreeSet<Vec<u8>>,
+    line_counts: slip_apply::LineCounts,
     rounds: &[RoundSummary],
     survey: &PhaseMetrics,
     plan: &PhaseMetrics,
@@ -1768,6 +1775,8 @@ fn render_summary_json(
         ("macro_edited_t2", json_u64(macro_line.edited_t2)),
         ("overlay", opt_str(overlay_id.map(|d| d.to_string()).as_deref())),
         ("changed_files", Value::Array(changed_json)),
+        ("line_directives", json_u64(line_counts.directives)),
+        ("line_shifting_edits", json_u64(line_counts.shifted_edits)),
         (
             "phases",
             json_obj(vec![
