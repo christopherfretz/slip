@@ -1014,13 +1014,37 @@ impl<'u, 'c> Classifier<'u, 'c> {
         // 253r2 §2.6: an unqualified name whose walk died at a written
         // directive's `need` or a `Shift` (its leader's lookup) is a hold gap; its
         // outcome is the direct spelling.
-        let unqualified = matches!(wr.get(chain[0]).qualifier.link(), QualLink::None);
-        let hold_gap =
-            unqualified && outcome.died_at_directive == Some(0) && outcome.unseen.is_none();
+        let respelled = outcome.proposal != walked;
         // H1 (design macro-viability §3.1): the tail never decides.
         let head = anchor.and_then(|a| self.head_of(chain, a, &mut classes, cx.file_cache));
         let uneditable = classes[..=last].iter().any(|&(c, _)| c == RowClass::X);
         let class = name_class(classes[last].0, uneditable, self.is_d_terminal(tr));
+        // A name that cannot be edited keeps its meaning when one of its anchor's
+        // routes holds in the image (design 253r2 §2.2: "any one holds" is sound
+        // for an anchor).
+        let outcome = if class == RowClass::X
+            && anchor.is_some()
+            && !respelled
+            && super::propose::proposes_edit(outcome.proposal)
+        {
+            let ast = self.ast;
+            let from = &self.rule.from;
+            let ns_cache = &mut *cx.ns_cache;
+            let any = outcome_reading(
+                &components,
+                start,
+                found_set.as_ref(),
+                |v| ns_cache.path_with_anon(ast, v).starts_with(from),
+                AnchorRoutes::Any,
+            )
+            .map_err(fail)?;
+            if any.proposal == Proposal::Keep { any } else { outcome }
+        } else {
+            outcome
+        };
+        let unqualified = matches!(wr.get(chain[0]).qualifier.link(), QualLink::None);
+        let hold_gap =
+            unqualified && outcome.died_at_directive == Some(0) && outcome.unseen.is_none();
         let site = match (outcome.proposal, class) {
             (Proposal::Prefix, _)
             | (_, RowClass::L | RowClass::X | RowClass::O | RowClass::A | RowClass::T) => None,
@@ -2634,6 +2658,29 @@ pub(super) fn combine(results: &[RouteResult], step: bool, cur: Option<Side>) ->
     }
 }
 
+/// How an anchor's routes are read (design 253r2 §2.2): each must hold, or
+/// any one (sound for an anchor, the design's note; taken only for a name
+/// that cannot be edited, `RowClass::X`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AnchorRoutes {
+    /// Each selected route must hold.
+    Each,
+    /// One alive route holds the anchor.
+    Any,
+}
+
+/// [`combine`] for an anchor whose routes are read [`AnchorRoutes::Any`]: an
+/// unseen route is unseen as there; else one alive route leaves the view it
+/// started in; else the first death.
+fn combine_any(results: &[RouteResult], cur: Option<Side>) -> RouteResult {
+    if results.iter().any(|r| matches!(r, RouteResult::Alive(_)))
+        && !results.iter().any(|r| matches!(r, RouteResult::Unseen(_)))
+    {
+        return RouteResult::Alive(cur);
+    }
+    combine(results, false, cur)
+}
+
 /// One route's events run from `cur` (design 253r2 §2.2): `need(p)` (and a
 /// directive's) is alive iff `p` is `Out` or `cur`; the root's own name sets
 /// `cur` to `root_side` (and `used_root`); `Exposed` is unseen when reached with
@@ -2744,6 +2791,17 @@ pub(super) fn walk(
     root_side: Side,
     anchored: bool,
 ) -> Result<Walk, NoHolder> {
+    walk_reading(components, start, root_side, anchored, AnchorRoutes::Each)
+}
+
+/// [`walk`], its anchor's routes read as `anchor_routes` says.
+fn walk_reading(
+    components: &[Component],
+    start: Start,
+    root_side: Side,
+    anchored: bool,
+    anchor_routes: AnchorRoutes,
+) -> Result<Walk, NoHolder> {
     let first_unseen = components.iter().flatten().flatten().find_map(|e| match e {
         Event::Unseen(cause) => Some(*cause),
         _ => None,
@@ -2769,7 +2827,11 @@ pub(super) fn walk(
         }
         image = image_after;
         let step = anchor != Some(i);
-        let mut result = combine(&results, step, cur);
+        let mut result = if !step && anchor_routes == AnchorRoutes::Any {
+            combine_any(&results, cur)
+        } else {
+            combine(&results, step, cur)
+        };
         if result == RouteResult::Unseen(Cause::StepDisagree) {
             result = without_absent_routes(component, &results, cur).unwrap_or(result);
         }
@@ -2845,7 +2907,18 @@ pub(super) fn outcome(
     components: &[Component],
     start: Start,
     anchor: Option<&AnchorFound>,
+    under_root: impl FnMut(DeclId) -> bool,
+) -> Result<Outcome, NoHolder> {
+    outcome_reading(components, start, anchor, under_root, AnchorRoutes::Each)
+}
+
+/// [`outcome`], the anchor's routes read as `anchor_routes` says.
+fn outcome_reading(
+    components: &[Component],
+    start: Start,
+    anchor: Option<&AnchorFound>,
     mut under_root: impl FnMut(DeclId) -> bool,
+    anchor_routes: AnchorRoutes,
 ) -> Result<Outcome, NoHolder> {
     let anchored = anchor.is_some();
     let unseen = |cause| Outcome {
@@ -2853,13 +2926,15 @@ pub(super) fn outcome(
         unseen: Some(cause),
         died_at_directive: None,
     };
-    let ws = walk(components, start, Side::S, anchored)?;
+    let ws = walk_reading(components, start, Side::S, anchored, anchor_routes)?;
     if let Walk::Unseen(cause) = ws {
         return Ok(unseen(cause));
     }
     let passes_root = components.iter().flatten().flatten().any(|&e| e == Event::Root);
     let wm = match ws {
-        Walk::Dead(_) if passes_root => Some(walk(components, start, Side::M, anchored)?),
+        Walk::Dead(_) if passes_root => {
+            Some(walk_reading(components, start, Side::M, anchored, anchor_routes)?)
+        }
         Walk::Dead(_) | Walk::Alive { .. } | Walk::Unseen(_) => None,
     };
     if let Some(Walk::Unseen(cause)) = wm {
@@ -3114,11 +3189,11 @@ mod tests {
     use super::super::world::Side;
     use super::RowClass;
     use super::{
-        AnchorFound, Cause, Component, Death, Event, FirstPath, FoundKind, Lookup, NoHolder,
-        Outcome, Proposal, Start, View, Walk, anchor_of, carried_by, carries, denoted,
+        AnchorFound, AnchorRoutes, Cause, Component, Death, Event, FirstPath, FoundKind, Lookup,
+        NoHolder, Outcome, Proposal, Start, View, Walk, anchor_of, carried_by, carries, denoted,
         ends_in_namespace_target, exposes, exposure, first_path_steps, found_decls, is_adl,
         name_class, not_in_scope_unseen, outcome, p0, placement_agrees, route_set_unseen,
-        spec_adl_entries, spell_toward, walk,
+        spec_adl_entries, spell_toward, walk, walk_reading,
     };
 
     /// `Event::Enter` of a hand-built view.
@@ -3657,6 +3732,51 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// An anchor read [`AnchorRoutes::Any`] (RQ-21; a name that cannot be
+    /// edited): an unseen route is still unseen, else one alive route holds
+    /// the anchor in the view it started in, else the first death. A step
+    /// reads every route either way.
+    #[test]
+    fn rq_walk_anchor_any_route_holds() {
+        use Event::{Exposed, Need};
+        use Side::{M, Out, S};
+        let routes = [
+            (vec![Enter(S)], Some(true)),
+            (vec![Need(M)], Some(true)),
+            (vec![Enter(Out)], Some(true)),
+            (vec![Need(S)], Some(false)),
+            (vec![Exposed(Cause::StepPaths)], None),
+        ];
+        let h = Start::Holder(Some(M));
+        for a in &routes {
+            for b in &routes {
+                let component: Component = vec![a.0.clone(), b.0.clone()];
+                let unseen = a.1.is_none() || b.1.is_none();
+                let alive = a.1 == Some(true) || b.1 == Some(true);
+                let want = if unseen {
+                    Walk::Unseen(Cause::StepPaths)
+                } else if alive {
+                    Walk::Alive { used_root: false, cur: Some(M) }
+                } else {
+                    Walk::Dead(Death::Need)
+                };
+                let one = std::slice::from_ref(&component);
+                assert_eq!(walk_reading(one, h, S, true, AnchorRoutes::Any), Ok(want));
+                assert_eq!(
+                    walk_reading(one, h, S, false, AnchorRoutes::Any),
+                    walk(one, h, S, false),
+                    "a step reads every route: {component:?}"
+                );
+            }
+        }
+        // A step before the anchor still decides: its death is the name's.
+        let step_dead = [vec![vec![Need(S)]], vec![vec![Need(M)], vec![Need(S)]]];
+        assert_eq!(
+            walk_reading(&step_dead, h, S, true, AnchorRoutes::Any),
+            Ok(Walk::Dead(Death::Need))
+        );
     }
 
     /// The order inside the total combination (design 253r3 §6): the first

@@ -17438,8 +17438,98 @@ fn rq_t2_line_splice_in_body_name_refuses() {
 #[path = "wp387_heads/cases.rs"]
 mod wp387_heads;
 
-// zz scratch (-155): MsgPackReader's `endian::read<T, Endianness>(Current)`.
-const ZZ155_E: &str = "#pragma once
+// ===================================================================================
+// WP-394: the ir-small closure floor (`spec/landed/migrate/WP-394.md`).
+
+/// The pass-registration macros of LLVM's `PassSupport.h`, reduced:
+/// `INITIALIZE_PASS_DEPENDENCY` pastes the callee's name.
+const WP394_PS: &str = "#pragma once
+#define INITIALIZE_PASS_BEGIN(passName) \\
+  static void *initialize##passName##PassOnce(PassRegistry &Registry) {
+#define INITIALIZE_PASS_DEPENDENCY(depName) initialize##depName##Pass(Registry);
+#define INITIALIZE_PASS_END(passName) \\
+  return nullptr; } \\
+  void legacy::initialize##passName##Pass(PassRegistry &Registry) { initialize##passName##PassOnce(Registry); }
+namespace legacy {
+struct PassRegistry {};
+void initializeDomPass(PassRegistry &);
+void initializeVerPass(PassRegistry &);
+int moving();
+}
+";
+const WP394_DOM: &str = "#include \"ps.h\"
+void legacy::initializeDomPass(PassRegistry &) {}
+int legacy::moving() { return 0; }
+int main() { legacy::PassRegistry r; legacy::initializeVerPass(r); return legacy::moving(); }
+";
+/// `SafepointIRVerifier.cpp:249`: the pasted `initializeDomPass(Registry)` is
+/// found by ordinary lookup through `using namespace legacy;` and by
+/// argument-dependent lookup (`PassRegistry`), at file scope.
+const WP394_VER_PASTED: &str = "#include \"ps.h\"
+using namespace legacy;
+INITIALIZE_PASS_BEGIN(Ver)
+INITIALIZE_PASS_DEPENDENCY(Dom)
+INITIALIZE_PASS_END(Ver)
+int ver_moving() { return moving(); }
+";
+/// The same call written in the file's text.
+const WP394_VER_WRITTEN: &str = "#include \"ps.h\"
+using namespace legacy;
+INITIALIZE_PASS_BEGIN(Ver)
+initializeDomPass(Registry);
+INITIALIZE_PASS_END(Ver)
+int ver_moving() { return moving(); }
+";
+const WP394_PASS_POLICY: &str = "stay legacy::initializeDomPass\nstay legacy::initializeVerPass";
+
+/// WP-394 (RQ-21, `spec/landed/migrate/WP-394.md`): a name that cannot be edited
+/// (class X, here a pasted callee) whose anchor has one route alive in the image
+/// is kept. The pasted call's ordinary route through the paired `using namespace
+/// legacy;` holds; its argument-dependent route, read as its found declaration
+/// alone from the file-scope holder, dies. Before WP-394 every route had to hold,
+/// so P0 proposed the direct spelling, the X arm refused it (`crossing`) and no pin
+/// could cure it (every unit it names stays: `pin none`, `units_stay`), which
+/// refused the whole edit set of the ir-small closure.
+#[test]
+fn wp394_pasted_call_kept_through_one_route() {
+    let files = [("ps.h", WP394_PS), ("dom.cpp", WP394_DOM), ("ver.cpp", WP394_VER_PASTED)];
+    let obs: Vec<(&str, &[&str])> = vec![("dom.cpp", &[][..]), ("ver.cpp", &[][..])];
+    let done = converge("wp394_pasted", &files, &obs, WP394_PASS_POLICY);
+    let run = engine(&done);
+    assert!(run.accepted && run.edited && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    assert!(run.refusals.is_empty(), "{:?}", run.refusals);
+    assert_eq!(run.pin_none, 0, "{}", done.summary());
+    let ver = engine_text(&done, "ver.cpp");
+    assert!(ver.contains("using namespace legacy; using namespace ::acme;"), "{ver}");
+    assert!(ver.contains("\nINITIALIZE_PASS_DEPENDENCY(Dom)\n"), "{ver}");
+    assert_eq!(case_exits(&done, &["dom.cpp", "ver.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// WP-394's narrowness: the same call written in text (class N) still needs every
+/// route to hold (design 253r2 §2.2 "each must hold" for an editable anchor), so it
+/// is spelled directly, as before.
+#[test]
+fn wp394_written_call_still_spelled() {
+    let files = [("ps.h", WP394_PS), ("dom.cpp", WP394_DOM), ("ver.cpp", WP394_VER_WRITTEN)];
+    let obs: Vec<(&str, &[&str])> = vec![("dom.cpp", &[][..]), ("ver.cpp", &[][..])];
+    let done = converge("wp394_written", &files, &obs, WP394_PASS_POLICY);
+    let run = engine(&done);
+    assert!(run.accepted && run.edited && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    let ver = engine_text(&done, "ver.cpp");
+    assert!(ver.contains("\n::legacy::initializeDomPass(Registry);\n"), "{ver}");
+    assert_eq!(case_exits(&done, &["dom.cpp", "ver.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// `MsgPackReader.cpp`'s `endian::read<T, Endianness>(Current)`, reduced: a
+/// dependent call through `using namespace legacy::support;` whose namespace
+/// `endian` splits (`other` stays).
+const WP394_E: &str = "#pragma once
 namespace legacy {
 enum class endianness { big, little };
 namespace support { namespace endian {
@@ -17448,82 +17538,41 @@ template <typename V> V read(const void *p, endianness) { return *(const V *)p; 
 inline int other() { return 0; }
 }}}
 ";
-const ZZ155_R: &str = "#pragma once
+const WP394_R: &str = "#pragma once
 #include \"e.h\"
 namespace legacy { namespace msgpack {
 constexpr endianness Endianness = endianness::big;
 struct Reader { const char *Current; template <class T> int readInt(); int read(); };
 }}
 ";
-const ZZ155_C: &str = "#include \"r.h\"
+const WP394_C: &str = "#include \"r.h\"
 using namespace legacy;
 using namespace legacy::support;
 using namespace msgpack;
 template <class T> int Reader::readInt() { return (int)endian::read<T, Endianness>(Current); }
-int Reader::read() { return readInt<char>() + endian::other(); }
+int Reader::read() { return readInt<char>() + endian::other() + (int)endian::read<char, Endianness>(Current); }
 ";
-const ZZ155_M: &str = "#include \"r.h\"
+const WP394_M: &str = "#include \"r.h\"
 int main() { char c = 0; legacy::msgpack::Reader r{&c}; return r.read(); }
 ";
 
+/// WP-394, named limit (Kiln request; `spec/migrate.md` §11.4, Kiln WP-4464): the
+/// dependent call's anchor has no found entity (Kiln records its definition set,
+/// §18.12, but no `found`), so its direct spelling is `spell_rejected`, which also
+/// keeps `rq_wp4464_dependent_operand_refused`'s shape refused: Slip cannot tell a
+/// dependent operand that a type's mangling holds from one that no type holds.
+/// The non-dependent call beside it is spelled. When Kiln says which dependent
+/// operands no mangled type holds, this site is spelled and this test flips.
 #[test]
-fn zz155_msgpack() {
-    let files = [("e.h", ZZ155_E), ("r.h", ZZ155_R), ("r.cpp", ZZ155_C), ("main.cpp", ZZ155_M)];
-    for (tag, policy) in [
-        ("zz155_all", ""),
-        ("zz155_other", "stay legacy::support::endian::other"),
-    ] {
-        let obs: Vec<(&str, &[&str])> = vec![("main.cpp", &[][..]), ("r.cpp", &[][..])];
-        let done = converge(tag, &files, &obs, policy);
-        let e = engine(&done);
-        eprintln!(
-            "ZZ {tag}: accepted={} edited={} clang_ok={} pin_none={} refusals={:?} subjects={:?}\n{}",
-            e.accepted, e.edited, e.clang_ok, e.pin_none, e.refusals, e.refusal_subjects, done.summary()
-        );
-        for (r, _) in files {
-            eprintln!("--- {r}\n{}", engine_text(&done, r));
-        }
-    }
-}
-
-// zz scratch (-155): SafepointIRVerifier's `INITIALIZE_PASS_DEPENDENCY`.
-const ZZ155_PS: &str = "#pragma once
-#define INITIALIZE_PASS_BEGIN(passName) \\
-  static void *initialize##passName##PassOnce(PassRegistry &Registry) {
-#define INITIALIZE_PASS_DEPENDENCY(depName) initialize##depName##Pass(Registry);
-#define INITIALIZE_PASS_END(passName) \\
-  return nullptr; } \\
-  void legacy::initialize##passName##Pass(PassRegistry &Registry) { initialize##passName##PassOnce(Registry); }
-namespace legacy { struct PassRegistry {}; void initializeDomPass(PassRegistry &); void initializeVerPass(PassRegistry &); }
-";
-const ZZ155_DOM: &str = "#include \"ps.h\"
-void legacy::initializeDomPass(PassRegistry &) {}
-int main() { legacy::PassRegistry r; legacy::initializeVerPass(r); return 0; }
-";
-const ZZ155_VER: &str = "#include \"ps.h\"
-using namespace legacy;
-INITIALIZE_PASS_BEGIN(Ver)
-INITIALIZE_PASS_DEPENDENCY(Dom)
-INITIALIZE_PASS_END(Ver)
-";
-
-#[test]
-fn zz155_pass() {
-    let files = [("ps.h", ZZ155_PS), ("dom.cpp", ZZ155_DOM), ("ver.cpp", ZZ155_VER)];
-    for (tag, policy) in [
-        ("zz155_pass_all", ""),
-        ("zz155_pass_dom", "stay legacy::initializeDomPass"),
-        ("zz155_pass_ver", "stay legacy::initializeVerPass"),
-    ] {
-        let obs: Vec<(&str, &[&str])> = vec![("dom.cpp", &[][..]), ("ver.cpp", &[][..])];
-        let done = converge(tag, &files, &obs, policy);
-        let e = engine(&done);
-        eprintln!(
-            "ZZ {tag}: accepted={} edited={} clang_ok={} pin_none={} refusals={:?} subjects={:?}\n{}",
-            e.accepted, e.edited, e.clang_ok, e.pin_none, e.refusals, e.refusal_subjects, done.summary()
-        );
-        for (r, _) in files {
-            eprintln!("--- {r}\n{}", engine_text(&done, r));
-        }
-    }
+fn wp394_dependent_call_through_split_namespace_refused() {
+    let files = [("e.h", WP394_E), ("r.h", WP394_R), ("r.cpp", WP394_C), ("main.cpp", WP394_M)];
+    let obs: Vec<(&str, &[&str])> = vec![("main.cpp", &[][..]), ("r.cpp", &[][..])];
+    let done = converge("wp394_dependent", &files, &obs, "stay legacy::support::endian::other");
+    let run = engine(&done);
+    let lo = WP394_C.find("endian::read<T").unwrap();
+    let site = format!("spell_rejected r.cpp+{lo}..{}", lo + "endian::read".len());
+    assert!(!run.accepted, "{}", engine_text(&done, "r.cpp"));
+    assert_eq!(run.refusals, [site], "{}", done.summary());
+    assert_eq!(run.refusal_subjects, ["legacy::support::endian::read"]);
+    assert_eq!(case_exits(&done, &["main.cpp", "r.cpp"]), (Some(0), Some(0)));
 }
