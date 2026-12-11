@@ -504,3 +504,65 @@ inline int use() {
     assert!(pick.1.0.as_ref().is_ok_and(|h| h.contains(&"legacy::use()".to_owned())), "{feeds:?}");
     assert_eq!(feeds.len(), 2, "{feeds:?}");
 }
+
+/// WP-391, chains that end at no proving place: the partial match of
+/// `detector` fails inside the alias `Det<int>`, which succeeds, and the
+/// chain is Kiln's up to `Det<int>` in each case. There it ends at a
+/// written template-id (an alias's place names where it was substituted,
+/// not a selection), at a key Kiln flags `unswept:spec-replay` (a static
+/// data member's or a variable template's initialiser), or at a base
+/// clause flagged `class-definition`. The top of the chain proves nothing,
+/// so the comparison proves nothing below it.
+#[test]
+fn a_chain_that_ends_at_no_proving_place_proves_nothing() {
+    let pre = "
+template <class T> T &&declval();
+template <class...> using void_t = void;
+struct false_type { static constexpr bool value = false; };
+struct true_type { static constexpr bool value = true; };
+template <class, template <class...> class Op, class... Args> struct detector { using value_t = false_type; };
+template <template <class...> class Op, class... Args>
+struct detector<void_t<Op<Args...>>, Op, Args...> { using value_t = true_type; };
+template <class T> using HasF = decltype(declval<T>().f());
+template <class T> using Det = typename detector<void, HasF, T>::value_t;
+";
+    let matched = "bindings in the match of detector<void, template-parameter-0-0, \
+                   type-parameter-0-1...> for <void, HasF, int>";
+    let det = "bindings in alias Det<int>";
+    for (body, top, why) in [
+        ("int use() { return Det<int>::value; }", det, "place/not-selection"),
+        (
+            "template <class T> struct S { static constexpr bool v = Det<T>::value; };\n\
+             int use() { return S<int>::v; }",
+            det,
+            "place/unswept",
+        ),
+        (
+            "template <class T> constexpr bool v = Det<T>::value;\nint use() { return v<int>; }",
+            det,
+            "place/unswept",
+        ),
+        (
+            "template <class T> struct S : Det<T> {};\nint use() { return S<int>::value; }",
+            "bindings in the base-clause of S<int>",
+            "place/incomplete",
+        ),
+    ] {
+        let (o, _) =
+            digest_cpp(&format!("{pre}{body}"), &RuleTable::empty(), &["-fclang-compat=19"]);
+        let feeds = feeds_by_name(&o);
+        let link = |name: &str, outer: &str| {
+            assert_eq!(
+                feeds.get(name),
+                Some(&(Ok(vec![]), vec![outer.to_owned()])),
+                "{body}: {feeds:?}"
+            );
+        };
+        link("bindings in alias HasF<int>", matched);
+        link(matched, det);
+        if top != det {
+            link(det, top);
+        }
+        assert_eq!(feeds.get(top), Some(&(Err(why), vec![])), "{body}: {feeds:?}");
+    }
+}
