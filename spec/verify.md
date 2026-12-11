@@ -2363,14 +2363,18 @@ pair step 2r accepted, or among no group compared (§4.1). Those units
 write what each construct selected, so the selection is the same. A key
 Kiln flags `PLACE_INCOMPLETE` (an `unswept:*` site, all its places rows
 that record no selected function, an exemption) proves nothing; so
-does a key with no place, a place that is a substitution or a
-specialisation's own entry, and a place whose row records no selected
+does a key with no place, a place that is a specialisation's own
+entry, and a place whose row records no selected
 function (a type row, an on-demand token-less row, a row that names
 nothing or what is not a function: its entity is an equal tag at
 operand site 9 and in G-pat's `sel`, whatever was selected). The
 finding then stays, and it is `derived_changed`, which step 5's R1
-never waives. The rule needs step 2r's context (`RelaxedContext`): a
-comparison without it keeps every unmatched attempt a finding.
+never waives. An attempt made inside another substitution, linked to
+that substitution's key (`subst:<outer key>`), proves when every such
+outer key is the same in both images or is itself proven, up the chain
+Kiln records (WP-391, `spec/landed/verify/WP-391.md`). The rule needs
+step 2r's context (`RelaxedContext`): a comparison without it keeps every
+unmatched attempt a finding.
 
 Why one side only with a parent on both sides is always a difference
 that matters, never a removal to excuse: every binding of a name in an

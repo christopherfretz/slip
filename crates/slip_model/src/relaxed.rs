@@ -312,4 +312,10 @@ pub struct AttemptFeed {
     /// equality in both images shows the selection the attempt fed
     /// unchanged. `Err` names why the places prove nothing.
     pub holders: Result<Vec<Digest>, &'static str>,
+    /// The keys of the units of the substitutions the attempt was made in,
+    /// strictly ascending: one per `Subst` place Kiln links the attempt to
+    /// (Kiln §18.14.12, `subst:<outer key>`; WP-391). The attempt is the
+    /// same in both images when each of these is (`spec/verify.md` §4
+    /// step 3). Empty when `holders` is `Err`.
+    pub outers: Vec<Digest>,
 }

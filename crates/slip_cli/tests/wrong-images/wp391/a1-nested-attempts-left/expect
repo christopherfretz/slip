@@ -1,0 +1,8 @@
+declare ok
+states mismatch
+no finding derived_changed bindings in alias legacy::HasF<int>
+no finding derived_changed bindings in alias kit::enable_if_t<false, int>
+no finding derived_changed bindings in the match of legacy::detector<void, template-parameter-0-0, type-parameter-0-1...> for <void, legacy::HasF, int>
+finding derived_changed legacy::HasF::<operands>
+finding derived_changed legacy::is_detected::<operands>
+findings 2
