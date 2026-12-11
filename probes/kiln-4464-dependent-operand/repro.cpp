@@ -24,9 +24,9 @@ using namespace legacy;
 using namespace legacy::support;
 using namespace msgpack;
 
-// The row in question: `endian::read` below is dependent (`T`). Kiln records
-// REF_DEPENDENT, no `found`, no `entity`, and a definition set (both `read`
-// templates). The same call with `char` (in `Reader::read`) has a `found`.
+// The row in question: `endian::read` below is dependent (`T`), and Kiln
+// records no found entity for it. The same call with `char` (in `Reader::read`)
+// is resolved and is spelled.
 template <class T> int Reader::readInt() {
   return (int)endian::read<T, Endianness>(Current);
 }
