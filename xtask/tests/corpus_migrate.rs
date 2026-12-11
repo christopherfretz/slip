@@ -12,6 +12,7 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -4676,24 +4677,19 @@ fn unit_id(c: char) -> String {
 
 /// Stages `slip units --name <name>` to print `ids` as `--fields` lines, and the
 /// summary's `sides` and `policy`, and the report's kept keys.
-fn stage_asked(
-    fx: &MigrateFixture,
-    units: &[(&str, &[String])],
-    movers: &[String],
-    stayers: &[String],
-) {
+fn stage_asked(fx: &MigrateFixture, units: &[(&str, &[&str])], movers: &[&str], stayers: &[&str]) {
     let dir = fx.stage.join("units");
     fs::create_dir_all(&dir).unwrap();
     for (name, ids) in units {
-        let text: String = ids
-            .iter()
-            .map(|id| format!("{id}\t{id}\tfunction\tdeclared\t-\t{name}\t-\t{name}()\n"))
-            .collect();
+        let mut text = String::new();
+        for id in *ids {
+            writeln!(text, "{id}\t{id}\tfunction\tdeclared\t-\t{name}\t-\t{name}()").unwrap();
+        }
         fs::write(dir.join(name), text).unwrap();
     }
     let path = fx.stage.join("summary.json");
     let mut summary = read_json(&path);
-    let strs = |v: &[String]| Value::Array(v.iter().cloned().map(Value::Str).collect());
+    let strs = |v: &[&str]| Value::Array(v.iter().map(|x| Value::Str((*x).to_owned())).collect());
     *edit_field(&mut summary, "sides") =
         object(&[("movers", strs(movers)), ("stayers", strs(stayers))]);
     *edit_field(&mut summary, "policy") = json::parse(
@@ -4732,12 +4728,8 @@ fn target_line(out: &[u8]) -> String {
 fn target_run_checks_witnesses_and_prints_policy_and_kept() {
     let fx = witness_fixture();
     let (a, b) = (unit_id('a'), unit_id('b'));
-    stage_asked(
-        &fx,
-        &[("legacy::ok_fn", &[a.clone()]), ("legacy::dep_anchor", &[b.clone()])],
-        &[a.clone()],
-        &[b.clone()],
-    );
+    let (a, b) = (a.as_str(), b.as_str());
+    stage_asked(&fx, &[("legacy::ok_fn", &[a]), ("legacy::dep_anchor", &[b])], &[a], &[b]);
     let mut out = Vec::new();
     assert!(
         targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out).unwrap()
@@ -4780,13 +4772,9 @@ fn target_run_checks_witnesses_and_prints_policy_and_kept() {
 fn target_run_failed_witness_is_vacuous_not_wrong() {
     let fx = witness_fixture();
     let (a, b) = (unit_id('a'), unit_id('b'));
+    let (a, b) = (a.as_str(), b.as_str());
     // `ok_fn`'s unit stayed.
-    stage_asked(
-        &fx,
-        &[("legacy::ok_fn", &[a.clone()]), ("legacy::dep_anchor", &[b.clone()])],
-        &[],
-        &[a.clone(), b.clone()],
-    );
+    stage_asked(&fx, &[("legacy::ok_fn", &[a]), ("legacy::dep_anchor", &[b])], &[], &[a, b]);
     let mut out = Vec::new();
     assert!(
         !targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out).unwrap()
@@ -4811,7 +4799,8 @@ fn target_run_failed_witness_is_vacuous_not_wrong() {
 fn target_run_witness_binding_nothing_is_an_error_naming_it() {
     let fx = witness_fixture();
     let a = unit_id('a');
-    stage_asked(&fx, &[("legacy::ok_fn", &[a.clone()])], &[a.clone()], &[]);
+    let a = a.as_str();
+    stage_asked(&fx, &[("legacy::ok_fn", &[a])], &[a], &[]);
     let mut out = Vec::new();
     let err = targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out);
     assert!(
