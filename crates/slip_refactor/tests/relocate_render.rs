@@ -18000,3 +18000,7 @@ int h() { return call(L{}) + call(lam); }
 /// Review probes (zz, not for merge).
 #[path = "zz_review155/cases.rs"]
 mod zz_review155;
+
+/// Review probes, second round (zz, not for merge).
+#[path = "zz_review155/r2.rs"]
+mod zz_review155_r2;
