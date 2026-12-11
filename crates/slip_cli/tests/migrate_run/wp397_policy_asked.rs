@@ -49,6 +49,9 @@ fn stay_lines(root: &Path, summary: &Value) -> std::collections::BTreeMap<String
         .collect()
 }
 
+/// `entry`, `asked`, `units`, `achieved` and each held unit's `rule`, `arm`, `name`.
+type Entry = (String, String, u64, u64, Vec<(String, String, String)>);
+
 fn entries(summary: &Value) -> &[Value] {
     match get_field(summary, "policy") {
         Some(Value::Array(e)) => e,
@@ -70,7 +73,7 @@ fn wp397_summary_reports_each_policy_entry_asked_against_achieved() {
     let (_root, summary) = policy_run("wp397-policy");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     assert_eq!(get_u64(&summary, "rounds_run"), Some(2), "the pin takes a second round");
-    let got: Vec<(String, String, u64, u64, Vec<(String, String, String)>)> = entries(&summary)
+    let got: Vec<Entry> = entries(&summary)
         .iter()
         .map(|e| {
             let Some(Value::Array(held)) = get_field(e, "held") else { panic!("{e:?}") };
@@ -91,7 +94,7 @@ fn wp397_summary_reports_each_policy_entry_asked_against_achieved() {
         })
         .collect();
     let held = |r: &str, a: &str, n: &str| vec![(r.to_owned(), a.to_owned(), n.to_owned())];
-    let want: Vec<(String, String, u64, u64, Vec<(String, String, String)>)> = vec![
+    let want: Vec<Entry> = vec![
         ("stay legacy::s()".into(), "stay".into(), 1, 1, vec![]),
         (
             "moves legacy::formatv()".into(),
