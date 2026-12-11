@@ -1011,37 +1011,20 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let applied: Vec<DeclId> = cx.applied.drain(mark_applied..).collect();
         let walked = outcome.proposal;
         let outcome = self.target_respell(anchor, terminal, &applied, cx).unwrap_or(outcome);
-        // 253r2 §2.6: an unqualified name whose walk died at a written
-        // directive's `need` or a `Shift` (its leader's lookup) is a hold gap; its
-        // outcome is the direct spelling.
-        let respelled = outcome.proposal != walked;
         // H1 (design macro-viability §3.1): the tail never decides.
         let head = anchor.and_then(|a| self.head_of(chain, a, &mut classes, cx.file_cache));
         let uneditable = classes[..=last].iter().any(|&(c, _)| c == RowClass::X);
         let class = name_class(classes[last].0, uneditable, self.is_d_terminal(tr));
-        // A name that cannot be edited keeps its meaning when one of its anchor's
-        // routes holds in the image (design 253r2 §2.2: "any one holds" is sound
-        // for an anchor).
-        let outcome = if class == RowClass::X
-            && anchor.is_some()
-            && !respelled
-            && super::propose::proposes_edit(outcome.proposal)
-        {
-            let ast = self.ast;
-            let from = &self.rule.from;
-            let ns_cache = &mut *cx.ns_cache;
-            let any = outcome_reading(
-                &components,
-                start,
-                found_set.as_ref(),
-                |v| ns_cache.path_with_anon(ast, v).starts_with(from),
-                AnchorRoutes::Any,
-            )
-            .map_err(fail)?;
-            if any.proposal == Proposal::Keep { any } else { outcome }
+        // WP-394 (RQ-21): a name that cannot be edited, walked as written.
+        let outcome = if class == RowClass::X && anchor.is_some() && outcome.proposal == walked {
+            self.uneditable_outcome(outcome, &components, start, found_set.as_ref(), cx)
+                .map_err(fail)?
         } else {
             outcome
         };
+        // 253r2 §2.6: an unqualified name whose walk died at a written
+        // directive's `need` or a `Shift` (its leader's lookup) is a hold gap; its
+        // outcome is the direct spelling.
         let unqualified = matches!(wr.get(chain[0]).qualifier.link(), QualLink::None);
         let hold_gap =
             unqualified && outcome.died_at_directive == Some(0) && outcome.unseen.is_none();
@@ -1052,12 +1035,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
         };
         let written = self.written(site, outcome.proposal, class, chain[last], cx.file_cache);
         self.demote_after_walk(anchor, terminal, walked, applied, written, cx);
-        let mut through: Vec<DeclId> = cx.through.drain(mark_through..).collect();
-        through.sort_unstable();
-        through.dedup();
-        let mut route_decls: Vec<DeclId> = cx.route_decls.drain(mark_route..).collect();
-        route_decls.sort_unstable();
-        route_decls.dedup();
+        let through = drained_set(&mut cx.through, mark_through);
+        let route_decls = drained_set(&mut cx.route_decls, mark_route);
         Ok(Named {
             classes,
             last,
@@ -1845,6 +1824,27 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// anchor that is a written using-directive's target (Kiln's
     /// `using-directive` row the directive holds): `spell` toward the nominee, or
     /// `unseen` with its cause.
+    /// WP-394 (RQ-21): a name that cannot be edited (`RowClass::X`) whose walk
+    /// proposes an edit keeps its meaning when one of its anchor's routes holds
+    /// in the image ([`AnchorRoutes::Any`]); otherwise its outcome stands. An
+    /// edit to it is refused whatever its spelling, so only `keep` is taken.
+    fn uneditable_outcome(
+        &self,
+        walked: Outcome,
+        components: &[Component],
+        start: Start,
+        found: Option<&AnchorFound>,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) -> Result<Outcome, NoHolder> {
+        if !super::propose::proposes_edit(walked.proposal) {
+            return Ok(walked);
+        }
+        let (ast, from, ns_cache) = (self.ast, &self.rule.from, &mut *cx.ns_cache);
+        let under_root = |v| ns_cache.path_with_anon(ast, v).starts_with(from);
+        let any = outcome_reading(components, start, found, under_root, AnchorRoutes::Any)?;
+        Ok(if any.proposal == Proposal::Keep { any } else { walked })
+    }
+
     fn target_respell(
         &self,
         anchor: Option<usize>,
@@ -2667,6 +2667,14 @@ pub(super) enum AnchorRoutes {
     Each,
     /// One alive route holds the anchor.
     Any,
+}
+
+/// The declarations pushed onto `v` since `mark`, taken off it, as a sorted set.
+fn drained_set(v: &mut Vec<DeclId>, mark: usize) -> Vec<DeclId> {
+    let mut set: Vec<DeclId> = v.drain(mark..).collect();
+    set.sort_unstable();
+    set.dedup();
+    set
 }
 
 /// [`combine`] for an anchor whose routes are read [`AnchorRoutes::Any`]: an
