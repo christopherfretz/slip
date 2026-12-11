@@ -2888,6 +2888,9 @@ mod wp391_nested_attempt_place;
 #[path = "migrate_run/wp394_nested_rule.rs"]
 mod wp394_nested_rule;
 
+#[path = "migrate_run/wp396_only.rs"]
+mod wp396_only;
+
 #[path = "migrate_run/wp397_policy_asked.rs"]
 mod wp397_policy_asked;
 

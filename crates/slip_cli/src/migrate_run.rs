@@ -1796,9 +1796,10 @@ fn render_summary_json(
 }
 
 /// The policy asked against achieved (WP-397; design breadth-plan §4.3 (c), not a claim of
-/// verify): per `stay` or `moves` entry of the last round's fold, in policy order, its
-/// bound units (`FoldOutput::bindings`), how many ended on the side asked, and for each of
-/// the others the first rule and arm of the stay explanation that held it
+/// verify): per `stay`, `moves` or `only` entry of the last round's fold (an `only` entry
+/// asks its units to move, as `moves` does), in policy order, its bound units
+/// (`FoldOutput::bindings`), how many ended on the side asked, and for each of the others
+/// the first rule and arm of the stay explanation that held it
 /// (`FoldOutput::stay_why`, the lines of `stay-explain.<round>`). A unit ends kept when
 /// the stay set holds it and moved when it is one of the fold's movers; a unit neither
 /// (no owned unit under `--from`) is held by no rule, `-` and arm `outside`.
@@ -1814,7 +1815,7 @@ fn policy_report_json(fold: &FoldOutput) -> Value {
         .map(|b| {
             let stay = match b.entry.kind {
                 PolicyKind::Stay => true,
-                PolicyKind::Moves => false,
+                PolicyKind::Moves | PolicyKind::Only => false,
                 PolicyKind::AdlHook => {
                     unreachable!("an adl-hook entry binds no unit (spec/migrate.md §4.2)")
                 }

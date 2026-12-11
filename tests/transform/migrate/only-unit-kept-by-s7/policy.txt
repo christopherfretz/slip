@@ -1,0 +1,2 @@
+only legacy::Traits<int>
+only legacy::moved

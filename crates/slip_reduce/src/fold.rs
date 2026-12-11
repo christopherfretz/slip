@@ -319,7 +319,7 @@ pub struct PolicyMatch {
     pub name: String,
 }
 
-/// How a `stay` or `moves` policy entry bound to its units (`spec/migrate.md` §4.2, 224r §1.3).
+/// How a `stay`, `moves` or `only` policy entry bound to its units (`spec/migrate.md` §4.2, 224r §1.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PolicyTargetForm {
     /// `@<hex>`: 16 to 64 digit prefix of a unit id.
@@ -332,7 +332,7 @@ pub enum PolicyTargetForm {
     Label,
 }
 
-/// The unit ids bound by one `stay` or `moves` policy entry (`spec/migrate.md` §4.2).
+/// The unit ids bound by one `stay`, `moves` or `only` policy entry (`spec/migrate.md` §4.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PolicyBinding {
     pub entry: PolicyEntry,
@@ -620,7 +620,7 @@ pub struct StayWhy {
     /// namespace-scope unit); `member[virtual=…,used=…,incomplete=…]` (S2, the class
     /// held by its declared-only members, counted by the first arm that holds each:
     /// virtual, used by some observer, or counted as used by an observer whose use
-    /// record is incomplete); `policy` (S3); `pin` (S6); `primary_to_dependent`,
+    /// record is incomplete); `policy` or `outside_only` (S3); `pin` (S6); `primary_to_dependent`,
     /// `dependent_to_primary`, `unit_text` or `unnamed_positional` (S7),
     /// `physical_friend` (shared friend text); a rule's own
     /// (S4: `adl:<hold class>`).
@@ -716,13 +716,14 @@ pub struct FoldOutput {
     /// Exact work counters recorded during `fold` (WP-235).
     #[doc(hidden)]
     pub work: FoldWork,
-    /// What each `stay` / `moves` policy entry bound to, in policy order (`spec/migrate.md` §4.2).
+    /// What each `stay` / `moves` / `only` policy entry bound to, in policy order (`spec/migrate.md` §4.2).
     pub bindings: Vec<PolicyBinding>,
     /// What the fold did that the plan should say, in order: policy entries naming an
     /// entity that is no unit of its own (SF-I2, WP-175 FR9); a name target binding two
     /// or more units (`224r` §1.3); each root block kept under its old name for a unit
     /// with no unit key (`refuse(unkeyed_unit)`, WP-175 FR10); and rule report lines
-    /// (including each `S4Adl` stayer with one witnessing site, WP-226).
+    /// (including each `S4Adl` stayer with one witnessing site, WP-226); and each unit an
+    /// `only` entry binds that stays, with its rule and arm (`spec/migrate.md` §4.3).
     pub notes: Vec<String>,
     /// Root blocks that hold a unit with no unit key (`NamespaceOpening::unkeyed`) and so
     /// keep their name (WP-175 FR10): the plan's count of `unkeyed_unit` pins.
@@ -1815,13 +1816,14 @@ fn fold_from_summary(
     }
 
     // Pass 3: resolve policy entries against observed entities (program-wide and file-local).
-    let (policy_stay, policy_moves, bindings, mut notes) = resolve_policy(
-        &options.policy,
-        &entities,
-        &local_entities,
-        &blobs_without_designators,
-        &inline_root_labels,
-    )?;
+    let Resolved { stay: policy_stay, moves: policy_moves, only: policy_only, bindings, mut notes } =
+        resolve_policy(
+            &options.policy,
+            &entities,
+            &local_entities,
+            &blobs_without_designators,
+            &inline_root_labels,
+        )?;
     if let Some((depth, file, offset, what)) = &dest_ambiguous {
         let depth = *depth as usize;
         notes.push(format!(
@@ -1993,6 +1995,23 @@ fn fold_from_summary(
     for key in &policy_stay {
         stay_set.entry(*key).or_default().insert(StayReason::S3Policy);
         prov.entry((*key, StayReason::S3Policy)).or_insert_with(|| Prov::arm("policy"));
+    }
+    // S3, arm `outside_only` (`spec/migrate.md` §4.3): with an `only` entry, every owned
+    // unit under `--from` that no `only` entry binds stays. `stay` wins over `only`: its
+    // units are seeded above, with the arm `policy`. A unit an `only` entry binds is
+    // seeded by nothing here; S1-S8 still apply to it.
+    let mut outside_only: u64 = 0;
+    if let Some(only) = &policy_only {
+        let locals =
+            local_entities.iter().map(|((raw, file), info)| (local_unit_key(raw, file), info));
+        for (key, info) in entities.iter().map(|(k, i)| (*k, i)).chain(locals) {
+            if !(info.ever_owned && info.ever_unit) || only.contains(&key) {
+                continue;
+            }
+            outside_only += 1;
+            stay_set.entry(key).or_default().insert(StayReason::S3Policy);
+            prov.entry((key, StayReason::S3Policy)).or_insert_with(|| Prov::arm("outside_only"));
+        }
     }
     // S6: pins from earlier rounds.
     let mut pins_sorted: Vec<Digest> = options.pins.clone();
@@ -3177,6 +3196,9 @@ fn fold_from_summary(
         })
         .collect();
     drop(prov);
+    // `spec/migrate.md` §4.3: every unit an `only` entry binds that stays has a line in
+    // the report, with the rule and arm that keep it.
+    only_stayer_notes(&bindings, &stay_why, &mut notes);
     let physical_friend_links = physical_friends.len() as u64;
     Ok(FoldOutput {
         basis,
@@ -3224,6 +3246,11 @@ fn fold_from_summary(
             name: "m4.fold.physical_friend_links".to_owned(),
             value: physical_friend_links,
         }))
+        .chain(
+            policy_only
+                .is_some()
+                .then(|| Counter { name: "m4.fold.outside_only".to_owned(), value: outside_only }),
+        )
         .collect(),
     })
 }
@@ -3231,7 +3258,16 @@ fn fold_from_summary(
 // ---------------------------------------------------------------------------
 // Policy resolution (SF6: normalised signature spelling + O(1) name index)
 
-type Resolved = (BTreeSet<Digest>, BTreeSet<Digest>, Vec<PolicyBinding>, Vec<String>);
+/// What [`resolve_policy`] binds: the units of the `stay` entries, of the `moves` entries,
+/// and of the `only` entries (`None` when the policy has no `only` entry, so the
+/// allow-list is off), the bindings in policy order, and the notes.
+struct Resolved {
+    stay: BTreeSet<Digest>,
+    moves: BTreeSet<Digest>,
+    only: Option<BTreeSet<Digest>>,
+    bindings: Vec<PolicyBinding>,
+    notes: Vec<String>,
+}
 
 /// WP-193 K3: one role row of a reading with its path resolved, the tuple (A′)
 /// compares across readings (`spec/migrate.md` §4.3). The offset is the key the
@@ -3431,6 +3467,26 @@ fn emit_sf_i2_notes<'a>(
     }
 }
 
+/// `spec/migrate.md` §4.3: one note per unit an `only` entry binds that ends in the stay
+/// set, in policy order then unit id order: `policy: only <target>: <name> (@<id>) stays
+/// (<reasons>; arm <arm>)`, the arm being the first reason's (`stay_why`).
+fn only_stayer_notes(bindings: &[PolicyBinding], stay_why: &[StayWhy], notes: &mut Vec<String>) {
+    for b in bindings.iter().filter(|b| b.entry.kind == PolicyKind::Only) {
+        let labels = unit_ref::short_labels(&b.units);
+        for u in &b.units {
+            let Ok(i) = stay_why.binary_search_by(|w| w.key.cmp(u)) else { continue };
+            let w = &stay_why[i];
+            let lbl = labels.get(u).map_or_else(|| u.to_string(), String::clone);
+            let name = if w.name.is_empty() { String::new() } else { format!("{} ", w.name) };
+            let rule = w.rule.map_or_else(|| "-".to_owned(), |r| format!("{r:?}"));
+            notes.push(format!(
+                "policy: only {}: {name}(@{lbl}) stays ({rule}; arm {})",
+                b.entry.target, w.arm
+            ));
+        }
+    }
+}
+
 /// Emits the `224r` §1.3 multi-unit binding note when a name target binds two or
 /// more distinct units, using `unit_ref::short_labels` (16 digits, or 64 on collision).
 fn emit_multi_unit_note<'a>(
@@ -3512,17 +3568,20 @@ fn resolve_policy(
 ) -> Result<Resolved, FoldError> {
     let mut stay = BTreeSet::new();
     let mut moves = BTreeSet::new();
+    // `only` (`spec/migrate.md` §4.2): the allow-list is on iff the policy has an entry.
+    let mut only = policy.entries.iter().any(|e| e.kind == PolicyKind::Only).then(BTreeSet::new);
     let mut bindings = Vec::new();
     let mut notes = Vec::new();
     if policy.entries.is_empty() {
-        return Ok((stay, moves, bindings, notes));
+        return Ok(Resolved { stay, moves, only, bindings, notes });
     }
 
     // 224r §1.1: fail closed when any blob carried ownership entries without designator
-    // metadata and the policy contains a non-`@`, non-wildcard `stay` or `moves` target.
+    // metadata and the policy contains a non-`@`, non-wildcard `stay`, `moves` or `only`
+    // target.
     if let Some(old_file) = blobs_without_designators.first() {
         let needs_designators = policy.entries.iter().any(|e| {
-            matches!(e.kind, PolicyKind::Stay | PolicyKind::Moves)
+            matches!(e.kind, PolicyKind::Stay | PolicyKind::Moves | PolicyKind::Only)
                 && e.target_key_prefix().is_none()
                 && !is_wildcard_target(&e.target)
         });
@@ -3532,7 +3591,7 @@ fn resolve_policy(
     }
 
     let need_ns =
-        policy.entries.iter().any(|e| e.kind == PolicyKind::Stay && is_wildcard_target(&e.target));
+        policy.entries.iter().any(|e| e.kind.takes_wildcard() && is_wildcard_target(&e.target));
 
     let mut designator_index = designator::Index::new();
     let mut by_label: HashMap<String, Vec<Digest>> =
@@ -3570,6 +3629,7 @@ fn resolve_policy(
         let out = match entry.kind {
             PolicyKind::Stay => &mut stay,
             PolicyKind::Moves => &mut moves,
+            PolicyKind::Only => only.get_or_insert_with(BTreeSet::new),
             PolicyKind::AdlHook => {
                 // ADL hook names are identifier hooks consulted by S4, not specific entities.
                 continue;
@@ -3602,8 +3662,8 @@ fn resolve_policy(
             continue;
         }
 
-        // Step 2 (`224r` §1.3): `<path>::*` namespace wildcard (`stay` only).
-        if entry.kind == PolicyKind::Stay
+        // Step 2 (`224r` §1.3): `<path>::*` namespace wildcard (`stay` and `only`).
+        if entry.kind.takes_wildcard()
             && is_wildcard_target(&entry.target)
             && let Some(ns_part) = entry.target.strip_suffix("::*")
         {
@@ -3669,7 +3729,7 @@ fn resolve_policy(
     }
 
     notes.dedup();
-    Ok((stay, moves, bindings, notes))
+    Ok(Resolved { stay, moves, only, bindings, notes })
 }
 
 fn unordered_link(a: Digest, b: Digest) -> (Digest, Digest) {

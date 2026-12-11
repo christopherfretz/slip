@@ -1,0 +1,3 @@
+only legacy::sys::*
+only legacy::Traits<int>
+stay legacy::sys::keep

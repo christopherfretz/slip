@@ -1449,7 +1449,7 @@ mod tests {
         let read = |rel: &str| match rel {
             "bench/corpora.toml" => Some(CORPORA.to_owned()),
             "p/root.policy" => Some("stay legacy::keep\n".to_owned()),
-            "p/bad.policy" => Some("only legacy::sys::*\n".to_owned()),
+            "p/bad.policy" => Some("frobnicate legacy::sys::*\n".to_owned()),
             _ => None,
         };
         check(text, &read).into_iter().map(|p| format!("{}: {}", p.line, p.message)).collect()
@@ -1514,7 +1514,7 @@ mod tests {
             ("base = \"nobody\"\n", "`base` names no target `nobody`"),
             (
                 "policy = \"p/bad.policy\"\n",
-                "`t`: p/bad.policy: policy: only legacy::sys::*: unknown entry",
+                "`t`: p/bad.policy: policy: frobnicate legacy::sys::*: unknown entry",
             ),
             ("policy = \"p/missing.policy\"\n", "`t`: policy file p/missing.policy does not exist"),
             ("corpus = \"huge\"\n", "`t`: corpus `huge` is not a table of bench/corpora.toml"),

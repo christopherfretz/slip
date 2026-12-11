@@ -2317,13 +2317,14 @@ What a run was asked and what it achieved (WP-397; design breadth-plan §2,
 and `wrong` are unchanged by it. Code: `xtask/src/corpus/asked.rs`.
 
 - **The policy report** is `slip migrate run`'s (§6.6, the summary's
-  `policy`): per `stay` or `moves` entry of the last round's fold, in policy
+  `policy`): per `stay`, `moves` or `only` entry of the last round's fold
+  (an `only` entry asks its units to move, as `moves` does), in policy
   order (`spec/migrate.md` §7 sorts it), `entry` (the entry as the policy
   file writes it), `form` (`key`, `wildcard`, `name` or `label`, the fold's
   `PolicyTargetForm`), `asked` (`stay` or `move`), `units` and `bound` (the
   unit ids the fold bound it to, `FoldOutput::bindings`), `achieved` (those
   that ended on the side asked: for `stay`, held by the stay set; for
-  `moves`, one of the fold's movers) and `held`, one object per other unit:
+  `moves` and `only`, one of the fold's movers) and `held`, one object per other unit:
   `unit`, `name`, and the `rule` and `arm` of its stay explanation
   (`FoldOutput::stay_why`, the line of `stay-explain.<round>`; `-` and
   `outside` for a unit the stay set does not hold that is no mover either:

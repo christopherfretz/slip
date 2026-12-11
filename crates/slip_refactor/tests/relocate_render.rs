@@ -619,6 +619,8 @@ impl OraclePolicy {
                 PolicyKind::Stay => p.stays.extend(targets),
                 PolicyKind::Moves => p.moves.extend(targets),
                 PolicyKind::AdlHook => {}
+                // The oracle would have to keep every unit the allow-list leaves out.
+                PolicyKind::Only => panic!("the link oracle does not read `only` entries"),
             }
         }
         p
