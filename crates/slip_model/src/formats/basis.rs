@@ -28,9 +28,10 @@ impl Enumeration for PolicyKind {
         (PolicyKind::Stay, 1, "stay"),
         (PolicyKind::Moves, 2, "moves"),
         (PolicyKind::AdlHook, 3, "adl_hook"),
+        (PolicyKind::Only, 4, "only"),
     ];
     const UNLISTED: &'static str = "unlisted PolicyKind value";
-    const EXPECTED: &'static str = "expected one of \"stay\", \"moves\", \"adl_hook\"";
+    const EXPECTED: &'static str = "expected one of \"stay\", \"moves\", \"adl_hook\", \"only\"";
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -1,0 +1,7 @@
+spec: migrate §4.2
+spec: migrate §7
+run: migrate --from legacy --to acme
+state: input
+policy: policy.txt
+stderr: slip: policy: only legacy::sys::* names no entity
+xfail: needs M4-C1

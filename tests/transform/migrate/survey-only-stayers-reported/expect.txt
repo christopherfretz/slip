@@ -1,0 +1,12 @@
+## 2. stay set
+S3 policy: 2
+S7 primary: 1
+list S7:
+  legacy::Traits<int>
+policy bindings:
+  stay legacy::sys::keep (name): @adff3f7af2855f3b
+  only legacy::Traits<int> (label): @7d5194c27dba1967
+  only legacy::sys::* (wildcard): @3d6e97679b843f3a, @adff3f7af2855f3b
+notes:
+  policy: only legacy::Traits<int>: legacy::Traits<int> (@7d5194c27dba1967) stays (S7Primary; arm primary_to_dependent)
+  policy: only legacy::sys::*: legacy::sys::keep() (@adff3f7af2855f3b) stays (S3Policy; arm policy)
