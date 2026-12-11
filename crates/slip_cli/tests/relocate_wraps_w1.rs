@@ -94,7 +94,7 @@ fn wrap_basic_exact_bytes() {
     assert_wraps(
         &c,
         "a.cpp",
-        "namespace acme {\nint m1() { return 1; }\n} namespace legacy {\nint s() { return 2; }\n} namespace acme {\nint m2() { return 3; }\n}\n",
+        "namespace acme {\nint m1() { return 1; }\n} namespace legacy { int s() { return 2; } } namespace acme {\nint m2() { return 3; }\n}\n",
     );
 }
 
@@ -137,7 +137,7 @@ fn wrap_nested_chain() {
     assert_wraps(
         &c,
         "a.cpp",
-        "namespace acme {\nnamespace a {\nint m() { return 1; }\n}} namespace legacy { namespace a {\nint s() { return 2; }\n}} namespace acme { namespace a {\n}\n}\n",
+        "namespace acme {\nnamespace a {\nint m() { return 1; }\n}} namespace legacy { namespace a { int s() { return 2; } }} namespace acme { namespace a {\n}\n}\n",
     );
 }
 
@@ -159,7 +159,7 @@ fn wrap_nested_name_opening() {
     assert_wraps(
         &c,
         "a.cpp",
-        "namespace acme::a {\nint m() { return 1; }\n} namespace legacy::a {\nint s() { return 2; }\n} namespace acme::a {\n}\n",
+        "namespace acme::a {\nint m() { return 1; }\n} namespace legacy::a { int s() { return 2; } } namespace acme::a {\n}\n",
     );
 }
 
@@ -181,7 +181,7 @@ fn wrap_two_runs_one_opening() {
     assert_wraps(
         &c,
         "a.cpp",
-        "namespace acme {\n} namespace legacy {\nint s1() { return 1; }\n} namespace acme {\nint m() { return 2; }\n} namespace legacy {\nint s2() { return 3; }\n} namespace acme {\n}\n",
+        "namespace acme {\n} namespace legacy { int s1() { return 1; } } namespace acme {\nint m() { return 2; }\n} namespace legacy { int s2() { return 3; } } namespace acme {\n}\n",
     );
 }
 
@@ -203,7 +203,7 @@ fn wrap_define_inside_run() {
     assert_wraps(
         &c,
         "a.cpp",
-        "namespace acme {\nint m() { return 1; }\n} namespace legacy {\nint s1() { return 2; }\n#define TWO 2\nint s2() { return TWO; }\n} namespace acme {\n}\n",
+        "namespace acme {\nint m() { return 1; }\n} namespace legacy { int s1() { return 2; }\n#define TWO 2\nint s2() { return TWO; } } namespace acme {\n}\n",
     );
 }
 
@@ -223,7 +223,7 @@ fn digraph_opening_wraps() {
     assert_wraps(
         &c,
         "a.cpp",
-        "namespace acme <%\nint m() { return 1; }\n} namespace legacy {\nint s() { return 2; }\n} namespace acme {\n%>\n",
+        "namespace acme <%\nint m() { return 1; }\n} namespace legacy { int s() { return 2; } } namespace acme {\n%>\n",
     );
 }
 
@@ -247,7 +247,7 @@ fn wrap_pins_equal_across_observers() {
     assert_wraps(
         &c,
         "a.cpp",
-        "namespace acme {\n} namespace legacy {\nint s1() { return 1; }\nint s2() { return 2; }\n} namespace acme {\n#ifdef A\nint ma() { return 3; }\n#endif\nint m() { return 4; }\n}\n",
+        "namespace acme {\n} namespace legacy { int s1() { return 1; }\nint s2() { return 2; } } namespace acme {\n#ifdef A\nint ma() { return 3; }\n#endif\nint m() { return 4; }\n}\n",
     );
 }
 
@@ -472,7 +472,7 @@ fn wrap_using_shadow_found_stays() {
     assert_wraps(
         &c,
         "x.h",
-        "#pragma once\n#include \"d.h\"\nnamespace acme {\n} namespace legacy {\nusing ::dep_ns::g;\n} namespace acme {\ninline int h() { return 1; }\n}\n",
+        "#pragma once\n#include \"d.h\"\nnamespace acme {\n} namespace legacy { using ::dep_ns::g; } namespace acme {\ninline int h() { return 1; }\n}\n",
     );
     assert_eq!(
         c.post_of("m.cpp"),
@@ -549,21 +549,21 @@ fn wrap_trailing_comment_and_block_comment() {
     assert_wraps(
         &c,
         "a.cpp",
-        "namespace acme {\nint m1() { return 1; } // one\n} namespace legacy {\nint s() { return 2; }\n} namespace acme {\n /* two */\nint m2() { return 3; }\n}\n",
+        "namespace acme {\nint m1() { return 1; } // one\n} namespace legacy { int s() { return 2; } } namespace acme { /* two */\nint m2() { return 3; }\n}\n",
     );
 }
 
 /// `b.inc` of the two-directive cases with its directive paired (WP-343): the
 /// nominee `legacy` keeps a part on each side.
 const PAIRED_INC: &str =
-    "using namespace legacy;\nusing namespace ::acme;\nint g() { return sys::m2(); }\n";
+    "using namespace legacy; using namespace ::acme;\nint g() { return sys::m2(); }\n";
 
 /// The W1 shape of a world-split namespace: `legacy::sys` holds the stayer `s` and
 /// the mover `m2`, so the wrap splits its opening.
 const SPLIT_SYS: &str = "#pragma once\nnamespace legacy {\nint m() { return 1; }\nnamespace sys {\ninline int s() { return 2; }\ninline int m2() { return 3; }\n}\n}\n";
 
 /// The wrap image of [`SPLIT_SYS`] under `stay legacy::sys::s()`.
-const SPLIT_SYS_POST: &str = "#pragma once\nnamespace acme {\nint m() { return 1; }\nnamespace sys {\n}} namespace legacy { namespace sys {\ninline int s() { return 2; }\n}} namespace acme { namespace sys {\ninline int m2() { return 3; }\n}\n}\n";
+const SPLIT_SYS_POST: &str = "#pragma once\nnamespace acme {\nint m() { return 1; }\nnamespace sys {\n}} namespace legacy { namespace sys { inline int s() { return 2; } }} namespace acme { namespace sys {\ninline int m2() { return 3; }\n}\n}\n";
 
 /// WP-300 fix 2 (`step_disagree`): `sys` in `b.inc` is found through two
 /// directives (`a.cpp`'s, paired by U1, and `b.inc`'s, kept), each reaching the
@@ -588,7 +588,7 @@ fn two_directives_one_namespace_absent_side() {
     assert_eq!(c.post_of("b.inc"), PAIRED_INC);
     assert_eq!(
         c.post_of("a.cpp"),
-        "#include \"a.h\"\nusing namespace legacy;\nusing namespace ::acme;\nint f() { return sys::m2(); }\n#include \"b.inc\"\nint main() { return f() + g() + m() + s() - 9; }\n"
+        "#include \"a.h\"\nusing namespace legacy; using namespace ::acme;\nint f() { return sys::m2(); }\n#include \"b.inc\"\nint main() { return f() + g() + m() + s() - 9; }\n"
     );
     c.assert_clang_ok();
     assert_eq!(c.verify, "verified");
@@ -612,11 +612,11 @@ fn w1_two_directives_split_opening() {
     assert_eq!(c.post_of("a.h"), SPLIT_SYS_POST);
     assert_eq!(
         c.post_of("b.inc"),
-        "using namespace legacy;\nusing namespace ::acme;\nint g() { return ::acme::sys::m2(); }\n"
+        "using namespace legacy; using namespace ::acme;\nint g() { return ::acme::sys::m2(); }\n"
     );
     assert_eq!(
         c.post_of("a.cpp"),
-        "#include \"a.h\"\nusing namespace legacy;\nusing namespace ::acme;\nint f() { return ::acme::sys::m2(); }\n#include \"b.inc\"\nint main() { return f() + g() + m() + ::legacy::sys::s() - 9; }\n"
+        "#include \"a.h\"\nusing namespace legacy; using namespace ::acme;\nint f() { return ::acme::sys::m2(); }\n#include \"b.inc\"\nint main() { return f() + g() + m() + ::legacy::sys::s() - 9; }\n"
     );
     c.assert_clang_ok();
     assert_eq!(c.verify, "verified");
@@ -638,7 +638,7 @@ fn w1_one_directive_split_opening_respells() {
     assert_eq!(c.post_of("a.h"), SPLIT_SYS_POST);
     assert_eq!(
         c.post_of("a.cpp"),
-        "#include \"a.h\"\nusing namespace legacy;\nusing namespace ::acme;\nint f() { return ::acme::sys::m2(); }\nint main() { return f() + m() + ::legacy::sys::s() - 6; }\n"
+        "#include \"a.h\"\nusing namespace legacy; using namespace ::acme;\nint f() { return ::acme::sys::m2(); }\nint main() { return f() + m() + ::legacy::sys::s() - 6; }\n"
     );
     c.assert_clang_ok();
     assert_eq!(c.verify, "verified");

@@ -23,12 +23,13 @@ mod proc;
 use std::collections::BTreeMap;
 use std::io;
 
-use slip_apply::{ApplyError, Files, build, patch, plan};
+use slip_apply::{ApplyError, Built, Files, build as apply_build, patch, plan};
 use slip_model::edits::{Piece, Place, Side, TokenRange, tiers};
 use slip_model::editset::{Edit, EditSet, InsertEdit, SCHEME, SetInsertions, SetState};
 use slip_model::formats;
 use slip_model::hash::content_digest;
 use slip_model::landings::{LayoutError, dependent_landings, landings, layout};
+use slip_model::overlay::OverlaySpan;
 use slip_model::{Digest, FileRef};
 
 struct Mem(BTreeMap<Vec<u8>, Vec<u8>>);
@@ -132,7 +133,128 @@ fn lit(s: &str) -> Vec<Piece> {
     vec![Piece::Literal(s.as_bytes().to_vec())]
 }
 
+/// WP-390: apply's build, and every accepted image checked line-neutral
+/// ([`line_neutral`]) for each file whose replacement edits keep their
+/// line count ([`edits_keep_lines`]).
+fn build(set: &EditSet, id: Digest, files: &dyn Files) -> Result<Built, ApplyError> {
+    let built = apply_build(set, id, files)?;
+    for f in &built.overlay.files {
+        let pre = files.read(&f.path).expect("an overlay file is in the pre-image");
+        let post = &built.blobs.iter().find(|(c, _)| *c == f.post.content).unwrap().1;
+        let file = set.files.iter().position(|r| r.path == f.path).unwrap() as u64;
+        if edits_keep_lines(set, files, file) {
+            line_neutral(&String::from_utf8_lossy(&f.path), &pre, post, &f.spans);
+        }
+    }
+    Ok(built)
+}
+
+/// The line breaks of `b` as clang counts them: `\n`, and `\r` not followed
+/// by `\n`.
+fn line_breaks_in(b: &[u8]) -> usize {
+    (0..b.len())
+        .filter(|&i| b[i] == b'\n' || (b[i] == b'\r' && b.get(i + 1) != Some(&b'\n')))
+        .count()
+}
+
+/// Whether each replacement edit of `file` writes as many line breaks as
+/// the bytes it replaces: then no line moves but by an insertion.
+fn edits_keep_lines(set: &EditSet, files: &dyn Files, file: u64) -> bool {
+    let read = |f: u64| files.read(&set.files[f as usize].path).unwrap();
+    let pre = read(file);
+    set.edits.iter().filter(|e| e.file == file).all(|e| {
+        let written: usize = e
+            .pieces
+            .iter()
+            .map(|p| match p {
+                Piece::Literal(b) | Piece::Spelled { text: b, .. } => line_breaks_in(b),
+                Piece::Copy(c) => line_breaks_in(&read(c.file)[c.lo as usize..c.hi as usize]),
+                _ => 0,
+            })
+            .sum();
+        written == line_breaks_in(&pre[e.lo as usize..e.hi as usize])
+    })
+}
+
+/// The line number `N` of a line that is exactly `#line N`, then
+/// `[ \t]*` (the white space that ended the line before a run of
+/// insertions moves after its `#line`).
+fn line_directive(line: &[u8]) -> Option<u64> {
+    let n = line.strip_prefix(b"#line ")?;
+    let n = &n[..n.iter().rposition(|&b| b != b' ' && b != b'\t').map_or(0, |i| i + 1)];
+    if n.is_empty() || !n.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(n).ok()?.parse().ok()
+}
+
+/// The presumed line of each byte of `b`: `\n`, and `\r` not followed by
+/// `\n`, end a line (a line ending is on the line it ends), and a line that
+/// is exactly `#line N` (before its `\r\n`, `\n` or `\r`) makes the next
+/// line `N`. Independent of `slip_apply`'s own code.
+fn presumed_lines(b: &[u8]) -> Vec<u64> {
+    let mut out = Vec::with_capacity(b.len());
+    let (mut line, mut start) = (1u64, 0usize);
+    for i in 0..b.len() {
+        out.push(line);
+        if b[i] == b'\n' || (b[i] == b'\r' && b.get(i + 1) != Some(&b'\n')) {
+            let mut text = &b[start..i];
+            if b[i] == b'\n' {
+                text = text.strip_suffix(b"\r").unwrap_or(text);
+            }
+            line = line_directive(text).unwrap_or(line + 1);
+            start = i + 1;
+        }
+    }
+    out
+}
+
+/// WP-390: the post-image is line-neutral. Outside the overlay's `spans`
+/// (`OVLY` v2) each pre-image byte is in `post`, shifted, and each one that
+/// is not white space has the same presumed line ([`presumed_lines`]) there
+/// as in `pre` (a line ending, or `[ \t]*` before it, after a run that
+/// ends its line, ends the run's `#line` instead).
+fn line_neutral(name: &str, pre: &[u8], post: &[u8], spans: &[OverlaySpan]) {
+    let (lp, lq) = (presumed_lines(pre), presumed_lines(post));
+    let mut gaps = Vec::new();
+    let (mut a, mut b) = (0usize, 0usize);
+    for s in spans {
+        gaps.push((a, s.pre_lo as usize, b, s.post_lo as usize));
+        (a, b) = (s.pre_hi as usize, s.post_hi as usize);
+    }
+    gaps.push((a, pre.len(), b, post.len()));
+    for (plo, phi, qlo, qhi) in gaps {
+        assert_eq!(phi - plo, qhi - qlo, "{name}: an unchanged gap changed size: {spans:?}");
+        for k in 0..phi - plo {
+            let (i, j) = (plo + k, qlo + k);
+            assert!(
+                pre[i] == post[j]
+                    && (matches!(pre[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+                        || lp[i] == lq[j]),
+                "{name}: pre byte {i} (line {}) is post byte {j} (line {}): not line-neutral\n\
+                 pre:  {:?}\npost: {:?}",
+                lp[i],
+                lq[j],
+                String::from_utf8_lossy(pre),
+                String::from_utf8_lossy(post)
+            );
+        }
+    }
+}
+
+/// WP-390: each text occurs in `post`.
+fn texts_in(name: &str, post: &[u8], texts: &[&str]) {
+    for t in texts {
+        assert!(
+            post.windows(t.len().max(1)).any(|w| w == t.as_bytes()),
+            "{name}: {t:?} not in {:?}",
+            String::from_utf8_lossy(post)
+        );
+    }
+}
+
 /// WP-174 named test: `insert-before-after-order` (also kills mutation 2).
+/// WP-390: #line fallback (`//` text is not plain).
 #[test]
 fn insert_before_after_order() {
     let pre = "int a;\nint b;\n";
@@ -151,10 +273,11 @@ fn insert_before_after_order() {
     );
     let built = build(&set, id, &mem).unwrap();
     let post = String::from_utf8(built.blobs[0].1.clone()).unwrap();
-    assert_eq!(post, "int a;\n// AFTER_A\n// BEFORE_B\nint b;\n");
+    assert_eq!(post, "int a;\n// AFTER_A\n// BEFORE_B\n#line 2\nint b;\n");
 }
 
 /// WP-174 named test: `insert-rank-order` (also kills mutation 1).
+/// WP-390: #line fallback.
 #[test]
 fn insert_rank_order() {
     let pre = "int x;\n";
@@ -170,7 +293,7 @@ fn insert_rank_order() {
     );
     let built = build(&set, id, &mem).unwrap();
     let post = String::from_utf8(built.blobs[0].1.clone()).unwrap();
-    assert_eq!(post, "// FIRST\n// SECOND\n// THIRD\nint x;\n");
+    assert_eq!(post, "// FIRST\n// SECOND\n// THIRD\n#line 1\nint x;\n");
 
     // Two insertions with different `at` clamped to the same copy boundary `c.lo`
     // where `at_1 < at_2` has `rank_1 > rank_2`: the copy keeps the root's
@@ -205,12 +328,13 @@ fn insert_rank_order() {
         ],
     );
     let root = String::from_utf8(build(&set3, id3, &mem3).unwrap().blobs[0].1.clone()).unwrap();
-    assert_eq!(root, "  // RANK_10\n  // RANK_2\n  int x;\nSLOT\n");
+    assert_eq!(root, "  // RANK_10\n  // RANK_2\n#line 1\n  int x;\nSLOT\n");
     // The copy starts after the indentation, which it does not hold.
-    assert_eq!(post2, "  // RANK_10\n  // RANK_2\nint x;\n\n");
+    assert_eq!(post2, "  // RANK_10\n  // RANK_2\n#line 1\nint x;\n\n");
 }
 
 /// WP-174 named test: `insert-travels-with-copy` (also kills mutation 4).
+/// WP-390: #line fallback (the line in the text without runs).
 #[test]
 fn insert_travels_with_copy() {
     // Move `int target;` from line 1 to line 3 (replacing line 1 with `""`,
@@ -260,10 +384,11 @@ fn insert_travels_with_copy() {
     );
     let built2 = build(&set2, id2, &mem2).unwrap();
     let post2 = String::from_utf8(built2.blobs[0].1.clone()).unwrap();
-    assert_eq!(post2, "int mid;\n// HEAD_TRAVELS\nint target;\n\n");
+    assert_eq!(post2, "int mid;\n// HEAD_TRAVELS\n#line 2\nint target;\n\n");
 }
 
 /// WP-174 named test: `insert-at-directive-refused` (also kills mutation 7).
+/// WP-390: #line fallback in the positive control.
 #[test]
 fn insert_at_directive_refused() {
     // 1. `#define` between `at` and bound token (`Side::Before`).
@@ -334,7 +459,7 @@ fn insert_at_directive_refused() {
     let post4 = String::from_utf8(built4.blobs[0].1.clone()).unwrap();
     assert_eq!(
         post4,
-        "int a;\n// ok\n// #define NOT_A_DIRECTIVE\nconst char* s = R\"(\n#define ALSO_NOT\n)\"  ;\n// ok2\nint b;\n"
+        "int a;\n// ok\n#line 2\n// #define NOT_A_DIRECTIVE\nconst char* s = R\"(\n#define ALSO_NOT\n)\"  ;\n// ok2\n#line 6\nint b;\n"
     );
     // Fix round 12 (WA-l2): in ISO C there are no raw strings, so `R"(`
     // is `R` and a string to the line's end, `#define ALSO_NOT` is a
@@ -352,7 +477,8 @@ fn insert_at_directive_refused() {
     );
 }
 
-/// WP-174 named test: `insert-indent-own-line`.
+/// WP-174 named test: `insert-indent-own-line`. WP-390: inline (each text
+/// is plain and written at its bound token, so on that token's line).
 #[test]
 fn insert_indent_own_line() {
     let pre = "namespace acme {\n    int stayer;\n\tusing namespace legacy;\n}\n";
@@ -392,17 +518,14 @@ fn insert_indent_own_line() {
     let post = String::from_utf8(built.blobs[0].1.clone()).unwrap();
     let expected = "\
 namespace acme {
-    } namespace legacy {
-    int stayer;
-    } namespace acme {
-\tusing namespace legacy;
-\tusing namespace acme;
+    } namespace legacy { int stayer; } namespace acme {
+\tusing namespace legacy; using namespace acme;
 }
 ";
     assert_eq!(post, expected);
 }
 
-/// WP-174 named test: `insert-patch-form`.
+/// WP-174 named test: `insert-patch-form`. WP-390: #line fallback.
 #[test]
 fn insert_patch_form() {
     let pre = "namespace acme {\n  int a;\n  int b;\n}\n";
@@ -429,7 +552,7 @@ fn insert_patch_form() {
     let post = built.blobs[0].1.clone();
     assert_eq!(
         String::from_utf8_lossy(&post),
-        "namespace acme {\n  int a;\n  // inserted\n  int b;\n}\n"
+        "namespace acme {\n  int a;\n  // inserted\n#line 3\n  int b;\n}\n"
     );
 
     let mut diff = Vec::new();
@@ -661,7 +784,8 @@ impl TravelOracle<'_> {
 /// 2. Property check over generated edit sets with insertion copies,
 ///    token-cutting copies, multi-replace copies, copies of copies, gaps, and
 ///    keyed identifiers: checked against Decision 7 obligations, the
-///    independent `TravelOracle`, and the own-line invariant.
+///    independent `TravelOracle`, and (WP-390, in place of the own-line
+///    invariant) line neutrality, checked by [`build`]. WP-390: inline.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn inner_copy_of_unrelated_edit_suppresses_travel() {
@@ -693,7 +817,7 @@ fn inner_copy_of_unrelated_edit_suppresses_travel() {
     );
     let built_base = build(&set_base, id_base, &mem_base).unwrap();
     let post_base = String::from_utf8(built_base.blobs[0].1.clone()).unwrap();
-    assert_eq!(post_base, "aa zz cc;\naa\nINS\n zz cc;\nYY;\n");
+    assert_eq!(post_base, "aa zz cc;\naa INS zz cc;\nYY;\n");
     assert_eq!(built_base.overlay.spellings.len(), 1);
     let ob = built_base.overlay.spellings[0];
     assert_eq!(&post_base[ob.lo as usize..ob.hi as usize], "INS");
@@ -711,7 +835,7 @@ fn inner_copy_of_unrelated_edit_suppresses_travel() {
     );
     let built_x = build(&set_x, id_x, &mem_x).unwrap();
     let post_x = String::from_utf8(built_x.blobs[0].1.clone()).unwrap();
-    assert_eq!(post_x, "aa zz cc;\naa\nINS\n zz cc;\nINS\nbb;\n");
+    assert_eq!(post_x, "aa zz cc;\naa INS zz cc;\nINS bb;\n");
     let ob_ranges: Vec<(usize, usize, Digest)> =
         built_x.overlay.spellings.iter().map(|o| (o.lo as usize, o.hi as usize, o.key)).collect();
     let text_ranges: Vec<(usize, usize, Digest)> =
@@ -954,17 +1078,9 @@ fn inner_copy_of_unrelated_edit_suppresses_travel() {
                 "case {case}: insertion {marker} count {count} != oracle {}\npost={post:?}\nedits={:?}\nins={:?}",
                 expected_counts[idx], set.edits, set.insertions.edits
             );
-            // Oracle 3: every emitted insertion begins its line after `[ \t]*`
-            // (for insertions whose marker is the first piece; `SP_M` is preceded by `uk{ii} `).
-            if !marker.starts_with("SP_M") {
-                for (pos, _) in post.match_indices(marker.as_str()) {
-                    let ls = post[..pos].rfind('\n').map_or(0, |j| j + 1);
-                    assert!(
-                        post[ls..pos].bytes().all(|b| b == b' ' || b == b'\t'),
-                        "case {case}: {marker} not on own line: {post:?}"
-                    );
-                }
-            }
+            // Oracle 3 (WP-390): the image is line-neutral, checked by
+            // `build` when the edits keep their line count; no insertion
+            // need begin its line.
         }
         tested += 1;
     }
@@ -973,6 +1089,8 @@ fn inner_copy_of_unrelated_edit_suppresses_travel() {
 
 /// WP-174 FR1 (S1): an expansion starting with an insertion must judge BOL
 /// from the post-image, never the empty expansion scratch buffer.
+/// WP-390: inline (the run no longer breaks the line; it must still not
+/// merge with the code before it).
 #[test]
 fn insert_expansion_after_code_breaks_line() {
     // 1. `return foo;` with `rep[6,10)=copy(6,10)` and a spelled `g` before `foo`.
@@ -994,7 +1112,7 @@ fn insert_expansion_after_code_breaks_line() {
     let built1 = build(&set1, id1, &mem1).unwrap();
     let post1 = String::from_utf8(built1.blobs[0].1.clone()).unwrap();
     assert!(!post1.contains("returng"), "must not merge `return` and `g`: {post1:?}");
-    assert_eq!(post1, "return\ng\n foo;\n");
+    assert_eq!(post1, "return g foo;\n");
     assert_eq!(built1.overlay.spellings.len(), 1);
     let ob = built1.overlay.spellings[0];
     assert_eq!(&post1[ob.lo as usize..ob.hi as usize], "g");
@@ -1009,10 +1127,8 @@ fn insert_expansion_after_code_breaks_line() {
     );
     let built2 = build(&set2, id2, &mem2).unwrap();
     let post2 = String::from_utf8(built2.blobs[0].1.clone()).unwrap();
-    assert!(!post2.contains("x = g;"), "must break line before `g;`: {post2:?}");
-    // The space before `foo` stays before it (FR3: the white space ending the
-    // line before an insertion moves after it, at the root as in a copy).
-    assert_eq!(post2, "x =\ng;\n foo;\n");
+    // WP-390: written inline, the space before `foo` stays where it is.
+    assert_eq!(post2, "x = g; foo;\n");
 
     // 3. Nested copy chain spliced after code propagates leading_insert_eol.
     let pre3 = "foo;\nx = BAR;\n";
@@ -1028,7 +1144,7 @@ fn insert_expansion_after_code_breaks_line() {
     );
     let built3 = build(&set3, id3, &mem3).unwrap();
     let post3 = String::from_utf8(built3.blobs[0].1.clone()).unwrap();
-    assert_eq!(post3, "h\nfoo;\nx =\nh\n foo;;\n");
+    assert_eq!(post3, "h foo;\nx = h foo;;\n");
     let ob_ranges: Vec<(usize, usize)> =
         built3.overlay.spellings.iter().map(|o| (o.lo as usize, o.hi as usize)).collect();
     let h_ranges: Vec<(usize, usize)> =
@@ -1039,7 +1155,8 @@ fn insert_expansion_after_code_breaks_line() {
 /// WP-174 FR7 merge with WP-188: with insertions, each top-level edit and
 /// batch of insertions keeps a span of its own, as the post-image is
 /// written once the line structure is settled. A run's span starts at the
-/// white space it moves after it; runs that meet are one span.
+/// white space it moves after it; runs that meet are one span. WP-390:
+/// inline (an inline run's span is its own text), then #line fallback.
 #[test]
 fn fr7_ovly2_spans_with_insertions() {
     use slip_model::overlay::OverlaySpan;
@@ -1052,8 +1169,8 @@ fn fr7_ovly2_spans_with_insertions() {
         vec![ins(4, Side::Before, 0, (4, 7), lit("g;"))],
     );
     let built = build(&set, id, &mem).unwrap();
-    assert_eq!(built.blobs[0].1, b"x =\ng;\n foo; y = baz;\n");
-    assert_eq!(built.overlay.files[0].spans, vec![span(3, 4, 3, 8), span(13, 16, 17, 20)]);
+    assert_eq!(built.blobs[0].1, b"x = g; foo; y = baz;\n");
+    assert_eq!(built.overlay.files[0].spans, vec![span(4, 4, 4, 7), span(13, 16, 16, 19)]);
 
     // Two batches with only a space between them meet: one run, one span.
     let pre = "f(a, b);\n";
@@ -1067,8 +1184,8 @@ fn fr7_ovly2_spans_with_insertions() {
         ],
     );
     let built = build(&set, id, &mem).unwrap();
-    assert_eq!(built.blobs[0].1, b"h(a,\n// A\n// B\n b);\n");
-    assert_eq!(built.overlay.files[0].spans, vec![span(0, 1, 0, 1), span(4, 5, 4, 16)]);
+    assert_eq!(built.blobs[0].1, b"h(a,\n// A\n// B\n#line 1\n b);\n");
+    assert_eq!(built.overlay.files[0].spans, vec![span(0, 1, 0, 1), span(4, 5, 4, 24)]);
 }
 
 /// WP-174 FR1 (S2 D4): a keyed `Piece::Identifier` in an insertion records an
@@ -1134,7 +1251,7 @@ fn insert_keyed_identifier_obligation() {
 
 /// WP-174 FR1 (S2 X5): an `after` insertion at `m.hi` (exact upper boundary of
 /// a replace edit `m`) lands right after `m`'s expansion at root and travels
-/// with a copy containing `m`.
+/// with a copy containing `m`. WP-390: #line fallback.
 #[test]
 fn insert_after_at_edit_hi() {
     let pre = "int old;\nint next;\nSLOT\n";
@@ -1150,7 +1267,7 @@ fn insert_after_at_edit_hi() {
     );
     let built1 = build(&set1, id1, &mem1).unwrap();
     let post1 = String::from_utf8(built1.blobs[0].1.clone()).unwrap();
-    assert_eq!(post1, "int renamed;\n// AFTER_M_HI\nint next;\nSLOT\n");
+    assert_eq!(post1, "int renamed;\n// AFTER_M_HI\n#line 2\nint next;\nSLOT\n");
 
     // 2. Carried by copy of `0..9` (`int old;\n`).
     let (set2, id2, mem2) = make_set(
@@ -1164,7 +1281,7 @@ fn insert_after_at_edit_hi() {
     );
     let built2 = build(&set2, id2, &mem2).unwrap();
     let post2 = String::from_utf8(built2.blobs[0].1.clone()).unwrap();
-    assert_eq!(post2, "int renamed;\nint next;\nint renamed;\n// AFTER_M_HI\n\n");
+    assert_eq!(post2, "int renamed;\nint next;\nint renamed;\n// AFTER_M_HI\n#line 4\n\n");
 }
 
 /// WP-174 FR1: `POST_MAX` is checked before building the post-image (an
@@ -1311,7 +1428,9 @@ fn zzb_dependent_piece_in_insertion_has_no_landing() {
 /// WP-174 FR2 (SF1): an own-line insertion immediately after a C/C++
 /// backslash-newline line splice (`\\\n` or `\\\r\n`) breaks the spliced line
 /// so the insertion does not join the preceding logical line (both root and
-/// copy paths, LF and CRLF, with and without indentation).
+/// copy paths, LF and CRLF, with and without indentation). WP-390: inline
+/// (plain text at its bound token joins the spliced line, as the token
+/// does; nothing breaks it).
 #[test]
 fn insert_after_backslash_newline_splice_stays_on_own_line() {
     let key = d(0x91);
@@ -1327,8 +1446,7 @@ fn insert_after_backslash_newline_splice_stays_on_own_line() {
     );
     let b_root = build(&s_root, id_root, &m_root).unwrap();
     let post_root = String::from_utf8(b_root.blobs[0].1.clone()).unwrap();
-    assert_eq!(post_root, "x = \\\n\ng;\nfoo;\n");
-    assert!(!post_root.contains("\\\ng;"));
+    assert_eq!(post_root, "x = \\\ng; foo;\n");
     assert_eq!(b_root.overlay.spellings.len(), 1);
     let ob = b_root.overlay.spellings[0];
     assert_eq!(&post_root[ob.lo as usize..ob.hi as usize], "g;");
@@ -1356,8 +1474,7 @@ fn insert_after_backslash_newline_splice_stays_on_own_line() {
         build(&crlf_root_set, crlf_root_id, &crlf_root_mem).unwrap().blobs[0].1.clone(),
     )
     .unwrap();
-    assert_eq!(post_crlf_root, "x = \\\r\n\r\ng;\r\nfoo;\r\n");
-    assert!(!post_crlf_root.contains("\\\r\ng;"));
+    assert_eq!(post_crlf_root, "x = \\\r\ng; foo;\r\n");
 
     let (crlf_copy_set, crlf_copy_id, crlf_copy_mem) = make_set(
         b"/src/a.cc",
@@ -1383,7 +1500,7 @@ fn insert_after_backslash_newline_splice_stays_on_own_line() {
         build(&ind_root_set, ind_root_id, &ind_root_mem).unwrap().blobs[0].1.clone(),
     )
     .unwrap();
-    assert_eq!(post_ind_root, "x = \\\n\n  g;\n  foo;\n");
+    assert_eq!(post_ind_root, "x = \\\n  g; foo;\n");
 
     let (ind_copy_set, ind_copy_id, ind_copy_mem) = make_set(
         b"/src/a.cc",
@@ -1401,6 +1518,7 @@ fn insert_after_backslash_newline_splice_stays_on_own_line() {
 /// WP-174 FR2 (SF2 & SF3 B8): the copy path moves leading `[ \t]*` past the
 /// leading insertion batch identically to the root path, shifts obligations on
 /// both sides of the split accurately, and never treats `;` as whitespace.
+/// WP-390: inline (the copy path still matches the root).
 #[test]
 fn insert_copy_indent_matches_root() {
     let k1 = d(0xa1);
@@ -1422,7 +1540,7 @@ fn insert_copy_indent_matches_root() {
     );
     let br = build(&sr, idr, &mr).unwrap();
     let post_r = String::from_utf8(br.blobs[0].1.clone()).unwrap();
-    assert_eq!(post_r, "  g;\n  foo;\n");
+    assert_eq!(post_r, "  g; foo;\n");
 
     let (sc, idc, mc) = make_set(
         b"/src/a.cc",
@@ -1471,7 +1589,7 @@ fn insert_copy_indent_matches_root() {
     );
     let b_both = build(&s_both, id_both, &m_both).unwrap();
     let post_both = String::from_utf8(b_both.blobs[0].1.clone()).unwrap();
-    assert_eq!(post_both, "  G1;\n  G2;\n  foo + TAIL;\n");
+    assert_eq!(post_both, "  G1; G2; foo + TAIL;\n");
     assert_eq!(b_both.overlay.spellings.len(), 2);
     for ob in &b_both.overlay.spellings {
         let slice = &post_both[ob.lo as usize..ob.hi as usize];
@@ -1496,7 +1614,7 @@ fn insert_copy_indent_matches_root() {
         vec![ins(1, Side::Before, 0, (1, 4), lit("g;"))],
     );
     let post_t = String::from_utf8(build(&st, idt, &mt).unwrap().blobs[0].1.clone()).unwrap();
-    assert_eq!(post_t, "\tg;\n\tfoo;\n\tg;\n\tfoo;\n");
+    assert_eq!(post_t, "\tg; foo;\n\tg; foo;\n");
 
     // 4. SF3 (B8): `;` before a copied token is code, NOT whitespace.
     let pre_semi = ";foo;\n";
@@ -1507,7 +1625,7 @@ fn insert_copy_indent_matches_root() {
         vec![ins(1, Side::Before, 0, (1, 4), lit("g;"))],
     );
     let post_s = String::from_utf8(build(&ss, ids, &ms).unwrap().blobs[0].1.clone()).unwrap();
-    assert_eq!(post_s, ";\ng;\nfoo;\n", "`;` before copy must break line, not count as whitespace");
+    assert_eq!(post_s, "; g; foo;\n", "`;` before copy must be separated, not count as whitespace");
 }
 
 /// WP-174 FR2 (SF3 — kills B3 and B7): `handled_by_inner_copy` requires the
@@ -1519,7 +1637,7 @@ fn inner_copy_conjuncts() {
     let key = d(0x99);
     let insb =
         || ins(3, Side::Before, 0, (3, 5), vec![Piece::Spelled { key, text: b"INS".to_vec() }]);
-    let check_exact = |post: &str, built: &slip_apply::Built| {
+    let check_exact = |post: &str, built: &Built| {
         let got: Vec<(usize, usize, Digest)> =
             built.overlay.spellings.iter().map(|o| (o.lo as usize, o.hi as usize, o.key)).collect();
         let want: Vec<(usize, usize, Digest)> =
@@ -1698,7 +1816,8 @@ fn adv_cross_file_dependent_with_insertions() {
 
 /// Adversarial sweep (Axis 1, SF1 + SF2 + SF3): cross-file copy with CRLF/LF
 /// splices, indentation restoration, spelling obligations, and `c2.file == c.file`
-/// inner-copy guard.
+/// inner-copy guard. WP-390: inline (no line ending of the source file is
+/// written into the other one).
 #[test]
 fn adv_cross_file_copy_splice_indent_and_inner_copy() {
     let k1 = d(0xb1);
@@ -1732,8 +1851,8 @@ fn adv_cross_file_copy_splice_indent_and_inner_copy() {
     let b1 = build(&s1, id1, &m1).unwrap();
     let post_a = String::from_utf8(b1.blobs[0].1.clone()).unwrap();
     let post_b = String::from_utf8(b1.blobs[1].1.clone()).unwrap();
-    assert_eq!(post_a, "x = \\\r\n\r\n  G1;\r\n  foo;\r\n");
-    assert_eq!(post_b, "y = \\\n\r\n  G1;\r\n\tfoo + TAIL;\n");
+    assert_eq!(post_a, "x = \\\r\n  G1; foo;\r\n");
+    assert_eq!(post_b, "y = \\\n\tG1; foo + TAIL;\n");
     // Obligations across BOTH files must match 1-to-1.
     let mut got_a = Vec::new();
     let mut got_b = Vec::new();
@@ -1784,6 +1903,7 @@ fn adv_cross_file_copy_splice_indent_and_inner_copy() {
 /// `\\\r\n\\\r\n`), multiline `#define` splice boundaries, double backslash
 /// before newline (`\\\\\n` per C++ phase 2), replace-produced splice, and
 /// back-to-back batch insertions where the first ends with `\`.
+/// WP-390: inline for plain text after a splice, #line fallback otherwise.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn adv_line_splice_chains_macros_and_double_backslash() {
@@ -1802,7 +1922,7 @@ fn adv_line_splice_chains_macros_and_double_backslash() {
         );
         let root_built = build(&root_set, root_id, &root_mem).unwrap();
         let root_post = String::from_utf8(root_built.blobs[0].1.clone()).unwrap();
-        assert_eq!(root_post, "x = \\\n\\\n\ng;\nfoo;\n");
+        assert_eq!(root_post, "x = \\\n\\\ng; foo;\n");
         let ob = root_built.overlay.spellings[0];
         assert_eq!(&root_post[ob.lo as usize..ob.hi as usize], "g;");
 
@@ -1834,7 +1954,7 @@ fn adv_line_splice_chains_macros_and_double_backslash() {
         let root_post =
             String::from_utf8(build(&root_set, root_id, &root_mem).unwrap().blobs[0].1.clone())
                 .unwrap();
-        assert_eq!(root_post, "x = \\\r\n\\\r\n\r\n  g;\r\n  foo;\r\n");
+        assert_eq!(root_post, "x = \\\r\n\\\r\n  g; foo;\r\n");
 
         let (copy_set, copy_id, copy_mem) = make_set(
             b"/src/a.cc",
@@ -1873,7 +1993,7 @@ fn adv_line_splice_chains_macros_and_double_backslash() {
         );
         let post_mac =
             String::from_utf8(build(&ok_set, ok_id, &ok_mem).unwrap().blobs[0].1.clone()).unwrap();
-        assert_eq!(post_mac, "#define M(x) \\\n    ((x) + 1)\n// ok\nint a;\n");
+        assert_eq!(post_mac, "#define M(x) \\\n    ((x) + 1)\n// ok\n#line 3\nint a;\n");
     }
 
     // 4. Double backslash before newline (`\\\\\n` and `\\\\\r\n`): in C++
@@ -1939,7 +2059,7 @@ fn adv_line_splice_chains_macros_and_double_backslash() {
             !post.contains("\\\ng;"),
             "second insertion must break first insertion splice: {post:?}"
         );
-        assert_eq!(post, "x = \\\n\n// ends with \\\n\ng;\nfoo;\n");
+        assert_eq!(post, "x = \\\n\n// ends with \\\n\ng;\n#line 2\nfoo;\n");
         let ob = built.overlay.spellings[0];
         assert_eq!(&post[ob.lo as usize..ob.hi as usize], "g;");
     }
@@ -1947,7 +2067,7 @@ fn adv_line_splice_chains_macros_and_double_backslash() {
 
 /// Adversarial sweep (Axis 3, SF1 + SF2 + SF3): depth-3 nested copies with
 /// indentation, CRLF line splice, `;` boundary (B8), and exact spelling
-/// obligations.
+/// obligations. WP-390: inline (each copy keeps the run on its line).
 #[test]
 fn adv_nested_copies_depth3_indent_splice_and_semicolon() {
     let k1 = d(0xc1);
@@ -2013,11 +2133,11 @@ fn adv_nested_copies_depth3_indent_splice_and_semicolon() {
     let built = build(&set, id, &mem).unwrap();
     let post = String::from_utf8(built.blobs[0].1.clone()).unwrap();
     let expected = concat!(
-        "  G1;\n  G2;\n  foo + T1;\n",
-        "  G1;\n  G2;\n    foo + T1;\n",
-        "  G1;\n  G2;\n\t foo + T1;\n",
-        "x = \\\r\n\n  G1;\n  G2;\n\t \t foo + T1;\r\n",
-        ";\n  G1;\n  G2;\n\t foo + T1;\n",
+        "  G1; G2; foo + T1;\n",
+        "    G1; G2; foo + T1;\n",
+        "\t G1; G2; foo + T1;\n",
+        "x = \\\r\n\t \t G1; G2; foo + T1;\r\n",
+        ";\t G1; G2; foo + T1;\n",
     );
     assert_eq!(post, expected);
     let mut want: Vec<(u64, u64, Digest)> = post
@@ -2035,7 +2155,7 @@ fn adv_nested_copies_depth3_indent_splice_and_semicolon() {
 /// single copy (when an inner replace deletes the token between them) and across
 /// two consecutive copies in one expansion must advance `leading_insert`'s
 /// split past ALL leading insertions so outer indentation lands after the
-/// entire leading insertion block, matching root.
+/// entire leading insertion block, matching root. WP-390: inline.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn adv_consecutive_leading_insertions_in_copy_matches_root() {
@@ -2068,7 +2188,7 @@ fn adv_consecutive_leading_insertions_in_copy_matches_root() {
             make_set(b"/src/seq.cc", pre_seq.as_bytes(), vec![rep(2, 4, vec![])], ins_seq.clone());
         let root_built = build(&root_set, root_id, &root_mem).unwrap();
         let root_post = String::from_utf8(root_built.blobs[0].1.clone()).unwrap();
-        assert_eq!(root_post, "  G1;\n  G2;\n  ;\n");
+        assert_eq!(root_post, "  G1; G2; ;\n");
 
         let (copy_set, copy_id, copy_mem) = make_set(
             b"/src/seq.cc",
@@ -2123,7 +2243,7 @@ fn adv_consecutive_leading_insertions_in_copy_matches_root() {
     let b_two = build(&s_two, id_two, &m_two).unwrap();
     let post_two = String::from_utf8(b_two.blobs[0].1.clone()).unwrap();
     assert_eq!(
-        post_two, "  ;\n  G2;\n  bb;\n  G1;\n  G2;\n     bb + T2;\n",
+        post_two, "  ;\n  G2; bb;\n     G1; G2; bb + T2;\n",
         "outer indent must move past BOTH leading copies: {post_two:?}"
     );
     let mut want_two: Vec<(u64, u64, Digest)> = post_two
@@ -2182,12 +2302,7 @@ fn adv_consecutive_leading_insertions_in_copy_matches_root() {
     let post_app = String::from_utf8(b_app.blobs[0].1.clone()).unwrap();
     assert_eq!(
         post_app,
-        concat!(
-            "  ;\n",
-            "  G2;\n  bb;\n",
-            "  G1;\n  G2;\n   bb + T2;\n",
-            "  G1;\n  G2;\n     bb + T2;;\n",
-        ),
+        concat!("  ;\n", "  G2; bb;\n", "   G1; G2; bb + T2;\n", "     G1; G2; bb + T2;;\n",),
         "Expansion::append must extend leading_insert across carried edits: {post_app:?}"
     );
     let mut want_app: Vec<(u64, u64, Digest)> = post_app
@@ -2204,7 +2319,8 @@ fn adv_consecutive_leading_insertions_in_copy_matches_root() {
 
 /// Adversarial sweep (Axis 4, SF1 + SF2): byte 0, EOF without trailing newline,
 /// tab+space indentation, mixed CRLF/LF, whitespace-only preceding line, and
-/// multi-insertion back-to-back batches at one landing point.
+/// multi-insertion back-to-back batches at one landing point. WP-390:
+/// inline at the bound token, #line fallback away from it.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch() {
@@ -2239,7 +2355,7 @@ fn adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch() {
         );
         let built = build(&set, id, &mem).unwrap();
         let post = String::from_utf8(built.blobs[0].1.clone()).unwrap();
-        assert_eq!(post, "G0;\nint x;\nGEOF;\n");
+        assert_eq!(post, "G0; int x; GEOF;");
         assert_eq!(
             &post[built.overlay.spellings[0].lo as usize..built.overlay.spellings[0].hi as usize],
             "G0;"
@@ -2267,7 +2383,7 @@ fn adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch() {
         );
         let root_built = build(&root_set, root_id, &root_mem).unwrap();
         let root_post = String::from_utf8(root_built.blobs[0].1.clone()).unwrap();
-        assert_eq!(root_post, "\t  G;\n\t  int x;");
+        assert_eq!(root_post, "\t  G; int x;");
 
         let (copy_set, copy_id, copy_mem) = make_set(
             b"/src/ts.cc",
@@ -2328,7 +2444,7 @@ fn adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch() {
         );
         let built = build(&set, id, &mem).unwrap();
         let post = String::from_utf8(built.blobs[0].1.clone()).unwrap();
-        assert_eq!(post, "  int a;\r\n  A0;\r\n  A5;\r\n\tB0;\n\tB2;\n\tint b;\n");
+        assert_eq!(post, "  int a;\r\n  A0;\r\n  A5;\r\n\tB0;\n\tB2;\n#line 2\n\tint b;\n");
         let got: Vec<(&str, Digest)> = built
             .overlay
             .spellings
@@ -2350,7 +2466,7 @@ fn adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch() {
             vec![ins(4, Side::Before, 0, (x_lo, x_lo + 3), lit("G;"))],
         );
         let post = String::from_utf8(build(&set, id, &mem).unwrap().blobs[0].1.clone()).unwrap();
-        assert_eq!(post, "  G;\n   \t\n  int x;\n");
+        assert_eq!(post, "  G;\n#line 1\n   \t\n  int x;\n");
     }
 }
 
@@ -2362,10 +2478,9 @@ fn adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch() {
 // differently. Each test builds the root image (insertions only) and the
 // same insertions reached through identity copies cut at the shapes that
 // broke it, asserts the images and their obligations are byte-identical,
-// that every insertion starts a logical line of its own (an independent
-// reader of splices, as clang and Kiln read them), and that clang 19
-// accepts the image, which it does not when an insertion is joined to the
-// line before it.
+// that the image is line-neutral (WP-390, checked by `build`; an
+// insertion no longer starts a line of its own), and that clang 19
+// accepts the image.
 // ===================================================================
 
 const CLANG: &str = "clang++-19";
@@ -2413,71 +2528,11 @@ fn fr3_sp(k: u8, text: &str) -> Vec<Piece> {
     vec![Piece::Spelled { key: d(k), text: text.as_bytes().to_vec() }]
 }
 
-/// Whether a byte at `b.len()` starts a logical line (only white space
-/// since the last line ending no splice takes), for clang (which pairs
-/// `\n\r` after a backslash) and for Kiln (lone `\r`), both with
-/// trigraphs on. Independent of `slip_apply`'s own test.
-fn fr3_at_line_start(b: &[u8]) -> bool {
-    [true, false].iter().all(|&clang| {
-        let (mut i, mut bol) = (0, true);
-        while i < b.len() {
-            let after = if b[i] == b'\\' {
-                Some(i + 1)
-            } else if b[i..].starts_with(b"??/") {
-                Some(i + 3)
-            } else {
-                None
-            };
-            if let Some(a) = after {
-                let mut q = a;
-                while q < b.len() && matches!(b[q], b' ' | b'\t' | 0x0b | 0x0c) {
-                    q += 1;
-                }
-                if q < b.len() && matches!(b[q], b'\n' | b'\r') {
-                    let pair = q + 1 < b.len()
-                        && ((b[q] == b'\r' && b[q + 1] == b'\n')
-                            || (clang && b[q] == b'\n' && b[q + 1] == b'\r'));
-                    i = q + 1 + usize::from(pair);
-                    continue;
-                }
-            }
-            match b[i] {
-                b'\n' | b'\r' => bol = true,
-                b' ' | b'\t' | 0x0b | 0x0c => {}
-                _ => bol = false,
-            }
-            i += 1;
-        }
-        bol
-    })
-}
-
-/// Every occurrence of each text in `post` starts a logical line.
-fn fr3_own_lines(name: &str, post: &[u8], texts: &[&str]) {
-    for t in texts {
-        let t = t.as_bytes();
-        let hits: Vec<usize> = (0..post.len()).filter(|&i| post[i..].starts_with(t)).collect();
-        assert!(
-            !hits.is_empty(),
-            "{name}: {:?} not in {:?}",
-            String::from_utf8_lossy(t),
-            String::from_utf8_lossy(post)
-        );
-        for i in hits {
-            assert!(
-                fr3_at_line_start(&post[..i]),
-                "{name}: {:?} joined to the line before it in {:?}",
-                String::from_utf8_lossy(t),
-                String::from_utf8_lossy(post)
-            );
-        }
-    }
-}
-
 /// The root image of `pre` with `inss`, and the same through each wrapping
 /// of identity copies: byte-identical images, identical obligations, each
-/// at exactly its spelled text, and each insertion's text on a line of its
-/// own. Returns the root image.
+/// at exactly its spelled text, and each insertion's text in the image
+/// (WP-390: line-neutral, checked by [`build`], no longer on a line of its
+/// own). Returns the root image.
 fn fr3_same(name: &str, pre: &[u8], inss: &[InsertEdit], wraps: &[Vec<Edit>]) -> Vec<u8> {
     let files: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre)];
     let (root, root_spells) = fr3_image(files, vec![], inss.to_vec(), 0)
@@ -2509,7 +2564,7 @@ fn fr3_same(name: &str, pre: &[u8], inss: &[InsertEdit], wraps: &[Vec<Edit>]) ->
         assert_eq!(root[lo as usize..hi as usize], text[..], "{name}: obligation range");
     }
     let text_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
-    fr3_own_lines(name, &root, &text_refs);
+    texts_in(name, &root, &text_refs);
     for (w, edits) in wraps.iter().enumerate() {
         let (post, spells) = fr3_image(files, edits.clone(), inss.to_vec(), 0)
             .unwrap_or_else(|e| panic!("{name}: wrap {w}: {e:?}"));
@@ -2559,7 +2614,7 @@ fn fr3_find(pre: &str, needle: &str) -> u64 {
 /// ending of a backslash-newline, LF, CRLF and a cut between `\r` and
 /// `\n`, at depth 1, 2 and 3, writes the insertion bound to the next line's
 /// first token as the root does: on a line of its own, never spliced to
-/// the line before.
+/// the line before. WP-390: #line fallback.
 #[test]
 fn fr3_copy_from_splice_newline_matches_root() {
     for eol in ["\n", "\r\n"] {
@@ -2582,7 +2637,7 @@ fn fr3_copy_from_splice_newline_matches_root() {
             assert_eq!(
                 String::from_utf8(root.clone()).unwrap(),
                 format!(
-                    "int a = 1; \\{eol}{eol}#define G 2{eol}int b = 2;{eol}int c = G + b;{eol}"
+                    "int a = 1; \\{eol}{eol}#define G 2{eol}#line 2{eol}int b = 2;{eol}int c = G + b;{eol}"
                 )
             );
             fr3_clang(&name, &[("a.cc", &root)], &["-std=c++20"]);
@@ -2715,7 +2770,7 @@ fn fr3_splice_after_last_insertion_is_closed() {
 
 /// FR3 SF-D: a copy keeps the root's order, `(at, side, rank)`, when two
 /// insertions at different offsets bound to one token clamp to one offset
-/// of the copy (the use after the definition).
+/// of the copy (the use after the definition). WP-390: #line fallback.
 #[test]
 fn fr3_copy_keeps_root_order_across_clamped_offsets() {
     for eol in ["\n", "\r\n"] {
@@ -2733,7 +2788,9 @@ fn fr3_copy_keeps_root_order_across_clamped_offsets() {
         );
         assert_eq!(
             String::from_utf8(root.clone()).unwrap(),
-            format!("  #define G 1{eol}  int s62 = G;{eol}  int b = 2;{eol}int c = s62 + b;{eol}")
+            format!(
+                "  #define G 1{eol}  int s62 = G;{eol}#line 1{eol}  int b = 2;{eol}int c = s62 + b;{eol}"
+            )
         );
         fr3_clang(&format!("order-{}", eol.len()), &[("a.cc", &root)], &["-std=c++20"]);
     }
@@ -2742,6 +2799,7 @@ fn fr3_copy_keeps_root_order_across_clamped_offsets() {
 /// FR3 N-1: an `after` insertion at a copy's end, just before a line
 /// ending, gets no extra blank line in the copy (the line ending after the
 /// copy ends its line, as at the root); also at the end of a file.
+/// WP-390: inline.
 #[test]
 fn fr3_after_at_copy_end_before_line_end_matches_root() {
     let pre = "  aa;\n  bb;\n";
@@ -2752,7 +2810,7 @@ fn fr3_after_at_copy_end_before_line_end_matches_root() {
         &inss,
         &[fr3_nest(0, &[(2, 5)]), fr3_nest(0, &[(0, 5), (2, 5)])],
     );
-    assert_eq!(root, b"  aa;\n  G1;\n  bb;\n");
+    assert_eq!(root, b"  aa; G1;\n  bb;\n");
     for pre in ["int b = 2;\n", "int b = 2;\r\n", "int b = 2;"] {
         let inss = vec![ins(10, Side::After, 0, (9, 10), fr3_sp(0x82, "int s5c = b;"))];
         let root = fr3_same(
@@ -2769,7 +2827,7 @@ fn fr3_after_at_copy_end_before_line_end_matches_root() {
 /// with white space follows code, and when an insertion's offset lies in
 /// the white space before the copy (the `[ \t]*` ending the line before an
 /// insertion moves after it, wherever in that white space the insertion
-/// lands).
+/// lands). WP-390: inline (no white space moves).
 #[test]
 fn fr3_copy_starting_with_space_after_code_matches_root() {
     let pre = "  bb ) ;\n  cc;\n";
@@ -2780,7 +2838,7 @@ fn fr3_copy_starting_with_space_after_code_matches_root() {
         &inss,
         &[fr3_nest(0, &[(4, 15), (4, 5)]), fr3_nest(0, &[(4, 8)]), fr3_nest(0, &[(5, 8)])],
     );
-    assert_eq!(root, b"  bb\n  Q1z;\n ) ;\n  cc;\n");
+    assert_eq!(root, b"  bb Q1z; ) ;\n  cc;\n");
     // The offset before the white space, the copy after it.
     let pre = "int a = 1;  int b = a;\nint c = s + b;\n";
     let b = fr3_find(pre, "int b");
@@ -2823,6 +2881,8 @@ fn fr3_splice_in_macro_argument() {
 /// FR3 variant: a splice at the end of a header reached through
 /// `#include`, with an `after` insertion at the header's end; the header's
 /// own post-image and its copy into another file are the same text.
+/// WP-390: #line fallback; the texts differ only in the `#line` number,
+/// which counts the lines of the file it is in.
 #[test]
 fn fr3_splice_at_end_of_included_file() {
     for eol in ["\n", "\r\n"] {
@@ -2840,15 +2900,21 @@ fn fr3_splice_at_end_of_included_file() {
         let (hpost, hspells) = fr3_image(files, edits.clone(), inss.clone(), 0).unwrap();
         let (mpost, mspells) = fr3_image(files, edits, inss, 1).unwrap();
         let hs = String::from_utf8(hpost.clone()).unwrap();
-        assert_eq!(hs, format!("int a = 1;{eol}int b = a; \\{eol}{eol}int c = b;{eol}"));
+        assert_eq!(
+            hs,
+            format!("int a = 1;{eol}int b = a; \\{eol}{eol}int c = b;{eol}#line 3{eol}")
+        );
         assert_eq!(
             String::from_utf8(mpost.clone()).unwrap(),
-            format!("namespace n {{{eol}{hs}{eol}}}{eol}int d = n::c + n::b;{eol}")
+            format!(
+                "namespace n {{{eol}{}{eol}}}{eol}int d = n::c + n::b;{eol}",
+                hs.replace("#line 3", "#line 4")
+            )
         );
         let shift = slot;
         assert_eq!(hspells.len(), 1);
         assert_eq!(mspells, vec![(hspells[0].0 + shift, hspells[0].1 + shift, hspells[0].2)]);
-        fr3_own_lines("include-end", &hpost, &["int c = b;"]);
+        texts_in("include-end", &hpost, &["int c = b;"]);
         fr3_clang(
             &format!("include-h-{}", eol.len()),
             &[
@@ -2868,7 +2934,8 @@ fn fr3_splice_at_end_of_included_file() {
 /// own. FR4: the splice is in macro arguments, not after a `//` comment: a
 /// line a `//` comment continues by `??/` is comment text under trigraphs,
 /// and an insertion bound to a token there is refused (it would make the
-/// line code).
+/// line code). WP-390: inline (the text joins the line after `??/` under
+/// either reading, as its bound token does).
 #[test]
 fn fr3_trigraph_splice() {
     for eol in ["\n", "\r\n"] {
@@ -2888,7 +2955,7 @@ fn fr3_trigraph_splice() {
         assert_eq!(
             String::from_utf8_lossy(&root),
             format!(
-                "#define IGN(...) 0{eol}int b = IGN(1 ??/{eol}{eol}int s;{eol}) + 2;{eol}int d = b;{eol}"
+                "#define IGN(...) 0{eol}int b = IGN(1 ??/{eol}int s; ) + 2;{eol}int d = b;{eol}"
             ),
             "{name}"
         );
@@ -3072,7 +3139,8 @@ fn fr3_layout_landings_refuse_insertions() {
 /// FR3 (the mutation sweep's C6'): white space that ends spelled text is
 /// the spelled text, not white space that ends the line: it stays where it
 /// is, before the run of insertions that follows it, and its obligation
-/// covers exactly its bytes, at the root and in a copy.
+/// covers exactly its bytes, at the root and in a copy. WP-390: #line
+/// fallback.
 #[test]
 fn fr3_spelled_white_space_before_a_run_stays() {
     let pre = "int y = f(v);\n";
@@ -3080,7 +3148,7 @@ fn fr3_spelled_white_space_before_a_run_stays() {
     let replace = rep(v, v + 1, fr3_sp(0x31, "w  "));
     let insertion = ins(v + 1, Side::Before, 0, (v + 1, v + 2), lit("/* I */"));
     let files: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
-    let want = "int y = f(w  \n/* I */\n);\n";
+    let want = "int y = f(w  \n/* I */\n#line 1\n);\n";
     for (w, mut edits) in [vec![], fr3_nest(0, &[(0, v + 2)])].into_iter().enumerate() {
         edits.push(replace.clone());
         edits.sort_by_key(|e| (e.lo, std::cmp::Reverse(e.hi)));
@@ -3097,6 +3165,7 @@ fn fr3_spelled_white_space_before_a_run_stays() {
 /// run. Two copies meet right after code and right before a line ending;
 /// the first carries an `after` insertion, the second a `before` one. As
 /// at the root, the run ends the line, with no empty line after it.
+/// WP-390: #line fallback (the `before` insertion is not at its token).
 #[test]
 fn fr3_runs_meeting_before_a_line_ending_are_one_run() {
     for eol in ["\n", "\r\n"] {
@@ -3124,7 +3193,8 @@ fn fr3_runs_meeting_before_a_line_ending_are_one_run() {
             &inss,
             &[split, fr3_nest(0, &[(0, at), (at, end)]), fr3_nest(0, &[(0, end), (0, at)])],
         );
-        let want = format!("int a = 1;{eol}int s1 = a;{eol}int s2 = 3;{eol}int b = 2;{eol}");
+        let want =
+            format!("int a = 1;{eol}int s1 = a;{eol}int s2 = 3;{eol}#line 2{eol}int b = 2;{eol}");
         assert_eq!(String::from_utf8_lossy(&root), want, "{name}");
         fr3_clang(&name, &[("a.cc", &root)], &["-std=c++20"]);
     }
@@ -3134,6 +3204,8 @@ fn fr3_runs_meeting_before_a_line_ending_are_one_run() {
 /// own text (a copy inside the insertion carries an `after` insertion to the
 /// copy's end) follows code, and the insertion that holds it ends the line:
 /// the run writes no line ending of its own, so no empty line follows.
+/// WP-390: inline for the inner runs, #line fallback for the insertion
+/// that holds one.
 #[test]
 fn fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own() {
     for eol in ["\n", "\r\n"] {
@@ -3152,7 +3224,7 @@ fn fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own() {
         ];
         let (post, _) = fr3_image(&[(b"/src/a.cc", pre.as_bytes())], vec![], inss, 0)
             .unwrap_or_else(|e| panic!("eol {}: {e:?}", eol.len()));
-        let want = format!("int a;{eol}int j;{eol}int a;{eol}int j;{eol}int b;{eol}");
+        let want = format!("int a; int j;{eol}int a; int j;{eol}#line 2{eol}int b;{eol}");
         assert_eq!(String::from_utf8_lossy(&post), want, "eol {}", eol.len());
     }
 }
@@ -3238,7 +3310,7 @@ const FR4_LINE: &str = "would start a line with text that then begins a directiv
 /// FR4 MF-1, the review's WA-1: a `before` insertion at 10 and an `after`
 /// insertion at 11 in one gap, each copy edge between them. Every copy
 /// writes the root's order (the `#define` first, as `(at, side, rank)`
-/// orders them), and clang reads `G` as defined.
+/// orders them), and clang reads `G` as defined. WP-390: #line fallback.
 #[test]
 fn fr4_crossed_sides_across_a_copy_edge_keep_the_root_order() {
     let pre = "int x = 1; int y = 2;\n";
@@ -3262,7 +3334,7 @@ fn fr4_crossed_sides_across_a_copy_edge_keep_the_root_order() {
             fr3_nest(0, &[(0, 21), (0, 10), (11, 21)]),
         ],
     );
-    assert_eq!(root, b"int x = 1;\n#define G 1\nint g = G;\n int y = 2;\n");
+    assert_eq!(root, b"int x = 1;\n#define G 1\nint g = G;\n#line 1\n int y = 2;\n");
     fr3_clang("wa1", &[("a.cc", &root)], &["-std=c++20"]);
     let (_scratch, e) = fr4_preprocess("wa1", &root, &["-std=c++20"]);
     assert!(e.contains("int g = 1;"), "wa1: {e}");
@@ -3271,6 +3343,7 @@ fn fr4_crossed_sides_across_a_copy_edge_keep_the_root_order() {
 /// FR4 MF-1 variants: three and four insertions with mixed sides meeting
 /// across copy edges (one copy, two adjacent copies, nested at depth 2 and
 /// 3), and `before`/`after` pairs at one offset and at adjacent offsets.
+/// WP-390: #line fallback.
 #[test]
 fn fr4_runs_meeting_at_a_copy_edge_variants() {
     // Four insertions at 10, 11, 11, 12, in two spaces.
@@ -3300,7 +3373,7 @@ fn fr4_runs_meeting_at_a_copy_edge_variants() {
     );
     assert_eq!(
         root,
-        b"int x = 1;\n#define G 1\nint g = G;\nint h = g;\nint k = h;\n  int y = 2;\n"
+        b"int x = 1;\n#define G 1\nint g = G;\nint h = g;\nint k = h;\n#line 1\n  int y = 2;\n"
     );
     fr3_clang("mixed4", &[("a.cc", &root)], &["-std=c++20"]);
     // Pairs: one offset (`after` orders first), and adjacent offsets.
@@ -3323,7 +3396,7 @@ fn fr4_runs_meeting_at_a_copy_edge_variants() {
                 fr3_nest(0, &[(0, 22), (1, 10), (2, 10)]),
             ],
         );
-        assert_eq!(root, b"int x = 1;\n#define G 1\nint g = G;\n int y = 2;\n", "{name}");
+        assert_eq!(root, b"int x = 1;\n#define G 1\nint g = G;\n#line 1\n int y = 2;\n", "{name}");
         fr3_clang(name, &[("a.cc", &root)], &["-std=c++20"]);
     }
     // Same side, ranks: three `before` insertions split over two copies.
@@ -3342,7 +3415,7 @@ fn fr4_runs_meeting_at_a_copy_edge_variants() {
             fr3_nest(0, &[(0, 21), (11, 21)]),
         ],
     );
-    assert_eq!(root, b"int x = 1;\n#define G 1\nint g = G;\nint h = g;\n int y = 2;\n");
+    assert_eq!(root, b"int x = 1;\n#define G 1\nint g = G;\nint h = g;\n#line 1\n int y = 2;\n");
 }
 
 /// FR4 MF-1 variant: include copies. A header's insertions carried by two
@@ -3350,6 +3423,7 @@ fn fr4_runs_meeting_at_a_copy_edge_variants() {
 /// keep the header's order. (FR5: insertions of two files meeting at one
 /// place come from two source gaps, so the copies' order places them; the
 /// FR4 refusal is gone, and the shape lands as the rearranged root does.)
+/// WP-390: #line fallback.
 #[test]
 fn fr4_include_copies_keep_order_and_two_files_land_in_copy_order() {
     let h = "int x = 1; int y = 2;\n";
@@ -3367,10 +3441,10 @@ fn fr4_include_copies_keep_order_and_two_files_land_in_copy_order() {
     ];
     let (hpost, _) = fr3_image(files, edits.clone(), inss.clone(), 0).unwrap();
     let (mpost, mspells) = fr3_image(files, edits, inss.clone(), 1).unwrap();
-    assert_eq!(hpost, b"int x = 1;\n#define G 1\nint g = G;\n int y = 2;\n");
+    assert_eq!(hpost, b"int x = 1;\n#define G 1\nint g = G;\n#line 1\n int y = 2;\n");
     assert_eq!(
         String::from_utf8_lossy(&mpost),
-        "namespace n {\nint x = 1;\n#define G 1\nint g = G;\n int y = 2;\n}\nint d = n::g + n::x + n::y;\n"
+        "namespace n {\nint x = 1;\n#define G 1\nint g = G;\n#line 2\n int y = 2;\n}\nint d = n::g + n::x + n::y;\n"
     );
     assert_eq!(mspells.len(), 2);
     fr3_clang("include-two-copies", &[("main.cc", &mpost)], &["-std=c++20"]);
@@ -3379,7 +3453,7 @@ fn fr4_include_copies_keep_order_and_two_files_land_in_copy_order() {
     let (mpost, _) = fr3_image(files, edits, inss, 1).unwrap();
     assert_eq!(
         String::from_utf8_lossy(&mpost),
-        "namespace n {\nint x = 1;\n#define G 1\nint g = G;\n int y = 2;\n}\nint d = n::g + n::x + n::y;\n"
+        "namespace n {\nint x = 1;\n#define G 1\nint g = G;\n#line 2\n int y = 2;\n}\nint d = n::g + n::x + n::y;\n"
     );
     // A header insertion carried to a copy's end meets the main file's own.
     let main = "SLOT int z;\n";
@@ -3397,7 +3471,10 @@ fn fr4_include_copies_keep_order_and_two_files_land_in_copy_order() {
         vec![Piece::Copy(Place { file: 0, lo: 0, hi: 10 })],
         &inss,
     );
-    assert_eq!(String::from_utf8_lossy(&two), "int x = 1;\nint g = 1;\nint w = 0;\n int z;\n");
+    assert_eq!(
+        String::from_utf8_lossy(&two),
+        "int x = 1;\nint g = 1;\nint w = 0;\n#line 1\n int z;\n"
+    );
     fr3_clang("two-files", &[("main.cc", &two)], &["-std=c++20"]);
 }
 
@@ -3410,7 +3487,8 @@ type ClampCase<'s> = (&'s str, &'s str, u64, Side, (u64, u64), (u64, u64));
 /// is refused; the root alone is accepted. A token or a literal between an
 /// offset and its bound token (a string, a character, a raw string, a
 /// digraph, `x + y`), or an offset inside a comment or a literal, is
-/// refused at the root (§4.2), and so through a copy.
+/// refused at the root (§4.2), and so through a copy. WP-390: #line
+/// fallback in the control.
 #[test]
 fn fr4_clamp_gaps_and_insertion_gaps_refused() {
     let a: &[u8] = b"/src/a.cc";
@@ -3495,7 +3573,7 @@ fn fr4_clamp_gaps_and_insertion_gaps_refused() {
         &inss,
         &[fr3_nest(0, &[(10, 16)]), fr3_nest(0, &[(0, 6)]), fr3_nest(0, &[(0, 6), (10, 16)])],
     );
-    assert_eq!(root, b"int a;\nint g = 1;\nint h = 2;\n  \t int b;\n");
+    assert_eq!(root, b"int a;\nint g = 1;\nint h = 2;\n#line 1\n  \t int b;\n");
 }
 
 /// FR4 SF-1 and SF-3: an insertion inside a directive spelled `??=` (read
@@ -3541,6 +3619,10 @@ fn fr4_directive_spellings_refused() {
 /// `import`, `export import`, `module` or `export module` line) would make
 /// that text a directive; the set is refused, at the root and through
 /// copies. An insertion inside an `import` line is inside a directive.
+/// WP-390: inline. A run of plain text at its bound token no longer ends
+/// a line: it is accepted, line-neutral, and the text after it stays
+/// mid-line. A run that keeps its own lines (text that is not plain) is
+/// still refused.
 #[test]
 fn fr4_text_after_a_run_would_begin_a_directive_refused() {
     let cases: &[(&str, &str, &str, u64)] = &[
@@ -3560,15 +3642,24 @@ fn fr4_text_after_a_run_would_begin_a_directive_refused() {
         let files: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
         // The token before, one space before `t`.
         let prev = t - 2;
+        // Either side, the text lands between the token before and `t`.
+        let want = format!("{}int s = 0; {}", &pre[..t as usize], &pre[t as usize..]);
         for (side, at, tok) in
             [(Side::Before, t, (t, t + len)), (Side::After, t - 1, (prev, prev + 1))]
         {
             let inss = vec![ins(at, side, 0, tok, lit("int s = 0;"))];
             let label = format!("{name}-{side:?}");
             let whole = (0, pre.len() as u64 - 1);
-            fr4_refused(&label, files, vec![], inss.clone(), 0, FR4_LINE);
-            fr4_refused(&label, files, fr3_nest(0, &[tok]), inss.clone(), 0, FR4_LINE);
-            fr4_refused(&label, files, fr3_nest(0, &[whole, tok]), inss, 0, FR4_LINE);
+            for edits in [vec![], fr3_nest(0, &[tok]), fr3_nest(0, &[whole, tok])] {
+                let (post, _) = fr3_image(files, edits, inss.clone(), 0)
+                    .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+                assert_eq!(String::from_utf8_lossy(&post), want, "{label}");
+                fr4_mid_line(&label, &post, at_n);
+            }
+            let own = vec![ins(at, side, 0, tok, lit("/* s */"))];
+            fr4_refused(&label, files, vec![], own.clone(), 0, FR4_LINE);
+            fr4_refused(&label, files, fr3_nest(0, &[tok]), own.clone(), 0, FR4_LINE);
+            fr4_refused(&label, files, fr3_nest(0, &[whole, tok]), own, 0, FR4_LINE);
         }
     }
     // Inside an `import` line: refused as inside a directive.
@@ -3599,8 +3690,25 @@ fn fr4_text_after_a_run_would_begin_a_directive_refused() {
     }
 }
 
+/// WP-390: each occurrence of `text` in `post` has code before it on its
+/// line (it begins no line, so no directive).
+fn fr4_mid_line(name: &str, post: &[u8], text: &str) {
+    let t = text.as_bytes();
+    let hits: Vec<usize> = (0..post.len()).filter(|&i| post[i..].starts_with(t)).collect();
+    assert!(!hits.is_empty(), "{name}: {text:?} not in {:?}", String::from_utf8_lossy(post));
+    for i in hits {
+        let start = post[..i].iter().rposition(|&b| b == b'\n' || b == b'\r').map_or(0, |j| j + 1);
+        assert!(
+            post[start..i].iter().any(|&b| !matches!(b, b' ' | b'\t' | 0x0b | 0x0c)),
+            "{name}: {text:?} begins a line in {:?}",
+            String::from_utf8_lossy(post)
+        );
+    }
+}
+
 /// FR4 SF-2: an offset inside the trailing `[ \t]` of a line, the copy edge
 /// after it (or before it, for `after`): root and copies are identical.
+/// WP-390: #line fallback (the trailing `[ \t]` moves after the `#line`).
 #[test]
 fn fr4_trailing_white_space_matches_root() {
     let pre = "int a;  \nint b;\n";
@@ -3611,7 +3719,7 @@ fn fr4_trailing_white_space_matches_root() {
         &inss,
         &[fr3_nest(0, &[(0, 6)]), fr3_nest(0, &[(0, 8)])],
     );
-    assert_eq!(root, b"int a;\nint g = 1;  \nint b;\n");
+    assert_eq!(root, b"int a;\nint g = 1;\n#line 2  \nint b;\n");
     let inss = vec![ins(7, Side::Before, 0, (9, 12), fr3_sp(0xe6, "int g = 1;"))];
     let root = fr3_same(
         "trail-before",
@@ -3619,7 +3727,7 @@ fn fr4_trailing_white_space_matches_root() {
         &inss,
         &[fr3_nest(0, &[(8, 15)]), fr3_nest(0, &[(0, 15), (8, 15)])],
     );
-    assert_eq!(root, b"int a;\nint g = 1;  \nint b;\n");
+    assert_eq!(root, b"int a;\nint g = 1;\n#line 2  \nint b;\n");
 }
 
 /// FR4 SF-3 (the review's mutant D5): a directive only the trigraphs-off
@@ -3739,6 +3847,7 @@ fn fr5_clang_e(name: &str, img: &[u8], args: &[&str], want: &str) {
 /// two source gaps, so the copies' order places them, not the claim's:
 /// `#undef M` then `#define M 1`, and `M` reads as `1`. The same with the
 /// copies adjacent, and for order alone. Each lands as the rearranged root.
+/// WP-390: #line fallback for the directives, inline for plain text.
 #[test]
 fn fr5_exchange_keeps_the_copies_order() {
     let pre = "int v = M -;\n";
@@ -3755,11 +3864,11 @@ fn fr5_exchange_keeps_the_copies_order() {
         vec![fr5_cp(0, 10, 11), fr5_lit(" "), fr5_cp(0, 8, 9)],
         &inss,
     );
-    assert_eq!(xchg, b"int v = -\n#undef M\n#define M 1\n M;\n");
+    assert_eq!(xchg, b"int v = -\n#undef M\n#define M 1\n#line 1\n M;\n");
     fr5_clang_e("xchg", &xchg, &["-std=c++20"], "int v = - 1 ;");
     let adj =
         fr5_oracle("xchg-adjacent", f, 0, (8, 11), vec![fr5_cp(0, 10, 11), fr5_cp(0, 8, 9)], &inss);
-    assert_eq!(adj, b"int v = -\n#undef M\n#define M 1\nM;\n");
+    assert_eq!(adj, b"int v = -\n#undef M\n#define M 1\n#line 1\nM;\n");
     fr5_clang_e("xchg-adjacent", &adj, &["-std=c++20"], "int v = - 1 ;");
     let inss = vec![
         ins(8, Side::Before, 0, (8, 9), lit("int before_M;")),
@@ -3773,13 +3882,13 @@ fn fr5_exchange_keeps_the_copies_order() {
         vec![fr5_cp(0, 10, 11), fr5_lit(" "), fr5_cp(0, 8, 9)],
         &inss,
     );
-    assert_eq!(order, b"int v = -\nint after_minus;\nint before_M;\n M;\n");
+    assert_eq!(order, b"int v = - int after_minus; int before_M; M;\n");
 }
 
 /// FR5 MF-1 (the review's duplicate): `Z` to `G G`, each copy of `G`
 /// carrying `#define G 1 +` before it and `#undef G` after it. The second
 /// copy's `#define` follows the first's `#undef` (copy order, two source
-/// gaps); `y` reads `1 + 1 + 0`.
+/// gaps); `y` reads `1 + 1 + 0`. WP-390: #line fallback.
 #[test]
 fn fr5_duplicate_keeps_the_copies_order() {
     let pre = "int x = G 0;\nint y = Z 0;\n";
@@ -3799,8 +3908,8 @@ fn fr5_duplicate_keeps_the_copies_order() {
     );
     assert_eq!(
         String::from_utf8_lossy(&dup),
-        "int x =\n#define G 1 +\n G\n#undef G\n 0;\nint y =\n#define G 1 +\n G\n#undef G\n\
-         #define G 1 +\n G\n#undef G\n 0;\n"
+        "int x =\n#define G 1 +\n#line 1\n G\n#undef G\n#line 1\n 0;\nint y =\n#define G 1 +\n\
+         #line 2\n G\n#undef G\n#define G 1 +\n#line 2\n G\n#undef G\n#line 2\n 0;\n"
     );
     fr5_clang_e("dup", &dup, &["-std=c++20"], "int x = 1 + 0 ; int y = 1 + 1 + 0 ;");
 }
@@ -4040,7 +4149,8 @@ fn fr5_runs_inside_a_directive_comment_or_literal_refused() {
 /// FR5 MF-2 at the root: a run after a directive's last token, at the end
 /// of its line, would be inside the directive: refused, as through a
 /// copy. A run after a `//` comment's line (the line ending between) and
-/// one after a token followed by a `//` comment are accepted.
+/// one after a token followed by a `//` comment are accepted. WP-390:
+/// inline (still refused inside the directive).
 #[test]
 fn fr5_root_run_after_a_directive_line_refused() {
     let a: &[u8] = b"/src/a.cc";
@@ -4055,7 +4165,7 @@ fn fr5_root_run_after_a_directive_line_refused() {
         ins(12, Side::Before, 0, (12, 15), lit("int t = 0;")),
     ];
     let (img, _) = fr3_image(f, vec![], inss, 0).unwrap();
-    assert_eq!(img, b"int a;\nint s = 0;\n // c\nint t = 0;\nint b;\n");
+    assert_eq!(img, b"int a; int s = 0; // c\nint t = 0; int b;\n");
     fr3_clang("root-comment-lines", &[("a.cc", &img)], &["-std=c++20"]);
 }
 
@@ -4160,7 +4270,10 @@ fn fr5_bound_token_edge_inside_a_punctuator_refused() {
 /// comment) would start a line whose text begins a directive: refused.
 /// Three line-start shapes stay accepted: `before` a directive's `#` at a
 /// line start, and `after ;` with the offset at the next line's start
-/// before `#define` and before `#include`.
+/// before `#define` and before `#include`. WP-390: inline for `after a`
+/// (the `#` stays mid-line; a run of its own lines is still refused), and
+/// #line fallback for the line-start shapes (a run before a directive's
+/// `#` must keep its own line: written inline, the directive is lost).
 #[test]
 fn fr5_comment_before_a_hash_and_line_start_shapes() {
     let a: &[u8] = b"/src/a.cc";
@@ -4171,7 +4284,17 @@ fn fr5_comment_before_a_hash_and_line_start_shapes() {
         let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
         let x = fr3_find(pre, "a /");
         let h = fr3_find(pre, "# b");
+        // WP-390: inline, at its bound token `a`: the `#` stays mid-line.
         let after = vec![ins(x + 1, Side::After, 0, (x, x + 1), lit("int s = 0;"))];
+        let want = format!("{}int s = 0; {}", &pre[..x as usize + 2], &pre[x as usize + 2..]);
+        for edits in [vec![], fr3_nest(0, &[(x, x + 1)])] {
+            let (post, _) =
+                fr3_image(f, edits, after.clone(), 0).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            assert_eq!(String::from_utf8_lossy(&post), want, "{name}");
+            fr4_mid_line(name, &post, "# b");
+        }
+        // A run that keeps its own lines is still refused.
+        let after = vec![ins(x + 1, Side::After, 0, (x, x + 1), lit("/* s */"))];
         fr4_refused(name, f, vec![], after.clone(), 0, FR4_LINE);
         fr4_refused(name, f, fr3_nest(0, &[(x, x + 1)]), after, 0, FR4_LINE);
         let before = vec![ins(x + 2, Side::Before, 0, (h, h + 1), lit("int s = 0;"))];
@@ -4195,14 +4318,19 @@ fn fr5_comment_before_a_hash_and_line_start_shapes() {
             &[ie],
             &[fr3_nest(0, &[(0, pre.len() as u64 - 1)]), fr3_nest(0, &[(0, 7)])],
         );
-        assert_eq!(String::from_utf8_lossy(&root), pre.replacen('#', "int s = 0;\n#", 1));
+        assert_eq!(
+            String::from_utf8_lossy(&root),
+            pre.replacen('#', "int s = 0;\n#line 2\n#", 1),
+            "{name}"
+        );
         fr3_clang(name, &[("a.cc", &root), ("h.h", b"#define G 1\n")], &["-std=c++20"]);
     }
 }
 
 /// FR5 N-2 (the review's E1): two runs on either side of a splice keep the
 /// splice's line where the source has it (an empty line after it, the
-/// second run's own line), at the root and through copies.
+/// second run's own line), at the root and through copies. WP-390: #line
+/// fallback for the first run, the second inline after the splice.
 #[test]
 fn fr5_runs_either_side_of_a_splice_root_bytes() {
     let pre = "int x = 1;\\\nint y = 2;\n";
@@ -4218,7 +4346,7 @@ fn fr5_runs_either_side_of_a_splice_root_bytes() {
     );
     assert_eq!(
         String::from_utf8_lossy(&root),
-        "int x = 1;\n#define G 1\n\\\n\nint g = G;\nint y = 2;\n"
+        "int x = 1;\n#define G 1\n#line 1\n\\\nint g = G; int y = 2;\n"
     );
     fr3_clang("splice-between", &[("a.cc", &root)], &["-std=c++20"]);
 }
@@ -4228,7 +4356,7 @@ fn fr5_runs_either_side_of_a_splice_root_bytes() {
 /// the runs meet, and the second's bound token still ends at the literal's
 /// end (a run between holds none of the file's text). Accepted, at the
 /// root and through copies; the context check knows where each bound
-/// token is.
+/// token is. WP-390: #line fallback.
 #[test]
 fn fr5_after_insertions_bound_across_a_run_meet() {
     let pre = "const char* s = \"a\"  ;\n";
@@ -4247,7 +4375,7 @@ fn fr5_after_insertions_bound_across_a_run_meet() {
     );
     assert_eq!(
         String::from_utf8_lossy(&root),
-        "const char* s = \"a\"\n#define P1 1\n#define P2 2\n#define P3 3\n  ;\n"
+        "const char* s = \"a\"\n#define P1 1\n#define P2 2\n#define P3 3\n#line 1\n  ;\n"
     );
     fr3_clang("after-across-a-run", &[("a.cc", &root)], &["-std=c++20"]);
 }
@@ -4257,7 +4385,7 @@ fn fr5_after_insertions_bound_across_a_run_meet() {
 /// comment (and the text before it) copied to itself. The context check
 /// knows where the bound token is across the copies (they are measured by
 /// what they write), so the run after the comment is not refused: each
-/// lands as the root does.
+/// lands as the root does. WP-390: #line fallback.
 #[test]
 fn fr5_after_anchor_known_across_a_copy() {
     let pre = "int v = 2; // cm\nint w;\n";
@@ -4276,7 +4404,7 @@ fn fr5_after_anchor_known_across_a_copy() {
             fr3_nest(0, &[(semi + 1, semi + 2)]),
         ],
     );
-    assert_eq!(String::from_utf8_lossy(&root), "int v = 2; // cm\nint s4 = 4;\nint w;\n");
+    assert_eq!(String::from_utf8_lossy(&root), "int v = 2; // cm\nint s4 = 4;\n#line 2\nint w;\n");
     fr3_clang("anchor-across-a-copy", &[("a.cc", &root)], &["-std=c++20"]);
 }
 
@@ -4532,6 +4660,8 @@ fn fr6_kiln_split_refused_from_one_text() {
 ///   it writes. A comment there shrunk to `/**/` (by a literal or by two
 ///   copies), before a `//` comment or at the line's end, with the run at
 ///   the line end, is accepted.
+///
+/// WP-390: #line fallback in H6 and H4.
 #[test]
 fn fr6_trigraphs_off_reading_tab_gaps_and_measured_edits() {
     let a: &[u8] = b"/src/a.cc";
@@ -4554,7 +4684,7 @@ fn fr6_trigraphs_off_reading_tab_gaps_and_measured_edits() {
             ins(9, Side::Before, 0, (12, 13), lit("/*before_u*/")),
             ins(12, Side::After, 0, (8, 9), lit("/*after_t*/")),
         ];
-        let want = |g: &str| format!("int v = t\n/*before_u*/\n/*after_t*/\n{g}u;\n");
+        let want = |g: &str| format!("int v = t\n/*before_u*/\n/*after_t*/\n#line 1\n{g}u;\n");
         let layouts: Vec<(Vec<Edit>, String)> = vec![
             (vec![], want(gap)),
             (
@@ -4582,7 +4712,7 @@ fn fr6_trigraphs_off_reading_tab_gaps_and_measured_edits() {
         let inss = vec![ins(nl, Side::After, 0, (semi, semi + 1), lit("int s = 0;"))];
         let want = |comment: &str| {
             format!(
-                "{}{comment}{}\nint s = 0;\nint b;\n",
+                "{}{comment}{}\nint s = 0;\n#line 2\nint b;\n",
                 &pre[..c as usize],
                 &pre[ce as usize..nl as usize]
             )
@@ -5302,7 +5432,8 @@ type Fr8Variant = (
 /// and after it, bound to the punctuator's half or to the token beyond),
 /// a run between `:>` and `>` (`a<:0:>>1` is `a[0] > 1`: no split, N1),
 /// and a run at a source split that an edit undoes (the second `>`
-/// rewritten ` >`, so the post-image has no `>>` there).
+/// rewritten ` >`, so the post-image has no `>>` there). WP-390: #line
+/// fallback for the comment.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn fr8_split_variants() {
@@ -5427,7 +5558,10 @@ fn fr8_split_variants() {
     let m = fr3_find(n1, ":>>");
     let ie = ins(m + 2, Side::Before, 0, (m + 2, m + 3), lit("/*INS*/"));
     let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap();
-    assert_eq!(String::from_utf8_lossy(&img), "int a[1] = {4};\nbool b = a<:0:>\n/*INS*/\n>1;\n");
+    assert_eq!(
+        String::from_utf8_lossy(&img),
+        "int a[1] = {4};\nbool b = a<:0:>\n/*INS*/\n#line 2\n>1;\n"
+    );
     fr5_clang_e("fr8-n1", &img, &["-std=c++20"], "bool b = a<:0:> >1;");
 }
 
@@ -5625,7 +5759,9 @@ fn fr9_insertion_text_is_checked() {
 /// directive there; a run after `;` puts it at a line start, behind the
 /// splice, where clang reads one. Refused (`starts_directive` under the
 /// wide reading); the CRLF form, a directive start for both readings,
-/// stays refused.
+/// stays refused. WP-390: inline for the plain text `0`: the run starts no
+/// line, the bytes after it are the pre-image's, read as before, and the
+/// set is accepted; the comment keeps its own line and is still refused.
 #[test]
 fn fr9b_directive_only_clang_sees_refused() {
     const DIR: &str = "a preprocessing directive lies between the insertion offset";
@@ -5662,7 +5798,16 @@ fn fr9b_directive_only_clang_sees_refused() {
         let semi = fr3_find(&pre, ";");
         for text in FR8_TEXTS {
             let ie = ins(semi + 1, Side::After, 0, (semi, semi + 1), lit(text));
-            fr4_refused(&format!("line-{eol:?}-{text}"), f, vec![], vec![ie], 0, FR4_LINE);
+            let label = format!("line-{eol:?}-{text}");
+            if text == "0" {
+                let (img, _) =
+                    fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{label}: {e:?}"));
+                let s = semi as usize + 1;
+                let want = format!("{} 0 {}", &pre[..s], &pre[s..]);
+                assert_eq!(String::from_utf8_lossy(&img), want, "{label}");
+            } else {
+                fr4_refused(&label, f, vec![], vec![ie], 0, FR4_LINE);
+            }
         }
     }
 }
@@ -5798,8 +5943,12 @@ fn fr10_prefixed_literals_and_ud_suffixes_are_one_token() {
 /// In a BOM file the first token and a line-1 directive take an insertion
 /// as in a file without one, and the images compile; an offset before or
 /// inside the BOM is refused (text there would move the BOM off the
-/// start, where clang rejects it).
+/// start, where clang rejects it). WP-390: inline for plain text after
+/// `;` (the directive-like text stays mid-line, accepted; a run of its own
+/// lines is still refused); #line fallback for a run bound to a directive
+/// (inline, the text would end or join the directive).
 #[test]
+#[allow(clippy::too_many_lines, reason = "one table of white space shapes")]
 fn fr10_white_space_clang_skips() {
     let path: &[u8] = b"/src/a.cc";
     let leads = [
@@ -5831,6 +5980,12 @@ fn fr10_white_space_clang_skips() {
         let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
         let semi = fr3_find(&pre, ";");
         let ie = ins(semi + 1, Side::After, 0, (semi, semi + 1), lit("int c;"));
+        let (img, _) =
+            fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{lead:?}-line: {e:?}"));
+        let s = semi as usize + 1;
+        assert_eq!(String::from_utf8_lossy(&img), format!("{} int c;{}", &pre[..s], &pre[s..]));
+        fr4_mid_line(&format!("{lead:?}-line"), &img, "#define Y");
+        let ie = ins(semi + 1, Side::After, 0, (semi, semi + 1), lit("/* c */"));
         fr4_refused(&format!("{lead:?}-line"), f, vec![], vec![ie], 0, FR4_LINE);
         let pre = format!(
             "int q;\n{lead}#if 0\nconstexpr int a = 1;\n#else\nconstexpr int a = 2;\n#endif\n"
@@ -5881,10 +6036,20 @@ fn fr10_white_space_clang_skips() {
         let dh = 3 + dir.find('\n').unwrap() as u64;
         let ie = ins(3, Side::Before, 0, (3, dh), lit("int b;"));
         let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{dir}: {e:?}"));
-        assert_eq!(String::from_utf8_lossy(&img), format!("{bom}int b;\n{dir}int a = 1;\n"));
+        assert_eq!(
+            String::from_utf8_lossy(&img),
+            format!("{bom}int b;\n#line 1\n{dir}int a = 1;\n"),
+            "bom-dir-{k}"
+        );
         fr3_clang(&format!("fr10-bom-dir-{k}"), &[("a.cc", &img)], &["-std=c++20"]);
         let ie = ins(dh, Side::After, 0, (3, dh), lit("int b;"));
         let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{dir}: {e:?}"));
+        let (line, rest) = dir.split_at(dh as usize - 3);
+        assert_eq!(
+            String::from_utf8_lossy(&img),
+            format!("{bom}{line}\nint b;\n#line 2{rest}int a = 1;\n"),
+            "bom-dir-after-{k}"
+        );
         fr3_clang(&format!("fr10-bom-dir-after-{k}"), &[("a.cc", &img)], &["-std=c++20"]);
     }
     // Fix round 11, SF-k2 (mutant MK2 read Unicode white space as a token,
@@ -5900,7 +6065,11 @@ fn fr10_white_space_clang_skips() {
         let (h, dh) = (fr3_find(&pre, "#"), fr3_find(&pre, "\nint a"));
         let ie = ins(at, Side::Before, 0, (h, dh), lit("int b;"));
         let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{k}: {e:?}"));
-        assert_eq!(String::from_utf8_lossy(&img), format!("{lead}int b;\n{dir}int a = G;\n"));
+        let n = lead.matches('\n').count() + 1;
+        assert_eq!(
+            String::from_utf8_lossy(&img),
+            format!("{lead}int b;\n#line {n}\n{dir}int a = G;\n")
+        );
         fr3_clang(&format!("fr11-nbsp-dir-{k}"), &[("a.cc", &img)], &["-std=c++23"]);
     }
 }
@@ -6282,6 +6451,7 @@ fn fr11_raw_string_delimiters_as_clang_reads_them() {
 /// `at` inside the comment (after the first of its lines), `at` at the
 /// line's end (the run would be inside the directive), a token after the
 /// comment in the directive's tail, and another directive in the gap.
+/// WP-390: #line fallback.
 #[test]
 fn fr11_trailing_comment_after_a_directive() {
     let path: &[u8] = b"/src/a.cc";
@@ -6318,7 +6488,11 @@ fn fr11_trailing_comment_after_a_directive() {
         let (img, _) =
             fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{line:?}: {e:?}"));
         let eol = if line.ends_with("\r\n") { "\r\n" } else { "\n" };
-        assert_eq!(String::from_utf8_lossy(&img), format!("{line}int b;{eol}{rest}int x;\n"));
+        let n = line.matches('\n').count() + 1;
+        assert_eq!(
+            String::from_utf8_lossy(&img),
+            format!("{line}int b;{eol}#line {n}{eol}{rest}int x;\n")
+        );
         let files: &[(&str, &[u8])] = &[("a.cc", &img), ("a.h", b"")];
         fr3_clang(&format!("fr11-dir-tail-{k}"), files, &["-std=c++20", "-I."]);
     }
@@ -6392,7 +6566,7 @@ fn fr11_header_name_off_in_a_skipped_group() {
 /// refused, with `'`, `"` and `//` in the name. A `<` with no `>`, or
 /// with only white space and comments that do not span lines in between,
 /// ends the directive where it did: the insertion on the next line is
-/// accepted, and clang compiles the image.
+/// accepted, and clang compiles the image. WP-390: inline in the controls.
 #[test]
 fn fr12_header_names_after_a_macro() {
     let path: &[u8] = b"/src/a.cc";
@@ -6449,7 +6623,7 @@ fn fr12_header_names_after_a_macro() {
         let ie = ins(x, Side::Before, 0, (x, x + 3), lit("int ins = 3;"));
         let (img, _) =
             fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{pre:?}: {e:?}"));
-        assert_eq!(String::from_utf8_lossy(&img), pre.replace("int x;", "int ins = 3;\nint x;"));
+        assert_eq!(String::from_utf8_lossy(&img), pre.replace("int x;", "int ins = 3; int x;"));
         fr3_clang(&format!("fr12-lt-control-{k}"), &[("a.cc", &img)], &["-std=c++20"]);
     }
 }
@@ -6529,7 +6703,7 @@ fn fr12_raw_strings_off_in_iso_c() {
 /// it, and in `S(1'0 '⏎)`. The cost, in C++14 code: an `after` insertion
 /// bound to a token on a line after a separator, the line's rest a
 /// character literal for C++11, is refused; one bound to the next line's
-/// token is accepted, and clang compiles it.
+/// token is accepted, and clang compiles it. WP-390: inline.
 #[test]
 fn fr12_digit_separators_off_in_code() {
     let path: &[u8] = b"/src/a.cc";
@@ -6556,7 +6730,7 @@ fn fr12_digit_separators_off_in_code() {
     let x = fr3_find(pre, "int x");
     let ie = ins(x, Side::Before, 0, (x, x + 3), lit("int ins;"));
     let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{e:?}"));
-    assert_eq!(String::from_utf8_lossy(&img), "const int k = 1'000;\nint ins;\nint x;\n");
+    assert_eq!(String::from_utf8_lossy(&img), "const int k = 1'000;\nint ins; int x;\n");
     fr3_clang("fr12-sep-control", &[("a.cc", &img)], &["-std=c++17"]);
 }
 
@@ -6564,7 +6738,7 @@ fn fr12_digit_separators_off_in_code() {
 /// offset between the `\r` and the `\n` of a CRLF, after a directive or
 /// in code, with or without a comment, is refused; clang read the same
 /// tokens, but the image had a lone `\r` line and mixed line endings. The
-/// offset after the `\n` is accepted.
+/// offset after the `\n` is accepted. WP-390: #line fallback.
 #[test]
 fn fr12_offset_inside_a_crlf_refused() {
     let path: &[u8] = b"/src/a.cc";
@@ -6588,7 +6762,7 @@ fn fr12_offset_inside_a_crlf_refused() {
             let line = &pre[..=(at as usize)];
             assert_eq!(
                 String::from_utf8_lossy(&img),
-                format!("{line}int ins;\r\n{}", &pre[line.len()..])
+                format!("{line}int ins;\r\n#line 2\r\n{}", &pre[line.len()..])
             );
         }
     }
@@ -6617,8 +6791,8 @@ fn fr13_refused_before_ins_t(name: &str, pre: &str) {
 }
 
 /// `int INSM = 7;` inserted before the `int` of `int ins_t` is accepted,
-/// written on a line of its own, and clang compiles the image under each
-/// of `dialects`.
+/// written on its line (WP-390: inline), and clang compiles the image
+/// under each of `dialects`.
 fn fr13_accepted_before_ins_t(name: &str, pre: &str, dialects: &[&[&str]]) {
     let path: &[u8] = b"/src/a.cc";
     let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
@@ -6626,7 +6800,7 @@ fn fr13_accepted_before_ins_t(name: &str, pre: &str, dialects: &[&[&str]]) {
     let ie = ins(t, Side::Before, 0, (t, t + 3), lit("int INSM = 7;"));
     let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{name}: {e:?}"));
     let t = t as usize;
-    assert_eq!(String::from_utf8_lossy(&img), format!("{}int INSM = 7;\n{}", &pre[..t], &pre[t..]));
+    assert_eq!(String::from_utf8_lossy(&img), format!("{}int INSM = 7; {}", &pre[..t], &pre[t..]));
     for (k, args) in dialects.iter().enumerate() {
         fr3_clang(&format!("fr13-{name}-{k}"), &[("a.cc", &img)], args);
     }
@@ -6693,7 +6867,7 @@ fn fr13_each_directive_end_is_a_state_of_its_own() {
 /// '/*'` is `1'2`, `3'4` and `'/*'` with digit separators, and `1`,
 /// `'2 3'`, `4` and `'/*'` without; only a mix of the two (round 12's
 /// `directive_reach`) opens a comment. Clang compiles each image in each
-/// dialect named.
+/// dialect named. WP-390: inline.
 #[test]
 fn fr13_paths_rejoin_and_read_one_dialect() {
     let cxx17: &[&str] = &["-std=c++17"];
@@ -6737,7 +6911,7 @@ fn fr13_paths_rejoin_and_read_one_dialect() {
 /// readings are paths now. Refused: `#warning` with a comment, a raw
 /// string, a quote; `%:warning`; `#error`; `#pragma mark`, with a comment
 /// before `mark`; a splice in the word. A line whose two readings end
-/// alike still takes an insertion after it.
+/// alike still takes an insertion after it. WP-390: inline.
 #[test]
 fn fr13_lines_read_raw_and_as_tokens() {
     let hide = "const char *s = \"*/\"; /*\nint ins_t; */\nint z;\n";
@@ -6795,7 +6969,8 @@ fn fr13_header_names_read_through_splices() {
 /// it, `<=>=` is `<=` and `>=` (`&operator<=>=fp` compiles in C++17). An
 /// offset between a `<=>` and a `=` right after it is inside `>=` there,
 /// and is refused, bound to either side. An insertion after a `<=>` that
-/// no `=` follows is accepted, and clang compiles it as C++20.
+/// no `=` follows is accepted, and clang compiles it as C++20. WP-390:
+/// #line fallback.
 #[test]
 fn fr13_spaceship_then_equals_refused() {
     let path: &[u8] = b"/src/a.cc";
@@ -6819,7 +6994,7 @@ fn fr13_spaceship_then_equals_refused() {
     let s = fr3_find(pre, "<=>");
     let ie = ins(s + 3, Side::After, 0, (s, s + 3), lit("/*INS*/"));
     let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{e:?}"));
-    assert_eq!(String::from_utf8_lossy(&img), pre.replace("<=> ", "<=>\n/*INS*/\n "));
+    assert_eq!(String::from_utf8_lossy(&img), pre.replace("<=> ", "<=>\n/*INS*/\n#line 2\n "));
     fr3_clang("fr13-spaceship", &[("a.cc", &img)], &["-std=c++20"]);
 }
 
@@ -6830,7 +7005,8 @@ fn fr13_spaceship_then_equals_refused() {
 /// no comment, and `int ins_t;` lies in the comment the next line opens.
 /// Apply read that `/*` as a comment of the `#define` and accepted. Now
 /// refused; and code after a directive's lone `\r` takes an insertion,
-/// which clang compiles, after a `#warning` line read raw too.
+/// which clang compiles, after a `#warning` line read raw too. WP-390:
+/// inline (no line ending is written after the lone `\r`).
 #[test]
 fn fr13_lone_cr_ends_a_directive() {
     fr13_refused_before_ins_t(
@@ -6848,17 +7024,14 @@ fn fr13_lone_cr_ends_a_directive() {
     let t = fr3_find(pre, "int ins_t");
     let ie = ins(t, Side::Before, 0, (t, t + 3), lit("int INSM = 7;"));
     let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{e:?}"));
-    assert_eq!(
-        String::from_utf8_lossy(&img),
-        "#define X 1 // c\r\nint INSM = 7;\nint ins_t = X;\n"
-    );
+    assert_eq!(String::from_utf8_lossy(&img), "#define X 1 // c\rint INSM = 7; int ins_t = X;\n");
     fr3_clang("fr13-lone-cr", &[("a.cc", &img)], &["-std=c++17"]);
     let pre = "#warning w\rint ins_t = 1;\n";
     let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
     let t = fr3_find(pre, "int ins_t");
     let ie = ins(t, Side::Before, 0, (t, t + 3), lit("int INSM = 7;"));
     let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{e:?}"));
-    assert_eq!(String::from_utf8_lossy(&img), "#warning w\r\nint INSM = 7;\nint ins_t = 1;\n");
+    assert_eq!(String::from_utf8_lossy(&img), "#warning w\rint INSM = 7; int ins_t = 1;\n");
     fr3_clang("fr13-lone-cr-warning", &[("a.cc", &img)], &["-std=c++17"]);
     let pre = "#include <stddef.h> /* c */\rint ins_t = 1;\n";
     let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
@@ -6867,7 +7040,7 @@ fn fr13_lone_cr_ends_a_directive() {
     let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(
         String::from_utf8_lossy(&img),
-        "#include <stddef.h> /* c */\r\nint INSM = 7;\nint ins_t = 1;\n"
+        "#include <stddef.h> /* c */\rint INSM = 7; int ins_t = 1;\n"
     );
     fr3_clang("fr13-lone-cr-include", &[("a.cc", &img)], &["-std=c++17"]);
 }
@@ -7006,7 +7179,7 @@ fn i0_m133_src(n: usize, closer1_block: bool) -> String {
 /// are alike merge. `/*INS*/` at the line ending before `int ins_t`
 /// (bound to its `int`) is accepted: every reading reads code there, and
 /// clang reads the same tokens. M13-3 keeps a merged state twice, counts
-/// 17 and refuses it ("more than 16 readings").
+/// 17 and refuses it ("more than 16 readings"). WP-390: #line fallback.
 #[test]
 fn i0_states_alike_are_counted_once() {
     let path: &[u8] = b"/src/a.cc";
@@ -7016,7 +7189,11 @@ fn i0_states_alike_are_counted_once() {
     let ie = ins(t - 1, Side::Before, 0, (t, t + 3), lit("/*INS*/"));
     let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("m133: {e:?}"));
     let t = t as usize;
-    assert_eq!(String::from_utf8_lossy(&img), format!("{}/*INS*/\n{}", &pre[..t], &pre[t..]));
+    let n = pre[..t].matches('\n').count() + 1;
+    assert_eq!(
+        String::from_utf8_lossy(&img),
+        format!("{}/*INS*/\n#line {n}\n{}", &pre[..t], &pre[t..])
+    );
 }
 
 /// WP-174 I0, re-check n SF-n2 (kills MN1 and MN2; each would ship a
@@ -7041,7 +7218,8 @@ fn i0_line_start_import_and_escaped_header_name_refused() {
 /// space). In `#if 0 < 1\r int ins_t; // >` the header-name reading of
 /// `< 1\r int ins_t; // >` stops at the `\r`, so the insertion before
 /// `int ins_t` is accepted. MN4 reads the header name on to the `>` and
-/// refuses it.
+/// refuses it. WP-390: inline for plain text, #line fallback for the
+/// comment.
 #[test]
 fn i0_lone_cr_ends_a_header_name() {
     let path: &[u8] = b"/src/a.cc";
@@ -7053,7 +7231,12 @@ fn i0_lone_cr_ends_a_header_name() {
         let (img, _) =
             fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{text}: {e:?}"));
         let img = String::from_utf8_lossy(&img);
-        assert_eq!(img, format!("#if 0 < 1\r\n{text}\n int ins_t; // >\nint z;\n#endif\n"));
+        let want = if text == "/*INS*/" {
+            format!("#if 0 < 1\r\n{text}\n#line 2\n int ins_t; // >\nint z;\n#endif\n")
+        } else {
+            format!("#if 0 < 1\r {text} int ins_t; // >\nint z;\n#endif\n")
+        };
+        assert_eq!(img, want, "{text}");
         fr3_clang(&format!("i0-mn4-{}", text.len()), &[("a.cc", img.as_bytes())], &["-std=c++17"]);
     }
 }

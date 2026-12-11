@@ -390,7 +390,7 @@ fn move_mixed_block_header_renamed() {
         )],
         &[(
             "a.cpp",
-            "namespace acme {\n} namespace legacy {\nint stayer() { return 1; }\n} namespace acme {\nint mover() { return 2; }\n}\n",
+            "namespace acme {\n} namespace legacy { int stayer() { return 1; } } namespace acme {\nint mover() { return 2; }\n}\n",
         )],
         "verified",
         &[],

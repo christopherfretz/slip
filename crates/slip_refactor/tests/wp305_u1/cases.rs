@@ -64,7 +64,7 @@ fn u1_pair_reached_units_on_both_sides() {
     let done = converge("u1_pair", &files, &one("m.cpp"), "stay legacy::T\n");
     assert!(done.stays("legacy::T") && !done.stays("legacy::S"), "{}", done.summary());
     let m = accepted_m("u1_pair", &done);
-    assert!(m.contains("using namespace legacy;\nusing namespace ::acme;\n"), "{m}");
+    assert!(m.contains("using namespace legacy; using namespace ::acme;\n"), "{m}");
     assert!(m.contains("S s{4}; T t{0}; return f() + s.v + t.w - 7;"), "{m}");
 }
 
@@ -95,7 +95,7 @@ fn u1_pair_nested_namespace_on_both_sides_is_spelled() {
     let done =
         converge("u1_pair_ns", &files, &one("m.cpp"), "stay legacy::T\nstay legacy::sub::h\n");
     let m = accepted_m("u1_pair_ns", &done);
-    assert!(m.contains("using namespace legacy;\nusing namespace ::acme;\n"), "{m}");
+    assert!(m.contains("using namespace legacy; using namespace ::acme;\n"), "{m}");
     assert!(m.contains("S s{4}; T t{0};"), "{m}");
     assert!(m.contains("acme::sub::g()"), "{m}");
 }
@@ -117,7 +117,7 @@ fn u1_pair_when_every_reached_unit_stays() {
     ];
     let done = converge("u1_keep", &files, &one("m.cpp"), "stay legacy::T\n");
     let m = accepted_m("u1_keep", &done);
-    assert!(m.contains("using namespace legacy;\nusing namespace ::acme;\n"), "{m}");
+    assert!(m.contains("using namespace legacy; using namespace ::acme;\n"), "{m}");
     assert!(!m.contains("namespace acme { }"), "{m}");
     assert!(m.contains("T t{0}; return t.w + acme::f() - 3;"), "{m}");
 }
@@ -258,6 +258,6 @@ fn u1_stayer_view_before_directive_pairs_not_retargets() {
     ];
     let done = rq_case("u1_s6", &files, &["m.cpp"]);
     let m = accepted_m("u1_s6", &done);
-    assert!(m.contains("using namespace legacy;\nusing namespace ::acme;\n"), "{m}");
+    assert!(m.contains("using namespace legacy; using namespace ::acme;\n"), "{m}");
     assert!(m.contains("return f(0) + acme::g() - 1;"), "{m}");
 }
