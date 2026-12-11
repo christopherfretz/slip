@@ -143,11 +143,7 @@ pub fn check_witnesses(
                     (side != want).then(|| (u.clone(), side))
                 })
                 .collect();
-            WitnessResult {
-                witness: w.clone(),
-                units: units.iter().cloned().collect(),
-                wrong_side,
-            }
+            WitnessResult { witness: w.clone(), units: units.iter().cloned().collect(), wrong_side }
         })
         .collect())
 }
@@ -197,7 +193,8 @@ pub fn units_batches(mains: &[Vec<u8>], max: usize) -> Result<Vec<Vec<Vec<u8>>>,
 /// The unit ids of `slip units --fields` lines: the first field, 64
 /// hexadecimal digits, or `-` (a TU-local record of no file, no unit id).
 pub fn parse_units_fields(stdout: &[u8]) -> Result<BTreeSet<String>, String> {
-    let text = std::str::from_utf8(stdout).map_err(|_| "`slip units` wrote non-UTF-8".to_owned())?;
+    let text =
+        std::str::from_utf8(stdout).map_err(|_| "`slip units` wrote non-UTF-8".to_owned())?;
     let mut ids = BTreeSet::new();
     for line in text.lines().filter(|l| !l.is_empty()) {
         let id = line.split('\t').next().unwrap_or_default();
@@ -482,9 +479,7 @@ mod tests {
         let r = check_witnesses(&bound, &sides).unwrap();
         let got: Vec<(&str, bool, Vec<&str>)> = r
             .iter()
-            .map(|r| {
-                (r.witness.name.as_str(), r.ok(), r.wrong_side.iter().map(|x| x.1).collect())
-            })
+            .map(|r| (r.witness.name.as_str(), r.ok(), r.wrong_side.iter().map(|x| x.1).collect()))
             .collect();
         assert_eq!(
             got,
@@ -515,20 +510,18 @@ mod tests {
     /// substring of another's).
     #[test]
     fn units_batches_cover_every_observer_within_the_bound() {
-        let mains: Vec<Vec<u8>> =
-            ["/s/a.cpp", "/s/b.cpp", "/s/c.cpp", "/s/x/a.cpp", "/s/d.cpp"]
-                .iter()
-                .map(|s| s.as_bytes().to_vec())
-                .collect();
-        let b = units_batches(&mains, 2).unwrap();
-        let text: Vec<Vec<&str>> = b
+        let mains: Vec<Vec<u8>> = ["/s/a.cpp", "/s/b.cpp", "/s/c.cpp", "/s/x/a.cpp", "/s/d.cpp"]
             .iter()
-            .map(|b| b.iter().map(|m| std::str::from_utf8(m).unwrap()).collect())
+            .map(|s| s.as_bytes().to_vec())
             .collect();
+        let b = units_batches(&mains, 2).unwrap();
+        let text: Vec<Vec<&str>> =
+            b.iter().map(|b| b.iter().map(|m| std::str::from_utf8(m).unwrap()).collect()).collect();
         // `/s/a.cpp` does not select `/s/x/a.cpp`; each batch selects at most 2.
-        assert_eq!(text, [vec!["/s/a.cpp", "/s/b.cpp"], vec!["/s/c.cpp", "/s/x/a.cpp"], vec![
-            "/s/d.cpp"
-        ]]);
+        assert_eq!(
+            text,
+            [vec!["/s/a.cpp", "/s/b.cpp"], vec!["/s/c.cpp", "/s/x/a.cpp"], vec!["/s/d.cpp"]]
+        );
         // `a.cpp` selects two observers: it fills a batch of 2 alone.
         let mains: Vec<Vec<u8>> =
             ["b.cpp", "a.cpp", "xa.cpp"].iter().map(|s| s.as_bytes().to_vec()).collect();
@@ -543,7 +536,9 @@ mod tests {
     #[test]
     fn units_fields_give_unit_ids() {
         let a = id('a');
-        let out = format!("{a}\t{a}\tfunction\tdeclared\t-\tl::f\t-\tl::f()\n-\t-\tvar\ttu\t-\t-\t-\tx\n");
+        let out = format!(
+            "{a}\t{a}\tfunction\tdeclared\t-\tl::f\t-\tl::f()\n-\t-\tvar\ttu\t-\t-\t-\tx\n"
+        );
         assert_eq!(parse_units_fields(out.as_bytes()).unwrap(), [a].into_iter().collect());
         assert!(parse_units_fields(b"abc\tfunction\n").is_err());
     }

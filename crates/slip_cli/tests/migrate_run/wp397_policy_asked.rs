@@ -93,7 +93,13 @@ fn wp397_summary_reports_each_policy_entry_asked_against_achieved() {
     let held = |r: &str, a: &str, n: &str| vec![(r.to_owned(), a.to_owned(), n.to_owned())];
     let want: Vec<(String, String, u64, u64, Vec<(String, String, String)>)> = vec![
         ("stay legacy::s()".into(), "stay".into(), 1, 1, vec![]),
-        ("moves legacy::formatv()".into(), "move".into(), 1, 0, held("S6", "pin", "legacy::formatv()")),
+        (
+            "moves legacy::formatv()".into(),
+            "move".into(),
+            1,
+            0,
+            held("S6", "pin", "legacy::formatv()"),
+        ),
         ("moves legacy::only()".into(), "move".into(), 1, 1, vec![]),
         (
             "moves legacy::t<char>(char)".into(),
@@ -132,7 +138,11 @@ fn wp397_policy_report_and_sides_agree_with_the_stay_explanation() {
             let unit = get_str(h, "unit").unwrap();
             let [rule, arm, name] = &lines[unit];
             assert_eq!(
-                (get_str(h, "rule").unwrap(), get_str(h, "arm").unwrap(), get_str(h, "name").unwrap()),
+                (
+                    get_str(h, "rule").unwrap(),
+                    get_str(h, "arm").unwrap(),
+                    get_str(h, "name").unwrap()
+                ),
                 (rule.as_str(), arm.as_str(), name.as_str()),
                 "{e:?}"
             );

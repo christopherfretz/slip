@@ -1050,11 +1050,11 @@ fn execute_run(
         && !t.witnesses.is_empty()
         && !fold_failed
     {
-        let sides = Sides::from_summary(&summary_val)?
-            .ok_or_else(|| "the migration summary has no `sides` to check the witnesses against".to_owned())?;
-        let mains: Vec<Vec<u8>> = selected_observers(&plan, &opts.only)
-            .map(|o| o.main.path.clone())
-            .collect();
+        let sides = Sides::from_summary(&summary_val)?.ok_or_else(|| {
+            "the migration summary has no `sides` to check the witnesses against".to_owned()
+        })?;
+        let mains: Vec<Vec<u8>> =
+            selected_observers(&plan, &opts.only).map(|o| o.main.path.clone()).collect();
         let pool = Pool::from_env();
         let max_jobs = opts.jobs.unwrap_or_else(|| pool.jobs()).max(1);
         say(out, &format!("step witnesses: started ({} witness(es))", t.witnesses.len()));
@@ -1575,7 +1575,11 @@ fn execute_run(
         ("peak_rss_sum", u64_val(rss.sum)),
     ];
     history.extend(summary.pins.fields());
-    history.extend(asked_fields(policy.as_ref().map(|(_, c)| *c), witnesses.as_deref(), kept.as_ref()));
+    history.extend(asked_fields(
+        policy.as_ref().map(|(_, c)| *c),
+        witnesses.as_deref(),
+        kept.as_ref(),
+    ));
 
     if fold_failed {
         say(out, "corpus migrate: FAILED (fold_error)");
@@ -1603,7 +1607,10 @@ fn asked_fields(
 ) -> RunFields {
     let mut f = Vec::new();
     if let Some(p) = policy {
-        f.extend([("policy_entries", u64_val(p.entries)), ("policy_honoured", u64_val(p.honoured))]);
+        f.extend([
+            ("policy_entries", u64_val(p.entries)),
+            ("policy_honoured", u64_val(p.honoured)),
+        ]);
     }
     let w = witnesses.unwrap_or_default();
     let ok = w.iter().filter(|r| r.ok()).count() as u64;

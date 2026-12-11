@@ -1848,7 +1848,10 @@ fn policy_report_json(fold: &FoldOutput) -> Value {
                 ("form", Value::Str(form.to_owned())),
                 ("asked", Value::Str(if stay { "stay" } else { "move" }.to_owned())),
                 ("units", json_u64(b.units.len() as u64)),
-                ("bound", Value::Array(b.units.iter().map(|u| Value::Str(u.to_string())).collect())),
+                (
+                    "bound",
+                    Value::Array(b.units.iter().map(|u| Value::Str(u.to_string())).collect()),
+                ),
                 ("achieved", json_u64((b.units.len() - held.len()) as u64)),
                 ("held", Value::Array(held)),
             ])
@@ -1860,7 +1863,8 @@ fn policy_report_json(fold: &FoldOutput) -> Value {
 /// The last round's movers and stayers by unit id (WP-397; `FoldOutput::mover_units`,
 /// `stayer_units`): what the harness looks a witness's units up in.
 fn sides_json(fold: &FoldOutput) -> Value {
-    let ids = |keys: &[Digest]| Value::Array(keys.iter().map(|k| Value::Str(k.to_string())).collect());
+    let ids =
+        |keys: &[Digest]| Value::Array(keys.iter().map(|k| Value::Str(k.to_string())).collect());
     json_obj(vec![("movers", ids(&fold.mover_units)), ("stayers", ids(&fold.stayer_units))])
 }
 

@@ -4676,7 +4676,12 @@ fn unit_id(c: char) -> String {
 
 /// Stages `slip units --name <name>` to print `ids` as `--fields` lines, and the
 /// summary's `sides` and `policy`, and the report's kept keys.
-fn stage_asked(fx: &MigrateFixture, units: &[(&str, &[String])], movers: &[String], stayers: &[String]) {
+fn stage_asked(
+    fx: &MigrateFixture,
+    units: &[(&str, &[String])],
+    movers: &[String],
+    stayers: &[String],
+) {
     let dir = fx.stage.join("units");
     fs::create_dir_all(&dir).unwrap();
     for (name, ids) in units {
@@ -4710,7 +4715,8 @@ fn stage_asked(fx: &MigrateFixture, units: &[(&str, &[String])], movers: &[Strin
 
 fn witness_fixture() -> MigrateFixture {
     let fx = target_fixture();
-    fs::write(fx.repo.join("bench/targets.toml"), format!("{MINI_TARGETS}{MINI_WITNESSES}")).unwrap();
+    fs::write(fx.repo.join("bench/targets.toml"), format!("{MINI_TARGETS}{MINI_WITNESSES}"))
+        .unwrap();
     fx
 }
 
@@ -4726,9 +4732,16 @@ fn target_line(out: &[u8]) -> String {
 fn target_run_checks_witnesses_and_prints_policy_and_kept() {
     let fx = witness_fixture();
     let (a, b) = (unit_id('a'), unit_id('b'));
-    stage_asked(&fx, &[("legacy::ok_fn", &[a.clone()]), ("legacy::dep_anchor", &[b.clone()])], &[a.clone()], &[b.clone()]);
+    stage_asked(
+        &fx,
+        &[("legacy::ok_fn", &[a.clone()]), ("legacy::dep_anchor", &[b.clone()])],
+        &[a.clone()],
+        &[b.clone()],
+    );
     let mut out = Vec::new();
-    assert!(targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out).unwrap());
+    assert!(
+        targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out).unwrap()
+    );
     let line = target_line(&out);
     for part in [" policy=2/1 ", " witnesses=2/0 ", " kept=1/0/1 ", " status=ok "] {
         assert!(line.contains(part), "{part}: {line}");
@@ -4742,7 +4755,8 @@ fn target_run_checks_witnesses_and_prints_policy_and_kept() {
         assert!(l.contains(" --fields --name legacy::") && l.contains("/migrate-store "), "{l}");
         assert_eq!(l.matches(" --only ").count(), 6, "{l}");
     }
-    let doc = json::parse(&fs::read(targets::result_path(&fx.repo, "mini-witness")).unwrap()).unwrap();
+    let doc =
+        json::parse(&fs::read(targets::result_path(&fx.repo, "mini-witness")).unwrap()).unwrap();
     let Some(Value::Array(w)) = get_field(&doc, "witnesses") else { panic!("{doc:?}") };
     assert_eq!(w.len(), 2);
     assert!(w.iter().all(|w| get_field(w, "ok") == Some(&Value::Bool(true))), "{w:?}");
@@ -4750,7 +4764,12 @@ fn target_run_checks_witnesses_and_prints_policy_and_kept() {
     assert_eq!((get_u64(kept, "keys"), get_u64(kept, "held_0")), (Some(2), Some(1)));
     assert!(matches!(get_field(&doc, "policy"), Some(Value::Array(p)) if p.len() == 2));
     let history = fs::read_to_string(fx.repo.join("curves/mini-witness.jsonl")).unwrap();
-    for field in ["\"witnesses_ok\":2", "\"witnesses_failed\":0", "\"policy_honoured\":1", "\"kept_held_0\":1"] {
+    for field in [
+        "\"witnesses_ok\":2",
+        "\"witnesses_failed\":0",
+        "\"policy_honoured\":1",
+        "\"kept_held_0\":1",
+    ] {
         assert!(history.contains(field), "{field}: {history}");
     }
 }
@@ -4762,16 +4781,27 @@ fn target_run_failed_witness_is_vacuous_not_wrong() {
     let fx = witness_fixture();
     let (a, b) = (unit_id('a'), unit_id('b'));
     // `ok_fn`'s unit stayed.
-    stage_asked(&fx, &[("legacy::ok_fn", &[a.clone()]), ("legacy::dep_anchor", &[b.clone()])], &[], &[a.clone(), b.clone()]);
+    stage_asked(
+        &fx,
+        &[("legacy::ok_fn", &[a.clone()]), ("legacy::dep_anchor", &[b.clone()])],
+        &[],
+        &[a.clone(), b.clone()],
+    );
     let mut out = Vec::new();
-    assert!(!targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out).unwrap());
+    assert!(
+        !targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out).unwrap()
+    );
     let text = String::from_utf8_lossy(&out).into_owned();
-    assert!(text.contains("WITNESS FAILED: moved `legacy::ok_fn`: aaaaaaaaaaaaaaaa stayer"), "{text}");
+    assert!(
+        text.contains("WITNESS FAILED: moved `legacy::ok_fn`: aaaaaaaaaaaaaaaa stayer"),
+        "{text}"
+    );
     let line = target_line(&out);
     for part in [" witnesses=1/1 ", " wrong=0 ", " status=vacuous "] {
         assert!(line.contains(part), "{part}: {line}");
     }
-    let doc = json::parse(&fs::read(targets::result_path(&fx.repo, "mini-witness")).unwrap()).unwrap();
+    let doc =
+        json::parse(&fs::read(targets::result_path(&fx.repo, "mini-witness")).unwrap()).unwrap();
     assert_eq!(get_field(&doc, "status").and_then(Value::as_str), Some("vacuous"));
     assert_eq!(get_u64(get_field(&doc, "totals").unwrap(), "wrong"), Some(0));
 }
