@@ -2432,15 +2432,20 @@ migration and compares them test by test (WP-399, generalising WP-364's
   build records; no trees) is kept under `<root>/<corpus>/<key>/`, the root
   `$SLIP_BUILD_ROOT/baseline` when that is set (checkouts share it), else
   `<target dir>/baseline`, and reused by a later run of the same key, which then builds no baseline.
-  The key is the corpus's configure stamp (commit and every cmake
-  argument), the real path and content digest of `cc`, `c++`, `cmake` and
+  The key is the corpus's fetch stamp (url, tag, commit) and the cmake
+  arguments the baseline side is configured with, the row's as they are
+  now with the side's own directory written `<side>` (not the corpus's
+  configure stamp, which a row change without a reconfigure leaves
+  behind), the real path and content digest of `cc`, `c++`, `cmake` and
   `make`, the C++ compiler's `--version` and `#include <...>` search list,
   the test binaries in order and the cache's version; the whole key text is
   compared, not only its digest. A new entry removes the entries of the
-  same tests under other keys. A corpus without a configure stamp is not
-  cached; `--fresh-baseline` does not reuse. Known limit: a system header
-  package updated without a change to these tools or the search list is
-  not detected; pass `--fresh-baseline` after one.
+  same tests under other keys. A corpus without a fetch stamp is not
+  cached; `--fresh-baseline` does not reuse. Known limits, not detected:
+  a system header package updated without a change to these tools or the
+  search list, and an edit to the corpus's `src/` at the same commit
+  (the harness neither hashes the tree nor reads its sources); pass
+  `--fresh-baseline` after either.
 - **Results.** `bench/results/targets/<target>.tests.json`: the status,
   a summary line, the counts, the baseline's source (`built` or `cached`)
   and key, the closure, the migration's status and totals, the read-only

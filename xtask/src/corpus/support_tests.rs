@@ -29,7 +29,6 @@ use slip_model::json::{self, Value};
 
 use crate::corpus::build_env::{BuildEnv, Jobserver};
 use crate::corpus::closure::{self, TargetInfo, read_codemodel, read_json, root_relative};
-use crate::corpus::migrate;
 use crate::corpus::targets::{self, RunOptions};
 use crate::corpus::{self, Corpus, Layout, find_tool};
 use crate::slip_run;
@@ -56,7 +55,8 @@ pub struct Options {
     pub work: Option<PathBuf>,
     pub slip: Option<PathBuf>,
     pub jobs: Option<usize>,
-    pub max_rounds: u64,
+    /// `--max-rounds`; without it the registry row's.
+    pub max_rounds: Option<u64>,
     pub verify_timeout: Option<u64>,
     pub test_timeout: Duration,
     pub keep: bool,
@@ -129,7 +129,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             work,
             slip,
             jobs,
-            max_rounds: max_rounds.unwrap_or(migrate::DEFAULT_MAX_ROUNDS),
+            max_rounds,
             verify_timeout,
             test_timeout: test_timeout.unwrap_or(DEFAULT_TEST_TIMEOUT),
             keep,
@@ -974,7 +974,7 @@ pub fn alias_options(repo: &Path, args: &[String]) -> Result<RunOptions, String>
         verify_timeout: o.verify_timeout.map(Duration::from_secs),
         keep: o.keep,
         test_timeout: Some(o.test_timeout),
-        max_rounds: Some(o.max_rounds),
+        max_rounds: o.max_rounds,
         work: o.work,
         ..RunOptions::default()
     })
@@ -1010,7 +1010,7 @@ mod tests {
         let (c, o) = parse_args(&args("llvm --from llvm --to mason")).unwrap();
         assert_eq!(c, "llvm");
         assert_eq!((o.from.as_str(), o.to.as_str(), o.keep), ("llvm", "mason", false));
-        assert_eq!(o.max_rounds, migrate::DEFAULT_MAX_ROUNDS);
+        assert_eq!(o.max_rounds, None);
         assert_eq!(o.test_timeout, DEFAULT_TEST_TIMEOUT);
         let (_, o) =
             parse_args(&args("llvm --from a --to b -j 4 --keep --test-timeout 60")).unwrap();
@@ -1044,6 +1044,30 @@ mod tests {
         assert!(!o.no_tests && !o.plan_only);
         let e = alias_options(&repo, &args("llvm --from llvm --to acme")).unwrap_err();
         assert!(e.contains("registry target `support`"), "{e}");
+    }
+
+    /// H-2 review round 1 F5: without `--max-rounds` the alias leaves the
+    /// row's `max_rounds` (here 6) alone; with it, the flag wins.
+    #[test]
+    fn the_alias_keeps_the_row_s_max_rounds_without_the_flag() {
+        let dir =
+            crate::case_scratch::Scratch::in_absolute_test_root_or_temp("h2-alias", "").unwrap();
+        let repo = dir.path();
+        fs::create_dir_all(repo.join("bench")).unwrap();
+        fs::write(repo.join("bench/corpora.toml"), "[llvm]\nkiln = \"llvm\"\n").unwrap();
+        fs::write(
+            repo.join(targets::REGISTRY),
+            "[support]\ncorpus = \"llvm\"\nfrom = \"llvm\"\nto = \"mason\"\n\
+             tests = [\"SupportTests\"]\ntier = \"landing\"\nstate = \"met\"\nmax_rounds = 6\n",
+        )
+        .unwrap();
+        let registry = targets::load(repo).unwrap();
+        let t = targets::find(&registry, TARGET).unwrap();
+        let o = alias_options(repo, &args("llvm --from llvm --to mason")).unwrap();
+        assert_eq!(o.max_rounds, None);
+        assert_eq!(targets::migrate_options(repo, t, &o).max_rounds, 6);
+        let o = alias_options(repo, &args("llvm --from llvm --to mason --max-rounds 3")).unwrap();
+        assert_eq!(targets::migrate_options(repo, t, &o).max_rounds, 3);
     }
 
     fn report(cases: &str) -> Vec<u8> {

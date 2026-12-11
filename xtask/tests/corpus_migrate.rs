@@ -4995,7 +4995,7 @@ fn target_run_refuses_a_parked_target() {
 ///   `tests_<T>.txt` (`<name> passed|failed`), so a patch changes them;
 /// - `time -v -o <file>` runs its command.
 ///
-/// The corpus gets a configure stamp, so the baseline is cached.
+/// The corpus gets a fetch stamp, so the baseline is cached.
 fn tests_fixture(fx: &MigrateFixture, final_patch: &str, registry_extra: &str) -> Env {
     let reply = fx.stage.join("file-api-reply");
     let s = |v: &[&str]| v.iter().map(|u| (*u).to_owned()).collect::<Vec<_>>();
@@ -5049,7 +5049,7 @@ fn tests_fixture(fx: &MigrateFixture, final_patch: &str, registry_extra: &str) -
     .unwrap();
     fs::write(fx.layout.src.join("tests_T1.txt"), "a passed\nb passed\n").unwrap();
     fs::write(fx.layout.src.join("tests_T2.txt"), "c passed\nd passed\n").unwrap();
-    fs::write(fx.layout.dir.join("configure.stamp"), "step configure\ncommit c1\n").unwrap();
+    fs::write(fx.layout.dir.join("fetch.stamp"), "step fetch\ncommit c1\n").unwrap();
     fs::write(fx.stage.join("final.patch"), final_patch).unwrap();
     fs::write(
         fx.repo.join("bench/targets.toml"),
@@ -5118,7 +5118,7 @@ fn assert_reaped(fx: &MigrateFixture) {
 /// side only (`S.e`) differs. The binaries are built one after another with
 /// `make -k --output-sync=target <T>` and no `-j` of the harness's own, and
 /// both sides are reaped. A second run reuses the cached baseline and says
-/// so (no baseline build); a corpus change (the configure stamp) or a tool
+/// so (no baseline build); a corpus change (the fetched commit) or a tool
 /// change (`make`'s bytes) is a new baseline.
 #[test]
 fn target_tests_compare_per_binary_and_reuse_a_baseline_only_under_its_key() {
@@ -5184,7 +5184,7 @@ fn target_tests_compare_per_binary_and_reuse_a_baseline_only_under_its_key() {
     assert_reaped(&fx);
 
     // A corpus change: not reused.
-    fs::write(fx.layout.dir.join("configure.stamp"), "step configure\ncommit c2\n").unwrap();
+    fs::write(fx.layout.dir.join("fetch.stamp"), "step fetch\ncommit c2\n").unwrap();
     let (_, transcript) = tests_run(&fx, &env, &opts);
     assert!(!transcript.contains("baseline: reused"), "{transcript}");
     assert!(transcript.contains("baseline: cached as"), "{transcript}");
@@ -5378,4 +5378,94 @@ fn target_run_fold_error_checks_no_witness_and_prints_dash() {
     assert!(!args.lines().any(|l| l.starts_with("units ")), "{args}");
     let history = fs::read_to_string(fx.repo.join("curves/mini-witness.jsonl")).unwrap();
     assert!(!history.contains("witnesses_"), "{history}");
+}
+
+/// H-2 review round 1 F1: the baseline side is configured with the corpus
+/// row's cmake arguments as they are now (`bench/corpora.toml`), so the cache
+/// key holds those arguments, not the corpus's `configure.stamp` (written by
+/// the last `corpus configure`): a row change without a reconfigure is a new
+/// key, never a cached baseline built with the old arguments.
+#[test]
+fn target_tests_a_row_configure_change_is_a_new_baseline() {
+    let fx = target_fixture();
+    let env = tests_fixture(&fx, TESTS_PATCH, "");
+    let opts = target_options(&fx, "mini-tests");
+    let (_, transcript) = tests_run(&fx, &env, &opts);
+    assert!(transcript.contains("baseline: cached as"), "{transcript}");
+
+    let toml = fx.repo.join("bench/corpora.toml");
+    let text = fs::read_to_string(&toml).unwrap();
+    assert!(text.contains("configure = []"), "{text}");
+    fs::write(&toml, text.replacen("configure = []", "configure = [\"-DPROBE_ROW_CHANGE=ON\"]", 1))
+        .unwrap();
+    fs::remove_file(fx.stage.join("cmake-calls")).unwrap();
+    let (_, transcript) = tests_run(&fx, &env, &opts);
+    let calls = fs::read_to_string(fx.stage.join("cmake-calls")).unwrap();
+    assert!(calls.contains("-DPROBE_ROW_CHANGE=ON"), "the migrated side has the new args: {calls}");
+    assert!(
+        !transcript.contains("baseline: reused"),
+        "a baseline configured without -DPROBE_ROW_CHANGE=ON was reused against a migrated side \
+         configured with it:\n{transcript}\ncmake calls:\n{calls}"
+    );
+}
+
+/// H-2 review round 1 F3, `spec/harness.md` §6.6.3: "the run appends one history line ... also when
+/// it ends in an error". An error on the baseline side (here a baseline
+/// report that is not JSON) after the migration ran returns before the
+/// deferred history line is written.
+#[test]
+fn target_tests_a_baseline_error_still_appends_the_history_line() {
+    let fx = target_fixture();
+    let env = tests_fixture(&fx, TESTS_PATCH, "");
+    common::write_executable(
+        &fx.stage.join("test-binary"),
+        "#!/bin/sh\nfor a; do case \"$a\" in --gtest_output=json:*) out=\"${a#--gtest_output=json:}\" ;; \
+         esac; done\nprintf 'not json' > \"$out\"\n",
+    )
+    .unwrap();
+    let (r, transcript) = tests_run(&fx, &env, &target_options(&fx, "mini-tests"));
+    assert!(matches!(&r, Err(Failure::Error(_))), "{r:?}\n{transcript}");
+    assert!(fx.stage.join("slip-args").exists(), "the migration ran:\n{transcript}");
+    assert_reaped(&fx);
+    let history = fs::read_to_string(fx.repo.join("curves/mini-tests.jsonl")).unwrap_or_default();
+    assert_eq!(
+        history.lines().count(),
+        1,
+        "no history line for a run whose migration ran and whose baseline errored: {r:?}\n{transcript}"
+    );
+}
+
+/// H-2 review round 1 F2: a companion patch that applies: it runs after the read-only check (so it
+/// may edit a read-only file, `src/dep/keep.h`), and the migrated binaries
+/// are built from the tree it leaves (T1's `b` passes again).
+#[test]
+fn target_tests_a_companion_patch_applies_after_the_read_only_check() {
+    let fx = target_fixture();
+    fs::create_dir_all(fx.repo.join("bench/patches")).unwrap();
+    fs::write(
+        fx.repo.join("bench/patches/fix.patch"),
+        "--- tests_T1.txt\n+++ tests_T1.txt\n@@ -1,2 +1,2 @@\n a passed\n-b failed\n+b passed\n\
+         --- dep/keep.h\n+++ dep/keep.h\n@@ -1,2 +1,3 @@\n #pragma once\n \
+         namespace legacy { int dep_anchor(); }\n+// companion\n",
+    )
+    .unwrap();
+    let env = tests_fixture(
+        &fx,
+        TESTS_PATCH,
+        "[[mini-tests.patch]]\npath = \"bench/patches/fix.patch\"\nwhy = \"w\"\nuntil = \"u\"\n",
+    );
+    let (r, transcript) = tests_run(&fx, &env, &target_options(&fx, "mini-tests"));
+    assert!(r.is_ok(), "{r:?}\n{transcript}");
+    let doc = tests_doc(&fx);
+    assert_eq!(
+        get_field(&doc, "readonly").and_then(|r| get_field(r, "changed")),
+        Some(&Value::Array(Vec::new())),
+        "{transcript}"
+    );
+    assert_eq!(
+        get_field(binary_doc(&doc, "T1"), "status").and_then(Value::as_str),
+        Some("same"),
+        "{transcript}"
+    );
+    assert_reaped(&fx);
 }

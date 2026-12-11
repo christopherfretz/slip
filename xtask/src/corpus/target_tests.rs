@@ -688,6 +688,53 @@ fn build_baseline(
     Ok(all)
 }
 
+/// The cache key's corpus part: the fetch stamp (the commit) and the
+/// arguments the baseline side is configured with, `side` written as
+/// `<side>` so the key does not depend on where the work directory is.
+pub fn baseline_state(fetch: &str, args: &[String], side: &Path) -> String {
+    let side = side.display().to_string();
+    let mut s = String::new();
+    for line in fetch.lines() {
+        let _ = writeln!(s, "fetch {line}");
+    }
+    for a in args {
+        let _ = writeln!(s, "configure {}", a.replace(&side, "<side>"));
+    }
+    s
+}
+
+/// The baseline record of each binary.
+fn baseline_bins(closures: &[BinClosure], built: &[(Built, Vec<TestRun>)]) -> Vec<BaselineBin> {
+    closures
+        .iter()
+        .zip(built)
+        .map(|(cl, (b, runs))| {
+            let tests = |n: usize| runs.get(n).and_then(|r| r.tests.clone()).unwrap_or_default();
+            BaselineBin {
+                closure: cl.clone(),
+                first: tests(0),
+                second: tests(1),
+                record: obj(vec![
+                    ("build", built_json(b)),
+                    ("runs", Value::Array(runs.iter().map(TestRun::json).collect())),
+                ]),
+            }
+        })
+        .collect()
+}
+
+/// Stores a baseline under `key` when it is clean: `None` when it is not
+/// (or there is no key), else where it went.
+pub fn store_clean(
+    root: &Path,
+    key: Option<&CacheKey>,
+    clean: bool,
+    bins: &[BaselineBin],
+) -> Option<Result<PathBuf, String>> {
+    let key = key.filter(|_| clean)?;
+    Some(cache_store(root, key, bins))
+}
+
 /// Everything after the migration needs.
 struct After<'a> {
     repo: &'a Path,
@@ -747,9 +794,19 @@ pub fn run(
     fs::create_dir_all(&work)
         .map_err(|e| Failure::Error(format!("cannot create {}: {e}", work.display())))?;
 
-    // The cache key, before anything is built.
-    let stamp = fs::read_to_string(shared.configure_stamp()).ok();
-    let key = match &stamp {
+    // The cache key, before anything is built: the fetched commit and the
+    // arguments the baseline side is configured with (the row as it is now),
+    // its own directory written as `<side>`.
+    let base = Side { dir: work.join("baseline") };
+    let migr = Side { dir: work.join("migrated") };
+    let state = fs::read_to_string(shared.fetch_stamp()).ok().map(|fetch| {
+        baseline_state(
+            &fetch,
+            &corpus::cmake_args(row, &base.layout(), &tools.cc, &tools.cxx),
+            &base.dir,
+        )
+    });
+    let key = match &state {
         Some(stamp) => {
             let mut ids = Vec::new();
             for (name, p) in [
@@ -776,8 +833,6 @@ pub fn run(
         work: work.clone(),
         test_timeout: o.test_timeout.unwrap_or(support_tests::DEFAULT_TEST_TIMEOUT),
     };
-    let base = Side { dir: work.join("baseline") };
-    let migr = Side { dir: work.join("migrated") };
     // From here every way out reaps, unless `--keep` asked to keep.
     let mut reaper = Reaper {
         chmod: run.tools.chmod.clone(),
@@ -792,7 +847,7 @@ pub fn run(
     // 1. The baseline: reused, or copied and configured for its closures.
     let cached = match &key {
         None => {
-            say(&mut main_out, "baseline: the corpus has no configure stamp: not cached");
+            say(&mut main_out, "baseline: the corpus has no fetch stamp: not cached");
             None
         }
         Some(_) if o.fresh_baseline => {
@@ -915,63 +970,56 @@ pub fn run(
     let migrated = migrated?;
     reaper.kept.clone_from(&migrated.kept);
 
-    // 4. The baseline's binaries; a clean built baseline is cached.
+    // 4. The baseline's binaries; a clean built baseline is cached. An error
+    // here ends the run as the comparison's errors do: with its history line.
     let mut cache = Value::Null;
-    let (bins, baseline_clean, baseline_source) = match (cached, built_baseline) {
-        (Some(bins), _) => (bins, true, "cached"),
-        (None, Some(built)) => {
-            let built = built.map_err(Failure::Error)?;
-            let clean = built.iter().all(|(b, r)| baseline_clean(b, r));
-            let bins: Vec<BaselineBin> = closures_list
-                .iter()
-                .zip(&built)
-                .map(|(cl, (b, runs))| {
-                    let tests =
-                        |n: usize| runs.get(n).and_then(|r| r.tests.clone()).unwrap_or_default();
-                    BaselineBin {
-                        closure: cl.clone(),
-                        first: tests(0),
-                        second: tests(1),
-                        record: obj(vec![
-                            ("build", built_json(b)),
-                            ("runs", Value::Array(runs.iter().map(TestRun::json).collect())),
-                        ]),
-                    }
-                })
-                .collect();
-            if clean && let Some(k) = &key {
-                match cache_store(&croot, k, &bins) {
-                    Ok(dir) => {
-                        say(&mut main_out, &format!("baseline: cached as {}", dir.display()));
-                        cache = Value::Str(k.dir.clone());
-                    }
-                    Err(e) => say(&mut main_out, &format!("baseline: not cached: {e}")),
-                }
+    let baseline: Result<(Vec<BaselineBin>, bool, &'static str), String> =
+        match (cached, built_baseline) {
+            (Some(bins), _) => {
+                cache = Value::Str(key.as_ref().map(|k| k.dir.clone()).unwrap_or_default());
+                Ok((bins, true, "cached"))
             }
-            (bins, clean, "built")
+            (None, Some(Err(e))) => Err(format!("the baseline: {e}")),
+            (None, Some(Ok(built))) => {
+                let clean = built.iter().all(|(b, r)| baseline_clean(b, r));
+                let bins = baseline_bins(&closures_list, &built);
+                if let Some(stored) = store_clean(&croot, key.as_ref(), clean, &bins) {
+                    match stored {
+                        Ok(dir) => {
+                            say(&mut main_out, &format!("baseline: cached as {}", dir.display()));
+                            cache =
+                                Value::Str(key.as_ref().map(|k| k.dir.clone()).unwrap_or_default());
+                        }
+                        Err(e) => say(&mut main_out, &format!("baseline: not cached: {e}")),
+                    }
+                }
+                Ok((bins, clean, "built"))
+            }
+            (None, None) => unreachable!("a baseline is built whenever none is cached"),
+        };
+    let baseline_source = baseline.as_ref().map_or("built", |b| b.2);
+    let baseline_clean = baseline.as_ref().is_ok_and(|b| b.1);
+    let ended = match &baseline {
+        Ok((bins, clean, source)) => {
+            let after = After {
+                repo,
+                t,
+                run: &run,
+                migr: &migr,
+                bins,
+                baseline_clean: *clean,
+                baseline_source: source,
+                migrated: &migrated,
+                selected: &selected,
+                excluded: &excluded,
+                missing: &missing,
+                cache,
+                total,
+            };
+            after_migration(&after, &mut main_out)
         }
-        (None, None) => unreachable!("a baseline is built whenever none is cached"),
+        Err(e) => Err(e.clone()),
     };
-    if baseline_source == "cached" {
-        cache = Value::Str(key.as_ref().map(|k| k.dir.clone()).unwrap_or_default());
-    }
-
-    let after = After {
-        repo,
-        t,
-        run: &run,
-        migr: &migr,
-        bins: &bins,
-        baseline_clean,
-        baseline_source,
-        migrated: &migrated,
-        selected: &selected,
-        excluded: &excluded,
-        missing: &missing,
-        cache,
-        total,
-    };
-    let ended = after_migration(&after, &mut main_out);
     let mut point = migrated.point.clone();
     let (summary, passed) = match &ended {
         Ok((s, p)) => (s.clone(), *p),
@@ -1486,6 +1534,43 @@ mod tests {
             flakes: Vec::new(),
             unaccepted: Vec::new(),
         }
+    }
+
+    /// H-2 review round 1 F4: a baseline that did not build and run cleanly
+    /// is never stored, whatever its key; a clean one is.
+    #[test]
+    fn only_a_clean_baseline_is_stored() {
+        let dir = scratch("h2-store");
+        let root = dir.path().join("llvm");
+        let tests = names(&["T"]);
+        let bins = vec![bin("T", &[("S.a", Passed)])];
+        let k = key("commit a", "m", "c", &["T"]);
+        assert!(store_clean(&root, Some(&k), false, &bins).is_none());
+        assert_eq!(cache_lookup(&root, &k, &tests), Ok(None));
+        assert!(store_clean(&root, None, true, &bins).is_none());
+        assert!(store_clean(&root, Some(&k), true, &bins).is_some_and(|r| r.is_ok()));
+        assert_eq!(cache_lookup(&root, &k, &tests), Ok(Some(bins)));
+    }
+
+    /// H-2 review round 1 F1: the key's corpus part is the fetched commit
+    /// and the arguments the baseline side is configured with, its own
+    /// directory written as `<side>`.
+    #[test]
+    fn the_baseline_state_is_the_commit_and_the_side_s_configure() {
+        let side = Path::new("/w/one/baseline");
+        let fetch = "step fetch\ncommit c1\n";
+        let args = names(&["-S", "/w/one/baseline/src", "-DX=1"]);
+        let s = baseline_state(fetch, &args, side);
+        assert_eq!(
+            s,
+            "fetch step fetch\nfetch commit c1\nconfigure -S\nconfigure <side>/src\n\
+             configure -DX=1\n"
+        );
+        let elsewhere = names(&["-S", "/w/two/baseline/src", "-DX=1"]);
+        assert_eq!(baseline_state(fetch, &elsewhere, Path::new("/w/two/baseline")), s);
+        assert_ne!(baseline_state("step fetch\ncommit c2\n", &args, side), s);
+        let changed = names(&["-S", "/w/one/baseline/src", "-DX=2"]);
+        assert_ne!(baseline_state(fetch, &changed, side), s);
     }
 
     /// H-2: the run's status, worst first; only `same` and `declared` pass.
