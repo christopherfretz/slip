@@ -2,9 +2,11 @@ CONTROL, c1-control as it was before Kiln WP-4986: kit::is_empty's value comes f
 constant<bool, __is_empty(T)>, a base-clause with a value-dependent argument. Kiln WP-4986 keys
 that base-clause (SubstKind::BaseClause), and default argument 3 of kit::Head_base delegates the
 inherited ::value to it. Until Kiln WP-5018 its account closed and the observer was verified
-outright. Kiln WP-5018 charges a builtin trait outside the pure list (__is_empty) in a
-base-clause key, so both base-clause keys and the two default arguments that delegate to them are
-indeterminate, equal in both images, and the observer is verified by outcome (tier 1): the strict
-tier falls, the outcome tier holds. c1-control keeps the tier with a dependent value Kiln still
-does not account (an impure constexpr call in a static member's initializer).
+outright. Kiln WP-5018 charged a builtin trait outside the pure list (__is_empty) in a base-clause
+key, so both base-clause keys and the two default arguments that delegate to them were
+indeterminate, equal in both images, and the observer was verified by outcome (tier 1). Kiln
+WP-5033 proves a class-property trait through the extents it reads: kit::is_empty's operands are
+complete, nothing missed, and the observer is verified outright again (docs/wp/WP-392.md).
+c1-control keeps the tier with a dependent value Kiln still does not account (an impure constexpr
+call in a static member's initializer).
 clang++-19 -std=c++17: both images compile; exit code 7 both.
