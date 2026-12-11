@@ -5503,7 +5503,13 @@ fn fold_name_target_over_blob_without_designators_refused() {
     };
 
     // Name or label target over old blob -> `BlobWithoutDesignators` naming `/src/old.h`.
-    for pol in ["stay legacy::old_fn\n", "stay legacy::old_fn(int)\n", "moves legacy::old_fn\n"] {
+    // WP-396: an `only` name target is guarded as `stay` is.
+    for pol in [
+        "stay legacy::old_fn\n",
+        "stay legacy::old_fn(int)\n",
+        "moves legacy::old_fn\n",
+        "only legacy::old_fn\n",
+    ] {
         let err = run(pol).unwrap_err();
         assert_eq!(
             err,
@@ -5519,6 +5525,8 @@ fn fold_name_target_over_blob_without_designators_refused() {
     assert_eq!(out_key.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
     let out_wild = run("stay legacy::*\n").unwrap();
     assert_eq!(out_wild.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(run(&format!("only @{k1}\n")).unwrap().stay_set.get(&k1), None);
+    assert_eq!(run("only legacy::*\n").unwrap().stay_set.get(&k1), None);
 }
 
 /// Coordinator ruling 1 (`224r` §1.3): non-inline middle namespaces (`legacy::a::sub::Z`
@@ -9003,6 +9011,15 @@ fn only_wildcard_seeds_outside_only_and_stay_wins() {
         "{}",
         lines[0]
     );
+
+    // A `stay` entry outside the allow-list: the unit is both kept by `stay` and outside
+    // `only`; `stay` wins, so its arm is `policy`, and it is still counted as seeded.
+    let out = fold_only(&f, "only legacy::sys::*\nstay legacy::Top\n").unwrap();
+    assert_eq!(out.stay_set.get(&f.top), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(why_arm(&out, f.top), Some("policy"));
+    assert_eq!(why_arm(&out, f.h), Some("outside_only"));
+    assert_eq!(only_counter(&out, "m4.fold.outside_only"), Some(2));
+    assert!(out.notes.iter().all(|n| !n.starts_with("policy: only ")), "{:?}", out.notes);
 }
 
 /// §4.3: an `only` unit can still end as a stayer; S7 keeps a specialisation the allow-list
