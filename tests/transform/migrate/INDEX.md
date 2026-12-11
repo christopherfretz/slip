@@ -229,6 +229,7 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `survey-bitmask-enum-bridge-printed` | §11.1 section 9 (bitmask enum `operator|` suggested bridge) | `M4-S0` (active) |
 | `survey-directive-table-one-pass` | §3.3, §7 U1 (multi-directive TU; `m4.s0.directive_table_passes == 1`) | `M4-S0` (active) |
 | `survey-name-binds-two-units` | `migrate.md` §4.2, §10 (name target binding two overloads prints `policy bindings:` and `notes:`) | `M4-S0` (active) |
+| `nested-survey-readers` | §11.1 sections 5 to 8 under `--from outer::legacy --to outer::acme` (WP-394: the survey reads the renamed component, and the root where a path is spelled from it) | `M4-S0` (active) |
 
 ## Refusal anchors and pin entries
 

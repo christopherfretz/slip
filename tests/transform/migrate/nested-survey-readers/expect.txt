@@ -1,0 +1,22 @@
+## 5. macro audit
+owned macros: 2
+  src/a.cpp: LEG_F (expansions 1, estimated_vote agree)
+  src/a.cpp: LEG_UNUSED (expansions 0, estimated_vote unexpanded)
+crossing macros: 1
+  src/a.cpp: LEG_CALL (expansions 1, movers outer::legacy::f())
+readonly macros naming owned entities: 0
+## 6. generated
+rebuilt files: 2
+  gen/rel.inc: requalify
+  gen/rooted.inc: requalify
+## 7. uncovered
+directories: 1
+  dir src: 128 bytes (3 ranges; skipped_group=2, unsubstituted_arg=0, unexpanded_macro=1)
+  src/a.cpp:260..307 skipped_group affected=f, legacy
+  src/a.cpp:319..368 skipped_group affected=none
+  src/a.cpp:663..695 unexpanded_macro affected=LEG_UNUSED, legacy, y
+files no observer reads: 0
+## 8. strings, RTTI, symbols
+hits: 2
+  src/a.cpp:15:19 string_literal legacy::Widget
+  src/a.cpp:17:19 string_literal outer::legacy::Widget

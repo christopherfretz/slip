@@ -1354,7 +1354,7 @@ fn own_g_arg_through_two_rebuilt_macros_spelled_at_spelling() {
 /// binding token rebuilt and one owned. Any rebuilt binding token holds: `S1g`.
 #[test]
 fn own_g_two_component_from_mixed_binding_stays_s1g() {
-    let rule = MigrateRule::parse("a::legacy", "acme").unwrap();
+    let rule = MigrateRule::parse("a::legacy", "a::acme").unwrap();
     let shapes = [
         (
             "inner_rebuilt",
@@ -1404,7 +1404,7 @@ fn own_g_two_component_from_mixed_binding_stays_s1g() {
 /// holds: `S1g`.
 #[test]
 fn own_g_two_component_from_mixed_qualifier_stays_s1g() {
-    let rule = MigrateRule::parse("a::legacy", "acme").unwrap();
+    let rule = MigrateRule::parse("a::legacy", "a::acme").unwrap();
     let shapes = [
         ("inner_rebuilt", "#pragma once\n#define LEG legacy\n", "int a::LEG::g() { return 1; }\n"),
         (

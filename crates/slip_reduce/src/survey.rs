@@ -1151,7 +1151,8 @@ pub fn build_report(
 
     // --- Section 7: uncovered ---
     // Affected raw-token identifiers (`09` §9.4):
-    // - the rule root's identifier (`rule.from[0]`),
+    // - the identifier the rule renames (the last component of `--from`: the root
+    //   under a root rule, `legacy` of `outer::legacy` under a nested one, WP-394),
     // - identifiers of root entities (stayers in moved code, movers in staying code, or either when context unknown),
     // - names of owned macros whose definitions the run edits.
     let mut mover_idents: BTreeSet<Vec<u8>> = BTreeSet::new();
@@ -1163,7 +1164,7 @@ pub fn build_report(
             mover_idents.insert(re.ident.clone());
         }
     }
-    let from_root = &rule.from[0];
+    let from_leaf = rule.from.last().map_or(&[][..], Vec::as_slice);
 
     let mut by_dir_acc: BTreeMap<String, UncoveredDirSummary> = BTreeMap::new();
     let mut uncovered_ranges: Vec<UncoveredRangeRow> = Vec::new();
@@ -1196,7 +1197,7 @@ pub fn build_report(
             let in_staying_code = r.context_unit.as_ref().is_some_and(is_stayer);
             let mut affected: BTreeSet<String> = BTreeSet::new();
             for tok in &r.tokens {
-                let is_hit = tok == from_root
+                let is_hit = tok == from_leaf
                     || edited_macro_names.contains(tok)
                     || (in_moved_code && stayer_idents.contains(tok))
                     || (in_staying_code && mover_idents.contains(tok))
