@@ -24,6 +24,20 @@ fn wp378_run_dep(
     dep: Option<&str>,
     policy: &str,
 ) -> (Value, Vec<String>) {
+    let (_, summary, pins) = wp378_run_in(tag, own, a, dep, policy);
+    (summary, pins)
+}
+
+/// [`wp378_run_dep`], also returning the test root (removed when dropped): the run writes its patch
+/// (`final.patch`), its image overlay (`vfs.json`), its declared container
+/// (`declared.decl`) and its store (`store`) there, for [`wp389_judge`].
+fn wp378_run_in(
+    tag: &str,
+    own: &str,
+    a: &str,
+    dep: Option<&str>,
+    policy: &str,
+) -> (case_scratch::Scratch, Value, Vec<String>) {
     let root = test_root(tag);
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
@@ -45,6 +59,8 @@ fn wp378_run_dep(
         ("--declared", &root.join("declared.decl")),
         ("--vfs", &root.join("vfs.json")),
         ("--summary", &root.join("summary.json")),
+        ("--patch", &root.join("final.patch")),
+        ("--relative-to", &src),
     ] {
         args.extend([OsString::from(flag), path.into()]);
     }
@@ -68,7 +84,66 @@ fn wp378_run_dep(
             );
         }
     }
-    (summary, pins)
+    (root, summary, pins)
+}
+
+/// Judges the image a [`wp378_run_in`] run at `root` wrote: Clang accepts
+/// `a.cpp` on it, and `slip verify` verifies the observer (`spec/verify.md`).
+/// Returns the patch, for messages.
+fn wp389_judge(tag: &str, root: &Path) -> String {
+    let src = root.join("src");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    assert!(!patch.is_empty(), "{tag}: no edit at {}", root.display());
+    let vfs = root.join("vfs.json");
+    let output = oracle::oracle()
+        .compile()
+        .args(["-std=c++20", "-fsyntax-only"])
+        .arg(format!("-I{}", src.display()))
+        .arg("-ivfsoverlay")
+        .arg(&vfs)
+        .arg(src.join("a.cpp"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{tag}: a.cpp post-image: {}\n{patch}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let verify_store = root.join("verify-store");
+    let mut args = os(&["parse", "-j", "1"]);
+    for (flag, path) in [
+        ("--db", src.join("compile_commands.json")),
+        ("--store", verify_store.clone()),
+        ("--owned", src.clone()),
+    ] {
+        args.extend([OsString::from(flag), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, None);
+    assert_eq!(code, 0, "{tag}: parse: {out}\n{err}");
+    let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim().to_owned();
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    let ov_id = Digest::from_hex(get_str(&summary, "overlay").unwrap()).unwrap();
+    wp343_publish_overlay(&root.join("store"), &verify_store, &ov_id);
+    let Some(Value::Array(units)) = get_field(&summary, "units") else { panic!("{tag}: units") };
+    let ids: Vec<_> = units.iter().map(|unit| get_str(unit, "observer").unwrap()).collect();
+    let selection = root.join("verify-observers");
+    fs::write(&selection, ids.join("\n")).unwrap();
+    let report = root.join("verify-report.json");
+    let mut args = os(&["verify", "--round", "1", "--findings", "1000", "-j", "1"]);
+    args.extend(["--plan".into(), plan.into(), "--overlay".into(), ov_id.to_string().into()]);
+    for (flag, path) in [
+        ("--store", verify_store),
+        ("--declared", root.join("declared.decl")),
+        ("--harness-selection", selection),
+        ("--report", report.clone()),
+    ] {
+        args.extend([OsString::from(flag), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert!(matches!(code, 0 | 1), "{tag}: verify: {out}\n{err}");
+    let report = json::parse(&fs::read(&report).unwrap()).unwrap();
+    wp343_verified(tag, &report, &patch);
+    patch
 }
 
 /// The `pin none` cause counters of round `n` (1-based): `no_unit_holder` and
@@ -127,14 +202,18 @@ fn wp378_site<'a>(pins: &'a [String], n: usize, unit: &str) -> &'a str {
     site[0]
 }
 
-/// The run's single frozen observer and its cause.
-fn wp378_frozen_cause(summary: &Value) -> &str {
-    assert_eq!(get_str(summary, "plan_state"), Some("partial"), "{summary:?}");
-    let Some(Value::Array(changed)) = get_field(summary, "changed_files") else { panic!() };
-    assert!(changed.is_empty(), "{summary:?}");
+/// The run completes in two rounds, refusal-free, with no observer frozen:
+/// round 1 pins the directive's unit, round 2 maps (WP-389).
+fn wp389_completes(summary: &Value) {
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_str(summary, "plan_state"), Some("complete"), "{summary:?}");
     let Some(Value::Array(frozen)) = get_field(summary, "frozen_observers") else { panic!() };
-    assert_eq!(frozen.len(), 1, "{summary:?}");
-    get_str(&frozen[0], "cause").unwrap()
+    assert!(frozen.is_empty(), "{summary:?}");
+    let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { panic!() };
+    assert_eq!(rounds.len(), 2, "{summary:?}");
+    for r in rounds {
+        assert_eq!(get_u64(r, "h_violation"), Some(0), "{summary:?}");
+    }
 }
 
 /// WP-378's holder shape, flipped by Kiln WP-5011 (WP-383): the directive's
@@ -142,29 +221,41 @@ fn wp378_frozen_cause(summary: &Value) -> &str {
 /// `legacy::GR` kept the site pins the directive's unit `legacy::R`: no
 /// `pin none`, no cause counted.
 ///
-/// KNOWN LIMIT (Slip, not WP-383's): with `legacy::R` kept, the next round's
-/// requalifier finds the block plan (π) moving `legacy::R` while the basis (σ)
-/// keeps it, a broken basis (RQ-1), and freezes the observer: fail closed, no
-/// file changed. `stay legacy::R` by policy freezes it the same way with a
-/// Kiln before WP-5011.
+/// WP-389 (was WP-383's known limit): with `legacy::R` kept, the next round's
+/// placement world finds `R<G>::h`'s instantiated definition among the
+/// members of `own.h`'s opening. It has no text of its own; Kiln records the
+/// out-of-line definition it was instantiated from (`Ast::instantiated_from`),
+/// in the stayer segment with `R`, so its π is `S` and the basis is honest
+/// (it was `M`, the side of text in no segment: a broken basis, RQ-1, that
+/// froze the observer). Round 2 maps, and Clang and `slip verify` accept the
+/// image.
 ///
 /// `GRT` is a read-only header's macro, so its body name is class X (an owned
 /// macro's body is tier-2 text since WP-373, written rooted).
 #[test]
-fn known_limit_wp383_directive_holder_pins_its_unit_then_the_observer_freezes() {
+fn wp389_directive_holder_pins_its_unit_then_round_2_maps() {
     let own = "#pragma once\nnamespace legacy {\ntemplate<class T> struct R { static int h; };\n\
         template<class T> int R<T>::h = 0;\nstruct G {};\nusing GR = G;\n}\n";
     let a = "#include \"own.h\"\n#include \"../dep/grt.h\"\n\
         namespace legacy { template int R<GRT>::h; }\n\
         int user() { return legacy::R<legacy::G>::h; }\n";
-    let (summary, pins) =
-        wp378_run_dep("wp378-holder", own, a, Some(WP378_GRT), "stay legacy::GR\n");
+    let tag = "wp378-holder";
+    let (root, summary, pins) = wp378_run_in(tag, own, a, Some(WP378_GRT), "stay legacy::GR\n");
     assert_eq!(wp378_none_causes(&summary, 1), (None, None), "{summary:?}");
     let site = wp378_site(&pins, 1, "legacy::R");
     assert!(site.starts_with("site\tsite_refused\tmacro_body\t"), "{site}");
     assert!(site.ends_with("\tpins=1\tobs=1\tmacro=true\tnone="), "{site}");
-    let cause = wp378_frozen_cause(&summary);
-    assert_eq!(cause, "h_violation: broken basis (RQ-1): legacy::R (π m, σ s)", "{summary:?}");
+    wp389_completes(&summary);
+    // `R` and its definition stay in `legacy`, `G` moves; the directive's
+    // opening is not edited.
+    let patch = wp389_judge(tag, &root);
+    for line in [
+        " namespace legacy { template int R<GRT>::h; }\n",
+        "+int user() { return legacy::R<acme::G>::h; }\n",
+        "+template<class T> int R<T>::h = 0; } namespace acme {\n struct G {};\n",
+    ] {
+        assert!(patch.contains(line), "{line}\n{patch}");
+    }
 }
 
 /// LLVM's `LLVM_INSTANTIATE_REGISTRY`: a macro opens the namespace and
@@ -256,27 +347,72 @@ fn wp378_registry_pins_both_units_and_completes() {
 /// holder of the directive's names is its written declaration, no longer the
 /// moving nested namespace, so nothing is set aside and the site pins the
 /// directive's unit `legacy::in::R`, not by name (`legacy::GR`, step (3)).
-/// With `legacy::in::R` kept, the next round freezes the observer as
-/// [`known_limit_wp383_directive_holder_pins_its_unit_then_the_observer_freezes`]
-/// does.
+/// With `legacy::in::R` kept, the next round maps as
+/// [`wp389_directive_holder_pins_its_unit_then_round_2_maps`] does (WP-389).
 ///
 /// `GRT` is a read-only header's macro, so its body name is class X (an owned
 /// macro's body is tier-2 text since WP-373, written rooted).
 #[test]
-fn known_limit_wp383_nested_directive_holder_pins_its_unit_not_by_name() {
+fn wp389_nested_directive_holder_pins_its_unit_not_by_name() {
     let own = "#pragma once\nnamespace legacy { using GR = long; namespace in {\n\
         template<class T> struct R { static int h; };\n\
         template<class T> int R<T>::h = 0;\nstruct G {};\nusing GR = G;\n} }\n";
     let a = "#include \"own.h\"\n#include \"../dep/grt.h\"\n\
         namespace legacy { namespace in { template int R<GRT>::h; } }\n\
         int user() { return legacy::in::R<legacy::in::G>::h + legacy::GR(0); }\n";
-    let (summary, pins) =
-        wp378_run_dep("wp378-byname", own, a, Some(WP378_GRT), "stay legacy::in::GR\n");
+    let tag = "wp378-byname";
+    let (root, summary, pins) = wp378_run_in(tag, own, a, Some(WP378_GRT), "stay legacy::in::GR\n");
     assert_eq!(wp378_none_causes(&summary, 1), (None, None), "{summary:?}");
     let site = wp378_site(&pins, 1, "legacy::in::R");
     assert!(site.starts_with("site\tsite_refused\tmacro_body\t"), "{site}");
     assert!(site.ends_with("\tpins=1\tobs=1\tmacro=true\tnone="), "{site}");
     assert!(!pins[0].contains("\tlegacy::GR\t"), "{}", pins[0]);
-    let cause = wp378_frozen_cause(&summary);
-    assert_eq!(cause, "h_violation: broken basis (RQ-1): legacy::in::R (π m, σ s)", "{summary:?}");
+    wp389_completes(&summary);
+    // `legacy::in` stays whole (`R` and `G` pinned); the directive's opening is
+    // not edited.
+    let patch = wp389_judge(tag, &root);
+    for line in [
+        " namespace legacy { namespace in { template int R<GRT>::h; } }\n",
+        "+}} namespace legacy { namespace in { template<class T> struct R { static int h; };\n",
+    ] {
+        assert!(patch.contains(line), "{line}\n{patch}");
+    }
+}
+
+/// WP-389's rule reaches every instance with no text
+/// (`spec/landed/migrate/WP-389.md`): the members of `R<int>`, its nested
+/// class's static member and the hidden friend `g(R<int>)` take `R`'s stayer
+/// side, so in the mover `m` the ADL call `g(r)` (class A) and the member call
+/// `r.f()` (class L) propose `spell_s` (`relocate_requalify`'s
+/// `wp389_every_textless_instance_takes_its_patterns_side`). Neither has a
+/// site: the run completes in one round, the apply leaves both calls as
+/// written, and Clang and `slip verify` accept the image.
+#[test]
+fn wp389_every_textless_instance_maps_and_verifies() {
+    let a = "namespace legacy {\n\
+        template<class T> struct R { static int h; int f(); struct I { static int k; }; \
+        enum E { e0 }; friend int g(R) { return 2; } };\n\
+        template<class T> int R<T>::h = 0;\n\
+        template<class T> int R<T>::f() { return h; }\n\
+        template<class T> int R<T>::I::k = 0;\n\
+        int m() { R<int> r; return g(r) + R<int>::h + r.f() + R<int>::I::k + R<int>::e0; }\n\
+        }\n\
+        template struct legacy::R<char>;\n\
+        int u() { return legacy::R<long>::h + legacy::m(); }\n";
+    let tag = "wp389-reach";
+    let (root, summary, _) = wp378_run_in(tag, "#pragma once\n", a, None, "stay legacy::R\n");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else { panic!() };
+    assert_eq!(rounds.len(), 1, "{summary:?}");
+    assert_eq!(get_u64(&rounds[0], "h_violation"), Some(0), "{summary:?}");
+    let patch = wp389_judge(tag, &root);
+    for line in [
+        "+int m() { ::legacy::R<int> r; return g(r) + ::legacy::R<int>::h + r.f() + \
+         ::legacy::R<int>::I::k + ::legacy::R<int>::e0; }\n",
+        "+int u() { return legacy::R<long>::h + acme::m(); }\n",
+        " template struct legacy::R<char>;\n",
+    ] {
+        assert!(patch.contains(line), "{line}\n{patch}");
+    }
 }
