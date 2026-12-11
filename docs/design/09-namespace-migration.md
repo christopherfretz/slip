@@ -134,9 +134,19 @@ slip migrate --db build/compile_commands.json [--db build-asserts/compile_comman
   stay   legacy::compat::*                             # every member of a namespace
   moves  legacy::dead_decl()                           # overrides S2
   adl-hook serialize                                   # adds a name to S4's list
+  only   legacy::sys::*                                # S3: nothing outside moves
   ```
 
-  These three kinds are all there are (WP-178 ruling 4: revision 1's
+  `only` (WP-396) is an allow-list: a policy with an `only` entry moves
+  at most the units its `only` entries name; every other owned unit
+  under `--from` stays by S3 (arm `outside_only`, `spec/migrate.md`
+  §4.3). It takes the targets of `stay` (an entity, a namespace
+  wildcard, a unit key); `stay` wins over it; a unit it names can still
+  stay by another reason (S7, a pin), and then the survey report says
+  so in its notes. A policy without `only` is folded and encoded as it
+  was before the directive existed.
+
+  These four kinds are all there are (WP-178 ruling 4: revision 1's
   `allow-overload` is withdrawn; S5 says why). A line of any other
   kind is an input error of the run (status 3, `slip: policy: <line>:
   unknown entry`), found before round 0.

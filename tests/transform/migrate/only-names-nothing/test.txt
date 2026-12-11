@@ -1,0 +1,7 @@
+spec: migrate §4.2
+spec: namespace-migration §3.1
+run: migrate --from legacy --to acme
+state: input
+policy: policy.txt
+stderr: slip: policy: only legacy::nothing::* names no entity
+xfail: needs M4-C1

@@ -8870,3 +8870,259 @@ fn own_g_fold_longest_match_precedence_all_permutations() {
     assert_eq!(o.class(b"/build2/gen.h"), FileClass::ReadOnly);
     assert!(!o.is_listed(b"/build2/gen.h"));
 }
+
+// ---------------------------------------------------------------------------
+// Policy directive `only` (`spec/migrate.md` §4.2, §4.3, §7)
+
+/// One owned ownership entry of the `only` tests (no designator: name targets bind by
+/// label).
+fn only_entry(key: Digest, kind: KeyKind, name: &str, ns: &[&str]) -> OwnershipEntry {
+    OwnershipEntry {
+        key,
+        kind,
+        dependency: false,
+        rebuilt_opening: false,
+        is_unit: true,
+        unit: None,
+        designator: None,
+        designator_known: true,
+        name: name.to_owned(),
+        namespace_path: ns.iter().map(|s| s.as_bytes().to_vec()).collect(),
+    }
+}
+
+/// The `only` tests' facts, one file `/src/a.h`: `legacy::sys::A`, `legacy::sys::B`
+/// (a nested namespace), `legacy::sys::v2::C` (an inline namespace inside it, as the
+/// extract writes its path), `legacy::Top`, a member `legacy::sys::A::m` that is no unit
+/// of its own (its unit is `A`), and two TU-local units, `legacy::(anonymous)::h` and
+/// `legacy::sys::(anonymous)::g`.
+struct OnlyFacts {
+    store: BTreeMap<Digest, Vec<u8>>,
+    shards: VecShards,
+    a: Digest,
+    b: Digest,
+    c: Digest,
+    top: Digest,
+    member: Digest,
+    h: Digest,
+    g: Digest,
+}
+
+fn only_facts() -> OnlyFacts {
+    const FILE: &[u8] = b"/src/a.h";
+    let (a, b, c, top, member, h_raw, g_raw) = (d(1), d(2), d(3), d(4), d(5), d(6), d(7));
+    let (h, g) = (local_unit_key(&h_raw, FILE), local_unit_key(&g_raw, FILE));
+    let mut store = BTreeMap::new();
+    let mut m = only_entry(member, KeyKind::Function, "legacy::sys::A::m", &["legacy", "sys"]);
+    m.is_unit = false;
+    m.unit = Some(a);
+    let blob = put_blob(
+        &mut store,
+        &FactBlob::new(
+            FILE.to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        only_entry(a, KeyKind::Class, "legacy::sys::A", &["legacy", "sys"]),
+                        only_entry(b, KeyKind::Class, "legacy::sys::B", &["legacy", "sys"]),
+                        only_entry(c, KeyKind::Class, "legacy::sys::C", &["legacy", "sys", "v2"]),
+                        only_entry(top, KeyKind::Class, "legacy::Top", &["legacy"]),
+                        m,
+                    ],
+                    local: vec![
+                        only_entry(
+                            h_raw,
+                            KeyKind::Function,
+                            "legacy::(anonymous namespace)::h",
+                            &["legacy", "(anonymous)"],
+                        ),
+                        only_entry(
+                            g_raw,
+                            KeyKind::Function,
+                            "legacy::sys::(anonymous namespace)::g",
+                            &["legacy", "sys", "(anonymous)"],
+                        ),
+                    ],
+                }
+                .into_row(),
+                members_row(&[a, b, c, top, h, g]),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))] };
+    OnlyFacts { store, shards, a, b, c, top, member, h, g }
+}
+
+fn fold_only(f: &OnlyFacts, policy: &str) -> Result<FoldOutput, FoldError> {
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    opts.policy = Policy::parse(policy).unwrap();
+    fold(&f.shards, &f.store, &NoFiles, &mut opts)
+}
+
+fn why_arm(out: &FoldOutput, key: Digest) -> Option<&str> {
+    out.stay_why.iter().find(|w| w.key == key).map(|w| w.arm.as_str())
+}
+
+fn only_counter(out: &FoldOutput, name: &str) -> Option<u64> {
+    out.counters.iter().find(|c| c.name == name).map(|c| c.value)
+}
+
+/// §4.2, §4.3 (`only`, arm `outside_only`): `only legacy::sys::*` binds every unit whose
+/// namespace path starts with `legacy::sys`, an inline namespace inside it and a TU-local
+/// unit of an unnamed namespace inside it included; every other owned unit under `--from`,
+/// a TU-local one included, stays by S3 with the arm `outside_only`; `stay` wins over
+/// `only`, with the arm `policy`, and its unit has a line in the notes; a member that is no
+/// unit of its own is never seeded (it follows its unit).
+#[test]
+fn only_wildcard_seeds_outside_only_and_stay_wins() {
+    let f = only_facts();
+    let out = fold_only(&f, "only legacy::sys::*\nstay legacy::sys::B\n").unwrap();
+    for moving in [f.a, f.c, f.g, f.member] {
+        assert!(!out.stay_set.contains(&moving), "{moving} moves");
+    }
+    for staying in [f.b, f.top, f.h] {
+        assert_eq!(out.stay_set.get(&staying), Some(&[StayReason::S3Policy][..]), "{staying}");
+    }
+    assert_eq!(why_arm(&out, f.b), Some("policy"));
+    assert_eq!(why_arm(&out, f.top), Some("outside_only"));
+    assert_eq!(why_arm(&out, f.h), Some("outside_only"));
+    assert_eq!(only_counter(&out, "m4.fold.outside_only"), Some(2));
+    let only_binding: Vec<&PolicyBinding> =
+        out.bindings.iter().filter(|b| b.entry.kind == PolicyKind::Only).collect();
+    assert_eq!(only_binding.len(), 1);
+    assert_eq!(only_binding[0].form, PolicyTargetForm::Wildcard);
+    let mut bound = vec![f.a, f.b, f.c, f.g];
+    bound.sort();
+    assert_eq!(only_binding[0].units, bound);
+    let lines: Vec<&String> =
+        out.notes.iter().filter(|n| n.starts_with("policy: only legacy::sys::*: ")).collect();
+    assert_eq!(lines.len(), 1, "{:?}", out.notes);
+    assert!(
+        lines[0].starts_with("policy: only legacy::sys::*: legacy::sys::B (@")
+            && lines[0].ends_with(") stays (S3Policy; arm policy)"),
+        "{}",
+        lines[0]
+    );
+}
+
+/// §4.3: an `only` unit can still end as a stayer; S7 keeps a specialisation the allow-list
+/// names when its primary stays, and the notes say by which rule and arm.
+#[test]
+fn only_unit_kept_by_s7_is_reported() {
+    let mut store = BTreeMap::new();
+    let (k_prim, k_spec, k_free) = (d(10), d(20), d(30));
+    let blob = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/a.h".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![
+                        only_entry(k_prim, KeyKind::ClassTemplate, "legacy::T", &["legacy"]),
+                        only_entry(k_spec, KeyKind::Specialisation, "legacy::T<int>", &["legacy"]),
+                        only_entry(k_free, KeyKind::Function, "legacy::free()", &["legacy"]),
+                    ],
+                    local: Vec::new(),
+                }
+                .into_row(),
+                members_row(&[k_prim, k_spec, k_free]),
+                PrimariesFact { links: vec![PrimaryLink { dependent: k_spec, primary: k_prim }] }
+                    .into_row(),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))] };
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    opts.policy = Policy::parse("only legacy::T<int>\nonly legacy::free()\n").unwrap();
+    let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
+    assert_eq!(out.stay_set.get(&k_prim), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out.stay_set.get(&k_spec), Some(&[StayReason::S7Primary][..]));
+    assert!(!out.stay_set.contains(&k_free));
+    assert_eq!(only_counter(&out, "m4.fold.outside_only"), Some(1));
+    let lines: Vec<&String> = out.notes.iter().filter(|n| n.starts_with("policy: only ")).collect();
+    assert_eq!(lines.len(), 1, "{:?}", out.notes);
+    assert!(
+        lines[0].starts_with("policy: only legacy::T<int>: legacy::T<int> (@")
+            && lines[0].ends_with(") stays (S7Primary; arm primary_to_dependent)"),
+        "{}",
+        lines[0]
+    );
+}
+
+/// §4.2 and `09` §3.1: an `only` entry that binds nothing is `PolicyNamesNothing`, by
+/// wildcard, name and unit id; the wildcard path is the namespace path as written, so an
+/// inline segment is not elided (`only legacy::v2::*` names nothing here, and
+/// `legacy::sys::v2::*` binds `C` alone).
+#[test]
+fn only_naming_nothing_fails_and_wildcard_keeps_inline_segments() {
+    let f = only_facts();
+    for (policy, msg) in [
+        ("only legacy::nothing::*\n", "policy: only legacy::nothing::* names no entity"),
+        ("only legacy::v2::*\n", "policy: only legacy::v2::* names no entity"),
+        (
+            "only legacy::does_not_exist()\n",
+            "policy: only legacy::does_not_exist() names no entity",
+        ),
+        ("only @0000000000000000\n", "policy: only @0000000000000000 names no entity"),
+    ] {
+        let err = fold_only(&f, policy).unwrap_err();
+        assert!(matches!(err, FoldError::PolicyNamesNothing { .. }), "{policy}: {err}");
+        assert_eq!(err.to_string(), msg);
+    }
+    let out = fold_only(&f, "only legacy::sys::v2::*\n").unwrap();
+    assert!(!out.stay_set.contains(&f.c));
+    for staying in [f.a, f.b, f.top, f.h, f.g] {
+        assert!(out.stay_set.contains(&staying), "{staying}");
+    }
+}
+
+/// §4.2: `only` takes the target forms of `stay`; a unit-id target binds its unit, and
+/// `only <from>::*` binds every unit, so it seeds nothing and the stay set is the one
+/// without a policy (the basis differs only by the policy it records).
+#[test]
+fn only_key_target_and_whole_root_is_the_identity_on_the_stay_set() {
+    let f = only_facts();
+    let out = fold_only(&f, &format!("only @{}\n", f.top)).unwrap();
+    assert!(!out.stay_set.contains(&f.top));
+    for staying in [f.a, f.b, f.c, f.h, f.g] {
+        assert!(out.stay_set.contains(&staying), "{staying}");
+    }
+    let none = fold_only(&f, "").unwrap();
+    let all = fold_only(&f, "only legacy::*\n").unwrap();
+    assert_eq!(all.stay_set, none.stay_set);
+    assert_eq!(all.basis.stay_set, none.basis.stay_set);
+    assert_eq!(only_counter(&all, "m4.fold.outside_only"), Some(0));
+    assert_eq!(only_counter(&none, "m4.fold.outside_only"), None);
+    assert_ne!(all.root_digest, none.root_digest);
+}
+
+/// §4.2, §7 (WP-396): a policy without `only` folds to a byte-identical basis. The root
+/// digests below were computed by this test's folds on the commit before `only` existed;
+/// a change to the policy encoding, resolution or the stay set of a policy without `only`
+/// changes one of them.
+#[test]
+fn policy_without_only_basis_digests_are_unchanged() {
+    let f = only_facts();
+    let cases: [(&str, &str); 6] = [
+        ("", "1bae2775f1375829e00539ddcb04d1a238f4d30a1ad2cd09ed98d05c99b8a000"),
+        (
+            "stay legacy::sys::B\n",
+            "747dcdb7ecb2230c596a40114433b21095f4a550d34f5d7c45114fc248dfc019",
+        ),
+        (
+            "stay legacy::sys::*\n",
+            "9ad39a3f31533efc1c7f08d2535bdae23028d6de9d21084e3f92d107c69a3738",
+        ),
+        ("moves legacy::Top\n", "7fe07a5e2a4ec679f92dff853469334a33c1830e02ce6a0d66b2e8893c0c4b1c"),
+        ("adl-hook swap\n", "3c9f6eb26218540246010fb77f0c0188464b87518f4834df0cf5b83e58b379c3"),
+        (
+            "stay legacy::Top\nstay legacy::sys::v2::*\nadl-hook swap\n",
+            "8c96309d61469163dd90c98ed4b5fe07616144bd7b8edccfd318dc88bbdce623",
+        ),
+    ];
+    for (policy, want) in cases {
+        let out = fold_only(&f, policy).unwrap();
+        assert_eq!(only_counter(&out, "m4.fold.outside_only"), None, "{policy}");
+        assert_eq!(out.root_digest.to_string(), want, "{policy:?}");
+    }
+}

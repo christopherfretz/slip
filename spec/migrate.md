@@ -1580,12 +1580,13 @@ before resolving any entry:
 
 1. **Old-blob guard.** If any ingested `OwnershipEntry` had neither
    `has_designator` nor `no_designator` set (`§2.2` kind 1) and the policy
-   contains any non-`@`, non-wildcard `stay` or `moves` entry, the fold fails
-   closed immediately with `FoldError::BlobWithoutDesignators` naming the least
-   offending file.
+   contains any non-`@`, non-wildcard `stay`, `moves` or `only` entry, the fold
+   fails closed immediately with `FoldError::BlobWithoutDesignators` naming the
+   least offending file.
 
-Then each `stay` and `moves` entry is resolved in policy order (`adl-hook`
-entries are consulted by S4, not resolved to entities):
+Then each `stay`, `moves` and `only` entry is resolved in policy order
+(`adl-hook` entries are consulted by S4, not resolved to entities). An `only`
+entry takes the target forms of `stay` and is resolved by the same steps:
 
 2. **`@<hex>` (unit-id prefix; `spec/model.md` §3.1).** If the target starts
    with `@`, the 16 to 64 lower-case hex digits are resolved through
@@ -1597,10 +1598,16 @@ entries are consulted by S4, not resolved to entities):
    - Zero matches: fails the fold with `FoldError::PolicyNamesNothing`. If the
      digits prefix the raw `KeyId` of any TU-local unit(s), the diagnostic lists
      their unit ids and declaring files as a hint; `@<raw KeyId>` never binds.
-3. **`<path>::*` (namespace wildcard, `stay` only).** If `is_wildcard_target`
-   holds (trailing `::*` outside `(...)`), matches every observed entity whose
-   `namespace_path` has `<path>` as a prefix. Zero matches fails with
-   `PolicyNamesNothing`.
+3. **`<path>::*` (namespace wildcard, `stay` and `only`).** If
+   `is_wildcard_target` holds (trailing `::*` outside `(...)`), matches every
+   observed entity whose `namespace_path` has `<path>` as a prefix. Zero matches
+   fails with `PolicyNamesNothing`. `namespace_path` is the path the extract
+   records (§2.2, kind 1): an unnamed namespace below `<path>` is a segment
+   `(anonymous)`, so its TU-local units are reached; an inline namespace is a
+   segment of its own and is never elided, so `<path>` names it when it lies
+   between `--from` and the units (`legacy::v1::sys::*` for
+   `namespace legacy { inline namespace v1 { namespace sys {`; `legacy::sys::*`
+   names nothing there; `tests/transform/migrate/only-wildcard-*`).
 4. **Name target (`slip_model::designator::Index`).** `N` is the set of observed
    entities whose `Designator` has a **rendering** byte-equal to the target. A
    rendering is `seg::seg::…::spelling`, where an unnamed segment renders as
@@ -1669,8 +1676,17 @@ specialisation pins its template's family.
 
 **Bindings report.** `FoldOutput::bindings` records, in policy order, one
 `PolicyBinding { entry, form: PolicyTargetForm, units: Vec<Digest> }` for each
-`stay` and `moves` entry (`form` is `Key`, `Wildcard`, `Name`, or `Label`;
-`units` are the distinct bound unit ids in ascending order).
+`stay`, `moves` and `only` entry (`form` is `Key`, `Wildcard`, `Name`, or
+`Label`; `units` are the distinct bound unit ids in ascending order).
+
+**`only` (the allow-list; WP-396, design breadth plan §4.1).** A policy with at
+least one `only` entry moves at most the units its `only` entries bind (their
+union, after SF-I2): every other owned unit under `--from` is seeded into the
+stay set by S3, arm `outside_only` (§4.3). It is fold-only: map, reduce, apply
+and verify see a larger stay set and nothing else, and every unit it keeps is
+exported to `kept` like any stayer (verify proves it `held`). A policy with no
+`only` entry resolves, seeds and encodes exactly as before (the basis is byte
+for byte the same; `policy_without_only_basis_digests_are_unchanged`).
 
 ### 4.3 Stay set fixed point (S1, S1g, S2, S3, S6, S7, S8, physical friends and pluggable rules)
 
@@ -1748,7 +1764,20 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
      observers; `09` §4 S2), and neither `member` nor `unit` is matched by
      policy `moves`. A class member itself is never a unit in the stay set.
 4. **S3 (`S3Policy`)**: every entity matched by policy `stay` (including
-   `stay <namespace>::*`) stays.
+   `stay <namespace>::*`) stays (arm `policy`). **Arm `outside_only`**: when the
+   policy has an `only` entry (§4.2), every owned unit under `--from` (an entity,
+   program-wide or TU-local, with `ever_owned` and `ever_unit`: the units the
+   mover census of Pass 5 checks) that no `only` entry binds stays too, with
+   the same reason. `stay` wins over `only`: a unit both bind stays with the arm
+   `policy`. A member that is no unit of its own is never seeded; it follows its
+   unit (step 7). A unit an `only` entry binds is seeded by nothing here, and
+   S1, S1g, S2, S4, S6, S7, S8 and the physical-friend ties still apply to it:
+   it can end as a stayer. Every such unit has a line in `FoldOutput::notes` (so
+   in the survey report's `notes:`, §10) after the fixed point, in policy order
+   then unit-id order: `policy: only <target>: <name> (@<id>) stays (<first
+   reason>; arm <arm>)`, the reason and arm being the stay explanation's
+   (`StayWhy`). The counter `m4.fold.outside_only` (present only when the policy
+   has an `only` entry) counts the units the arm seeds, whatever else holds them.
 5. **S6 (`S6Pin`)**: every entity in `pins` stays.
 6. **S8 (`S8Frozen`, Design 11 §1)**: the fold takes a frozen set of selected
    observer IDs and their first failed maps through `FoldOptions::frozen`. It
@@ -2475,13 +2504,15 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
 
 - Comments begin with `#` and run to end of line; blank lines are ignored.
 - Each non-blank line has the form `<directive> <target>`, where `<directive>`
-  is one of `stay`, `moves`, `adl-hook` (`09` §3.1, WP-178 ruling 4). Any other
+  is one of `stay`, `moves`, `adl-hook` (`09` §3.1, WP-178 ruling 4) or `only`
+  (WP-396; §4.2, §4.3). Any other
   directive (including the withdrawn `stay-namespace` and `allow-overload`) is
   a parse error: `policy: <trimmed-line>: unknown entry`, where `<trimmed-line>`
   is the trimmed line text with any `#` comment stripped.
-- Leading `::` on name targets is stripped. `stay <namespace>::*` (`09` §3.1) is
-  accepted and canonicalised with plain C++ identifier validation on
-  `<namespace>`. A `*` is a wildcard only as a trailing `::*` outside a
+- Leading `::` on name targets is stripped. `stay <namespace>::*` (`09` §3.1)
+  and `only <namespace>::*` are accepted and canonicalised with plain C++
+  identifier validation on `<namespace>`. `only` takes every target form of
+  `stay`. A `*` is a wildcard only as a trailing `::*` outside a
   function parameter list (`is_wildcard_target`; WP-193 fix round 5, SF-K1):
   a trailing `::*` on `moves` or `adl-hook`, or after a path that is not
   plain identifiers, is a parse error; any other `*` is part of the name, so
@@ -2491,14 +2522,18 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
 - Key targets (`@<hex>`, WP-224 / 224r §2) have the form `@` immediately
   followed by 16 to 64 lower-case hexadecimal digits (a prefix of a unit id as
   defined in `spec/model.md` "Unit ids" and printed by `slip units`), are
-  accepted only on `stay` and `moves` (never `adl-hook`), and must not carry a
+  accepted only on `stay`, `moves` and `only` (never `adl-hook`), and must not carry a
   leading `::`. Targets containing `#`, `\r`, `\n`, or NUL, and malformed `@…`
   targets, are rejected by `Policy::validate` (and therefore by `BasisRoot`
   binary and JSON decoders).
 - Duplicate `(directive, target)` entries, unknown directives and missing
   targets are parse errors naming the 1-based line number.
-- Parsed entries are sorted canonically by `(kind, target)`, so policy line
-  order does not affect the basis digest. `Display` on `Policy` renders each
+- Parsed entries are sorted canonically by `(kind, target)`, the kinds in
+  code order (`stay` 1, `moves` 2, `adl-hook` 3, `only` 4; the basis's
+  `PolicyKind`, JSON `stay`, `moves`, `adl_hook`, `only`), so policy line
+  order does not affect the basis digest, and a policy without `only` sorts
+  and encodes as it did before the directive existed. The same target under
+  `stay` and `only` is two entries (`stay` wins, §4.3). `Display` on `Policy` renders each
   entry as `<directive> <target>\n`, which round-trips identically through
   `Policy::parse`.
 
