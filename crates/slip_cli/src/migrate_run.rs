@@ -1518,6 +1518,7 @@ fn fold_kind(error: &slip_reduce::fold::FoldError) -> &'static str {
         FoldError::ToNotNamespace { .. } => "to_not_namespace",
         FoldError::ToIsMacro { .. } => "to_is_macro",
         FoldError::ToTail { .. } => "to_tail",
+        FoldError::ToParent { .. } => "to_parent",
         FoldError::MissingReading { .. } => "missing_reading",
         FoldError::UnlistedDeclaringFiles { .. } => "unlisted_declaring_file",
         FoldError::ContentKeySplit { .. } => "content_key_split",

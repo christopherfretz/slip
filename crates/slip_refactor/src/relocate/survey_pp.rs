@@ -93,8 +93,10 @@ fn collect_macro_names(
     let ast = unit.ast();
     let sm = unit.sm();
     let syms = ast.symbols();
-    let from_root = rule.from[0].as_slice();
-    let from_leaf = rule.from.last().map_or(from_root, Vec::as_slice);
+    // WP-394: the identifier the run rewrites is the last component of `--from`
+    // (`legacy` of `outer::legacy`); the parent (`outer`) is never respelled, so a
+    // body naming only it is neither edited nor crossing.
+    let from_leaf = rule.from.last().map_or(&[][..], Vec::as_slice);
 
     // Index references whose tokens originate from macro expansions (body or crossing arg/body).
     // Map: ExpIx -> (referent_keys, context_unit, qualified, has_body_origin)
@@ -165,11 +167,10 @@ fn collect_macro_names(
         let Some(def_ix) = pp.def_of(&def.def) else { continue };
         let has_refs = defs_with_refs.contains(&def_ix);
         // Fast zero-allocation pre-check: skip macros whose bodies never name
-        // `from_root`/`from_leaf` and that produced no references under `--from`.
+        // `from_leaf` and that produced no references under `--from`.
         let body_mentions_root = def.def.body().any(|tok| {
             if let TokKind::Identifier(sym) = tok.kind {
-                let text = syms.as_str(sym).as_bytes();
-                text == from_root || text == from_leaf
+                syms.as_str(sym).as_bytes() == from_leaf
             } else {
                 false
             }
@@ -180,7 +181,7 @@ fn collect_macro_names(
         let Some((file, class)) = file_cache.expansion_file(sm, def.hash) else { continue };
         let params: HashSet<_> = def.def.params().iter().copied().collect();
 
-        // Scan the macro's body tokens for `from_root` / `from_leaf` and crossing `<from>::<param>`.
+        // Scan the macro's body tokens for `from_leaf` and crossing `<from_leaf>::<param>`.
         let body_toks: Vec<_> = def.def.body().collect();
         let mut body_tokens: BTreeMap<(u64, u64), MacroBodyToken> = BTreeMap::new();
         let mut names_root_in_body = false;
@@ -189,7 +190,7 @@ fn collect_macro_names(
         for (i, tok) in body_toks.iter().enumerate() {
             let TokKind::Identifier(sym) = tok.kind else { continue };
             let text = syms.as_str(sym).as_bytes();
-            if text == from_root || text == from_leaf {
+            if text == from_leaf {
                 names_root_in_body = true;
                 if let Some((lo, hi)) = token_file_offsets(sm, tok.span) {
                     body_tokens.entry((lo, hi)).or_insert(MacroBodyToken {
@@ -516,7 +517,10 @@ fn collect_strings_rtti(
     let ast = unit.ast();
     let sm = unit.sm();
     let from_str = MigrateRule::format_path(&rule.from);
-    let from_root = String::from_utf8_lossy(&rule.from[0]).into_owned();
+    // WP-394: the component the run renames (`legacy` of `outer::legacy`): a
+    // string naming only the parent (`outer::other`) spells nothing that moves.
+    let from_leaf = rule.from.last().map(|c| String::from_utf8_lossy(c).into_owned());
+    let from_leaf = from_leaf.unwrap_or_default();
 
     // Collect synthetic `StringLiteral` children of `PredefinedExpr` so we don't double-report them.
     let mut predefined_lits: HashSet<ExprId> = HashSet::new();
@@ -558,7 +562,7 @@ fn collect_strings_rtti(
                 let lit_id = ast.exprs.string_lit(eid);
                 let bytes = ast.strings.get(lit_id).1;
                 let text = String::from_utf8_lossy(bytes);
-                if string_spells_root(&text, &from_str, &from_root) {
+                if string_spells_root(&text, &from_str, &from_leaf) {
                     let hi = lo.saturating_add(text.len().max(1) as u64);
                     by_file
                         .entry(file)
@@ -730,20 +734,23 @@ fn expr_string_literal(ast: &Ast, e: ExprId) -> Option<String> {
     Some(String::from_utf8_lossy(ast.strings.get(lit).1).into_owned())
 }
 
-fn string_spells_root(text: &str, from_path: &str, from_root: &str) -> bool {
+/// Whether a string literal spells `--from` (`from_path::`, `from_leaf::`,
+/// `namespace from_leaf`, or either name alone). `from_leaf` is the component the
+/// rule renames, which is the root under a root rule.
+fn string_spells_root(text: &str, from_path: &str, from_leaf: &str) -> bool {
     let qualified = format!("{from_path}::");
     if text.contains(&qualified) {
         return true;
     }
-    let root_qual = format!("{from_root}::");
-    if text.contains(&root_qual) {
+    let leaf_qual = format!("{from_leaf}::");
+    if text.contains(&leaf_qual) {
         return true;
     }
-    let ns_decl = format!("namespace {from_root}");
+    let ns_decl = format!("namespace {from_leaf}");
     if text.contains(&ns_decl) {
         return true;
     }
-    text == from_path || text == from_root
+    text == from_path || text == from_leaf
 }
 
 fn truncate_snippet(s: &str, max: usize) -> String {

@@ -1106,6 +1106,56 @@ fn fold_rejects_blob_not_named_by_content() {
     assert!(matches!(err, FoldError::BadBlob { blob, .. } if blob == wrong_id), "{err}");
 }
 
+/// WP-394 (`spec/migrate.md` §4.6, `to_parent`): a multi-component `--from`
+/// renames its last component in place, so `--to` must keep the parent of
+/// `--from` and add one component. Another parent, the parent alone or a
+/// shorter path is an input error of the fold before any shard is read (the one
+/// shard here is missing, so reading it would fail `MissingObserver`). A rule
+/// with another parent and a long tail is `to_parent`, not `to_tail`; the same
+/// parent with a long tail stays `to_tail`; a root `--from` has no parent to
+/// keep; and a valid nested rule reads the shards.
+#[test]
+fn wp394_to_parent_is_refused_at_the_rule_before_any_shard() {
+    let shards = VecShards { items: vec![(d(0x10), None)] };
+    let run = |from: &str, to: &str| {
+        let r = MigrateRule::parse(from, to).unwrap();
+        let mut opts = FoldOptions::new(r, no_owned(), Wraps::Wired, Derived::Unwired);
+        fold(&shards, &BTreeMap::new(), &NoFiles, &mut opts).unwrap_err()
+    };
+    for (to, parent, written) in [
+        ("other::acme", "outer", "other::acme"),
+        ("acme", "outer", "acme"),
+        ("outer", "outer", "outer"),
+        ("other::acme::v2", "outer", "other::acme::v2"),
+    ] {
+        let err = run("outer::legacy", to);
+        assert!(
+            matches!(&err, FoldError::ToParent { parent: p, to: t } if p == parent && t == written),
+            "{to}: {err:?}"
+        );
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "fold: to_parent: `--to` `{written}` is not under `{parent}`, the parent of \
+                 `--from`; a multi-component `--from` renames its last component in place, so \
+                 `--to` is `{parent}::<name>`"
+            )
+        );
+    }
+    let err = run("a::b::legacy", "a::acme");
+    assert!(matches!(&err, FoldError::ToParent { parent, .. } if parent == "a::b"), "{err:?}");
+    let err = run("a::b::legacy", "a::c::acme");
+    assert!(matches!(&err, FoldError::ToParent { to, .. } if to == "a::c::acme"), "{err:?}");
+    let err = run("outer::legacy", "outer::acme::v2");
+    assert!(matches!(&err, FoldError::ToTail { tail } if tail == "acme::v2"), "{err:?}");
+    for (from, to) in
+        [("outer::legacy", "outer::acme"), ("a::b::legacy", "a::b::acme"), ("legacy", "acme")]
+    {
+        let err = run(from, to);
+        assert!(matches!(err, FoldError::MissingObserver { .. }), "{from} => {to}: {err:?}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Pluggable FoldRule extensibility (WP-175 decision 3 & 4: no engine edits, no version bump)
 

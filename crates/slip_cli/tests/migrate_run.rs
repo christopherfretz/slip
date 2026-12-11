@@ -2885,5 +2885,8 @@ mod wp390_line_neutral;
 #[path = "migrate_run/wp391_nested_attempt_place.rs"]
 mod wp391_nested_attempt_place;
 
+#[path = "migrate_run/wp394_nested_rule.rs"]
+mod wp394_nested_rule;
+
 #[path = "migrate_run/wp396_only.rs"]
 mod wp396_only;
