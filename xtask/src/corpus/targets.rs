@@ -1792,6 +1792,33 @@ mod tests {
         );
     }
 
+    /// WP-400: ir-small is a partial move. Its policy keeps `llvm::support` (the
+    /// MsgPackReader.cpp keep-out, Kiln WP-4464), its `stayed` witnesses prove the
+    /// keep-out took effect (two under the kept namespace, one the dependent calls'
+    /// class), and the registry and the policy both say when the keep-out goes.
+    #[test]
+    fn the_ir_small_keep_out_has_its_witnesses_and_its_removal_condition() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let text = fs::read_to_string(repo.join(REGISTRY)).unwrap();
+        let targets = parse(&text).unwrap();
+        let ir = target(&targets, "ir-small");
+        assert_eq!(ir.policy.as_deref(), Some("bench/policies/ir-small-keepout.policy"));
+        let policy = fs::read_to_string(repo.join(ir.policy.as_deref().unwrap())).unwrap();
+        let entries: Vec<&str> =
+            policy.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+        assert_eq!(entries, ["stay llvm::support::*"]);
+        assert_eq!(
+            ir.stayed,
+            ["llvm::support::endian::read", "llvm::support::ulittle32_t", "llvm::msgpack::Reader"]
+        );
+        assert!(ir.moved.is_empty());
+        let row = &text[text.find("[ir-small]").unwrap()..];
+        let row = &row[..row.find("\n[").unwrap()];
+        for written in [row, policy.as_str()] {
+            assert!(written.contains("once Kiln WP-5114 is in Slip's Kiln pin"), "{written}");
+        }
+    }
+
     #[test]
     fn the_filtered_database_keeps_closure_entries_byte_for_byte() {
         let src = Path::new("/c/tiny/src");

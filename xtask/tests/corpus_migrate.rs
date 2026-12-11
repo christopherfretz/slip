@@ -4794,6 +4794,31 @@ fn target_run_failed_witness_is_vacuous_not_wrong() {
     assert_eq!(get_u64(get_field(&doc, "totals").unwrap(), "wrong"), Some(0));
 }
 
+/// WP-400 (§6.6.2): a `stayed` witness, as the ir-small keep-out's, fails the run
+/// when its unit ended as a mover, i.e. when the policy stopped taking effect: status
+/// `vacuous`, never `wrong`, naming the witness, its unit and the side it ended on.
+#[test]
+fn target_run_stayed_witness_on_a_mover_is_vacuous() {
+    let fx = witness_fixture();
+    let (a, b) = (unit_id('a'), unit_id('b'));
+    let (a, b) = (a.as_str(), b.as_str());
+    // `dep_anchor`'s unit moved.
+    stage_asked(&fx, &[("legacy::ok_fn", &[a]), ("legacy::dep_anchor", &[b])], &[a, b], &[]);
+    let mut out = Vec::new();
+    assert!(
+        !targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out).unwrap()
+    );
+    let text = String::from_utf8_lossy(&out).into_owned();
+    assert!(
+        text.contains("WITNESS FAILED: stayed `legacy::dep_anchor`: bbbbbbbbbbbbbbbb mover"),
+        "{text}"
+    );
+    let line = target_line(&out);
+    for part in [" witnesses=1/1 ", " wrong=0 ", " status=vacuous "] {
+        assert!(line.contains(part), "{part}: {line}");
+    }
+}
+
 /// R-1 (§6.6.2): a witness that binds no unit is an error naming it.
 #[test]
 fn target_run_witness_binding_nothing_is_an_error_naming_it() {

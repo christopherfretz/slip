@@ -17715,3 +17715,75 @@ fn wp398_dependent_call_through_split_namespace_refused() {
     assert_eq!(run.refusal_subjects, ["legacy::support::endian::read"]);
     assert_eq!(case_exits(&done, &["main.cpp", "r.cpp"]), (Some(0), Some(0)));
 }
+
+/// WP-400: the WP-398 shape with a second member of `legacy::support`, `moved`, used
+/// through the same directive, so `legacy::support` splits unless a policy keeps all of
+/// it (LLVM's ir-small closure: `llvm::support` holds more than `endian`).
+fn wp400_files() -> [(&'static str, String); 4] {
+    let e = WP398_E.replace(
+        "inline int other() { return 0; }\n}}}",
+        "inline int other() { return 0; }\n}\ninline int moved() { return 0; }\n}}",
+    );
+    let c = WP398_C.replace("endian::other()", "endian::other() + moved()");
+    [("e.h", e), ("r.h", WP398_R.to_owned()), ("r.cpp", c), ("main.cpp", WP398_M.to_owned())]
+}
+
+fn wp400_converge(tag: &str, policy: &str) -> (Done, String) {
+    let files = wp400_files();
+    let files: Vec<(&str, &str)> = files.iter().map(|(n, t)| (*n, t.as_str())).collect();
+    let obs: Vec<(&str, &[&str])> = vec![("main.cpp", &[][..]), ("r.cpp", &[][..])];
+    let lo = files[2].1.find("endian::read<T").unwrap();
+    (converge(tag, &files, &obs, policy), format!("spell_rejected r.cpp+{lo}..{}", lo + 12))
+}
+
+/// WP-400 (the ir-small keep-out, `bench/policies/ir-small-keepout.policy`): a keep-out
+/// of the dependent call's own namespace is not enough. `endian` is found through
+/// `using namespace legacy::support;`; `moved` leaves, so the directive is paired, and
+/// the kept dependent call needs a qualified spelling, refused as in WP-398 (Kiln
+/// WP-4464). Keeping the caller too changes nothing, and then no mover is left to pin. These
+/// are the two policies the ir-small target does not use (`stay
+/// llvm::support::endian::*` was measured on LLVM and refused the same five sites).
+#[test]
+fn wp400_keep_out_of_a_split_nominee_still_refuses_the_dependent_call() {
+    for (tag, policy) in [
+        ("wp400_endian", "stay legacy::support::endian::*"),
+        ("wp400_pair", "stay legacy::msgpack::*\nstay legacy::support::endian::*"),
+    ] {
+        let (done, site) = wp400_converge(tag, policy);
+        let run = engine(&done);
+        assert!(!run.accepted, "{tag}: {}", engine_text(&done, "r.cpp"));
+        assert_eq!(run.refusals, [site], "{tag}: {}", done.summary());
+        if tag == "wp400_pair" {
+            // The caller is kept, as LLVM's round-6 basis keeps it: no mover is left
+            // to pin (LLVM's `pin_none=units_stay`).
+            assert!(run.pin_none > 0, "{tag}: {:?}", run.counters);
+        }
+        assert!(done.stays("legacy::support::endian::read"), "{tag}");
+        assert!(!done.stays("legacy::support::moved()"), "{tag}");
+    }
+}
+
+/// WP-400: the ir-small keep-out's shape. With all of `legacy::support` kept, the
+/// directive through which `endian` is found is not paired, and the dependent call is
+/// kept as written: no requalified spelling, the plan is accepted, the image compiles
+/// and runs as the original. The same holds whichever side `msgpack` ends on.
+#[test]
+fn wp400_keep_out_of_the_whole_nominee_keeps_the_dependent_call() {
+    for (tag, policy) in [
+        ("wp400_support", "stay legacy::support::*"),
+        ("wp400_support_reader", "stay legacy::support::*\nstay legacy::msgpack::Reader"),
+    ] {
+        let (done, _) = wp400_converge(tag, policy);
+        let run = engine(&done);
+        assert!(run.accepted && run.clang_ok, "{tag}: {:?}\n{}", run.refusals, done.summary());
+        assert_eq!(run.pin_none, 0, "{tag}");
+        let r = engine_text(&done, "r.cpp");
+        assert!(r.contains("\nusing namespace legacy::support;\n"), "{tag}: {r}");
+        assert!(r.contains("return (int)endian::read<T, "), "{tag}: {r}");
+        assert!(done.stays("legacy::support::moved()"), "{tag}");
+        assert_eq!(case_exits(&done, &["main.cpp", "r.cpp"]), (Some(0), Some(0)), "{tag}");
+        if verify_target() {
+            assert_eq!(run.verified, Some(true), "{tag}: {}", done.summary());
+        }
+    }
+}
