@@ -355,10 +355,10 @@ fn s3_targets() {
     assert_eq!(
         lint(&f),
         [
-            "bench/targets.toml:20: targets: `bad`: unknown key `colour`",
-            "bench/targets.toml:21: targets: `bad` is met and its expected difference `A.b` has \
+            "bench/targets.toml:18: targets: `bad`: unknown key `colour`",
+            "bench/targets.toml:20: targets: `bad` is met and its expected difference `A.b` has \
              no `owner`",
-            "bench/targets.toml:26: targets: `bad.frozen`: an entry without `until`",
+            "bench/targets.toml:24: targets: `bad.frozen`: an entry without `until`",
         ]
     );
     f.write(

@@ -817,6 +817,8 @@ fn closure_selection(
     let cxx = find_tool(&c.cxx_compiler, Some(&path))?;
     let jobs = Jobserver::of_caller(std::env::var_os("MAKEFLAGS").as_deref())?;
     let parent = scratch.parent().ok_or("scratch directory has no parent")?;
+    // `remove_tree` refuses a directory whose parent it cannot resolve.
+    fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     slip_run::remove_tree(parent, scratch)?;
     let build = scratch.join("build");
     let tmp = scratch.join("tmp");
@@ -1606,7 +1608,7 @@ mod tests {
         assert_eq!(o.target, "support");
         assert!(o.no_tests && !o.plan_only && !o.keep);
         assert_eq!(o.jobs, Some(4));
-        assert_eq!(o.verify_timeout, Some(Duration::from_secs(60)));
+        assert_eq!(o.verify_timeout, Some(Duration::from_mins(1)));
         assert_eq!(history_dir(Path::new("/r"), o.history_dir.as_deref()), Path::new("/r/curves"));
         assert_eq!(history_dir(Path::new("/r"), None), Path::new("/r/bench/history/targets"));
         assert_eq!(history_dir(Path::new("/r"), Some(Path::new("/abs"))), Path::new("/abs"));
