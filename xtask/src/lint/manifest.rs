@@ -68,6 +68,35 @@ pub fn parse(text: &str) -> (Vec<Header>, Vec<Entry>) {
     (headers, entries)
 }
 
+/// The 1-based lines of `text` that [`parse`] drops: not blank or a
+/// comment, not a header, not `key = value` and not the rest of a value
+/// that spans lines. A caller that must not lose a line refuses them.
+pub fn stray_lines(text: &str) -> Vec<usize> {
+    let mut stray = Vec::new();
+    let mut open: Option<String> = None; // a value still collecting an array
+    for (i, raw) in text.lines().enumerate() {
+        let line = strip_comment(raw).trim();
+        if let Some(value) = &mut open {
+            value.push(' ');
+            value.push_str(line);
+            if balanced(value) {
+                open = None;
+            }
+            continue;
+        }
+        // A header, `[table]` or `[[array]]`, as `parse` reads one.
+        if line.is_empty() || (line.starts_with('[') && line.ends_with(']')) {
+            continue;
+        }
+        match split_key(line) {
+            Some((_, value)) if !balanced(value) => open = Some(value.to_owned()),
+            Some(_) => {}
+            None => stray.push(i + 1),
+        }
+    }
+    stray
+}
+
 /// The strings (`"..."` or `'...'`) inside a value, in order.
 pub fn strings(value: &str) -> Vec<String> {
     let mut out = Vec::new();
