@@ -1090,6 +1090,10 @@ wrong_images! {
     wp345_range_for_candidate_left => "wp345/a4-range-for-candidate-left";
     wp345_template_dependent_callee_changed => "wp345/w5-template-dependent-callee-changed";
     wp345_template_range_for_callee_changed => "wp345/w6-template-range-for-callee-changed";
+    // WP-391: an attempt made inside another substitution is compared
+    // through the outer key Kiln links it to (`subst:<outer key>`).
+    wp391_nested_attempts_left => "wp391/a1-nested-attempts-left";
+    wp391_nested_outer_callee_changed => "wp391/w1-nested-outer-callee-changed";
 }
 
 /// WP-238 (FD-1) and WP-241 (Kiln WP-4018, #1079, pin `647e2d61f`):

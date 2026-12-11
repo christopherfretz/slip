@@ -1,0 +1,10 @@
+declare ok
+states mismatch
+finding changed outer::legacy::use()
+finding derived_changed bindings in deduction of template <class> typename enable_if<is_detected<outer::HasF, T>::value, int>::type outer::h(const type-parameter-0-0 &)<int>
+finding derived_changed bindings in alias kit::enable_if_t<false, int>
+finding derived_changed bindings in alias outer::HasF<int>
+finding derived_changed bindings in the match of outer::detector<void, template-parameter-0-0, type-parameter-0-1...> for <void, outer::HasF, int>
+finding derived_changed outer::HasF::<operands>
+finding derived_changed outer::is_detected::<operands>
+findings 7
