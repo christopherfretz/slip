@@ -2498,17 +2498,17 @@ fn wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes() {
 /// predefine counter's note (through `transform/report.rs::details`, as
 /// they print section 47's), and stay verified. `dep/dep.h`'s `#if
 /// __cplusplus < 201103L` group reads only a predefine and holds a skipped
-/// `#include` of the owned `h.h`: counted, not pending (ledger row 86).
+/// `#include` of a read-only warning header.
 /// The note names no site: the counter has no per-site attribution yet
 /// (`docs/wp/WP-216.md`, round 5 open items).
 #[test]
 fn wp216_r5_rename_and_check_print_the_predefine_note() {
     const NOTE: &str = "note: verify.ownership.predefine_skipped_includes 1 (predefine ";
     let t = wp180_rename_f_tree("wp216-r5-predefine-note", "", false);
+    t.write("src/dep/warn.h", "#error skipped\n");
     t.write(
         "src/dep/dep.h",
-        "#if __cplusplus < 201103L\n#include \"../h.h\"\ninline int dep_call() { return f(1); }\n\
-         #endif\nint dep_other();\n",
+        "#if __cplusplus < 201103L\n#include \"warn.h\"\n#endif\nint dep_other();\n",
     );
     let plan = t.plan("store");
     let rep = t.path("report.json");

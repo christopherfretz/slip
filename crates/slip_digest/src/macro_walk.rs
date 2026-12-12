@@ -68,22 +68,16 @@
 //!   read-only context whose `acc_cmdline` is non-empty (SF-F1;
 //!   propagating like `infl`, including through entered inclusions),
 //!   recording the distinct root command-line macro name indices in
-//!   [`WalkResult::cmdline_macros`]; and, for limit (iii)'s predefine
-//!   channel (WP-216 round 3), whether it or an earlier branch read a
-//!   compiler predefine (`PpDef::predefined`, Kiln's
-//!   `DefSource::Predefined`; a direct read only: a definition derived
-//!   from a predefine in a taken group does not carry it). A group that
-//!   reads an evented name or a state builtin is a hit, so it is refused
-//!   before it is counted.
+//!   [`WalkResult::cmdline_macros`]. A group that reads an evented name
+//!   or a state builtin is a hit, so a judged read is refused before it
+//!   is counted.
 //!
 //! The result is, for every skipped conditional (`NotTaken`,
 //! `NotEvaluated`), whether it or an earlier branch of its conditional
 //! read an owned or influenced macro: once over every read, and once
 //! with the definitions of the conditional's own file exempt (WP-180
-//! fix round 2's `reads_earlier_self` exemption), plus [`CMDLINE`] when
-//! it or an earlier branch read a command-line `-D` or `-U` macro, and
-//! [`PREDEF`] when it or an earlier branch read a compiler predefine; and
-//! the first inclusion row of (g) and of (h).
+//! fix round 2's `reads_earlier_self` exemption), and the first inclusion
+//! row of (g) and of (h).
 
 use std::collections::{HashMap, HashSet};
 
@@ -97,19 +91,10 @@ pub(crate) const EVALUATED: u8 = 1;
 pub(crate) const HIT: u8 = 2;
 /// The same, with definitions of the conditional's own file exempt.
 pub(crate) const HIT_EXEMPT: u8 = 4;
-/// It, or an earlier branch, read a command-line `-D` definition or `-U`
-/// undefine (`spec/verify.md` §2.1 limit (iii); WP-180 limit (iii)).
-pub(crate) const CMDLINE: u8 = 8;
-/// It, or an earlier branch, read a compiler predefine (a definition Kiln
-/// records as `DefSource::Predefined`; `spec/verify.md` §2.1 limit (iii),
-/// WP-216 round 3). A name no definition binds is not a predefine read.
-pub(crate) const PREDEF: u8 = 16;
 
-/// The result of [`run`]: per-conditional bit flags plus, for skipped
-/// conditionals with [`CMDLINE`] set, the sorted distinct name indices in
-/// [`PpStream::name_strs`] of the command-line macros read; and the
-/// inclusion rows that refuse the translation unit whatever it judges
-/// (design 180r3 G3, G4).
+/// The result of [`run`]: per-conditional ownership flags, command-line
+/// names for section 47, and the inclusion rows that refuse the unit
+/// under design 180r3 G3 and G4.
 pub(crate) struct WalkResult {
     pub bits: Vec<u8>,
     pub cmdline_macros: HashMap<u32, Vec<u32>>,
@@ -166,8 +151,6 @@ enum Frame {
         acc_exempt: bool,
         /// Distinct command-line macro name indices read by any branch so far.
         acc_cmdline: Vec<u32>,
-        /// Some branch so far read a compiler predefine.
-        acc_predef: bool,
     },
 }
 
@@ -217,8 +200,7 @@ fn ro_ctx(classes: &Classes<'_>, ctx: PpCtx, file_nonro: bool) -> bool {
 }
 
 /// Runs the walk; the answer for skipped conditional `c` is
-/// `result.bits[c]` ([`EVALUATED`], [`HIT`], [`HIT_EXEMPT`], [`CMDLINE`],
-/// [`PREDEF`]).
+/// `result.bits[c]` ([`EVALUATED`], [`HIT`], [`HIT_EXEMPT`]).
 #[allow(clippy::too_many_lines, reason = "single-pass preprocessor event dispatch")]
 pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
     let mut bits: Vec<u8> = vec![0; stream.conds as usize];
@@ -307,25 +289,21 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
                 let taken = outcome == CondOutcome::Taken;
                 let skipped = matches!(outcome, CondOutcome::NotTaken | CondOutcome::NotEvaluated);
                 let here_cmd = cur_cmd(&stack).to_vec();
-                let Reads { own: acc, own_exempt: acc_exempt, cmdline: acc_cmdline, predef } =
-                    step_group(
-                        &mut stack,
-                        kind,
-                        here,
-                        &here_cmd,
-                        taken,
-                        ro_ctx,
-                        reads,
-                        &mut work_steps,
-                    );
+                let Reads { own: acc, own_exempt: acc_exempt, cmdline: acc_cmdline } = step_group(
+                    &mut stack,
+                    kind,
+                    here,
+                    &here_cmd,
+                    taken,
+                    ro_ctx,
+                    reads,
+                    &mut work_steps,
+                );
                 if skipped && let Some(slot) = bits.get_mut(cond as usize) {
-                    let has_cmd = !acc_cmdline.is_empty();
                     *slot = EVALUATED
                         | if acc { HIT } else { 0 }
-                        | if acc_exempt { HIT_EXEMPT } else { 0 }
-                        | if has_cmd { CMDLINE } else { 0 }
-                        | if predef { PREDEF } else { 0 };
-                    if has_cmd {
+                        | if acc_exempt { HIT_EXEMPT } else { 0 };
+                    if !acc_cmdline.is_empty() {
                         cmdline_macros.insert(cond, acc_cmdline);
                     }
                 }
@@ -463,14 +441,12 @@ struct Reads {
     /// The sorted distinct root command-line macro name indices read
     /// (empty when none).
     cmdline: Vec<u32>,
-    /// A compiler predefine was read.
-    predef: bool,
 }
 
 /// Whether the reads `range` of a conditional in `file` hit: once over
 /// every read, once with the definitions of `file` exempt, the sorted
-/// distinct root command-line macro name indices read (empty when none),
-/// and whether one bound a compiler predefine. A read of an evented name
+/// distinct root command-line macro name indices read (empty when none).
+/// A read of an evented name
 /// (G1) or of a state builtin (G2) is a hit, and never exempt.
 #[allow(clippy::too_many_arguments, reason = "internal read-hit helper with loop work counter")]
 fn read_hits(
@@ -485,7 +461,6 @@ fn read_hits(
     let mut own = false;
     let mut own_exempt = false;
     let mut cmdline = Vec::new();
-    let mut predef = false;
     let reads = stream.reads.get(range.start as usize..range.end as usize).unwrap_or(&[]);
     for r in reads {
         *work_steps += 1;
@@ -499,7 +474,6 @@ fn read_hits(
             let owned_def = def_nonro.get(d).copied().unwrap_or(true);
             let def = stream.defs.get(d);
             let own_file = def.is_some_and(|x| x.file.is_some() && x.file == file);
-            predef |= def.is_some_and(|x| x.predefined);
             if let Some(dc) = def_cmdline.get(d) {
                 merge_sorted(&mut cmdline, dc, work_steps);
             }
@@ -513,7 +487,7 @@ fn read_hits(
         own |= hit;
         own_exempt |= exempt_hit;
     }
-    Reads { own, own_exempt, cmdline, predef }
+    Reads { own, own_exempt, cmdline }
 }
 
 /// Steps the conditional stack for a conditional of `kind` (its group
@@ -531,7 +505,7 @@ fn step_group(
     reads: Reads,
     work_steps: &mut u64,
 ) -> Reads {
-    let Reads { own, own_exempt, cmdline, predef } = reads;
+    let Reads { own, own_exempt, cmdline } = reads;
     if kind.is_opener() {
         let ret_cmd = cmdline.clone();
         let mut inner_cmd = here_cmd.to_vec();
@@ -547,14 +521,13 @@ fn step_group(
             acc: own,
             acc_exempt: own_exempt,
             acc_cmdline: cmdline,
-            acc_predef: predef,
         });
-        Reads { own, own_exempt, cmdline: ret_cmd, predef }
+        Reads { own, own_exempt, cmdline: ret_cmd }
     } else if kind == CondKind::Endif {
         if matches!(stack.last(), Some(Frame::Group { .. })) {
             stack.pop();
         }
-        Reads { own, own_exempt, cmdline, predef }
+        Reads { own, own_exempt, cmdline }
     } else if let Some(Frame::Group {
         outer,
         infl,
@@ -564,12 +537,10 @@ fn step_group(
         acc,
         acc_exempt,
         acc_cmdline,
-        acc_predef,
     }) = stack.last_mut()
     {
         *acc |= own;
         *acc_exempt |= own_exempt;
-        *acc_predef |= predef;
         merge_sorted(acc_cmdline, &cmdline, work_steps);
         *infl = *outer || (taken && *ro && *acc);
         cmd.clear();
@@ -577,14 +548,9 @@ fn step_group(
         if taken && *ro && !acc_cmdline.is_empty() {
             merge_sorted(cmd, acc_cmdline, work_steps);
         }
-        Reads {
-            own: *acc,
-            own_exempt: *acc_exempt,
-            cmdline: acc_cmdline.clone(),
-            predef: *acc_predef,
-        }
+        Reads { own: *acc, own_exempt: *acc_exempt, cmdline: acc_cmdline.clone() }
     } else {
-        Reads { own, own_exempt, cmdline, predef }
+        Reads { own, own_exempt, cmdline }
     }
 }
 

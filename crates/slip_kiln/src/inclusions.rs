@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use crate::kiln::lex::{Interner, Symbol};
 use crate::kiln::pp::{
     Builtin, CondIx, CondKind, CondOutcome, DefEnd, DefIx, DefSource, Definition, IncContext,
-    IncIx, IncKind, IncOutcome, PpRecord, Provenance, ReadKind, RecordFlags, SkippedInclusion,
+    IncIx, IncKind, IncOutcome, PpRecord, Provenance, ReadKind, RecordFlags,
 };
 use crate::kiln::source::{FileId, Loc, SourceManager};
 
@@ -121,7 +121,7 @@ pub enum PpEventKind {
     Define { def: u32 },
     /// An `#undef` (or `-U`) of name `name`, ending definition `ended`.
     /// `cmdline` is true iff the undef came from `-U` / `PpOptions::undefines`
-    /// (`DefSource::CommandLine`; WP-180 limit (iii)).
+    /// (`DefSource::is_command_line`; WP-180 limit (iii)).
     Undef { name: u32, ended: Option<u32>, cmdline: bool },
     /// A `push_macro` or `pop_macro` of `name`, matched or not, by
     /// `#pragma` or `_Pragma` (Kiln's `PpRecord::stack_events()`). The walk
@@ -238,12 +238,8 @@ pub struct PpDef {
     pub file: Option<FileId>,
     /// The definition it replaced by a redefinition (`DefEnd::Replaced`).
     pub prev: Option<u32>,
-    /// Whether this definition came from the command line (`-D` /
-    /// `PpOptions::defines`, `DefSource::CommandLine`; WP-180 limit (iii)).
+    /// Whether this definition came from `-D` or a forced include.
     pub cmdline: bool,
-    /// Whether this definition is a compiler predefine (the predefines text
-    /// of `<built-in>`, `DefSource::Predefined`; limit (iii), WP-216 round 3).
-    pub predefined: bool,
 }
 
 /// The translation unit's conditional directives and the `#define`,
@@ -273,11 +269,8 @@ pub struct PpStream {
     /// One past the largest `CondIx` in `events`.
     pub conds: u32,
     /// Whether any definition or undef in the stream came from the command
-    /// line (`DefSource::CommandLine`; WP-180 limit (iii) fast path).
+    /// line or a forced include (section 47 fast path).
     pub has_cmdline: bool,
-    /// Whether any definition in the stream is a compiler predefine
-    /// (`DefSource::Predefined`; limit (iii), WP-216 round 3).
-    pub has_predefined: bool,
     /// Some instance holding a directive could not be placed in the order
     /// (its inclusion or import location was not found): its directives
     /// follow everything else, and the walk fails closed.
@@ -335,6 +328,18 @@ pub struct Inclusions {
     /// (`PpRecord::conds`, `Conditional::directive`): what
     /// `crate::ranges` refuses a range on (WP-216).
     pub cond_lines: crate::ranges::CondLines,
+    skipped_includes: SkippedIncludes,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct SkippedIncludes {
+    /// Outer group, or the group itself for a top-level conditional.
+    /// Only groups holding a skipped inclusion have an entry.
+    enclosing: Vec<Option<CondIx>>,
+    directives: Vec<(CondIx, Option<FileId>)>,
+    /// Proven configuration bits and whether command-line provenance
+    /// might come entirely from the ambient context.
+    provenance: Vec<(Provenance, bool)>,
 }
 
 /// Where a recorded `#define` was written (`Inclusions::from_record`).
@@ -373,8 +378,8 @@ mod metered {
     use std::ops::Index;
 
     use crate::kiln::pp::{
-        CondIx, Conditional, DefIx, Definition, ImageUnit, IncContext, Inclusion, PpRecord, Read,
-        ReadOwner, SkippedInclusion, StackEvent, Undef,
+        CondIx, Conditional, DefIx, Definition, ImageUnit, IncContext, Inclusion, PpRecord,
+        Provenance, Read, ReadOwner, SkippedInclusion, StackEvent, Undef,
     };
     use crate::kiln::source::{Loc, SourceManager};
 
@@ -556,6 +561,12 @@ mod metered {
             self.bump(1);
             self.inner.enclosing(c)
         }
+
+        #[inline]
+        pub(super) fn cond_provenance(&self, c: CondIx) -> Provenance {
+            self.bump(1);
+            self.inner.cond_provenance(c)
+        }
     }
 }
 
@@ -593,8 +604,9 @@ impl Inclusions {
         let (names, name_strs) = read_names(&mrec, interner);
         let def_origin = collect_def_origins(&mrec, sm, main_file, &rows, &names);
 
-        let (main_skipped_conds, imported_skipped_conds, unplaced_skipped_inc) =
-            skipped_conds(&mrec, sm, &mut rows, &def_origin);
+        let (skipped_includes, unplaced_skipped_inc) = skipped_includes(&mrec, sm);
+        let (main_skipped_conds, imported_skipped_conds) =
+            skipped_conds(&mrec, sm, &mut rows, &def_origin, &skipped_includes.enclosing);
 
         let tracked = Tracked { names: &names, name_strs, state: state_builtins(interner) };
         let stream = build_stream(&mrec, sm, main_file, &rows, tracked, &def_origin);
@@ -613,8 +625,57 @@ impl Inclusions {
             incomplete,
             stream,
             cond_lines: crate::ranges::CondLines::of_record(record, sm),
+            skipped_includes,
         };
         (inc, steps.get())
+    }
+
+    /// Configuration provenance attributable to this group's condition
+    /// or an earlier branch. Ambient configuration alone does not make
+    /// a source-driven skipped condition configurable.
+    pub fn skipped_include_provenance(&self, cond: u32, read_cmdline: bool) -> Provenance {
+        let Some(&(known, ambiguous_cmdline)) = self.skipped_includes.provenance.get(cond as usize)
+        else {
+            return Provenance::EMPTY;
+        };
+        if ambiguous_cmdline && read_cmdline { known | Provenance::CMDLINE } else { known }
+    }
+
+    pub(crate) fn forget_unmapped_skipped_targets(
+        &mut self,
+        unmapped: &std::collections::BTreeSet<FileId>,
+    ) {
+        for (_, target) in &mut self.skipped_includes.directives {
+            if target.is_some_and(|f| unmapped.contains(&f)) {
+                *target = None;
+            }
+        }
+    }
+
+    /// Whether any skipped inclusion in each group lacks a resolution to a
+    /// safe target. Only groups recorded as holding an inclusion get a
+    /// result. Walk up the enclosing groups at most once for each refusal.
+    pub fn unsafe_skipped_includes(
+        &self,
+        mut safe_target: impl FnMut(FileId) -> bool,
+    ) -> Vec<Option<bool>> {
+        let evidence = &self.skipped_includes;
+        let mut unsafe_groups: Vec<_> =
+            evidence.enclosing.iter().map(|outer| outer.map(|_| false)).collect();
+        for &(cond, target) in &evidence.directives {
+            if target.is_some_and(&mut safe_target) {
+                continue;
+            }
+            let mut current = Some(cond);
+            while let Some(c) = current {
+                let Some(slot @ Some(false)) = unsafe_groups.get_mut(c.index()) else {
+                    break;
+                };
+                *slot = Some(true);
+                current = evidence.enclosing[c.index()].filter(|&outer| outer != c);
+            }
+        }
+        unsafe_groups
     }
 }
 
@@ -827,45 +888,96 @@ fn inclusion_rows(record: &MeteredRecord<'_>) -> Vec<InclusionRow> {
 }
 
 /// Every skipped conditional of `record` with its `reads_earlier_self`
-/// Kiln WP-3728: marks every conditional whose skipped group (directly or in a
-/// nested conditional) contains a skipped inclusion directive, in O(N) total.
-/// Returns `(cond_has_skipped_inc, unplaced_skipped_inc)`.
-fn skipped_inc_cond_flags(record: &MeteredRecord<'_>) -> (Vec<bool>, bool) {
-    cond_flags_of(
+/// Collects Kiln's resolved targets and the groups they belong to (WP-3865).
+fn skipped_includes(record: &MeteredRecord<'_>, sm: &SourceManager) -> (SkippedIncludes, bool) {
+    let mut directives = Vec::new();
+    let mut unplaced = false;
+    for row in record.skipped_inclusions() {
+        if let Some(cond) = row.cond().filter(|c| c.index() < record.conds().len()) {
+            directives.push((cond, row.resolved_file()));
+        } else {
+            unplaced = true;
+        }
+    }
+    if directives.is_empty() {
+        return (SkippedIncludes::default(), unplaced);
+    }
+    let enclosing = skipped_inc_ancestors(
         record.conds().len(),
-        record.skipped_inclusions().iter().map(SkippedInclusion::cond),
+        directives.iter().map(|&(cond, _)| cond),
         |c| record.enclosing(c),
-    )
+    );
+    let provenance = skipped_group_provenance(record, sm, &enclosing);
+    directives.retain(|&(cond, _)| !record.cond_provenance(cond).is_empty());
+    (SkippedIncludes { enclosing, directives, provenance }, unplaced)
 }
 
-/// [`skipped_inc_cond_flags`] over `conds` conditionals, the innermost
-/// conditional of each skipped inclusion (`innermost`) and Kiln's
-/// `enclosing`: a test seam (WP-216 round 3, N-1), as Kiln leaves a skipped
-/// inclusion unplaced only on truncation, which no fixture reaches.
-fn cond_flags_of(
-    conds: usize,
-    innermost: impl IntoIterator<Item = Option<CondIx>>,
-    enclosing: impl Fn(CondIx) -> Option<CondIx>,
-) -> (Vec<bool>, bool) {
-    let mut flags = vec![false; conds];
-    let mut unplaced = false;
-    for cond in innermost {
-        let Some(mut cur) = cond else {
-            unplaced = true;
+/// Kiln's conditional bit also carries the provenance of entering a
+/// file or a taken enclosing group. A bit shared with that context
+/// must be attributed to a read before it can decide a skipped include.
+fn skipped_group_provenance(
+    record: &MeteredRecord<'_>,
+    sm: &SourceManager,
+    enclosing: &[Option<CondIx>],
+) -> Vec<(Provenance, bool)> {
+    let mut branch_reads = vec![Provenance::EMPTY; enclosing.len()];
+    let mut result = vec![(Provenance::EMPTY, false); enclosing.len()];
+    for (i, cond) in record.conds().iter().enumerate() {
+        let c = CondIx::from_index(i);
+        let aggregate = record.cond_provenance(c);
+        if aggregate.is_empty() || cond.kind() == CondKind::Endif {
             continue;
+        }
+        let Some(opener) = cond.opener() else { continue };
+        let local = &mut branch_reads[opener.index()];
+        for def in record.reads(c).iter().filter_map(kiln_pp::Read::def) {
+            *local |= record.def(def).provenance;
+        }
+        let Some(outer) = enclosing[i] else { continue };
+        let ambient = if outer != c {
+            if matches!(
+                record.cond(outer).outcome(),
+                CondOutcome::NotTaken | CondOutcome::NotEvaluated | CondOutcome::Dead
+            ) {
+                // The skipped outer group accounts for this directive.
+                continue;
+            }
+            record.cond_provenance(outer)
+        } else if let IncContext::Inclusion(ix) = record.inclusion_of(sm, cond.hash) {
+            record.incs().get(ix.index()).map_or(Provenance::EMPTY, |row| row.provenance)
+        } else {
+            Provenance::EMPTY
         };
-        while let Some(slot) = flags.get_mut(cur.index()) {
-            if *slot {
+        let mut known = *local;
+        for bit in [Provenance::CMDLINE, Provenance::PREDEFINE] {
+            if aggregate.contains(bit) && !ambient.contains(bit) {
+                known |= bit;
+            }
+        }
+        result[i] =
+            (known, ambient.contains(Provenance::CMDLINE) && !known.contains(Provenance::CMDLINE));
+    }
+    result
+}
+
+/// Marks the conditional of each directive and every ancestor, in O(N).
+fn skipped_inc_ancestors(
+    conds: usize,
+    innermost: impl IntoIterator<Item = CondIx>,
+    enclosing: impl Fn(CondIx) -> Option<CondIx>,
+) -> Vec<Option<CondIx>> {
+    let mut ancestors = vec![None; conds];
+    for mut cur in innermost {
+        while let Some(slot @ None) = ancestors.get_mut(cur.index()) {
+            let parent = enclosing(cur).unwrap_or(cur);
+            *slot = Some(parent);
+            if parent == cur {
                 break;
             }
-            *slot = true;
-            let Some(parent) = enclosing(cur) else {
-                break;
-            };
             cur = parent;
         }
     }
-    (flags, unplaced)
+    ancestors
 }
 
 /// Whether the record cannot be trusted whole (`Inclusions::incomplete`):
@@ -889,11 +1001,11 @@ fn skipped_conds(
     sm: &SourceManager,
     rows: &mut [InclusionRow],
     def_origin: &[Option<DefOrigin>],
-) -> (Vec<SkippedCond>, Vec<ImportedSkippedCond>, bool) {
+    skipped_inc_ancestors: &[Option<CondIx>],
+) -> (Vec<SkippedCond>, Vec<ImportedSkippedCond>) {
     // `reads_earlier_self` of every branch so far, by opener: an
     // earlier branch's read counts for every later branch.
     let mut earlier_self: Vec<bool> = vec![false; record.conds().len()];
-    let (cond_has_skipped_inc, unplaced_skipped_inc) = skipped_inc_cond_flags(record);
     let mut main_skipped_conds: Vec<SkippedCond> = Vec::new();
     let mut imported_skipped_conds: Vec<ImportedSkippedCond> = Vec::new();
     for (c_idx, cond) in record.conds().iter().enumerate() {
@@ -932,7 +1044,7 @@ fn skipped_conds(
             continue;
         }
         let cond_ix = c_idx as u32;
-        let has_skipped_inc = cond_has_skipped_inc[c_idx];
+        let has_skipped_inc = skipped_inc_ancestors.get(c_idx).is_some_and(Option::is_some);
         match ctx {
             IncContext::Main => main_skipped_conds.push(SkippedCond {
                 hash: cond.hash,
@@ -974,7 +1086,7 @@ fn skipped_conds(
             IncContext::Builtin | IncContext::Unknown => {}
         }
     }
-    (main_skipped_conds, imported_skipped_conds, unplaced_skipped_inc)
+    (main_skipped_conds, imported_skipped_conds)
 }
 
 /// No compact definition: a definition of a name no condition reads.
@@ -996,8 +1108,7 @@ fn compact_defs(
                 name,
                 file: def_origin.get(i).copied().flatten().map(DefOrigin::file),
                 prev: None,
-                cmdline: def.source == DefSource::CommandLine,
-                predefined: def.source == DefSource::Predefined,
+                cmdline: def.source.is_command_line(),
             });
         }
     }
@@ -1133,7 +1244,7 @@ fn event_kind(record: &MeteredRecord<'_>, cx: &EventCtx<'_>, item: Item) -> Opti
             PpEventKind::Undef {
                 name: cx.names[&u.name],
                 ended: compact(u.ended),
-                cmdline: u.source == DefSource::CommandLine,
+                cmdline: u.source.is_command_line(),
             }
         }
         Item::Stack(i) => {
@@ -1151,10 +1262,7 @@ fn event_kind(record: &MeteredRecord<'_>, cx: &EventCtx<'_>, item: Item) -> Opti
 /// translation-unit order by a depth-first walk of the instances (each
 /// instance's directives sorted by location, an instance entered at its
 /// inclusion row, an image at its import).
-#[allow(
-    clippy::too_many_lines,
-    reason = "one pass building the stream; WP-216's `has_predefined` takes it one past the limit"
-)]
+#[allow(clippy::too_many_lines, reason = "one pass builds the translation-unit event stream")]
 fn build_stream(
     record: &MeteredRecord<'_>,
     sm: &SourceManager,
@@ -1260,7 +1368,6 @@ fn build_stream(
     }
     let has_cmdline = has_cmdline(&defs, &events);
     let incs = inc_facts(record, sm, names, slots, &file_of);
-    let has_predefined = defs.iter().any(|d| d.predefined);
     PpStream {
         events,
         reads,
@@ -1270,7 +1377,6 @@ fn build_stream(
         name_strs,
         conds: max_cond,
         has_cmdline,
-        has_predefined,
         unordered,
     }
 }
@@ -1397,7 +1503,7 @@ fn any_within(points: &[u32], lo: u32, hi: u32) -> bool {
 
 #[cfg(test)]
 mod wp216_tests {
-    use super::{CondIx, RecordFlags, cond_flags_of, record_incomplete};
+    use super::{CondIx, RecordFlags, record_incomplete, skipped_inc_ancestors};
 
     /// WP-216 round 3, N-1 (mutant M11): a skipped inclusion Kiln placed in
     /// no conditional makes the record incomplete (the ownership walk then
@@ -1408,10 +1514,8 @@ mod wp216_tests {
         let c = CondIx::from_index;
         // Conditional 2 is nested in 0; 1 stands alone.
         let enclosing = |x: CondIx| (x == c(2)).then(|| c(0));
-        let (flags, unplaced) = cond_flags_of(3, [Some(c(2))], enclosing);
-        assert_eq!((flags, unplaced), (vec![true, false, true], false));
-        let (flags, unplaced) = cond_flags_of(3, [None, Some(c(1))], enclosing);
-        assert_eq!((flags, unplaced), (vec![false, true, false], true));
+        let ancestors = skipped_inc_ancestors(3, [c(2)], enclosing);
+        assert_eq!(ancestors, [Some(c(0)), None, Some(c(0))]);
 
         let clean = RecordFlags::empty();
         assert!(!record_incomplete(clean, true, false));

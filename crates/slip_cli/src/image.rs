@@ -620,6 +620,7 @@ impl Image {
         let mut options = ParseOptions::default();
         options.lookups = lookups;
         options.pp_record = pp_record;
+        options.resolve_skipped_includes = pp_record && phase == Phase::Verify;
         // The digest's ledger of written names reads `written_refs` alone,
         // never `decl_extents` (L0, WP-210).
         options.written_refs = true;

@@ -2487,7 +2487,8 @@ fn wp180_limit_iii_x1c_d_counts_and_notes_without_refusal() {
             .is_none()
     );
 
-    // 7. Plain `-UDEP_WANT_Y` (never defined, N-F1 / f11): Verified, 0 groups, no section 47.
+    // 7. A plain `-U` contributes Kiln provenance and keeps the skipped
+    // owned include pending, even though section 47 has no ending definition.
     let shape_plain_u = wp180_fr4_witness(
         "iii_plain_u",
         DEP_IFDEF,
@@ -2495,7 +2496,8 @@ fn wp180_limit_iii_x1c_d_counts_and_notes_without_refusal() {
         &[("u0.cpp", &[]), ("u2.cpp", &["-UDEP_WANT_Y"])],
     );
     let ran_plain_u = run(shape_plain_u);
-    assert_eq!(ran_plain_u.verdict, RunVerdict::Verified);
+    assert_eq!(ran_plain_u.verdict, RunVerdict::NotVerified);
+    assert!(ran_plain_u.summary.lines().any(|l| l == LIMIT_III_U2), "{}", ran_plain_u.summary);
     assert!(!ran_plain_u.text.contains("cmdline"), "{}", ran_plain_u.text);
     assert!(ran_plain_u.json.get("agreement").and_then(|a| a.get("cmdline_skipped")).is_none());
 }
@@ -2704,18 +2706,15 @@ fn wp247_r1_cmdline_once_skip_counted_not_pending() {
     assert!(!ran.text.contains(COUNTER), "{}", ran.text);
 }
 
-/// WP-216 round 4 (operator option B; ledger row 86; `spec/verify.md`
-/// §2.1 (iii)): a read-only group skipped by a compiler predefine alone
-/// (`__cplusplus < 201103L`) that holds an `#include` of owned code is
-/// counted in `verify.ownership.predefine_skipped_includes`, a lower bound
-/// until Kiln WP-3865, and is NOT a section 44 cause: the run is verified
-/// in either order with no `agreement.ownership_pending`. The control
-/// (the same group also reading a command-line `-D`) stays pending
-/// `kiln/skipped-include-rows` and carries no predefine counter.
+/// An identified read-only target contributes to the predefine counter.
+/// A predefine-only group and a mixed group both stay pending for an
+/// identified owned target, in either observer order.
 #[test]
 fn wp216_r4_predefine_skipped_include_counted_not_pending() {
     const BARE: &str = "#include \"dep/dep.h\"\nint user2() { depns::other(1); return 2; }\n";
-    const PREDEF_DEP: &str = "#if __cplusplus < 201103L\n#include \"../own/user_types.h\"\n\
+    const SAFE_DEP: &str = "#if __cplusplus < 201103L\n#include \"warn.h\"\n#endif\n\
+                            namespace depns { void other(int); }\n";
+    const OWNED_DEP: &str = "#if __cplusplus < 201103L\n#include \"../own/user_types.h\"\n\
                               namespace depns { void consume(old::UserData*); }\n#endif\n\
                               namespace depns { void other(int); }\n";
     const MIXED_DEP: &str = "#if __cplusplus < 201103L || !defined(DEP_NEW)\n\
@@ -2733,7 +2732,10 @@ fn wp216_r4_predefine_skipped_include_counted_not_pending() {
     let pending =
         |ran: &Ran| ran.json.get("agreement").and_then(|a| a.get("ownership_pending")).is_some();
     for obs in [U0_U2, U2_U0] {
-        let ran = run(wp180_fr4_witness("wp216_r4_predef", PREDEF_DEP, BARE, obs));
+        let shape = wp180_fr4_witness("wp216_r4_predef", SAFE_DEP, BARE, obs);
+        let mut pre = shape.pre.to_vec();
+        pre.push(("dep/warn.h", "#error skipped\n"));
+        let ran = run(Shape { pre: &pre, ..shape });
         assert_eq!(ran.verdict, RunVerdict::Verified, "\n{}", ran.summary);
         assert!(!ran.summary.contains("[pending"), "\n{}", ran.summary);
         assert!(!pending(&ran), "{:?}", ran.json);
@@ -2744,6 +2746,11 @@ fn wp216_r4_predefine_skipped_include_counted_not_pending() {
             ran.text
         );
         assert!(!ran.text.contains("cmdline_skipped_groups"), "{}", ran.text);
+        let owned = run(wp180_fr4_witness("wp431_predef_owned", OWNED_DEP, BARE, obs));
+        assert_eq!(owned.verdict, RunVerdict::NotVerified, "\n{}", owned.summary);
+        assert!(owned.summary.lines().any(|l| l == LIMIT_III_U2), "\n{}", owned.summary);
+        assert!(pending(&owned), "{:?}", owned.json);
+        assert_eq!(counter(&owned), None, "{:?}", owned.json);
     }
     for rev in [false, true] {
         let flags: &'static [&'static str] = &["-DDEP_NEW"];

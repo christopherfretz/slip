@@ -532,6 +532,7 @@ fn post_walk(
     // The ownership walk's skipped-group checks, and section 44's pending
     // causes, read the preprocessing record under any rule (WP-180).
     parse_opts.pp_record |= !rules.is_empty();
+    parse_opts.resolve_skipped_includes = !rules.is_empty();
     let (mut shard, walked) = params.image.parse_unit(
         observer,
         Side::Post,
@@ -705,6 +706,7 @@ fn overlay_walk<'o>(
         // obligation reads the record's body tokens and expansions (WP-385).
         let obligated = l.overlay().obligation_count() != 0;
         options.pp_record |= !rules.is_empty() || obligated;
+        options.resolve_skipped_includes = !rules.is_empty();
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
             Side::Post,
@@ -859,6 +861,7 @@ fn overlay_again<R: Send>(
 ) -> Result<(Shard, Option<R>), String> {
     let mut options = loaded.parse_options();
     options.pp_record |= !params.declared.rules().is_empty();
+    options.resolve_skipped_includes = !params.declared.rules().is_empty();
     let (shard, ran) = params.image.parse_unit(
         observer,
         Side::Post,
