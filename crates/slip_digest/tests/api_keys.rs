@@ -256,11 +256,11 @@ struct Tally {
     failures: Vec<String>,
 }
 
-/// The entity the walk treats `d` as a declaration of, as Kiln's
-/// tables say it (`Walk::entity`): the first declaration, of the
-/// template for a template's pattern.
+/// The representative comes from the chain head of `d` or of its template.
+/// When that head is a first pattern friend, follow its separate chain.
 fn entity_oracle(ast: &Ast, d: DeclId) -> DeclId {
-    ast.described_template(d).map_or_else(|| ast.first(d), |t| ast.first(t))
+    let head = ast.described_template(d).map_or_else(|| ast.first(d), |t| ast.first(t));
+    ast.pattern_friend_declared(head).unwrap_or(head)
 }
 
 /// Whether the compiler declared entity `e`: it is a builtin, or no
@@ -422,6 +422,10 @@ fn sweep_side(dir: &Path, side: Side) -> Result<Tally, String> {
             let e = keys.entity(d);
             if e != entity_oracle(ast, d) || keys.entity(e) != e {
                 t.failures.push(format!("entity({d:?}) is {e:?}"));
+            }
+            let d = ast.described_template(d).unwrap_or(d);
+            if ast.entity_key(d) != ast.entity_key(e) {
+                t.failures.push(format!("entity({d:?}) is {e:?} with a different Kiln identity"));
             }
         }
         for &e in &unit_entities {

@@ -1640,7 +1640,10 @@ pub(crate) fn origin_file(w: &Walk<'_>, e: DeclId) -> Arc<[u8]> {
             None
         };
         match next {
-            Some(x) if x != d => d = w.entity(x),
+            // An instantiation's origin is the pattern's chain. A pattern
+            // friend can share identity with the chain of the instantiated
+            // declaration itself, which does not give the pattern's file.
+            Some(x) if x != d => d = ast.first(ast.described_template(x).unwrap_or(x)),
             Some(_) | None => return w.unit_file(d),
         }
     }
