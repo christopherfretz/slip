@@ -1,0 +1,96 @@
+{
+  "round": 1,
+  "stop_reason": "continue",
+  "planned": 314,
+  "unparsed": 0,
+  "edits": 0,
+  "edit_set_state": "refused",
+  "edit_set_id": "c812395a2aa4706a6cbc801e0a210e2a15df765743dba134f17b5e253b019ebf",
+  "basis_id": "a2f26f3987d263fbee8deee9b049f19168c0f36dff401635f61990118ca04808",
+  "basis_verified": true,
+  "stay_set_size": 3318,
+  "pins_added": 1279,
+  "pins_total": 1279,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 4472,
+  "stayers": 3176,
+  "stay_seeds_by_rule": {
+    "PhysicalFriend": 1059,
+    "S1g": 21,
+    "S2": 337,
+    "S4": 556,
+    "S6": 803,
+    "S7": 542
+  },
+  "sites_by_reason": {
+    "contested": 239,
+    "crossing": 56,
+    "declarator_placement_unknown": 125,
+    "directive_visibility_unknown": 4,
+    "found_split": 8,
+    "macro_body": 5,
+    "pasted": 56,
+    "rebuilt": 9508,
+    "spell_rejected": 3696,
+    "stay_not_honoured": 37,
+    "tag_declares": 45,
+    "unnamed_view": 12
+  },
+  "pin_none_by_reason": {
+    "contested": 1
+  },
+  "pin_none_files": 1,
+  "pins_per_use": 1056,
+  "pins_hf_only": 223,
+  "hf_roots": 37,
+  "macro_held": 256,
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 0,
+  "macro_edited_t2": 0,
+  "block_refusals": {
+    "crossing": 56,
+    "declarator_placement_unknown": 125,
+    "directive_visibility_unknown": 4,
+    "found_split": 8,
+    "include_split": 3,
+    "macro_body": 5,
+    "pasted": 56,
+    "rebuilt": 9508,
+    "spell_rejected": 3696,
+    "stay_not_honoured": 38,
+    "tag_declares": 45,
+    "unnamed_view": 12
+  },
+  "requalify_refusals": {
+    "m4.rq.t2.declarative": 128,
+    "rq_unemitted": 34861
+  },
+  "contested": {
+    "contested": 239,
+    "m4.rq.t2.contested": 5,
+    "rq_contested": 308
+  },
+  "indeterminate": {
+    "error": 5,
+    "unaccounted": 168424,
+    "undeclared_local": 32
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 38,
+  "wraps": 0,
+  "wrap_causes": {
+    "cond_imbalance": 2
+  },
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 101460781671,
+  "peak_rss_max": 475234304,
+  "peak_rss_sum": 3569479680,
+  "physical_friend_links": 1124
+}
