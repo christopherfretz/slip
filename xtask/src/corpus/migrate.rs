@@ -767,18 +767,12 @@ pub fn run_recorded(
             attempt_dirs.push(dir.clone());
             dir
         };
-        let trial_database = if attempt > 0 && matches!(opts.database, Database::Filtered(_)) {
-            let path = dir.join("compile_commands.json");
-            fs::copy(&database, &path)
-                .map_err(|error| format!("cannot copy database to {}: {error}", path.display()))?;
-            path
-        } else {
-            database.clone()
-        };
+        // The compilation database path forms part of the plan identity.
+        // Its first attempt directory stays live until settling is complete.
         execute_run(
             repo,
             target,
-            &trial_database,
+            &database,
             c,
             &layout,
             opts,

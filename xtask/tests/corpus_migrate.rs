@@ -3669,12 +3669,22 @@ fn wp421_corpus_rejudges_a_trial_before_selecting_its_image() {
     fields.push(("binding_changes".into(), Value::Array(vec![change])));
     write_json(&path, &report);
 
+    let (name, mut opts) = parse_args(&fixture_args(&fx, "1")).unwrap();
+    opts.database = migrate::Database::Filtered(fs::read(fx.layout.database()).unwrap());
     let mut out = Vec::new();
-    let _ = migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap();
+    migrate::run_recorded(&fx.repo, &name, &opts, &fx.env(), &migrate::Record::Curve, &mut out)
+        .unwrap();
     let transcript = String::from_utf8(out).unwrap();
     assert!(transcript.contains("verify-fed trial 1: 1 pin(s), 0 cured"), "{transcript}");
     let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
     assert_eq!(args.lines().filter(|line| line.starts_with("verify ")).count(), 2, "{args}");
+    let databases: Vec<_> = args
+        .lines()
+        .filter(|line| line.starts_with("migrate "))
+        .filter_map(|line| line.split_once(" --db ")?.1.split_whitespace().next())
+        .collect();
+    assert_eq!(databases.len(), 2, "{args}");
+    assert_eq!(databases[0], databases[1], "a filtered replan must preserve the plan ID");
     assert_eq!(
         fs::read_to_string(fx.stage.join("trial-pins")).unwrap(),
         format!("{mover}\t{observer}\t{finding}\t0\n")
