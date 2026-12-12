@@ -167,7 +167,7 @@ binding_proof!(wa2b_bound_qualifier_argument, "wa2b_bound_qualifier_argument", [
 binding_proof!(
     wa2b_bound_variable_template,
     "wa2b_bound_variable_template",
-    [Slots, Rows],
+    [Slots, Rows, Edges],
     Type,
     "X"
 );
