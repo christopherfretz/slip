@@ -6,6 +6,8 @@ allow-list and stays.
 Wrong edit: leaving `hidden` or `file_local` in `legacy::sys` (the wildcard binds
 them) or moving `keep`.
 WP-405: `static_assert(legacy::sys::fresh() == 5)` is written
-`acme::sys::v2::fresh()`: Kiln's projected path for the replaced root names the
-inline namespace the written name left out. Valid, but longer than written; a
-strategy question in `docs/wp/WP-405.md`.
+`acme::sys::v2::fresh()`. Slip proposes the written shape without the inline
+namespace first, but `acme::sys::v2` exists only in the projection, and Kiln's
+session does not say whether it is inline or what its parent is. So Slip
+writes Kiln's projected path. Shorter after the group 7 Kiln request: this flips
+to `acme::sys::fresh()`.

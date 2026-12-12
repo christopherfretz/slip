@@ -2795,13 +2795,17 @@ fn wp343_block_target(tag: &str, files: &[(&str, &str)], respelled: &str) -> Str
     patch
 }
 
-/// WP-405, a strategy question (`docs/wp/WP-405.md`): the use through a
-/// respelled block directive is written from the root. The projection reads
-/// the directive's written text, which from the moved holder no longer finds
-/// its nominee, so `stays_fs()` as written is not certified; the rooted path is.
-/// A projection that takes the directive's respelling would keep it as written.
+/// WP-405: the use through a respelled block directive is written from the
+/// root. The projection reads the directive's written text, which from the
+/// moved holder no longer finds its nominee, so `stays_fs()` as written is not
+/// certified; the rooted path is. Shorter after Kiln WP-5160: a projection that
+/// takes the directive's respelling keeps `stays_fs()` as written, and this
+/// expectation flips to it.
 fn wp343_use_through_the_directive_is_rooted(patch: &str) {
-    assert!(patch.contains("\n+  return ::legacy::sys::fs::stays_fs();\n"), "{patch}");
+    assert!(
+        patch.contains("\n+  return ::legacy::sys::fs::stays_fs();\n"),
+        "shorter after Kiln WP-5160 (`stays_fs()` kept):\n{patch}"
+    );
 }
 
 /// An unqualified target (`using namespace sys;`) in an out-of-line member of a

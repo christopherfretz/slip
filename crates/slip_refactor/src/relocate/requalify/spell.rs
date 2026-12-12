@@ -34,7 +34,7 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, RouteKind, WrittenRef, WrittenRefId};
 use slip_kiln::kiln::ast::{Ast, NsRef};
 use slip_kiln::kiln::requal::{
-    MemberDeclaratorForm, RequalSession, UnchangedDeclarator, respell_admissible,
+    MemberDeclaratorForm, RequalReason, RequalSession, UnchangedDeclarator, respell_admissible,
     respell_admissible_projected, respell_member_declarator_admissible,
     respell_member_declarator_in_place, respell_namespace_declarator_admissible,
     respell_out_of_line_in_place,
@@ -285,21 +285,22 @@ fn projected(
     {
         return Ok(Spelled::Keep);
     }
+    let elided = elided_target(ask, session, replaced);
     if replaced > 0
         && !global
         && rung != Rung::Rooted
-        && let Ok(path) = respell_admissible_projected(session, ask.anchor, replaced, false)
+        && let Ok(path) = written_shape(session, ask.anchor, replaced, false, elided)
         && !path.is_empty()
     {
         return Ok(Spelled::Replace(spelled(false, texts(ast, path), anchor, 1)));
     }
-    let rooted = respell_admissible_projected(session, ask.anchor, replaced, true);
+    let rooted = written_shape(session, ask.anchor, replaced, true, elided);
     let path = match rooted {
         Ok(path) => path,
         // An unqualified name Kiln refuses rooted (a type specifier would absorb
         // the `::`, say): the relative path inserted before it, when certified.
         Err(why) if replaced == 0 && !global && rung != Rung::Rooted => {
-            match respell_admissible_projected(session, ask.anchor, 0, false) {
+            match written_shape(session, ask.anchor, 0, false, elided) {
                 Ok(path) if !path.is_empty() => {
                     return Ok(Spelled::Replace(spelled(false, texts(ast, path), anchor, 1)));
                 }
@@ -310,6 +311,54 @@ fn projected(
     };
     let rung = if global && matches!(rung, Rung::Written | Rung::Reroot) { 1 } else { 3 };
     Ok(Spelled::Replace(spelled(true, texts(ast, path), anchor, rung)))
+}
+
+/// The written shape of a projected spelling (WP-405): the anchor's projected
+/// namespace with the inline namespaces it passes over unwritten left out, as
+/// the name was written, so the spelling does not pin an inline version. It is
+/// Slip's candidate and Kiln certifies it (`respell_admissible`); when Kiln
+/// refuses it, the projected path with its inline components.
+fn written_shape(
+    session: &RequalSession<'_, '_>,
+    anchor: WrittenRefId,
+    replaced: u8,
+    rooted: bool,
+    elided: Option<NsRef>,
+) -> Result<Vec<Symbol>, RequalReason> {
+    if let Some(target) = elided
+        && let Ok(path) = respell_admissible(session, anchor, replaced, target, rooted)
+    {
+        return Ok(path);
+    }
+    respell_admissible_projected(session, anchor, replaced, rooted)
+}
+
+/// The namespace of [`written_shape`]'s candidate: the anchor's projected
+/// namespace, when it is an inline namespace of the unit, without its inline
+/// namespaces up to the first one that is not. `None` when nothing is left
+/// out, when the written name spells the innermost inline namespace (its last
+/// qualifier names it), or when the projected namespace is one the projection
+/// creates (Kiln's session does not say which of those are inline).
+fn elided_target(ask: &Ask<'_>, session: &RequalSession<'_, '_>, replaced: u8) -> Option<NsRef> {
+    let ast = ask.unit.ast();
+    let NsRef::Real(owner) = session.projected_ref_owner(ask.anchor).ok()? else {
+        return None;
+    };
+    if !ast.is_inline_namespace(owner) {
+        return None;
+    }
+    if replaced > 0 {
+        let (components, _) = components(ast, ask.anchor).ok()?;
+        let last = ast.written_refs.get(components[components.len().checked_sub(2)?]);
+        if last.found.or(last.entity).is_some_and(|ns| ast.is_inline_namespace(ns)) {
+            return None;
+        }
+    }
+    let mut ns = owner;
+    while ast.decls.get(ns).kind() == DeclKind::Namespace && ast.is_inline_namespace(ns) {
+        ns = ast.decls.get(ns).ctx()?;
+    }
+    Some(NsRef::Real(ns))
 }
 
 /// The identifiers of a path Kiln returned.

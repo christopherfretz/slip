@@ -18103,10 +18103,11 @@ int main() { return legacy::g() + legacy::mover() - 1; }
 /// refusal pins every declaration on the routes read, `S`'s unit among them, and
 /// with `S` staying the call is kept.
 ///
-/// WP-405: Kiln's projected path names `v1`, so the direct spelling passes over
-/// nothing: the call is written `::legacy::v1::f(r, s)` (rung 3, certified) and
-/// the first round is accepted (main: `inline_view`, then `S` pinned and the call
-/// kept). Valid, longer than written: a strategy question in `docs/wp/WP-405.md`.
+/// WP-405: the direct spelling is Kiln's to certify in the plan's projection.
+/// Slip proposes it in the written shape, without the inline namespace (writing
+/// `v1` would pin the call to that inline version), and Kiln certifies
+/// `::legacy::f(r, s)` (rung 3): the first round is accepted (main:
+/// `inline_view`, then `S` pinned and the call kept).
 #[test]
 fn wp398_inline_view_pins_its_moving_bringer() {
     let h = "#pragma once
@@ -18125,7 +18126,7 @@ int g() { R r; S s; return f(r, s) + mover(); }
     assert!(run.accepted && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
     assert!(run.refusals.is_empty(), "{:?}", run.refusals);
     let text = engine_text(&done, "a.cpp");
-    assert!(text.contains("return ::legacy::v1::f(r, s) + mover();"), "{text}");
+    assert!(text.contains("return ::legacy::f(r, s) + mover();"), "{text}");
     assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
     let done = converge("wp398_inline_bringer_cured", &files, &obs, "stay legacy::S");
     let run = engine(&done);
