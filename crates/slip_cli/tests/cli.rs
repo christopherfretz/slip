@@ -310,7 +310,8 @@ fn s8_1_plan_output_store_and_dump() {
     assert_eq!(out.code(), Some(0), "{out:?}");
     let id = out.plan_id();
     assert!(Digest::from_hex(&id).is_some(), "{id}");
-    let mut expected = vec![format!("plan {id}"), "observers 3".to_owned()];
+    let mut expected =
+        vec![format!("plan {id}"), "observers 3".to_owned(), "closed_world false".to_owned()];
     expected.extend(excluded_lines([1, 0, 0, 0, 0, 0]));
     assert_eq!(out.lines(), expected);
 

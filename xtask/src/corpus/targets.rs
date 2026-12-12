@@ -684,16 +684,42 @@ pub fn filter_database(
             kept.push(span);
         }
     }
+    let missing = units.iter().filter(|u| !found.contains(*u)).cloned().collect();
+    Ok((join_entries(&kept), missing))
+}
+
+/// Select the database entries of a whole path slice, comparing the same
+/// real path as the plan's observer selection. Retain unknown entries so
+/// the plan can report exclusions and withhold the premise.
+pub fn filter_database_paths(db: &[u8], only: &[String]) -> Result<Vec<u8>, String> {
+    let mut kept = Vec::new();
+    for span in array_spans(db)? {
+        let entry = json::parse(span).map_err(|e| format!("compilation database: {e}"))?;
+        let path = entry.get("file").and_then(Value::as_str).and_then(|file| {
+            let dir = entry.get("directory").and_then(Value::as_str)?;
+            Some(Path::new(dir).join(file))
+        });
+        if path.is_none_or(|path| {
+            let path = fs::canonicalize(&path).unwrap_or(path);
+            let bytes = path.as_os_str().as_encoded_bytes();
+            only.iter().any(|p| p.is_empty() || bytes.windows(p.len()).any(|b| b == p.as_bytes()))
+        }) {
+            kept.push(span);
+        }
+    }
+    Ok(join_entries(&kept))
+}
+
+fn join_entries(entries: &[&[u8]]) -> Vec<u8> {
     let mut out = b"[\n".to_vec();
-    for (i, span) in kept.iter().enumerate() {
+    for (i, span) in entries.iter().enumerate() {
         if i > 0 {
             out.extend_from_slice(b",\n");
         }
         out.extend_from_slice(span);
     }
     out.extend_from_slice(b"\n]\n");
-    let missing = units.iter().filter(|u| !found.contains(*u)).cloned().collect();
-    Ok((out, missing))
+    out
 }
 
 /// The byte spans of the elements of the JSON array `text`, each trimmed.
@@ -988,6 +1014,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         readonly: paths(&t.readonly),
         rebuilt: paths(&t.rebuilt),
         only: t.only.clone(),
+        closed_world: t.corpus == "llvm",
         max_rounds: o.max_rounds.unwrap_or(t.max_rounds),
         jobs: o.jobs.or_else(|| t.jobs.and_then(|j| usize::try_from(j).ok())),
         slip: o.slip.clone(),
@@ -1102,6 +1129,7 @@ pub fn run(
                 ),
             ]),
         ));
+        opts.closed_world &= sel.missing.is_empty();
         opts.database = Database::Filtered(sel.database);
     }
     if let Some((base, dir)) = &scratch
@@ -1240,7 +1268,12 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     if matches!(point.get("plan_only"), Some(Value::Bool(true))) {
         put("plan_only", Some("true".to_owned()));
     }
-    fields.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")
+    let mut line = fields.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ");
+    if let Some(Value::Bool(closed)) = point.get("closed_world") {
+        line.push(' ');
+        line.push_str(&migrate::premise_text(*closed, point.get("selection")));
+    }
+    line
 }
 
 /// `moved %` (`movers_final / movers_round1`), when round 1 moved any.
@@ -1901,6 +1934,12 @@ mod tests {
         let targets = parse(text).unwrap();
         let sel =
             select(target(&targets, "t"), &model, &build, source_dir, src, db.as_bytes()).unwrap();
+        let selection = obj(selection_fields(target(&targets, "t"), sel.units.len()));
+        assert_eq!(
+            migrate::premise_text(true, Some(&selection)),
+            "closed_world=true except third-party/g.cc: excluded, w"
+        );
+        assert_eq!(migrate::premise_text(false, Some(&selection)), "closed_world=false");
         assert_eq!(sel.targets, ["Lib", "T1", "T2", "gtest"]);
         assert_eq!(
             sel.units.iter().map(String::as_str).collect::<Vec<_>>(),

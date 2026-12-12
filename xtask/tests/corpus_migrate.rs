@@ -369,6 +369,7 @@ impl MigrateFixture {
         let db_path =
             fs::canonicalize(layout.database()).unwrap().into_os_string().into_encoded_bytes();
         let plan = Plan {
+            closed_world: false,
             tool_slip: "0.0.0".to_owned(),
             tool_kiln: "1.4.0".to_owned(),
             configurations: vec![Configuration {
@@ -4471,6 +4472,46 @@ fn the_outcome_tier_needs_a_consistent_report() {
         parse_fixture_verdicts(&stale, &edited).unwrap().get("a"),
         Some(&VerifyVerdict::Rejected { cause: "stale".into() })
     );
+}
+
+/// A pattern-only outcome is disjoint from strict acceptance. Withholding
+/// the waiver leaves residue, and an inconsistent waiver proves nothing.
+#[test]
+fn wp420_pattern_outcome_needs_coverage_and_residue() {
+    let a = summary_unit("a");
+    let edited = [&a];
+    let mut report = verify_report(&["a"], 1, 1, "not_verified", false, vec![]);
+    *edit_field(&mut report, "closed_world_effective") = Value::Bool(true);
+    *edit_field(&mut report, "strict_patterns") = Value::Bool(false);
+    *edit_field(&mut report, "patterns") = object(&[(
+        "residue_observers",
+        Value::Array(vec![object(&[
+            ("observer", Value::Str("a".into())),
+            ("sites", Value::Int(1)),
+        ])]),
+    )]);
+    let unwaived = parse_fixture_verdicts(&report, &edited).unwrap();
+    assert_eq!(
+        unwaived.get("a"),
+        Some(&VerifyVerdict::Indeterminate { cause: "pattern_unwitnessed".into() })
+    );
+
+    *edit_field(edit_field(&mut report, "observers"), "verified_by_outcome") = Value::Int(1);
+    *edit_field(&mut report, "verified_by_outcome") = Value::Array(vec![object(&[
+        ("observer", Value::Str("a".into())),
+        ("keys", Value::Int(0)),
+        ("pattern_sites", Value::Int(1)),
+    ])]);
+    let waived = parse_fixture_verdicts(&report, &edited).unwrap();
+    assert_eq!(
+        waived.get("a"),
+        Some(&VerifyVerdict::AcceptedByOutcome { cause: "pattern_unwitnessed".into() })
+    );
+    for flag in ["closed_world_effective", "strict_patterns"] {
+        let mut invalid = report.clone();
+        *edit_field(&mut invalid, flag) = Value::Bool(flag == "strict_patterns");
+        assert!(parse_fixture_verdicts(&invalid, &edited).is_none(), "{flag}");
+    }
 }
 
 /// `spec/harness.md` §6.6 (WP-342): the classifier puts an outcome-tier

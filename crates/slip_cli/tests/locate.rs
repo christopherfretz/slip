@@ -87,7 +87,15 @@ impl Tree {
                 .unwrap();
         let declared = Declared::none();
         let declared_id = content_id(&declared.to_bytes()).unwrap();
-        let params = Params { pre: 0, declared, declared_id, image, limit: 64, locate: 16 };
+        let params = Params {
+            closed_world: false,
+            pre: 0,
+            declared,
+            declared_id,
+            image,
+            limit: 64,
+            locate: 16,
+        };
         let v = verify(&self.store, &self.job(&o, Phase::Verify, 1), &params).unwrap();
         v.validate().unwrap();
         // §7.2: every unit wanted had a trace.

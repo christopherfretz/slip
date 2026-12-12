@@ -218,7 +218,15 @@ impl Tree {
 
     fn params(&self, declared: Declared, form: &Form<'_>) -> Params {
         let declared_id = content_id(&declared.to_bytes()).unwrap();
-        Params { pre: 0, declared, declared_id, image: self.image(form), limit: 64, locate: 16 }
+        Params {
+            closed_world: false,
+            pre: 0,
+            declared,
+            declared_id,
+            image: self.image(form),
+            limit: 64,
+            locate: 16,
+        }
     }
 
     /// The verify task's shard of `observer`, round 1, validated.

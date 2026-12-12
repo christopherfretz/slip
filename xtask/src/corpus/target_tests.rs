@@ -929,6 +929,7 @@ pub fn run(
 
     // 3. The migration, beside the baseline's builds and runs.
     let mut mopts = targets::migrate_options(repo, t, o);
+    mopts.closed_world &= missing.is_empty();
     mopts.database = Database::Filtered(database);
     // The patch is read after a run that returns; a failed run's work
     // directory is kept only on request.

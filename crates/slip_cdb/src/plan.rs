@@ -168,6 +168,7 @@ pub fn build(
     excluded.sort_unstable_by_key(|x| (x.configuration, x.entry));
 
     let plan = Plan {
+        closed_world: false,
         tool_slip: tool.slip.clone(),
         tool_kiln: tool.kiln.clone(),
         configurations,

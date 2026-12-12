@@ -154,10 +154,16 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         Some(path) => harness_observers(&plan, path)?,
         None => commands::select_for_phase(&plan, &a.run, err),
     };
+    let closed_world = plan.closed_world
+        && selected.len() == plan.observers.len()
+        && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile);
     let tokens = commands::token_pool(a.run.jobs);
     let options = commands::pool_options(&a.run, tokens.jobs(), err);
     let mut worker = commands::worker_command(&a.run)?;
     worker.args.extend(worker_options(a.findings, a.locate));
+    if closed_world {
+        worker.args.push("--closed-world".into());
+    }
     let extra = JobExtra {
         transform: None,
         post: Some(Post { pre: 0, declared: declared_id, image: image.to_post() }),
@@ -199,6 +205,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         run: args::os_bytes(summary.run_path.as_os_str()).into_owned(),
     };
     let mut report = Report::new(header, &declared);
+    report.set_pattern_premise(plan.closed_world, closed_world, a.strict_patterns);
     if let Some((ov_id, ov)) = image.overlay_of() {
         report.overlay(ov_id, ov);
     }

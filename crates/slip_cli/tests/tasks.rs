@@ -108,6 +108,7 @@ impl Tree {
             MAINS.iter().enumerate().map(|(i, m)| observer_of(&subject, m, i as u64)).collect();
         observers.sort_by_key(|o| o.id);
         let plan = Plan {
+            closed_world: false,
             tool_slip: "s".into(),
             tool_kiln: "k".into(),
             configurations: vec![Configuration {
@@ -299,6 +300,7 @@ impl Tree {
             image = image.with_loading_limit(n);
         }
         let params = Params {
+            closed_world: false,
             pre: ROUND,
             declared: decl,
             declared_id: declared,
@@ -697,6 +699,7 @@ fn s5_3_o1_and_o2() {
         Declared::from_bytes(&tree.store.read_declared(&declared).unwrap().unwrap()).unwrap();
     let image = Image::from_post(&tree.store, &PostImage::Overlay(ovly)).unwrap();
     let params = |image: Image| Params {
+        closed_world: false,
         pre: ROUND,
         declared: decl.clone(),
         declared_id: declared,
@@ -885,6 +888,7 @@ fn s5_1_loading_an_overlay_file_by_identity() {
         Declared::from_bytes(&tree.store.read_declared(&declared).unwrap().unwrap()).unwrap();
     let image = Image::from_post(&tree.store, &PostImage::Overlay(ovly)).unwrap();
     let params = Params {
+        closed_world: false,
         pre: ROUND,
         declared: decl,
         declared_id: declared,

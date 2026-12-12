@@ -960,6 +960,7 @@ mod tests {
                 jobs: Vec::new(),
             },
             plan: Plan {
+                closed_world: false,
                 tool_slip: "0.0.0".into(),
                 tool_kiln: "1.3.0".into(),
                 configurations: Vec::new(),
