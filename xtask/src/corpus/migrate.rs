@@ -428,6 +428,7 @@ pub fn tally_outcomes(units: &[UnitResult]) -> Result<OutcomeTotals, String> {
 }
 
 /// Parses arguments after `corpus migrate`.
+#[allow(clippy::too_many_lines, reason = "parse each corpus migration option in one place")]
 pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let (corpus, rest) = match args {
         [c, rest @ ..] if !c.starts_with('-') => (c.clone(), rest),

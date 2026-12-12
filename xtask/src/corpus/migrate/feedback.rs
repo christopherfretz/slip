@@ -151,9 +151,9 @@ pub(super) fn pins(
         let observer = Digest::from_hex(observer)?;
         let finding = Digest::from_hex(get_str(change, "finding")?)?;
         let mut targets =
-            [mover(change, "before_unit", sides)?, mover(change, "after_unit", sides)?];
+            [mover(change, "before_unit", sides).ok()?, mover(change, "after_unit", sides).ok()?];
         if targets == [None, None] {
-            targets[0] = mover(change, "holder", sides)?;
+            targets[0] = mover(change, "holder", sides).ok()?;
         }
         for unit in targets.into_iter().flatten() {
             out.insert(VerifyFedPin { unit, observer, finding, attempt });
@@ -162,14 +162,14 @@ pub(super) fn pins(
     Some(out)
 }
 
-fn mover(change: &Value, field: &str, sides: &Sides) -> Option<Option<Digest>> {
-    match get_field(change, field)? {
-        Value::Null => Some(None),
-        Value::Str(id) => {
-            let key = Digest::from_hex(id)?;
-            Some(sides.movers.contains(id).then_some(key))
+fn mover(change: &Value, field: &str, sides: &Sides) -> Result<Option<Digest>, ()> {
+    match get_field(change, field) {
+        Some(Value::Null) => Ok(None),
+        Some(Value::Str(id)) => {
+            let key = Digest::from_hex(id).ok_or(())?;
+            Ok(sides.movers.contains(id).then_some(key))
         }
-        _ => None,
+        _ => Err(()),
     }
 }
 
