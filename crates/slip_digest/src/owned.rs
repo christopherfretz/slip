@@ -337,6 +337,15 @@ enum SiteChain {
 /// keyed by `(subject_path, line, column)` to `(occurrence_count, macro_names)`.
 type CmdlineSkippedMap = BTreeMap<(Vec<u8>, u64, u64), (u64, BTreeSet<String>)>;
 
+/// Accounting for configuration-sensitive skipped include groups (WP-431).
+#[derive(Default)]
+struct SkippedIncludeUse {
+    /// Determinate predefine-only groups.
+    predefine_only: u64,
+    /// A group consulted an unlogged skipped lookup.
+    unlogged_probe: bool,
+}
+
 /// The walk's ownership state: entities by ownership, and the keys of
 /// namespaces seen from a member of the other ownership (rule 2).
 #[derive(Default)]
@@ -367,11 +376,7 @@ pub(crate) struct OwnedState {
     /// definition or `-U` undefine, and which were not already refused by
     /// rule (2). Keyed by `(subject_path, line, column)` -> `(count, macros)`.
     cmdline_skipped_groups: CmdlineSkippedMap,
-    /// Determinate predefine-only skipped groups holding an inclusion
-    /// (WP-431, limit (iii)).
-    predefine_skipped_includes: u64,
-    /// A configuration-sensitive group consulted an unlogged skipped lookup.
-    pub(crate) has_skipped_include_probe: bool,
+    skipped_include_use: SkippedIncludeUse,
     /// WP-247 fix round 1 (limit (iii)): guard and once skips of read-only
     /// files whose Kiln provenance has `CMDLINE`, not the rule (2) opener:
     /// counted, not refused.
@@ -1674,12 +1679,12 @@ impl Walk<'_> {
             let provenance = inc.skipped_include_provenance(cond, read_cmdline);
             if !provenance.is_empty() {
                 let check = skipped_includes.get(cond as usize).copied().flatten();
-                self.owned_state.has_skipped_include_probe |=
+                self.owned_state.skipped_include_use.unlogged_probe |=
                     check.is_some_and(|check| check.unlogged_probe);
                 if check.is_none_or(|check| check.unsafe_target) {
                     first.configuration.get_or_insert(hash);
                 } else if !provenance.contains(Provenance::CMDLINE) {
-                    self.owned_state.predefine_skipped_includes += 1;
+                    self.owned_state.skipped_include_use.predefine_only += 1;
                 }
             }
         }
@@ -2070,7 +2075,12 @@ impl Walk<'_> {
     /// Determinate predefine-only skipped groups holding an inclusion
     /// (`spec/verify.md` §2.1 limit (iii); WP-431).
     pub(crate) fn predefine_skipped_includes(&self) -> u64 {
-        self.owned_state.predefine_skipped_includes
+        self.owned_state.skipped_include_use.predefine_only
+    }
+
+    /// Whether the ownership verdict consulted a skipped include search.
+    pub(crate) fn has_skipped_include_probe(&self) -> bool {
+        self.owned_state.skipped_include_use.unlogged_probe
     }
 
     /// Guard and once skips of read-only files that a command-line macro or

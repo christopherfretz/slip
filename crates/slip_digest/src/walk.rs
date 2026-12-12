@@ -2189,7 +2189,7 @@ fn run_decided<R>(
         ownership_pending,
         cmdline_skipped_groups,
         predefine_skipped_includes,
-        has_skipped_include_probe: w.rule_matched.get() && w.owned_state.has_skipped_include_probe,
+        has_skipped_include_probe: w.rule_matched.get() && w.has_skipped_include_probe(),
         cmdline_once_guard_skips,
     };
     // Structural inertness: `output` is already built before forming the owned
