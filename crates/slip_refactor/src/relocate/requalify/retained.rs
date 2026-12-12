@@ -197,7 +197,7 @@ pub(super) fn session_kind(
     proof: &Proof<'_>,
 ) -> Option<&'static str> {
     let identity =
-        world.retained_openings().is_some_and(|o| o.is_empty()) && after_image.is_empty();
+        world.retained_openings().is_some_and(|o| o.is_empty()) && !adds_directives(after_image);
     let ctor = if identity {
         "new"
     } else if world.has_wrapped_openings() {
@@ -215,9 +215,17 @@ pub(super) fn session_kind(
     }
 }
 
+/// Whether the after-image adds a directive (a pair), the projection's only
+/// directive input. A retargeted directive is read as written: Kiln's split
+/// reads a written directive whose nominee it renames as nominating the
+/// renamed namespace. A directive refused for its visibility is not edited.
+fn adds_directives(after_image: &AfterImage) -> bool {
+    after_image.values().any(|applied| matches!(applied.edit, UdirEdit::Pair { .. }))
+}
+
 /// Sets up the plan's exact projection (design 195-K §2.5; WP-405): Kiln
-/// answers every spelling question of the walk in it. Directive or alias
-/// replacements are outside the added-directive API. An incomplete payload is a
+/// answers every spelling question of the walk in it. Alias replacements are
+/// outside the projection's input. An incomplete payload is a
 /// map error; a projection Kiln refuses, or one the plan's edits are outside
 /// of, is `Err` in the proof, the refusal of every spelling asked in it.
 pub(super) fn session<'u>(
@@ -246,9 +254,13 @@ pub(super) fn session<'u>(
     }) {
         return no(SpellRejected::ProjectionAliasEdit);
     }
-    if openings.is_empty() && after_image.is_empty() {
+    if openings.is_empty() && !adds_directives(after_image) {
         // No opening is renamed this round (every one stays, or its block is
-        // refused) and no directive is added: the projection is the unit.
+        // refused) and no directive is added: the projection is the unit, which
+        // reads a retargeted directive as written.
+        if after_image.values().any(|applied| matches!(applied.edit, UdirEdit::Retarget { .. })) {
+            return no(SpellRejected::ProjectionDirectiveEdit);
+        }
         return Ok(Ok(RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)));
     }
     let new_root = ast.symbols().intern(new_root);
@@ -267,7 +279,8 @@ pub(super) fn session<'u>(
     let mut additions = Vec::new();
     for (&decl, applied) in after_image {
         let UdirEdit::Pair { file, at, path, .. } = &applied.edit else {
-            return no(SpellRejected::ProjectionDirectiveEdit);
+            // Retarget or RefuseVisibility: the directive as written (above).
+            continue;
         };
         let directive = match added_directive(unit, decl, *file, *at, path, boundaries) {
             Ok(directive) => directive,

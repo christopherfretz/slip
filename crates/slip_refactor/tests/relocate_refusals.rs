@@ -775,7 +775,11 @@ fn wp394_known_fail_closed_shapes_alias_to_moved_and_directive_beside_destinatio
             let image = lp.last.as_ref().unwrap().actual_post.clone();
             let text = post(&lp, main);
             // WP-405: Kiln certifies the relative form (main wrote it rooted).
-            assert!(text.contains(&kept) && text.contains("acme::"), "{name}: {text}");
+            // The directive is not retargeted beside the destination, and Kiln's
+            // split reads it as nominating the renamed namespace, so `g()` is a
+            // certified keep (main wrote `::acme::g()`); clang still rejects.
+            let spelled = if tag == "directive" { "return g();" } else { "acme::" };
+            assert!(text.contains(&kept) && text.contains(spelled), "{name}: {text}");
             let (_scratch, _tree, compiled) = compile(&name, &image, None);
             let err = compiled.unwrap_err();
             assert!(err.contains("expected namespace name"), "{name}: {err}");

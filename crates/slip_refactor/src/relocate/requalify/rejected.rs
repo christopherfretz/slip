@@ -129,7 +129,8 @@ codes! {
     ProjectionNoPpRecord = "projection_no_pp_record",
     /// The plan respells a namespace alias's target, outside Kiln's projection.
     ProjectionAliasEdit = "projection_alias_edit",
-    /// The plan rewrites a using-directive other than by an added pair.
+    /// The plan retargets a using-directive in a unit whose projection renames
+    /// no opening, so the projection does not read the retarget.
     ProjectionDirectiveEdit = "projection_directive_edit",
 }
 

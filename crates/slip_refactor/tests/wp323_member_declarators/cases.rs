@@ -271,11 +271,24 @@ int main() {{ return vfs::f().v - 7 + z() + stays() + witness(); }}
         &one("m.cpp"),
         "stay legacy::stays\nstay legacy::vfs::f",
     );
-    // WP-405: the plan retargets `using namespace legacy::only;`, a directive
-    // edit Kiln's projection does not model, so the names it reaches refuse
-    // (`projection_directive_edit`; main accepted the image and verify
-    // reported the unpaired directive); a Kiln request.
-    assert_kiln_refused("wp329_retarget_outside_projection", &done, "projection_directive_edit");
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok && e.refusals.is_empty(), "{}", done.summary());
+    assert!(done.dispositions("m.cpp").contains(&BlockDisposition::Mixed), "{}", done.summary());
+    let image = engine_text(&done, "m.cpp");
+    assert!(image.contains("using namespace acme::only;\n"), "{image}");
+    // WP-405 (fix round): the retarget is Kiln's input as written, so the unit
+    // is answered: `using namespace legacy;` is paired and the out-of-line
+    // definition is written `legacy::vfs::f` (main: unpaired, `vfs::f`, and
+    // verify reported the directive's dropped nomination). Verify accepts.
+    assert!(
+        image.contains("\nusing namespace legacy; using namespace ::acme;\nint z()"),
+        "{image}"
+    );
+    assert!(image.contains("\nBox<int> legacy::vfs::f() {"), "{image}");
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", done.summary());
+    }
 }
 
 /// The declarator is certified without a paired route. Verify still rejects

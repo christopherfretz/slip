@@ -176,9 +176,17 @@ fn wp378_instantiation_in_a_macro_pins_units_and_the_run_completes() {
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     let pins = &pins[0];
+    // WP-405: a second pin, for `GR`'s site in the macro argument, which
+    // Kiln's projection refuses (`QualifierGlues`).
     let pin_lines = pins.lines().filter(|l| l.starts_with("pin\t")).count();
-    assert_eq!(pin_lines, 1, "{pins}");
+    assert_eq!(pin_lines, 2, "{pins}");
     assert!(pins.contains("\tlegacy::R\tpins=1\t"), "{pins}");
+    assert!(
+        pins.contains(
+            "\tlegacy::GR\tpins=2\tobs=1\tmacro=true\tnone=\tspell=kiln_qualifier_glues@with_retained_openings"
+        ),
+        "{pins}"
+    );
 }
 
 /// The `site` lines of round `n`'s pin explanation that name `unit`, in `file`
@@ -232,6 +240,9 @@ fn wp389_completes(summary: &Value) {
 ///
 /// `GRT` is a read-only header's macro, so its body name is class X (an owned
 /// macro's body is tier-2 text since WP-373, written rooted).
+///
+/// WP-405: held by Kiln WP-5162 (group 3): `with_split_segments` refuses the
+/// unit whole (`NoEvidence`), so every spelling in it refuses.
 #[test]
 fn wp389_directive_holder_pins_its_unit_then_round_2_maps() {
     let own = "#pragma once\nnamespace legacy {\ntemplate<class T> struct R { static int h; };\n\
@@ -241,6 +252,9 @@ fn wp389_directive_holder_pins_its_unit_then_round_2_maps() {
         int user() { return legacy::R<legacy::G>::h; }\n";
     let tag = "wp378-holder";
     let (root, summary, pins) = wp378_run_in(tag, own, a, Some(WP378_GRT), "stay legacy::GR\n");
+    if held_by_kiln(tag, &summary, WP5162) {
+        return;
+    }
     assert_eq!(wp378_none_causes(&summary, 1), (None, None), "{summary:?}");
     let site = wp378_site(&pins, 1, "legacy::R");
     assert!(site.starts_with("site\tsite_refused\tmacro_body\t"), "{site}");
@@ -279,7 +293,13 @@ pub(super) const WP378_REGISTRY_USER: &str = "#include \"own.h\"\nusing namespac
 /// The run completes refusal-free with no `pin none` in any round, and round
 /// 1's refused site at the invocation is a `macro_body` site, with `site` its
 /// pin explanation line's tail; the macro's body adds its two tier-2 sites.
-fn wp378_registry_completes(summary: &Value, pins: &[String], unit: &str, site: &str) {
+/// WP-405: and one body site `spell_rejected` with the code `spell`.
+fn wp378_registry_completes(
+    summary: &Value,
+    pins: &[String],
+    (unit, site): (&str, &str),
+    spell: &str,
+) {
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     assert_eq!(get_str(summary, "plan_state"), Some("complete"), "{summary:?}");
     let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { panic!() };
@@ -296,8 +316,16 @@ fn wp378_registry_completes(summary: &Value, pins: &[String], unit: &str, site: 
     // `pin none`. Since WP-387 (H1 (a)) so are the two `Registry<RC::type>`
     // of the explicit instantiations: their template argument from `RC` no
     // longer makes them class X.
+    // WP-405: a fifth body site, the first `Registry` of `add_node`'s
+    // definition, is refused `spell_rejected` by the projection (`spell`) and
+    // pinned by `legacy::Registry` alone.
     let body = wp378_sites_in(pins, 1, "legacy::Registry", "own.h");
-    assert_eq!(body.len(), 4, "{}", pins[0]);
+    assert_eq!(body.len(), 5, "{}", pins[0]);
+    let (spelled, body): (Vec<&str>, Vec<&str>) =
+        body.into_iter().partition(|l| l.starts_with("site\tsite_refused\tspell_rejected\t"));
+    assert_eq!(spelled.len(), 1, "{}", pins[0]);
+    let tail = format!("\tpins=1\tobs=1\tmacro=true\tnone=\tspell={spell}");
+    assert!(spelled[0].ends_with(&tail), "{}", spelled[0]);
     for l in body {
         assert!(l.starts_with("site\tsite_refused\tmacro_body\t"), "{l}");
         assert!(l.ends_with("\tpins=1\tobs=1\tmacro=true\tnone=\tspell="), "{l}");
@@ -309,6 +337,9 @@ fn wp378_registry_completes(summary: &Value, pins: &[String], unit: &str, site: 
 /// instantiation of `add_node` writes `RC::node` in a parameter Kiln now
 /// adopts onto the directive's written declaration, whose unit is
 /// `legacy::Registry`: the site pins it, and the next round completes.
+///
+/// WP-405: the body site's landing is earlier in the expansion, which Kiln's
+/// projection refuses (`LandingEarlierInExpansion`, not yet a request).
 #[test]
 fn wp378_registry_instantiation_parameter_pins_the_directive_unit() {
     let (summary, pins) = wp378_run(
@@ -320,8 +351,8 @@ fn wp378_registry_instantiation_parameter_pins_the_directive_unit() {
     wp378_registry_completes(
         &summary,
         &pins,
-        "legacy::Registry",
-        "\tpins=1\tobs=1\tmacro=true\tnone=\tspell=",
+        ("legacy::Registry", "\tpins=1\tobs=1\tmacro=true\tnone=\tspell="),
+        "kiln_landing_earlier_in_expansion@with_split_segments",
     );
 }
 
@@ -332,14 +363,17 @@ fn wp378_registry_instantiation_parameter_pins_the_directive_unit() {
 /// WP-387 `RC::node` was class X and also pinned `legacy::GCRegistry`; its
 /// anchor is now the argument at tier 1 (H1 (a)), and the image verifies
 /// (`wp387_h1a_registry_lands_verified`).
+///
+/// WP-405: the body site's landing is earlier in the expansion, which Kiln's
+/// projection refuses (`LandingEarlierInExpansion`, not yet a request).
 #[test]
 fn wp378_registry_pins_both_units_and_completes() {
     let (summary, pins) = wp378_run("wp378-registry", WP378_REGISTRY, WP378_REGISTRY_USER, "");
     wp378_registry_completes(
         &summary,
         &pins,
-        "legacy::Registry",
-        "\tpins=1\tobs=1\tmacro=true\tnone=\tspell=",
+        ("legacy::Registry", "\tpins=1\tobs=1\tmacro=true\tnone=\tspell="),
+        "kiln_landing_earlier_in_expansion@with_retained_openings",
     );
 }
 
@@ -352,6 +386,9 @@ fn wp378_registry_pins_both_units_and_completes() {
 ///
 /// `GRT` is a read-only header's macro, so its body name is class X (an owned
 /// macro's body is tier-2 text since WP-373, written rooted).
+///
+/// WP-405: held by Kiln WP-5162 (group 3): `with_split_segments` refuses the
+/// unit whole (`NoEvidence`), so every spelling in it refuses.
 #[test]
 fn wp389_nested_directive_holder_pins_its_unit_not_by_name() {
     let own = "#pragma once\nnamespace legacy { using GR = long; namespace in {\n\
@@ -362,6 +399,9 @@ fn wp389_nested_directive_holder_pins_its_unit_not_by_name() {
         int user() { return legacy::in::R<legacy::in::G>::h + legacy::GR(0); }\n";
     let tag = "wp378-byname";
     let (root, summary, pins) = wp378_run_in(tag, own, a, Some(WP378_GRT), "stay legacy::in::GR\n");
+    if held_by_kiln(tag, &summary, WP5162) {
+        return;
+    }
     assert_eq!(wp378_none_causes(&summary, 1), (None, None), "{summary:?}");
     let site = wp378_site(&pins, 1, "legacy::in::R");
     assert!(site.starts_with("site\tsite_refused\tmacro_body\t"), "{site}");
@@ -387,6 +427,9 @@ fn wp389_nested_directive_holder_pins_its_unit_not_by_name() {
 /// `wp389_every_textless_instance_takes_its_patterns_side`). Neither has a
 /// site: the run completes in one round, the apply leaves both calls as
 /// written, and Clang and `slip verify` accept the image.
+///
+/// WP-405: held by Kiln WP-5162 (group 3): `with_split_segments` refuses the
+/// unit whole (`NoEvidence`), so every spelling in it refuses.
 #[test]
 fn wp389_every_textless_instance_maps_and_verifies() {
     let a = "namespace legacy {\n\
@@ -401,6 +444,9 @@ fn wp389_every_textless_instance_maps_and_verifies() {
         int u() { return legacy::R<long>::h + legacy::m(); }\n";
     let tag = "wp389-reach";
     let (root, summary, _) = wp378_run_in(tag, "#pragma once\n", a, None, "stay legacy::R\n");
+    if held_by_kiln(tag, &summary, WP5162) {
+        return;
+    }
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else { panic!() };

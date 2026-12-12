@@ -483,12 +483,14 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     )
     .unwrap();
 
-    // 6. `verify_rejected`: the two-view ADL arrival (design 227r §0.4 P4, pending
-    //    WP-196; `relocate_render`'s `adl_hold_rv_p6`): a dependency's `acme` has a
-    //    using-declaration of `ext::ops::operator|`, so once `S` moves into `acme`
-    //    its member initializer's `ext::ex | ext::ey` finds that operator by ADL
-    //    instead of the built-in one. Clang accepts (exit 0), verify catches
-    //    `mismatch`.
+    // 6. Was `verify_rejected`: the two-view ADL arrival (design 227r §0.4 P4,
+    //    pending WP-196; `relocate_render`'s `adl_hold_rv_p6`): a dependency's
+    //    `acme` has a using-declaration of `ext::ops::operator|`, so once `S`
+    //    moves into `acme` its member initializer's `ext::ex | ext::ey` finds that
+    //    operator by ADL instead of the built-in one. Clang accepts (exit 0), and
+    //    verify caught `mismatch`. WP-405: Kiln's projection refuses the unit
+    //    whole (`QualifierUnstable`), so round 1 pins `S`, which stays, and the
+    //    unit is not edited: refused before verify, never wrong.
     fs::write(
         dep.join("acme.h"),
         "#pragma once\nnamespace ext { enum E : unsigned { ex = 1, ey = 2 }; \
@@ -594,9 +596,15 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     // unemitted and round 2 is refusal-free (it was `rq_unemitted` before it).
     assert_eq!(get_str(&r2, "stop_reason"), Some("refusal_free"));
     assert_eq!(get_u64(&r2, "stay_not_honoured"), Some(0));
-    // WP-295 (conv-plan-2 §2): round 1's H-F root is its one refused site, and the
-    // pin it offers is H-F's alone; round 2 refuses nothing.
-    assert_eq!(site_fields(&r1), site_fields_of(&[("stay_not_honoured", 1)], &[], 0, [0, 1, 1]));
+    // WP-295 (conv-plan-2 §2): round 1's H-F root is a refused site, and the pin
+    // it offers is H-F's alone; round 2 refuses nothing. WP-405: round 1 also
+    // refuses `legacy::S` (outcome 6, one per-use pin).
+    let r1_sites = [
+        ("spell_rejected", 1),
+        ("spell_rejected:kiln_qualifier_unstable", 1),
+        ("stay_not_honoured", 1),
+    ];
+    assert_eq!(site_fields(&r1), site_fields_of(&r1_sites, &[], 0, [1, 1, 1]));
     assert_eq!(site_fields(&r2), site_fields_of(&[], &[], 0, [0, 0, 0]));
 
     // Patch and VFS overlay were written in exact expected formats.
@@ -634,7 +642,9 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert_eq!(get_field(find_unit("refused_tu.cpp"), "edited"), Some(&Value::Bool(false)));
     assert_eq!(get_field(find_unit("clang_rejected_tu.cpp"), "edited"), Some(&Value::Bool(true)));
     assert_eq!(get_field(find_unit("certified_tu.cpp"), "edited"), Some(&Value::Bool(true)));
-    assert_eq!(get_field(find_unit("verify_rejected_tu.cpp"), "edited"), Some(&Value::Bool(true)));
+    assert_eq!(get_field(find_unit("verify_rejected_tu.cpp"), "edited"), Some(&Value::Bool(false)));
+    let vr_reasons = strs(find_unit("verify_rejected_tu.cpp"), "refusal_reasons");
+    assert!(vr_reasons.iter().any(|r| r == "spell_rejected"), "{vr_reasons:?}");
     assert!(
         !strs(find_unit("certified_tu.cpp"), "final_refusal_reasons")
             .iter()
@@ -695,7 +705,8 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert_eq!(status, Some(1), "{diagnostic}");
     assert!(diagnostic.contains("error: expected namespace name"), "{diagnostic}");
 
-    // Parse and verify the four edited observers. The migration survey already
+    // Parse and verify the three edited observers (WP-405: `verify_rejected_tu.cpp`
+    // is parsed too, though not edited). The migration survey already
     // checked the two unedited pre-images.
     let (p_code, p_out, p_err) = run_slip_env(
         &[
@@ -789,7 +800,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         strs(&rep, "accepting_observers"),
         [get_str(find_unit("ok_tu.cpp"), "observer").unwrap()]
     );
-    assert_eq!(get_u64(get_field(&rep, "observers").unwrap(), "selected"), Some(4));
+    assert_eq!(get_u64(get_field(&rep, "observers").unwrap(), "selected"), Some(3));
     let Value::Array(not_ver) = get_field(&rep, "not_verified").unwrap() else {
         panic!("missing not_verified in verify report");
     };
@@ -811,11 +822,8 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
             && get_u64(finding, "observers") == Some(1)
             && get_str(finding, "first").is_some_and(|file| file.ends_with("/certified_tu.cpp"))
     }));
-    assert_eq!(
-        not_ver_state("verify_rejected_tu.cpp").as_deref(),
-        Some("mismatch"),
-        "verify_rejected_tu must be caught as mismatch by slip verify"
-    );
+    // WP-405: unedited, so not selected (main: `mismatch`).
+    assert_eq!(not_ver_state("verify_rejected_tu.cpp"), None);
     assert_eq!(
         not_ver_state("clang_rejected_tu.cpp").as_deref(),
         Some("not_parsed"),
@@ -1761,7 +1769,7 @@ fn run_r_loop(
 ) -> (Value, PathBuf) {
     let (source_flag, source) = source;
     let policy = root.join("policy.txt");
-    fs::write(&policy, format!("stay legacy::s()\n{extra_policy}")).unwrap();
+    fs::write(&policy, format!("stay legacy::s()\nstay legacy::sys::k()\n{extra_policy}")).unwrap();
     let summary = root.join(format!("{name}.json"));
     let patch = root.join(format!("{name}.patch"));
     let mut args = os(&["migrate", "run", source_flag]);
@@ -1801,6 +1809,14 @@ struct RLoop {
 /// The three R-loop controls read the same sources and round-zero survey.
 /// Run them once in order, keeping each summary and the continued run's pin
 /// explanations before another command writes to the shared store.
+///
+/// WP-405: the refusal is a named Kiln limit (WP-5160). `legacy` and
+/// `legacy::sys` each keep a part (`s`, `k`) and lose a part (`m`, `j`), so
+/// `using namespace sys;` (found through `using namespace legacy;`) is a
+/// directive whose nominee is split, and Kiln's projection refuses the use of
+/// `j()` through it `kiln_qualifier_unstable`. Pinning `j` does not cure it.
+/// (Before WP-405 the refusals were `inline_view`, a branch WP-405 deleted.)
+/// When WP-5160 lands, this fixture needs another refusal Kiln keeps.
 fn r_loop_shared() -> &'static RLoop {
     static RUNS: std::sync::OnceLock<RLoop> = std::sync::OnceLock::new();
     RUNS.get_or_init(|| {
@@ -1809,13 +1825,16 @@ fn r_loop_shared() -> &'static RLoop {
         fs::create_dir_all(&src).unwrap();
         fs::write(
             src.join("h.h"),
-            "#pragma once\ninline namespace legacy {\ninline int s() { return 0; }\n}\n",
+            "#pragma once\nnamespace legacy {\ninline int s() { return 0; }\n\
+             namespace sys { inline int k() { return 2; } }\n}\n",
         )
         .unwrap();
         fs::write(
             src.join("a.cpp"),
-            "#include \"h.h\"\nnamespace legacy {\ninline int m() { return 1; }\n}\n\
-             inline int u() { return m() + s(); }\n",
+            "#include \"h.h\"\nnamespace legacy {\ninline int m() { return 1; }\n\
+             namespace sys { inline int j() { return 3; } }\n}\n\
+             using namespace legacy;\nusing namespace sys;\n\
+             inline int u() { return m() + s() + k() + j(); }\n",
         )
         .unwrap();
         let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
@@ -1828,7 +1847,7 @@ fn r_loop_shared() -> &'static RLoop {
         let continue_pin_explanations = [1, 2].map(|round| {
             fs::read_to_string(root.join(format!("store/pins-explain.{round}"))).unwrap()
         });
-        let stopping = run_r_loop(&root, ("--plan", plan), "stop", "stay legacy::m()\n", None);
+        let stopping = run_r_loop(&root, ("--plan", plan), "stop", "stay legacy::sys::j()\n", None);
         let (capped, _) = run_r_loop(&root, ("--plan", plan), "cap", "", Some(0));
         RLoop { _root: root, tree, continuing, stopping, capped, continue_pin_explanations }
     })
@@ -1863,6 +1882,131 @@ fn rounds_of(summary: &Value) -> &[Value] {
     rounds
 }
 
+/// A Kiln request that a test's shape waits on (WP-405): the request and the
+/// Kiln codes of its `spell_rejected` refusals.
+#[derive(Clone, Copy)]
+struct Held {
+    request: &'static str,
+    codes: &'static [&'static str],
+}
+
+/// Group 1: a directive whose nominee keeps a part on each side.
+const WP5160: Held = Held { request: "Kiln WP-5160", codes: &["kiln_qualifier_unstable"] };
+/// Group 1 in a header whose includers see different images of the nominee:
+/// one unit refuses `QualifierUnstable`, another `UnsupportedForm`.
+const WP5160_MIXED: Held =
+    Held { request: "Kiln WP-5160", codes: &["kiln_qualifier_unstable", "kiln_unsupported_form"] };
+/// Group 3: the split-segments session refused whole.
+const WP5162: Held = Held { request: "Kiln WP-5162", codes: &["kiln_no_evidence"] };
+/// Group 4: a landing inside a stringizing argument.
+const WP5161: Held = Held { request: "Kiln WP-5161", codes: &["kiln_landing_stringized"] };
+/// `NoEvidence` for one spelling in a session Kiln builds: not yet a request.
+const NO_EVIDENCE: Held = Held { request: "Kiln, unfiled", codes: &["kiln_no_evidence"] };
+/// Group 4: a relative head next to a pasted terminal.
+const WP5163: Held = Held { request: "Kiln WP-5163", codes: &["kiln_landing_pasted"] };
+/// Group 6: the out-of-line definition of a mover in a split namespace.
+const WP5168: Held = Held { request: "Kiln WP-5168", codes: &["kiln_qualifier_unstable"] };
+/// A name in a moving template's signature expression (`DependentName`): not
+/// yet a request (Kiln to say whether it is its answer or a gap).
+const SIGNATURE: Held = Held { request: "Kiln, unfiled", codes: &["kiln_dependent_name"] };
+/// Group 1, an added (WP-351) directive: Kiln cannot nominate its projected
+/// namespace (`DirectiveNomination`).
+const WP5160_ADDED: Held = Held { request: "Kiln WP-5160", codes: &["kiln_directive_nomination"] };
+/// A qualifier written in a replacement list whose anchor is an argument
+/// (`InsideMacroInvocation`): not yet a request.
+const INSIDE_MACRO: Held =
+    Held { request: "Kiln, unfiled", codes: &["kiln_inside_macro_invocation"] };
+/// Group 2: a nested rule has no projection input.
+const WP5164: Held = Held { request: "Kiln WP-5164", codes: &["projection_rule_not_simple"] };
+
+/// The Kiln codes of every round's `spell_rejected` sub-reasons
+/// (`spell_rejected:<code>[,<code>]`), sorted and deduplicated.
+fn spell_codes(summary: &Value) -> Vec<String> {
+    let mut codes: Vec<String> = rounds_of(summary)
+        .iter()
+        .filter_map(|r| match get_field(r, "sites_by_reason") {
+            Some(Value::Object(sites)) => Some(sites),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|(key, _)| key.strip_prefix("spell_rejected:"))
+        .flat_map(|codes| codes.split(','))
+        .map(str::to_owned)
+        .collect();
+    codes.sort();
+    codes.dedup();
+    codes
+}
+
+/// WP-405: the run is refused, writes nothing, and its `spell_rejected`
+/// refusals carry exactly `held`'s codes: a shape Kiln does not answer yet.
+/// Returns true, so a held test returns before its expectation, which is
+/// main's and applies again when the request lands. Its refusal is then gone,
+/// this panics naming the request, and the hold is removed.
+fn held_by_kiln(tag: &str, summary: &Value, held: Held) -> bool {
+    let shown = format!("{tag}: held by {} ({:?}): {summary:?}", held.request, held.codes);
+    assert_eq!(get_str(summary, "plan_state"), Some("refused"), "{shown}");
+    assert_eq!(get_field(summary, "overlay"), Some(&Value::Null), "{shown}");
+    assert_eq!(spell_codes(summary), held.codes, "{shown}");
+    true
+}
+
+/// WP-405: `slip migrate run` (`legacy` to `acme`) over `files` with `policy`,
+/// the first file the one unit, as the end-to-end helpers run it before they
+/// verify; returns the summary, for a held test's [`held_by_kiln`].
+fn migrate_summary(tag: &str, files: &[(&str, &str)], policy: &str) -> Value {
+    migrate_patch(tag, files, policy).0
+}
+
+/// As [`migrate_summary`], with the run's patch.
+fn migrate_patch(tag: &str, files: &[(&str, &str)], policy: &str) -> (Value, String) {
+    let root = test_root(tag);
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    for (rel, text) in files {
+        fs::write(src.join(rel), text).unwrap();
+    }
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &[files[0].0]);
+    let policy_path = root.join("policy");
+    fs::write(&policy_path, policy).unwrap();
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    for (flag, path) in [
+        ("--policy", &policy_path),
+        ("--db", &cdb),
+        ("--owned", &src),
+        ("--store", &root.join("store")),
+        ("--declared", &root.join("declared.decl")),
+        ("--vfs", &root.join("vfs.json")),
+        ("--summary", &root.join("summary.json")),
+        ("--patch", &root.join("final.patch")),
+    ] {
+        args.extend([OsString::from(flag), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{tag}: {out}\n{err}");
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    (summary, fs::read_to_string(root.join("final.patch")).unwrap_or_default())
+}
+
+/// WP-405: as [`held_by_kiln`] for a run that completes because the refused
+/// sites' units are pinned: the pins' `spell_rejected` classes carry exactly
+/// `held`'s codes.
+fn pinned_by_kiln(tag: &str, summary: &Value, held: Held) -> bool {
+    let shown = format!("{tag}: pinned by {} ({:?}): {summary:?}", held.request, held.codes);
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{shown}");
+    assert_eq!(spell_codes(summary), held.codes, "{shown}");
+    let census = get_field(summary, "stayer_census").unwrap();
+    let Some(Value::Object(classes)) = get_field(census, "pinned_by_class") else { panic!() };
+    let classes: Vec<&str> = classes
+        .iter()
+        .map(|(class, _)| class.as_str())
+        .filter(|class| class.starts_with("spell_rejected"))
+        .collect();
+    let want: Vec<String> = held.codes.iter().map(|c| format!("spell_rejected:{c}")).collect();
+    assert_eq!(classes, want, "{shown}");
+    true
+}
+
 /// R-loop (WP-295): a round whose refusals include a `pin none` site and that
 /// still offers a new pin joins it and plans again (the loop stopped at round 1
 /// before). Round 2 offers nothing new and stops `pin_none`.
@@ -1878,35 +2022,20 @@ fn loop_pin_none_with_new_pins_continues() {
     assert_eq!(get_u64(&rounds[1], "pins_total"), Some(1));
     assert_eq!(get_str(summary, "stop_reason"), Some("pin_none"));
     assert_eq!(get_u64(summary, "pins_added"), Some(1));
-    // WP-295 (conv-plan-2 §2): round 1 refuses `m()` (one per-use pin) and `s()`
-    // (`pin none`); round 2, with `m` pinned, keeps both sites as its floor. The plain
-    // reopening refuses `inline_mismatch` (`inline_unknown` before WP-298).
-    assert_eq!(
-        site_fields(&rounds[0]),
-        site_fields_of(
-            &[("inline_mismatch", 1), ("inline_view", 2)],
-            &[("inline_view", 1)],
-            1,
-            [1, 0, 0]
-        ),
-        "{summary:?}"
-    );
+    // WP-295 (conv-plan-2 §2), WP-405: round 1 refuses `j()` (Kiln WP-5160) with
+    // one per-use pin (`j`); round 2, with `j` pinned, refuses it again with no pin
+    // to offer (`pin none`).
+    let refused = [("spell_rejected", 1), ("spell_rejected:kiln_qualifier_unstable", 1)];
+    assert_eq!(site_fields(&rounds[0]), site_fields_of(&refused, &[], 0, [1, 0, 0]), "{summary:?}");
     assert_eq!(
         site_fields(&rounds[1]),
-        site_fields_of(&[("inline_view", 2)], &[("inline_view", 2)], 1, [0, 0, 0]),
+        site_fields_of(&refused, &[("spell_rejected", 1)], 1, [0, 0, 0]),
         "{summary:?}"
     );
     // The pin dump has a line per refused site: cause, reason, file, pins.
     for (round, want) in [
-        (
-            1,
-            vec![
-                "site_refused inline_mismatch a.cpp pins=1",
-                "site_refused inline_view a.cpp pins=0",
-                "site_refused inline_view a.cpp pins=1",
-            ],
-        ),
-        (2, vec!["site_refused inline_view a.cpp pins=0", "site_refused inline_view a.cpp pins=0"]),
+        (1, vec!["site_refused spell_rejected a.cpp pins=1"]),
+        (2, vec!["site_refused spell_rejected a.cpp pins=0"]),
     ] {
         let text = &fixture.continue_pin_explanations[round - 1];
         let mut sites: Vec<String> = text
@@ -1970,11 +2099,11 @@ fn migrate_run_records_movers_and_enforces_max_pins() {
     let fixture = r_loop_shared();
     let (summary, _) = &fixture.continuing;
     let rounds = rounds_of(summary);
-    // Round 1: `m` and `u`'s block... `s` stays by policy (S3), `m` moves.
-    assert_eq!(get_u64(&rounds[0], "movers"), Some(1), "{summary:?}");
-    assert_eq!(get_u64(&rounds[0], "stayers"), Some(1), "{summary:?}");
-    assert_eq!(get_u64(&rounds[1], "movers"), Some(0), "{summary:?}");
-    assert_eq!(get_u64(&rounds[1], "stayers"), Some(2), "{summary:?}");
+    // Round 1: `s` and `k` stay by policy (S3), `m` and `j` move; round 2 pins `j`.
+    assert_eq!(get_u64(&rounds[0], "movers"), Some(2), "{summary:?}");
+    assert_eq!(get_u64(&rounds[0], "stayers"), Some(2), "{summary:?}");
+    assert_eq!(get_u64(&rounds[1], "movers"), Some(1), "{summary:?}");
+    assert_eq!(get_u64(&rounds[1], "stayers"), Some(3), "{summary:?}");
     let Some(Value::Object(seeds)) = get_field(&rounds[1], "stay_seeds_by_rule") else {
         panic!("no seeds: {summary:?}")
     };
@@ -2546,7 +2675,10 @@ fn wp343_run_rebuilt(
     let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim().to_owned();
     let summary = json::parse(&fs::read(&summary).unwrap()).unwrap();
     let Some(ov_hex) = get_str(&summary, "overlay") else {
-        assert!(!every_edited, "{tag}: no image: {summary:?}");
+        // WP-405: a held test checks the Kiln refusal itself (`held_by_kiln`).
+        let kiln = get_str(&summary, "plan_state") == Some("refused")
+            && spell_codes(&summary).iter().any(|c| c.starts_with("kiln_"));
+        assert!(!every_edited || kiln, "{tag}: no image: {summary:?}");
         return (patch_text, Value::Null, summary);
     };
     let ov_id = Digest::from_hex(ov_hex).unwrap();
@@ -2787,12 +2919,24 @@ const WP343_SYS_DEP: &str = "#pragma once\nnamespace legacy {\nint dep_anchor();
 /// root (`legacy::sys::fs`, rung 1) where that is certified. The patch is
 /// returned for the uses through the directive.
 fn wp343_block_target(tag: &str, files: &[(&str, &str)], respelled: &str) -> String {
-    let mut all = vec![("dep/keep.h", WP343_SYS_DEP)];
-    all.extend_from_slice(files);
-    let (patch, report) = wp343_run(tag, &all, &["a.cpp"]);
+    let (patch, report) = wp343_run(tag, &wp343_block_files(files), &["a.cpp"]);
     assert!(patch.contains(&format!("\n+  using namespace {respelled};\n")), "{patch}");
     wp343_verified(tag, &report, &patch);
     patch
+}
+
+/// `files` with the read-only `dep/keep.h` the block-directive tests share.
+fn wp343_block_files<'a>(files: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let mut all = vec![("dep/keep.h", WP343_SYS_DEP)];
+    all.extend_from_slice(files);
+    all
+}
+
+/// WP-405: the run of a block-directive test whose moved member's out-of-line
+/// definition (`int legacy::W::f()`) Kiln does not respell (WP-5168, group 6):
+/// round 1 refuses its qualifier and pins `W`, which then stays.
+fn wp343_block_held(tag: &str, files: &[(&str, &str)]) -> Value {
+    wp343_run_edited(tag, &wp343_block_files(files), &["a.cpp"], false).2
 }
 
 /// WP-405: the use through a respelled block directive is written from the
@@ -2810,48 +2954,54 @@ fn wp343_use_through_the_directive_is_rooted(patch: &str) {
 
 /// An unqualified target (`using namespace sys;`) in an out-of-line member of a
 /// class that moves: from `acme::W::f` no `sys` is found at all.
+///
+/// WP-405: held by Kiln WP-5168 (group 6). `W` is pinned and nothing moves, so
+/// the plan is refused.
 #[test]
 fn wp343_block_directive_unqualified_target_in_a_moved_member_is_respelled() {
-    wp343_block_target(
-        "block-unqualified",
-        &[
-            (
-                "own.h",
-                "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\n\
+    let files = [
+        (
+            "own.h",
+            "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\n\
                  struct W { static int f(); };\n}\n",
-            ),
-            (
-                "a.cpp",
-                "#include \"own.h\"\nint legacy::W::f() {\n  using namespace sys;\n\
+        ),
+        (
+            "a.cpp",
+            "#include \"own.h\"\nint legacy::W::f() {\n  using namespace sys;\n\
                  return stays_sys();\n}\n",
-            ),
-        ],
-        "::legacy::sys",
-    );
+        ),
+    ];
+    if held_by_kiln("block-unqualified", &wp343_block_held("block-unqualified", &files), WP5168) {
+        return;
+    }
+    wp343_block_target("block-unqualified", &files, "::legacy::sys");
 }
 
 /// A qualified target (`using namespace sys::fs;`) in an out-of-line member of a
 /// class that moves, while part of `sys` moves too: from `acme::W::f`, `sys` finds
 /// `acme::sys`, which has no `fs` (the `TarWriter.cpp` shape).
+///
+/// WP-405: held by Kiln WP-5168 (group 6). `W` is pinned and stays, so the
+/// directive is not respelled; `moving_sys` moves.
 #[test]
 fn wp343_block_directive_qualified_target_in_a_moved_member_is_respelled() {
-    wp343_block_target(
-        "block-qualified",
-        &[
-            (
-                "own.h",
-                "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\n\
+    let files = [
+        (
+            "own.h",
+            "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\n\
                  namespace sys { int moving_sys(); }\nstruct W { static int f(); };\n}\n",
-            ),
-            (
-                "a.cpp",
-                "#include \"own.h\"\n\
+        ),
+        (
+            "a.cpp",
+            "#include \"own.h\"\n\
                  namespace legacy { namespace sys { int moving_sys() { return 2; } } }\n\
                  int legacy::W::f() {\n  using namespace sys::fs;\n  return stays_fs();\n}\n",
-            ),
-        ],
-        "::legacy::sys::fs",
-    );
+        ),
+    ];
+    if pinned_by_kiln("block-qualified", &wp343_block_held("block-qualified", &files), WP5168) {
+        return;
+    }
+    wp343_block_target("block-qualified", &files, "::legacy::sys::fs");
 }
 
 /// A function defined in an opening of `legacy` in a `.cpp` that moves: its body's
@@ -2936,6 +3086,9 @@ mod wp391_nested_attempt_place;
 
 #[path = "migrate_run/wp394_nested_rule.rs"]
 mod wp394_nested_rule;
+
+#[path = "migrate_run/wp405_directive_edits.rs"]
+mod wp405_directive_edits;
 
 #[path = "migrate_run/wp396_only.rs"]
 mod wp396_only;

@@ -4044,8 +4044,11 @@ form is certified the site refuses `spell_rejected` with Kiln's
 `kiln_landing_<reason>` for a macro landing). A plan Kiln's projection
 does not model refuses with Slip's code: a nested rule
 (`projection_rule_not_simple`), a refused nested opening under a renamed
-root (`projection_openings_refused`), a directive edit
-(`projection_directive_edit`). A refused root opening is kept in the
+root (`projection_openings_refused`), a retargeted directive in a unit
+whose projection renames no opening (`projection_directive_edit`). A
+retargeted directive is otherwise the projection's input as written (Kiln's
+split reads a written directive whose nominee it renames as nominating the
+renamed namespace), and a directive refused for its visibility is not edited. A refused root opening is kept in the
 projection (its round does not apply it).
 
 The written name is checked before Kiln is asked:

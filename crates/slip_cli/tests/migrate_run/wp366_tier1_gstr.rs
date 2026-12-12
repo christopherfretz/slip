@@ -26,35 +26,8 @@ fn migrate_and_verify_with(
     files: &[(&str, &str)],
     policy: Option<&str>,
 ) -> (String, Overlay, Value) {
-    let root = test_root(tag);
-    let src = root.join("src");
-    fs::create_dir(&src).unwrap();
-    fs::write(src.join("gtest_llvm19.h"), GTEST_LLVM19).unwrap();
-    for (rel, text) in files {
-        fs::write(src.join(rel), text).unwrap();
-    }
+    let (root, src, cdb, summary) = migrate_t1(tag, main, files, policy);
     let main_path = src.join("main.cpp");
-    fs::write(&main_path, main).unwrap();
-    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["main.cpp"]);
-    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
-    if let Some(policy) = policy {
-        let path = root.join("policy");
-        fs::write(&path, policy).unwrap();
-        args.extend([OsString::from("--policy"), path.into()]);
-    }
-    for (flag, path) in [
-        ("--db", &cdb),
-        ("--owned", &src),
-        ("--store", &root.join("store")),
-        ("--declared", &root.join("declared.decl")),
-        ("--vfs", &root.join("vfs.json")),
-        ("--summary", &root.join("summary.json")),
-    ] {
-        args.extend([OsString::from(flag), path.into()]);
-    }
-    let (code, out, err) = run_slip_env(&args, Some("1"));
-    assert_eq!(code, 0, "{tag}: {out}\n{err}");
-    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
     // WP-382 (M-0): the macro line counts the respelled arguments as tier-1 macro
     // edits, none at tier 2, and nothing held or `pin none`.
@@ -100,6 +73,59 @@ fn migrate_and_verify_with(
     (post, overlay, json::parse(&fs::read(report).unwrap()).unwrap())
 }
 
+/// WP-405: the `slip migrate run` of [`migrate_and_verify_with`] is refused by
+/// `held`'s Kiln refusal (see [`held_by_kiln`]): no tier-1 edit is made.
+fn held_t1(
+    tag: &str,
+    main: &str,
+    files: &[(&str, &str)],
+    policy: Option<&str>,
+    held: Held,
+) -> bool {
+    let summary = migrate_t1(tag, main, files, policy).3;
+    assert_eq!(get_u64(&summary, "macro_edited_t1"), Some(0), "{tag}: {summary:?}");
+    held_by_kiln(tag, &summary, held)
+}
+
+/// The `slip migrate run` of [`migrate_and_verify_with`]: the scratch root, the
+/// sources, the compilation database and the run's summary.
+fn migrate_t1(
+    tag: &str,
+    main: &str,
+    files: &[(&str, &str)],
+    policy: Option<&str>,
+) -> (case_scratch::Scratch, PathBuf, PathBuf, Value) {
+    let root = test_root(tag);
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("gtest_llvm19.h"), GTEST_LLVM19).unwrap();
+    for (rel, text) in files {
+        fs::write(src.join(rel), text).unwrap();
+    }
+    fs::write(src.join("main.cpp"), main).unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["main.cpp"]);
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    if let Some(policy) = policy {
+        let path = root.join("policy");
+        fs::write(&path, policy).unwrap();
+        args.extend([OsString::from("--policy"), path.into()]);
+    }
+    for (flag, path) in [
+        ("--db", &cdb),
+        ("--owned", &src),
+        ("--store", &root.join("store")),
+        ("--declared", &root.join("declared.decl")),
+        ("--vfs", &root.join("vfs.json")),
+        ("--summary", &root.join("summary.json")),
+    ] {
+        args.extend([OsString::from(flag), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{tag}: {out}\n{err}");
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    (root, src, cdb, summary)
+}
+
 /// The image holds each of `want`, is `verified` with every spelled
 /// obligation passed, and the main file's edits are each one spelled piece
 /// (one obligation per edit, `spec/landed/migrate/WP-366.md` §3).
@@ -125,11 +151,18 @@ const PRELUDE: &str = "#include \"gtest_llvm19.h\"\nnamespace testing { namespac
 
 /// Design A1, A2 and A5 (`ASSERT_EQ`, `EXPECT_EQ`): the argument forwarded
 /// through two or three invocations before `#v1` / `#v2` stringizes it.
+///
+/// WP-405: held by Kiln WP-5161 (group 4): the name's landing is stringized,
+/// so Kiln refuses its spelling (`LandingStringized`); its unit is pinned and
+/// nothing moves.
 #[test]
 fn wp366_t1_gtest_eq_overlay_verified() {
     let main = format!(
         "{PRELUDE}namespace legacy {{ namespace fs {{ inline int current_path(int x) {{ return x; }} enum perms {{ all_all = 0777 }}; }} inline unsigned long long xxHash64(int x) {{ return x; }} }}\nvoid check(int x, int p) {{\n  ASSERT_EQ(legacy::fs::current_path(x), 0);\n  ASSERT_EQ(legacy::fs::perms::all_all, p);\n  EXPECT_EQ(0xef46db3751d8e999U, legacy::xxHash64(x));\n}}\n"
     );
+    if held_t1("wp366-gtest-eq", &main, &[], None, WP5161) {
+        return;
+    }
     assert_t1_overlay_verified(
         "wp366-gtest-eq",
         &main,
@@ -143,11 +176,18 @@ fn wp366_t1_gtest_eq_overlay_verified() {
 
 /// Design A3 (`EXPECT_TRUE(isa<vfs::P>(x))`): two names in one stringized
 /// argument, two marked runs.
+///
+/// WP-405: held by Kiln WP-5161 (group 4): the name's landing is stringized,
+/// so Kiln refuses its spelling (`LandingStringized`); its unit is pinned and
+/// nothing moves.
 #[test]
 fn wp366_t1_expect_true_template_arg_overlay_verified() {
     let main = format!(
         "{PRELUDE}namespace legacy {{ namespace vfs {{ struct ProxyFileSystem {{}}; }} template <class T> bool isa(int x) {{ return x > 0; }} }}\nvoid check(int x) {{ EXPECT_TRUE(legacy::isa<legacy::vfs::ProxyFileSystem>(x)); }}\n"
     );
+    if held_t1("wp366-expect-true-targ", &main, &[], None, WP5161) {
+        return;
+    }
     assert_t1_overlay_verified(
         "wp366-expect-true-targ",
         &main,
@@ -157,11 +197,18 @@ fn wp366_t1_expect_true_template_arg_overlay_verified() {
 
 /// A name inside an invocation nested in the stringized argument
 /// (`EXPECT_TRUE(LLVM_LIKELY(legacy::x))`).
+///
+/// WP-405: held by Kiln WP-5161 (group 4): the name's landing is stringized,
+/// so Kiln refuses its spelling (`LandingStringized`); its unit is pinned and
+/// nothing moves.
 #[test]
 fn wp366_t1_invocation_nested_in_arg_overlay_verified() {
     let main = format!(
         "{PRELUDE}namespace legacy {{ inline bool x = true; }}\nvoid check() {{ EXPECT_TRUE(LLVM_LIKELY(legacy::x)); }}\n"
     );
+    if held_t1("wp366-nested-in-arg", &main, &[], None, WP5161) {
+        return;
+    }
     assert_t1_overlay_verified(
         "wp366-nested-in-arg",
         &main,
@@ -174,11 +221,18 @@ fn wp366_t1_invocation_nested_in_arg_overlay_verified() {
 /// lands in `legacy::stays` (kept), through a `NAME` that stringizes it, and in
 /// the moving `legacy::local_mover`; rule 3 raises the keep to rung 3, and the
 /// string in `stays` changes. G-str proves it by overlay.
+///
+/// WP-405: held by Kiln (`NoEvidence`, not yet a request): Kiln refuses the
+/// raised keep's spelling in `names.def`.
 #[test]
 fn wp366_t1_raised_keep_stringized_overlay_verified() {
     let def = "NAME(dep_anchor)\n";
     let main = "namespace legacy {\nint dep_anchor();\n#define NAME(n) inline int stays(int k) { const char *s = #n; (void)s; return n() + k; }\n#include \"names.def\"\n#undef NAME\n}\nnamespace legacy {\ninline int local_mover() { return 0\n#define NAME(n) + n()\n#include \"names.def\"\n; }\n}\nint legacy::dep_anchor() { return 1; }\nint main() { return legacy::stays(1) + legacy::local_mover() - 3; }\n";
     let tag = "wp366-raised-keep-stringized";
+    let policy = Some("stay legacy::dep_anchor\nstay legacy::stays\n");
+    if held_t1(tag, main, &[("names.def", def)], policy, NO_EVIDENCE) {
+        return;
+    }
     let run = migrate_and_verify_with(
         tag,
         main,

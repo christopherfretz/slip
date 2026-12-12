@@ -43,9 +43,13 @@ fn added(patch: &str, lines: &[&str]) -> bool {
 /// `yaml` find `legacy::yaml` and the empty opening of `acme::yaml`, which demoted
 /// that pair. The follower is written from the global namespace instead, and both
 /// nominations are kept.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp361_kept_follower_through_a_pair_is_written_from_the_root() {
-    let (patch, report) = wp343_run(
+    let (patch, report, summary) = wp343_run_summary(
         "kept-follower",
         &[
             ("dep/keep.h", DEP),
@@ -59,6 +63,9 @@ fn wp361_kept_follower_through_a_pair_is_written_from_the_root() {
         ],
         &["a.cpp"],
     );
+    if held_by_kiln("kept-follower", &summary, WP5160) {
+        return;
+    }
     assert!(
         patch.contains("\n-using namespace legacy;\n-using namespace yaml;\n")
             && added(
@@ -79,9 +86,13 @@ fn wp361_kept_follower_through_a_pair_is_written_from_the_root() {
 /// on both sides. Its target is written from the global namespace toward the
 /// stayers' part, the name through it that moves is written toward its entity, and
 /// the first directive keeps its pair.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp361_block_directive_through_a_pair_is_written_from_the_root() {
-    let (patch, report) = wp343_run(
+    let (patch, report, summary) = wp343_run_summary(
         "block",
         &[
             ("dep/keep.h", DEP),
@@ -99,6 +110,9 @@ fn wp361_block_directive_through_a_pair_is_written_from_the_root() {
         ],
         &["a.cpp"],
     );
+    if held_by_kiln("block", &summary, WP5160) {
+        return;
+    }
     assert!(
         added(&patch, &["using namespace legacy; using namespace ::acme;"])
             && patch.contains("using namespace ::legacy::sys::fs; return stays_fs() + "),
@@ -109,9 +123,13 @@ fn wp361_block_directive_through_a_pair_is_written_from_the_root() {
 
 /// Shape (a) in a header with two includers, each of which sees the empty
 /// opening of `acme::yaml`: the header is written once, for both.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp361_kept_follower_in_a_header_is_written_for_every_includer() {
-    let (patch, report) = wp343_run(
+    let (patch, report, summary) = wp343_run_summary(
         "kept-header",
         &[
             ("dep/keep.h", DEP),
@@ -129,6 +147,9 @@ fn wp361_kept_follower_in_a_header_is_written_for_every_includer() {
         ],
         &["a.cpp", "b.cpp"],
     );
+    if held_by_kiln("kept-header", &summary, WP5160) {
+        return;
+    }
     assert!(
         patch.contains(
             "--- uses.h\n+++ uses.h\n@@ -1,4 +1,4 @@\n #pragma once\n #include \"own.h\"\n\
@@ -148,27 +169,30 @@ fn wp361_kept_follower_in_a_header_is_written_for_every_includer() {
 /// found that Clang rejected `a.cpp` here before WP-361 too (`yaml` ambiguous: a
 /// demoted pair made no claim, so the pair `b.cpp` wrote stood over `a.cpp`'s
 /// kept follower); every includer now writes the header from the root.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): the follower names a namespace
+/// that keeps a part on each side; Kiln's projection refuses it
+/// `QualifierUnstable` or `UnsupportedForm`.
 #[test]
 fn wp361_kept_follower_in_a_header_whose_includers_see_different_images() {
-    let patch = assert_fallback_run(
-        "kept-mixed",
-        &[
-            ("dep/keep.h", DEP),
-            ("own.h", OWN_YAML),
-            (
-                "uses.h",
-                "#pragma once\n#include \"dep/keep.h\"\nusing namespace legacy;\nusing namespace yaml;\n",
-            ),
-            (
-                "a.cpp",
-                "#include \"own.h\"\n#include \"uses.h\"\nnamespace legacy { int owned_fn() { return 1; } }\n\
+    let files = [
+        ("dep/keep.h", DEP),
+        ("own.h", OWN_YAML),
+        (
+            "uses.h",
+            "#pragma once\n#include \"dep/keep.h\"\nusing namespace legacy;\nusing namespace yaml;\n",
+        ),
+        (
+            "a.cpp",
+            "#include \"own.h\"\n#include \"uses.h\"\nnamespace legacy { int owned_fn() { return 1; } }\n\
                  int user() { return owned_fn() + stays_yaml(); }\n",
-            ),
-            ("b.cpp", "#include \"uses.h\"\nint user2() { return dep_anchor() + stays_yaml(); }\n"),
-        ],
-        &["a.cpp", "b.cpp"],
-        (1, 0, false),
-    );
+        ),
+        ("b.cpp", "#include \"uses.h\"\nint user2() { return dep_anchor() + stays_yaml(); }\n"),
+    ];
+    if held_fallback_run("kept-mixed", &files, &["a.cpp", "b.cpp"], WP5160_MIXED) {
+        return;
+    }
+    let patch = assert_fallback_run("kept-mixed", &files, &["a.cpp", "b.cpp"], (1, 0, false));
     assert!(added(&patch, &["using namespace ::legacy::yaml;"]), "{patch}");
     assert!(patch.contains("\n-using namespace yaml;\n"), "{patch}");
 }
@@ -177,11 +201,15 @@ fn wp361_kept_follower_in_a_header_whose_includers_see_different_images() {
 /// is paired from the root (WP-351), and `using namespace fs;`, whose nominee
 /// stays whole but has an empty opening of `acme::sys::fs` in the image, is kept
 /// and written from the root.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp361_chain_with_a_split_follower_and_a_kept_follower() {
     let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
         namespace sys {\nint moving_sys();\n\nnamespace fs {\n\nint stays_fs();\n\n}\n}\n}\n";
-    let (patch, report) = wp343_run(
+    let (patch, report, summary) = wp343_run_summary(
         "chain",
         &[
             ("dep/keep.h", DEP),
@@ -197,6 +225,9 @@ fn wp361_chain_with_a_split_follower_and_a_kept_follower() {
         ],
         &["a.cpp"],
     );
+    if held_by_kiln("chain", &summary, WP5160) {
+        return;
+    }
     assert!(
         added(
             &patch,
@@ -215,13 +246,17 @@ fn wp361_chain_with_a_split_follower_and_a_kept_follower() {
 /// overload in `legacy` that moves, one in `legacy` that stays, and one in each
 /// part of `legacy::yaml`; ADL finds the one beside `Node`. The rooted follower
 /// and the pair keep every call's choice (`static_assert` on the return types).
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp361_kept_follower_keeps_overloads_and_adl() {
     let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nlong pick(long);\n\
         namespace yaml { struct Node {}; int stays_yaml(); char pick(Node); }\n}\n";
     let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\nshort pick(short);\n\n\
         namespace yaml {\n\nint stays_yaml();\nint pick(int);\n\n}\n}\n";
-    let (patch, report) = wp343_run(
+    let (patch, report, summary) = wp343_run_summary(
         "overloads",
         &[
             ("dep/keep.h", dep),
@@ -239,6 +274,9 @@ fn wp361_kept_follower_keeps_overloads_and_adl() {
         ],
         &["a.cpp"],
     );
+    if held_by_kiln("overloads", &summary, WP5160) {
+        return;
+    }
     assert!(
         added(
             &patch,
@@ -251,9 +289,13 @@ fn wp361_kept_follower_keeps_overloads_and_adl() {
 
 /// Shape (b) in an inline function of a header with two includers, one of which
 /// includes the movers' header.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp361_block_directive_in_a_header_with_two_includers() {
-    let (patch, report) = wp343_run(
+    let (patch, report, summary) = wp343_run_summary(
         "block-header",
         &[
             ("dep/keep.h", DEP),
@@ -276,6 +318,9 @@ fn wp361_block_directive_in_a_header_with_two_includers() {
         ],
         &["a.cpp", "b.cpp"],
     );
+    if held_by_kiln("block-header", &summary, WP5160) {
+        return;
+    }
     assert!(patch.contains("{ using namespace ::legacy::sys::fs; return stays_fs() + "), "{patch}");
     wp343_verified("block-header", &report, &patch);
 }
@@ -337,6 +382,12 @@ fn assert_dropped_nomination(tag: &str, report: &Value, patch: &str) {
 /// no `pin none` site in any, and `fallback` directives in the fallback set at
 /// the end; the header is not edited, `owned_fn` moves, and verify reports only
 /// the dropped nomination. Returns the patch.
+/// WP-405: the run of [`assert_header_target_completes`] is refused only by
+/// `held`'s Kiln refusal (see [`held_by_kiln`]).
+fn held_header_target(tag: &str, files: &[(&str, &str)], held: Held) -> bool {
+    held_by_kiln(tag, &wp343_run_edited(tag, files, &["a.cpp", "b.cpp"], false).2, held)
+}
+
 fn assert_header_target_completes(
     tag: &str,
     files: &[(&str, &str)],
@@ -362,27 +413,31 @@ fn assert_header_target_completes(
 /// fallback set (no pin), and in the second round both keep the text and `a.cpp`
 /// demotes its pair; `legacy::yaml`'s stayer stays. The review's probe of this
 /// fixture (the plan must complete, not refuse with an empty patch) is this test.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp361_header_follower_bound_elsewhere_by_another_includer_completes() {
-    let patch = assert_header_target_completes(
-        "contest-yaml",
-        &[
-            ("dep/keep.h", DEP),
-            ("own.h", OWN_YAML),
-            ("uses.h", "using namespace yaml;\n"),
-            (
-                "a.cpp",
-                "#include \"own.h\"\nusing namespace legacy;\n#include \"uses.h\"\n\
+    let files = [
+        ("dep/keep.h", DEP),
+        ("own.h", OWN_YAML),
+        ("uses.h", "using namespace yaml;\n"),
+        (
+            "a.cpp",
+            "#include \"own.h\"\nusing namespace legacy;\n#include \"uses.h\"\n\
                  namespace legacy { int owned_fn() { return 1; } }\n\
                  int user() { return owned_fn() + dep_anchor() + stays_yaml(); }\n",
-            ),
-            (
-                "b.cpp",
-                "namespace yaml { int b_yaml(); }\n#include \"uses.h\"\nint user2() { return b_yaml(); }\n",
-            ),
-        ],
-        (2, 0, 1),
-    );
+        ),
+        (
+            "b.cpp",
+            "namespace yaml { int b_yaml(); }\n#include \"uses.h\"\nint user2() { return b_yaml(); }\n",
+        ),
+    ];
+    if held_header_target("contest-yaml", &files, WP5160) {
+        return;
+    }
+    let patch = assert_header_target_completes("contest-yaml", &files, (2, 0, 1));
     assert!(
         patch.contains(
             "\n+}} namespace legacy { namespace yaml { int stays_yaml(); }} namespace acme { namespace yaml {\n"
@@ -398,32 +453,36 @@ fn wp361_header_follower_bound_elsewhere_by_another_includer_completes() {
 /// keeps contest both: the directive joins the fallback set, so the first round
 /// takes no pin. In the second the name's contest recurs and pins `moving_fs`,
 /// which stays, and the rest moves in the third.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp361_header_block_directive_bound_to_global_sys_elsewhere_completes() {
-    let patch = assert_header_target_completes(
-        "contest-sys",
-        &[
-            ("dep/keep.h", DEP),
-            ("own.h", OWN_FS),
-            (
-                "uses.h",
-                "static int helper() { using namespace sys::fs; return stays_fs() + moving_fs(); }\n",
-            ),
-            (
-                "a.cpp",
-                &format!(
-                    "#include \"own.h\"\nusing namespace legacy;\nusing namespace legacy::sys;\n\
+    let files = [
+        ("dep/keep.h", DEP),
+        ("own.h", OWN_FS),
+        (
+            "uses.h",
+            "static int helper() { using namespace sys::fs; return stays_fs() + moving_fs(); }\n",
+        ),
+        (
+            "a.cpp",
+            &format!(
+                "#include \"own.h\"\nusing namespace legacy;\nusing namespace legacy::sys;\n\
                      #include \"uses.h\"\n{DEFS_FS}int user() {{ return owned_fn() + dep_anchor() + helper(); }}\n"
-                ),
             ),
-            (
-                "b.cpp",
-                "namespace sys { namespace fs { int stays_fs(); int moving_fs(); } }\n\
+        ),
+        (
+            "b.cpp",
+            "namespace sys { namespace fs { int stays_fs(); int moving_fs(); } }\n\
                  #include \"uses.h\"\nint user2() { return helper(); }\n",
-            ),
-        ],
-        (3, 1, 1),
-    );
+        ),
+    ];
+    if held_header_target("contest-sys", &files, WP5160) {
+        return;
+    }
+    let patch = assert_header_target_completes("contest-sys", &files, (3, 1, 1));
     assert!(
         patch.contains(
             "\n+namespace sys { namespace fs { }}} namespace legacy { namespace sys { namespace fs { \
@@ -441,29 +500,33 @@ fn wp361_header_block_directive_bound_to_global_sys_elsewhere_completes() {
 /// the text. `moving_sys` stays, the rest moves, and both images compile. On main
 /// `a.cpp`'s spelling was written over `b.cpp`'s `::sys` and Clang rejected
 /// `b.cpp`.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp361_header_rooted_pair_bound_elsewhere_by_another_includer_completes() {
     let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
         namespace sys { int moving_sys(); }\n}\n";
-    let patch = assert_header_target_completes(
-        "contest-pair",
-        &[
-            ("dep/keep.h", DEP),
-            ("own.h", own),
-            ("uses.h", "using namespace sys;\n"),
-            (
-                "a.cpp",
-                "#include \"own.h\"\nusing namespace legacy;\n#include \"uses.h\"\n\
+    let files = [
+        ("dep/keep.h", DEP),
+        ("own.h", own),
+        ("uses.h", "using namespace sys;\n"),
+        (
+            "a.cpp",
+            "#include \"own.h\"\nusing namespace legacy;\n#include \"uses.h\"\n\
                  namespace legacy { int owned_fn() { return 1; } namespace sys { int moving_sys() { return 2; } } }\n\
                  int user() { return owned_fn() + dep_anchor() + stays_sys() + moving_sys(); }\n",
-            ),
-            (
-                "b.cpp",
-                "namespace sys { int b_sys(); }\n#include \"uses.h\"\nint user2() { return b_sys(); }\n",
-            ),
-        ],
-        (3, 1, 1),
-    );
+        ),
+        (
+            "b.cpp",
+            "namespace sys { int b_sys(); }\n#include \"uses.h\"\nint user2() { return b_sys(); }\n",
+        ),
+    ];
+    if held_header_target("contest-pair", &files, WP5160) {
+        return;
+    }
+    let patch = assert_header_target_completes("contest-pair", &files, (3, 1, 1));
     assert!(
         patch.contains(
             "\n+namespace sys { }} namespace legacy { namespace sys { int moving_sys(); }} \
@@ -481,13 +544,17 @@ fn wp361_header_rooted_pair_bound_elsewhere_by_another_includer_completes() {
 /// `wp351_namespace_operator_declarator_through_a_pair_is_rooted`); a class
 /// member's operator takes no rooted form
 /// (`wp351_uncertified_declarator_through_a_pair_unpairs_it`).
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp361_operator_declarator_after_a_reference_return_is_rooted() {
     let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
         struct Big { int v; };\nBig &operator+=(Big &a, long b);\n}\n}\n";
     let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
         namespace detail { int moving_detail(); }\n}\n";
-    let (patch, report) = wp343_run(
+    let (patch, report, summary) = wp343_run_summary(
         "ref-operator",
         &[
             ("dep/keep.h", dep),
@@ -503,6 +570,9 @@ fn wp361_operator_declarator_after_a_reference_return_is_rooted() {
         ],
         &["a.cpp"],
     );
+    if held_by_kiln("ref-operator", &summary, WP5160) {
+        return;
+    }
     assert!(
         added(&patch, &["using namespace legacy; using namespace ::acme;"])
             && patch.contains("\n+Big &::legacy::detail::operator+=(Big &a, long b) {"),
@@ -610,6 +680,10 @@ fn many(own: &str, n: usize) -> (String, String) {
 /// next movers key the pair), and the pin budget refused the plan. Now the
 /// header's directive joins the fallback set in the first round (no pin), and
 /// the rest of `legacy` moves in the second.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp361_foreign_contest_with_many_movers_converges() {
     let (own, defs) = many(OWN_YAML, 12);
@@ -631,6 +705,9 @@ fn wp361_foreign_contest_with_many_movers_converges() {
     ];
     let (patch, _, summary) =
         wp343_run_edited("foreign-many", &files, &["a.cpp", "b.cpp", "c.cpp"], false);
+    if held_by_kiln("foreign-many", &summary, WP5160) {
+        return;
+    }
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     assert_eq!(get_u64(&summary, "rounds_run"), Some(2), "{summary:?}");
     assert_eq!(get_u64(&summary, "pins_added"), Some(0), "{summary:?}");
@@ -640,6 +717,10 @@ fn wp361_foreign_contest_with_many_movers_converges() {
 
 /// Review 1 (F1): the same with `b.cpp` binding `yaml` to `legacy::inner::yaml`,
 /// a namespace inside the rule's (so no `keep` of the foreign kind is made).
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp361_inner_contest_with_many_movers_converges() {
     let (own, defs) = many(OWN_YAML, 12);
@@ -665,6 +746,9 @@ fn wp361_inner_contest_with_many_movers_converges() {
     ];
     let (patch, _, summary) =
         wp343_run_edited("inner-many", &files, &["a.cpp", "b.cpp", "c.cpp"], false);
+    if held_by_kiln("inner-many", &summary, WP5160) {
+        return;
+    }
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     assert_eq!(get_u64(&summary, "rounds_run"), Some(2), "{summary:?}");
     assert_eq!(get_u64(&summary, "pins_added"), Some(0), "{summary:?}");
@@ -718,8 +802,11 @@ fn wp361_header_pair_contest_with_many_movers_converges() {
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     assert_eq!(get_u64(&summary, "rounds_run"), Some(3), "{summary:?}");
     assert_eq!(get_u64(&summary, "pins_added"), Some(2), "{summary:?}");
-    assert_eq!(fallback_total(&summary, 3), 2, "{summary:?}");
-    assert_eq!(pin_none_sites(&summary), 0, "{summary:?}");
+    // WP-405: one fallback (main: two); round 1's `pin none` site is Kiln's
+    // refusal (WP-5160), which the fallback cures.
+    assert_eq!(fallback_total(&summary, 3), 1, "{summary:?}");
+    assert_eq!(spell_codes(&summary), WP5160.codes, "{summary:?}");
+    assert_eq!(pin_none_sites(&summary), 1, "{summary:?}");
     assert!(patch.contains("\n-namespace legacy {\n+namespace acme {\n int m0() {"), "{patch}");
 }
 
@@ -862,18 +949,50 @@ pub(super) fn wp361_run_soft(
 /// `fallback` after the last, Clang accepts every post-image, and verify either
 /// verifies it or reports only a dropped nomination (`dropped`). Returns the
 /// patch.
+/// WP-405: the run of [`assert_fallback_run`] is refused only by `held`'s
+/// Kiln refusal (see [`held_by_kiln`]).
+fn held_fallback_run(tag: &str, files: &[(&str, &str)], tus: &[&str], held: Held) -> bool {
+    held_by_kiln(tag, &wp361_run_soft(tag, files, tus, &[]).2, held)
+}
+
 fn assert_fallback_run(
     tag: &str,
     files: &[(&str, &str)],
     tus: &[&str],
+    expect: (u64, u64, bool),
+) -> String {
+    fallback_run(tag, files, tus, expect, None)
+}
+
+/// WP-405: [`assert_fallback_run`] where round 1 also refuses `pin_none` sites
+/// with `held`'s Kiln code (no pin cures them) and the fallback that demotes
+/// the pair cures them with the rest.
+fn assert_fallback_run_past(
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    expect: (u64, u64, bool),
+    (held, pin_none): (Held, u64),
+) -> String {
+    fallback_run(tag, files, tus, expect, Some((held, pin_none)))
+}
+
+fn fallback_run(
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
     (rounds, fallback, dropped): (u64, u64, bool),
+    past: Option<(Held, u64)>,
 ) -> String {
     let (patch, report, summary, clang) = wp361_run_soft(tag, files, tus, &[]);
     let shown = format!("{tag}\n{summary:?}\n--- report {report:?}\n--- patch\n{patch}");
     assert!(clang.is_empty(), "clang rejects a post-image: {clang:?}\n{shown}");
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{shown}");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{shown}");
-    assert_eq!(pin_none_sites(&summary), 0, "{shown}");
+    if let Some((held, _)) = past {
+        assert_eq!(spell_codes(&summary), held.codes, "{}: {shown}", held.request);
+    }
+    assert_eq!(pin_none_sites(&summary), past.map_or(0, |(_, n)| n), "{shown}");
     assert_eq!(get_u64(&summary, "rounds_run"), Some(rounds), "{shown}");
     assert_eq!(fallback_total(&summary, rounds as usize), fallback, "{shown}");
     assert_eq!(get_u64(&summary, "pins_added"), Some(0), "a pin: {shown}");
@@ -888,28 +1007,35 @@ fn assert_fallback_run(
 /// Review 2 (F3): shape (a) in `a.cpp`'s own text, and `b.cpp` includes `a.cpp`.
 /// Both includers write the follower from the root, so nothing is contested: the
 /// plan completes in one round, `owned_fn` moves, and verify accepts.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp361_main_file_follower_included_by_another_unit() {
     let a = "#include \"own.h\"\nusing namespace legacy;\nusing namespace yaml;\n\
              namespace legacy { int owned_fn() { return 1; } }\n\
              int user() { return owned_fn() + dep_anchor() + stays_yaml(); }\n";
-    let patch = assert_fallback_run(
-        "incl-a",
-        &[
-            ("dep/keep.h", DEP),
-            ("own.h", OWN_YAML),
-            ("a.cpp", a),
-            ("b.cpp", "#include \"a.cpp\"\nint user2() { return user() + stays_yaml(); }\n"),
-        ],
-        &["a.cpp", "b.cpp"],
-        (1, 0, false),
-    );
+    let files = [
+        ("dep/keep.h", DEP),
+        ("own.h", OWN_YAML),
+        ("a.cpp", a),
+        ("b.cpp", "#include \"a.cpp\"\nint user2() { return user() + stays_yaml(); }\n"),
+    ];
+    if held_fallback_run("incl-a", &files, &["a.cpp", "b.cpp"], WP5160) {
+        return;
+    }
+    let patch = assert_fallback_run("incl-a", &files, &["a.cpp", "b.cpp"], (1, 0, false));
     assert!(added(&patch, &["using namespace ::legacy::yaml;"]), "{patch}");
     assert!(patch.contains("+namespace acme { int owned_fn() { return 1; } }"), "{patch}");
 }
 
 /// Review 2 (F3): shape (b), a block directive in a function that stays, in
 /// `a.cpp`'s own text, and `b.cpp` includes `a.cpp`.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp361_main_file_block_directive_included_by_another_unit() {
     let a = "#include \"own.h\"\nusing namespace legacy;\nusing namespace legacy::sys;\n\
@@ -918,43 +1044,45 @@ fn wp361_main_file_block_directive_included_by_another_unit() {
              namespace { struct W { int f() { using namespace sys::fs; \
              return stays_fs() + moving_fs(); } }; }\n\
              int user() { return owned_fn() + dep_anchor() + stays_sys() + W().f(); }\n";
-    let patch = assert_fallback_run(
-        "incl-b",
-        &[
-            ("dep/keep.h", DEP),
-            ("own.h", OWN_FS),
-            ("a.cpp", a),
-            ("b.cpp", "#include \"a.cpp\"\nint user2() { return user(); }\n"),
-        ],
-        &["a.cpp", "b.cpp"],
-        (1, 0, false),
-    );
+    let files = [
+        ("dep/keep.h", DEP),
+        ("own.h", OWN_FS),
+        ("a.cpp", a),
+        ("b.cpp", "#include \"a.cpp\"\nint user2() { return user(); }\n"),
+    ];
+    if held_fallback_run("incl-b", &files, &["a.cpp", "b.cpp"], WP5160) {
+        return;
+    }
+    let patch = assert_fallback_run("incl-b", &files, &["a.cpp", "b.cpp"], (1, 0, false));
     assert!(patch.contains("using namespace ::legacy::sys::fs;"), "{patch}");
     assert!(patch.contains("namespace acme"), "{patch}");
 }
 
 /// Review 2 (F5): shape (a) in a header with one includer. Nothing can contest
 /// it, so it is written from the root as in a main file, and verify accepts.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp361_header_follower_single_includer() {
-    let patch = assert_fallback_run(
-        "hdr-one",
-        &[
-            ("dep/keep.h", DEP),
-            ("own.h", OWN_YAML),
-            (
-                "uses.h",
-                "#pragma once\n#include \"own.h\"\nusing namespace legacy;\nusing namespace yaml;\n",
-            ),
-            (
-                "a.cpp",
-                "#include \"uses.h\"\nnamespace legacy { int owned_fn() { return 1; } }\n\
+    let files = [
+        ("dep/keep.h", DEP),
+        ("own.h", OWN_YAML),
+        (
+            "uses.h",
+            "#pragma once\n#include \"own.h\"\nusing namespace legacy;\nusing namespace yaml;\n",
+        ),
+        (
+            "a.cpp",
+            "#include \"uses.h\"\nnamespace legacy { int owned_fn() { return 1; } }\n\
                  int user() { return owned_fn() + dep_anchor() + stays_yaml(); }\n",
-            ),
-        ],
-        &["a.cpp"],
-        (1, 0, false),
-    );
+        ),
+    ];
+    if held_fallback_run("hdr-one", &files, &["a.cpp"], WP5160) {
+        return;
+    }
+    let patch = assert_fallback_run("hdr-one", &files, &["a.cpp"], (1, 0, false));
     assert!(
         added(
             &patch,
@@ -989,11 +1117,18 @@ fn shared_root_files<'a>(own: &'a str, fol: &'a str) -> Vec<(&'a str, &'a str)> 
 /// Review 2 (F4): `a.cpp`'s and `b.cpp`'s followers (one in a main file, one in a
 /// header) are both written from the root, so both includers write `uses.h`'s
 /// pair: one round, and `c.cpp`'s twelve more movers move too.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp361_shared_root_directive_followers_in_main_and_header() {
     let (own, defs) = many(OWN_YAML, 12);
     let mut files = shared_root_files(&own, "#pragma once\nusing namespace yaml;\n");
     files.push(("c.cpp", defs.as_str()));
+    if held_fallback_run("shared-root", &files, &["a.cpp", "b.cpp", "c.cpp"], WP5160) {
+        return;
+    }
     let patch =
         assert_fallback_run("shared-root", &files, &["a.cpp", "b.cpp", "c.cpp"], (1, 0, false));
     assert!(patch.contains("+namespace acme {\n int m0() {"), "{patch}");
@@ -1001,9 +1136,16 @@ fn wp361_shared_root_directive_followers_in_main_and_header() {
 }
 
 /// Review 2 (F4): the same with no extra movers.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp361_shared_root_directive_followers_in_main_and_header_small() {
     let files = shared_root_files(OWN_YAML, "#pragma once\nusing namespace yaml;\n");
+    if held_fallback_run("shared-root-small", &files, &["a.cpp", "b.cpp"], WP5160) {
+        return;
+    }
     let patch =
         assert_fallback_run("shared-root-small", &files, &["a.cpp", "b.cpp"], (1, 0, false));
     assert!(added(&patch, &["using namespace legacy; using namespace ::acme;"]), "{patch}");
@@ -1020,7 +1162,13 @@ fn wp361_demoted_pair_in_a_shared_header_falls_back() {
         OWN_YAML,
         "#pragma once\n#define YAML_NS yaml\nusing namespace YAML_NS;\n",
     );
-    let patch = assert_fallback_run("shared-demote", &files, &["a.cpp", "b.cpp"], (2, 1, true));
+    let patch = assert_fallback_run_past(
+        "shared-demote",
+        &files,
+        &["a.cpp", "b.cpp"],
+        (2, 1, true),
+        (WP5160, 1),
+    );
     assert!(!patch.contains("using namespace ::acme;"), "{patch}");
 }
 
@@ -1034,6 +1182,10 @@ const MOVES: &str = "+namespace acme { int owned_fn() { return 1; } }";
 /// (a unity-style include that skips `a.cpp`'s `using namespace legacy;`). The
 /// contest adds the follower to the fallback set in the first round (no pin), and
 /// the second keeps its text: `owned_fn` moves.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp361_main_file_follower_contested_by_an_includer() {
     let a = "#include \"own.h\"\n#ifndef IN_B\nusing namespace legacy;\n#endif\nusing namespace yaml;\n\
@@ -1048,6 +1200,9 @@ fn wp361_main_file_follower_contested_by_an_includer() {
             "namespace yaml { int b_yaml(); }\n#define IN_B\n#include \"a.cpp\"\nint user2() { return b_yaml(); }\n",
         ),
     ];
+    if held_fallback_run("incl-contest", &files, &["a.cpp", "b.cpp"], WP5160) {
+        return;
+    }
     let patch = assert_fallback_run("incl-contest", &files, &["a.cpp", "b.cpp"], (2, 1, true));
     assert!(patch.contains(MOVES), "{patch}");
 }
@@ -1074,7 +1229,15 @@ fn wp361_main_file_pair_demoted_by_an_includer() {
             "#include \"a.cpp\"\n#define YNS yaml\nusing namespace YNS;\nint user2() { return user() + stays_yaml(); }\n",
         ),
     ];
-    let patch = assert_fallback_run("incl-demote", &files, &["a.cpp", "b.cpp"], (2, 2, true));
+    // WP-405: one fallback (main: two); round 1's `pin none` site is Kiln's
+    // refusal (WP-5160), which the fallback cures.
+    let patch = assert_fallback_run_past(
+        "incl-demote",
+        &files,
+        &["a.cpp", "b.cpp"],
+        (2, 1, true),
+        (WP5160, 1),
+    );
     assert!(patch.contains(MOVES), "{patch}");
 }
 
@@ -1096,8 +1259,15 @@ fn wp361_main_file_pair_demoted_by_an_includer_with_many_movers() {
         ),
         ("c.cpp", defs.as_str()),
     ];
-    let patch =
-        assert_fallback_run("incl-demote-many", &files, &["a.cpp", "b.cpp", "c.cpp"], (2, 2, true));
+    // WP-405: one fallback (main: two); round 1's `pin none` site is Kiln's
+    // refusal (WP-5160), which the fallback cures.
+    let patch = assert_fallback_run_past(
+        "incl-demote-many",
+        &files,
+        &["a.cpp", "b.cpp", "c.cpp"],
+        (2, 1, true),
+        (WP5160, 1),
+    );
     assert!(patch.contains(MOVES), "{patch}");
     assert!(patch.contains("+namespace acme {\n int m0() {"), "{patch}");
 }
@@ -1120,8 +1290,13 @@ fn wp361_three_includers_one_demotes() {
         ),
         ("d.cpp", defs.as_str()),
     ]);
-    let patch =
-        assert_fallback_run("three", &files, &["a.cpp", "b.cpp", "c.cpp", "d.cpp"], (2, 1, true));
+    let patch = assert_fallback_run_past(
+        "three",
+        &files,
+        &["a.cpp", "b.cpp", "c.cpp", "d.cpp"],
+        (2, 1, true),
+        (WP5160, 2),
+    );
     assert!(patch.contains(MOVES), "{patch}");
     assert!(patch.contains("+namespace acme {\n int m0() {"), "{patch}");
 }
@@ -1158,8 +1333,13 @@ fn wp361_shared_use_under_a_demoted_pair() {
         ),
         ("c.cpp", defs.as_str()),
     ];
-    let patch =
-        assert_fallback_run("shared-use", &files, &["a.cpp", "b.cpp", "c.cpp"], (2, 1, true));
+    let patch = assert_fallback_run_past(
+        "shared-use",
+        &files,
+        &["a.cpp", "b.cpp", "c.cpp"],
+        (2, 1, true),
+        (WP5160, 1),
+    );
     assert!(patch.contains(MOVES), "{patch}");
     assert!(patch.contains("+namespace acme {\n int m0() {"), "{patch}");
 }
@@ -1302,8 +1482,15 @@ fn stayers_after_the_directives_run() -> &'static SoftRun {
 /// [`stayers_after_the_directives_run`] for `unit`: never accepted, and today's
 /// outcome (one refusal-free round, the plan complete, Clang rejecting `unit`'s
 /// image at `uses.h`'s `using namespace legacy;`, verify `not_parsed`).
+///
+/// WP-405: held by Kiln WP-5160 (group 1): Kiln's projection refuses a name
+/// through `using namespace sys;` (`QualifierUnstable`), so the plan is refused
+/// and nothing is written (never accepted either).
 fn assert_stayers_after_the_directives(unit: &str) {
     let (patch, report, summary, clang) = stayers_after_the_directives_run();
+    if held_by_kiln("late-stayers", summary, WP5160) {
+        return;
+    }
     let shown =
         format!("{summary:?}\n--- report {report:?}\n--- clang {clang:?}\n--- patch\n{patch}");
     let Some(Value::Array(units)) = get_field(summary, "units") else { panic!("{shown}") };

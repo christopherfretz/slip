@@ -15804,11 +15804,12 @@ fn wp319_assert_directive_visibility_refused(done: &Done, source: &str) {
     let lo = source.find("using namespace ").unwrap();
     let e = engine(done);
     assert!(!e.accepted && !e.edited, "{}", done.summary());
-    // WP-405: the plan's directive edit is outside Kiln's projection
-    // (`projection_directive_edit`), so the names it would respell refuse too.
-    let directive = format!("directive_visibility_unknown use.cpp+{lo}..{}", lo + "using".len());
-    assert_eq!(e.refusals.first(), Some(&directive), "{}", done.summary());
-    assert!(e.refusals[1..].iter().all(|r| r.starts_with("spell_rejected ")), "{:?}", e.refusals);
+    assert_eq!(
+        e.refusals,
+        [format!("directive_visibility_unknown use.cpp+{lo}..{}", lo + "using".len())],
+        "{}",
+        done.summary()
+    );
     let cc = oracle::oracle();
     let pre = done.fx.tree.root().join("zz_epre");
     for (main, flags) in &done.fx.observers {
