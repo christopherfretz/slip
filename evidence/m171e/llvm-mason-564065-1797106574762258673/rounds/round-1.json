@@ -1,0 +1,94 @@
+{
+  "round": 1,
+  "stop_reason": "continue",
+  "planned": 151,
+  "unparsed": 0,
+  "edits": 0,
+  "edit_set_state": "refused",
+  "edit_set_id": "eaebcdeeb7c470bf9211a677b73e0839e3986aeb12e17c6248a93f4fb152f8d2",
+  "basis_id": "3ba691039ba228975b79b7f92249525bb58b404c7792bf6c2b1c99283ed38357",
+  "basis_verified": true,
+  "stay_set_size": 1190,
+  "pins_added": 349,
+  "pins_total": 349,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 1690,
+  "stayers": 1152,
+  "stay_seeds_by_rule": {
+    "PhysicalFriend": 115,
+    "S1g": 2,
+    "S2": 1,
+    "S4": 325,
+    "S6": 575,
+    "S7": 172
+  },
+  "t2_entities": [
+    {
+      "key": "fae7d7b1a756750ea1fa8a94f4ed68784a47c2ef95abb17af6db575ead51b123",
+      "name": "llvm::itaniumDemangle(std::basic_string_view<char>, bool)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/Demangle/Demangle.h"
+    }
+  ],
+  "sites_by_reason": {
+    "contested": 87,
+    "declarator_placement_unknown": 36,
+    "directive_visibility_unknown": 3,
+    "found_split": 4,
+    "macro_body": 9,
+    "spell_rejected": 871,
+    "stay_not_honoured": 12,
+    "tag_declares": 6,
+    "unnamed_view": 7
+  },
+  "pin_none_by_reason": {
+    "contested": 1
+  },
+  "pin_none_files": 1,
+  "pins_per_use": 286,
+  "pins_hf_only": 63,
+  "hf_roots": 12,
+  "macro_held": 10,
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 0,
+  "macro_edited_t2": 0,
+  "block_refusals": {
+    "declarator_placement_unknown": 36,
+    "directive_visibility_unknown": 3,
+    "found_split": 4,
+    "include_split": 6,
+    "macro_body": 9,
+    "spell_rejected": 871,
+    "stay_not_honoured": 12,
+    "tag_declares": 6,
+    "unnamed_view": 7
+  },
+  "requalify_refusals": {
+    "m4.rq.t2.declarative": 30,
+    "rq_unemitted": 8005
+  },
+  "contested": {
+    "contested": 87,
+    "rq_contested": 87
+  },
+  "indeterminate": {
+    "unaccounted": 18445
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 12,
+  "wraps": 0,
+  "wrap_causes": {
+    "cond_imbalance": 1
+  },
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 181178147083,
+  "peak_rss_max": 329965568,
+  "peak_rss_sum": 1425543168,
+  "physical_friend_links": 153
+}

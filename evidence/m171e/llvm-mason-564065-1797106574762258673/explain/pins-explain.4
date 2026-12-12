@@ -1,0 +1,47 @@
+class	contested	sites=13	pin_none=0	pins=2	only=1
+class	declarator_placement_unknown	sites=4	pin_none=0	pins=4	only=3
+class	spell_rejected	sites=7	pin_none=0	pins=7	only=6
+class	stay_not_honoured	sites=1	pin_none=0	pins=5	only=4
+class	tag_declares	sites=1	pin_none=0	pins=1	only=0
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/ilist_node_base.h	2150	2182	llvm::ilist_detail::node_base_prevnext	pins=1	obs=2	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/ilist_node_base.h	2347	2377	llvm::ilist_detail::node_base_parent	pins=1	obs=2	macro=false	none=
+site	site_refused	stay_not_honoured	$CORPUS/llvm/src/llvm/include/llvm/Support/Program.h	807	816	llvm::BitVector	pins=5	obs=16	macro=false	none=
+site	site_refused	tag_declares	$CORPUS/llvm/src/llvm/include/llvm/Support/Program.h	830	839	llvm::BitVector	pins=1	obs=2	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/VirtualFileSystem.h	8922	8928	llvm::vfs::Status	pins=1	obs=5	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/VirtualFileSystem.h	9069	9073	llvm::vfs::File	pins=1	obs=5	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/VirtualFileSystem.h	9527	9545	llvm::vfs::directory_iterator	pins=1	obs=5	macro=false	none=
+site	site_refused	declarator_placement_unknown	$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp	12815	12844	llvm::vfs::createPhysicalFileSystem()	pins=1	obs=1	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp	91893	91914	llvm::vfs::RedirectingFileSystem	pins=1	obs=1	macro=false	none=
+site	site_refused	declarator_placement_unknown	$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp	93493	93516	llvm::vfs::collectVFSFromYAML(std::unique_ptr<llvm::MemoryBuffer>, void (*)(const llvm::SMDiagnostic &, void *), llvm::StringRef, llvm::SmallVectorImpl<llvm::vfs::YAMLVFSEntry> &, void *, llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem>)	pins=1	obs=1	macro=false	none=
+site	site_refused	declarator_placement_unknown	$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp	94334	94361	llvm::vfs::getNextVirtualUniqueID()	pins=1	obs=1	macro=false	none=
+site	site_refused	declarator_placement_unknown	$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp	100571	100604	llvm::vfs::recursive_directory_iterator	pins=1	obs=1	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp	100894	100927	llvm::vfs::recursive_directory_iterator	pins=1	obs=1	macro=false	none=
+site	contested	none	$CORPUS/llvm/src/llvm/include/llvm/ADT/BitVector.h	26781	26790	llvm::capacity_in_bytes(const llvm::BitVector &)	pins=2	obs=16	macro=false	none=
+site	contested	none	$CORPUS/llvm/src/llvm/include/llvm/ADT/BitVector.h	26826	26835	llvm::capacity_in_bytes(const llvm::BitVector &)	pins=2	obs=16	macro=false	none=
+site	contested	none	$CORPUS/llvm/src/llvm/include/llvm/ADT/BitVector.h	26905	26914	llvm::BitVector	pins=1	obs=3	macro=false	none=
+site	contested	none	$CORPUS/llvm/src/llvm/include/llvm/ADT/BitVector.h	26934	26943	llvm::BitVector	pins=1	obs=3	macro=false	none=
+site	contested	none	$CORPUS/llvm/src/llvm/include/llvm/ADT/BitVector.h	26989	26998	llvm::BitVector	pins=1	obs=3	macro=false	none=
+site	contested	none	$CORPUS/llvm/src/llvm/include/llvm/ADT/BitVector.h	27023	27032	llvm::BitVector	pins=1	obs=3	macro=false	none=
+site	contested	none	$CORPUS/llvm/src/llvm/include/llvm/ADT/BitVector.h	27108	27117	llvm::BitVector	pins=1	obs=3	macro=false	none=
+site	contested	none	$CORPUS/llvm/src/llvm/include/llvm/ADT/BitVector.h	27158	27167	llvm::BitVector	pins=1	obs=3	macro=false	none=
+site	contested	none	$CORPUS/llvm/src/llvm/include/llvm/ADT/BitVector.h	27297	27306	llvm::BitVector	pins=1	obs=3	macro=false	none=
+site	contested	none	$CORPUS/llvm/src/llvm/include/llvm/ADT/BitVector.h	27319	27328	llvm::BitVector	pins=1	obs=3	macro=false	none=
+site	contested	none	$CORPUS/llvm/src/llvm/include/llvm/Support/Program.h	6380	6389	llvm::BitVector	pins=1	obs=14	macro=false	none=
+site	contested	none	$CORPUS/llvm/src/llvm/include/llvm/Support/Program.h	7148	7157	llvm::BitVector	pins=1	obs=14	macro=false	none=
+site	contested	none	$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h	51512	51527	llvm::BitVector	pins=1	obs=1	macro=false	none=
+pin	03173f4b35761268771079b3bbd49cef4b3c4a510cdfb4f2aa5b198fadf9d474	sites=2	classes=contested
+pin	0cfabe744613d8d76f7650ee4b1b4e0540dd423f3ff076c55d6ec4a1fc528d79	sites=1	classes=spell_rejected
+pin	31c850b592b705e7cae597a1eea5caf2ac77c18baa072823076daa152fbeb015	sites=1	classes=declarator_placement_unknown
+pin	40e474486fa5af9ea8742b73759cdbf3e119c15b41f1ddccd25465f0012f1bca	sites=2	classes=declarator_placement_unknown,spell_rejected
+pin	434b0a8b56940943109b27002dd99aad139c539cbad0ea6234215217ada14d5d	sites=15	classes=contested,stay_not_honoured,tag_declares
+pin	533b7d2d2fc8205af00d46482b63c0aa05120c427fd326cd83319caa05a3564d	sites=1	classes=spell_rejected
+pin	553906143c239fc266f2642f296e0b118832c6b5a04330e6fc7917150ff34db7	sites=1	classes=declarator_placement_unknown
+pin	65e95efd2debf811cae81b7e6fa7978ba1f10448e83b6edd7aa89aa19a3d43bb	sites=1	classes=stay_not_honoured
+pin	b70b0e74702b355b66e6c49dce0d34358a9dd64a16900438d432ed8d754913ab	sites=1	classes=declarator_placement_unknown
+pin	b8fa8b14171daf265ce641a2a104ed86bc98318cc18f2b77f959cf0b7a7166a0	sites=1	classes=stay_not_honoured
+pin	be35ecb2874f4228e40582e6bae9b10af760790a14188f789162cf4f50909068	sites=1	classes=spell_rejected
+pin	c7e0678c502a7edbddce3a827a0a01b2c353a6eff6a416cb8dcb5eaa51cf5bee	sites=1	classes=spell_rejected
+pin	cc67fc178c01dea1143dcc25b5319c17d99c703ce9a9d3a37b419c4608505c30	sites=1	classes=stay_not_honoured
+pin	d0ba671512a69dce30b366f4e627a4c0b29b94640f59d7c6f1030d250bb84aa3	sites=1	classes=spell_rejected
+pin	d41c40fb79361eb8c3a38c0074f4146da5fa93b20823d7792d7729fa41e3cf52	sites=1	classes=spell_rejected
+pin	ebda61e06c865254f430647f1cbdec73497204600136b94db5cce5a95402f504	sites=1	classes=stay_not_honoured

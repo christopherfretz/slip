@@ -1,0 +1,79 @@
+{
+  "round": 2,
+  "stop_reason": "continue",
+  "planned": 151,
+  "unparsed": 0,
+  "edits": 0,
+  "edit_set_state": "refused",
+  "edit_set_id": "00a1f9ea2684780e41b5d2fb6810af80f5110667b196f8943fb8d85825ee6742",
+  "basis_id": "28bc40b9189658fb144c461ce6005925decc21602588f6a237e9ac1512920d30",
+  "basis_verified": true,
+  "stay_set_size": 1722,
+  "pins_added": 169,
+  "pins_total": 518,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 1190,
+  "stayers": 1652,
+  "stay_seeds_by_rule": {
+    "PhysicalFriend": 115,
+    "S1g": 2,
+    "S2": 1,
+    "S4": 406,
+    "S6": 920,
+    "S7": 278
+  },
+  "t2_entities": [
+    {
+      "key": "fae7d7b1a756750ea1fa8a94f4ed68784a47c2ef95abb17af6db575ead51b123",
+      "name": "llvm::itaniumDemangle(std::basic_string_view<char>, bool)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/Demangle/Demangle.h"
+    }
+  ],
+  "sites_by_reason": {
+    "declarator_placement_unknown": 2,
+    "spell_rejected": 154,
+    "stay_not_honoured": 5,
+    "unnamed_view": 1
+  },
+  "pin_none_by_reason": {},
+  "pin_none_files": 0,
+  "pins_per_use": 71,
+  "pins_hf_only": 98,
+  "hf_roots": 5,
+  "macro_held": 0,
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 0,
+  "macro_edited_t2": 0,
+  "block_refusals": {
+    "declarator_placement_unknown": 2,
+    "spell_rejected": 154,
+    "stay_not_honoured": 5,
+    "unnamed_view": 1
+  },
+  "requalify_refusals": {
+    "rq_unemitted": 4161
+  },
+  "contested": {},
+  "indeterminate": {
+    "unaccounted": 18445
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 5,
+  "wraps": 0,
+  "wrap_causes": {
+    "cond_imbalance": 3,
+    "not_plain:anonymous": 1
+  },
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 194919605338,
+  "peak_rss_max": 329572352,
+  "peak_rss_sum": 1479790592,
+  "physical_friend_links": 153
+}

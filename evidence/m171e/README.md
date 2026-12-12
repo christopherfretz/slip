@@ -1,0 +1,2 @@
+-171 early freeze 2af2fca79 (Kiln 2b4d92d03, odr-use half only; Kiln 5175/-1631/PR B not at pin), lib-support-slice: verified 12 vbo 121 unchanged 12 indet 6 vr 0, wrong 0, movers 1690->927, moved_owned 32.6% (927/2842; main 915). Final seeds: S2 1 (main ~38), S6 1155, S4 413, S7 300, PhysicalFriend 115.
+Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.
