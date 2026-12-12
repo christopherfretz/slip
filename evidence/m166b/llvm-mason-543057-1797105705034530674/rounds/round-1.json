@@ -1,0 +1,99 @@
+{
+  "round": 1,
+  "stop_reason": "continue",
+  "planned": 151,
+  "unparsed": 0,
+  "edits": 0,
+  "edit_set_state": "refused",
+  "edit_set_id": "3bade1169baa812d6737ba6ccb01d519ac4d17f692ab7b058531d7d1d995667a",
+  "basis_id": "b29186e09df18e01f9b3ee4091377ebbc5640af56c78b8f31db1bc9f940ba85e",
+  "basis_verified": true,
+  "stay_set_size": 1222,
+  "pins_added": 528,
+  "pins_total": 528,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 1664,
+  "stayers": 1178,
+  "stay_seeds_by_rule": {
+    "PhysicalFriend": 113,
+    "S1g": 2,
+    "S2": 38,
+    "S4": 315,
+    "S6": 567,
+    "S7": 187
+  },
+  "sites_by_reason": {
+    "contested": 78,
+    "declarator_placement_unknown": 40,
+    "directive_visibility_unknown": 3,
+    "divergent": 12,
+    "found_split": 4,
+    "macro_body": 2,
+    "spell_rejected": 1786,
+    "spell_rejected:anchor_unnamed": 29,
+    "spell_rejected:kiln_dependent_name": 16,
+    "spell_rejected:kiln_gcc_portability": 4,
+    "spell_rejected:kiln_hidden_entity": 6,
+    "spell_rejected:kiln_landing_earlier_in_expansion": 4,
+    "spell_rejected:kiln_member_specialization": 6,
+    "spell_rejected:kiln_no_evidence": 1172,
+    "spell_rejected:kiln_qualifier_glues": 152,
+    "spell_rejected:kiln_qualifier_unstable": 388,
+    "spell_rejected:kiln_unsupported_form": 9,
+    "stay_not_honoured": 12,
+    "tag_declares": 6
+  },
+  "pin_none_by_reason": {
+    "contested": 1,
+    "divergent": 12,
+    "spell_rejected": 5
+  },
+  "pin_none_files": 9,
+  "pins_per_use": 469,
+  "pins_hf_only": 59,
+  "hf_roots": 12,
+  "macro_held": 8,
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 0,
+  "macro_edited_t2": 0,
+  "block_refusals": {
+    "declarator_placement_unknown": 40,
+    "directive_visibility_unknown": 3,
+    "found_split": 4,
+    "macro_body": 2,
+    "spell_rejected": 1786,
+    "stay_not_honoured": 12,
+    "tag_declares": 6
+  },
+  "requalify_refusals": {
+    "m4.rq.pin_none.units_stay": 4,
+    "m4.rq.t2.declarative": 12,
+    "rq_unemitted": 13198
+  },
+  "contested": {
+    "contested": 78,
+    "divergent": 12,
+    "rq_contested": 87
+  },
+  "indeterminate": {
+    "unaccounted": 26620
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 12,
+  "wraps": 0,
+  "wrap_causes": {
+    "cond_imbalance": 1
+  },
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 129300298851,
+  "peak_rss_max": 331714560,
+  "peak_rss_sum": 1527713792,
+  "physical_friend_links": 153
+}

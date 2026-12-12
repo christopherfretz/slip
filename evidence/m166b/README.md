@@ -1,0 +1,2 @@
+-166 fix head 0dc1767a2 (Kiln a3e1ff69e), lib-support-slice: still unfinished at max_rounds, refused 140/151, movers 1664->679, moved_owned 23.9% (main 32.2%), wrong 0. Round 1: spell_rejected 1786 total incl kiln_no_evidence 1172, kiln_qualifier_unstable 388, kiln_qualifier_glues 152; QualifierUnstable 13-15 non-converging rounds 4-8. SupportTests run stopped.
+Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.
