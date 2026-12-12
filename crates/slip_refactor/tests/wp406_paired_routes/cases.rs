@@ -235,3 +235,45 @@ int main() {{ return fits(3ul) && unrelated() == 42 ? 0 : 1; }}
         assert_eq!(e.verified, Some(false), "the resident joins the found set:\n{image}");
     }
 }
+
+/// A paired route can leave its directive's namespace with nothing staying, so
+/// U1 retargets the directive, and a C-linkage redefinition after it is asked
+/// again: the requalifier may root it (`int ::legacy::c_var = 1;`). The image
+/// compiles and runs as before, and either keeps the definition's spelling or
+/// is not verified; never a wrong image. (WP-329's case keeps its literal
+/// with a policy line to test the kept spelling.)
+#[test]
+fn wp406_c_linkage_redefinition_after_a_retargeted_directive_is_safe() {
+    let main = r#"#include "dep/dep.h"
+namespace legacy {
+struct M {
+  unsigned long long v;
+};
+extern "C" { extern int c_var; }
+namespace literals {
+constexpr M operator""_m(unsigned long long v) { return {v}; }
+}
+}
+using namespace legacy::literals;
+static_assert((5_m).v == 5);
+inline int k() { return legacy::c_var; }
+extern "C" { int c_var = 1; }
+int main() { return k() - 1; }
+"#;
+    let dep = "#pragma once\nnamespace legacy {\nextern \"C\" { extern int c_var; }\n}\n";
+    let tag = "wp406_c_linkage_after_retarget";
+    let done = converge(tag, &[("a.cpp", main), ("dep/dep.h", dep)], &one("a.cpp"), "");
+    let literal = "legacy::literals::operator\"\"_m(unsigned long long)";
+    assert!(!done.stays(literal) && !done.stays("legacy::M"), "{tag}: {}", done.summary());
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{tag}: {:?}\n{}", e.refusals, done.summary());
+    assert_eq!(e.pin_none, 0, "{tag}: {}", done.summary());
+    let image = engine_text(&done, "a.cpp");
+    assert!(image.contains("using namespace acme::literals;"), "{tag}:\n{image}");
+    let (pre, post) = case_exits(&done, &["a.cpp"]);
+    assert!(pre.is_some() && post == pre, "{tag}: exits {pre:?} -> {post:?}\n{image}");
+    if verify_target() {
+        let kept = image.contains("extern \"C\" { int c_var = 1; }");
+        assert!(kept || e.verified == Some(false), "{tag}: {:?}\n{image}", e.verified);
+    }
+}
