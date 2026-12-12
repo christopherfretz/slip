@@ -1316,6 +1316,8 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         pp_shadow_volatile,
         pp_shadow_havoc,
         pp_shadow_params,
+        dump_written_ref_spellings,
+        discard_check,
     } = a;
     macro_rules! io {
         ($($field:ident),* $(,)?) => {
@@ -1466,6 +1468,13 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         dump_friend_bindings,
         // Kiln WP-4967: the fates dump (`-fkiln-dump-pp-record=fates`).
         dump_pp_record_fates,
+        // Kiln WP-5118: the spelling-record dump
+        // (`-fkiln-dump-written-ref-spellings`). Kiln WP-5127: the
+        // discarded-only marks' switches, which turn the marks off
+        // (`-fkiln-discard-marks=off`) or write or read a trial log
+        // (`-fkiln-discard-trials-log=`, `-fkiln-discard-trials-skip=`).
+        dump_written_ref_spellings,
+        discard_check,
     );
     // The parts of three option groups that are files or reports; their
     // limits and the sanitizer set are the language's.
@@ -1817,6 +1826,8 @@ mod tests {
         "-fkiln-dump-expr-extents",
         "-fkiln-dump-stmt-extents",
         "-fkiln-dump-pp-record=source-order",
+        // Kiln WP-5118's spelling-record dump (WP-408).
+        "-fkiln-dump-written-ref-spellings",
         "-working-directory=/",
         "-ftime-trace",
         "-fconstexpr-report=text",
@@ -1869,6 +1880,10 @@ mod tests {
             ("--driver-mode=gcc", "clang_driver_mode_option"),
             ("-ccc-install-dir=/virtual", "clang_install_dir_option"),
             ("-no-canonical-prefixes", "clang_no_canonical_prefixes"),
+            // Kiln WP-5127's discarded-only mark switches (WP-408).
+            ("-fkiln-discard-marks=off", "discard_check"),
+            ("-fkiln-discard-trials-log=trials.log", "discard_check"),
+            ("-fkiln-discard-trials-skip=trials.log", "discard_check"),
         ] {
             let actual = Args::parse_as("kiln", &[arg.to_owned()]);
             assert_eq!(io_change(&base, &actual), Some(field), "{arg}");
