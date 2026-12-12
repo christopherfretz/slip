@@ -33,13 +33,15 @@ struct PerFileDefined {
     unknown: BTreeSet<Digest>,
 }
 
+type DefinitionFactsByFile = BTreeMap<Vec<u8>, (DefinedFact, Option<OdrUsesFact>)>;
+
 #[allow(clippy::too_many_lines, reason = "owned definition and declaration classification")]
 pub(super) fn collect(
     unit: &Unit<'_>,
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-) -> Result<BTreeMap<Vec<u8>, (DefinedFact, Option<OdrUsesFact>)>, String> {
+) -> Result<DefinitionFactsByFile, String> {
     let ast = unit.ast();
     let sm = unit.sm();
     let mut per_file: BTreeMap<Vec<u8>, PerFileDefined> = BTreeMap::new();

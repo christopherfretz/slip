@@ -2155,9 +2155,9 @@ pub struct OdrUsed {
     pub name: String,
 }
 
-/// Per-observer evidence covering the accompanying DefinedFact's declared-only keys.
+/// Per-observer evidence covering the accompanying `DefinedFact`'s declared-only keys.
 /// A covered key absent from both lists is known unused. A file with an old
-/// DefinedFact and no ODR-use row has only the legacy use evidence.
+/// `DefinedFact` and no ODR-use row has only the legacy use evidence.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OdrUsesFact {
     /// Keys for which Kiln recorded an ODR use, in ascending order.
