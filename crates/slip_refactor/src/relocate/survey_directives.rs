@@ -157,7 +157,9 @@ struct NamespacePriorMembers {
 /// verify which directives found it, so which directives it reaches is unknown; WP-245).
 #[allow(
     clippy::too_many_lines,
-    reason = "single-pass directive table build plus O(D log T) directive and alias fact extraction"
+    clippy::too_many_arguments,
+    reason = "single-pass directive table build plus O(D log T) directive and alias fact extraction, \
+              with the shared extract caches and the hold writer's paired reach"
 )]
 pub(super) fn collect(
     unit: &Unit<'_>,
