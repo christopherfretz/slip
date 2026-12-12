@@ -930,3 +930,76 @@ int detail::h() { return 7; }
         }
     });
 }
+
+#[test]
+fn wp426_macro_opening_has_fates_and_member_boundaries_but_no_split_projection() {
+    use slip_kiln::kiln::pp::Fate;
+    use slip_kiln::kiln::requal::{OpeningWrapSegment, RequalReason, RequalSession, SplitSide};
+
+    let macro_src =
+        "#define OPEN namespace legacy {\n#define CLOSE }\nOPEN\nint keep;\nint move_me;\nCLOSE\n";
+    let plain_src = "namespace legacy {\nint keep;\nint move_me;\n}\n";
+    for (tag, source) in [("plain", plain_src), ("macro", macro_src)] {
+        with_unit(tag, &[("a.cpp", source.as_bytes())], "a.cpp", false, |unit| {
+            let ast = unit.ast();
+            let sm = unit.sm();
+            let pp = unit.pp_record().unwrap();
+            let file = unit.main_file().unwrap();
+            let def = ast.namespace_defs().next().unwrap();
+            let name = def.name.unwrap();
+            let dst = ast.symbols().intern("acme");
+
+            if tag == "macro" {
+                let body = slip_kiln::ranges::body_range(unit, name).unwrap().range;
+                let fates: Vec<_> =
+                    pp.fates(sm, sm.loc(body.file, body.lo)).map(|(_, fate)| fate).collect();
+                assert_eq!(fates, [Fate::Delivered { at: name.lo }]);
+            }
+
+            let lo = u32::try_from(source.find("int move_me;").unwrap()).unwrap();
+            let hi = lo + u32::try_from("int move_me;".len()).unwrap();
+            for at in [lo, hi] {
+                assert_eq!(unit.placement_admissible(file, at).unwrap().opening, def.decl);
+            }
+
+            let whole = RequalSession::with_retained_openings(ast, sm, pp, &[def.decl], dst, &[]);
+            let lo = sm.loc(file, lo);
+            let hi = sm.loc(file, hi);
+            let opening = def.decl;
+            let segments = [
+                OpeningWrapSegment {
+                    opening,
+                    start: None,
+                    end: Some(lo),
+                    side: SplitSide::Retained,
+                },
+                OpeningWrapSegment {
+                    opening,
+                    start: Some(lo),
+                    end: Some(hi),
+                    side: SplitSide::Moved,
+                },
+                OpeningWrapSegment {
+                    opening,
+                    start: Some(hi),
+                    end: None,
+                    side: SplitSide::Retained,
+                },
+            ];
+            let split =
+                RequalSession::with_split_segments(ast, sm, pp, &[def.decl], &segments, dst, &[]);
+
+            if tag == "macro" {
+                let whole = whole.err().expect("macro header currently lacks a certificate");
+                let split = split.err().expect("macro braces currently lack a certificate");
+                eprintln!("whole={whole:?} split={split:?}");
+                assert_eq!(whole, RequalReason::InsideMacroInvocation);
+                assert_eq!(split.reason, RequalReason::InsideMacroInvocation);
+                assert_eq!(split.boundary, Some(def.lbrace));
+            } else {
+                assert!(whole.is_ok(), "plain whole: {:?}", whole.err());
+                assert!(split.is_ok(), "plain split: {:?}", split.err());
+            }
+        });
+    }
+}
