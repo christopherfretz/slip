@@ -1071,6 +1071,7 @@ impl Walk<'_> {
                     elems,
                     main: false,
                     marks: Vec::new(),
+                    selections: Vec::new(),
                 });
                 ur.set_sels.push(data.sel_rows);
             }
@@ -1131,6 +1132,7 @@ impl Walk<'_> {
                             elems: Vec::new(),
                             main: false,
                             marks: data.marks,
+                            selections: Vec::new(),
                         },
                     });
                 }
@@ -1165,6 +1167,7 @@ impl Walk<'_> {
                     elems: Vec::new(),
                     main: false,
                     marks: data.marks,
+                    selections: Vec::new(),
                 });
             }
             SiteDecision::NotSite | SiteDecision::NotAdmitted | SiteDecision::Set(_) => {
@@ -1206,6 +1209,7 @@ impl Walk<'_> {
                     elems,
                     main: false,
                     marks: Vec::new(),
+                    selections: Vec::new(),
                 });
                 ur.set_sels.push(data.sel_rows);
                 true
@@ -1559,7 +1563,7 @@ fn finalize_set_site(
 
     match join {
         SetJoin::Pattern { entries, site_name } => {
-            let (sel_rows, rows) = crate::gpat::encode_sel_rows(w, entries, specs_by_entry)?;
+            let selections = crate::gpat::encode_sel_rows(w, entries, specs_by_entry)?;
             let chain = entries.first().map_or(crate::gpat::Chain::Closed, |&(_, id)| {
                 rule_scope.chain_on_lexical_chain(w.ast, w.sm, w.rules, id, *site_name)
             });
@@ -1569,15 +1573,16 @@ fn finalize_set_site(
                     kind: SiteKind::Set,
                     payload,
                     keep: false,
-                    rows,
+                    rows: selections.count,
                     hider,
                     clear,
                     hider_refs,
                     elems,
                     main,
                     marks: Vec::new(),
+                    selections: selections.rows,
                 },
-                sel_rows,
+                selections.bytes,
             ))
         }
         SetJoin::NotSite | SetJoin::NotAdmitted => None,
@@ -1602,7 +1607,7 @@ fn site_chain(
     }
 }
 
-fn extract_unit_key(ref_bytes: &[u8]) -> Option<Digest> {
+pub(crate) fn extract_unit_key(ref_bytes: &[u8]) -> Option<Digest> {
     if ref_bytes.len() == 33 && ref_bytes[0] == crate::refs::REF_UNIT as u8 {
         let mut k = [0u8; 32];
         k.copy_from_slice(&ref_bytes[1..33]);
@@ -1629,6 +1634,7 @@ mod tests {
             elems: Vec::new(),
             main: false,
             marks: Vec::new(),
+            selections: Vec::new(),
         }
     }
 

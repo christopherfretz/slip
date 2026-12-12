@@ -17,9 +17,9 @@ use slip_model::digests::{
 use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
-    Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, ChangedSite, RelaxedSite,
-    RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE, SetElem,
-    SiteKind, pattern_digest, set_payload_digest_checked,
+    Accepted, AttemptFeed, BindingChange, CHANGED_EXPOSED, CHANGED_MAIN_FILE, ChangedSite,
+    RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE,
+    SelectionRow, SetElem, SiteKind, pattern_digest, set_payload_digest_checked,
 };
 use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
 
@@ -349,6 +349,9 @@ impl fmt::Debug for RelaxedContext<'_> {
 pub struct Comparison {
     /// Every finding, ordered by `(rank, file, key)` (§6, `FindingKind::rank`).
     pub findings: Vec<Finding>,
+    /// Instantiated selection changes in matched declared findings, ordered by
+    /// `(key, site, slot, specialization)`. Evidence for a subsequent plan only.
+    pub binding_changes: Vec<BindingChange>,
     /// Derived keys only the pre-image has (§4 step 3).
     pub only_pre: u64,
     /// Derived keys only the post-image has.
@@ -1072,6 +1075,43 @@ fn site_passes(
     }
 }
 
+/// The equal frame aligns the set sites. The rows are joined within each site
+/// by slot and specialization. Multiple rows at one coordinate have no
+/// recorded order that could pair their selections across parses.
+fn binding_changes(pre: &RelaxedUnit, post: &RelaxedUnit, out: &mut Vec<BindingChange>) {
+    if pre.frame != post.frame || pre.sites.len() != post.sites.len() {
+        return;
+    }
+    let coordinate = |r: &SelectionRow| (r.slot, r.specialization);
+    for (site, (p, q)) in pre.sites.iter().zip(&post.sites).enumerate() {
+        if p.kind != SiteKind::Set || q.kind != SiteKind::Set || p.keep || q.keep {
+            continue;
+        }
+        runs(&p.selections, &q.selections, coordinate, |(slot, specialization), pp, qq| {
+            let ([p], [q]) = (pp, qq) else { return };
+            let (Some(before), Some(after)) = (p.outcome, q.outcome) else { return };
+            if before == after {
+                return;
+            }
+            let holder = p.holder.filter(|id| Some(*id) == q.holder);
+            if p.unit.is_none() && q.unit.is_none() && holder.is_none() {
+                return;
+            }
+            out.push(BindingChange {
+                key: pre.key,
+                site: site as u64,
+                slot,
+                specialization,
+                before,
+                after,
+                before_unit: p.unit,
+                after_unit: q.unit,
+                holder,
+            });
+        });
+    }
+}
+
 /// Step 2r (`spec/verify.md` §4 step 2r) for one non-indeterminate key `key`
 /// with differing strict digests in `pk` and `qk`.
 #[allow(clippy::too_many_arguments)]
@@ -1084,6 +1124,7 @@ fn try_step_2r(
     cx: &RelaxedContext<'_>,
     exemptions: &Exemptions,
     stats: &mut RelaxedStats,
+    binding_evidence: Option<&mut Vec<BindingChange>>,
 ) -> Result<Option<Accepted>, CompareError> {
     let (r, a) = diffs;
     // Exactly one unit per side (multiplicity 1 in both images, and in R(k) / A(k)).
@@ -1107,6 +1148,13 @@ fn try_step_2r(
     // Both units have a RelaxedUnit; from here, a refusal counts in `verify.relaxed.refused`.
     if pre_u.relaxed != post_u.relaxed || pre_u.sites.len() != post_u.sites.len() {
         stats.refused += 1;
+        if class == GroupClass::Declared
+            && cx.has_namespace_rule
+            && cx.namespace_rule_used
+            && let Some(out) = binding_evidence
+        {
+            binding_changes(pre_u, post_u, out);
+        }
         return Ok(None);
     }
     let mut changed: Vec<ChangedSite> = Vec::new();
@@ -1186,6 +1234,7 @@ pub fn compare_groups_full(
     let pre_alts = relaxed.map_or(&[][..], |cx| cx.pre_alternates);
     let alt_keys = alternate_keys(alternates, pre_alts);
     let mut findings = Vec::new();
+    let mut binding_evidence = Vec::new();
     let mut used = Vec::new();
     let mut accepted = Vec::new();
     let mut relaxed_stats = RelaxedStats::default();
@@ -1269,6 +1318,7 @@ pub fn compare_groups_full(
                     cx,
                     exemptions,
                     &mut relaxed_stats,
+                    Some(&mut binding_evidence),
                 ) {
                     Ok(Some(acc)) => {
                         accepted.push(acc);
@@ -1374,6 +1424,7 @@ pub fn compare_groups_full(
     used.dedup();
     Ok(Comparison {
         findings,
+        binding_changes: binding_evidence,
         only_pre,
         only_post,
         used,
@@ -1412,8 +1463,17 @@ fn compare_derived(
             (false, false) => {
                 if let Some(cx) = relaxed
                     && !pk.iter().chain(qk).any(|o| o.substitution_attempt)
-                    && let Some(acc) =
-                        try_step_2r(key, pk, qk, (&r, &a), alt_keys, cx, exemptions, relaxed_stats)?
+                    && let Some(acc) = try_step_2r(
+                        key,
+                        pk,
+                        qk,
+                        (&r, &a),
+                        alt_keys,
+                        cx,
+                        exemptions,
+                        relaxed_stats,
+                        None,
+                    )?
                 {
                     accepted.push(acc);
                     continue;
@@ -1660,6 +1720,7 @@ pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: 
     // they take no part in the verdict.
     let Comparison {
         mut findings,
+        binding_changes: _,
         only_pre,
         only_post,
         used,

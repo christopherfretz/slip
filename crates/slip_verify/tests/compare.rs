@@ -120,6 +120,7 @@ fn none() -> Comparison {
         operands_one_sided: 0,
         notes: vec![],
         accepted: vec![],
+        binding_changes: Vec::new(),
         relaxed_stats: slip_verify::RelaxedStats::default(),
     }
 }
@@ -517,6 +518,7 @@ fn s4_3_derived_indeterminate_on_one_side_only_is_a_finding_not_counted() {
             operands_one_sided: 0,
             notes: vec![],
             accepted: vec![],
+            binding_changes: Vec::new(),
             relaxed_stats: slip_verify::RelaxedStats::default(),
         }
     );
@@ -547,6 +549,7 @@ fn s4_3_emitted_one_sided_key_is_a_finding() {
             operands_one_sided: 0,
             notes: vec![],
             accepted: vec![],
+            binding_changes: Vec::new(),
             relaxed_stats: slip_verify::RelaxedStats::default(),
         }
     );
@@ -712,6 +715,7 @@ fn counts(findings: Vec<Finding>, only_pre: u64, only_post: u64, used: &[u8]) ->
         operands_one_sided: 0,
         notes: vec![],
         accepted: vec![],
+        binding_changes: Vec::new(),
         relaxed_stats: slip_verify::RelaxedStats::default(),
     }
 }

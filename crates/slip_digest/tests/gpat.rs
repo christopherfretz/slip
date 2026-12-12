@@ -31,7 +31,7 @@ use slip_model::names::Names;
 use slip_model::overlay::{Content, Overlay, OverlayFile};
 use slip_model::relaxed::{
     Accepted, CHANGED_MAIN_FILE, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE,
-    SCOPED_STAYER, SCOPED_UNRELATED,
+    SCOPED_STAYER, SCOPED_UNRELATED, SelectionTarget,
 };
 use slip_model::result::State as ResultState;
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
@@ -897,6 +897,7 @@ fn s6_2_call_set_grows_accepted() {
     assert!(res.findings().is_empty(), "findings: {:?}", res.findings());
     assert_eq!(res.accepted().len(), 1);
     assert!(res.accepted()[0].changed[0].rows >= 1);
+    assert!(res.cmp().binding_changes.is_empty());
 }
 
 /// §6.2 `stayer-loses-mover`: a dependency's template saw an owned operator
@@ -1084,6 +1085,20 @@ fn s6_2_builtin_to_user_rejected() {
     });
     assert!(res.has_finding(FindingKind::Changed), "findings: {:?}", res.findings());
     assert!(res.accepted().is_empty());
+    let [change] = res.cmp().binding_changes.as_slice() else {
+        panic!("expected one changed selection, got {:?}", res.cmp().binding_changes);
+    };
+    assert!(
+        res.findings().iter().any(|f| f.kind == FindingKind::Changed && f.key == Some(change.key))
+    );
+    assert_eq!((change.site, change.slot), (0, 0));
+    assert_eq!(change.before.target, SelectionTarget::Builtin);
+    let SelectionTarget::Entity(target) = change.after.target else {
+        panic!("expected the resident's key in the post-image selection");
+    };
+    assert_eq!(change.before_unit, None);
+    assert_eq!(change.after_unit, Some(target));
+    assert_eq!(change.holder, Some(change.key));
 }
 
 /// §6.2 `rewritten-flag`: C++20 `a != b` where pre selects `operator!=` directly

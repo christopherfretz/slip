@@ -12,9 +12,10 @@ use slip_model::digests::{
 use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::names::Names;
 use slip_model::relaxed::{
-    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, ChangedSite, RelaxedSite, RelaxedUnit,
-    SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE, SCOPED_STAYER, SetElem, SiteKind,
-    frame_digest, pattern_digest, payload_digest, relaxed_digest, set_payload_digest,
+    Accepted, BindingChange, CHANGED_EXPOSED, CHANGED_MAIN_FILE, ChangedSite, RelaxedSite,
+    RelaxedUnit, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE, SCOPED_STAYER, SelectionOutcome,
+    SelectionRow, SelectionTarget, SetElem, SiteKind, frame_digest, pattern_digest, payload_digest,
+    relaxed_digest, set_payload_digest,
 };
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
@@ -53,6 +54,7 @@ fn set_site(keep: bool, rows: u64, hider: bool, elems: Vec<SetElem>) -> RelaxedS
         elems,
         main: false,
         marks: Vec::new(),
+        selections: Vec::new(),
     }
 }
 
@@ -68,6 +70,7 @@ fn string_site(payload_bytes: &[u8], marks: Vec<u64>) -> RelaxedSite {
         elems: Vec::new(),
         main: false,
         marks,
+        selections: Vec::new(),
     }
 }
 
@@ -86,6 +89,84 @@ fn relaxed_unit(
         frame: frame_digest(sp, b""),
         sites,
         name: format!("unit_{key}"),
+    }
+}
+
+#[test]
+fn binding_changes_require_a_unique_outcome_at_the_same_coordinate() {
+    let class = GroupClass::Declared;
+    let pre = group(class, b"/a.h", vec![u(1, 0x10)]);
+    let post = group(class, b"/a.h", vec![u(1, 0x11)]);
+    let before =
+        SelectionOutcome { target: SelectionTarget::Builtin, rewritten: false, reversed: false };
+    let after = SelectionOutcome { target: SelectionTarget::Entity(d(3)), ..before };
+    let previous = SelectionRow {
+        slot: 0,
+        specialization: d(2),
+        outcome: Some(before),
+        unit: None,
+        holder: Some(d(1)),
+    };
+    let next = SelectionRow { outcome: Some(after), unit: Some(d(3)), ..previous };
+    let set = set_site(false, 1, false, Vec::new());
+    let compare = |rows, frame| {
+        let pre = &pre;
+        let post = &post;
+        let ru_pre = [relaxed_unit(
+            class,
+            1,
+            0x10,
+            b"pattern",
+            vec![RelaxedSite { selections: vec![previous], ..set.clone() }],
+        )];
+        let mut ru_post = [relaxed_unit(
+            class,
+            1,
+            0x11,
+            frame,
+            vec![RelaxedSite { selections: rows, ..set.clone() }],
+        )];
+        ru_post[0].relaxed = relaxed_digest(frame, b"", b"changed sel");
+        let cx = RelaxedContext {
+            pre: &ru_pre,
+            post: &ru_post,
+            has_namespace_rule: true,
+            pre_alternates: &[],
+            namespace_rule_used: true,
+            claim_holds: &|_| false,
+            pre_attempts: &[],
+            post_attempts: &[],
+        };
+        compare_groups_relaxed(&[pre], &[post], &Exemptions::none(), Some(&cx)).unwrap()
+    };
+    let cmp = compare(vec![next], b"pattern");
+    assert_eq!(cmp.findings[0].kind, FindingKind::Changed);
+    assert_eq!(
+        cmp.binding_changes,
+        [BindingChange {
+            key: d(1),
+            site: 0,
+            slot: 0,
+            specialization: d(2),
+            before,
+            after,
+            before_unit: None,
+            after_unit: Some(d(3)),
+            holder: Some(d(1)),
+        }]
+    );
+    for (rows, frame) in [
+        (vec![next], &b"different frame"[..]),
+        (vec![], b"pattern"),
+        (vec![previous], b"pattern"),
+        (vec![SelectionRow { slot: 1, ..next }], b"pattern"),
+        (vec![SelectionRow { specialization: d(4), ..next }], b"pattern"),
+        (vec![SelectionRow { outcome: None, ..next }], b"pattern"),
+        (vec![previous, next], b"pattern"),
+    ] {
+        let cmp = compare(rows, frame);
+        assert_eq!(cmp.findings[0].kind, FindingKind::Changed);
+        assert!(cmp.binding_changes.is_empty(), "{cmp:?}");
     }
 }
 
@@ -1044,6 +1125,7 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         elems: vec![e_post.clone(), e_post],
         main: false,
         marks: Vec::new(),
+        selections: Vec::new(),
     };
     let ru_post_dup = vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![dup_post_site])];
     let cmp3 = compare_groups_relaxed(
