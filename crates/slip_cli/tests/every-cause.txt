@@ -9,6 +9,8 @@
 # closed list, such as a lambda called in a requires-clause: those keys list
 # `unaccounted substitution/unaccounted` after their first cause.
 pitfalls	r24-emitted-instantiation-lost/pre-28/bad-28	pre	derived_indeterminate f<int>(int)::<default_argument 0>	undeclared_local; unaccounted local/numbering
+relocate	adl_hold_r2/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of std::__detail::__3way_builtin_ptr_cmp<void *, void *>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+relocate	adl_hold_r2/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of std::__detail::__3way_builtin_ptr_cmp<void *, void *>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
 relocate	fr10_kl_alone/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<int>	undeclared_local; unaccounted local/numbering; unaccounted substitution/unaccounted; unaccounted key/cycle
 relocate	fr10_kl_alone/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<int>	undeclared_local; unaccounted local/numbering; unaccounted substitution/unaccounted; unaccounted key/cycle
 relocate	fr10_kl_direct_none/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<int>	undeclared_local; unaccounted local/numbering; unaccounted substitution/unaccounted; unaccounted key/cycle
