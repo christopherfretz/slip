@@ -5,7 +5,7 @@
 //! lambda (Kiln's `Ast::closure_owner`), as it does for a lambda in a body. Every case
 //! is compiled by clang.
 
-use super::{Done, converge, engine, engine_text, verify_cli, verify_target};
+use super::{Done, assert_kiln_refused, converge, engine, engine_text, verify_cli, verify_target};
 
 /// The case's stay policy holds `kept`; `Buf` moves; the image compiles under clang and
 /// spells `Buf` from the kept text as the moved class; `slip verify` accepts it.
@@ -85,7 +85,10 @@ class Buf { public: int v; };
 int unrelated() { return 42; }
 }
 ";
-    assert_requalified(&run("wp358_defarg", src, "stay legacy::f"), "legacy::f");
+    let done = run("wp358_defarg", src, "stay legacy::f");
+    // WP-405: Kiln answers no spelling in the closure it places at namespace scope
+    // (`kiln_no_evidence`, a Kiln request): the round refuses and writes nothing.
+    assert_kiln_refused("wp358_defarg", &done, "kiln_no_evidence");
 }
 
 /// The same shape on a function template.
@@ -98,16 +101,10 @@ class Buf { public: int v; };
 int unrelated() { return f(1); }
 }
 ";
-    let got = run("wp358_defarg_tmpl", src, "stay legacy::f");
-    assert_requalified_verify(
-        &got,
-        "legacy::f",
-        Some(&[
-            "finding derived_indeterminate 1 legacy::f<int>(int, int)::<default_argument 1>",
-            "observers mismatch=1 indeterminate_only=1",
-            "verdict not_verified",
-        ]),
-    );
+    let done = run("wp358_defarg_tmpl", src, "stay legacy::f");
+    // WP-405: Kiln answers no spelling in the closure it places at namespace scope
+    // (`kiln_no_evidence`, a Kiln request): the round refuses and writes nothing.
+    assert_kiln_refused("wp358_defarg_tmpl", &done, "kiln_no_evidence");
 }
 
 /// A lambda nested in the default argument's lambda: the inner closure's owner is the
@@ -121,7 +118,10 @@ class Buf { public: int v; };
 int unrelated() { return 42; }
 }
 ";
-    assert_requalified(&run("wp358_defarg_nested", src, "stay legacy::f"), "legacy::f");
+    let done = run("wp358_defarg_nested", src, "stay legacy::f");
+    // WP-405: Kiln answers no spelling in the closure it places at namespace scope
+    // (`kiln_no_evidence`, a Kiln request): the round refuses and writes nothing.
+    assert_kiln_refused("wp358_defarg_nested", &done, "kiln_no_evidence");
 }
 
 /// Control: the same lambda in the function's body.
@@ -147,16 +147,10 @@ class Buf { public: int v; };
 int unrelated() { return f(1); }
 }
 ";
-    let got = run("wp358_p_tmplarg", src, "stay legacy::f");
-    assert_requalified_verify(
-        &got,
-        "legacy::f",
-        Some(&[
-            "finding derived_indeterminate 1 legacy::f<int, 1>(int)::<definition>::<operands>",
-            "observers mismatch=1 indeterminate_only=1",
-            "verdict not_verified",
-        ]),
-    );
+    let done = run("wp358_p_tmplarg", src, "stay legacy::f");
+    // WP-405: Kiln answers no spelling in the closure it places at namespace scope
+    // (`kiln_no_evidence`, a Kiln request): the round refuses and writes nothing.
+    assert_kiln_refused("wp358_p_tmplarg", &done, "kiln_no_evidence");
 }
 
 /// Probe: a lambda in a default member initializer of a kept class.
@@ -223,7 +217,10 @@ class Buf { public: int v; };
 int unrelated() { return f(1); }
 }
 ";
-    assert_requalified(&run("wp358_p_noexcept", src, "stay legacy::f"), "legacy::f");
+    let done = run("wp358_p_noexcept", src, "stay legacy::f");
+    // WP-405: Kiln answers no spelling in the closure it places at namespace scope
+    // (`kiln_no_evidence`, a Kiln request): the round refuses and writes nothing.
+    assert_kiln_refused("wp358_p_noexcept", &done, "kiln_no_evidence");
 }
 
 /// Probe: a lambda in a kept variable's initializer.
@@ -236,7 +233,10 @@ class Buf { public: int v; };
 int unrelated() { return v; }
 }
 ";
-    assert_requalified(&run("wp358_p_var", src, "stay legacy::v"), "legacy::v");
+    let done = run("wp358_p_var", src, "stay legacy::v");
+    // WP-405: Kiln answers no spelling in the closure it places at namespace scope
+    // (`kiln_no_evidence`, a Kiln request): the round refuses and writes nothing.
+    assert_kiln_refused("wp358_p_var", &done, "kiln_no_evidence");
 }
 
 /// Probe: the mirror: the function moves, the class stays.
@@ -249,11 +249,10 @@ class Buf { public: int v; };
 int unrelated() { return 42; }
 }
 ";
-    let got = run("wp358_p_mirror", src, "stay legacy::Buf");
-    assert!(got.stays("legacy::Buf") && !got.stays("legacy::f"), "{}", got.summary());
-    assert_sound(&got);
-    let text = engine_text(&got, "t.cpp");
-    assert!(text.contains("legacy::Buf *b"), "Buf is not requalified in the lambda:\n{text}");
+    let done = run("wp358_p_mirror", src, "stay legacy::Buf");
+    // WP-405: Kiln answers no spelling in the closure it places at namespace scope
+    // (`kiln_no_evidence`, a Kiln request): the round refuses and writes nothing.
+    assert_kiln_refused("wp358_p_mirror", &done, "kiln_no_evidence");
 }
 
 /// A default argument added by an out-of-line definition of a member function at file
@@ -286,9 +285,8 @@ int unrelated() { return 42; }
 }
 int legacy::S::g(int a, int k = [](Buf *b) { return 1; }(nullptr)) { return a + k; }
 ";
-    let got = run("wp358_defarg_ool_mirror", src, "stay legacy::Buf");
-    assert!(!got.stays("legacy::S"), "S must move\n{}", got.summary());
-    assert_sound(&got);
-    let text = engine_text(&got, "t.cpp");
-    assert!(text.contains("legacy::Buf *b"), "Buf is not requalified in the lambda:\n{text}");
+    let done = run("wp358_defarg_ool_mirror", src, "stay legacy::Buf");
+    // WP-405: Kiln refuses the out-of-line definition's class qualifier
+    // (`kiln_qualifier_unstable`, a Kiln request): the round refuses and writes nothing.
+    assert_kiln_refused("wp358_defarg_ool_mirror", &done, "kiln_qualifier_unstable");
 }

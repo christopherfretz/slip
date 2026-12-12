@@ -161,23 +161,7 @@ pub(super) fn spell(
     side: Side,
     view: DeclId,
 ) -> Result<Spelled, Why> {
-    let out = pieces_of(ask, keys, rung, side, view);
-    if std::env::var_os("SLIP_DEBUG_SPELL").is_some() {
-        let r = ask.unit.ast().written_refs.get(ask.anchor);
-        eprintln!(
-            "DEBUG spell [{}] site {:?} role {:?} rung {rung:?} side {side:?} head {} -> {:?}",
-            std::thread::current().name().unwrap_or("-"),
-            ask.site,
-            r.role,
-            ask.head,
-            out.as_ref().map(|o| match o {
-                Spelled::Replace(r) => format!("replace rung {} {:?}", r.rung, r.pieces),
-                Spelled::Keep => "keep".to_owned(),
-                Spelled::KeepCertified(_) => "keep certified".to_owned(),
-            })
-        );
-    }
-    let out = out?;
+    let out = pieces_of(ask, keys, rung, side, view)?;
     if let Spelled::Replace(r) = &out
         && !spliced(ask, &r.pieces)
     {
@@ -256,13 +240,12 @@ fn pieces_of(
     if !(declarator && moved) {
         return projected(ask, rung, replaced, global, anchor);
     }
-    let owner = match side {
-        Side::M => view,
-        _ => {
-            let r = ast.written_refs.get(ask.anchor);
-            let entity = r.found.or(r.entity).ok_or(R::AnchorUnnamed)?;
-            ast.enclosing_namespace(entity)
-        }
+    let owner = if side == Side::M {
+        view
+    } else {
+        let r = ast.written_refs.get(ask.anchor);
+        let entity = r.found.or(r.entity).ok_or(R::AnchorUnnamed)?;
+        ast.enclosing_namespace(entity)
     };
     let fallback = AnchorPiece { piece: anchor.piece.clone(), lo: anchor.lo };
     projected(ask, rung, replaced, global, anchor).or_else(|why| {
@@ -300,12 +283,6 @@ fn projected(
         && respell_admissible(session, ask.anchor, 0, NsRef::Real(ast.tu), false).is_ok()
     {
         return Ok(Spelled::Keep);
-    }
-    if std::env::var_os("SLIP_DEBUG_SPELL").is_some() && replaced > 0 {
-        eprintln!(
-            "DEBUG relative: {:?}",
-            respell_admissible_projected(session, ask.anchor, replaced, false)
-        );
     }
     if replaced > 0
         && !global

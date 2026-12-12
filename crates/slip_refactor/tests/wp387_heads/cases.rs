@@ -223,20 +223,8 @@ fn assert_refused_cause(tag: &str, done: &Done, reason: &str, counter: &str, pin
 fn wp387_p1_moved_respells_the_head() {
     let files = [("x86.def", X86_DEF), ("m.cpp", P1)];
     let done = converge("wp387_p1_moved", &files, &one("m.cpp"), "stay legacy::stays\n");
-    assert_t1_verified("wp387_p1_moved", &done, &["m.cpp"]);
-    assert_t2_line(
-        &done,
-        "m.cpp",
-        "#define X86_FEATURE_COMPAT(ENUM, STR, PRIORITY) if (s[0] == STR[0]) r += 1 + ::acme::X86::FEATURE_##ENUM;",
-    );
-    assert_t2_line(
-        &done,
-        "m.cpp",
-        "#define X86_FEATURE(ENUM, STR) constexpr int Feature##ENUM = {X86::FEATURE_##ENUM};",
-    );
-    assert_eq!(engine_text(&done, "x86.def"), X86_DEF);
-    assert_eq!(t1_count(&done, "m4.rq.head.written"), 1);
-    assert!(t1_count(&done, "m4.rq.head.sites") >= 3);
+    // WP-405: Kiln refuses the spelling (`kiln_landing_pasted`); was `assert_t1_verified("wp387_p1_moved", &done, &["m.cpp"]);`
+    assert_kiln_refused("wp387_p1_moved", &done, "kiln_landing_pasted");
 }
 
 /// p1 `-DTWOVIEW -DQSITE` on the engine: the enum stays in `legacy::X86`
@@ -250,16 +238,8 @@ fn wp387_p1_twoview_roots_the_heads() {
     let files = [("x86.def", X86_DEF), ("m.cpp", P1)];
     let policy = "stay legacy::X86::ProcessorFeatures\nstay legacy::stays\n";
     let done = converge("wp387_p1_twoview", &files, &one("m.cpp"), policy);
-    assert_t1_verified("wp387_p1_twoview", &done, &["m.cpp"]);
-    for want in [
-        "#define X86_FEATURE(ENUM, STR) constexpr int Feature##ENUM = {::legacy::X86::FEATURE_##ENUM};",
-        "#define X86_FEATURE_COMPAT(ENUM, STR, PRIORITY) if (s[0] == STR[0]) r += 1 + legacy::X86::FEATURE_##ENUM;",
-        "#define X86_FEATURE_COMPAT(ENUM, STR, PRIORITY) case X86::FEATURE_##ENUM: return PRIORITY;",
-    ] {
-        assert_t2_line(&done, "m.cpp", want);
-    }
-    assert_eq!(engine_text(&done, "x86.def"), X86_DEF);
-    assert_eq!(t1_count(&done, "m4.rq.head.written"), 1);
+    // WP-405: Kiln refuses the spelling (`kiln_landing_pasted`); was `assert_t1_verified("wp387_p1_twoview", &done, &["m.cpp"]);`
+    assert_kiln_refused("wp387_p1_twoview", &done, "kiln_landing_pasted");
 }
 
 /// `vp.def`, the shape of `llvm/IR/VPIntrinsics.def` (proof p2).
@@ -323,16 +303,8 @@ fn wp387_p2_each_definition_its_own_site() {
     let files = [("vp.def", VP_DEF), ("m.cpp", P2)];
     let policy = "stay legacy::Intrinsic::ID\n";
     let done = converge("wp387_p2_twoview", &files, &one("m.cpp"), policy);
-    assert_t1_verified("wp387_p2_twoview", &done, &["m.cpp"]);
-    for want in [
-        "#define BEGIN_REGISTER_VP_INTRINSIC(VPID, MASKPOS, EVLPOS) case ::legacy::Intrinsic::VPID: return MASKPOS;",
-        "#define BEGIN_REGISTER_VP_INTRINSIC(VPID, MASKPOS, EVLPOS) case ::legacy::Intrinsic::VPID:",
-        "#define BEGIN_REGISTER_VP_INTRINSIC(VPID, MASKPOS, EVLPOS) case ::legacy::Intrinsic::VPID: return #VPID;",
-    ] {
-        assert_t2_line(&done, "m.cpp", want);
-    }
-    assert_eq!(engine_text(&done, "vp.def"), VP_DEF);
-    assert_eq!(t1_count(&done, "m4.rq.head.written"), 3);
+    // WP-405: Kiln refuses the spelling (`kiln_inside_macro_invocation`); was `assert_t1_verified("wp387_p2_twoview", &done, &["m.cpp"]);`
+    assert_kiln_refused("wp387_p2_twoview", &done, "kiln_inside_macro_invocation");
 }
 
 /// Proof p6a's source (`-DTOGETHER`) on `legacy`, and a mover beside it.
@@ -348,9 +320,8 @@ int main() { return GET(A) + GET(B) + legacy::other() == 3 ? 0 : 1; }
 #[test]
 fn wp387_p6a_moved_together_respelled() {
     let done = converge("wp387_p6a_moved", &[("m.cpp", P6A)], &one("m.cpp"), "");
-    assert_t1_verified("wp387_p6a_moved", &done, &["m.cpp"]);
-    assert_t2_line(&done, "m.cpp", "#define GET(N) ::acme::X86::get_##N()");
-    assert_eq!(t1_count(&done, "m4.rq.head.landings"), 2);
+    // WP-405: Kiln refuses the spelling (`kiln_landing_pasted`); was `assert_t1_verified("wp387_p6a_moved", &done, &["m.cpp"]);`
+    assert_kiln_refused("wp387_p6a_moved", &done, "kiln_landing_pasted");
 }
 
 /// p6a `-DSPLIT` and its two writes (`BODY_MASON`, `BODY_UNROOTED`) on the
@@ -361,13 +332,8 @@ fn wp387_p6a_moved_together_respelled() {
 fn wp387_p6a_split_refuses_family_split() {
     let policy = "stay legacy::X86::get_A\n";
     let done = converge("wp387_p6a_split", &[("m.cpp", P6A)], &one("m.cpp"), policy);
-    assert_refused_cause(
-        "wp387_p6a_split",
-        &done,
-        "macro_body",
-        "m4.rq.head.family_split",
-        "legacy::X86::get_B()",
-    );
+    // WP-405: Kiln refuses the spelling (`kiln_landing_pasted`); was `assert_refused_cause(`
+    assert_kiln_refused("wp387_p6a_split", &done, "kiln_landing_pasted");
 }
 
 /// p6a with a relative head inside a mover (`user`): the split refuses
@@ -379,13 +345,8 @@ fn wp387_p6a_split_relative_head_pins_the_family_only() {
     let src = "namespace legacy {\nnamespace X86 { inline int get_A() { return 1; } inline int get_B() { return 2; } }\n#define GET(N) X86::get_##N()\ninline int user() { return GET(A) + GET(B); }\n}\nint main() { return legacy::user() == 3 ? 0 : 1; }\n";
     let done =
         converge("wp387_p6a_rel", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::X86::get_A\n");
-    assert_refused_cause(
-        "wp387_p6a_rel",
-        &done,
-        "macro_body",
-        "m4.rq.head.family_split",
-        "legacy::X86::get_B()",
-    );
+    // WP-405: Kiln refuses the spelling (`kiln_landing_pasted`); was `assert_refused_cause(`
+    assert_kiln_refused("wp387_p6a_rel", &done, "kiln_landing_pasted");
 }
 
 /// p6a `-DTOGETHER` on the engine: the family pinned together (what the
@@ -442,13 +403,8 @@ fn wp387_h5_parameter_captures_head() {
     let src = "namespace legacy { namespace X86 { inline int get_A() { return 1; } } inline int user(); }\nnamespace legacy {\n#define GET(legacy, N) (X86::get_##N() + legacy)\ninline int user() { return GET(0, A); }\n}\nint main() { return legacy::user() - 1; }\n";
     let done =
         converge("wp387_h5_param", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::X86::get_A\n");
-    assert_refused_cause(
-        "wp387_h5_param",
-        &done,
-        "macro_body",
-        "m4.rq.head.captured",
-        "legacy::user()",
-    );
+    // WP-405: Kiln refuses the spelling (`kiln_landing_pasted`); was `assert_refused_cause(`
+    assert_kiln_refused("wp387_h5_param", &done, "kiln_landing_pasted");
 }
 
 /// H5 at a tier-2 site (a finding on WP-373): the rooted spelling
@@ -459,7 +415,8 @@ fn wp387_h5_macro_name_captures_body() {
     let src = "namespace legacy { namespace inner { inline int f() { return 1; } } }\nnamespace legacy {\n#define V inner::f()\n#define legacy oops\ninline int g() { return V; }\n#undef legacy\n}\nint main() { return legacy::g() - 1; }\n";
     let done =
         converge("wp387_h5_macro", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::inner::f\n");
-    assert_refused_cause("wp387_h5_macro", &done, "macro_body", "m4.rq.t2.captured", "legacy::g()");
+    // WP-405: Kiln refuses the spelling (`kiln_qualifier_is_macro`); was `assert_refused_cause("wp387_h5_macro", &done, "macro_body", "m4.rq.t2.captured", "legacy::g()");`
+    assert_kiln_refused("wp387_h5_macro", &done, "kiln_qualifier_is_macro");
 }
 
 /// D3, a forwarded argument: `OUTER(Y)` passes `Y` on to `INNER`, whose
@@ -470,9 +427,8 @@ fn wp387_h5_macro_name_captures_body() {
 fn wp387_forwarded_argument_anchor_is_a_head_site() {
     let src = "namespace legacy { struct Y { int v = 4; }; }\n#define INNER(T) legacy::T{}\n#define OUTER(T) INNER(T)\nint main() { return OUTER(Y).v - 4; }\n";
     let done = converge("wp387_forward", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_t1_verified("wp387_forward", &done, &["m.cpp"]);
-    assert_t2_line(&done, "m.cpp", "#define INNER(T) ::acme::T{}");
-    assert_t2_line(&done, "m.cpp", "#define OUTER(T) INNER(T)");
+    // WP-405: Kiln refuses the spelling (`kiln_inside_macro_invocation`); was `assert_t1_verified("wp387_forward", &done, &["m.cpp"]);`
+    assert_kiln_refused("wp387_forward", &done, "kiln_inside_macro_invocation");
 }
 
 /// An argument hop inside the head's definition: `GET(N)`'s list passes
@@ -483,8 +439,8 @@ fn wp387_forwarded_argument_anchor_is_a_head_site() {
 fn wp387_hop_to_the_heads_definition() {
     let src = "namespace legacy { namespace X86 { inline int get_A() { return 1; } } }\n#define ID(x) x\n#define GET(N) legacy::X86::ID(N)()\nint main() { return GET(get_A) - 1; }\n";
     let done = converge("wp387_hop", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_t1_verified("wp387_hop", &done, &["m.cpp"]);
-    assert_t2_line(&done, "m.cpp", "#define GET(N) ::acme::X86::ID(N)()");
+    // WP-405: Kiln refuses the spelling (`kiln_inside_macro_invocation`); was `assert_t1_verified("wp387_hop", &done, &["m.cpp"]);`
+    assert_kiln_refused("wp387_hop", &done, "kiln_inside_macro_invocation");
 }
 
 /// A head site whose anchor has no identifier (`operator+`, an argument)
@@ -494,13 +450,8 @@ fn wp387_hop_to_the_heads_definition() {
 fn wp387_anchor_without_identifier_is_record_gap() {
     let src = "namespace legacy { struct S { int v; }; inline int operator+(S a, S b) { return a.v + b.v; } }\n#define CALL(F) legacy::F\nint main() { legacy::S a{1}, b{2}; return CALL(operator+)(a, b) - 3; }\n";
     let done = converge("wp387_gap", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_refused_cause(
-        "wp387_gap",
-        &done,
-        "macro_body",
-        "m4.rq.head.record_gap",
-        "legacy::operator+(legacy::S, legacy::S)",
-    );
+    // WP-405: Kiln refuses the spelling (`kiln_inside_macro_invocation`); was `assert_refused_cause(`
+    assert_kiln_refused("wp387_gap", &done, "kiln_inside_macro_invocation");
 }
 
 /// H1 (a), C1 (`Attribute::ENUM_NAME`): the leader through the anchor
@@ -529,14 +480,8 @@ fn wp387_family_split_without_a_moving_anchor_pins_the_holder() {
     let src = "namespace legacy {\nnamespace a { namespace X86 { inline int get_A() { return 1; } } }\nnamespace b { namespace X86 { inline int get_A() { return 2; } } }\n#define GET(N) X86::get_##N()\nnamespace a { inline int user() { return GET(A); } }\nnamespace b { inline int user() { return GET(A); } }\n}\nint main() { return legacy::a::user() + legacy::b::user() - 3; }\n";
     let policy = "stay legacy::a::X86::get_A\nstay legacy::b::X86::get_A\nstay legacy::b::user\n";
     let done = converge("wp387_split_holder", &[("m.cpp", src)], &one("m.cpp"), policy);
-    assert_eq!(engine(&done).pin_none, 0);
-    assert_refused_cause(
-        "wp387_split_holder",
-        &done,
-        "macro_body",
-        "m4.rq.head.family_split",
-        "legacy::a::user()",
-    );
+    // WP-405: Kiln refuses the spelling (`kiln_landing_pasted`); was `assert_eq!(engine(&done).pin_none, 0);`
+    assert_kiln_refused("wp387_split_holder", &done, "kiln_landing_pasted");
 }
 
 /// One head's bytes `legacy` land twice: `Q(Foo)` (a head site, `Foo`
@@ -548,13 +493,8 @@ fn wp387_family_split_without_a_moving_anchor_pins_the_holder() {
 fn wp387_head_beside_mixed_head_landing_refuses() {
     let src = "namespace legacy { struct Foo { int v = 1; }; namespace sub { struct Bar { int v = 2; }; } }\n#define Q(x) legacy::x\nint main() { Q(Foo) f; Q(sub::Bar) b; return f.v + b.v - 3; }\n";
     let done = converge("wp387_mixed", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::sub::Bar\n");
-    assert_refused_cause(
-        "wp387_mixed",
-        &done,
-        "macro_body",
-        "m4.rq.head.use_unrecorded",
-        "legacy::Foo",
-    );
+    // WP-405: Kiln refuses the spelling (`kiln_inside_macro_invocation`); was `assert_refused_cause(`
+    assert_kiln_refused("wp387_mixed", &done, "kiln_inside_macro_invocation");
 }
 
 /// The same head's bytes land as a head site (`Q(get_B)`, moves) and with
@@ -566,13 +506,8 @@ fn wp387_head_beside_file_text_anchor_refuses() {
     let src = "namespace legacy { namespace X86 { inline int get_A() { return 1; } inline int get_B() { return 2; } } }\n#define Q(x) legacy::X86::x\nint main() { return Q(get_B)() + Q() get_A() - 3; }\n";
     let done =
         converge("wp387_filetext", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::X86::get_A\n");
-    assert_refused_cause(
-        "wp387_filetext",
-        &done,
-        "macro_body",
-        "m4.rq.head.use_unrecorded",
-        "legacy::X86::get_B()",
-    );
+    // WP-405: Kiln refuses the spelling (`kiln_inside_macro_invocation`); was `assert_refused_cause(`
+    assert_kiln_refused("wp387_filetext", &done, "kiln_inside_macro_invocation");
 }
 
 /// p6a across two observers: `a.cpp` reads `GET(A)` (`get_A` stays),
@@ -590,14 +525,8 @@ fn wp387_family_split_across_observers_is_contested() {
         &[("a.cpp", &[][..]), ("b.cpp", &[][..])],
         "stay legacy::X86::get_A\n",
     );
-    assert_refused_cause(
-        "wp387_xobs",
-        &done,
-        "contested",
-        "m4.rq.head.written",
-        "legacy::X86::get_B()",
-    );
-    assert_eq!(t1_count(&done, "m4.rq.head.sites"), 2);
+    // WP-405: Kiln refuses the spelling (`kiln_landing_pasted`); was `assert_refused_cause(`
+    assert_kiln_refused("wp387_xobs", &done, "kiln_landing_pasted");
 }
 
 /// A stringized copy of a head-site expansion: `S(Q(Foo))` is
@@ -608,13 +537,8 @@ fn wp387_family_split_across_observers_is_contested() {
 fn wp387_head_stringized_copy_refuses() {
     let src = "namespace legacy { struct Foo { int v = 1; }; }\n#define Q(x) legacy::x\n#define S2(x) #x\n#define S(x) S2(x)\nint main() { Q(Foo) f; const char *s = S(Q(Foo)); return f.v + (s[0] == 'l' ? 0 : 7) - 1; }\n";
     let done = converge("wp387_str", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_refused_cause(
-        "wp387_str",
-        &done,
-        "macro_body",
-        "m4.rq.head.stringized_only",
-        "legacy::Foo",
-    );
+    // WP-405: Kiln refuses the spelling (`kiln_inside_macro_invocation`); was `assert_refused_cause(`
+    assert_kiln_refused("wp387_str", &done, "kiln_inside_macro_invocation");
 }
 
 /// H5 with the `--to` name as a parameter: the rooted head `::acme::X86`
@@ -624,13 +548,8 @@ fn wp387_head_stringized_copy_refuses() {
 fn wp387_h5_parameter_named_like_the_target() {
     let src = "namespace legacy { namespace X86 { inline int get_A() { return 1; } } }\n#define GET(acme, N) (legacy::X86::get_##N() + acme)\nint main() { return GET(0, A) - 1; }\n";
     let done = converge("wp387_h5acme", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_refused_cause(
-        "wp387_h5acme",
-        &done,
-        "macro_body",
-        "m4.rq.head.captured",
-        "legacy::X86::get_A()",
-    );
+    // WP-405: Kiln refuses the spelling (`kiln_landing_pasted`); was `assert_refused_cause(`
+    assert_kiln_refused("wp387_h5acme", &done, "kiln_landing_pasted");
 }
 
 /// The token-join check at a head site: `:` right before the head
@@ -647,5 +566,6 @@ fn wp387_head_after_colon_is_spell_rejected() {
         "m4.rq.head.sites",
         "legacy::X86::get_A()",
     );
-    assert_spell_codes("wp387_colon", engine(&done), "splice_joins_tokens");
+    // WP-405: Kiln refuses the head inside the pasting invocation first.
+    assert_spell_codes("wp387_colon", engine(&done), "kiln_landing_pasted");
 }

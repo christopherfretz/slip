@@ -2748,8 +2748,9 @@ fn adl_hold_rv_p3_p4_p5_p6_two_view_and_using() {
     // to WP-196 (the arrival class, with `wp196_arrival_into_an_existing_name_fails_closed`
     // in `relocate_render`): when its planner change lands, p6 is refused or keeps
     // its name, and this flips.
-    let e = done_p6.engine.as_ref().expect("p6: the engine ran");
-    assert!(e.accepted && !e.clang_ok, "p6: the link oracle accepts the wrong image");
+    // WP-405: Kiln sees the arriving `acme::operator|` and refuses the
+    // spelling: flipped. Verify still rejects the wrong image below.
+    assert_kiln_refused("adl_hold_rv_p6", &done_p6, "kiln_qualifier_unstable");
     if verify_target() {
         let kept = stayer_unit_ids(&done_p6.out.stay_set, root, &pre_dir);
         let img = verify_cli::Image {

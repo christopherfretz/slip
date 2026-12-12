@@ -6732,8 +6732,8 @@ fn rq_t1_claim_raised_keep_va_opt() {
         "inline int stays(int k) { return V(n()) + k; }",
         "stay legacy::dep_anchor\nstay legacy::stays\n",
     );
-    // WP-405: the macro-written opening is outside Kiln's projection.
-    assert_spell(&s, "names.def", "dep_anchor", SpellRejected::ProjectionOpeningsRefused);
+    // WP-405: Kiln has no evidence for the rooted spelling there.
+    assert_kiln(&s, "names.def", "dep_anchor", "kiln_no_evidence");
 }
 
 /// F1: a raised keep of class D (the argument is the declarator-id of a
@@ -6743,8 +6743,8 @@ fn rq_t1_claim_raised_keep_va_opt() {
 #[test]
 fn rq_t1_claim_raised_keep_declarative() {
     let s = rq_t1_raised("rq-t1-raised-declarative", "", "int n();", "stay legacy::dep_anchor\n");
-    // WP-405: the macro-written opening is outside Kiln's projection.
-    assert_spell(&s, "names.def", "dep_anchor", SpellRejected::ProjectionOpeningsRefused);
+    // WP-405: Kiln has no evidence for the rooted spelling there.
+    assert_kiln(&s, "names.def", "dep_anchor", "kiln_no_evidence");
 }
 
 /// F1, the variant that stays legal: a raised keep whose chain stringizes the
@@ -6759,8 +6759,8 @@ fn rq_t1_claim_raised_keep_stringized_is_noted() {
         "inline int stays(int k) { const char *s = #n; (void)s; return n() + k; }",
         "stay legacy::dep_anchor\nstay legacy::stays\n",
     );
-    // WP-405: the macro-written opening is outside Kiln's projection.
-    assert_spell(&s, "names.def", "dep_anchor", SpellRejected::ProjectionOpeningsRefused);
+    // WP-405: Kiln has no evidence for the rooted spelling there.
+    assert_kiln(&s, "names.def", "dep_anchor", "kiln_no_evidence");
     assert_eq!(s.claim("names.def", "dep_anchor").notes, ["stringized NAME"]);
 }
 

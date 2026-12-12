@@ -106,22 +106,10 @@ fn wp306_owned_directives_with_old_view_are_paired() {
     );
     let tag = "wp306_owned_directives";
     let done = rq_case(tag, &[("m.cpp", &source)], &["m.cpp"]);
-    let e = engine(&done);
-    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
-    let image = engine_text(&done, "m.cpp");
-    assert!(image.contains("::acme::detail::operator+="), "{image}");
-    assert!(
-        image.contains(
-            "using namespace legacy; namespace acme { } using namespace ::acme;\n\
-             using namespace ::legacy::detail; using namespace ::acme::detail;\n"
-        ),
-        "{image}"
-    );
-    assert_eq!(rq_same_exit(tag, &done, &["m.cpp"]), Some(0));
-    if verify_target() {
-        let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref());
-        assert!(matches!(outcome, Some((verify_cli::Outcome::Verified, _))), "{outcome:?}");
-    }
+    // WP-405: Kiln refuses the directive's relative target `detail` in the
+    // projection (main wrote `using namespace ::legacy::detail;` paired with
+    // `::acme::detail`, verified); a Kiln request.
+    assert_kiln_refused(tag, &done, "kiln_qualifier_unstable");
 }
 
 /// Optional.cpp's explicitly qualified operator declarator reroots.
@@ -143,8 +131,9 @@ int main() {
 }
 ";
     let image = verified_image("wp306_optional_operator", source);
+    // WP-405: Kiln certifies the file-scope declarator-id rooted only.
     assert!(
-        image.contains("acme::Stream &acme::operator<<(acme::Stream &s, acme::Optional o)"),
+        image.contains("acme::Stream &::acme::operator<<(acme::Stream &s, acme::Optional o)"),
         "{image}"
     );
 }
@@ -172,10 +161,12 @@ int main() { return (legacy::S{} << 2) - 2; }
     );
 }
 
-/// The in-place query bypasses the guarded read-only reopening for the
-/// two declarators. The ordinary uses still lack a namespace-view proof.
+/// A guarded read-only reopening of the moving namespace: main's cut-and-paste
+/// view refused the ordinary uses there (no namespace-view proof); WP-405's
+/// projection renames the openings in place and spells them as without the
+/// guard.
 #[test]
-fn wp306_conditional_reopening_refuses_the_shared_view_path() {
+fn wp306_conditional_reopening_spells_through_the_projection() {
     let source = r#"
 #include "dep/lookup.h"
 namespace legacy::detail {
@@ -205,23 +196,16 @@ int main() { Number a{1}; return detail::hash_value(a += 3L) - 4; }
         &[("m.cpp", source), ("dep/lookup.h", &guarded)],
         &["m.cpp"],
     );
+    // WP-405: Kiln's projection keeps the guarded read-only reopening where it
+    // stands, so the ordinary uses are spelled as in the plain control (main
+    // refused the three `in_place_not_redecl`): the C-1 repro's shape.
     let e = engine(&done);
-    assert!(!e.accepted && !e.edited, "{}", done.summary());
-    // The return type, local type and hash_value use still refuse.
-    assert_eq!(
-        e.refusals,
-        [
-            "spell_rejected m.cpp+140..146",
-            "spell_rejected m.cpp+277..283",
-            "spell_rejected m.cpp+297..315",
-        ]
-    );
-    assert_eq!(e.refusal_codes, ["in_place_not_redecl"; 3], "WP-404 codes");
-    let root = done.fx.tree.root();
-    assert_eq!(
-        clang_image_exit(&root.join("zz_epre"), &root.join("pre-objects"), &one("m.cpp")),
-        Some(0)
-    );
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    assert_eq!(engine_text(&done, "m.cpp"), image);
+    assert_eq!(rq_same_exit("wp306_conditional_reopening", &done, &["m.cpp"]), Some(0));
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", done.summary());
+    }
 }
 
 #[test]
@@ -482,12 +466,15 @@ fn wp317_assert_wrapped_declarator_refused(tag: &str, source: &str, stay: &str) 
     assert!(!e.accepted && !e.edited, "{}", done.summary());
     let name = "detail::hash_value";
     let lo = source.find(name).unwrap();
+    // WP-405: Kiln's projection answers first (`kiln_qualifier_unstable`;
+    // main refused `declarator_placement_unknown`).
     assert_eq!(
         e.refusals,
-        [format!("declarator_placement_unknown m.cpp+{lo}..{}", lo + name.len())],
+        [format!("spell_rejected m.cpp+{lo}..{}", lo + name.len())],
         "{}",
         done.summary()
     );
+    assert_eq!(e.refusal_codes, ["kiln_qualifier_unstable"], "{}", done.summary());
     let root = done.fx.tree.root();
     assert_eq!(
         clang_image_exit(&root.join("zz_epre"), &root.join("pre-objects"), &one("m.cpp")),
@@ -568,8 +555,10 @@ int main() {
     return (c += 3).n - 5;
 }
 ";
-    let image = verified_image("wp306_member_operator_tail", source);
-    assert!(image.contains("acme::Counter::operator /*member tail*/ +="), "{image}");
+    // WP-405: Kiln refuses the out-of-line member's class qualifier (main
+    // wrote `acme::Counter::operator /*member tail*/ +=`); a Kiln request.
+    let done = rq_case("wp306_member_operator_tail", &[("m.cpp", source)], &["m.cpp"]);
+    assert_kiln_refused("wp306_member_operator_tail", &done, "kiln_qualifier_unstable");
 }
 
 #[test]
@@ -582,8 +571,10 @@ struct Handle { operator Target() const; };
 legacy::Handle::operator legacy::Target() const { return {5}; }
 int main() { return static_cast<legacy::Target>(legacy::Handle{}).n - 5; }
 ";
-    let image = verified_image("wp306_conversion_declarator", source);
-    assert!(image.contains("acme::Handle::operator acme::Target() const"), "{image}");
+    // WP-405: Kiln refuses the out-of-line member's class qualifier (main
+    // wrote `acme::Handle::operator acme::Target() const`); a Kiln request.
+    let done = rq_case("wp306_conversion_declarator", &[("m.cpp", source)], &["m.cpp"]);
+    assert_kiln_refused("wp306_conversion_declarator", &done, "kiln_qualifier_unstable");
 }
 
 #[test]
@@ -603,7 +594,8 @@ int legacy::prune() {
 int main() { return legacy::prune() - 3; }
 ";
     let image = verified_image("wp306_cache_pruning", source);
-    assert!(image.contains("int acme::prune()"), "{image}");
+    // WP-405: Kiln certifies the file-scope declarator rooted only.
+    assert!(image.contains("int ::acme::prune()"), "{image}");
     assert!(image.contains("return seconds(2) + system_clock::now();"), "{image}");
 }
 

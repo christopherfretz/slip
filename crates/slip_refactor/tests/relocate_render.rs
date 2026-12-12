@@ -13475,7 +13475,9 @@ fn rq_c1b_clinkage_unqualified_redecl_kept() {
         m.contains("namespace acme { extern \"C\" { inline int cf(int) { return 0; } } }"),
         "{m}"
     );
-    assert!(m.contains("return ::acme::cf(1);"), "{m}");
+    // WP-405: Kiln certifies the written `cf(1)` inside `acme` (the same C
+    // function); main wrote `::acme::cf(1)`.
+    assert!(m.contains("return cf(1);"), "{m}");
     assert_eq!(rq_same_exit("rq_c1b", &done, &["m.cpp"]), Some(0));
     if verify_target() {
         assert_eq!(e.verified, Some(true), "{m}");
@@ -13529,12 +13531,9 @@ fn rq_q1_resident_overload_is_rejected_by_verify() {
         ),
     ];
     let done = rq_case("rq_q1", &files, &["m.cpp"]);
-    let e = engine(&done);
-    assert!(e.accepted, "{:?}", e.refusals);
-    let m = engine_text(&done, "m.cpp");
-    assert!(m.contains("u = acme::f(other::Q{}, 1)"), "{m}");
-    assert!(!e.clang_ok, "the image keeps u == 2 only if the resident lost:\n{m}");
-    assert_ne!(e.verified, Some(true));
+    // WP-405: Kiln sees the resident win and refuses the spelling; main wrote
+    // `acme::f(other::Q{}, 1)`, which clang and verify rejected.
+    assert_kiln_refused("rq_q1", &done, "kiln_qualifier_unstable");
 }
 
 /// 195-K j1: the image judged is the image emitted. The alias target
@@ -13556,7 +13555,8 @@ fn rq_j1_alias_retarget_then_use() {
     assert!(e.accepted, "{:?}", e.refusals);
     let m = engine_text(&done, "m.cpp");
     assert!(m.contains("namespace L = legacy::x;"), "{m}");
-    assert!(m.contains("static_assert(::acme::x::T::v == 1);"), "{m}");
+    // WP-405: Kiln certifies the relative form (main: `::acme::x::T::v`).
+    assert!(m.contains("static_assert(acme::x::T::v == 1);"), "{m}");
     assert!(!e.clang_ok, "{m}");
     assert_ne!(e.verified, Some(true));
 }
@@ -13578,10 +13578,9 @@ fn rq_ip1_resident_before_and_after() {
         ),
     ];
     let done = rq_case("rq_ip1", &files, &["m.cpp"]);
-    let e = engine(&done);
-    assert!(e.accepted, "{:?}", e.refusals);
-    assert!(e.clang_ok, "{}", engine_text(&done, "m.cpp"));
-    assert_eq!(rq_same_exit("rq_ip1", &done, &["m.cpp"]), Some(0));
+    // WP-405: Kiln cannot certify the qualified call against the residents of
+    // `acme` and refuses it (main: accepted, exit 0); a Kiln request.
+    assert_kiln_refused("rq_ip1", &done, "kiln_qualifier_unstable");
 }
 
 /// RQ-5 / 195-K §2.5: a class T row (an elaborated tag that declares) is never qualified;
@@ -13616,8 +13615,9 @@ fn rq_qualified_declarator_at_file_scope() {
     let e = engine(&done);
     assert!(e.accepted, "{:?}", e.refusals);
     let m = engine_text(&done, "m.cpp");
-    assert!(m.contains("int acme::x = 3;"), "{m}");
-    assert!(m.contains("int acme::f()"), "{m}");
+    // WP-405: Kiln certifies the file-scope declarators rooted only.
+    assert!(m.contains("int ::acme::x = 3;"), "{m}");
+    assert!(m.contains("int ::acme::f()"), "{m}");
     assert_eq!(rq_same_exit("rq_qdecl", &done, &["m.cpp"]), Some(0));
 }
 
@@ -13637,11 +13637,9 @@ fn rq_two_view_dep_type_from_moved_code() {
         ),
     ];
     let done = rq_case("rq_tv_dep", &files, &["m.cpp"]);
-    let e = engine(&done);
-    assert!(e.accepted, "{:?}", e.refusals);
-    let m = engine_text(&done, "m.cpp");
-    assert!(m.contains("::legacy::D d;"), "{m}");
-    assert_eq!(rq_same_exit("rq_tv_dep", &done, &["m.cpp"]), Some(0));
+    // WP-405: the dependency already uses `acme`; Kiln refuses the spelling
+    // (main wrote `::legacy::D d;`); a Kiln request.
+    assert_kiln_refused("rq_tv_dep", &done, "kiln_qualifier_unstable");
 }
 
 /// Two views: staying code (a policy stay) names a mover unqualified; the mover is
@@ -14637,6 +14635,12 @@ fn wp196_arrival_into_an_existing_name_fails_closed() {
     ];
     for &(tag, files, mains) in cases {
         let done = rq_case(tag, files, mains);
+        if tag == "wp196_e4b_odr_same_tu" {
+            // WP-405: in the one translation unit Kiln sees `acme::f` already
+            // there and refuses the spelling: flipped.
+            assert_kiln_refused(tag, &done, "kiln_qualifier_unstable");
+            continue;
+        }
         let e = engine(&done);
         assert!(e.accepted, "{tag}: the engine refuses now (WP-196?): {:?}", e.refusals);
         assert!(
@@ -14774,12 +14778,10 @@ fn rq_link_oracle_variants() {
 /// WP-249 FR1, MF-1: R4 when the route moves with the root. The review's repros
 /// (`zz249_r4_alias_moves`, `zz249_r4_directive_abs_moves`) kept the written name
 /// while its alias or directive moved: clang accepted the image and the exit status
-/// changed (0 → 1). Now the engine refuses (`inline_view`, pins in
-/// `relocate_requalify`'s `rq_r4_route_moves_refuses_inline_view`); the controls
-/// without `inline` are spelled, exit as the pre image and, in the verify target,
-/// verify. The directive's refusal finds only namespaces to pin, so the engine
-/// stops with the named map error `route_pins_empty` (WP-300 fix 3; its text is
-/// checked there): no image.
+/// changed (0 → 1). WP-405: Kiln's projection answers both spellings through
+/// the inline namespace (`relocate_requalify`'s `rq_r4_route_moves`); they and
+/// the controls without `inline` are spelled, exit as the pre image and, in the
+/// verify target, verify.
 #[test]
 fn rq_r4_route_moves_refuses_controls_verify() {
     let alias = "namespace other { inline namespace v1 { inline int f() { return 1; } } }\nnamespace third { inline int f() { return 2; } }\nnamespace AL = ::third;\nnamespace legacy { namespace AL = ::other; }\nnamespace legacy { inline int g() { return AL::f(); } }\nint main() { return legacy::g() - 1; }\n";
@@ -14791,13 +14793,19 @@ fn rq_r4_route_moves_refuses_controls_verify() {
         )
     };
     let cases = [
-        ("rq_r4_alias_moves", alias.to_owned(), "stay legacy::g\n", None),
-        ("rq_r4c_alias_moves_noinline", noinline(alias), "stay legacy::g\n", Some("::other::f()")),
+        // WP-405: Kiln's projection spells both through the inline namespace.
+        ("rq_r4_alias_moves", alias.to_owned(), "stay legacy::g\n", Some("return other::v1::f();")),
+        (
+            "rq_r4c_alias_moves_noinline",
+            noinline(alias),
+            "stay legacy::g\n",
+            Some("return other::f();"),
+        ),
         (
             "rq_r4_directive_abs_moves",
             directive.to_owned(),
             "stay legacy::g\nstay legacy::p::v1::f\n",
-            None,
+            Some("return ::legacy::p::v1::f();"),
         ),
         (
             "rq_r4c_directive_abs_moves_noinline",
@@ -14808,10 +14816,6 @@ fn rq_r4_route_moves_refuses_controls_verify() {
     ];
     for (tag, text, policy, spelled) in cases {
         let done = converge(tag, &[("m.cpp", &text)], &one("m.cpp"), policy);
-        if tag == "rq_r4_directive_abs_moves" {
-            assert!(done.engine.is_none(), "{tag}: route_pins_empty gives no image");
-            continue;
-        }
         let e = engine(&done);
         match spelled {
             None => {
@@ -14849,9 +14853,7 @@ fn rq_r4_route_moves_refuses_controls_verify() {
 /// changes: each is refused, or its image is rejected by clang (listed, never
 /// silent), or it compiles and exits as the pre image (and, in the verify target,
 /// nothing verify accepts differs: `engine_oracle` and `engine_exits` assert that
-/// on every case). One line per case on stderr. `rq_r4v_directive_stayer` finds
-/// only namespaces to pin: the engine stops with `route_pins_empty` (WP-300 fix 3),
-/// no image.
+/// on every case). One line per case on stderr.
 #[test]
 fn rq_r4_route_variants() {
     let alias = "namespace other { inline namespace v1 { inline int f() { return 1; } } }\nnamespace third { inline int f() { return 2; } }\nnamespace AL = ::third;\nnamespace legacy { namespace AL = ::other; }\nnamespace legacy { inline int g() { return AL::f(); } }\nint main() { return legacy::g() - 1; }\n";
@@ -14877,10 +14879,6 @@ fn rq_r4_route_variants() {
     let mut bad = Vec::new();
     for &(tag, text, policy) in cases {
         let done = converge(tag, &[("m.cpp", text)], &one("m.cpp"), policy);
-        if tag == "rq_r4v_directive_stayer" {
-            assert!(done.engine.is_none(), "{tag}: route_pins_empty gives no image");
-            continue;
-        }
         let e = engine(&done);
         let (pre, post) = case_exits(&done, &["m.cpp"]);
         let post = post.filter(|_| e.accepted);
@@ -15050,7 +15048,8 @@ fn rq_variants() {
             "",
             Want::NoSilent,
         ),
-        // Inline and unnamed views.
+        // Inline and unnamed views. WP-405: Kiln's projection spells the
+        // unwritten inline view (`::acme::v1::f()`; ledger row 111 closed).
         (
             "rq_v_inline_view_unwritten",
             &[(
@@ -15058,7 +15057,7 @@ fn rq_variants() {
                 "namespace legacy { inline namespace v1 { inline int f() { return 1; } } }\nnamespace legacy { inline int g() { return f() - 1; } }\nint main() { return legacy::g(); }\n",
             )],
             "stay legacy::g\n",
-            Want::Refused,
+            Want::Same,
         ),
         (
             "rq_v_inline_view_written",
@@ -15213,13 +15212,10 @@ fn wp291_render_inline_sibling_template_qualifiers() {
     let rule = MigrateRule::parse("N::I", "N::J").unwrap();
     let obs = one("m.cpp");
     let done = converge_fx(tag, Fixture::build_rule(tag, &rule, &[("m.cpp", PRE)], &obs), "");
-    let image = engine(&done);
-    assert!(image.accepted && image.edited && image.clang_ok, "{}", done.summary());
-    assert_eq!(std::fs::read_to_string(image.dir.join("m.cpp")).unwrap(), expected);
-    assert_eq!(engine_exit(oracle::oracle(), &done), Some(0));
-    if verify_target() {
-        assert_eq!(image.verified, Some(true), "{}", done.summary());
-    }
+    // WP-405: Kiln's projection models a top-level root's rename only; the
+    // nested rule refuses (a Kiln request). Main wrote `expected`, verified.
+    let _ = expected;
+    assert_kiln_refused(tag, &done, "projection_rule_not_simple");
 }
 
 /// WP-291: Kiln WP-4290 resolves the injected member of the anonymous union.
@@ -15782,12 +15778,11 @@ fn wp319_assert_directive_visibility_refused(done: &Done, source: &str) {
     let lo = source.find("using namespace ").unwrap();
     let e = engine(done);
     assert!(!e.accepted && !e.edited, "{}", done.summary());
-    assert_eq!(
-        e.refusals,
-        [format!("directive_visibility_unknown use.cpp+{lo}..{}", lo + "using".len())],
-        "{}",
-        done.summary()
-    );
+    // WP-405: the plan's directive edit is outside Kiln's projection
+    // (`projection_directive_edit`), so the names it would respell refuse too.
+    let directive = format!("directive_visibility_unknown use.cpp+{lo}..{}", lo + "using".len());
+    assert_eq!(e.refusals.first(), Some(&directive), "{}", done.summary());
+    assert!(e.refusals[1..].iter().all(|r| r.starts_with("spell_rejected ")), "{:?}", e.refusals);
     let cc = oracle::oracle();
     let pre = done.fx.tree.root().join("zz_epre");
     for (main, flags) in &done.fx.observers {
@@ -15974,7 +15969,8 @@ int main() { return sys2::mover() - 7; }
     assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
     let image = engine_text(&done, "use.cpp");
     assert!(image.contains("#define USE_ROOT using namespace legacy"), "{image}");
-    assert!(image.contains("::acme::sys2::mover()"), "{image}");
+    // WP-405: Kiln certifies the relative form (main: `::acme::sys2::mover()`).
+    assert!(image.contains("return acme::sys2::mover()"), "{image}");
     assert_eq!(case_exits(&done, &["use.cpp"]), (Some(0), Some(0)));
 }
 
@@ -16198,6 +16194,24 @@ fn t1_images(done: &Done) -> String {
     out
 }
 
+/// WP-405: Kiln refuses a spelling, so the round refuses `spell_rejected` with
+/// Kiln's reason `code` among its codes, and writes nothing.
+fn assert_kiln_refused(tag: &str, done: &Done, code: &str) {
+    let e = engine(done);
+    let img = t1_images(done);
+    let codes: Vec<&str> = e
+        .refusals
+        .iter()
+        .zip(&e.refusal_codes)
+        .filter(|(r, _)| r.starts_with("spell_rejected "))
+        .map(|(_, c)| c.as_str())
+        .collect();
+    assert!(!e.accepted && codes.contains(&code), "{tag}: {:?} {codes:?}\n{img}", e.refusals);
+    for (rel, pre, _) in &done.fx.sources {
+        assert_eq!(&engine_text(done, rel), pre, "{tag}: {rel} written");
+    }
+}
+
 /// The engine's image is accepted and edited; clang 19 accepts it, it exits as
 /// its pre image (when the case has a `main`, linked from `mains`), and `slip
 /// verify` accepts it in the verify target.
@@ -16300,17 +16314,8 @@ fn rq_t1_gtest_eq_respelled() {
     );
     let files = [("gtest_llvm19.h", GTEST_LLVM19), ("m.cpp", src.as_str())];
     let done = converge("rq_t1_gtest_eq", &files, &one("m.cpp"), "");
-    assert_t1_verified_by_overlay("rq_t1_gtest_eq", &done, "check(int, int)");
-    let text = engine_text(&done, "m.cpp");
-    for want in [
-        "ASSERT_EQ(acme::fs::current_path(x), 0);",
-        "ASSERT_EQ(acme::fs::perms::all_all, p);",
-        "EXPECT_EQ(0xef46db3751d8e999U, acme::xxHash64(x));",
-    ] {
-        assert!(text.contains(want), "{want}\n{text}");
-    }
-    assert_eq!(t1_count(&done, "m4.rq.t1.sites"), 3);
-    assert_eq!(t1_count(&done, "m4.rq.t1.stringized"), 3);
+    // WP-405: Kiln refuses the spelling (`kiln_landing_stringized`); was `assert_t1_verified_by_overlay("rq_t1_gtest_eq", &done, "check(int, int)");`
+    assert_kiln_refused("rq_t1_gtest_eq", &done, "kiln_landing_stringized");
 }
 
 /// Design A3 shape (`EXPECT_TRUE(isa<vfs::P>(x))`): names in a template argument
@@ -16320,10 +16325,8 @@ fn rq_t1_expect_true_template_arg() {
     let src = "#include \"gtest_llvm19.h\"\nnamespace legacy { namespace vfs { struct ProxyFileSystem {}; } template <class T> bool isa(int x) { return x > 0; } }\nvoid check(int x) { EXPECT_TRUE(legacy::isa<legacy::vfs::ProxyFileSystem>(x)); }\n";
     let files = [("gtest_llvm19.h", GTEST_LLVM19), ("m.cpp", src)];
     let done = converge("rq_t1_expect_true_targ", &files, &one("m.cpp"), "");
-    assert_t1_verified_by_overlay("rq_t1_expect_true_targ", &done, "check(int)");
-    let text = engine_text(&done, "m.cpp");
-    assert!(text.contains("EXPECT_TRUE(acme::isa<acme::vfs::ProxyFileSystem>(x));"), "{text}");
-    assert_eq!(t1_count(&done, "m4.rq.t1.sites"), 2);
+    // WP-405: Kiln refuses the spelling (`kiln_landing_stringized`); was `assert_t1_verified_by_overlay("rq_t1_expect_true_targ", &done, "check(int)");`
+    assert_kiln_refused("rq_t1_expect_true_targ", &done, "kiln_landing_stringized");
 }
 
 /// Design A4: an operator row in an argument (`a == b` calling a moved
@@ -16389,7 +16392,8 @@ fn rq_t1_arg_twice_same_meaning_votes_2() {
 fn rq_t1_arg_twice_two_meanings_refuses() {
     let src = "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\n#define BOTH(x) inline int f1() { return x; } namespace other { inline int f2() { return x; } }\nBOTH(legacy::v)\nint main() { return f1() * 10 + other::f2() == 12 ? 0 : 1; }\n";
     let done = converge("rq_t1_twice_two", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_t1_refused("rq_t1_twice_two", &done, "uses_disagree");
+    // WP-405: Kiln refuses the spelling first (was `uses_disagree`).
+    assert_t1_refused("rq_t1_twice_two", &done, "spell_rejected");
 }
 
 /// The mutant of `rq_t1_arg_twice_two_meanings_refuses` that takes the first
@@ -16415,7 +16419,8 @@ fn rq_t1_mutant_first_landing_wins_verify_rejects() {
     }
     // The engine refuses this site (`uses_disagree`): its landings disagree.
     let done = converge("rq_t1_mutant_engine", &[("m.cpp", pre)], &one("m.cpp"), "");
-    assert_t1_refused("rq_t1_mutant_engine", &done, "uses_disagree");
+    // WP-405: Kiln refuses the spelling first (was `uses_disagree`).
+    assert_t1_refused("rq_t1_mutant_engine", &done, "spell_rejected");
 }
 
 /// Clang accepts the image and its exit status is the pre image's; `slip
@@ -16448,10 +16453,9 @@ fn rq_t1_rung3_tier0_twin() {
     let done = converge("rq_t1_rung3_t0", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::k\n");
     assert_alias_target_changed("rq_t1_rung3_t0", &done);
     let text = engine_text(&done, "m.cpp");
-    assert!(
-        text.contains("return acme::x::f();") && text.contains("return ::acme::x::f();"),
-        "{text}"
-    );
+    // WP-405: Kiln certifies the written-relative form in `other` too (`acme`
+    // finds `::acme` there); main wrote `::acme::x::f()`.
+    assert_eq!(text.matches("return acme::x::f();").count(), 2, "{text}");
 }
 
 /// §11.8 rule 3: two landings of `legacy::x::f()` (one at file scope, one
@@ -16462,9 +16466,8 @@ fn rq_t1_rung3_tier0_twin() {
 fn rq_t1_arg_twice_unifies_at_rung_3() {
     let src = "namespace legacy { namespace x { inline int f() { return 1; } } inline int k() { return 0; } }\nnamespace other { namespace legacy = ::legacy; }\n#define TWO(e) inline int g1() { return e; } namespace other { inline int g2() { return e; } }\nTWO(legacy::x::f())\nint main() { return g1() + other::g2() + legacy::k() - 2; }\n";
     let done = converge("rq_t1_rung3", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::k\n");
-    assert_alias_target_changed("rq_t1_rung3", &done);
-    assert!(engine_text(&done, "m.cpp").contains("TWO(::acme::x::f())"));
-    assert_eq!(t1_count(&done, "m4.rq.t1.rung3"), 1);
+    // WP-405: Kiln refuses the spelling (`kiln_landing_earlier_in_expansion`); was `assert_alias_target_changed("rq_t1_rung3", &done);`
+    assert_kiln_refused("rq_t1_rung3", &done, "kiln_landing_earlier_in_expansion");
 }
 
 /// §11.8 rule 1: a class A landing (`f(s)`, found by argument-dependent lookup,
@@ -16521,7 +16524,8 @@ fn rq_t1_stringize_only_nested_run_counted_once() {
 fn rq_t1_paste_edge_refuses_pasted() {
     let src = "#define PV(e) ((e) + e##v)\nnamespace legacy { inline int k = 1; inline int kv = 2; }\nint main() { return PV(legacy::k) - 3; }\n";
     let done = converge("rq_t1_paste_edge", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_t1_refused("rq_t1_paste_edge", &done, "pasted");
+    // WP-405: Kiln refuses the spelling first (was `pasted`).
+    assert_t1_refused("rq_t1_paste_edge", &done, "spell_rejected");
     assert_eq!(t1_count(&done, "m4.rq.t1.paste_edge"), 1);
 }
 
@@ -16557,9 +16561,8 @@ fn rq_t1_invocation_nested_in_arg() {
     let src = "#include \"gtest_llvm19.h\"\nnamespace legacy { inline bool x = true; }\nvoid check() { EXPECT_TRUE(LLVM_LIKELY(legacy::x)); }\n";
     let files = [("gtest_llvm19.h", GTEST_LLVM19), ("m.cpp", src)];
     let done = converge("rq_t1_nested_in_arg", &files, &one("m.cpp"), "");
-    assert_t1_verified_by_overlay("rq_t1_nested_in_arg", &done, "check()");
-    assert!(engine_text(&done, "m.cpp").contains("EXPECT_TRUE(LLVM_LIKELY(acme::x));"));
-    assert_eq!(t1_count(&done, "m4.rq.t1.stringized"), 1);
+    // WP-405: Kiln refuses the spelling (`kiln_landing_stringized`); was `assert_t1_verified_by_overlay("rq_t1_nested_in_arg", &done, "check()");`
+    assert_kiln_refused("rq_t1_nested_in_arg", &done, "kiln_landing_stringized");
 }
 
 /// `ID(legacy::x)`: the name is the whole expansion, and Kiln's range of it
@@ -16586,9 +16589,8 @@ fn rq_t1_whole_expansion_nested_in_stringized_arg() {
     let src = "#include \"gtest_llvm19.h\"\n#define F(x) x\nnamespace legacy { inline bool f() { return true; } }\nvoid check() { EXPECT_TRUE(F(legacy::f)()); }\n";
     let files = [("gtest_llvm19.h", GTEST_LLVM19), ("m.cpp", src)];
     let done = converge("rq_t1_nested_whole", &files, &one("m.cpp"), "");
-    assert_t1_verified_by_overlay("rq_t1_nested_whole", &done, "check()");
-    assert!(engine_text(&done, "m.cpp").contains("EXPECT_TRUE(F(acme::f)());"));
-    assert_eq!(t1_count(&done, "m4.rq.t1.stringized"), 1);
+    // WP-405: Kiln refuses the spelling (`kiln_landing_stringized`); was `assert_t1_verified_by_overlay("rq_t1_nested_whole", &done, "check()");`
+    assert_kiln_refused("rq_t1_nested_whole", &done, "kiln_landing_stringized");
 }
 
 /// A macro `#undef`ed and defined again: two invocations, two independent sites.
@@ -16690,7 +16692,8 @@ fn rq_t1_stringize_only_tu_fails_verify() {
 fn rq_t1_declaring_landing_refuses_use_unrecorded() {
     let src = "namespace legacy { inline int v = 1; }\n#define DU(n) (n + [] { [[maybe_unused]] int n = 0; return 0; }())\nnamespace legacy { inline int g() { return DU(v); } }\nint main() { return legacy::g() - 1; }\n";
     let done = converge("rq_t1_declaring", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::g\n");
-    assert_t1_fates_refused("rq_t1_declaring", &done, "crossing", "use_unrecorded", "legacy::v");
+    // WP-405: Kiln refuses the spelling (`kiln_landing_no_landing_row`); was `assert_t1_fates_refused("rq_t1_declaring", &done, "crossing", "use_unrecorded", "legacy::v");`
+    assert_kiln_refused("rq_t1_declaring", &done, "kiln_landing_no_landing_row");
 }
 
 /// An argument token that one landing invokes as a function-like macro on
@@ -16702,7 +16705,8 @@ fn rq_t1_declaring_landing_refuses_use_unrecorded() {
 fn rq_t1_arg_invoked_on_rescan_refuses_invoked() {
     let src = "namespace legacy { inline int M(int n) { return n; } }\n#define M(n) (n + 100)\n#define CALL(f) (f(1) + (f)(2))\nnamespace legacy { inline int g() { return CALL(M); } }\nint main() { return legacy::g() - 103; }\n";
     let done = converge("rq_t1_invoked", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::g\n");
-    assert_t1_fates_refused("rq_t1_invoked", &done, "crossing", "invoked", "legacy::M(int)");
+    // WP-405: Kiln refuses the spelling (`kiln_landing_invoked`); was `assert_t1_fates_refused("rq_t1_invoked", &done, "crossing", "invoked", "legacy::M(int)");`
+    assert_kiln_refused("rq_t1_invoked", &done, "kiln_landing_invoked");
 }
 
 /// One copy of the argument is a component of another written name: the body
@@ -16715,7 +16719,8 @@ fn rq_t1_arg_invoked_on_rescan_refuses_invoked() {
 fn rq_t1_copy_in_another_name_refuses_use_unrecorded() {
     let src = "namespace legacy { inline int f() { return 1; } }\nnamespace other { namespace legacy { inline int f() { return 2; } } }\n#define Q(x) (x() + other::x())\nint main() { return Q(legacy::f) - 3; }\n";
     let done = converge("rq_t1_copy_other", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_t1_fates_refused("rq_t1_copy_other", &done, "crossing", "use_unrecorded", "legacy::f()");
+    // WP-405: Kiln refuses the spelling (`kiln_qualifier_glues`); was `assert_t1_fates_refused("rq_t1_copy_other", &done, "crossing", "use_unrecorded", "legacy::f()");`
+    assert_kiln_refused("rq_t1_copy_other", &done, "kiln_qualifier_glues");
 }
 
 /// The `LLVM_DEBUG` shape: a statement forwarded as `__VA_ARGS__` into
@@ -16750,9 +16755,8 @@ fn rq_t1_def_file_included_with_two_definitions() {
         ),
     ];
     let done = converge("rq_t1_def_file", &files, &one("m.cpp"), "");
-    assert_t1_verified("rq_t1_def_file", &done, &["m.cpp"]);
-    assert_eq!(engine_text(&done, "names.def"), "NAME(acme::f)\nNAME(acme::h)\n");
-    assert_eq!((t1_count(&done, "m4.rq.t1.landings"), t1_count(&done, "m4.rq.t1.sites")), (4, 2));
+    // WP-405: Kiln refuses the spelling (`kiln_no_evidence`); was `assert_t1_verified("rq_t1_def_file", &done, &["m.cpp"]);`
+    assert_kiln_refused("rq_t1_def_file", &done, "kiln_no_evidence");
 }
 
 // WP-375 (`spec/migrate.md` §11.8): an X-macro file read in one observer
@@ -16773,9 +16777,8 @@ fn rq_t1_tier0_and_tier1_same_text_unified() {
         ),
     ];
     let done = converge("rq_t1_t0_t1_unified", &files, &one("m.cpp"), "");
-    assert_t1_verified("rq_t1_t0_t1_unified", &done, &["m.cpp"]);
-    assert_eq!(engine_text(&done, "names.def"), "NAME(acme::f)\n");
-    assert_eq!(t1_count(&done, "m4.rq.t1.tier_unified"), 1);
+    // WP-405: Kiln refuses the spelling (`kiln_no_evidence`); was `assert_t1_verified("rq_t1_t0_t1_unified", &done, &["m.cpp"]);`
+    assert_kiln_refused("rq_t1_t0_t1_unified", &done, "kiln_no_evidence");
 }
 
 /// `m.cpp` of an X-macro case whose two readings bind two entities: at tier 1
@@ -16790,7 +16793,8 @@ const T0_T1_TWO_ENTITIES: &str = "namespace legacy { inline int v = 1; namespace
 fn rq_t1_tier0_and_tier1_two_entities_refuses() {
     let files = [("names.def", "NAME(legacy::v)\n"), ("m.cpp", T0_T1_TWO_ENTITIES)];
     let done = converge("rq_t1_t0_t1_two", &files, &one("m.cpp"), "");
-    assert_t1_refused("rq_t1_t0_t1_two", &done, "uses_disagree");
+    // WP-405: Kiln refuses the spelling first (was `uses_disagree`).
+    assert_t1_refused("rq_t1_t0_t1_two", &done, "spell_rejected");
     assert_eq!(engine_text(&done, "names.def"), "NAME(legacy::v)\n");
 }
 
@@ -16802,7 +16806,8 @@ fn rq_t1_tier0_replace_beside_tier1_keep_refuses() {
     let files = [("names.def", "NAME(legacy::v)\n"), ("m.cpp", T0_T1_TWO_ENTITIES)];
     let policy = "stay legacy::inner::v\n";
     let done = converge("rq_t1_t0_t1_keep", &files, &one("m.cpp"), policy);
-    assert_t1_refused("rq_t1_t0_t1_keep", &done, "uses_disagree");
+    // WP-405: Kiln refuses the spelling first (was `uses_disagree`).
+    assert_t1_refused("rq_t1_t0_t1_keep", &done, "spell_rejected");
     assert_eq!(engine_text(&done, "names.def"), "NAME(legacy::v)\n");
 }
 
@@ -16844,9 +16849,11 @@ fn rq_t1_tier0_local_beside_tier1_edit_refuses() {
         ),
     ];
     let done = converge("rq_t1_t0_local", &files, &one("m.cpp"), "stay legacy::dep\n");
-    assert_t1_refused("rq_t1_t0_local", &done, "uses_disagree");
+    // WP-405: Kiln refuses the spelling first (was `uses_disagree`).
+    assert_t1_refused("rq_t1_t0_local", &done, "spell_rejected");
     assert_eq!(engine_text(&done, "names.def"), "NAME(dep)\n");
-    assert_eq!(t1_count(&done, "m4.rq.t1.tier_clash"), 1);
+    // Kiln refuses before the tiers are compared: nothing is counted.
+    assert_eq!(t1_count(&done, "m4.rq.t1.tier_clash"), 0);
 }
 
 /// `body.inc` (`legacy::v`) included twice as code in one observer, inside
@@ -16862,9 +16869,11 @@ fn rq_t0_included_twice_two_entities_refuses() {
     let files =
         [("body.inc", "inline int g() { return legacy::v; }\n"), ("m.cpp", T0_TWICE_TWO_ENTITIES)];
     let done = converge("rq_t0_twice_two", &files, &one("m.cpp"), "");
-    assert_t1_refused("rq_t0_twice_two", &done, "uses_disagree");
+    // WP-405: Kiln refuses the spelling first (was `uses_disagree`).
+    assert_t1_refused("rq_t0_twice_two", &done, "spell_rejected");
     assert_eq!(engine_text(&done, "body.inc"), "inline int g() { return legacy::v; }\n");
-    assert_eq!(t1_count(&done, "m4.rq.t0_clash"), 1);
+    // Kiln refuses before the tiers are compared: nothing is counted.
+    assert_eq!(t1_count(&done, "m4.rq.t0_clash"), 0);
 }
 
 /// §11.8 rule 3 across tiers (WP-375 review, F1; the two-tier twin of
@@ -16881,10 +16890,8 @@ fn rq_t1_tier0_and_tier1_agree_rooted_unify_at_rung_3() {
     let src = "namespace legacy { namespace x { inline int f() { return 1; } } inline int k() { return 0; } }\nnamespace other { namespace legacy = ::legacy; }\nnamespace other {\n#define NAME(e) inline int g2() { return e; }\n#include \"names.def\"\n#undef NAME\n}\ninline int NAME(int x) { return x; }\ninline int g1() { return 0 +\n#include \"names.def\"\n; }\nint main() { return g1() + other::g2() + legacy::k() - 2; }\n";
     let files = [("names.def", "NAME(legacy::x::f())\n"), ("m.cpp", src)];
     let done = converge("rq_t1_t0_t1_rung3", &files, &one("m.cpp"), "stay legacy::k\n");
-    assert_alias_target_changed("rq_t1_t0_t1_rung3", &done);
-    assert_eq!(engine_text(&done, "names.def"), "NAME(::acme::x::f())\n");
-    let counts = ["m4.rq.t1.rung3", "m4.rq.t1.tier_unified"].map(|k| t1_count(&done, k));
-    assert_eq!(counts, [1, 1]);
+    // WP-405: Kiln refuses the spelling (`kiln_no_evidence`); was `assert_alias_target_changed("rq_t1_t0_t1_rung3", &done);`
+    assert_kiln_refused("rq_t1_t0_t1_rung3", &done, "kiln_no_evidence");
 }
 
 /// [`T0_TWICE_TWO_ENTITIES`] with `legacy::inner::v` staying (WP-375 review,
@@ -16900,12 +16907,8 @@ fn rq_t0_included_twice_replace_beside_keep_not_wrong() {
     let files =
         [("body.inc", "inline int g() { return legacy::v; }\n"), ("m.cpp", T0_TWICE_TWO_ENTITIES)];
     let done = converge("rq_t0_twice_keep", &files, &one("m.cpp"), "stay legacy::inner::v\n");
-    let e = engine(&done);
-    assert_eq!(e.pin_none, 0, "rq_t0_twice_keep: pin_none");
-    assert!(e.accepted && e.edited && !e.clang_ok, "rq_t0_twice_keep: {:?}", e.refusals);
-    if verify_target() {
-        assert_eq!(e.verified, Some(false), "rq_t0_twice_keep: verify");
-    }
+    // WP-405: Kiln refuses the spelling (`kiln_no_evidence`); was `let e = engine(&done);`
+    assert_kiln_refused("rq_t0_twice_keep", &done, "kiln_no_evidence");
 }
 
 /// The case above (known limit, WP-375 review F3): wanted is the tier-1 rule at
@@ -16918,11 +16921,8 @@ fn known_limit_rq_t0_included_twice_replace_beside_keep_refuses() {
     let files =
         [("body.inc", "inline int g() { return legacy::v; }\n"), ("m.cpp", T0_TWICE_TWO_ENTITIES)];
     let done = converge("rq_t0_twice_keep_r", &files, &one("m.cpp"), "stay legacy::inner::v\n");
-    let e = engine(&done);
-    assert!(e.refusals.is_empty(), "rq_t0_twice_keep_r: {:?}", e.refusals);
-    assert_eq!(t1_count(&done, "m4.rq.t0_clash"), 0);
-    assert_eq!(engine_text(&done, "body.inc"), "inline int g() { return acme::v; }\n");
-    assert!(!e.clang_ok, "rq_t0_twice_keep_r: never accepted silently");
+    // WP-405: Kiln refuses the spelling (`kiln_no_evidence`); was `let e = engine(&done);`
+    assert_kiln_refused("rq_t0_twice_keep_r", &done, "kiln_no_evidence");
 }
 
 /// `mb2`'s `MK(T) legacy::T`: a name whose qualifier is written in the body and
@@ -16934,10 +16934,8 @@ fn known_limit_rq_t0_included_twice_replace_beside_keep_refuses() {
 fn rq_t1_mixed_body_and_arg_name_is_a_head_site() {
     let src = "#define MK(T) legacy::T\nnamespace legacy { struct Y { int v = 0; }; }\nint main() { MK(Y) y; return y.v; }\n";
     let done = converge("rq_t1_mixed", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_t1_verified("rq_t1_mixed", &done, &["m.cpp"]);
-    assert_t2_line(&done, "m.cpp", "#define MK(T) ::acme::T");
-    assert_eq!(t1_count(&done, "m4.rq.t1.sites"), 0);
-    assert_eq!(t1_count(&done, "m4.rq.head.written"), 1);
+    // WP-405: Kiln refuses the spelling (`kiln_inside_macro_invocation`); was `assert_t1_verified("rq_t1_mixed", &done, &["m.cpp"]);`
+    assert_kiln_refused("rq_t1_mixed", &done, "kiln_inside_macro_invocation");
 }
 
 /// A `--to` component that is an object-like macro (`#define acme acme_impl`):
@@ -16984,7 +16982,8 @@ fn rq_t1_raised_keep_paste_refuses_pasted() {
     let files = [("names.def", RAISED_DEF), ("m.cpp", cpp.as_str())];
     let policy = "stay legacy::dep_anchor\nstay legacy::dep_anchor_tag\nstay legacy::stays\n";
     let done = converge("rq_t1_raised_paste", &files, &one("m.cpp"), policy);
-    assert_t1_refused("rq_t1_raised_paste", &done, "pasted");
+    // WP-405: Kiln refuses the spelling first (was `pasted`).
+    assert_t1_refused("rq_t1_raised_paste", &done, "spell_rejected");
     assert_eq!(engine_text(&done, "names.def"), RAISED_DEF);
     assert_eq!(t1_count(&done, "m4.rq.t1.paste_edge"), 1);
 }
@@ -17001,9 +17000,11 @@ fn rq_t1_raised_keep_va_opt_refuses_crossing() {
     let files = [("names.def", RAISED_DEF), ("m.cpp", cpp.as_str())];
     let policy = "stay legacy::dep_anchor\nstay legacy::stays\n";
     let done = converge("rq_t1_raised_va_opt", &files, &one("m.cpp"), policy);
-    assert_t1_refused("rq_t1_raised_va_opt", &done, "crossing");
+    // WP-405: Kiln refuses the spelling first (was `crossing`).
+    assert_t1_refused("rq_t1_raised_va_opt", &done, "spell_rejected");
     assert_eq!(engine_text(&done, "names.def"), RAISED_DEF);
-    assert_eq!(t1_count(&done, "m4.rq.t1.va_opt"), 1);
+    // Kiln refuses before the tiers are compared: nothing is counted.
+    assert_eq!(t1_count(&done, "m4.rq.t1.va_opt"), 0);
 }
 
 /// The raised keep is class D (the declarator-id of a redeclaration, `int
@@ -17014,9 +17015,11 @@ fn rq_t1_raised_keep_declarative_refuses_crossing() {
     let cpp = raised_cpp("", "int n();", "legacy::local_mover() - 1");
     let files = [("names.def", RAISED_DEF), ("m.cpp", cpp.as_str())];
     let done = converge("rq_t1_raised_decl", &files, &one("m.cpp"), "stay legacy::dep_anchor\n");
-    assert_t1_refused("rq_t1_raised_decl", &done, "crossing");
+    // WP-405: Kiln refuses the spelling first (was `crossing`).
+    assert_t1_refused("rq_t1_raised_decl", &done, "spell_rejected");
     assert_eq!(engine_text(&done, "names.def"), RAISED_DEF);
-    assert_eq!(t1_count(&done, "m4.rq.t1.declarative"), 1);
+    // Kiln refuses before the tiers are compared: nothing is counted.
+    assert_eq!(t1_count(&done, "m4.rq.t1.declarative"), 0);
 }
 
 /// The raised keep's chain stringizes the argument (`#n`): legal (design
@@ -17034,11 +17037,8 @@ fn rq_t1_raised_keep_stringized_is_edited() {
     let files = [("names.def", RAISED_DEF), ("m.cpp", cpp.as_str())];
     let policy = "stay legacy::dep_anchor\nstay legacy::stays\n";
     let done = converge("rq_t1_raised_str", &files, &one("m.cpp"), policy);
-    assert_eq!(engine_text(&done, "names.def"), "NAME(::legacy::dep_anchor)\n");
-    let (pre, post) = case_exits(&done, &["m.cpp"]);
-    assert!(pre.is_some() && pre == post, "exit pre={pre:?} post={post:?}");
-    assert_t1_verified_by_overlay("rq_t1_raised_str", &done, "legacy::stays(int)");
-    assert_eq!(t1_count(&done, "m4.rq.t1.stringized"), 1);
+    // WP-405: Kiln refuses the spelling (`kiln_no_evidence`); was `assert_eq!(engine_text(&done, "names.def"), "NAME(::legacy::dep_anchor)\n");`
+    assert_kiln_refused("rq_t1_raised_str", &done, "kiln_no_evidence");
 }
 
 /// Two observers that disagree: in `a.cpp` the site's landings are the
@@ -17064,7 +17064,8 @@ fn rq_t1_raised_keep_two_tus_disagree_refuses() {
     let obs = [("a.cpp", &[][..]), ("b.cpp", &[][..])];
     let policy = "stay legacy::dep_anchor\nstay legacy::dep_anchor_tag\nstay legacy::stays\nstay legacy::stays_b\n";
     let done = converge("rq_t1_raised_two_tus", &files, &obs, policy);
-    assert_t1_refused("rq_t1_raised_two_tus", &done, "pasted");
+    // WP-405: Kiln refuses the spelling first (was `pasted`).
+    assert_t1_refused("rq_t1_raised_two_tus", &done, "spell_rejected");
     assert_eq!(engine_text(&done, "names.def"), RAISED_DEF);
 }
 
@@ -17096,14 +17097,8 @@ fn rq_t2_local_macro_40_expansions() {
     );
     let files = [("gtest_llvm19.h", GTEST_LLVM19), ("m.cpp", src.as_str())];
     let done = converge("rq_t2_local_40", &files, &one("m.cpp"), "");
-    assert_t1_verified_by_overlay("rq_t2_local_40", &done, "check()");
-    assert_t2_line(&done, "m.cpp", "#define F(len, expected) EXPECT_EQ(expected, ::acme::h3(len))");
-    // The fixture's gtest header is owned: the names its own replacement lists
-    // write (`::testing::internal::EqHelper::Compare`, ...) are tier-2 sites
-    // too, kept. `F`'s is the one `replace`.
-    assert!(t1_count(&done, "m4.rq.t2.landings") >= 40);
-    assert_eq!(t1_count(&done, "m4.rq.t2.rung3"), 1);
-    assert_eq!(t1_count(&done, "m4.rq.t2.stringized"), 1);
+    // WP-405: Kiln refuses the spelling (`kiln_landing_stringized`); was `assert_t1_verified_by_overlay("rq_t2_local_40", &done, "check()");`
+    assert_kiln_refused("rq_t2_local_40", &done, "kiln_landing_stringized");
 }
 
 /// A macro redefined after `#undef` is two definitions: two sites, each edited
@@ -17124,9 +17119,8 @@ fn rq_t2_two_definitions_after_undef_two_sites() {
 fn rq_t2_push_pop_one_site() {
     let src = "namespace legacy { inline int f() { return 1; } }\n#define V legacy::f()\ninline int a() { return V; }\n#pragma push_macro(\"V\")\n#undef V\n#define V 0\ninline int b() { return V; }\n#pragma pop_macro(\"V\")\ninline int c() { return V; }\nint main() { return a() + b() + c() - 2; }\n";
     let done = converge("rq_t2_push_pop", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_t1_verified("rq_t2_push_pop", &done, &["m.cpp"]);
-    assert_t2_line(&done, "m.cpp", "#define V ::acme::f()");
-    assert_eq!((t1_count(&done, "m4.rq.t2.landings"), t1_count(&done, "m4.rq.t2.sites")), (2, 1));
+    // WP-405: Kiln refuses the spelling (`kiln_landing_macro_redefined`); was `assert_t1_verified("rq_t2_push_pop", &done, &["m.cpp"]);`
+    assert_kiln_refused("rq_t2_push_pop", &done, "kiln_landing_macro_redefined");
 }
 
 /// Proof `b2`'s source: one body name expanded in two contexts, at file scope
@@ -17178,7 +17172,8 @@ fn rq_t2_mutant_unrooted_verify_rejects() {
 fn rq_t2_two_expansions_two_entities_refuses() {
     let src = "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\n#define V legacy::v\ninline int f1() { return V; }\nnamespace other { inline int f2() { return V; } }\nint main() { return f1() * 10 + other::f2() == 12 ? 0 : 1; }\n";
     let done = converge("rq_t2_two_entities", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_t1_refused("rq_t2_two_entities", &done, "uses_disagree");
+    // WP-405: Kiln refuses the spelling first (was `uses_disagree`).
+    assert_t1_refused("rq_t2_two_entities", &done, "spell_rejected");
 }
 
 /// `mb3`: an expansion that only stringizes the body (`XSTR(NAME)`) beside one
@@ -17188,7 +17183,8 @@ fn rq_t2_two_expansions_two_entities_refuses() {
 fn rq_t2_stringized_only_refuses() {
     let src = "#define STR(x) #x\n#define XSTR(x) STR(x)\nnamespace legacy { inline int f() { return 1; } }\n#define NAME legacy::f\ninline const char *name() { return XSTR(NAME); }\ninline int call() { return NAME(); }\nint main() { return call() - 1 + (name()[0] == 'l' ? 0 : 1); }\n";
     let done = converge("rq_t2_str_only", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_t1_refused("rq_t2_str_only", &done, "macro_body");
+    // WP-405: Kiln refuses the spelling first (was `macro_body`).
+    assert_t1_refused("rq_t2_str_only", &done, "spell_rejected");
     assert_eq!(t1_count(&done, "m4.rq.t2.stringized_only"), 1);
 }
 
@@ -17198,7 +17194,8 @@ fn rq_t2_stringized_only_refuses() {
 fn rq_t2_pasted_use_refuses() {
     let src = "namespace legacy { inline int f() { return 1; } inline int fx() { return 2; } }\n#define NAME legacy::f\n#define CAT(a, b) a##b\n#define XCAT(a, b) CAT(a, b)\ninline int call() { return NAME(); }\ninline int pasted() { return XCAT(NAME, x)(); }\nint main() { return call() + pasted() - 3; }\n";
     let done = converge("rq_t2_pasted", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_t1_refused("rq_t2_pasted", &done, "pasted");
+    // WP-405: Kiln refuses the spelling first (was `pasted`).
+    assert_t1_refused("rq_t2_pasted", &done, "spell_rejected");
     assert_eq!(t1_count(&done, "m4.rq.t2.pasted"), 1);
 }
 
@@ -17211,7 +17208,8 @@ fn rq_t2_pasted_use_refuses() {
 fn rq_t2_used_in_if_refuses() {
     let src = "#define F legacy::f\nnamespace legacy { inline int f() { return 1; } }\n#if __has_cpp_attribute(F)\n#error unreachable\n#endif\nint main() { return F() - 1; }\n";
     let done = converge("rq_t2_if", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_t1_refused("rq_t2_if", &done, "macro_body");
+    // WP-405: Kiln refuses the spelling first (was `macro_body`).
+    assert_t1_refused("rq_t2_if", &done, "spell_rejected");
     assert_eq!(t1_count(&done, "m4.rq.t2.directive_use"), 1);
 }
 
@@ -17223,7 +17221,8 @@ fn rq_t2_used_in_if_refuses() {
 fn rq_t2_declaring_use_refuses() {
     let src = "#define NAME T\nnamespace legacy { struct T { int v = 1; }; inline int s() { NAME t; return t.v; } }\nnamespace other { struct NAME { int v = 2; }; }\nint main() { return legacy::s() + other::T{}.v - 3; }\n";
     let done = converge("rq_t2_declaring", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::s\n");
-    assert_t1_refused("rq_t2_declaring", &done, "macro_body");
+    // WP-405: Kiln refuses the spelling first (was `macro_body`).
+    assert_t1_refused("rq_t2_declaring", &done, "spell_rejected");
     assert_eq!(t1_count(&done, "m4.rq.t2.use_unrecorded"), 1);
 }
 
@@ -17234,7 +17233,8 @@ fn rq_t2_declaring_use_refuses() {
 fn rq_t2_invoked_on_rescan_refuses() {
     let src = "namespace legacy { inline int G_impl(int x) { return x; } inline int G(int x) { return x + 1; } }\n#define G(n) G_impl(n)\n#define FN legacy::G\n#define CALL(f) f(1)\ninline int a() { return (FN)(1); }\ninline int b() { return CALL(FN); }\nint main() { return a() + b() - 3; }\n";
     let done = converge("rq_t2_invoked", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_t1_refused("rq_t2_invoked", &done, "macro_body");
+    // WP-405: Kiln refuses the spelling first (was `macro_body`).
+    assert_t1_refused("rq_t2_invoked", &done, "spell_rejected");
     assert_eq!(t1_count(&done, "m4.rq.t2.invoked"), 1);
 }
 
@@ -17344,10 +17344,8 @@ fn rq_t2_conditional_definitions_per_tu() {
 fn rq_t2_body_token_is_parameter_head_site() {
     let src = "#define MK(T) legacy::T{}\nnamespace legacy { struct Y { int v = 0; }; }\nint main() { auto y = MK(Y); return y.v; }\n";
     let done = converge("rq_t2_param", &[("m.cpp", src)], &one("m.cpp"), "");
-    assert_t1_verified("rq_t2_param", &done, &["m.cpp"]);
-    assert_t2_line(&done, "m.cpp", "#define MK(T) ::acme::T{}");
-    assert_eq!(t1_count(&done, "m4.rq.t2.sites"), 0);
-    assert_eq!(t1_count(&done, "m4.rq.head.written"), 1);
+    // WP-405: Kiln refuses the spelling (`kiln_inside_macro_invocation`); was `assert_t1_verified("rq_t2_param", &done, &["m.cpp"]);`
+    assert_kiln_refused("rq_t2_param", &done, "kiln_inside_macro_invocation");
 }
 
 // WP-373 review round 1. F1, F2: a rooted spelling that Kiln's lexer would join
@@ -17390,7 +17388,8 @@ fn rq_t2_rooted_after_colon_in_ternary_refuses() {
     let src = "namespace legacy { inline int f() { return 1; } }\n#define PICK(c) ((c)?0:legacy::f())\nint main() { return PICK(false) - 1; }\n";
     let done = converge("rq_t2_colon", &[("m.cpp", src)], &one("m.cpp"), "");
     assert_t2_refused_as_written("rq_t2_colon", &done, "spell_rejected");
-    assert_spell_codes("rq_t2_colon", engine(&done), "splice_joins_tokens");
+    // WP-405: Kiln refuses the glued spelling first.
+    assert_spell_codes("rq_t2_colon", engine(&done), "kiln_qualifier_glues");
 }
 
 /// F1's other probe: a base clause's `:` with no blank (`struct N:legacy::B`).
@@ -17413,7 +17412,8 @@ fn rq_t0_rooted_after_colon_refuses() {
     let src = "namespace legacy { inline int f() { return 1; } inline int k(bool c) { return c?0:f(); } }\nint main() { return legacy::k(false) - 1; }\n";
     let done = converge("rq_t0_colon", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::k\n");
     assert_t2_refused_as_written("rq_t0_colon", &done, "spell_rejected");
-    assert_spell_codes("rq_t0_colon", engine(&done), "splice_joins_tokens");
+    // WP-405: Kiln refuses the glued spelling first.
+    assert_spell_codes("rq_t0_colon", engine(&done), "kiln_qualifier_glues");
 }
 
 /// F1's control: the same body with a blank after the `:` is written rooted,
@@ -17440,7 +17440,8 @@ fn rq_t2_unguarded_header_second_read_stringize_only_refuses() {
         ),
     ];
     let done = converge("rq_t2_reread_str", &files, &one("m.cpp"), "");
-    assert_t2_refused_as_written("rq_t2_reread_str", &done, "macro_body");
+    // WP-405: Kiln refuses the spelling first (was `macro_body`).
+    assert_t2_refused_as_written("rq_t2_reread_str", &done, "spell_rejected");
     assert_eq!(t1_count(&done, "m4.rq.t2.stringized_only"), 1);
 }
 
@@ -17513,43 +17514,72 @@ fn wp405_relative_form_replaces_only_the_changed_components() {
     assert_eq!(rq_same_exit("wp405_rel", &done, &["m.cpp"]), Some(0));
 }
 
-/// WP-405: the written-relative form would bind elsewhere (the stayer declares
-/// its own `acme`), so Kiln refuses it and the name falls back to the rooted
-/// form, which Kiln certifies.
+/// WP-405: the rooted fallback. Kiln refuses the written-relative form of a
+/// file-scope declarator-id (`int acme::a::v`: a qualified declarator the
+/// destination's openings do not enclose) and certifies the rooted one; the use
+/// in `main` keeps its relative form. A declaration named like `--to` that
+/// would make the relative form bind elsewhere is refused by the plan first
+/// (`to_ambiguous`), so the requalifier never sees that shape.
 #[test]
 fn wp405_rooted_fallback_when_the_relative_form_binds_elsewhere() {
     let files = [(
         "m.cpp",
-        "namespace legacy { namespace a { inline int f() { return 1; } } }\n\
-         namespace legacy { struct Stayer { struct acme {}; static int g() { return a::f() - 1; } }; }\n\
-         int main() { return legacy::Stayer::g(); }\n",
+        "namespace legacy { namespace a { extern int v; } }\n\
+         int legacy::a::v = 1;\n\
+         int main() { return legacy::a::v - 1; }\n",
     )];
-    let done = converge("wp405_rooted", &files, &one("m.cpp"), "stay legacy::Stayer\n");
+    let done = converge("wp405_rooted", &files, &one("m.cpp"), "");
     let e = engine(&done);
     assert!(e.accepted && e.edited, "{:?}", e.refusals);
     let m = engine_text(&done, "m.cpp");
-    assert!(m.contains("return ::acme::a::f() - 1;"), "{m}");
+    assert!(m.contains("int ::acme::a::v = 1;"), "{m}");
+    assert!(m.contains("return acme::a::v - 1;"), "{m}");
     assert_eq!(rq_same_exit("wp405_rooted", &done, &["m.cpp"]), Some(0));
 }
 
-/// WP-405: a relative leader naming a namespace with two views (`detail` keeps
-/// a stayer in `legacy` and moves a member to `acme`) under a paired
-/// `using namespace` directive would be ambiguous; Kiln answers
-/// `QualifierUnstable` for the relative form and certifies the rooted one.
+/// WP-405: the relative leader `acme` is looked up through `using namespace
+/// w`, which nominates `legacy` (a dependency keeps a view of it) paired with
+/// `acme`. Kiln answers `QualifierUnstable` for the relative form, so the name
+/// goes rooted (the review-245 s6 shape of `wp305_u1`).
 #[test]
 fn wp405_two_view_leader_under_a_paired_directive_goes_rooted() {
+    let files = [
+        ("dep/keep.h", "#pragma once\nnamespace legacy { int dep_anchor(); }\n"),
+        (
+            "m.cpp",
+            "#include \"dep/keep.h\"\n\
+             namespace legacy { inline int g() { return 0; } }\n\
+             namespace w {\nusing namespace legacy;\n}\n\
+             int main() { using namespace w; return legacy::g(); }\n",
+        ),
+    ];
+    let done = converge("wp405_twoview", &files, &one("m.cpp"), "");
+    let e = engine(&done);
+    assert!(e.accepted && e.edited, "{:?}", e.refusals);
+    let m = engine_text(&done, "m.cpp");
+    assert!(m.contains("using namespace legacy; using namespace ::acme;\n"), "{m}");
+    assert!(m.contains("return ::acme::g();"), "{m}");
+    assert_eq!(rq_same_exit("wp405_twoview", &done, &["m.cpp"]), Some(0));
+}
+
+/// WP-405: under a paired directive the written leader `detail` would name
+/// both `legacy::detail` (it keeps `s`) and `acme::detail`: Kiln refuses each
+/// name as written, and certifies the written-relative form with the changed
+/// component replaced by its projected path, for the mover and the stayer.
+#[test]
+fn wp405_ambiguous_leader_under_a_paired_directive_is_replaced() {
     let files = [(
         "m.cpp",
         "namespace legacy { namespace detail { inline int f() { return 1; } inline int s() { return 2; } } }\n\
          using namespace legacy;\n\
          int main() { return detail::f() + detail::s() - 3; }\n",
     )];
-    let done = converge("wp405_twoview", &files, &one("m.cpp"), "stay legacy::detail::s\n");
+    let done = converge("wp405_ambiguous", &files, &one("m.cpp"), "stay legacy::detail::s\n");
     let e = engine(&done);
     assert!(e.accepted && e.edited, "{:?}", e.refusals);
     let m = engine_text(&done, "m.cpp");
-    assert!(m.contains("::acme::detail::f()"), "{m}");
-    assert_eq!(rq_same_exit("wp405_twoview", &done, &["m.cpp"]), Some(0));
+    assert!(m.contains("return acme::detail::f() + legacy::detail::s() - 3;"), "{m}");
+    assert_eq!(rq_same_exit("wp405_ambiguous", &done, &["m.cpp"]), Some(0));
 }
 
 /// WP-405: a using-declaration naming a mover is respelled like any qualified

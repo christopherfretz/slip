@@ -1,1 +1,1 @@
-state verified
+refuse(spell_rejected) a.cpp:8:8 pin legacy::C

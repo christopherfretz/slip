@@ -3974,25 +3974,36 @@ entity (with none, an `Identifier` with no key, counted
 `m4.rq.edits.unkeyed`). A verify obligation is answered by the reference
 ending at the site's end (`spec/verify.md` §10.2).
 
-Until Kiln's KR-5 (the spelling of a view, design 195-K §5), the view's path is
-read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
-`resolve_ns_path` (ledger rows 111 and 112):
+Every D or N row's spelling is Kiln's answer in the plan's projection
+(WP-405; Kiln KR-4 and KR-5, design 195-K §5): the `RequalSession` the
+retained-openings view builds (`with_retained_openings` over the plan's
+whole renames of top-level root openings, with U1's added using-directives),
+or the identity session when the plan renames no opening. Slip derives no
+path and decides nothing a path names (shadowing, inline and unnamed
+components, a macro named like a component, token gluing). The forms, in
+order (195-K §2.5):
 
-- an inline namespace on the view's path the name did not write is never
-  written and never written past: a spelling that would pass one is
-  `refuse(inline_view)`, always, decided from Kiln's `is_inline` alone.
-  Whether the name as written, or a shorter spelling, still names the same
-  set is lookup (195-K §5 KR-5), never decided from the sides: the route the
-  name binds through (an alias, a directive, a using-declaration) can move
-  with the root (WP-249 fix round 1). Until KR-5 the refusal pins every
-  declaration on the name's recorded routes and its holder, as
-  `shadow_dead` (§11.9);
-- a view through an unnamed namespace is `refuse(unnamed_view)`, never a
-  dropped component (195-K §2.5 R4);
-- a path `resolve_ns_path` does not resolve to the view (counterfactually for
-  a moved view: `--to` and the names below the root) is
-  `refuse(spell_rejected)` unless the out-of-line declarator query below
-  admits it;
+1. the name as written, when `respell_admissible` certifies it with nothing
+   replaced (a `keep`; never for rule 3's rooted rung);
+2. the written-relative form, only the written namespace components replaced
+   by the path `respell_admissible_projected` returns (rung 1), for a name
+   written qualified and not rooted;
+3. that path rooted (rung 3; rung 1 for a name written rooted).
+
+A relative leader Kiln refuses (`qualifier_unstable`, for example a
+two-view namespace under a paired directive) goes rooted. A
+using-declaration naming a mover is spelled like any other name. When no
+form is certified the site refuses `spell_rejected` with Kiln's
+`RequalReason` for the rooted form as its code (`kiln_<reason>`,
+`kiln_landing_<reason>` for a macro landing). A plan Kiln's projection
+does not model refuses with Slip's code: a nested rule
+(`projection_rule_not_simple`), a refused nested opening under a renamed
+root (`projection_openings_refused`), a directive edit
+(`projection_directive_edit`). A refused root opening is kept in the
+projection (its round does not apply it).
+
+The written name is checked before Kiln is asked:
+
 - an identifier anchor must be the file token `Sites::name_token` locates
   at tier 0. A namespace operator redeclaration can instead use a
   selected `Qualified` route (WP-306). Its recorded range starts at the
@@ -4120,7 +4131,9 @@ SF-3).
 Reasons 40 to 50 (`spec/edits.md` §4.2): `route_unseen`, `found_split`,
 `view_split`, `tag_declares`, `spell_rejected`, `inline_view`,
 `unnamed_view`, `shadow_declined`, `comment_in_name`,
-`directive_visibility_unknown`, `declarator_placement_unknown`.
+`directive_visibility_unknown`, `declarator_placement_unknown`. Since
+WP-405 the requalifier writes no `inline_view` or `unnamed_view`: Kiln's
+projection answers inline and unnamed components (§11.5).
 
 - **RQ-11** A refusal pins by 11.9 in order; `pin none` is reported with the verdict.
 
@@ -4149,7 +4162,7 @@ place, so nothing asks `placement_admissible`. The floor check (design
 | `m4.rq.edits.unkeyed` | `replace` claims whose anchor piece carries no key |
 | `m4.rq.refused.<reason>` | Requalifier refusals by reason |
 | `m4.rq.x_refused_p0` | Class X refusals of a P0 edit (195-Ka §4) |
-| `m4.rq.pin_none` | Refusals with no pin (always present; on the suite only `inline_view` refusals whose route and holder all stay, WP-249 FR1, until KR-5) |
+| `m4.rq.pin_none` | Refusals with no pin (always present) |
 | `m4.rq.uncertified` | 1 under `Judge::Deferred` |
 | `m4.rq.t0_clash` | Tier-0 sites whose `replace`s differ, refused `uses_disagree` (§11.8, WP-375) |
 | `m4.rq.t1.tier_unified`, `m4.rq.t1.tier_clash` | Tier-1 sites also read at tier 0 whose readings are one `replace`; that refuse `uses_disagree` (§11.8, WP-375) |

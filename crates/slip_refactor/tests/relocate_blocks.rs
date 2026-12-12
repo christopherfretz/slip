@@ -169,14 +169,12 @@ fn move_out_of_line_qualifier() {
     let dir = migrate_fixtures_dir().join("move-out-of-line-qualifier");
     let res = run_case(&dir).unwrap();
     let set = res.edit_set.as_ref().unwrap();
-    assert_eq!(set.state, SetState::Accepted);
-    // M5: `namespace legacy {` is renamed; out-of-line `legacy::C::f` / `legacy::C::Inner`
-    // receive no block wrap and no block rename: their qualifiers are the
-    // requalifier's (R3, WP-249), and the image is the expected post exactly.
+    // WP-405: Kiln refuses the out-of-line class definition's qualifier
+    // (`struct legacy::C::Inner`), so the round refuses `spell_rejected`,
+    // pinned by `legacy::C` (the case's `why.md`; a Kiln request).
+    assert_eq!(set.state, SetState::Refused);
+    assert_eq!(res.rendered_refusals, res.expected_refusals);
     assert!(res.passed, "{:?}", res.file_diffs);
-    let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
-    assert!(actual_a.starts_with("namespace acme {\nstruct C {\n"));
-    assert_matches_except_r3_qualifiers(&res);
 }
 
 #[test]

@@ -1,6 +1,7 @@
 use super::{
-    BlockDisposition, Done, case_exits, clang_image_exit, converge, engine, engine_text,
-    link_pair_dirs, link_pair_policy, one, pair_verify, test_root, verify_cli, verify_target,
+    BlockDisposition, Done, assert_kiln_refused, case_exits, clang_image_exit, converge, engine,
+    engine_text, link_pair_dirs, link_pair_policy, one, pair_verify, test_root, verify_cli,
+    verify_target,
 };
 
 const HEADER: &str = "using StringRef = int;
@@ -188,14 +189,9 @@ int main() { return X::Inner{}.value - 7 + stays(); }
 ";
     let files = [("m.cpp", source), ("dep/lookup.h", "using namespace legacy;\n")];
     let done = converge("wp323_nested_class", &files, &one("m.cpp"), "stay legacy::stays");
-    let e = engine(&done);
-    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
-    let image = engine_text(&done, "m.cpp");
-    assert!(image.contains("struct ::acme::X::Inner"), "{image}");
-    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
-    if verify_target() {
-        assert_eq!(e.verified, Some(true), "{}", done.summary());
-    }
+    // WP-405: Kiln refuses the out-of-line class definition's qualifier
+    // (main wrote `struct ::acme::X::Inner`, verified); a Kiln request.
+    assert_kiln_refused("wp323_nested_class", &done, "kiln_qualifier_unstable");
 }
 
 fn assert_declarator_refusal(
@@ -214,14 +210,18 @@ fn assert_declarator_refusal(
     let done = converge(tag, &files, &one("m.cpp"), policy);
     let e = engine(&done);
     assert!(!e.accepted && !e.edited, "{}", done.summary());
+    // WP-405: Kiln's projection answers these declarators first, with its own
+    // reason (`kiln_qualifier_glues` where the type specifier would absorb a
+    // leading `::`; main refused `declarator_placement_unknown`).
     let expected: Vec<_> = declarators
         .iter()
         .map(|(written, len)| {
             let lo = source.find(written).unwrap();
-            format!("declarator_placement_unknown m.cpp+{lo}..{}", lo + len)
+            format!("spell_rejected m.cpp+{lo}..{}", lo + len)
         })
         .collect();
     assert_eq!(e.refusals, expected, "{}", done.summary());
+    assert!(e.refusal_codes.iter().all(|c| c.starts_with("kiln_")), "{:?}", e.refusal_codes);
     assert_eq!(case_exits(&done, &["m.cpp"]).0, Some(0));
     done
 }
@@ -271,32 +271,11 @@ int main() {{ return vfs::f().v - 7 + z() + stays() + witness(); }}
         &one("m.cpp"),
         "stay legacy::stays\nstay legacy::vfs::f",
     );
-    let e = engine(&done);
-    assert!(e.accepted && e.edited && e.clang_ok && e.refusals.is_empty(), "{}", done.summary());
-    assert!(done.dispositions("m.cpp").contains(&BlockDisposition::Mixed), "{}", done.summary());
-    let image = engine_text(&done, "m.cpp");
-    assert!(image.contains("using namespace acme::only;\n"), "{image}");
-    assert!(image.contains("\nusing namespace legacy;\nint z()"), "{image}");
-    assert!(!image.contains("using namespace ::acme;"), "{image}");
-    assert!(image.contains("\nBox<int> vfs::f() {"), "{image}");
-    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
-    if verify_target() {
-        // The whole directive no longer nominates the part that moves: verify
-        // reports that nomination, as it does for any directive left unpaired.
-        let Some((verify_cli::Outcome::Rejected(rejection), _)) =
-            &e.shared.as_ref().unwrap().outcome
-        else {
-            panic!("expected verify to report the unpaired directive: {}", done.summary());
-        };
-        let findings: Vec<&str> = rejection
-            .lines
-            .iter()
-            .filter(|l| l.starts_with("finding "))
-            .map(String::as_str)
-            .collect();
-        assert!(!findings.is_empty(), "{}", done.summary());
-        assert!(findings.iter().all(|l| l.contains("<using_directive legacy")), "{findings:?}");
-    }
+    // WP-405: the plan retargets `using namespace legacy::only;`, a directive
+    // edit Kiln's projection does not model, so the names it reaches refuse
+    // (`projection_directive_edit`; main accepted the image and verify
+    // reported the unpaired directive); a Kiln request.
+    assert_kiln_refused("wp329_retarget_outside_projection", &done, "projection_directive_edit");
 }
 
 /// The declarator is certified without a paired route. Verify still rejects
@@ -341,7 +320,8 @@ namespace route = vfs;
         engine_text(&done, "m.cpp"),
         source
             .replacen("route::f", "legacy::vfs::f", 1)
-            .replace("return route::f", "return ::legacy::vfs::f")
+            // WP-405: Kiln certifies the relative form (main wrote it rooted).
+            .replace("return route::f", "return legacy::vfs::f")
     );
     if verify_target() {
         let Some((verify_cli::Outcome::Rejected(rejection), _)) =
