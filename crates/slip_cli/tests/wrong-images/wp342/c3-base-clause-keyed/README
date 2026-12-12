@@ -6,7 +6,7 @@ outright. Kiln WP-5018 charged a builtin trait outside the pure list (__is_empty
 key, so both base-clause keys and the two default arguments that delegate to them were
 indeterminate, equal in both images, and the observer was verified by outcome (tier 1). Kiln
 WP-5033 proves a class-property trait through the extents it reads: kit::is_empty's operands are
-complete, nothing missed, and the observer is verified outright again (docs/wp/WP-392.md).
+complete, nothing missed, and the observer is verified outright again (docs/wp/WP-401.md).
 c1-control keeps the tier with a dependent value Kiln still does not account (an impure constexpr
 call in a static member's initializer).
 clang++-19 -std=c++17: both images compile; exit code 7 both.

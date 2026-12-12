@@ -1,4 +1,4 @@
-NAMED FLIP, Kiln WP-5018 then WP-5033 (K1 of docs/wp/WP-386.md, accepted in docs/wp/WP-392.md):
+NAMED FLIP, Kiln WP-5018 then WP-5033 (K1 of docs/wp/WP-386.md, accepted in docs/wp/WP-401.md):
 LLVM's FileOutputBuffer.cpp in small. The plan moves a::begin(ref<Meta()>) into namespace b while
 the call a::begin(d) stays with a::begin(ref<Str()>), so only the pre-image tries the moved
 candidate and forms ref<Meta()>'s constructor constraint is_convertible<Str, Meta>. Kiln WP-5018
