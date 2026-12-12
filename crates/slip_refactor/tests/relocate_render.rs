@@ -17664,7 +17664,8 @@ fn wp405_out_of_line_mover_definition_in_a_split_namespace() {
     let h = "#pragma once\nnamespace legacy {\nstruct PassRegistry {};\nvoid initializeDomPass(PassRegistry &);\nint moving();\n}\n";
     let dom = "#include \"h.h\"\nvoid legacy::initializeDomPass(PassRegistry &) {}\nint legacy::moving() { return 0; }\nint main() { legacy::PassRegistry r; legacy::initializeDomPass(r); return legacy::moving(); }\n";
     let files = [("h.h", h), ("dom.cpp", dom)];
-    let done = converge("wp405_ool_mover", &files, &one("dom.cpp"), "stay legacy::initializeDomPass\n");
+    let done =
+        converge("wp405_ool_mover", &files, &one("dom.cpp"), "stay legacy::initializeDomPass\n");
     assert_kiln_refused("wp405_ool_mover", &done, "kiln_qualifier_unstable");
     let lo = dom.find("legacy::moving()").unwrap();
     let site = format!("spell_rejected dom.cpp+{lo}..{}", lo + "legacy::moving".len());
