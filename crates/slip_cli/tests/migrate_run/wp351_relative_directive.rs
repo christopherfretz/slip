@@ -452,7 +452,7 @@ fn wp351_contested_header_target_pins_the_pair_subjects() {
     );
     assert!(!patch.contains("--- uses.h"), "{patch}");
     assert!(
-        patch.contains("}} namespace legacy { namespace sys { int moving_sys() { return 2; } }}"),
+        patch.contains("} namespace legacy { namespace sys { int moving_sys() { return 2; } } }"),
         "{patch}"
     );
     // Both images compile (above); the header's first directive stays
@@ -773,11 +773,9 @@ fn wp351_nested_header_pair_unpaired_by_one_includer_is_contested() {
 }
 
 /// Only the pair's subjects are pinned: the rest of `legacy` still moves. With
-/// more movers than the pair's subjects, the second round's `b.cpp` writes the
-/// header's now-kept follower `using namespace detail;` from the global namespace
-/// (WP-361) and keeps the pair it is found through, which `a.cpp` withholds; that
-/// contest adds both directives to the directive fallback set and pins nothing,
-/// and the third round completes.
+/// more movers than the pair's subjects, W1 carries its now all-stayer
+/// `detail` opening whole. Both observers can now write the root pair and
+/// root the follower to the one remaining `detail`. The second round completes.
 #[test]
 fn wp351_header_pair_contest_pins_only_the_pair_subjects() {
     let a = hdr_a("#include \"uses.h\"\n");
@@ -797,17 +795,23 @@ fn wp351_header_pair_contest_pins_only_the_pair_subjects() {
         ("b.cpp", HDR_B),
         ("c.cpp", defs.as_str()),
     ];
-    let patch = assert_header_pair_contested("hdr-many", &files, &["a.cpp", "b.cpp", "c.cpp"], 3);
+    let (patch, report, summary) =
+        wp343_run_edited("hdr-many", &files, &["a.cpp", "b.cpp", "c.cpp"], false);
+    assert_eq!(round_sites(&summary, 1, "contested"), 1, "{summary:?}");
+    assert_eq!(get_u64(&summary, "pins_added"), Some(2), "{summary:?}");
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(2), "{summary:?}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert!(
+        patch.contains("\n+using namespace legacy; using namespace ::acme;\n+using namespace ::legacy::detail;\n"),
+        "{patch}"
+    );
     assert!(patch.contains("\n-namespace legacy {\n+namespace acme {\n int m0() {"), "{patch}");
-    // The pinned subjects stay.
+    // Both pin subjects stay, in one retained run.
     assert!(
-        patch.contains("\n+} namespace legacy { int owned_fn(); } namespace acme {\n"),
+        patch.contains("\n+} namespace legacy { int owned_fn();\n+namespace detail { int moving_detail(); } } namespace acme {\n"),
         "{patch}"
     );
-    assert!(
-        patch.contains("}} namespace legacy { namespace detail { int moving_detail(); }}"),
-        "{patch}"
-    );
+    wp343_verified("hdr-many", &report, &patch);
 }
 
 /// Control: no includer has the uncertified declarator, so every includer

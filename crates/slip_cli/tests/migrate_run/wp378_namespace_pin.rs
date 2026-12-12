@@ -373,7 +373,8 @@ fn wp389_nested_directive_holder_pins_its_unit_not_by_name() {
     let patch = wp389_judge(tag, &root);
     for line in [
         " namespace legacy { namespace in { template int R<GRT>::h; } }\n",
-        "+}} namespace legacy { namespace in { template<class T> struct R { static int h; };\n",
+        "+namespace acme { using GR = long; } namespace legacy { namespace in {\n",
+        " template<class T> struct R { static int h; };\n",
     ] {
         assert!(patch.contains(line), "{line}\n{patch}");
     }
