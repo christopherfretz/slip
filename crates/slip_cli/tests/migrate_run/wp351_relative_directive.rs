@@ -268,7 +268,7 @@ fn wp351_relative_directive_without_the_movers_view_is_guarded() {
 }
 
 /// Review attack: lookups through the pairs resolve as before. Overload sets of
-/// `legacy` and `legacy::sys` that a dependency's members hold (since WP-401 a set
+/// `legacy` and `legacy::sys` that a dependency's members hold (since WP-402 a set
 /// moves or stays whole), a mover in each namespace beside them, a declaration in
 /// another namespace that hides them, and a call that finds an overload by
 /// argument-dependent lookup; each one's return type is asserted.

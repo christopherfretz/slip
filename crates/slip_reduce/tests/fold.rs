@@ -4948,7 +4948,7 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
     );
 
     // 2. `@<key>` disambiguation binds exactly the named unit, never both; the other
-    // stays only through the overload-set tie (WP-401), never by the policy.
+    // stays only through the overload-set tie (WP-402), never by the policy.
     let out1 = run(&format!("stay @{k1}\n")).unwrap();
     assert_eq!(out1.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
     assert_eq!(out1.stay_set.get(&k2), Some(&[StayReason::S7Primary][..]));
@@ -5113,7 +5113,7 @@ fn fold_wp224_moves_ambiguity_and_stay_moves_interaction() {
     );
 
     // `moves @<k1>` releases only `k1` from S2; `k2` remains S2, and its overload set
-    // holds `k1` (S7 overload-set tie, WP-401: `moves` overrides S2 alone).
+    // holds `k1` (S7 overload-set tie, WP-402: `moves` overrides S2 alone).
     let out1 = run(&format!("moves @{k1}\n")).unwrap();
     assert_eq!(out1.stay_set.get(&k1), Some(&[StayReason::S7Primary][..]));
     assert_eq!(out1.stay_set.get(&k2), Some(&[StayReason::S2DeclaredOnly][..]));
@@ -5129,7 +5129,7 @@ fn fold_wp224_moves_ambiguity_and_stay_moves_interaction() {
     assert!(!out_base.stay_set.contains(&k2));
 
     // `moves legacy::use` + `stay @<k1>`: `k1` stays via S3 (not S2), and `k2`, which
-    // `moves` released from S2, stays with its overload set (S7, WP-401).
+    // `moves` released from S2, stays with its overload set (S7, WP-402).
     let out_mix = run(&format!("moves legacy::use\nstay @{k1}\n")).unwrap();
     assert_eq!(out_mix.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
     assert_eq!(out_mix.stay_set.get(&k2), Some(&[StayReason::S7Primary][..]));
@@ -5223,7 +5223,7 @@ fn fold_wp224_operator_and_anon_namespace_base_vs_full() {
     assert!(!out_anon.stay_set.contains(&keys[0]));
 
     // Unique labels bind exactly one; the rest of its overload set stays through the
-    // tie (S7, WP-401), not the policy.
+    // tie (S7, WP-402), not the policy.
     for (pol, bound, set) in [
         ("stay legacy::operator<(A, A)\n", keys[0], &keys[0..4]),
         ("stay legacy::operator()(int)\n", keys[4], &keys[4..8]),
@@ -9245,7 +9245,7 @@ fn only_outside_seed_skips_dependency_units() {
     assert_eq!(only_counter(&out, "m4.fold.outside_only"), Some(1));
 }
 
-/// `spec/landed/migrate/WP-401.md`, S7 overload-set ties: one pinned overload of
+/// `spec/landed/migrate/WP-402.md`, S7 overload-set ties: one pinned overload of
 /// `legacy::begin` holds every function, function template and using-declarator Kiln
 /// designates `legacy::begin` (an inline segment left out), the unit that writes a
 /// friend-first one, and a TU-local one in another file (which overloads with the

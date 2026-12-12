@@ -2037,7 +2037,7 @@ fn fold_from_summary(
         prov.entry((key, StayReason::S8Frozen)).or_insert_with(|| Prov::arm("frozen"));
     }
 
-    // S7 overload-set ties (`spec/landed/migrate/WP-401.md`): the units of one overload set
+    // S7 overload-set ties (`spec/landed/migrate/WP-402.md`): the units of one overload set
     // move or stay together.
     let overload_edges = overload_set_ties(&entities, &local_entities);
 
@@ -3754,7 +3754,7 @@ fn unordered_link(a: Digest, b: Digest) -> (Digest, Digest) {
 /// SF-E3: the `friend_first_declaration` guard (`09` §7 U4). Every primaries link (a
 /// friend-first tie or an S7 link) must have both ends on one side once the stay set is at
 /// its fixed point. `O(E log V)`.
-/// S7 overload-set ties (`spec/landed/migrate/WP-401.md`): an overload set is every
+/// S7 overload-set ties (`spec/landed/migrate/WP-402.md`): an overload set is every
 /// function, function template and namespace-scope using-declarator that Kiln designates
 /// by one simple name in one namespace (`Designator::spelling` under `Designator::scope`,
 /// inline and unnamed segments left out, since their members are found from the parent;

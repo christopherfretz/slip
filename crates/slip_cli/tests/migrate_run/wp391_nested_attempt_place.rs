@@ -3,7 +3,7 @@
 //!
 //! The template `h` moves from `legacy::impl`, which `legacy` nominates, to
 //! `acme::impl`; `use()` stays and no longer finds it, so the failed deduction
-//! of `h<int>` is lost on one side. (Since WP-401 an overload set of one
+//! of `h<int>` is lost on one side. (Since WP-402 an overload set of one
 //! namespace moves whole, so the template is in a namespace of its own.)
 //! Clang 19: both images exit 0 (the selection is `legacy::h(int)`
 //! in both). WP-345 accepts the lost deduction of `h<int>`, whose place is

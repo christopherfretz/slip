@@ -2154,9 +2154,9 @@ fn wp329_refused_opening_does_not_pin_other_paired_movers() {
     }
 }
 
-/// A `stay` of one overload holds its whole set (WP-401: S7 overload-set ties), in
+/// A `stay` of one overload holds its whole set (WP-402: S7 overload-set ties), in
 /// the first round and with no pin, and takes no unrelated directive mover. (Before
-/// WP-401 the split set was refused and its own cure pinned the other overloads.)
+/// WP-402 the split set was refused and its own cure pinned the other overloads.)
 #[test]
 fn wp329_overload_split_pins_only_the_curing_overloads() {
     const G: &str = "int sys::g(double) { return 2; }\n";
@@ -2884,5 +2884,5 @@ mod wp397_policy_asked;
 #[path = "migrate_run/wp397_witness_e2e.rs"]
 mod wp397_witness_e2e;
 
-#[path = "migrate_run/wp401_overload_set.rs"]
-mod wp401_overload_set;
+#[path = "migrate_run/wp402_overload_set.rs"]
+mod wp402_overload_set;
