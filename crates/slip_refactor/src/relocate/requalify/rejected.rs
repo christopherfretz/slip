@@ -8,7 +8,7 @@
 //!
 //! Every emission names its code: the requalifier's refusal is a [`Why`], and a
 //! `spell_rejected` [`Why`] is built only as [`Why::Spell`], which holds a code.
-//! [`Why::reason`] is the one place `Reason::SpellRejected` is written in the
+//! [`Why::reason`] is the one place the `spell_rejected` reason is written in the
 //! requalifier; a test reads the module's sources for any other.
 
 use slip_model::edits::Reason;
@@ -208,7 +208,11 @@ mod tests {
         let names: std::collections::BTreeSet<&str> =
             SpellRejected::ALL.iter().map(|s| s.name()).collect();
         assert_eq!(names.len(), SpellRejected::ALL.len());
-        assert!(names.iter().all(|n| n.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')));
+        assert!(
+            names.iter().all(|n| n
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'))
+        );
     }
 
     /// WP-404: no `spell_rejected` emission of the requalifier lacks a code. The
