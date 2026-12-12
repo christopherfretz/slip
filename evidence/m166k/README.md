@@ -1,0 +1,2 @@
+Measurement only: lib-support-slice at a local merge of Slip 112b5f894 (pin move to Kiln 231d42a34) and C-1 head 4f6460b00 (merge dcdb7b7a0 plus a test-file conflict resolution), with Kiln = local merge of Kiln main 231d42a34 and the O1 PR head 735df7214 (Kiln ce4823440, not pushed). Result: unfinished at max_rounds, 23.5% (666/2839), refused 140, wrong 0.
+Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.
