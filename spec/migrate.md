@@ -4045,7 +4045,9 @@ form is certified the site refuses `spell_rejected` with Kiln's
 does not model refuses with Slip's code: a nested rule
 (`projection_rule_not_simple`), a refused nested opening under a renamed
 root (`projection_openings_refused`), a retargeted directive in a unit
-whose projection renames no opening (`projection_directive_edit`). A
+whose projection renames no opening, or a directive left as written that
+Kiln's projection reads renamed (its whole nomination certifies respelled
+to the renamed nominee) (`projection_directive_edit`). A
 retargeted directive is otherwise the projection's input as written (Kiln's
 split reads a written directive whose nominee it renames as nominating the
 renamed namespace), and a directive refused for its visibility is not edited. A refused root opening is kept in the

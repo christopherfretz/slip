@@ -4,6 +4,8 @@
 //! as nominating the renamed namespace; a refused directive is not edited).
 //! Slip refused the whole unit's projection for these before
 //! (`projection_directive_edit`): a Slip pre-refusal of what Kiln certifies.
+//! A directive the claims leave as written while Kiln's projection reads it
+//! renamed still refuses: the projection's input is what the claims write.
 use super::*;
 
 /// The `sites_by_reason` keys of round `n` (1-based).
@@ -91,4 +93,34 @@ fn wp405_directive_refused_for_its_visibility_is_no_projection_input() {
     assert!(spell_codes(&summary).is_empty(), "{summary:?}");
     assert!(round_sites(&summary, 2).is_empty(), "{summary:?}");
     assert!(patch.is_empty(), "{patch}");
+}
+
+/// WP-394's directive beside the destination: `b.cpp`'s only `legacy` opening
+/// moves, so Kiln's split renames `legacy` there whole, but `acme` has
+/// residents, so the plan keeps `using namespace legacy;` as written. Kiln's
+/// projection reads it as nominating the renamed namespace (and certified
+/// `g()` through it, an image clang rejects), so the projection's input is not
+/// what the claims write: every spelling of the unit refuses
+/// `projection_directive_edit`, here `g` (Kiln request: an input for a written
+/// directive kept while its nominee is renamed).
+#[test]
+fn wp405_directive_kept_while_its_nominee_is_renamed_refuses() {
+    let a = "namespace acme { inline int e() { return 6; } }\nnamespace legacy {\n\
+             inline int f() { return 1; }\n}\nint u() { return legacy::f() + acme::e(); }\n";
+    let b = "namespace legacy {\ninline int g() { return 1; }\n}\nusing namespace legacy;\n\
+             int w() { return g(); }\n";
+    let (root, summary, patch) =
+        migrate_units("wp405-kept-renamed", &[("a.cpp", a), ("b.cpp", b)], &["a.cpp", "b.cpp"], "");
+    let pins = fs::read_to_string(root.join("store/pins-explain.1")).unwrap();
+    let at = b.find("g(); }").unwrap();
+    let site = format!("/b.cpp\t{at}\t{}\tlegacy::g()\t", at + 1);
+    let refused: Vec<&str> = pins
+        .lines()
+        .filter(|l| l.starts_with("site\tsite_refused\tspell_rejected\t") && l.contains(&site))
+        .collect();
+    assert_eq!(refused.len(), 1, "{pins}");
+    assert!(refused[0].ends_with("\tspell=projection_directive_edit"), "{pins}");
+    // Round 2 pins `g`: `b.cpp` is not edited, and the directive stays valid.
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert!(!patch.contains("b.cpp"), "{patch}");
 }

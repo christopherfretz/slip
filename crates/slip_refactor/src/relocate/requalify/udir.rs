@@ -106,6 +106,25 @@ pub(super) struct Image {
     pub(super) withheld: AfterImage,
     pub(super) demoted: AfterImage,
     pub(super) sites: DirectiveSites,
+    /// WP-405: every written directive whose nominee is under `--from`, in
+    /// table order. Each the claims do not retarget stays as written.
+    pub(super) under_from: Vec<DeclId>,
+}
+
+impl Image {
+    /// WP-405: the directives under `--from` that the claims write as they are
+    /// written: every one but a retarget in the after-image set (a pair's
+    /// directive stays too) and one refused for its visibility (whose refusal
+    /// stops its round, so nothing of that round is written). Apply's own
+    /// decision, which the projection reads.
+    pub(super) fn as_written(&self) -> impl Iterator<Item = DeclId> + '_ {
+        self.under_from.iter().copied().filter(|d| {
+            !matches!(
+                self.set.get(d).map(|a| &a.edit),
+                Some(UdirEdit::Retarget { .. } | UdirEdit::RefuseVisibility { .. })
+            )
+        })
+    }
 }
 
 /// What [`after_image`] read, for the counters.
@@ -128,11 +147,12 @@ pub(super) fn after_image<L: BasisPartLoader>(
     basis: &mut BasisLookup<'_, L>,
     file_cache: &mut FileCache<'_>,
     ns_cache: &mut NsCache<'_>,
-) -> Result<(AfterImage, Read, DirectiveSites), String> {
+) -> Result<(AfterImage, Read, DirectiveSites, Vec<DeclId>), String> {
     let ast = unit.ast();
     let sm = unit.sm();
     let mut out = AfterImage::new();
     let mut sites = DirectiveSites::new();
+    let mut under_from = Vec::new();
     let mut read = Read::default();
     let mut by_file: HashMap<Vec<u8>, Option<DirectiveDecisions>> = HashMap::new();
     let mut targets: Option<HashMap<DeclId, WrittenRefId>> = None;
@@ -146,6 +166,7 @@ pub(super) fn after_image<L: BasisPartLoader>(
         {
             continue;
         }
+        under_from.push(d);
         // The directive's place as the survey records it (kind 21's `file_offset`).
         let loc = node.loc();
         let Some((path, class)) = file_cache.expansion_file(sm, loc) else { continue };
@@ -223,7 +244,7 @@ pub(super) fn after_image<L: BasisPartLoader>(
             None => read.unwritable += 1,
         }
     }
-    Ok((out, read, sites))
+    Ok((out, read, sites, under_from))
 }
 
 /// The plan's directive fallback set (WP-361, basis root extension 33): empty
@@ -245,7 +266,7 @@ pub(super) fn fallback_set<L: BasisPartLoader>(
 
 /// Each written using-directive's target name: the terminal row of role
 /// `using-directive` it holds (`enclosing`, Kiln §18.3).
-fn directive_targets(unit: &Unit<'_>) -> HashMap<DeclId, WrittenRefId> {
+pub(super) fn directive_targets(unit: &Unit<'_>) -> HashMap<DeclId, WrittenRefId> {
     let ast = unit.ast();
     let mut out = HashMap::new();
     for (id, r) in ast.written_refs.iter() {
@@ -487,7 +508,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     unpaired: &HashSet<DeclId>,
 ) -> Result<(Classifier<'u, 'c>, RowsOut, Image, UdirCounters), String> {
     let (file_cache, ns_cache) = caches;
-    let (mut set, read, sites) = after_image(unit, rule, basis, file_cache, ns_cache)?;
+    let (mut set, read, sites, under_from) = after_image(unit, rule, basis, file_cache, ns_cache)?;
     let fallback = fallback_set(basis)?;
     let fallen: HashSet<DeclId> = sites
         .iter()
@@ -537,7 +558,8 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
                         .count() as u64,
                 ),
             ];
-            return Ok((classifier, out, Image { set, withheld, demoted, sites }, counters));
+            let image = Image { set, withheld, demoted, sites, under_from };
+            return Ok((classifier, out, image, counters));
         }
     }
 }

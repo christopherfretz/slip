@@ -336,7 +336,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         classifier,
         rows,
         dtor_conflicts,
-        udir::Image { set: after_image, withheld, demoted, sites: dir_sites },
+        udir::Image { set: after_image, withheld, demoted, sites: dir_sites, .. },
         udir_counters,
         mut claims,
         notes,
@@ -573,7 +573,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             // every spelling of the walk.
                             let projection = projection_cell
                                 .get_or_init(|| {
-                                    retained::session(unit, rule, &world, &rows, after_image)
+                                    retained::session(unit, rule, &world, &rows, &image)
                                 })
                                 .as_ref()
                                 .map_err(|defect| format!("requalify: {defect}"))?
@@ -732,9 +732,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             _ => found_views.get(&row.id).copied(),
                         };
                         let projection = projection_cell
-                            .get_or_init(|| {
-                                retained::session(unit, rule, &world, &rows, after_image)
-                            })
+                            .get_or_init(|| retained::session(unit, rule, &world, &rows, &image))
                             .as_ref()
                             .map_err(|defect| format!("requalify: {defect}"))?
                             .as_ref();

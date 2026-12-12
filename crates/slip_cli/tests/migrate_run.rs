@@ -439,16 +439,18 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     )
     .unwrap();
 
-    // 4. `clang_rejected`: WP-320 SF-3's first nested opening moves, while
-    //    the paired directive still names legacy before its first retained
-    //    opening. Keep a real Clang rejection and an emitted reroot here.
+    // 4. `clang_rejected`: WP-394's alias chain to a namespace that moves
+    //    whole: the uses are respelled through the new name and the alias is
+    //    kept, naming a namespace that no longer exists. Keep a real Clang
+    //    rejection here. (WP-405: WP-320 SF-3's paired directive that still
+    //    named `legacy`, the shape before, now refuses
+    //    `projection_directive_edit` and its image compiles.)
     let clang_rej_tu = src.join("clang_rejected_tu.cpp");
     fs::write(
         &clang_rej_tu,
-        "namespace legacy::sys2 { constexpr int cr_nested() { return 7; } }\n\
-         using namespace legacy;\n\
-         namespace legacy { constexpr int cr_fn() { return 4; } }\n\
-         int cr_caller() { return cr_fn() + legacy::sys2::cr_nested() - 11; }\n",
+        "namespace legacy {\ninline int cr_fn() { return 4; }\n}\n\
+         namespace L = legacy;\nnamespace M = L;\n\
+         int cr_caller() { return L::cr_fn() + M::cr_fn() - 8; }\n",
     )
     .unwrap();
 
@@ -663,8 +665,9 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         panic!("missing requalification evidence for the rejected image");
     };
     let last = rq_rounds.last().unwrap();
-    assert_eq!(get_u64(get_field(last, "rq_emitted").unwrap(), "reroot"), Some(1));
-    assert_eq!(get_u64(get_field(last, "rq_dropped").unwrap(), "reroot"), None);
+    // Both uses through the alias chain respelled `acme::cr_fn`.
+    assert_eq!(get_u64(get_field(last, "rq_emitted").unwrap(), "spell_m"), Some(2));
+    assert_eq!(get_u64(get_field(last, "rq_dropped").unwrap(), "spell_m"), None);
 
     let Value::Array(ref_reasons) =
         get_field(find_unit("refused_tu.cpp"), "refusal_reasons").unwrap()
@@ -1960,13 +1963,25 @@ fn migrate_summary(tag: &str, files: &[(&str, &str)], policy: &str) -> Value {
 
 /// As [`migrate_summary`], with the run's patch.
 fn migrate_patch(tag: &str, files: &[(&str, &str)], policy: &str) -> (Value, String) {
+    let (_root, summary, patch) = migrate_units(tag, files, &[files[0].0], policy);
+    (summary, patch)
+}
+
+/// [`migrate_patch`] with `units` as the translation units; also the case's
+/// scratch root, whose `store/pins-explain.<round>` lists the refused sites.
+fn migrate_units(
+    tag: &str,
+    files: &[(&str, &str)],
+    units: &[&str],
+    policy: &str,
+) -> (case_scratch::Scratch, Value, String) {
     let root = test_root(tag);
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
     for (rel, text) in files {
         fs::write(src.join(rel), text).unwrap();
     }
-    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &[files[0].0]);
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), units);
     let policy_path = root.join("policy");
     fs::write(&policy_path, policy).unwrap();
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
@@ -1985,7 +2000,8 @@ fn migrate_patch(tag: &str, files: &[(&str, &str)], policy: &str) -> (Value, Str
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag}: {out}\n{err}");
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
-    (summary, fs::read_to_string(root.join("final.patch")).unwrap_or_default())
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    (root, summary, patch)
 }
 
 /// WP-405: as [`held_by_kiln`] for a run that completes because the refused

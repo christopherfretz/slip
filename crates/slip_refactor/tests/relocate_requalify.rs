@@ -6183,10 +6183,11 @@ const R4_DIRECTIVE: &str = "namespace legacy { namespace p { inline namespace v1
 #[test]
 fn rq_r4_route_moves_refuses_inline_view() {
     let s = one("rq-r4-alias", &[("a.cpp", R4_ALIAS)], None, "stay legacy::g\n");
-    // WP-405 (ledger row 111 closed): Kiln certifies the path through the
-    // unwritten inline `v1`, relative from the staying `legacy`.
+    // WP-405 (ledger row 111 closed): Kiln certifies the path relative from
+    // the staying `legacy`, the unwritten inline `v1` elided as the name did
+    // not write it (`other::f` finds `other::v1::f`, not `third::f`).
     let c = s.claim("a.cpp", "AL::f");
-    assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, "other::v1::f"), "{c:?}");
+    assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, "other::f"), "{c:?}");
     let control = R4_ALIAS.replace(
         "inline namespace v1 { inline int f() { return 1; } }",
         "inline int f() { return 1; }",
@@ -6197,12 +6198,12 @@ fn rq_r4_route_moves_refuses_inline_view() {
 
     let policy = "stay legacy::g\nstay legacy::p::v1::f\n";
     let s = one("rq-r4-dir", &[("a.cpp", R4_DIRECTIVE)], None, policy);
-    // WP-405: Kiln certifies the spelling through the unwritten inline `v1`
+    // WP-405: Kiln certifies the spelling, the unwritten inline `v1` elided
     // (before, `route_pins_empty`: an `inline_view` refusal with no unit to pin).
     let c = s.claim("a.cpp", "f");
     assert_eq!(
         (c.stance, c.image.as_str()),
-        (Stance::Replace, "::legacy::p::v1::f"),
+        (Stance::Replace, "::legacy::p::f"),
         "{c:?}\n{}",
         dump(&s)
     );

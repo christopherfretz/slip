@@ -726,8 +726,9 @@ fn wp394_nested_rule_inline_from_is_renamed_in_place() {
 ///   and the alias is kept, naming a namespace that no longer exists (U3
 ///   retargets no alias whose target is `--from` itself).
 /// - A using-directive for `--from` in one unit while another unit declares
-///   the destination already: the directive is kept and the uses through it are
-///   respelled, so the kept directive names nothing.
+///   the destination already: the directive is kept, and main respelled the
+///   uses through it, so the kept directive named nothing. WP-405 refuses them
+///   instead (the projection would read the kept directive renamed).
 #[test]
 fn wp394_known_fail_closed_shapes_alias_to_moved_and_directive_beside_destination() {
     for (from, to, parent) in [("outer::legacy", "outer::acme", "outer::"), ("legacy", "acme", "")]
@@ -774,12 +775,23 @@ fn wp394_known_fail_closed_shapes_alias_to_moved_and_directive_beside_destinatio
             assert_eq!(lp.end, End::Converged, "{name}: {:?}", lp.refusals);
             let image = lp.last.as_ref().unwrap().actual_post.clone();
             let text = post(&lp, main);
+            if tag == "directive" {
+                // WP-405: the directive is kept as written beside the
+                // destination, and Kiln's split reads it as nominating the
+                // renamed namespace: the projection's input is not what the
+                // claims write, so `g` refuses (`projection_directive_edit`,
+                // asserted by migrate_run's WP-405 test of this shape) and
+                // stays: `b.cpp` is not edited, and no image clang rejects.
+                assert!(
+                    lp.refusals[0].contains("refuse(spell_rejected) b.cpp:5:18 pin legacy::g()"),
+                    "{name}: {:?}",
+                    lp.refusals
+                );
+                assert_eq!(text, directive, "{name}: {:?}", lp.refusals);
+                continue;
+            }
             // WP-405: Kiln certifies the relative form (main wrote it rooted).
-            // The directive is not retargeted beside the destination, and Kiln's
-            // split reads it as nominating the renamed namespace, so `g()` is a
-            // certified keep (main wrote `::acme::g()`); clang still rejects.
-            let spelled = if tag == "directive" { "return g();" } else { "acme::" };
-            assert!(text.contains(&kept) && text.contains(spelled), "{name}: {text}");
+            assert!(text.contains(&kept) && text.contains("acme::"), "{name}: {text}");
             let (_scratch, _tree, compiled) = compile(&name, &image, None);
             let err = compiled.unwrap_err();
             assert!(err.contains("expected namespace name"), "{name}: {err}");

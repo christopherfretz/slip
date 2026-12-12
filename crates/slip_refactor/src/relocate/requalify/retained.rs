@@ -4,14 +4,14 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::NsCounterfactual;
 use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::ast::written_refs::RefRole;
+use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
+use slip_kiln::kiln::ast::{Ast, NsCounterfactual, NsRef};
 use slip_kiln::kiln::requal::{
     AddedUsingDirective, BoundarySide, OpeningWrapSegment, RequalReason, RequalSession,
-    SplitSegmentRefusal, SplitSide,
+    SplitSegmentRefusal, SplitSide, respell_admissible, respell_admissible_projected,
 };
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc};
@@ -19,7 +19,7 @@ use slip_model::migrate::MigrateRule;
 
 use super::rejected::{SpellRejected, Why};
 use super::rows::{Proposal, Row};
-use super::udir::{AfterImage, PAIR_ORDER, UdirEdit};
+use super::udir::{AfterImage, Image, PAIR_ORDER, UdirEdit};
 use super::world::World;
 use crate::relocate::blocks::RootSegments;
 use crate::relocate::wrap::{LEAD_ORDER, TRAIL_ORDER};
@@ -233,8 +233,9 @@ pub(super) fn session<'u>(
     rule: &MigrateRule,
     world: &World<'u>,
     rows: &[Row],
-    after_image: &AfterImage,
+    image: &Image,
 ) -> Result<Proof<'u>, String> {
+    let after_image = &image.set;
     let no = |code| Ok(Err(Unprojected::Slip(code)));
     let ([_], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
         return no(SpellRejected::ProjectionRuleNotSimple);
@@ -314,7 +315,52 @@ pub(super) fn session<'u>(
             },
         )
     };
-    Ok(result.map_err(Unprojected::Split))
+    let session = match result {
+        Ok(session) => session,
+        Err(refusal) => return Ok(Err(Unprojected::Split(refusal))),
+    };
+    // The projection's input is what the claims write. Kiln's split reads a
+    // written directive whose nominee it renames as nominating the renamed
+    // namespace when the respelling of its whole nomination certifies, and has
+    // no input for one that stays as written (K-1). A directive the claims
+    // leave as written that Kiln reads so, and whose text as written Kiln does
+    // not certify in the projection, refuses the unit. One whose whole
+    // respelling Kiln does not certify is not read renamed (its lookups
+    // refuse in Kiln).
+    let targets = super::udir::directive_targets(unit);
+    for d in image.as_written() {
+        let Some(&row) = targets.get(&d) else {
+            return no(SpellRejected::ProjectionDirectiveEdit);
+        };
+        let Some(whole) = whole_nomination(ast, row) else {
+            return no(SpellRejected::ProjectionDirectiveEdit);
+        };
+        let renamed = [true, false]
+            .into_iter()
+            .any(|rooted| respell_admissible_projected(&session, row, whole, rooted).is_ok());
+        if renamed && respell_admissible(&session, row, 0, NsRef::Real(ast.tu), false).is_err() {
+            return no(SpellRejected::ProjectionDirectiveEdit);
+        }
+    }
+    Ok(Ok(session))
+}
+
+/// The components a directive's whole nomination replaces: its named
+/// qualifier components and its nominee's name (Kiln's written records).
+fn whole_nomination(ast: &Ast, row: WrittenRefId) -> Option<u8> {
+    let mut named = 1u8;
+    let mut at = row;
+    for _ in 0..u8::MAX {
+        match ast.written_refs.get(at).qualifier.link() {
+            QualLink::Entry(q) => {
+                named = named.checked_add(1)?;
+                at = q;
+            }
+            QualLink::None | QualLink::Global => return Some(named),
+            QualLink::Specifier => return None,
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -328,7 +374,7 @@ mod tests {
     use crate::case_scratch::Scratch;
     use crate::relocate::blocks::build_root_segments;
     use crate::relocate::wrap::WrapRun;
-    use slip_kiln::kiln::requal::{RequalReason, respell_admissible_projected};
+    use slip_kiln::kiln::requal::RequalReason;
 
     /// Use the same projection and directive conversion as the renderer.
     /// Both the lead's insertion order and the edited-opening set matter.

@@ -619,10 +619,22 @@ int legacy::TarWriter::create(StringRef s) {
 }
 int main() { return legacy::TarWriter::create({4}) - 9; }
 ";
-    let image = verified_image("wp306_tar_writer", source);
-    assert!(image.contains("int acme::TarWriter::create(StringRef s)"), "{image}");
-    assert!(image.contains("using namespace sys::fs;"), "{image}");
-    assert!(image.contains("return openFileForWrite(s, CD_CreateAlways, OF_None);"), "{image}");
+    // WP-405: the block directive reaches only movers but its root is not
+    // spelled, so its retarget is not written: it stays as written while
+    // Kiln's projection reads it renamed and does not certify its text there
+    // (the projection does not read the moved body in the respelled
+    // declarator's scope). The unit refuses `projection_directive_edit` (main
+    // verified `int acme::TarWriter::create(StringRef s)` with the directive
+    // and the call as written). Kiln request: `g15-moved-body-directive`.
+    let tag = "wp306_tar_writer";
+    let done = rq_case(tag, &[("m.cpp", source)], &["m.cpp"]);
+    let e = engine(&done);
+    // The refused site is the call in `main` (every spelling of the unit refuses).
+    let lo = source.find("return legacy::TarWriter").unwrap() + "return ".len();
+    let site = format!("spell_rejected m.cpp+{lo}..{}", lo + "legacy::TarWriter".len());
+    assert!(!e.accepted && !e.edited, "{tag}: {}", done.summary());
+    assert_eq!(e.refusals, [site], "{tag}: {}", done.summary());
+    assert_eq!(e.refusal_codes, ["projection_directive_edit"], "{tag}: {}", done.summary());
 }
 
 #[test]
