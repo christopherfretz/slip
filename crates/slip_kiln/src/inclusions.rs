@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use crate::kiln::lex::{Interner, Symbol};
 use crate::kiln::pp::{
     Builtin, CondIx, CondKind, CondOutcome, DefEnd, DefIx, DefSource, Definition, IncContext,
-    IncIx, IncKind, IncOutcome, PpRecord, Provenance, ReadKind, RecordFlags,
+    IncIx, IncKind, IncOutcome, PpRecord, Provenance, ReadKind, RecordFlags, SkippedIncResolution,
 };
 use crate::kiln::source::{FileId, Loc, SourceManager};
 
@@ -336,10 +336,26 @@ struct SkippedIncludes {
     /// Outer group, or the group itself for a top-level conditional.
     /// Only groups holding a skipped inclusion have an entry.
     enclosing: Vec<Option<CondIx>>,
-    directives: Vec<(CondIx, Option<FileId>)>,
+    directives: Vec<SkippedDirective>,
     /// Proven configuration bits and whether command-line provenance
     /// might come entirely from the ambient context.
     provenance: Vec<(Provenance, bool)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SkippedDirective {
+    cond: CondIx,
+    target: Option<FileId>,
+    unlogged_probe: bool,
+}
+
+/// Evidence from all skipped include directives in a conditional group.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SkippedIncludeCheck {
+    /// At least one directive lacks a resolution to a safe target.
+    pub unsafe_target: bool,
+    /// At least one directive used a header search that Kiln does not log.
+    pub unlogged_probe: bool,
 }
 
 /// Where a recorded `#define` was written (`Inclusions::from_record`).
@@ -645,37 +661,45 @@ impl Inclusions {
         &mut self,
         unmapped: &std::collections::BTreeSet<FileId>,
     ) {
-        for (_, target) in &mut self.skipped_includes.directives {
-            if target.is_some_and(|f| unmapped.contains(&f)) {
-                *target = None;
+        for directive in &mut self.skipped_includes.directives {
+            if directive.target.is_some_and(|file| unmapped.contains(&file)) {
+                directive.target = None;
             }
         }
     }
 
-    /// Whether any skipped inclusion in each group lacks a resolution to a
-    /// safe target. Only groups recorded as holding an inclusion get a
-    /// result. Walk up the enclosing groups at most once for each refusal.
-    pub fn unsafe_skipped_includes(
+    /// Check each skipped inclusion's target and record whether its
+    /// resolution used a search outside the live lookup log. Walk up
+    /// enclosing groups until their checks already contain both facts
+    /// contributed by the inclusion.
+    pub fn check_skipped_includes(
         &self,
         mut safe_target: impl FnMut(FileId) -> bool,
-    ) -> Vec<Option<bool>> {
+    ) -> Vec<Option<SkippedIncludeCheck>> {
         let evidence = &self.skipped_includes;
-        let mut unsafe_groups: Vec<_> =
-            evidence.enclosing.iter().map(|outer| outer.map(|_| false)).collect();
-        for &(cond, target) in &evidence.directives {
-            if target.is_some_and(&mut safe_target) {
-                continue;
-            }
+        let mut checks: Vec<_> = evidence
+            .enclosing
+            .iter()
+            .map(|outer| outer.map(|_| SkippedIncludeCheck::default()))
+            .collect();
+        for &SkippedDirective { cond, target, unlogged_probe } in &evidence.directives {
+            let unsafe_target = target.is_none_or(|file| !safe_target(file));
             let mut current = Some(cond);
             while let Some(c) = current {
-                let Some(slot @ Some(false)) = unsafe_groups.get_mut(c.index()) else {
+                let Some(Some(check)) = checks.get_mut(c.index()) else {
                     break;
                 };
-                *slot = Some(true);
+                if (!unsafe_target || check.unsafe_target)
+                    && (!unlogged_probe || check.unlogged_probe)
+                {
+                    break;
+                }
+                check.unsafe_target |= unsafe_target;
+                check.unlogged_probe |= unlogged_probe;
                 current = evidence.enclosing[c.index()].filter(|&outer| outer != c);
             }
         }
-        unsafe_groups
+        checks
     }
 }
 
@@ -894,7 +918,11 @@ fn skipped_includes(record: &MeteredRecord<'_>, sm: &SourceManager) -> (SkippedI
     let mut unplaced = false;
     for row in record.skipped_inclusions() {
         if let Some(cond) = row.cond().filter(|c| c.index() < record.conds().len()) {
-            directives.push((cond, row.resolved_file()));
+            directives.push(SkippedDirective {
+                cond,
+                target: row.resolved_file(),
+                unlogged_probe: row.resolution != SkippedIncResolution::Unresolved,
+            });
         } else {
             unplaced = true;
         }
@@ -902,13 +930,12 @@ fn skipped_includes(record: &MeteredRecord<'_>, sm: &SourceManager) -> (SkippedI
     if directives.is_empty() {
         return (SkippedIncludes::default(), unplaced);
     }
-    let enclosing = skipped_inc_ancestors(
-        record.conds().len(),
-        directives.iter().map(|&(cond, _)| cond),
-        |c| record.enclosing(c),
-    );
+    let enclosing =
+        skipped_inc_ancestors(record.conds().len(), directives.iter().map(|d| d.cond), |c| {
+            record.enclosing(c)
+        });
     let provenance = skipped_group_provenance(record, sm, &enclosing);
-    directives.retain(|&(cond, _)| !record.cond_provenance(cond).is_empty());
+    directives.retain(|d| !record.cond_provenance(d.cond).is_empty());
     (SkippedIncludes { enclosing, directives, provenance }, unplaced)
 }
 

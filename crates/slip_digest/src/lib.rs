@@ -508,6 +508,9 @@ pub struct Output {
     /// resolved read-only targets outside the ordering graph (WP-431).
     /// Recorded as `verify.ownership.predefine_skipped_includes`.
     pub predefine_skipped_includes: u64,
+    /// A matching ownership rule consulted a skipped-include search outside
+    /// Kiln's lookup log. A round-0 survey must refresh that search (WP-431).
+    pub has_skipped_include_probe: bool,
     /// Guard and once skips (`SkippedGuard`, `SkippedOnce`) of read-only
     /// files whose Kiln `Inclusion::provenance` has `CMDLINE` (a `-D`, `-U`
     /// or forced include decided the skip), other than the row rule (2)

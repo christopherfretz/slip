@@ -32,7 +32,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
-use slip_kiln::inclusions::InclusionOutcome;
+use slip_kiln::inclusions::{InclusionOutcome, SkippedIncludeCheck};
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use slip_kiln::kiln::ast::linkage::Linkage;
@@ -370,6 +370,8 @@ pub(crate) struct OwnedState {
     /// Determinate predefine-only skipped groups holding an inclusion
     /// (WP-431, limit (iii)).
     predefine_skipped_includes: u64,
+    /// A configuration-sensitive group consulted an unlogged skipped lookup.
+    pub(crate) has_skipped_include_probe: bool,
     /// WP-247 fix round 1 (limit (iii)): guard and once skips of read-only
     /// files whose Kiln provenance has `CMDLINE`, not the rule (2) opener:
     /// counted, not refused.
@@ -1645,7 +1647,7 @@ impl Walk<'_> {
         tainted: &HashMap<FileId, Option<FileId>>,
         can_refuse: bool,
         has_skipped_inc: bool,
-        unsafe_includes: &[Option<bool>],
+        skipped_includes: &[Option<SkippedIncludeCheck>],
         cond: u32,
         hash: Loc,
         read_def_files: &[FileId],
@@ -1671,7 +1673,10 @@ impl Walk<'_> {
             let read_cmdline = walk.as_ref().is_some_and(|w| w.cmdline_macros.contains_key(&cond));
             let provenance = inc.skipped_include_provenance(cond, read_cmdline);
             if !provenance.is_empty() {
-                if unsafe_includes.get(cond as usize).copied().flatten().unwrap_or(true) {
+                let check = skipped_includes.get(cond as usize).copied().flatten();
+                self.owned_state.has_skipped_include_probe |=
+                    check.is_some_and(|check| check.unlogged_probe);
+                if check.is_none_or(|check| check.unsafe_target) {
                     first.configuration.get_or_insert(hash);
                 } else if !provenance.contains(Provenance::CMDLINE) {
                     self.owned_state.predefine_skipped_includes += 1;
@@ -1705,7 +1710,7 @@ impl Walk<'_> {
         let mut walk: Option<crate::macro_walk::WalkResult> = None;
         let mut first = SkippedOpeners::default();
         let mut ordering_relevant = None;
-        let unsafe_includes = inc.unsafe_skipped_includes(|file| {
+        let skipped_includes = inc.check_skipped_includes(|file| {
             self.read_only.has_known_path(file)
                 && self.file_class(file) == Class::ReadOnly
                 && !tainted.contains_key(&file)
@@ -1723,7 +1728,7 @@ impl Walk<'_> {
                     tainted,
                     cond.has_skipped_inc,
                     cond.has_skipped_inc,
-                    &unsafe_includes,
+                    &skipped_includes,
                     cond.cond,
                     cond.hash,
                     &cond.read_def_files,
@@ -1757,7 +1762,7 @@ impl Walk<'_> {
                     tainted,
                     !is_ro_file || cond.has_skipped_inc,
                     cond.has_skipped_inc,
-                    &unsafe_includes,
+                    &skipped_includes,
                     cond.cond,
                     cond.hash,
                     &cond.read_def_files,
@@ -1779,7 +1784,7 @@ impl Walk<'_> {
                 tainted,
                 !is_ro_file || ic.has_skipped_inc,
                 ic.has_skipped_inc,
-                &unsafe_includes,
+                &skipped_includes,
                 ic.cond,
                 ic.hash,
                 &ic.read_def_files,

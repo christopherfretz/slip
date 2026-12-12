@@ -412,6 +412,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             skipped_group_opener: None,
             cmdline_skipped_groups: Vec::new(),
             predefine_skipped_includes: 0,
+            has_skipped_include_probe: false,
             cmdline_once_guard_skips: 0,
             relaxed: Vec::new(),
             attempts: Vec::new(),

@@ -631,6 +631,12 @@ fn map_shard_survey(
     };
     if shard.outcome.status == Status::Ok {
         shard.counters.extend(counters(&output));
+        if output.has_skipped_include_probe {
+            shard.counters.push(Counter {
+                name: crate::survey_key::SKIPPED_INCLUDE_PROBE.to_owned(),
+                value: 1,
+            });
+        }
         let mut sink = StoreBlobSink { store, published };
         let facts_section = slip_refactor::relocate::publish_facts(&obs_facts, &mut sink)?;
         shard.facts = Some(facts_section);
