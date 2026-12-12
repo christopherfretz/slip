@@ -71,6 +71,7 @@ fn sample_plan() -> Plan {
     ];
     plan_order(&mut observers);
     Plan {
+        closed_world: false,
         tool_slip: "0.0.0".to_owned(),
         tool_kiln: "1.3.0".to_owned(),
         configurations: vec![
@@ -432,6 +433,7 @@ fn members<'v>(v: &'v mut Value, path: &[&str]) -> &'v mut Vec<(String, Value)> 
 fn small_plan() -> Plan {
     let cmd = command("/", &[b"cc"]);
     Plan {
+        closed_world: false,
         tool_slip: "s".to_owned(),
         tool_kiln: "k".to_owned(),
         configurations: vec![Configuration {
@@ -706,6 +708,36 @@ fn round_trip_binary_and_json<T>(
     assert_eq!(content_id(&bytes).unwrap().as_bytes()[..], bytes[bytes.len() - 32..]);
 }
 
+/// The premise changes the plan's identity while keeping the observer IDs.
+#[test]
+fn wp420_closed_world_plan_is_a_critical_section() {
+    let open = small_plan();
+    let closed = Plan { closed_world: true, ..open.clone() };
+    let mut sections = raw_plan_sections(&open);
+    sections.push((5, vec![1]));
+    assert_eq!(closed.to_bytes(), sealed(*b"PLAN", &sections));
+    assert_ne!(content_id(&open.to_bytes()).unwrap(), content_id(&closed.to_bytes()).unwrap());
+    assert_eq!(closed.observers, open.observers);
+    round_trip_binary_and_json(
+        &closed,
+        Plan::to_bytes,
+        Plan::from_bytes,
+        Plan::to_json,
+        Plan::from_json,
+    );
+
+    for payload in [vec![0], vec![1, 0], vec![2]] {
+        sections.last_mut().unwrap().1 = payload;
+        assert_eq!(
+            kind_of_error(Plan::from_bytes(&sealed(*b"PLAN", &sections))),
+            ErrorKind::Malformed,
+        );
+    }
+    let mut invalid = open.to_json();
+    members(&mut invalid, &["sections"]).push(("closed_world".to_owned(), Value::Bool(false)));
+    assert_eq!(json_error_plan(&invalid).0, "sections.closed_world");
+}
+
 // spec/model.md §7, §10: plans, including non-UTF-8 paths, values at and
 // above 2^53, an empty plan.
 #[test]
@@ -727,6 +759,7 @@ fn plan_round_trips() {
         Plan::from_json,
     );
     let empty = Plan {
+        closed_world: false,
         tool_slip: String::new(),
         tool_kiln: String::new(),
         configurations: Vec::new(),
@@ -1175,7 +1208,7 @@ fn required_sections() {
 #[test]
 fn unknown_critical_sections() {
     let mut sections = raw_plan_sections(&small_plan());
-    sections.push((5, Vec::new()));
+    sections.push((6, Vec::new()));
     let e = Plan::from_bytes(&sealed(*b"PLAN", &sections)).unwrap_err();
     assert_eq!(e.kind, ErrorKind::UnknownSection);
     for id in [5u64, 16, 17, 18, 19, 20, 25, 30, 63] {

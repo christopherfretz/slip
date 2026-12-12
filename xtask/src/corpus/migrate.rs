@@ -18,6 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
+use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
@@ -68,6 +69,7 @@ const TOP_CAUSES_LIMIT: usize = 10;
 
 /// Parsed CLI options for `cargo xtask corpus migrate`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools, reason = "independent corpus run options")]
 pub struct Options {
     pub from: String,
     pub to: String,
@@ -75,6 +77,8 @@ pub struct Options {
     pub readonly: Vec<PathBuf>,
     pub rebuilt: Vec<PathBuf>,
     pub only: Vec<String>,
+    /// The database is a whole target slice.
+    pub closed_world: bool,
     pub max_rounds: u64,
     pub jobs: Option<usize>,
     pub slip: Option<PathBuf>,
@@ -517,6 +521,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             keep_failed: keep,
             policy: None,
             database: Database::Corpus,
+            closed_world: false,
             plan_only: false,
         },
     ))
@@ -698,7 +703,18 @@ pub fn run_recorded(
     let run_tag = run_tag(&opts.from, &opts.to, std::process::id());
     let (work_dir, work_parent) =
         make_work_dir(repo, &layout, &c.name, &run_tag, env).map_err(e)?;
-    let database = match &opts.database {
+    let sliced;
+    let database =
+        if opts.closed_world && !opts.only.is_empty() && opts.database == Database::Corpus {
+            let db = fs::read(layout.database()).map_err(|err| e(err.to_string()))?;
+            sliced = Database::Filtered(
+                super::targets::filter_database_paths(&db, &opts.only).map_err(e)?,
+            );
+            &sliced
+        } else {
+            &opts.database
+        };
+    let database = match database {
         Database::Corpus => layout.database(),
         Database::Filtered(bytes) => {
             let path = work_dir.join("compile_commands.json");
@@ -845,6 +861,7 @@ fn selection_json(
         ("rebuilt", relative(rebuilt)),
         ("only", Value::Array(opts.only.iter().cloned().map(Value::Str).collect())),
         ("max_rounds", u64_val(opts.max_rounds)),
+        ("closed_world", Value::Bool(opts.closed_world)),
     ];
     // Only a run that has them records them: the curve's selection is as
     // it was.
@@ -876,6 +893,7 @@ fn history_fields(
     }
     fields.extend([
         ("date", Value::Str(utc_iso8601_now())),
+        ("closed_world", Value::Bool(opts.closed_world)),
         ("commit", Value::Str(commit)),
         ("kiln_pin", Value::Str(kiln_pin)),
         ("from", Value::Str(opts.from.clone())),
@@ -957,6 +975,9 @@ fn execute_run(
         "--relative-to".into(),
         layout.src.clone().into(),
     ];
+    if opts.closed_world {
+        m_args.push("--closed-world".into());
+    }
     for p in owned {
         m_args.extend(["--owned".into(), p.into()]);
     }
@@ -1035,6 +1056,11 @@ fn execute_run(
     let plan_id = Digest::from_hex(&summary.plan_id)
         .ok_or_else(|| format!("invalid plan digest in summary: {}", summary.plan_id))?;
     let plan = read_store_plan(&migrate_store_dir, plan_id, "migrate")?;
+    if plan.closed_world != opts.closed_world {
+        return Err("the migration plan does not record the requested closed-world premise"
+            .to_owned()
+            .into());
+    }
     let mut excluded_entries = excluded_entry_counts(&plan);
 
     let obs_by_id: BTreeMap<String, &Observer> =
@@ -1179,16 +1205,23 @@ fn execute_run(
     {
         let ov_id =
             Digest::from_hex(ov_hex).ok_or_else(|| format!("invalid overlay digest: {ov_hex}"))?;
-        say(out, &format!("step verify: started ({} unit(s))", judged_units.len()));
+        let verify_units = if plan.closed_world {
+            summary.units.iter().collect::<Vec<_>>()
+        } else {
+            judged_units.clone()
+        };
+        say(out, &format!("step verify: started ({} unit(s))", verify_units.len()));
 
         // Run `slip parse` into a clean verify-store (RuleTable::empty pre-image).
-        let mut parse_args: Vec<OsString> = vec![
-            "parse".into(),
-            "--db".into(),
-            database.into(),
-            "--store".into(),
-            verify_store_dir.clone().into(),
-        ];
+        let mut parse_args: Vec<OsString> =
+            vec!["parse".into(), "--store".into(), verify_store_dir.clone().into()];
+        if plan.closed_world {
+            let store = Store::open(&migrate_store_dir, Access::Shared)
+                .map_err(|err| format!("cannot open migration store: {err}"))?;
+            parse_args.extend(["--plan".into(), store.plan_path(&plan_id).into_os_string()]);
+        } else {
+            parse_args.extend(["--db".into(), database.into()]);
+        }
         for p in owned {
             parse_args.extend(["--owned".into(), p.into()]);
         }
@@ -1212,6 +1245,9 @@ fn execute_run(
             return Err(format!("`slip parse` failed ({}): {}", p_out.status, stderr.trim()).into());
         }
         let verify_plan = parse_judge_plan(&p_out.stdout)?;
+        if plan.closed_world && verify_plan != plan_id {
+            return Err("verify did not load the closed-world migration plan".to_owned().into());
+        }
         let parsed_plan = read_store_plan(&verify_store_dir, verify_plan, "verify")?;
         excluded_entries = excluded_entry_counts(&parsed_plan);
         let parse_selected =
@@ -1233,14 +1269,14 @@ fn execute_run(
         // Run `slip verify --declared <decl> --overlay <ov_id> --report <rep.json>`.
         let verify_selection = work_dir.join("verify-observers");
         let mut selection = String::new();
-        for unit in &judged_units {
+        for unit in &verify_units {
             selection.push_str(&unit.observer);
             selection.push('\n');
         }
         fs::write(&verify_selection, selection)
             .map_err(|e| format!("cannot write verify selection: {e}"))?;
         let verify_selected =
-            judged_units.iter().map(|unit| obs_by_id[&unit.observer].id).collect();
+            verify_units.iter().map(|unit| obs_by_id[&unit.observer].id).collect();
         let verify_round = 1_u64;
         let decl_bytes =
             fs::read(&decl_path).map_err(|error| format!("cannot read migration DECL: {error}"))?;
@@ -1294,7 +1330,7 @@ fn execute_run(
             .map_err(|error| format!("cannot read slip verify report: {error}"))?;
         if let Ok(report) = json::parse(&report_bytes) {
             let verdicts =
-                parse_verify_verdicts(&report, &judged_units, verify_plan, verify_round, ov_id)?;
+                parse_verify_verdicts(&report, &verify_units, verify_plan, verify_round, ov_id)?;
             check_verify_report_binding(
                 &report,
                 &checked_verify.reported_path,
@@ -1303,6 +1339,9 @@ fn execute_run(
             )?;
             if verify_status(&report) == v_out.status.code() {
                 verify_verdicts = verdicts.unwrap_or_default();
+                let judged: BTreeSet<_> =
+                    judged_units.iter().map(|u| u.observer.as_str()).collect();
+                verify_verdicts.retain(|id, _| judged.contains(id.as_str()));
             }
             kept = Some(asked::kept_counts(&report)?);
         }
@@ -1396,10 +1435,11 @@ fn execute_run(
     say(
         out,
         &format!(
-            "outcomes (total={}): wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
+            "outcomes (total={}): moved={} wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
              refused={} verify_rejected={} clang_rejected={} unchanged={} indeterminate={} \
-             clang_failed={clang_failed} wrong_by_outcome={wrong_by_outcome}",
+             clang_failed={clang_failed} wrong_by_outcome={wrong_by_outcome} {}",
             totals.total,
+            moved_text(summary.pins.movers, summary.pins.stayers),
             totals.wrong,
             totals.broken,
             totals.frozen,
@@ -1409,7 +1449,8 @@ fn execute_run(
             totals.verify_rejected,
             totals.clang_rejected,
             totals.unchanged,
-            totals.indeterminate
+            totals.indeterminate,
+            premise_text(opts.closed_world, Some(selection)),
         ),
     );
     if totals.unjudged > 0 {
@@ -1475,6 +1516,8 @@ fn execute_run(
         ("policy", policy.as_ref().map_or(Value::Null, |(p, _)| p.clone())),
         ("witnesses", witnesses.as_deref().map_or(Value::Null, asked::witnesses_json)),
         ("kept", kept.as_ref().map_or(Value::Null, asked::kept_json)),
+        ("moved_pct", summary.pins.moved_pct().map_or(Value::Null, Value::Float)),
+        ("stayer_census", summary.pins.stayer_census.clone()),
         (
             "excluded_entries",
             obj(excluded_entries.into_iter().map(|(cause, n)| (cause, u64_val(n))).collect()),
@@ -1602,6 +1645,12 @@ fn execute_run(
         say(out, "corpus migrate: ok");
     }
     Ok((!matches!(status, "error" | "vacuous"), history))
+}
+
+/// WP-404: `moved %` with its counts, `32.3%(916/2840)`, or `-` with no units.
+pub fn moved_text(movers: u64, stayers: u64) -> String {
+    moved_pct(movers, stayers)
+        .map_or_else(|| "-".to_owned(), |p| format!("{p:.1}%({movers}/{})", movers + stayers))
 }
 
 /// The history fields of §6.6.2: the policy entries asked and honoured, the
@@ -1956,6 +2005,18 @@ pub fn fold_error_detail(rounds: &Value) -> Option<&str> {
     }
 }
 
+pub(super) fn premise_text(closed: bool, selection: Option<&Value>) -> String {
+    let mut premise = format!("closed_world={closed}");
+    if let Some(exclusions) = selection.and_then(|s| get_field(s, "excluded")).and_then(members) {
+        for excluded in exclusions {
+            if let (Some(unit), Some(why)) = (get_str(excluded, "unit"), get_str(excluded, "why")) {
+                let _ = write!(premise, " excluded={unit} ({why})");
+            }
+        }
+    }
+    premise
+}
+
 fn members(value: &Value) -> Option<&[Value]> {
     match value {
         Value::Array(items) => Some(items),
@@ -2086,7 +2147,16 @@ fn parse_report_outcomes(
     {
         return None;
     }
-    let by_outcome = parse_by_outcome(report, counts, &verdicts)?;
+    let residue = pattern_residue(report, &selected)?;
+    let by_outcome = parse_by_outcome(report, counts, &verdicts, &accepting_ids, &residue)?;
+    // An unwitnessed site is residue even when the observer's comparison
+    // was clean or the shard's substitution findings could be waived.
+    for &observer in residue.keys() {
+        has_rejection = true;
+        verdicts.entry(observer.to_owned()).or_insert_with(|| VerifyVerdict::Indeterminate {
+            cause: "pattern_unwitnessed".to_owned(),
+        });
+    }
 
     if let Some(agreement) = get_field(report, "agreement") {
         if !matches!(agreement, Value::Object(_)) {
@@ -2131,23 +2201,63 @@ fn parse_report_outcomes(
     Some(verdicts)
 }
 
-/// The observers of the report's `verified_by_outcome` member (`spec/verify.md`
-/// §7.1, WP-342), each a `mismatch` of indeterminate findings only, once, and
-/// as many as `observers.verified_by_outcome`. An absent member and count
-/// (a report written before the tier) is an empty tier.
+/// Cross-observer pattern residue, before the outcome tier's waiver.
+fn pattern_residue<'a>(
+    report: &'a Value,
+    selected: &BTreeSet<&str>,
+) -> Option<BTreeMap<&'a str, u64>> {
+    let mut residue = BTreeMap::new();
+    if let Some(list) =
+        get_field(report, "patterns").and_then(|patterns| get_field(patterns, "residue_observers"))
+    {
+        for entry in members(list)? {
+            let observer = get_str(entry, "observer")?;
+            let sites = get_u64(entry, "sites")?;
+            if sites == 0
+                || !selected.contains(observer)
+                || residue.insert(observer, sites).is_some()
+            {
+                return None;
+            }
+        }
+    }
+    Some(residue)
+}
+
+/// Reads the outcome tier of the report. A new pattern waiver must match
+/// its residue record and a complete closed-world report.
 fn parse_by_outcome<'a>(
     report: &'a Value,
     counts: &Value,
     verdicts: &BTreeMap<String, VerifyVerdict>,
+    accepting: &BTreeSet<&str>,
+    residue: &BTreeMap<&str, u64>,
 ) -> Option<BTreeSet<&'a str>> {
     let mut tier = BTreeSet::new();
     if let Some(list) = get_field(report, "verified_by_outcome") {
         for entry in members(list)? {
             let observer = get_str(entry, "observer")?;
-            if !matches!(verdicts.get(observer), Some(VerifyVerdict::Indeterminate { cause })
-                if cause.starts_with("mismatch"))
-                || !tier.insert(observer)
+            let sites = match get_field(entry, "pattern_sites") {
+                Some(_) => Some(get_u64(entry, "pattern_sites")?),
+                None => None,
+            };
+            if sites != residue.get(observer).copied() {
+                return None;
+            }
+            if sites.is_some()
+                && (get_field(report, "closed_world_effective") != Some(&Value::Bool(true))
+                    || get_field(report, "strict_patterns") != Some(&Value::Bool(false)))
             {
+                return None;
+            }
+            let mismatch = matches!(verdicts.get(observer), Some(VerifyVerdict::Indeterminate { cause })
+                if cause.starts_with("mismatch"));
+            let eligible = if sites.is_some() && get_u64(entry, "keys")? == 0 {
+                accepting.contains(observer)
+            } else {
+                mismatch
+            };
+            if !eligible || !tier.insert(observer) {
                 return None;
             }
         }
@@ -2256,6 +2366,39 @@ struct PinRecord {
     macro_pin_none_by_reason: Value,
     macro_edited_t1: u64,
     macro_edited_t2: u64,
+    /// WP-404: the summary's stayer census (`null` from a slip without one).
+    stayer_census: Value,
+}
+
+/// WP-404: `moved %`, the last round's movers over its movers and stayers (owned units
+/// under `--from`), in percent to one decimal; `null` with neither.
+#[allow(clippy::cast_precision_loss, reason = "a display share of unit counts")]
+pub fn moved_pct(movers: u64, stayers: u64) -> Option<f64> {
+    let all = movers + stayers;
+    (all > 0).then(|| (movers as f64 * 1000.0 / all as f64).round() / 10.0)
+}
+
+/// WP-404: checks the summary's stayer census against the last round: its movers and
+/// stayers are the round's, `by_rule` sums to the stayers and `pinned_by_class` to
+/// `by_rule["S6:pin"]`.
+fn check_census(census: &Value, last: Option<&Value>) -> Result<(), String> {
+    let bad = |what: &str| Err(format!("migration summary `stayer_census`: {what}"));
+    let movers = summary_number(census, "movers")?;
+    let stayers = summary_number(census, "stayers")?;
+    let (by_rule, rule_sum) = round_counts(census, "by_rule")?;
+    let (_, pinned_sum) = round_counts(census, "pinned_by_class")?;
+    if let Some(last) = last
+        && (summary_number(last, "movers")?, summary_number(last, "stayers")?) != (movers, stayers)
+    {
+        return bad("movers and stayers are not the last round's");
+    }
+    if rule_sum != stayers {
+        return bad("`by_rule` does not sum to `stayers`");
+    }
+    if pinned_sum != get_field(&by_rule, "S6:pin").and_then(get_count).unwrap_or(0) {
+        return bad("`pinned_by_class` does not sum to `by_rule[\"S6:pin\"]`");
+    }
+    Ok(())
 }
 
 /// An object of non-negative counts in `round` and their sum.
@@ -2309,7 +2452,11 @@ impl PinRecord {
             macro_pin_none_by_reason: round_counts(v, "macro_pin_none_by_reason")?.0,
             macro_edited_t1: summary_number(v, "macro_edited_t1")?,
             macro_edited_t2: summary_number(v, "macro_edited_t2")?,
+            stayer_census: get_field(v, "stayer_census").cloned().unwrap_or(Value::Null),
         };
+        if !matches!(rec.stayer_census, Value::Null) {
+            check_census(&rec.stayer_census, rounds.last())?;
+        }
         if round_counts(v, "macro_pin_none_by_reason")?.1 != rec.macro_pin_none {
             return Err("migration summary `macro_pin_none` is not the sum of \
                         `macro_pin_none_by_reason`"
@@ -2338,11 +2485,17 @@ impl PinRecord {
         Ok(rec)
     }
 
+    /// WP-404: see [`moved_pct`].
+    fn moved_pct(&self) -> Option<f64> {
+        moved_pct(self.movers, self.stayers)
+    }
+
     fn fields(&self) -> Vec<(&'static str, Value)> {
         let per_round = |v: &[u64]| Value::Array(v.iter().map(|&n| u64_val(n)).collect());
         vec![
             ("movers", u64_val(self.movers)),
             ("stayers", u64_val(self.stayers)),
+            ("moved_pct", self.moved_pct().map_or(Value::Null, Value::Float)),
             ("stay_seeds_by_rule", self.stay_seeds_by_rule.clone()),
             ("pins_added", u64_val(self.pins_added)),
             ("pin_budget", u64_val(self.pin_budget)),

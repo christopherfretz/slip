@@ -244,7 +244,7 @@ fn wp389_directive_holder_pins_its_unit_then_round_2_maps() {
     assert_eq!(wp378_none_causes(&summary, 1), (None, None), "{summary:?}");
     let site = wp378_site(&pins, 1, "legacy::R");
     assert!(site.starts_with("site\tsite_refused\tmacro_body\t"), "{site}");
-    assert!(site.ends_with("\tpins=1\tobs=1\tmacro=true\tnone="), "{site}");
+    assert!(site.ends_with("\tpins=1\tobs=1\tmacro=true\tnone=\tspell="), "{site}");
     wp389_completes(&summary);
     // `R` and its definition stay in `legacy`, `G` moves; the directive's
     // opening is not edited.
@@ -300,7 +300,7 @@ fn wp378_registry_completes(summary: &Value, pins: &[String], unit: &str, site: 
     assert_eq!(body.len(), 4, "{}", pins[0]);
     for l in body {
         assert!(l.starts_with("site\tsite_refused\tmacro_body\t"), "{l}");
-        assert!(l.ends_with("\tpins=1\tobs=1\tmacro=true\tnone="), "{l}");
+        assert!(l.ends_with("\tpins=1\tobs=1\tmacro=true\tnone=\tspell="), "{l}");
     }
 }
 
@@ -321,7 +321,7 @@ fn wp378_registry_instantiation_parameter_pins_the_directive_unit() {
         &summary,
         &pins,
         "legacy::Registry",
-        "\tpins=1\tobs=1\tmacro=true\tnone=",
+        "\tpins=1\tobs=1\tmacro=true\tnone=\tspell=",
     );
 }
 
@@ -339,7 +339,7 @@ fn wp378_registry_pins_both_units_and_completes() {
         &summary,
         &pins,
         "legacy::Registry",
-        "\tpins=1\tobs=1\tmacro=true\tnone=",
+        "\tpins=1\tobs=1\tmacro=true\tnone=\tspell=",
     );
 }
 
@@ -365,7 +365,7 @@ fn wp389_nested_directive_holder_pins_its_unit_not_by_name() {
     assert_eq!(wp378_none_causes(&summary, 1), (None, None), "{summary:?}");
     let site = wp378_site(&pins, 1, "legacy::in::R");
     assert!(site.starts_with("site\tsite_refused\tmacro_body\t"), "{site}");
-    assert!(site.ends_with("\tpins=1\tobs=1\tmacro=true\tnone="), "{site}");
+    assert!(site.ends_with("\tpins=1\tobs=1\tmacro=true\tnone=\tspell="), "{site}");
     assert!(!pins[0].contains("\tlegacy::GR\t"), "{}", pins[0]);
     wp389_completes(&summary);
     // `legacy::in` stays whole (`R` and `G` pinned); the directive's opening is

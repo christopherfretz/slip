@@ -29,6 +29,25 @@ In JSON:
 { "from": ["legacy"], "to": ["acme"] }
 ```
 
+### 1.1 The closed-world premise
+
+`slip plan --closed-world` and `slip migrate run --db ... --closed-world`
+record the operator's declaration that every translation unit that can
+include or import the run's owned files is among the plan's observers.
+The stored plan identifies that exact observer set. Using an existing
+`--plan` inherits its declaration. Neither selecting a subset of observers
+nor opening a previous plan adds the premise. Verify uses it only with
+complete coverage of the stored observer set (`spec/verify.md` §1).
+
+The plan, migration and verification reports state the premise. Verify also
+reports whether it could use the premise for the requested selection. The
+LLVM corpus targets that provide a whole slice declare the premise on the
+plan for that slice. An explicit target exclusion or a missing closure
+entry in the compilation database leaves the target's plan open-world.
+
+The premise changes verify's comparison and its outcome tier. Raw facts,
+the fold, the stay set and the edits use the same rules.
+
 ## 2. Per-file raw fact blobs (`FactBlob`)
 
 A **raw fact** is a pure function of one translation unit, the migration rule
@@ -952,6 +971,7 @@ UnitRef         := keyed    = 1, key: digest               raw KeyId (program-wi
 
 HoldClass       := h_op     = 1 | h_imp   = 2 | h_dep   = 3
                  | h_ro     = 4 | h_ent   = 5 | h_named = 6
+                 | h_reach  = 7                            forward-only (WP-407)
 ```
 
 Total orders used for canonical sorting and validation:
@@ -967,7 +987,8 @@ Total orders used for canonical sorting and validation:
 - `HoldRoute`: ordered by `(kind, found)` (so all `adl_ns` routes precede
   `ord_ns` routes, which precede `ord_udir` routes).
 - `HoldClass`: ordered by wire code `h_op (1) < h_imp (2) < h_dep (3) < h_ro (4)
-  < h_ent (5) < h_named (6)`.
+  < h_ent (5) < h_named (6) < h_reach (7)`. The potential reach of a non-member
+  function (`h_reach`) is forward-only (`spec/landed/migrate/WP-407.md`).
 
 Per-blob deduplication precedence (`LookupHoldsFact::from_rows`): within a
 single blob, rows sharing `(routes, holder)` (after sorting and deduplicating
@@ -1892,8 +1913,9 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    no `MemberUnit` of its own when all its units have one.
 8. **Lookup-hold guard (`adl_hold`, WP-226, F1-ADL §3.3)**: after the fixed
    point (and step 7), every ingested `lookup_holds` row (fact kind 7) must
-   have at least one live route under the final stay set; otherwise the fold
-   fails closed with `FoldError::AdlHold` (`fold: adl_hold: lookup hold (<class>)
+   have at least one live route under the final stay set, except an `h_reach`
+   row whose function stays (a lost reach, `spec/landed/migrate/WP-407.md`);
+   otherwise the fold fails closed with `FoldError::AdlHold` (`fold: adl_hold: lookup hold (<class>)
    at <file>@<site> has no live route after the stay-set fixed point`),
    mirroring the tie guard. `AdlHold` fires if a fold runs with a custom rule
    set omitting `S4Adl`, on a direct `check_holds` call with a degenerate or
