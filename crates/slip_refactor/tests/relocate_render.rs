@@ -2148,6 +2148,15 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         "I_satisfaction_unit" => {
             (I, "I: indeterminate: a Satisfaction key with an unaccounted lambda call")
         }
+        // Kiln WP-5125 (WP-408): a concept definition holds its constraint's
+        // non-dependent reads, and every satisfaction key of the concept reads its
+        // bit. Its operand walk cannot list a function declared at block scope in a
+        // lambda in a requires-expression (`nl3_block_scope_direct`'s `int bx();`),
+        // so `Cb<int>`'s satisfaction key is unaccounted on both sides. It fails
+        // closed; a Kiln defect, filed with Kiln.
+        "I_concept_walk" => {
+            (I, "I: indeterminate: a block-scope declaration Kiln WP-5125's concept walk misses")
+        }
         "I_reached_deduction_lookup" => {
             (I, "I: indeterminate: reached lookup during discarded deduction (Kiln WP-4530)")
         }
