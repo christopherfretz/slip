@@ -12,6 +12,8 @@
 //!   planner was given;
 //! - `observers` (optional): one `<tu> <flag>…` per line; the default is
 //!   every `pre/*.cpp` with no flag;
+//! - `compiler` (optional): the compiler the compilation database names; the
+//!   default is `clang++`. WP-386's K2 needs the corpus's `clang++-19`;
 //! - `README`: the finding the image comes from, and clang's verdict;
 //! - `expect`: what the data-driven test must show. The WP-291 tests pin their
 //!   outcomes in code alongside their Clang witnesses.
@@ -281,11 +283,13 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
     let post = std::fs::canonicalize(post).expect("post/");
     let std_ = std::fs::read_to_string(dir.join("std"))
         .map_or("c++20".to_owned(), |s| s.trim().to_owned());
+    let cxx = std::fs::read_to_string(dir.join("compiler"))
+        .map_or("clang++".to_owned(), |s| s.trim().to_owned());
     std::fs::create_dir_all(work).expect("the work directory");
     let entries: Vec<String> = observers(&dir)
         .iter()
         .map(|(tu, flags)| {
-            let mut cmd = format!("clang++ -std={std_} -I. -Idep");
+            let mut cmd = format!("{cxx} -std={std_} -I. -Idep");
             for f in flags {
                 cmd.push(' ');
                 cmd.push_str(f);
@@ -1072,22 +1076,24 @@ wrong_images! {
     wp342_seed_seq_alias_in_the_tier => "wp342/c2-seed-seq";
     // Kiln WP-4986 keys a dependent base-clause: c1-control's old images,
     // whose default argument read `::value` through such a base, verified.
-    // Kiln WP-5018 charges the base-clause's `__is_empty`, a builtin trait
-    // outside the pure list: they verify by outcome.
-    wp342_base_clause_keyed_by_outcome_since_kiln_wp5018 => "wp342/c3-base-clause-keyed";
-    // Kiln WP-5018 charges `__is_convertible` (not a pure type trait) in a
-    // base-clause key that only the pre-image forms (the moved candidate's
-    // constructor constraint), so R4 refuses the outcome tier (K1 of
-    // `docs/wp/WP-386.md`, LLVM's `FileOutputBuffer.cpp`). Flips to verified
-    // once Kiln accounts the charge (WP-5033 for a class operand).
-    wp386_k1_one_sided_is_convertible_refused_since_kiln_wp5018 => "wp386/k1-is-convertible-base-clause";
-    wp386_k1_string_operand_refused_since_kiln_wp5018 => "wp386/k1-is-convertible-base-clause-string";
+    // Kiln WP-5018 charged the base-clause's `__is_empty`, a builtin trait
+    // outside the pure list, and they verified by outcome; Kiln WP-5033
+    // proves the trait through the extents it reads, and they verify again.
+    wp342_base_clause_keyed_verified_since_kiln_wp5033 => "wp342/c3-base-clause-keyed";
+    // Kiln WP-5018 charged `__is_convertible` in a base-clause key that only
+    // the pre-image forms (the moved candidate's constructor constraint), so
+    // R4 refused the outcome tier (K1 of `docs/wp/WP-386.md`, LLVM's
+    // `FileOutputBuffer.cpp`). Verified once Kiln accounts the trait:
+    // WP-5033 for a class operand, WP-5061 for `std::string`.
+    wp386_k1_one_sided_is_convertible_verified_since_kiln_wp5033 => "wp386/k1-is-convertible-base-clause";
+    wp386_k1_string_operand_verified_since_kiln_wp5061 => "wp386/k1-is-convertible-base-clause-string";
+    wp386_k2_optional_eq_refused_since_kiln_wp5033 => "wp386/k2-optional-eq";
     // WP-345: a failed attempt on one side only is compared through the
     // selection it fed (`spec/verify.md` §4 step 3).
     wp345_operator_candidate_left => "wp345/a1-operator-candidate-left";
     wp345_converting_constructor_candidate_left => "wp345/a2-converting-ctor-candidate-left";
     wp345_operator_callee_changed => "wp345/w3-operator-callee-changed";
-    wp345_range_for_candidate_left => "wp345/a4-range-for-candidate-left";
+    wp345_range_for_candidate_left_refused_since_kiln_wp5102 => "wp345/a4-range-for-candidate-left";
     wp345_template_dependent_callee_changed => "wp345/w5-template-dependent-callee-changed";
     wp345_template_range_for_callee_changed => "wp345/w6-template-range-for-callee-changed";
     // WP-391: an attempt made inside another substitution is compared
