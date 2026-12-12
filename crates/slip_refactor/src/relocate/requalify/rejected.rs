@@ -8,7 +8,7 @@
 //!
 //! Every emission names its code: the requalifier's refusal is a [`Why`], and a
 //! `spell_rejected` [`Why`] is built only as [`Why::Spell`], which holds a code.
-//! [`Why::reason`] is the one place `Reason::SpellRejected` is written in the
+//! [`Why::reason`] is the one place the `spell_rejected` reason is written in the
 //! requalifier; a test reads the module's sources for any other.
 
 use slip_kiln::kiln::requal::RequalReason;
@@ -42,7 +42,7 @@ macro_rules! codes {
 }
 
 codes! {
-    // chain()
+    // components()
     /// A component is qualified by a specifier (`decltype(x)::f`, a splice).
     SpecifierQualifier = "specifier_qualifier",
     /// The qualifier chain is deeper than the walk's bound.
@@ -50,9 +50,6 @@ codes! {
     // spell()
     /// The pieces would not lex as written where they stand (`spliced`).
     SpliceJoinsTokens = "splice_joins_tokens",
-    // pieces_of()
-    /// The written chain and the classifier's qualifier sets differ in length.
-    QualifierCountMismatch = "qualifier_count_mismatch",
     // in_place_path()
     /// The in-place query needs a one-component `--from` and `--to`.
     InPlaceRuleNotSimple = "in_place_rule_not_simple",
@@ -107,46 +104,6 @@ codes! {
     QualifierTokenOutsideSite = "qualifier_token_outside_site",
     /// A head site holds no qualifier or does not end at its last one.
     HeadExtentMismatch = "head_extent_mismatch",
-    // image_path()
-    /// The view's namespace path is unknown.
-    ImageViewPathUnknown = "image_view_path_unknown",
-    /// Looking the staying view's path up from the translation unit fails.
-    ImageLookupFailed = "image_lookup_failed",
-    /// The staying view's path names another namespace from the translation unit.
-    ImageNamesOther = "image_names_other",
-    /// A moving view's path does not start with `--from`.
-    MovedViewOutsideFrom = "moved_view_outside_from",
-    /// `--to` is not UTF-8.
-    MovedToNotUtf8 = "moved_to_not_utf8",
-    /// Looking the moving view's image path up fails.
-    MovedLookupFailed = "moved_lookup_failed",
-    // admit_moved()
-    /// Looking a prefix of `--to` up fails.
-    AdmitToLookupFailed = "admit_to_lookup_failed",
-    /// Too many new namespaces for the counterfactual.
-    AdmitNewNsOverflow = "admit_new_ns_overflow",
-    /// Under the counterfactual, the image path does not name the view.
-    AdmitNamesOther = "admit_names_other",
-    // relative()
-    /// The leader's namespace path is unknown.
-    LeaderViewPathUnknown = "leader_view_path_unknown",
-    // reroot()
-    /// A qualifier component is an alias or names no one namespace.
-    RerootQualifierNotNamespace = "reroot_qualifier_not_namespace",
-    /// A qualifier component's namespace path is unknown.
-    RerootViewPathUnknown = "reroot_view_path_unknown",
-    /// No qualifier component names the root.
-    RerootNoRootComponent = "reroot_no_root_component",
-    /// The component naming the root is deeper than `--from`.
-    RerootRootTooDeep = "reroot_root_too_deep",
-    /// A component up to the root is not the previous one's child.
-    RerootChainBrokenAbove = "reroot_chain_broken_above",
-    /// The rerooted spelling would be empty.
-    RerootEmptySpelling = "reroot_empty_spelling",
-    /// A component below the root is not the previous one's child.
-    RerootChainBrokenBelow = "reroot_chain_broken_below",
-    /// A component below the root has an empty path.
-    RerootEmptyPath = "reroot_empty_path",
     // claims.rs
     /// A test declined the claim by hand (`write_claims_declining`; no product path).
     DeclinedByHand = "declined_by_hand",
@@ -156,7 +113,7 @@ codes! {
     RootedKeepCertified = "rooted_keep_certified",
     /// A destructor name's companion binding conflicts with the move.
     DestructorConflict = "destructor_conflict",
-    // retained.rs: the plan's projection (WP-405) has no Kiln session
+    // retained.rs: no projection for Kiln to answer in (WP-405)
     /// Kiln's projection takes a one-component `--from` and `--to`.
     ProjectionRuleNotSimple = "projection_rule_not_simple",
     /// The plan refuses an opening this round, so its partition is unknown.
@@ -261,7 +218,11 @@ mod tests {
         let names: std::collections::BTreeSet<&str> =
             SpellRejected::ALL.iter().map(|s| s.name()).collect();
         assert_eq!(names.len(), SpellRejected::ALL.len());
-        assert!(names.iter().all(|n| n.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')));
+        assert!(
+            names.iter().all(|n| n
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'))
+        );
     }
 
     /// WP-404: no `spell_rejected` emission of the requalifier lacks a code. The

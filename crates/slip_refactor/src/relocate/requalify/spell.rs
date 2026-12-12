@@ -161,7 +161,22 @@ pub(super) fn spell(
     side: Side,
     view: DeclId,
 ) -> Result<Spelled, Why> {
-    let out = pieces_of(ask, keys, rung, side, view)?;
+    let out = pieces_of(ask, keys, rung, side, view);
+    if std::env::var_os("SLIP_DEBUG_SPELL").is_some() {
+        let r = ask.unit.ast().written_refs.get(ask.anchor);
+        eprintln!(
+            "DEBUG spell site {:?} role {:?} rung {rung:?} side {side:?} head {} -> {:?}",
+            ask.site,
+            r.role,
+            ask.head,
+            out.as_ref().map(|o| match o {
+                Spelled::Replace(r) => format!("replace rung {} {:?}", r.rung, r.pieces),
+                Spelled::Keep => "keep".to_owned(),
+                Spelled::KeepCertified(_) => "keep certified".to_owned(),
+            })
+        );
+    }
+    let out = out?;
     if let Spelled::Replace(r) = &out
         && !spliced(ask, &r.pieces)
     {
@@ -232,22 +247,32 @@ fn pieces_of(
         return retained_declarator(ask, session, view, qualifiers.len(), anchor)
             .map_err(Why::from);
     }
-    let needs_declarator_proof = side == Side::M && !global && declarator;
-    if needs_declarator_proof && ast.written_refs.get(ask.anchor).role == RefRole::Nns {
-        return in_place_member_path(ask, view, &components, anchor.lo)
-            .map(|path| Spelled::Replace(spelled(false, path, anchor, 1)))
-            .map_err(Why::from);
-    }
-    if !needs_declarator_proof {
+    // A declarator whose entity moves (a mover's, or one a reroot writes):
+    // the projection's answer, else Kiln's in-place declarator query over the
+    // openings the plan renames, else `declarator_placement_unknown`.
+    let member = ast.written_refs.get(ask.anchor).role == RefRole::Nns;
+    let moved = !global && (side == Side::M || rung == Rung::Reroot) && rung != Rung::Rooted;
+    if !(declarator && moved) {
         return projected(ask, rung, replaced, global, anchor);
     }
-    // A moved declarator: the projection's answer, else Kiln's in-place query
-    // over the openings the plan renames.
+    let owner = match side {
+        Side::M => view,
+        _ => {
+            let r = ast.written_refs.get(ask.anchor);
+            let entity = r.found.or(r.entity).ok_or(R::AnchorUnnamed)?;
+            ast.enclosing_namespace(entity)
+        }
+    };
     let fallback = AnchorPiece { piece: anchor.piece.clone(), lo: anchor.lo };
     projected(ask, rung, replaced, global, anchor).or_else(|_| {
-        in_place_path(ask, view)
-            .map(|path| Spelled::Replace(spelled(true, path, fallback, 3)))
-            .map_err(|_| Reason::DeclaratorPlacementUnknown.into())
+        let in_place = if member {
+            in_place_member_path(ask, owner, &components, fallback.lo)
+                .map(|path| spelled(false, path, fallback, 1))
+                .map_err(Why::from)
+        } else {
+            in_place_path(ask, owner).map(|path| spelled(true, path, fallback, 3))
+        };
+        in_place.map(Spelled::Replace).map_err(|_| Reason::DeclaratorPlacementUnknown.into())
     })
 }
 
