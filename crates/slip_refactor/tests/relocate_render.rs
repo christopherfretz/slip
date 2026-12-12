@@ -18065,6 +18065,42 @@ int g() { return remarks::Magic; }
     wp400_case("wp400_tu", &[("a.cpp", a)], "a.cpp", &["return remarks::Magic"], &[]);
 }
 
+/// WP-400, the review's repro (WP-398 round 2): the root's directive is paired
+/// because `top` moves, read in the same expression as the leader. `b.cpp`
+/// declares the only mover of `legacy::remarks`, so `a.cpp`'s directive is
+/// guarded. Before, the set was accepted and clang rejected `a.cpp`
+/// (`remarks` ambiguous); now the leader is respelled and the image runs as the
+/// pre image does.
+#[test]
+fn wp400_guard_leader_beside_a_moving_root_member() {
+    let h = "#pragma once
+namespace legacy { namespace remarks { constexpr int Magic = 1; } }
+namespace legacy { int top(); }
+";
+    let a = "#include \"h.h\"
+using namespace legacy;
+using namespace legacy::remarks;
+int f() { return remarks::Magic + top(); }
+";
+    let b = "#include \"h.h\"
+namespace legacy { namespace remarks { int only() { return 1; } } int top() { return remarks::only(); } }
+int f();
+int main() { return f() - 2; }
+";
+    let files = [("h.h", h), ("a.cpp", a), ("b.cpp", b)];
+    let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[][..]), ("b.cpp", &[][..])];
+    let done = converge("wp400_root_mover", &files, &obs, "stay legacy::remarks::Magic");
+    let run = engine(&done);
+    let text = engine_text(&done, "a.cpp");
+    assert!(run.accepted && run.clang_ok, "{:?}\n{text}\n{}", run.refusals, done.summary());
+    assert!(text.contains("namespace acme { namespace remarks { } }"), "no guard:\n{text}");
+    assert!(!text.contains("return remarks::Magic"), "kept:\n{text}");
+    assert_eq!(case_exits(&done, &["a.cpp", "b.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+}
+
 /// WP-400: the kept directive that finds the leader is in a header the unit
 /// includes; the guarded directive is in the unit.
 #[test]
