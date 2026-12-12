@@ -1,0 +1,2 @@
+-160 frozen head c1fc05ab9 (Kiln 54bcc2504). SupportTests target: 12/145/12/114, verify_rejected 12, refused 1, wrong 0, moved 26.2% (1020/3895; main 1022); 5 rounds. Also contains lib/Support (9/123/12/7, 32.2%) and ir-small (verified 14, vbo 225, indet 36, verify_rejected 27, clang_rejected 0, moved owned 2131 movers) runs.
+Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.
