@@ -16,3 +16,10 @@ The hosted test at the isolated WP-5134 pin `9381a942d` reports the same
 three orphaned copies per side. The test expects the audit to account for
 these expressions. They should either remain reachable from their recorded
 written declaration or have producer evidence that they are unused copies.
+
+`return-sfinae.cpp` is a second Clang-clean example of the same reach
+failure. It has no includes. The dependent `is_char<T>::value` in a
+friend's return type produces three orphaned `DependentScopeDeclRefExpr`
+copies at the new pin and zero at the control pin. The independent
+`reach_stdlib_units` failure has 12 nodes of this kind at SFINAE return
+types of the paired `streambuf` and `streambuf_iterator.h` friends.

@@ -1,0 +1,44 @@
+image ""
+Some("is_char") 1d21c152f8938a75276d8ced89e903ae53a6cecade32baa6397a25f96d5e7566 4d119d5a63f6b1666aca3d8187dda2bfc321ef211741d7501d8667c83eff7be1
+Some("template <class> typename enable<is_char<T>::value, int>::type read(type-parameter-0-0)") 294e0ddda9ff8810c3c84a30e6dbe826c022cd96346b4233bb89994e430a3ce5 3f05969934405ac24acead5c3daf259ff0b8dca2f1e417d8aaed325ff9a58844
+Some("s") 392d3b3e63a949fe8e8568aa3cff8df5feb8a6d3e4ce5a4891d4c5f5cea581b0 df52fff47184611a3275a2cf1c8ce82ba63c7af87507ccb8bddad189fddfc56d
+Some("S::<friend template <class> typename enable<is_char<T>::value, int>::type read(type-parameter-1-0)>") 4046fc9d25703c704695be7da259c75579d49b5f32fd83d9412a44d108afb7b7 e411c813894c19d73cd0c200f201b33fc80897b4291ff9e20574defaede6a47c
+Some("enable") 5506e311f883a0d695430ed11b2b8745994f7335533b897bd537e8e0e843d306 b071cf776ebf64df6c9730b03a23ea692abed94dc22e937bdadd6cf428a04bcb
+Some("S") 7d8085500e1dc8918ddb58b61ca6c21ac2c63367717f9af33fee1d41940ba253 bf8d49efff97a5cf8b5cfbbe90dfe61e280f793f9012eded39a6f8efd8f2f207
+Some("enable::type") c56cc62e8f000aae2c93daa85d352838f834d649b3b8a6312fa349a9f7cd30dd d16d1ebad8dde44ddd9060d2b85dc0feb421cc8a62b1d29331b1a1842f887b92
+Some("is_char::value") ddf69084fd098b1b5f350ace86b599e36b329864f9f4f8db49c38831cb25cfe0 f99e28dcbf66fdf79ff356695c5a9b4087e0473c420bf222a8416f57905e7b17
+Some("<substitution off>") 1353419f82056256d756e0f5ff51b18801ff44efdb15dca00cb47e44251a1c5c 798363ebb6ea6712d8dd6132d792946fb91d34e3a9b05cb0e401fd9101b1c14a
+Some("<order>::<operands>") c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f a36998907d3a3c93af37963cb7283ba46ab82238189e9bb7d8f3f335b73899fc
+Some("S<int>::<definition>") 099468b36b201ca9a86b9bee0b8de93d23e347e8d793124ae54d4eb5b20cc5a2 e1fd28aa3a7327c53b3ec2245b9191184a73aad9d71669db7f6b0353562080d4
+Some("S<int>") 1fe1783ec37bf6cdaad74551ad0a491ea1e45ef4319b9a25daca4d79d7959139 6da943e70b5ff33c1da6ba4d31801ac8b368420250ee7b65257a128f2f39d191
+Some("S<int>::S()") 249208ead896f2ab79d494edc0cd497e118a6402c8b44924720dfe1cb1d51dd9 98e06780dc222771a9393b4f4957c6ef9a614c26f903a6ce3b36fcab7f45d5bc
+Some("S<int>::S()::<definition>") 77d2f89f134f4841579181eb7fcf57b811e4c33bdcae287aa485c5677a8eb8c3 0a088b74e600ddd941965298a22fef4e0aa7d49e343a224da90889c07fcaccab
+Some("S<int>::<friend template <class> typename enable<is_char<T>::value, int>::type read(type-parameter-0-0)>") a3f21cb2627e8c5fadd034686d5e1ad7b114f69597f5d93f6c601a04f3a0ae25 f13fb685356605be42e8f6c5ba56fd1c70e67642f450e9f27b135d2dba4d1fbd
+Some("is_char::value::<value>") c6c8aba8a00c757cf8cca9bc70c3b7e35a70f466d3584274869471a6e25720a5 49a4f007622addf9c4456ee64f1aca11c97abaefedce1a6164acd930c94b1dca
+Some("S<int>::S()::<exception_spec>") e70787756d917d9cd3dbf30149feb91b79a3e0354331f77af1f60337bc1b42c4 4c0fe26ad3e84fd02d4d19c40e6244fd72ae71f18f0556c8c2b71e0491583adf
+Some("<order>") 90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727 0286330179b572f60d9d0d2102008a19d870cda61f368b46579e5660073ebb81
+unaccounted: probe.cpp:6:59 DependentScopeDeclRefExpr (expr=3, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+unaccounted: probe.cpp:6:59 DependentScopeDeclRefExpr (expr=4, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+unaccounted: probe.cpp:6:59 DependentScopeDeclRefExpr (expr=5, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+image "#define QUALIFIED\n"
+Some("is_char") 1d21c152f8938a75276d8ced89e903ae53a6cecade32baa6397a25f96d5e7566 4d119d5a63f6b1666aca3d8187dda2bfc321ef211741d7501d8667c83eff7be1
+Some("template <class> typename enable<is_char<T>::value, int>::type read(type-parameter-0-0)") 294e0ddda9ff8810c3c84a30e6dbe826c022cd96346b4233bb89994e430a3ce5 3f05969934405ac24acead5c3daf259ff0b8dca2f1e417d8aaed325ff9a58844
+Some("s") 392d3b3e63a949fe8e8568aa3cff8df5feb8a6d3e4ce5a4891d4c5f5cea581b0 df52fff47184611a3275a2cf1c8ce82ba63c7af87507ccb8bddad189fddfc56d
+Some("S::<friend template <class> typename enable<is_char<T>::value, int>::type read(type-parameter-1-0)>") 4046fc9d25703c704695be7da259c75579d49b5f32fd83d9412a44d108afb7b7 e411c813894c19d73cd0c200f201b33fc80897b4291ff9e20574defaede6a47c
+Some("enable") 5506e311f883a0d695430ed11b2b8745994f7335533b897bd537e8e0e843d306 b071cf776ebf64df6c9730b03a23ea692abed94dc22e937bdadd6cf428a04bcb
+Some("S") 7d8085500e1dc8918ddb58b61ca6c21ac2c63367717f9af33fee1d41940ba253 bf8d49efff97a5cf8b5cfbbe90dfe61e280f793f9012eded39a6f8efd8f2f207
+Some("enable::type") c56cc62e8f000aae2c93daa85d352838f834d649b3b8a6312fa349a9f7cd30dd d16d1ebad8dde44ddd9060d2b85dc0feb421cc8a62b1d29331b1a1842f887b92
+Some("is_char::value") ddf69084fd098b1b5f350ace86b599e36b329864f9f4f8db49c38831cb25cfe0 f99e28dcbf66fdf79ff356695c5a9b4087e0473c420bf222a8416f57905e7b17
+Some("<substitution off>") 1353419f82056256d756e0f5ff51b18801ff44efdb15dca00cb47e44251a1c5c 798363ebb6ea6712d8dd6132d792946fb91d34e3a9b05cb0e401fd9101b1c14a
+Some("<order>::<operands>") c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f a36998907d3a3c93af37963cb7283ba46ab82238189e9bb7d8f3f335b73899fc
+Some("S<int>::<definition>") 099468b36b201ca9a86b9bee0b8de93d23e347e8d793124ae54d4eb5b20cc5a2 e1fd28aa3a7327c53b3ec2245b9191184a73aad9d71669db7f6b0353562080d4
+Some("S<int>") 1fe1783ec37bf6cdaad74551ad0a491ea1e45ef4319b9a25daca4d79d7959139 6da943e70b5ff33c1da6ba4d31801ac8b368420250ee7b65257a128f2f39d191
+Some("S<int>::S()") 249208ead896f2ab79d494edc0cd497e118a6402c8b44924720dfe1cb1d51dd9 98e06780dc222771a9393b4f4957c6ef9a614c26f903a6ce3b36fcab7f45d5bc
+Some("S<int>::S()::<definition>") 77d2f89f134f4841579181eb7fcf57b811e4c33bdcae287aa485c5677a8eb8c3 0a088b74e600ddd941965298a22fef4e0aa7d49e343a224da90889c07fcaccab
+Some("S<int>::<friend template <class> typename enable<is_char<T>::value, int>::type read(type-parameter-0-0)>") a3f21cb2627e8c5fadd034686d5e1ad7b114f69597f5d93f6c601a04f3a0ae25 f13fb685356605be42e8f6c5ba56fd1c70e67642f450e9f27b135d2dba4d1fbd
+Some("is_char::value::<value>") c6c8aba8a00c757cf8cca9bc70c3b7e35a70f466d3584274869471a6e25720a5 49a4f007622addf9c4456ee64f1aca11c97abaefedce1a6164acd930c94b1dca
+Some("S<int>::S()::<exception_spec>") e70787756d917d9cd3dbf30149feb91b79a3e0354331f77af1f60337bc1b42c4 4c0fe26ad3e84fd02d4d19c40e6244fd72ae71f18f0556c8c2b71e0491583adf
+Some("<order>") 90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727 0286330179b572f60d9d0d2102008a19d870cda61f368b46579e5660073ebb81
+unaccounted: probe.cpp:7:59 DependentScopeDeclRefExpr (expr=3, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+unaccounted: probe.cpp:7:59 DependentScopeDeclRefExpr (expr=4, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+unaccounted: probe.cpp:7:59 DependentScopeDeclRefExpr (expr=5, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
