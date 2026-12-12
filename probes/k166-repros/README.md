@@ -35,6 +35,8 @@ constructor.
   written. Each README has the spelling Kiln gives once Slip passes nothing.
 - `g12-guarded-pair-nomination`: `DirectiveNomination` on a guarded pair's
   added directive, whose guard has no input.
+- `g13-using-declaration-head`: `QualifierUnstable` on a name found through a
+  using-declaration into a split namespace, which no pin cures.
 
 Run one with a built `slip`:
 
