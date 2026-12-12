@@ -155,6 +155,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         None => commands::select_for_phase(&plan, &a.run, err),
     };
     let closed_world = plan.closed_world
+        && !a.strict_patterns
         && selected.len() == plan.observers.len()
         && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile);
     let tokens = commands::token_pool(a.run.jobs);

@@ -1014,7 +1014,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         readonly: paths(&t.readonly),
         rebuilt: paths(&t.rebuilt),
         only: t.only.clone(),
-        closed_world: t.corpus == "llvm",
+        closed_world: t.corpus == "llvm" && t.excluded.is_empty(),
         max_rounds: o.max_rounds.unwrap_or(t.max_rounds),
         jobs: o.jobs.or_else(|| t.jobs.and_then(|j| usize::try_from(j).ok())),
         slip: o.slip.clone(),
@@ -1939,10 +1939,9 @@ mod tests {
             sel.units.len(),
         ));
         assert_eq!(
-            migrate::premise_text(true, Some(&selection)),
-            "closed_world=true except third-party/g.cc: excluded, w"
+            migrate::premise_text(false, Some(&selection)),
+            "closed_world=false excluded=third-party/g.cc (w)"
         );
-        assert_eq!(migrate::premise_text(false, Some(&selection)), "closed_world=false");
         assert_eq!(sel.targets, ["Lib", "T1", "T2", "gtest"]);
         assert_eq!(
             sel.units.iter().map(String::as_str).collect::<Vec<_>>(),

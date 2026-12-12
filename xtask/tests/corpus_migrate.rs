@@ -179,6 +179,16 @@ impl MigrateFixture {
         unsupported_compiler: bool,
         c_name: Option<&str>,
     ) -> Self {
+        Self::for_corpus("mini", edits, directory, unsupported_compiler, c_name)
+    }
+
+    fn for_corpus(
+        name: &str,
+        edits: FixtureEdits,
+        directory: &str,
+        unsupported_compiler: bool,
+        c_name: Option<&str>,
+    ) -> Self {
         let shared_mismatch = matches!(edits, FixtureEdits::SharedMismatch);
         let broken_map = matches!(edits, FixtureEdits::BrokenMapShared) || shared_mismatch;
         let all_edits = matches!(edits, FixtureEdits::All { .. });
@@ -193,7 +203,7 @@ impl MigrateFixture {
         let root = fx.root.clone();
         let repo = root.join("repo");
         let corpus_root = root.join(directory);
-        let layout = Layout::new(&corpus_root, "mini");
+        let layout = Layout::new(&corpus_root, name);
         let dep = layout.src.join("dep");
         fs::create_dir_all(&dep).unwrap();
         fs::create_dir_all(&layout.build).unwrap();
@@ -203,7 +213,7 @@ impl MigrateFixture {
         let (clangxx, clangxx_name) = find_clangxx();
         let c_name = c_name.unwrap_or(&clangxx_name);
         let corpora_toml = format!(
-            "[mini]\nkiln = \"mini_project\"\ncxx_std = 20\nbuild_type = \"Release\"\n\
+            "[{name}]\nkiln = \"mini_project\"\ncxx_std = 20\nbuild_type = \"Release\"\n\
              c_compiler = \"{c_name}\"\ncxx_compiler = \"{clangxx_name}\"\n\
              configure = []\ngenerate = [\"gen\"]\n"
         );
@@ -4584,7 +4594,10 @@ const MINI_TARGETS: &str = "[mini-all]\ncorpus = \"mini\"\nfrom = \"legacy\"\nto
      [mini-all.child]\nbase = \"mini-all\"\ntier = \"manual\"\nstate = \"planned\"\n";
 
 fn target_fixture() -> MigrateFixture {
-    let fx = MigrateFixture::new(false);
+    setup_target_fixture(MigrateFixture::new(false))
+}
+
+fn setup_target_fixture(fx: MigrateFixture) -> MigrateFixture {
     fs::write(fx.stage.join("record-slip-args"), []).unwrap();
     fs::write(fx.stage.join("record-slip-cwds"), []).unwrap();
     fs::create_dir_all(fx.repo.join("bench/policies")).unwrap();
@@ -5122,6 +5135,33 @@ fn tests_run(fx: &MigrateFixture, env: &Env, opts: &RunOptions) -> (Result<bool,
     let mut out = Vec::new();
     let r = targets::run(&fx.repo, opts, env, &mut out);
     (r, String::from_utf8_lossy(&out).into_owned())
+}
+
+/// §6.6.1 and §6.6.3, WP-420 R1 F1. An explicitly excluded LLVM
+/// link-closure member with a valid compile command leaves the run open.
+#[test]
+fn wp420_llvm_test_target_reports_the_excluded_closure_member() {
+    let edits = FixtureEdits::All { planted_wrong: false };
+    let fx =
+        setup_target_fixture(MigrateFixture::for_corpus("llvm", edits, "corpora", false, None));
+    let env = tests_fixture(&fx, TESTS_PATCH, "");
+    let registry = fx.repo.join("bench/targets.toml");
+    let rows = fs::read_to_string(&registry).unwrap();
+    fs::write(registry, rows.replacen("corpus = \"mini\"", "corpus = \"llvm\"", 1)).unwrap();
+
+    let (r, transcript) = tests_run(&fx, &env, &target_options(&fx, "mini-tests"));
+    assert!(matches!(r, Ok(false)), "{r:?}\n{transcript}");
+    assert!(transcript.contains("6 unit(s), 1 excluded, 0 without a database entry"));
+    assert!(
+        transcript.lines().any(|line| line.starts_with("target=mini-tests ")
+            && line.ends_with("closed_world=false excluded=gen.cpp (w)")),
+        "{transcript}"
+    );
+    let doc = read_json(&targets::result_path(&fx.repo, "mini-tests"));
+    let selection = get_field(&doc, "selection").unwrap();
+    assert_eq!(get_field(selection, "closed_world"), Some(&Value::Bool(false)));
+    let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    assert!(!args.contains("--closed-world"), "{args}");
 }
 
 fn tests_doc(fx: &MigrateFixture) -> Value {

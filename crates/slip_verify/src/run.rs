@@ -1084,10 +1084,11 @@ impl Report {
     ///
     /// # Panics
     ///
-    /// If called after adding an observer, or with an undeclared premise.
+    /// If called after adding an observer, or if `requested` is set without
+    /// the declaration or together with `strict`.
     pub fn set_pattern_premise(&mut self, declared: bool, requested: bool, strict: bool) {
         assert!(self.selected == 0);
-        assert!(!requested || declared);
+        assert!(!requested || (declared && !strict));
         self.pattern_premise = PatternPremise { declared, requested, strict };
     }
 
@@ -1115,7 +1116,6 @@ impl Report {
 
     fn pattern_outcome(&self, pos: u64, residue: PatternResidue) -> bool {
         self.closed_world_complete()
-            && !self.pattern_premise.strict
             && !residue.cannot_waive
             && (!self.not_verified.contains_key(&pos) || self.by_outcome.contains_key(&pos))
     }

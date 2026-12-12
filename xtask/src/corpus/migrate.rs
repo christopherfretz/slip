@@ -1998,12 +1998,10 @@ pub fn fold_error_detail(rounds: &Value) -> Option<&str> {
 
 pub(super) fn premise_text(closed: bool, selection: Option<&Value>) -> String {
     let mut premise = format!("closed_world={closed}");
-    if closed
-        && let Some(exclusions) = selection.and_then(|s| get_field(s, "excluded")).and_then(members)
-    {
+    if let Some(exclusions) = selection.and_then(|s| get_field(s, "excluded")).and_then(members) {
         for excluded in exclusions {
             if let (Some(unit), Some(why)) = (get_str(excluded, "unit"), get_str(excluded, "why")) {
-                let _ = write!(premise, " except {unit}: excluded, {why}");
+                let _ = write!(premise, " excluded={unit} ({why})");
             }
         }
     }

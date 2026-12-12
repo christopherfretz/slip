@@ -114,9 +114,11 @@ fn wp420_unwitnessed_pattern_with_a_separate_configuration() {
     strict.push("--strict-patterns");
     let (out, report) = f.verify_report(&closed, &strict);
     assert_verdict(&out, &report, "not_verified");
-    assert_eq!(u64_at(&report, "observers.strict_verified"), 1);
+    assert_eq!(get(&report, "closed_world"), &Value::Bool(true));
+    assert_eq!(get(&report, "closed_world_effective"), &Value::Bool(false));
+    assert_eq!(u64_at(&report, "observers.verified"), 1);
     assert_eq!(u64_at(&report, "observers.verified_by_outcome"), 0);
-    assert_eq!(get(&report, "patterns.unwitnessed").as_array().unwrap().len(), 1);
+    assert!(report.get("patterns").is_none());
 
     let mut partial = args.clone();
     partial.extend(["--only", "a.cpp"]);
@@ -142,6 +144,81 @@ fn wp420_unwitnessed_pattern_with_a_separate_configuration() {
     assert_verdict(&out, &report, "not_verified");
     assert_eq!(get(&report, "closed_world_effective"), &Value::Bool(false));
     assert_eq!(u64_at(&report, "observers.strict_verified"), 0);
+    assert_eq!(u64_at(&report, "observers.verified_by_outcome"), 0);
+}
+
+/// §1.1 and §9.3, WP-420 R1 F2. The existing main-file exemption is
+/// still reported with its unwitnessed residue in a strict-patterns run.
+#[test]
+fn wp420_strict_patterns_preserves_open_main_file_residue() {
+    let f = Fixture::new("wp420-strict-main-file");
+    f.both("dep.h", "inline int f(long) { return 2; }\n");
+    f.write("s/a.cpp", &format!("{PRE}\nint main() {{ return 0; }}"));
+    f.write("post/a.cpp", &format!("{POST}\nint main() {{ return 0; }}"));
+    f.db(&["a.cpp"]);
+    let open = install_plan(&f, false);
+    let closed = install_plan(&f, true);
+
+    f.write("rules.txt", "relocate legacy => :: acme\n");
+    let mut roots = Vec::new();
+    let mut args = image(&f, &mut roots);
+    let mut decl_args = args.clone();
+    decl_args.extend(["--owned", "s", "--readonly", "s/dep.h"]);
+    let decl = declare(&f, &open, "rules.txt", &decl_args);
+    assert_eq!(decl.code(), Some(0), "{decl:?}");
+    args.extend(["--declared", "d.decl"]);
+
+    let (out, baseline) = f.verify_report(&open, &args);
+    assert_verdict(&out, &baseline, "verified");
+    assert_eq!(get(&baseline, "patterns.unwitnessed").as_array().unwrap().len(), 1);
+    assert_eq!(u64_at(&baseline, "observers.verified_by_outcome"), 0);
+
+    let (out, outcome) = f.verify_report(&closed, &args);
+    assert_verdict(&out, &outcome, "not_verified");
+    assert_eq!(u64_at(&outcome, "observers.verified_by_outcome"), 1);
+
+    args.push("--strict-patterns");
+    let (out, strict) = f.verify_report(&closed, &args);
+    assert_verdict(&out, &strict, "verified");
+    assert_eq!(get(&strict, "closed_world"), &Value::Bool(true));
+    assert_eq!(get(&strict, "closed_world_effective"), &Value::Bool(false));
+    for field in ["observers", "patterns", "findings"] {
+        assert_eq!(get(&strict, field), get(&baseline, field), "{field}");
+    }
+}
+
+/// §1.1, WP-420 R1 F3. A missing compile entry is different from an
+/// omitted link-only command, even if every surviving observer compares.
+#[test]
+fn wp420_compile_exclusion_withholds_the_premise() {
+    let f = Fixture::new("wp420-excluded-compile-entry");
+    f.both("dep.h", "inline int f(long) { return 2; }\n");
+    f.both("a.cpp", "#include \"h.h\"\nint main() { return 0; }\n");
+    f.write("s/h.h", PRE);
+    f.write("post/h.h", POST);
+    f.db(&["a.cpp", "gone.cpp"]);
+    let out = f.slip(&["plan", "--closed-world", "--db", "cdb.json", "--store", "store"]);
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    let closed = out.value("plan").unwrap().to_owned();
+    let plan = f.plan(&closed);
+    assert!(plan.closed_world);
+    assert_eq!(plan.observers.len(), 1);
+    assert_eq!(plan.excluded.len(), 1);
+    assert_eq!(plan.excluded[0].reason, slip_model::Reason::MissingFile);
+    let out = f.slip(&["parse", "--plan", &closed, "--store", "store", "-j", "2"]);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+
+    f.write("rules.txt", "relocate legacy => :: acme\n");
+    let mut roots = Vec::new();
+    let mut args = image(&f, &mut roots);
+    let mut decl_args = args.clone();
+    decl_args.extend(["--owned", "s", "--readonly", "s/dep.h"]);
+    let decl = declare(&f, &closed, "rules.txt", &decl_args);
+    assert_eq!(decl.code(), Some(0), "{decl:?}");
+    args.extend(["--declared", "d.decl"]);
+    let (out, report) = f.verify_report(&closed, &args);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(get(&report, "closed_world_effective"), &Value::Bool(false));
     assert_eq!(u64_at(&report, "observers.verified_by_outcome"), 0);
 }
 

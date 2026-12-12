@@ -229,7 +229,7 @@ pub struct VerifyArgs {
     /// `--strict-strings`: stringised-argument notes are findings of kind
     /// `strings_changed` (`spec/verify.md` §7.1, WP-188).
     pub strict_strings: bool,
-    /// Retain unwitnessed-pattern residue at the outcome tier.
+    /// Use the open-world pattern comparison and outcome rules.
     pub strict_patterns: bool,
     /// Harness-only file containing one selected observer id per line.
     pub harness_selection: Option<PathBuf>,
