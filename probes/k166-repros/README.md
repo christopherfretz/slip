@@ -46,6 +46,15 @@ constructor.
   a moved out-of-line body, which in the image finds the renamed nominee, but
   which the projection reads in the declarator's written scope: Slip refuses
   the unit (`projection_directive_edit`).
+- `g16-class-with-base-scope`: a Kiln request. `NoEvidence` on a name
+  looked up from inside a class that has a base class: the exact lookup's
+  local-shadow proof refuses any class with bases
+  (`NsViewError::Unanswerable(<class>)`). 1082 of the 1098 lib/Support
+  round-1 `kiln_no_evidence` sites attributed.
+- `g17-elaborated-tag-into-new-namespace`: a Kiln request. `NoEvidence` on
+  an elaborated `enum E` whose declaration moves into a namespace the
+  projection creates (`tag_at` refuses a tag redeclared in `NsRef::New`).
+  12 of the 1098.
 
 Run one with a built `slip`:
 
