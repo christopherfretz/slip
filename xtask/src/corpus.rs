@@ -29,6 +29,7 @@ pub mod asked;
 pub mod build_env;
 pub mod build_tree;
 pub mod closure;
+mod gcc;
 pub mod judge;
 pub mod migrate;
 pub mod migrate_plot;

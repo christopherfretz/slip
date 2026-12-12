@@ -820,6 +820,7 @@ pub fn render_list(targets: &[Target]) -> String {
 pub struct RunOptions {
     pub target: String,
     pub plan_only: bool,
+    pub gcc: Option<bool>,
     pub no_tests: bool,
     pub keep: bool,
     pub jobs: Option<usize>,
@@ -854,6 +855,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
         let mut value = || it.next().cloned().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
             "--plan-only" if !o.plan_only => o.plan_only = true,
+            "--gcc" | "--no-gcc" if o.gcc.is_none() => o.gcc = Some(arg == "--gcc"),
             "--no-tests" if !o.no_tests => o.no_tests = true,
             "--keep" if !o.keep => o.keep = true,
             "-j" if o.jobs.is_none() => {
@@ -872,7 +874,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             }
             "--fresh-baseline" if !o.fresh_baseline => o.fresh_baseline = true,
             "--plan-only" | "--no-tests" | "--keep" | "-j" | "--slip" | "--verify-timeout"
-            | "--history-dir" | "--test-timeout" | "--fresh-baseline" => {
+            | "--history-dir" | "--test-timeout" | "--fresh-baseline" | "--gcc" | "--no-gcc" => {
                 return Err(format!("{arg} given twice"));
             }
             a if a.starts_with('-') => return Err(format!("unknown option {a}")),
@@ -1024,6 +1026,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         policy: t.policy.as_ref().map(|p| repo.join(p)),
         database: Database::Corpus,
         plan_only: o.plan_only,
+        gcc: o.gcc.unwrap_or(t.corpus == "llvm"),
     }
 }
 
@@ -1170,15 +1173,17 @@ pub fn witnesses(t: &Target) -> Vec<Witness> {
 
 /// The text line of a run (`spec/harness.md` §6.6.1), from its history
 /// point and its result file.
+#[allow(clippy::too_many_lines, reason = "renders the ordered metrics in a target history line")]
 pub fn line(point: &Value, result: Option<&Value>) -> String {
     let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_u64);
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
     let mut fields: Vec<(&str, String)> = Vec::new();
-    let mut put =
-        |k: &'static str, v: Option<String>| fields.push((k, v.unwrap_or_else(|| "-".to_owned())));
-    put("target", text(point, "target"));
-    put("commit", text(point, "commit"));
-    put("kiln_pin", text(point, "kiln_pin"));
+    let mut put = |key, value: Option<String>| {
+        fields.push((key, value.unwrap_or_else(|| "-".to_owned())));
+    };
+    for key in ["target", "commit", "kiln_pin"] {
+        put(key, text(point, key));
+    }
     let totals = point.get("totals").cloned().unwrap_or(Value::Null);
     let tests = point.get("tests");
     for (label, key) in [
@@ -1203,6 +1208,9 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
         let n = n.unwrap_or(0)
             + if key == "wrong" { tests.and_then(|t| num(t, "wrong")).unwrap_or(0) } else { 0 };
         put(label, Some(n.to_string()));
+    }
+    for key in ["gcc_rejected", "gcc_baseline_failed"] {
+        put(key, num(point, key).map(|n| n.to_string()));
     }
     put("status", text(point, "status"));
     put("stop_reason", text(point, "stop_reason"));
@@ -1242,8 +1250,9 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
             fields.push((label, wall.map_or_else(|| "-".to_owned(), secs)));
         }
     }
-    let mut put =
-        |k: &'static str, v: Option<String>| fields.push((k, v.unwrap_or_else(|| "-".to_owned())));
+    let mut put = |key, value: Option<String>| {
+        fields.push((key, value.unwrap_or_else(|| "-".to_owned())));
+    };
     if let Some(t) = tests {
         put("tests", text(t, "status"));
         put("baseline", text(t, "baseline"));

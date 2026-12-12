@@ -27,6 +27,8 @@ pub struct HistoryPoint {
     pub totals: OutcomeTotals,
     pub plan_state: Option<String>,
     pub clang_failed: u64,
+    pub gcc_rejected: u64,
+    pub gcc_baseline_failed: u64,
     pub s8_units: u64,
     pub wall_ns: u64,
     pub peak_rss: u64,
@@ -110,6 +112,8 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
             refused: required("refused")?,
             verify_rejected: required("verify_rejected")?,
             clang_rejected: required("clang_rejected")?,
+            gcc_rejected: added_total("gcc_rejected")?,
+            gcc_baseline_failed: added_total("gcc_baseline_failed")?,
             unchanged: required("unchanged")?,
             indeterminate: required("indeterminate")?,
             // A `--plan-only` target run (`spec/harness.md` §6.6.1).
@@ -124,6 +128,8 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
             totals.refused,
             totals.verify_rejected,
             totals.clang_rejected,
+            totals.gcc_rejected,
+            totals.gcc_baseline_failed,
             totals.unchanged,
             totals.indeterminate,
             totals.unjudged,
@@ -153,9 +159,11 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
             from,
             to,
             rounds,
-            totals,
             plan_state: get_str(&val, "plan_state").map(str::to_owned),
             clang_failed: get_u64(&val, "clang_failed").unwrap_or(0),
+            gcc_rejected: get_u64(&val, "gcc_rejected").unwrap_or(totals.gcc_rejected),
+            gcc_baseline_failed: get_u64(&val, "gcc_baseline_failed")
+                .unwrap_or(totals.gcc_baseline_failed),
             s8_units: get_u64(&val, "s8_units").unwrap_or(0),
             wall_ns,
             peak_rss,
@@ -163,6 +171,7 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
             movers_round1: get_u64(&val, "movers_round1").unwrap_or(0),
             movers_final: get_u64(&val, "movers_final").unwrap_or(0),
             plan_only: matches!(get_field(&val, "plan_only"), Some(Value::Bool(true))),
+            totals,
         });
     }
     Ok(points)
@@ -174,7 +183,7 @@ pub fn render_table(corpus: &str, points: &[HistoryPoint]) -> String {
     let _ = writeln!(out, "corpus: {corpus} ({} run(s))", points.len());
     let _ = writeln!(
         out,
-        "{:<20} {:<10} {:>3} {:>6} {:>5} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>5} {:>5} {:>8} {:>8}",
+        "{:<20} {:<10} {:>3} {:>6} {:>5} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>5} {:>5} {:>8} {:>8}",
         "date",
         "commit",
         "rnd",
@@ -187,6 +196,8 @@ pub fn render_table(corpus: &str, points: &[HistoryPoint]) -> String {
         "ref%",
         "vrej%",
         "crej%",
+        "gccrej",
+        "gccpre",
         "unch",
         "indet",
         "wall_s",
@@ -196,7 +207,7 @@ pub fn render_table(corpus: &str, points: &[HistoryPoint]) -> String {
         let short_commit: String = p.commit.chars().take(10).collect();
         let _ = writeln!(
             out,
-            "{:<20} {:<10} {:>3} {:>6} {:>5} {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5} {:>5} {:>8.2} {:>8.1}",
+            "{:<20} {:<10} {:>3} {:>6} {:>5} {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>6} {:>6} {:>5} {:>5} {:>8.2} {:>8.1}",
             p.date,
             short_commit,
             p.rounds,
@@ -209,6 +220,8 @@ pub fn render_table(corpus: &str, points: &[HistoryPoint]) -> String {
             p.pct(p.totals.refused),
             p.pct(p.totals.verify_rejected),
             p.pct(p.totals.clang_rejected),
+            p.gcc_rejected,
+            p.gcc_baseline_failed,
             p.totals.unchanged,
             p.totals.indeterminate,
             p.wall_secs(),

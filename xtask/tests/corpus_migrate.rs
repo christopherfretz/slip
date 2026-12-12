@@ -1687,6 +1687,8 @@ fn history_parser_handles_blank_lines_and_rejects_corrupt_jsonl() {
             refused: 2,
             verify_rejected: 0,
             clang_rejected: 1,
+            gcc_rejected: 0,
+            gcc_baseline_failed: 0,
             unchanged: 0,
             indeterminate: 0,
             unjudged: 0,
