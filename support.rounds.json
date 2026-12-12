@@ -1,0 +1,96 @@
+{
+ "head_cc4a1b454": {
+  "closed_world": true,
+  "rounds_run": 5,
+  "stop_reason": "refusal_free",
+  "pins_added": 1161,
+  "rounds": [
+   {
+    "round": 1,
+    "movers": 2432,
+    "stayers": 1461,
+    "pins_added": 858
+   },
+   {
+    "round": 2,
+    "movers": 1345,
+    "stayers": 2548,
+    "pins_added": 252
+   },
+   {
+    "round": 3,
+    "movers": 1057,
+    "stayers": 2836,
+    "pins_added": 47
+   },
+   {
+    "round": 4,
+    "movers": 1002,
+    "stayers": 2891,
+    "pins_added": 4
+   },
+   {
+    "round": 5,
+    "movers": 995,
+    "stayers": 2898,
+    "pins_added": 0
+   }
+  ],
+  "verify": {
+   "closed_world": true,
+   "closed_world_effective": true,
+   "strict_patterns": false,
+   "verdict": "not_verified",
+   "outcome_verdict": "not_verified",
+   "run_wide_failure": false,
+   "patterns_present": false
+  }
+ },
+ "control_5ba9ea956": {
+  "closed_world": null,
+  "rounds_run": 5,
+  "stop_reason": "refusal_free",
+  "pins_added": 1161,
+  "rounds": [
+   {
+    "round": 1,
+    "movers": 2432,
+    "stayers": 1461,
+    "pins_added": 858
+   },
+   {
+    "round": 2,
+    "movers": 1345,
+    "stayers": 2548,
+    "pins_added": 252
+   },
+   {
+    "round": 3,
+    "movers": 1057,
+    "stayers": 2836,
+    "pins_added": 47
+   },
+   {
+    "round": 4,
+    "movers": 1002,
+    "stayers": 2891,
+    "pins_added": 4
+   },
+   {
+    "round": 5,
+    "movers": 995,
+    "stayers": 2898,
+    "pins_added": 0
+   }
+  ],
+  "verify": {
+   "closed_world": null,
+   "closed_world_effective": null,
+   "strict_patterns": null,
+   "verdict": "not_verified",
+   "outcome_verdict": null,
+   "run_wide_failure": false,
+   "patterns_present": false
+  }
+ }
+}
