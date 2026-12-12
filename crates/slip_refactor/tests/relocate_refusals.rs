@@ -6506,7 +6506,10 @@ fn wp249_l3_an_explicit_instantiation_s_qualifier_is_requalified() {
     let (_compile_scratch, _compile_tree, compiled) =
         compile("l3-explicit-instantiation", image, None);
     compiled.unwrap();
-    let (_verify_scratch, verdict) = verify_wa_k1("l3-explicit-instantiation", &files, image, "");
+    // WP-405: the image keeps `Tr` (the pin), so verify is told it stays.
+    let kept = "kept legacy::yaml::Tr\n";
+    let (_verify_scratch, verdict) =
+        verify_wa_k1("l3-explicit-instantiation", &files, image, kept);
     match verdict {
         common::verify_cli_part2::Outcome::Rejected(why) => panic!("l3: verify rejects: {why}"),
         common::verify_cli_part2::Outcome::Skipped(why) => eprintln!("l3: verify skipped: {why}"),
@@ -8142,3 +8145,22 @@ fn contested_replace_at_global_scope_pins_the_found_mover() {
 }
 
 use common::case_scratch;
+
+/// WP-405 (the lib/Support round-2 `fold_error`): a refused name written in a
+/// lambda at namespace scope (here a staying function's default argument, where
+/// Kiln answers no spelling: `kiln_no_evidence`) is held by the closure, which is
+/// no unit. Its refusal pins the declaration whose text holds the lambda (WK1,
+/// `unit_holding`), never the closure: a closure pin is a stay-set key no
+/// `MembersFact` records, and the next round's fold fails closed `unit_unknown`.
+#[test]
+fn wp405_a_refusal_in_a_namespace_scope_lambda_pins_its_owner_not_the_closure() {
+    let src = "namespace legacy {\nclass Buf;\ninline int f(int a, int k = [](Buf *b) { return b ? 1 : 0; }(nullptr)) { return a + k; }\nclass Buf { public: int v; };\n}\nint main() { return legacy::f(0); }\n";
+    let files = [("a.cpp", src)];
+    let lp = pin_loop("wp405-closure-pin", &rule(), "stay legacy::f\n", &files, None);
+    assert!(!matches!(lp.end, End::FoldError(_) | End::PlanError(_)), "{:?}", lp.end);
+    for round in &lp.refusals {
+        assert!(round.iter().all(|r| !r.contains("(anonymous class)")), "{:?}", lp.refusals);
+    }
+    let first = lp.refusals[0].iter().find(|r| r.starts_with("refuse(spell_rejected)"));
+    assert!(first.is_some_and(|r| r.ends_with(" pin legacy::Buf")), "{:?}", lp.refusals);
+}
