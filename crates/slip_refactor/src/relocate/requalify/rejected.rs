@@ -80,8 +80,11 @@ codes! {
     AnchorUnnamed = "anchor_unnamed",
     /// The anchor's replacement-list token is not located.
     AnchorBodyTokenUnlocated = "anchor_body_token_unlocated",
-    /// The anchor's name token is not located at the site's tier.
+    /// The anchor's name token is located, but not at the site's tier (or in a
+    /// macro where the site is a file's).
     AnchorTokenUnlocated = "anchor_token_unlocated",
+    /// Kiln refuses the anchor's name token (a macro body, a pasted token, ...).
+    AnchorTokenRefused = "anchor_token_refused",
     /// The anchor's offset does not fit 32 bits.
     AnchorOffsetOverflow = "anchor_offset_overflow",
     /// The anchor's token is outside the claim site or does not end it.

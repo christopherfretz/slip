@@ -39,8 +39,8 @@ use slip_kiln::kiln::requal::{
     respell_member_declarator_in_place, respell_namespace_declarator_admissible,
     respell_out_of_line_in_place,
 };
-use slip_kiln::kiln::source::Span;
 use slip_kiln::kiln::source::symbol::Symbol;
+use slip_kiln::kiln::source::{FileId, Span};
 use slip_kiln::ranges::{Tier, file_range_of_span_in, token_range_or_why};
 use slip_kiln::sites::{Located, Sites};
 use slip_model::Digest;
@@ -572,19 +572,7 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Result<AnchorPiece, Why> 
                 ask.sites.body_token(r.range, &text).ok_or(R::AnchorBodyTokenUnlocated)?;
             (f, u64::from(l), u64::from(h))
         } else {
-            match ask.sites.name_token(r.range, &text) {
-                Located::At { file, lo, hi, tier: tiers::T0, macro_site: None }
-                    if ask.tier == Tier::File =>
-                {
-                    (file, lo, hi)
-                }
-                Located::At { file, lo, hi, tier: tiers::T1, .. }
-                    if ask.tier == Tier::MacroArgument =>
-                {
-                    (file, lo, hi)
-                }
-                _ => return Err(R::AnchorTokenUnlocated.into()),
-            }
+            anchor_token_at(&ask.sites.name_token(r.range, &text), ask.tier)?
         };
         let l = u32::try_from(l).map_err(|_| R::AnchorOffsetOverflow)?;
         if f != file || h != u64::from(hi) || l < lo {
@@ -614,6 +602,23 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Result<AnchorPiece, Why> 
     let lo = operator_anchor(ask, r, text.as_bytes())?;
     let piece = Piece::Spelled { key: key.ok_or(R::OperatorUnkeyed)?, text: text.into_bytes() };
     Ok(AnchorPiece { piece, lo })
+}
+
+/// WP-404: the anchor's name token where the site's tier allows it: a tier-0
+/// token outside every macro for a file site, a tier-1 token for a macro
+/// argument site. A token Kiln refuses is `anchor_token_refused`; a located one
+/// at another tier is `anchor_token_unlocated`.
+fn anchor_token_at(located: &Located, tier: Tier) -> Result<(FileId, u64, u64), R> {
+    match *located {
+        Located::At { file, lo, hi, tier: tiers::T0, macro_site: None } if tier == Tier::File => {
+            Ok((file, lo, hi))
+        }
+        Located::At { file, lo, hi, tier: tiers::T1, .. } if tier == Tier::MacroArgument => {
+            Ok((file, lo, hi))
+        }
+        Located::Refused { .. } => Err(R::AnchorTokenRefused),
+        Located::At { .. } => Err(R::AnchorTokenUnlocated),
+    }
 }
 
 /// Checks the compiler's multi-token operator name against the exact written

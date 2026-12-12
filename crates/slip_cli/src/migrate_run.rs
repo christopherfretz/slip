@@ -1919,7 +1919,8 @@ fn policy_report_json(fold: &FoldOutput) -> Value {
 /// The stayer census of the last round (WP-404; diagnostic): its `movers` and
 /// `stayers` (`m4.fold.movers`, `m4.fold.stayers`), `moved_pct` (movers over both, in
 /// percent), the stayers by the first rule and arm of their stay explanation
-/// (`by_rule`, `<rule>:<arm>`, as `stay-explain.<round>`), and the stayers held by a pin
+/// (`by_rule`, `<rule>:<arm>`, as `stay-explain.<round>` without an arm's bracketed
+/// detail), and the stayers held by a pin
 /// (rule S6, arm `pin`) by the classes of the sites that pinned them in the round the
 /// pin joined (`pinned_by_class`; a `spell_rejected` site's class names its code,
 /// classes comma-separated when sites of several pinned it). `by_rule` sums to
@@ -1933,6 +1934,8 @@ fn stayer_census_json(fold: &FoldOutput, pinned_by: &BTreeMap<Digest, BTreeSet<S
         let (rule, arm) = why
             .get(u)
             .map_or(("-", "unrecorded"), |w| (w.rule.map_or("-", stay_rule_name), w.arm.as_str()));
+        // The arm without its bracketed per-unit detail (`member[virtual=0,…]`).
+        let arm = arm.split_once('[').map_or(arm, |(a, _)| a);
         *by_rule.entry(format!("{rule}:{arm}")).or_default() += 1;
         if (rule, arm) == ("S6", "pin") {
             let class = pinned_by.get(u).filter(|c| !c.is_empty()).map_or_else(
