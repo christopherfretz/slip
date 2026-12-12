@@ -3433,3 +3433,7 @@ mod gcc_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "zz_gcc_judge_probe.rs"]
+mod zz_gcc_judge_probe;
