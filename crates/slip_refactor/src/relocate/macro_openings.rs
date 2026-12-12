@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use slip_kiln::Unit;
 use slip_kiln::kiln::lex::TokKind;
 use slip_kiln::kiln::pp::{DefSource, Fate, PpRecordScope};
+use slip_kiln::kiln::source::Loc;
 use slip_model::migrate::{MacroOpeningFate, MacroOpeningUse};
 use slip_model::transform::FileClass;
 
@@ -26,10 +27,8 @@ pub(super) fn collect(
     let mut named = HashMap::new();
     for def in ast.namespace_defs() {
         let Some(name) = def.name else { continue };
-        let (macro_name, macro_brace) = (
-            name.lo.is_macro(),
-            def.lbrace.is_macro() || def.rbrace.is_some_and(|loc| loc.is_macro()),
-        );
+        let (macro_name, macro_brace) =
+            (name.lo.is_macro(), def.lbrace.is_macro() || def.rbrace.is_some_and(Loc::is_macro));
         if macro_name {
             named.insert(name.lo, def.decl);
         }

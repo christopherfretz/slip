@@ -975,26 +975,25 @@ pub fn plan_blocks<L: BasisPartLoader>(
                     } else {
                         Ok(())
                     };
-                    match proof {
-                        Err(note) => (note, pins),
-                        Ok(()) => {
-                            for key in pins {
-                                let display =
-                                    movers.get(&key).cloned().unwrap_or_else(|| key.to_string());
-                                builder.ensure_subject(key, display);
-                            }
-                            for (file, claim) in halves {
-                                builder.push_insertion(file, claim, None, files)?;
-                                wrap_halves += 1;
-                            }
-                            wraps += segs.wraps.len() as u64;
-                            builder.set_root_segments(d, segs);
-                            if first_mover.is_some() {
-                                renamed_roots.insert(d);
-                                continue;
-                            }
-                            (String::new(), Vec::new())
+                    if let Err(note) = proof {
+                        (note, pins)
+                    } else {
+                        for key in pins {
+                            let display =
+                                movers.get(&key).cloned().unwrap_or_else(|| key.to_string());
+                            builder.ensure_subject(key, display);
                         }
+                        for (file, claim) in halves {
+                            builder.push_insertion(file, claim, None, files)?;
+                            wrap_halves += 1;
+                        }
+                        wraps += segs.wraps.len() as u64;
+                        builder.set_root_segments(d, segs);
+                        if first_mover.is_some() {
+                            renamed_roots.insert(d);
+                            continue;
+                        }
+                        (String::new(), Vec::new())
                     }
                 }
             };
@@ -1003,7 +1002,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
                     let display = movers.get(&key).cloned().unwrap_or_else(|| key.to_string());
                     builder.ensure_subject(key, display);
                 }
-                let (file, lo, hi, tier, macro_site) =
+                let (file, lo, hi, anchor_tier, macro_site) =
                     opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
                 let reason =
                     if first_mover.is_some() { Reason::MacroBody } else { Reason::StayNotHonoured };
@@ -1014,7 +1013,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
                     reason,
                     pins.clone(),
                     pins,
-                    tier,
+                    anchor_tier,
                     macro_site,
                     files,
                 )?;

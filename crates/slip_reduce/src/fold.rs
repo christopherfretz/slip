@@ -2637,9 +2637,8 @@ fn fold_from_summary(
                 // `body_hi == close_offset`) on a Mixed block or a root AllMovers block must
                 // refuse `macro_body`, recorded on the root opening and pinning the root's
                 // subtree movers so the whole block stays intact (`09` §5.3). WP-193 K3
-                // (I-b, ledger row 49): also when the macro is owned in every reading.
-                // Renaming through the macro body needs every use of the body token, which
-                // no record gives yet (cause `kiln/token-uses`; 193-G2 lifts it).
+                // An owned macro header can keep its spelling through a checked
+                // file cut. Without such a cut these braces pin the root's movers.
                 if macro_cut[root_of[i]].is_none()
                     && (acc.body_lo == open_offset || acc.body_hi == acc.close_offset)
                     && (disposition == BlockDisposition::Mixed

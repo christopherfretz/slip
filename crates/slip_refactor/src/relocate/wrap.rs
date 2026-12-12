@@ -38,7 +38,7 @@ use slip_model::Digest;
 use slip_model::edits::{InsertClaim, InsertStance, Piece, Reason, Side, TokenRange, tiers};
 use slip_model::migrate::{
     BASIS_FILE_EXT_ROOT_MOVERS, BasisLookup, BasisPartLoader, MacroRootCut as BasisMacroRootCut,
-    RootMovers,
+    RootMoverSet, RootMovers,
 };
 
 use super::blocks::{MacroRootCut, opening_start};
@@ -156,21 +156,12 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
     let (from_ident, to_ident) = names;
     let site = || format!("{}+{}", String::from_utf8_lossy(root.path), root.open_offset);
     let first_mover = macro_cut.map(|cut| cut.first_mover);
-    let rows;
+    let wrapped_root;
     let set = if let Some(cut) = macro_cut {
         &cut.root
     } else {
-        let bytes = basis.file_extension(root.path, BASIS_FILE_EXT_ROOT_MOVERS)?.ok_or_else(|| {
-            format!(
-                "plan_wraps: the mixed root at {} has no root movers row (kind 41) in the basis",
-                site()
-            )
-        })?;
-        rows = RootMovers::from_bytes(&bytes)
-            .map_err(|e| format!("plan_wraps: root movers row (kind 41) of {}: {e}", site()))?;
-        rows.root(root.open_offset).ok_or_else(|| {
-            format!("plan_wraps: the mixed root at {} has no entry in its root movers row", site())
-        })?
+        wrapped_root = read_root_movers(root, basis)?;
+        &wrapped_root
     };
     if set.movers.is_empty() {
         return Err(format!(
@@ -265,6 +256,25 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
         }
     }
     Ok(WrapPlan::Wrap { halves, runs, pins, first_cut })
+}
+
+/// Loads the shared pins and stayer runs for an ordinary file-written root.
+fn read_root_movers<L: BasisPartLoader>(
+    root: &WrapRoot<'_>,
+    basis: &mut BasisLookup<'_, L>,
+) -> Result<RootMoverSet, String> {
+    let site = || format!("{}+{}", String::from_utf8_lossy(root.path), root.open_offset);
+    let bytes = basis.file_extension(root.path, BASIS_FILE_EXT_ROOT_MOVERS)?.ok_or_else(|| {
+        format!(
+            "plan_wraps: the mixed root at {} has no root movers row (kind 41) in the basis",
+            site()
+        )
+    })?;
+    let rows = RootMovers::from_bytes(&bytes)
+        .map_err(|e| format!("plan_wraps: root movers row (kind 41) of {}: {e}", site()))?;
+    rows.roots.into_iter().find(|row| row.open_offset == root.open_offset).ok_or_else(|| {
+        format!("plan_wraps: the mixed root at {} has no entry in its root movers row", site())
+    })
 }
 
 /// The first Rule M transition, before the first mover's written token.
