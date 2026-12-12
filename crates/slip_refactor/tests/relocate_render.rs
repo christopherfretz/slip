@@ -18206,6 +18206,47 @@ fn wp430_conditional_holds_only_the_chain_members() {
 }
 
 #[test]
+fn wp430_adjacent_conditional_wrap_keeps_root_directive_pair() {
+    let source = "template<class T> struct Box { T value; };
+namespace legacy {
+int outside() { return 0; }
+namespace yaml {
+int moving() { return 2; }
+Box<int> read();
+}
+namespace detail {
+#if 1
+int held() { return 3; }
+#endif
+int next() { return 4; }
+int moves() { return 5; }
+}
+}
+using namespace legacy;
+Box<int> yaml::read() { return {7}; }
+int main() { return ::legacy::yaml::read().value + ::legacy::detail::moves() + outside() - 12; }
+";
+    let tag = "wp430-adjacent-conditional-wrap";
+    let done = converge(
+        tag,
+        &[("a.cpp", source)],
+        &one("a.cpp"),
+        "stay legacy::detail::held\nstay legacy::detail::next\nstay legacy::yaml::read\n",
+    );
+    let seam = source.find("int next()").unwrap() as u64;
+    assert!(done.out.file_parts.values().flat_map(|part| &part.blocks).any(|block| {
+        block.runs.windows(2).any(|runs| runs[0].hi == seam && runs[1].lo == seam)
+    }));
+    assert_t1_verified(tag, &done, &["a.cpp"]);
+    let image = engine_text(&done, "a.cpp");
+    assert!(image.contains("#endif\nint next()"), "{image}");
+    assert!(image.contains("using namespace ::acme;"), "{image}");
+    assert!(image.contains("Box<int> legacy::yaml::read()"), "{image}");
+    assert!(!done.stays("legacy::detail::moves()"), "{}", done.summary());
+    assert!(!done.stays("legacy::yaml::moving()"), "{}", done.summary());
+}
+
+#[test]
 fn wp430_include_holds_only_the_members_read_from_its_line() {
     let source = "namespace legacy {\n\
         #include \"includes.h\"\n\

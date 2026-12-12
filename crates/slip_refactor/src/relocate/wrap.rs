@@ -158,7 +158,7 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
     let refuse = |note: String| Ok(WrapPlan::Refuse { note, pins: pins.clone() });
 
     let mut halves = Vec::new();
-    let mut runs = Vec::new();
+    let mut runs: Vec<WrapRun> = Vec::new();
     for &b in &set.blocks {
         let decision = basis.block_decision(root.path, b)?.ok_or_else(|| {
             format!("plan_wraps: root movers of {} list block {b}, which has no decision", site())
@@ -187,27 +187,13 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
             Err(at) => return refuse(at.why.note()),
         };
         let groups = brace_groups(unit, &chain, root.decl);
-        // P-name.
-        let mut written: Vec<Vec<u8>> =
-            vec![b"namespace".to_vec(), from_ident.to_vec(), to_ident.to_vec()];
-        for g in &groups {
-            for c in g {
-                if let Name::Other(n) = c {
-                    written.push(n.clone());
-                }
-            }
-        }
-        for n in &written {
-            match openings::macro_clear(unit.pp_record(), unit.ast().symbols(), n) {
-                MacroClear::Clear => {}
-                MacroClear::Defined(_) | MacroClear::Unknown(_) => {
-                    return refuse(format!("macro_name:{}", String::from_utf8_lossy(n)));
-                }
-            }
+        if let Some(name) = reopen_macro(unit, &groups, names) {
+            return refuse(format!("macro_name:{}", String::from_utf8_lossy(name)));
         }
         let lead_pieces = half_pieces(&groups, from_ident);
         let trail_pieces = half_pieces(&groups, to_ident);
         let openings: Vec<_> = chain.iter().map(|p| p.def.decl).collect();
+        let mut previous_directive_trail = false;
         for run in &decision.runs {
             let cert = match certify_run(unit, root.file, inner, run.lo, run.hi)? {
                 Ok(c) => c,
@@ -217,14 +203,32 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
                 },
             };
             let extent = cert.extent;
-            for (at, order, token, pieces) in [
-                (run.lo, LEAD_ORDER, cert.lead, &lead_pieces),
-                (run.hi, TRAIL_ORDER, cert.trail, &trail_pieces),
-            ] {
-                let claim = insert_claim(at, order, token, pieces, &pins, cert.directive);
-                halves.push((root.file, claim));
+            let trail =
+                insert_claim(run.hi, TRAIL_ORDER, cert.trail, &trail_pieces, &pins, cert.directive);
+            if previous_directive_trail
+                && let Some(previous) = runs.last_mut().filter(|r| r.extent.hi == extent.lo)
+                && let Some(last_half) = halves.last_mut()
+            {
+                // Both runs retain the same opening. The seam follows a complete
+                // directive line, so no using-directive pair can attach to it.
+                // Keep the scope open across the seam in both the text and the
+                // split projection, which requires one transition per location.
+                previous.hi = run.hi;
+                previous.extent.hi = extent.hi;
+                *last_half = (root.file, trail);
+            } else {
+                let lead = insert_claim(
+                    run.lo,
+                    LEAD_ORDER,
+                    cert.lead,
+                    &lead_pieces,
+                    &pins,
+                    cert.directive,
+                );
+                halves.extend([(root.file, lead), (root.file, trail)]);
+                runs.push(WrapRun { lo: run.lo, hi: run.hi, extent, openings: openings.clone() });
             }
-            runs.push(WrapRun { lo: run.lo, hi: run.hi, extent, openings: openings.clone() });
+            previous_directive_trail = cert.directive;
         }
     }
     let anonymous = runs
@@ -414,6 +418,25 @@ enum Name {
     Root,
     /// Any other component: its AST identifier.
     Other(Vec<u8>),
+}
+
+/// P-name: the first spelling of a reopened namespace or keyword whose macro
+/// state does not certify that it can be written.
+fn reopen_macro<'a>(
+    unit: &Unit<'_>,
+    groups: &'a [Vec<Name>],
+    (from, to): (&'a [u8], &'a [u8]),
+) -> Option<&'a [u8]> {
+    let nested = groups.iter().flatten().filter_map(|name| match name {
+        Name::Root => None,
+        Name::Other(name) => Some(name.as_slice()),
+    });
+    [b"namespace".as_slice(), from, to].into_iter().chain(nested).find(|name| {
+        !matches!(
+            openings::macro_clear(unit.pp_record(), unit.ast().symbols(), name),
+            MacroClear::Clear
+        )
+    })
 }
 
 /// The brace openings of `chain` (root first), outermost first: the components
