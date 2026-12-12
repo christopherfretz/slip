@@ -41,7 +41,10 @@ inline int unrelated() { return 42; }
     let lost = lost(&got);
     for ty in ["legacy::Stream", "legacy::Time"] {
         assert!(
-            lost.contains(&("legacy::operator<<".to_owned(), ty.to_owned())),
+            lost.contains(&(
+                "legacy::operator<<(legacy::Stream &, legacy::Time)".to_owned(),
+                ty.to_owned()
+            )),
             "{lost:?}\n{}",
             got.summary()
         );
@@ -66,7 +69,10 @@ inline bool fromJSON(const Value &e, int &out) { out = e.v; return true; }
     assert!(!got.stays("legacy::json::Value"), "{}", got.summary());
     assert_eq!(
         lost(&got),
-        vec![("legacy::json::fromJSON".to_owned(), "legacy::json::Value".to_owned())],
+        vec![(
+            "legacy::json::fromJSON(const legacy::json::Value &, int &)".to_owned(),
+            "legacy::json::Value".to_owned()
+        )],
         "{}",
         got.summary()
     );
@@ -135,7 +141,7 @@ fn wp407_pinned_function_type_decided_by_evidence() {
     assert!(!got.stays("legacy::Style"), "{}", got.summary());
     assert_eq!(
         lost(&got),
-        vec![("legacy::is_separator".to_owned(), "legacy::Style".to_owned())],
+        vec![("legacy::is_separator(char, legacy::Style)".to_owned(), "legacy::Style".to_owned())],
         "{}",
         got.summary()
     );

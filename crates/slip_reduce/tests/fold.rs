@@ -6068,27 +6068,31 @@ fn wp407_h_reach_is_forward_only() {
     assert!(check_holds(&rows, &stays_b).is_err());
 }
 
-/// WP-407: an evidence row keeps its power to hold beside an `h_reach` row with the same
-/// routes: in one blob the two collapse to the evidence class (the least wire code), and
-/// the evidence row holds the bringer of a staying function.
+/// WP-407: an evidence row keeps its power to hold beside an `h_reach` row: the function
+/// stays, the use's `h_named` row holds its bringer `B` as before, and the potential row
+/// over `B` or `C` is then alive, so nothing is lost and `C` moves.
 #[test]
 fn wp407_evidence_row_still_holds_beside_h_reach() {
-    let (k_b, k_f) = (d(1), d(2));
-    let ents = [(k_b, "legacy::B"), (k_f, "legacy::f")];
-    let row = |class| HoldRow {
+    let (k_b, k_c, k_f) = (d(1), d(2), d(3));
+    let ents = [(k_b, "legacy::B"), (k_c, "legacy::C"), (k_f, "legacy::f")];
+    let row = |class, bringers: Vec<UnitRef>| HoldRow {
         class,
         site: 9,
         holder: None,
-        routes: vec![adl_route(UnitRef::Keyed(k_f), vec![UnitRef::Keyed(k_b)])],
+        routes: vec![adl_route(UnitRef::Keyed(k_f), bringers)],
     };
     let out = fold_holds(
         b"/src/f.h",
         &ents,
         vec![],
-        vec![row(HoldClass::HReach), row(HoldClass::HNamed)],
+        vec![
+            row(HoldClass::HNamed, vec![UnitRef::Keyed(k_b)]),
+            row(HoldClass::HReach, vec![UnitRef::Keyed(k_b), UnitRef::Keyed(k_c)]),
+        ],
         "stay legacy::f\n",
     );
     assert_eq!(out.stay_set.get(&k_b), Some(&[StayReason::S4Adl][..]));
+    assert!(!out.stay_set.contains(&k_c));
     assert!(out.adl_reach_lost.is_empty(), "{:?}", out.adl_reach_lost);
     assert_eq!(
         out.notes,

@@ -1292,7 +1292,7 @@ fn adl_hold_v15_dup_directive() {
         &[
             "m.cpp h_op holder=fixed routes=[adl_ns(legacy::operator!=(legacy::S, legacy::S), [legacy::S]), ord_udir(legacy::operator!=(legacy::S, legacy::S), fixed)]",
             // The operator's own row: `S` brings it to client code (WP-346).
-            "x.h h_op holder=none routes=[adl_ns(legacy::operator!=(legacy::S, legacy::S), [legacy::S])]",
+            "x.h h_reach holder=none routes=[adl_ns(legacy::operator!=(legacy::S, legacy::S), [legacy::S])]",
         ],
     );
     assert!(

@@ -2581,9 +2581,11 @@ fn fold_policy_wildcard_and_normalised_signature_cxx() {
     let k_mine = fx.key_named("legacy::Mine");
     assert_eq!(out.stay_set.get(&k_hash), Some(&[StayReason::S3Policy][..]));
     assert_eq!(out.stay_set.get(&k_old), Some(&[StayReason::S3Policy][..]));
-    // WP-346: the staying `hash_value(const Mine &)` is found by ADL only in `Mine`'s
-    // namespace, so `Mine` stays with it (kind 7 `h_op`).
-    assert_eq!(out.stay_set.get(&k_mine), Some(&[StayReason::S4Adl][..]));
+    // WP-407: the staying `hash_value(const Mine &)` is found by ADL only in `Mine`'s
+    // namespace, but that potential reach (kind 7 `h_reach`) is forward-only: `Mine`
+    // moves and the reach is reported lost.
+    assert_eq!(out.stay_set.get(&k_mine), None);
+    assert!(out.adl_reach_lost.iter().any(|r| r.from == k_mine), "{:?}", out.adl_reach_lost);
 }
 
 // ---------------------------------------------------------------------------
@@ -5989,18 +5991,11 @@ fn fold_wp224_operator_less_spec_on_paren_arg_not_in_shl_set() {
     assert_eq!(out_shl.bindings.len(), 1);
     assert_eq!(out_shl.bindings[0].form, PolicyTargetForm::Name);
     assert_eq!(out_shl.bindings[0].units, vec![k_shl], "operator<< must bind ONLY shift");
-    // The staying shift operator keeps `Stream`, which brings it by ADL (WP-346), and no
-    // `operator<` unit.
-    let k_stream = all_entries
-        .iter()
-        .find(|(_, n)| n.as_str() == "legacy::Stream")
-        .map(|(&k, _)| k)
-        .expect("Stream");
+    // The staying shift operator keeps no `operator<` unit, and no longer `Stream`, which
+    // brings it by ADL: that potential reach is forward-only (WP-407).
     let stays: Vec<(Digest, Vec<StayReason>)> =
         out_shl.stay_set.entries.iter().map(|e| (e.key, e.reasons.clone())).collect();
-    let mut want = vec![(k_shl, vec![StayReason::S3Policy]), (k_stream, vec![StayReason::S4Adl])];
-    want.sort_by_key(|(k, _)| *k);
-    assert_eq!(stays, want, "{:?}", out_shl.stay_set.entries);
+    assert_eq!(stays, vec![(k_shl, vec![StayReason::S3Policy])], "{:?}", out_shl.stay_set.entries);
 
     // `stay legacy::operator<` binds the primary template + all 3 explicit specialisations (4 units).
     let mut opts_lt = fx.opts();
