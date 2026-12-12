@@ -3762,12 +3762,26 @@ takes every name from the post-image.
 
 ### 6.2 Changed-binding witnesses for migration
 
-For a mismatch between corresponding bindings, verify may report a
-stay-pin witness with the finding key, binding kind and source unit
-id. A finding without a witness keeps its ordinary verdict and reason.
-The witness must come from the compared Kiln selection or route
-records. Its source id identifies a canonical declaration in the
-pre-image using the same unit-key projection as the migration fold.
+Verify may attach a stay-pin witness to a stored `changed` finding
+for a uniquely matched, determinate declared pair with an equal
+structural frame. The frame aligns admitted G-pat set sites. Each
+witness identifies the finding, site and compared Kiln evidence
+(`model.md` §8.14).
+
+- A selection witness requires exactly one row in each image at the
+  same operator slot and mapped specialization. Both rows identify an
+  actual selection and the outcomes differ. Source unit ids come from
+  the before and after selections or the lexical holder when both
+  images record the same holder.
+- A candidate witness requires equal relaxed digests and a set site
+  refused in step 2r. Both sets must bind to the compared strict
+  payloads and have exact written coordinates. Exactly one lost or
+  gained element must fail the set comparison at that site. The element
+  must be a scoped rule member or scoped stayer with an unambiguous
+  direct source unit id and be absent from the created exemptions.
+
+The source unit id identifies a canonical declaration in the
+pre-image's key space using the migration fold's unit-key projection.
 Post-image entities need a proved correspondence to that source id.
 
 Missing, incomparable or ambiguous records produce no witness.

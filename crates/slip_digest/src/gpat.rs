@@ -983,11 +983,7 @@ pub(crate) fn encode_sel_rows(
     for &(slot, entry) in entries {
         let Some(spec_ids) = specs_by_entry.get(&entry) else { continue };
         let occurrence = w.ast.written_refs.get(entry);
-        let loc = occurrence.range.lo;
-        let has_coordinate = occurrence.flags & (REF_GROUP | REF_INEXACT) == 0
-            && loc.is_valid()
-            && !loc.is_macro()
-            && w.sm.offset_of(loc).is_some();
+        let has_coordinate = exact_pattern_entry(w, entry);
         let holder = if has_coordinate {
             occurrence.enclosing.and_then(|d| binding_unit(w, d))
         } else {
@@ -1062,7 +1058,7 @@ fn encode_one_sel_row(
 /// A direct, authored namespace-scope unit. The fold has additional ownership
 /// rules for member, generated and keyless declarations. Leave those carriers
 /// unproposed here.
-fn binding_unit(w: &mut Walk<'_>, d: DeclId) -> Option<Digest> {
+pub(crate) fn binding_unit(w: &mut Walk<'_>, d: DeclId) -> Option<Digest> {
     let ast = w.ast;
     let d = w.entity(ast.strip_shadow(d));
     let ctx = ast.redecl_context(ast.decls.get(d).ctx()?);
@@ -1078,6 +1074,16 @@ fn binding_unit(w: &mut Walk<'_>, d: DeclId) -> Option<Digest> {
     }
     let KeyRes::Key { id, cause: None, .. } = w.key(d) else { return None };
     crate::query::unit_id_of(w, d, id).map(|(id, _)| id)
+}
+
+/// Whether Kiln gives one exact, directly written coordinate for this occurrence.
+pub(crate) fn exact_pattern_entry(w: &Walk<'_>, id: WrittenRefId) -> bool {
+    let occurrence = w.ast.written_refs.get(id);
+    let loc = occurrence.range.lo;
+    occurrence.flags & (REF_GROUP | REF_INEXACT) == 0
+        && loc.is_valid()
+        && !loc.is_macro()
+        && w.sm.offset_of(loc).is_some()
 }
 
 /// Indexes a using-directive or using-declaration `d` onto its enclosing

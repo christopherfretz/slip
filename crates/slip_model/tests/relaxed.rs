@@ -10,8 +10,9 @@ use slip_model::formats::{MESSAGE_MAX, dump, undump};
 use slip_model::json::Value;
 use slip_model::names::Names;
 use slip_model::relaxed::{
-    Accepted, BindingChange, CHANGED_EXPOSED, CHANGED_MAIN_FILE, ChangedSite, SelectionOutcome,
-    SelectionTarget, frame_digest, pattern_digest, payload_digest, relaxed_digest,
+    Accepted, BindingChange, BindingEvidence, CHANGED_EXPOSED, CHANGED_MAIN_FILE,
+    CandidateDirection, ChangedSite, SelectionOutcome, SelectionTarget, frame_digest,
+    pattern_digest, payload_digest, relaxed_digest,
 };
 use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
 use slip_model::wire::{Encoder, ErrorKind};
@@ -233,33 +234,54 @@ fn binding_changes_round_trip_and_old_reader() {
     let witness = BindingChange {
         key: d(0x99),
         site: u64::MAX,
-        slot: 1,
-        specialization: d(0x77),
-        before: SelectionOutcome {
-            target: SelectionTarget::Entity(d(0x42)),
-            rewritten: false,
-            reversed: false,
-        },
-        after: SelectionOutcome {
-            target: SelectionTarget::Builtin,
-            rewritten: true,
-            reversed: true,
+        evidence: BindingEvidence::Selection {
+            slot: 1,
+            specialization: d(0x77),
+            before: SelectionOutcome {
+                target: SelectionTarget::Entity(d(0x42)),
+                rewritten: false,
+                reversed: false,
+            },
+            after: SelectionOutcome {
+                target: SelectionTarget::Builtin,
+                rewritten: true,
+                reversed: true,
+            },
         },
         before_unit: Some(d(0x43)),
         after_unit: None,
         holder: Some(d(0x44)),
     };
-    shard.binding_changes = Some(vec![witness]);
+    let candidate = BindingChange {
+        key: witness.key,
+        site: witness.site,
+        evidence: BindingEvidence::Candidate {
+            direction: CandidateDirection::Gained,
+            key: d(0x45),
+        },
+        before_unit: None,
+        after_unit: Some(d(0x46)),
+        holder: None,
+    };
+    shard.binding_changes = Some(vec![witness, candidate]);
     round_trip(&shard);
     let report = witness.report_json(&shard.observer);
     assert_eq!(report.get("observer"), Some(&Value::Str(shard.observer.to_string())));
     assert_eq!(report.get("finding"), Some(&Value::Str(witness.key.to_string())));
     assert_eq!(report.get("site"), Some(&Value::Int(i128::from(u64::MAX))));
     assert_eq!(report.get("after_unit"), Some(&Value::Null));
+    assert_eq!(report.get("kind").unwrap().as_str(), Some("selection"));
     assert_eq!(
         report.get("after").unwrap().get("target").unwrap().get("kind"),
         Some(&Value::Str("builtin".to_owned()))
     );
+    let report = candidate.report_json(&shard.observer);
+    assert_eq!(report.get("kind").unwrap().as_str(), Some("candidate"));
+    assert_eq!(report.get("direction").unwrap().as_str(), Some("gained"));
+    assert_eq!(report.get("candidate"), Some(&Value::Str(d(0x45).to_string())));
+    assert_eq!(report.get("after_unit"), Some(&Value::Str(d(0x46).to_string())));
+    assert!(!BindingChange { after_unit: None, ..candidate }.valid());
+    assert!(!BindingChange { before_unit: candidate.after_unit, ..candidate }.valid());
 
     let bytes = shard.to_bytes();
     let reader = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();

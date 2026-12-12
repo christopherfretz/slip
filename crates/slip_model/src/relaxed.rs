@@ -111,22 +111,62 @@ pub struct SelectionRow {
     pub holder: Option<Digest>,
 }
 
-/// A changed selection at one aligned site of a changed declared unit.
+/// The image in which a rejected definition-time candidate was present.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CandidateDirection {
+    Lost,
+    Gained,
+}
+
+/// What changed at a site of a declared unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BindingEvidence {
+    Selection {
+        slot: u8,
+        specialization: Digest,
+        before: SelectionOutcome,
+        after: SelectionOutcome,
+    },
+    Candidate {
+        direction: CandidateDirection,
+        /// The candidate's mapped key, which can differ from its fold unit ID.
+        key: Digest,
+    },
+}
+
+/// A changed selection or rejected definition-time candidate at one aligned site.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BindingChange {
     /// The changed finding's key.
     pub key: Digest,
     /// The index of the aligned site in the two relaxed frames.
     pub site: u64,
-    pub slot: u8,
-    pub specialization: Digest,
-    pub before: SelectionOutcome,
-    pub after: SelectionOutcome,
+    pub evidence: BindingEvidence,
     /// Proposed source IDs. The fold confirms which are current movers.
     pub before_unit: Option<Digest>,
     pub after_unit: Option<Digest>,
     /// The fold unit ID agreed by both lexical holders, when known.
     pub holder: Option<Digest>,
+}
+
+impl BindingChange {
+    /// Whether the evidence identifies a change and has the appropriate source IDs.
+    pub fn valid(&self) -> bool {
+        match self.evidence {
+            BindingEvidence::Selection { before, after, .. } => before != after,
+            BindingEvidence::Candidate { direction, .. } => {
+                self.holder.is_none()
+                    && match direction {
+                        CandidateDirection::Lost => {
+                            self.before_unit.is_some() && self.after_unit.is_none()
+                        }
+                        CandidateDirection::Gained => {
+                            self.after_unit.is_some() && self.before_unit.is_none()
+                        }
+                    }
+            }
+        }
+    }
 }
 
 /// One site of a [`RelaxedUnit`] (`spec/digest.md` §8, `m4-trusted-base-gaps.md` §1.1).
@@ -180,6 +220,9 @@ pub struct RelaxedSite {
     /// with the same coordinate are retained so an ambiguous join is visible.
     /// Empty for sites without typed G-pat evidence.
     pub selections: Vec<SelectionRow>,
+    /// Fold unit IDs parallel to `elems`, present only for a G-pat site with
+    /// exact written coordinates. An element may lack an unambiguous unit ID.
+    pub candidate_units: Option<Vec<Option<Digest>>>,
 }
 
 /// One unwitnessed changed set site folded over a verify run

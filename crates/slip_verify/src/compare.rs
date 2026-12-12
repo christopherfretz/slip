@@ -17,9 +17,10 @@ use slip_model::digests::{
 use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
-    Accepted, AttemptFeed, BindingChange, CHANGED_EXPOSED, CHANGED_MAIN_FILE, ChangedSite,
-    RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE,
-    SelectionRow, SetElem, SiteKind, pattern_digest, set_payload_digest_checked,
+    Accepted, AttemptFeed, BindingChange, BindingEvidence, CHANGED_EXPOSED, CHANGED_MAIN_FILE,
+    CandidateDirection, ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING,
+    SCOPED_NON_MOVING, SCOPED_RULE, SCOPED_STAYER, SelectionRow, SetElem, SiteKind, pattern_digest,
+    set_payload_digest_checked,
 };
 use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
 
@@ -349,8 +350,8 @@ impl fmt::Debug for RelaxedContext<'_> {
 pub struct Comparison {
     /// Every finding, ordered by `(rank, file, key)` (§6, `FindingKind::rank`).
     pub findings: Vec<Finding>,
-    /// Instantiated selection changes in matched declared findings, ordered by
-    /// `(key, site, slot, specialization)`. Evidence for a subsequent plan only.
+    /// Instantiated selection changes and rejected definition-time set
+    /// candidates in matched declared findings. Evidence for a subsequent plan.
     pub binding_changes: Vec<BindingChange>,
     /// Derived keys only the pre-image has (§4 step 3).
     pub only_pre: u64,
@@ -936,38 +937,40 @@ fn differing_elems_pass(
     main: bool,
     created: &[Digest],
 ) -> Option<bool> {
-    let mut by_main = false;
+    differing_elems(has, lacks, lacks_hider, has_clear, lost, main, created)
+        .try_fold(false, |by_main, (_, elem_by_main)| Some(elem_by_main? || by_main))
+}
+
+/// The index and pass result of each differing element.
+#[allow(clippy::fn_params_excessive_bools, reason = "the same site facts used by step 2r")]
+fn differing_elems<'a>(
+    has: &'a [SetElem],
+    lacks: &'a [SetElem],
+    lacks_hider: &[Vec<u8>],
+    has_clear: bool,
+    lost: bool,
+    main: bool,
+    created: &'a [Digest],
+) -> impl Iterator<Item = (usize, Option<bool>)> + 'a {
     // FR6 (WE1): the hider made the difference alone only when the image that
     // has the element does not reach the hider's declarations itself.
     let hider_alone = !lacks_hider.is_empty()
         && has_clear
         && !lacks_hider.iter().any(|h| has.iter().any(|o| &o.ref_bytes == h));
-    for e in has {
+    has.iter().enumerate().filter_map(move |(i, e)| {
         if lacks.iter().any(|o| o.ref_bytes == e.ref_bytes) {
-            continue;
-        }
-        let k = e.key?;
-        if created.binary_search(&k).is_ok() {
             return None;
         }
-        let ok = match e.scoped {
-            SCOPED_EXISTING if !lost => true,
-            SCOPED_RULE if main => {
-                by_main = true;
-                true
-            }
-            SCOPED_NON_MOVING if lost && main => {
-                by_main = true;
-                true
-            }
-            SCOPED_ENCLOSING => hider_alone,
-            _ => false,
-        };
-        if !ok {
-            return None;
-        }
-    }
-    Some(by_main)
+        let pass =
+            e.key.filter(|k| created.binary_search(k).is_err()).and_then(|_| match e.scoped {
+                SCOPED_EXISTING if !lost => Some(false),
+                SCOPED_RULE if main => Some(true),
+                SCOPED_NON_MOVING if lost && main => Some(true),
+                SCOPED_ENCLOSING if hider_alone => Some(false),
+                _ => None,
+            });
+        Some((i, pass))
+    })
 }
 
 /// The hider's declarations of a set site (WP-189 FR6): its `hider_refs`
@@ -1100,16 +1103,68 @@ fn binding_changes(pre: &RelaxedUnit, post: &RelaxedUnit, out: &mut Vec<BindingC
             out.push(BindingChange {
                 key: pre.key,
                 site: site as u64,
-                slot,
-                specialization,
-                before,
-                after,
+                evidence: BindingEvidence::Selection { slot, specialization, before, after },
                 before_unit: p.unit,
                 after_unit: q.unit,
                 holder,
             });
         });
     }
+}
+
+/// A set refusal can name its mover when exactly one element fails the
+/// ordinary pass rules and that element has an exact fold unit ID.
+fn candidate_change(
+    key: Digest,
+    site: u64,
+    pre: &RelaxedSite,
+    post: &RelaxedSite,
+    exemptions: &Exemptions,
+) -> Option<BindingChange> {
+    if [pre, post].into_iter().any(|s| {
+        s.kind != SiteKind::Set
+            || s.keep
+            || s.candidate_units.as_ref().is_none_or(|ids| ids.len() != s.elems.len())
+            || set_payload_digest_checked(&s.elems) != Some(s.payload)
+    }) {
+        return None;
+    }
+    let main = pre.main && post.main;
+    let mut rejects =
+        [(pre, post, CandidateDirection::Lost), (post, pre, CandidateDirection::Gained)]
+            .into_iter()
+            .flat_map(|(has, lacks, direction)| {
+                differing_elems(
+                    &has.elems,
+                    &lacks.elems,
+                    hider_of(lacks),
+                    has.clear,
+                    direction == CandidateDirection::Lost,
+                    main,
+                    exemptions.created(),
+                )
+                .filter_map(move |(i, pass)| pass.is_none().then_some((has, direction, i)))
+            });
+    let (has, direction, i) = rejects.next()?;
+    if rejects.next().is_some() {
+        return None;
+    }
+    let elem = &has.elems[i];
+    let candidate = elem.key?;
+    let unit = has.candidate_units.as_ref()?[i]?;
+    if !matches!(elem.scoped, SCOPED_RULE | SCOPED_STAYER)
+        || exemptions.created().binary_search(&candidate).is_ok()
+    {
+        return None;
+    }
+    Some(BindingChange {
+        key,
+        site,
+        evidence: BindingEvidence::Candidate { direction, key: candidate },
+        before_unit: (direction == CandidateDirection::Lost).then_some(unit),
+        after_unit: (direction == CandidateDirection::Gained).then_some(unit),
+        holder: None,
+    })
 }
 
 /// Step 2r (`spec/verify.md` §4 step 2r) for one non-indeterminate key `key`
@@ -1163,6 +1218,14 @@ fn try_step_2r(
     for (idx, (pre_s, post_s)) in pre_u.sites.iter().zip(&post_u.sites).enumerate() {
         let Some(differs) = site_passes(pre_s, post_s, cx, exemptions) else {
             stats.refused += 1;
+            if class == GroupClass::Declared
+                && pre_u.frame == post_u.frame
+                && cx.has_namespace_rule
+                && cx.namespace_rule_used
+                && let Some(out) = binding_evidence
+            {
+                out.extend(candidate_change(key, idx as u64, pre_s, post_s, exemptions));
+            }
             return Ok(None);
         };
         if pre_s.kind == SiteKind::Set {

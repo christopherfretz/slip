@@ -101,6 +101,7 @@ fn wp421_binding_witness_stays_the_pattern_and_the_trial_verifies() {
     let changes = report.get("binding_changes").unwrap().as_array().unwrap();
     assert_eq!(changes.len(), 1, "{changes:?}");
     let change = &changes[0];
+    assert_eq!(get_str(change, "kind"), Some("selection"));
     assert_eq!(change.get("before_unit"), Some(&Value::Null));
     let digest = |key| Digest::from_hex(get_str(change, key).unwrap()).unwrap();
     let pin = VerifyFedPin {
@@ -133,4 +134,92 @@ fn wp421_binding_witness_stays_the_pattern_and_the_trial_verifies() {
     assert!(explain.lines().any(|line| line == format!("verify-fed\t{pin}")), "{explain}");
     assert_eq!(clang_runs_fixture(&main, &executable, Some(&trial.join("vfs.json"))), 0);
     assert_eq!(fs::read_to_string(main).unwrap(), original);
+}
+
+/// The dependent call still selects the ADL function after the fold, but its
+/// found set gains the moved overload. Staying that overload cures verify.
+#[test]
+fn wp421_candidate_witness_stays_the_gained_overload_and_the_trial_verifies() {
+    let root = test_root("wp421-candidate");
+    let src = root.join("src");
+    fs::create_dir_all(src.join("dep")).unwrap();
+    fs::write(
+        src.join("dep/overload.h"),
+        "namespace adl { struct S {}; inline int f(S) { return 3; } }\nnamespace acme { template<class T> int pat(T t) { return f(t); } }\n",
+    )
+    .unwrap();
+    let main = src.join("main.cpp");
+    fs::write(
+        &main,
+        "namespace legacy { int f(int x) { return x; } int spare() { return 0; } }\n#include \"dep/overload.h\"\nint main() { return acme::pat(adl::S{}) + legacy::spare() - 3; }\n",
+    )
+    .unwrap();
+    let db = write_cdb(&src, oracle::oracle().as_command_word(), &["main.cpp"]);
+    let (summary, report) = judged_attempt(&root.join("first"), &src, &db, None);
+    assert_eq!(get_str(&report, "verdict"), Some("not_verified"));
+    assert_eq!(report.get("run_wide_failure"), Some(&Value::Bool(false)));
+    let changes = report.get("binding_changes").unwrap().as_array().unwrap();
+    let [change] = changes else { panic!("expected one gained candidate, got {changes:?}") };
+    assert_eq!(get_str(change, "kind"), Some("candidate"));
+    assert_eq!(get_str(change, "direction"), Some("gained"));
+    assert_eq!(change.get("before_unit"), Some(&Value::Null));
+    assert_eq!(change.get("holder"), Some(&Value::Null));
+    let digest = |key| Digest::from_hex(get_str(change, key).unwrap()).unwrap();
+    let pin = VerifyFedPin {
+        unit: digest("after_unit"),
+        observer: digest("observer"),
+        finding: digest("finding"),
+        attempt: 0,
+    };
+    let sides = summary.get("sides").unwrap();
+    let movers = sides.get("movers").unwrap().as_array().unwrap();
+    assert_eq!(movers.len(), 2);
+    assert!(movers.contains(&Value::Str(pin.unit.to_string())));
+    assert!(!movers.contains(&Value::Str(pin.finding.to_string())));
+    let executable = root.join("image");
+    assert_eq!(clang_runs_fixture(&main, &executable, None), 0);
+    assert_eq!(clang_runs_fixture(&main, &executable, Some(&root.join("first/vfs.json"))), 0);
+
+    let pins = root.join("verify-fed-pins");
+    fs::write(&pins, format!("{pin}\n")).unwrap();
+    let (summary, report) = judged_attempt(&root.join("trial"), &src, &db, Some(&pins));
+    assert_eq!(get_str(&report, "verdict"), Some("verified"));
+    let sides = summary.get("sides").unwrap();
+    assert_eq!(
+        sides.get("stayers").unwrap().as_array().unwrap(),
+        [Value::Str(pin.unit.to_string())]
+    );
+    assert_eq!(sides.get("movers").unwrap().as_array().unwrap().len(), 1);
+    assert_eq!(clang_runs_fixture(&main, &executable, Some(&root.join("trial/vfs.json"))), 0);
+}
+
+#[test]
+fn wp421_an_unpaired_callee_change_keeps_its_verify_rejection() {
+    let root = test_root("wp421-ordinary");
+    let src = root.join("src");
+    fs::create_dir_all(src.join("dep")).unwrap();
+    fs::write(
+        src.join("dep/overload.h"),
+        "namespace other { struct Q {}; }\nnamespace acme { inline int f(other::Q, int) { return 9; } }\n",
+    )
+    .unwrap();
+    let main = src.join("main.cpp");
+    fs::write(
+        &main,
+        "#include \"dep/overload.h\"\nnamespace legacy {\nint f(other::Q, long) { return 2; }\nint spare() { return 0; }\n}\nint use() { return legacy::f(other::Q{}, 1); }\nint main() { return use() + legacy::spare() - 2; }\n",
+    )
+    .unwrap();
+    let db = write_cdb(&src, oracle::oracle().as_command_word(), &["main.cpp"]);
+    let first = root.join("first");
+    let (_, report) = judged_attempt(&first, &src, &db, None);
+    let executable = root.join("image");
+    assert_eq!(clang_runs_fixture(&main, &executable, None), 0);
+    assert_eq!(clang_runs_fixture(&main, &executable, Some(&first.join("vfs.json"))), 7);
+    assert_eq!(get_str(&report, "verdict"), Some("not_verified"));
+    assert_eq!(report.get("run_wide_failure"), Some(&Value::Bool(true)));
+    assert_eq!(report.get("binding_changes"), Some(&Value::Array(Vec::new())));
+    let findings = report.get("findings").unwrap().get("groups").unwrap().as_array().unwrap();
+    let [finding] = findings else { panic!("expected the changed callee, got {findings:?}") };
+    assert_eq!(get_str(finding, "kind"), Some("changed"));
+    assert_eq!(get_str(finding, "name"), Some("use()"));
 }

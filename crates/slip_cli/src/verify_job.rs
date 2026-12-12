@@ -370,7 +370,7 @@ fn stored_binding_changes(
     let changes: Vec<_> = changes
         .chunk_by(|a, b| a.coordinate() == b.coordinate())
         .filter_map(|same_coordinate| match same_coordinate {
-            [change] if change.before != change.after => Some(*change),
+            [change] if change.valid() => Some(*change),
             _ => None,
         })
         .collect();
@@ -2309,7 +2309,7 @@ mod tests {
     // spec/verify.md §6.2: a witness needs a stored Changed finding at an unambiguous coordinate.
     #[test]
     fn stored_binding_changes_follow_the_finding_cap() {
-        use slip_model::relaxed::{SelectionOutcome, SelectionTarget};
+        use slip_model::relaxed::{BindingEvidence, SelectionOutcome, SelectionTarget};
         use slip_model::verdict::Finding;
 
         let key = Digest([1; 32]);
@@ -2321,10 +2321,12 @@ mod tests {
         let change = BindingChange {
             key,
             site: 1,
-            slot: 0,
-            specialization: Digest([3; 32]),
-            before,
-            after: SelectionOutcome { target: SelectionTarget::Builtin, ..before },
+            evidence: BindingEvidence::Selection {
+                slot: 0,
+                specialization: Digest([3; 32]),
+                before,
+                after: SelectionOutcome { target: SelectionTarget::Builtin, ..before },
+            },
             before_unit: None,
             after_unit: None,
             holder: None,
@@ -2349,7 +2351,16 @@ mod tests {
             conflict,
             change,
             BindingChange { before_unit: Some(Digest([9; 32])), ..conflict },
-            BindingChange { site: 3, after: before, ..change },
+            BindingChange {
+                site: 3,
+                evidence: BindingEvidence::Selection {
+                    slot: 0,
+                    specialization: Digest([3; 32]),
+                    before,
+                    after: before,
+                },
+                ..change
+            },
         ];
         assert_eq!(stored_binding_changes(records.clone(), &verdict), Some(vec![change]));
         verdict.findings.clear();

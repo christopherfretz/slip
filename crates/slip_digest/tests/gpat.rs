@@ -30,8 +30,8 @@ use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::names::Names;
 use slip_model::overlay::{Content, Overlay, OverlayFile};
 use slip_model::relaxed::{
-    Accepted, CHANGED_MAIN_FILE, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE,
-    SCOPED_STAYER, SCOPED_UNRELATED, SelectionTarget,
+    Accepted, BindingEvidence, CHANGED_MAIN_FILE, SCOPED_ENCLOSING, SCOPED_EXISTING,
+    SCOPED_NON_MOVING, SCOPED_RULE, SCOPED_STAYER, SCOPED_UNRELATED, SelectionTarget,
 };
 use slip_model::result::State as ResultState;
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
@@ -1092,9 +1092,12 @@ fn s6_2_builtin_to_user_rejected() {
     assert!(
         res.findings().iter().any(|f| f.kind == FindingKind::Changed && f.key == Some(change.key))
     );
-    assert_eq!((change.site, change.slot), (0, 0));
-    assert_eq!(change.before.target, SelectionTarget::Builtin);
-    let SelectionTarget::Entity(target) = change.after.target else {
+    let BindingEvidence::Selection { slot, before, after, .. } = change.evidence else {
+        panic!("expected selection evidence, got {change:?}");
+    };
+    assert_eq!((change.site, slot), (0, 0));
+    assert_eq!(before.target, SelectionTarget::Builtin);
+    let SelectionTarget::Entity(target) = after.target else {
         panic!("expected the resident's key in the post-image selection");
     };
     assert_eq!(change.before_unit, None);

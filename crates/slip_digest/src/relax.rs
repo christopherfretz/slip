@@ -1072,6 +1072,7 @@ impl Walk<'_> {
                     main: false,
                     marks: Vec::new(),
                     selections: Vec::new(),
+                    candidate_units: None,
                 });
                 ur.set_sels.push(data.sel_rows);
             }
@@ -1133,6 +1134,7 @@ impl Walk<'_> {
                             main: false,
                             marks: data.marks,
                             selections: Vec::new(),
+                            candidate_units: None,
                         },
                     });
                 }
@@ -1168,6 +1170,7 @@ impl Walk<'_> {
                     main: false,
                     marks: data.marks,
                     selections: Vec::new(),
+                    candidate_units: None,
                 });
             }
             SiteDecision::NotSite | SiteDecision::NotAdmitted | SiteDecision::Set(_) => {
@@ -1210,6 +1213,7 @@ impl Walk<'_> {
                     main: false,
                     marks: Vec::new(),
                     selections: Vec::new(),
+                    candidate_units: None,
                 });
                 ur.set_sels.push(data.sel_rows);
                 true
@@ -1533,7 +1537,10 @@ fn finalize_set_site(
     };
     let main_file = w.relax.as_ref().and_then(|r| r.config.main_file);
     let main = site_loc.is_some_and(|l| written_in_main(w.sm, main_file, l));
+    let exact_site = matches!(join, SetJoin::Pattern { entries, .. }
+        if entries.iter().all(|&(_, id)| crate::gpat::exact_pattern_entry(w, id)));
     let mut elems: Vec<SetElem> = Vec::with_capacity(decls.len());
+    let mut units = HashMap::new();
     for &d in decls {
         let mut one = Stream::new();
         let before_locals = w.unit.local_uses;
@@ -1544,6 +1551,21 @@ fn finalize_set_site(
         let ref_bytes = one.as_bytes().to_vec();
         let key = extract_unit_key(&ref_bytes);
         let scoped = rule_scope.scoped_of_entity(w, d, key, ctx_moved);
+        if exact_site
+            && matches!(scoped, crate::gpat::SCOPED_RULE | crate::gpat::SCOPED_STAYER)
+            && let Some(key) = key
+        {
+            let entity = w.entity(w.ast.strip_shadow(d));
+            let origin = crate::gpat::binding_unit(w, entity).map(|unit| (entity, unit));
+            units
+                .entry(key)
+                .and_modify(|recorded| {
+                    if *recorded != origin {
+                        *recorded = None;
+                    }
+                })
+                .or_insert(origin);
+        }
         elems.push(SetElem { ref_bytes, key, scoped });
     }
     elems.sort_by(|a, b| a.ref_bytes.cmp(&b.ref_bytes));
@@ -1560,6 +1582,15 @@ fn finalize_set_site(
     if set_payload_digest_checked(&elems) != Some(payload) {
         return None;
     }
+    let candidate_units = exact_site.then(|| {
+        elems
+            .iter()
+            .map(|e| {
+                let (_, unit) = units.get(&e.key?)?.as_ref()?;
+                Some(*unit)
+            })
+            .collect()
+    });
 
     match join {
         SetJoin::Pattern { entries, site_name } => {
@@ -1581,6 +1612,7 @@ fn finalize_set_site(
                     main,
                     marks: Vec::new(),
                     selections: selections.rows,
+                    candidate_units,
                 },
                 selections.bytes,
             ))
@@ -1635,6 +1667,7 @@ mod tests {
             main: false,
             marks: Vec::new(),
             selections: Vec::new(),
+            candidate_units: None,
         }
     }
 
