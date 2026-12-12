@@ -491,3 +491,4 @@ wp232r_tu_sa_two_files tu_local_one_key | observers verified=1 | stale 0 m.cpp m
 wp232r_tu_udir_two_files tu_local_one_key | observers verified=1 | stale 0 m.cpp moved dd62020b8b25a0e7 acme::(anonymous namespace)::(unnamed) | verdict not_verified
 wp232r_tu_udir_two_tus tu_local_one_key | observers verified=3 | stale 0 b.cpp moved dd62020b8b25a0e7 acme::(anonymous namespace)::(unnamed) | verdict not_verified
 wp245_friend namespace_reference_under_rule | finding added 1 acme::in::<using_directive acme::in::ea (the part the rule moves)> | finding removed 1 legacy::in::<using_directive legacy::in::ea> | observers mismatch=1 | verdict not_verified
+wp346_range_for_file_directive namespace_reference_under_rule | finding added 1 <using_directive legacy::impl (the part the rule moves)> | finding removed 1 <using_directive legacy::impl> | observers mismatch=1 | verdict not_verified

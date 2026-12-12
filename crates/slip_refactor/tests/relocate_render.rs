@@ -15745,6 +15745,11 @@ int unrelated() { return 42; }
 /// file-scope `using namespace` before a template outside `--from` (as `<mutex>`
 /// included after `using namespace llvm;`), and a namespace-scope one before a
 /// template under `--from`, which stays with its candidate.
+///
+/// WP-407: `It` follows no staying operator now, so it moves and splits
+/// `legacy::impl`. The file-scope directive reaches only the staying operator and is
+/// kept unpaired; verify judges the nomination itself and rejects the image
+/// (`relocate_render.p1`, `namespace_reference_under_rule`, as `adl_hold_v10`).
 #[test]
 fn wp346_range_for_candidate_through_a_directive_stays() {
     let lib = "namespace legacy { namespace impl {
