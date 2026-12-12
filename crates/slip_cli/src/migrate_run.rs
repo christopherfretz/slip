@@ -131,6 +131,7 @@ struct RoundSummary {
     /// macro sites with `pin none`, by class (as `pin_none_by_reason`); and its
     /// accepted edits at a macro site by tier (1 = argument, 2 = replacement list).
     macro_held: u64,
+    macro_block_new_pins: BTreeMap<String, u64>,
     macro_pin_none: BTreeMap<String, u64>,
     macro_edited_t1: u64,
     macro_edited_t2: u64,
@@ -428,6 +429,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     pins_hf_only: 0,
                     hf_roots: 0,
                     macro_held: 0,
+                    macro_block_new_pins: BTreeMap::new(),
                     macro_pin_none: BTreeMap::new(),
                     macro_edited_t1: 0,
                     macro_edited_t2: 0,
@@ -689,6 +691,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         )?;
         let mut pins_added = 0u64;
         let mut macro_held = 0u64;
+        let mut macro_block_new_pins = BTreeMap::new();
         let mut frozen_added = 0u64;
         let mut fallback_added = 0u64;
         let step = next_step(
@@ -704,6 +707,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             Step::Continue(new_pins) => {
                 pins_added = new_pins.len() as u64;
                 macro_held = new_pins.iter().filter(|k| by_class.macro_only(k)).count() as u64;
+                for (&cause, keys) in &fold_out.macro_block_pins {
+                    let held = new_pins.iter().filter(|key| keys.contains(key)).count() as u64;
+                    if held > 0 {
+                        macro_block_new_pins.insert(cause.to_owned(), held);
+                    }
+                }
                 pins.extend(new_pins);
                 let before = fallback.len();
                 fallback.extend(contests.sites);
@@ -753,6 +762,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             pins_hf_only: split.hf_only,
             hf_roots: split.hf_roots,
             macro_held,
+            macro_block_new_pins,
             macro_pin_none: by_class.macro_pin_none.clone(),
             macro_edited_t1: macro_edits.tier1,
             macro_edited_t2: macro_edits.tier2,
@@ -1690,6 +1700,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("pins_hf_only", json_u64(rs.pins_hf_only)),
         ("hf_roots", json_u64(rs.hf_roots)),
         ("macro_held", json_u64(rs.macro_held)),
+        ("macro_block_new_pins_by_cause", map_to_json(&rs.macro_block_new_pins)),
         ("macro_pin_none", json_u64(rs.macro_pin_none.values().sum())),
         ("macro_pin_none_by_reason", map_to_json(&rs.macro_pin_none)),
         ("macro_edited_t1", json_u64(rs.macro_edited_t1)),

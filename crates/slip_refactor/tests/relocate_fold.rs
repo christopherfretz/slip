@@ -8259,3 +8259,122 @@ fn w1_refusal_pins_from_basis_and_withholds_rename() {
 }
 
 use common::case_scratch;
+
+#[test]
+fn wp426_macro_opening_fates_follow_the_delivered_token_in_each_observer() {
+    use slip_model::migrate::{FACT_KIND_MACRO_OPENINGS, MacroOpeningFate, MacroOpeningUse};
+
+    let header = "#define ROOT legacy\n#define BEGIN namespace ROOT { namespace d {\n";
+    let a = "#include \"m.h\"\nBEGIN int one; } }\nBEGIN int two; } }\n";
+    let b = "#include \"m.h\"\nstruct S { int ROOT; };\n";
+    let c = "#include \"m.h\"\n#define STR_RAW(x) #x\n#define STR(x) STR_RAW(x)\nconst char *s = STR(ROOT);\n";
+    let d = "#include \"m.h\"\n";
+    let fixture = Fixture::build(
+        "wp426-opening-fates",
+        &[("m.h", header), ("a.cpp", a), ("b.cpp", b), ("c.cpp", c), ("d.cpp", d)],
+        &[("a.cpp", &[]), ("b.cpp", &[]), ("c.cpp", &[]), ("d.cpp", &[])],
+    );
+    let definition = fixture.path("m.h");
+    let a_path = fixture.path("a.cpp");
+    let lo = header.find("legacy").unwrap() as u64;
+    let hi = lo + b"legacy".len() as u64;
+    let uses = |observer: usize| {
+        fixture.extracted[observer]
+            .blobs
+            .values()
+            .find(|(blob, _)| blob.file == definition)
+            .and_then(|(blob, _)| blob.row(FACT_KIND_MACRO_OPENINGS))
+            .map(|bytes| MacroOpeningUse::read_row(bytes).unwrap())
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        uses(0),
+        a.match_indices("BEGIN")
+            .map(|(offset, _)| MacroOpeningUse {
+                lo,
+                hi,
+                fate: MacroOpeningFate::Root { file: a_path.clone(), offset: offset as u64 },
+            })
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(uses(1), [MacroOpeningUse { lo, hi, fate: MacroOpeningFate::OtherRole }]);
+    assert_eq!(uses(2), [MacroOpeningUse { lo, hi, fate: MacroOpeningFate::Stringized }]);
+    assert_eq!(uses(3), [MacroOpeningUse { lo, hi, fate: MacroOpeningFate::Unused }]);
+}
+
+#[test]
+fn wp426_macro_body_refusals_report_pin_causes() {
+    let header = "#define ROOT legacy\n#define OPEN namespace ROOT {\n";
+    let a = "#include \"m.h\"\nOPEN\nint mover = 1;\n}\n";
+    let plain = "#include \"m.h\"\n";
+    let strings =
+        "#include \"m.h\"\n#define S1(x) #x\n#define S(x) S1(x)\nconst char* s = S(ROOT);\n";
+    let paste = "#include \"m.h\"\n#define P1(x) x ## Suffix\n#define P(x) P1(x)\nint P(ROOT);\n";
+    for (subreason, other) in
+        [("rename_projection", plain), ("stringized", strings), ("pasted", paste)]
+    {
+        let fixture = Fixture::build(
+            subreason,
+            &[("m.h", header), ("a.cpp", a), ("b.cpp", other)],
+            &[("a.cpp", &[]), ("b.cpp", &[])],
+        );
+        let folded = fixture.fold_default();
+        assert_eq!(
+            folded.macro_block_pins,
+            BTreeMap::from([(
+                subreason,
+                [fixture.key_named("legacy::mover")].into_iter().collect()
+            )]),
+            "{:?}",
+            folded.notes,
+        );
+    }
+}
+
+#[test]
+fn wp426_read_only_macro_definition_pins_the_opening() {
+    let fixture = Fixture::build(
+        "wp426-read-only",
+        &[
+            ("dep/m.h", "#define OPEN namespace legacy {\n"),
+            ("a.cpp", "#include \"dep/m.h\"\nOPEN\nint mover = 1;\n}\n"),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let folded = fixture.fold_default();
+    assert_eq!(
+        folded.macro_block_pins,
+        BTreeMap::from([(
+            "read_only_definition",
+            [fixture.key_named("legacy::mover")].into_iter().collect(),
+        )]),
+        "{:?}",
+        folded.notes,
+    );
+}
+
+#[test]
+fn wp426_a_stayer_in_one_expansion_rules_out_a_shared_definition_edit() {
+    let header = "#define OPEN namespace legacy {\n";
+    let a = "#include \"m.h\"\nOPEN\nint first;\n}\n";
+    let b = "#include \"m.h\"\nOPEN\nint retain;\nint second;\n}\n";
+    let fixture = Fixture::build(
+        "wp426-shared-mixed-opening",
+        &[("m.h", header), ("a.cpp", a), ("b.cpp", b)],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+    );
+    let mut opts = fixture.opts();
+    opts.policy = Policy::parse("stay legacy::retain\n").unwrap();
+    let folded = fixture.fold_with(&mut opts).unwrap();
+    assert_eq!(
+        folded.macro_block_pins,
+        BTreeMap::from([(
+            "wrap_projection",
+            [fixture.key_named("legacy::first"), fixture.key_named("legacy::second")]
+                .into_iter()
+                .collect(),
+        )]),
+        "{:?}",
+        folded.notes
+    );
+}

@@ -75,6 +75,8 @@ pub const FACT_KIND_READING: u64 = 33;
 pub const FACT_KIND_PHYSICAL_FRIENDS: u64 = 34;
 /// Fact kind 35 (WP-316): definition-time ordinary lookup edges for S6.
 pub const FACT_KIND_ORDINARY_LOOKUP: u64 = 35;
+/// Fact kind 36: every observed fate of a root-name token in an owned macro body.
+pub const FACT_KIND_MACRO_OPENINGS: u64 = 36;
 /// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
 /// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
 pub const BASIS_EXT_DESTINATION: u64 = 32;
@@ -102,6 +104,139 @@ pub use crate::migrate_survey::{
     SignaturesFact, StringsRttiEntry, StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause,
     UncoveredFact, UncoveredRange, WrittenIdent,
 };
+
+/// A fate of the definition's name token in one observer.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MacroOpeningFate {
+    /// Kiln delivered the token as a written opening of the migration root.
+    Root {
+        /// Canonical file path of the expansion, which can differ from the definition's.
+        file: Vec<u8>,
+        /// Offset of the opening in that file.
+        offset: u64,
+    },
+    /// Delivered in another role, including an opening of a different namespace.
+    OtherRole,
+    /// Read by a paste.
+    Pasted,
+    /// Read by stringizing.
+    Stringized,
+    /// Dropped during substitution.
+    Dropped,
+    /// Used during preprocessing to invoke a macro.
+    Invoked,
+    /// Consumed by a directive.
+    Directive,
+    /// Kiln did not give a closed account.
+    Unrecorded,
+    /// The definition was read and its token has no expansion in this observer.
+    Unused,
+    /// The written root name is in a read-only macro definition. The row's range
+    /// belongs to the opening's invocation file.
+    ReadOnlyDefinition,
+    /// The namespace header or its braces involve a macro, with no body-name edit.
+    MacroBraces,
+}
+
+/// One distinct fate at a replacement-list token's name range in the fact blob's file.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MacroOpeningUse {
+    /// Start of the token in the owning definition file.
+    pub lo: u64,
+    /// End of the token in the owning definition file.
+    pub hi: u64,
+    /// Kiln's fate, joined with its opening role for a delivered token.
+    pub fate: MacroOpeningFate,
+}
+
+impl MacroOpeningUse {
+    /// Encodes an observer's evidence for one definition file.
+    pub fn fact_row(uses: &BTreeSet<Self>) -> FactRow {
+        let mut e = Encoder::new();
+        e.count(uses.len());
+        for row in uses {
+            e.uv(row.lo).uv(row.hi);
+            match &row.fate {
+                MacroOpeningFate::Root { file, offset } => {
+                    e.u8(0).bytes(file).uv(*offset);
+                }
+                MacroOpeningFate::OtherRole => {
+                    e.u8(1);
+                }
+                MacroOpeningFate::Pasted => {
+                    e.u8(2);
+                }
+                MacroOpeningFate::Stringized => {
+                    e.u8(3);
+                }
+                MacroOpeningFate::Dropped => {
+                    e.u8(4);
+                }
+                MacroOpeningFate::Invoked => {
+                    e.u8(5);
+                }
+                MacroOpeningFate::Directive => {
+                    e.u8(6);
+                }
+                MacroOpeningFate::Unrecorded => {
+                    e.u8(7);
+                }
+                MacroOpeningFate::Unused => {
+                    e.u8(8);
+                }
+                MacroOpeningFate::ReadOnlyDefinition => {
+                    e.u8(9);
+                }
+                MacroOpeningFate::MacroBraces => {
+                    e.u8(10);
+                }
+            }
+        }
+        FactRow { kind: FACT_KIND_MACRO_OPENINGS, payload: e.into_bytes() }
+    }
+
+    /// Decodes and validates the evidence from one definition file.
+    pub fn read_row(bytes: &[u8]) -> Result<Vec<Self>, Error> {
+        let mut d = Decoder::new(bytes);
+        let len = d.count()?;
+        let mut rows = Vec::with_capacity(len.min(64));
+        for _ in 0..len {
+            let at = d.offset();
+            let lo = d.uv()?;
+            let hi = d.uv()?;
+            if lo >= hi {
+                return Err(malformed(at, "macro opening token has an empty range"));
+            }
+            let fate = match d.u8()? {
+                0 => {
+                    let file = d.bytes()?.to_vec();
+                    if !is_file_path(&file) {
+                        return Err(malformed(at, "macro opening expansion needs a file path"));
+                    }
+                    MacroOpeningFate::Root { file, offset: d.uv()? }
+                }
+                1 => MacroOpeningFate::OtherRole,
+                2 => MacroOpeningFate::Pasted,
+                3 => MacroOpeningFate::Stringized,
+                4 => MacroOpeningFate::Dropped,
+                5 => MacroOpeningFate::Invoked,
+                6 => MacroOpeningFate::Directive,
+                7 => MacroOpeningFate::Unrecorded,
+                8 => MacroOpeningFate::Unused,
+                9 => MacroOpeningFate::ReadOnlyDefinition,
+                10 => MacroOpeningFate::MacroBraces,
+                _ => return Err(malformed(at, "unknown macro opening fate")),
+            };
+            let row = MacroOpeningUse { lo, hi, fate };
+            if rows.last().is_some_and(|prev| prev >= &row) {
+                return Err(malformed(at, "macro opening rows are not strictly ascending"));
+            }
+            rows.push(row);
+        }
+        d.finish()?;
+        Ok(rows)
+    }
+}
 
 fn malformed(offset: usize, what: &'static str) -> Error {
     Error::new(ErrorKind::Malformed, offset, what)
@@ -882,7 +1017,10 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_READING => {
             ReadingFact::from_bytes(payload)?;
         }
-        // Unknown future fact kinds (`8..=15`, `30..=31`, `36..`) are admitted without error
+        FACT_KIND_MACRO_OPENINGS => {
+            MacroOpeningUse::read_row(payload)?;
+        }
+        // Unknown future fact kinds (`8..=15`, `30..=31`, `37..`) are admitted without error
         // so later packages never require a FactBlob version change.
         _ => {}
     }

@@ -1074,6 +1074,14 @@ pub fn plan_blocks<L: BasisPartLoader>(
                             ref_macro,
                             files,
                         )?;
+                        let cause = match ranges::body_range(unit, ext.name) {
+                            Some(body) if !file_cache.is_owned(body.range.file) => {
+                                "read_only_definition"
+                            }
+                            Some(_) => "opening_projection",
+                            None => "no_owned_body_token",
+                        };
+                        builder.note_last_claim(cause.as_bytes().to_vec());
                         refused += 1;
                     }
                 }

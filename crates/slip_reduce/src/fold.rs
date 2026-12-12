@@ -31,6 +31,7 @@ use slip_model::migrate::{
     consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
     is_wildcard_target, local_unit_key, normalise_signature, parse_namespace_path,
 };
+use slip_model::migrate::{FACT_KIND_MACRO_OPENINGS, MacroOpeningUse};
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::unit_ref::{self, Resolution};
 use slip_model::{Counter, Phase, Shard, Status};
@@ -39,6 +40,7 @@ use crate::Shards;
 use crate::directives::U1Directives;
 
 mod frozen;
+mod macro_openings;
 
 use frozen::{BlobSeeds, explain_observer, unvouched_files};
 pub use frozen::{FrozenExplain, FrozenFile, FrozenMapFailure, FrozenObserver};
@@ -725,6 +727,8 @@ pub struct FoldOutput {
     /// (including each `S4Adl` stayer with one witnessing site, WP-226); and each unit an
     /// `only` entry binds that stays, with its rule and arm (`spec/migrate.md` §4.3).
     pub notes: Vec<String>,
+    /// Distinct pin keys by the cause of a macro-body block refusal this round.
+    pub macro_block_pins: BTreeMap<&'static str, BTreeSet<Digest>>,
     /// Root blocks that hold a unit with no unit key (`NamespaceOpening::unkeyed`) and so
     /// keep their name (WP-175 FR10): the plan's count of `unkeyed_unit` pins.
     pub unkeyed_blocks: u64,
@@ -1221,6 +1225,7 @@ fn fold_from_summary(
     // WP-193 K2: each file's distinct readings (`ReadingFact`s), each with the first
     // blob that carries it, and the file of every blob that carries one.
     let mut file_readings: BTreeMap<Vec<u8>, Vec<(ReadingFact, u32)>> = BTreeMap::new();
+    let mut macro_opening_facts = macro_openings::Facts::default();
     let mut reading_blob_file: HashMap<u32, Vec<u8>> = HashMap::new();
     // WP-254 (OWN-G2): canonical paths of files in none of `--owned`, `--readonly` or
     // `--rebuilt` that carry an ownership row declaring an entity under `--from`.
@@ -1557,9 +1562,21 @@ fn fold_from_summary(
                 FACT_KIND_READING => {
                     let Some(fact) = blob_reading.take() else { continue };
                     let seen = file_readings.entry(blob.file.clone()).or_default();
-                    if !seen.iter().any(|(f, _)| *f == fact) {
+                    let group = seen.iter().position(|(f, _)| *f == fact).unwrap_or_else(|| {
+                        let group = seen.len();
                         seen.push((fact, blob_idx));
-                    }
+                        group
+                    });
+                    macro_opening_facts.reading(&blob.file, blob_idx, group);
+                }
+                FACT_KIND_MACRO_OPENINGS => {
+                    let uses = MacroOpeningUse::read_row(&row.payload).map_err(|e| {
+                        FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: format!("macro openings row: {e}"),
+                        }
+                    })?;
+                    macro_opening_facts.read(&blob.file, blob_idx, uses);
                 }
                 FACT_KIND_PRIMARIES => {
                     let fact = PrimariesFact::from_bytes(&row.payload).map_err(|e| {
@@ -2330,6 +2347,36 @@ fn fold_from_summary(
     let mut macro_name_blocks: u64 = 0;
     let mut stay_not_honoured_roots: u64 = 0;
     let mut mixed_roots: u64 = 0;
+    let macro_openings = macro_opening_facts.decide(
+        &file_readings,
+        |file, offset| {
+            let blocks = blocks_by_file.get(file)?;
+            let root = blocks.get(&offset)?;
+            if !root
+                .views
+                .iter()
+                .any(|(path, included)| path.starts_with(&options.rule.from) && !included)
+            {
+                return None;
+            }
+            Some(
+                blocks
+                    .range(offset..root.close_offset)
+                    .filter(|&(&open, block)| {
+                        open == offset
+                            || (root.body_lo <= open && block.close_offset <= root.body_hi)
+                    })
+                    .all(|(_, block)| {
+                        block.unkeyed.is_empty()
+                            && block
+                                .members
+                                .iter()
+                                .all(|member| !stay_set.contains_key(&member.key))
+                    }),
+            )
+        },
+        |file| incomplete_observers.is_empty() && !unvouched.contains(file),
+    );
     for file in &touched_files {
         let mut pending_openings: Vec<PendingOpening<'_>> = Vec::new();
         let mut root_movers: Vec<RootMoverSet> = Vec::new();
@@ -2507,6 +2554,10 @@ fn fold_from_summary(
                         if stayer_spans.contains(&(lo, hi))
                             && let Some(mvs) = movers_by_span.get(&(lo, hi))
                         {
+                            notes.push(format!(
+                                "member {}@{lo}..{hi}: refuse(macro_body): one invocation contains a mover and a stayer (cause mixed_member_invocation)",
+                                String::from_utf8_lossy(file)
+                            ));
                             refusal_maps[i]
                                 .entry((lo, hi, BlockRefusalKind::MacroBody))
                                 .or_default()
@@ -2564,6 +2615,11 @@ fn fold_from_summary(
                 {
                     let root = root_of[i];
                     let (root_open, root_acc) = ordered[root];
+                    let cause = macro_openings.cause(file, root_open);
+                    notes.push(format!(
+                        "block {}@{root_open}..{}: refuse(macro_body): macro-written braces (cause kiln/token-uses:{cause})",
+                        String::from_utf8_lossy(file), root_acc.close_offset
+                    ));
                     refusal_maps[root]
                         .entry((root_open, root_acc.close_offset, BlockRefusalKind::MacroBody))
                         .or_default()
@@ -2694,8 +2750,9 @@ fn fold_from_summary(
                     macro_name_blocks += 1;
                     notes.push(format!(
                         "{at}: refuse(macro_body): the name of `{}` is not spelled in the file \
-                         in any reading (cause kiln/token-uses)",
-                        MigrateRule::format_path(&options.rule.from)
+                         in any reading (cause kiln/token-uses:{})",
+                        MigrateRule::format_path(&options.rule.from),
+                        macro_openings.cause(file, open_offset)
                     ));
                 }
             }
@@ -3028,6 +3085,7 @@ fn fold_from_summary(
 
     // Pass 5c: export the staying unnamed units (to `kept` by key, or to `local_kept` by
     // `(key, file)` when TU-local; design 232r §3.1), and build the `FileBasisPart`s.
+    let mut macro_block_pins = BTreeMap::<_, BTreeSet<_>>::new();
     for pf in pending_files {
         let stays: Vec<Vec<bool>> = pf
             .openings
@@ -3050,6 +3108,16 @@ fn fold_from_summary(
                     local_kept_set.insert(LocalResident { key: u.key, file: pf.file.clone() });
                 } else {
                     kept_set.insert(u.key);
+                }
+            }
+            for (&(lo, _, kind), pins) in &op.refusal_map {
+                if kind == BlockRefusalKind::MacroBody {
+                    let cause = if lo == op.open_offset {
+                        macro_openings.cause(pf.file, lo)
+                    } else {
+                        "mixed_member_invocation"
+                    };
+                    macro_block_pins.entry(cause).or_default().extend(pins.iter().copied());
                 }
             }
             let refusals: Vec<BlockRefusal> = op
@@ -3216,6 +3284,7 @@ fn fold_from_summary(
         work: FoldWork { shard_opens, blob_decodes, row_visits },
         bindings,
         notes,
+        macro_block_pins,
         unkeyed_blocks,
         provisional_collisions,
         unlisted_root_files,
