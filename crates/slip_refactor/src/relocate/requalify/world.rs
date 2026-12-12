@@ -452,7 +452,8 @@ impl<'u> World<'u> {
         s
     }
 
-    fn compute_side(&self, d: DeclId) -> Side {
+    /// The placement side for a reader that borrows the world immutably.
+    pub(super) fn compute_side(&self, d: DeclId) -> Side {
         let Some(r) = self.root_of(d) else { return Side::Out };
         let Some(side) = self.root_side(r) else { return Side::Out };
         match self.wrapped.get(&r) {

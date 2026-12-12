@@ -679,7 +679,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                                     root_scope_units(
                                                         unit,
                                                         keys,
-                                                        &mut world,
+                                                        &world,
                                                         &mut ns_cache,
                                                         ns,
                                                         basis,
@@ -1746,7 +1746,7 @@ fn paired_scope(
 fn root_scope_units<L: BasisPartLoader>(
     unit: &Unit<'_>,
     keys: &mut Keys<'_>,
-    world: &mut World<'_>,
+    world: &World<'_>,
     ns_cache: &mut NsCache,
     ns: DeclId,
     basis: &mut BasisLookup<'_, L>,
@@ -1763,7 +1763,7 @@ fn root_scope_units<L: BasisPartLoader>(
         // The written occurrence supplies containment, its unit the pin key.
         if ast.decl_extents.get(d).is_none()
             || is_synthetic_or_invalid(ast, d)
-            || world.side(d) != Side::M
+            || world.compute_side(d) != Side::M
         {
             continue;
         }
@@ -1779,7 +1779,7 @@ fn root_scope_units<L: BasisPartLoader>(
     }
     let roots: HashSet<DeclId> = ast
         .redecls_of(ast.primary_context(ns))
-        .filter(|&d| !holding_mover.contains(&d) && world.opening_sides(d).1)
+        .filter(|&d| !holding_mover.contains(&d) && world.compute_side(d) == Side::M)
         .filter_map(|d| world.root_of(d))
         .collect();
     if !roots.is_empty() {
