@@ -1057,7 +1057,7 @@ type Candidate = (Vec<u8>, u64, Digest, Option<FileId>);
 /// Each buffer that is an input, and the index of its entry.
 type Buffers = Vec<(FileId, usize)>;
 
-/// Skipped targets outside the source buffers, sorted by FileId.
+/// Skipped targets outside the source buffers, sorted by `FileId`.
 type SkippedPaths = Vec<(FileId, Vec<u8>)>;
 
 /// Map Kiln's found targets without reading their contents or searching

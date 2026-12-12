@@ -324,8 +324,8 @@ pub fn verify_caching<S: BuildHasher>(
         let keys = locate::wanted(&v.findings, locate_n);
         let existing = params.declared.existing();
         let existing_local = params.declared.existing_local();
-        let take = |input: &slip_digest::Input<'_>| {
-            locate::take(input, rules, files, existing, existing_local, &active_openings, &keys)
+        let take = |input: &slip_digest::Input<'_>, read_only: ReadOnly<'_>| {
+            locate::take(input, rules, read_only, existing, existing_local, &active_openings, &keys)
         };
         let again = post_again(params, through.as_ref(), observer, job.round, take);
         post.reparsed += 1;
@@ -834,57 +834,39 @@ fn step_2_guards(
     }
 }
 
-/// Step 6's second parse (§5.2): [`Image::parse`] of the post-image for a
-/// tree, [`overlay_again`] for an overlay image (G3 through the overlay:
-/// the same entries as step 1's last parse).
+/// Step 6's second parse (§5.2). For G3 through an overlay, use the same
+/// entries as step 1's last parse. The walk classifies ownership with the
+/// same skipped-target evidence as step 1.
 ///
 /// # Errors
 ///
-/// The parse's.
+/// The parse's and `with_input`'s.
 fn post_again<R: Send>(
     params: &Params,
     through: Option<&Through<'_>>,
     observer: &Observer,
     round: u64,
-    f: impl FnOnce(&slip_digest::Input<'_>) -> R + Send,
+    f: impl FnOnce(&slip_digest::Input<'_>, ReadOnly<'_>) -> R + Send,
 ) -> Result<(Shard, Option<R>), String> {
-    match through {
-        None => params.image.parse_pp(
-            observer,
-            Side::Post,
-            Phase::Verify,
-            round,
-            !params.declared.rules().is_empty(),
-            f,
-        ),
-        Some(t) => overlay_again(params, &t.loaded, observer, round, f),
-    }
-}
-
-/// Step 6's second parse (§5.2) of an overlay image: the post-image through
-/// the same entries as step 1's last parse (guard G3 then compares the two),
-/// `f` on the input when the unit has no error and is `ok`.
-///
-/// # Errors
-///
-/// The parse's; `with_input`'s.
-fn overlay_again<R: Send>(
-    params: &Params,
-    loaded: &Loaded<'_>,
-    observer: &Observer,
-    round: u64,
-    f: impl FnOnce(&slip_digest::Input<'_>) -> R + Send,
-) -> Result<(Shard, Option<R>), String> {
-    let mut options = loaded.parse_options();
+    let files = params.declared.files();
+    let mut options = through.map_or_else(ParseOptions::default, |t| t.loaded.parse_options());
     options.pp_record |= !params.declared.rules().is_empty();
     options.resolve_skipped_includes = !params.declared.rules().is_empty();
+    options.written_refs = true;
     let (shard, ran) = params.image.parse_unit(
         observer,
         Side::Post,
         Phase::Verify,
         round,
         options,
-        |unit, subject| (unit.errors() == 0).then(|| with_input(unit, subject, f)),
+        |unit, subject| {
+            (unit.errors() == 0).then(|| {
+                with_input(unit, subject, |input| {
+                    let read_only = verify_read_only_files(unit, files, subject, input);
+                    f(input, ReadOnly::files(&read_only))
+                })
+            })
+        },
     )?;
     let value = ran.flatten().transpose()?;
     let ok = shard.outcome.status == Status::Ok;
@@ -1074,7 +1056,15 @@ fn pre_image(
                                     &c.findings[..c.findings.len().min(limit)],
                                     locate_n,
                                 );
-                                Some(locate::take(input, &no_rules, None, &[], &[], &[], &keys))
+                                Some(locate::take(
+                                    input,
+                                    &no_rules,
+                                    ReadOnly::EVERY_FILE,
+                                    &[],
+                                    &[],
+                                    &[],
+                                    &keys,
+                                ))
                             }
                             _ => None,
                         };

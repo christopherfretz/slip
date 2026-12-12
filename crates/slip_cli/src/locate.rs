@@ -18,12 +18,11 @@
 //! its trace has no `location`.
 
 use slip_digest::trace::{Trace, trace};
-use slip_digest::{Detail, Input, Options, ReadOnly, ReadOnlyFiles};
+use slip_digest::{Detail, Input, Options, ReadOnly};
 use slip_model::Digest;
 use slip_model::declared::{ExistingLocal, ExistingOpening};
 use slip_model::digests::GroupClass;
 use slip_model::keys::RuleTable;
-use slip_model::transform::Ownership;
 use slip_model::verdict::{Finding, FindingKind, Site, Where};
 
 /// Longest `Finding::name`, in bytes (§6.1).
@@ -122,9 +121,8 @@ impl Side {
     }
 }
 
-/// One walk of `input` under `rules` and the run's `files` (names asked
-/// for; read-only files as the verify job's walk of the same image
-/// decides them), tracing the units whose key is in `keys` (sorted, no
+/// One walk of `input` under `rules` with the verify job's read-only
+/// classification, tracing the units whose key is in `keys` (sorted, no
 /// duplicates). Detail `all`: the unit lists say which units a wanted
 /// key has, in which class of group, and which are indeterminate; the
 /// `tu` digest does not depend on detail.
@@ -136,16 +134,15 @@ impl Side {
 pub fn take(
     input: &Input<'_>,
     rules: &RuleTable,
-    files: Option<&Ownership>,
+    read_only: ReadOnly<'_>,
     existing: &[Digest],
     existing_local: &[ExistingLocal],
     existing_openings: &[ExistingOpening],
     keys: &[Digest],
 ) -> Side {
-    let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
     let options = Options {
         rules,
-        read_only: ReadOnly::files(&read_only),
+        read_only,
         existing,
         existing_local,
         existing_openings,
