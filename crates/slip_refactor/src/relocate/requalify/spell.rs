@@ -834,7 +834,9 @@ fn admit_moved(
     let cf = NsCounterfactual { new_ns: &new_ns, rehome_ns: &rehome, ..NsCounterfactual::NONE };
     match resolve_ns_path(ast, &cf, tu, image) {
         Ok(Some(got)) if got == expected => Ok(()),
-        _ => Err(R::AdmitNamesOther.into()),
+        Ok(Some(_)) => Err(R::AdmitNamesOther.into()),
+        Ok(None) => Err(R::AdmitNamesNothing.into()),
+        Err(_) => Err(R::AdmitImageLookupFailed.into()),
     }
 }
 
@@ -889,7 +891,8 @@ fn reroot(ask: &Ask<'_>, global: bool) -> Result<(bool, Vec<Vec<u8>>), Why> {
         match one_namespace(ast, set) {
             Some((ns, false)) => named.push(ns),
             // An alias, or a component naming no one namespace: not respelled.
-            _ => return Err(R::RerootQualifierNotNamespace.into()),
+            Some((_, true)) => return Err(R::RerootQualifierAlias.into()),
+            None => return Err(R::RerootQualifierNotNamespace.into()),
         }
     }
     let paths: Vec<Vec<Component>> = named

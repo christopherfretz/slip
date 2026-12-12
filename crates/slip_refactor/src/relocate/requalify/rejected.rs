@@ -125,14 +125,21 @@ codes! {
     AdmitToLookupFailed = "admit_to_lookup_failed",
     /// Too many new namespaces for the counterfactual.
     AdmitNewNsOverflow = "admit_new_ns_overflow",
-    /// Under the counterfactual, the image path does not name the view.
+    /// Under the counterfactual, the image path names another namespace than the
+    /// view's (or `--to`).
     AdmitNamesOther = "admit_names_other",
+    /// Under the counterfactual, the image path names no namespace.
+    AdmitNamesNothing = "admit_names_nothing",
+    /// Under the counterfactual, the image path's lookup failed.
+    AdmitImageLookupFailed = "admit_image_lookup_failed",
     // relative()
     /// The leader's namespace path is unknown.
     LeaderViewPathUnknown = "leader_view_path_unknown",
     // reroot()
-    /// A qualifier component is an alias or names no one namespace.
+    /// A qualifier component names no one namespace.
     RerootQualifierNotNamespace = "reroot_qualifier_not_namespace",
+    /// A qualifier component is a namespace alias.
+    RerootQualifierAlias = "reroot_qualifier_alias",
     /// A qualifier component's namespace path is unknown.
     RerootViewPathUnknown = "reroot_view_path_unknown",
     /// No qualifier component names the root.
