@@ -1,0 +1,6 @@
+# WP-5134 aligns the pattern keys. Keep the distinct derived friend keys.
+exact derived
+derived-added N::T<int>::<friend N::X1>
+derived-added N::T<int>::<friend N::X3>
+derived-removed N::T<int>::<friend N::X1>
+derived-removed N::T<int>::<friend N::X3>
