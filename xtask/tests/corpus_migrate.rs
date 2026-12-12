@@ -571,6 +571,28 @@ impl MigrateFixture {
                 ]),
             ),
             (
+                "stayer_census".to_owned(),
+                Value::Object(vec![
+                    ("movers".to_owned(), Value::Int(37)),
+                    ("stayers".to_owned(), Value::Int(5)),
+                    ("moved_pct".to_owned(), Value::Float(88.1)),
+                    (
+                        "by_rule".to_owned(),
+                        Value::Object(vec![
+                            ("S2:declared_only".to_owned(), Value::Int(2)),
+                            ("S6:pin".to_owned(), Value::Int(3)),
+                        ]),
+                    ),
+                    (
+                        "pinned_by_class".to_owned(),
+                        Value::Object(vec![
+                            ("macro_body".to_owned(), Value::Int(1)),
+                            ("spell_rejected:anchor_unnamed".to_owned(), Value::Int(2)),
+                        ]),
+                    ),
+                ]),
+            ),
+            (
                 "rounds".to_owned(),
                 Value::Array(vec![
                     Value::Object(vec![
@@ -2201,6 +2223,48 @@ fn wp378_fold_error_detail_reaches_the_log_and_the_result() {
         ),
         "{log}"
     );
+}
+
+/// WP-404: the history point and the result carry `moved_pct`, the last round's
+/// movers over its movers and stayers (37 / 42); the result carries the summary's
+/// stayer census; the outcomes line prints `moved` beside `wrong`. A census whose
+/// totals disagree with the last round (movers or stayers, `by_rule` against the
+/// stayers, `pinned_by_class` against `by_rule["S6:pin"]`) is a bad summary.
+#[test]
+fn wp404_moved_pct_and_stayer_census() {
+    let fx = MigrateFixture::new(false);
+    let mut out = Vec::new();
+    assert!(migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap());
+    let transcript = String::from_utf8_lossy(&out).into_owned();
+    assert!(transcript.contains("): moved=88.1%(37/42) wrong=0 "), "{transcript}");
+    let point = read_json(&history_path(&fx.repo, "mini"));
+    assert_eq!(get_field(&point, "moved_pct"), Some(&Value::Float(88.1)));
+    let result = fixture_result(&fx);
+    assert_eq!(get_field(&result, "moved_pct"), Some(&Value::Float(88.1)));
+    let path = fx.stage.join("summary.json");
+    let original = read_json(&path);
+    let census = get_field(&original, "stayer_census").cloned().unwrap();
+    assert_eq!(get_field(&result, "stayer_census"), Some(&census));
+    // The census's totals agree with rounds[]: movers + stayers, and its counts.
+    let rounds = get_field(&original, "rounds").and_then(Value::as_array).unwrap();
+    let last = rounds.last().unwrap();
+    assert_eq!(get_u64(&census, "movers"), get_u64(last, "movers"));
+    assert_eq!(get_u64(&census, "stayers"), get_u64(last, "stayers"));
+    for (field, key, n, what) in [
+        ("stayer_census", "stayers", 6, "movers and stayers"),
+        ("by_rule", "S2:declared_only", 3, "`by_rule`"),
+        ("pinned_by_class", "macro_body", 2, "`pinned_by_class`"),
+    ] {
+        let mut summary = original.clone();
+        let census = edit_field(&mut summary, "stayer_census");
+        let target = if field == "stayer_census" { census } else { edit_field(census, field) };
+        *edit_field(target, key) = Value::Int(n);
+        write_json(&path, &summary);
+        assert!(
+            matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg)) if msg.contains(what)),
+            "accepted a census with {field}.{key} = {n}"
+        );
+    }
 }
 
 /// WP-295 (D-C): the history point carries the last round's movers, stayers and stay

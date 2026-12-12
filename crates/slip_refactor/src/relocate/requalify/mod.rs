@@ -10,6 +10,7 @@ mod bodies;
 pub mod claims;
 mod landings;
 pub mod propose;
+pub mod rejected;
 mod retained;
 pub mod rows;
 mod spell;

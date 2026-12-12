@@ -355,6 +355,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let plan_start = Instant::now();
     let mut plan_peaks = WorkerPeaks::default();
     let mut pins: BTreeSet<Digest> = BTreeSet::new();
+    // WP-404: per pin, the classes of the sites that pinned it in the round it joined
+    // (`PinsByClass::key_classes`), for the stayer census.
+    let mut pinned_by: BTreeMap<Digest, BTreeSet<String>> = BTreeMap::new();
     let mut frozen = BTreeMap::new();
     // WP-361: the directive fallback set, by real path and offset. It only grows.
     let mut fallback: BTreeSet<(Vec<u8>, u64)> = BTreeSet::new();
@@ -705,6 +708,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             Step::Continue(new_pins) => {
                 pins_added = new_pins.len() as u64;
                 macro_held = new_pins.iter().filter(|k| by_class.macro_only(k)).count() as u64;
+                for k in &new_pins {
+                    pinned_by.entry(*k).or_insert_with(|| by_class.key_classes(k));
+                }
                 pins.extend(new_pins);
                 let before = fallback.len();
                 fallback.extend(contests.sites);
@@ -742,7 +748,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             stayers: fold_count("m4.fold.stayers"),
             physical_friend_links: fold_out.physical_friend_links,
             stay_seeds_by_rule: stay_seeds_by_rule(&fold_out.stay_set),
-            sites_by_reason: by_class.classes.iter().map(|(c, e)| (c.clone(), e.0)).collect(),
+            // WP-404: the `spell_rejected` sites by code beside the class's total.
+            sites_by_reason: by_class
+                .classes
+                .iter()
+                .map(|(c, e)| (c.clone(), e.0))
+                .chain(by_class.spell.iter().map(|(c, n)| (c.clone(), *n)))
+                .collect(),
             pin_none_by_reason: by_class
                 .classes
                 .iter()
@@ -924,6 +936,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &tracks,
             &frozen,
             final_fold.as_ref(),
+            &pinned_by,
         );
         let text = json::write_pretty(&doc)
             .map_err(|e| Failure::Input(format!("migrate run: summary json: {e}")))?;
@@ -1173,9 +1186,10 @@ fn stay_explain_text(fold_out: &FoldOutput) -> String {
 /// (`class TAB sites=… TAB pin_none=… TAB pins=… TAB only=…`, `only` counting the keys
 /// no other class pins), then a line per blocking refused site in the set's order
 /// (`site TAB cause TAB reason TAB file TAB lo TAB hi TAB name TAB pins=… TAB obs=… TAB
-/// macro=true|false TAB none=…`, an insertion site's `lo` and `hi` both its offset;
-/// WP-295, conv-plan-2 §2; `none` the causes a site with no pin was noted with,
-/// comma-separated, else empty, WP-378), then a line per pinned key (`pin TAB key
+/// macro=true|false TAB none=… TAB spell=…`, an insertion site's `lo` and `hi` both its
+/// offset; WP-295, conv-plan-2 §2; `none` the causes a site with no pin was noted with,
+/// comma-separated, else empty, WP-378; `spell` a `spell_rejected` site's codes,
+/// comma-separated, else empty, WP-404), then a line per pinned key (`pin TAB key
 /// TAB sites=… TAB classes=a,b`), by key.
 fn pins_explain_text(
     edit_set: &EditSet,
@@ -1186,6 +1200,7 @@ fn pins_explain_text(
     use std::fmt::Write as _;
     let mut out = String::new();
     let causes = slip_refactor::relocate::harness::pin_none_causes(edit_set);
+    let codes = slip_refactor::relocate::harness::spell_rejected_codes(edit_set);
     for (class, (sites, none, keys)) in &p.classes {
         let only = keys.iter().filter(|k| p.keys.get(*k).is_some_and(|e| e.0.len() == 1)).count();
         let _ = writeln!(
@@ -1208,9 +1223,11 @@ fn pins_explain_text(
                 .unwrap_or_default(),
             _ => String::new(),
         };
+        let spell = spell_column(&codes, &r);
         let _ = writeln!(
             out,
-            "site\t{}\t{}\t{file}\t{}\t{}\t{}\tpins={pins}\tobs={}\tmacro={}\tnone={none}",
+            "site\t{}\t{}\t{file}\t{}\t{}\t{}\tpins={pins}\tobs={}\tmacro={}\tnone={none}\
+             \tspell={spell}",
             r.cause.name(),
             r.reason.name(),
             r.lo,
@@ -1275,6 +1292,17 @@ fn pins_explain_text(
         );
     }
     out
+}
+
+/// WP-404: a `spell_rejected` site's codes, comma-separated; else empty.
+fn spell_column(codes: &BTreeMap<Place, BTreeSet<String>>, r: &SiteRow<'_>) -> String {
+    match r.file {
+        Some(file) if r.reason == slip_model::edits::Reason::SpellRejected => codes
+            .get(&Place { file, lo: r.lo, hi: r.hi })
+            .map(|c| c.iter().map(String::as_str).collect::<Vec<_>>().join(","))
+            .unwrap_or_default(),
+        _ => String::new(),
+    }
 }
 
 /// One refused site's columns in `pins-explain.<round>` (see [`pins_explain_text`]).
@@ -1738,6 +1766,7 @@ fn render_summary_json(
     tracks: &[UnitTrack],
     frozen: &BTreeMap<Digest, FrozenMapFailure>,
     final_fold: Option<&FoldOutput>,
+    pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
 ) -> Value {
     let frozen_explain = final_fold.map(|fold| &fold.frozen_explain);
     let changed_json: Vec<Value> =
@@ -1782,6 +1811,7 @@ fn render_summary_json(
         ("macro_edited_t2", json_u64(macro_line.edited_t2)),
         ("policy", final_fold.map_or(Value::Null, policy_report_json)),
         ("sides", final_fold.map_or(Value::Null, sides_json)),
+        ("stayer_census", final_fold.map_or(Value::Null, |f| stayer_census_json(f, pinned_by))),
         ("overlay", opt_str(overlay_id.map(|d| d.to_string()).as_deref())),
         ("changed_files", Value::Array(changed_json)),
         ("line_directives", json_u64(line_counts.directives)),
@@ -1865,6 +1895,52 @@ fn policy_report_json(fold: &FoldOutput) -> Value {
         })
         .collect();
     Value::Array(entries)
+}
+
+/// The stayer census of the last round (WP-404; diagnostic): its `movers` and
+/// `stayers` (`m4.fold.movers`, `m4.fold.stayers`), `moved_pct` (movers over both, in
+/// percent), the stayers by the first rule and arm of their stay explanation
+/// (`by_rule`, `<rule>:<arm>`, as `stay-explain.<round>`), and the stayers held by a pin
+/// (rule S6, arm `pin`) by the classes of the sites that pinned them in the round the
+/// pin joined (`pinned_by_class`; a `spell_rejected` site's class names its code,
+/// classes comma-separated when sites of several pinned it). `by_rule` sums to
+/// `stayers`, `pinned_by_class` to `by_rule["S6:pin"]`.
+fn stayer_census_json(fold: &FoldOutput, pinned_by: &BTreeMap<Digest, BTreeSet<String>>) -> Value {
+    let why: BTreeMap<Digest, &slip_reduce::fold::StayWhy> =
+        fold.stay_why.iter().map(|w| (w.key, w)).collect();
+    let mut by_rule: BTreeMap<String, u64> = BTreeMap::new();
+    let mut pinned: BTreeMap<String, u64> = BTreeMap::new();
+    for u in &fold.stayer_units {
+        let (rule, arm) = why
+            .get(u)
+            .map_or(("-", "unrecorded"), |w| (w.rule.map_or("-", stay_rule_name), w.arm.as_str()));
+        *by_rule.entry(format!("{rule}:{arm}")).or_default() += 1;
+        if (rule, arm) == ("S6", "pin") {
+            let class = pinned_by.get(u).filter(|c| !c.is_empty()).map_or_else(
+                || "unattributed".to_owned(),
+                |c| c.iter().map(String::as_str).collect::<Vec<_>>().join(","),
+            );
+            *pinned.entry(class).or_default() += 1;
+        }
+    }
+    let (movers, stayers) = (fold.mover_units.len() as u64, fold.stayer_units.len() as u64);
+    json_obj(vec![
+        ("movers", json_u64(movers)),
+        ("stayers", json_u64(stayers)),
+        ("moved_pct", moved_pct_json(movers, stayers)),
+        ("by_rule", map_to_json(&by_rule)),
+        ("pinned_by_class", map_to_json(&pinned)),
+    ])
+}
+
+/// `movers / (movers + stayers)` in percent, to one decimal (WP-404); null with neither.
+#[allow(clippy::cast_precision_loss, reason = "a display share of unit counts")]
+fn moved_pct_json(movers: u64, stayers: u64) -> Value {
+    let all = movers + stayers;
+    if all == 0 {
+        return Value::Null;
+    }
+    Value::Float((movers as f64 * 1000.0 / all as f64).round() / 10.0)
 }
 
 /// The last round's movers and stayers by unit id (WP-397): what the harness looks a
