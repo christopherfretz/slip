@@ -373,7 +373,15 @@ fn measure(demo_dir: &Path, case: &str, corpus: &Path, work: &Path) -> Counts {
         Err(_) => Digest([0; 32]),
     };
     println!("  declared rules {}", declared.rules().rules().len());
-    let params = Params { pre: 0, declared, declared_id, image, limit: 100_000, locate: 64 };
+    let params = Params {
+        closed_world: false,
+        pre: 0,
+        declared,
+        declared_id,
+        image,
+        limit: 100_000,
+        locate: 64,
+    };
 
     // The verify run.
     let mut noted = BTreeMap::new();
