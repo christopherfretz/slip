@@ -194,6 +194,63 @@ fn wp421_candidate_witness_stays_the_gained_overload_and_the_trial_verifies() {
 }
 
 #[test]
+fn wp421_changed_callee_witness_stays_the_selected_mover() {
+    let root = test_root("wp421-selected-mover");
+    let src = root.join("src");
+    fs::create_dir_all(src.join("dep")).unwrap();
+    fs::write(
+        src.join("dep/argument.h"),
+        "namespace adl { struct S {}; inline int f(...) { return 3; } }\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("dep/pattern.h"),
+        "namespace acme { template<class T> int pat(T value) { return f(value); } }\n",
+    )
+    .unwrap();
+    let main = src.join("main.cpp");
+    fs::write(
+        &main,
+        "#include \"dep/argument.h\"\nnamespace legacy {\nint f(adl::S) { return 10; }\nint spare() { return 0; }\n}\n#include \"dep/pattern.h\"\nint main() { return acme::pat(adl::S{}) + legacy::spare() - 3; }\n",
+    )
+    .unwrap();
+    let db = write_cdb(&src, oracle::oracle().as_command_word(), &["main.cpp"]);
+    let first = root.join("first");
+    let (summary, report) = judged_attempt(&first, &src, &db, None);
+    assert_eq!(report.get("run_wide_failure"), Some(&Value::Bool(false)));
+    let changes = report.get("binding_changes").unwrap().as_array().unwrap();
+    let [change] = changes else { panic!("expected one changed selection, got {changes:?}") };
+    assert_eq!(get_str(change, "kind"), Some("selection"));
+    assert_ne!(change.get("before"), change.get("after"));
+    let digest = |key| Digest::from_hex(get_str(change, key).unwrap()).unwrap();
+    let pin = VerifyFedPin {
+        unit: digest("after_unit"),
+        observer: digest("observer"),
+        finding: digest("finding"),
+        attempt: 0,
+    };
+    let movers = summary.get("sides").unwrap().get("movers").unwrap().as_array().unwrap();
+    assert_eq!(movers.len(), 2);
+    assert!(movers.contains(&Value::Str(pin.unit.to_string())));
+    assert!(!movers.contains(change.get("before_unit").unwrap()));
+    assert!(!movers.contains(change.get("holder").unwrap()));
+
+    let executable = root.join("image");
+    assert_eq!(clang_runs_fixture(&main, &executable, None), 0);
+    assert_eq!(clang_runs_fixture(&main, &executable, Some(&first.join("vfs.json"))), 7);
+    let pins = root.join("verify-fed-pins");
+    fs::write(&pins, format!("{pin}\n")).unwrap();
+    let trial = root.join("trial");
+    let (summary, report) = judged_attempt(&trial, &src, &db, Some(&pins));
+    assert_eq!(get_str(&report, "verdict"), Some("verified"));
+    let sides = summary.get("sides").unwrap();
+    assert_eq!(sides.get("movers").unwrap().as_array().unwrap().len(), 1);
+    let stayers = sides.get("stayers").unwrap().as_array().unwrap();
+    assert!(stayers.contains(&Value::Str(pin.unit.to_string())));
+    assert_eq!(clang_runs_fixture(&main, &executable, Some(&trial.join("vfs.json"))), 0);
+}
+
+#[test]
 fn wp421_an_unpaired_callee_change_keeps_its_verify_rejection() {
     let root = test_root("wp421-ordinary");
     let src = root.join("src");
