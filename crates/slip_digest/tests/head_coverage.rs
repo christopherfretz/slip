@@ -45,7 +45,7 @@ use slip_kiln::kiln::ast::written_refs::SubstKind::{
     self, Alias, DefaultArg, NttpType, PartialMatch, Satisfaction,
 };
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
-use slip_model::verdict::FindingKind::{self, Changed, DerivedChanged};
+use slip_model::verdict::FindingKind::{self, Changed, DerivedChanged, DerivedIndeterminate};
 use slip_model::verdict::VerdictKind;
 use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
@@ -303,16 +303,29 @@ fn alias_ctad_rejected_by_rows_since_kiln_wp4189() {
             "template <class> G5<n::S, type-parameter-0-0> <deduction guide for GA5>(n::S, type-parameter-0-0, void *)::<operands>",
         ),
         (DerivedChanged, "GA5::<operands>"),
+        // Kiln WP-5087 (Kiln `spec/ast.md` §18.14.12): a row the alias
+        // guide's building records with no key scope open keeps its
+        // `unkeyed` mark, so both sides charge an unkeyed alias unit.
+        (DerivedIndeterminate, UNKEYED_ALIAS.0),
     ];
+    const UNKEYED_ALIAS: (&str, Cause) =
+        ("<substitution unkeyed alias>", Cause::Unaccounted("substitution/unkeyed"));
     const EXPLICIT: &[(FindingKind, &str)] = &[
         (
             Changed,
             "template <class> G5<n::S, type-parameter-0-0> <deduction guide for GA5>(n::S, type-parameter-0-0)",
         ),
         (DerivedChanged, "GA5::<operands>"),
+        (DerivedIndeterminate, UNKEYED_ALIAS.0),
     ];
 
     for c in ALIAS_CTAD_CASES {
+        let causes: &[(&str, Cause)] =
+            if matches!(c.name, "bg_alias_concrete_guide" | "row78_alias_explicit") {
+                &[UNKEYED_ALIAS]
+            } else {
+                &[]
+            };
         let (findings, accounts) = match c.name {
             "bg_alias_default" | "bg_ag2_nttp_default" => (ORDER_DEFAULT, DEFAULT_ALIAS),
             "bg_ag1_requires" => {
@@ -326,7 +339,7 @@ fn alias_ctad_rejected_by_rows_since_kiln_wp4189() {
             "row78_alias_explicit" => (EXPLICIT, &[ALIAS_EMPTY][..]),
             name => panic!("no Alias CTAD pin for {name}"),
         };
-        pin_keyed_case(c, (1, 0), findings, &[], accounts);
+        pin_keyed_case(c, (1, 0), findings, causes, accounts);
     }
 }
 

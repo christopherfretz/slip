@@ -84,7 +84,7 @@ use super::bodies;
 use super::landings::{self, Combined, Fault, Want};
 use super::propose::{self, Decision, Judge};
 use super::rejected::{SPELL_NOTE, SpellRejected, Why};
-use super::rows::{BodyKey, Cause, Classifier, Proposal, Row, RowClass, RowsOut, Site};
+use super::rows::{self, BodyKey, Cause, Classifier, Proposal, Row, RowClass, RowsOut, Site};
 use super::spell::{self, Ask};
 use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
@@ -164,6 +164,16 @@ struct Pins {
     /// a `family_split`'s landings' holders (design macro-viability §3.1, H3,
     /// `spec/landed/migrate/WP-387.md` §3).
     holders: Vec<DeclId>,
+    /// Movers already keyed by U1 for paired directives on this name's routes
+    /// that pin only when `units` and `holders` give none, before step (3): a
+    /// name P0 would spell that cannot be spelled (WP-398) is kept as written
+    /// once the directive's nominee is whole and the directive unpaired.
+    paired_fallback: Vec<(Digest, String)>,
+    /// With `paired_fallback`, the units declared in this unit in the nominee
+    /// (not the root) of such a directive or below it ([`nominee_units`]): its
+    /// movers, every one of which keeps the pair (U1 pairs a directive whose
+    /// nominee has a movers' part), not only those U1 sampled.
+    paired_units: Vec<DeclId>,
 }
 
 impl Pins {
@@ -175,6 +185,8 @@ impl Pins {
         self.paired_movers.extend(other.paired_movers);
         self.non_units.extend(other.non_units);
         self.holders.extend(other.holders);
+        self.paired_fallback.extend(other.paired_fallback);
+        self.paired_units.extend(other.paired_units);
     }
 }
 
@@ -303,6 +315,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         return Err(format!("h_violation: broken basis (RQ-1): {}", names.join(", ")));
     }
     let mut ns_cache = NsCache::new(rule);
+    // The units each paired nominee holds ([`nominee_units_of`]), built on first use.
+    let mut nominee_units: HashMap<(DeclId, bool), Vec<DeclId>> = HashMap::new();
     let macro_names: OnceCell<HashSet<Vec<u8>>> = OnceCell::new();
     let sites = Sites::new(unit, ownership);
     let main = unit.main_file().ok_or("unit has no main file")?;
@@ -502,7 +516,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         if let Some(g) = guard
                             && propose::proposes_edit(row.proposal)
                         {
-                            let pins = holder_and_found(&classifier, ast, keys, row.id, false);
+                            let pins = with_bringers(
+                                row,
+                                holder_and_found(&classifier, ast, keys, row.id, false),
+                            );
                             landings_at.entry(site).or_default().push(Landing {
                                 anchor: row.id,
                                 at,
@@ -629,10 +646,70 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     }
                                     Stance::Refuse { reason, pins }
                                 }
-                                Err(reason) => Stance::Refuse {
-                                    reason,
-                                    pins: holder_and_found(&classifier, ast, keys, row.id, false),
-                                },
+                                // WP-398: a pair on its routes splits the
+                                // namespace the name finds through the
+                                // directive; staying the pair's movers keeps
+                                // the name as written. Only when no other
+                                // pin would (`paired_fallback`), so a refused
+                                // opening elsewhere in the unit does not hold
+                                // it back: the refusal would pin nothing.
+                                Err(reason) => {
+                                    let mut pins =
+                                        holder_and_found(&classifier, ast, keys, row.id, false);
+                                    let leader = match rows::leader_namespace(ast, row.id) {
+                                        rows::Leader::Namespace(n) => Some(n),
+                                        rows::Leader::Global | rows::Leader::Other => None,
+                                    };
+                                    for d in route_pairs(row, after_image) {
+                                        let scope = ast.using_target(d).and_then(|nominee| {
+                                            paired_scope(
+                                                ast,
+                                                &mut ns_cache,
+                                                &rule.from,
+                                                nominee,
+                                                leader,
+                                            )
+                                        });
+                                        let Some((ns, root)) = scope else {
+                                            pins.paired_fallback
+                                                .extend(pair_subjects(after_image, d));
+                                            continue;
+                                        };
+                                        // The root's U1 keys are a sample of the
+                                        // root's movers: a root pair pins the
+                                        // root openings that hold the namespace
+                                        // its leader names instead.
+                                        if !root {
+                                            pins.paired_fallback
+                                                .extend(pair_subjects(after_image, d));
+                                        }
+                                        pins.paired_units.extend(
+                                            nominee_units
+                                                .entry((ns, root))
+                                                .or_insert_with(|| {
+                                                    if root {
+                                                        root_scope_units(
+                                                            ast,
+                                                            keys,
+                                                            &world,
+                                                            &mut ns_cache,
+                                                            ns,
+                                                        )
+                                                    } else {
+                                                        nominee_units_of(
+                                                            ast,
+                                                            keys,
+                                                            &mut ns_cache,
+                                                            ns,
+                                                        )
+                                                    }
+                                                })
+                                                .iter()
+                                                .copied(),
+                                        );
+                                    }
+                                    Stance::Refuse { reason, pins }
+                                }
                             }
                         }
                         Decision::Refuse(reason) => {
@@ -804,7 +881,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         unpair.extend(route_pairs(row, after_image));
                     }
                     let rooted = classifier.rooted(row.id, &mut ns_cache);
-                    let pins = holder_and_found(&classifier, ast, keys, row.id, rooted);
+                    let pins = with_bringers(
+                        row,
+                        holder_and_found(&classifier, ast, keys, row.id, rooted),
+                    );
                     // Design macro-viability §3.1, R1: why a name with a head
                     // is no head site, a named cause; a head made by a paste
                     // or an argument also pasted is `pasted`.
@@ -1616,6 +1696,16 @@ fn route_pins(ast: &Ast, keys: &Keys<'_>, row: &Row) -> Pins {
     Pins { units, names: row_names(ast, row.id), non_units, ..Pins::default() }
 }
 
+/// WP-398: `pins` and the units of the carriers of the entities that bring an
+/// argument-dependent route's namespace to `row`'s name ([`Row::bringers`]). A
+/// name P0 would edit because a moving bringer took its route away is refused
+/// (`crossing`, `pasted`) with a pin that cures it: staying the bringer keeps
+/// the route. [`route_pins`] has them already (they are on the routes read).
+fn with_bringers(row: &Row, mut pins: Pins) -> Pins {
+    pins.units.extend(row.bringers.iter().copied());
+    pins
+}
+
 /// WP-351: the directives on `row`'s routes that the after-image pairs (Kiln's
 /// recorded routes), which the claims walk again unpaired when `row` is a
 /// declarator Kiln does not certify through them, or (WP-379) a name in a
@@ -1642,6 +1732,104 @@ fn paired_route_movers(row: &Row, after_image: &udir::AfterImage) -> Vec<(Digest
         .flatten()
         .cloned()
         .collect()
+}
+
+/// The movers U1 keyed for pair `d`.
+fn pair_subjects(after_image: &udir::AfterImage, d: DeclId) -> Vec<(Digest, String)> {
+    match after_image.get(&d).map(|a| &a.edit) {
+        Some(udir::UdirEdit::Pair { subjects, .. }) => subjects.clone(),
+        _ => Vec::new(),
+    }
+}
+
+/// WP-398: the namespace whose movers a spelling refusal through a pair of
+/// `nominee` pins, and whether `nominee` is the root (`from`). Below the root,
+/// the nominee. The root itself would pin every mover of the root (staying them
+/// all keeps it whole): the namespace under the root that the written name's
+/// leader names, through the root's directive, instead; none when the leader
+/// names none (U1's keys then pin).
+fn paired_scope(
+    ast: &Ast,
+    ns_cache: &mut NsCache,
+    from: &[Vec<u8>],
+    nominee: DeclId,
+    leader: Option<DeclId>,
+) -> Option<(DeclId, bool)> {
+    let path = ns_cache.path_with_anon(ast, nominee);
+    if !path.starts_with(from) {
+        return None;
+    }
+    if path.as_slice() == from {
+        let n = leader?;
+        let p = ns_cache.path_with_anon(ast, n);
+        return (p.len() > from.len() && p.starts_with(from)).then_some((n, true));
+    }
+    Some((nominee, false))
+}
+
+/// WP-398: the units declared in this unit in the root openings that hold an
+/// opening of `ns` (a namespace under the root) or of a namespace below it. Such
+/// an opening, in a root opening the plan splits, is opened on both sides (the
+/// wrap renames its opening, the stayers are wrapped back), so staying `ns`'s
+/// own movers leaves it in the movers' part and the name its leader writes
+/// ambiguous through the root's pair; with every unit of those root openings
+/// staying, they are not split. A unit as [`namespace_scope_unit`] reads it.
+fn root_scope_units(
+    ast: &Ast,
+    keys: &Keys<'_>,
+    world: &World<'_>,
+    ns_cache: &mut NsCache,
+    ns: DeclId,
+) -> Vec<DeclId> {
+    let path = ns_cache.path_with_anon(ast, ns);
+    let roots: HashSet<DeclId> = ast
+        .decls
+        .ids()
+        .filter(|&d| {
+            ast.decls.get(d).kind() == DeclKind::Namespace
+                && ns_cache.path_with_anon(ast, d).starts_with(&path)
+        })
+        .filter_map(|d| world.root_of(d))
+        .collect();
+    let mut units: Vec<DeclId> = ast
+        .decls
+        .ids()
+        .filter(|&d| {
+            ast.decls.get(d).kind() != DeclKind::Namespace
+                && ast
+                    .decls
+                    .get(d)
+                    .ctx()
+                    .is_some_and(|p| ast.decls.get(p).kind() == DeclKind::Namespace)
+                && world.root_of(d).is_some_and(|r| roots.contains(&r))
+        })
+        .map(|d| namespace_scope_unit(ast, keys, d))
+        .collect();
+    units.sort_unstable();
+    units.dedup();
+    units
+}
+
+/// WP-398: the units declared in this unit in namespace `ns` or below it. A
+/// namespace member's unit ([`namespace_scope_unit`]); which of them move is
+/// [`movers`]'.
+fn nominee_units_of(ast: &Ast, keys: &Keys<'_>, ns_cache: &mut NsCache, ns: DeclId) -> Vec<DeclId> {
+    let path = ns_cache.path_with_anon(ast, ns);
+    let mut units: Vec<DeclId> = ast
+        .decls
+        .ids()
+        .filter(|&d| {
+            ast.decls.get(d).kind() != DeclKind::Namespace
+                && ast.decls.get(d).ctx().is_some_and(|p| {
+                    ast.decls.get(p).kind() == DeclKind::Namespace
+                        && ns_cache.path_with_anon(ast, p).starts_with(&path)
+                })
+        })
+        .map(|d| namespace_scope_unit(ast, keys, d))
+        .collect();
+    units.sort_unstable();
+    units.dedup();
+    units
 }
 
 /// WP-351: the target of a directive whose pair writes it from the global
@@ -1753,6 +1941,17 @@ fn resolve_pins<L: BasisPartLoader>(
                 set_aside: first.set_aside || held.set_aside,
                 stayed: first.stayed || held.stayed,
             });
+        }
+    }
+    if first.keys.is_empty() && !(pins.paired_fallback.is_empty() && pins.paired_units.is_empty()) {
+        let paired =
+            movers(unit, world, keys, basis, file_cache, pins.paired_units.iter().copied())?;
+        let mut keys = paired.keys;
+        keys.extend(pins.paired_fallback.iter().cloned());
+        keys.sort_by_key(|(key, _)| *key);
+        keys.dedup_by_key(|(key, _)| *key);
+        if !keys.is_empty() {
+            return Ok(Movers { keys, set_aside: first.set_aside, stayed: first.stayed });
         }
     }
     if !first.keys.is_empty() || pins.names.is_empty() {
@@ -2727,6 +2926,8 @@ mod tests {
             paired_movers: vec![key("a")],
             non_units: vec![DeclId::new(3)],
             holders: vec![DeclId::new(5)],
+            paired_fallback: vec![key("c")],
+            paired_units: vec![DeclId::new(7)],
         };
         pins.union(Pins {
             units: vec![DeclId::new(2)],
@@ -2734,12 +2935,16 @@ mod tests {
             paired_movers: vec![key("b")],
             non_units: vec![DeclId::new(4)],
             holders: vec![DeclId::new(6)],
+            paired_fallback: vec![key("d")],
+            paired_units: vec![DeclId::new(8)],
         });
         assert_eq!(pins.units, [DeclId::new(1), DeclId::new(2)]);
         assert_eq!(pins.names, [a, b]);
         assert_eq!(pins.paired_movers, [key("a"), key("b")]);
         assert_eq!(pins.non_units, [DeclId::new(3), DeclId::new(4)]);
         assert_eq!(pins.holders, [DeclId::new(5), DeclId::new(6)]);
+        assert_eq!(pins.paired_fallback, [key("c"), key("d")]);
+        assert_eq!(pins.paired_units, [DeclId::new(7), DeclId::new(8)]);
     }
 
     fn pin_key(s: &str) -> (Digest, String) {
@@ -2756,6 +2961,8 @@ mod tests {
                 paired_movers: vec![pin_key(mover)],
                 non_units: vec![DeclId::new(non_unit)],
                 holders: vec![DeclId::new(non_unit + 2)],
+                paired_fallback: vec![pin_key(&format!("{mover}f"))],
+                paired_units: vec![DeclId::new(non_unit + 4)],
             },
         }
     }
@@ -2782,6 +2989,8 @@ mod tests {
         assert_eq!(pins.paired_movers, [pin_key("a"), pin_key("b")]);
         assert_eq!(pins.non_units, [DeclId::new(3), DeclId::new(4)]);
         assert_eq!(pins.holders, [DeclId::new(5), DeclId::new(6)]);
+        assert_eq!(pins.paired_fallback, [pin_key("af"), pin_key("bf")]);
+        assert_eq!(pins.paired_units, [DeclId::new(7), DeclId::new(8)]);
     }
 
     /// Two refusals of one site merge to the union of their pins, every field:
