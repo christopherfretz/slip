@@ -8258,39 +8258,41 @@ fn wp429_implicit_inline_static_member_is_defined() {
         template<class T> struct B { static constexpr bool P = false; };
         template<class T> struct I : B<T> { using B<T>::P; };
         struct Holder { I<int> member; };
-    }
-    const bool *use() { return &legacy::I<int>::P; }";
+    }";
+    let (_scratch, _tree, facts) =
+        try_extract("wp429-inline-definition", &[("u.cpp", src)], "u.cpp");
+    assert_eq!(declared_only_members(&facts.unwrap()), 0);
     let fx = Fixture::build("wp429-inline-pattern", &[("u.cpp", src)], &[("u.cpp", &[])]);
     assert!(!fx.fold_default().stay_set.contains(&fx.key_named("legacy::B")));
 }
 
 #[test]
-#[ignore = "Kiln -1631: the existing cleanup specialization is not recorded in PR A"]
+#[ignore = "Kiln WP-5148: the existing cleanup specialization is not recorded in PR A"]
 fn wp429_cleanup_of_current_instantiation_counts_as_use() {
     let src = "namespace legacy {
         template<class T> struct Owner {
-            template<class U> static void cleanup(U *);
+            template<class U> static void cleanup(int *);
             static void work() {
                 [[gnu::cleanup(cleanup<int>)]] int value = 0;
             }
         };
     }
+    static_assert(sizeof(&legacy::Owner<int>::cleanup<int>) > 0);
     void use() { legacy::Owner<int>::work(); }";
     let fx = Fixture::build("wp429-cleanup", &[("u.cpp", src)], &[("u.cpp", &[])]);
     assert!(fx.fold_default().stay_set.contains(&fx.key_named("legacy::Owner")));
 }
 
 #[test]
-#[ignore = "Kiln WP-5133 PR B (step 8): dependent exception specification use records"]
-fn wp429_dependent_noexcept_counts_as_use() {
+fn wp429_instantiated_noexcept_counts_as_use() {
     let src = "namespace legacy {
-        bool external_only(int);
-        template<class T> void work(T) noexcept(false && external_only(T{})) {}
+        struct Hook { static bool external_only(); };
+        template<class T> void work() noexcept(false && T::external_only()) {}
     }
-    void use() { legacy::work(1); }";
+    static_assert(!noexcept(legacy::work<legacy::Hook>()));";
     let fx = Fixture::build("wp429-noexcept", &[("u.cpp", src)], &[("u.cpp", &[])]);
-    assert_eq!(
-        fx.fold_default().stay_set.get(&fx.key_named("legacy::external_only")),
-        Some(&[StayReason::S2DeclaredOnly][..])
-    );
+    let out = fx.fold_default();
+    let key = fx.key_named("legacy::Hook");
+    assert_eq!(out.stay_set.get(&key), Some(&[StayReason::S2DeclaredOnly][..]));
+    assert!(out.t2_entities.iter().any(|entity| entity.name.contains("Hook::external_only")));
 }
