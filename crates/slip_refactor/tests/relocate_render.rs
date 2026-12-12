@@ -1560,6 +1560,9 @@ struct EngineRun {
     refusals: Vec<String>,
     /// Each refusal's subject by display name (empty: none), as `refusals`.
     refusal_subjects: Vec<String>,
+    /// WP-404: each refusal's `spell_rejected` codes (empty: another reason), as
+    /// `refusals`.
+    refusal_codes: Vec<String>,
     /// Every pin of the set's site refusals, by display name (sorted, no two equal).
     pins: Vec<String>,
     /// The planner's `m4.*` counters, summed over observers.
@@ -1681,6 +1684,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
             accepted: false,
             refusals,
             refusal_subjects: img.refusal_subjects.clone(),
+            refusal_codes: img.refusal_codes.clone(),
             pins: img.pins.clone(),
             counters: img.counters.clone(),
             pin_none,
@@ -1721,6 +1725,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
             accepted: true,
             refusals,
             refusal_subjects: img.refusal_subjects.clone(),
+            refusal_codes: img.refusal_codes.clone(),
             pins: img.pins.clone(),
             counters: img.counters.clone(),
             pin_none,
@@ -1844,6 +1849,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         accepted: true,
         refusals,
         refusal_subjects: img.refusal_subjects.clone(),
+        refusal_codes: img.refusal_codes.clone(),
         pins: img.pins.clone(),
         counters: img.counters.clone(),
         pin_none,
@@ -8553,10 +8559,17 @@ fn wp221_llvm_bitmask(pn: &str, pol: &str) {
                 assert!((a, b) == (lo, hi) || b <= lo || hi <= a, "{tag} {rel}: {a}..{b}\n{s}");
             }
         }
-        // `fneg` is declared only (S2): it stays under every policy, and so does
-        // `FPClassTest`, which brings it (WP-346, kind 7 `h_op`).
+        // `fneg` is declared only (S2): it stays under every policy. It no longer holds
+        // `FPClassTest`, which brings it: that reach is forward-only, and reported lost
+        // when the class moves (WP-407).
         assert!(stays_either(&r, "legacy::fneg"), "{tag}:\n{s}");
-        assert!(stays_either(&r, "legacy::FPClassTest"), "{tag}:\n{s}");
+        if !stays_either(&r, "legacy::FPClassTest") {
+            assert!(
+                r.out.adl_reach_lost.iter().any(|l| l.from_name == "legacy::FPClassTest"),
+                "{tag}: {:?}\n{s}",
+                r.out.adl_reach_lost
+            );
+        }
     }
 }
 
@@ -14577,6 +14590,7 @@ fn rq_wp4464_dependent_operand_refused() {
         let e = engine(&done);
         assert!(!e.accepted, "{tag}: the engine wrote the shape:\n{}", engine_text(&done, "a.cpp"));
         assert_eq!(e.refusals, ["spell_rejected a.cpp+87..91"], "{tag}: refused at `Y::g`");
+        assert_eq!(e.refusal_codes, ["anchor_unnamed"], "{tag}: WP-404 code");
         assert_eq!(&a[87..91], "Y::g", "{tag}: the refusal's site");
         assert_eq!(case_exits(&done, &["m.cpp", "a.cpp"]), (Some(0), Some(0)), "{tag}: exits");
     }
@@ -15490,13 +15504,13 @@ template<class T> constexpr int grow() { return distribute(T::size); }
 /// WP-346 (`spec/migrate.md` §2.2, kind 7): client code that compares two
 /// `Object`s finds `operator!=` by argument-dependent lookup in the class's
 /// namespace alone, and no observer here uses it. The operator stays with its
-/// staying class, the class stays with its staying operator, and both move
-/// together otherwise.
+/// staying class, and both move together otherwise. A staying operator no
+/// longer holds its class: that reach is forward-only and reported lost (WP-407).
 #[test]
 fn wp346_non_member_operator_stays_with_its_associated_class() {
     let src = "namespace legacy { namespace json {
 struct Object { int v; };
-inline bool operator!=(const Object &l, const Object &r) { return l.v != r.v; }
+inline bool operator!=(const $(legacy::json::Object) &l, const $(legacy::json::Object) &r) { return l.v != r.v; }
 enum class Bits { a = 1 };
 constexpr Bits operator|(Bits l, Bits r) { return Bits(int(l) | int(r)); }
 int unrelated() { return 42; }
@@ -15515,7 +15529,8 @@ int unrelated() { return 42; }
     assert!(!got.stays("legacy::json::unrelated()"), "{}", got.summary());
     let got =
         run("wp346_operator_stays", &[("t.cpp", src)], &[("t.cpp", &[])], &format!("stay {op}"));
-    assert_eq!(got.reasons("legacy::json::Object"), [StayReason::S4Adl], "{}", got.summary());
+    assert!(!got.stays("legacy::json::Object"), "{}", got.summary());
+    assert!(got.out.adl_reach_lost.iter().any(|r| r.from_name == "legacy::json::Object"));
     assert!(!got.stays("legacy::json::Bits"), "{}", got.summary());
     let got = run("wp346_operator_all_movers", &[("t.cpp", src)], &[("t.cpp", &[])], "");
     for name in [op, or, "legacy::json::Object", "legacy::json::Bits"] {
@@ -15558,8 +15573,8 @@ int unrelated() { return 42; }
 /// namespace in every specialisation, and Kiln's associated set of the
 /// dependent type gives the class template as its bringer (`spec/ast.md` §29.2,
 /// Kiln WP-4808). The class template brings the operator: the two stay
-/// together, or move together. A concrete parameter of the operator's namespace
-/// still holds it.
+/// together, or move together; a staying operator no longer holds it (WP-407).
+/// A concrete parameter of the operator's namespace still holds it.
 #[test]
 fn wp346_operator_template_of_a_class_template_is_held_by_it() {
     let src = "namespace legacy {
@@ -15587,7 +15602,7 @@ int unrelated() { return 42; }
         &[("t.cpp", &[])],
         "stay legacy::operator!=",
     );
-    assert_eq!(got.reasons("legacy::Box"), [StayReason::S4Adl], "{}", got.summary());
+    assert!(!got.stays("legacy::Box"), "{}", got.summary());
     assert!(!got.stays("legacy::Tag"), "{}", got.summary());
     let got = run("wp346_operator_template_all_movers", &[("t.cpp", src)], &[("t.cpp", &[])], "");
     for name in ["legacy::operator!=", "legacy::operator==", "legacy::Box", "legacy::Tag"] {
@@ -15686,14 +15701,15 @@ int unrelated() { return 42; }
 /// template's definition, with no written token. Kiln records the statement's
 /// implicit calls as token-less pattern rows with complete routes (`spec/ast.md`
 /// §18.15, Kiln WP-4786), which kind 7 reads like any other: a staying class whose
-/// constructor template iterates a range keeps `operator!=` with it, and the
-/// operator keeps its class (kind 7 `h_op`). Moving the operator alone changes
-/// the constructor's lookup, which verify reports as `changed`.
+/// constructor template iterates a range keeps `operator!=` with it. The
+/// operator no longer keeps its class, whose reach is forward-only (WP-407).
+/// Moving the operator alone changes the constructor's lookup, which verify
+/// reports as `changed`.
 #[test]
 fn wp346_range_for_definition_operator_stays_with_its_template() {
     let src = "namespace legacy { namespace json {
 struct Object { int v; };
-inline bool operator!=(const Object &l, const Object &r) { return l.v != r.v; }
+inline bool operator!=(const $(legacy::json::Object) &l, const $(legacy::json::Object) &r) { return l.v != r.v; }
 struct Array {
     int n = 0;
     template<class C> explicit Array(const C &c) { for (const auto &x : c) n += x; }
@@ -15709,7 +15725,7 @@ int unrelated() { return 42; }
         "stay legacy::json::Array",
     );
     assert_eq!(got.reasons(op), [StayReason::S4Adl], "{}", got.summary());
-    assert_eq!(got.reasons("legacy::json::Object"), [StayReason::S4Adl], "{}", got.summary());
+    assert!(!got.stays("legacy::json::Object"), "{}", got.summary());
     assert!(!got.stays("legacy::json::unrelated()"), "{}", got.summary());
     let got = run(
         "wp346_range_for_operator_stays",
@@ -15729,11 +15745,16 @@ int unrelated() { return 42; }
 /// file-scope `using namespace` before a template outside `--from` (as `<mutex>`
 /// included after `using namespace llvm;`), and a namespace-scope one before a
 /// template under `--from`, which stays with its candidate.
+///
+/// WP-407: `It` follows no staying operator now, so it moves and splits
+/// `legacy::impl`. The file-scope directive reaches only the staying operator and is
+/// kept unpaired; verify judges the nomination itself and rejects the image
+/// (`relocate_render.p1`, `namespace_reference_under_rule`, as `adl_hold_v10`).
 #[test]
 fn wp346_range_for_candidate_through_a_directive_stays() {
     let lib = "namespace legacy { namespace impl {
 struct It { int v; };
-inline bool operator!=(It l, It r) { return l.v != r.v; }
+inline bool operator!=($(legacy::impl::It) l, $(legacy::impl::It) r) { return l.v != r.v; }
 } int unrelated() { return 42; } }
 ";
     let op = "legacy::impl::operator!=";
@@ -17357,6 +17378,18 @@ fn rq_t2_body_token_is_parameter_head_site() {
 
 /// The engine refuses the round with `reason` and writes nothing: every
 /// source keeps its bytes, and the pre image compiles and runs.
+/// WP-404: every `spell_rejected` refusal of the run is for `code`, and there is one.
+fn assert_spell_codes(tag: &str, e: &EngineRun, code: &str) {
+    let spell: Vec<&String> = e
+        .refusals
+        .iter()
+        .zip(&e.refusal_codes)
+        .filter(|(r, _)| r.starts_with("spell_rejected "))
+        .map(|(_, c)| c)
+        .collect();
+    assert!(!spell.is_empty() && spell.iter().all(|c| *c == code), "{tag}: {:?}", e.refusal_codes);
+}
+
 fn assert_t2_refused_as_written(tag: &str, done: &Done, reason: &str) {
     assert_t1_refused(tag, done, reason);
     let e = engine(done);
@@ -17376,6 +17409,7 @@ fn rq_t2_rooted_after_colon_in_ternary_refuses() {
     let src = "namespace legacy { inline int f() { return 1; } }\n#define PICK(c) ((c)?0:legacy::f())\nint main() { return PICK(false) - 1; }\n";
     let done = converge("rq_t2_colon", &[("m.cpp", src)], &one("m.cpp"), "");
     assert_t2_refused_as_written("rq_t2_colon", &done, "spell_rejected");
+    assert_spell_codes("rq_t2_colon", engine(&done), "splice_joins_tokens");
 }
 
 /// F1's other probe: a base clause's `:` with no blank (`struct N:legacy::B`).
@@ -17398,6 +17432,7 @@ fn rq_t0_rooted_after_colon_refuses() {
     let src = "namespace legacy { inline int f() { return 1; } inline int k(bool c) { return c?0:f(); } }\nint main() { return legacy::k(false) - 1; }\n";
     let done = converge("rq_t0_colon", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::k\n");
     assert_t2_refused_as_written("rq_t0_colon", &done, "spell_rejected");
+    assert_spell_codes("rq_t0_colon", engine(&done), "splice_joins_tokens");
 }
 
 /// F1's control: the same body with a blank after the `:` is written rooted,
@@ -17445,6 +17480,9 @@ fn rq_t2_line_splice_in_body_name_refuses() {
 #[path = "wp387_heads/cases.rs"]
 mod wp387_heads;
 
+/// WP-407: the potential-reach row of a non-member function is forward-only.
+#[path = "wp407_reach/cases.rs"]
+mod wp407_reach;
 // ===================================================================================
 // WP-398: the ir-small closure floor (`spec/landed/migrate/WP-398.md`).
 
@@ -17487,7 +17525,11 @@ initializeDomPass(Registry);
 INITIALIZE_PASS_END(Ver)
 int ver_moving() { return moving(); }
 ";
-const WP398_PASS_POLICY: &str = "stay legacy::initializeDomPass\nstay legacy::initializeVerPass";
+/// `PassRegistry` stays by the policy: since WP-407 a staying function no longer holds
+/// its parameter types, and `wp398_pasted_moving_bringer_refuses_with_its_pin` shows
+/// the round without it.
+const WP398_PASS_POLICY: &str =
+    "stay legacy::initializeDomPass\nstay legacy::initializeVerPass\nstay legacy::PassRegistry";
 
 /// WP-398 (`spec/landed/migrate/WP-398.md`): an argument-dependent route is read
 /// from the view of the entities that bring its namespace, not from the call's
@@ -17514,6 +17556,28 @@ fn wp398_pasted_call_kept_adl_route_from_bringers() {
     if verify_target() {
         assert_eq!(run.verified, Some(true), "{}", done.summary());
     }
+}
+
+/// WP-407: without the policy's `PassRegistry` the staying callees no longer hold it
+/// (their potential reach is forward-only), so it moves and the pasted call's
+/// argument-dependent route dies. The ordinary route keeps the fold's hold row alive;
+/// the pasted name cannot take the direct spelling and refuses `crossing`, with
+/// `PassRegistry` as its pin, so the next round keeps it and the name.
+#[test]
+fn wp398_pasted_moving_bringer_refuses_with_its_pin() {
+    let files = [("ps.h", WP398_PS), ("dom.cpp", WP398_DOM), ("ver.cpp", WP398_VER_PASTED)];
+    let obs: Vec<(&str, &[&str])> = vec![("dom.cpp", &[][..]), ("ver.cpp", &[][..])];
+    let done = converge(
+        "wp407_pasted_moving",
+        &files,
+        &obs,
+        "stay legacy::initializeDomPass\nstay legacy::initializeVerPass",
+    );
+    assert!(!done.stays("legacy::PassRegistry"), "{}", done.summary());
+    let run = engine(&done);
+    assert_eq!(run.pin_none, 0, "{}", done.summary());
+    assert!(run.refusals.iter().any(|r| r.starts_with("crossing ver.cpp")), "{:?}", run.refusals);
+    assert!(run.pins.iter().any(|p| p == "legacy::PassRegistry"), "{:?}", run.pins);
 }
 
 /// WP-398: the same call written in text is kept for the same reason (before
