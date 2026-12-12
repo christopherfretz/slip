@@ -59,8 +59,7 @@ pub(super) fn proof_case(source: &str, kind: RefRole, path: &[&str], carried: &[
 }
 
 /// A binding proof whose match key Kiln WP-5018 charges: a `noexcept`
-/// operand, the `sizeof` of a class template specialization or a variable
-/// template read in the partial's arguments. The binding row is still
+/// operand or the `sizeof` of a class template specialization. The binding row is still
 /// recorded and the sections still carry it, but the key is indeterminate
 /// (`substitution/unaccounted`) on every side, so the wrong image and the
 /// control get the same verdict: a mismatch whose one finding is that
@@ -164,9 +163,9 @@ binding_proof!(wa2a_ttp_in_bound, "wa2a_ttp_in_bound", [Rows], Template, "X", "Z
 binding_proof!(wa2b_bound_sizeof_type, "wa2b_bound_sizeof_type", [Slots, Rows], Type, "X");
 binding_proof!(wa2b_bound_in_type_root, "wa2b_bound_in_type_root", [Slots, Rows], Type, "X");
 binding_proof!(wa2b_bound_qualifier_argument, "wa2b_bound_qualifier_argument", [Rows], Type, "X");
-// Kiln WP-5018: a variable template read (`vt<typename T::X>`).
+// Kiln WP-5139 closes the variable initializer's key for vt<typename T::X>.
 binding_proof!(
-    charged wa2b_bound_variable_template,
+    wa2b_bound_variable_template,
     "wa2b_bound_variable_template",
     [Slots, Rows],
     Type,
