@@ -49,6 +49,8 @@ use slip_kiln::ranges::{Tier, file_range_of_span_in, token_range_or_why};
 use slip_kiln::sites::{Located, Sites};
 use slip_model::Digest;
 use slip_model::edits::{Piece, Reason, tiers};
+
+use super::rejected::{SpellRejected as R, Why};
 use slip_model::migrate::MigrateRule;
 
 use super::rows::Site;
@@ -136,7 +138,7 @@ fn component_namespace(ast: &Ast, d: DeclId) -> Option<(DeclId, bool)> {
 }
 
 /// The written name's components, leader first, and whether `::` leads it.
-fn chain(ast: &Ast, anchor: WrittenRefId) -> Result<(Vec<WrittenRefId>, bool), Reason> {
+fn chain(ast: &Ast, anchor: WrittenRefId) -> Result<(Vec<WrittenRefId>, bool), Why> {
     let wr = &ast.written_refs;
     let mut out = vec![anchor];
     let mut cur = anchor;
@@ -155,10 +157,10 @@ fn chain(ast: &Ast, anchor: WrittenRefId) -> Result<(Vec<WrittenRefId>, bool), R
                 return Ok((out, true));
             }
             // `decltype(x)::f`, a splice: nothing to respell from.
-            QualLink::Specifier => return Err(Reason::SpellRejected),
+            QualLink::Specifier => return Err(R::SpecifierQualifier.into()),
         }
     }
-    Err(Reason::SpellRejected)
+    Err(R::QualifierTooDeep.into())
 }
 
 /// The inputs of one spelling.
@@ -196,10 +198,10 @@ pub(super) struct Ask<'a> {
 ///
 /// # Errors
 ///
-/// The reason the name is not respelled: [`Reason::SpellRejected`] (the
+/// The reason the name is not respelled: `spell_rejected`, a [`Why::Spell`] of its code (the
 /// allow-list, row 112, or the path derivation, row 111),
 /// [`Reason::CommentInName`] (row 110), [`Reason::UnnamedView`] or
-/// [`Reason::InlineView`] (R4). [`Reason::SpellRejected`] too when the
+/// [`Reason::InlineView`] (R4). `spell_rejected` too when the
 /// written pieces would not lex as written where they stand ([`spliced`]).
 pub(super) fn spell(
     ask: &Ask<'_>,
@@ -207,12 +209,12 @@ pub(super) fn spell(
     rung: Rung,
     side: Side,
     view: DeclId,
-) -> Result<Spelled, Reason> {
+) -> Result<Spelled, Why> {
     let out = pieces_of(ask, keys, rung, side, view)?;
     if let Spelled::Replace(r) = &out
         && !spliced(ask, &r.pieces)
     {
-        return Err(Reason::SpellRejected);
+        return Err(R::SpliceJoinsTokens.into());
     }
     Ok(out)
 }
@@ -254,11 +256,11 @@ fn pieces_of(
     rung: Rung,
     side: Side,
     view: DeclId,
-) -> Result<Spelled, Reason> {
+) -> Result<Spelled, Why> {
     let ast = ask.unit.ast();
     let (components, global) = chain(ast, ask.anchor)?;
     if components.len() != ask.qualifiers.len() + 1 {
-        return Err(Reason::SpellRejected);
+        return Err(R::QualifierCountMismatch.into());
     }
     if ask.head {
         return head_pieces(ask, &components[..components.len() - 1], global, rung, side, view);
@@ -271,12 +273,13 @@ fn pieces_of(
     let exact_spelling = |anchor: AnchorPiece| {
         if needs_declarator_proof && ast.written_refs.get(ask.anchor).role == RefRole::Nns {
             return in_place_member_path(ask, view, &components, anchor.lo)
-                .map(|path| Spelled::Replace(spelled(false, path, anchor, 1)));
+                .map(|path| Spelled::Replace(spelled(false, path, anchor, 1)))
+                .map_err(Why::from);
         }
         in_place_path(ask, view)
             .map(|path| Spelled::Replace(spelled(true, path, anchor, 3)))
-            .map_err(|reason| {
-                if needs_declarator_proof { Reason::DeclaratorPlacementUnknown } else { reason }
+            .map_err(|why| {
+                if needs_declarator_proof { Reason::DeclaratorPlacementUnknown.into() } else { why }
             })
     };
     let (lead, path): (bool, Vec<Vec<u8>>) = match rung {
@@ -284,8 +287,13 @@ fn pieces_of(
         Rung::Written | Rung::Full => {
             let image = match image_path(ask, side, view) {
                 Ok(image) => image,
-                Err(Reason::SpellRejected) if side == Side::M => {
-                    return exact_spelling(anchor);
+                // WP-404: where the in-place fallback does not apply (the name is
+                // no redeclaration), the refusal keeps the image path's code.
+                Err(Why::Spell(image)) if side == Side::M => {
+                    return match exact_spelling(anchor) {
+                        Err(Why::Spell(R::InPlaceNotRedecl)) => Err(image.into()),
+                        other => other,
+                    };
                 }
                 Err(reason) => return Err(reason),
             };
@@ -307,7 +315,7 @@ fn pieces_of(
                 .filter_map(|set| one_namespace(ast, set).map(|(ns, _)| ns))
                 .collect();
             if image[dropped..].iter().any(|c| c.inline && !written.contains(&c.ns)) {
-                return Err(Reason::InlineView);
+                return Err(Reason::InlineView.into());
             }
             (lead, names[dropped..].to_vec())
         }
@@ -317,11 +325,12 @@ fn pieces_of(
     }
     if lead && !global {
         if ask.refuse_wrapped_retained {
-            return Err(Reason::DeclaratorPlacementUnknown);
+            return Err(Reason::DeclaratorPlacementUnknown.into());
         }
         if let Some(retained) = ask.retained {
-            let session = retained.map_err(|_| Reason::DeclaratorPlacementUnknown)?;
-            return retained_declarator(ask, session, view, components.len() - 1, anchor);
+            let session = retained.map_err(|_| Why::from(Reason::DeclaratorPlacementUnknown))?;
+            return retained_declarator(ask, session, view, components.len() - 1, anchor)
+                .map_err(Why::from);
         }
     }
     let rung_n = match (rung, lead && !global) {
@@ -437,16 +446,16 @@ fn spelled(lead: bool, path: Vec<Vec<u8>>, anchor: AnchorPiece, rung: u8) -> Rep
 /// The whole-namespace view may need to move an unrelated reopening.
 /// Kiln can instead check the declarator at its written position using
 /// exactly the lexical openings that the plan renames in place.
-fn in_place_path(ask: &Ask<'_>, view: DeclId) -> Result<Vec<Vec<u8>>, Reason> {
+fn in_place_path(ask: &Ask<'_>, view: DeclId) -> Result<Vec<Vec<u8>>, Why> {
     let ast = ask.unit.ast();
     let refs = &ast.written_refs;
     let ([_], [new_root]) = (ask.rule.from.as_slice(), ask.rule.to.as_slice()) else {
-        return Err(Reason::SpellRejected);
+        return Err(R::InPlaceRuleNotSimple.into());
     };
     if refs.get(ask.anchor).role != RefRole::Redecl {
-        return Err(Reason::SpellRejected);
+        return Err(R::InPlaceNotRedecl.into());
     }
-    let definition = refs.declared(ask.anchor).ok_or(Reason::SpellRejected)?;
+    let definition = refs.declared(ask.anchor).ok_or(R::InPlaceNoDeclaration)?;
     let decl = ast.decls.get(definition);
     if ast.decls.lexical_ctx(definition) != Some(ast.tu)
         || decl.ctx().is_none_or(|owner| {
@@ -454,19 +463,19 @@ fn in_place_path(ask: &Ask<'_>, view: DeclId) -> Result<Vec<Vec<u8>>, Reason> {
                 || ast.primary_context(owner) != ast.primary_context(view)
         })
     {
-        return Err(Reason::SpellRejected);
+        return Err(R::InPlaceNotNamespaceMember.into());
     }
-    let openings = ask.world.in_place_openings(view).ok_or(Reason::SpellRejected)?;
+    let openings = ask.world.in_place_openings(view).ok_or(R::InPlaceOpeningsUnknown)?;
     if openings.is_empty() {
-        return Err(Reason::SpellRejected);
+        return Err(R::InPlaceNoOpenings.into());
     }
-    let session = ask.requal.ok_or(Reason::SpellRejected)?;
-    let name = std::str::from_utf8(new_root).map_err(|_| Reason::SpellRejected)?;
+    let session = ask.requal.ok_or(R::InPlaceNoSession)?;
+    let name = std::str::from_utf8(new_root).map_err(|_| R::InPlaceToNotUtf8)?;
     respell_out_of_line_in_place(session, ask.anchor, &openings, ast.symbols().intern(name))
         .map(|path| {
             path.into_iter().map(|part| ast.symbols().as_str(part).as_bytes().to_vec()).collect()
         })
-        .map_err(|_| Reason::SpellRejected)
+        .map_err(|_| R::InPlaceKilnRefused.into())
 }
 
 /// A class-name anchor can replace the certified namespace prefix while
@@ -523,17 +532,18 @@ struct AnchorPiece {
 
 /// An identifier or a recorded namespace operator redeclaration. Identifiers
 /// can be unkeyed. An operator's multi-token name must retain its selected key.
-fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Result<AnchorPiece, Reason> {
+fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Result<AnchorPiece, Why> {
     let ast = ask.unit.ast();
     let r = ast.written_refs.get(ask.anchor);
-    let named = r.found.or(r.entity).ok_or(Reason::SpellRejected)?;
+    let named = r.found.or(r.entity).ok_or(R::AnchorUnnamed)?;
     let name = ast.decls.get(named).name();
     let key = r.entity.and_then(|e| keys.key_id(slip_kiln::written::origin(ask.unit, e)).ok());
     if let Some(sym) = name.as_ident() {
         let text = ast.symbols().as_str(sym).as_bytes().to_vec();
         let (file, lo, hi) = ask.site;
         let (f, l, h) = if ask.tier == Tier::MacroBody {
-            let (f, l, h) = ask.sites.body_token(r.range, &text).ok_or(Reason::SpellRejected)?;
+            let (f, l, h) =
+                ask.sites.body_token(r.range, &text).ok_or(R::AnchorBodyTokenUnlocated)?;
             (f, u64::from(l), u64::from(h))
         } else {
             match ask.sites.name_token(r.range, &text) {
@@ -547,15 +557,15 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Result<AnchorPiece, Reaso
                 {
                     (file, lo, hi)
                 }
-                _ => return Err(Reason::SpellRejected),
+                _ => return Err(R::AnchorTokenUnlocated.into()),
             }
         };
-        let l = u32::try_from(l).map_err(|_| Reason::SpellRejected)?;
+        let l = u32::try_from(l).map_err(|_| R::AnchorOffsetOverflow)?;
         if f != file || h != u64::from(hi) || l < lo {
-            return Err(Reason::SpellRejected);
+            return Err(R::AnchorOutsideSite.into());
         }
         if !matches!(r.qualifier.link(), QualLink::Entry(_) | QualLink::Global) && l != lo {
-            return Err(Reason::SpellRejected);
+            return Err(R::AnchorNotAtSiteStart.into());
         }
         let piece = match key {
             Some(key) => Piece::Spelled { key, text },
@@ -572,29 +582,29 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Result<AnchorPiece, Reaso
                 && refs.route_selected(ask.anchor, route)
         })
     {
-        return Err(Reason::SpellRejected);
+        return Err(R::OperatorNotQualifiedRedecl.into());
     }
-    let text = ast.names.simple_spelling(name, ast.symbols()).ok_or(Reason::SpellRejected)?;
+    let text = ast.names.simple_spelling(name, ast.symbols()).ok_or(R::OperatorNoSpelling)?;
     let lo = operator_anchor(ask, r, text.as_bytes())?;
-    let piece = Piece::Spelled { key: key.ok_or(Reason::SpellRejected)?, text: text.into_bytes() };
+    let piece = Piece::Spelled { key: key.ok_or(R::OperatorUnkeyed)?, text: text.into_bytes() };
     Ok(AnchorPiece { piece, lo })
 }
 
 /// Checks the compiler's multi-token operator name against the exact written
 /// range. The keyword goes through the same file, ownership and macro checks
 /// as an identifier. The full range has to spell Kiln's name byte for byte.
-fn operator_anchor(ask: &Ask<'_>, row: &WrittenRef, text: &[u8]) -> Result<u32, Reason> {
+fn operator_anchor(ask: &Ask<'_>, row: &WrittenRef, text: &[u8]) -> Result<u32, Why> {
     let (file, lo, hi) = ask.site;
-    let keyword_end = ask.unit.token_end(row.range.lo).ok_or(Reason::SpellRejected)?;
+    let keyword_end = ask.unit.token_end(row.range.lo).ok_or(R::OperatorKeywordEndUnknown)?;
     let keyword = Span::new(row.range.lo, keyword_end);
     let Located::At {
         file: keyword_file, lo: keyword_lo, tier: tiers::T0, macro_site: None, ..
     } = ask.sites.name_token(keyword, b"operator")
     else {
-        return Err(Reason::SpellRejected);
+        return Err(R::OperatorKeywordUnlocated.into());
     };
     let range =
-        file_range_of_span_in(&ask.unit.tokens(), row.range).ok_or(Reason::SpellRejected)?;
+        file_range_of_span_in(&ask.unit.tokens(), row.range).ok_or(R::OperatorRangeUnlocated)?;
     if keyword_file != file
         || range.file != file
         || range.tier != Tier::File
@@ -604,7 +614,7 @@ fn operator_anchor(ask: &Ask<'_>, row: &WrittenRef, text: &[u8]) -> Result<u32, 
         || range.hi != hi
         || ask.unit.sm().text(file).as_bytes().get(range.lo as usize..hi as usize) != Some(text)
     {
-        return Err(Reason::SpellRejected);
+        return Err(R::OperatorRangeMismatch.into());
     }
     Ok(range.lo)
 }
@@ -625,30 +635,34 @@ fn only_tokens(
     qualifiers: &[WrittenRefId],
     global: bool,
     anchor_lo: Option<u32>,
-) -> Result<(), Reason> {
+) -> Result<(), Why> {
     let ast = ask.unit.ast();
     let (file, lo, hi) = ask.site;
     let tier = ask.tier;
     let mut at = lo;
     for (i, &c) in qualifiers.iter().enumerate() {
         let r = token_range_or_why(ask.unit, ast.written_refs.get(c).range)
-            .map_err(|_| Reason::SpellRejected)?;
+            .map_err(|_| R::QualifierTokenUnlocated)?;
         if r.file != file || r.tier != tier || r.lo < lo || r.hi > hi {
-            return Err(Reason::SpellRejected);
+            return Err(R::QualifierTokenOutsideSite.into());
         }
         let want = if i > 0 || global { 2 } else { 0 };
         if r.lo.checked_sub(at) != Some(want) {
-            return Err(Reason::CommentInName);
+            return Err(Reason::CommentInName.into());
         }
         at = r.hi;
     }
     // A head site ends at its last qualifier component (H2).
     let Some(anchor_lo) = anchor_lo else {
-        return if qualifiers.is_empty() || at != hi { Err(Reason::SpellRejected) } else { Ok(()) };
+        return if qualifiers.is_empty() || at != hi {
+            Err(R::HeadExtentMismatch.into())
+        } else {
+            Ok(())
+        };
     };
     let want = if !qualifiers.is_empty() || global { 2 } else { 0 };
     if anchor_lo.checked_sub(at) != Some(want) {
-        return Err(Reason::CommentInName);
+        return Err(Reason::CommentInName.into());
     }
     Ok(())
 }
@@ -667,7 +681,7 @@ fn head_pieces(
     rung: Rung,
     side: Side,
     view: DeclId,
-) -> Result<Spelled, Reason> {
+) -> Result<Spelled, Why> {
     let ast = ask.unit.ast();
     only_tokens(ask, qualifiers, global, None)?;
     if rung == Rung::Reroot {
@@ -680,7 +694,7 @@ fn head_pieces(
     let written: Vec<DeclId> =
         ask.qualifiers.iter().filter_map(|set| one_namespace(ast, set).map(|(ns, _)| ns)).collect();
     if image.iter().any(|c| c.inline && !written.contains(&c.ns)) {
-        return Err(Reason::InlineView);
+        return Err(Reason::InlineView.into());
     }
     Ok(Spelled::Replace(head_replacement(image.into_iter().map(|c| c.text).collect())))
 }
@@ -722,11 +736,11 @@ struct ImageComponent {
 /// stays (`S`) or is outside the root (`Out`); `--to` and the names below the
 /// root for a view that moves (`M`). Accepted only when `resolve_ns_path`
 /// names the view by it from the translation unit.
-fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<Vec<ImageComponent>, Reason> {
+fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<Vec<ImageComponent>, Why> {
     let ast = ask.unit.ast();
-    let path = view_path(ast, view).ok_or(Reason::SpellRejected)?;
+    let path = view_path(ast, view).ok_or(R::ImageViewPathUnknown)?;
     if path.iter().any(|c| c.name.is_none()) {
-        return Err(Reason::UnnamedView);
+        return Err(Reason::UnnamedView.into());
     }
     let text = |c: &Component| -> Vec<u8> {
         c.name.map(|s| ast.symbols().as_str(s).as_bytes().to_vec()).unwrap_or_default()
@@ -736,9 +750,9 @@ fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<Vec<ImageCompon
         Side::S | Side::Out => {
             let syms: Vec<Symbol> = path.iter().filter_map(|c| c.name).collect();
             let got = resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
-                .map_err(|_| Reason::SpellRejected)?;
+                .map_err(|_| R::ImageLookupFailed)?;
             if got != Some(target) {
-                return Err(Reason::SpellRejected);
+                return Err(R::ImageNamesOther.into());
             }
             Ok(path
                 .iter()
@@ -753,7 +767,7 @@ fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<Vec<ImageCompon
             if path.len() < from.len()
                 || path[..from.len()].iter().zip(from).any(|(c, f)| text(c) != *f)
             {
-                return Err(Reason::SpellRejected);
+                return Err(R::MovedViewOutsideFrom.into());
             }
             let below = &path[from.len()..];
             // The image's components: `--to` (which names no namespace of the
@@ -762,10 +776,10 @@ fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<Vec<ImageCompon
                 .iter()
                 .map(|t| std::str::from_utf8(t).map(|s| ast.symbols().intern(s)))
                 .collect::<Result<_, _>>()
-                .map_err(|_| Reason::SpellRejected)?;
+                .map_err(|_| R::MovedToNotUtf8)?;
             syms.extend(below.iter().filter_map(|c| c.name));
             let empty = resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
-                .map_err(|_| Reason::SpellRejected)?;
+                .map_err(|_| R::MovedLookupFailed)?;
             if empty.is_none() {
                 admit_moved(ast, &path, from.len(), &syms[..to.len()], &syms, target)?;
             }
@@ -796,7 +810,7 @@ fn admit_moved(
     to: &[Symbol],
     image: &[Symbol],
     target: NsRef,
-) -> Result<(), Reason> {
+) -> Result<(), Why> {
     let tu = NsRef::Real(ast.tu);
     // The longest prefix of `--to` that exists.
     let mut parent = tu;
@@ -804,14 +818,14 @@ fn admit_moved(
     for (i, &sym) in to.iter().enumerate() {
         if new_ns.is_empty() {
             let got = resolve_ns_path(ast, &NsCounterfactual::NONE, tu, &to[..=i])
-                .map_err(|_| Reason::SpellRejected)?;
+                .map_err(|_| R::AdmitToLookupFailed)?;
             if let Some(n) = got {
                 parent = n;
                 continue;
             }
         }
         new_ns.push(NewNs { parent, name: sym, inline: false });
-        parent = NsRef::New(u32::try_from(new_ns.len() - 1).map_err(|_| Reason::SpellRejected)?);
+        parent = NsRef::New(u32::try_from(new_ns.len() - 1).map_err(|_| R::AdmitNewNsOverflow)?);
     }
     let to_ref = parent;
     let rehome: Vec<(DeclId, NsRef)> =
@@ -820,7 +834,7 @@ fn admit_moved(
     let cf = NsCounterfactual { new_ns: &new_ns, rehome_ns: &rehome, ..NsCounterfactual::NONE };
     match resolve_ns_path(ast, &cf, tu, image) {
         Ok(Some(got)) if got == expected => Ok(()),
-        _ => Err(Reason::SpellRejected),
+        _ => Err(R::AdmitNamesOther.into()),
     }
 }
 
@@ -832,7 +846,7 @@ fn admit_moved(
 /// rung 3. A leader below the root, an alias or no namespace takes the
 /// absolute form: its lookup starts at the holder, whose scope the move may
 /// change (the reference rewriter's rule; review `detail` on both sides).
-fn relative(ask: &Ask<'_>, image: &[Vec<u8>]) -> Result<(bool, usize), Reason> {
+fn relative(ask: &Ask<'_>, image: &[Vec<u8>]) -> Result<(bool, usize), Why> {
     let ast = ask.unit.ast();
     let Some((c0, alias)) = ask.qualifiers.first().and_then(|set| one_namespace(ast, set)) else {
         return Ok((true, 0));
@@ -840,7 +854,7 @@ fn relative(ask: &Ask<'_>, image: &[Vec<u8>]) -> Result<(bool, usize), Reason> {
     if alias {
         return Ok((true, 0));
     }
-    let leader_path = view_path(ast, c0).ok_or(Reason::SpellRejected)?;
+    let leader_path = view_path(ast, c0).ok_or(R::LeaderViewPathUnknown)?;
     if leader_path.iter().any(|c| c.name.is_none()) {
         return Ok((true, 0));
     }
@@ -866,7 +880,7 @@ fn relative(ask: &Ask<'_>, image: &[Vec<u8>]) -> Result<(bool, usize), Reason> {
 /// looked up (or absolutely when `--to` is not under it, or `::` was
 /// written); the components after the root re-emitted from their namespaces'
 /// own names.
-fn reroot(ask: &Ask<'_>, global: bool) -> Result<(bool, Vec<Vec<u8>>), Reason> {
+fn reroot(ask: &Ask<'_>, global: bool) -> Result<(bool, Vec<Vec<u8>>), Why> {
     let ast = ask.unit.ast();
     let from = &ask.rule.from;
     let to = &ask.rule.to;
@@ -875,12 +889,12 @@ fn reroot(ask: &Ask<'_>, global: bool) -> Result<(bool, Vec<Vec<u8>>), Reason> {
         match one_namespace(ast, set) {
             Some((ns, false)) => named.push(ns),
             // An alias, or a component naming no one namespace: not respelled.
-            _ => return Err(Reason::SpellRejected),
+            _ => return Err(R::RerootQualifierNotNamespace.into()),
         }
     }
     let paths: Vec<Vec<Component>> = named
         .iter()
-        .map(|&ns| view_path(ast, ns).ok_or(Reason::SpellRejected))
+        .map(|&ns| view_path(ast, ns).ok_or(Why::from(R::RerootViewPathUnknown)))
         .collect::<Result<_, _>>()?;
     let text = |c: &Component| -> Option<Vec<u8>> {
         c.name.map(|s| ast.symbols().as_str(s).as_bytes().to_vec())
@@ -891,16 +905,16 @@ fn reroot(ask: &Ask<'_>, global: bool) -> Result<(bool, Vec<Vec<u8>>), Reason> {
         .position(|p| {
             p.len() == from.len() && p.iter().zip(from).all(|(c, f)| text(c).as_ref() == Some(f))
         })
-        .ok_or(Reason::SpellRejected)?;
+        .ok_or(R::RerootNoRootComponent)?;
     // Components 0..=j name `from[len - (j + 1)..]`, each the previous one's
     // child.
     if j + 1 > from.len() {
-        return Err(Reason::SpellRejected);
+        return Err(R::RerootRootTooDeep.into());
     }
     for i in 1..=j {
         let parent = paths[i].len().checked_sub(2).map(|k| paths[i][k].ns);
         if parent != Some(named[i - 1]) {
-            return Err(Reason::SpellRejected);
+            return Err(R::RerootChainBrokenAbove.into());
         }
     }
     let base = &from[..from.len() - (j + 1)];
@@ -910,15 +924,15 @@ fn reroot(ask: &Ask<'_>, global: bool) -> Result<(bool, Vec<Vec<u8>>), Reason> {
         (false, to[base.len()..].to_vec())
     };
     if out.is_empty() {
-        return Err(Reason::SpellRejected);
+        return Err(R::RerootEmptySpelling.into());
     }
     for (i, p) in paths.iter().enumerate().skip(j + 1) {
         let parent = p.len().checked_sub(2).map(|k| p[k].ns);
         if parent != Some(named[i - 1]) {
-            return Err(Reason::SpellRejected);
+            return Err(R::RerootChainBrokenBelow.into());
         }
-        let last = p.last().ok_or(Reason::SpellRejected)?;
-        out.push(text(last).ok_or(Reason::UnnamedView)?);
+        let last = p.last().ok_or(R::RerootEmptyPath)?;
+        out.push(text(last).ok_or(Why::from(Reason::UnnamedView))?);
     }
     Ok((lead, out))
 }

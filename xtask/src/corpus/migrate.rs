@@ -1396,10 +1396,11 @@ fn execute_run(
     say(
         out,
         &format!(
-            "outcomes (total={}): wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
+            "outcomes (total={}): moved={} wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
              refused={} verify_rejected={} clang_rejected={} unchanged={} indeterminate={} \
              clang_failed={clang_failed} wrong_by_outcome={wrong_by_outcome}",
             totals.total,
+            moved_text(summary.pins.movers, summary.pins.stayers),
             totals.wrong,
             totals.broken,
             totals.frozen,
@@ -1475,6 +1476,8 @@ fn execute_run(
         ("policy", policy.as_ref().map_or(Value::Null, |(p, _)| p.clone())),
         ("witnesses", witnesses.as_deref().map_or(Value::Null, asked::witnesses_json)),
         ("kept", kept.as_ref().map_or(Value::Null, asked::kept_json)),
+        ("moved_pct", summary.pins.moved_pct().map_or(Value::Null, Value::Float)),
+        ("stayer_census", summary.pins.stayer_census.clone()),
         (
             "excluded_entries",
             obj(excluded_entries.into_iter().map(|(cause, n)| (cause, u64_val(n))).collect()),
@@ -1602,6 +1605,12 @@ fn execute_run(
         say(out, "corpus migrate: ok");
     }
     Ok((!matches!(status, "error" | "vacuous"), history))
+}
+
+/// WP-404: `moved %` with its counts, `32.3%(916/2840)`, or `-` with no units.
+pub fn moved_text(movers: u64, stayers: u64) -> String {
+    moved_pct(movers, stayers)
+        .map_or_else(|| "-".to_owned(), |p| format!("{p:.1}%({movers}/{})", movers + stayers))
 }
 
 /// The history fields of §6.6.2: the policy entries asked and honoured, the
@@ -2256,6 +2265,39 @@ struct PinRecord {
     macro_pin_none_by_reason: Value,
     macro_edited_t1: u64,
     macro_edited_t2: u64,
+    /// WP-404: the summary's stayer census (`null` from a slip without one).
+    stayer_census: Value,
+}
+
+/// WP-404: `moved %`, the last round's movers over its movers and stayers (owned units
+/// under `--from`), in percent to one decimal; `null` with neither.
+#[allow(clippy::cast_precision_loss, reason = "a display share of unit counts")]
+pub fn moved_pct(movers: u64, stayers: u64) -> Option<f64> {
+    let all = movers + stayers;
+    (all > 0).then(|| (movers as f64 * 1000.0 / all as f64).round() / 10.0)
+}
+
+/// WP-404: checks the summary's stayer census against the last round: its movers and
+/// stayers are the round's, `by_rule` sums to the stayers and `pinned_by_class` to
+/// `by_rule["S6:pin"]`.
+fn check_census(census: &Value, last: Option<&Value>) -> Result<(), String> {
+    let bad = |what: &str| Err(format!("migration summary `stayer_census`: {what}"));
+    let movers = summary_number(census, "movers")?;
+    let stayers = summary_number(census, "stayers")?;
+    let (by_rule, rule_sum) = round_counts(census, "by_rule")?;
+    let (_, pinned_sum) = round_counts(census, "pinned_by_class")?;
+    if let Some(last) = last
+        && (summary_number(last, "movers")?, summary_number(last, "stayers")?) != (movers, stayers)
+    {
+        return bad("movers and stayers are not the last round's");
+    }
+    if rule_sum != stayers {
+        return bad("`by_rule` does not sum to `stayers`");
+    }
+    if pinned_sum != get_field(&by_rule, "S6:pin").and_then(get_count).unwrap_or(0) {
+        return bad("`pinned_by_class` does not sum to `by_rule[\"S6:pin\"]`");
+    }
+    Ok(())
 }
 
 /// An object of non-negative counts in `round` and their sum.
@@ -2309,7 +2351,11 @@ impl PinRecord {
             macro_pin_none_by_reason: round_counts(v, "macro_pin_none_by_reason")?.0,
             macro_edited_t1: summary_number(v, "macro_edited_t1")?,
             macro_edited_t2: summary_number(v, "macro_edited_t2")?,
+            stayer_census: get_field(v, "stayer_census").cloned().unwrap_or(Value::Null),
         };
+        if !matches!(rec.stayer_census, Value::Null) {
+            check_census(&rec.stayer_census, rounds.last())?;
+        }
         if round_counts(v, "macro_pin_none_by_reason")?.1 != rec.macro_pin_none {
             return Err("migration summary `macro_pin_none` is not the sum of \
                         `macro_pin_none_by_reason`"
@@ -2338,11 +2384,17 @@ impl PinRecord {
         Ok(rec)
     }
 
+    /// WP-404: see [`moved_pct`].
+    fn moved_pct(&self) -> Option<f64> {
+        moved_pct(self.movers, self.stayers)
+    }
+
     fn fields(&self) -> Vec<(&'static str, Value)> {
         let per_round = |v: &[u64]| Value::Array(v.iter().map(|&n| u64_val(n)).collect());
         vec![
             ("movers", u64_val(self.movers)),
             ("stayers", u64_val(self.stayers)),
+            ("moved_pct", self.moved_pct().map_or(Value::Null, Value::Float)),
             ("stay_seeds_by_rule", self.stay_seeds_by_rule.clone()),
             ("pins_added", u64_val(self.pins_added)),
             ("pin_budget", u64_val(self.pin_budget)),
