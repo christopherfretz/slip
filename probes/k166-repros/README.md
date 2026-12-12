@@ -37,6 +37,11 @@ constructor.
   added directive, whose guard has no input.
 - `g13-using-declaration-head`: `QualifierUnstable` on a name found through a
   using-declaration into a split namespace, which no pin cures.
+- `g14-unwritable-retarget`: a Kiln request. A written directive Slip keeps
+  as written while the split renames its nominee (a retarget not written, here
+  beside a destination with residents): the projection reads it renamed, so
+  Slip refuses the unit (`projection_directive_edit`). Request: an input for
+  a written directive kept while its nominee is renamed.
 
 Run one with a built `slip`:
 
