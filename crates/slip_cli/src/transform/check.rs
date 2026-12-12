@@ -296,6 +296,7 @@ fn verify(
         run: args::os_bytes(summary.run_path.as_os_str()).into_owned(),
     };
     let mut report = Report::new(header, declared.1);
+    report.set_pattern_premise(input.plan.closed_world, false, false);
     report.overlay(overlay.0, overlay.1);
     report.pre_round(input.round);
     report.identities(pass.identities.clone());

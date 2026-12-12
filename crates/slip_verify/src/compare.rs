@@ -17,10 +17,11 @@ use slip_model::digests::{
 use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
-    Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, ChangedSite, RelaxedSite,
-    RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE, SetElem,
-    SiteKind, pattern_digest, set_payload_digest_checked,
+    Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, ChangedSite,
+    RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE,
+    SCOPED_STAYER, SiteKind, pattern_digest, set_payload_digest_checked,
 };
+use slip_model::transform::Ownership;
 use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
 
 /// Longest `Verdict::reason`, in bytes (`spec/verify.md` §6, `spec/model.md` §8).
@@ -324,6 +325,8 @@ pub struct RelaxedContext<'a> {
     pub has_namespace_rule: bool,
     /// Whether a namespace rule was used in this observer (`rule_use` count > 0; §3.3).
     pub namespace_rule_used: bool,
+    /// Owned files, supplied only when the closed-world premise can apply.
+    pub closed_world: Option<&'a Ownership>,
     /// Whether a string site's claim index holds in both parses of this observer (§4.3).
     pub claim_holds: &'a dyn Fn(u64) -> bool,
     /// What the pre-image's failed attempts' selection places prove,
@@ -917,30 +920,28 @@ fn find_relaxed(
 /// path, such as a using in the global namespace; so the hider alone made the
 /// difference, and the hider's own declarations differ and are judged by
 /// their own class); `SCOPED_NON_MOVING` passes only when lost with `main`, never on a
-/// hider; `SCOPED_STAYER` and `SCOPED_UNRELATED` never pass. A keyless
+/// hider. When the closed-world premise applies to the owned template,
+/// the same differences pass, as does a lost `SCOPED_STAYER` element.
+/// `SCOPED_UNRELATED` never passes. A keyless
 /// differing element (`None`) refuses. `Some(true)` when some element passed
 /// by the main-file exemption alone.
-#[allow(
-    clippy::fn_params_excessive_bools,
-    reason = "three independent facts of one site pair: the having clear, lost, main"
-)]
 fn differing_elems_pass(
-    has: &[SetElem],
-    lacks: &[SetElem],
-    lacks_hider: &[Vec<u8>],
-    has_clear: bool,
+    has: &RelaxedSite,
+    lacks: &RelaxedSite,
     lost: bool,
-    main: bool,
+    owned: bool,
     created: &[Digest],
 ) -> Option<bool> {
     let mut by_main = false;
+    let main = has.main && lacks.main;
+    let lacks_hider = hider_of(lacks);
     // FR6 (WE1): the hider made the difference alone only when the image that
     // has the element does not reach the hider's declarations itself.
     let hider_alone = !lacks_hider.is_empty()
-        && has_clear
-        && !lacks_hider.iter().any(|h| has.iter().any(|o| &o.ref_bytes == h));
-    for e in has {
-        if lacks.iter().any(|o| o.ref_bytes == e.ref_bytes) {
+        && has.clear
+        && !lacks_hider.iter().any(|h| has.elems.iter().any(|o| &o.ref_bytes == h));
+    for e in &has.elems {
+        if lacks.elems.iter().any(|o| o.ref_bytes == e.ref_bytes) {
             continue;
         }
         let k = e.key?;
@@ -957,6 +958,8 @@ fn differing_elems_pass(
                 by_main = true;
                 true
             }
+            SCOPED_RULE if owned => true,
+            SCOPED_NON_MOVING | SCOPED_STAYER if owned && lost => true,
             SCOPED_ENCLOSING => hider_alone,
             _ => false,
         };
@@ -1004,6 +1007,7 @@ fn site_passes(
     post_s: &RelaxedSite,
     cx: &RelaxedContext<'_>,
     exemptions: &Exemptions,
+    owned: bool,
 ) -> Option<SitePass> {
     if pre_s.kind != post_s.kind {
         return None;
@@ -1026,27 +1030,11 @@ fn site_passes(
                 return None;
             }
             // Lost elements (pre-only) of classes 2 and 3, and gained movers
-            // (post-only class 2), pass only by the main-file exemption (MF3,
-            // FR3, FR4).
-            let main = pre_s.main && post_s.main;
-            let lost_by_main = differing_elems_pass(
-                &pre_s.elems,
-                &post_s.elems,
-                hider_of(post_s),
-                pre_s.clear,
-                true,
-                main,
-                exemptions.created(),
-            )?;
-            let gained_by_main = differing_elems_pass(
-                &post_s.elems,
-                &pre_s.elems,
-                hider_of(pre_s),
-                post_s.clear,
-                false,
-                main,
-                exemptions.created(),
-            )?;
+            // (post-only class 2), require the main-file or closed-world exemption.
+            let lost_by_main =
+                differing_elems_pass(pre_s, post_s, true, owned, exemptions.created())?;
+            let gained_by_main =
+                differing_elems_pass(post_s, pre_s, false, owned, exemptions.created())?;
             let by_main = lost_by_main || gained_by_main;
             // N-d: every changed set site can select a user-defined
             // function (WP-189's unexposed interims were retired at Kiln pin
@@ -1054,6 +1042,9 @@ fn site_passes(
             let mut flags = CHANGED_EXPOSED;
             if by_main {
                 flags |= CHANGED_MAIN_FILE;
+            }
+            if owned {
+                flags |= CHANGED_OWNED;
             }
             Some(SitePass::Changed(flags))
         }
@@ -1112,8 +1103,11 @@ fn try_step_2r(
     let mut changed: Vec<ChangedSite> = Vec::new();
     let mut strings: u64 = 0;
     let mut set_payloads: Vec<(Digest, Digest)> = Vec::new();
+    let owned = cx
+        .closed_world
+        .is_some_and(|files| files.is_owned(pk[0].file) && files.is_owned(qk[0].file));
     for (idx, (pre_s, post_s)) in pre_u.sites.iter().zip(&post_u.sites).enumerate() {
-        let Some(differs) = site_passes(pre_s, post_s, cx, exemptions) else {
+        let Some(differs) = site_passes(pre_s, post_s, cx, exemptions, owned) else {
             stats.refused += 1;
             return Ok(None);
         };
