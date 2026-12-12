@@ -903,22 +903,20 @@ fn publish_attempt(
         );
     }
     let wall_ns = u64_val(elapsed_ns(total_start));
+    let finish_field = |name: &str, value: &mut Value| match name {
+        "wall_ns" => *value = wall_ns.clone(),
+        "status" if stop == "bound" => *value = Value::Str("unfinished".to_owned()),
+        _ => {}
+    };
     if let Value::Object(fields) = &mut selected.result {
-        if stop == "bound"
-            && let Some((_, value)) = fields.iter_mut().find(|(name, _)| name == "status")
-        {
-            *value = Value::Str("unfinished".to_owned());
+        for (name, value) in fields.iter_mut() {
+            finish_field(name, value);
         }
         fields.push(("verify_feedback".to_owned(), run.details.clone()));
         fields.push(("moved_percent_owned".to_owned(), percent.clone()));
-        fields.push(("wall_ns".to_owned(), wall_ns.clone()));
     }
     for (name, value) in &mut selected.history {
-        if *name == "wall_ns" {
-            *value = wall_ns.clone();
-        } else if *name == "status" && stop == "bound" {
-            *value = Value::Str("unfinished".to_owned());
-        }
+        finish_field(name, value);
     }
     selected.history.push(("moved_percent_owned", percent));
     selected.history.push(("verify_feedback", run.details));
