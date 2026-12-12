@@ -156,13 +156,8 @@ pub fn with_input<R>(
     let sm = unit.sm();
     let not_an_input: RefCell<Option<String>> = RefCell::new(None);
     let subject_path = |file: FileId| -> Vec<u8> {
-        if let Some(real) = unit.ownership_path(file) {
+        if let Some(real) = unit.real_path(file) {
             return subject(real);
-        }
-        if sm.file_origin(file) == slip_kiln::kiln::source::FileOrigin::Identified {
-            // A skipped-include probe names a file without reading it. An
-            // unmapped target cannot prove read-only ownership.
-            return Vec::new();
         }
         let name = sm.file_name(file);
         if name.starts_with('<') {

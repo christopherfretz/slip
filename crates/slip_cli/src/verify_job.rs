@@ -32,7 +32,7 @@ use slip_digest::{
 };
 use slip_exec::store::Store;
 use slip_exec::worker::Job;
-use slip_kiln::{Lookups, ParseOptions};
+use slip_kiln::{Lookups, ParseOptions, Unit};
 use slip_model::agreement::{Binding, Declares, ExistingUse, RebuiltUse, RuleUse, Surplus, Use};
 use slip_model::declared::{Declared, ExistingOpening};
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
@@ -501,6 +501,22 @@ pub(crate) fn active_existing_openings(
         .collect())
 }
 
+fn verify_read_only_files(
+    unit: &Unit<'_>,
+    files: Option<&Ownership>,
+    subject: &dyn Fn(&[u8]) -> Vec<u8>,
+    input: &slip_digest::Input<'_>,
+) -> ReadOnlyFiles {
+    // The eager ownership scan also visits unopened skipped include targets.
+    // Semantic subject paths still require files from the shard's inputs.
+    let classify = |file| match unit.skipped_include_path(file) {
+        Some([]) => Vec::new(),
+        Some(path) => subject(path),
+        None => (input.subject_path)(file),
+    };
+    ReadOnlyFiles::new(files, input.sm, &classify)
+}
+
 /// Step 1 (§5.2): the post-image parsed and walked under the declared
 /// rules, with the read-only files decided from each buffer's real path
 /// (`Input::subject_path` maps the real path, never the path as the front
@@ -543,7 +559,7 @@ fn post_walk(
             (unit.errors() == 0).then(|| {
                 let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                 let out = with_input(unit, subject, |input| {
-                    let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
+                    let read_only = verify_read_only_files(unit, files, subject, input);
                     let options = Options {
                         rules,
                         read_only: ReadOnly::files(&read_only),
@@ -721,7 +737,7 @@ fn overlay_walk<'o>(
                 }
                 let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                 let walked = with_input(unit, subject, |input| {
-                    let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
+                    let read_only = verify_read_only_files(unit, files, subject, input);
                     let options = Options {
                         rules,
                         read_only: ReadOnly::files(&read_only),
