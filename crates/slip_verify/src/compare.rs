@@ -961,14 +961,13 @@ fn differing_elems<'a>(
         if lacks.iter().any(|o| o.ref_bytes == e.ref_bytes) {
             return None;
         }
-        let pass =
-            e.key.filter(|k| created.binary_search(k).is_err()).and_then(|_| match e.scoped {
-                SCOPED_EXISTING if !lost => Some(false),
-                SCOPED_RULE if main => Some(true),
-                SCOPED_NON_MOVING if lost && main => Some(true),
-                SCOPED_ENCLOSING if hider_alone => Some(false),
-                _ => None,
-            });
+        let pass = e.key.filter(|k| created.binary_search(k).is_err()).and(match e.scoped {
+            SCOPED_EXISTING if !lost => Some(false),
+            SCOPED_RULE if main => Some(true),
+            SCOPED_NON_MOVING if lost && main => Some(true),
+            SCOPED_ENCLOSING if hider_alone => Some(false),
+            _ => None,
+        });
         Some((i, pass))
     })
 }

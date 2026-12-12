@@ -323,4 +323,40 @@ mod tests {
         assert_eq!(get_str(&settled.details, "stop"), Some("no_eligible_pin"));
         assert_eq!(settled.selected.units[0].outcome, UnitOutcome::VerifyRejected);
     }
+
+    #[test]
+    fn wp421_run_wide_failure_withholds_a_pin_for_a_known_mover() {
+        let pin = candidate(1, 0);
+        let report = obj(vec![
+            ("run_wide_failure", Value::Bool(true)),
+            (
+                "binding_changes",
+                Value::Array(vec![obj(vec![
+                    ("observer", Value::Str(pin.observer.to_string())),
+                    ("finding", Value::Str(pin.finding.to_string())),
+                    ("before_unit", Value::Str(pin.unit.to_string())),
+                    ("after_unit", Value::Null),
+                    ("holder", Value::Null),
+                ])]),
+            ),
+        ]);
+        let sides = Sides { movers: BTreeSet::from([pin.unit.to_string()]), ..Sides::default() };
+        let result = unit(1, UnitOutcome::VerifyRejected);
+        assert!(pins(&report, &sides, &[result], 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn wp421_a_wrong_trial_is_visible_in_the_terminal_result() {
+        use UnitOutcome::{VerifyRejected, Wrong};
+        let settled = settle(2, |index, _| match index {
+            0 => Ok(attempt(vec![unit(1, VerifyRejected)], Some(candidate(1, 0)))),
+            1 => Ok(Attempt { passed: false, wrong: 1, ..attempt(vec![unit(1, Wrong)], None) }),
+            _ => panic!("continued after a wrong verdict"),
+        })
+        .ok()
+        .unwrap();
+        assert_eq!(get_str(&settled.details, "stop"), Some("wrong"));
+        assert!(!settled.selected.passed);
+        assert_eq!(settled.selected.units[0].outcome, Wrong);
+    }
 }
