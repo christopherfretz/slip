@@ -1,0 +1,2 @@
+-167 frozen head 35df7d1b7 (Kiln 54bcc2504), kept runs. lib-support-slice: verified 9 vbo 123 unchanged 12 indet 7 vr 0, wrong 0, movers 1664->915, moved_owned 32.2% (= main). support (SupportTests closure): verified 12 vbo 145 unchanged 12 indet 112 vr 14 refused 1, wrong 0, movers 2469->1032, moved_owned 26.5% (1032/3895; main 1020 at its own pin, same-pin main control mmain 7b93ca952 support running).
+Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.
