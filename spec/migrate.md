@@ -4016,7 +4016,9 @@ order (195-K §2.5):
 3. that path rooted (rung 3; rung 1 for a name written rooted).
 
 A relative leader Kiln refuses (`qualifier_unstable`, for example a
-two-view namespace under a paired directive) goes rooted. A
+two-view namespace under a paired directive) goes rooted. An unqualified
+name Kiln refuses rooted (a type specifier would absorb the `::`) takes
+the relative path inserted before it, when Kiln certifies that. A
 using-declaration naming a mover is spelled like any other name. When no
 form is certified the site refuses `spell_rejected` with Kiln's
 `RequalReason` for the rooted form as its code (`kiln_<reason>`,

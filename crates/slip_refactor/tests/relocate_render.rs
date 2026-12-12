@@ -17363,12 +17363,15 @@ fn rq_t2_rooted_after_colon_in_base_clause_refuses() {
 /// blank (`c?0:f()`), written at rung 3 would be `c?0:::acme::f()`:
 /// `spell_rejected`, as in a body.
 #[test]
-fn rq_t0_rooted_after_colon_refuses() {
+fn rq_t0_rooted_after_colon_takes_the_relative_path() {
     let src = "namespace legacy { inline int f() { return 1; } inline int k(bool c) { return c?0:f(); } }\nint main() { return legacy::k(false) - 1; }\n";
     let done = converge("rq_t0_colon", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::k\n");
-    assert_t2_refused_as_written("rq_t0_colon", &done, "spell_rejected");
-    // WP-405: Kiln refuses the glued spelling first.
-    assert_spell_codes("rq_t0_colon", engine(&done), "kiln_qualifier_glues");
+    // WP-405: Kiln refuses the rooted form (`::` glued to the `:`), and
+    // certifies the relative path inserted before the name (main refused).
+    let e = engine(&done);
+    assert!(e.accepted && e.edited, "{:?}", e.refusals);
+    assert!(engine_text(&done, "m.cpp").contains("return c?0:acme::f();"));
+    assert_eq!(rq_same_exit("rq_t0_colon", &done, &["m.cpp"]), Some(0));
 }
 
 /// F1's control: the same body with a blank after the `:` is written rooted,
