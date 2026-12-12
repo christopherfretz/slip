@@ -47,15 +47,23 @@
 //! - the key is not a `Deduction` or `PartialMatch` and a place is not a
 //!   substitution: such a place names where the key was substituted, not
 //!   a selection (Kiln §18.14.12, WP-4981).
+//!
+//! A genuinely one-sided key may carry Kiln's discarded-only mark
+//! (§18.14.14, WP-424). Step 3 checks the selections of every named root,
+//! including a positively recorded built-in operator. These holders are
+//! independent of the attempt's own places: a mark also covers a key used
+//! inside a discarded trial.
 
 use std::collections::{HashMap, HashSet};
 
 use slip_kiln::kiln::ast::written_refs::{
-    RefRole, SelectionPlace, SubstKeyId, SubstKind, SubstOutcome, TokenLessRole,
+    REF_BUILTIN, RefRole, SPEC_BUILTIN, SelectionPlace, SubstKeyId, SubstKind, SubstOutcome,
+    TokenLessRole,
 };
 use slip_kiln::kiln::ast::{Ast, DeclId};
 use slip_model::Digest;
-use slip_model::relaxed::AttemptFeed;
+use slip_model::digests::GroupClass;
+use slip_model::relaxed::{AttemptFeed, DiscardedProof};
 
 use crate::units::Written;
 use crate::walk::Walk;
@@ -147,6 +155,32 @@ fn place(ast: &Ast, p: SelectionPlace) -> Place {
     }
 }
 
+/// A discarded root can positively name a built-in operator. The holder
+/// writes its opcode and converted operands (and, for a specialization
+/// row, the explicit built-in selection).
+fn discarded_place(ast: &Ast, p: SelectionPlace) -> Place {
+    let refs = &ast.written_refs;
+    match p {
+        SelectionPlace::Written(id) => {
+            let r = refs.get(id);
+            if r.role == RefRole::Operator && r.flags & REF_BUILTIN != 0 && r.entity.is_none() {
+                return r.enclosing.ok_or(NO_HOLDER);
+            }
+        }
+        SelectionPlace::Spec(id) => {
+            let s = refs.spec(id);
+            if refs.get(s.entry).role == RefRole::Operator
+                && s.flags & SPEC_BUILTIN != 0
+                && s.entity.is_none()
+            {
+                return Ok(s.spec);
+            }
+        }
+        _ => {}
+    }
+    place(ast, p)
+}
+
 /// The feeds of every failed attempt unit in `written`, and of every
 /// substitution unit an attempt was made in, up the chain (WP-391), sorted
 /// by `(key, digest)`; see the module documentation.
@@ -186,6 +220,7 @@ pub(crate) fn feeds(w: &Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
             .chain(ast.described_template(h).into_iter().flat_map(decls))
             .find_map(|d| by_entity.get(&d))
     };
+    let mut discarded = discarded_proofs(ast, written, &attempts, &units_of);
     let mut out = Vec::with_capacity(attempts.len());
     let mut seen: HashSet<SubstKeyId> = attempts.iter().map(|&(_, id)| id).collect();
     // The attempts, then each outer key's unit not yet given a feed.
@@ -210,10 +245,72 @@ pub(crate) fn feeds(w: &Walk<'_>, written: &[Written]) -> Vec<AttemptFeed> {
             }
             Err(why) => (Err(why), Vec::new()),
         };
-        out.push(AttemptFeed { key: u.key, digest: u.digest, holders, outers });
+        let discarded = discarded.remove(&u.key);
+        out.push(AttemptFeed { key: u.key, digest: u.digest, holders, outers, discarded });
     }
     out.sort_by_key(|a| (a.key, a.digest));
     out
+}
+
+/// Every raw occurrence of a key must prove every root. Count the units
+/// as grouping will, so comparison can check that its open groups hold
+/// all the occurrences in this image.
+fn discarded_proofs<'u>(
+    ast: &Ast,
+    written: &[Written],
+    attempts: &[(&Written, SubstKeyId)],
+    units_of: &dyn Fn(DeclId) -> Option<&'u Vec<Digest>>,
+) -> HashMap<Digest, DiscardedProof> {
+    let refs = &ast.written_refs;
+    let keys: HashSet<Digest> = attempts
+        .iter()
+        .filter(|&&(u, id)| u.cause().is_none() && !refs.subst_discard_marks(id).is_empty())
+        .map(|(u, _)| u.key)
+        .collect();
+    if keys.is_empty() {
+        return HashMap::new();
+    }
+    #[derive(Default)]
+    struct Pending<'a> {
+        units: HashSet<(GroupClass, &'a [u8], Digest)>,
+        holders: Vec<Digest>,
+    }
+    let mut pending = HashMap::new();
+    for u in written.iter().filter(|u| keys.contains(&u.key)) {
+        let proof = pending.entry(u.key).or_insert_with(|| Some(Pending::default()));
+        let Some(proving) = proof.as_mut() else { continue };
+        if u.cause().is_some() {
+            *proof = None;
+            continue;
+        }
+        let Some(id) = u.substitution().and_then(|s| s.key) else {
+            *proof = None;
+            continue;
+        };
+        let roots = refs.subst_discard_marks(id);
+        if roots.is_empty() || refs.subst_discard_more(id) != 0 {
+            *proof = None;
+            continue;
+        }
+        proving.units.insert((u.class, u.file.as_ref(), u.digest));
+        for &(_, root) in roots {
+            let place = discarded_place(ast, refs.discard_trial(root).place);
+            let Some(units) = place.ok().and_then(units_of) else {
+                *proof = None;
+                break;
+            };
+            proving.holders.extend_from_slice(units);
+        }
+    }
+    pending
+        .into_iter()
+        .filter_map(|(key, proving)| {
+            let Pending { units, mut holders } = proving?;
+            holders.sort_unstable();
+            holders.dedup();
+            Some((key, DiscardedProof { units: units.len(), holders }))
+        })
+        .collect()
 }
 
 /// What the places of key `id` give (the units of their holders; the outers as Kiln's

@@ -1336,7 +1336,9 @@ pub fn compare_groups_full(
                 continue;
             }
             let (pk, qk) = derived_runs(key);
-            let proof = if attempt || pk.is_empty() != qk.is_empty() {
+            let proof = if attempt && discarded_only_proven(key, pk, qk, cx, &equal) {
+                Some(Vec::new())
+            } else if attempt || pk.is_empty() != qk.is_empty() {
                 attempt_proven(key, pk, qk, cx, &equal, attempt)
             } else {
                 None
@@ -1464,6 +1466,35 @@ fn unit_equal(pk: &[Occ<'_>], qk: &[Occ<'_>]) -> bool {
     }
     let (r, a) = differences(pk, qk);
     r.is_empty() && a.is_empty()
+}
+
+/// §4 step 3 (WP-424): every occurrence of a genuinely one-sided key
+/// carries Kiln's discarded-only mark, and all its named selections are
+/// unchanged. Counting the full group coverage rules out an equal group
+/// holding another occurrence in both images.
+fn discarded_only_proven(
+    key: Digest,
+    pk: &[Occ<'_>],
+    qk: &[Occ<'_>],
+    cx: &RelaxedContext<'_>,
+    equal: &dyn Fn(Digest) -> bool,
+) -> bool {
+    let (units, feeds) = match (pk, qk) {
+        ([], [_, ..]) => (qk, cx.post_attempts),
+        ([_, ..], []) => (pk, cx.pre_attempts),
+        _ => return false,
+    };
+    if !units.iter().all(|u| !u.indeterminate && u.substitution_attempt) {
+        return false;
+    }
+    let start = feeds.partition_point(|f| f.key < key);
+    let mut proofs =
+        feeds[start..].iter().take_while(|f| f.key == key).filter_map(|f| f.discarded.as_ref());
+    let Some(proof) = proofs.next() else { return false };
+    proofs.next().is_none()
+        && proof.units == units.len()
+        && !proof.holders.is_empty()
+        && proof.holders.iter().all(|&h| equal(h))
 }
 
 /// §4 step 3 for a failed substitution attempt `key` whose units differ

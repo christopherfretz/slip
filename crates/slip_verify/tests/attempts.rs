@@ -7,7 +7,7 @@
 
 use slip_model::Digest;
 use slip_model::digests::{Group, GroupClass, Unit, group_digest};
-use slip_model::relaxed::AttemptFeed;
+use slip_model::relaxed::{AttemptFeed, DiscardedProof};
 use slip_model::verdict::FindingKind;
 use slip_verify::compare::{Comparison, Exemptions, RelaxedContext, compare_groups_relaxed};
 
@@ -38,6 +38,7 @@ fn feed(key: u8, dig: u8, holders: Result<Vec<u8>, &'static str>) -> AttemptFeed
         digest: d(dig),
         holders: holders.map(|h| h.into_iter().map(d).collect()),
         outers: Vec::new(),
+        discarded: None,
     }
 }
 
@@ -83,6 +84,38 @@ fn run(
 
 fn attempt_finding(c: &Comparison) -> bool {
     c.findings.iter().any(|f| f.kind == FindingKind::DerivedChanged && f.key == Some(d(ATTEMPT)))
+}
+
+/// The discarded-only proof covers every occurrence and every selected holder.
+#[test]
+fn wp424_discarded_proof_requires_one_sided_coverage_and_equal_holders() {
+    let run = |pre_feeds, post_feeds, post_attempt: Option<Unit>, post_holder| {
+        run_nested(
+            (5, 5),
+            vec![unit(CALLER_OPERANDS, 6), attempt(ATTEMPT, 2)],
+            std::iter::once(unit(CALLER_OPERANDS, post_holder)).chain(post_attempt).collect(),
+            pre_feeds,
+            post_feeds,
+        )
+    };
+    let proof = |units, holders| AttemptFeed {
+        discarded: Some(DiscardedProof { units, holders }),
+        ..feed(ATTEMPT, 2, Err("place/none"))
+    };
+    let holders = vec![d(CALLER), d(CALLER_OPERANDS)];
+    let full = [proof(1, holders.clone())];
+    let passes = run(&full, &[], None, 6);
+    assert!(passes.findings.is_empty(), "{:?}", passes.findings);
+    assert_eq!(passes.relaxed_stats.attempts_accepted, 1);
+    for fails in [
+        run(&full, &[], Some(attempt(ATTEMPT, 3)), 6),
+        run(&full, &[], None, 7),
+        run(&[], &full, None, 6),
+        run(&[proof(2, holders)], &[], None, 6),
+        run(&[proof(1, Vec::new())], &[], None, 6),
+    ] {
+        assert!(attempt_finding(&fails), "{:?}", fails.findings);
+    }
 }
 
 #[test]
@@ -326,6 +359,7 @@ fn nested(key: u8, dig: u8, outers: &[u8]) -> AttemptFeed {
         digest: d(dig),
         holders: Ok(Vec::new()),
         outers: outers.iter().copied().map(d).collect(),
+        discarded: None,
     }
 }
 
@@ -502,6 +536,7 @@ fn wp391_every_outer_and_holder_must_prove() {
         digest: d(2),
         holders: Ok(holders.into_iter().map(d).collect()),
         outers: vec![d(OUTER)],
+        discarded: None,
     };
     let units = || vec![unit(CALLER_OPERANDS, 1), attempt(OUTER, 1), attempt(NESTED, 2)];
     let post = || vec![unit(CALLER_OPERANDS, 7)];

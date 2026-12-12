@@ -45,6 +45,9 @@ mod wp383_review_variants;
 #[path = "verify/wp420_closed_world.rs"]
 mod wp420_closed_world;
 
+#[path = "verify/wp424_discarded_candidates.rs"]
+mod wp424_discarded_candidates;
+
 #[path = "verify/wp325_destructor.rs"]
 mod wp325_destructor;
 

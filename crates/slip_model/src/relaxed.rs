@@ -298,12 +298,11 @@ pub fn pattern_digest(
     tagged_digest(RELAXED_PATTERN_TAG, e.as_bytes())
 }
 
-/// What one failed substitution attempt's selection places prove
-/// (`spec/verify.md` §4 step 3, "A failed substitution attempt"; WP-345).
+/// Selection evidence for one substitution unit (WP-345 and WP-424).
 ///
-/// The walk gives one per attempt unit it wrote (`slip_digest::Output::attempts`),
-/// sorted by `(key, digest)`. It is part of no digest and of no shard: the
-/// comparison reads it in the job that walked both images.
+/// The walk gives feeds for failed attempts and their outer keys. They
+/// are sorted by `(key, digest)` and read only in the job that walked
+/// both images.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AttemptFeed {
     /// The attempt unit's key.
@@ -321,4 +320,16 @@ pub struct AttemptFeed {
     /// same in both images when each of these is (`spec/verify.md` §4
     /// step 3). Empty when `holders` is `Err`.
     pub outers: Vec<Digest>,
+    /// Evidence for this key's discarded-only mark, present on at most one feed
+    /// for the key (Kiln §18.14.14, `spec/verify.md` §4 step 3).
+    pub discarded: Option<DiscardedProof>,
+}
+
+/// The proof Kiln's discarded-only mark gives for one substitution key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscardedProof {
+    /// The number of the key's grouped units across the entire image.
+    pub units: usize,
+    /// Units carrying the selections of all roots, strictly ascending.
+    pub holders: Vec<Digest>,
 }
