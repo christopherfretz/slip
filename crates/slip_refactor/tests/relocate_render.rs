@@ -18175,3 +18175,7 @@ int h() { return call(L{}) + call(lam); }
         assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)), "{tag}");
     }
 }
+
+/// Review probes (zz): real uses beside the forward-only potential reach.
+#[path = "zz_wp407_probe/cases.rs"]
+mod zz_wp407_probe;

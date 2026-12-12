@@ -9375,3 +9375,7 @@ fn only_outside_seed_skips_dependency_units() {
     assert_eq!(out.stay_set.get(&dep), Some(&[StayReason::S1Dependency][..]));
     assert_eq!(only_counter(&out, "m4.fold.outside_only"), Some(1));
 }
+
+/// Review probe (zz).
+#[path = "zz_wp407_fold.rs"]
+mod zz_wp407_fold;
