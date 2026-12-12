@@ -12,6 +12,8 @@
 //!   planner was given;
 //! - `observers` (optional): one `<tu> <flag>…` per line; the default is
 //!   every `pre/*.cpp` with no flag;
+//! - `compiler` (optional): the compiler the compilation database names; the
+//!   default is `clang++`. WP-386's K2 needs the corpus's `clang++-19`;
 //! - `README`: the finding the image comes from, and clang's verdict;
 //! - `expect`: what the data-driven test must show. The WP-291 tests pin their
 //!   outcomes in code alongside their Clang witnesses.
@@ -281,11 +283,13 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
     let post = std::fs::canonicalize(post).expect("post/");
     let std_ = std::fs::read_to_string(dir.join("std"))
         .map_or("c++20".to_owned(), |s| s.trim().to_owned());
+    let cxx = std::fs::read_to_string(dir.join("compiler"))
+        .map_or("clang++".to_owned(), |s| s.trim().to_owned());
     std::fs::create_dir_all(work).expect("the work directory");
     let entries: Vec<String> = observers(&dir)
         .iter()
         .map(|(tu, flags)| {
-            let mut cmd = format!("clang++ -std={std_} -I. -Idep");
+            let mut cmd = format!("{cxx} -std={std_} -I. -Idep");
             for f in flags {
                 cmd.push(' ');
                 cmd.push_str(f);
@@ -1083,6 +1087,7 @@ wrong_images! {
     // WP-5033 for a class operand, WP-5061 for `std::string`.
     wp386_k1_one_sided_is_convertible_verified_since_kiln_wp5033 => "wp386/k1-is-convertible-base-clause";
     wp386_k1_string_operand_verified_since_kiln_wp5061 => "wp386/k1-is-convertible-base-clause-string";
+    wp386_k2_optional_eq_refused_since_kiln_wp5033 => "wp386/k2-optional-eq";
     // WP-345: a failed attempt on one side only is compared through the
     // selection it fed (`spec/verify.md` §4 step 3).
     wp345_operator_candidate_left => "wp345/a1-operator-candidate-left";
