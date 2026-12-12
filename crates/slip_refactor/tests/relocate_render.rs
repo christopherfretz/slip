@@ -3130,8 +3130,8 @@ fn wp434_pattern_friends_move_with_their_namespace_entities() {
                   };\n\
                   template<class U> struct Later { int get() { return Owner<U>{}.n; } };\n\
                   }\n\
-                  int main() { $(legacy::Expected<int>) e; (void)e; \
-                    return $(legacy::Later<int>){}.get() != 3; }\n";
+                  int main() { $(legacy::Expected)<int> e; (void)e; \
+                    return $(legacy::Later)<int>{}.get() != 3; }\n";
     let r = run("wp434_pattern_friends", &[("a.cpp", source)], &one("a.cpp"), "");
     for name in ["legacy::Expected", "legacy::Owner", "legacy::Later"] {
         assert!(!r.stays(name), "{name}: {}", r.summary());

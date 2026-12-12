@@ -19,6 +19,7 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::templates::SpecKind;
+use slip_kiln::kiln::ast::written_refs::RefRole;
 use slip_model::Digest;
 use slip_model::digests::GroupClass;
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
@@ -174,7 +175,7 @@ fn wp434_pattern_friend_templates_share_the_namespace_unit() {
             let mut keys = Keys::new(input);
             let out = digest(input, &RuleTable::empty());
             let names = names(&out);
-            for name in ["Expected", "Later"] {
+            for (name, role) in [("Expected", RefRole::Elaborated), ("Later", RefRole::Redecl)] {
                 let ds = decls(ast, name, DeclKind::ClassTemplate);
                 assert_eq!(ds.len(), 2, "{name}: {ds:?}");
                 assert_eq!(ast.first(ds[0]) == ast.first(ds[1]), name == "Expected", "{name}");
@@ -185,7 +186,9 @@ fn wp434_pattern_friend_templates_share_the_namespace_unit() {
                 let written: Vec<_> = ast
                     .written_refs
                     .iter()
-                    .filter_map(|(_, r)| r.entity.filter(|&d| ds.contains(&d)))
+                    .filter(|(_, r)| r.role == role)
+                    .filter_map(|(_, r)| r.entity)
+                    .filter(|&d| ast.described_template(d).is_some_and(|t| ds.contains(&t)))
                     .collect();
                 assert!(!written.is_empty(), "{name} has no written target");
                 for d in written {
