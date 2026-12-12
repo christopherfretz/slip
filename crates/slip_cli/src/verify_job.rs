@@ -67,6 +67,8 @@ use crate::{locate, negatives};
 /// place; nothing under [`verify`] reads either.
 #[derive(Clone, Debug)]
 pub struct Params {
+    /// This run selected every observer of a closed-world plan.
+    pub closed_world: bool,
     /// The round of the map shard compared against (`Job.post.pre`,
     /// §5.2 step 0). Not in `spec/exec.md` §8.6's `Params` as written:
     /// without it `verify` would have to read the job's `post`.
@@ -1035,6 +1037,10 @@ fn pre_image(
                                 pre_alternates: pre_alts,
                                 has_namespace_rule: true,
                                 namespace_rule_used,
+                                closed_world: params
+                                    .closed_world
+                                    .then(|| params.declared.files())
+                                    .flatten(),
                                 claim_holds: &claim_holds,
                                 pre_attempts: &out.attempts,
                                 post_attempts,

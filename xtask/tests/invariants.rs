@@ -65,6 +65,7 @@ fn plan() -> Plan {
         .map(|(i, m)| observer(m, (4 - i as u64) * 100, i as u64))
         .collect();
     Plan {
+        closed_world: false,
         tool_slip: "0.0.0".into(),
         tool_kiln: "1.3.0".into(),
         configurations: vec![Configuration {
