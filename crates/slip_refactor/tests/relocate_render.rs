@@ -2153,9 +2153,9 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // bit. Its operand walk cannot list a function declared at block scope in a
         // lambda in a requires-expression (`nl3_block_scope_direct`'s `int bx();`),
         // so `Cb<int>`'s satisfaction key is unaccounted on both sides. It fails
-        // closed; a Kiln defect, filed with Kiln.
+        // closed; a Kiln defect, Kiln WP-5157.
         "I_concept_walk" => {
-            (I, "I: indeterminate: a block-scope declaration Kiln WP-5125's concept walk misses")
+            (I, "I: indeterminate: Kiln WP-5157 (the WP-5125 concept operand walk)")
         }
         "I_reached_deduction_lookup" => {
             (I, "I: indeterminate: reached lookup during discarded deduction (Kiln WP-4530)")
