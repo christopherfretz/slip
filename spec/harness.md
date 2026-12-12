@@ -2227,12 +2227,13 @@ per target (WP-392). The code is `xtask/src/corpus/targets.rs`.
 
 A whole LLVM target slice declares the closed-world premise on a plan
 over its slice's database. Path targets filter by the observers' real
-main-file paths. Test targets use their link closure's filtered database
-and withhold the premise if a closure unit has no database entry. The
-closed-world summary line names every explicit target exclusion and its
-reason.
-The verify judge reads that same plan and compares every observer in the
-slice. Clang judges the same affected units as on an open-world run.
+main-file paths. Test targets use their link closure's filtered database.
+An explicit target exclusion or a closure unit without a database entry
+withholds the premise. The run summary names each explicit exclusion
+and its reason alongside the premise flag.
+For a closed-world plan the verify judge reads that same plan and
+compares every observer in the slice. Clang judges the same affected
+units as on an open-world run.
 The outcome tally counts an accepted unwitnessed-pattern residue only
 in `verified_by_outcome`.
 

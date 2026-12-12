@@ -42,7 +42,8 @@ complete coverage of the stored observer set (`spec/verify.md` §1).
 The plan, migration and verification reports state the premise. Verify also
 reports whether it could use the premise for the requested selection. The
 LLVM corpus targets that provide a whole slice declare the premise on the
-plan for that slice.
+plan for that slice. An explicit target exclusion or a missing closure
+entry in the compilation database leaves the target's plan open-world.
 
 The premise changes verify's comparison and its outcome tier. Raw facts,
 the fold, the stay set and the edits use the same rules.

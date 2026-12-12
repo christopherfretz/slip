@@ -53,7 +53,9 @@ The premise extends step 2r to selected changes of found sets in owned
 files. Every instantiated selection still compares in both images. When
 the full run records no instantiation at an eligible owned site, the
 outcome tier can accept the site while listing the difference (§9.3).
-`--strict-patterns` keeps such sites as residue at the outcome tier as well.
+`--strict-patterns` requests the open-world comparison and outcome rules
+for this run. The report still states the stored declaration and reports
+the premise as ineffective.
 
 ## 2. Declared changes
 
@@ -5246,9 +5248,9 @@ for `verified-by-outcome` if every contributing comparison records it as
 owned. The report retains the site in the unwitnessed listing and identifies
 the outcome-tier acceptance. An observer gets that tier only when all its
 remaining findings and unwitnessed sites are eligible for it. Its strict
-verdict and residue are retained. `--strict-patterns` disables the
-unwitnessed-site outcome exemption. An actual difference in a selection
-row remains a finding.
+verdict and residue are retained. With `--strict-patterns`, the usual
+open-world comparison, verdict and residue rules apply. An actual
+difference in a selection row remains a finding.
 
 ### 9.4 What is added to the report (§7.1)
 
