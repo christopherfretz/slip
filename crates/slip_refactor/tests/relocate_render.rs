@@ -18168,3 +18168,7 @@ int h() { return call(L{}) + call(lam); }
         assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)), "{tag}");
     }
 }
+
+/// Review probes, first round (zz, not for merge).
+#[path = "zz_review174/r1.rs"]
+mod zz_review174_r1;
