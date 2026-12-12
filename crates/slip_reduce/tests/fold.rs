@@ -280,6 +280,7 @@ fn members_row(keys: &[Digest]) -> FactRow {
         .map(|(i, &key)| {
             let base = (i as u64) * 10;
             NamespaceOpening {
+                macro_placements: Vec::new(),
                 namespace_path: vec![b"legacy".to_vec()],
                 is_inline: false,
                 owned_macro: false,
@@ -510,6 +511,7 @@ fn basis_digest_stable_under_observer_order() {
                 MembersFact {
                     outside: Vec::new(),
                     openings: vec![NamespaceOpening {
+                        macro_placements: Vec::new(),
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
                         owned_macro: false,
@@ -1363,6 +1365,7 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
                 MembersFact {
                     outside: Vec::new(),
                     openings: vec![NamespaceOpening {
+                        macro_placements: Vec::new(),
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
                         owned_macro: false,
@@ -1564,6 +1567,7 @@ fn fold_rejects_bad_shards_and_blobs() {
                 MembersFact {
                     outside: Vec::new(),
                     openings: vec![NamespaceOpening {
+                        macro_placements: Vec::new(),
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
                         owned_macro: false,
@@ -1592,6 +1596,7 @@ fn fold_rejects_bad_shards_and_blobs() {
                 MembersFact {
                     outside: Vec::new(),
                     openings: vec![NamespaceOpening {
+                        macro_placements: Vec::new(),
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
                         owned_macro: false,
@@ -2121,6 +2126,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                 MembersFact {
                     outside: Vec::new(),
                     openings: vec![NamespaceOpening {
+                        macro_placements: Vec::new(),
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
                         owned_macro: false,
@@ -2166,6 +2172,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                     outside: Vec::new(),
                     openings: vec![
                         NamespaceOpening {
+                            macro_placements: Vec::new(),
                             namespace_path: vec![b"legacy".to_vec()],
                             is_inline: false,
                             owned_macro: false,
@@ -2182,6 +2189,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                             unnamed: Vec::new(),
                         },
                         NamespaceOpening {
+                            macro_placements: Vec::new(),
                             namespace_path: vec![b"legacy".to_vec()],
                             is_inline: false,
                             owned_macro: false,
@@ -2328,6 +2336,7 @@ fn fold_mixed_needs_no_file_and_runs_from_rows() {
                 MembersFact {
                     outside: Vec::new(),
                     openings: vec![NamespaceOpening {
+                        macro_placements: Vec::new(),
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
                         owned_macro: false,
@@ -2442,6 +2451,7 @@ fn fold_mixed_needs_no_file_and_runs_from_rows() {
                 MembersFact {
                     outside: Vec::new(),
                     openings: vec![NamespaceOpening {
+                        macro_placements: Vec::new(),
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
                         owned_macro: false,
@@ -2967,6 +2977,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                     outside: Vec::new(),
                     openings: vec![
                         NamespaceOpening {
+                            macro_placements: Vec::new(),
                             namespace_path: vec![b"legacy".to_vec()],
                             is_inline: false,
                             owned_macro: false,
@@ -2983,6 +2994,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             unnamed: Vec::new(),
                         },
                         NamespaceOpening {
+                            macro_placements: Vec::new(),
                             namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
                             is_inline: false,
                             owned_macro: false,
@@ -3037,6 +3049,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                     outside: Vec::new(),
                     openings: vec![
                         NamespaceOpening {
+                            macro_placements: Vec::new(),
                             namespace_path: vec![b"legacy".to_vec()],
                             is_inline: false,
                             owned_macro: false,
@@ -3053,6 +3066,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             unnamed: Vec::new(),
                         },
                         NamespaceOpening {
+                            macro_placements: Vec::new(),
                             namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
                             is_inline: false,
                             owned_macro: false,
@@ -3110,6 +3124,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                     outside: Vec::new(),
                     openings: vec![
                         NamespaceOpening {
+                            macro_placements: Vec::new(),
                             namespace_path: vec![b"legacy".to_vec()],
                             is_inline: false,
                             owned_macro: false,
@@ -3126,6 +3141,7 @@ fn fold_nested_block_kills_o2_o3_o7() {
                             unnamed: Vec::new(),
                         },
                         NamespaceOpening {
+                            macro_placements: Vec::new(),
                             namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
                             is_inline: false,
                             owned_macro: false,
@@ -3192,6 +3208,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
                 MembersFact {
                     outside: Vec::new(),
                     openings: vec![NamespaceOpening {
+                        macro_placements: Vec::new(),
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
                         owned_macro: false,
@@ -3264,6 +3281,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
                 MembersFact {
                     outside: Vec::new(),
                     openings: vec![NamespaceOpening {
+                        macro_placements: Vec::new(),
                         namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
                         is_inline: false,
                         owned_macro: false,
@@ -3318,6 +3336,7 @@ fn fold_block_refusals_w1_w2_n2_n3() {
                 MembersFact {
                     outside: Vec::new(),
                     openings: vec![NamespaceOpening {
+                        macro_placements: Vec::new(),
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
                         owned_macro: false,
@@ -3398,6 +3417,7 @@ fn fold_wa2_disagreeing_views_refuse_include_split_unless_all_stayers() {
                 MembersFact {
                     outside: Vec::new(),
                     openings: vec![NamespaceOpening {
+                        macro_placements: Vec::new(),
                         namespace_path: vec![b"legacy".to_vec()],
                         is_inline: false,
                         owned_macro: false,
@@ -3427,6 +3447,7 @@ fn fold_wa2_disagreeing_views_refuse_include_split_unless_all_stayers() {
                 MembersFact {
                     outside: Vec::new(),
                     openings: vec![NamespaceOpening {
+                        macro_placements: Vec::new(),
                         namespace_path: vec![b"legacy".to_vec(), b"legacy".to_vec()],
                         is_inline: false,
                         owned_macro: false,
@@ -3523,6 +3544,7 @@ fn x_opening(
     members: &[(u64, u64, Digest)],
 ) -> NamespaceOpening {
     NamespaceOpening {
+        macro_placements: Vec::new(),
         namespace_path: path.iter().map(|c| c.as_bytes().to_vec()).collect(),
         is_inline: false,
         owned_macro: false,
@@ -3770,6 +3792,7 @@ fn fold_mfa_nested_macro_body_refusal_pins_root_movers() {
                     outside: Vec::new(),
                     openings: vec![
                         NamespaceOpening {
+                            macro_placements: Vec::new(),
                             namespace_path: vec![b"legacy".to_vec()],
                             is_inline: false,
                             owned_macro: false,
@@ -3786,6 +3809,7 @@ fn fold_mfa_nested_macro_body_refusal_pins_root_movers() {
                             unnamed: Vec::new(),
                         },
                         NamespaceOpening {
+                            macro_placements: Vec::new(),
                             namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
                             is_inline: false,
                             owned_macro: false,
@@ -4009,6 +4033,7 @@ fn opening_at(
     skipped: bool,
 ) -> NamespaceOpening {
     NamespaceOpening {
+        macro_placements: Vec::new(),
         namespace_path: path.iter().map(|c| c.as_bytes().to_vec()).collect(),
         is_inline: false,
         owned_macro: false,
@@ -4387,6 +4412,7 @@ fn fold_mff1_foreign_opening_refuses_root() {
         let mut openings = Vec::new();
         if nested {
             openings.push(NamespaceOpening {
+                macro_placements: Vec::new(),
                 namespace_path: vec![b"legacy".to_vec(), b"v2".to_vec()],
                 is_inline: false,
                 owned_macro: false,
@@ -8085,6 +8111,7 @@ fn k3_role_lists_must_be_equal() {
     // The block row each list's writer writes (re-check l finding 4: a complete
     // role row has one): `namespace legacy::a {` keeps its innermost component.
     let inner = NamespaceOpening {
+        macro_placements: Vec::new(),
         namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
         name: Some((8, 9)),
         ..root_x(k)
@@ -8636,6 +8663,7 @@ fn h_f_wired_uncovered_stayer_refuses() {
         ..hf_opening(0, &[(19, 30, k_m)], &[])
     };
     let nested = NamespaceOpening {
+        macro_placements: Vec::new(),
         namespace_path: vec![b"legacy".to_vec(), b"sub".to_vec()],
         open_offset: 40,
         body_lo: 40,

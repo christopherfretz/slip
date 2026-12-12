@@ -449,7 +449,7 @@ KM1, ledger row 46):
 MembersFact      := openings: list<NamespaceOpening>   strictly ascending by (open_offset, namespace_path, in_included_root, name)
                     outside:  list<digest>             strictly ascending; at least one of `openings` and `outside` non-empty
 NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non-empty, no NUL
-                    flags:             u8              bit 0 `is_inline`; bit 1 `owned_macro`; bit 2 `name` present; bit 3 `unnamed` present; bits 4..7 zero (malformed otherwise)
+                    flags:             u8              bit 0 `is_inline`; bit 1 `owned_macro`; bit 2 `name` present; bit 3 `unnamed` present; bit 4 `macro_placements` present; bits 5..7 zero (malformed otherwise)
                     open_offset:       uv              file byte offset of opening start
                     body_lo:           uv              byte offset immediately after the `{` token
                     body_hi:           uv              byte offset of the `}` token
@@ -461,11 +461,14 @@ NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non
                     in_included_root:  bool            true iff the enclosing root opening under `from` is in an includer file
                     unkeyed:           list<UnkeyedUnit>     strictly ascending by (lo, hi, name, cause)
                     unnamed:           list<UnnamedUnit>     iff flags bit 3: non-empty; strictly ascending by (lo, hi, key)
+                    macro_placements:  list<MemberPlacement> iff flags bit 4: non-empty; strictly ascending by (lo, hi)
 
 MemberUnit    := lo: uv, hi: uv, key: digest           body_lo <= lo < hi <= body_hi
 UnnamedUnit   := lo: uv, hi: uv, key: digest, flags: u8   body_lo <= lo < hi <= body_hi
                                                           bit 0 `using_directive`; bit 1 `tu_local`; bits 2..7 zero (malformed otherwise)
 UnkeyedUnit   := lo: uv, hi: uv, name: str, cause: str body_lo <= lo < hi <= body_hi; name non-empty
+MemberPlacement := lo: uv, hi: uv, flags: u8          body_lo <= lo < hi <= body_hi
+                                                      bit 0 `paste_before`; bit 1 `paste_after`; bits 2..7 zero
 MemberBarrier := lo: uv, hi: uv, kind: BarrierKind     body_lo <= lo <= hi <= body_hi
 BarrierKind   := directive = 1 | include = 2 | macro_expansion = 3 | unrecognised = 4 | skipped_group = 5
                | foreign_opening = 6

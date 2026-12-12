@@ -40,6 +40,7 @@ use slip_model::migrate::{BASIS_FILE_EXT_ROOT_MOVERS, BasisLookup, BasisPartLoad
 
 use super::blocks::opening_start;
 use super::is_synthetic_or_invalid;
+use super::requalify::retained::certify_anonymous_wraps;
 
 /// Bound on a walk along one conditional's chain of directives.
 const MAX_COND_CHAIN: usize = 4096;
@@ -227,6 +228,13 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
             });
         }
     }
+    let anonymous = runs
+        .iter()
+        .flat_map(|run| &run.openings)
+        .any(|&opening| unit.ast().namespace_def(opening).is_some_and(|def| def.name.is_none()));
+    if anonymous && let Err(refusal) = certify_anonymous_wraps(unit, root.decl, to_ident, &runs) {
+        return refuse(format!("anonymous_projection:{:?}", refusal.reason));
+    }
     Ok(WrapPlan::Wrap { halves, runs, pins })
 }
 
@@ -258,43 +266,70 @@ fn certify_run(
         }
     }
     let bound = || Ok(Err("placement:bound_token".to_owned()));
-    // The leading half binds before the run's first token: the start of the first
-    // member after the paste, which must be the run's first row.
-    let Some(next) = ends[0].next.and_then(|d| ast.decl_extents.get(d)) else { return bound() };
-    if sm.offset_of(next.full.lo) != Some((file, offset32(lo)?)) {
-        return bound();
-    }
-    let Some(lead_hi) = unit.token_end(next.full.lo).and_then(|l| sm.offset_of(l)) else {
+    // The adjacent declaration supplied by the paste query binds each half.
+    // At a macro edge, the guard is a token of the written invocation.
+    let (lo32, hi32) = (offset32(lo)?, offset32(hi)?);
+    let Some(opening) = ends[0].next else { return bound() };
+    let Some(closing) = ends[1].prev else { return bound() };
+    let Some(start) = ast
+        .decl_extents
+        .rows_of(opening)
+        .map(|extent| {
+            let at = extent.full.lo;
+            if at.is_macro() { sm.expansion_span(at).lo } else { at }
+        })
+        .find(|&at| sm.offset_of(at) == Some((file, lo32)))
+    else {
         return bound();
     };
-    if lead_hi.0 != file || u64::from(lead_hi.1) <= lo {
+    let lead_hi = unit.token_end(start).and_then(|at| sm.offset_of(at));
+    let Some((_, lead_hi)) = lead_hi.filter(|&(f, offset)| f == file && lo32 < offset) else {
         return bound();
-    }
-    // The trailing half binds after the run's last token: the `;` or `}` that ends
-    // the last member before the paste, which must be the run's last row.
-    let Some(prev) = ends[1].prev.and_then(|d| ast.decl_extents.get(d)) else { return bound() };
-    if sm.offset_of(prev.full.hi) != Some((file, offset32(hi)?)) || hi == 0 {
-        return bound();
-    }
-    let last = Loc::from_raw(prev.full.hi.to_raw() - 1);
-    let last_ok = match prev.end {
-        DeclEnd::Semi => true,
-        DeclEnd::Brace => unit.token_end(last) == Some(prev.full.hi),
-        DeclEnd::Other => false,
     };
-    if !last_ok {
-        return bound();
-    }
-    // P-cond: every conditional with a directive in the run has its whole chain in it.
-    let extent = Span::new(next.full.lo, prev.full.hi);
+    let Some((end, trail)) = trailing_guard(unit, file, closing, hi32) else { return bound() };
+    let extent = Span::new(start, end);
     if !conds_balanced(unit, extent) {
         return Ok(Err("cond_imbalance".to_owned()));
     }
-    Ok(Ok(Certified {
-        lead: TokenRange { lo, hi: u64::from(lead_hi.1) },
-        trail: TokenRange { lo: hi - 1, hi },
-        extent,
-    }))
+    Ok(Ok(Certified { lead: TokenRange { lo, hi: u64::from(lead_hi) }, trail, extent }))
+}
+
+fn trailing_guard(
+    unit: &Unit<'_>,
+    file: FileId,
+    decl: DeclId,
+    hi: u32,
+) -> Option<(Loc, TokenRange)> {
+    let sm = unit.sm();
+    for extent in unit.ast().decl_extents.rows_of(decl) {
+        let raw_end = extent.full.hi;
+        let invocation = raw_end.is_macro().then(|| sm.expansion_span(raw_end));
+        let end = invocation.map_or(raw_end, |span| span.hi);
+        if sm.offset_of(end) != Some((file, hi)) || hi == 0 {
+            continue;
+        }
+        let last = Loc::from_raw(end.to_raw() - 1);
+        let guard = if let Some(span) = invocation {
+            if unit.token_end(span.lo) == Some(end) {
+                span.lo
+            } else if unit.token_end(last) == Some(end) {
+                last
+            } else {
+                continue;
+            }
+        } else if extent.end == DeclEnd::Semi
+            || (extent.end == DeclEnd::Brace && unit.token_end(last) == Some(end))
+        {
+            last
+        } else {
+            continue;
+        };
+        let (guard_file, lo) = sm.offset_of(guard)?;
+        if guard_file == file && lo < hi {
+            return Some((end, TokenRange { lo: u64::from(lo), hi: u64::from(hi) }));
+        }
+    }
+    None
 }
 
 /// Whether every conditional directive whose `#` lies in `span` belongs to a
@@ -354,6 +389,10 @@ fn brace_groups(unit: &Unit<'_>, chain: &[PlainOpening], root: DeclId) -> Vec<Ve
             continue;
         }
         last_brace = Some(brace);
+        if p.def.name.is_none() {
+            groups.push(Vec::new());
+            continue;
+        }
         let group = ast
             .decl_extents
             .namespace_openings(p.def.decl)
@@ -378,6 +417,10 @@ fn half_pieces(groups: &[Vec<Name>], root_ident: &[u8]) -> Vec<Piece> {
     let mut pieces: Vec<Piece> = Vec::new();
     let mut lit: Vec<u8> = vec![b'}'; groups.len()];
     for g in groups {
+        if g.is_empty() {
+            lit.extend_from_slice(b" namespace {");
+            continue;
+        }
         lit.extend_from_slice(b" namespace ");
         for (i, c) in g.iter().enumerate() {
             if i > 0 {

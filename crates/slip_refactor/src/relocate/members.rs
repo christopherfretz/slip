@@ -18,12 +18,13 @@ use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::TypeView;
 use slip_kiln::kiln::pp::{CondIx, CondOutcome, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
+use slip_kiln::openings::PlacementReason;
 use slip_kiln::readings::Readings;
 use slip_model::Digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
-    BarrierKind, MemberBarrier, MemberUnit, MembersFact, NamespaceOpening, RoleGap, UnkeyedUnit,
-    UnnamedUnit,
+    BarrierKind, MemberBarrier, MemberPlacement, MemberUnit, MembersFact, NamespaceOpening,
+    RoleGap, UnkeyedUnit, UnnamedUnit,
 };
 use slip_model::transform::FileClass;
 
@@ -146,6 +147,69 @@ impl OpeningState {
             self.unkeyed_set.insert(UnkeyedUnit { lo, hi, name, cause });
         }
     }
+}
+
+/// Ask Kiln about the file edges of each macro-spelled member, after shared
+/// invocation rows have been grouped to their physical span.
+fn classify_macro_members(
+    unit: &Unit<'_>,
+    opening: &OpeningCandidate,
+    state: &mut OpeningState,
+) -> Vec<MemberPlacement> {
+    let mut placements = Vec::new();
+    let keyless: BTreeSet<_> = state.keyless_ents.iter().map(|&(lo, hi, _)| (lo, hi)).collect();
+    state.barriers_set = std::mem::take(&mut state.barriers_set)
+        .into_iter()
+        .filter_map(|mut barrier| {
+            let MemberBarrier { lo, hi, kind } = barrier;
+            if kind != BarrierKind::MacroExpansion || lo == hi {
+                return Some(barrier);
+            }
+            let before = macro_member_side(unit, opening, lo, true);
+            let after = macro_member_side(unit, opening, hi, false);
+            placements.push(MemberPlacement {
+                lo,
+                hi,
+                paste_before: matches!(before, Ok(Some(_))),
+                paste_after: matches!(after, Ok(Some(_))),
+            });
+            match (before, after) {
+                (Ok(Some(first)), Ok(Some(last))) if first == last => {
+                    if !keyless.contains(&(lo, hi)) {
+                        return None;
+                    }
+                    barrier.kind = BarrierKind::Unrecognised;
+                }
+                (Ok(Some(_)), Ok(Some(_)))
+                | (Err(PlacementReason::InsideMacroInvocation), _)
+                | (_, Err(PlacementReason::InsideMacroInvocation)) => {}
+                _ => barrier.kind = BarrierKind::Unrecognised,
+            }
+            Some(barrier)
+        })
+        .collect();
+    placements
+}
+
+fn macro_member_side(
+    unit: &Unit<'_>,
+    opening: &OpeningCandidate,
+    at: u64,
+    before: bool,
+) -> Result<Option<DeclId>, PlacementReason> {
+    let offset = u32::try_from(at).map_err(|_| PlacementReason::UnknownText)?;
+    let placement = unit.placement_admissible(opening.file, offset)?;
+    if placement.opening != opening.decl {
+        return Ok(None);
+    }
+    let neighbor = if before { placement.next } else { placement.prev };
+    Ok(neighbor.filter(|&decl| {
+        unit.ast().decl_extents.rows_of(decl).any(|extent| {
+            file_span_offsets(unit.sm(), extent.full).is_some_and(|(file, lo, hi)| {
+                opening.file == file && at == if before { lo } else { hi }
+            })
+        })
+    }))
 }
 
 #[allow(
@@ -957,6 +1021,7 @@ pub(super) fn collect(
             // MF2: a view outside `--from` records only its path (no members, no barriers).
             let key = (cand.open_offset, cand.ns_path.clone(), cand.in_included_root, cand.name);
             by_file.entry(cand.file_path).or_default().entry(key).or_insert(NamespaceOpening {
+                macro_placements: Vec::new(),
                 namespace_path: cand.ns_path,
                 is_inline: cand.is_inline,
                 owned_macro: cand.owned_macro,
@@ -1076,6 +1141,8 @@ pub(super) fn collect(
         // `#include` or foreign-opening span of an opening holding a foreign opening.
         check_member_spans(&st.members_set, &st.barriers_set, &cand.file_path, &cand.ns_path)?;
 
+        let macro_placements = classify_macro_members(unit, &cand, &mut st);
+
         // Collapse member spans into sorted non-contained intervals for O(log M) containment tests.
         let merged_members = merge_non_contained_spans(st.member_spans);
 
@@ -1153,6 +1220,7 @@ pub(super) fn collect(
         match by_file.entry(cand.file_path).or_default().entry(key) {
             std::collections::btree_map::Entry::Vacant(v) => {
                 v.insert(NamespaceOpening {
+                    macro_placements,
                     namespace_path: cand.ns_path,
                     is_inline: cand.is_inline,
                     owned_macro: cand.owned_macro,
@@ -1180,6 +1248,20 @@ pub(super) fn collect(
                     std::mem::take(&mut op.barriers).into_iter().chain(st.barriers_set).collect();
                 op.members = members.into_iter().collect();
                 op.barriers = barriers.into_iter().collect();
+                let mut placements: BTreeMap<_, _> = std::mem::take(&mut op.macro_placements)
+                    .into_iter()
+                    .map(|p| ((p.lo, p.hi), p))
+                    .collect();
+                for p in macro_placements {
+                    placements
+                        .entry((p.lo, p.hi))
+                        .and_modify(|prior| {
+                            prior.paste_before &= p.paste_before;
+                            prior.paste_after &= p.paste_after;
+                        })
+                        .or_insert(p);
+                }
+                op.macro_placements = placements.into_values().collect();
                 let unkeyed: BTreeSet<UnkeyedUnit> =
                     std::mem::take(&mut op.unkeyed).into_iter().chain(st.unkeyed_set).collect();
                 op.unkeyed = unkeyed.into_iter().collect();

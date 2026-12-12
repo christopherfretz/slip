@@ -19,8 +19,7 @@ use slip_model::migrate::MigrateRule;
 use super::rows::{Proposal, Row};
 use super::udir::{AfterImage, PAIR_ORDER, UdirEdit};
 use super::world::World;
-use crate::relocate::blocks::RootSegments;
-use crate::relocate::wrap::{LEAD_ORDER, TRAIL_ORDER};
+use crate::relocate::wrap::{LEAD_ORDER, TRAIL_ORDER, WrapRun};
 
 struct Projection {
     edited: Vec<DeclId>,
@@ -31,7 +30,7 @@ struct Projection {
 impl Projection {
     fn from_plan(
         unit: &Unit<'_>,
-        openings: &[(DeclId, Option<&RootSegments>)],
+        openings: &[(DeclId, &[WrapRun])],
     ) -> Result<Self, SplitSegmentRefusal> {
         let ast = unit.ast();
         let sm = unit.sm();
@@ -50,7 +49,7 @@ impl Projection {
         for &(root, wraps) in openings {
             edited.insert(root);
             cuts.entry(root).or_default();
-            for run in wraps.into_iter().flat_map(|s| &s.wraps) {
+            for run in wraps {
                 edited.extend(run.openings.iter().copied());
                 for (at, side, order) in [
                     (run.extent.lo, SplitSide::Retained, LEAD_ORDER),
@@ -118,6 +117,36 @@ impl Projection {
         let segments = positioned.into_iter().map(|(_, segment)| segment).collect();
         Ok(Self { edited: edited.into_iter().collect(), segments, pair_boundaries })
     }
+}
+
+/// Certifies the placement of all runs of a root with an anonymous wrap.
+pub(in crate::relocate) fn certify_anonymous_wraps(
+    unit: &Unit<'_>,
+    root: DeclId,
+    new_root: &[u8],
+    runs: &[WrapRun],
+) -> Result<(), SplitSegmentRefusal> {
+    let missing = || SplitSegmentRefusal {
+        segment: None,
+        opening: Some(root),
+        boundary: None,
+        decl: None,
+        reason: RequalReason::NoEvidence,
+    };
+    let path = std::str::from_utf8(new_root).map_err(|_| missing())?;
+    let ast = unit.ast();
+    let record = unit.pp_record().ok_or_else(missing)?;
+    let projection = Projection::from_plan(unit, &[(root, runs)])?;
+    RequalSession::with_split_segments(
+        ast,
+        unit.sm(),
+        record,
+        &projection.edited,
+        &projection.segments,
+        ast.symbols().intern(path),
+        &[],
+    )?;
+    Ok(())
 }
 
 /// Check that Slip's payload covers the planned edits before asking Kiln to
@@ -193,7 +222,13 @@ pub(super) fn session<'u>(
     }
     let new_root = ast.symbols().intern(new_root);
     let projection = if world.has_wrapped_openings() {
-        match Projection::from_plan(unit, &openings) {
+        let runs: Vec<_> = openings
+            .iter()
+            .map(|&(root, segments)| {
+                (root, segments.map_or(&[][..], |segments| segments.wraps.as_slice()))
+            })
+            .collect();
+        match Projection::from_plan(unit, &runs) {
             Ok(projection) => {
                 check_coverage(&projection.edited, &projection.segments)?;
                 Some(projection)
@@ -312,7 +347,7 @@ int last() { return 0; }
                 .unwrap();
                 let projection = Projection::from_plan(
                     unit,
-                    &[(other.decl, None), (root.decl, Some(&root_segments))],
+                    &[(other.decl, &[]), (root.decl, &root_segments.wraps)],
                 )
                 .unwrap();
                 assert_tiling(&projection, [root.decl, inner.decl, other.decl], range);

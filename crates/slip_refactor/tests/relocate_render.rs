@@ -18120,3 +18120,42 @@ int h() { return call(L{}) + call(lam); }
         assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)), "{tag}");
     }
 }
+
+#[test]
+fn wp430_wrap_uses_pastes_at_macro_member_edges() {
+    for (tag, body) in
+        [("attribute", "ATTR int hold() { return 7; }"), ("trailing-macro", "int hold() BODY(7)")]
+    {
+        let source = format!(
+            "#define ATTR [[nodiscard]]\n#define BODY(x) {{ return x; }}\n\
+             namespace legacy {{\n{body}\nint move_me() {{ return 3; }}\n}}\n\
+             int main() {{ return $(legacy::move_me)() + $(legacy::hold)() - 10; }}\n"
+        );
+        let tag = format!("wp430-{tag}");
+        let done = converge(&tag, &[("a.cpp", &source)], &one("a.cpp"), "stay legacy::hold()\n");
+        assert_t1_verified(&tag, &done, &["a.cpp"]);
+        let image = engine_text(&done, "a.cpp");
+        assert!(image.contains("acme::move_me() + legacy::hold()"), "{image}");
+        assert!(image.contains(body), "{image}");
+    }
+}
+
+#[test]
+fn wp430_wrap_reopens_anonymous_namespace() {
+    let source = "namespace legacy {\n\
+        namespace { int hold() { return 7; } }\n\
+        int move_me() { return 3; }\n\
+        }\n\
+        int main() { return $(legacy::move_me)() + $(legacy::hold)() - 10; }\n";
+    let tag = "wp430-anonymous-wrap";
+    let done = converge(
+        tag,
+        &[("a.cpp", source)],
+        &one("a.cpp"),
+        "stay legacy::(anonymous namespace)::hold()\n",
+    );
+    assert_t1_verified(tag, &done, &["a.cpp"]);
+    let image = engine_text(&done, "a.cpp");
+    assert!(image.contains("namespace legacy { namespace {"), "{image}");
+    assert!(image.contains("acme::move_me() + legacy::hold()"), "{image}");
+}

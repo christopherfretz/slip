@@ -129,6 +129,7 @@ fn opening(
     barriers: Vec<MemberBarrier>,
 ) -> NamespaceOpening {
     NamespaceOpening {
+        macro_placements: Vec::new(),
         namespace_path: path.iter().map(|p| p.as_bytes().to_vec()).collect(),
         is_inline: false,
         owned_macro: false,
