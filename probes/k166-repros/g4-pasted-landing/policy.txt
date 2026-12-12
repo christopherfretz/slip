@@ -1,0 +1,3 @@
+stay legacy::X86::get_A
+stay legacy::X86::get_B
+stay legacy::s
