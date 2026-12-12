@@ -5975,6 +5975,7 @@ pub(crate) mod ast {
         ("cmp_categories", Decision::Demand),
         ("tu", Decision::Out),
         ("modules", Decision::Out),
+        ("odr_uses", Decision::Out),
         ("contract_semantic", Decision::Out),
         ("lang_c", Decision::Out),
         ("freestanding", Decision::Out),
@@ -6386,6 +6387,127 @@ pub(crate) mod file_id {
     ];
 }
 
+/// `kiln_ast::odr_uses::OdrUseKind`.
+pub(crate) mod odr_use_kind {
+    use super::{Decision, Row, kiln};
+
+    pub(crate) const NAMED: Row = Row { tag: 1, decision: Decision::Out };
+    pub(crate) const IMPLICIT: Row = Row { tag: 2, decision: Decision::Out };
+    pub(crate) const DEFAULT_ARG: Row = Row { tag: 3, decision: Decision::Out };
+    pub(crate) const DEFAULT_MEMBER_INIT: Row = Row { tag: 4, decision: Decision::Out };
+    pub(crate) const REFLECTION: Row = Row { tag: 5, decision: Decision::Out };
+    pub(crate) const RECURSIVE: Row = Row { tag: 6, decision: Decision::Out };
+    pub(crate) const IMPORTED: Row = Row { tag: 7, decision: Decision::Out };
+    pub(crate) const VIA_SPECIALIZATION: Row = Row { tag: 8, decision: Decision::Out };
+    pub(crate) const VIRTUAL: Row = Row { tag: 9, decision: Decision::Out };
+    pub(crate) const CLASS_ALLOCATION: Row = Row { tag: 10, decision: Decision::Out };
+    pub(crate) const PATTERN_INSTANTIATED: Row = Row { tag: 11, decision: Decision::Out };
+    pub(crate) const PATTERN_UNHELD: Row = Row { tag: 12, decision: Decision::Out };
+    pub(crate) const PATTERN: Row = Row { tag: 13, decision: Decision::Out };
+    pub(crate) const UNCONSUMED_DEFAULT: Row = Row { tag: 14, decision: Decision::Out };
+    pub(crate) const CONST_EVAL_DEFINITION: Row = Row { tag: 15, decision: Decision::Out };
+    pub(crate) const DEFINITION_ONLY: Row = Row { tag: 16, decision: Decision::Out };
+
+    pub(crate) fn row(v: &kiln::ast::odr_uses::OdrUseKind) -> Row {
+        match v {
+            kiln::ast::odr_uses::OdrUseKind::Named => NAMED,
+            kiln::ast::odr_uses::OdrUseKind::Implicit => IMPLICIT,
+            kiln::ast::odr_uses::OdrUseKind::DefaultArg => DEFAULT_ARG,
+            kiln::ast::odr_uses::OdrUseKind::DefaultMemberInit => DEFAULT_MEMBER_INIT,
+            kiln::ast::odr_uses::OdrUseKind::Reflection => REFLECTION,
+            kiln::ast::odr_uses::OdrUseKind::Recursive => RECURSIVE,
+            kiln::ast::odr_uses::OdrUseKind::Imported => IMPORTED,
+            kiln::ast::odr_uses::OdrUseKind::ViaSpecialization => VIA_SPECIALIZATION,
+            kiln::ast::odr_uses::OdrUseKind::Virtual => VIRTUAL,
+            kiln::ast::odr_uses::OdrUseKind::ClassAllocation => CLASS_ALLOCATION,
+            kiln::ast::odr_uses::OdrUseKind::PatternInstantiated => PATTERN_INSTANTIATED,
+            kiln::ast::odr_uses::OdrUseKind::PatternUnheld => PATTERN_UNHELD,
+            kiln::ast::odr_uses::OdrUseKind::Pattern => PATTERN,
+            kiln::ast::odr_uses::OdrUseKind::UnconsumedDefault => UNCONSUMED_DEFAULT,
+            kiln::ast::odr_uses::OdrUseKind::ConstEvalDefinition => CONST_EVAL_DEFINITION,
+            kiln::ast::odr_uses::OdrUseKind::DefinitionOnly => DEFINITION_ONLY,
+        }
+    }
+}
+
+/// `kiln_ast::odr_uses::OdrUseKinds`.
+pub(crate) mod odr_use_kinds {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("0", Decision::Out),
+    ];
+}
+
+/// `kiln_ast::odr_uses::OdrWitness`.
+pub(crate) mod odr_witness {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("loc", Decision::Out),
+        ("holder", Decision::Out),
+        ("kind", Decision::Out),
+    ];
+}
+
+/// `kiln_ast::odr_uses::Row`.
+pub(crate) mod row {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("kinds", Decision::Out),
+        ("witness", Decision::Out),
+        ("pattern", Decision::Out),
+    ];
+}
+
+/// `kiln_ast::odr_uses::PatternRec`.
+pub(crate) mod pattern_rec {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("entity", Decision::Out),
+        ("unit", Decision::Out),
+        ("loc", Decision::Out),
+    ];
+}
+
+/// `kiln_ast::odr_uses::DmiMark`.
+pub(crate) mod dmi_mark {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("field", Decision::Out),
+        ("entity", Decision::Out),
+        ("loc", Decision::Out),
+        ("kind", Decision::Out),
+    ];
+}
+
+/// `kiln_ast::odr_uses::OdrUses`.
+pub(crate) mod odr_uses {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("on", Decision::Out),
+        ("prefix_unrecorded", Decision::Out),
+        ("invalid_unit", Decision::Out),
+        ("rows", Decision::Out),
+        ("patterns", Decision::Out),
+        ("pattern_seen", Decision::Out),
+        ("instantiated", Decision::Out),
+        ("dmi", Decision::Out),
+        ("dmi_consumed", Decision::Out),
+        ("decl_edges", Decision::Out),
+        ("decl_edge_seen", Decision::Out),
+        ("local_links", Decision::Out),
+        ("closure_links", Decision::Out),
+        ("implicit_sites", Decision::Out),
+        ("marks", Decision::Out),
+        ("derived", Decision::Out),
+    ];
+}
+
 // Obligation 3: the schema hash of every pinned type, per instantiation.
 macro_rules! pin {
     ($t:ty, $h:expr) => {
@@ -6676,7 +6798,7 @@ pin!(kiln::ast::modules::UnitKind, 0x543e_2228_e73a_14b9);
 pin!(kiln::ast::reflect::Reflectee, 0xa074_c3ec_bac7_39a6);
 pin!(kiln::ast::reflect::DmsDesc, 0x85e8_b3e6_0c93_3925);
 pin!(kiln::ast::reflect::ReflectionTable, 0x7320_84d8_1d3e_3d36);
-pin!(kiln::ast::ast::Ast, 0x412c_7b60_775b_cd28);
+pin!(kiln::ast::ast::Ast, 0x2620_9e5d_6493_1533);
 pin!(kiln::ast::decl_extents::DeclExtents, 0x5346_35a3_b065_1ce4);
 pin!(kiln::ast::decl_extents::DeclExtent, 0x72ed_c3f6_61f2_3a3d);
 pin!(kiln::ast::clause_extents::ClauseExtents, 0x18d9_450b_3d42_c89b);
@@ -6707,3 +6829,10 @@ pin!(kiln::source::symbol::Interner, 0x413b_1751_5ad0_413e);
 pin!(kiln::source::symbol::Symbol, 0xda52_d65a_7e33_d549);
 pin!(kiln::source::Loc, 0xdec8_909b_38fe_5afd);
 pin!(kiln::source::FileId, 0x1b1d_ae33_b5d4_d57a);
+pin!(kiln::ast::odr_uses::OdrUseKind, 0xa56e_853e_bf78_a607);
+pin!(kiln::ast::odr_uses::OdrUseKinds, 0x660a_999f_3010_5430);
+pin!(kiln::ast::odr_uses::OdrWitness, 0x0148_06a4_62c4_e626);
+// `kiln_ast::odr_uses::Row` (schema): in `tests/tables/pins.txt`.
+// `kiln_ast::odr_uses::PatternRec` (schema): in `tests/tables/pins.txt`.
+// `kiln_ast::odr_uses::DmiMark` (schema): in `tests/tables/pins.txt`.
+pin!(kiln::ast::odr_uses::OdrUses, 0xd031_b1d2_d74a_3069);
