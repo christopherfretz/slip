@@ -47,6 +47,7 @@ usage: cargo xtask corpus target list
                [--test-timeout <seconds>] [--fresh-baseline] [--verify-fed-rounds <n>]
        cargo xtask corpus target sweep --tier <tier> [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--history-dir <dir>] [--test-timeout <seconds>]
+               [--verify-fed-rounds <n>]
        cargo xtask corpus target plot [--history-dir <dir>]";
 
 /// When a target runs (`spec/harness.md` §6.6.1).

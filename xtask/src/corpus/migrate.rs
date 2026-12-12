@@ -888,6 +888,9 @@ fn publish_attempt(
         }
     }
     let stop = get_str(&run.details, "stop").unwrap_or_default();
+    if stop == "bound" {
+        say(out, "corpus migrate: unfinished (verify-fed bound; not a result)");
+    }
     if let Some(totals) = get_field(&selected.result, "totals") {
         let strict = get_u64(totals, "verified").unwrap_or_default();
         let outcome = get_u64(totals, "verified_by_outcome").unwrap_or_default();

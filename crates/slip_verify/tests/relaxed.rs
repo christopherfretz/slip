@@ -174,9 +174,9 @@ fn candidate_changes_require_one_rejecting_difference_with_an_exact_unit() {
     let class = GroupClass::Declared;
     let pre = group(class, b"/a.h", vec![u(1, 0x10)]);
     let post = group(class, b"/a.h", vec![u(1, 0x11)]);
-    let compare = |pre_site, post_site| {
-        let ru_pre = [relaxed_unit(class, 1, 0x10, b"pattern", vec![pre_site])];
-        let ru_post = [relaxed_unit(class, 1, 0x11, b"pattern", vec![post_site])];
+    let compare_sites = |pre_sites, post_sites| {
+        let ru_pre = [relaxed_unit(class, 1, 0x10, b"pattern", pre_sites)];
+        let ru_post = [relaxed_unit(class, 1, 0x11, b"pattern", post_sites)];
         let cx = RelaxedContext {
             pre: &ru_pre,
             post: &ru_post,
@@ -192,6 +192,7 @@ fn candidate_changes_require_one_rejecting_difference_with_an_exact_unit() {
         assert_eq!(cmp.findings[0].kind, FindingKind::Changed);
         cmp.binding_changes
     };
+    let compare = |pre_site, post_site| compare_sites(vec![pre_site], vec![post_site]);
     let elem = |key| SetElem { ref_bytes: vec![key], key: Some(d(key)), scoped: SCOPED_RULE };
     let exact = |elems, units| RelaxedSite {
         candidate_units: Some(units),
@@ -208,6 +209,24 @@ fn candidate_changes_require_one_rejecting_difference_with_an_exact_unit() {
         holder: None,
     };
     assert_eq!(compare(one.clone(), empty.clone()), [witness]);
+    assert_eq!(
+        compare_sites(
+            vec![one.clone(), exact(vec![elem(4)], vec![Some(d(5))])],
+            vec![empty.clone(), empty.clone()],
+        ),
+        [
+            witness,
+            BindingChange {
+                site: 1,
+                evidence: BindingEvidence::Candidate {
+                    direction: CandidateDirection::Lost,
+                    key: d(4)
+                },
+                before_unit: Some(d(5)),
+                ..witness
+            }
+        ]
+    );
     assert_eq!(
         compare(empty.clone(), one.clone()),
         [BindingChange {

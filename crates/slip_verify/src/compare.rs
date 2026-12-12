@@ -1224,7 +1224,11 @@ fn try_step_2r(
                 && cx.namespace_rule_used
                 && let Some(out) = binding_evidence
             {
-                out.extend(candidate_change(key, idx as u64, pre_s, post_s, exemptions));
+                out.extend(pre_u.sites.iter().zip(&post_u.sites).enumerate().skip(idx).filter_map(
+                    |(index, (pre, post))| {
+                        candidate_change(key, index as u64, pre, post, exemptions)
+                    },
+                ));
             }
             return Ok(None);
         };

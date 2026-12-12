@@ -64,7 +64,8 @@ usage: cargo xtask corpus list
                [--format text|json] [-j <n>] [--slip <path>]
        cargo xtask corpus migrate <name> --from <ns> --to <ns> [--owned <path>]…
                [--readonly <path>]… [--rebuilt <path>]… [--only <substring>]…
-               [--max-rounds <n>] [-j <n>] [--slip <path>] [--verify-timeout <seconds>] [--keep]
+               [--max-rounds <n>] [-j <n>] [--slip <path>] [--verify-timeout <seconds>]
+               [--verify-fed-rounds <n>] [--keep]
        cargo xtask corpus migrate-plot <name>
        cargo xtask corpus support-tests llvm --from <ns> --to <ns> [--work <dir>]
                [--slip <path>] [-j <n>] [--max-rounds <n>] [--verify-timeout <seconds>]
@@ -72,6 +73,7 @@ usage: cargo xtask corpus list
        cargo xtask corpus target list
        cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--keep] [-j <n>]
                [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
+               [--verify-fed-rounds <n>]
        cargo xtask corpus target plot [--history-dir <dir>]";
 
 /// What a missing tool's message tells the user to run.

@@ -174,7 +174,7 @@ pub struct Shard {
     /// `Verify`, status `Ok` and a `Mismatch` verdict whose `total` is its
     /// `keys`.
     pub by_outcome: Option<crate::verdict::ByOutcome>,
-    /// Section 66 (ignorable): changed selection bindings for stored findings.
+    /// Section 66 (ignorable): binding witnesses for stored changed findings.
     /// Only for an `Ok` verify shard with a `Mismatch` verdict, and non-empty.
     pub binding_changes: Option<Vec<BindingChange>>,
 }
