@@ -1934,7 +1934,10 @@ mod tests {
         let targets = parse(text).unwrap();
         let sel =
             select(target(&targets, "t"), &model, &build, source_dir, src, db.as_bytes()).unwrap();
-        let selection = obj(selection_fields(target(&targets, "t"), sel.units.len()));
+        let selection = super::super::support_tests::obj(selection_fields(
+            target(&targets, "t"),
+            sel.units.len(),
+        ));
         assert_eq!(
             migrate::premise_text(true, Some(&selection)),
             "closed_world=true except third-party/g.cc: excluded, w"
