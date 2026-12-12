@@ -370,8 +370,15 @@ impl Fx {
         let decl_bytes = declared.to_bytes();
         let decl_id = self.store.publish_declared(&decl_bytes).unwrap();
         let image = Image::overlay(ovly_id, Arc::new(overlay.clone()));
-        let params =
-            Params { pre: ROUND, declared, declared_id: decl_id, image, limit: 64, locate: 16 };
+        let params = Params {
+            closed_world: false,
+            pre: ROUND,
+            declared,
+            declared_id: decl_id,
+            image,
+            limit: 64,
+            locate: 16,
+        };
         let job = self.job(
             o,
             Phase::Verify,
@@ -389,8 +396,15 @@ impl Fx {
         let image =
             Image::new(vec![RootMap { subject: bytes(&self.subject), post: bytes(&self.post) }])
                 .unwrap();
-        let params =
-            Params { pre: ROUND, declared, declared_id: decl_id, image, limit: 64, locate: 16 };
+        let params = Params {
+            closed_world: false,
+            pre: ROUND,
+            declared,
+            declared_id: decl_id,
+            image,
+            limit: 64,
+            locate: 16,
+        };
         let job = self.job(o, Phase::Verify, None);
         let shard = verify(&self.store, &job, &params).unwrap();
         shard.validate().unwrap();

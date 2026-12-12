@@ -686,6 +686,9 @@ fn s9_4_member_order() {
         [
             "report",
             "plan",
+            "closed_world",
+            "closed_world_effective",
+            "strict_patterns",
             "round",
             "declared",
             "rules",

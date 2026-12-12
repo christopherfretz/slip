@@ -260,7 +260,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let (plan, plan_id) = match &a.source {
         PlanSource::Db(dbs) => {
             let mut sink = std::io::sink();
-            let (plan, id, _) = commands::build_and_publish(dbs, a.run.jobs, &store, &mut sink)?;
+            let (plan, id, _) =
+                commands::build_and_publish(dbs, a.closed_world, a.run.jobs, &store, &mut sink)?;
             (plan, id)
         }
         PlanSource::Plan(x) => commands::load_plan_for_kiln(&store, x)?,
@@ -906,6 +907,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         };
         let doc = render_summary_json(
             &plan_id,
+            plan.closed_world,
             &tool,
             &rule,
             a.max_rounds,
@@ -930,12 +932,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let _ = writeln!(
         out,
-        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed",
+        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}",
         rounds.len(),
         changed_files.len(),
         line_counts.directives,
         line_counts.shifted_edits,
         frozen.len(),
+        plan.closed_world,
     );
     Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
 }
@@ -1718,6 +1721,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
 #[allow(clippy::too_many_arguments)]
 fn render_summary_json(
     plan_id: &Digest,
+    closed_world: bool,
     tool: &slip_cdb::plan::Tool,
     rule: &MigrateRule,
     max_rounds: u64,
@@ -1758,6 +1762,7 @@ fn render_summary_json(
     let macro_line = MacroLine::of(rounds);
     json_obj(vec![
         ("plan", Value::Str(plan_id.to_string())),
+        ("closed_world", Value::Bool(closed_world)),
         ("tool_slip", Value::Str(tool.slip.clone())),
         ("tool_kiln", Value::Str(tool.kiln.clone())),
         ("from", Value::Str(MigrateRule::format_path(&rule.from))),
