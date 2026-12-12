@@ -88,6 +88,9 @@ pub(super) fn settle(
         selected = trial;
     };
 
+    if stop == "bound" {
+        selected.passed = false;
+    }
     let witnessed: BTreeSet<_> =
         selected.feedback_pins.iter().flatten().map(|pin| pin.observer.to_string()).collect();
     let unmapped = selected
@@ -266,6 +269,7 @@ mod tests {
         .unwrap();
         assert_eq!(get_str(&settled.details, "stop"), Some("bound"));
         assert_eq!(settled.attempt, 1);
+        assert!(!settled.selected.passed);
         assert_eq!(settled.selected.units[1].outcome, VerifyRejected);
     }
 

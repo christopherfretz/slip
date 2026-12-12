@@ -1937,7 +1937,8 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   observer and finding key. List the same origin beside the pin in
   `pins-explain`. The outer loop stops when no eligible pin remains,
   a trial yields no acceptable improvement, or the retry bound is
-  reached. Record its stop separately from the selected attempt's
+  reached. A bound with eligible pins still pending is unfinished and
+  exits nonzero. Record its stop separately from the selected attempt's
   planning stop. Publish one history point for the selected result,
   including its moved percentage over movers plus stayers and the
   two verification tiers and wrong count.
