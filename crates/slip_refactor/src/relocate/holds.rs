@@ -77,7 +77,7 @@ enum ResolvedUnit {
 pub(super) struct LookupFacts {
     holds: BTreeMap<Vec<u8>, LookupHoldsFact>,
     ordinary: BTreeMap<Vec<u8>, LookupHoldsFact>,
-    /// The paired-route rule (`spec/landed/migrate/WP-405.md`): each directive of a route that is
+    /// The paired-route rule (`spec/landed/migrate/WP-406.md`): each directive of a route that is
     /// alive on both sides, with the unit the route reaches (`None`: a unit with no
     /// key, which U1 reads as a reached stayer). The directives survey credits them
     /// to the directive's reach, so U1 pairs or retargets it for that unit.
@@ -709,7 +709,7 @@ fn collect_ordinary_definition(
         {
             continue;
         }
-        // The paired-route rule (WP-405): a route whose directives U1 pairs reaches `found` on either
+        // The paired-route rule (WP-406): a route whose directives U1 pairs reaches `found` on either
         // side, so it ties nothing; U1 is told the directives reach `found`.
         if is_paired_route(ast, sm, rule, ns_cache, file_cache, &udirs) {
             credit_paired_route(&udirs, found, paired_reach);
@@ -947,7 +947,7 @@ fn process_row(
                         format!("lookup_unknown: {cause} (`spec/migrate.md` §2.2, kind 7)")
                     })?;
                 if is_paired_route(ast, sm, rule, ns_cache, file_cache, &explicit_udirs) {
-                    // The paired-route rule (WP-405): alive on both sides, so the row is alive.
+                    // The paired-route rule (WP-406): alive on both sides, so the row is alive.
                     credit_paired_route(&explicit_udirs, f, paired_reach);
                     return Ok(());
                 }
@@ -1217,7 +1217,7 @@ fn holds_block_route(
     }) && is_editable_loc(sm, file_cache, ast.decls.get(found).loc())
 }
 
-/// The paired-route rule (`spec/landed/migrate/WP-405.md`): an ordinary route through
+/// The paired-route rule (`spec/landed/migrate/WP-406.md`): an ordinary route through
 /// `udirs` reaches its found declaration whether that moves or stays, because
 /// U1 pairs every one of its directives (`using namespace ::<to>…;` after it) or
 /// retargets it. True iff the path has a directive and each one is:
@@ -1289,7 +1289,7 @@ fn is_paired_directive(
     !loc.is_macro() && is_editable_loc(sm, file_cache, loc)
 }
 
-/// Credits `found` to the reach of every directive of a paired route (WP-405).
+/// Credits `found` to the reach of every directive of a paired route (WP-406).
 fn credit_paired_route(
     udirs: &[DeclId],
     found: UnitRef,

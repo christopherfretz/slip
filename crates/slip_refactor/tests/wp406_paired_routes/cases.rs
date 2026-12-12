@@ -1,4 +1,4 @@
-//! WP-405 (`spec/landed/migrate/WP-405.md`): an ordinary route through
+//! WP-406 (`spec/landed/migrate/WP-406.md`): an ordinary route through
 //! using-directives U1 pairs reaches its found declaration on both sides, so it
 //! ties nothing (no kind-35 pair, no kind-7 `ord_udir` row). A directive the plan
 //! cannot pair keeps the tie: block scope, read-only text, a macro body, a
@@ -49,7 +49,7 @@ fn assert_sound(tag: &str, done: &Done) {
 /// file-scope directive only. The operator moves (no S6 seed), U1 pairs the
 /// directive for the stayer and the image's found set is the pre image's.
 #[test]
-fn wp405_global_template_under_paired_directive_lets_candidates_move() {
+fn wp406_global_template_under_paired_directive_lets_candidates_move() {
     let src = format!(
         "{OPS}using namespace legacy;
 template <class T> static constexpr bool fits(T n) {{ return n == static_cast<unsigned>(n); }}
@@ -57,7 +57,7 @@ static_assert(fits(3ul));
 int main() {{ return fits(3ul) && unrelated() == 42 ? 0 : 1; }}
 "
     );
-    let tag = "wp405_global_template";
+    let tag = "wp406_global_template";
     let done = converge(tag, &[("m.cpp", &src)], &one("m.cpp"), "stay legacy::unrelated");
     assert!(done.stays("legacy::unrelated()"), "{}", done.summary());
     assert!(!done.stays("legacy::operator=="), "{}", done.summary());
@@ -66,7 +66,7 @@ int main() {{ return fits(3ul) && unrelated() == 42 ? 0 : 1; }}
     assert!(image.contains("using namespace legacy; using namespace ::acme;"), "{image}");
 
     // Nothing stays: the directive is retargeted (or paired), still verified.
-    let tag = "wp405_global_template_all_move";
+    let tag = "wp406_global_template_all_move";
     let done = converge(tag, &[("m.cpp", &src)], &one("m.cpp"), "");
     assert!(done.out.stay_set.entries.is_empty(), "{}", done.summary());
     assert_verified(tag, &done, "m.cpp");
@@ -76,7 +76,7 @@ int main() {{ return fits(3ul) && unrelated() == 42 ? 0 : 1; }}
 /// owned file's directive, finds the operator through it. Its holder never moves,
 /// yet the operator moves: the paired directive serves it on the movers' side.
 #[test]
-fn wp405_read_only_template_after_owned_directive_lets_candidates_move() {
+fn wp406_read_only_template_after_owned_directive_lets_candidates_move() {
     let dep = "namespace other {
 template <class T> constexpr bool fits(T n) { return n == static_cast<unsigned>(n); }
 }
@@ -88,7 +88,7 @@ static_assert(other::fits(3ul));
 int main() {{ return other::fits(3ul) && unrelated() == 42 ? 0 : 1; }}
 "
     );
-    let tag = "wp405_read_only_template";
+    let tag = "wp406_read_only_template";
     let files = [("dep/t.h", dep), ("m.cpp", src.as_str())];
     let done = converge(tag, &files, &one("m.cpp"), "stay legacy::unrelated");
     assert!(!done.stays("legacy::operator=="), "{}", done.summary());
@@ -99,7 +99,7 @@ int main() {{ return other::fits(3ul) && unrelated() == 42 ? 0 : 1; }}
 /// Control: the directive is in read-only text, which U1 cannot edit. The
 /// template and the operator keep their kind-35 tie: the operator stays.
 #[test]
-fn wp405_read_only_directive_keeps_the_tie() {
+fn wp406_read_only_directive_keeps_the_tie() {
     let dep = "using namespace legacy;
 template <class T> constexpr bool fits(T n) { return n == static_cast<unsigned>(n); }
 ";
@@ -109,7 +109,7 @@ static_assert(fits(3ul));
 int main() {{ return fits(3ul) ? 0 : 1; }}
 "
     );
-    let tag = "wp405_read_only_directive";
+    let tag = "wp406_read_only_directive";
     let done = converge(tag, &[("dep/u.h", dep), ("m.cpp", src.as_str())], &one("m.cpp"), "");
     assert_eq!(done.reasons("legacy::operator=="), [StayReason::S6Pin], "{}", done.summary());
     assert!(!done.stays("legacy::unrelated()"), "{}", done.summary());
@@ -118,10 +118,10 @@ int main() {{ return fits(3ul) ? 0 : 1; }}
 
 /// Attack: directives the applied plan does not pair keep the tie. A block-scope
 /// directive (U1 keeps it: a pair would change the body), a macro-written one
-/// (U1 cannot write its edit), and one in a namespace that moves (the image's
+/// or one written as a macro argument (U1 cannot write its edit), and one in a namespace that moves (the image's
 /// nominee would be visible from a different enclosing namespace).
 #[test]
-fn wp405_unpaired_directives_keep_the_tie() {
+fn wp406_unpaired_directives_keep_the_tie() {
     let block = format!(
         "{OPS}template <class T> constexpr bool fits(T n) {{
     using namespace legacy;
@@ -139,8 +139,21 @@ static_assert(fits(3ul));
 int main() {{ return fits(3ul) ? 0 : 1; }}
 "
     );
-    for (tag, src) in [("wp405_block_directive", &block), ("wp405_macro_directive", &macro_written)]
-    {
+    // Written as a macro argument: its token is in the file, but U1 keeps a
+    // directive whose location is a macro expansion.
+    let macro_argument = format!(
+        "{OPS}#define SAME(x) x
+SAME(using namespace legacy;)
+template <class T> constexpr bool fits(T n) {{ return n == static_cast<unsigned>(n); }}
+static_assert(fits(3ul));
+int main() {{ return fits(3ul) ? 0 : 1; }}
+"
+    );
+    for (tag, src) in [
+        ("wp406_block_directive", &block),
+        ("wp406_macro_directive", &macro_written),
+        ("wp406_macro_argument_directive", &macro_argument),
+    ] {
         let done = converge(tag, &[("m.cpp", src)], &one("m.cpp"), "");
         assert_eq!(
             done.reasons("legacy::operator=="),
@@ -178,12 +191,12 @@ template <class T> constexpr bool fits(T n) { return n == static_cast<unsigned>(
 static_assert(fits(3ul));
 int main() { return fits(3ul) ? 0 : 1; }
 ";
-    let tag = "wp405_chain_with_unpaired_link";
+    let tag = "wp406_chain_with_unpaired_link";
     let done = converge(tag, &[("m.cpp", chain)], &one("m.cpp"), "");
     assert_eq!(done.reasons("legacy::a::operator=="), [StayReason::S4Adl], "{}", done.summary());
     assert_sound(tag, &done);
 
-    let tag = "wp405_moving_namespace_directive";
+    let tag = "wp406_moving_namespace_directive";
     let done = converge(tag, &[("m.cpp", moving)], &one("m.cpp"), "stay legacy::detail::fits");
     assert!(done.stays("legacy::impl::operator=="), "{}", done.summary());
     assert!(!done.stays("legacy::unrelated()"), "{}", done.summary());
@@ -195,7 +208,7 @@ int main() { return fits(3ul) ? 0 : 1; }
 /// too, so its image found set is not the image of the pre-image one: verify
 /// rejects the image (never a wrong one).
 #[test]
-fn wp405_resident_same_name_function_is_safe() {
+fn wp406_resident_same_name_function_is_safe() {
     let dep = "namespace acme {
 struct W { int w; };
 constexpr bool operator==(W a, unsigned b) { return unsigned(a.w) == b; }
@@ -209,7 +222,7 @@ static_assert(fits(3ul));
 int main() {{ return fits(3ul) && unrelated() == 42 ? 0 : 1; }}
 "
     );
-    let tag = "wp405_resident_operator";
+    let tag = "wp406_resident_operator";
     let files = [("dep/r.h", dep), ("m.cpp", src.as_str())];
     let done = converge(tag, &files, &one("m.cpp"), "stay legacy::unrelated");
     assert!(done.stays("legacy::unrelated()"), "{}", done.summary());

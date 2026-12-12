@@ -366,7 +366,7 @@ pub(super) fn collect(
         });
     }
 
-    // WP-405: the definition-time candidates the hold writer left to U1 (a route
+    // WP-406: the definition-time candidates the hold writer left to U1 (a route
     // through directives U1 pairs ties nothing), credited to every directive of
     // the route so U1 serves them.
     for &(udir, unit_opt) in paired_reach {

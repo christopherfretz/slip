@@ -13221,8 +13221,8 @@ mod wp321_operator_ties;
 #[path = "wp346_review/cases.rs"]
 mod wp346_review;
 
-#[path = "wp405_paired_routes/cases.rs"]
-mod wp405_paired_routes;
+#[path = "wp406_paired_routes/cases.rs"]
+mod wp406_paired_routes;
 
 #[path = "wp356_bringers/cases.rs"]
 mod wp356_bringers;
@@ -15476,7 +15476,7 @@ namespace legacy { int unrelated() { return 42; } }
     assert!(got.rounds.iter().all(Vec::is_empty), "{}", got.summary());
 }
 
-/// WP-346, as WP-405 (`spec/landed/migrate/WP-405.md`) changes it: a template
+/// WP-346, as WP-406 (`spec/landed/migrate/WP-406.md`) changes it: a template
 /// outside `--from` finds the candidate through a file-scope directive, which U1
 /// pairs or retargets. The route reaches the candidate on either side, so the
 /// candidate is not tied to the template (it was an S6 seed before) and moves.
@@ -15739,8 +15739,8 @@ int unrelated() { return 42; }
 /// WP-346: a range-for candidate found through a using-directive is held by
 /// Kiln's route for it (token-less pattern rows, `spec/ast.md` §18.15) when the
 /// directive is a namespace-scope one under `--from` before a template under
-/// `--from`, which stays with its candidate. WP-405
-/// (`spec/landed/migrate/WP-405.md`): a file-scope `using namespace` before a
+/// `--from`, which stays with its candidate. WP-406
+/// (`spec/landed/migrate/WP-406.md`): a file-scope `using namespace` before a
 /// template outside `--from` (as `<mutex>` included after `using namespace
 /// llvm;`) is U1's to pair or retarget, so the route is alive on both sides and
 /// the candidate moves (it was an S4 stayer).
