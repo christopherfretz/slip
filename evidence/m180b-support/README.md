@@ -1,2 +1,3 @@
 -180 1201814dd (Kiln a3e1ff69e) SupportTests: units 296, verified 12 vbo 145 indet 113 vr 13 refused 1, wrong 0, movers 2432->1102 (28.3% of 3895; -178 control at Kiln 54bcc2504 1020). vr new vs control: unittests/Support/ReplaceFileTest.cpp (670 findings, 668 indet), FileOutputBufferTest.cpp (663/652); KnownBitsTest.cpp left vr.
 Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.
+Extra: final.patch.gz (the run's final patch), verify-two.json.gz (slip verify on the two observers in two-observers only: FileOutputBufferTest.cpp, ReplaceFileTest.cpp; same plan, overlay, declared).
