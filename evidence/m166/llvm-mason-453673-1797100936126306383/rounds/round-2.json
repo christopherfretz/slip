@@ -1,0 +1,91 @@
+{
+  "round": 2,
+  "stop_reason": "continue",
+  "planned": 151,
+  "unparsed": 0,
+  "edits": 0,
+  "edit_set_state": "refused",
+  "edit_set_id": "11e540ea4471ca2d42db97deaf929baaa4df76e58555d41d02855ab3d737f28d",
+  "basis_id": "e619ce4615995e8155946843a4867676646c0173cbca5eb938ecacbf13e2486e",
+  "basis_verified": true,
+  "stay_set_size": 2184,
+  "pins_added": 162,
+  "pins_total": 999,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 728,
+  "stayers": 2114,
+  "stay_seeds_by_rule": {
+    "PhysicalFriend": 125,
+    "S1g": 2,
+    "S2": 38,
+    "S4": 389,
+    "S6": 1393,
+    "S7": 237
+  },
+  "sites_by_reason": {
+    "contested": 58,
+    "declarator_placement_unknown": 16,
+    "divergent": 5,
+    "spell_rejected": 197,
+    "spell_rejected:anchor_unnamed": 14,
+    "spell_rejected:kiln_dependent_name": 2,
+    "spell_rejected:kiln_directive_nomination": 61,
+    "spell_rejected:kiln_directive_nomination,kiln_no_evidence": 2,
+    "spell_rejected:kiln_directive_nomination,kiln_qualifier_glues": 1,
+    "spell_rejected:kiln_directive_nomination,kiln_unsupported_form": 2,
+    "spell_rejected:kiln_inside_macro_invocation": 1,
+    "spell_rejected:kiln_no_evidence": 40,
+    "spell_rejected:kiln_qualifier_glues": 19,
+    "spell_rejected:kiln_qualifier_unstable": 54,
+    "spell_rejected:kiln_unsupported_form": 1,
+    "stay_not_honoured": 8
+  },
+  "pin_none_by_reason": {
+    "divergent": 5,
+    "spell_rejected": 9
+  },
+  "pin_none_files": 3,
+  "pins_per_use": 112,
+  "pins_hf_only": 50,
+  "hf_roots": 8,
+  "macro_held": 0,
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 0,
+  "macro_edited_t2": 0,
+  "block_refusals": {
+    "declarator_placement_unknown": 16,
+    "spell_rejected": 197,
+    "stay_not_honoured": 8
+  },
+  "requalify_refusals": {
+    "m4.rq.pin_none.units_stay": 9,
+    "rq_unemitted": 1619
+  },
+  "contested": {
+    "contested": 58,
+    "divergent": 5,
+    "rq_contested": 9
+  },
+  "indeterminate": {
+    "unaccounted": 26620
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 8,
+  "wraps": 0,
+  "wrap_causes": {
+    "cond_imbalance": 2,
+    "not_plain:anonymous": 2
+  },
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 111465489468,
+  "peak_rss_max": 326328320,
+  "peak_rss_sum": 1601994752,
+  "physical_friend_links": 153
+}

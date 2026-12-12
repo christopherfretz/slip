@@ -1,0 +1,34 @@
+class	contested	sites=3	pin_none=0	pins=1	only=1
+class	spell_rejected	sites=15	pin_none=10	pins=9	only=9
+class	stay_not_honoured	sites=1	pin_none=0	pins=2	only=2
+site	site_refused	stay_not_honoured	$CORPUS/llvm/src/llvm/include/llvm/Support/RWMutex.h	768	777	llvm::sys::SmartRWMutex	pins=2	obs=3	macro=false	none=	spell=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1266	1271		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1345	1350		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1406	1411		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1474	1479		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1704	1709		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3146	3155		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3238	3247		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3972	3981		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	4576	4585		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Process.cpp	932	935	llvm::sys::unicode::isPrintable(int)	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Program.cpp	699	702	llvm::sys::unicode::isPrintable(int)	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/SlowDynamicAPInt.cpp	548	554		pins=0	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Process.inc	1576	1579	llvm::sys::unicode::isPrintable(int)	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Program.inc	1877	1880	llvm::sys::unicode::isPrintable(int)	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Valgrind.cpp	1065	1103	llvm::sys::ValgrindDiscardTranslations(const void *, unsigned long)	pins=1	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	contested	none	$CORPUS/llvm/src/llvm/include/llvm/Support/Mutex.h	1032	1053	llvm::llvm_is_multithreaded()	pins=1	obs=1	macro=false	none=	spell=
+site	contested	none	$CORPUS/llvm/src/llvm/include/llvm/Support/Mutex.h	1374	1395	llvm::llvm_is_multithreaded()	pins=1	obs=1	macro=false	none=	spell=
+site	contested	none	$CORPUS/llvm/src/llvm/include/llvm/Support/Mutex.h	1785	1806	llvm::llvm_is_multithreaded()	pins=1	obs=1	macro=false	none=	spell=
+pin	4d7d800e6d279d2dd040e2a458ef3143e9a60a0ae1018c342cfd3d17f39c2b83	sites=3	classes=contested
+pin	54666c03ccd3d5d403100d9110fbaa0a4383925354b1f549f03ee9974f1fc11b	sites=4	classes=spell_rejected
+pin	56cf4fa551719ba6a611ff5c340e2064046c0058e0ab788046fb6115d9a37df6	sites=4	classes=spell_rejected
+pin	57a32419b863b99196e7849954f3a3e6026f8c5e409fd581528319199bfdd4b4	sites=4	classes=spell_rejected
+pin	5a6e766ab296b556225713d51cf5c0b38e348d0d4226cf7106c3a50510109e76	sites=4	classes=spell_rejected
+pin	5e4b6def90bf5598a025bf3685150cb3e7fef5d6d5642b00ca536ed83b9580fb	sites=4	classes=spell_rejected
+pin	618d800f84c4e46f246f790eebd010357c7c2a842010b6c72d6cd5857e3afd82	sites=4	classes=spell_rejected
+pin	64f69a973231bd2ddcb0b589cb23b1f43b9cfe5e681104008e2ec565db804c3e	sites=4	classes=spell_rejected
+pin	687bc91a941e996c50e545fc99a67c3d7a638e5865fa9ad8ff20724148a78cf2	sites=4	classes=spell_rejected
+pin	b060c2089f9bd70b78e197fffab0a3bf6e4b22d235cb50c67658f592488de353	sites=1	classes=stay_not_honoured
+pin	cfe4152265ab534214cef3df9e3b99978b752d9da171b3ec119190d5676d635a	sites=1	classes=stay_not_honoured
+pin	f838d881a8e158249380d6dc40964ad02b803d5dfbd288678c3c3a72ecf5d0df	sites=1	classes=spell_rejected
