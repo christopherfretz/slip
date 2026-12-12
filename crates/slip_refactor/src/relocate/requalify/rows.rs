@@ -259,6 +259,11 @@ pub struct Row {
     /// once: a refusal of the name pins their units, as staying a moving
     /// bringer keeps its route alive. Empty when `route_decls` is.
     pub bringers: Vec<DeclId>,
+    /// WP-400: the after-image directives whose guard alone declares, on `M`, a
+    /// namespace the walk stepped through, sorted, each once: the movers that
+    /// make the guard necessary cure what it changed (a `contested` site whose
+    /// observers disagree on it pins them). Empty when `route_decls` is.
+    pub guards: Vec<DeclId>,
 }
 
 /// Why a written name is `unseen` (design 253r2 §2.3, §2.6; counted per cause as
@@ -387,6 +392,10 @@ pub struct Unclassified {
     pub at: String,
 }
 
+/// WP-400: each after-image directive written with a guard, with the namespace
+/// path under `--from` its guard opens under `--to`.
+pub(crate) type Guarded = Vec<(DeclId, Vec<Vec<u8>>)>;
+
 /// Classifies rows and computes P0 for one unit.
 pub(in crate::relocate) struct Classifier<'u, 'c> {
     unit: &'u Unit<'u>,
@@ -416,6 +425,9 @@ pub(in crate::relocate) struct Classifier<'u, 'c> {
     /// between includers over one of them, [`super::udir::fallback_set`]): a kept
     /// one is never written from the global namespace ([`Self::kept_rooted_view`]).
     fallback: HashSet<DeclId>,
+    /// WP-400: the namespaces the after-image's guards open, each the image
+    /// nominee's path under `--from` (what [`super::udir`] writes after `--to`).
+    guarded: Guarded,
 }
 
 /// One event of a component's route (design 253r §2.2, 253r2 §2.2),
@@ -608,11 +620,12 @@ enum Read {
 
 impl<'u, 'c> Classifier<'u, 'c> {
     /// A classifier for `unit` under `rule` that walks with U1's after-image
-    /// directive set `udirs` (WP-305; empty: every directive as written).
+    /// directive set `udirs` (WP-305; empty: every directive as written) and the
+    /// namespaces its guards open, `guarded` (WP-400).
     pub(in crate::relocate) fn with_after_image(
         unit: &'u Unit<'u>,
         rule: &'c MigrateRule,
-        udirs: HashMap<DeclId, DirectiveAfter>,
+        (udirs, guarded): (HashMap<DeclId, DirectiveAfter>, Guarded),
         rooted: HashSet<DeclId>,
         fallback: HashSet<DeclId>,
     ) -> Classifier<'u, 'c> {
@@ -631,6 +644,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             udirs,
             rooted,
             fallback,
+            guarded,
         }
     }
 
@@ -683,6 +697,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
             route_decls: Vec::new(),
             bringers: Vec::new(),
             presence: None,
+            guard_only: HashMap::new(),
+            guards: Vec::new(),
             applied: Vec::new(),
             demote: BTreeSet::new(),
             respell: HashMap::new(),
@@ -857,6 +873,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             through,
             route_decls,
             bringers,
+            guards,
             head,
         } = named;
         // A name written wholly in one macro argument, or in one macro's
@@ -906,6 +923,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     through: Vec::new(),
                     route_decls: Vec::new(),
                     bringers: Vec::new(),
+                    guards: Vec::new(),
                 };
                 match i.cmp(&last) {
                     std::cmp::Ordering::Less => other(Proposal::Prefix),
@@ -927,6 +945,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                         through: through.clone(),
                         route_decls: if routed { route_decls.clone() } else { Vec::new() },
                         bringers: if routed { bringers.clone() } else { Vec::new() },
+                        guards: if routed { guards.clone() } else { Vec::new() },
                     },
                     std::cmp::Ordering::Greater => other(Proposal::Tail),
                 }
@@ -951,6 +970,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let mark_through = cx.through.len();
         let mark_route = cx.route_decls.len();
         let mark_bringers = cx.bringers.len();
+        let mark_guards = cx.guards.len();
         let mark_applied = cx.applied.len();
         let mut classes = Vec::with_capacity(chain.len());
         let mut steps = Vec::with_capacity(chain.len());
@@ -1043,6 +1063,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let through = drain_sorted(&mut cx.through, mark_through);
         let route_decls = drain_sorted(&mut cx.route_decls, mark_route);
         let bringers = drain_sorted(&mut cx.bringers, mark_bringers);
+        let guards = drain_sorted(&mut cx.guards, mark_guards);
         Ok(Named {
             classes,
             last,
@@ -1054,6 +1075,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             through,
             route_decls,
             bringers,
+            guards,
             head,
         })
     }
@@ -1389,6 +1411,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     route.push(Event::Enter(View::outside_namespace()));
                 } else if !self.udirs.is_empty() {
                     let (s, m) = self.presence(&path, cx);
+                    if let Some(guards) = cx.guard_only.get(&path) {
+                        cx.guards.extend(guards.iter().copied());
+                    }
                     route.push(Event::NsStep { s, m, one: false });
                 }
             }
@@ -1537,6 +1562,25 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 let e = map.entry(p).or_default();
                 e.0 |= s;
                 e.1 |= m;
+            }
+            // WP-400: a guard (WP-343, `pair_guarded`) opens the image nominee and
+            // each namespace above it under `--to`: in the image they are declared
+            // on `M` in this unit, whether or not a mover is. (The root's `M` is
+            // read nowhere.)
+            let mut opened: Vec<(Vec<Vec<u8>>, DeclId)> = Vec::new();
+            for (d, rest) in &self.guarded {
+                for len in 1..=rest.len() {
+                    let mut p = self.rule.from.clone();
+                    p.extend_from_slice(&rest[..len]);
+                    opened.push((p, *d));
+                }
+            }
+            for (p, d) in opened {
+                let e = map.entry(p.clone()).or_default();
+                if !e.1 || cx.guard_only.contains_key(&p) {
+                    cx.guard_only.entry(p).or_default().push(d);
+                }
+                e.1 = true;
             }
             cx.presence = Some(map);
         }
@@ -1909,10 +1953,12 @@ impl<'u, 'c> Classifier<'u, 'c> {
         // `denotes` walks the target once and records the answer; that walk's
         // records are the directive's, not this name's share.
         let (through, route, brought) = (cx.through.len(), cx.route_decls.len(), cx.bringers.len());
+        let guarded = cx.guards.len();
         let _ = self.denotes(d, cx);
         cx.through.truncate(through);
         cx.route_decls.truncate(route);
         cx.bringers.truncate(brought);
+        cx.guards.truncate(guarded);
         Some(match *cx.respell.get(&d)? {
             Ok((side, view)) => Outcome {
                 proposal: Proposal::Spell { side, view },
@@ -1942,6 +1988,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         cx.carried.insert(u, false);
         let (mark_through, mark_route, mark_bringers) =
             (cx.through.len(), cx.route_decls.len(), cx.bringers.len());
+        let mark_guards = cx.guards.len();
         let answer = carried_by(self.declarators.get(&u).map(Vec::as_slice), |terminal| {
             let chain = self.chain_of(terminal).ok()?;
             let named = self.name_outcome(&chain, cx).ok()?;
@@ -1951,6 +1998,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         cx.through.truncate(mark_through);
         cx.route_decls.truncate(mark_route);
         cx.bringers.truncate(mark_bringers);
+        cx.guards.truncate(mark_guards);
         cx.carried.insert(u, answer);
         answer
     }
@@ -2332,8 +2380,15 @@ struct WalkCx<'w, 'u, 'n, 'f> {
     route_decls: Vec<DeclId>,
     /// Of those, the bringers' carriers ([`Named::bringers`]).
     bringers: Vec<DeclId>,
+    /// WP-400: the namespaces only the after-image's guards declare on `M` in
+    /// this unit (built with `presence`), each with those guards' directives.
+    guard_only: HashMap<Vec<Vec<u8>>, Vec<DeclId>>,
+    /// WP-400: of those directives, the ones whose namespaces the walks stepped
+    /// through, in the order met; each name takes its own share ([`Named::guards`]).
+    guards: Vec<DeclId>,
     /// U1 (WP-305): for each namespace under the root, not the root, whether some
     /// opening of it is placed `S` and some `M` in this unit (built on first use).
+    /// The openings the after-image's guards write are `M` (WP-400).
     presence: Option<NsPresence>,
     /// U1: the after-image directives the routes walked used, in the order met;
     /// each name takes its own share.
@@ -2380,6 +2435,8 @@ struct Named {
     route_decls: Vec<DeclId>,
     /// The carriers of the bringers of its argument-dependent routes (WP-398).
     bringers: Vec<DeclId>,
+    /// The directives whose guards alone declared a namespace it stepped through (WP-400).
+    guards: Vec<DeclId>,
     /// A head site (H1 (b)): its range, Kiln's body site of the head, and the
     /// head.
     head: Option<(Site, BodyKey, HeadAnchor)>,
@@ -2401,6 +2458,7 @@ impl Named {
             through: Vec::new(),
             route_decls: Vec::new(),
             bringers: Vec::new(),
+            guards: Vec::new(),
             head: None,
         }
     }

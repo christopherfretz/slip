@@ -240,6 +240,38 @@ pub fn directive_contests(edit_set: &EditSet) -> DirectiveContests {
     out
 }
 
+/// WP-400: the `contested` sites of a reduced [`EditSet`] that pin guard movers
+/// (a `replace` there carried [`requalify::claims::GUARD_NOTE`]): each site, and
+/// the guard movers among its pins, sorted. These are the movers the guard
+/// fallback pins where the observers of a shared header disagree.
+pub fn guard_contests(edit_set: &EditSet) -> Vec<(Place, Vec<Digest>)> {
+    if edit_set.state == SetState::Accepted {
+        return Vec::new();
+    }
+    let mut notes: BTreeMap<Place, BTreeSet<Digest>> = BTreeMap::new();
+    for r in &edit_set.reports {
+        let Some(place) = r.report.place else { continue };
+        let Some(rest) = r.report.message.strip_prefix(requalify::claims::GUARD_NOTE.as_bytes())
+        else {
+            continue;
+        };
+        let keys = std::str::from_utf8(rest).unwrap_or_default().split(',');
+        notes.entry(place).or_default().extend(keys.filter_map(Digest::from_hex));
+    }
+    let mut out = Vec::new();
+    for r in &edit_set.refusals {
+        let Some(file) = r.file.filter(|_| r.cause == Cause::Contested) else { continue };
+        let at = Place { file, lo: r.lo, hi: r.hi };
+        let Some(keys) = notes.get(&at) else { continue };
+        let pins = edit_set.pins_of(PinSite::Range(at)).unwrap_or(&[]);
+        let pinned: Vec<Digest> = pins.iter().filter(|k| keys.contains(*k)).copied().collect();
+        if !pinned.is_empty() {
+            out.push((at, pinned));
+        }
+    }
+    out
+}
+
 /// [`collect_refusal_pins`], where the refusals of `cured` (WP-361: contests the
 /// plan's directive fallback set cures) still block but pin nothing and are never
 /// `pin none`.

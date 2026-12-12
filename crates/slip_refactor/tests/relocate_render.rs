@@ -18111,3 +18111,272 @@ int h() { return call(L{}) + call(lam); }
         assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)), "{tag}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// WP-400: the namespaces a guard opens are in P0's view. A guard (WP-343,
+// `pair_guarded`) is an empty opening of the image nominee, `namespace acme {
+// namespace remarks { } }`, written in front of the image directive. With `using
+// namespace ::acme;` (a pair of `using namespace legacy;`) before it, a written
+// leader `remarks` found through the kept directive also finds `acme::remarks` in
+// the image. P0 read the image's namespaces from the unit's openings alone, so it
+// kept `remarks::Magic` and clang rejected the image ("reference to 'remarks' is
+// ambiguous", ir-small's `YAMLRemarkParser.cpp` and `YAMLRemarkSerializer.cpp`).
+
+/// The staying namespace member read through a leader, and a unit that declares
+/// the namespace's only mover (so the reading unit's directive is guarded).
+const WP400_H: &str = "#pragma once
+namespace legacy { namespace remarks { constexpr int Magic = 7; } }
+namespace legacy { namespace yaml { namespace remarks { constexpr int Deep = 9; } } }
+";
+const WP400_M: &str = "#include \"h.h\"
+int g();
+namespace legacy { namespace remarks { int other() { return 0; } } }
+namespace legacy { namespace yaml { namespace remarks { int deep() { return 0; } } } }
+namespace legacy { int mm() { return 0; } }
+int main() { return g() + legacy::remarks::other() + legacy::yaml::remarks::deep() - 7; }
+";
+
+/// Converges `files` (with `h.h` and `m.cpp`) under each policy, and checks that
+/// one of `files` carries the guard, the engine's image of `rel` writes no `gone`
+/// and holds every `kept`, and the image compiles,
+/// exits as the pre image does and is verified.
+fn wp400_case(tag: &str, files: &[(&str, &str)], rel: &str, gone: &[&str], kept: &[&str]) {
+    let mut all = vec![("h.h", WP400_H), ("m.cpp", WP400_M)];
+    all.extend_from_slice(files);
+    let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[][..]), ("m.cpp", &[][..])];
+    let stay = "stay legacy::remarks::Magic\nstay legacy::yaml::remarks::Deep";
+    for (i, policy) in [stay.to_string(), format!("{stay}\nstay legacy::mm")].iter().enumerate() {
+        let done = converge(&format!("{tag}_{i}"), &all, &obs, policy);
+        let run = engine(&done);
+        let text = engine_text(&done, rel);
+        assert!(run.accepted && run.clang_ok, "{:?}\n{text}\n{}", run.refusals, done.summary());
+        let guarded = files.iter().any(|(f, _)| {
+            engine_text(&done, f).contains("namespace acme { namespace remarks { } }")
+                || engine_text(&done, f).contains("namespace acme { namespace yaml {")
+        });
+        assert!(guarded, "no guard:\n{text}");
+        for g in gone {
+            assert!(!text.contains(g), "{g} kept:\n{text}");
+        }
+        for k in kept {
+            assert!(text.contains(k), "{k} not written:\n{text}");
+        }
+        assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
+        if verify_target() {
+            assert_eq!(run.verified, Some(true), "{}", done.summary());
+        }
+    }
+}
+
+/// WP-400, the repro: `remarks::Magic` through `using namespace legacy;` in a unit
+/// whose `using namespace legacy::remarks;` is guarded is respelled.
+#[test]
+fn wp400_guard_opened_leader_respelled() {
+    let a = "#include \"h.h\"
+using namespace legacy;
+using namespace legacy::remarks;
+int g() { return remarks::Magic; }
+";
+    wp400_case("wp400_tu", &[("a.cpp", a)], "a.cpp", &["return remarks::Magic"], &[]);
+}
+
+/// WP-400, the review's repro (WP-398 round 2): the root's directive is paired
+/// because `top` moves, read in the same expression as the leader. `b.cpp`
+/// declares the only mover of `legacy::remarks`, so `a.cpp`'s directive is
+/// guarded. Before, the set was accepted and clang rejected `a.cpp`
+/// (`remarks` ambiguous); now the leader is respelled and the image runs as the
+/// pre image does.
+#[test]
+fn wp400_guard_leader_beside_a_moving_root_member() {
+    let h = "#pragma once
+namespace legacy { namespace remarks { constexpr int Magic = 1; } }
+namespace legacy { int top(); }
+";
+    let a = "#include \"h.h\"
+using namespace legacy;
+using namespace legacy::remarks;
+int f() { return remarks::Magic + top(); }
+";
+    let b = "#include \"h.h\"
+namespace legacy { namespace remarks { int only() { return 1; } } int top() { return remarks::only(); } }
+int f();
+int main() { return f() - 2; }
+";
+    let files = [("h.h", h), ("a.cpp", a), ("b.cpp", b)];
+    let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[][..]), ("b.cpp", &[][..])];
+    let done = converge("wp400_root_mover", &files, &obs, "stay legacy::remarks::Magic");
+    let run = engine(&done);
+    let text = engine_text(&done, "a.cpp");
+    assert!(run.accepted && run.clang_ok, "{:?}\n{text}\n{}", run.refusals, done.summary());
+    assert!(text.contains("namespace acme { namespace remarks { } }"), "no guard:\n{text}");
+    assert!(!text.contains("return remarks::Magic"), "kept:\n{text}");
+    assert_eq!(case_exits(&done, &["a.cpp", "b.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// WP-400: the kept directive that finds the leader is in a header the unit
+/// includes; the guarded directive is in the unit.
+#[test]
+fn wp400_leader_through_a_header_directive_respelled() {
+    let u = "#pragma once
+#include \"h.h\"
+using namespace legacy;
+";
+    let a = "#include \"u.h\"
+using namespace legacy::remarks;
+int g() { return remarks::Magic; }
+";
+    wp400_case("wp400_hdr", &[("u.h", u), ("a.cpp", a)], "a.cpp", &["return remarks::Magic"], &[]);
+}
+
+/// WP-400: both directives, and so the guard, are in a header; the leader is read
+/// in the unit.
+#[test]
+fn wp400_guard_in_a_header_respelled() {
+    let u = "#pragma once
+#include \"h.h\"
+using namespace legacy;
+using namespace legacy::remarks;
+";
+    let a = "#include \"u.h\"
+int g() { return remarks::Magic; }
+";
+    wp400_case(
+        "wp400_hguard",
+        &[("u.h", u), ("a.cpp", a)],
+        "a.cpp",
+        &["return remarks::Magic"],
+        &[],
+    );
+}
+
+/// WP-400: a nested guard, `namespace acme { namespace yaml { namespace remarks {
+/// } } }`, opens `acme::yaml` too: the leader `yaml` of `yaml::remarks::Deep` is
+/// another name than the nominee's.
+#[test]
+fn wp400_nested_guard_opens_its_leader() {
+    let a = "#include \"h.h\"
+using namespace legacy;
+using namespace legacy::yaml::remarks;
+int g() { return yaml::remarks::Deep - 2; }
+";
+    wp400_case("wp400_nested", &[("a.cpp", a)], "a.cpp", &["return yaml::remarks::Deep"], &[]);
+}
+
+/// WP-400: a stayer read through the guarded directive itself (`Magic`, found in
+/// `legacy::remarks` alone) is not ambiguous and is kept as written.
+#[test]
+fn wp400_name_through_the_guarded_directive_kept() {
+    let a = "#include \"h.h\"
+using namespace legacy;
+using namespace legacy::remarks;
+int g() { return Magic; }
+";
+    wp400_case("wp400_plain", &[("a.cpp", a)], "a.cpp", &[], &["return Magic;"]);
+}
+
+/// WP-400 review r1 F1: a header read by a unit whose directive is guarded
+/// (`a.cpp`) and by one without the guard (`c.cpp`). The leader of
+/// `remarks::Magic` is ambiguous only in `a.cpp`'s image, so `c.cpp` keeps what
+/// `a.cpp` respells and the site is `contested`; it pins the mover that makes
+/// the guard necessary (`legacy::remarks::other()`), never none (WD4). Staying
+/// it leaves the directive unpaired: no guard, and the header compiles as
+/// written in both units.
+const WP400_L: &str = "#pragma once
+#include \"h.h\"
+inline int lead() { return remarks::Magic; }
+";
+const WP400_LA: &str = "#include \"h.h\"
+using namespace legacy;
+using namespace legacy::remarks;
+#include \"l.h\"
+int g() { return lead(); }
+";
+const WP400_LC: &str = "#include \"h.h\"
+namespace legacy { int mm(); }
+using namespace legacy;
+#include \"l.h\"
+int c() { return lead() - 7 + legacy::mm(); }
+";
+
+#[test]
+fn wp400_shared_header_contested_site_pins_the_guard_movers() {
+    let files = [
+        ("h.h", WP400_H),
+        ("m.cpp", WP400_M),
+        ("l.h", WP400_L),
+        ("a.cpp", WP400_LA),
+        ("c.cpp", WP400_LC),
+    ];
+    let obs: Vec<(&str, &[&str])> =
+        vec![("a.cpp", &[][..]), ("m.cpp", &[][..]), ("c.cpp", &[][..])];
+    let stay = "stay legacy::remarks::Magic\nstay legacy::yaml::remarks::Deep";
+    for (i, policy) in [stay.to_string(), format!("{stay}\nstay legacy::mm")].iter().enumerate() {
+        let done = converge(&format!("wp400_shared_{i}"), &files, &obs, policy);
+        let run = engine(&done);
+        assert!(!run.accepted, "{:?}\n{}", run.refusals, done.summary());
+        assert_eq!(run.refusals, ["contested l.h+55..69"], "{}", done.summary());
+        assert_eq!(run.pins, ["legacy::remarks::other()"], "{}", done.summary());
+        assert_eq!(run.pin_none, 0);
+        // The next round, with the pin staying.
+        let cured = format!("{policy}\nstay legacy::remarks::other");
+        let done = converge(&format!("wp400_shared_cured_{i}"), &files, &obs, &cured);
+        let run = engine(&done);
+        assert!(run.accepted && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+        for f in ["l.h", "a.cpp"] {
+            let text = engine_text(&done, f);
+            assert!(!text.contains("namespace acme { namespace remarks"), "guard:\n{text}");
+        }
+        assert!(engine_text(&done, "l.h").contains("return remarks::Magic;"));
+        assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
+        if verify_target() {
+            assert_eq!(run.verified, Some(true), "{}", done.summary());
+        }
+    }
+}
+
+/// WP-400 review r1 F1, through the in-process migrate driver: the `contested`
+/// site of [`wp400_shared_header_contested_site_pins_the_guard_movers`] pins the
+/// guard's mover, so the round stops on a pin, never on `pin none` (WD4).
+#[test]
+fn wp400_shared_header_contested_site_pins_through_the_driver() {
+    let files = [
+        ("h.h", WP400_H),
+        ("m.cpp", WP400_M),
+        ("l.h", WP400_L),
+        ("a.cpp", WP400_LA),
+        ("c.cpp", WP400_LC),
+    ];
+    let obs: &[(&str, &[&str])] = &[("a.cpp", &[]), ("m.cpp", &[]), ("c.cpp", &[])];
+    let stay = "stay legacy::remarks::Magic\nstay legacy::yaml::remarks::Deep\n";
+    for (i, policy) in [stay.to_string(), format!("{stay}stay legacy::mm\n")].iter().enumerate() {
+        let res = common::migrate_driver::run_inline_case(
+            &format!("wp400_wd4_{i}"),
+            rule(),
+            policy,
+            &files,
+            &[],
+            "refused",
+            &["refuse(contested) l.h:3:28 pin legacy::remarks::other()"],
+            Some(obs),
+        )
+        .unwrap_or_else(|e| panic!("wp400_wd4_{i}: driver error: {e}"));
+        assert!(res.passed, "{}", res.summary());
+        // The guard movers the contested site pins, as `pins-explain` counts them.
+        let set = res.edit_set.as_ref().unwrap();
+        let guard = slip_refactor::relocate::harness::guard_contests(set);
+        let shown: Vec<Vec<&str>> = guard
+            .iter()
+            .map(|(_, keys)| {
+                keys.iter()
+                    .map(|k| {
+                        set.subjects.iter().find(|s| s.id == *k).map_or("", |s| s.display.as_str())
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(shown, [["legacy::remarks::other()"]]);
+    }
+}

@@ -1274,7 +1274,32 @@ fn pins_explain_text(
             why.join(",")
         );
     }
+    guard_lines(edit_set, &mut out);
     out
+}
+
+/// WP-400: the `pins-explain` lines of the guard movers each `contested` site
+/// pins (`guard`, the site, then `key=display` for each mover).
+fn guard_lines(edit_set: &EditSet, out: &mut String) {
+    use std::fmt::Write as _;
+    for (at, keys) in slip_refactor::relocate::harness::guard_contests(edit_set) {
+        let file = usize::try_from(at.file)
+            .ok()
+            .and_then(|i| edit_set.files.get(i))
+            .map_or(String::new(), |f| String::from_utf8_lossy(&f.path).into_owned());
+        let shown: Vec<String> = keys
+            .iter()
+            .map(|k| {
+                let display = edit_set
+                    .subjects
+                    .binary_search_by_key(k, |s| s.id)
+                    .ok()
+                    .map_or("", |i| edit_set.subjects[i].display.as_str());
+                format!("{k}={display}")
+            })
+            .collect();
+        let _ = writeln!(out, "guard\t{file}\t{}\t{}\t{}", at.lo, at.hi, shown.join(","));
+    }
 }
 
 /// One refused site's columns in `pins-explain.<round>` (see [`pins_explain_text`]).
