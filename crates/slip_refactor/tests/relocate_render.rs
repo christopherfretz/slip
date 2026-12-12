@@ -17795,13 +17795,11 @@ fn wp398_paired_nominee_pins_every_mover() {
     }
 }
 
-/// WP-398, a mover of the paired namespace that this unit does not see: `far`,
-/// in `legacy::support`, is declared in `main.cpp` only, so it keeps the pair in
-/// `r.cpp` once every member `r.cpp` holds stays. The refusal then pins the
-/// pair's subjects as U1 keys them (the nominee's movers corpus-wide), not
-/// nothing; with `far` staying too the call is kept.
+/// WP-423, a mover of the paired namespace that this observer does not see:
+/// `far` is declared in `main.cpp` only. W1 retains the entire `support`
+/// opening visible in `r.cpp`, so `far` can move in its own observer.
 #[test]
-fn wp398_paired_nominee_mover_elsewhere_pinned() {
+fn wp423_paired_nominee_mover_elsewhere_still_moves() {
     let m = format!(
         "{WP398_M}namespace legacy {{ namespace support {{ int far() {{ return 0; }} }} }}\n"
     );
@@ -17810,15 +17808,15 @@ fn wp398_paired_nominee_mover_elsewhere_pinned() {
     let stay = "stay legacy::support::endian::read\nstay legacy::msgpack::Reader\nstay legacy::support::endian::other";
     let done = converge("wp398_far", &files, &obs, stay);
     let run = engine(&done);
-    let lo = WP398_C.find("endian::read<T").unwrap();
-    let site = format!("spell_rejected r.cpp+{lo}..{}", lo + "endian::read".len());
-    assert_eq!(run.refusals, [site], "{}", done.summary());
-    assert_eq!(run.pins, ["legacy::support::far()"], "{}", done.summary());
+    assert!(run.accepted && run.edited && run.clang_ok, "{}", done.summary());
+    assert!(run.refusals.is_empty() && run.pins.is_empty(), "{}", done.summary());
     assert_eq!(run.pin_none, 0, "{}", done.summary());
-    let done =
-        converge("wp398_far_cured", &files, &obs, &format!("{stay}\nstay legacy::support::far"));
-    let run = engine(&done);
-    assert!(run.accepted && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    let image = engine_text(&done, "main.cpp");
+    assert_eq!(
+        image.lines().find(|line| line.contains("int far()")),
+        Some("namespace acme { namespace support { int far() { return 0; } } }"),
+        "{image}"
+    );
     assert_eq!(case_exits(&done, &["main.cpp", "r.cpp"]), (Some(0), Some(0)));
     if verify_target() {
         assert_eq!(run.verified, Some(true), "{}", done.summary());
