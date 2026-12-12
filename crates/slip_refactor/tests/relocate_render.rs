@@ -8572,7 +8572,7 @@ fn wp221_llvm_bitmask(pn: &str, pol: &str) {
         // `FPClassTest`, which brings it: that reach is forward-only, and reported lost
         // when the class moves (WP-407).
         assert!(stays_either(&r, "legacy::fneg"), "{tag}:\n{s}");
-        let lost: Vec<(&str, &str)> = r
+        let mut lost: Vec<(&str, &str)> = r
             .out
             .adl_reach_lost
             .iter()
@@ -8581,6 +8581,7 @@ fn wp221_llvm_bitmask(pn: &str, pol: &str) {
                 (f, l.from_name.as_str())
             })
             .collect();
+        lost.sort_unstable();
         if pol.is_empty() {
             assert!(!stays_either(&r, "legacy::FPClassTest"), "{tag}:\n{s}");
             assert_eq!(
