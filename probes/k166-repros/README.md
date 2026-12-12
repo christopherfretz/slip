@@ -42,6 +42,10 @@ constructor.
   beside a destination with residents): the projection reads it renamed, so
   Slip refuses the unit (`projection_directive_edit`). Request: an input for
   a written directive kept while its nominee is renamed.
+- `g15-moved-body-directive`: a Kiln request. A directive kept as written in
+  a moved out-of-line body, which in the image finds the renamed nominee, but
+  which the projection reads in the declarator's written scope: Slip refuses
+  the unit (`projection_directive_edit`).
 
 Run one with a built `slip`:
 
