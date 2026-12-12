@@ -11891,12 +11891,8 @@ fn empty_root_kept() {
 }
 
 /// Review 232b Q2/Q3 (design 232r `b4`, class DU positional, plain N-3): a nested
-/// opening whose members all stay, inside a `Mixed` root. The directive goes with the
-/// moving part (`unnamed_stays` reads the root), the staying `S` loses it. Was pinned
-/// rejected (`unknown type name 'E'`) until Kiln recorded the directive path of every row
-/// (WP-4004); now DU-1 (WP-245, design 232r §3.4) requalifies the unmarked `E` in `S`
-/// (R4, `::ext::E`: its directive moved, its use stays), and the image compiles with clang
-/// 19 and verifies.
+/// opening whose members all stay, inside a `Mixed` root. WP-423's whole-opening
+/// run carries the only directive copy alongside `S`, so DU-1 keeps its type name.
 #[test]
 fn nested_allstayers_in_mixed() {
     let x = "#pragma once\n\
@@ -11911,12 +11907,22 @@ fn nested_allstayers_in_mixed() {
     let r =
         run("wp232b_nested_as", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), "stay legacy::in::S\n");
     assert!(r.stays("legacy::in::S") && !r.stays("legacy::M"), "{}", r.summary());
-    wp245_du1::assert_du(&r, "x.h", &[("E", "R4 ::ext::E")]);
+    wp245_du1::assert_du(&r, "x.h", &[("E", "Keep")]);
+    assert_eq!(
+        engine_text(&r, "x.h"),
+        "#pragma once\n\
+         namespace ext { struct E { int e; }; }\n\
+         namespace acme {\n\
+         struct M { int m; };\n\
+         } namespace legacy { namespace in { using namespace ::ext; struct S { E x; }; } } namespace acme {\n\
+         struct N { int n; };\n\
+         }\n"
+    );
 }
 
-/// Review 232b Q2/Q3 with a second copy of the nested directive in a moving block: both
-/// copies read as moving (no collision), so it is the plain N-3 shape again: DU-1
-/// requalifies `S`'s `E` (its directive moved) and keeps `T`'s (both move).
+/// Review 232b Q2/Q3 with a second copy of the nested directive in a moving
+/// block. WP-423 keeps the inner run so both copies move together. DU-1
+/// requalifies `S`'s `E` and keeps `T`'s written type.
 #[test]
 fn nested_allstayers_in_mixed_copy() {
     let x = "#pragma once\n\

@@ -879,6 +879,35 @@ struct BlockAcc {
     bounds_conflict: bool,
 }
 
+/// The bounds of a content key's recorded copies, or `None` if they span files.
+fn unnamed_copy_extents<'a>(
+    files: &'a BTreeSet<Vec<u8>>,
+    blocks: &'a BTreeMap<Vec<u8>, BTreeMap<u64, BlockAcc>>,
+    from: &[Vec<u8>],
+) -> HashMap<Digest, Option<(&'a [u8], u64, u64)>> {
+    let mut copies = HashMap::new();
+    for file in files {
+        let Some(blocks) = blocks.get(file) else { continue };
+        for acc in blocks.values().filter(|a| a.views.iter().any(|(p, _)| p.starts_with(from))) {
+            for u in &acc.unnamed {
+                let extent = copies.entry(unnamed_unit_id(u, file)).or_insert(Some((
+                    file.as_slice(),
+                    u.lo,
+                    u.hi,
+                )));
+                match extent {
+                    Some((path, lo, hi)) if *path == file.as_slice() => {
+                        *lo = (*lo).min(u.lo);
+                        *hi = (*hi).max(u.hi);
+                    }
+                    _ => *extent = None,
+                }
+            }
+        }
+    }
+    copies
+}
+
 // ---------------------------------------------------------------------------
 // Fold engine
 
@@ -2333,6 +2362,11 @@ fn fold_from_summary(
     let mut macro_name_blocks: u64 = 0;
     let mut stay_not_honoured_roots: u64 = 0;
     let mut mixed_roots: u64 = 0;
+    let unnamed_copies = if options.wraps == Wraps::Wired {
+        unnamed_copy_extents(&touched_files, &blocks_by_file, &options.rule.from)
+    } else {
+        HashMap::new()
+    };
     for file in &touched_files {
         let mut pending_openings: Vec<PendingOpening<'_>> = Vec::new();
         let mut root_movers: Vec<RootMoverSet> = Vec::new();
@@ -2869,6 +2903,19 @@ fn fold_from_summary(
                 // parent. Keep the previous reading and root refusals above, and leave
                 // subtrees with non-local text or macro extents to the inner-run rules.
                 let mut whole = vec![true; n];
+                // Carry a content-keyed unit whole only with all its copies. An
+                // inner run still leaves these units to the ordinary positional rule.
+                let mut whole_bounds: Vec<_> = ordered
+                    .iter()
+                    .map(|&(lo, acc)| {
+                        acc.unnamed.iter().try_fold((lo, acc.close_offset), |(lo, hi), u| {
+                            let &(copy_file, copy_lo, copy_hi) =
+                                unnamed_copies.get(&unnamed_unit_id(u, file))?.as_ref()?;
+                            (copy_file == file.as_slice())
+                                .then_some((lo.min(copy_lo), hi.max(copy_hi)))
+                        })
+                    })
+                    .collect();
                 for i in (0..n).rev() {
                     let acc = ordered[i].1;
                     whole[i] &= !block_refused[i]
@@ -2883,6 +2930,9 @@ fn fold_from_summary(
                         });
                     if let Some(parent) = enclosing[i] {
                         whole[parent] &= whole[i];
+                        whole_bounds[parent] = whole_bounds[parent].zip(whole_bounds[i]).map(
+                            |((lo, hi), (child_lo, child_hi))| (lo.min(child_lo), hi.max(child_hi)),
+                        );
                     }
                 }
                 let mut retained_by = vec![None; n];
@@ -2895,6 +2945,7 @@ fn fold_from_summary(
                     let overlaps = |start: u64, end: u64| start < hi && lo < end;
                     let carrier = retained_by[parent].or_else(|| {
                         (whole[i]
+                            && whole_bounds[i] == Some((lo, hi))
                             && dispositions[parent] == BlockDisposition::Mixed
                             && !block_refused[parent]
                             && total_stayers[i] > 0

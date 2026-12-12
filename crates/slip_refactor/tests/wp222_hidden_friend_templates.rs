@@ -938,7 +938,7 @@ int run() { legacy::Mover m; (void)m; return f(legacy::pinned::a, 1) + f(legacy:
     assert_eq!(fp_b.blocks[0].runs.len(), 1);
     let run = &fp_b.blocks[0].runs[0];
     assert_eq!((run.lo, run.hi), (fp_b.blocks[1].open_offset, fp_b.blocks[1].close_offset));
-    assert_eq!(run.keys.len(), 6, "Q + a + b + 3 friend template keys in stayer run: {run:?}",);
+    assert_eq!(run.keys.len(), 6, "Q + a + b + 3 friend template keys in stayer run: {run:?}");
     for e in res_b.all_ownership_entries() {
         if e.name == "legacy::pinned::f" {
             assert_eq!(e.kind, KeyKind::FunctionTemplate, "{e:?}");

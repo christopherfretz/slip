@@ -182,6 +182,15 @@ fn reading(openings: &[NamespaceOpening]) -> ReadingFact {
 /// Stores the blob of `FILE` holding `ents` and `openings`, and returns its id.
 fn put(
     store: &mut BTreeMap<Digest, Vec<u8>>,
+    ents: Vec<OwnershipEntry>,
+    openings: Vec<NamespaceOpening>,
+) -> Digest {
+    put_at(store, FILE, ents, openings)
+}
+
+fn put_at(
+    store: &mut BTreeMap<Digest, Vec<u8>>,
+    file: &[u8],
     mut ents: Vec<OwnershipEntry>,
     openings: Vec<NamespaceOpening>,
 ) -> Digest {
@@ -194,7 +203,7 @@ fn put(
     rows.sort_by_key(|r| r.kind);
     assert!(rows.iter().any(|r| r.kind == FACT_KIND_MEMBERS));
     assert!(rows.iter().any(|r| r.kind == FACT_KIND_READING));
-    let bytes = FactBlob::new(FILE.to_vec(), rows).to_bytes();
+    let bytes = FactBlob::new(file.to_vec(), rows).to_bytes();
     let id = content_digest(&bytes);
     store.entry(id).or_insert(bytes);
     id
@@ -313,10 +322,13 @@ fn nested_opening_ends_run() {
 #[test]
 fn whole_staying_subtree_runs_in_its_parent_block() {
     // Both the inner opening and the descendant that holds only an unnamed
-    // unit are carried by the parent's run. The adjacent stayer joins it.
+    // unit are carried by the parent's run. Both copies of the unnamed unit
+    // stay together, and the adjacent named stayer joins the run.
     let mut leaf = opening(&["legacy", "inner", "leaf"], 65, 78, Vec::new(), Vec::new());
     let unnamed = d(4);
     leaf.unnamed.push(UnnamedUnit { lo: 69, hi: 73, key: unnamed, flags: 0 });
+    let mut inner = opening(&["legacy", "inner"], 40, 80, vec![mem(50, 60, d(S3))], Vec::new());
+    inner.unnamed.push(UnnamedUnit { lo: 61, hi: 64, key: unnamed, flags: 0 });
     let out = fold_one(
         vec![
             ent(d(M1), false, "M1"),
@@ -329,7 +341,7 @@ fn whole_staying_subtree_runs_in_its_parent_block() {
         ],
         vec![
             opening(&["legacy"], 0, 200, vec![mem(20, 30, d(M1)), mem(85, 96, d(S1))], Vec::new()),
-            opening(&["legacy", "inner"], 40, 80, vec![mem(50, 60, d(S3))], Vec::new()),
+            inner,
             leaf,
         ],
     );
@@ -348,6 +360,32 @@ fn whole_staying_subtree_runs_in_its_parent_block() {
     assert_eq!(k41.roots[0].open_offset, 0);
     assert_eq!(k41.roots[0].blocks, vec![0]);
     assert_eq!(k41.roots[0].movers, vec![d(M1)]);
+}
+
+#[test]
+fn unnamed_copy_in_another_file_keeps_the_inner_run() {
+    let mut store = BTreeMap::new();
+    let unnamed = UnnamedUnit { lo: 64, hi: 70, key: d(4), flags: 0 };
+    let mut inner = opening(&["legacy", "inner"], 40, 80, vec![mem(50, 60, d(S3))], Vec::new());
+    inner.unnamed.push(unnamed.clone());
+    let a = put(
+        &mut store,
+        vec![ent(d(M1), false, "M1"), ent(d(S3), true, "S3")],
+        vec![opening(&["legacy"], 0, 100, vec![mem(20, 30, d(M1))], Vec::new()), inner],
+    );
+    let mut other_inner = opening(&["legacy", "inner"], 40, 80, Vec::new(), Vec::new());
+    other_inner.unnamed.push(unnamed);
+    let b = put_at(
+        &mut store,
+        b"/src/n.h",
+        vec![ent(d(M2), false, "M2")],
+        vec![opening(&["legacy"], 0, 100, vec![mem(20, 30, d(M2))], Vec::new()), other_inner],
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), vec![a, b])))] };
+    let out = fold(&shards, &store, &NoFiles, &mut opts()).unwrap();
+    assert!(runs_at(&out, 0).is_empty());
+    assert_eq!(runs_at(&out, 40), vec![run(50, 60, &[d(S3)])]);
+    assert!(!out.stay_set.kept.contains(&d(4)));
 }
 
 #[test]
