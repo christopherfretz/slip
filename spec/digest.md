@@ -701,11 +701,12 @@ friend class template on the friend's unit (never scanning defaults, since a
 friend template's outer parameter list cannot carry default template arguments
 — nested template-template parameter defaults are legal in C++ and are omitted
 from the friend's key-form head too — and member targets' defaults belong to
-their own declaration). In a class template's pattern an unqualified
-friend class template redeclares nothing Kiln records since Kiln WP-3781
-(it is linked only in a specialisation, as clang does): it is keyed in its
-class (`keys.rs` `friend_class`) and the pair fails closed (ledger row 77,
-WP-218). A qualified one (a resolved `Class` row of
+their own declaration). Kiln WP-5134 records the unqualified friend in a
+class template's pattern as a redeclaration when it names an existing
+namespace declaration. When the friend comes first, `Ast::entity_key`
+links it to the later namespace declaration and `Ast::pattern_friend_declared`
+provides the chain used for linkage and other properties (WP-434).
+A qualified one (a resolved `Class` row of
 `Ast::friend_form` with a head of its own) leaves them to the befriending
 class, so an entry that class holds is the friend's when Kiln records it in
 that friend's own template-heads (`Ast::friend_head_refs`, Kiln WP-3782;
