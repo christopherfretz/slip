@@ -3253,8 +3253,13 @@ fn fold_from_summary(
         })
         .collect();
     adl_reach_lost.sort();
-    // One entry per function and bringer, at its least site.
-    adl_reach_lost.dedup_by(|b, a| a.function == b.function && a.from == b.from);
+    // One entry per keyed function and bringer, at its least site. A keyless function
+    // has no identity but its row's site, so it is one entry per site and bringer.
+    adl_reach_lost.dedup_by(|b, a| {
+        a.function == b.function
+            && a.from == b.from
+            && (matches!(a.function, UnitRef::Keyed(_)) || (a.file == b.file && a.site == b.site))
+    });
     // `spec/migrate.md` §4.3: every unit an `only` entry binds that stays has a line in
     // the report, with the rule and arm that keep it.
     only_stayer_notes(&bindings, &stay_why, &mut notes);

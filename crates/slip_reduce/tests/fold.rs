@@ -9375,3 +9375,34 @@ fn only_outside_seed_skips_dependency_units() {
     assert_eq!(out.stay_set.get(&dep), Some(&[StayReason::S1Dependency][..]));
     assert_eq!(only_counter(&out, "m4.fold.outside_only"), Some(1));
 }
+
+/// WP-407 (review round 1): two keyless (`pinned`) functions in one file lose their
+/// reach, `g(B)` (row at 5) and `h(B, C)` (row at 81). Every keyless function is the
+/// same `UnitRef::Pinned`, so the report keys a keyless entry by its row's site: three
+/// entries, not two.
+#[test]
+fn wp407_two_keyless_functions_each_listed() {
+    let (k_b, k_c) = (d(1), d(2));
+    let ents = [(k_b, "legacy::B"), (k_c, "legacy::C")];
+    let row = |site: u64, bringers: Vec<UnitRef>| HoldRow {
+        class: HoldClass::HReach,
+        site,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Pinned, bringers)],
+    };
+    let out = fold_holds(
+        b"/src/f.h",
+        &ents,
+        vec![],
+        vec![
+            row(5, vec![UnitRef::Keyed(k_b)]),
+            row(81, vec![UnitRef::Keyed(k_b), UnitRef::Keyed(k_c)]),
+        ],
+        "",
+    );
+    let lost: Vec<_> = out.adl_reach_lost.iter().map(|r| (r.function, r.from, r.site)).collect();
+    assert_eq!(
+        lost,
+        vec![(UnitRef::Pinned, k_b, 5), (UnitRef::Pinned, k_b, 81), (UnitRef::Pinned, k_c, 81)]
+    );
+}
