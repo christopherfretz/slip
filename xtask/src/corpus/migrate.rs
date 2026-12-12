@@ -28,6 +28,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use slip_exec::jobserver::Pool;
+
+use super::gcc;
 use slip_exec::process::{ProcSampler, Sample, Sampler as _};
 use slip_exec::store::{Access, Object, Store};
 use slip_model::declared::Declared;
@@ -97,6 +99,8 @@ pub struct Options {
     /// Stop after the pin loop (`slip migrate run`): no judge runs, and every
     /// unit a judge would decide is `unjudged`.
     pub plan_only: bool,
+    /// Judge the original and patched images with the host GCC.
+    pub gcc: bool,
 }
 
 /// The compilation database a run reads (`spec/harness.md` §6.6.1).
@@ -168,6 +172,8 @@ pub enum UnitOutcome {
     Refused,
     VerifyRejected,
     ClangRejected,
+    GccRejected,
+    GccBaselineFailed,
     Unchanged,
     Indeterminate,
     /// A unit a judge would decide, in a `--plan-only` run (`spec/harness.md`
@@ -186,6 +192,8 @@ impl UnitOutcome {
             UnitOutcome::Refused => "refused",
             UnitOutcome::VerifyRejected => "verify_rejected",
             UnitOutcome::ClangRejected => "clang_rejected",
+            UnitOutcome::GccRejected => "gcc_rejected",
+            UnitOutcome::GccBaselineFailed => "gcc_baseline_failed",
             UnitOutcome::Unchanged => "unchanged",
             UnitOutcome::Indeterminate => "indeterminate",
             UnitOutcome::Unjudged => "unjudged",
@@ -205,6 +213,8 @@ pub struct OutcomeTotals {
     pub refused: u64,
     pub verify_rejected: u64,
     pub clang_rejected: u64,
+    pub gcc_rejected: u64,
+    pub gcc_baseline_failed: u64,
     pub unchanged: u64,
     pub indeterminate: u64,
     /// Only a `--plan-only` run has any; written only when not zero.
@@ -222,6 +232,8 @@ impl OutcomeTotals {
             + self.refused
             + self.verify_rejected
             + self.clang_rejected
+            + self.gcc_rejected
+            + self.gcc_baseline_failed
             + self.unchanged
             + self.indeterminate
             + self.unjudged
@@ -242,6 +254,41 @@ pub struct UnitResult {
 pub enum ClangVerdict {
     Accepted,
     Rejected { detail: String },
+}
+
+/// GCC checks the pre-image before issuing a verdict on the post-image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum GccVerdict {
+    Accepted,
+    Rejected(String),
+    BaselineFailed(String),
+}
+
+fn classify_compilers(
+    ev: &UnitEvidence<'_>,
+    gcc: Option<&GccVerdict>,
+) -> (UnitOutcome, Option<String>) {
+    let clang = classify_unit(ev);
+    if clang.0 == UnitOutcome::Wrong {
+        return clang;
+    }
+    match gcc {
+        Some(GccVerdict::Rejected(detail)) => {
+            let (outcome, prefix) = match ev.verify {
+                Some(VerifyVerdict::Accepted) => (UnitOutcome::Wrong, ""),
+                Some(VerifyVerdict::AcceptedByOutcome { .. }) => {
+                    (UnitOutcome::Wrong, WRONG_BY_OUTCOME)
+                }
+                _ if clang.0 == UnitOutcome::Broken => (UnitOutcome::Broken, ""),
+                _ => (UnitOutcome::GccRejected, ""),
+            };
+            (outcome, Some(format!("{prefix}gcc:{detail}")))
+        }
+        Some(GccVerdict::BaselineFailed(detail)) if clang.0 != UnitOutcome::Broken => {
+            (UnitOutcome::GccBaselineFailed, Some(detail.clone()))
+        }
+        _ => clang,
+    }
 }
 
 /// Verify's judgement on one edited TU's final image.
@@ -409,6 +456,8 @@ pub fn tally_outcomes(units: &[UnitResult]) -> Result<OutcomeTotals, String> {
             UnitOutcome::Refused => totals.refused += 1,
             UnitOutcome::VerifyRejected => totals.verify_rejected += 1,
             UnitOutcome::ClangRejected => totals.clang_rejected += 1,
+            UnitOutcome::GccRejected => totals.gcc_rejected += 1,
+            UnitOutcome::GccBaselineFailed => totals.gcc_baseline_failed += 1,
             UnitOutcome::Unchanged => totals.unchanged += 1,
             UnitOutcome::Indeterminate => totals.indeterminate += 1,
             UnitOutcome::Unjudged => totals.unjudged += 1,
@@ -441,7 +490,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut slip: Option<PathBuf> = None;
     let mut verify_timeout: Option<Duration> = None;
     let mut keep = false;
-
+    let mut gcc = None;
     let mut it = rest.iter();
     while let Some(arg) = it.next() {
         let mut value = || it.next().cloned().ok_or_else(|| format!("`{arg}` needs a value"));
@@ -482,10 +531,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
                 verify_timeout = Some(Duration::from_secs(u64::from(n)));
             }
             "--keep" if !keep => keep = true,
+            "--gcc" | "--no-gcc" if gcc.is_none() => gcc = Some(arg == "--gcc"),
             "--from" | "--to" | "--max-rounds" | "-j" | "--slip" | "--verify-timeout"
-            | "--keep" => {
-                return Err(twice());
-            }
+            | "--keep" | "--gcc" | "--no-gcc" => return Err(twice()),
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
@@ -504,6 +552,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     if corpus == "llvm" && only.is_empty() {
         only.push("llvm/lib/Support/".to_owned());
     }
+    let gcc = gcc.unwrap_or(corpus == "llvm");
     Ok((
         corpus,
         Options {
@@ -523,6 +572,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             database: Database::Corpus,
             closed_world: false,
             plan_only: false,
+            gcc,
         },
     ))
 }
@@ -1130,6 +1180,9 @@ fn execute_run(
         return Err("migration summary marks units edited without an overlay".to_owned().into());
     }
 
+    let pool = Pool::from_env();
+    let max_jobs = opts.jobs.unwrap_or_else(|| pool.jobs()).max(1);
+    let pool = pool.with_jobs(max_jobs);
     // ----- Step 2a: clang judge (D1 `oracles::clang_command` + identity) -----
     let clang_start = Instant::now();
     let mut clang_verdicts = BTreeMap::new();
@@ -1151,9 +1204,9 @@ fn execute_run(
         }
         let drivers =
             judge::resolve_drivers(judged_obs.iter().map(|e| e.2), repo, env.path.as_deref())?;
-        let jobs_list: Vec<ClangJob> = judged_obs
+        let jobs_list: Vec<CompilerJob> = judged_obs
             .iter()
-            .map(|(u, obs, name)| ClangJob {
+            .map(|(u, obs, name)| CompilerJob {
                 observer: u.observer.clone(),
                 main: u.main_path.clone(),
                 compiler: drivers[name].clone(),
@@ -1177,9 +1230,6 @@ fn execute_run(
                 return Err(e.into());
             }
         };
-        let pool = Pool::from_env();
-        let max_jobs = opts.jobs.unwrap_or_else(|| pool.jobs()).max(1);
-        let pool = pool.with_jobs(max_jobs);
         say(
             out,
             &format!(
@@ -1187,13 +1237,68 @@ fn execute_run(
                 jobs_list.len()
             ),
         );
-        let verdicts =
-            run_clang_judge(&jobs_list, &identified, &vfs_path, &clang_tmp, &pool, max_jobs);
+        let verdicts = run_compiler_judge(&jobs_list, &pool, max_jobs, |job, concurrent| {
+            run_one_clang(job, &identified, &vfs_path, &clang_tmp, concurrent)
+        });
         let _ = fs::remove_dir_all(&clang_tmp);
         (clang_verdicts, clang_rss) = verdicts?;
         say(out, &format!("step clang: done ({} unit(s))", clang_verdicts.len()));
     }
     let clang_wall_ns = elapsed_ns(clang_start);
+
+    let gcc_start = Instant::now();
+    let mut gcc_verdicts = BTreeMap::new();
+    let mut gcc_rss = RssPeaks::default();
+    let mut gcc_identities = BTreeMap::new();
+    let gcc_image = work_dir.join("gcc-src");
+    if opts.gcc && !judged_units.is_empty() {
+        let drivers = judge::resolve_drivers(
+            judged_units.iter().map(|u| {
+                if matches!(obs_by_id[&u.observer].language, Language::C | Language::ObjC) {
+                    "gcc"
+                } else {
+                    "g++"
+                }
+            }),
+            repo,
+            env.path.as_deref(),
+        )?;
+        for driver in drivers.values() {
+            gcc_identities.insert(driver.clone(), judge::GccIdentity::probe(driver)?);
+        }
+        let jobs_list: Vec<_> = judged_units
+            .iter()
+            .map(|u| {
+                let obs = obs_by_id[&u.observer];
+                let name = if matches!(obs.language, Language::C | Language::ObjC) {
+                    "gcc"
+                } else {
+                    "g++"
+                };
+                CompilerJob {
+                    observer: u.observer.clone(),
+                    main: u.main_path.clone(),
+                    compiler: drivers[name].clone(),
+                    command: obs.command.clone(),
+                }
+            })
+            .collect();
+        let source = layout.src.canonicalize().map_err(|err| format!("GCC source root: {err}"))?;
+        let image = gcc::Image::materialize(&source, &gcc_image, &vfs_path)?;
+        let tmp = work_dir.join("gcc-tmp");
+        fs::create_dir(&tmp).map_err(|err| format!("GCC work directory: {err}"))?;
+        say(
+            out,
+            &format!("step gcc: started ({} unit(s), at most {max_jobs} at once)", jobs_list.len()),
+        );
+        (gcc_verdicts, gcc_rss) =
+            run_compiler_judge(&jobs_list, &pool, max_jobs, |job, concurrent| {
+                run_one_gcc(job, &gcc_identities[&job.compiler], &image, &tmp, concurrent)
+            })?;
+        say(out, &format!("step gcc: done ({} unit(s))", gcc_verdicts.len()));
+    }
+    let gcc_wall_ns = if opts.gcc { elapsed_ns(gcc_start) } else { 0 };
+    let gcc_cpu_ns: u64 = gcc_verdicts.values().map(|result| result.cpu_ns).sum();
 
     // ----- Step 2b: verify judge (`slip verify` on pre-image vs overlay) -----
     let verify_start = Instant::now();
@@ -1350,7 +1455,8 @@ fn execute_run(
     let verify_wall_ns = elapsed_ns(verify_start);
 
     // ----- Step 3: mutually exclusive per-TU classification ------------------
-    let prefixes = corpus_prefixes(layout);
+    let mut prefixes = corpus_prefixes(layout);
+    prefixes.insert(0, format!("{}/", gcc_image.display()));
     let mut unit_results: Vec<UnitResult> = Vec::with_capacity(summary.units.len());
     // Units whose final image both judges decided (WP-295, conv-plan-2 §2: a report
     // says "wrong 0 of <judged> judged"): clang returned a verdict and verify accepted
@@ -1373,20 +1479,18 @@ fn execute_run(
             clang: clang_verdicts.get(&u.observer),
             verify: verify_verdicts.get(&u.observer),
         };
-        if ev.clang.is_some()
-            && matches!(ev.verify, Some(VerifyVerdict::Accepted | VerifyVerdict::Rejected { .. }))
-        {
-            judged += 1;
-        }
-        if ev.clang.is_some() && matches!(ev.verify, Some(VerifyVerdict::AcceptedByOutcome { .. }))
-        {
-            judged_by_outcome += 1;
-        }
         let (outcome, cause) = if opts.plan_only && needs_judges(u.edited, &u.round0_status) {
             (UnitOutcome::Unjudged, None)
         } else {
-            classify_unit(&ev)
+            classify_compilers(&ev, gcc_verdicts.get(&u.observer).map(|gcc| &gcc.verdict))
         };
+        if ev.clang.is_some() && outcome != UnitOutcome::GccBaselineFailed {
+            match ev.verify {
+                Some(VerifyVerdict::Accepted | VerifyVerdict::Rejected { .. }) => judged += 1,
+                Some(VerifyVerdict::AcceptedByOutcome { .. }) => judged_by_outcome += 1,
+                _ => {}
+            }
+        }
         if matches!(ev.clang, Some(ClangVerdict::Rejected { .. })) {
             clang_failed += 1;
             if sound_plan && outcome == UnitOutcome::Refused {
@@ -1408,13 +1512,21 @@ fn execute_run(
     unit_results.sort_by(|a, b| a.main.cmp(&b.main).then_with(|| a.observer.cmp(&b.observer)));
 
     let totals = tally_outcomes(&unit_results)?;
+    let gcc_rejected = gcc_verdicts
+        .values()
+        .filter(|result| matches!(result.verdict, GccVerdict::Rejected(_)))
+        .count() as u64;
+    let gcc_baseline_failed = gcc_verdicts
+        .values()
+        .filter(|result| matches!(result.verdict, GccVerdict::BaselineFailed(_)))
+        .count() as u64;
 
     // Print `WRONG` FIRST whenever `wrong > 0` (`docs/wp/WP-272.md` Scope 2).
     if totals.wrong > 0 {
         say(
             out,
             &format!(
-                "WRONG: {} unit(s) accepted by verify but rejected by clang (MUST be 0):",
+                "WRONG: {} unit(s) accepted by verify but rejected by a compiler (MUST be 0):",
                 totals.wrong
             ),
         );
@@ -1437,7 +1549,8 @@ fn execute_run(
         &format!(
             "outcomes (total={}): wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
              refused={} verify_rejected={} clang_rejected={} unchanged={} indeterminate={} \
-             clang_failed={clang_failed} wrong_by_outcome={wrong_by_outcome} {}",
+             clang_failed={clang_failed} gcc_rejected={gcc_rejected} gcc_baseline_failed={gcc_baseline_failed} \
+             wrong_by_outcome={wrong_by_outcome} {}",
             totals.total,
             totals.wrong,
             totals.broken,
@@ -1464,6 +1577,7 @@ fn execute_run(
         .across(summary.plan.rss)
         .across(summary.coordinator.rss)
         .across(clang_rss)
+        .across(gcc_rss)
         .across(verify_rss);
 
     let causes = collect_causes(&unit_results);
@@ -1501,6 +1615,9 @@ fn execute_run(
         ("stop_reason", Value::Str(summary.stop_reason.clone())),
         ("plan_state", Value::Str(summary.plan_state.clone())),
         ("clang_failed", u64_val(clang_failed)),
+        ("gcc_rejected", u64_val(gcc_rejected)),
+        ("gcc_baseline_failed", u64_val(gcc_baseline_failed)),
+        ("gcc", gcc_report(opts.gcc, &gcc_identities, &gcc_verdicts, &prefixes)),
         ("s8_units", u64_val(summary.s8_units)),
         ("line_directives", summary.line_directives.map_or(Value::Null, u64_val)),
         ("line_shifting_edits", summary.line_shifting_edits.map_or(Value::Null, u64_val)),
@@ -1528,6 +1645,15 @@ fn execute_run(
                 ("apply", phase_json(summary.apply.wall_ns, summary.apply.rss)),
                 ("coordinator", phase_json(summary.coordinator.wall_ns, summary.coordinator.rss)),
                 ("clang", phase_json(clang_wall_ns, clang_rss)),
+                (
+                    "gcc",
+                    obj(vec![
+                        ("wall_ns", u64_val(gcc_wall_ns)),
+                        ("cpu_ns", u64_val(gcc_cpu_ns)),
+                        ("peak_rss_max", u64_val(gcc_rss.max)),
+                        ("peak_rss_sum", u64_val(gcc_rss.sum)),
+                    ]),
+                ),
                 ("verify", phase_json(verify_wall_ns, verify_rss)),
             ]),
         ),
@@ -1602,6 +1728,10 @@ fn execute_run(
         ("stop_reason", Value::Str(summary.stop_reason)),
         ("plan_state", Value::Str(summary.plan_state)),
         ("clang_failed", u64_val(clang_failed)),
+        ("gcc_rejected", u64_val(gcc_rejected)),
+        ("gcc_baseline_failed", u64_val(gcc_baseline_failed)),
+        ("gcc_wall_ns", u64_val(gcc_wall_ns)),
+        ("gcc_cpu_ns", u64_val(gcc_cpu_ns)),
         ("s8_units", u64_val(summary.s8_units)),
         ("line_directives", summary.line_directives.map_or(Value::Null, u64_val)),
         ("line_shifting_edits", summary.line_shifting_edits.map_or(Value::Null, u64_val)),
@@ -1762,7 +1892,7 @@ fn make_work_dir(
 // ---------------------------------------------------------------------------
 // Clang judge (D1 `oracles::clang_command` + identity check, matching §6.5 check 4)
 
-struct ClangJob {
+struct CompilerJob {
     observer: String,
     main: String,
     compiler: PathBuf,
@@ -1776,14 +1906,29 @@ struct ConcurrentRss {
     peak_sum: u64,
 }
 
-struct ClangSample<'a> {
+struct CompilerSample<'a> {
     concurrent: &'a Mutex<ConcurrentRss>,
     pid: Option<u32>,
+    tree: bool,
 }
 
-impl ClangSample<'_> {
+fn compiler_sample(pid: u32, tree: bool) -> Sample {
+    let mut sum = ProcSampler.sample(pid);
+    // GCC starts cc1/cc1plus as a child. Clang's driver normally compiles in
+    // process. Track the GCC child alongside its driver in the same job slot.
+    if tree && let Ok(children) = fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")) {
+        for child in children.split_whitespace().filter_map(|s| s.parse().ok()) {
+            let sample = compiler_sample(child, true);
+            sum.rss = sum.rss.saturating_add(sample.rss);
+            sum.hwm = sum.hwm.saturating_add(sample.hwm);
+        }
+    }
+    sum
+}
+
+impl CompilerSample<'_> {
     fn sample(&mut self, pid: u32) -> Sample {
-        let observed = ProcSampler.sample(pid);
+        let observed = compiler_sample(pid, self.tree);
         let mut concurrent = self.concurrent.lock().unwrap_or_else(PoisonError::into_inner);
         let new = self.pid.replace(pid).is_none();
         if new {
@@ -1792,7 +1937,8 @@ impl ClangSample<'_> {
         let now = Instant::now();
         if new || concurrent.last.is_none_or(|last| now - last >= Duration::from_millis(10)) {
             let sum = concurrent.pids.iter().fold(0_u64, |sum, &other| {
-                let rss = if other == pid { observed.rss } else { ProcSampler.sample(other).rss };
+                let rss =
+                    if other == pid { observed.rss } else { compiler_sample(other, self.tree).rss };
                 sum.saturating_add(rss)
             });
             concurrent.last = Some(now);
@@ -1802,7 +1948,7 @@ impl ClangSample<'_> {
     }
 }
 
-impl Drop for ClangSample<'_> {
+impl Drop for CompilerSample<'_> {
     fn drop(&mut self) {
         if let Some(pid) = self.pid {
             self.concurrent.lock().unwrap_or_else(PoisonError::into_inner).pids.remove(&pid);
@@ -1811,7 +1957,7 @@ impl Drop for ClangSample<'_> {
 }
 
 fn run_one_clang(
-    job: &ClangJob,
+    job: &CompilerJob,
     identified: &judge::Identified,
     vfs: &Path,
     tmp: &Path,
@@ -1828,7 +1974,7 @@ fn run_one_clang(
     // `--no-default-config` first, `-fsyntax-only`, `-fno-crash-diagnostics`,
     // absolute compiler path.
     let cmd = crate::transform::oracles::clang_command(&job.compiler, &args, dir, tmp, None);
-    let mut sample = ClangSample { concurrent, pid: None };
+    let mut sample = CompilerSample { concurrent, pid: None, tree: false };
     match run_sampled(cmd, Some(CLANG_TIMEOUT), |pid| sample.sample(pid)) {
         Ok(f) => {
             let err = String::from_utf8_lossy(&f.stderr);
@@ -1862,29 +2008,97 @@ fn run_one_clang(
     }
 }
 
-fn run_clang_judge(
-    jobs_list: &[ClangJob],
-    identified: &judge::Identified,
-    vfs: &Path,
+struct GccResult {
+    verdict: GccVerdict,
+    dropped: Vec<Vec<OsString>>,
+    cpu_ns: u64,
+}
+
+fn run_one_gcc(
+    job: &CompilerJob,
+    identity: &judge::GccIdentity,
+    image: &gcc::Image,
     tmp: &Path,
+    concurrent: &Mutex<ConcurrentRss>,
+) -> Result<(GccResult, u64), String> {
+    let dir = Path::new(OsStr::from_bytes(&job.command.directory));
+    let baseline = gcc::translate(&job.command, Path::to_path_buf)?;
+    let mut peak = 0;
+    let mut cpu_ns = 0u64;
+    let mut compile = |args: &[OsString], cwd: &Path| -> Result<Option<String>, String> {
+        // GNU time waits for the GCC driver, including cc1's child CPU.
+        // Its record on stderr also covers invocations rejected before cc1 starts.
+        let mut command = Command::new("/usr/bin/time");
+        command
+            .env_clear()
+            .env("LC_ALL", "C")
+            .env("TMPDIR", tmp)
+            .current_dir(cwd)
+            .args(["-q", "-f", "\nSLIP_GCC_CPU %U %S"])
+            .arg(&identity.driver)
+            .args(args)
+            .args(["-fsyntax-only", "-v"]);
+        let mut sample = CompilerSample { concurrent, pid: None, tree: true };
+        let finished = match run_sampled(command, Some(CLANG_TIMEOUT), |pid| sample.sample(pid)) {
+            Ok(finished) => finished,
+            Err(Bounded::Spawn(err)) => {
+                return Err(format!("cannot run GCC on {}: {err}", job.main));
+            }
+            Err(Bounded::TimedOut { .. }) => return Err(format!("GCC timed out on {}", job.main)),
+        };
+        peak = peak.max(finished.peak_rss);
+        let stderr = String::from_utf8_lossy(&finished.stderr);
+        identity.check_run(&stderr)?;
+        let timed = stderr.lines().rev().find_map(|line| line.strip_prefix("SLIP_GCC_CPU "));
+        let seconds = timed
+            .and_then(|record| {
+                let (user, system) = record.split_once(' ')?;
+                let user = user.parse::<f64>().ok()?;
+                let system = system.parse::<f64>().ok()?;
+                Duration::try_from_secs_f64(user + system).ok()
+            })
+            .ok_or_else(|| format!("missing GCC CPU record for {}", job.main))?;
+        cpu_ns = cpu_ns.saturating_add(u64::try_from(seconds.as_nanos()).unwrap_or(u64::MAX));
+        let first_error = || judge::first_error_line(&stderr);
+        match finished.status.code() {
+            Some(0) => Ok(None),
+            Some(1) if !rename::has_crash_text(&stderr) => Ok(Some(first_error())),
+            code => Err(format!("GCC abnormal exit {code:?} on {}: {}", job.main, first_error())),
+        }
+    };
+    let verdict = if let Some(detail) = compile(&baseline.argv, dir)? {
+        GccVerdict::BaselineFailed(detail)
+    } else {
+        let post = gcc::translate(&job.command, |path| image.path(path))?;
+        match compile(&post.argv, &image.path(dir))? {
+            Some(detail) => GccVerdict::Rejected(detail),
+            None => GccVerdict::Accepted,
+        }
+    };
+    Ok((GccResult { verdict, dropped: baseline.dropped, cpu_ns }, peak))
+}
+
+fn run_compiler_judge<V: Send>(
+    jobs_list: &[CompilerJob],
     pool: &Pool,
     max_jobs: usize,
-) -> Result<(BTreeMap<String, ClangVerdict>, RssPeaks), String> {
+    compile: impl Fn(&CompilerJob, &Mutex<ConcurrentRss>) -> Result<(V, u64), String> + Sync,
+) -> Result<(BTreeMap<String, V>, RssPeaks), String> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let (tx, rx) = std::sync::mpsc::channel();
-    let mut out_map: BTreeMap<String, ClangVerdict> = BTreeMap::new();
+    let mut out_map: BTreeMap<String, V> = BTreeMap::new();
     let mut first_err: Option<String> = None;
     let mut peak_rss = 0;
     let concurrent = Mutex::new(ConcurrentRss::default());
     std::thread::scope(|s| {
         for _ in 0..max_jobs.min(jobs_list.len()) {
-            let (tx, next, concurrent) = (tx.clone(), &next, &concurrent);
+            let (tx, next, concurrent, compile) = (tx.clone(), &next, &concurrent, &compile);
             s.spawn(move || {
                 loop {
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some(job) = jobs_list.get(i) else { break };
                     let token = pool.acquire();
-                    let r = run_one_clang(job, identified, vfs, tmp, concurrent);
+                    let r = compile(job, concurrent);
                     drop(token);
                     if tx.send((job.observer.clone(), r)).is_err() {
                         break;
@@ -2725,6 +2939,8 @@ fn totals_json(t: &OutcomeTotals) -> Value {
         ("refused", u64_val(t.refused)),
         ("verify_rejected", u64_val(t.verify_rejected)),
         ("clang_rejected", u64_val(t.clang_rejected)),
+        ("gcc_rejected", u64_val(t.gcc_rejected)),
+        ("gcc_baseline_failed", u64_val(t.gcc_baseline_failed)),
         ("unchanged", u64_val(t.unchanged)),
         ("indeterminate", u64_val(t.indeterminate)),
     ];
@@ -2743,6 +2959,8 @@ fn causes_json(causes: &BTreeMap<&'static str, BTreeMap<String, u64>>) -> Value 
         "refused",
         "verify_rejected",
         "clang_rejected",
+        "gcc_rejected",
+        "gcc_baseline_failed",
         "indeterminate",
     ];
     obj(keys
@@ -2769,6 +2987,62 @@ fn top_causes_json(top: &[(String, String, u64)]) -> Value {
             })
             .collect(),
     )
+}
+
+fn gcc_report(
+    enabled: bool,
+    identities: &BTreeMap<PathBuf, judge::GccIdentity>,
+    verdicts: &BTreeMap<String, GccResult>,
+    prefixes: &[String],
+) -> Value {
+    let drivers = identities
+        .values()
+        .map(|driver| {
+            obj(vec![
+                ("driver", Value::Str(driver.driver.display().to_string())),
+                ("version", Value::Str(driver.version.clone())),
+                ("installation", Value::Str(driver.installation.display().to_string())),
+            ])
+        })
+        .collect();
+    let units = verdicts
+        .iter()
+        .map(|(observer, result)| {
+            let (status, reason) = match &result.verdict {
+                GccVerdict::Accepted => ("accepted", Value::Null),
+                GccVerdict::Rejected(detail) => {
+                    ("gcc_rejected", Value::Str(strip_prefixes(detail, prefixes)))
+                }
+                GccVerdict::BaselineFailed(detail) => {
+                    ("gcc_baseline_failed", Value::Str(strip_prefixes(detail, prefixes)))
+                }
+            };
+            let dropped = result
+                .dropped
+                .iter()
+                .map(|group| {
+                    Value::Array(
+                        group
+                            .iter()
+                            .map(|arg| Value::Str(strip_prefixes(&arg.to_string_lossy(), prefixes)))
+                            .collect(),
+                    )
+                })
+                .collect();
+            obj(vec![
+                ("observer", Value::Str(observer.clone())),
+                ("status", Value::Str(status.to_owned())),
+                ("reason", reason),
+                ("cpu_ns", u64_val(result.cpu_ns)),
+                ("dropped_flags", Value::Array(dropped)),
+            ])
+        })
+        .collect();
+    obj(vec![
+        ("enabled", Value::Bool(enabled)),
+        ("drivers", Value::Array(drivers)),
+        ("units", Value::Array(units)),
+    ])
 }
 
 fn phase_json(wall_ns: u64, rss: RssPeaks) -> Value {
@@ -3033,5 +3307,129 @@ mod store_lock_tests {
         assert!(matches!(other.try_lock(), Err(fs::TryLockError::WouldBlock)));
         slip_run::remove_tree(&parent, &work).unwrap();
         assert!(!work.exists());
+    }
+}
+
+#[cfg(test)]
+mod gcc_tests {
+    use super::*;
+
+    fn fixture_vfs(vfs: &Path, source: &Path, post: &Path) {
+        fs::write(
+            vfs,
+            json::write_compact(&obj(vec![
+                ("version", u64_val(0)),
+                (
+                    "roots",
+                    Value::Array(vec![obj(vec![
+                        ("type", Value::Str("directory".to_owned())),
+                        ("name", Value::Str(source.display().to_string())),
+                        (
+                            "contents",
+                            Value::Array(vec![obj(vec![
+                                ("type", Value::Str("file".to_owned())),
+                                ("name", Value::Str("lookup.h".to_owned())),
+                                ("external-contents", Value::Str(post.display().to_string())),
+                            ])]),
+                        ),
+                    ])]),
+                ),
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn gcc_judges_the_replaced_header_and_checks_its_baseline() {
+        let path = std::env::var_os("PATH");
+        let Ok(clang) = corpus::find_tool("clang++-19", path.as_deref()) else { return };
+        let Ok(gcc) = corpus::find_tool("g++", path.as_deref()) else { return };
+        let scratch =
+            crate::case_scratch::Scratch::in_absolute_test_root_or_temp("gcc-judge", "").unwrap();
+        let work = scratch.path().canonicalize().unwrap();
+        let source = work.join("src");
+        fs::create_dir(&source).unwrap();
+        let main = source.join("main.cpp");
+        let header = source.join("lookup.h");
+        let post = work.join("after.h");
+        let file = |call: &str| {
+            format!(
+                "template<class T> struct Base {{ int f(); }};\n\
+             template<class T> struct Derived : Base<T> {{ int g() {{ return {call}; }} }};\n\
+             template struct Derived<int>;\n"
+            )
+        };
+        fs::write(&main, "#include \"lookup.h\"\n").unwrap();
+        fs::write(&header, file("this->f()")).unwrap();
+        fs::write(&post, file("f()")).unwrap();
+        let vfs = work.join("vfs.json");
+        fixture_vfs(&vfs, &source, &post);
+        let mut cmd = crate::transform::oracles::clang_command(
+            &clang,
+            &[
+                "-std=c++17",
+                "-fms-compatibility",
+                "-ivfsoverlay",
+                vfs.to_str().unwrap(),
+                main.to_str().unwrap(),
+            ],
+            &source,
+            &work,
+            None,
+        );
+        let clang_post = cmd.output().unwrap();
+        assert!(clang_post.status.success(), "{}", String::from_utf8_lossy(&clang_post.stderr));
+        let image = gcc::Image::materialize(&source, &work.join("gcc-src"), &vfs).unwrap();
+        let job = CompilerJob {
+            observer: "fixture".to_owned(),
+            main: main.display().to_string(),
+            compiler: gcc.clone(),
+            command: slip_model::Command {
+                directory: source.as_os_str().as_bytes().to_vec(),
+                argv: [
+                    clang.as_os_str().as_bytes(),
+                    b"-std=c++17",
+                    b"-fms-compatibility",
+                    main.as_os_str().as_bytes(),
+                ]
+                .map(<[u8]>::to_vec)
+                .to_vec(),
+                env: Vec::new(),
+            },
+        };
+        let identity = judge::GccIdentity::probe(&gcc).unwrap();
+        let concurrent = Mutex::new(ConcurrentRss::default());
+        let (result, _) = run_one_gcc(&job, &identity, &image, &work, &concurrent).unwrap();
+        assert_eq!(result.dropped, [vec![OsString::from("-fms-compatibility")]]);
+        assert!(
+            matches!(&result.verdict, GccVerdict::Rejected(detail) if detail.contains("error:" ))
+        );
+        let mut ev = UnitEvidence {
+            edited: true,
+            final_map_failed: false,
+            frozen: false,
+            frozen_map_cause: None,
+            round0_status: "ok",
+            refusal_reasons: &[],
+            clang: Some(&ClangVerdict::Accepted),
+            verify: Some(&VerifyVerdict::Rejected { cause: "binding".to_owned() }),
+        };
+        assert_eq!(classify_compilers(&ev, Some(&result.verdict)).0, UnitOutcome::GccRejected);
+        ev.verify = Some(&VerifyVerdict::Accepted);
+        assert_eq!(classify_compilers(&ev, Some(&result.verdict)).0, UnitOutcome::Wrong);
+        let by_outcome = VerifyVerdict::AcceptedByOutcome { cause: "outcome".to_owned() };
+        ev.verify = Some(&by_outcome);
+        let (wrong, cause) = classify_compilers(&ev, Some(&result.verdict));
+        assert_eq!(wrong, UnitOutcome::Wrong);
+        assert!(cause.unwrap().starts_with(WRONG_BY_OUTCOME));
+
+        fs::write(&header, file("f()")).unwrap();
+        let (baseline, _) = run_one_gcc(&job, &identity, &image, &work, &concurrent).unwrap();
+        assert!(matches!(baseline.verdict, GccVerdict::BaselineFailed(_)));
+        assert_eq!(
+            classify_compilers(&ev, Some(&baseline.verdict)).0,
+            UnitOutcome::GccBaselineFailed
+        );
     }
 }

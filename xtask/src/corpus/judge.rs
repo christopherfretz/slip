@@ -221,3 +221,56 @@ mod tests {
         );
     }
 }
+
+/// GCC's version and installation, probed once for a resolved driver.
+#[derive(Debug)]
+pub(super) struct GccIdentity {
+    pub(super) driver: PathBuf,
+    pub(super) version: String,
+    pub(super) installation: PathBuf,
+}
+
+impl GccIdentity {
+    pub(super) fn probe(driver: &Path) -> Result<Self, String> {
+        let driver = driver.canonicalize().map_err(|err| format!("{}: {err}", driver.display()))?;
+        let query = |args: &[&str]| {
+            let mut command = std::process::Command::new(&driver);
+            command.env_clear().env("LC_ALL", "C").args(args);
+            crate::transform::run::run_bounded(command, std::time::Duration::from_secs(10))
+                .map_err(|err| format!("GCC identity query {} {args:?}: {err:?}", driver.display()))
+        };
+        let info = query(&["-dumpfullversion", "-dumpversion"])?;
+        let version = String::from_utf8_lossy(&info.stdout).trim().to_owned();
+        if !info.status.success() || version.is_empty() {
+            return Err(format!("{} did not report its GCC version", driver.display()));
+        }
+        let search_dirs = query(&["-print-search-dirs"])?;
+        let installation = String::from_utf8_lossy(&search_dirs.stdout)
+            .lines()
+            .find_map(|line| line.strip_prefix("install: "))
+            .map(PathBuf::from)
+            .filter(|dir| search_dirs.status.success() && dir.is_absolute())
+            .ok_or_else(|| format!("{} did not report its GCC installation", driver.display()))?;
+        Ok(Self { driver, version, installation })
+    }
+
+    pub(super) fn check_run(&self, stderr: &str) -> Result<(), String> {
+        let driver = stderr
+            .lines()
+            .find_map(|line| line.strip_prefix("COLLECT_GCC="))
+            .and_then(|path| Path::new(path).canonicalize().ok());
+        let version = stderr
+            .lines()
+            .find_map(|line| line.strip_prefix("gcc version "))
+            .and_then(|rest| rest.split_whitespace().next());
+        if driver.as_deref() == Some(&self.driver) && version == Some(&self.version) {
+            Ok(())
+        } else {
+            Err(format!(
+                "GCC verdict has unexpected identity {driver:?} version {version:?}; expected {} {}",
+                self.driver.display(),
+                self.version
+            ))
+        }
+    }
+}
