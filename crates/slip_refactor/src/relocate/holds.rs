@@ -21,6 +21,7 @@ use slip_kiln::kiln::ast::written_refs::{
     RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::source::{ExpansionKind, FileOrigin, Loc, SourceManager, Span};
+use slip_model::Digest;
 use slip_model::keys::Parent;
 use slip_model::migrate::{
     FactRow, HoldClass, HoldRoute, HoldRow, LookupHoldsFact, MigrateRule,
@@ -29,7 +30,7 @@ use slip_model::migrate::{
 use slip_model::transform::FileClass;
 
 use super::keyless::{Holder, holder_of, unit_holding};
-use super::{FileCache, FriendTies, NsCache, unit_key_why};
+use super::{FileCache, FriendTies, NsCache, is_synthetic_or_invalid, unit_key_why};
 
 /// Maximum macro-argument unwrapping steps (mirrors `slip_kiln::sites::MAX_STEPS`).
 const MAX_MACRO_STEPS: usize = 1 << 16;
@@ -76,6 +77,11 @@ enum ResolvedUnit {
 pub(super) struct LookupFacts {
     holds: BTreeMap<Vec<u8>, LookupHoldsFact>,
     ordinary: BTreeMap<Vec<u8>, LookupHoldsFact>,
+    /// The paired-route rule (`spec/landed/migrate/WP-406.md`): each directive of a route that is
+    /// alive on both sides, with the unit the route reaches (`None`: a unit with no
+    /// key, which U1 reads as a reached stayer). The directives survey credits them
+    /// to the directive's reach, so U1 pairs or retargets it for that unit.
+    pub(super) paired_reach: Vec<(DeclId, Option<Digest>)>,
 }
 
 impl LookupFacts {
@@ -140,6 +146,7 @@ fn collect_from_refs(
     let mut params: Option<HashMap<DeclId, DeclId>> = None;
     let mut per_file: BTreeMap<Vec<u8>, Vec<HoldRow>> = BTreeMap::new();
     let mut ordinary = BTreeMap::new();
+    let mut paired_reach = Vec::new();
 
     // 1. Main entries (`WrittenRef`).
     for (id, e) in refs.iter() {
@@ -148,6 +155,7 @@ fn collect_from_refs(
             sm,
             refs,
             main_file,
+            rule,
             keys,
             ns_cache,
             file_cache,
@@ -157,6 +165,7 @@ fn collect_from_refs(
             e,
             &mut ordinary,
             &mut per_file,
+            &mut paired_reach,
         )?;
         let entity = if e.flags & REF_BUILTIN != 0 { None } else { e.entity };
         let how = if e.how == RefLookup::None { e.default_how() } else { e.how };
@@ -190,6 +199,7 @@ fn collect_from_refs(
             ties,
             &row,
             &mut per_file,
+            &mut paired_reach,
         )?;
     }
 
@@ -232,6 +242,7 @@ fn collect_from_refs(
             ties,
             &row,
             &mut per_file,
+            &mut paired_reach,
         )?;
     }
 
@@ -278,6 +289,7 @@ fn collect_from_refs(
                 ties,
                 &row,
                 &mut per_file,
+                &mut paired_reach,
             )?;
         }
     }
@@ -312,6 +324,7 @@ fn collect_from_refs(
             ties,
             &row,
             &mut per_file,
+            &mut paired_reach,
         )?;
     }
 
@@ -331,6 +344,7 @@ fn collect_from_refs(
     Ok(LookupFacts {
         holds: finish(per_file, "lookup_unknown")?,
         ordinary: finish(ordinary, "ordinary_lookup_unknown")?,
+        paired_reach,
     })
 }
 
@@ -581,6 +595,7 @@ fn collect_ordinary_definition(
     sm: &SourceManager,
     refs: &WrittenRefs,
     main_file: Option<&[u8]>,
+    rule: &MigrateRule,
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
@@ -590,6 +605,7 @@ fn collect_ordinary_definition(
     row: &WrittenRef,
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
     holds: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
+    paired_reach: &mut Vec<(DeclId, Option<Digest>)>,
 ) -> Result<(), String> {
     if !matches!(row.role, RefRole::Expr | RefRole::Operator) || row.qualifier != RefQualifier::NONE
     {
@@ -693,6 +709,12 @@ fn collect_ordinary_definition(
         {
             continue;
         }
+        // The paired-route rule (WP-406): a route whose directives U1 pairs reaches `found` on either
+        // side, so it ties nothing; U1 is told the directives reach `found`.
+        if is_paired_route(ast, sm, rule, ns_cache, file_cache, &udirs) {
+            credit_paired_route(&udirs, found, paired_reach);
+            continue;
+        }
         for &holder in &holder_units {
             // A directive in the holder's or the candidate's own text adds no endpoint.
             let others: Vec<UnitRef> =
@@ -751,6 +773,7 @@ fn process_row(
     ties: &mut FriendTies,
     row: &RawRow<'_>,
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
+    paired_reach: &mut Vec<(DeclId, Option<Digest>)>,
 ) -> Result<(), String> {
     // Design 227r kind 7 holds cover unqualified / ADL function, operator,
     // literal-operator, and token-less selections only. Skip the two new
@@ -923,6 +946,11 @@ fn process_row(
                         .map_err(|cause| {
                         format!("lookup_unknown: {cause} (`spec/migrate.md` §2.2, kind 7)")
                     })?;
+                if is_paired_route(ast, sm, rule, ns_cache, file_cache, &explicit_udirs) {
+                    // The paired-route rule (WP-406): alive on both sides, so the row is alive.
+                    credit_paired_route(&explicit_udirs, f, paired_reach);
+                    return Ok(());
+                }
                 let passes_bold = scope_passes_bold_test(ast, ns_cache, rule, scope);
                 if eff_udir.is_none() && f == UnitRef::Fixed && passes_bold {
                     // MR2: bold test must never pass for a `found` under `--from` without a
@@ -1187,6 +1215,93 @@ fn holds_block_route(
             && node.ctx().is_some_and(|c| ast.decls.get(c).kind().is_function())
             && ns_cache.under_from(ast, d)
     }) && is_editable_loc(sm, file_cache, ast.decls.get(found).loc())
+}
+
+/// The paired-route rule (`spec/landed/migrate/WP-406.md`): an ordinary route through
+/// `udirs` reaches its found declaration whether that moves or stays, because
+/// U1 pairs every one of its directives (`using namespace ::<to>…;` after it) or
+/// retargets it. True iff the path has a directive and each one is:
+///
+/// - a using-directive Kiln wrote (not implicit, not synthetic) nominating a
+///   namespace under `--from`, so U1 decides it;
+/// - at namespace scope (through linkage specifications and `export`), in a
+///   namespace neither under `--from` nor under `--to`: there the old and the
+///   image nominee are both visible as if declared in the same enclosing
+///   namespace ([namespace.udir]/2), so the image found set is the pre-image one
+///   element for element;
+/// - written in owned, editable text outside a macro, where U1 can write its
+///   edit.
+///
+/// A block-scope, read-only or macro-written directive, or one in a namespace
+/// that moves, is not paired and the route keeps its tie. U1 can still decline
+/// a pair it is told of; then the pair's reached movers are pinned by its
+/// refusal or verify reports the found set the image lost.
+fn is_paired_route(
+    ast: &Ast,
+    sm: &SourceManager,
+    rule: &MigrateRule,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    udirs: &[DeclId],
+) -> bool {
+    !udirs.is_empty()
+        && udirs.iter().all(|&d| is_paired_directive(ast, sm, rule, ns_cache, file_cache, d))
+}
+
+fn is_paired_directive(
+    ast: &Ast,
+    sm: &SourceManager,
+    rule: &MigrateRule,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    d: DeclId,
+) -> bool {
+    let node = ast.decls.get(d);
+    if node.kind() != DeclKind::UsingDirective
+        || node.has(DeclFlags::IMPLICIT)
+        || is_synthetic_or_invalid(ast, d)
+    {
+        return false;
+    }
+    let Some(target) = ast.using_target(d) else { return false };
+    if ast.decls.get(target).kind() != DeclKind::Namespace || !ns_cache.under_from(ast, target) {
+        return false;
+    }
+    let mut cur = node.ctx();
+    for _ in 0..64 {
+        let Some(ctx) = cur else { break };
+        match ast.decls.get(ctx).kind() {
+            DeclKind::LinkageSpec | DeclKind::Export => cur = ast.decls.get(ctx).ctx(),
+            DeclKind::TranslationUnit => break,
+            DeclKind::Namespace => {
+                let path = ns_cache
+                    .canonical_path(ast, ctx)
+                    .unwrap_or_else(|| ns_cache.path_with_anon(ast, ctx));
+                if path.starts_with(&rule.from) || path.starts_with(&rule.to) {
+                    return false;
+                }
+                break;
+            }
+            _ => return false,
+        }
+    }
+    let loc = node.loc();
+    !loc.is_macro() && is_editable_loc(sm, file_cache, loc)
+}
+
+/// Credits `found` to the reach of every directive of a paired route (WP-406).
+fn credit_paired_route(
+    udirs: &[DeclId],
+    found: UnitRef,
+    paired_reach: &mut Vec<(DeclId, Option<Digest>)>,
+) {
+    let unit = match found {
+        UnitRef::Keyed(k) => Some(k),
+        UnitRef::Pinned => None,
+        // Outside `--from`: never moves, and U1 does not count it.
+        UnitRef::Fixed => return,
+    };
+    paired_reach.extend(udirs.iter().map(|&d| (d, unit)));
 }
 
 /// Design 227r §2.3: returns `Some(class)` if `row` gets a hold, `None` if it is a
@@ -1856,6 +1971,7 @@ template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool 
                     sm,
                     &refs,
                     Some(path),
+                    &rule,
                     &mut keys,
                     &mut ns,
                     &mut files,
@@ -1865,6 +1981,7 @@ template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool 
                     row,
                     &mut out,
                     &mut BTreeMap::new(),
+                    &mut Vec::new(),
                 );
                 let err = got.expect_err("an unowned prototype must refuse");
                 let cause = "definition lookup endpoint has no canonical namespace unit";

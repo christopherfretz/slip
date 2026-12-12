@@ -1,0 +1,279 @@
+//! WP-406 (`spec/landed/migrate/WP-406.md`): an ordinary route through
+//! using-directives U1 pairs reaches its found declaration on both sides, so it
+//! ties nothing (no kind-35 pair, no kind-7 `ord_udir` row). A directive the plan
+//! cannot pair keeps the tie: block scope, read-only text, a macro body, a
+//! namespace that moves. A pair U1 declines is safe too: verify rejects what the
+//! image lost.
+
+use super::{Done, case_exits, converge, engine, engine_text, one, verify_target};
+use slip_model::migrate::StayReason;
+
+/// The operator `==` a global template's definition finds through the
+/// file-scope `using namespace legacy;` (`n == static_cast<unsigned>(n)` selects
+/// the built-in `==`, as `write_unsigned` in NativeFormatting.cpp does).
+const OPS: &str = "namespace legacy {
+struct V { int v; };
+constexpr bool operator==(V a, unsigned b) { return unsigned(a.v) == b; }
+constexpr int unrelated() { return 42; }
+}
+";
+
+/// The engine's image is accepted, compiles, exits as the pre image does and, on
+/// the verify target, verifies.
+fn assert_verified(tag: &str, done: &Done, main: &str) -> String {
+    let e = engine(done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{tag}: {:?}\n{}", e.refusals, done.summary());
+    assert_eq!(e.pin_none, 0, "{tag}: {}", done.summary());
+    let image = engine_text(done, main);
+    let (pre, post) = case_exits(done, &[main]);
+    assert!(pre.is_some() && post == pre, "{tag}: exits {pre:?} -> {post:?}\n{image}");
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{tag}: verify does not accept the image:\n{image}");
+    }
+    image
+}
+
+/// Whatever the plan is, it is not a wrong image: an edited image that compiles is
+/// one verify accepts only if it keeps the pre image's meaning (`pin_none` 0).
+fn assert_sound(tag: &str, done: &Done) {
+    let e = engine(done);
+    assert_eq!(e.pin_none, 0, "{tag}: pin_none\n{}", done.summary());
+    if e.edited && e.clang_ok && e.verified == Some(true) {
+        let main = &done.fx.sources.last().unwrap().0;
+        let (pre, post) = case_exits(done, &[main.as_str()]);
+        assert_eq!(pre, post, "{tag}: a verified image changes the program");
+    }
+}
+
+/// The global template's definition finds `legacy::operator==` through the
+/// file-scope directive only. The operator moves (no S6 seed), U1 pairs the
+/// directive for the stayer and the image's found set is the pre image's.
+#[test]
+fn wp406_global_template_under_paired_directive_lets_candidates_move() {
+    let src = format!(
+        "{OPS}using namespace legacy;
+template <class T> static constexpr bool fits(T n) {{ return n == static_cast<unsigned>(n); }}
+static_assert(fits(3ul));
+int main() {{ return fits(3ul) && unrelated() == 42 ? 0 : 1; }}
+"
+    );
+    let tag = "wp406_global_template";
+    let done = converge(tag, &[("m.cpp", &src)], &one("m.cpp"), "stay legacy::unrelated");
+    assert!(done.stays("legacy::unrelated()"), "{}", done.summary());
+    assert!(!done.stays("legacy::operator=="), "{}", done.summary());
+    assert!(!done.stays("legacy::V"), "{}", done.summary());
+    let image = assert_verified(tag, &done, "m.cpp");
+    assert!(image.contains("using namespace legacy; using namespace ::acme;"), "{image}");
+
+    // Nothing stays: the directive is retargeted (or paired), still verified.
+    let tag = "wp406_global_template_all_move";
+    let done = converge(tag, &[("m.cpp", &src)], &one("m.cpp"), "");
+    assert!(done.out.stay_set.entries.is_empty(), "{}", done.summary());
+    assert_verified(tag, &done, "m.cpp");
+}
+
+/// The `<mutex>` shape: a template in a read-only header, included after the
+/// owned file's directive, finds the operator through it. Its holder never moves,
+/// yet the operator moves: the paired directive serves it on the movers' side.
+#[test]
+fn wp406_read_only_template_after_owned_directive_lets_candidates_move() {
+    let dep = "namespace other {
+template <class T> constexpr bool fits(T n) { return n == static_cast<unsigned>(n); }
+}
+";
+    let src = format!(
+        "{OPS}using namespace legacy;
+#include \"dep/t.h\"
+static_assert(other::fits(3ul));
+int main() {{ return other::fits(3ul) && unrelated() == 42 ? 0 : 1; }}
+"
+    );
+    let tag = "wp406_read_only_template";
+    let files = [("dep/t.h", dep), ("m.cpp", src.as_str())];
+    let done = converge(tag, &files, &one("m.cpp"), "stay legacy::unrelated");
+    assert!(!done.stays("legacy::operator=="), "{}", done.summary());
+    assert!(done.out.stay_set.entries.iter().all(|e| e.reasons != [StayReason::S6Pin]));
+    assert_verified(tag, &done, "m.cpp");
+}
+
+/// Control: the directive is in read-only text, which U1 cannot edit. The
+/// template and the operator keep their kind-35 tie: the operator stays.
+#[test]
+fn wp406_read_only_directive_keeps_the_tie() {
+    let dep = "using namespace legacy;
+template <class T> constexpr bool fits(T n) { return n == static_cast<unsigned>(n); }
+";
+    let src = format!(
+        "{OPS}#include \"dep/u.h\"
+static_assert(fits(3ul));
+int main() {{ return fits(3ul) ? 0 : 1; }}
+"
+    );
+    let tag = "wp406_read_only_directive";
+    let done = converge(tag, &[("dep/u.h", dep), ("m.cpp", src.as_str())], &one("m.cpp"), "");
+    assert_eq!(done.reasons("legacy::operator=="), [StayReason::S6Pin], "{}", done.summary());
+    assert!(!done.stays("legacy::unrelated()"), "{}", done.summary());
+    assert_sound(tag, &done);
+}
+
+/// Attack: directives the applied plan does not pair keep the tie. A block-scope
+/// directive (U1 keeps it: a pair would change the body), a macro-written one
+/// or one written as a macro argument (U1 cannot write its edit), and one in a namespace that moves (the image's
+/// nominee would be visible from a different enclosing namespace).
+#[test]
+fn wp406_unpaired_directives_keep_the_tie() {
+    let block = format!(
+        "{OPS}template <class T> constexpr bool fits(T n) {{
+    using namespace legacy;
+    return n == static_cast<unsigned>(n);
+}}
+static_assert(fits(3ul));
+int main() {{ return fits(3ul) ? 0 : 1; }}
+"
+    );
+    let macro_written = format!(
+        "{OPS}#define USE_LEGACY using namespace legacy;
+USE_LEGACY
+template <class T> constexpr bool fits(T n) {{ return n == static_cast<unsigned>(n); }}
+static_assert(fits(3ul));
+int main() {{ return fits(3ul) ? 0 : 1; }}
+"
+    );
+    // Written as a macro argument: its token is in the file, but U1 keeps a
+    // directive whose location is a macro expansion.
+    let macro_argument = format!(
+        "{OPS}#define SAME(x) x
+SAME(using namespace legacy;)
+template <class T> constexpr bool fits(T n) {{ return n == static_cast<unsigned>(n); }}
+static_assert(fits(3ul));
+int main() {{ return fits(3ul) ? 0 : 1; }}
+"
+    );
+    for (tag, src) in [
+        ("wp406_block_directive", &block),
+        ("wp406_macro_directive", &macro_written),
+        ("wp406_macro_argument_directive", &macro_argument),
+    ] {
+        let done = converge(tag, &[("m.cpp", src)], &one("m.cpp"), "");
+        assert_eq!(
+            done.reasons("legacy::operator=="),
+            [StayReason::S6Pin],
+            "{tag}: {}",
+            done.summary()
+        );
+        assert!(!done.stays("legacy::unrelated()"), "{tag}: {}", done.summary());
+        assert_sound(tag, &done);
+    }
+
+    // A directive in a namespace under `--from` (it moves with its namespace or
+    // is pinned there): kind 7 keeps the candidate with the staying template.
+    let moving = "namespace legacy { namespace impl {
+struct V { int v; };
+constexpr bool operator==(V a, unsigned b) { return unsigned(a.v) == b; }
+} }
+namespace legacy { namespace detail {
+using namespace impl;
+template <class T> constexpr bool fits(T n) { return n == static_cast<unsigned>(n); }
+} }
+namespace legacy { constexpr int unrelated() { return 42; } }
+static_assert(legacy::detail::fits(3ul));
+int main() { return legacy::detail::fits(3ul) ? 0 : 1; }
+";
+    // A chain whose second directive is in a namespace under `--from`: one
+    // unpaired directive on the path keeps the whole route held.
+    let chain = "namespace legacy { namespace a {
+struct V { int v; };
+constexpr bool operator==(V a, unsigned b) { return unsigned(a.v) == b; }
+} namespace b { using namespace a; }
+constexpr int unrelated() { return 42; } }
+using namespace legacy::b;
+template <class T> constexpr bool fits(T n) { return n == static_cast<unsigned>(n); }
+static_assert(fits(3ul));
+int main() { return fits(3ul) ? 0 : 1; }
+";
+    let tag = "wp406_chain_with_unpaired_link";
+    let done = converge(tag, &[("m.cpp", chain)], &one("m.cpp"), "");
+    assert_eq!(done.reasons("legacy::a::operator=="), [StayReason::S4Adl], "{}", done.summary());
+    assert_sound(tag, &done);
+
+    let tag = "wp406_moving_namespace_directive";
+    let done = converge(tag, &[("m.cpp", moving)], &one("m.cpp"), "stay legacy::detail::fits");
+    assert!(done.stays("legacy::impl::operator=="), "{}", done.summary());
+    assert!(!done.stays("legacy::unrelated()"), "{}", done.summary());
+    assert_sound(tag, &done);
+}
+
+/// Attack: the destination already declares a same-name function. The pair
+/// makes the resident `acme::operator==` visible to the template's definition
+/// too, so its image found set is not the image of the pre-image one: verify
+/// rejects the image (never a wrong one).
+#[test]
+fn wp406_resident_same_name_function_is_safe() {
+    let dep = "namespace acme {
+struct W { int w; };
+constexpr bool operator==(W a, unsigned b) { return unsigned(a.w) == b; }
+}
+";
+    let src = format!(
+        "#include \"dep/r.h\"
+{OPS}using namespace legacy;
+template <class T> static constexpr bool fits(T n) {{ return n == static_cast<unsigned>(n); }}
+static_assert(fits(3ul));
+int main() {{ return fits(3ul) && unrelated() == 42 ? 0 : 1; }}
+"
+    );
+    let tag = "wp406_resident_operator";
+    let files = [("dep/r.h", dep), ("m.cpp", src.as_str())];
+    let done = converge(tag, &files, &one("m.cpp"), "stay legacy::unrelated");
+    assert!(done.stays("legacy::unrelated()"), "{}", done.summary());
+    assert!(!done.stays("legacy::operator=="), "{}", done.summary());
+    assert_sound(tag, &done);
+    let e = engine(&done);
+    let image = engine_text(&done, "m.cpp");
+    assert!(image.contains("using namespace legacy; using namespace ::acme;"), "{image}");
+    if verify_target() {
+        assert_eq!(e.verified, Some(false), "the resident joins the found set:\n{image}");
+    }
+}
+
+/// A paired route can leave its directive's namespace with nothing staying, so
+/// U1 retargets the directive, and a C-linkage redefinition after it is asked
+/// again: the requalifier may root it (`int ::legacy::c_var = 1;`). The image
+/// compiles and runs as before, and either keeps the definition's spelling or
+/// is not verified; never a wrong image. (WP-329's case keeps its literal
+/// with a policy line to test the kept spelling.)
+#[test]
+fn wp406_c_linkage_redefinition_after_a_retargeted_directive_is_safe() {
+    let main = r#"#include "dep/dep.h"
+namespace legacy {
+struct M {
+  unsigned long long v;
+};
+extern "C" { extern int c_var; }
+namespace literals {
+constexpr M operator""_m(unsigned long long v) { return {v}; }
+}
+}
+using namespace legacy::literals;
+static_assert((5_m).v == 5);
+inline int k() { return legacy::c_var; }
+extern "C" { int c_var = 1; }
+int main() { return k() - 1; }
+"#;
+    let dep = "#pragma once\nnamespace legacy {\nextern \"C\" { extern int c_var; }\n}\n";
+    let tag = "wp406_c_linkage_after_retarget";
+    let done = converge(tag, &[("a.cpp", main), ("dep/dep.h", dep)], &one("a.cpp"), "");
+    let literal = "legacy::literals::operator\"\"_m(unsigned long long)";
+    assert!(!done.stays(literal) && !done.stays("legacy::M"), "{tag}: {}", done.summary());
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{tag}: {:?}\n{}", e.refusals, done.summary());
+    assert_eq!(e.pin_none, 0, "{tag}: {}", done.summary());
+    let image = engine_text(&done, "a.cpp");
+    assert!(image.contains("using namespace acme::literals;"), "{tag}:\n{image}");
+    let (pre, post) = case_exits(&done, &["a.cpp"]);
+    assert!(pre.is_some() && post == pre, "{tag}: exits {pre:?} -> {post:?}\n{image}");
+    if verify_target() {
+        let kept = image.contains("extern \"C\" { int c_var = 1; }");
+        assert!(kept || e.verified == Some(false), "{tag}: {:?}\n{image}", e.verified);
+    }
+}

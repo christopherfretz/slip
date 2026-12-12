@@ -758,6 +758,9 @@ pub struct FoldOutput {
     /// `m4.fold.movers` of them), sorted. Diagnostic, as `stay_why` is: no part of the
     /// basis.
     pub mover_units: Vec<Digest>,
+    /// WP-404: the owned units under `--from` the stay set holds (the stayers,
+    /// `m4.fold.stayers` of them), sorted. Diagnostic, as `mover_units` is.
+    pub stayer_units: Vec<Digest>,
     /// WP-295: the files whose use record (`used_declared_only`) is incomplete, sorted.
     pub incomplete_use_files: Vec<Vec<u8>>,
     /// Design 11 §1.7: frozen observers and their direct S8 evidence.
@@ -3221,6 +3224,7 @@ fn fold_from_summary(
         unlisted_root_files,
         stay_why,
         mover_units: mover_units.into_iter().collect(),
+        stayer_units: stayer_units.into_iter().collect(),
         incomplete_use_files: incomplete_use_files.into_iter().collect(),
         frozen_explain: FrozenExplain { observers: frozen_observers, movers, stayers, s8_units },
         counters: [

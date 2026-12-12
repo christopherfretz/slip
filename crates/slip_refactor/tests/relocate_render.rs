@@ -1560,6 +1560,9 @@ struct EngineRun {
     refusals: Vec<String>,
     /// Each refusal's subject by display name (empty: none), as `refusals`.
     refusal_subjects: Vec<String>,
+    /// WP-404: each refusal's `spell_rejected` codes (empty: another reason), as
+    /// `refusals`.
+    refusal_codes: Vec<String>,
     /// Every pin of the set's site refusals, by display name (sorted, no two equal).
     pins: Vec<String>,
     /// The planner's `m4.*` counters, summed over observers.
@@ -1681,6 +1684,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
             accepted: false,
             refusals,
             refusal_subjects: img.refusal_subjects.clone(),
+            refusal_codes: img.refusal_codes.clone(),
             pins: img.pins.clone(),
             counters: img.counters.clone(),
             pin_none,
@@ -1721,6 +1725,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
             accepted: true,
             refusals,
             refusal_subjects: img.refusal_subjects.clone(),
+            refusal_codes: img.refusal_codes.clone(),
             pins: img.pins.clone(),
             counters: img.counters.clone(),
             pin_none,
@@ -1844,6 +1849,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         accepted: true,
         refusals,
         refusal_subjects: img.refusal_subjects.clone(),
+        refusal_codes: img.refusal_codes.clone(),
         pins: img.pins.clone(),
         counters: img.counters.clone(),
         pin_none,
@@ -13220,6 +13226,9 @@ mod wp321_operator_ties;
 #[path = "wp346_review/cases.rs"]
 mod wp346_review;
 
+#[path = "wp406_paired_routes/cases.rs"]
+mod wp406_paired_routes;
+
 #[path = "wp356_bringers/cases.rs"]
 mod wp356_bringers;
 
@@ -14577,6 +14586,7 @@ fn rq_wp4464_dependent_operand_refused() {
         let e = engine(&done);
         assert!(!e.accepted, "{tag}: the engine wrote the shape:\n{}", engine_text(&done, "a.cpp"));
         assert_eq!(e.refusals, ["spell_rejected a.cpp+87..91"], "{tag}: refused at `Y::g`");
+        assert_eq!(e.refusal_codes, ["anchor_unnamed"], "{tag}: WP-404 code");
         assert_eq!(&a[87..91], "Y::g", "{tag}: the refusal's site");
         assert_eq!(case_exits(&done, &["m.cpp", "a.cpp"]), (Some(0), Some(0)), "{tag}: exits");
     }
@@ -15471,10 +15481,12 @@ namespace legacy { int unrelated() { return 42; } }
     assert!(got.rounds.iter().all(Vec::is_empty), "{}", got.summary());
 }
 
-/// WP-346: a template outside `--from` finds the candidate through a
-/// file-scope directive. Both stay where they are, so the candidate stays.
+/// WP-346, as WP-406 (`spec/landed/migrate/WP-406.md`) changes it: a template
+/// outside `--from` finds the candidate through a file-scope directive, which U1
+/// pairs or retargets. The route reaches the candidate on either side, so the
+/// candidate is not tied to the template (it was an S6 seed before) and moves.
 #[test]
-fn wp346_file_scope_directive_keeps_candidate_for_outside_template() {
+fn wp346_file_scope_directive_leaves_candidate_to_u1_for_outside_template() {
     let src = "namespace legacy {
 namespace impl { constexpr int distribute(int n) { return n + 1; } }
 int unrelated() { return 42; }
@@ -15482,9 +15494,14 @@ int unrelated() { return 42; }
 using namespace legacy::impl;
 template<class T> constexpr int grow() { return distribute(T::size); }
 ";
-    let got = run("wp346_file_directive", &[("t.cpp", src)], &[("t.cpp", &[])], "");
-    assert_eq!(got.reasons("legacy::impl::distribute(int)"), [StayReason::S6Pin]);
+    let got = converge("wp346_file_directive", &[("t.cpp", src)], &[("t.cpp", &[])], "");
+    assert!(!got.stays("legacy::impl::distribute(int)"), "{}", got.summary());
     assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
+    let e = engine(&got);
+    assert!(e.accepted && e.clang_ok, "{:?}\n{}", e.refusals, got.summary());
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", engine_text(&got, "t.cpp"));
+    }
 }
 
 /// WP-346 (`spec/migrate.md` §2.2, kind 7): client code that compares two
@@ -15725,12 +15742,15 @@ int unrelated() { return 42; }
 }
 
 /// WP-346: a range-for candidate found through a using-directive is held by
-/// Kiln's route for it (token-less pattern rows, `spec/ast.md` §18.15): here a
-/// file-scope `using namespace` before a template outside `--from` (as `<mutex>`
-/// included after `using namespace llvm;`), and a namespace-scope one before a
-/// template under `--from`, which stays with its candidate.
+/// Kiln's route for it (token-less pattern rows, `spec/ast.md` §18.15) when the
+/// directive is a namespace-scope one under `--from` before a template under
+/// `--from`, which stays with its candidate. WP-406
+/// (`spec/landed/migrate/WP-406.md`): a file-scope `using namespace` before a
+/// template outside `--from` (as `<mutex>` included after `using namespace
+/// llvm;`) is U1's to pair or retarget, so the route is alive on both sides and
+/// the candidate moves (it was an S4 stayer).
 #[test]
-fn wp346_range_for_candidate_through_a_directive_stays() {
+fn wp346_range_for_candidate_through_a_directive_stays_or_is_paired() {
     let lib = "namespace legacy { namespace impl {
 struct It { int v; };
 inline bool operator!=(It l, It r) { return l.v != r.v; }
@@ -15742,9 +15762,15 @@ inline bool operator!=(It l, It r) { return l.v != r.v; }
 template<class C> int sum(const C &c) {{ int n = 0; for (const auto &x : c) n += x; return n; }}
 "
     );
-    let got = run("wp346_range_for_file_directive", &[("t.cpp", &outside)], &[("t.cpp", &[])], "");
-    assert_eq!(got.reasons(op), [StayReason::S4Adl], "{}", got.summary());
+    let got =
+        converge("wp346_range_for_file_directive", &[("t.cpp", &outside)], &[("t.cpp", &[])], "");
+    assert!(!got.stays(op), "{}", got.summary());
     assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
+    let e = engine(&got);
+    assert!(e.accepted && e.clang_ok, "{:?}\n{}", e.refusals, got.summary());
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", engine_text(&got, "t.cpp"));
+    }
     let under = format!(
         "{lib}namespace legacy {{ namespace user {{
 using namespace impl;
@@ -17357,6 +17383,18 @@ fn rq_t2_body_token_is_parameter_head_site() {
 
 /// The engine refuses the round with `reason` and writes nothing: every
 /// source keeps its bytes, and the pre image compiles and runs.
+/// WP-404: every `spell_rejected` refusal of the run is for `code`, and there is one.
+fn assert_spell_codes(tag: &str, e: &EngineRun, code: &str) {
+    let spell: Vec<&String> = e
+        .refusals
+        .iter()
+        .zip(&e.refusal_codes)
+        .filter(|(r, _)| r.starts_with("spell_rejected "))
+        .map(|(_, c)| c)
+        .collect();
+    assert!(!spell.is_empty() && spell.iter().all(|c| *c == code), "{tag}: {:?}", e.refusal_codes);
+}
+
 fn assert_t2_refused_as_written(tag: &str, done: &Done, reason: &str) {
     assert_t1_refused(tag, done, reason);
     let e = engine(done);
@@ -17376,6 +17414,7 @@ fn rq_t2_rooted_after_colon_in_ternary_refuses() {
     let src = "namespace legacy { inline int f() { return 1; } }\n#define PICK(c) ((c)?0:legacy::f())\nint main() { return PICK(false) - 1; }\n";
     let done = converge("rq_t2_colon", &[("m.cpp", src)], &one("m.cpp"), "");
     assert_t2_refused_as_written("rq_t2_colon", &done, "spell_rejected");
+    assert_spell_codes("rq_t2_colon", engine(&done), "splice_joins_tokens");
 }
 
 /// F1's other probe: a base clause's `:` with no blank (`struct N:legacy::B`).
@@ -17398,6 +17437,7 @@ fn rq_t0_rooted_after_colon_refuses() {
     let src = "namespace legacy { inline int f() { return 1; } inline int k(bool c) { return c?0:f(); } }\nint main() { return legacy::k(false) - 1; }\n";
     let done = converge("rq_t0_colon", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::k\n");
     assert_t2_refused_as_written("rq_t0_colon", &done, "spell_rejected");
+    assert_spell_codes("rq_t0_colon", engine(&done), "splice_joins_tokens");
 }
 
 /// F1's control: the same body with a blank after the `:` is written rooted,
