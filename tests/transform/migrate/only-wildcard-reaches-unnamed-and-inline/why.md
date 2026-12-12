@@ -9,5 +9,5 @@ WP-405: `static_assert(legacy::sys::fresh() == 5)` is written
 `acme::sys::v2::fresh()`. Slip proposes the written shape without the inline
 namespace first, but `acme::sys::v2` exists only in the projection, and Kiln's
 session does not say whether it is inline or what its parent is. So Slip
-writes Kiln's projected path. Shorter after the group 7 Kiln request: this flips
+writes Kiln's projected path. Shorter after Kiln WP-5169 (group 7): this flips
 to `acme::sys::fresh()`.
