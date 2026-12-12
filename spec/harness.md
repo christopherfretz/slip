@@ -2225,6 +2225,17 @@ cargo xtask corpus target plot [--history-dir <dir>]
 `bench/targets.toml` names the migrations the harness measures, one table
 per target (WP-392). The code is `xtask/src/corpus/targets.rs`.
 
+A whole LLVM target slice declares the closed-world premise on a plan
+over its slice's database. Path targets filter by the observers' real
+main-file paths. Test targets use their link closure's filtered database
+and withhold the premise if a closure unit has no database entry. The
+closed-world summary line names every explicit target exclusion and its
+reason.
+The verify judge reads that same plan and compares every observer in the
+slice. Clang judges the same affected units as on an open-world run.
+The outcome tally counts an accepted unwitnessed-pattern residue only
+in `verified_by_outcome`.
+
 - **A target.** A table `[<name>]`; a name is dot-separated parts of
   lower-case letters, digits, `-` and `_`, each starting with a letter or a
   digit. Its keys: `corpus` (a table of `bench/corpora.toml`), `from`, `to`,
