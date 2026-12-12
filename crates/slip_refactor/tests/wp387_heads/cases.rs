@@ -647,4 +647,5 @@ fn wp387_head_after_colon_is_spell_rejected() {
         "m4.rq.head.sites",
         "legacy::X86::get_A()",
     );
+    assert_spell_codes("wp387_colon", &engine(&done), "splice_joins_tokens");
 }

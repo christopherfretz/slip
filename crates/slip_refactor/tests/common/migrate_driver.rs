@@ -1598,6 +1598,9 @@ pub struct EngineImage {
     /// Each refusal's subject, by display name (empty when it has none), in
     /// the order of `refusals`.
     pub refusal_subjects: Vec<String>,
+    /// WP-404: each refusal's `spell_rejected` codes, comma-separated (empty for
+    /// another reason), in the order of `refusals`.
+    pub refusal_codes: Vec<String>,
     /// The `m4.*` counters, summed over observers.
     pub counters: BTreeMap<String, u64>,
 }
@@ -1705,8 +1708,17 @@ pub fn engine_image(
     }
     let mut refusals = Vec::new();
     let mut refusal_subjects = Vec::new();
+    let mut refusal_codes = Vec::new();
+    let codes = slip_refactor::relocate::harness::spell_rejected_codes(&edit_set);
     for r in &edit_set.refusals {
         refusal_subjects.push(r.display.clone().unwrap_or_default());
+        let place = r.file.map(|file| slip_model::edits::Place { file, lo: r.lo, hi: r.hi });
+        refusal_codes.push(
+            place
+                .and_then(|p| codes.get(&p))
+                .map(|c| c.iter().map(String::as_str).collect::<Vec<_>>().join(","))
+                .unwrap_or_default(),
+        );
         let path = r.file.map_or_else(String::new, |fi| {
             String::from_utf8_lossy(&edit_set.files[fi as usize].path).into_owned()
         });
@@ -1729,5 +1741,12 @@ pub fn engine_image(
             }
         }
     }
-    Ok(EngineImage { state: edit_set.state, post, refusals, refusal_subjects, counters })
+    Ok(EngineImage {
+        state: edit_set.state,
+        post,
+        refusals,
+        refusal_subjects,
+        refusal_codes,
+        counters,
+    })
 }

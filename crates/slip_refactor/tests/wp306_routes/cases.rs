@@ -164,6 +164,7 @@ int main() { return (legacy::S{} << 2) - 2; }
     let e = engine(&done);
     assert!(!e.accepted && !e.edited, "{}", done.summary());
     assert_eq!(e.refusals, [format!("spell_rejected m.cpp+{lo}..{}", lo + name.len())]);
+    assert_eq!(e.refusal_codes, ["operator_range_mismatch"], "WP-404 code");
     let root = done.fx.tree.root();
     assert_eq!(
         clang_image_exit(&root.join("zz_epre"), &root.join("pre-objects"), &one("m.cpp")),
@@ -215,6 +216,7 @@ int main() { Number a{1}; return detail::hash_value(a += 3L) - 4; }
             "spell_rejected m.cpp+297..315",
         ]
     );
+    assert_eq!(e.refusal_codes, ["in_place_not_redecl"; 3], "WP-404 codes");
     let root = done.fx.tree.root();
     assert_eq!(
         clang_image_exit(&root.join("zz_epre"), &root.join("pre-objects"), &one("m.cpp")),
