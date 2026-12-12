@@ -546,7 +546,7 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Result<AnchorPiece, Why> 
                 ask.sites.body_token(r.range, &text).ok_or(R::AnchorBodyTokenUnlocated)?;
             (f, u64::from(l), u64::from(h))
         } else {
-            anchor_token_at(ask.sites.name_token(r.range, &text), ask.tier)?
+            anchor_token_at(&ask.sites.name_token(r.range, &text), ask.tier)?
         };
         let l = u32::try_from(l).map_err(|_| R::AnchorOffsetOverflow)?;
         if f != file || h != u64::from(hi) || l < lo {
@@ -818,15 +818,15 @@ fn admit_moved(
         path.get(root_len).map(|child| vec![(child.ns, to_ref)]).unwrap_or_default();
     let expected = if path.len() == root_len { to_ref } else { target };
     let cf = NsCounterfactual { new_ns: &new_ns, rehome_ns: &rehome, ..NsCounterfactual::NONE };
-    Ok(admit_verdict(resolve_ns_path(ast, &cf, tu, image), expected)?)
+    Ok(admit_verdict(resolve_ns_path(ast, &cf, tu, image).map_err(drop), expected)?)
 }
 
 /// WP-404: the anchor's name token where the site's tier allows it: a tier-0
 /// token outside every macro for a file site, a tier-1 token for a macro
 /// argument site. A token Kiln refuses is `anchor_token_refused`; a located one
 /// at another tier is `anchor_token_unlocated`.
-fn anchor_token_at(located: Located, tier: Tier) -> Result<(FileId, u64, u64), R> {
-    match located {
+fn anchor_token_at(located: &Located, tier: Tier) -> Result<(FileId, u64, u64), R> {
+    match *located {
         Located::At { file, lo, hi, tier: tiers::T0, macro_site: None } if tier == Tier::File => {
             Ok((file, lo, hi))
         }
@@ -852,59 +852,12 @@ fn image_verdict(got: Option<NsRef>, target: NsRef) -> Result<(), R> {
 /// WP-404: a moving view's image path under the admitting counterfactual must
 /// name `expected`: another namespace is `admit_names_other`, none
 /// `admit_names_nothing`, a refused lookup `admit_image_lookup_failed`.
-fn admit_verdict<E>(got: Result<Option<NsRef>, E>, expected: NsRef) -> Result<(), R> {
+fn admit_verdict(got: Result<Option<NsRef>, ()>, expected: NsRef) -> Result<(), R> {
     match got {
         Ok(Some(got)) if got == expected => Ok(()),
         Ok(Some(_)) => Err(R::AdmitNamesOther),
         Ok(None) => Err(R::AdmitNamesNothing),
-        Err(_) => Err(R::AdmitImageLookupFailed),
-    }
-}
-
-#[cfg(test)]
-mod wp404_tests {
-    use super::*;
-    use slip_kiln::kiln::source::SourceManager;
-    use slip_kiln::sites::Reason as SiteReason;
-
-    /// Both sides of each split, and the accepted case.
-    #[test]
-    fn wp404_admit_verdicts() {
-        let (want, other) = (NsRef::New(0), NsRef::New(1));
-        assert_eq!(admit_verdict::<()>(Ok(Some(want)), want), Ok(()));
-        assert_eq!(admit_verdict::<()>(Ok(Some(other)), want), Err(R::AdmitNamesOther));
-        assert_eq!(admit_verdict::<()>(Ok(None), want), Err(R::AdmitNamesNothing));
-        assert_eq!(admit_verdict(Err(()), want), Err(R::AdmitImageLookupFailed));
-    }
-
-    #[test]
-    fn wp404_image_verdicts() {
-        let (want, other) = (NsRef::New(0), NsRef::New(1));
-        assert_eq!(image_verdict(Some(want), want), Ok(()));
-        assert_eq!(image_verdict(Some(other), want), Err(R::ImageNamesOther));
-        assert_eq!(image_verdict(None, want), Err(R::ImageNamesNothing));
-    }
-
-    #[test]
-    fn wp404_anchor_token_verdicts() {
-        let file = SourceManager::new().add_virtual("t.cpp", String::new()).unwrap();
-        let at = |tier, macro_site| Located::At { file, lo: 1, hi: 2, tier, macro_site };
-        assert_eq!(anchor_token_at(at(tiers::T0, None), Tier::File), Ok((file, 1, 2)));
-        assert_eq!(anchor_token_at(at(tiers::T1, None), Tier::MacroArgument), Ok((file, 1, 2)));
-        // Located, at another tier than the site's.
-        assert_eq!(anchor_token_at(at(tiers::T1, None), Tier::File), Err(R::AnchorTokenUnlocated));
-        assert_eq!(
-            anchor_token_at(at(tiers::T0, None), Tier::MacroArgument),
-            Err(R::AnchorTokenUnlocated)
-        );
-        // Refused by Kiln.
-        let refused = Located::Refused {
-            reason: SiteReason::MacroBody,
-            tier: tiers::T0,
-            at: None,
-            macro_site: None,
-        };
-        assert_eq!(anchor_token_at(refused, Tier::File), Err(R::AnchorTokenRefused));
+        Err(()) => Err(R::AdmitImageLookupFailed),
     }
 }
 
@@ -1006,4 +959,51 @@ fn reroot(ask: &Ask<'_>, global: bool) -> Result<(bool, Vec<Vec<u8>>), Why> {
         out.push(text(last).ok_or(Why::from(Reason::UnnamedView))?);
     }
     Ok((lead, out))
+}
+
+#[cfg(test)]
+mod wp404_tests {
+    use super::*;
+    use slip_kiln::kiln::source::SourceManager;
+    use slip_kiln::sites::Reason as SiteReason;
+
+    /// Both sides of each split, and the accepted case.
+    #[test]
+    fn wp404_admit_verdicts() {
+        let (want, other) = (NsRef::New(0), NsRef::New(1));
+        assert_eq!(admit_verdict(Ok(Some(want)), want), Ok(()));
+        assert_eq!(admit_verdict(Ok(Some(other)), want), Err(R::AdmitNamesOther));
+        assert_eq!(admit_verdict(Ok(None), want), Err(R::AdmitNamesNothing));
+        assert_eq!(admit_verdict(Err(()), want), Err(R::AdmitImageLookupFailed));
+    }
+
+    #[test]
+    fn wp404_image_verdicts() {
+        let (want, other) = (NsRef::New(0), NsRef::New(1));
+        assert_eq!(image_verdict(Some(want), want), Ok(()));
+        assert_eq!(image_verdict(Some(other), want), Err(R::ImageNamesOther));
+        assert_eq!(image_verdict(None, want), Err(R::ImageNamesNothing));
+    }
+
+    #[test]
+    fn wp404_anchor_token_verdicts() {
+        let file = SourceManager::new().add_virtual("t.cpp", String::new()).unwrap();
+        let at = |tier, macro_site| Located::At { file, lo: 1, hi: 2, tier, macro_site };
+        assert_eq!(anchor_token_at(&at(tiers::T0, None), Tier::File), Ok((file, 1, 2)));
+        assert_eq!(anchor_token_at(&at(tiers::T1, None), Tier::MacroArgument), Ok((file, 1, 2)));
+        // Located, at another tier than the site's.
+        assert_eq!(anchor_token_at(&at(tiers::T1, None), Tier::File), Err(R::AnchorTokenUnlocated));
+        assert_eq!(
+            anchor_token_at(&at(tiers::T0, None), Tier::MacroArgument),
+            Err(R::AnchorTokenUnlocated)
+        );
+        // Refused by Kiln.
+        let refused = Located::Refused {
+            reason: SiteReason::MacroBody,
+            tier: tiers::T0,
+            at: None,
+            macro_site: None,
+        };
+        assert_eq!(anchor_token_at(&refused, Tier::File), Err(R::AnchorTokenRefused));
+    }
 }
