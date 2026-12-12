@@ -204,10 +204,23 @@ fn classify_macro_members(
                 return Some(barrier);
             }
             match (before, after) {
-                (Ok(Some(first)), Ok(Some(last))) if first == last => {
-                    return None;
-                }
-                (Ok(Some(_)), Ok(Some(_))) => {
+                (Ok(Some(first)), Ok(Some(last))) => {
+                    // One adjacent namespace, linkage or export declaration can carry
+                    // several units of a single macro invocation.
+                    let aggregate = matches!(
+                        unit.ast().decls.get(first).kind(),
+                        DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export
+                    );
+                    let several = aggregate
+                        && state
+                            .members_set
+                            .range(MemberUnit { lo, hi, key: Digest([0; 32]) }..)
+                            .take_while(|member| (member.lo, member.hi) == (lo, hi))
+                            .nth(1)
+                            .is_some();
+                    if first == last && !several {
+                        return None;
+                    }
                     macro_envelopes.push(MemberBarrier {
                         lo,
                         hi,

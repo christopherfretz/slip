@@ -2926,10 +2926,10 @@ fn fold_from_summary(
                         if !covered {
                             uncovered = true;
                             hf_uncovered_stayers += 1;
-                            if ordered[b].1.barriers.iter().any(|barrier| {
-                                barrier.kind == BarrierKind::MacroExpansion
-                                    && barrier.lo <= m.lo
-                                    && m.hi <= barrier.hi
+                            if ordered[b].1.barriers.contains(&MemberBarrier {
+                                lo: m.lo,
+                                hi: m.hi,
+                                kind: BarrierKind::MacroExpansion,
                             }) {
                                 hf_uncovered_macro_stayers += 1;
                             }

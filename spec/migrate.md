@@ -2194,7 +2194,7 @@ included inside another namespace) is not a block of the migration and has no
   is `Mixed`; equal under `Unwired`), `m4.fold.hf_span_roots` (roots that
   refuse with only local spans' movers), `m4.fold.hf_uncovered_stayers`
   (uncovered member rows), and `m4.fold.hf_uncovered_macro_stayers`
-  (uncovered rows in a macro barrier). (195r S2 designed this rule and it was
+  (uncovered rows with a macro barrier at the same span). (195r S2 designed this rule and it was
   not built; until WP-252 the map renamed every `Mixed` root whole, its
   stayers with it.)
 
@@ -2227,7 +2227,8 @@ its keys are its stayers', strictly ascending. Ordinary runs are computed in
 
 WP-430 records Kiln's two placement answers for a macro-spelled member.
 Two admissible file-text edges with the same adjacent declaration permit an
-ordinary run. Distinct members sharing one checked span retain their
+ordinary run when the declaration is one member. Distinct members sharing
+one checked span, including within a namespace or linkage block, retain their
 `MacroExpansion` barrier and get a `MacroEnvelope`. An edge inside an
 invocation retains the barrier. Missing placement evidence remains a barrier.
 Keyless text and macro-written using or alias declarations retain their

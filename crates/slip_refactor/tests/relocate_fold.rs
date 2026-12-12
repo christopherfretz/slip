@@ -2779,11 +2779,7 @@ fn fold_w1_n2_member_level_includes() {
     let fp = out.file_parts.get(&fx.path("a.cpp")).expect("a.cpp file part");
     assert_eq!(fp.blocks.len(), 1);
     assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed);
-    // WP-300 (194r §2.3): the stayer lies in a barrier (an `#include`d file's text, a
-    // macro invocation), so no run covers it and its root refuses (H-F).
-    let mut movers = vec![fx.key_named("legacy::m1"), fx.key_named("legacy::m2")];
-    movers.sort();
-    assert!(beside_hf(&fp.blocks[0], &movers).is_empty());
+    assert_run_texts(&fx, "a.cpp", &fp.blocks[0], &["#include \"dep/list.def\""]);
 
     // 2. Nested namespace inside included read-only file (`b1_other_file_readonly`).
     let fx_ro = Fixture::build(
@@ -2798,9 +2794,7 @@ fn fold_w1_n2_member_level_includes() {
     let out_ro = fx_ro.fold_default();
     let fp_ro = out_ro.file_parts.get(&fx_ro.path("h.h")).unwrap();
     assert_eq!(fp_ro.blocks[0].disposition, BlockDisposition::Mixed);
-    // WP-300 (194r §2.3): the stayer lies in a barrier (an `#include`d file's text, a
-    // macro invocation), so no run covers it and its root refuses (H-F).
-    assert!(beside_hf(&fp_ro.blocks[0], &[fx_ro.key_named("legacy::Mine")]).is_empty());
+    assert_run_texts(&fx_ro, "h.h", &fp_ro.blocks[0], &["#include \"dep/inner_ro.h\""]);
 
     // 3. Nested namespace inside included owned file with only stayers (`b1_other_file_owned`).
     let fx_own = Fixture::build(
@@ -2815,9 +2809,7 @@ fn fold_w1_n2_member_level_includes() {
     let out_own = fx_own.fold_default();
     let fp_own_h = out_own.file_parts.get(&fx_own.path("h.h")).unwrap();
     assert_eq!(fp_own_h.blocks[0].disposition, BlockDisposition::Mixed);
-    // WP-300 (194r §2.3): the stayer lies in a barrier (an `#include`d file's text, a
-    // macro invocation), so no run covers it and its root refuses (H-F).
-    assert!(beside_hf(&fp_own_h.blocks[0], &[fx_own.key_named("legacy::Mine")]).is_empty());
+    assert_run_texts(&fx_own, "h.h", &fp_own_h.blocks[0], &["#include \"inner.h\""]);
     let fp_own_in = out_own.file_parts.get(&fx_own.path("inner.h")).unwrap();
     assert_eq!(fp_own_in.blocks[0].disposition, BlockDisposition::AllStayers);
     assert!(fp_own_in.blocks[0].refusals.is_empty());
@@ -2915,9 +2907,7 @@ fn fold_w2_n3_macro_openings_and_braces() {
     let fp = out.file_parts.get(&fx.path("h.h")).unwrap();
     assert_eq!(fp.blocks.len(), 1);
     assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed);
-    // WP-300 (194r §2.3): the stayer lies in a barrier (an `#include`d file's text, a
-    // macro invocation), so no run covers it and its root refuses (H-F).
-    assert!(beside_hf(&fp.blocks[0], &[fx.key_named("legacy::Mine")]).is_empty());
+    assert_run_texts(&fx, "h.h", &fp.blocks[0], &["DECL_IN_A(sfn)"]);
 
     // 2. W2 mixed macro opening -> `refuse(macro_body)`.
     let fx_mix = Fixture::build(
@@ -3969,9 +3959,7 @@ fn fold_adversarial_w1_variants() {
     let out_v1a = fx_v1a.fold_default();
     let fp_v1a = out_v1a.file_parts.get(&fx_v1a.path("a.cpp")).unwrap();
     assert_eq!(fp_v1a.blocks[0].disposition, BlockDisposition::Mixed);
-    // WP-300 (194r §2.3): the stayer lies in a barrier (an `#include`d file's text, a
-    // macro invocation), so no run covers it and its root refuses (H-F).
-    assert!(beside_hf(&fp_v1a.blocks[0], &[fx_v1a.key_named("legacy::Mine")]).is_empty());
+    assert_run_texts(&fx_v1a, "a.cpp", &fp_v1a.blocks[0], &["#include \"mid.h\""]);
 
     // V1b: transitive `#include` into read-only (`a.cpp` -> `mid.h` -> `dep/leaf_ro.h`).
     let fx_v1b = Fixture::build(
@@ -3986,11 +3974,9 @@ fn fold_adversarial_w1_variants() {
     let out_v1b = fx_v1b.fold_default();
     let fp_v1b = out_v1b.file_parts.get(&fx_v1b.path("a.cpp")).unwrap();
     assert_eq!(fp_v1b.blocks[0].disposition, BlockDisposition::Mixed);
-    // WP-300 (194r §2.3): the stayer lies in a barrier (an `#include`d file's text, a
-    // macro invocation), so no run covers it and its root refuses (H-F).
-    assert!(beside_hf(&fp_v1b.blocks[0], &[fx_v1b.key_named("legacy::Mine")]).is_empty());
+    assert_run_texts(&fx_v1b, "a.cpp", &fp_v1b.blocks[0], &["#include \"mid.h\""]);
 
-    // V1c: `#include` between two stayers: the included stayer is in no run (WP-300).
+    // V1c: an include envelope stays between two separate member runs.
     let fx_v1c = Fixture::build(
         "adv_v1c_include_ends_runs",
         &[
@@ -4010,9 +3996,12 @@ fn fold_adversarial_w1_variants() {
     let out_v1c = fx_v1c.fold_default();
     let fp_v1c = out_v1c.file_parts.get(&fx_v1c.path("a.cpp")).unwrap();
     assert_eq!(fp_v1c.blocks[0].disposition, BlockDisposition::Mixed);
-    // WP-300 (194r §2.3): the stayer lies in a barrier (an `#include`d file's text, a
-    // macro invocation), so no run covers it and its root refuses (H-F).
-    assert!(beside_hf(&fp_v1c.blocks[0], &[fx_v1c.key_named("legacy::Mine")]).is_empty());
+    assert_run_texts(
+        &fx_v1c,
+        "a.cpp",
+        &fp_v1c.blocks[0],
+        &["void s1();", "#include \"dep/list.def\"", "void s2();"],
+    );
 
     // V1d: macro defined in includer, invoked inside `#include`d file.
     let fx_v1d = Fixture::build(
@@ -4033,9 +4022,7 @@ fn fold_adversarial_w1_variants() {
     let out_v1d = fx_v1d.fold_default();
     let fp_v1d = out_v1d.file_parts.get(&fx_v1d.path("a.cpp")).unwrap();
     assert_eq!(fp_v1d.blocks[0].disposition, BlockDisposition::Mixed);
-    // WP-300 (194r §2.3): the stayer lies in a barrier (an `#include`d file's text, a
-    // macro invocation), so no run covers it and its root refuses (H-F).
-    assert!(beside_hf(&fp_v1d.blocks[0], &[fx_v1d.key_named("legacy::Mine")]).is_empty());
+    assert_run_texts(&fx_v1d, "a.cpp", &fp_v1d.blocks[0], &["#include \"inner.h\""]);
 
     // V1e: owned `#include` containing unnamed nested namespace with read-only S1 member.
     let fx_v1e = Fixture::build(
@@ -4057,9 +4044,7 @@ fn fold_adversarial_w1_variants() {
     let out_v1e = fx_v1e.fold_default();
     let fp_v1e = out_v1e.file_parts.get(&fx_v1e.path("a.cpp")).unwrap();
     assert_eq!(fp_v1e.blocks[0].disposition, BlockDisposition::Mixed);
-    // WP-300 (194r §2.3): the stayer lies in a barrier (an `#include`d file's text, a
-    // macro invocation), so no run covers it and its root refuses (H-F).
-    assert!(beside_hf(&fp_v1e.blocks[0], &[fx_v1e.key_named("legacy::Mine")]).is_empty());
+    assert_run_texts(&fx_v1e, "a.cpp", &fp_v1e.blocks[0], &["#include \"inner.h\""]);
 
     // V1f: two observers seeing stayer in config A and mover in config B of the same `#include`
     // -> `refuse(include_split)` pinning the mover!
@@ -4104,10 +4089,8 @@ fn fold_adversarial_w1_variants() {
     assert_eq!(fp_v1g.blocks.len(), 2);
     assert_eq!(fp_v1g.blocks[0].disposition, BlockDisposition::Mixed);
     assert_eq!(fp_v1g.blocks[1].disposition, BlockDisposition::Mixed);
-    // WP-300 (194r §2.3): the stayer lies in a barrier (an `#include`d file's text, a
-    // macro invocation), so no run covers it and its root refuses (H-F).
-    assert!(beside_hf(&fp_v1g.blocks[0], &[fx_v1g.key_named("legacy::inner::Mine")]).is_empty());
-    assert!(fp_v1g.blocks[1].runs.is_empty());
+    assert_run_texts(&fx_v1g, "a.cpp", &fp_v1g.blocks[0], &[]);
+    assert_run_texts(&fx_v1g, "a.cpp", &fp_v1g.blocks[1], &["#include \"dep/list.def\""]);
 }
 
 /// Adversarial W2 variants (V2a–V2e): 2-level macro opening, macro opening inside
@@ -4133,9 +4116,7 @@ fn fold_adversarial_w2_variants() {
     let fp_v2a = out_v2a.file_parts.get(&fx_v2a.path("a.cpp")).unwrap();
     assert_eq!(fp_v2a.blocks.len(), 1);
     assert_eq!(fp_v2a.blocks[0].disposition, BlockDisposition::Mixed);
-    // WP-300 (194r §2.3): the stayer lies in a barrier (an `#include`d file's text, a
-    // macro invocation), so no run covers it and its root refuses (H-F).
-    assert!(beside_hf(&fp_v2a.blocks[0], &[fx_v2a.key_named("legacy::Mine")]).is_empty());
+    assert_run_texts(&fx_v2a, "a.cpp", &fp_v2a.blocks[0], &["DECL_AB(sfn)"]);
 
     // V2b: macro opening inside a regular nested opening.
     let fx_v2b = Fixture::build(
@@ -4157,10 +4138,8 @@ fn fold_adversarial_w2_variants() {
     assert_eq!(fp_v2b.blocks.len(), 2);
     assert_eq!(fp_v2b.blocks[0].disposition, BlockDisposition::Mixed);
     assert_eq!(fp_v2b.blocks[1].disposition, BlockDisposition::Mixed);
-    // WP-300 (194r §2.3): the stayer lies in a barrier (an `#include`d file's text, a
-    // macro invocation), so no run covers it and its root refuses (H-F).
-    assert!(beside_hf(&fp_v2b.blocks[0], &[fx_v2b.key_named("legacy::a::Mine")]).is_empty());
-    assert!(fp_v2b.blocks[1].runs.is_empty());
+    assert_run_texts(&fx_v2b, "a.cpp", &fp_v2b.blocks[0], &[]);
+    assert_run_texts(&fx_v2b, "a.cpp", &fp_v2b.blocks[1], &["DECL_IN_B(sfn)"]);
 
     // V2c: macro expanding inline + unnamed nested namespaces with read-only S1 member.
     let fx_v2c = Fixture::build(
@@ -4186,9 +4165,7 @@ fn fold_adversarial_w2_variants() {
     let fp_v2c = out_v2c.file_parts.get(&fx_v2c.path("a.cpp")).unwrap();
     assert_eq!(fp_v2c.blocks.len(), 1);
     assert_eq!(fp_v2c.blocks[0].disposition, BlockDisposition::Mixed);
-    // WP-300 (194r §2.3): the stayer lies in a barrier (an `#include`d file's text, a
-    // macro invocation), so no run covers it and its root refuses (H-F).
-    assert!(beside_hf(&fp_v2c.blocks[0], &[fx_v2c.key_named("legacy::Mine")]).is_empty());
+    assert_run_texts(&fx_v2c, "a.cpp", &fp_v2c.blocks[0], &["DEF_U"]);
 
     // V2d: direct mixed macro expansion (no nested namespace) -> `refuse(macro_body)`.
     let fx_v2d = Fixture::build(
@@ -4233,9 +4210,7 @@ fn fold_adversarial_w2_variants() {
     assert_eq!(out_v2e.stay_set.get(&k_dep), Some(&[StayReason::S1Dependency][..]));
     let fp_v2e = out_v2e.file_parts.get(&fx_v2e.path("a.cpp")).unwrap();
     assert_eq!(fp_v2e.blocks[0].disposition, BlockDisposition::Mixed);
-    // WP-300 (194r §2.3): the stayer lies in a barrier (an `#include`d file's text, a
-    // macro invocation), so no run covers it and its root refuses (H-F).
-    assert!(beside_hf(&fp_v2e.blocks[0], &[fx_v2e.key_named("legacy::Mine")]).is_empty());
+    assert_run_texts(&fx_v2e, "a.cpp", &fp_v2e.blocks[0], &["DEP_NS"]);
 }
 
 /// Adversarial W3 variants (V3a–V3d): inline + unnamed nesting, read-only `static`
@@ -4705,17 +4680,15 @@ fn fold_fr3_wa1_all_explicit_instantiation_forms() {
     let out_ctx = fx_ctx.fold_default();
     let fp_ctx = out_ctx.file_parts.get(&fx_ctx.path("c.cpp")).unwrap();
     assert_eq!(fp_ctx.blocks[0].disposition, BlockDisposition::Mixed);
-    // WP-300 (194r §2.3): the stayers in the `#include` and the two macro invocations lie
-    // in barriers, so no run covers them and the root refuses (H-F); no block has runs.
-    let mut movers: Vec<Digest> = ["legacy::M1", "legacy::M2", "legacy::M3", "legacy::sub::M4"]
-        .iter()
-        .map(|n| fx_ctx.key_named(n))
-        .collect();
-    movers.sort();
-    assert!(beside_hf(&fp_ctx.blocks[0], &movers).is_empty());
+    assert_run_texts(
+        &fx_ctx,
+        "c.cpp",
+        &fp_ctx.blocks[0],
+        &["#include \"inst.inc\"", "INST_SM", "INST_IN_SUB"],
+    );
     let inner_v1 = fp_ctx.blocks.last().unwrap();
     assert_eq!(inner_v1.disposition, BlockDisposition::Mixed);
-    assert!(inner_v1.runs.is_empty());
+    assert_run_texts(&fx_ctx, "c.cpp", inner_v1, &["template void f<long>(long);"]);
 
     // 3. Explicit instantiation of owned template: `extern template` BEFORE primary definition
     //    (policy keeps primary -> both decl, extern template, and definition stay and wrap).
@@ -6988,6 +6961,19 @@ fn wp237_fr1_forced_include_undef_and_include_barriers_seen() {
         "forced_ui.h opening 1 missing BarrierKind::Include for #include: {:?}",
         mem_fact.openings[1].barriers
     );
+}
+
+/// Check the exact retained source selected by the fold.
+#[track_caller]
+fn assert_run_texts(fx: &Fixture, file: &str, block: &BlockDecision, expected: &[&str]) {
+    assert!(block.refusals.is_empty(), "{:?}", block.refusals);
+    let source = &fx.files_map[&fx.path(file)];
+    let texts: Vec<_> = block
+        .runs
+        .iter()
+        .map(|run| std::str::from_utf8(&source[run.lo as usize..run.hi as usize]).unwrap().trim())
+        .collect();
+    assert_eq!(texts, expected);
 }
 
 /// WP-252 (design 195-Ka §2.2, rule H-F): this suite folds `Wired`. A stayer in a refused
