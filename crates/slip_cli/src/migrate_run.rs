@@ -1220,13 +1220,7 @@ fn pins_explain_text(
                 .unwrap_or_default(),
             _ => String::new(),
         };
-        let spell = match r.file {
-            Some(file) if r.reason == slip_model::edits::Reason::SpellRejected => codes
-                .get(&Place { file, lo: r.lo, hi: r.hi })
-                .map(|c| c.iter().map(String::as_str).collect::<Vec<_>>().join(","))
-                .unwrap_or_default(),
-            _ => String::new(),
-        };
+        let spell = spell_column(&codes, &r);
         let _ = writeln!(
             out,
             "site\t{}\t{}\t{file}\t{}\t{}\t{}\tpins={pins}\tobs={}\tmacro={}\tnone={none}\
@@ -1295,6 +1289,17 @@ fn pins_explain_text(
         );
     }
     out
+}
+
+/// WP-404: a `spell_rejected` site's codes, comma-separated; else empty.
+fn spell_column(codes: &BTreeMap<Place, BTreeSet<String>>, r: &SiteRow<'_>) -> String {
+    match r.file {
+        Some(file) if r.reason == slip_model::edits::Reason::SpellRejected => codes
+            .get(&Place { file, lo: r.lo, hi: r.hi })
+            .map(|c| c.iter().map(String::as_str).collect::<Vec<_>>().join(","))
+            .unwrap_or_default(),
+        _ => String::new(),
+    }
 }
 
 /// One refused site's columns in `pins-explain.<round>` (see [`pins_explain_text`]).

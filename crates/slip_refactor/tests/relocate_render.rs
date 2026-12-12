@@ -17390,7 +17390,7 @@ fn rq_t2_rooted_after_colon_in_ternary_refuses() {
     let src = "namespace legacy { inline int f() { return 1; } }\n#define PICK(c) ((c)?0:legacy::f())\nint main() { return PICK(false) - 1; }\n";
     let done = converge("rq_t2_colon", &[("m.cpp", src)], &one("m.cpp"), "");
     assert_t2_refused_as_written("rq_t2_colon", &done, "spell_rejected");
-    assert_spell_codes("rq_t2_colon", &engine(&done), "splice_joins_tokens");
+    assert_spell_codes("rq_t2_colon", engine(&done), "splice_joins_tokens");
 }
 
 /// F1's other probe: a base clause's `:` with no blank (`struct N:legacy::B`).
@@ -17413,7 +17413,7 @@ fn rq_t0_rooted_after_colon_refuses() {
     let src = "namespace legacy { inline int f() { return 1; } inline int k(bool c) { return c?0:f(); } }\nint main() { return legacy::k(false) - 1; }\n";
     let done = converge("rq_t0_colon", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::k\n");
     assert_t2_refused_as_written("rq_t0_colon", &done, "spell_rejected");
-    assert_spell_codes("rq_t0_colon", &engine(&done), "splice_joins_tokens");
+    assert_spell_codes("rq_t0_colon", engine(&done), "splice_joins_tokens");
 }
 
 /// F1's control: the same body with a blank after the `:` is written rooted,

@@ -1712,7 +1712,7 @@ pub fn engine_image(
     let codes = slip_refactor::relocate::harness::spell_rejected_codes(&edit_set);
     for r in &edit_set.refusals {
         refusal_subjects.push(r.display.clone().unwrap_or_default());
-        let place = r.file.map(|file| slip_model::edits::Place { file, lo: r.lo, hi: r.hi });
+        let place = r.file.map(|file| Place { file, lo: r.lo, hi: r.hi });
         refusal_codes.push(
             place
                 .and_then(|p| codes.get(&p))
