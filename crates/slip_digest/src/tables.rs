@@ -2228,6 +2228,8 @@ pub(crate) mod cold_decl_data {
         ("compound_literal", Decision::Unsupported),
         ("init_fp", Decision::In),
         ("closure_owner", Decision::In),
+        ("pattern_friend_key", Decision::Out),
+        ("pattern_friend_keyed", Decision::Out),
         ("written_ns", Decision::Out),
         ("shadow_named", Decision::Out),
         ("friend_form", Decision::Out),
@@ -6517,9 +6519,9 @@ pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::ExprId, kiln::source::Loc>, 0x961f
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::ExprId, kiln::source::symbol::Symbol>, 0x606a_dfbd_bb9a_cf74);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::StmtId, kiln::ast::oper_lookup::OperSetId>, 0x546e_0ae1_32fc_5262);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::StmtId, kiln::ast::stmt::ContractSite>, 0x9dfd_ba51_15ad_9f92);
-pin!(kiln::ast::decl::ColdDeclData, 0xbf60_31d0_051b_048d);
+pin!(kiln::ast::decl::ColdDeclData, 0xbb4a_607b_bc91_84de);
 pin!(kiln::ast::decl::SubstFailedKind, 0x0f5d_3a9f_227b_348b);
-pin!(kiln::ast::decl::DeclArena, 0x34e9_d319_77e5_b755);
+pin!(kiln::ast::decl::DeclArena, 0x1020_bb44_ef3f_c5c9);
 pin!(kiln::ast::journal::Journal<(u32, u32)>, 0x8477_87e4_b631_299d);
 pin!(kiln::ast::journal::Journal<kiln::ast::ids::DeclId>, 0x1664_736a_fc45_fedd);
 pin!(kiln::ast::redecl::RedeclGroup, 0xdcb6_beb1_06bc_57f4);
@@ -6674,7 +6676,7 @@ pin!(kiln::ast::modules::UnitKind, 0x543e_2228_e73a_14b9);
 pin!(kiln::ast::reflect::Reflectee, 0xa074_c3ec_bac7_39a6);
 pin!(kiln::ast::reflect::DmsDesc, 0x85e8_b3e6_0c93_3925);
 pin!(kiln::ast::reflect::ReflectionTable, 0x7320_84d8_1d3e_3d36);
-pin!(kiln::ast::ast::Ast, 0xcc69_31ae_e13f_bff8);
+pin!(kiln::ast::ast::Ast, 0x412c_7b60_775b_cd28);
 pin!(kiln::ast::decl_extents::DeclExtents, 0x5346_35a3_b065_1ce4);
 pin!(kiln::ast::decl_extents::DeclExtent, 0x72ed_c3f6_61f2_3a3d);
 pin!(kiln::ast::clause_extents::ClauseExtents, 0x18d9_450b_3d42_c89b);
