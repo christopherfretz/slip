@@ -1,0 +1,3 @@
+Review probe: wrong twin of wp386/k2-optional-eq. A variable-template trait answer
+(has_tag via ADL on n::tag(n::Any)) changes once n::M moves to b; clang++-19 accepts both
+images and the program returns 1 before, 2 after. Verify must not accept.

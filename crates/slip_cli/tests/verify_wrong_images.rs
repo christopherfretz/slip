@@ -1089,6 +1089,9 @@ wrong_images! {
     wp386_k1_string_operand_verified_since_kiln_wp5061 => "wp386/k1-is-convertible-base-clause-string";
     // Kiln WP-5139 closes the variable-initializer keys that charged K2.
     wp386_k2_optional_eq_verified_since_kiln_wp5139 => "wp386/k2-optional-eq";
+    zz_review179_k2w_a => "zz_review179/k2w-a";
+    zz_review179_k2w_b => "zz_review179/k2w-b";
+    zz_review179_k2w_c => "zz_review179/k2w-c";
     // WP-345: a failed attempt on one side only is compared through the
     // selection it fed (`spec/verify.md` §4 step 3).
     wp345_operator_candidate_left => "wp345/a1-operator-candidate-left";
