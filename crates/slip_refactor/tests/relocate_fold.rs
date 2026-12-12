@@ -8352,6 +8352,8 @@ fn wp426_read_only_macro_definition_pins_the_opening() {
 
 #[test]
 fn wp426_a_stayer_in_one_expansion_rules_out_a_shared_definition_edit() {
+    use slip_model::migrate::{BASIS_FILE_EXT_MACRO_ROOT_CUTS, MacroRootCuts};
+
     let header = "#define OPEN namespace legacy {\n";
     let a = "#include \"m.h\"\nOPEN\nint first;\n}\n";
     let b = "#include \"m.h\"\nOPEN\nint retain;\nint second;\n}\n";
@@ -8363,8 +8365,6 @@ fn wp426_a_stayer_in_one_expansion_rules_out_a_shared_definition_edit() {
     let mut opts = fixture.opts();
     opts.policy = Policy::parse("stay legacy::retain\n").unwrap();
     let folded = fixture.fold_with(&mut opts).unwrap();
-    use slip_model::migrate::{BASIS_FILE_EXT_MACRO_ROOT_CUTS, MacroRootCuts};
-
     assert!(folded.macro_block_pins.is_empty(), "{:?}", folded.notes);
     for (file, source, first_name) in [("a.cpp", a, "first"), ("b.cpp", b, "second")] {
         let part = &folded.file_parts[&fixture.path(file)];
