@@ -713,6 +713,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             Stance::Refuse { reason, pins }
                         }
                     };
+                    let guarded = guard_movers(row, after_image);
+                    let stance = guard_pins(&guarded, stance);
+                    if !guarded.is_empty() && matches!(stance, Stance::Replace { .. }) {
+                        notes.push((file, at.lo, at.hi, guard_note(&guarded)));
+                    }
                     let stance = rooted_target_pins(ast, row, after_image, stance);
                     let stance = kept_rooted_pins(ast, row, &kept_rooted, stance);
                     if let Some(off) = kept_rooted_site(ast, row, &kept_rooted, &image.sites)
@@ -1589,6 +1594,7 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
             }
             pa.units.extend(pb.units);
             pa.names.extend(pb.names);
+            pa.paired_movers.extend(pb.paired_movers);
         }
         (_, s) => {
             if rank(&s) > rank(&prev.stance) {
@@ -1709,6 +1715,39 @@ fn paired_route_movers(row: &Row, after_image: &udir::AfterImage) -> Vec<(Digest
         .cloned()
         .collect()
 }
+
+/// WP-400: the movers of the guarded pairs whose guards alone declared, on
+/// `M`, a namespace `row`'s walk stepped through (`row.guards`): the ones that
+/// make each guard necessary.
+fn guard_movers(row: &Row, after_image: &udir::AfterImage) -> Vec<(Digest, String)> {
+    let mut keys: Vec<(Digest, String)> =
+        row.guards.iter().flat_map(|&d| pair_subjects(after_image, d)).collect();
+    keys.sort_by_key(|(key, _)| *key);
+    keys.dedup_by_key(|(key, _)| *key);
+    keys
+}
+
+/// WP-400: a `replace` of a name with guard movers ([`guard_movers`]) also names
+/// them: an observer without the guard keeps the name, and the `contested`
+/// site then pins them (§8.3, WD4). Staying them leaves the directive
+/// unpaired, so no guard is written and every view keeps the name as written.
+fn guard_pins(guarded: &[(Digest, String)], mut stance: Stance) -> Stance {
+    if let Stance::Replace { pins, .. } = &mut stance {
+        pins.paired_movers.extend(guarded.iter().cloned());
+    }
+    stance
+}
+
+/// WP-400: the note a `replace` with guard movers carries at its site, the
+/// movers' keys after [`GUARD_NOTE`], comma separated: a `contested` site with
+/// it pins them ([`crate::relocate::harness::guard_contests`]).
+fn guard_note(guarded: &[(Digest, String)]) -> Vec<u8> {
+    let keys: Vec<String> = guarded.iter().map(|(key, _)| key.to_string()).collect();
+    format!("{GUARD_NOTE}{}", keys.join(",")).into_bytes()
+}
+
+/// The prefix of [`guard_note`]'s message.
+pub(in crate::relocate) const GUARD_NOTE: &str = "guard_pins: ";
 
 /// The movers U1 keyed for pair `d`.
 fn pair_subjects(after_image: &udir::AfterImage, d: DeclId) -> Vec<(Digest, String)> {
