@@ -24,6 +24,10 @@ constructor.
   out-of-line definition of a mover in a split namespace.
 - `g7-inline-elided-new-namespace`: no way to propose the inline-elided
   spelling when the projected owner is a namespace the projection creates.
+- `g8-bitmask-post-only-candidate`: not a Kiln request. Two verify
+  `derived_changed` records of a candidate only the post image considers,
+  removed by SFINAE (a verify grading gap, WP-159's class), with two minimal
+  shapes that verify.
 
 Run one with a built `slip`:
 

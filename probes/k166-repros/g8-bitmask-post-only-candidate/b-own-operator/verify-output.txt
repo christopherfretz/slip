@@ -1,0 +1,20 @@
+verdict: verified closed_world: True findings: 0
+--- fs.h
++++ fs.h
+@@ -1,6 +1,6 @@
+ #pragma once
+ #include "dep/bm.h"
+-namespace legacy { namespace sys { namespace fs {
++namespace acme { namespace sys { namespace fs {
+ enum perms { r = 1, w = 2 };
+ inline perms operator|(perms a, perms b) { return perms(unsigned(a) | unsigned(b)); }
+ } } }
+--- list.cpp
++++ list.cpp
+@@ -1,5 +1,5 @@
+ #include "fs.h"
+ namespace legacy { namespace sys { namespace fs {
+-unsigned mode() { return unsigned(r | w); }
++unsigned mode() { return unsigned(::acme::sys::fs::r | ::acme::sys::fs::w); }
+ } } }
+ int main() { return legacy::sys::fs::mode() == 3 ? 0 : 1; }

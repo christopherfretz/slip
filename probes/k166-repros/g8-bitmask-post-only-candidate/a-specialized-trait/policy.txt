@@ -1,0 +1,3 @@
+stay legacy::SpecialCaseList
+stay legacy::is_bitmask_enum
+stay legacy::BitmaskEnumDetail::operator|

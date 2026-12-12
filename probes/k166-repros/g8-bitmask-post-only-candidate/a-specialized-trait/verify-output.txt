@@ -1,0 +1,31 @@
+verdict: verified closed_world: True findings: 0
+--- bm.h
++++ bm.h
+@@ -1,12 +1,12 @@
+ #pragma once
+ #include <type_traits>
+-namespace legacy {
+-template <class E> struct is_bitmask_enum : std::false_type {};
++namespace acme {
++} namespace legacy { template <class E> struct is_bitmask_enum : std::false_type {}; } namespace acme {
+ namespace BitmaskEnumDetail {
+-template <class E, class = std::enable_if_t<is_bitmask_enum<E>::value>>
+-constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }
++}} namespace legacy { namespace BitmaskEnumDetail { template <class E, class = std::enable_if_t<is_bitmask_enum<E>::value>>
++constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); } }} namespace acme { namespace BitmaskEnumDetail {
+ }
+-using BitmaskEnumDetail::operator|;
++} namespace legacy { using BitmaskEnumDetail::operator|; } namespace acme {
+ namespace sys { namespace fs { enum class perms : unsigned { r = 1, w = 2 }; } }
+-template <> struct is_bitmask_enum<sys::fs::perms> : std::true_type {};
++} namespace legacy { template <> struct is_bitmask_enum<::acme::sys::fs::perms> : std::true_type {}; } namespace acme {
+ }
+--- list.cpp
++++ list.cpp
+@@ -1,5 +1,5 @@
+ #include "bm.h"
+ namespace legacy {
+-struct SpecialCaseList { static unsigned mode() { return unsigned(sys::fs::perms::r | sys::fs::perms::w); } };
++struct SpecialCaseList { static unsigned mode() { return unsigned(acme::sys::fs::perms::r | acme::sys::fs::perms::w); } };
+ }
+ int main() { return legacy::SpecialCaseList::mode() == 3 ? 0 : 1; }
