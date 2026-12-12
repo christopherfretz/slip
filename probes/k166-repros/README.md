@@ -2,7 +2,7 @@
 
 WP-405 asks Kiln, in the plan's in-place projection (`RequalSession`), every
 spelling question Slip used to answer in its own namespace view. These are
-the four groups of refusals left in Slip's end-to-end tests at the -161 Kiln
+the groups of refusals left in Slip's end-to-end tests at the -161 Kiln
 pin (8842b9f30). Each directory has `src/` (the owned sources, with
 `src/dep/` read-only when present), `rule` (`<from> <to>`), `policy.txt`, and a
 README with the expected spelling and the refusal with its session
@@ -17,6 +17,13 @@ constructor.
 - `g4-stringized-landing`, `g4-pasted-landing`: `LandingStringized` and
   `LandingPasted` on macro landings Slip proves by overlay or writes in the
   replacement list.
+- `g5-rooted-after-cast`: `QualifierGlues` on a rooted spelling after a C-style
+  cast's `)`, the only form left once the unrooted ones get `NoEvidence`
+  through the directives.
+- `g6-out-of-line-mover-definition`: `QualifierUnstable` on the qualified
+  out-of-line definition of a mover in a split namespace.
+- `g7-inline-elided-new-namespace`: no way to propose the inline-elided
+  spelling when the projected owner is a namespace the projection creates.
 
 Run one with a built `slip`:
 
