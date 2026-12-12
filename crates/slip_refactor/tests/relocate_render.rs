@@ -18364,5 +18364,19 @@ fn wp400_shared_header_contested_site_pins_through_the_driver() {
         )
         .unwrap_or_else(|e| panic!("wp400_wd4_{i}: driver error: {e}"));
         assert!(res.passed, "{}", res.summary());
+        // The guard movers the contested site pins, as `pins-explain` counts them.
+        let set = res.edit_set.as_ref().unwrap();
+        let guard = slip_refactor::relocate::harness::guard_contests(set);
+        let shown: Vec<Vec<&str>> = guard
+            .iter()
+            .map(|(_, keys)| {
+                keys.iter()
+                    .map(|k| {
+                        set.subjects.iter().find(|s| s.id == *k).map_or("", |s| s.display.as_str())
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(shown, [["legacy::remarks::other()"]]);
     }
 }

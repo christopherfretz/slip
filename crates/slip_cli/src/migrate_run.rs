@@ -1271,6 +1271,25 @@ fn pins_explain_text(
             why.join(",")
         );
     }
+    // WP-400: the guard movers each `contested` site pins.
+    for (at, keys) in slip_refactor::relocate::harness::guard_contests(edit_set) {
+        let file = usize::try_from(at.file)
+            .ok()
+            .and_then(|i| edit_set.files.get(i))
+            .map_or(String::new(), |f| String::from_utf8_lossy(&f.path).into_owned());
+        let shown: Vec<String> = keys
+            .iter()
+            .map(|k| {
+                let display = edit_set
+                    .subjects
+                    .binary_search_by_key(k, |s| s.id)
+                    .ok()
+                    .map_or("", |i| edit_set.subjects[i].display.as_str());
+                format!("{k}={display}")
+            })
+            .collect();
+        let _ = writeln!(out, "guard\t{file}\t{}\t{}\t{}", at.lo, at.hi, shown.join(","));
+    }
     out
 }
 
