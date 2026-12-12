@@ -6,3 +6,7 @@
 # `<order>` indeterminate too until its merge round deleted G1.)
 added lib::operator==(lib::A, lib::A)
 derived-changed GA2::<operands>
+# Kiln WP-5087 (Kiln `spec/ast.md` §18.14.12) gives a substitution row
+# recorded with no key to link to its `unkeyed` mark, so both sides
+# charge an unkeyed alias unit (Kiln `0898427a7`; `a45de5bf9` has none).
+indeterminate <substitution unkeyed alias> (unaccounted substitution/unkeyed)
