@@ -7477,3 +7477,30 @@ fn wp389_every_textless_instance_takes_its_patterns_side() {
     assert_eq!((f.class, f.proposal_text.as_str()), (RowClass::L, "spell_s"), "{d}");
     assert!(!g.site && !f.site, "{d}");
 }
+
+/// WP-405 (195-K §2.5): the forms Slip proposes and Kiln certifies in the
+/// plan's projection. `g` moves to `acme`; `f` (in the inline `p::v1`) and
+/// `h` stay in `legacy`.
+/// - `p::v1::f` writes the inline `v1`: the written-relative form keeps it
+///   (`legacy::p::v1::f`), never eliding a namespace the name spelled
+///   (mutant: elision ignores a written inline qualifier).
+/// - `p::f` does not write `v1`: the written-relative form elides it
+///   (`legacy::p::f`), not `legacy::p::v1::f` nor `::legacy::p::f`
+///   (mutants: no elision; no written-relative form).
+/// - `h` after the C-style cast's `)`: Kiln refuses the rooted form
+///   (`QualifierGlues`), so the relative path is inserted (`legacy::h`)
+///   (mutant: no relative fallback).
+const WP405_FORMS: &str = "namespace legacy { namespace p { inline namespace v1 { inline int f() { return 1; } } } inline int h() { return 2; } }\nnamespace legacy { inline int g() { return p::v1::f() + p::f() + (int)h() - 4; } }\nint main() { return legacy::g(); }\n";
+
+#[test]
+fn wp405_projected_forms_written_inline_elided_and_relative_fallback() {
+    let policy = "stay legacy::p::v1::f\nstay legacy::h\n";
+    let s = one("wp405-forms", &[("a.cpp", WP405_FORMS)], None, policy);
+    let d = dump(&s);
+    let c = s.claim("a.cpp", "p::v1::f");
+    assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, "legacy::p::v1::f"), "{c:?}\n{d}");
+    let c = s.claim("a.cpp", "p::f");
+    assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, "legacy::p::f"), "{c:?}\n{d}");
+    let c = s.claim("a.cpp", "h");
+    assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, "legacy::h"), "{c:?}\n{d}");
+}
