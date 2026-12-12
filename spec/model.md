@@ -688,6 +688,7 @@ the same bytes.
 | 50 | incomplete | no | `list<uv>` (`spec/landed/verify/WP-385.md` §5): the head obligations' members the observer read and left incomplete, part of `spellings` (26): strictly ascending, none in its `held` or `failed`, and with them at most its `seen`; present only with `spellings` and not empty (an empty one, or one without 26, is `Malformed` at its first payload byte, JSON path `sections.incomplete`); phase `verify`, status `ok`. Critical: a reader that predates it refuses the shard (WP-385) |
 | 64 | read_only_cuts | no | `ReadOnlyCuts` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §9.3, §9.4): `{ cuts: list<ReadOnlyCut> (non-empty, at most 16, strictly ascending by file), cuts_more: uv (0 unless cuts has 16) }`, each `ReadOnlyCut` `{ file: path, entered: list<path> (strictly ascending, at most 16), entered_more: uv (0 unless entered has 16), tainted: list<path> (strictly ascending, at most 16), tainted_more: uv (0 unless tainted has 16) }` with at least one of `entered` or `tainted` non-empty: read-only files that cut an include chain to owned or rebuilt code (entered directly or WP-180 guard-skip tainted), regardless of `cmd.directory` or `--readonly`; informational (does not affect the verdict); phase `verify`, status `ok` |
 | 65 | made_by | no | `MadeBy` (ignorable, `>= FIRST_IGNORABLE`; §8.13; `migrate.md` §10.1): `{ tool: digest, files: digest }`, the image of the process that wrote the shard and the `Ownership` blob id its map job carried (WP-254 fix round 3, design 254r2 §1.2); phase `map`, present only with `facts` (40) |
+| 66 | binding_changes | no | `list<BindingChange>` (ignorable, §8.14). Typed selection differences attached to stored `changed` findings. Phase `verify`, status `ok`, verdict `mismatch`. |
 
 ```
 Phase   := map = 1 | verify = 2
@@ -1764,6 +1765,38 @@ MadeBy := tool:  digest   content digest of the image of the process that wrote 
   refusing the shard; such a reader never reuses a shard by it either.
 - JSON form: `"made_by": { "tool": <digest>, "files": <digest> }`.
 
+### 8.14 The `binding_changes` section
+
+Section 66 carries evidence for verify-fed migration pins
+(`verify.md` §6.2). Older readers may skip it.
+
+```
+BindingChange := finding: digest
+                 site: uv
+                 slot: u8
+                 specialization: digest
+                 before: SelectionOutcome
+                 after: SelectionOutcome
+                 before_unit: opt<digest>
+                 after_unit: opt<digest>
+                 holder: opt<digest>
+SelectionOutcome := target: entity = 0 (digest) | builtin = 1
+                    rewritten: bool
+                    reversed: bool
+```
+
+A present section is nonempty and strictly ascending by
+`(finding, site, slot, specialization)`. Each `finding` occurs as
+the key of a stored `changed` finding. The selection outcomes must
+differ. The optional unit ids name directly recorded declarations
+or a matched holder in the pre-image's key space. The harness checks
+which ids the preceding fold moved. This section has no bearing on
+whether the verify job accepts the image.
+
+The JSON form has the same fields, using `null` for an absent unit id.
+An outcome's `target` is an object with `kind` equal to `entity` or
+`builtin`. An entity target includes its digest as `key`.
+
 ## 9. The run record
 
 One per invocation of a parallel phase; kind `RUNR`, version 1. Not
@@ -1860,7 +1893,7 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
   `"token_use"`, `"watched_rows"`, `"insertions"`, `"facts"`, `"consulted"`,
   `"owned_lists"`, `"ownership_pending"`, `"relaxed"`, `"cmdline_skipped"`,
   `"rule_use"` (48), `"read_only_cuts"` (64, ignorable), `"made_by"` (65,
-  ignorable). Their members are
+  ignorable), and `"binding_changes"` (66, ignorable). Their members are
   named as the fields of `digest.md` §11, `verify.md` §6 and §9.1,
   `edits.md` §4, and §8.6–§8.11 (`Finding.where` is `"where"`), in field
   order, all required. A group's members are `"class"`, `"file"`,
