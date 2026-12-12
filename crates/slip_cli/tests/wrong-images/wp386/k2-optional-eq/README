@@ -8,6 +8,7 @@ in the pre-image; the post-image has the same key determinate. A key on one side
 observer out of the verified-by-outcome tier (R4): 27 findings, mismatch, `refused r4`. Writing
 __is_constructible directly does not charge. Before Kiln WP-5033 (Kiln 7b2fcb4e3) the observer
 was verified by outcome; this fixture fails visibly once Kiln stops the charge.
-The compilation database names clang++-19, as the corpus does: under clang++ the observer stays
-in the tier at both pins.
+The compilation database names clang++-19, as the corpus does. Under a database that names clang++
+the result depends on the host: where clang++ is LLVM 19 the observer is still not verified, with 9
+finding groups instead of 27 (the one-sided __optional_eq_t<n::M, n::M> key among them).
 clang++-19 -std=c++17: both images compile.
