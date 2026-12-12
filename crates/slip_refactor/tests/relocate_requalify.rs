@@ -26,6 +26,7 @@ use slip_model::{Digest, Phase};
 use slip_reduce::Shards;
 use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
 use slip_refactor::relocate::blocks::{MigrateClaimBuilder, plan_blocks};
+use slip_refactor::relocate::requalify::rejected::{SPELL_NOTE, SpellRejected};
 use slip_refactor::relocate::requalify::{
     BodySite, Cause, ContestTally, Judge, Proposal, RefusedRoot, RowClass, Side, World,
     census_unit, survey_unit, write_claims_declining,
@@ -172,6 +173,8 @@ struct ClaimView {
     votes: u64,
     /// Its notes, as text.
     notes: Vec<String>,
+    /// WP-404: the `spell_rejected` codes noted at its site.
+    spell: Vec<String>,
 }
 
 impl Seen {
@@ -557,6 +560,18 @@ fn claims_of(
                 tiers: c.tiers,
                 votes: c.votes,
                 notes: c.notes.iter().map(|n| String::from_utf8_lossy(n).into_owned()).collect(),
+                spell: edits
+                    .reports
+                    .iter()
+                    .filter(|r| {
+                        r.place.is_some_and(|p| (p.file, p.lo, p.hi) == (c.file, c.lo, c.hi))
+                    })
+                    .filter_map(|r| {
+                        r.message
+                            .strip_prefix(SPELL_NOTE.as_bytes())
+                            .map(|code| String::from_utf8_lossy(code).into_owned())
+                    })
+                    .collect(),
             }
         })
         .collect();
@@ -5748,14 +5763,23 @@ fn one_declining(
 /// A refusal claim with `reason` and at least one pin.
 fn assert_refused(s: &Seen, file: &str, text: &str, reason: Reason) {
     let c = s.claim(file, text);
+    assert_eq!(c.spell.is_empty(), reason != Reason::SpellRejected, "WP-404 code: {c:?}");
     assert_eq!((c.stance, c.reason), (Stance::Refuse, reason), "{c:?}\n{}", dump(s));
     assert!(!c.pins.is_empty(), "a refusal with `pin none`: {c:?}");
+}
+
+/// WP-404: the claim over `text` is refused `spell_rejected` for `code` alone.
+fn assert_spell(s: &Seen, file: &str, text: &str, code: SpellRejected) {
+    let c = s.claim(file, text);
+    assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::SpellRejected), "{c:?}");
+    assert_eq!(c.spell, [code.name()], "{text}: {c:?}");
 }
 
 /// A refusal claim with `reason` and exactly `pins` (by display name, sorted;
 /// empty: `pin none`).
 fn assert_refused_pins(s: &Seen, file: &str, text: &str, reason: Reason, pins: &[&str]) {
     let c = s.claim(file, text);
+    assert_eq!(c.spell.is_empty(), reason != Reason::SpellRejected, "WP-404 code: {c:?}");
     assert_eq!((c.stance, c.reason), (Stance::Refuse, reason), "{c:?}\n{}", dump(s));
     assert_eq!(c.pins, pins, "{text}: {c:?}\n{}", dump(s));
 }
@@ -5782,6 +5806,7 @@ fn rq_a_applied_declined_declarator_refuses_silent_shape() {
     let s =
         one_declining("rq-fu1-c1d", &[("a.cpp", FU1_C1)], None, "stay legacy::g\n", &["3:a::f"]);
     assert_refused_pins(&s, "a.cpp", "a::f", Reason::SpellRejected, &["legacy::a::f(int)"]);
+    assert_spell(&s, "a.cpp", "a::f", SpellRejected::DeclinedByHand);
     assert_refused_pins(&s, "a.cpp", "f", Reason::ShadowDeclined, &["legacy::a::f(int)"]);
 }
 
@@ -5824,6 +5849,7 @@ fn rq_a_applied_declined_alias_declarator_refuses() {
     assert_eq!(s.claim("a.cpp", "f").stance, Stance::Keep);
     let s = one_declining("rq-fu1-w5d", &files, Some("dep"), "", &["2:AL::f"]);
     assert_refused_pins(&s, "a.cpp", "AL::f", Reason::SpellRejected, &["legacy::f"]);
+    assert_spell(&s, "a.cpp", "AL::f", SpellRejected::DeclinedByHand);
     assert_refused_pins(&s, "a.cpp", "f", Reason::ShadowDeclined, &["legacy::f", "legacy::g()"]);
 
     let files = [("a.cpp", FU1_W5B)];
@@ -5833,6 +5859,7 @@ fn rq_a_applied_declined_alias_declarator_refuses() {
     assert_eq!(s.claim("a.cpp", "f").stance, Stance::Keep);
     let s = one_declining("rq-fu1-w5bd", &files, None, "stay legacy::g\n", &["5:AM::f"]);
     assert_refused_pins(&s, "a.cpp", "AM::f", Reason::SpellRejected, &["legacy::AM"]);
+    assert_spell(&s, "a.cpp", "AM::f", SpellRejected::DeclinedByHand);
     assert_refused_pins(&s, "a.cpp", "f", Reason::ShadowDeclined, &["legacy::AM"]);
 }
 
@@ -5847,6 +5874,7 @@ fn rq_a_applied_s3_declarators() {
     assert_eq!(s.claim("a.cpp", "f").stance, Stance::Keep);
     let s = one_declining("rq-fu1-s3d", &[("a.cpp", S3)], None, "", &["2:legacy::a::T"]);
     assert_refused(&s, "a.cpp", "legacy::a::T", Reason::SpellRejected);
+    assert_spell(&s, "a.cpp", "legacy::a::T", SpellRejected::DeclinedByHand);
     assert_refused(&s, "a.cpp", "T", Reason::ShadowDeclined);
     assert_eq!(s.claim("a.cpp", "f").stance, Stance::Keep);
 }
@@ -6189,6 +6217,7 @@ fn rq_a_applied_fixed_point_two_steps() {
     let s =
         one_declining("rq-fp-chain", &[("a.cpp", FP_CHAIN)], None, "stay legacy::g\n", &["3:a::f"]);
     assert_refused(&s, "a.cpp", "a::f", Reason::SpellRejected);
+    assert_spell(&s, "a.cpp", "a::f", SpellRejected::DeclinedByHand);
     assert_refused(&s, "a.cpp", "legacy::f", Reason::ShadowDeclined);
     assert_refused(&s, "a.cpp", "z::f", Reason::ShadowDeclined);
     let s = one_declining(
@@ -6220,6 +6249,7 @@ const FP_CYCLE: &str = "namespace legacy { namespace p { inline int f(int) { ret
 fn rq_a_applied_fixed_point_cycle_terminates() {
     let s = one_declining("rq-fp-cycle", &[("a.cpp", FP_CYCLE)], None, "", &["4:legacy::p::f"]);
     assert_refused(&s, "a.cpp", "legacy::p::f", Reason::SpellRejected);
+    assert_spell(&s, "a.cpp", "legacy::p::f", SpellRejected::DeclinedByHand);
     for text in ["a::f", "b::f"] {
         let got: Vec<&ClaimView> = s.claims().iter().filter(|c| c.text == text).collect();
         assert_eq!(got.len(), 2, "{text}: {got:#?}\n{}", dump(&s));

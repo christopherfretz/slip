@@ -83,6 +83,7 @@ use slip_model::{Digest, FileRef};
 use super::bodies;
 use super::landings::{self, Combined, Fault, Want};
 use super::propose::{self, Decision, Judge};
+use super::rejected::{SPELL_NOTE, SpellRejected, Why};
 use super::rows::{BodyKey, Cause, Classifier, Proposal, Row, RowClass, RowsOut, Site};
 use super::spell::{self, Ask};
 use super::world::{Side, World};
@@ -191,8 +192,9 @@ enum Stance {
         unkeyed: bool,
         pins: Pins,
     },
+    /// `reason`: a `spell_rejected` refusal carries its code (WP-404).
     Refuse {
-        reason: Reason,
+        reason: Why,
         pins: Pins,
     },
 }
@@ -505,7 +507,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 anchor: row.id,
                                 at,
                                 want: Want::Claim(Stance::Refuse {
-                                    reason: g.reason,
+                                    reason: g.reason.into(),
                                     pins: pins.clone(),
                                 }),
                                 rooted: None,
@@ -516,11 +518,20 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             continue;
                         }
                     }
-                    let mut decision = propose::decide(row, propose::qualified(r.qualifier.link()));
-                    if decline(row.id) && matches!(decision, Decision::Keep | Decision::Edit(_)) {
-                        decision = Decision::Refuse(Reason::SpellRejected);
-                    }
+                    let decision = propose::decide(row, propose::qualified(r.qualifier.link()));
+                    let declined =
+                        decline(row.id) && matches!(decision, Decision::Keep | Decision::Edit(_));
+                    let refusal_pins = |row: &Row, keys: &mut Keys<'_>| match row.unseen {
+                        // 253r2 §2.6: every declaration on the routes read, and
+                        // the holder.
+                        Some(Cause::ShadowDead | Cause::StepDisagree) => route_pins(ast, keys, row),
+                        _ => holder_and_found(&classifier, ast, keys, row.id, false),
+                    };
                     let stance = match decision {
+                        _ if declined => Stance::Refuse {
+                            reason: SpellRejected::DeclinedByHand.into(),
+                            pins: refusal_pins(row, keys),
+                        },
                         Decision::Nothing => continue,
                         Decision::Keep => Stance::Keep,
                         Decision::Edit(rung) => {
@@ -586,11 +597,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 // through (an alias, a directive, a using-declaration)
                                 // may move with the root, so the refusal pins every
                                 // declaration on it, and the holder, as `shadow_dead`.
-                                Err(Reason::InlineView) => Stance::Refuse {
-                                    reason: Reason::InlineView,
+                                Err(Why::Other(Reason::InlineView)) => Stance::Refuse {
+                                    reason: Reason::InlineView.into(),
                                     pins: route_pins(ast, keys, row),
                                 },
-                                Err(reason @ Reason::DeclaratorPlacementUnknown)
+                                Err(reason @ Why::Other(Reason::DeclaratorPlacementUnknown))
                                     if retained_declarator =>
                                 {
                                     if wrapped && let Some(Err(refusal)) = retained {
@@ -625,15 +636,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             }
                         }
                         Decision::Refuse(reason) => {
-                            let pins = match row.unseen {
-                                // 253r2 §2.6: every declaration on the routes read, and
-                                // the holder.
-                                Some(Cause::ShadowDead | Cause::StepDisagree) => {
-                                    route_pins(ast, keys, row)
-                                }
-                                _ => holder_and_found(&classifier, ast, keys, row.id, false),
-                            };
-                            Stance::Refuse { reason, pins }
+                            Stance::Refuse { reason: reason.into(), pins: refusal_pins(row, keys) }
                         }
                     };
                     let stance = rooted_target_pins(ast, row, after_image, stance);
@@ -659,46 +662,51 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             Proposal::Reroot if row.head.is_some() => Some((Side::S, ast.tu)),
                             _ => found_views.get(&row.id).copied(),
                         };
-                        Some(target.ok_or(Reason::SpellRejected).and_then(|(side, view)| {
-                            let ask = Ask {
-                                unit,
-                                rule,
-                                sites: &sites,
-                                world: &world,
-                                requal: requal.as_ref(),
-                                retained: None,
-                                refuse_wrapped_retained: false,
-                                anchor: row.id,
-                                terminal: row.terminal,
-                                site,
-                                tier,
-                                qualifiers: qualifier_sets(&classifier, ast, row.id),
-                                head: row.head.is_some(),
-                            };
-                            let rung = head_rung(row, spell::Rung::Full);
-                            match spell::spell(&ask, keys, rung, side, view) {
-                                // H5, before the pieces join into one.
-                                Ok(spell::Spelled::Replace(s))
-                                    if body.is_some_and(|key| {
-                                        let inserted = match row.head {
-                                            Some(_) => &s.pieces[..],
-                                            // The anchor's piece, last, is
-                                            // written there already.
-                                            None => {
-                                                s.pieces.split_last().map_or(&[][..], |(_, q)| q)
-                                            }
-                                        };
-                                        captured(unit, key, inserted, &macro_names)
-                                    }) =>
-                                {
-                                    cause = Some("captured");
-                                    Err(Reason::MacroBody)
+                        Some(target.ok_or(Why::from(SpellRejected::RootedNoTarget)).and_then(
+                            |(side, view)| {
+                                let ask = Ask {
+                                    unit,
+                                    rule,
+                                    sites: &sites,
+                                    world: &world,
+                                    requal: requal.as_ref(),
+                                    retained: None,
+                                    refuse_wrapped_retained: false,
+                                    anchor: row.id,
+                                    terminal: row.terminal,
+                                    site,
+                                    tier,
+                                    qualifiers: qualifier_sets(&classifier, ast, row.id),
+                                    head: row.head.is_some(),
+                                };
+                                let rung = head_rung(row, spell::Rung::Full);
+                                match spell::spell(&ask, keys, rung, side, view) {
+                                    // H5, before the pieces join into one.
+                                    Ok(spell::Spelled::Replace(s))
+                                        if body.is_some_and(|key| {
+                                            let inserted = match row.head {
+                                                Some(_) => &s.pieces[..],
+                                                // The anchor's piece, last, is
+                                                // written there already.
+                                                None => s
+                                                    .pieces
+                                                    .split_last()
+                                                    .map_or(&[][..], |(_, q)| q),
+                                            };
+                                            captured(unit, key, inserted, &macro_names)
+                                        }) =>
+                                    {
+                                        cause = Some("captured");
+                                        Err(Reason::MacroBody.into())
+                                    }
+                                    Ok(spell::Spelled::Replace(s)) => Ok(one_obligation(s.pieces)),
+                                    Ok(spell::Spelled::KeepCertified(_)) => {
+                                        Err(SpellRejected::RootedKeepCertified.into())
+                                    }
+                                    Err(reason) => Err(reason),
                                 }
-                                Ok(spell::Spelled::Replace(s)) => Ok(one_obligation(s.pieces)),
-                                Ok(spell::Spelled::KeepCertified(_)) => Err(Reason::SpellRejected),
-                                Err(reason) => Err(reason),
-                            }
-                        }))
+                            },
+                        ))
                     } else {
                         None
                     };
@@ -721,7 +729,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 && head_member(unit, ast, keys, row).is_none() =>
                         {
                             cause = Some("record_gap");
-                            Some(Err(Reason::MacroBody))
+                            Some(Err(Reason::MacroBody.into()))
                         }
                         (r, _) => r,
                     };
@@ -802,7 +810,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     // or an argument also pasted is `pasted`.
                     let head = head_cause(unit, ast, row.id);
                     let reason = if head == Some("pasted") { Reason::Pasted } else { reason };
-                    let mut claim = Claim::one(row.id, at, Stance::Refuse { reason, pins }, true);
+                    let mut claim = Claim::one(
+                        row.id,
+                        at,
+                        Stance::Refuse { reason: reason.into(), pins },
+                        true,
+                    );
                     if let Some(cause) = head {
                         note_cause("head", cause, &mut t1_counters, &mut claim.notes);
                     }
@@ -814,7 +827,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         let pins = holder_and_found(&classifier, ast, keys, row.id, false);
                         let want = if edit {
                             Want::Claim(Stance::Refuse {
-                                reason: Reason::TagDeclares,
+                                reason: Reason::TagDeclares.into(),
                                 pins: pins.clone(),
                             })
                         } else {
@@ -843,7 +856,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     claims.push(Claim::one(
                         row.id,
                         at,
-                        Stance::Refuse { reason: Reason::TagDeclares, pins },
+                        Stance::Refuse { reason: Reason::TagDeclares.into(), pins },
                         false,
                     ));
                 }
@@ -943,7 +956,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         claims.push(Claim::one(
             id,
             at,
-            Stance::Refuse { reason: Reason::SpellRejected, pins },
+            Stance::Refuse { reason: SpellRejected::DestructorConflict.into(), pins },
             false,
         ));
     }
@@ -1086,7 +1099,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     *counters.entry("m4.rq.edits.unkeyed".to_owned()).or_default() += 1;
                 }
             }
-            Stance::Refuse { reason, mut pins } => {
+            Stance::Refuse { reason: why, mut pins } => {
+                let reason = why.reason();
                 let deferred = !pins.paired_movers.is_empty()
                     && curing_sites.iter().any(|site| *site != (file, lo, hi));
                 if deferred {
@@ -1157,6 +1171,16 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 )?;
                 if let Some(cause) = none_cause {
                     builder.push_note(file, lo, hi, format!("{PIN_NONE_NOTE}{cause}").into_bytes());
+                }
+                // WP-404: the `spell_rejected` code, noted at the site for the run's
+                // explanation (diagnostic only).
+                if let Some(code) = why.spell() {
+                    builder.push_note(
+                        file,
+                        lo,
+                        hi,
+                        format!("{SPELL_NOTE}{}", code.name()).into_bytes(),
+                    );
                 }
                 finish(builder, &mut counters);
                 *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
@@ -1448,7 +1472,7 @@ fn settle(
                 continue;
             };
             let Some(r) = refusal.as_mut() else {
-                let stance = Stance::Refuse { reason: Reason::UsesDisagree, pins: p };
+                let stance = Stance::Refuse { reason: Reason::UsesDisagree.into(), pins: p };
                 refusal = Some(Claim { stance, x_arm: false, ..c });
                 continue;
             };
@@ -2393,7 +2417,7 @@ fn combine_landings(
             // The site's fates refuse the edit too (§1.2 (C), (P)): their
             // cause is one more cause of the refusal, counted and noted.
             note_site(stage, site, counters, &mut notes);
-            Stance::Refuse { reason: g.reason, pins: all }
+            Stance::Refuse { reason: g.reason.into(), pins: all }
         }
         // The edit would write a copy of the site that is not a proved name
         // (§1.2 (C), (P)): the site's guard, counted once, pinned like
@@ -2401,7 +2425,7 @@ fn combine_landings(
         Combined::Refused { by: landings::By::Site } => {
             let Some(g) = site_guard else { return Ok(None) };
             note_site(stage, site, counters, &mut notes);
-            Stance::Refuse { reason: g.reason, pins: all }
+            Stance::Refuse { reason: g.reason.into(), pins: all }
         }
         Combined::Refused { by: landings::By::Own } => {
             let mut refusals = landings.iter().filter_map(|l| match claimed(l) {
@@ -2447,7 +2471,7 @@ fn combine_landings(
             for l in landings {
                 family.union(l.family.clone().unwrap_or_else(|| l.pins.clone()));
             }
-            Stance::Refuse { reason: Reason::MacroBody, pins: family }
+            Stance::Refuse { reason: Reason::MacroBody.into(), pins: family }
         }
         // WP-375: readings at tier 0 and at tier 1 that need different text
         // refuse the site as landings do, noted with the macro whose argument
@@ -2459,7 +2483,7 @@ fn combine_landings(
                 note.extend(at.macro_site.as_ref().map_or(&[][..], |m| &m.name[..]));
                 notes.insert(note);
             }
-            Stance::Refuse { reason: Reason::UsesDisagree, pins: all }
+            Stance::Refuse { reason: Reason::UsesDisagree.into(), pins: all }
         }
     };
     if two_tiers && matches!(stance, Stance::Replace { .. }) {
@@ -2618,7 +2642,7 @@ fn a_applied(
                 }
             }
             let own = pins.clone();
-            let stance = Stance::Refuse { reason: Reason::ShadowDeclined, pins };
+            let stance = Stance::Refuse { reason: Reason::ShadowDeclined.into(), pins };
             if let Some(&i) = index.get(&row.id) {
                 claims[i].stance = stance;
             } else {
@@ -2725,7 +2749,7 @@ mod tests {
     /// A refusal whose pins hold one entry in every field.
     fn refuse_every_field(unit: u32, name: Symbol, mover: &str, non_unit: u32) -> Stance {
         Stance::Refuse {
-            reason: Reason::UsesDisagree,
+            reason: Reason::UsesDisagree.into(),
             pins: Pins {
                 units: vec![DeclId::new(unit)],
                 names: vec![name],
@@ -2846,7 +2870,7 @@ mod tests {
                     .expect("combines")
                     .expect("a claim");
                 let Stance::Refuse { reason, .. } = c.stance else { panic!("a refusal") };
-                assert_eq!(reason, want);
+                assert_eq!(reason, Why::from(want));
                 for cause in ["pasted", "use_unrecorded"] {
                     assert!(c.notes.contains(format!("cause {cause}").as_bytes()), "{cause}");
                     assert_eq!(counters.get(&format!("m4.rq.t2.{cause}")), Some(&1), "{cause}");

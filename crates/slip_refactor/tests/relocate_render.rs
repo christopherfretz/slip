@@ -1560,6 +1560,9 @@ struct EngineRun {
     refusals: Vec<String>,
     /// Each refusal's subject by display name (empty: none), as `refusals`.
     refusal_subjects: Vec<String>,
+    /// WP-404: each refusal's `spell_rejected` codes (empty: another reason), as
+    /// `refusals`.
+    refusal_codes: Vec<String>,
     /// The planner's `m4.*` counters, summed over observers.
     counters: BTreeMap<String, u64>,
     /// Requalifier refusals that had no mover to pin.
@@ -1679,6 +1682,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
             accepted: false,
             refusals,
             refusal_subjects: img.refusal_subjects.clone(),
+            refusal_codes: img.refusal_codes.clone(),
             counters: img.counters.clone(),
             pin_none,
             clang_ok: false,
@@ -1718,6 +1722,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
             accepted: true,
             refusals,
             refusal_subjects: img.refusal_subjects.clone(),
+            refusal_codes: img.refusal_codes.clone(),
             counters: img.counters.clone(),
             pin_none,
             clang_ok,
@@ -1840,6 +1845,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         accepted: true,
         refusals,
         refusal_subjects: img.refusal_subjects.clone(),
+        refusal_codes: img.refusal_codes.clone(),
         counters: img.counters.clone(),
         pin_none,
         clang_ok,
@@ -14572,6 +14578,7 @@ fn rq_wp4464_dependent_operand_refused() {
         let e = engine(&done);
         assert!(!e.accepted, "{tag}: the engine wrote the shape:\n{}", engine_text(&done, "a.cpp"));
         assert_eq!(e.refusals, ["spell_rejected a.cpp+87..91"], "{tag}: refused at `Y::g`");
+        assert_eq!(e.refusal_codes, ["anchor_unnamed"], "{tag}: WP-404 code");
         assert_eq!(&a[87..91], "Y::g", "{tag}: the refusal's site");
         assert_eq!(case_exits(&done, &["m.cpp", "a.cpp"]), (Some(0), Some(0)), "{tag}: exits");
     }
@@ -17352,6 +17359,18 @@ fn rq_t2_body_token_is_parameter_head_site() {
 
 /// The engine refuses the round with `reason` and writes nothing: every
 /// source keeps its bytes, and the pre image compiles and runs.
+/// WP-404: every `spell_rejected` refusal of the run is for `code`, and there is one.
+fn assert_spell_codes(tag: &str, e: &EngineRun, code: &str) {
+    let spell: Vec<&String> = e
+        .refusals
+        .iter()
+        .zip(&e.refusal_codes)
+        .filter(|(r, _)| r.starts_with("spell_rejected "))
+        .map(|(_, c)| c)
+        .collect();
+    assert!(!spell.is_empty() && spell.iter().all(|c| *c == code), "{tag}: {:?}", e.refusal_codes);
+}
+
 fn assert_t2_refused_as_written(tag: &str, done: &Done, reason: &str) {
     assert_t1_refused(tag, done, reason);
     let e = engine(done);
@@ -17371,6 +17390,7 @@ fn rq_t2_rooted_after_colon_in_ternary_refuses() {
     let src = "namespace legacy { inline int f() { return 1; } }\n#define PICK(c) ((c)?0:legacy::f())\nint main() { return PICK(false) - 1; }\n";
     let done = converge("rq_t2_colon", &[("m.cpp", src)], &one("m.cpp"), "");
     assert_t2_refused_as_written("rq_t2_colon", &done, "spell_rejected");
+    assert_spell_codes("rq_t2_colon", engine(&done), "splice_joins_tokens");
 }
 
 /// F1's other probe: a base clause's `:` with no blank (`struct N:legacy::B`).
@@ -17393,6 +17413,7 @@ fn rq_t0_rooted_after_colon_refuses() {
     let src = "namespace legacy { inline int f() { return 1; } inline int k(bool c) { return c?0:f(); } }\nint main() { return legacy::k(false) - 1; }\n";
     let done = converge("rq_t0_colon", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::k\n");
     assert_t2_refused_as_written("rq_t0_colon", &done, "spell_rejected");
+    assert_spell_codes("rq_t0_colon", engine(&done), "splice_joins_tokens");
 }
 
 /// F1's control: the same body with a blank after the `:` is written rooted,
