@@ -75,6 +75,7 @@ fn plan_of(mains: &[&str], excluded: Vec<Excluded>) -> Plan {
         .collect();
     observers.sort_by(|a, b| b.cost_hint.cmp(&a.cost_hint).then(a.id.cmp(&b.id)));
     Plan {
+        closed_world: false,
         tool_slip: "0.0.0".into(),
         tool_kiln: "1.3.0".into(),
         configurations: vec![Configuration {

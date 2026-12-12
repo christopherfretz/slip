@@ -173,7 +173,7 @@ pub struct ChangedSite {
     pub index: u64,
     /// Number of selection rows of kind 1 or 2 in the post-image at this site.
     pub rows: u64,
-    /// [`CHANGED_EXPOSED`] and [`CHANGED_MAIN_FILE`]; no other bit
+    /// [`CHANGED_EXPOSED`], [`CHANGED_MAIN_FILE`] and [`CHANGED_OWNED`]; no other bit
     /// (`spec/model.md` §8.11; WP-189 FR2).
     pub flags: u64,
 }
@@ -190,7 +190,10 @@ pub const CHANGED_EXPOSED: u64 = 1;
 /// (WP-189 FR2 MF3; `spec/verify.md` §4 step 2r, §8).
 pub const CHANGED_MAIN_FILE: u64 = 2;
 /// Every bit `ChangedSite::flags` may have.
-pub const CHANGED_FLAGS: u64 = CHANGED_EXPOSED | CHANGED_MAIN_FILE;
+pub const CHANGED_FLAGS: u64 = CHANGED_EXPOSED | CHANGED_MAIN_FILE | CHANGED_OWNED;
+
+/// Bit 2: both pattern groups are in owned files under the closed-world premise.
+pub const CHANGED_OWNED: u64 = 4;
 
 /// One pair of units accepted by step 2r (`spec/model.md` §8,
 /// `spec/verify.md` §4 step 2r).

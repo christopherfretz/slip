@@ -346,7 +346,7 @@ fn rejects_bad_order_empty_diff_bad_changed_order_and_long_name() {
     let mut bad_flags = sample_entry(GroupClass::Declared, 0x10);
     bad_flags.changed = vec![
         ChangedSite { index: 0, rows: 1, flags: CHANGED_EXPOSED | CHANGED_MAIN_FILE },
-        ChangedSite { index: 1, rows: 1, flags: 4 },
+        ChangedSite { index: 1, rows: 1, flags: 8 },
     ];
     let s_flags = verify_shard(Some(ok_verdict(VerdictKind::Verified)), Some(vec![bad_flags]));
     assert_invalid(&s_flags, "sections.relaxed[0].changed[1]", "unknown flag");

@@ -451,6 +451,7 @@ impl World {
             })
             .collect();
         Plan {
+            closed_world: false,
             tool_slip: "0.0.0".into(),
             tool_kiln: "1.3.0".into(),
             configurations: vec![Configuration {
@@ -1889,6 +1890,7 @@ fn s6_5_coverage_lists_at_most_ten() {
         })
         .collect();
     let plan_obj = Plan {
+        closed_world: false,
         tool_slip: "0.0.0".into(),
         tool_kiln: "1.3.0".into(),
         configurations: vec![Configuration {
@@ -2253,6 +2255,7 @@ fn ok_shard(observer: Digest, warnings: u64) -> Shard {
 
 fn hand_plan(observers: Vec<Observer>, excluded: Vec<Excluded>) -> Plan {
     Plan {
+        closed_world: false,
         tool_slip: "0.0.0".into(),
         tool_kiln: "1.3.0".into(),
         configurations: vec![Configuration {

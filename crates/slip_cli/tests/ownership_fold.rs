@@ -146,7 +146,15 @@ impl Tree {
 
     fn params(&self, declared: Declared) -> Params {
         let declared_id = content_id(&declared.to_bytes()).unwrap();
-        Params { pre: 0, declared, declared_id, image: self.image(), limit: 64, locate: 16 }
+        Params {
+            closed_world: false,
+            pre: 0,
+            declared,
+            declared_id,
+            image: self.image(),
+            limit: 64,
+            locate: 16,
+        }
     }
 
     fn verify_with(&self, observer: &Observer, params: &Params) -> Shard {

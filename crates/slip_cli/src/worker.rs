@@ -964,6 +964,7 @@ pub struct VerifyTask {
     store: Option<Store>,
     limit: usize,
     locate: usize,
+    closed_world: bool,
     /// The parameters of the last job, by its `(declared, image)`.
     kept: Option<(Digest, PostImage, Params)>,
     /// Content ids of ownership list blobs already published to `store`
@@ -979,6 +980,7 @@ impl VerifyTask {
             store: None,
             limit: size(limit),
             locate: size(locate),
+            closed_world: false,
             kept: None,
             published: HashSet::new(),
         }
@@ -1002,6 +1004,7 @@ fn make_params(
     post: &Post,
     limit: usize,
     locate: usize,
+    closed_world: bool,
     kept: Option<(Digest, PostImage, Params)>,
 ) -> Result<(Digest, PostImage, Params), String> {
     if let Some((declared, image, mut params)) = kept
@@ -1032,7 +1035,8 @@ fn make_params(
         crate::commands::entries_on_disk(files).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     let image = Image::from_post(store, &post.image)?;
-    let params = Params { pre: post.pre, declared, declared_id: id, image, limit, locate };
+    let params =
+        Params { pre: post.pre, declared, declared_id: id, image, limit, locate, closed_world };
     Ok((id, post.image.clone(), params))
 }
 
@@ -1059,7 +1063,7 @@ impl Task for VerifyTask {
         }
         let store = open_store(&mut self.store, job)?;
         let (declared, image, params) =
-            make_params(store, post, self.limit, self.locate, self.kept.take())?;
+            make_params(store, post, self.limit, self.locate, self.closed_world, self.kept.take())?;
         let shard = verify_caching(store, job, &params, &mut self.published);
         self.kept = Some((declared, image, params));
         shard
@@ -1147,6 +1151,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     }
     let mut task = PhaseTask::with_migrate(args.findings, args.locate, survey_rule, migrate_plan);
     task.map.survey_cover_records = args.survey_cover_records;
+    task.verify.closed_world = args.closed_world;
     match serve(task, &options, std::io::stdin(), std::io::stdout()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

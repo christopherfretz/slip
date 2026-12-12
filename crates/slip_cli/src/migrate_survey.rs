@@ -73,7 +73,8 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
     let (plan, plan_id) = match &a.source {
         PlanSource::Db(dbs) => {
             let mut sink = std::io::sink();
-            let (plan, id, _) = commands::build_and_publish(dbs, a.run.jobs, &store, &mut sink)?;
+            let (plan, id, _) =
+                commands::build_and_publish(dbs, false, a.run.jobs, &store, &mut sink)?;
             (plan, id)
         }
         PlanSource::Plan(x) => commands::load_plan_for_kiln(&store, x)?,

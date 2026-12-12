@@ -48,6 +48,7 @@ fn plan(tag: &str) -> Plan {
     let command =
         Cmd { directory: b"/".to_vec(), argv: vec![b"cc".to_vec(), tag.into()], env: vec![] };
     Plan {
+        closed_world: false,
         tool_slip: "s".into(),
         tool_kiln: "k".into(),
         configurations: vec![Configuration {

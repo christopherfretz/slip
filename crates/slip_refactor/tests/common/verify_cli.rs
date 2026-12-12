@@ -915,6 +915,13 @@ pub fn signature(report: &Value, root: &str) -> Result<Vec<String>, String> {
             "report" | "plan" | "round" | "declared" | "rules" | "image" | "overlay" | "limit"
             | "locate" | "exemptions" | "not_verified" | "run" | "wall" | "peak_rss"
             | "patterns" => {}
+            // Relocation fixtures in this harness use open plans. A
+            // comparison under another premise cannot match their pins.
+            "closed_world" | "closed_world_effective" | "strict_patterns" => {
+                if v != &Value::Bool(false) {
+                    return Err(format!("the relocation fixture requires `{k}` to be false"));
+                }
+            }
             "verdict" => {
                 let s = v.as_str().ok_or("the report: verdict")?;
                 if s != "verified" {

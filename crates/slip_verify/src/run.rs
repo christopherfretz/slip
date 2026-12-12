@@ -35,7 +35,7 @@ use slip_model::declared::{Declared, ExistingLocal};
 use slip_model::json::Value;
 use slip_model::names::NameNote;
 use slip_model::overlay::ObligationAt;
-use slip_model::relaxed::{CHANGED_EXPOSED, UnwitnessedPattern};
+use slip_model::relaxed::{CHANGED_EXPOSED, CHANGED_OWNED, UnwitnessedPattern};
 use slip_model::text_escape::escape;
 use slip_model::verdict::{ByOutcome, Finding, FindingKind, Site, Verdict, VerdictKind, Where};
 use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
@@ -740,6 +740,8 @@ struct PatternSite {
     name: String,
     index: u64,
     witnessed: bool,
+    all_owned: bool,
+    participants: BTreeSet<u64>,
     first_at: u64,
 }
 
@@ -782,6 +784,7 @@ struct PatternsFold {
     /// Grouped by `(Accepted.pattern, ChangedSite.index)` so witness coverage
     /// is per changed site and over the run (`m4-trusted-base-gaps.md` §3.3).
     by_site: BTreeMap<(Digest, u64), PatternSite>,
+    participants: BTreeMap<u64, (Digest, Vec<u8>)>,
 }
 
 /// Summary of accepted G-pat pattern differences over a verify run
@@ -816,6 +819,20 @@ struct StrictMode {
     strings: bool,
 }
 
+/// The declared premise, whether the selection could use it, and strict mode.
+#[derive(Clone, Copy, Debug, Default)]
+struct PatternPremise {
+    declared: bool,
+    requested: bool,
+    strict: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct PatternResidue {
+    sites: u64,
+    cannot_waive: bool,
+}
+
 /// One kept key's fold (§9.2, WP-220 fix round 2): the folded observers
 /// whose `rule_use` names it, and those with an entity of each state.
 #[derive(Clone, Debug, Default)]
@@ -837,6 +854,8 @@ struct ByOutcomeAt {
     main: Vec<u8>,
     section: ByOutcome,
 }
+
+type OutcomeObservers<'a> = BTreeMap<u64, (Option<&'a ByOutcomeAt>, u64)>;
 
 /// The report of one run (§7.1), built one observer at a time.
 #[derive(Clone, Debug)]
@@ -897,6 +916,8 @@ pub struct Report {
     all_good: bool,
     /// `--strict-names` / `--strict-strings` (§7.1, WP-112, WP-188).
     strict: StrictMode,
+    pattern_premise: PatternPremise,
+    pattern_residue: OnceCell<BTreeMap<u64, PatternResidue>>,
     /// The file identities the caller found ([`Report::identities`]), and
     /// the overlay's files' among them; `None` until given.
     identities: Option<Identities>,
@@ -1030,6 +1051,8 @@ impl Report {
             any_bad: false,
             all_good: true,
             strict: StrictMode::default(),
+            pattern_premise: PatternPremise::default(),
+            pattern_residue: OnceCell::new(),
             names: BTreeMap::new(),
             strings: BTreeMap::new(),
             identities: None,
@@ -1055,6 +1078,52 @@ impl Report {
             read_only_cuts_more: BTreeMap::new(),
             read_only_cuts_mismatch: BTreeSet::new(),
         }
+    }
+
+    /// Set this run's declared premise and whether the comparison used it.
+    ///
+    /// # Panics
+    ///
+    /// If called after adding an observer, or if `requested` is set without
+    /// the declaration or together with `strict`.
+    pub fn set_pattern_premise(&mut self, declared: bool, requested: bool, strict: bool) {
+        assert!(self.selected == 0);
+        assert!(!requested || (declared && !strict));
+        self.pattern_premise = PatternPremise { declared, requested, strict };
+    }
+
+    fn closed_world_complete(&self) -> bool {
+        self.pattern_premise.requested
+            && self.selected > 0
+            && self.selected == self.header.plan_observers
+            && self.selected
+                == self.states[State::Verified.index()] + self.states[State::Mismatch.index()]
+    }
+
+    fn pattern_residue(&self) -> &BTreeMap<u64, PatternResidue> {
+        self.pattern_residue.get_or_init(|| {
+            let mut residue = BTreeMap::<u64, PatternResidue>::new();
+            for site in self.patterns.by_site.values().filter(|s| !s.witnessed) {
+                for &observer in &site.participants {
+                    let row = residue.entry(observer).or_default();
+                    row.sites += 1;
+                    row.cannot_waive |= !site.all_owned;
+                }
+            }
+            residue
+        })
+    }
+
+    fn pattern_outcome(&self, pos: u64, residue: PatternResidue) -> bool {
+        self.closed_world_complete()
+            && !residue.cannot_waive
+            && (!self.not_verified.contains_key(&pos) || self.by_outcome.contains_key(&pos))
+    }
+
+    fn invalidate_aggregate_caches(&mut self) {
+        self.stale_flat = OnceCell::new();
+        self.outcomes = OnceCell::new();
+        self.pattern_residue = OnceCell::new();
     }
 
     /// The command directory of the observer at plan position `position`
@@ -1237,8 +1306,7 @@ impl Report {
         self.positions.insert(position);
         self.observers.insert(*observer);
         self.selected += 1;
-        self.stale_flat = OnceCell::new();
-        self.outcomes = OnceCell::new();
+        self.invalidate_aggregate_caches();
         self.states[State::Failed.index()] += 1;
         self.all_good = false;
         self.not_verified.insert(
@@ -1740,8 +1808,7 @@ impl Report {
         self.observers.insert(*observer);
         let index = position;
         self.selected += 1;
-        self.stale_flat = OnceCell::new();
-        self.outcomes = OnceCell::new();
+        self.invalidate_aggregate_caches();
         // Why the shard is not this run's, when it is not: the message of
         // the observer (§7.1), never the foreign shard's own.
         let mut refused = verify.and_then(|s| self.ours(s, observer).err());
@@ -1873,8 +1940,7 @@ impl Report {
         self.positions.insert(position);
         self.observers.insert(*observer);
         self.selected += 1;
-        self.stale_flat = OnceCell::new();
-        self.outcomes = OnceCell::new();
+        self.invalidate_aggregate_caches();
         let why = self.not_unchanged(observer, map);
         let state = if why.is_none() { State::Unchanged } else { State::Failed };
         self.states[state.index()] += 1;
@@ -2127,12 +2193,18 @@ impl Report {
         // fold section 45 (`relaxed`) over verified and mismatch shards,
         // grouping changed set sites by `(Accepted.pattern, ChangedSite.index)`.
         if let (true, Some(relaxed)) = (fold, &s.relaxed) {
-            self.fold_relaxed_patterns(index, relaxed);
+            self.fold_relaxed_patterns(index, observer, main, relaxed);
         }
         Ok(is_stale)
     }
 
-    fn fold_relaxed_patterns(&mut self, index: u64, relaxed: &[slip_model::relaxed::Accepted]) {
+    fn fold_relaxed_patterns(
+        &mut self,
+        index: u64,
+        observer: &Digest,
+        main: &[u8],
+        relaxed: &[slip_model::relaxed::Accepted],
+    ) {
         let mut observer_had_patterns = false;
         let mut seen_keys: BTreeSet<Digest> = BTreeSet::new();
         for a in relaxed {
@@ -2175,10 +2247,16 @@ impl Report {
             self.patterns.pairs = self.patterns.pairs.saturating_add(1);
             self.patterns.sites = self.patterns.sites.saturating_add(site_count);
             for cs in &a.changed {
-                let witnessed = cs.rows >= 1;
+                let witnessed = cs.rows > 0;
+                let owned = cs.flags & CHANGED_OWNED != 0;
+                let track = self.pattern_premise.requested;
                 match self.patterns.by_site.get_mut(&(a.pattern, cs.index)) {
                     Some(entry) => {
                         entry.witnessed |= witnessed;
+                        entry.all_owned &= owned;
+                        if track {
+                            entry.participants.insert(index);
+                        }
                         if index < entry.first_at {
                             entry.first_at = index;
                             entry.key = a.key;
@@ -2195,6 +2273,8 @@ impl Report {
                                 name: a.name.clone(),
                                 index: cs.index,
                                 witnessed,
+                                all_owned: owned,
+                                participants: track.then_some(index).into_iter().collect(),
                                 first_at: index,
                             },
                         );
@@ -2203,6 +2283,9 @@ impl Report {
             }
         }
         if observer_had_patterns {
+            if self.pattern_premise.requested {
+                self.patterns.participants.insert(index, (*observer, main.to_vec()));
+            }
             self.patterns.observers = self.patterns.observers.saturating_add(1);
         }
     }
@@ -2359,7 +2442,7 @@ impl Report {
     /// [`combine`] of the states' verdict, the stale pairs, the obligations
     /// that did not pass, and the ownership conflicts + unkeyable entries.
     pub fn verdict(&self) -> RunVerdict {
-        let states = if self.any_bad {
+        let states = if self.any_bad || !self.pattern_residue().is_empty() {
             RunVerdict::NotVerified
         } else if self.selected > 0 && self.all_good {
             RunVerdict::Verified
@@ -2378,7 +2461,8 @@ impl Report {
     /// Whether a report-wide condition prevents certifying any observer
     /// independently of its state, stale pairs and pending ownership.
     pub fn run_wide_failure(&self) -> bool {
-        self.spellings().iter().any(|o| !o.passed())
+        (self.pattern_premise.requested && !self.closed_world_complete())
+            || self.spellings().iter().any(|o| !o.passed())
             || self.ownership.as_ref().is_some_and(|o| o.issue_count() > 0)
             || self.kept_rejected().next().is_some()
     }
@@ -2457,11 +2541,46 @@ impl Report {
         self.states
     }
 
-    /// The `mismatch` observers that are `verified-by-outcome` (§4 step 5,
-    /// §7.1; WP-342), in plan order. Counted apart from `verified`: an
-    /// observer here is in the state `mismatch`.
+    /// Observers eligible for the outcome tier, in plan order.
     pub fn verified_by_outcome(&self) -> Vec<Digest> {
-        self.by_outcome.values().map(|b| b.observer).collect()
+        self.outcome_observers()
+            .into_iter()
+            .map(|(pos, (waiver, _))| {
+                waiver.map_or_else(|| self.patterns.participants[&pos].0, |w| w.observer)
+            })
+            .collect()
+    }
+
+    fn outcome_observers(&self) -> OutcomeObservers<'_> {
+        if self.pattern_premise.requested && !self.closed_world_complete() {
+            return BTreeMap::new();
+        }
+        let mut rows: BTreeMap<_, _> =
+            self.by_outcome.iter().map(|(&pos, row)| (pos, (Some(row), 0))).collect();
+        for (&pos, &residue) in self.pattern_residue() {
+            if self.pattern_outcome(pos, residue) {
+                rows.entry(pos).or_default().1 = residue.sites;
+            } else {
+                rows.remove(&pos);
+            }
+        }
+        rows
+    }
+
+    fn outcome_verdict(&self, outcome: &OutcomeObservers<'_>) -> &'static str {
+        if self.verdict() == RunVerdict::Verified {
+            return "verified";
+        }
+        if self.closed_world_complete()
+            && !self.run_wide_failure()
+            && self.stale_count == 0
+            && self.ownership_pending.is_empty()
+            && self.not_verified.keys().all(|pos| outcome.contains_key(pos))
+            && self.pattern_residue().keys().all(|pos| outcome.contains_key(pos))
+        {
+            return "verified_by_outcome";
+        }
+        "not_verified"
     }
 
     /// The groups in report order: by `(rank, name, key)` (§7.1).
@@ -2553,20 +2672,31 @@ impl Report {
             .collect()
     }
 
-    /// The JSON document of §7.1.
-    pub fn to_json(&self) -> Value {
-        let h = &self.header;
-        let image = h
-            .image
-            .iter()
-            .map(|(s, p)| obj(vec![("subject", bytes(s)), ("post", bytes(p))]))
-            .collect();
-        let mut observers = vec![("plan", uv(h.plan_observers)), ("selected", uv(self.selected))];
+    fn observers_json(&self, outcome_count: u64) -> Value {
+        let mut observers =
+            vec![("plan", uv(self.header.plan_observers)), ("selected", uv(self.selected))];
         for s in State::ALL {
             observers.push((s.name(), uv(self.states[s.index()])));
         }
         observers.push(("indeterminate_only", uv(self.indeterminate_only)));
-        observers.push(("verified_by_outcome", uv(self.by_outcome.len() as u64)));
+        observers.push(("verified_by_outcome", uv(outcome_count)));
+        if self.pattern_premise.requested {
+            let residue = self
+                .pattern_residue()
+                .keys()
+                .filter(|pos| !self.not_verified.contains_key(pos))
+                .count() as u64;
+            let verified = if self.closed_world_complete() {
+                self.states[State::Verified.index()] - residue
+            } else {
+                0
+            };
+            observers.push(("strict_verified", uv(verified)));
+        }
+        obj(observers)
+    }
+
+    fn findings_json(&self) -> Value {
         let mut groups: Vec<Value> = self
             .sorted_groups()
             .into_iter()
@@ -2587,6 +2717,22 @@ impl Report {
             .collect();
         groups.extend(self.strict_names_groups());
         groups.extend(self.strict_strings_groups());
+        obj(vec![
+            ("total", uv(self.total)),
+            ("listed", uv(self.listed)),
+            ("groups", Value::Array(groups)),
+        ])
+    }
+
+    /// The JSON document of §7.1.
+    pub fn to_json(&self) -> Value {
+        let h = &self.header;
+        let image = h
+            .image
+            .iter()
+            .map(|(s, p)| obj(vec![("subject", bytes(s)), ("post", bytes(p))]))
+            .collect();
+        let outcome = self.outcome_observers();
         let not_verified = self.not_verified_json();
         let exemptions = self
             .exemptions()
@@ -2603,6 +2749,9 @@ impl Report {
         let mut members = vec![
             ("report", Value::Str(REPORT.to_owned())),
             ("plan", digest(&h.plan)),
+            ("closed_world", Value::Bool(self.pattern_premise.declared)),
+            ("closed_world_effective", Value::Bool(self.closed_world_complete())),
+            ("strict_patterns", Value::Bool(self.pattern_premise.strict)),
             ("round", uv(h.round)),
             ("declared", digest(&h.declared)),
             ("rules", digest(&h.rules)),
@@ -2615,19 +2764,18 @@ impl Report {
             ("limit", uv(h.limit)),
             ("locate", uv(h.locate)),
             ("verdict", Value::Str(self.verdict().name().to_owned())),
-            ("observers", obj(observers)),
-            (
-                "findings",
-                obj(vec![
-                    ("total", uv(self.total)),
-                    ("listed", uv(self.listed)),
-                    ("groups", Value::Array(groups)),
-                ]),
-            ),
+            ("observers", self.observers_json(outcome.len() as u64)),
+            ("findings", self.findings_json()),
             ("not_verified", Value::Array(not_verified)),
             ("exemptions", Value::Array(exemptions)),
         ]);
-        members.extend((!self.by_outcome.is_empty()).then(|| self.by_outcome_json()));
+        if self.pattern_premise.declared {
+            members
+                .push(("outcome_verdict", Value::Str(self.outcome_verdict(&outcome).to_owned())));
+        }
+        if !outcome.is_empty() {
+            members.push(self.by_outcome_json(&outcome));
+        }
         if !self.names.is_empty() {
             members.push((NAMES_CHANGED, self.names_json()));
         }
@@ -2683,13 +2831,30 @@ impl Report {
                 ])
             })
             .collect();
-        obj(vec![
+        let mut fields = vec![
             ("accepted", uv(p.accepted)),
             ("pairs", uv(p.pairs)),
             ("sites", uv(p.sites)),
             ("notes", Value::Array(notes)),
             ("unwitnessed", Value::Array(unwitnessed)),
-        ])
+        ];
+        if self.pattern_premise.requested {
+            fields.push((
+                "residue_observers",
+                Value::Array(
+                    self.pattern_residue()
+                        .iter()
+                        .map(|(&pos, residue)| {
+                            obj(vec![
+                                ("observer", digest(&self.patterns.participants[&pos].0)),
+                                ("sites", uv(residue.sites)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ));
+        }
+        obj(fields)
     }
 
     fn unmarked_invalid_json(&self) -> Value {
@@ -2719,63 +2884,87 @@ impl Report {
 
     /// §7.1 `verified_by_outcome` (WP-342): the member, per observer of
     /// the tier, in plan order, its section 49.
-    fn by_outcome_json(&self) -> (&'static str, Value) {
-        let list = Value::Array(
-            self.by_outcome
-                .values()
-                .map(|b| {
-                    let s = &b.section;
-                    let waived = s
-                        .waived
-                        .iter()
-                        .map(|w| {
-                            obj(vec![
-                                ("cause", Value::Str(w.cause.clone())),
-                                ("kind", Value::Str(w.kind.clone())),
-                                ("keys", uv(w.keys)),
-                            ])
-                        })
-                        .collect();
-                    let templates = s
-                        .templates
-                        .iter()
-                        .map(|t| {
-                            obj(vec![("name", Value::Str(t.name.clone())), ("keys", uv(t.keys))])
-                        })
-                        .collect();
-                    obj(vec![
-                        ("observer", digest(&b.observer)),
-                        ("main", bytes(&b.main)),
-                        ("keys", uv(s.keys)),
-                        ("waived", Value::Array(waived)),
-                        ("templates", Value::Array(templates)),
-                        ("templates_more", uv(s.templates_more)),
-                    ])
-                })
-                .collect(),
-        );
-        ("verified_by_outcome", list)
+    fn by_outcome_json(&self, outcome: &OutcomeObservers<'_>) -> (&'static str, Value) {
+        let list = outcome
+            .iter()
+            .map(|(&pos, &(waiver, sites))| {
+                let (observer, main) = self.outcome_identity(pos, waiver);
+                let section = waiver.map(|w| &w.section);
+                let waived = section
+                    .into_iter()
+                    .flat_map(|s| &s.waived)
+                    .map(|w| {
+                        obj(vec![
+                            ("cause", Value::Str(w.cause.clone())),
+                            ("kind", Value::Str(w.kind.clone())),
+                            ("keys", uv(w.keys)),
+                        ])
+                    })
+                    .collect();
+                let templates = section
+                    .into_iter()
+                    .flat_map(|s| &s.templates)
+                    .map(|t| obj(vec![("name", Value::Str(t.name.clone())), ("keys", uv(t.keys))]))
+                    .collect();
+                let mut fields = vec![
+                    ("observer", digest(observer)),
+                    ("main", bytes(main)),
+                    ("keys", uv(section.map_or(0, |s| s.keys))),
+                    ("waived", Value::Array(waived)),
+                    ("templates", Value::Array(templates)),
+                    ("templates_more", uv(section.map_or(0, |s| s.templates_more))),
+                ];
+                if sites > 0 {
+                    fields.push(("pattern_sites", uv(sites)));
+                }
+                obj(fields)
+            })
+            .collect();
+        ("verified_by_outcome", Value::Array(list))
     }
 
-    /// §7.1 (WP-342): per observer of the tier, at most [`TEXT_MAX`], its
-    /// main file and waived keys, then each cause and kind, then each
-    /// template.
-    fn by_outcome_text(&self, out: &mut String) {
-        for b in self.by_outcome.values().take(TEXT_MAX) {
-            let s = &b.section;
-            let _ = writeln!(out, "verified_by_outcome {} keys {}", path(&b.main), s.keys);
-            for w in &s.waived {
-                let _ = writeln!(out, "  waived {} {} {}", text(&w.cause), text(&w.kind), w.keys);
+    fn outcome_identity<'a>(
+        &'a self,
+        pos: u64,
+        waiver: Option<&'a ByOutcomeAt>,
+    ) -> (&'a Digest, &'a [u8]) {
+        if let Some(w) = waiver {
+            (&w.observer, &w.main)
+        } else {
+            let (observer, main) = &self.patterns.participants[&pos];
+            (observer, main)
+        }
+    }
+
+    /// The observer's outcome evidence and waived sites, in plan order.
+    fn by_outcome_text(&self, out: &mut String, outcome: &OutcomeObservers<'_>) {
+        for (&pos, &(waiver, sites)) in outcome.iter().take(TEXT_MAX) {
+            let (_, main) = self.outcome_identity(pos, waiver);
+            let section = waiver.map(|w| &w.section);
+            let _ = writeln!(
+                out,
+                "verified_by_outcome {} keys {}",
+                path(main),
+                section.map_or(0, |s| s.keys)
+            );
+            if sites > 0 {
+                let _ = writeln!(out, "  waived pattern_unwitnessed {sites}");
             }
-            for t in &s.templates {
-                let _ = writeln!(out, "  template {} {}", t.keys, text(&t.name));
-            }
-            if s.templates_more > 0 {
-                let _ = writeln!(out, "  template: {} more", s.templates_more);
+            if let Some(s) = section {
+                for w in &s.waived {
+                    let _ =
+                        writeln!(out, "  waived {} {} {}", text(&w.cause), text(&w.kind), w.keys);
+                }
+                for t in &s.templates {
+                    let _ = writeln!(out, "  template {} {}", t.keys, text(&t.name));
+                }
+                if s.templates_more > 0 {
+                    let _ = writeln!(out, "  template: {} more", s.templates_more);
+                }
             }
         }
-        if self.by_outcome.len() > TEXT_MAX {
-            let _ = writeln!(out, "verified_by_outcome: {} more", self.by_outcome.len() - TEXT_MAX);
+        if outcome.len() > TEXT_MAX {
+            let _ = writeln!(out, "verified_by_outcome: {} more", outcome.len() - TEXT_MAX);
         }
     }
 
@@ -3238,6 +3427,13 @@ impl Report {
         let h = &self.header;
         let mut out = String::new();
         let _ = writeln!(out, "plan {}", h.plan);
+        let _ = writeln!(
+            out,
+            "closed_world {} effective {}, strict_patterns {}",
+            self.pattern_premise.declared,
+            self.closed_world_complete(),
+            self.pattern_premise.strict
+        );
         let _ = writeln!(out, "round {}", h.round);
         let _ = writeln!(out, "declared {} rules {}", h.declared, h.rules);
         if let Some(o) = &self.overlay {
@@ -3253,7 +3449,11 @@ impl Report {
             let _ = writeln!(out, "observer {} {}", s.name(), self.states[s.index()]);
         }
         let _ = writeln!(out, "mismatch indeterminate_only {}", self.indeterminate_only);
-        let _ = writeln!(out, "mismatch verified_by_outcome {}", self.by_outcome.len());
+        let outcome = self.outcome_observers();
+        let _ = writeln!(out, "mismatch verified_by_outcome {}", outcome.len());
+        if self.pattern_premise.declared {
+            let _ = writeln!(out, "outcome_verdict {}", self.outcome_verdict(&outcome));
+        }
         let groups = self.sorted_groups();
         let strict_names = if self.strict.names { self.sorted_names() } else { Vec::new() };
         let strict_strings = if self.strict.strings { self.sorted_strings() } else { Vec::new() };
@@ -3300,7 +3500,7 @@ impl Report {
             groups.len() + strict_names.len() + strict_strings.len()
         );
         self.exemptions_text(&mut out);
-        self.by_outcome_text(&mut out);
+        self.by_outcome_text(&mut out, &outcome);
         self.names_text(&mut out);
         self.strings_text(&mut out);
         self.agreement_text(&mut out);

@@ -107,6 +107,8 @@ pub struct Plan {
     pub tool_slip: String,
     /// Version of the Kiln front end it links.
     pub tool_kiln: String,
+    /// The operator declares that this plan covers all observers of owned files.
+    pub closed_world: bool,
     pub configurations: Vec<Configuration>,
     /// In plan order: `cost_hint` descending, then `id` ascending.
     pub observers: Vec<Observer>,

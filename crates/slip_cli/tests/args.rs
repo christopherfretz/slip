@@ -73,7 +73,12 @@ fn s8_commands() {
     assert_eq!(parse(&["__panic"]), Ok(Invocation::Panic));
     assert_eq!(
         plan(&["plan", "--db", "c.json"]),
-        PlanArgs { dbs: vec![db(None, "c.json")], store: DEFAULT_STORE.into(), jobs: None }
+        PlanArgs {
+            dbs: vec![db(None, "c.json")],
+            store: DEFAULT_STORE.into(),
+            jobs: None,
+            closed_world: false
+        }
     );
 }
 
@@ -199,6 +204,7 @@ fn s8_4_worker_options() {
     assert_eq!(
         parse(&["__worker", "--worker-jobs", "3", "--worker-stack=16M"]),
         Ok(Invocation::Worker(WorkerArgs {
+            closed_world: false,
             worker_jobs: 3,
             worker_stack: 16 << 20,
             findings: DEFAULT_FINDINGS,
@@ -214,6 +220,7 @@ fn s8_4_worker_options() {
     assert_eq!(
         parse(&["__worker"]),
         Ok(Invocation::Worker(WorkerArgs {
+            closed_world: false,
             worker_jobs: DEFAULT_WORKER_JOBS,
             worker_stack: DEFAULT_WORKER_STACK,
             findings: DEFAULT_FINDINGS,
@@ -229,6 +236,7 @@ fn s8_4_worker_options() {
     assert_eq!(
         parse(&["__worker", "--findings", "3", "--locate=0", "--worker-jobs", "2"]),
         Ok(Invocation::Worker(WorkerArgs {
+            closed_world: false,
             worker_jobs: 2,
             worker_stack: DEFAULT_WORKER_STACK,
             findings: 3,
@@ -244,6 +252,7 @@ fn s8_4_worker_options() {
     assert_eq!(
         parse(&["__worker", "--findings=0", "--locate", "100"]),
         Ok(Invocation::Worker(WorkerArgs {
+            closed_world: false,
             worker_jobs: DEFAULT_WORKER_JOBS,
             worker_stack: DEFAULT_WORKER_STACK,
             findings: 0,
@@ -607,6 +616,7 @@ fn s8_7_verify_options() {
             report: Some("r.json".into()),
             strict_names: true,
             strict_strings: true,
+            strict_patterns: false,
             harness_selection: None,
             run: RunArgs {
                 store: "s".into(),
@@ -636,6 +646,7 @@ fn s8_7_verify_options() {
             report: None,
             strict_names: false,
             strict_strings: false,
+            strict_patterns: false,
             harness_selection: None,
             run: default_run(),
         }

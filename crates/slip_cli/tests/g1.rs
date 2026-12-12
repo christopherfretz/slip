@@ -374,6 +374,7 @@ fn round(
     let cmd = Cmd { directory: real_dir_b.clone(), argv, env: vec![] };
     let obs = cmd.observer_id();
     let plan = Plan {
+        closed_world: false,
         tool_slip: "slip test".into(),
         tool_kiln: slip_kiln::kiln_version().into(),
         configurations: vec![Configuration {
@@ -726,6 +727,7 @@ fn plain_observer(argv: &[&str], main: &str) -> Observer {
 
 fn plain_plan(observers: Vec<Observer>) -> Plan {
     Plan {
+        closed_world: false,
         tool_slip: "slip test".into(),
         tool_kiln: "kiln test".into(),
         configurations: vec![Configuration {
