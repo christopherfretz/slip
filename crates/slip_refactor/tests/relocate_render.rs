@@ -17819,41 +17819,45 @@ fn wp398_paired_nominee_mover_elsewhere_pinned() {
     }
 }
 
-/// WP-398, a pair of the root: `support::endian::read<T, endianness::big>(p)`
-/// is a dependent call (refused, Kiln WP-4464) whose leader `support` is found
-/// through `using namespace legacy;`, which U1 pairs. Staying every mover of the
-/// root would keep it whole; U1's keys for the root pair are a sample of them
-/// (eight at most). `legacy::support` is opened in `e.h`'s root opening beside
-/// `endianness`, which moves: the plan splits that opening, so `support` is
-/// opened on both sides and the leader is ambiguous whatever of `support`
-/// stays. The refusal pins the units of the root openings that hold
-/// `legacy::support` (`endianness`, `other`, `s0`..`s2`), not `msgpack`'s; with
-/// them staying the call is kept and the rest of the root moves.
-#[test]
-fn wp398_root_pair_pins_the_leaders_root_openings() {
-    let e = WP398_E.replace(
-        "inline int other() { return 0; }\n}",
-        "inline int other() { return 0; }\n}\ninline int s0() { return 0; }\n\
-         inline int s1() { return 1; }\ninline int s2() { return 2; }",
-    );
-    let c = "#include \"r.h\"
+const WP423_ROOT_PAIR_CLIENT: &str = "#include \"r.h\"
 using namespace legacy;
 template <class T> int h(const char *p) { return (int)support::endian::read<T, endianness::big>(p); }
 int k() { return support::endian::other(); }
 int user() { char c = 0; return h<char>(&c) + k(); }
 ";
-    let m = "int user();\nint main() { return user(); }\n";
+const WP423_ROOT_PAIR_MAIN: &str = "int user();\nint main() { return user(); }\n";
+
+/// WP-423, a pair of the root: `support::endian::read<T, endianness::big>(p)`
+/// is a dependent call (refused, Kiln WP-4464) whose leader `support` is found
+/// through `using namespace legacy;`, which U1 pairs. Staying every mover of the
+/// root would keep it whole; U1's keys for the root pair are a sample of them
+/// (eight at most). `legacy::support` shares `e.h`'s root opening with `endianness`
+/// and three unrelated movers. The refusal pins only `support`'s movers. Once
+/// those stay, W1 carries the entire opening and the call has one `support` leader.
+#[test]
+fn wp423_root_pair_pins_only_the_leader_namespace() {
+    let e = WP398_E.replace(
+        "inline int other() { return 0; }\n}",
+        "inline int other() { return 0; }\n}\ninline int s0() { return 0; }\n\
+         inline int s1() { return 1; }\ninline int s2() { return 2; }",
+    );
+    let e = e.replace(
+        "namespace support",
+        "inline int u0() { return 0; }\ninline int u1() { return 1; }\n\
+         inline int u2() { return 2; }\nnamespace support",
+    );
+    let c = WP423_ROOT_PAIR_CLIENT;
+    let m = WP423_ROOT_PAIR_MAIN;
     let files = [("e.h", e.as_str()), ("r.h", WP398_R), ("r.cpp", c), ("main.cpp", m)];
     let obs: Vec<(&str, &[&str])> = vec![("main.cpp", &[][..]), ("r.cpp", &[][..])];
     let stay = "stay legacy::support::endian::read";
-    let done = converge("wp398_root_pair", &files, &obs, stay);
+    let done = converge("wp423_root_pair", &files, &obs, stay);
     let run = engine(&done);
     let lo = c.find("support::endian::read").unwrap();
     let site = format!("spell_rejected r.cpp+{lo}..{}", lo + "support::endian::read".len());
     assert_eq!(run.refusals, [site], "{}", done.summary());
     assert_eq!(run.pin_none, 0, "{}", done.summary());
     let want = [
-        "legacy::endianness",
         "legacy::support::endian::other()",
         "legacy::support::s0()",
         "legacy::support::s1()",
@@ -17862,10 +17866,18 @@ int user() { char c = 0; return h<char>(&c) + k(); }
     assert_eq!(run.pins, want, "{}", done.summary());
     let cured =
         want.iter().fold(stay.to_owned(), |p, w| format!("{p}\nstay {}", w.trim_end_matches("()")));
-    let done = converge("wp398_root_pair_cured", &files, &obs, &cured);
+    let done = converge("wp423_root_pair_cured", &files, &obs, &cured);
     let run = engine(&done);
     assert!(run.accepted && run.edited && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
     assert_eq!(run.pin_none, 0, "{}", done.summary());
+    let image = engine_text(&done, "e.h");
+    assert!(image.contains("namespace acme {\nenum class endianness"), "{image}");
+    let (moving, retained) = image.split_once("namespace legacy").unwrap();
+    for name in ["u0", "u1", "u2"] {
+        assert!(moving.contains(&format!("int {name}()")), "{image}");
+    }
+    assert!(retained.contains("namespace support { namespace endian {"), "{image}");
+    assert_eq!(image.matches("namespace support").count(), 1, "{image}");
     let text = engine_text(&done, "r.cpp");
     assert!(text.contains("(int)support::endian::read<T, endianness::big>(p)"), "{text}");
     assert_eq!(case_exits(&done, &["main.cpp", "r.cpp"]), (Some(0), Some(0)));
@@ -17875,10 +17887,10 @@ int user() { char c = 0; return h<char>(&c) + k(); }
 }
 
 /// WP-398 review r3 F9: the root pair of
-/// [`wp398_root_pair_pins_the_leaders_root_openings`] with `legacy::support` in
+/// [`wp423_root_pair_pins_only_the_leader_namespace`] with `legacy::support` in
 /// a root opening of its own, after one holding `endianness` and three movers
-/// `u0`..`u2` that `r.cpp` never names. The refusal pins the units of the root
-/// openings that hold `support` (`other`, `s0`..`s2`) and none of U1's keys for
+/// `u0`..`u2` that `r.cpp` never names. The refusal pins the members of
+/// `support` (`other`, `s0`..`s2`) and none of U1's keys for
 /// the root's pair (a sample of the root's movers, `endianness` among them);
 /// staying `support`'s four alone keeps the call and the plan is accepted.
 #[test]
@@ -17897,13 +17909,8 @@ inline int s2() { return 2; }
          inline int u0() {{ return 0; }}\ninline int u1() {{ return 1; }}\n\
          inline int u2() {{ return 2; }}\n}}\nnamespace legacy {{\n{support}\n}}\n"
     );
-    let c = "#include \"r.h\"
-using namespace legacy;
-template <class T> int h(const char *p) { return (int)support::endian::read<T, endianness::big>(p); }
-int k() { return support::endian::other(); }
-int user() { char c = 0; return h<char>(&c) + k(); }
-";
-    let m = "int user();\nint main() { return user(); }\n";
+    let c = WP423_ROOT_PAIR_CLIENT;
+    let m = WP423_ROOT_PAIR_MAIN;
     let files = [("e.h", e.as_str()), ("r.h", WP398_R), ("r.cpp", c), ("main.cpp", m)];
     let obs: Vec<(&str, &[&str])> = vec![("main.cpp", &[][..]), ("r.cpp", &[][..])];
     let stay = "stay legacy::support::endian::read";
@@ -17928,6 +17935,52 @@ int user() { char c = 0; return h<char>(&c) + k(); }
     assert_eq!(run.pin_none, 0, "{}", done.summary());
     let text = engine_text(&done, "r.cpp");
     assert!(text.contains("(int)support::endian::read<T, endianness::big>(p)"), "{text}");
+    assert_eq!(case_exits(&done, &["main.cpp", "r.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// WP-423: a separately written empty leader opening cannot be kept by
+/// staying the leader's members. Its own root still supplies a curing pin.
+/// The nonempty opening starts exactly at its root's body boundary.
+#[test]
+fn wp423_root_pair_pins_the_mover_sharing_an_empty_leader_opening() {
+    let e = WP398_E.replace(
+        "enum class endianness { big, little };\nnamespace support",
+        "enum class endianness { big, little };\n}\nnamespace legacy{namespace support",
+    );
+    let e = e.replace("}}}", "}}\ninline int retained_peer() { return 0; }\n}");
+    let e = format!(
+        "{e}namespace legacy {{ namespace support {{}} inline int empty_peer() {{ return 0; }} }}\n"
+    );
+    let c = WP423_ROOT_PAIR_CLIENT;
+    let m = WP423_ROOT_PAIR_MAIN;
+    let files = [("e.h", e.as_str()), ("r.h", WP398_R), ("r.cpp", c), ("main.cpp", m)];
+    let obs: Vec<(&str, &[&str])> = vec![("main.cpp", &[][..]), ("r.cpp", &[][..])];
+    let stay = "stay legacy::support::endian::read\nstay legacy::support::endian::other";
+    let done = converge("wp423_empty_leader", &files, &obs, stay);
+    let run = engine(&done);
+    let lo = c.find("support::endian::read").unwrap();
+    assert_eq!(
+        run.refusals,
+        [format!("spell_rejected r.cpp+{lo}..{}", lo + "support::endian::read".len())],
+        "{}",
+        done.summary()
+    );
+    assert_eq!(run.pin_none, 0, "{}", done.summary());
+    assert_eq!(run.pins, ["legacy::empty_peer()"], "{}", done.summary());
+    let done = converge(
+        "wp423_empty_leader_cured",
+        &files,
+        &obs,
+        &format!("{stay}\nstay legacy::empty_peer"),
+    );
+    let run = engine(&done);
+    assert!(run.accepted && run.edited && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    assert_eq!(run.pin_none, 0, "{}", done.summary());
+    let image = engine_text(&done, "e.h");
+    assert!(image.contains("namespace acme {\ninline int retained_peer"), "{image}");
     assert_eq!(case_exits(&done, &["main.cpp", "r.cpp"]), (Some(0), Some(0)));
     if verify_target() {
         assert_eq!(run.verified, Some(true), "{}", done.summary());

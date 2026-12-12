@@ -508,7 +508,9 @@ impl<'u> World<'u> {
             file_span_offsets(self.sm, ext.full)
         };
         let Some((file, lo, hi)) = span else { return Side::M };
-        if file != segs.file || hi <= segs.body_lo || segs.body_hi <= lo {
+        // An opening's point at body_lo belongs to the first segment. A
+        // declaration ending there from outside the body does not.
+        if file != segs.file || (lo < segs.body_lo && hi <= segs.body_lo) || segs.body_hi <= lo {
             return Side::M;
         }
         segs.segments

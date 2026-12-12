@@ -11,7 +11,7 @@ use slip_model::migrate::{
     BASIS_FILE_EXT_ROOT_MOVERS, BarrierKind, BlockDisposition, BlockRefusalKind, FACT_KIND_MEMBERS,
     FACT_KIND_READING, FactBlob, FactRow, Facts, MemberBarrier, MemberUnit, MembersFact,
     MigrateRule, NamespaceOpening, OpeningRole, OwnershipEntry, OwnershipFact, ReadInstance,
-    ReadingFact, RootMovers, StayReason, StayerRun,
+    ReadingFact, RootMovers, StayReason, StayerRun, UnnamedUnit,
 };
 use slip_model::{Digest, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
@@ -311,12 +311,16 @@ fn nested_opening_ends_run() {
 }
 
 #[test]
-fn nested_opening_with_stayer_runs_in_its_own_block() {
-    // `legacy { M1; namespace inner { S3 } }`: the nested opening holds the run;
-    // kind 41 is keyed by the root and lists only the opening with runs.
+fn whole_staying_subtree_runs_in_its_parent_block() {
+    // Both the inner opening and the descendant that holds only an unnamed
+    // unit are carried by the parent's run. The adjacent stayer joins it.
+    let mut leaf = opening(&["legacy", "inner", "leaf"], 65, 78, Vec::new(), Vec::new());
+    let unnamed = d(4);
+    leaf.unnamed.push(UnnamedUnit { lo: 69, hi: 73, key: unnamed, flags: 0 });
     let out = fold_one(
         vec![
             ent(d(M1), false, "M1"),
+            ent(d(S1), true, "S1"),
             OwnershipEntry {
                 name: "legacy::inner::S3".to_owned(),
                 namespace_path: vec![b"legacy".to_vec(), b"inner".to_vec()],
@@ -324,17 +328,46 @@ fn nested_opening_with_stayer_runs_in_its_own_block() {
             },
         ],
         vec![
-            opening(&["legacy"], 0, 200, vec![mem(20, 30, d(M1))], Vec::new()),
+            opening(&["legacy"], 0, 200, vec![mem(20, 30, d(M1)), mem(85, 96, d(S1))], Vec::new()),
             opening(&["legacy", "inner"], 40, 80, vec![mem(50, 60, d(S3))], Vec::new()),
+            leaf,
+        ],
+    );
+    assert_eq!(runs_at(&out, 0), vec![run(40, 96, &[d(S1), d(S3)])]);
+    assert!(runs_at(&out, 40).is_empty());
+    assert!(runs_at(&out, 65).is_empty());
+    for open in [40, 65] {
+        assert_eq!(
+            out.file_parts[FILE].block(open).unwrap().disposition,
+            BlockDisposition::AllStayers
+        );
+    }
+    assert!(out.stay_set.kept.contains(&unnamed));
+    let k41 = kind41(&out).expect("kind 41");
+    assert_eq!(k41.roots.len(), 1);
+    assert_eq!(k41.roots[0].open_offset, 0);
+    assert_eq!(k41.roots[0].blocks, vec![0]);
+    assert_eq!(k41.roots[0].movers, vec![d(M1)]);
+}
+
+#[test]
+fn staying_subtree_with_member_include_keeps_its_inner_run() {
+    let out = fold_one(
+        vec![ent(d(M1), false, "M1"), ent(d(S3), true, "S3")],
+        vec![
+            opening(&["legacy"], 0, 200, vec![mem(20, 30, d(M1))], Vec::new()),
+            opening(
+                &["legacy", "inner"],
+                40,
+                80,
+                vec![mem(50, 60, d(S3))],
+                vec![bar(67, 70, BarrierKind::Include)],
+            ),
         ],
     );
     assert!(runs_at(&out, 0).is_empty());
     assert_eq!(runs_at(&out, 40), vec![run(50, 60, &[d(S3)])]);
-    let k41 = kind41(&out).expect("kind 41");
-    assert_eq!(k41.roots.len(), 1);
-    assert_eq!(k41.roots[0].open_offset, 0);
-    assert_eq!(k41.roots[0].blocks, vec![40]);
-    assert_eq!(k41.roots[0].movers, vec![d(M1)]);
+    assert_eq!(kind41(&out).unwrap().roots[0].blocks, vec![40]);
 }
 
 /// Every barrier kind but `Directive` ends a run, as a span between two stayers

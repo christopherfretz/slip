@@ -773,6 +773,8 @@ struct PendingOpening<'a> {
     open_offset: u64,
     acc: &'a BlockAcc,
     root: usize,
+    /// This opening, or the parent of the whole retained opening that carries it.
+    run_owner: usize,
     disposition: BlockDisposition,
     block_refused: bool,
     runs: Vec<StayerRun>,
@@ -793,13 +795,14 @@ fn unnamed_unit_id(u: &UnnamedUnit, file: &[u8]) -> Digest {
 }
 
 /// Whether an unnamed unit of `op` stays: its text stays, in an `AllStayers` root or in a
-/// stayer run of its `Mixed` opening that is not refused (`spec/migrate.md` §2.2). Its
-/// side is positional; it has no stay reason of its own.
+/// stayer run of a non-refused `Mixed` opening, which may carry its opening whole
+/// (`spec/migrate.md` §2.2). Its side is positional; it has no stay reason of its own.
 fn unnamed_stays(pf: &PendingFile<'_>, op: &PendingOpening<'_>, u: &UnnamedUnit) -> bool {
+    let owner = &pf.openings[op.run_owner];
     pf.openings[op.root].disposition == BlockDisposition::AllStayers
-        || (op.disposition == BlockDisposition::Mixed
+        || (owner.disposition == BlockDisposition::Mixed
             && !op.block_refused
-            && op.runs.iter().any(|run| run.lo <= u.lo && u.hi <= run.hi))
+            && owner.runs.iter().any(|run| run.lo <= u.lo && u.hi <= run.hi))
 }
 
 /// A content-key collision Pass 5b reads (design 232r §5.5): two copies of unit `id`, one
@@ -2860,9 +2863,69 @@ fn fold_from_summary(
             // written, so none is computed: rule H-F below refuses every root that would
             // need one.
             let mut runs_all: Vec<Vec<StayerRun>> = vec![Vec::new(); n];
+            let mut run_owners: Vec<usize> = (0..n).collect();
             if options.wraps == Wraps::Wired {
+                // A nested opening with only stayers can be carried as a member of its
+                // parent. Keep the previous reading and root refusals above, and leave
+                // subtrees with non-local text or macro extents to the inner-run rules.
+                let mut whole = vec![true; n];
+                for i in (0..n).rev() {
+                    let acc = ordered[i].1;
+                    whole[i] &= !block_refused[i]
+                        && !acc.bounds_conflict
+                        && !acc.barriers.iter().any(|b| {
+                            matches!(
+                                b.kind,
+                                BarrierKind::Include
+                                    | BarrierKind::ForeignOpening
+                                    | BarrierKind::MacroExpansion
+                            )
+                        });
+                    if let Some(parent) = enclosing[i] {
+                        whole[parent] &= whole[i];
+                    }
+                }
+                let mut retained_by = vec![None; n];
+                let mut whole_runs: Vec<Vec<StayerRun>> = vec![Vec::new(); n];
                 for i in 0..n {
-                    if dispositions[i] != BlockDisposition::Mixed || block_refused[i] {
+                    let Some(parent) = enclosing[i] else { continue };
+                    let (lo, acc) = ordered[i];
+                    let hi = acc.close_offset;
+                    let parent_acc = ordered[parent].1;
+                    let overlaps = |start: u64, end: u64| start < hi && lo < end;
+                    let carrier = retained_by[parent].or_else(|| {
+                        (whole[i]
+                            && dispositions[parent] == BlockDisposition::Mixed
+                            && !block_refused[parent]
+                            && total_stayers[i] > 0
+                            && total_movers[i] == 0
+                            && nested_spans[parent].iter().all(|&(start, end)| {
+                                !overlaps(start, end) || (lo <= start && end <= hi)
+                            })
+                            && !parent_acc.members.iter().any(|m| overlaps(m.lo, m.hi))
+                            && !parent_acc.unnamed.iter().any(|u| overlaps(u.lo, u.hi))
+                            && !parent_acc
+                                .barriers
+                                .iter()
+                                .any(|b| b.kind != BarrierKind::Directive && overlaps(b.lo, b.hi)))
+                        .then(|| {
+                            let runs = &mut whole_runs[parent];
+                            let idx = runs.len();
+                            runs.push(StayerRun { lo, hi, keys: Vec::new() });
+                            (parent, idx)
+                        })
+                    });
+                    if let Some((owner, idx)) = carrier {
+                        retained_by[i] = carrier;
+                        run_owners[i] = owner;
+                        whole_runs[owner][idx].keys.extend(direct_stayers[i].iter().map(|m| m.key));
+                    }
+                }
+                for i in 0..n {
+                    if dispositions[i] != BlockDisposition::Mixed
+                        || block_refused[i]
+                        || retained_by[i].is_some()
+                    {
                         continue;
                     }
                     let acc = ordered[i].1;
@@ -2872,6 +2935,7 @@ fn fold_from_summary(
                         acc,
                         &refused_spans_all[i],
                         &nested_spans[i],
+                        &whole_runs[i],
                     );
                 }
             }
@@ -2881,8 +2945,8 @@ fn fold_from_summary(
             // `Mixed`: not kept) must leave every stayer of its subtree in place. A direct
             // stayer of any opening `b` of the subtree (the members fact merged over every
             // observer and reading) is covered only when wraps are wired, `b` is not
-            // refused, and a run of `b` itself holds its extent. One that is not refuses
-            // the root `stay_not_honoured` at its extent, pinning its subtree movers across
+            // refused, and a run of `b` or one carrying `b` whole holds its extent. An
+            // uncovered stayer refuses the root `stay_not_honoured`, pinning its subtree movers across
             // every view (never empty: after D-skip a root with a stayer and no mover is
             // `AllStayers`), and no block of the subtree keeps a run. It is recorded beside
             // any other refusal of the root: a site refused for two reasons says both.
@@ -2899,7 +2963,9 @@ fn fold_from_summary(
                     direct_stayers[b].iter().any(|m| {
                         !(options.wraps == Wraps::Wired
                             && !block_refused[b]
-                            && runs_all[b].iter().any(|run| run.lo <= m.lo && m.hi <= run.hi))
+                            && runs_all[run_owners[b]]
+                                .iter()
+                                .any(|run| run.lo <= m.lo && m.hi <= run.hi))
                     })
                 });
                 if !uncovered {
@@ -2929,6 +2995,18 @@ fn fold_from_summary(
             mixed_roots += (0..n)
                 .filter(|&r| root_of[r] == r && dispositions[r] == BlockDisposition::Mixed)
                 .count() as u64;
+
+            // Report a wholly retained opening only once its parent's actual run
+            // covers its text and the root's stayer check has passed.
+            for i in 0..n {
+                let owner = run_owners[i];
+                let (lo, acc) = ordered[i];
+                if owner != i
+                    && runs_all[owner].iter().any(|r| r.lo <= lo && acc.close_offset <= r.hi)
+                {
+                    dispositions[i] = BlockDisposition::AllStayers;
+                }
+            }
 
             // Kind 41 (design 194r §2.6): the pin set of the one wrap refusal, per root
             // whose subtree keeps a run: the root's subtree movers, and the openings of
@@ -2961,6 +3039,7 @@ fn fold_from_summary(
                     open_offset,
                     acc,
                     root: root_of[i],
+                    run_owner: run_owners[i],
                     disposition: dispositions[i],
                     block_refused: block_refused[i],
                     runs,
@@ -4200,8 +4279,9 @@ fn nesting_split_roots(
 /// Computes the stayer runs of one `Mixed` namespace opening from its member rows only
 /// (design 194r §2.3, `spec/migrate.md` §4.4): no file byte is read.
 ///
-/// A run is a maximal sequence of consecutive stayer rows with, between them, no mover
-/// row, no nested opening, no keyless or unnamed unit row, and no barrier row other than
+/// A run is a maximal sequence of consecutive stayer rows or whole staying openings with,
+/// between them, no mover row, no other nested opening, no keyless or unnamed unit row,
+/// and no barrier row other than
 /// `Directive` (a `#define` between two stayers lies inside a run; conditional balance is
 /// certified at map). A stayer row inside a barrier span of any other kind, or at a span
 /// already refused (`refused`), is in no run; rule H-F then refuses its root. Stayer
@@ -4215,6 +4295,7 @@ fn compute_stayer_runs(
     acc: &BlockAcc,
     refused: &BTreeSet<(u64, u64)>,
     nested_spans: &[(u64, u64)],
+    whole_openings: &[StayerRun],
 ) -> Vec<StayerRun> {
     let ending = |b: &&MemberBarrier| b.kind != BarrierKind::Directive;
     // Stayers a run may hold: not refused, and in no run-ending barrier's span.
@@ -4233,11 +4314,16 @@ fn compute_stayer_runs(
         let idx = barrier_spans.partition_point(|&(lo, _)| lo <= m.lo);
         idx > 0 && m.hi <= barrier_spans[idx - 1].1
     };
-    let wrappable: Vec<&MemberUnit> = stayers
+    let mut wrappable: Vec<(u64, u64, &[Digest])> = stayers
         .iter()
         .copied()
         .filter(|m| !refused.contains(&(m.lo, m.hi)) && !in_barrier(m))
+        .map(|m| (m.lo, m.hi, std::slice::from_ref(&m.key)))
         .collect();
+    if !whole_openings.is_empty() {
+        wrappable.extend(whole_openings.iter().map(|r| (r.lo, r.hi, r.keys.as_slice())));
+        wrappable.sort_unstable_by_key(|&(lo, hi, _)| (lo, hi));
+    }
     if wrappable.is_empty() {
         return Vec::new();
     }
@@ -4261,7 +4347,10 @@ fn compute_stayer_runs(
         obstacle(b.lo, b.hi);
     }
     for &(nlo, nhi) in nested_spans {
-        obstacle(nlo, nhi);
+        let i = whole_openings.partition_point(|r| r.lo <= nlo);
+        if i == 0 || whole_openings[i - 1].hi < nhi {
+            obstacle(nlo, nhi);
+        }
     }
     for u in &acc.unnamed {
         obstacle(u.lo, u.hi);
@@ -4275,16 +4364,14 @@ fn compute_stayer_runs(
     let span_obstacles = merge_spans(raw_spans);
 
     let mut runs: Vec<StayerRun> = Vec::new();
-    let mut cur_lo = wrappable[0].lo;
-    let mut cur_hi = wrappable[0].hi;
-    let mut cur_keys: BTreeSet<Digest> = BTreeSet::new();
-    cur_keys.insert(wrappable[0].key);
+    let (mut cur_lo, mut cur_hi, first_keys) = wrappable[0];
+    let mut cur_keys: BTreeSet<Digest> = first_keys.iter().copied().collect();
 
-    for m in &wrappable[1..] {
-        let merges = if m.lo <= cur_hi {
+    for &(lo, hi, keys) in &wrappable[1..] {
+        let merges = if lo <= cur_hi {
             true
         } else {
-            let (gap_lo, gap_hi) = (cur_hi, m.lo);
+            let (gap_lo, gap_hi) = (cur_hi, lo);
             // Any point obstacle in `[gap_lo, gap_hi]`.
             let p_idx = points.partition_point(|&p| p < gap_lo);
             let point_between = p_idx < points.len() && points[p_idx] <= gap_hi;
@@ -4294,14 +4381,13 @@ fn compute_stayer_runs(
             !point_between && !span_between
         };
         if merges {
-            cur_hi = cur_hi.max(m.hi);
-            cur_keys.insert(m.key);
+            cur_hi = cur_hi.max(hi);
+            cur_keys.extend(keys.iter().copied());
         } else {
             runs.push(StayerRun { lo: cur_lo, hi: cur_hi, keys: cur_keys.into_iter().collect() });
-            cur_lo = m.lo;
-            cur_hi = m.hi;
-            cur_keys = BTreeSet::new();
-            cur_keys.insert(m.key);
+            cur_lo = lo;
+            cur_hi = hi;
+            cur_keys = keys.iter().copied().collect();
         }
     }
     runs.push(StayerRun { lo: cur_lo, hi: cur_hi, keys: cur_keys.into_iter().collect() });
