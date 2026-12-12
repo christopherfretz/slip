@@ -704,6 +704,7 @@ fn fold_results(
             read_only_cuts: None,
             made_by: None,
             by_outcome: None,
+            binding_changes: None,
         };
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
         shard.validate().expect("valid verify shard");

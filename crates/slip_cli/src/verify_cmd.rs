@@ -214,6 +214,8 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         plan.observers.iter().enumerate().map(|(i, o)| (o.id, i as u64)).collect();
     let last = last_shards(&summary.run);
     let mut ownership_fold = OwnershipFolder::new(&store);
+    let mut binding_changes = Vec::new();
+    let report_binding_changes = a.harness_selection.is_some() && a.report.is_some();
     for o in &selected {
         let verify = this_runs_shard(&store, &plan_id, a.round, o, &last)?;
         let map = match verify.as_ref().map(|s| s.outcome.status) {
@@ -231,6 +233,12 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
             .add_observer(&mut report, position, &o.id, &o.main.path, verify.as_ref(), map)
             .map_err(input)?;
         report.directory_at(position, &o.command.directory);
+        if report_binding_changes
+            && report.observer_mismatch(position)
+            && let Some(changes) = verify.as_ref().and_then(|s| s.binding_changes.as_ref())
+        {
+            binding_changes.extend(changes.iter().map(|change| change.report_json(&o.id)));
+        }
     }
     let peak = ownership_fold
         .finish(&mut report, a.findings as usize, &|pos| {
@@ -263,6 +271,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
                 "run_wide_failure".to_owned(),
                 json::Value::Bool(report.run_wide_failure()),
             ));
+            fields.push(("binding_changes".to_owned(), json::Value::Array(binding_changes)));
         }
         write_report(path, &doc)?;
     }
@@ -499,6 +508,7 @@ mod tests {
             read_only_cuts: None,
             made_by: None,
             by_outcome: None,
+            binding_changes: None,
         }
         .to_bytes()
     }

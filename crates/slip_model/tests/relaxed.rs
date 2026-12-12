@@ -10,8 +10,8 @@ use slip_model::formats::{MESSAGE_MAX, dump, undump};
 use slip_model::json::Value;
 use slip_model::names::Names;
 use slip_model::relaxed::{
-    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, ChangedSite, frame_digest, pattern_digest,
-    payload_digest, relaxed_digest,
+    Accepted, BindingChange, CHANGED_EXPOSED, CHANGED_MAIN_FILE, ChangedSite, SelectionOutcome,
+    SelectionTarget, frame_digest, pattern_digest, payload_digest, relaxed_digest,
 };
 use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
 use slip_model::wire::{Encoder, ErrorKind};
@@ -110,6 +110,7 @@ fn verify_shard(verdict: Option<Verdict>, relaxed: Option<Vec<Accepted>>) -> Sha
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        binding_changes: None,
     }
 }
 
@@ -222,6 +223,63 @@ fn round_trip(s: &Shard) {
     let undumped =
         undump(&slip_model::json::parse(dumped.as_bytes()).expect("parse dump")).expect("undump");
     assert_eq!(undumped, bin);
+}
+
+// spec/verify.md §6.2: binding witnesses extend a verify mismatch in an ignorable section.
+#[test]
+fn binding_changes_round_trip_and_old_reader() {
+    let control = verify_shard(Some(ok_verdict(VerdictKind::Mismatch)), None);
+    let mut shard = control.clone();
+    let witness = BindingChange {
+        key: d(0x99),
+        site: u64::MAX,
+        slot: 1,
+        specialization: d(0x77),
+        before: SelectionOutcome {
+            target: SelectionTarget::Entity(d(0x42)),
+            rewritten: false,
+            reversed: false,
+        },
+        after: SelectionOutcome {
+            target: SelectionTarget::Builtin,
+            rewritten: true,
+            reversed: true,
+        },
+        before_unit: Some(d(0x43)),
+        after_unit: None,
+        holder: Some(d(0x44)),
+    };
+    shard.binding_changes = Some(vec![witness]);
+    round_trip(&shard);
+    let report = witness.report_json(&shard.observer);
+    assert_eq!(report.get("observer"), Some(&Value::Str(shard.observer.to_string())));
+    assert_eq!(report.get("finding"), Some(&Value::Str(witness.key.to_string())));
+    assert_eq!(report.get("site"), Some(&Value::Int(i128::from(u64::MAX))));
+    assert_eq!(report.get("after_unit"), Some(&Value::Null));
+    assert_eq!(
+        report.get("after").unwrap().get("target").unwrap().get("kind"),
+        Some(&Value::Str("builtin".to_owned()))
+    );
+
+    let bytes = shard.to_bytes();
+    let reader = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
+    assert_eq!(reader.ids().last(), Some(66));
+    let mut old = Writer::new(Shard::KIND, Shard::VERSION);
+    for id in reader.ids().filter(|&id| id != 66) {
+        old.section(id, reader.section(id).unwrap());
+    }
+    reader.finish().expect("the older reader skips the new section");
+    assert_eq!(old.finish(), control.to_bytes());
+
+    let mut truncated = shard.clone();
+    truncated.verdict.as_mut().unwrap().findings.clear();
+    let error = Shard::from_json(&truncated.to_json()).unwrap_err().to_string();
+    assert!(error.contains("binding change has no stored changed finding"), "{error}");
+
+    let mut duplicate = shard;
+    duplicate.binding_changes.as_mut().unwrap().push(witness);
+    let error = Shard::from_json(&duplicate.to_json()).unwrap_err().to_string();
+    assert!(error.contains("binding_changes coordinates are not strictly ascending"), "{error}");
 }
 
 #[test]

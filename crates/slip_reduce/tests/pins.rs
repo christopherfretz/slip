@@ -122,6 +122,7 @@ fn make_shard(
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        binding_changes: None,
     };
     let bytes = shard.to_bytes();
     assert_eq!(Shard::from_bytes(&bytes).unwrap(), shard);
