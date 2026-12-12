@@ -1869,6 +1869,29 @@ fn survey_directives_reach_chain_of_three() {
     }
 }
 
+/// WP-405 (`spec/landed/migrate/WP-405.md`): a global template's definition
+/// finds `legacy::operator==` through the file-scope directive and selects the
+/// built-in `==`. The hold writer leaves the route to U1, so the survey credits
+/// the candidate to the directive's reach (no written reference selects it). A
+/// block-scope directive is not paired: its candidate is not credited.
+#[test]
+fn survey_kind_21_wp405_paired_route_credits_definition_candidates() {
+    let src = "namespace legacy {
+struct V { int v; };
+constexpr bool operator==(V a, unsigned b) { return unsigned(a.v) == b; }
+}
+using namespace legacy;
+template <class T> static constexpr bool fits(T n) { return n == static_cast<unsigned>(n); }
+template <class T> bool blk(T n) { using namespace legacy; return n == static_cast<unsigned>(n); }
+";
+    let fx = SurveyFixture::build("wp405-paired-reach", &[("a.cpp", src)], &[("a.cpp", &[])], false);
+    let dirs = fx.directives(0, "a.cpp");
+    assert_eq!(dirs.entries.len(), 2, "{dirs:#?}");
+    let key = key_of_entity(&fx, 0, "a.cpp", "legacy::operator==(legacy::V, unsigned int)");
+    assert!(dirs.entries[0].reached.contains(&key), "the file-scope directive: {dirs:#?}");
+    assert!(!dirs.entries[1].reached.contains(&key), "the block-scope directive: {dirs:#?}");
+}
+
 /// Kind 23 (`macro_names`) row-level tests and variant probes (SF2):
 /// - Owned macro naming `legacy::x` with expansion observations and closure-owner context;
 /// - Crossing macro (`legacy::fn()`);

@@ -13221,6 +13221,9 @@ mod wp321_operator_ties;
 #[path = "wp346_review/cases.rs"]
 mod wp346_review;
 
+#[path = "wp405_paired_routes/cases.rs"]
+mod wp405_paired_routes;
+
 #[path = "wp356_bringers/cases.rs"]
 mod wp356_bringers;
 
@@ -15473,10 +15476,12 @@ namespace legacy { int unrelated() { return 42; } }
     assert!(got.rounds.iter().all(Vec::is_empty), "{}", got.summary());
 }
 
-/// WP-346: a template outside `--from` finds the candidate through a
-/// file-scope directive. Both stay where they are, so the candidate stays.
+/// WP-346, as WP-405 (`spec/landed/migrate/WP-405.md`) changes it: a template
+/// outside `--from` finds the candidate through a file-scope directive, which U1
+/// pairs or retargets. The route reaches the candidate on either side, so the
+/// candidate is not tied to the template (it was an S6 seed before) and moves.
 #[test]
-fn wp346_file_scope_directive_keeps_candidate_for_outside_template() {
+fn wp346_file_scope_directive_leaves_candidate_to_u1_for_outside_template() {
     let src = "namespace legacy {
 namespace impl { constexpr int distribute(int n) { return n + 1; } }
 int unrelated() { return 42; }
@@ -15484,9 +15489,14 @@ int unrelated() { return 42; }
 using namespace legacy::impl;
 template<class T> constexpr int grow() { return distribute(T::size); }
 ";
-    let got = run("wp346_file_directive", &[("t.cpp", src)], &[("t.cpp", &[])], "");
-    assert_eq!(got.reasons("legacy::impl::distribute(int)"), [StayReason::S6Pin]);
+    let got = converge("wp346_file_directive", &[("t.cpp", src)], &[("t.cpp", &[])], "");
+    assert!(!got.stays("legacy::impl::distribute(int)"), "{}", got.summary());
     assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
+    let e = engine(&got);
+    assert!(e.accepted && e.clang_ok, "{:?}\n{}", e.refusals, got.summary());
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", engine_text(&got, "t.cpp"));
+    }
 }
 
 /// WP-346 (`spec/migrate.md` §2.2, kind 7): client code that compares two

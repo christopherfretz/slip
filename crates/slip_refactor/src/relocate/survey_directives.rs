@@ -162,6 +162,7 @@ struct NamespacePriorMembers {
 pub(super) fn collect(
     unit: &Unit<'_>,
     all_refs: &[DetailedRef],
+    paired_reach: &[(DeclId, Option<Digest>)],
     dest_closure_idents: &HashSet<Vec<u8>>,
     rule: &MigrateRule,
     keys: &mut Keys<'_>,
@@ -363,6 +364,13 @@ pub(super) fn collect(
                 reached_by_alias.entry(a).or_default().record(unit_opt);
             });
         });
+    }
+
+    // WP-405: the definition-time candidates the hold writer left to U1 (a route
+    // through directives U1 pairs ties nothing), credited to every directive of
+    // the route so U1 serves them.
+    for &(udir, unit_opt) in paired_reach {
+        reached_by_udir.entry(udir).or_default().record(unit_opt);
     }
 
     // WP-305: before and after 2c (which credits a directive's reach to the aliases its
