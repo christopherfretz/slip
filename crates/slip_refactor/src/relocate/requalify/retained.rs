@@ -253,6 +253,7 @@ mod tests {
     use crate::case_scratch::Scratch;
     use crate::relocate::blocks::build_root_segments;
     use crate::relocate::wrap::WrapRun;
+    use slip_kiln::kiln::requal::respell_admissible_projected;
 
     /// Use the same projection and directive conversion as the renderer.
     /// Both the lead's insertion order and the edited-opening set matter.
@@ -351,6 +352,103 @@ int last() { return 0; }
             })
             .unwrap();
         result.expect("Kiln parsed the projection fixture");
+    }
+
+    /// C-1's Kiln gate: the plan's exact split projection answers the
+    /// spelling of a stayer's names for moved members of a namespace that
+    /// also holds an `#if`-guarded declaration (never cut by the plan).
+    #[test]
+    fn c1_gate_split_session_respells_past_a_guarded_member() {
+        const HEADER: &[u8] = b"#pragma once
+namespace llvm {
+namespace detail {
+#ifndef NDEBUG
+struct First { int a; };
+#endif
+inline unsigned combineHashValue(unsigned a, unsigned b) { return a * 31 + b; }
+struct DenseSetEmpty {};
+}
+struct Stayer { static unsigned getHashValue(unsigned a, unsigned b) { detail::DenseSetEmpty Empty; (void)Empty; return detail::combineHashValue(a, b); } };
+}
+";
+        const MAIN: &[u8] = b"#include \"dense.h\"\nunsigned use() { return llvm::Stayer::getHashValue(1, 2); }\n";
+        let scratch = Scratch::in_test_root_or_temp("c1-gate").unwrap();
+        let tree = Tree::new(&scratch, "c1gate", &[("main.cpp", MAIN), ("dense.h", HEADER)]).unwrap();
+        let observer = tree.observer("main.cpp", "c++17", &["-fclang-compat=19"]);
+        let mut opts = ParseOptions::default();
+        opts.pp_record = true;
+        opts.written = true;
+        let (_, result) = tree
+            .parse(&observer, &opts, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let sm = unit.sm();
+                let pp = unit.pp_record().unwrap();
+                let mason = ast.symbols().intern("mason");
+                let root = ast.namespace_defs().next().unwrap();
+                let file = sm.offset_of(root.lbrace).unwrap().0;
+                let stayer_sym = ast.symbols().intern("Stayer");
+                let stayer = ast
+                    .decls
+                    .members(root.decl)
+                    .find(|&d| ast.decls.get(d).name().as_ident() == Some(stayer_sym))
+                    .unwrap();
+                let range = ast.decl_extents.get(stayer).unwrap().full;
+                let offset = |loc| u64::from(sm.offset_of(loc).unwrap().1);
+                let run = WrapRun {
+                    lo: offset(range.lo),
+                    hi: offset(range.hi),
+                    extent: range,
+                    openings: vec![root.decl],
+                };
+                let root_segments = build_root_segments(
+                    file,
+                    offset(unit.token_end(root.lbrace).unwrap()),
+                    offset(root.rbrace.unwrap()),
+                    vec![run],
+                )
+                .unwrap();
+                let projection =
+                    Projection::from_plan(unit, &[(root.decl, Some(&root_segments))]).unwrap();
+                let split = RequalSession::with_split_segments(
+                    ast,
+                    sm,
+                    pp,
+                    &projection.edited,
+                    &projection.segments,
+                    mason,
+                    &[],
+                );
+                let session = match split {
+                    Ok(session) => session,
+                    Err(refusal) => panic!("C1 GATE: with_split_segments refused: {refusal:?}"),
+                };
+                let mut asked = 0;
+                for (id, r) in ast.written_refs.iter() {
+                    let Some(found) = r.found.or(r.entity) else { continue };
+                    let Some(sym) = ast.decls.get(found).name().as_ident() else { continue };
+                    let name = ast.symbols().as_str(sym);
+                    if name != "combineHashValue" && name != "DenseSetEmpty" {
+                        continue;
+                    }
+                    if r.role == RefRole::Redecl {
+                        continue;
+                    }
+                    asked += 1;
+                    eprintln!("C1 GATE row {id:?} {name} role {:?}", r.role);
+                    eprintln!("  owner {:?}", session.projected_ref_owner(id));
+                    for (replaced, rooted) in [(0, false), (1, false), (1, true)] {
+                        let got = respell_admissible_projected(&session, id, replaced, rooted);
+                        let got = got.map(|path| {
+                            path.iter().map(|s| ast.symbols().as_str(*s).to_owned()).collect::<Vec<_>>()
+                        });
+                        eprintln!("  respell_admissible_projected(replaced {replaced}, rooted {rooted}) = {got:?}");
+                    }
+                }
+                assert!(asked >= 2);
+            })
+            .unwrap();
+        result.expect("Kiln parsed the gate fixture");
     }
 
     fn assert_tiling(projection: &Projection, [root, inner, other]: [DeclId; 3], range: Span) {
