@@ -857,8 +857,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         cmdline_skipped,
         read_only_cuts,
         made_by,
-        binding_changes,
         by_outcome,
+        binding_changes,
     };
     if let Some((l, what)) = violation(&shard) {
         let at = match l {
@@ -1313,8 +1313,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         cmdline_skipped,
         read_only_cuts,
         made_by,
-        binding_changes,
         by_outcome,
+        binding_changes,
     };
     if let Some((l, what)) = violation(&shard) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });

@@ -359,13 +359,13 @@ fn stored_binding_changes(
     if changes.is_empty() || verdict.kind != VerdictKind::Mismatch {
         return None;
     }
-    let changed: HashSet<_> = verdict
+    let findings: HashSet<_> = verdict
         .findings
         .iter()
         .filter(|finding| finding.kind == FindingKind::Changed)
         .filter_map(|finding| finding.key)
         .collect();
-    changes.retain(|change| changed.contains(&change.key));
+    changes.retain(|change| findings.contains(&change.key));
     changes.sort_unstable_by_key(BindingChange::coordinate);
     let changes: Vec<_> = changes
         .chunk_by(|a, b| a.coordinate() == b.coordinate())
@@ -2344,16 +2344,16 @@ mod tests {
             }],
             ..verified(Digest([6; 32]), Digest([7; 32]))
         };
-        let changes = vec![
+        let records = vec![
             BindingChange { key: Digest([8; 32]), ..change },
             conflict,
             change,
             BindingChange { before_unit: Some(Digest([9; 32])), ..conflict },
             BindingChange { site: 3, after: before, ..change },
         ];
-        assert_eq!(stored_binding_changes(changes.clone(), &verdict), Some(vec![change]));
+        assert_eq!(stored_binding_changes(records.clone(), &verdict), Some(vec![change]));
         verdict.findings.clear();
-        assert_eq!(stored_binding_changes(changes, &verdict), None);
+        assert_eq!(stored_binding_changes(records, &verdict), None);
     }
 
     fn digests(scheme: u64) -> Digests {

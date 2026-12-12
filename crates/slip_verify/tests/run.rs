@@ -530,6 +530,7 @@ fn s9_3_verdict_of_another_map_shard_is_failed() {
     let mut r = Report::new(header(vec![], 3), &Declared::none());
     r.add(&d(1), b"/a.cpp", Some(&verified(1)), replaced);
     r.add(&d(2), b"/b.cpp", Some(&mismatch), replaced);
+    assert!(!r.observer_mismatch(1), "an untrusted shard supplies no binding witness");
     r.add(&d(3), b"/c.cpp", Some(&unverifiable(3)), replaced);
     assert_eq!(r.states(), [0, 0, 0, 0, 1, 0, 2]);
     assert_eq!(r.verdict(), RunVerdict::Incomplete);
@@ -853,6 +854,7 @@ fn s7_1_indeterminate_only_from_the_counters() {
     // Listing a changed finding first, counted as such.
     let v = mismatch_verdict(3, vec![finding(FindingKind::Changed, 4, "/a.h", "")], &[]);
     r.add(&d(3), b"/c.cpp", Some(&ok_shard(3, v, Some([1, 0, 0, 2, 0, 0]))), MAP_OK);
+    assert!(r.observer_mismatch(2), "the report accepted this observer's changed finding");
     // A mismatch with no listed finding (limit 0), all indeterminate.
     let v = mismatch_verdict(5, vec![], &[]);
     r.add(&d(4), b"/d.cpp", Some(&ok_shard(4, v, Some([0, 0, 0, 5, 0, 0]))), MAP_OK);

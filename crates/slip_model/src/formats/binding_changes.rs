@@ -71,7 +71,7 @@ pub(super) fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     if changes.is_empty() {
         return Some((Loc::Section, "binding_changes is empty"));
     }
-    let changed: BTreeSet<_> = verdict
+    let findings: BTreeSet<_> = verdict
         .findings
         .iter()
         .filter(|f| f.kind == FindingKind::Changed)
@@ -81,7 +81,7 @@ pub(super) fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
         if i > 0 && changes[i - 1].coordinate() >= change.coordinate() {
             return Some((Loc::Entry(i), "binding_changes coordinates are not strictly ascending"));
         }
-        if !changed.contains(&change.key) {
+        if !findings.contains(&change.key) {
             return Some((Loc::Entry(i), "binding change has no stored changed finding"));
         }
         if change.before == change.after {
