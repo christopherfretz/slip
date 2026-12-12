@@ -1,0 +1,2 @@
+-167 (C-2) frozen head cab0e003a (Kiln 54bcc2504). lib/Support plain migrate (closed_world=false): 9/123/12/7, wrong 0, moved 32.2% (915/2842), same as main. SupportTests target: 12/145/12/112, 14 verify_rejected (main 12), 1 refused, wrong 0, moved 26.5% (1032/3895) vs main 26.2% (1022), 7 rounds.
+Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.
