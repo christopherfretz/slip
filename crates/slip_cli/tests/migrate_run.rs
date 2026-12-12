@@ -20,6 +20,8 @@
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
 mod proc;
+#[path = "migrate_run/wp421_feedback.rs"]
+mod wp421_feedback;
 
 use std::ffi::OsString;
 use std::fmt::Write as _;

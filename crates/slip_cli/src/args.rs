@@ -475,6 +475,8 @@ pub struct MigrateRunArgs {
     pub rebuilt: Vec<PathBuf>,
     pub unlisted_readonly: bool,
     pub policy: Option<PathBuf>,
+    /// Exact stay seeds and their judge provenance, supplied by the harness.
+    pub verify_fed_pins: Option<PathBuf>,
     pub max_rounds: u64,
     /// `--max-pins`: stop with `max_pins` before the pins in force pass it (design
     /// 09 §11.3; WP-295). Absent, the harness measures past the budget.
@@ -1451,6 +1453,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--rebuilt",
         "--unlisted-readonly",
         "--policy",
+        "--verify-fed-pins",
         "--max-rounds",
         "--max-pins",
         "--patch",
@@ -1483,6 +1486,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let rebuilt: Vec<PathBuf> = values.all("--rebuilt").map(PathBuf::from).collect();
     let unlisted_readonly = values.flag("--unlisted-readonly");
     let policy = values.one("--policy").map(PathBuf::from);
+    let verify_fed_pins = values.one("--verify-fed-pins").map(PathBuf::from);
     let max_rounds = values.number("--max-rounds", 1)?.unwrap_or(DEFAULT_MIGRATE_MAX_ROUNDS);
     let max_pins = values.number("--max-pins", 0)?;
     let patch = values.one("--patch").map(PathBuf::from);
@@ -1500,6 +1504,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         rebuilt,
         unlisted_readonly,
         policy,
+        verify_fed_pins,
         max_rounds,
         max_pins,
         patch,
