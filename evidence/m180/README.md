@@ -1,0 +1,2 @@
+-180 frozen head 2075346d8 (Kiln a3e1ff69e), lib-support-slice: verified 9 vbo 122 unchanged 12 indet 7 verify_rejected 1 (YAMLParser.cpp: using-directive llvm at :38 does not name mason, opened in Unicode.h), wrong 0, movers 1664->1014 (main 915), moved_owned 35.7%. Includes final.patch for the YAMLParser.cpp / Unicode.h edits. SupportTests run follows.
+Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.

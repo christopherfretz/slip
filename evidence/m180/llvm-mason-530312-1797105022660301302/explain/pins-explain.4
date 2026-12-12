@@ -1,0 +1,33 @@
+class	declarator_placement_unknown	sites=4	pin_none=0	pins=4	only=3
+class	spell_rejected	sites=13	pin_none=0	pins=11	only=10
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/VirtualFileSystem.h	8922	8928	llvm::vfs::Status	pins=1	obs=5	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/VirtualFileSystem.h	9069	9073	llvm::vfs::File	pins=1	obs=5	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/VirtualFileSystem.h	9527	9545	llvm::vfs::directory_iterator	pins=1	obs=5	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc	17050	17063	llvm::sys::fs::is_local_impl(statfs &)	pins=1	obs=1	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc	17243	17256	llvm::sys::fs::is_local_impl(statfs &)	pins=1	obs=1	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc	29007	29017	llvm::sys::fs::direntType(dirent *)	pins=1	obs=1	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc	40326	40349	llvm::sys::fs::remove_directories_impl	pins=1	obs=1	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc	40786	40809	llvm::sys::fs::remove_directories_impl	pins=1	obs=1	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc	45288	45301	llvm::sys::path::getEnvTempDir()	pins=1	obs=1	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc	45410	45426	llvm::sys::path::getDarwinConfDir(bool, llvm::SmallVectorImpl<char> &)	pins=1	obs=1	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc	45494	45511	llvm::sys::path::getDefaultTempDir(bool)	pins=1	obs=1	macro=false	none=
+site	site_refused	declarator_placement_unknown	$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp	12815	12844	llvm::vfs::createPhysicalFileSystem()	pins=1	obs=1	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp	91893	91914	llvm::vfs::RedirectingFileSystem	pins=1	obs=1	macro=false	none=
+site	site_refused	declarator_placement_unknown	$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp	93493	93516	llvm::vfs::collectVFSFromYAML(std::unique_ptr<llvm::MemoryBuffer>, void (*)(const llvm::SMDiagnostic &, void *), llvm::StringRef, llvm::SmallVectorImpl<llvm::vfs::YAMLVFSEntry> &, void *, llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem>)	pins=1	obs=1	macro=false	none=
+site	site_refused	declarator_placement_unknown	$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp	94334	94361	llvm::vfs::getNextVirtualUniqueID()	pins=1	obs=1	macro=false	none=
+site	site_refused	declarator_placement_unknown	$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp	100571	100604	llvm::vfs::recursive_directory_iterator	pins=1	obs=1	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp	100894	100927	llvm::vfs::recursive_directory_iterator	pins=1	obs=1	macro=false	none=
+pin	0cfabe744613d8d76f7650ee4b1b4e0540dd423f3ff076c55d6ec4a1fc528d79	sites=1	classes=spell_rejected
+pin	12aa5380dc4f87419e1fe8ae1c2aa86ddb2af4c0bd58336c60295aeacb8e1430	sites=1	classes=spell_rejected
+pin	188b9f02849242330d9757d1d2e22c49e6ccdc3b7338346547a9930030ad1e4a	sites=2	classes=spell_rejected
+pin	31c850b592b705e7cae597a1eea5caf2ac77c18baa072823076daa152fbeb015	sites=1	classes=declarator_placement_unknown
+pin	40e474486fa5af9ea8742b73759cdbf3e119c15b41f1ddccd25465f0012f1bca	sites=2	classes=declarator_placement_unknown,spell_rejected
+pin	533b7d2d2fc8205af00d46482b63c0aa05120c427fd326cd83319caa05a3564d	sites=1	classes=spell_rejected
+pin	553906143c239fc266f2642f296e0b118832c6b5a04330e6fc7917150ff34db7	sites=1	classes=declarator_placement_unknown
+pin	5e4b6def90bf5598a025bf3685150cb3e7fef5d6d5642b00ca536ed83b9580fb	sites=1	classes=spell_rejected
+pin	8453639274177faa726fff5eaaef35ba3cca680d69485e73c9199032375c1705	sites=1	classes=spell_rejected
+pin	8c972ef1a333365363f190413284bf56bd30a96e952ac0f0dab9291eaf06fca2	sites=2	classes=spell_rejected
+pin	b70b0e74702b355b66e6c49dce0d34358a9dd64a16900438d432ed8d754913ab	sites=1	classes=declarator_placement_unknown
+pin	d0ba671512a69dce30b366f4e627a4c0b29b94640f59d7c6f1030d250bb84aa3	sites=1	classes=spell_rejected
+pin	d41c40fb79361eb8c3a38c0074f4146da5fa93b20823d7792d7729fa41e3cf52	sites=1	classes=spell_rejected
+pin	ec5f06028044a41f7ee3685d2fab3e639f574e221e5f38b4decf2d0ac8466724	sites=1	classes=spell_rejected
