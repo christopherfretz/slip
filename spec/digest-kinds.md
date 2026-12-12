@@ -6890,6 +6890,7 @@ compared: the fact is refused, not digested
 | `cmp_categories` | value | demand | - | §11.7 |
 | `tu` | entity | out | - | the translation unit's declaration: `Parent::root` |
 | `modules` | bookkeeping | out | - | `ModuleTable` (§10.7) |
+| `odr_uses` | bookkeeping | out | - | opt-in `OdrUses` witnesses (§10.10) |
 | `contract_semantic` | flag | out | - | an option of the compilation: rule above |
 | `lang_c` | flag | out | - | an option of the compilation: rule above |
 | `freestanding` | flag | out | - | an option of the compilation: rule above |
@@ -7246,6 +7247,106 @@ transient and off by default.
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
 | `0` | location | out | - |  |
+
+### 10.10 ODR-use records
+
+Kiln records ODR-use witnesses on request. Their presence depends on
+recording options and PCH coverage, so the digest excludes this evidence.
+
+### `kiln_ast::odr_uses::OdrUseKind`
+
+`kind=enum; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `Named` | bookkeeping | out | - | |
+| `Implicit` | bookkeeping | out | - | |
+| `DefaultArg` | bookkeeping | out | - | |
+| `DefaultMemberInit` | bookkeeping | out | - | |
+| `Reflection` | bookkeeping | out | - | |
+| `Recursive` | bookkeeping | out | - | |
+| `Imported` | bookkeeping | out | - | |
+| `ViaSpecialization` | bookkeeping | out | - | |
+| `Virtual` | bookkeeping | out | - | |
+| `ClassAllocation` | bookkeeping | out | - | |
+| `PatternInstantiated` | bookkeeping | out | - | |
+| `PatternUnheld` | bookkeeping | out | - | |
+| `Pattern` | bookkeeping | out | - | |
+| `UnconsumedDefault` | bookkeeping | out | - | |
+| `ConstEvalDefinition` | bookkeeping | out | - | |
+| `DefinitionOnly` | bookkeeping | out | - | |
+
+### `kiln_ast::odr_uses::OdrUseKinds`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `0` | bookkeeping | out | - | bitset of recorded use kinds |
+
+### `kiln_ast::odr_uses::OdrWitness`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `loc` | location | out | - | |
+| `holder` | bookkeeping | out | - | declaration that holds the witness |
+| `kind` | bookkeeping | out | - | recorded use kind |
+
+### `kiln_ast::odr_uses::Row`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `kinds` | bookkeeping | out | - | union of recorded use kinds |
+| `witness` | bookkeeping | out | - | first ODR-use witness |
+| `pattern` | bookkeeping | out | - | first pattern witness |
+
+### `kiln_ast::odr_uses::PatternRec`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `entity` | bookkeeping | out | - | entity named by the witness |
+| `unit` | bookkeeping | out | - | instantiation unit of the witness |
+| `loc` | location | out | - | |
+
+### `kiln_ast::odr_uses::DmiMark`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `field` | bookkeeping | out | - | field whose initializer holds the mark |
+| `entity` | bookkeeping | out | - | entity named by the mark |
+| `loc` | location | out | - | |
+| `kind` | bookkeeping | out | - | recorded use kind |
+
+### `kiln_ast::odr_uses::OdrUses`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `on` | bookkeeping | out | - | recording is enabled |
+| `prefix_unrecorded` | bookkeeping | out | - | PCH prefix coverage |
+| `invalid_unit` | bookkeeping | out | - | compiler reported errors |
+| `rows` | bookkeeping | out | - | use records by entity |
+| `patterns` | bookkeeping | out | - | witnesses in template patterns |
+| `pattern_seen` | bookkeeping | out | - | witness deduplication |
+| `instantiated` | bookkeeping | out | - | observed pattern instantiations |
+| `dmi` | bookkeeping | out | - | default member initializer marks |
+| `dmi_consumed` | bookkeeping | out | - | initializers consumed in this unit |
+| `decl_edges` | bookkeeping | out | - | declared-from edges in recording order |
+| `decl_edge_seen` | bookkeeping | out | - | declared-from edge deduplication |
+| `local_links` | bookkeeping | out | - | local variables linked to their patterns |
+| `closure_links` | bookkeeping | out | - | closures linked to their patterns |
+| `implicit_sites` | bookkeeping | out | - | witnesses of implicit uses |
+| `marks` | bookkeeping | out | - | recording count |
+| `derived` | bookkeeping | out | - | recomputed witness cache |
 
 ## 11. Demand-driven fields
 
@@ -8068,9 +8169,8 @@ compile) and by nothing else. `AttrKind` is a newtype: a new constant is
 caught only when a walk meets it.
 
 The `pin` values are checked by `tables.rs` against Kiln's descriptors.
-One pinned type, `kiln_ast::oper_lookup::SetSpan`, is private to Kiln,
-so its hash is compared when the test runs and not when `slip_digest`
-compiles (`crates/slip_digest/tests/tables/pins.txt`).
+The test checks the hashes of private types listed in
+`crates/slip_digest/tests/tables/pins.txt`.
 
 ### Questions for Kiln
 

@@ -1341,11 +1341,11 @@ mod tests {
     // substitution keys' spelling records), WP-5127 (318,
     // `OverloadCandidateSet::dm_discarded`), and WP-5121 (319, the graph of
     // late-charge waits in `TemplState::late`), WP-5142 (320, late selection
-    // bits and marks), WP-5133 (321, ODR-use driver options), and WP-5134
-    // (322, pattern friend identity) extend snapshots.
+    // bits and marks), WP-5133 (321, ODR-use driver options), WP-5134
+    // (322, pattern friend identity), and WP-5141 (323, ODR-use records).
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-322");
+        let base = test_dir("pch-323");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1364,8 +1364,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &322u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0x0761_c6e9_0d29_ccd2u64.to_le_bytes());
+        assert_eq!(&header[..4], &323u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x68f4_2330_3268_1302u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
