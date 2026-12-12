@@ -152,7 +152,9 @@ pub(crate) fn build_and_publish(
     let id = store.publish_plan(&plan.to_bytes()).map_err(|e| store_failure(store.root(), &e))?;
     let _ = writeln!(out, "plan {id}");
     let _ = writeln!(out, "observers {}", plan.observers.len());
-    let _ = writeln!(out, "closed_world {}", plan.closed_world);
+    if plan.closed_world {
+        let _ = writeln!(out, "closed_world true");
+    }
     let mut code = status::OK;
     for reason in Reason::ALL {
         let n = plan.excluded.iter().filter(|x| x.reason == reason).count();
@@ -196,7 +198,9 @@ fn parse(a: &ParseArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> 
         PlanSource::Plan(x) => {
             let (plan, id) = load_plan_for_kiln(&store, x)?;
             let _ = writeln!(out, "plan {id}");
-            let _ = writeln!(out, "closed_world {}", plan.closed_world);
+            if plan.closed_world {
+                let _ = writeln!(out, "closed_world true");
+            }
             (plan, id, status::OK)
         }
     };

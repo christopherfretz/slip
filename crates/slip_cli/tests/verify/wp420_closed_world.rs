@@ -39,7 +39,7 @@ fn install_plan(f: &Fixture, closed_world: bool) -> String {
     assert_eq!(out.code(), Some(0), "{out:?}");
     let id = out.value("plan").unwrap().to_owned();
     assert_eq!(f.plan(&id).closed_world, closed_world);
-    assert_eq!(out.value("closed_world"), Some(if closed_world { "true" } else { "false" }));
+    assert_eq!(out.value("closed_world"), closed_world.then_some("true"));
     let parse = f.slip(&["parse", "--plan", &id, "--store", "store", "-j", "2"]);
     assert_eq!(parse.code(), Some(0), "{parse:?}");
     id

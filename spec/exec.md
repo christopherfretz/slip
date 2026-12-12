@@ -1264,7 +1264,7 @@ to the store (opened shared) and prints, on standard output:
 ```
 plan <plan id>
 observers <n>
-closed_world <true|false>
+closed_world true              only when the plan declares the premise
 excluded <reason> <n>          one line per reason of spec/model.md §7, in its order, zeros included
 ```
 
@@ -1291,7 +1291,8 @@ observers of a plan: each `ok` shard carries the observer's `digests`.
   Commands that run Kiln against the loaded plan (`parse`, `verify`,
   `declare`, `units`, `map`, `rename`, `check`) refuse a plan whose
   `tool_kiln` differs from this binary's Kiln identity (`Input` error naming
-  both Kiln identities).
+  both Kiln identities). `parse` prints `closed_world true` after the plan
+  ID when the stored plan declares the premise.
 - `--db …`: the plan is built and published as by `plan`, with the same
   output, and then parsed. Exactly one of `--plan` and `--db` is given.
 - `--only` keeps the observers whose main file path contains the substring

@@ -4685,7 +4685,10 @@ fn target_run_plan_only_runs_no_judge() {
         .find(|l| l.starts_with("target="))
         .unwrap()
         .to_owned();
-    assert!(line.contains(" unjudged=4 ") && line.ends_with(" plan_only=true"), "{line}");
+    assert!(
+        line.contains(" unjudged=4 ") && line.ends_with(" plan_only=true closed_world=false"),
+        "{line}"
+    );
 }
 
 /// H-1: an unknown target names the list command.
