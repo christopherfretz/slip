@@ -1,5 +1,1 @@
-states indeterminate_only mismatch
-findings 12
-finding derived_indeterminate bindings in the base-clause of is_convertible<std::__cxx11::basic_string<char>, Meta>
-tier 0
-refused r4
+accept

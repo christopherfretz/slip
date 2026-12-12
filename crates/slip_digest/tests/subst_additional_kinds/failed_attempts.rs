@@ -85,7 +85,7 @@ fn complete_failed_alias_default_and_nttp_type_are_compared() {
                     .find(|(_, key)| key.kind == kind && key.outcome == SubstOutcome::Failed)
                     .expect("failed attempt");
                 assert_eq!(key.unaccounted(), Some(0));
-                refs.note_subst_missing_delegations(id, 1);
+                refs.adjust_subst_unaccounted(id, 1);
                 assert_eq!(refs.subst_key(id).unaccounted(), Some(1));
             }),
         );
