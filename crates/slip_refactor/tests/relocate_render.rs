@@ -18161,3 +18161,7 @@ int g() { return Magic; }
 ";
     wp400_case("wp400_plain", &[("a.cpp", a)], "a.cpp", &[], &["return Magic;"]);
 }
+
+/// Review probes (zz, not for merge).
+#[path = "zz_review160/cases.rs"]
+mod zz_review160;
