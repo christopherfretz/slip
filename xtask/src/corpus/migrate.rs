@@ -885,7 +885,12 @@ fn publish_attempt(
             let pins = get_u64(round, "pins_added").unwrap_or_default();
             let cured = get_u64(round, "units_cured").unwrap_or_default();
             let lost = get_u64(round, "movers_lost").unwrap_or_default();
-            say(out, &format!("verify-fed trial {number}: {pins} pin(s), {cured} cured, {lost} movers lost"));
+            say(
+                out,
+                &format!(
+                    "verify-fed trial {number}: {pins} pin(s), {cured} cured, {lost} movers lost"
+                ),
+            );
         }
     }
     let stop = get_str(&run.details, "stop").unwrap_or_default();
@@ -893,7 +898,12 @@ fn publish_attempt(
         let strict = get_u64(totals, "verified").unwrap_or_default();
         let outcome = get_u64(totals, "verified_by_outcome").unwrap_or_default();
         let wrong = get_u64(totals, "wrong").unwrap_or_default();
-        say(out, &format!("final ({stop}): owned moved {shown_percent}, verified={strict}, verified_by_outcome={outcome}, wrong={wrong}"));
+        say(
+            out,
+            &format!(
+                "final ({stop}): owned moved {shown_percent}, verified={strict}, verified_by_outcome={outcome}, wrong={wrong}"
+            ),
+        );
     }
     let wall_ns = u64_val(elapsed_ns(total_start));
     if let Value::Object(fields) = &mut selected.result {

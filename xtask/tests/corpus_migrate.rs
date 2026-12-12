@@ -784,6 +784,7 @@ case "$cmd" in
     vfs=""
     decl=""
     summary=""
+    summary_input="$STAGE/summary.json"
     while [ $# -gt 0 ]; do
       case "$1" in
         --store) store="$2"; shift 2 ;;
@@ -791,6 +792,10 @@ case "$cmd" in
         --vfs) vfs="$2"; shift 2 ;;
         --declared) decl="$2"; shift 2 ;;
         --summary) summary="$2"; shift 2 ;;
+        --verify-fed-pins)
+          cp "$2" "$STAGE/trial-pins"
+          summary_input="$STAGE/trial-summary.json"
+          shift 2 ;;
         *) shift ;;
       esac
     done
@@ -799,7 +804,7 @@ case "$cmd" in
     [ -n "$patch" ] && cp "$STAGE/final.patch" "$patch"
     [ -n "$vfs" ] && cp "$STAGE/vfs.json" "$vfs"
     [ -n "$decl" ] && cp "$STAGE/declared.decl" "$decl"
-    [ -n "$summary" ] && cp "$STAGE/summary.json" "$summary"
+    [ -n "$summary" ] && cp "$summary_input" "$summary"
     if [ -f "$STAGE/migrate-stderr" ]; then
       cat "$STAGE/migrate-stderr" >&2
     fi
@@ -3625,6 +3630,61 @@ fn clang_failed_counts_mapped_clang_rejections() {
     assert_eq!(get_u64(&result, "clang_failed"), Some(1));
     let row = row_named(&result, "main", "clang_rejected_tu.cpp");
     assert_eq!(get_field(row, "outcome").and_then(Value::as_str), Some("clang_rejected"));
+}
+
+#[test]
+fn wp421_corpus_rejudges_a_trial_before_selecting_its_image() {
+    let fx = MigrateFixture::new(false);
+    fs::write(fx.stage.join("record-slip-args"), []).unwrap();
+    let summary_path = fx.stage.join("summary.json");
+    let mut summary = read_json(&summary_path);
+    let unit = edit_summary_unit(&mut summary, "verify_rejected_tu.cpp");
+    let observer = unit.get("observer").unwrap().as_str().unwrap().to_owned();
+    let mover = content_digest(b"fixture mover").to_string();
+    let finding = content_digest(b"changed vr_call").to_string();
+    let side = |has_mover: bool| {
+        let ids = || Value::Array(vec![Value::Str(mover.clone())]);
+        let empty = || Value::Array(Vec::new());
+        object(&[
+            ("movers", if has_mover { ids() } else { empty() }),
+            ("stayers", if has_mover { empty() } else { ids() }),
+        ])
+    };
+    let Value::Object(fields) = &mut summary else { panic!("expected summary object") };
+    fields.push(("sides".into(), side(true)));
+    write_json(&summary_path, &summary);
+    *edit_field(&mut summary, "sides") = side(false);
+    write_json(&fx.stage.join("trial-summary.json"), &summary);
+
+    let path = fx.stage.join("verify-report.json");
+    let mut report = read_json(&path);
+    let change = object(&[
+        ("observer", Value::Str(observer.clone())),
+        ("finding", Value::Str(finding.clone())),
+        ("before_unit", Value::Str(mover.clone())),
+        ("after_unit", Value::Null),
+        ("holder", Value::Null),
+    ]);
+    let Value::Object(fields) = &mut report else { panic!("expected verify report object") };
+    fields.push(("binding_changes".into(), Value::Array(vec![change])));
+    write_json(&path, &report);
+
+    let mut out = Vec::new();
+    let _ = migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap();
+    let transcript = String::from_utf8(out).unwrap();
+    assert!(transcript.contains("verify-fed trial 1: 1 pin(s), 0 cured"), "{transcript}");
+    let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    assert_eq!(args.lines().filter(|line| line.starts_with("verify ")).count(), 2, "{args}");
+    assert_eq!(
+        fs::read_to_string(fx.stage.join("trial-pins")).unwrap(),
+        format!("{mover}\t{observer}\t{finding}\t0\n")
+    );
+    let result = fixture_result(&fx);
+    let rejected = row_named(&result, "main", "verify_rejected_tu.cpp");
+    assert_eq!(get_field(rejected, "outcome").and_then(Value::as_str), Some("verify_rejected"));
+    let feedback = result.get("verify_feedback").unwrap();
+    assert_eq!(feedback.get("stop").and_then(Value::as_str), Some("nothing_cured"));
+    assert_eq!(get_u64(feedback, "selected_attempt"), Some(0));
 }
 
 #[test]
