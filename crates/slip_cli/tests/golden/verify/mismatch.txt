@@ -1,4 +1,5 @@
 plan <id>
+closed_world false effective false, strict_patterns false
 round 0
 declared <id> rules <id>
 image <root>/s => <root>/post
