@@ -1,0 +1,2 @@
+ir-small target at -161 head 17c8a4c69 (main + Kiln 8842b9f30 pin). 314 units: verified 0, vbo 0, unchanged 12, indet 274, verify_rejected 26, clang_rejected 2, clang_failed 2, wrong 0; 6 rounds refusal_free; movers 4472->2131; pins 1868. Same verify_rejected count as main 7b93ca952 (26).
+Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.
