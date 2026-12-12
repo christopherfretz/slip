@@ -196,7 +196,8 @@ pub(super) fn session_kind(
     after_image: &AfterImage,
     proof: &Proof<'_>,
 ) -> Option<&'static str> {
-    let identity = world.retained_openings().is_some_and(|o| o.is_empty()) && after_image.is_empty();
+    let identity =
+        world.retained_openings().is_some_and(|o| o.is_empty()) && after_image.is_empty();
     let ctor = if identity {
         "new"
     } else if world.has_wrapped_openings() {

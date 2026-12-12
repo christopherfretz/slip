@@ -6508,8 +6508,7 @@ fn wp249_l3_an_explicit_instantiation_s_qualifier_is_requalified() {
     compiled.unwrap();
     // WP-405: the image keeps `Tr` (the pin), so verify is told it stays.
     let kept = "kept legacy::yaml::Tr\n";
-    let (_verify_scratch, verdict) =
-        verify_wa_k1("l3-explicit-instantiation", &files, image, kept);
+    let (_verify_scratch, verdict) = verify_wa_k1("l3-explicit-instantiation", &files, image, kept);
     match verdict {
         common::verify_cli_part2::Outcome::Rejected(why) => panic!("l3: verify rejects: {why}"),
         common::verify_cli_part2::Outcome::Skipped(why) => eprintln!("l3: verify skipped: {why}"),

@@ -331,7 +331,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     // WP-379: so is a name in a rebuilt file P0 would edit through a pair.
     let mut unpaired: HashSet<DeclId> = HashSet::new();
     // WP-405: the projection's constructor, noted beside a refusal with Kiln's reason.
-    let mut requal_session: Option<&'static str> = None;
+    let requal_session: Option<&'static str>;
     let (
         classifier,
         rows,
@@ -2875,11 +2875,11 @@ mod tests {
         let obs = tree.observer("main.cpp", "c++20", &[]);
         let mut o = ParseOptions::default();
         o.written = true;
-        let (got, errs) = tree
+        let (_, got) = tree
             .parse(&obs, &o, |unit| {
                 assert_eq!(unit.errors(), 0);
                 let ast = unit.ast();
-                let sp = |_: slip_kiln::kiln::source::FileId| Vec::new();
+                let sp = |_: FileId| Vec::new();
                 let inp =
                     slip_digest::Input { ast, sm: unit.sm(), subject_path: &sp, inclusions: None };
                 let keys = Keys::new(&inp);
@@ -2902,7 +2902,7 @@ mod tests {
                 (pin_unit(ast, &keys, closure), namespace_scope_unit(ast, &keys, f))
             })
             .unwrap();
-        assert!(errs.is_empty(), "{errs:?}");
+        let got = got.expect("the unit parsed");
         assert_eq!(got.0, Some(got.1));
     }
 
