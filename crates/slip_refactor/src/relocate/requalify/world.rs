@@ -535,7 +535,7 @@ impl<'u> World<'u> {
 
     /// The root opening whose plan places `d`: the one on the lexical chain of the
     /// opening that holds `d` (`d` itself for an opening), or `None` (`Out`).
-    fn root_of(&self, d: DeclId) -> Option<DeclId> {
+    pub(super) fn root_of(&self, d: DeclId) -> Option<DeclId> {
         let ast = self.ast;
         // The root opening on the lexical chain of the opening that holds `d`.
         let mut cur = self.opening_of(d);

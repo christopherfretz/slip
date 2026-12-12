@@ -643,6 +643,11 @@ pub struct TargetRecord {
     pub result_fields: Vec<(&'static str, Value)>,
     /// The registry's `moved` and `stayed` witnesses (§6.6.2).
     pub witnesses: Vec<Witness>,
+    /// A run that ends without an error appends no history line: the
+    /// caller appends the returned point once it has added to it (a target's
+    /// tests, `spec/harness.md` §6.6.3). A run that ends in an error still
+    /// appends its line.
+    pub defer_history: bool,
 }
 
 /// What [`run_recorded`] leaves behind.
@@ -799,7 +804,9 @@ pub fn run_recorded(
         kiln_pin,
         slip_digest,
     );
-    if let Some(history) = &history {
+    if let Some(history) = &history
+        && !target.is_some_and(|t| t.defer_history)
+    {
         write_history(repo, history, &point, out).map_err(Failure::Error)?;
     }
     Ok(Migrated { passed, result, kept, point })

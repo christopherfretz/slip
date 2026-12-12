@@ -2325,23 +2325,38 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// a prefix of `--from` (`::…`, `legacy::…`, `outer::legacy::…`).
     pub(in crate::relocate) fn rooted(&self, id: WrittenRefId, ns_cache: &mut NsCache<'_>) -> bool {
         let ast = self.ast;
-        let wr = &ast.written_refs;
-        let mut leader = id;
-        for _ in 0..MAX_CHAIN {
-            match wr.get(leader).qualifier.link() {
-                QualLink::Entry(q) => leader = q,
-                QualLink::Global => return true,
-                QualLink::None | QualLink::Specifier => break,
-            }
+        match leader_namespace(ast, id) {
+            Leader::Global => true,
+            Leader::Namespace(d) => self.rule.from.starts_with(&ns_cache.path_with_anon(ast, d)),
+            Leader::Other => false,
         }
-        let lr = wr.get(leader);
-        if let Some(d) = lr.found.or(lr.entity)
-            && ast.decls.get(d).kind() == DeclKind::Namespace
-        {
-            let path = ns_cache.path_with_anon(ast, d);
-            return self.rule.from.starts_with(&path);
+    }
+}
+
+/// What the leader of a written name is: `::`, a namespace (Kiln's found
+/// declaration, else its entity), or anything else.
+pub(super) enum Leader {
+    Global,
+    Namespace(DeclId),
+    Other,
+}
+
+/// The leader of the written name ending at `id` (its qualifier chain's first
+/// component), as [`Leader`].
+pub(super) fn leader_namespace(ast: &Ast, id: WrittenRefId) -> Leader {
+    let wr = &ast.written_refs;
+    let mut leader = id;
+    for _ in 0..MAX_CHAIN {
+        match wr.get(leader).qualifier.link() {
+            QualLink::Entry(q) => leader = q,
+            QualLink::Global => return Leader::Global,
+            QualLink::None | QualLink::Specifier => break,
         }
-        false
+    }
+    let lr = wr.get(leader);
+    match lr.found.or(lr.entity) {
+        Some(d) if ast.decls.get(d).kind() == DeclKind::Namespace => Leader::Namespace(d),
+        _ => Leader::Other,
     }
 }
 

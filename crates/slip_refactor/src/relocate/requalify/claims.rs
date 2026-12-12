@@ -83,7 +83,7 @@ use slip_model::{Digest, FileRef};
 use super::bodies;
 use super::landings::{self, Combined, Fault, Want};
 use super::propose::{self, Decision, Judge};
-use super::rows::{BodyKey, Cause, Classifier, Proposal, Row, RowClass, RowsOut, Site};
+use super::rows::{self, BodyKey, Cause, Classifier, Proposal, Row, RowClass, RowsOut, Site};
 use super::spell::{self, Ask};
 use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
@@ -314,7 +314,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     }
     let mut ns_cache = NsCache::new(rule);
     // The units each paired nominee holds ([`nominee_units_of`]), built on first use.
-    let mut nominee_units: HashMap<DeclId, Vec<DeclId>> = HashMap::new();
+    let mut nominee_units: HashMap<(DeclId, bool), Vec<DeclId>> = HashMap::new();
     let macro_names: OnceCell<HashSet<Vec<u8>>> = OnceCell::new();
     let sites = Sites::new(unit, ownership);
     let main = unit.main_file().ok_or("unit has no main file")?;
@@ -645,19 +645,53 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 Err(reason) => {
                                     let mut pins =
                                         holder_and_found(&classifier, ast, keys, row.id, false);
-                                    pins.paired_fallback = paired_route_movers(row, after_image);
-                                    for nominee in paired_nominees(ast, row, after_image) {
+                                    let leader = match rows::leader_namespace(ast, row.id) {
+                                        rows::Leader::Namespace(n) => Some(n),
+                                        rows::Leader::Global | rows::Leader::Other => None,
+                                    };
+                                    for d in route_pairs(row, after_image) {
+                                        let scope = ast.using_target(d).and_then(|nominee| {
+                                            paired_scope(
+                                                ast,
+                                                &mut ns_cache,
+                                                &rule.from,
+                                                nominee,
+                                                leader,
+                                            )
+                                        });
+                                        let Some((ns, root)) = scope else {
+                                            pins.paired_fallback
+                                                .extend(pair_subjects(after_image, d));
+                                            continue;
+                                        };
+                                        // The root's U1 keys are a sample of the
+                                        // root's movers: a root pair pins the
+                                        // root openings that hold the namespace
+                                        // its leader names instead.
+                                        if !root {
+                                            pins.paired_fallback
+                                                .extend(pair_subjects(after_image, d));
+                                        }
                                         pins.paired_units.extend(
                                             nominee_units
-                                                .entry(nominee)
+                                                .entry((ns, root))
                                                 .or_insert_with(|| {
-                                                    nominee_units_of(
-                                                        ast,
-                                                        keys,
-                                                        &mut ns_cache,
-                                                        &rule.from,
-                                                        nominee,
-                                                    )
+                                                    if root {
+                                                        root_scope_units(
+                                                            ast,
+                                                            keys,
+                                                            &world,
+                                                            &mut ns_cache,
+                                                            ns,
+                                                        )
+                                                    } else {
+                                                        nominee_units_of(
+                                                            ast,
+                                                            keys,
+                                                            &mut ns_cache,
+                                                            ns,
+                                                        )
+                                                    }
                                                 })
                                                 .iter()
                                                 .copied(),
@@ -1686,36 +1720,94 @@ fn paired_route_movers(row: &Row, after_image: &udir::AfterImage) -> Vec<(Digest
 /// the name as written.
 fn guard_pins(row: &Row, after_image: &udir::AfterImage, mut stance: Stance) -> Stance {
     if let Stance::Replace { pins, .. } = &mut stance {
-        for d in &row.guards {
-            if let Some(udir::UdirEdit::Pair { subjects, .. }) = after_image.get(d).map(|a| &a.edit)
-            {
-                pins.paired_movers.extend(subjects.iter().cloned());
-            }
+        for &d in &row.guards {
+            pins.paired_movers.extend(pair_subjects(after_image, d));
         }
     }
     stance
 }
 
-/// WP-398: the namespaces nominated by the directives U1 pairs on `row`'s routes.
-fn paired_nominees(ast: &Ast, row: &Row, after_image: &udir::AfterImage) -> Vec<DeclId> {
-    route_pairs(row, after_image).into_iter().filter_map(|d| ast.using_target(d)).collect()
+/// The movers U1 keyed for pair `d`.
+fn pair_subjects(after_image: &udir::AfterImage, d: DeclId) -> Vec<(Digest, String)> {
+    match after_image.get(&d).map(|a| &a.edit) {
+        Some(udir::UdirEdit::Pair { subjects, .. }) => subjects.clone(),
+        _ => Vec::new(),
+    }
 }
 
-/// WP-398: the units declared in this unit in namespace `nominee` or below it,
-/// none when `nominee` is the root (`from`): staying them all would keep the
-/// root whole. A namespace member's unit ([`namespace_scope_unit`]); which of
-/// them move is [`movers`]'.
-fn nominee_units_of(
+/// WP-398: the namespace whose movers a spelling refusal through a pair of
+/// `nominee` pins, and whether `nominee` is the root (`from`). Below the root,
+/// the nominee. The root itself would pin every mover of the root (staying them
+/// all keeps it whole): the namespace under the root that the written name's
+/// leader names, through the root's directive, instead; none when the leader
+/// names none (U1's keys then pin).
+fn paired_scope(
     ast: &Ast,
-    keys: &Keys<'_>,
     ns_cache: &mut NsCache,
     from: &[Vec<u8>],
     nominee: DeclId,
-) -> Vec<DeclId> {
+    leader: Option<DeclId>,
+) -> Option<(DeclId, bool)> {
     let path = ns_cache.path_with_anon(ast, nominee);
-    if path.as_slice() == from || !path.starts_with(from) {
-        return Vec::new();
+    if !path.starts_with(from) {
+        return None;
     }
+    if path.as_slice() == from {
+        let n = leader?;
+        let p = ns_cache.path_with_anon(ast, n);
+        return (p.len() > from.len() && p.starts_with(from)).then_some((n, true));
+    }
+    Some((nominee, false))
+}
+
+/// WP-398: the units declared in this unit in the root openings that hold an
+/// opening of `ns` (a namespace under the root) or of a namespace below it. Such
+/// an opening, in a root opening the plan splits, is opened on both sides (the
+/// wrap renames its opening, the stayers are wrapped back), so staying `ns`'s
+/// own movers leaves it in the movers' part and the name its leader writes
+/// ambiguous through the root's pair; with every unit of those root openings
+/// staying, they are not split. A unit as [`namespace_scope_unit`] reads it.
+fn root_scope_units(
+    ast: &Ast,
+    keys: &Keys<'_>,
+    world: &World<'_>,
+    ns_cache: &mut NsCache,
+    ns: DeclId,
+) -> Vec<DeclId> {
+    let path = ns_cache.path_with_anon(ast, ns);
+    let roots: HashSet<DeclId> = ast
+        .decls
+        .ids()
+        .filter(|&d| {
+            ast.decls.get(d).kind() == DeclKind::Namespace
+                && ns_cache.path_with_anon(ast, d).starts_with(&path)
+        })
+        .filter_map(|d| world.root_of(d))
+        .collect();
+    let mut units: Vec<DeclId> = ast
+        .decls
+        .ids()
+        .filter(|&d| {
+            ast.decls.get(d).kind() != DeclKind::Namespace
+                && ast
+                    .decls
+                    .get(d)
+                    .ctx()
+                    .is_some_and(|p| ast.decls.get(p).kind() == DeclKind::Namespace)
+                && world.root_of(d).is_some_and(|r| roots.contains(&r))
+        })
+        .map(|d| namespace_scope_unit(ast, keys, d))
+        .collect();
+    units.sort_unstable();
+    units.dedup();
+    units
+}
+
+/// WP-398: the units declared in this unit in namespace `ns` or below it. A
+/// namespace member's unit ([`namespace_scope_unit`]); which of them move is
+/// [`movers`]'.
+fn nominee_units_of(ast: &Ast, keys: &Keys<'_>, ns_cache: &mut NsCache, ns: DeclId) -> Vec<DeclId> {
+    let path = ns_cache.path_with_anon(ast, ns);
     let mut units: Vec<DeclId> = ast
         .decls
         .ids()
