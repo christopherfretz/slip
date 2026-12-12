@@ -1324,7 +1324,7 @@ fn is_block_scope_namespace_member(ast: &Ast, d: DeclId) -> bool {
 /// explicit, or undeclared — everything except an explicit specialisation or
 /// partial specialisation) to its primary template entity (`09` §2 & §4 S2,
 /// W4 & WA3).
-fn canonical_unit_entity(ast: &Ast, keys: &Keys<'_>, cur: DeclId) -> DeclId {
+fn canonical_unit_entity(ast: &Ast, entity: &dyn Fn(DeclId) -> DeclId, cur: DeclId) -> DeclId {
     if let Some((_, si)) = ast.spec_info(cur)
         && si.kind != SpecKind::ExplicitSpecialization
         && matches!(
@@ -1332,7 +1332,7 @@ fn canonical_unit_entity(ast: &Ast, keys: &Keys<'_>, cur: DeclId) -> DeclId {
             DeclKind::ClassTemplate | DeclKind::FunctionTemplate | DeclKind::VarTemplate
         )
     {
-        return keys.entity(si.template);
+        return entity(si.template);
     }
     cur
 }
@@ -1408,7 +1408,19 @@ pub(super) fn unit_key_why(
 ///
 /// Used by MF1 (`members.rs`) and SF2 (`defined.rs`).
 pub(super) fn namespace_scope_unit(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> DeclId {
-    let mut cur = keys.entity(d);
+    namespace_scope_unit_by(ast, &|x| keys.entity(x), d)
+}
+
+/// [`namespace_scope_unit`] with the entity of a declaration given as `entity`
+/// (the walk's, [`Keys::entity`], which [`slip_digest::query::entity`] is): for
+/// a reader with no keys, the requalifier's rows (an argument-dependent route's
+/// bringer's carrier, WP-398).
+pub(super) fn namespace_scope_unit_by(
+    ast: &Ast,
+    entity: &dyn Fn(DeclId) -> DeclId,
+    d: DeclId,
+) -> DeclId {
+    let mut cur = entity(d);
     // MF-H1 (FR8): an entity first declared at block scope (`extern int x;`, `int h();`
     // in a function body) is a member of the innermost enclosing namespace, its own unit
     // in every observer whatever the declaration order; its tie to the function it is
@@ -1427,12 +1439,12 @@ pub(super) fn namespace_scope_unit(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> Dec
     }
     for _ in 0..256 {
         let Some(parent) = ast.decls.get(cur).ctx() else {
-            return canonical_unit_entity(ast, keys, cur);
+            return canonical_unit_entity(ast, entity, cur);
         };
-        let parent_ent = keys.entity(parent);
+        let parent_ent = entity(parent);
         match ast.decls.get(parent_ent).kind() {
             DeclKind::Namespace | DeclKind::TranslationUnit => {
-                return canonical_unit_entity(ast, keys, cur);
+                return canonical_unit_entity(ast, entity, cur);
             }
             DeclKind::LinkageSpec | DeclKind::Export => {
                 // Transparent iff the linkage spec itself sits at namespace/TU scope.
@@ -1454,7 +1466,7 @@ pub(super) fn namespace_scope_unit(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> Dec
                     }
                 }
                 if at_ns_scope {
-                    return canonical_unit_entity(ast, keys, cur);
+                    return canonical_unit_entity(ast, entity, cur);
                 }
                 cur = parent_ent;
             }
@@ -1463,7 +1475,7 @@ pub(super) fn namespace_scope_unit(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> Dec
             }
         }
     }
-    canonical_unit_entity(ast, keys, cur)
+    canonical_unit_entity(ast, entity, cur)
 }
 
 /// If `d` is a deduction guide (direct or the pattern of a function template),

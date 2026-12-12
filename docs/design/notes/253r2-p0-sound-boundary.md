@@ -94,7 +94,7 @@ need(p):  alive iff p == Out or p == cur;  else Dead
 
 - **Selected routes.** `route_selected(id, route)` (WP-4142 K-a). Read only at an anchor. A step always reads every route: "selected" prefers the exact raw declaration, and for two aliases of one namespace that hides the second one (`ag`).
 - **"Each must hold" stays** for an anchor's selected routes (several paths to the one selected function). "Any one holds" would also be sound for an anchor; it is not taken, because it buys only minimality and costs a new argument.
-- **ADL routes** on a walked component are read as today: the found declaration alone.
+- **ADL routes** on a walked component are read as today: the found declaration alone. (Amended by WP-398: an ADL route with recorded bringers is read from each bringer's θ, not from the holder.)
 - **(new) Placement and view must agree.** A found or step declaration whose π is `Out` while the namespace holding it is under the root, or whose π is `S`/`M` while it is not, makes its component `Unseen` (cause `placement`). π is lexical and the view is semantic; where they part, P0 cannot say which view holds the declaration.
 - W stays a pure function of hand-buildable events. Two events are added: `Exposed` (unseen when reached with `cur == M`) and `Shift` (dead when reached). `Unseen` gains a cause.
 

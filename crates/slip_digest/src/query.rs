@@ -876,6 +876,18 @@ pub struct WalkUnit {
     pub key_cause: Option<Cause>,
 }
 
+/// The entity a declaration is a declaration of: its first declaration, and
+/// for the pattern of a template the template ([`Keys::entity`], the walk's).
+#[must_use]
+pub fn entity(ast: &slip_kiln::kiln::ast::Ast, d: DeclId) -> DeclId {
+    if let Some((slip_kiln::kiln::ast::decl::TemplLinkKind::Pattern, i)) = ast.templ_link(d).get()
+        && let Some(t) = ast.templates.info(i)
+    {
+        return ast.first(t.decl);
+    }
+    ast.first(d)
+}
+
 /// Whether `e` is a TU-local unit's entity for its **unit id**
 /// (`spec/model.md` §3.1): internal linkage, or inside an unnamed
 /// namespace (Kiln's `Ast::linkage`, `Ast::in_anonymous_namespace`). A
