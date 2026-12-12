@@ -9377,5 +9377,5 @@ fn only_outside_seed_skips_dependency_units() {
 }
 
 /// Review probe (zz).
-#[path = "zz_wp407_fold.rs"]
+#[path = "zz_wp407_fold/cases.rs"]
 mod zz_wp407_fold;
