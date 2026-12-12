@@ -879,12 +879,14 @@ struct BlockAcc {
     bounds_conflict: bool,
 }
 
+type UnnamedCopyExtent<'a> = (&'a [u8], u64, u64);
+
 /// The bounds of a content key's recorded copies, or `None` if they span files.
 fn unnamed_copy_extents<'a>(
     files: &'a BTreeSet<Vec<u8>>,
     blocks: &'a BTreeMap<Vec<u8>, BTreeMap<u64, BlockAcc>>,
     from: &[Vec<u8>],
-) -> HashMap<Digest, Option<(&'a [u8], u64, u64)>> {
+) -> HashMap<Digest, Option<UnnamedCopyExtent<'a>>> {
     let mut copies = HashMap::new();
     for file in files {
         let Some(blocks) = blocks.get(file) else { continue };
