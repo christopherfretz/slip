@@ -1340,10 +1340,11 @@ mod tests {
     // record; 316, the transient held-region flag), WP-5118 (317, the
     // substitution keys' spelling records), WP-5127 (318,
     // `OverloadCandidateSet::dm_discarded`), and WP-5121 (319, the graph of
-    // late-charge waits in `TemplState::late`) extend snapshots.
+    // late-charge waits in `TemplState::late`), WP-5142 (320, late selection
+    // bits and marks), and WP-5133 (321, ODR-use driver options) extend snapshots.
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-319");
+        let base = test_dir("pch-321");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1362,8 +1363,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &319u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0xeb31_d556_2e23_8c4eu64.to_le_bytes());
+        assert_eq!(&header[..4], &321u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x33bd_9f35_2e3d_1d89u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
@@ -1412,7 +1413,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &203u32.to_le_bytes(), "expected current image format 203");
+        assert_eq!(&img.bytes[..4], &204u32.to_le_bytes(), "expected current image format 204");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1426,9 +1427,9 @@ mod tests {
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // The previous Slip pin used image format 202. Kiln WP-5121 added
-        // the late-charge graph to module images in format 203.
-        img.bytes[..4].copy_from_slice(&202u32.to_le_bytes());
+        // The previous Slip pin used image format 203. Kiln WP-5142 added
+        // selection bits and marks to the module image in format 204.
+        img.bytes[..4].copy_from_slice(&203u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);
