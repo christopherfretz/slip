@@ -2220,6 +2220,19 @@ kind 41 is the fold error `duplicate extension row kind 41`) and omitted for
 a file with no runs. It is the pin set of the map's one wrap refusal (§9.2):
 a function of the basis and the root only, equal in every observer.
 
+For a macro-opened root that keeps its original header, kind 42 carries the
+first mover's file-text offset and the root's mover pins and stayer runs.
+These roots use kind 42 in place of kind 41. The lookup on each observer
+certifies the leading cut and later wrap boundaries before emitting
+insertion claims. The brace groups and names it reopens come from Kiln's
+`NamespaceDef` records.
+
+```text
+MacroRootCuts := cuts: list<MacroRootCut>  non-empty; strictly ascending by root open_offset
+MacroRootCut  := first_mover: uv           strictly after the root's open_offset
+                 root: RootMoverSet       the block list may be empty
+```
+
 ### 4.5 Pluggable fold rules
 
 Later packages plug new fact kinds and fold rules into the engine via

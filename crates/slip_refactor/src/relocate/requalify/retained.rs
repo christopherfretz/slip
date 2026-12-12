@@ -46,10 +46,24 @@ impl Projection {
         };
         let mut cuts: BTreeMap<DeclId, Vec<(Loc, SplitSide)>> = BTreeMap::new();
         let mut edited = BTreeSet::new();
+        let mut retained_first = BTreeSet::new();
         let mut pair_boundaries = BTreeMap::new();
         for &(root, wraps) in openings {
             edited.insert(root);
             cuts.entry(root).or_default();
+            if let Some(lead) = wraps.and_then(|s| s.first_cut.as_ref()) {
+                edited.extend(lead.openings.iter().copied());
+                retained_first.extend(lead.openings.iter().copied());
+                let side = if PAIR_ORDER < LEAD_ORDER {
+                    BoundarySide::EndsSegment
+                } else {
+                    BoundarySide::StartsSegment
+                };
+                pair_boundaries.insert(lead.at, side);
+                for &opening in &lead.openings {
+                    cuts.entry(opening).or_default().push((lead.at, SplitSide::Moved));
+                }
+            }
             for run in wraps.into_iter().flat_map(|s| &s.wraps) {
                 edited.extend(run.openings.iter().copied());
                 for (at, side, order) in [
@@ -95,10 +109,12 @@ impl Projection {
                 });
             };
             cuts.sort_unstable_by(|a, b| loc_order(a.0, b.0));
-            // W1 renames the original opening and reopens the same chain under the
-            // old root exactly at the start of each stayer run.
             let mut start = None;
-            let mut side = SplitSide::Moved;
+            let mut side = if retained_first.contains(&opening) {
+                SplitSide::Retained
+            } else {
+                SplitSide::Moved
+            };
             for (at, next) in cuts {
                 positioned.push((
                     start.unwrap_or(keyword),
@@ -118,6 +134,32 @@ impl Projection {
         let segments = positioned.into_iter().map(|(_, segment)| segment).collect();
         Ok(Self { edited: edited.into_iter().collect(), segments, pair_boundaries })
     }
+}
+
+/// Certifies a macro-opened root before the mapper publishes any cuts.
+pub(in crate::relocate) fn check_root_cut(
+    unit: &Unit<'_>,
+    root: DeclId,
+    segments: &RootSegments,
+    new_root: &[u8],
+) -> Result<(), String> {
+    let ast = unit.ast();
+    let pp = unit.pp_record().ok_or("macro cut has no preprocessing record")?;
+    let name = std::str::from_utf8(new_root).map_err(|err| err.to_string())?;
+    let projection = Projection::from_plan(unit, &[(root, Some(segments))])
+        .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))?;
+    check_coverage(&projection.edited, &projection.segments)?;
+    RequalSession::with_split_segments(
+        ast,
+        unit.sm(),
+        pp,
+        &projection.edited,
+        &projection.segments,
+        ast.symbols().intern(name),
+        &[],
+    )
+    .map(|_| ())
+    .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))
 }
 
 /// Check that Slip's payload covers the planned edits before asking Kiln to
@@ -253,6 +295,60 @@ mod tests {
     use crate::case_scratch::Scratch;
     use crate::relocate::blocks::build_root_segments;
     use crate::relocate::wrap::WrapRun;
+
+    #[test]
+    #[ignore = "Kiln WP-5162: checked cuts reopen macro-written brace groups"]
+    fn wp426_rule_m_projects_an_empty_retained_header() {
+        use crate::relocate::blocks::{MacroRootCut, RootSegment};
+        use crate::relocate::requalify::Side;
+
+        const SOURCE: &str = "#define OPEN namespace legacy { namespace detail {\n\
+            #define CLOSE } }\n\
+            OPEN\nint move_me;\nCLOSE\n";
+        let scratch = Scratch::in_test_root_or_temp("wp426-cut-plan").unwrap();
+        let tree = Tree::new(&scratch, "case", &[("a.cpp", SOURCE.as_bytes())]).unwrap();
+        let observer = tree.observer("a.cpp", "c++20", &[]);
+        let mut opts = ParseOptions::default();
+        opts.written = true;
+        opts.pp_record = true;
+        let (_, result) = tree
+            .parse(&observer, &opts, |unit| {
+                let ast = unit.ast();
+                let sm = unit.sm();
+                let mut defs = ast.namespace_defs();
+                let root = defs.next().unwrap().decl;
+                let inner = defs.next().unwrap().decl;
+                let chain = slip_kiln::openings::reopen_chain(unit, root, inner).unwrap();
+                assert_ne!(chain[0].lbrace, chain[1].lbrace);
+                let file = unit.main_file().unwrap();
+                let at = SOURCE.find("int move_me").unwrap() as u32;
+                let end = SOURCE.rfind("CLOSE").unwrap() as u32;
+                let placement = unit.placement_admissible(file, at).unwrap();
+                assert_eq!(placement.opening, inner);
+                let mut segments =
+                    build_root_segments(file, u64::from(at), u64::from(end), vec![]).unwrap();
+                segments
+                    .segments
+                    .insert(0, RootSegment { lo: u64::from(at), hi: u64::from(at), side: Side::S });
+                segments.first_cut =
+                    Some(MacroRootCut { at: sm.loc(file, at), openings: vec![root, inner] });
+                let projection = Projection::from_plan(unit, &[(root, Some(&segments))]).unwrap();
+                assert_eq!(projection.edited, [root, inner]);
+                let acme = ast.symbols().intern("acme");
+                RequalSession::with_split_segments(
+                    ast,
+                    sm,
+                    unit.pp_record().unwrap(),
+                    &projection.edited,
+                    &projection.segments,
+                    acme,
+                    &[],
+                )
+                .unwrap();
+            })
+            .unwrap();
+        result.expect("Kiln parsed the macro cut fixture");
+    }
 
     /// Use the same projection and directive conversion as the renderer.
     /// Both the lead's insertion order and the edited-opening set matter.

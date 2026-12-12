@@ -276,13 +276,13 @@ pub(super) fn collect(
             roles.iter().enumerate().map(|(i, r)| (r.decl, i)).collect();
         for (dd, key) in dropped {
             let kept = deduped.get(&key).map(|c| c.decl);
-            let outer = kept.is_some_and(|k| component_chain(ast, k).contains(&dd));
+            let outer = kept.is_some_and(|k| component_chain(ast, sm, k).contains(&dd));
             if !outer && let Some(&i) = row_of.get(&dd) {
                 roles[i].complete = Some(RoleGap::OffsetShared);
             }
         }
     }
-    component_counts(ast, &mut roles);
+    component_counts(ast, sm, &mut roles);
     let candidates: Vec<OpeningCandidate> = deduped.into_values().collect();
     // Outside-opening units (MF3) per owned file path.
     let mut outside_by_file: BTreeMap<Vec<u8>, BTreeSet<Digest>> = BTreeMap::new();
@@ -1276,17 +1276,27 @@ pub(super) fn collect(
     Ok((out, roles))
 }
 
-/// The nested-name definition `d` is a component of, outermost first: `d` and each
-/// lexical parent namespace with the same `full` extent (`kiln/spec/ast.md` §19.4:
-/// `namespace a::b::c {` gives each component a row with the same `full`).
-fn component_chain(ast: &Ast, d: DeclId) -> Vec<DeclId> {
+/// Openings sharing one physical block, from outermost through `d`. Distinct
+/// macro tokens may share the same file span. Both the full and body spans must
+/// agree before they can occupy one block row.
+fn component_chain(ast: &Ast, sm: &SourceManager, d: DeclId) -> Vec<DeclId> {
     let mut chain = vec![d];
-    let Some(full) = ast.decl_extents.get(d).map(|e| e.full) else { return chain };
+    let Some(ext) = ast.decl_extents.get(d) else { return chain };
+    let physical = |row: &slip_kiln::kiln::ast::decl_extents::DeclExtent| {
+        Some((file_span_offsets(sm, row.full)?, file_span_offsets_allow_empty(sm, row.body)?))
+    };
+    let macro_span = ext.full.lo.is_macro().then(|| physical(ext)).flatten();
     let mut cur = ast.decls.lexical_ctx(d);
     for _ in 0..256 {
         let Some(p) = cur else { break };
-        if ast.decls.get(p).kind() != DeclKind::Namespace
-            || ast.decl_extents.get(p).map(|e| e.full) != Some(full)
+        if ast.decls.get(p).kind() != DeclKind::Namespace {
+            break;
+        }
+        let Some(parent) = ast.decl_extents.get(p) else { break };
+        if parent.full != ext.full
+            && !(parent.full.lo.is_macro()
+                && macro_span.is_some()
+                && physical(parent) == macro_span)
         {
             break;
         }
@@ -1300,11 +1310,11 @@ fn component_chain(ast: &Ast, d: DeclId) -> Vec<DeclId> {
 /// Sets each role row's `component` `(index, count)`: its place in its
 /// nested-name definition's chain ([`component_chain`]) and the chain's length
 /// among the rows written.
-fn component_counts(ast: &Ast, roles: &mut [RoleCand]) {
+fn component_counts(ast: &Ast, sm: &SourceManager, roles: &mut [RoleCand]) {
     let mut count: HashMap<DeclId, u64> = HashMap::new();
     let mut place: Vec<(DeclId, u64)> = Vec::with_capacity(roles.len());
     for r in roles.iter() {
-        let chain = component_chain(ast, r.decl);
+        let chain = component_chain(ast, sm, r.decl);
         let top = chain[0];
         let index = chain.len() as u64 - 1;
         let c = count.entry(top).or_insert(0);

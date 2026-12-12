@@ -40,8 +40,9 @@ use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, RouteKind, WrittenRe
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, resolve_ns_path};
 use slip_kiln::kiln::requal::{
     MemberDeclaratorForm, RequalSession, SplitSegmentRefusal, UnchangedDeclarator,
-    respell_admissible, respell_member_declarator_admissible, respell_member_declarator_in_place,
-    respell_namespace_declarator_admissible, respell_out_of_line_in_place,
+    respell_admissible, respell_admissible_projected, respell_member_declarator_admissible,
+    respell_member_declarator_in_place, respell_namespace_declarator_admissible,
+    respell_out_of_line_in_place,
 };
 use slip_kiln::kiln::source::Span;
 use slip_kiln::kiln::source::symbol::Symbol;
@@ -170,6 +171,8 @@ pub(super) struct Ask<'a> {
     pub(super) requal: Option<&'a RequalSession<'a, 'static>>,
     pub(super) retained: Option<Result<&'a RequalSession<'a, 'static>, &'a SplitSegmentRefusal>>,
     pub(super) refuse_wrapped_retained: bool,
+    /// A file-written reference across a macro-opened root's split.
+    pub(super) split_reference: bool,
     /// The anchor row.
     pub(super) anchor: WrittenRefId,
     /// The terminal row that identifies the entity being declared.
@@ -265,6 +268,15 @@ fn pieces_of(
     }
     let anchor = anchor_piece(ask, keys)?;
     only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo))?;
+    if ask.split_reference {
+        let Some(Ok(session)) = ask.retained else { return Err(Reason::SpellRejected) };
+        let replaced = u8::try_from(components.len() - 1).map_err(|_| Reason::SpellRejected)?;
+        let prefix = respell_admissible_projected(session, ask.anchor, replaced, true)
+            .map_err(|_| Reason::SpellRejected)?;
+        let path =
+            prefix.iter().map(|part| part.as_str(ast.symbols()).as_bytes().to_vec()).collect();
+        return Ok(Spelled::Replace(spelled(true, path, anchor, 3)));
+    }
     let unqualified = components.len() == 1 && !global;
     let needs_declarator_proof =
         side == Side::M && !global && function_or_variable_declarator(ast, ask.terminal);

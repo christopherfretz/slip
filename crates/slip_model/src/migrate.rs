@@ -89,6 +89,8 @@ pub const BASIS_EXT_DIRECTIVE_FALLBACK: u64 = 33;
 /// a run), its subtree movers over every observer (the one refusal's pin set) and
 /// the openings of its subtree whose block holds runs ([`RootMovers`]).
 pub const BASIS_FILE_EXT_ROOT_MOVERS: u64 = 41;
+/// Each root that keeps its macro header and begins moving at a file-text cut.
+pub const BASIS_FILE_EXT_MACRO_ROOT_CUTS: u64 = 42;
 
 pub use crate::migrate_survey::{
     AdlUseEntry, AdlUseHow, AdlUsesFact, AliasEntry, AliasesFact, BASIS_EXT_DIRECTIVES,
@@ -4025,8 +4027,101 @@ pub struct RootMoverSet {
     pub movers: Vec<Digest>,
     /// The `open_offset`s of the openings of the root's subtree in this file whose
     /// [`BlockDecision::runs`] is not empty (the root's own included), strictly
-    /// ascending and not empty.
+    /// ascending and not empty for kind 41.
     pub blocks: Vec<u64>,
+}
+
+/// A macro-opened root with a leading transition and optional stayer runs.
+#[derive(Clone, Debug)]
+pub struct MacroRootCut {
+    /// First mover's file offset, after the macro-written header.
+    pub first_mover: u64,
+    /// Root opening, shared mover pins and blocks with stayer runs.
+    pub root: RootMoverSet,
+}
+
+/// Kind 42, sorted by the file offset of the root openings.
+#[derive(Debug)]
+pub struct MacroRootCuts(pub Vec<MacroRootCut>);
+
+impl MacroRootCuts {
+    /// Encodes the leading cuts and their shared pin and run sets.
+    pub fn into_row(&self) -> FactRow {
+        let mut e = Encoder::new();
+        e.count(self.0.len());
+        for cut in &self.0 {
+            e.uv(cut.first_mover);
+            cut.root.encode(&mut e);
+        }
+        FactRow { kind: BASIS_FILE_EXT_MACRO_ROOT_CUTS, payload: e.into_bytes() }
+    }
+
+    /// Decodes the canonical, ascending entries.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut d = Decoder::new(bytes);
+        let n = d.count()?;
+        if n == 0 {
+            return Err(malformed(0, "MacroRootCuts must have at least one root"));
+        }
+        let mut rows: Vec<MacroRootCut> = Vec::with_capacity(n.min(64));
+        for _ in 0..n {
+            let at = d.offset();
+            let first_mover = d.uv()?;
+            let root = RootMoverSet::decode(&mut d)?;
+            if first_mover <= root.open_offset
+                || root.movers.is_empty()
+                || rows.last().is_some_and(|prev| prev.root.open_offset >= root.open_offset)
+            {
+                return Err(malformed(at, "invalid MacroRootCuts entry"));
+            }
+            rows.push(MacroRootCut { first_mover, root });
+        }
+        d.finish()?;
+        Ok(Self(rows))
+    }
+
+    /// Returns the cut and pins for this root opening.
+    pub fn into_cut(self, open_offset: u64) -> Option<MacroRootCut> {
+        self.0.into_iter().find(|entry| entry.root.open_offset == open_offset)
+    }
+}
+
+impl RootMoverSet {
+    fn encode(&self, e: &mut Encoder) {
+        e.uv(self.open_offset).count(self.movers.len());
+        for key in &self.movers {
+            e.digest(key);
+        }
+        e.count(self.blocks.len());
+        for &block in &self.blocks {
+            e.uv(block);
+        }
+    }
+
+    fn decode(d: &mut Decoder<'_>) -> Result<Self, Error> {
+        let open_offset = d.uv()?;
+        let m = d.count()?;
+        let mut movers = Vec::with_capacity(m.min(64));
+        for _ in 0..m {
+            let at = d.offset();
+            let key = d.digest()?;
+            if movers.last().is_some_and(|p| *p >= key) {
+                return Err(malformed(at, "RootMoverSet movers not strictly ascending"));
+            }
+            movers.push(key);
+        }
+        let b = d.count()?;
+        let mut blocks = Vec::with_capacity(b.min(64));
+        for _ in 0..b {
+            let at = d.offset();
+            let off = d.uv()?;
+            if blocks.last().is_some_and(|p| *p >= off) {
+                return Err(malformed(at, "RootMoverSet blocks not strictly ascending"));
+            }
+            blocks.push(off);
+        }
+        Ok(Self { open_offset, movers, blocks })
+    }
 }
 
 /// Per-file basis extension kind 41 ([`BASIS_FILE_EXT_ROOT_MOVERS`], design 194r
@@ -4053,15 +4148,8 @@ impl RootMovers {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut e = Encoder::new();
         e.count(self.roots.len());
-        for r in &self.roots {
-            e.uv(r.open_offset).count(r.movers.len());
-            for k in &r.movers {
-                e.digest(k);
-            }
-            e.count(r.blocks.len());
-            for &b in &r.blocks {
-                e.uv(b);
-            }
+        for root in &self.roots {
+            root.encode(&mut e);
         }
         e.into_bytes()
     }
@@ -4080,36 +4168,15 @@ impl RootMovers {
         let mut roots: Vec<RootMoverSet> = Vec::with_capacity(n.min(64));
         for _ in 0..n {
             let at = d.offset();
-            let open_offset = d.uv()?;
-            if roots.last().is_some_and(|p| p.open_offset >= open_offset) {
+            let root = RootMoverSet::decode(&mut d)?;
+            if roots.last().is_some_and(|p| p.open_offset >= root.open_offset) {
                 return Err(malformed(at, "RootMovers roots not strictly ascending"));
             }
-            // An empty mover list decodes: the map, not the codec, refuses it
-            // (`wrap_pins_empty`, design 194r §2.6), so the rule has one owner.
-            let m = d.count()?;
-            let mut movers: Vec<Digest> = Vec::with_capacity(m.min(64));
-            for _ in 0..m {
-                let k_at = d.offset();
-                let k = d.digest()?;
-                if movers.last().is_some_and(|p| *p >= k) {
-                    return Err(malformed(k_at, "RootMoverSet movers not strictly ascending"));
-                }
-                movers.push(k);
-            }
-            let b = d.count()?;
-            if b == 0 {
+            if root.blocks.is_empty() {
                 return Err(malformed(at, "RootMoverSet blocks empty"));
             }
-            let mut blocks: Vec<u64> = Vec::with_capacity(b.min(64));
-            for _ in 0..b {
-                let b_at = d.offset();
-                let off = d.uv()?;
-                if blocks.last().is_some_and(|p| *p >= off) {
-                    return Err(malformed(b_at, "RootMoverSet blocks not strictly ascending"));
-                }
-                blocks.push(off);
-            }
-            roots.push(RootMoverSet { open_offset, movers, blocks });
+            // The map rejects empty movers (design 194r §2.6).
+            roots.push(root);
         }
         d.finish()?;
         Ok(RootMovers { roots })

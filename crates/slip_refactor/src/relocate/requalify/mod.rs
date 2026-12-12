@@ -10,7 +10,7 @@ mod bodies;
 pub mod claims;
 mod landings;
 pub mod propose;
-mod retained;
+pub(in crate::relocate) mod retained;
 pub mod rows;
 mod spell;
 mod udir;

@@ -553,13 +553,18 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             let retained_declarator = view_side == Side::S
                                 && rung != spell::Rung::Reroot
                                 && spell::function_or_variable_declarator(ast, row.terminal);
+                            let split_reference = tier == Tier::File
+                                && row.head.is_none()
+                                && rung != spell::Rung::Reroot
+                                && !spell::function_or_variable_declarator(ast, row.terminal)
+                                && world.has_macro_cut_for(view);
                             let wrapped = retained_declarator && world.has_wrapped_openings();
                             let wrapped_cures = if wrapped && !has_refused_openings {
                                 paired_route_movers(row, after_image)
                             } else {
                                 Vec::new()
                             };
-                            let retained = if retained_declarator {
+                            let retained = if retained_declarator || split_reference {
                                 retained_requal
                                     .get_or_init(|| {
                                         retained::session(unit, rule, &world, &rows, after_image)
@@ -582,6 +587,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 world: &world,
                                 requal: requal.as_ref(),
                                 retained: if wrapped_fallback { None } else { retained },
+                                split_reference,
                                 refuse_wrapped_retained: wrapped_fallback
                                     && !wrapped_cures.is_empty(),
                                 anchor: row.id,
@@ -744,6 +750,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 world: &world,
                                 requal: requal.as_ref(),
                                 retained: None,
+                                split_reference: false,
                                 refuse_wrapped_retained: false,
                                 anchor: row.id,
                                 terminal: row.terminal,

@@ -257,6 +257,42 @@ pub fn plain_chain(
     Ok(chain)
 }
 
+/// A root-to-member chain for a checked rule M cut. Each declaration provides
+/// the names and raw brace identity of its header, including macro deliveries.
+pub fn reopen_chain(
+    unit: &Unit<'_>,
+    root: DeclId,
+    inner: DeclId,
+) -> Result<Vec<NamespaceDef>, NotPlainAt> {
+    let ast = unit.ast();
+    let mut chain = Vec::new();
+    let mut at = inner;
+    loop {
+        let refusal = |why| NotPlainAt { decl: at, why };
+        let def = ast.namespace_def(at).ok_or_else(|| refusal(NotPlain::NoRecord))?;
+        let entity = ast.decls.namespace(at).ok_or_else(|| refusal(NotPlain::NoRecord))?;
+        if def.inline_kw.is_some() || entity.is_inline() {
+            return Err(refusal(NotPlain::Inline));
+        }
+        if def.has_attrs {
+            return Err(refusal(NotPlain::Attrs));
+        }
+        if def.name.is_none() {
+            return Err(refusal(NotPlain::Anonymous));
+        }
+        chain.push(def);
+        if at == root {
+            break;
+        }
+        if ast.decls.get(def.parent).kind() != DeclKind::Namespace {
+            return Err(refusal(NotPlain::Parent));
+        }
+        at = def.parent;
+    }
+    chain.reverse();
+    Ok(chain)
+}
+
 /// Whether text can be pasted at decoded byte `offset` of `file` (Kiln's
 /// `kiln_driver::placement_admissible`, WP-4046/WP-4063, `kiln/spec/ast.md`
 /// §4.3.1); [`Unit::placement_admissible`] for a unit.
