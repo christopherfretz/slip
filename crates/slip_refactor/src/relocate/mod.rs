@@ -139,6 +139,9 @@ pub struct ObserverFacts {
     /// whose binding text is rebuilt and that name nothing under `--from` (a diagnosed
     /// declarator), counted rather than guessed.
     pub bqual_unattributed: u64,
+    /// WP-406: ordinary routes the paired-route rule judged alive on both sides
+    /// (`m4.survey.paired_routes`; kind-35 definition routes and kind-7 rows).
+    pub paired_routes: u64,
     /// Exact deterministic work counters recorded during fact extraction (WP-229).
     pub work: ExtractWork,
 }
@@ -302,7 +305,7 @@ pub fn extract_facts_from_digest(
     let (survey_fact_bytes, directive_table_passes) = collect_survey_rows(
         unit,
         rule,
-        &paired_reach,
+        &paired_reach.reach,
         &mut keys,
         &mut ns_cache,
         &mut file_cache,
@@ -333,6 +336,7 @@ pub fn extract_facts_from_digest(
         used_attributed,
         unlisted_unkeyed,
         bqual_unattributed,
+        paired_routes: paired_reach.routes,
         work,
     })
 }

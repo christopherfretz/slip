@@ -81,7 +81,7 @@ pub(super) struct LookupFacts {
     /// alive on both sides, with the unit the route reaches (`None`: a unit with no
     /// key, which U1 reads as a reached stayer). The directives survey credits them
     /// to the directive's reach, so U1 pairs or retargets it for that unit.
-    pub(super) paired_reach: Vec<(DeclId, Option<Digest>)>,
+    pub(super) paired_reach: PairedReach,
 }
 
 impl LookupFacts {
@@ -146,7 +146,7 @@ fn collect_from_refs(
     let mut params: Option<HashMap<DeclId, DeclId>> = None;
     let mut per_file: BTreeMap<Vec<u8>, Vec<HoldRow>> = BTreeMap::new();
     let mut ordinary = BTreeMap::new();
-    let mut paired_reach = Vec::new();
+    let mut paired_reach = PairedReach::default();
 
     // 1. Main entries (`WrittenRef`).
     for (id, e) in refs.iter() {
@@ -605,7 +605,7 @@ fn collect_ordinary_definition(
     row: &WrittenRef,
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
     holds: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
-    paired_reach: &mut Vec<(DeclId, Option<Digest>)>,
+    paired_reach: &mut PairedReach,
 ) -> Result<(), String> {
     if !matches!(row.role, RefRole::Expr | RefRole::Operator) || row.qualifier != RefQualifier::NONE
     {
@@ -773,7 +773,7 @@ fn process_row(
     ties: &mut FriendTies,
     row: &RawRow<'_>,
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
-    paired_reach: &mut Vec<(DeclId, Option<Digest>)>,
+    paired_reach: &mut PairedReach,
 ) -> Result<(), String> {
     // Design 227r kind 7 holds cover unqualified / ADL function, operator,
     // literal-operator, and token-less selections only. Skip the two new
@@ -1289,19 +1289,28 @@ fn is_paired_directive(
     !loc.is_macro() && is_editable_loc(sm, file_cache, loc)
 }
 
-/// Credits `found` to the reach of every directive of a paired route (WP-406).
-fn credit_paired_route(
-    udirs: &[DeclId],
-    found: UnitRef,
-    paired_reach: &mut Vec<(DeclId, Option<Digest>)>,
-) {
+/// What the paired-route rule (WP-406) hands on: the found units credited to each
+/// paired directive's reach (for the directives survey) and how many routes it judged
+/// alive (the survey counter `m4.survey.paired_routes`).
+#[derive(Debug, Default)]
+pub(super) struct PairedReach {
+    /// `(directive, found unit)`: `None` for a pinned (content-keyed) found unit.
+    pub(super) reach: Vec<(DeclId, Option<Digest>)>,
+    /// Routes judged alive on both sides: kind-35 definition routes and kind-7 rows.
+    pub(super) routes: u64,
+}
+
+/// Credits `found` to the reach of every directive of a paired route (WP-406), and
+/// counts the route.
+fn credit_paired_route(udirs: &[DeclId], found: UnitRef, paired_reach: &mut PairedReach) {
+    paired_reach.routes += 1;
     let unit = match found {
         UnitRef::Keyed(k) => Some(k),
         UnitRef::Pinned => None,
         // Outside `--from`: never moves, and U1 does not count it.
         UnitRef::Fixed => return,
     };
-    paired_reach.extend(udirs.iter().map(|&d| (d, unit)));
+    paired_reach.reach.extend(udirs.iter().map(|&d| (d, unit)));
 }
 
 /// Design 227r §2.3: returns `Some(class)` if `row` gets a hold, `None` if it is a
@@ -1981,7 +1990,7 @@ template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool 
                     row,
                     &mut out,
                     &mut BTreeMap::new(),
-                    &mut Vec::new(),
+                    &mut PairedReach::default(),
                 );
                 let err = got.expect_err("an unowned prototype must refuse");
                 let cause = "definition lookup endpoint has no canonical namespace unit";

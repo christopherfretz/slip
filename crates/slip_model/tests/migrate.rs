@@ -269,6 +269,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             member: d(6),
             unit: d(1),
             is_virtual: true,
+            name: "legacy::C::m".to_owned(),
         }],
     };
     let used = UsedDeclaredOnlyFact { used: vec![d(6)], incomplete: false };
@@ -491,7 +492,7 @@ fn fact_blob_and_payload_reader_guards() {
     e.count(1).digest(&d(1)).count(1).digest(&d(1)).count(0);
     assert_eq!(DefinedFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
     let mut e = Encoder::new();
-    e.count(0).count(0).count(1).digest(&d(1)).digest(&d(1)).u8(0);
+    e.count(0).count(0).count(1).digest(&d(1)).digest(&d(1)).u8(0).str("legacy::X");
     assert_eq!(DefinedFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
 
     // UsedDeclaredOnlyFact: empty (incomplete=false), bad bool, unsorted rejected.

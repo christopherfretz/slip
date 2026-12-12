@@ -277,3 +277,64 @@ int main() { return k() - 1; }
         assert!(kept || e.verified == Some(false), "{tag}: {:?}\n{image}", e.verified);
     }
 }
+
+/// The routes the paired-route rule judged alive in the fixture's survey
+/// (`m4.survey.paired_routes`).
+fn paired_routes(done: &Done) -> u64 {
+    done.fx.extracted.iter().map(|obs| obs.paired_routes).sum()
+}
+
+/// The `KnownBitsTest` shape: a dependent call in a template whose definition
+/// context precedes the file's `using namespace legacy;`. Ordinary lookup runs at
+/// the definition only, so Kiln records no route through the directive: the call
+/// reaches the operator by argument-dependent lookup alone and its row stays tied:
+/// with `V` held, the operator stays with it (moved, nothing would find it), and no
+/// route counts as alive.
+#[test]
+fn wp406_directive_after_the_template_definition_keeps_the_tie() {
+    let p = "namespace pr {
+struct Out { int n = 0; };
+template <class T> int show(Out &o, const T &v) { return o << v; }
+}
+";
+    let m = "#include \"p.h\"
+namespace legacy {
+struct V {};
+inline int operator<<(pr::Out &, const V &) { return 7; }
+inline int unrelated() { return 42; }
+}
+using namespace legacy;
+int main() { pr::Out o; return pr::show(o, V{}) == 7 && unrelated() == 42 ? 0 : 1; }
+";
+    let tag = "wp406_directive_after_definition";
+    let done = converge(tag, &[("p.h", p), ("m.cpp", m)], &one("m.cpp"), "stay legacy::V");
+    assert!(done.stays("legacy::operator<<"), "{}", done.summary());
+    assert!(!done.stays("legacy::unrelated()"), "{}", done.summary());
+    assert_eq!(paired_routes(&done), 0, "{}", done.summary());
+    assert_verified(tag, &done, "m.cpp");
+}
+
+/// Control: the directive precedes the template, so it is in effect where the
+/// dependent call's ordinary lookup runs. Kiln records the route; it is alive on
+/// both sides, the operator is no S6 seed, and everything moves.
+#[test]
+fn wp406_directive_before_the_template_definition_is_alive() {
+    let p = "namespace legacy {
+struct V {};
+inline int operator<<(int &, const V &) { return 7; }
+}
+using namespace legacy;
+namespace pr {
+template <class T> int show(int &o, const T &v) { return o << v; }
+}
+";
+    let m = "#include \"p.h\"
+int main() { int o = 0; return pr::show(o, V{}) == 7 ? 0 : 1; }
+";
+    let tag = "wp406_directive_before_definition";
+    let done = converge(tag, &[("p.h", p), ("m.cpp", m)], &one("m.cpp"), "");
+    assert!(!done.stays("legacy::operator<<"), "{}", done.summary());
+    assert!(!done.stays("legacy::V"), "{}", done.summary());
+    assert!(paired_routes(&done) > 0, "{}", done.summary());
+    assert_verified(tag, &done, "m.cpp");
+}
