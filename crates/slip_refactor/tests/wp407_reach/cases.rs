@@ -14,11 +14,7 @@ fn arm(done: &Done, name: &str) -> Option<String> {
 
 /// The lost reaches, as `(function, type)` names.
 fn lost(done: &Done) -> Vec<(String, String)> {
-    done.out
-        .adl_reach_lost
-        .iter()
-        .map(|r| (r.function_name.clone(), r.from_name.clone()))
-        .collect()
+    done.out.adl_reach_lost.iter().map(|r| (r.function_name.clone(), r.from_name.clone())).collect()
 }
 
 /// (a) A staying free function holds no parameter type. `operator<<` over `Time`
@@ -91,8 +87,12 @@ inline bool user(T t) { return t == 1; }
 inline int unrelated() { return 42; }
 }
 ";
-    let got =
-        converge("wp407_use_holds", &[("t.cpp", src)], &[("t.cpp", &[])], "stay legacy::operator==");
+    let got = converge(
+        "wp407_use_holds",
+        &[("t.cpp", src)],
+        &[("t.cpp", &[])],
+        "stay legacy::operator==",
+    );
     assert!(got.stays("legacy::T"), "{}", got.summary());
     assert_eq!(arm(&got, "legacy::T").as_deref(), Some("adl:h_op"), "{}", got.summary());
     assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());

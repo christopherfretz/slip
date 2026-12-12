@@ -6006,7 +6006,13 @@ fn wp407_h_reach_is_forward_only() {
     };
 
     // The function stays: neither bringer is held, the reach from each is reported.
-    let out = fold_holds(b"/src/f.h", &ents, vec![], vec![reach(UnitRef::Keyed(k_f))], "stay legacy::f\n");
+    let out = fold_holds(
+        b"/src/f.h",
+        &ents,
+        vec![],
+        vec![reach(UnitRef::Keyed(k_f))],
+        "stay legacy::f\n",
+    );
     assert_eq!(out.stay_set.get(&k_f), Some(&[StayReason::S3Policy][..]));
     assert!(!out.stay_set.contains(&k_b), "a staying function holds no bringer");
     assert!(!out.stay_set.contains(&k_c), "a staying function holds no bringer");
@@ -6046,7 +6052,13 @@ fn wp407_h_reach_is_forward_only() {
     );
 
     // One bringer stays and the function moves: alive, nothing added, nothing lost.
-    let out = fold_holds(b"/src/f.h", &ents, vec![], vec![reach(UnitRef::Keyed(k_f))], "stay legacy::B\n");
+    let out = fold_holds(
+        b"/src/f.h",
+        &ents,
+        vec![],
+        vec![reach(UnitRef::Keyed(k_f))],
+        "stay legacy::B\n",
+    );
     assert!(!out.stay_set.contains(&k_f) && !out.stay_set.contains(&k_c));
     assert!(out.adl_reach_lost.is_empty());
 
