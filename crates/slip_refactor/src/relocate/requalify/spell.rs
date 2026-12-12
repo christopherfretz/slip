@@ -287,8 +287,13 @@ fn pieces_of(
         Rung::Written | Rung::Full => {
             let image = match image_path(ask, side, view) {
                 Ok(image) => image,
-                Err(Why::Spell(_)) if side == Side::M => {
-                    return exact_spelling(anchor);
+                // WP-404: where the in-place fallback does not apply (the name is
+                // no redeclaration), the refusal keeps the image path's code.
+                Err(Why::Spell(image)) if side == Side::M => {
+                    return match exact_spelling(anchor) {
+                        Err(Why::Spell(R::InPlaceNotRedecl)) => Err(image.into()),
+                        other => other,
+                    };
                 }
                 Err(reason) => return Err(reason),
             };

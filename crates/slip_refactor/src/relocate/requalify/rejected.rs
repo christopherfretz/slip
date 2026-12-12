@@ -55,7 +55,8 @@ codes! {
     // in_place_path()
     /// The in-place query needs a one-component `--from` and `--to`.
     InPlaceRuleNotSimple = "in_place_rule_not_simple",
-    /// The anchor is no redeclaration.
+    /// The anchor is no redeclaration. Where the in-place query is the fallback of
+    /// a moving view's refused image path, that path's code is kept instead.
     InPlaceNotRedecl = "in_place_not_redecl",
     /// The anchor's redeclaration names no declaration.
     InPlaceNoDeclaration = "in_place_no_declaration",
