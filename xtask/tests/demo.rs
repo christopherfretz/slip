@@ -850,6 +850,7 @@ fn shard(observer: Digest, phase: Phase, round: u64, c: Vec<Counter>) -> Shard {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        binding_changes: None,
     }
 }
 

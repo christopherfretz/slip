@@ -80,6 +80,95 @@ pub const SCOPED_STAYER: u64 = 4;
 /// passes (the §8 limit, `pattern_accepted`: a gain the edit did not create).
 pub const SCOPED_EXISTING: u64 = 5;
 
+/// The entity or built-in operation selected at an instantiated pattern site.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SelectionTarget {
+    /// The selected entity's mapped key.
+    Entity(Digest),
+    Builtin,
+}
+
+/// The selected target and how Kiln formed the operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SelectionOutcome {
+    pub target: SelectionTarget,
+    pub rewritten: bool,
+    pub reversed: bool,
+}
+
+/// An in-memory G-pat row, in addition to the bytes used by the relaxed digest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SelectionRow {
+    /// The operator token index for a fold and zero for a single-token site.
+    pub slot: u8,
+    /// The specialization's mapped identity, file-scoped for TU-local units.
+    pub specialization: Digest,
+    /// Absent when Kiln's row does not identify an actual selection.
+    pub outcome: Option<SelectionOutcome>,
+    /// The selected declaration's fold unit ID, when available directly.
+    pub unit: Option<Digest>,
+    /// The lexical holder's fold unit ID, when available directly.
+    pub holder: Option<Digest>,
+}
+
+/// The image in which a rejected definition-time candidate was present.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CandidateDirection {
+    Lost,
+    Gained,
+}
+
+/// What changed at a site of a declared unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BindingEvidence {
+    Selection {
+        slot: u8,
+        specialization: Digest,
+        before: SelectionOutcome,
+        after: SelectionOutcome,
+    },
+    Candidate {
+        direction: CandidateDirection,
+        /// The candidate's mapped key, which can differ from its fold unit ID.
+        key: Digest,
+    },
+}
+
+/// A changed selection or rejected definition-time candidate at one aligned site.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BindingChange {
+    /// The changed finding's key.
+    pub key: Digest,
+    /// The index of the aligned site in the two relaxed frames.
+    pub site: u64,
+    pub evidence: BindingEvidence,
+    /// Proposed source IDs. The fold confirms which are current movers.
+    pub before_unit: Option<Digest>,
+    pub after_unit: Option<Digest>,
+    /// The fold unit ID agreed by both lexical holders, when known.
+    pub holder: Option<Digest>,
+}
+
+impl BindingChange {
+    /// Whether the evidence identifies a change and has the appropriate source IDs.
+    pub fn valid(&self) -> bool {
+        match self.evidence {
+            BindingEvidence::Selection { before, after, .. } => before != after,
+            BindingEvidence::Candidate { direction, .. } => {
+                self.holder.is_none()
+                    && match direction {
+                        CandidateDirection::Lost => {
+                            self.before_unit.is_some() && self.after_unit.is_none()
+                        }
+                        CandidateDirection::Gained => {
+                            self.after_unit.is_some() && self.before_unit.is_none()
+                        }
+                    }
+            }
+        }
+    }
+}
+
 /// One site of a [`RelaxedUnit`] (`spec/digest.md` §8, `m4-trusted-base-gaps.md` §1.1).
 #[allow(
     clippy::struct_excessive_bools,
@@ -127,6 +216,13 @@ pub struct RelaxedSite {
     pub main: bool,
     /// Kind 2 (string): claim indices of its markers, in order (§1.1, §4.2).
     pub marks: Vec<u64>,
+    /// Kind 1 (set): selection rows in slot and specialization order. Rows
+    /// with the same coordinate are retained so an ambiguous join is visible.
+    /// Empty for sites without typed G-pat evidence.
+    pub selections: Vec<SelectionRow>,
+    /// Fold unit IDs parallel to `elems`, present only for a G-pat site with
+    /// exact written coordinates. An element may lack an unambiguous unit ID.
+    pub candidate_units: Option<Vec<Option<Digest>>>,
 }
 
 /// One unwitnessed changed set site folded over a verify run

@@ -15,16 +15,17 @@ use slip_kiln::kiln::ast::expr::{BinaryOp, ExprKind, UnaryOp};
 use slip_kiln::kiln::ast::ids::{DeclId, ExprId};
 use slip_kiln::kiln::ast::names::{DeclName, OverloadedOperator};
 use slip_kiln::kiln::ast::written_refs::{
-    PatternNode, REF_DEPENDENT, REF_REVERSED, REF_REWRITTEN, SPEC_BUILTIN, SpecRef, SpecRefId,
-    WrittenRefId,
+    PatternNode, REF_DEPENDENT, REF_GROUP, REF_INEXACT, REF_REVERSED, REF_REWRITTEN, SPEC_BUILTIN,
+    SpecRef, SpecRefId, WrittenRefId,
 };
 use slip_kiln::kiln::source::{Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
+use slip_model::relaxed::{SelectionOutcome, SelectionRow, SelectionTarget};
 
 use crate::keys::{KeyRes, Role, info};
 use crate::ns_refs::enclosing_namespace;
-use crate::relax::CandidateKind;
+use crate::relax::{CandidateKind, extract_unit_key};
 use crate::stream::Stream;
 use crate::walk::Walk;
 
@@ -955,9 +956,16 @@ impl RuleScope {
     }
 }
 
+/// The original selection bytes and a typed record for verify-fed stays.
+pub(crate) struct Selections {
+    pub bytes: Vec<Vec<u8>>,
+    pub count: u64,
+    pub rows: Vec<SelectionRow>,
+}
+
 /// Encodes all per-specialisation selection rows (`sel`, `m4-trusted-base-gaps.md`
-/// §3.2) for a set site's `(slot, entry)` pairs, returning `(sel_rows, rows_count)`
-/// or `None` if any row cannot be written determinately.
+/// §3.2) for a set site's `(slot, entry)` pairs. A row that cannot be written
+/// determinately makes the site inadmissible.
 ///
 /// Each row records its `PatternNode` `slot` (`0` for `Expr` or `Oper(_, 0)`,
 /// `1` for `Oper(_, 1)`) so a binary fold's second operator slot is distinct from
@@ -969,48 +977,113 @@ pub(crate) fn encode_sel_rows(
     w: &mut Walk<'_>,
     entries: &[(u8, WrittenRefId)],
     specs_by_entry: &HashMap<WrittenRefId, Vec<SpecRefId>>,
-) -> Option<(Vec<Vec<u8>>, u64)> {
+) -> Option<Selections> {
     let mut rows_with_kind: Vec<(Vec<u8>, u64)> = Vec::new();
+    let mut rows = Vec::new();
     for &(slot, entry) in entries {
         let Some(spec_ids) = specs_by_entry.get(&entry) else { continue };
+        let occurrence = w.ast.written_refs.get(entry);
+        let has_coordinate = exact_pattern_entry(w, entry);
+        let holder = if has_coordinate {
+            occurrence.enclosing.and_then(|d| binding_unit(w, d))
+        } else {
+            None
+        };
         for &sid in spec_ids {
             let row = *w.ast.written_refs.spec(sid);
-            rows_with_kind.push(encode_one_sel_row(w, slot, row)?);
+            let encoded = encode_one_sel_row(w, slot, row, has_coordinate, holder)?;
+            rows_with_kind.push((encoded.bytes, encoded.kind));
+            rows.extend(encoded.row);
         }
     }
     // Sort and deduplicate so `rows` matches the deduplicated `sel` rows and is
     // independent of recording order across binary-fold slots.
     rows_with_kind.sort_unstable();
     rows_with_kind.dedup();
-    let count_1_2 = rows_with_kind.iter().filter(|&&(_, k)| k == 1 || k == 2).count() as u64;
-    let sel_rows = rows_with_kind.into_iter().map(|(b, _)| b).collect();
-    Some((sel_rows, count_1_2))
+    let count = rows_with_kind.iter().filter(|&&(_, k)| k == 1 || k == 2).count() as u64;
+    let bytes = rows_with_kind.into_iter().map(|(b, _)| b).collect();
+    rows.sort_unstable_by_key(|r| (r.slot, r.specialization));
+    Some(Selections { bytes, count, rows })
 }
 
-fn encode_one_sel_row(w: &mut Walk<'_>, slot: u8, row: SpecRef) -> Option<(Vec<u8>, u64)> {
+struct EncodedSelection {
+    bytes: Vec<u8>,
+    kind: u64,
+    row: Option<SelectionRow>,
+}
+
+fn encode_one_sel_row(
+    w: &mut Walk<'_>,
+    slot: u8,
+    row: SpecRef,
+    has_coordinate: bool,
+    holder: Option<Digest>,
+) -> Option<EncodedSelection> {
     let mut s = Stream::new();
     let before_locals = w.unit.local_uses;
     w.write_ref(&mut s, row.spec);
+    let specialization_key = has_coordinate.then(|| extract_unit_key(s.as_bytes())).flatten();
     s.uv(u64::from(slot));
-    let kind: u64 = if let Some(ent) = row.entity {
+    let (kind, target) = if let Some(ent) = row.entity {
         let target = w.entity(w.ast.strip_shadow(ent));
         s.uv(1);
+        let start = s.as_bytes().len();
         w.write_ref(&mut s, target);
-        1
+        (1, extract_unit_key(&s.as_bytes()[start..]).map(SelectionTarget::Entity))
     } else if row.flags & SPEC_BUILTIN != 0 {
         s.uv(2);
-        2
+        (2, Some(SelectionTarget::Builtin))
     } else {
         s.uv(3);
-        3
+        (3, None)
     };
-    let flags: u64 =
-        u64::from(row.flags & REF_REWRITTEN != 0) | (u64::from(row.flags & REF_REVERSED != 0) << 1);
-    s.uv(flags);
+    let rewritten = row.flags & REF_REWRITTEN != 0;
+    let reversed = row.flags & REF_REVERSED != 0;
+    s.uv(u64::from(rewritten) | (u64::from(reversed) << 1));
     if s.cause().is_some() || w.unit.local_uses != before_locals {
         return None;
     }
-    Some((s.as_bytes().to_vec(), kind))
+    let selection = specialization_key
+        .and_then(|key| crate::query::unit_id_of(w, row.spec, key))
+        .map(|(specialization, _)| SelectionRow {
+            slot,
+            specialization,
+            outcome: target.map(|target| SelectionOutcome { target, rewritten, reversed }),
+            unit: row.entity.and_then(|d| binding_unit(w, d)),
+            holder,
+        });
+    Some(EncodedSelection { bytes: s.as_bytes().to_vec(), kind, row: selection })
+}
+
+/// A direct, authored namespace-scope unit. The fold has additional ownership
+/// rules for member, generated and keyless declarations. Leave those carriers
+/// unproposed here.
+pub(crate) fn binding_unit(w: &mut Walk<'_>, d: DeclId) -> Option<Digest> {
+    let ast = w.ast;
+    let d = w.entity(ast.strip_shadow(d));
+    let ctx = ast.redecl_context(ast.decls.get(d).ctx()?);
+    let lexical = ast.redecl_context(ast.decls.lexical_ctx(d)?);
+    let file_scope =
+        |ctx| matches!(ast.decls.get(ctx).kind(), DeclKind::Namespace | DeclKind::TranslationUnit);
+    if !file_scope(ctx)
+        || !file_scope(lexical)
+        || !matches!(info(ast.decls.get(d).kind()).role, Role::Entity(_))
+        || !matches!(crate::units::unit_class(w, d), Some(crate::units::UnitClass::Declared))
+    {
+        return None;
+    }
+    let KeyRes::Key { id, cause: None, .. } = w.key(d) else { return None };
+    crate::query::unit_id_of(w, d, id).map(|(id, _)| id)
+}
+
+/// Whether Kiln gives one exact, directly written coordinate for this occurrence.
+pub(crate) fn exact_pattern_entry(w: &Walk<'_>, id: WrittenRefId) -> bool {
+    let occurrence = w.ast.written_refs.get(id);
+    let loc = occurrence.range.lo;
+    occurrence.flags & (REF_GROUP | REF_INEXACT) == 0
+        && loc.is_valid()
+        && !loc.is_macro()
+        && w.sm.offset_of(loc).is_some()
 }
 
 /// Indexes a using-directive or using-declaration `d` onto its enclosing
@@ -1556,11 +1629,16 @@ mod tests {
             // both have `entity: None`, so ONLY `kind` distinguishes them!
             let r_builtin = SpecRef { spec: f_decl, entity: None, flags: SPEC_BUILTIN, ..base };
             let r_none = SpecRef { spec: f_decl, entity: None, flags: 0, ..base };
-            let (b_builtin, k_builtin) = super::encode_one_sel_row(&mut w, 0, r_builtin).unwrap();
-            let (b_none, k_none) = super::encode_one_sel_row(&mut w, 0, r_none).unwrap();
-            assert_eq!(k_builtin, 2);
-            assert_eq!(k_none, 3);
-            assert_ne!(b_builtin, b_none, "kind 2 and kind 3 MUST produce distinct sel bytes");
+            let builtin = super::encode_one_sel_row(&mut w, 0, r_builtin, true, None).unwrap();
+            let unresolved = super::encode_one_sel_row(&mut w, 0, r_none, true, None).unwrap();
+            assert_eq!(builtin.kind, 2);
+            assert_eq!(unresolved.kind, 3);
+            assert_ne!(builtin.bytes, unresolved.bytes, "the selection kinds have distinct bytes");
+            assert_eq!(
+                builtin.row.unwrap().outcome.unwrap().target,
+                super::SelectionTarget::Builtin
+            );
+            assert_eq!(unresolved.row.unwrap().outcome, None);
 
             // Same `(spec, entity)`, differing only in `REF_REWRITTEN` / `REF_REVERSED` / `slot`:
             let r_plain = SpecRef { spec: f_decl, entity: Some(f_decl), flags: 0, ..base };
@@ -1568,10 +1646,12 @@ mod tests {
                 SpecRef { spec: f_decl, entity: Some(f_decl), flags: REF_REWRITTEN, ..base };
             let r_reversed =
                 SpecRef { spec: f_decl, entity: Some(f_decl), flags: REF_REVERSED, ..base };
-            let (b_plain, _) = super::encode_one_sel_row(&mut w, 0, r_plain).unwrap();
-            let (b_slot1, _) = super::encode_one_sel_row(&mut w, 1, r_plain).unwrap();
-            let (b_rewritten, _) = super::encode_one_sel_row(&mut w, 0, r_rewritten).unwrap();
-            let (b_reversed, _) = super::encode_one_sel_row(&mut w, 0, r_reversed).unwrap();
+            let b_plain = super::encode_one_sel_row(&mut w, 0, r_plain, false, None).unwrap().bytes;
+            let b_slot1 = super::encode_one_sel_row(&mut w, 1, r_plain, false, None).unwrap().bytes;
+            let b_rewritten =
+                super::encode_one_sel_row(&mut w, 0, r_rewritten, false, None).unwrap().bytes;
+            let b_reversed =
+                super::encode_one_sel_row(&mut w, 0, r_reversed, false, None).unwrap().bytes;
             assert_ne!(b_plain, b_slot1, "slot 0 vs slot 1 MUST produce distinct sel bytes");
             assert_ne!(b_plain, b_rewritten, "REF_REWRITTEN MUST change sel bytes");
             assert_ne!(b_plain, b_reversed, "REF_REVERSED MUST change sel bytes");
@@ -1648,23 +1728,23 @@ mod tests {
                 HashMap::from([(e0, vec![first_row]), (e1, vec![first_row])]);
             let diff_slot1: HashMap<WrittenRefId, Vec<SpecRefId>> =
                 HashMap::from([(e0, vec![first_row]), (e1, vec![second_row])]);
-            let (sel_same, count_same) =
-                super::encode_sel_rows(&mut w, &entries, &same_both).unwrap();
-            let (sel_diff, count_diff) =
-                super::encode_sel_rows(&mut w, &entries, &diff_slot1).unwrap();
-            assert_eq!(count_same, 2, "both slot 0 and slot 1 rows must be counted");
-            assert_eq!(count_diff, 2, "both slot 0 and slot 1 rows must be counted");
-            assert_ne!(sel_same, sel_diff, "differing rows in binary-fold slot 1 MUST change sel");
+            let sel_same = super::encode_sel_rows(&mut w, &entries, &same_both).unwrap();
+            let sel_diff = super::encode_sel_rows(&mut w, &entries, &diff_slot1).unwrap();
+            assert_eq!(sel_same.count, 2, "both slot 0 and slot 1 rows must be counted");
+            assert_eq!(sel_diff.count, 2, "both slot 0 and slot 1 rows must be counted");
+            assert_ne!(
+                sel_same.bytes, sel_diff.bytes,
+                "differing rows in binary-fold slot 1 MUST change sel"
+            );
 
             // Case 2: swap across slots: (slot 0 -> first_row, slot 1 -> second_row) vs
             // (slot 0 -> second_row, slot 1 -> first_row).
             // Omitting `slot` from `encode_one_sel_row` makes these identical after sorting!
             let swapped_slots: HashMap<WrittenRefId, Vec<SpecRefId>> =
                 HashMap::from([(e0, vec![second_row]), (e1, vec![first_row])]);
-            let (sel_swapped, _) =
-                super::encode_sel_rows(&mut w, &entries, &swapped_slots).unwrap();
+            let sel_swapped = super::encode_sel_rows(&mut w, &entries, &swapped_slots).unwrap();
             assert_ne!(
-                sel_diff, sel_swapped,
+                sel_diff.bytes, sel_swapped.bytes,
                 "swapping selections across binary-fold slots 0 and 1 MUST change sel"
             );
         })

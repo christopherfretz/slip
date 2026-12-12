@@ -5,6 +5,43 @@
 
 use crate::Digest;
 
+/// An exact migration stay seeded by a binding mismatch in a judged attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct VerifyFedPin {
+    /// The preceding fold's source mover id.
+    pub unit: Digest,
+    /// The observer whose verdict carries the finding.
+    pub observer: Digest,
+    /// The unit key of the changed-binding finding.
+    pub finding: Digest,
+    /// The attempt that supplied the finding, numbered from zero.
+    pub attempt: u64,
+}
+
+impl std::fmt::Display for VerifyFedPin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}\t{}\t{}\t{}", self.unit, self.observer, self.finding, self.attempt)
+    }
+}
+
+impl std::str::FromStr for VerifyFedPin {
+    type Err = &'static str;
+
+    fn from_str(line: &str) -> Result<Self, Self::Err> {
+        let mut fields = line.split('\t');
+        let mut id = |message| fields.next().and_then(Digest::from_hex).ok_or(message);
+        let unit = id("invalid source unit id")?;
+        let observer = id("invalid observer id")?;
+        let finding = id("invalid finding key")?;
+        let attempt =
+            fields.next().and_then(|value| value.parse().ok()).ok_or("invalid attempt number")?;
+        if fields.next().is_some() {
+            return Err("extra field");
+        }
+        Ok(Self { unit, observer, finding, attempt })
+    }
+}
+
 /// The outcome of comparing one observer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum VerdictKind {

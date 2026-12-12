@@ -62,6 +62,7 @@ fn shard_with(phase: Phase, status: Status, watched_rows: Option<WatchedRows>) -
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        binding_changes: None,
     }
 }
 

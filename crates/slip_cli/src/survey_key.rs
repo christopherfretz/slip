@@ -438,6 +438,7 @@ mod tests {
             read_only_cuts: None,
             made_by,
             by_outcome: None,
+            binding_changes: None,
         }
     }
 

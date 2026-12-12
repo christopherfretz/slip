@@ -8,7 +8,7 @@
 //! cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
 //!         [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
 //!         [--only <substring>]… [--max-rounds <n>] [-j <n>]
-//!         [--slip <path>] [--verify-timeout <seconds>] [--keep]
+//!         [--slip <path>] [--verify-timeout <seconds>] [--verify-fed-rounds <n>] [--keep]
 //! ```
 //!
 //! Strictly read-only on the corpus source tree (`src/`). Zero string
@@ -34,6 +34,7 @@ use slip_model::declared::Declared;
 use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
 use slip_model::overlay::Overlay;
+use slip_model::verdict::VerifyFedPin;
 use slip_model::{Digest, Language, Observer, Phase, Plan, RunRecord};
 
 use crate::corpus::asked::{self, KeptCounts, PolicyCounts, Sides, Witness, WitnessResult};
@@ -41,16 +42,19 @@ use crate::corpus::{self, Corpus, Layout, judge, rename, rows};
 use crate::slip_run;
 use crate::transform::run::{Bounded, Finished, run_measured, run_sampled};
 
+mod feedback;
+
 pub const USAGE: &str = "\
 usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--only <substring>]… [--max-rounds <n>] [-j <n>]
-               [--slip <path>] [--verify-timeout <seconds>] [--keep]";
+               [--slip <path>] [--verify-timeout <seconds>] [--verify-fed-rounds <n>] [--keep]";
 
 /// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1). WP-295
 /// (conv-plan-2 §2): 8, so that a run reaches its fixed point; a run that stops on
 /// `max_rounds` is recorded `unfinished`, a measurement and not a result.
 pub const DEFAULT_MAX_ROUNDS: u64 = 8;
+pub const DEFAULT_VERIFY_FED_ROUNDS: u64 = 2;
 
 /// Default `--owned` list for `llvm` (`docs/design/notes/195ka-h-at-fold-names-macros.md`
 /// §5, §6.2; `spec/harness.md` §6.6): whole `src/llvm` tree (with `build` as
@@ -83,6 +87,8 @@ pub struct Options {
     pub jobs: Option<usize>,
     pub slip: Option<PathBuf>,
     pub verify_timeout: Duration,
+    /// Bound on additional migration attempts after a judge supplies a pin.
+    pub verify_fed_rounds: u64,
     pub keep: bool,
     /// Whether a run that ends in an error keeps its work directory. The
     /// command's `--keep` sets both; a caller that needs the patch of a
@@ -425,6 +431,7 @@ pub fn tally_outcomes(units: &[UnitResult]) -> Result<OutcomeTotals, String> {
 }
 
 /// Parses arguments after `corpus migrate`.
+#[allow(clippy::too_many_lines, reason = "parse each corpus migration option in one place")]
 pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let (corpus, rest) = match args {
         [c, rest @ ..] if !c.starts_with('-') => (c.clone(), rest),
@@ -440,6 +447,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut jobs: Option<usize> = None;
     let mut slip: Option<PathBuf> = None;
     let mut verify_timeout: Option<Duration> = None;
+    let mut verify_fed_rounds = None;
     let mut keep = false;
 
     let mut it = rest.iter();
@@ -481,8 +489,17 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
                     .ok_or_else(|| format!("{arg}: `{v}` is not a positive 32-bit second count"))?;
                 verify_timeout = Some(Duration::from_secs(u64::from(n)));
             }
+            "--verify-fed-rounds" if verify_fed_rounds.is_none() => {
+                verify_fed_rounds = Some(parse_verify_fed_rounds(&value()?)?);
+            }
             "--keep" if !keep => keep = true,
-            "--from" | "--to" | "--max-rounds" | "-j" | "--slip" | "--verify-timeout"
+            "--from"
+            | "--to"
+            | "--max-rounds"
+            | "-j"
+            | "--slip"
+            | "--verify-timeout"
+            | "--verify-fed-rounds"
             | "--keep" => {
                 return Err(twice());
             }
@@ -517,6 +534,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             jobs,
             slip,
             verify_timeout: verify_timeout.unwrap_or(DEFAULT_VERIFY_TIMEOUT),
+            verify_fed_rounds: verify_fed_rounds.unwrap_or(DEFAULT_VERIFY_FED_ROUNDS),
             keep,
             keep_failed: keep,
             policy: None,
@@ -525,6 +543,14 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             plan_only: false,
         },
     ))
+}
+
+pub(super) fn parse_verify_fed_rounds(value: &str) -> Result<u64, String> {
+    value
+        .parse()
+        .ok()
+        .filter(|_| value.bytes().all(|byte| byte.is_ascii_digit()))
+        .ok_or_else(|| format!("--verify-fed-rounds: `{value}` is not an unsigned integer"))
 }
 
 /// Resolves owned, readonly, and rebuilt paths for `corpus` under `layout`.
@@ -746,39 +772,59 @@ pub fn run_recorded(
             (t.result.clone(), Some(t.history.clone()), Some(&**t))
         }
     };
-    let exec_result = execute_run(
-        repo,
-        &result,
-        target,
-        &database,
-        c,
-        &layout,
-        opts,
-        &owned,
-        &readonly,
-        &rebuilt,
-        &slip,
-        &slip_digest,
-        &selection,
-        &commit,
-        &kiln_pin,
-        &work_dir,
-        env,
-        total_start,
-        out,
-    );
+    let mut attempt_dirs = vec![work_dir.clone()];
+    let exec_result = feedback::settle(opts.verify_fed_rounds, |attempt, pins| {
+        let dir = if attempt == 0 {
+            work_dir.clone()
+        } else {
+            say(out, &format!("step verify-fed: starting trial {attempt}"));
+            let (dir, _) =
+                make_work_dir(repo, &layout, &c.name, &format!("{run_tag}-verify-{attempt}"), env)?;
+            attempt_dirs.push(dir.clone());
+            dir
+        };
+        // The compilation database path forms part of the plan identity.
+        // Its first attempt directory stays live until settling is complete.
+        execute_run(
+            repo,
+            target,
+            &database,
+            c,
+            &layout,
+            opts,
+            &owned,
+            &readonly,
+            &rebuilt,
+            &slip,
+            &slip_digest,
+            &selection,
+            &commit,
+            &kiln_pin,
+            &dir,
+            env,
+            total_start,
+            attempt,
+            pins,
+            out,
+        )
+    });
 
-    let keep = if exec_result.is_ok() { opts.keep } else { opts.keep_failed };
-    let kept = if keep {
-        say(out, &format!("kept {}", work_dir.display()));
-        Some((work_dir, work_parent))
-    } else {
-        let _ = slip_run::remove_tree(&work_parent, &work_dir);
-        None
-    };
+    let chosen = exec_result.as_ref().map_or(0, |run| run.attempt);
+    let mut kept = None;
+    for (index, dir) in attempt_dirs.into_iter().enumerate() {
+        let selected = exec_result.is_ok() && index as u64 == chosen;
+        if (selected && opts.keep) || opts.keep_failed {
+            say(out, &format!("kept {}", dir.display()));
+            if selected {
+                kept = Some((dir, work_parent.clone()));
+            }
+        } else {
+            let _ = slip_run::remove_tree(&work_parent, &dir);
+        }
+    }
 
     let (passed, run_fields) = match exec_result {
-        Ok(result) => result,
+        Ok(run) => publish_attempt(repo, &result, run, total_start, out).map_err(Failure::Error)?,
         Err(ExecuteFailure::UnlistedFiles(message)) => return Err(Failure::Error(message)),
         Err(ExecuteFailure::Run(message)) => {
             let point = vec![
@@ -826,6 +872,82 @@ pub fn run_recorded(
         write_history(repo, history, &point, out).map_err(Failure::Error)?;
     }
     Ok(Migrated { passed, result, kept, point })
+}
+
+fn publish_attempt(
+    repo: &Path,
+    path: &Path,
+    run: feedback::Settled,
+    total_start: Instant,
+    out: &mut dyn Write,
+) -> Result<(bool, RunFields), String> {
+    let mut selected = run.selected;
+    // The fold counts owned stayers separately. Its side IDs also include
+    // read-only dependencies, which must not enter the owned denominator.
+    let count = |key| {
+        selected.history.iter().find(|(name, _)| *name == key).and_then(|(_, value)| value.as_u64())
+    };
+    let percent = count("movers").zip(count("stayers")).and_then(|(movers, stayers)| {
+        super::targets::moved_pct(movers.checked_add(stayers), Some(movers))
+    });
+    let shown_percent = percent.map_or_else(|| "-".to_owned(), |percent| format!("{percent:.1}%"));
+    let percent = percent.map_or(Value::Null, Value::Float);
+    if let Some(rounds) = get_field(&run.details, "rounds").and_then(members) {
+        for round in rounds {
+            let number = get_u64(round, "attempt").unwrap_or_default();
+            let pins = get_u64(round, "pins_added").unwrap_or_default();
+            let cured = get_u64(round, "units_cured").unwrap_or_default();
+            let lost = get_u64(round, "movers_lost").unwrap_or_default();
+            say(
+                out,
+                &format!(
+                    "verify-fed trial {number}: {pins} pin(s), {cured} cured, {lost} movers lost"
+                ),
+            );
+        }
+    }
+    let stop = get_str(&run.details, "stop").unwrap_or_default();
+    if stop == "bound" {
+        say(out, "corpus migrate: unfinished (verify-fed bound; not a result)");
+    }
+    if let Some(totals) = get_field(&selected.result, "totals") {
+        let strict = get_u64(totals, "verified").unwrap_or_default();
+        let outcome = get_u64(totals, "verified_by_outcome").unwrap_or_default();
+        let wrong = get_u64(totals, "wrong").unwrap_or_default();
+        say(
+            out,
+            &format!(
+                "final ({stop}): owned moved {shown_percent}, verified={strict}, verified_by_outcome={outcome}, wrong={wrong}"
+            ),
+        );
+    }
+    let wall_ns = u64_val(elapsed_ns(total_start));
+    let finish_field = |name: &str, value: &mut Value| match name {
+        "wall_ns" => *value = wall_ns.clone(),
+        "status" if stop == "bound" => *value = Value::Str("unfinished".to_owned()),
+        _ => {}
+    };
+    if let Value::Object(fields) = &mut selected.result {
+        for (name, value) in fields.iter_mut() {
+            finish_field(name, value);
+        }
+        fields.push(("verify_feedback".to_owned(), run.details.clone()));
+        fields.push(("moved_percent_owned".to_owned(), percent.clone()));
+    }
+    for (name, value) in &mut selected.history {
+        finish_field(name, value);
+    }
+    selected.history.push(("moved_percent_owned", percent));
+    selected.history.push(("verify_feedback", run.details));
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("cannot create {}: {error}", path.display()))?;
+    }
+    let text = json::write_pretty(&selected.result)
+        .map_err(|error| format!("cannot serialize result json: {error}"))?;
+    write_file_atomic(path, text.as_bytes())?;
+    say(out, &format!("result {}", path.strip_prefix(repo).unwrap_or(path).display()));
+    Ok((selected.passed, selected.history))
 }
 
 enum ExecuteFailure {
@@ -917,10 +1039,21 @@ fn write_history(
 
 type RunFields = Vec<(&'static str, Value)>;
 
+struct Attempt {
+    plan: Digest,
+    ready: bool,
+    wrong: u64,
+    passed: bool,
+    sides: Option<Sides>,
+    units: Vec<UnitResult>,
+    feedback_pins: Option<BTreeSet<VerifyFedPin>>,
+    result: Value,
+    history: RunFields,
+}
+
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn execute_run(
     repo: &Path,
-    res_path: &Path,
     target: Option<&TargetRecord>,
     database: &Path,
     c: &Corpus,
@@ -937,8 +1070,10 @@ fn execute_run(
     work_dir: &Path,
     env: &Env,
     total_start: Instant,
+    attempt: u64,
+    verify_pins: &BTreeSet<VerifyFedPin>,
     out: &mut dyn Write,
-) -> Result<(bool, RunFields), ExecuteFailure> {
+) -> Result<Attempt, ExecuteFailure> {
     let migrate_store_dir = work_dir.join("migrate-store");
     let verify_store_dir = work_dir.join("verify-store");
     let rounds_dir = work_dir.join("rounds");
@@ -995,6 +1130,15 @@ fn execute_run(
     }
     if let Some(policy) = &opts.policy {
         m_args.extend(["--policy".into(), policy.into()]);
+    }
+    if !verify_pins.is_empty() {
+        let pin_path = work_dir.join("verify-fed-pins");
+        let mut text = String::new();
+        for pin in verify_pins {
+            let _ = writeln!(text, "{pin}");
+        }
+        write_file_atomic(&pin_path, text.as_bytes())?;
+        m_args.extend(["--verify-fed-pins".into(), pin_path.into()]);
     }
 
     say(
@@ -1200,6 +1344,7 @@ fn execute_run(
     let mut verify_verdicts: BTreeMap<String, VerifyVerdict> = BTreeMap::new();
     let mut verify_rss = RssPeaks::default();
     let mut kept: Option<KeptCounts> = None;
+    let mut bound_report = None;
     if !judged_units.is_empty()
         && let Some(ov_hex) = &summary.overlay_id
     {
@@ -1337,13 +1482,18 @@ fn execute_run(
                 decl_id,
                 parsed_plan.observers.len() as u64,
             )?;
-            if verify_status(&report) == v_out.status.code() {
-                verify_verdicts = verdicts.unwrap_or_default();
+            kept = Some(asked::kept_counts(&report)?);
+            if let Some(verdicts) = verdicts
+                && verify_status(&report) == v_out.status.code()
+            {
+                verify_verdicts = verdicts;
                 let judged: BTreeSet<_> =
                     judged_units.iter().map(|u| u.observer.as_str()).collect();
                 verify_verdicts.retain(|id, _| judged.contains(id.as_str()));
+                if opts.verify_fed_rounds > 0 {
+                    bound_report = Some(report);
+                }
             }
-            kept = Some(asked::kept_counts(&report)?);
         }
         say(out, &format!("step verify: done ({} unit(s))", verify_verdicts.len()));
     }
@@ -1408,6 +1558,11 @@ fn execute_run(
     unit_results.sort_by(|a, b| a.main.cmp(&b.main).then_with(|| a.observer.cmp(&b.observer)));
 
     let totals = tally_outcomes(&unit_results)?;
+    let sides = Sides::from_summary(&summary_val)?;
+    let feedback_pins = match (bound_report.as_ref(), sides.as_ref()) {
+        (Some(report), Some(sides)) => feedback::pins(report, sides, &unit_results, attempt),
+        _ => Some(BTreeSet::new()),
+    };
 
     // Print `WRONG` FIRST whenever `wrong > 0` (`docs/wp/WP-272.md` Scope 2).
     if totals.wrong > 0 {
@@ -1585,18 +1740,12 @@ fn execute_run(
         }
         fields.extend(t.result_fields.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
     }
-    if let Some(parent) = res_path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-    }
-    let res_text = json::write_pretty(&result_doc)
-        .map_err(|e| format!("cannot serialize result json: {e}"))?;
-    write_file_atomic(res_path, res_text.as_bytes())?;
-    say(out, &format!("result {}", res_path.strip_prefix(repo).unwrap_or(res_path).display()));
     if let (Some(n), Some(e)) = (summary.line_directives, summary.line_shifting_edits) {
         say(out, &format!("lines: {n} #line written by apply, {e} line-shifting edit(s)"));
     }
 
+    let ready = status == "ok" && sound_plan && summary.stop_reason == "refusal_free";
+    let wrong = totals.wrong;
     let mut history = vec![
         ("rounds", u64_val(summary.rounds_run)),
         ("stop_reason", Value::Str(summary.stop_reason)),
@@ -1641,7 +1790,17 @@ fn execute_run(
     } else {
         say(out, "corpus migrate: ok");
     }
-    Ok((!matches!(status, "error" | "vacuous"), history))
+    Ok(Attempt {
+        plan: plan_id,
+        ready,
+        wrong,
+        passed: !matches!(status, "error" | "vacuous"),
+        sides,
+        units: unit_results,
+        feedback_pins,
+        result: result_doc,
+        history,
+    })
 }
 
 /// The history fields of §6.6.2: the policy entries asked and honoured, the

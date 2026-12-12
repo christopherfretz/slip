@@ -3786,6 +3786,36 @@ pub fn unplaced(pre: Option<&Side>, post: &Side) -> (u64, u64);
 localise; it cannot be, for a verdict with findings, and `fill` then
 takes every name from the post-image.
 
+### 6.2 Changed-binding witnesses for migration
+
+Verify may attach a stay-pin witness to a stored `changed` finding
+for a uniquely matched, determinate declared pair with an equal
+structural frame. The frame aligns admitted G-pat set sites. Each
+witness identifies the finding, site and compared Kiln evidence
+(`model.md` §8.14).
+
+- A selection witness requires exactly one row in each image at the
+  same operator slot and mapped specialization. Both rows identify an
+  actual selection and the outcomes differ. Source unit ids come from
+  the before and after selections or the lexical holder when both
+  images record the same holder.
+- A candidate witness requires equal relaxed digests and a set site
+  refused in step 2r. Both sets must bind to the compared strict
+  payloads and have exact written coordinates. Exactly one lost or
+  gained element must fail the set comparison at that site. The element
+  must be a scoped rule member or scoped stayer with an unambiguous
+  direct source unit id and be absent from the created exemptions.
+
+The source unit id identifies a canonical declaration in the
+pre-image's key space using the migration fold's unit-key projection.
+Post-image entities need a proved correspondence to that source id.
+
+Missing, incomparable or ambiguous records produce no witness.
+Display names, finding locations and text in diagnostics do not
+provide binding evidence. A witness identifies a candidate for the
+harness to hold in a new trial. Only a fresh verification of that
+trial establishes its result (`spec/harness.md` §6.6).
+
 ## 7. The run
 
 A run of the verify phase is over a plan, a round, an image, a `Declared`

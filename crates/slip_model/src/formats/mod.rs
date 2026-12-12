@@ -37,6 +37,7 @@ use crate::{Digest, Observer, Phase, Plan, RunRecord, Shard};
 
 mod agreement;
 mod basis;
+mod binding_changes;
 mod by_outcome;
 mod cmdline_skipped;
 mod common;
@@ -613,8 +614,7 @@ mod tests {
 
     const KIND: [u8; 4] = *b"TEST";
 
-    /// Test-only names: 66 is a known ignorable id (no format has one but
-    /// `SHRD`'s 64 yet), so an unknown 65 and 67 sort around it.
+    /// Test-only names: known section 66 sorts between unknown 65 and 67.
     const NAMES: [SectionName; 2] = [
         SectionName { id: 1, name: "a", required: true },
         SectionName { id: 66, name: "b", required: false },

@@ -100,6 +100,7 @@ fn verify_shard(by_outcome: Option<ByOutcome>) -> Shard {
         read_only_cuts: None,
         made_by: None,
         by_outcome,
+        binding_changes: None,
     }
 }
 
