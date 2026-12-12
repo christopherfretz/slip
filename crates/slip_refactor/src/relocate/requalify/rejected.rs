@@ -77,8 +77,11 @@ codes! {
     AnchorUnnamed = "anchor_unnamed",
     /// The anchor's replacement-list token is not located.
     AnchorBodyTokenUnlocated = "anchor_body_token_unlocated",
-    /// The anchor's name token is not located at the site's tier.
+    /// The anchor's name token is located, but not at the site's tier (or in a
+    /// macro where the site is a file's).
     AnchorTokenUnlocated = "anchor_token_unlocated",
+    /// Kiln refuses the anchor's name token (a macro body, a pasted token, ...).
+    AnchorTokenRefused = "anchor_token_refused",
     /// The anchor's offset does not fit 32 bits.
     AnchorOffsetOverflow = "anchor_offset_overflow",
     /// The anchor's token is outside the claim site or does not end it.
@@ -114,6 +117,8 @@ codes! {
     ImageLookupFailed = "image_lookup_failed",
     /// The staying view's path names another namespace from the translation unit.
     ImageNamesOther = "image_names_other",
+    /// The staying view's path names no namespace from the translation unit.
+    ImageNamesNothing = "image_names_nothing",
     /// A moving view's path does not start with `--from`.
     MovedViewOutsideFrom = "moved_view_outside_from",
     /// `--to` is not UTF-8.

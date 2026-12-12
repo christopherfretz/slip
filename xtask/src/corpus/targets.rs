@@ -1248,22 +1248,7 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     let mut put =
         |k: &'static str, v: Option<String>| fields.push((k, v.unwrap_or_else(|| "-".to_owned())));
     if let Some(t) = tests {
-        put("tests", text(t, "status"));
-        put("baseline", text(t, "baseline"));
-        for (label, key) in [
-            ("binaries", "binaries"),
-            ("same", "same"),
-            ("differ", "differ"),
-            ("declared", "declared"),
-            ("tests_wrong", "wrong"),
-            ("flaky", "flaky"),
-            ("build_failed", "build_failed"),
-            ("not_compiled", "not_compiled"),
-            ("readonly_edited", "readonly_edited"),
-            ("frozen_unlisted", "frozen_unlisted"),
-        ] {
-            put(label, num(t, key).map(|n| n.to_string()));
-        }
+        test_fields(t, &mut put);
     }
     put("wall", num(point, "wall_ns").map(secs));
     put("rss_sum", num(point, "peak_rss_sum").map(gib));
@@ -1277,6 +1262,28 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
         line.push_str(&migrate::premise_text(*closed, point.get("selection")));
     }
     line
+}
+
+/// The run line's fields from a target's test comparison (`spec/harness.md` §6.6.1).
+fn test_fields(t: &Value, put: &mut impl FnMut(&'static str, Option<String>)) {
+    let num = |k: &str| t.get(k).and_then(Value::as_u64).map(|n| n.to_string());
+    let text = |k: &str| t.get(k).and_then(Value::as_str).map(str::to_owned);
+    put("tests", text("status"));
+    put("baseline", text("baseline"));
+    for (label, key) in [
+        ("binaries", "binaries"),
+        ("same", "same"),
+        ("differ", "differ"),
+        ("declared", "declared"),
+        ("tests_wrong", "wrong"),
+        ("flaky", "flaky"),
+        ("build_failed", "build_failed"),
+        ("not_compiled", "not_compiled"),
+        ("readonly_edited", "readonly_edited"),
+        ("frozen_unlisted", "frozen_unlisted"),
+    ] {
+        put(label, num(key));
+    }
 }
 
 /// `moved %` (`movers_final / movers_round1`), when round 1 moved any.

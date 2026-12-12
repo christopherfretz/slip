@@ -2078,6 +2078,16 @@ fn migrate_run_writes_stay_explanation() {
         ],
         "{text}"
     );
+    // WP-404 (F5): the census counts per rule and arm, without the arm's per-unit
+    // detail: `legacy::C`'s `member[…]` is `S2:member`.
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    let Some(Value::Object(by_rule)) =
+        get_field(&summary, "stayer_census").and_then(|c| get_field(c, "by_rule"))
+    else {
+        panic!("{summary:?}")
+    };
+    assert!(by_rule.iter().all(|(k, _)| !k.contains('[')), "{by_rule:?}");
+    assert!(by_rule.iter().any(|(k, _)| k == "S2:member"), "{by_rule:?}");
     // The S7 line names the specialization it came from.
     let t = text.lines().find(|l| l.starts_with("S7\t")).unwrap();
     assert!(t.contains("\tvia=1:legacy::t<char>(char)="), "{t}");
