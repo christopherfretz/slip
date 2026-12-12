@@ -1491,6 +1491,35 @@ fn wp336_destructor_alias_case(name: &str, source: &str, policy: &str, expect_pi
             strs(mapped, "refusal_reasons").iter().any(|reason| reason == "spell_rejected"),
             "{summary:?}"
         );
+        // WP-404: the refusal's code, in the round's sites by reason (beside the class's
+        // total) and in the pin explanation's `spell` column.
+        let first = &rounds[0];
+        let sites = get_field(first, "sites_by_reason").unwrap();
+        let total = get_u64(sites, "spell_rejected").unwrap();
+        assert_eq!(get_u64(sites, "spell_rejected:destructor_conflict"), Some(total), "{sites:?}");
+        let pins = fs::read_to_string(root.join("store/pins-explain.1")).unwrap();
+        let spell: Vec<&str> = pins
+            .lines()
+            .filter(|l| l.starts_with("site\tsite_refused\tspell_rejected\t"))
+            .map(|l| l.rsplit('\t').next().unwrap())
+            .collect();
+        assert_eq!(spell, vec!["spell=destructor_conflict"; total as usize], "{pins}");
+    }
+    // WP-404: the stayer census agrees with the last round.
+    let census = get_field(&summary, "stayer_census").unwrap();
+    let last = rounds.last().unwrap();
+    assert_eq!(get_u64(census, "movers"), get_u64(last, "movers"));
+    assert_eq!(get_u64(census, "stayers"), get_u64(last, "stayers"));
+    let sum = |field: &str| match get_field(census, field) {
+        Some(Value::Object(f)) => f.iter().map(|(_, n)| n.as_u64().unwrap()).sum::<u64>(),
+        other => panic!("{field}: {other:?}"),
+    };
+    assert_eq!(Some(sum("by_rule")), get_u64(census, "stayers"), "{census:?}");
+    let s6 = get_field(census, "by_rule").and_then(|r| get_u64(r, "S6:pin")).unwrap_or(0);
+    assert_eq!(sum("pinned_by_class"), s6, "{census:?}");
+    if expect_pin && s6 > 0 {
+        let pinned = get_field(census, "pinned_by_class").unwrap();
+        assert!(get_u64(pinned, "spell_rejected:destructor_conflict").is_some(), "{census:?}");
     }
     let vfs = root.join("vfs.json");
     let mut clang = oracle::oracle().compile();

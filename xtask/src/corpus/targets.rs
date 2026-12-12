@@ -1182,6 +1182,9 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     let (r1, fin) = (num(point, "movers_round1"), num(point, "movers_final"));
     put("movers", r1.zip(fin).map(|(a, b)| format!("{a}->{b}")));
     put("moved", moved_pct(r1, fin).map(|p| format!("{p:.1}%")));
+    // WP-404: completeness, the last round's movers over its movers and stayers.
+    let (movers, stayers) = (num(point, "movers"), num(point, "stayers"));
+    put("moved_owned", movers.zip(stayers).map(|(m, s)| migrate::moved_text(m, s)));
     put("pins", num(point, "pins_added").map(|n| n.to_string()));
     let wraps = result
         .and_then(|r| r.get("rounds"))
@@ -2069,7 +2072,7 @@ mod tests {
             br#"{"target":"t","commit":"abc","kiln_pin":"def","rounds":3,"stop_reason":"stuck","status":"ok",
                 "totals":{"total":10,"wrong":0,"verified":6,"verified_by_outcome":1,"refused":1,"verify_rejected":0,
                 "clang_rejected":0,"unchanged":2,"indeterminate":0},
-                "movers_round1":200,"movers_final":150,"pins_added":4,"wall_ns":61000000000,
+                "movers_round1":200,"movers_final":150,"movers":150,"stayers":50,"pins_added":4,"wall_ns":61000000000,
                 "peak_rss_sum":2147483648,"peak_rss_max":1073741824}"#,
         )
         .unwrap();
@@ -2086,6 +2089,7 @@ mod tests {
             "wrong=0",
             "movers=200->150",
             "moved=75.0%",
+            "moved_owned=75.0%(150/200)",
             "pins=4",
             "wraps=5",
             "survey=2s",
