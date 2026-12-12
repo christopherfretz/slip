@@ -268,8 +268,9 @@ fn pieces_of(
 /// projection: the name as written (a keep; not for rule 3's [`Rung::Rooted`]),
 /// its `replaced` namespace components replaced by the anchor's projected
 /// namespace path (a name written qualified, not rooted: rung 1), then that
-/// path rooted (rung 3, or rung 1 when the name was written rooted). The
-/// refusal is Kiln's reason for the rooted form.
+/// path rooted (rung 3, or rung 1 when the name was written rooted); for an
+/// unqualified name Kiln refuses rooted, the relative path inserted (rung 1).
+/// The refusal is Kiln's reason for the rooted form.
 fn projected(
     ask: &Ask<'_>,
     rung: Rung,
@@ -292,7 +293,21 @@ fn projected(
     {
         return Ok(Spelled::Replace(spelled(false, texts(ast, path), anchor, 1)));
     }
-    let path = respell_admissible_projected(session, ask.anchor, replaced, true)?;
+    let rooted = respell_admissible_projected(session, ask.anchor, replaced, true);
+    let path = match rooted {
+        Ok(path) => path,
+        // An unqualified name Kiln refuses rooted (a type specifier would absorb
+        // the `::`, say): the relative path inserted before it, when certified.
+        Err(why) if replaced == 0 && !global && rung != Rung::Rooted => {
+            match respell_admissible_projected(session, ask.anchor, 0, false) {
+                Ok(path) if !path.is_empty() => {
+                    return Ok(Spelled::Replace(spelled(false, texts(ast, path), anchor, 1)));
+                }
+                _ => return Err(why.into()),
+            }
+        }
+        Err(why) => return Err(why.into()),
+    };
     let rung = if global && matches!(rung, Rung::Written | Rung::Reroot) { 1 } else { 3 };
     Ok(Spelled::Replace(spelled(true, texts(ast, path), anchor, rung)))
 }

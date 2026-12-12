@@ -3991,16 +3991,21 @@ order (195-K §2.5):
 3. that path rooted (rung 3; rung 1 for a name written rooted).
 
 A relative leader Kiln refuses (`qualifier_unstable`, for example a
-two-view namespace under a paired directive) goes rooted. A
+two-view namespace under a paired directive) goes rooted. An unqualified
+name Kiln refuses rooted (a type specifier would absorb the `::`) takes
+the relative path inserted before it, when Kiln certifies that. A
 using-declaration naming a mover is spelled like any other name. When no
 form is certified the site refuses `spell_rejected` with Kiln's
 `RequalReason` for the rooted form as its code (`kiln_<reason>`,
 `kiln_landing_<reason>` for a macro landing). A plan Kiln's projection
 does not model refuses with Slip's code: a nested rule
 (`projection_rule_not_simple`), a refused nested opening under a renamed
-root (`projection_openings_refused`), a directive edit
-(`projection_directive_edit`). A refused root opening is kept in the
-projection (its round does not apply it).
+root (`projection_openings_refused`), a namespace alias's retarget
+(`projection_alias_edit`). A paired directive is an added directive of the
+projection; a retargeted one nominates there what it nominated in the unit
+(its target is respelled to name that namespace, renamed in place), and a
+directive refused `directive_visibility_unknown` writes nothing. A refused
+root opening is kept in the projection (its round does not apply it).
 
 The written name is checked before Kiln is asked:
 

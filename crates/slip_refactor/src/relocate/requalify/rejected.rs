@@ -123,8 +123,6 @@ codes! {
     ProjectionNoPpRecord = "projection_no_pp_record",
     /// The plan respells a namespace alias's target, outside Kiln's projection.
     ProjectionAliasEdit = "projection_alias_edit",
-    /// The plan rewrites a using-directive other than by an added pair.
-    ProjectionDirectiveEdit = "projection_directive_edit",
 }
 
 /// A refusal of the requalifier: `spell_rejected` with its code, `spell_rejected`

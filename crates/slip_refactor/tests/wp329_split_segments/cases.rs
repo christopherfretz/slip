@@ -1,6 +1,6 @@
 use super::{
-    BlockDisposition, assert_kiln_refused, case_exits, clang_image_exit, converge, engine,
-    engine_text, link_pair_dirs, one, pair_verify, test_root, verify_cli, verify_target,
+    BlockDisposition, case_exits, clang_image_exit, converge, engine, engine_text, link_pair_dirs,
+    one, oracle, pair_verify, test_root, verify_cli, verify_target,
 };
 
 const MIXED_POLICY: &str = "stay legacy::vfs::f\nstay legacy::stays";
@@ -185,9 +185,8 @@ int main() { return legacy::vfs::g().value - 7 + legacy::read() + acme::other() 
 }
 
 /// A C-linkage block can redeclare a retained namespace function or variable
-/// without a written qualifier. Main preserved the exact definition and
-/// verified the image (internal and external C++ definitions as controls);
-/// under WP-405 Kiln refuses the literal operator's return type first.
+/// without a written qualifier. Preserve the exact definition and verify the
+/// resulting image. Internal and external C++ definitions are controls.
 #[test]
 fn wp329_certified_c_linkage_redeclarations_reach_verify() {
     let cases = [
@@ -261,10 +260,31 @@ inline int k() {{ return {use_expr}; }}
         let dep = format!("#pragma once\nnamespace legacy {{\n{decl}\n}}\n");
         let tag = format!("wp329_{tag}");
         let done = converge(&tag, &[("a.cpp", &main), ("dep/dep.h", &dep)], &one("a.cpp"), "");
-        // WP-405: Kiln refuses every form of `M` in `constexpr M operator""_m`
-        // under the projection (rooted: `kiln_qualifier_glues`, the type
-        // specifier would absorb the `::`), so nothing reaches verify; main
-        // kept the definition and verified the image. A Kiln request.
-        assert_kiln_refused(&tag, &done, "kiln_qualifier_glues");
+        let run = engine(&done);
+        assert_eq!(run.pin_none, 0, "{tag}: {:?}\n{}", run.refusals, done.summary());
+        assert!(run.accepted && run.edited && run.clang_ok, "{tag}: {}", done.summary());
+        assert!(done.dispositions("a.cpp").contains(&BlockDisposition::Mixed), "{tag}");
+        let image = engine_text(&done, "a.cpp");
+        assert!(image.ends_with(&format!("{definition}\n")), "{tag}:\n{image}");
+        let pre = oracle::oracle()
+            .compile()
+            .args(["-std=c++20", "-fsyntax-only"])
+            .arg(done.fx.tree.root().join("a.cpp"))
+            .output()
+            .unwrap();
+        assert!(pre.status.success(), "{tag}: {}", String::from_utf8_lossy(&pre.stderr));
+        if verify_target() {
+            let verdict = &run.shared.as_ref().unwrap().outcome.as_ref().unwrap().0;
+            match verdict {
+                verify_cli::Outcome::Verified => {}
+                verify_cli::Outcome::Rejected(rejection) => {
+                    assert!(
+                        rejection.lines.iter().any(|l| l == "observers verified=1"),
+                        "{tag}: {verdict:?}"
+                    );
+                }
+                verify_cli::Outcome::Failed(_) => panic!("{tag}: {verdict:?}"),
+            }
+        }
     }
 }

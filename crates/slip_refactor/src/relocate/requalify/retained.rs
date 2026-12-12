@@ -237,9 +237,10 @@ pub(super) fn session<'u>(
     let boundaries = projection.as_ref().map(|p| &p.pair_boundaries);
     let mut additions = Vec::new();
     for (&decl, applied) in after_image {
-        let UdirEdit::Pair { file, at, path, .. } = &applied.edit else {
-            return no(SpellRejected::ProjectionDirectiveEdit);
-        };
+        // A retarget respells the target so that it names the namespace it
+        // nominated, renamed in place with the openings: the projection's
+        // nomination is the unit's. A visibility refusal writes no edit.
+        let UdirEdit::Pair { file, at, path, .. } = &applied.edit else { continue };
         let directive = match added_directive(unit, decl, *file, *at, path, boundaries) {
             Ok(directive) => directive,
             Err(refusal) => return Ok(Err(Unprojected::Split(refusal))),

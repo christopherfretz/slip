@@ -252,7 +252,7 @@ int main() { return vfs::f().v - 7 + vfs::g() + z() + stays(); }
 /// whole and the declarator keeps its spelling. Before, the plan stayed
 /// refused at every round.
 #[test]
-fn wp329_retained_declarator_with_a_retargeted_directive_unpairs_its_route() {
+fn wp329_retained_declarator_with_a_retargeted_directive_is_paired() {
     let source = format!(
         "{HEADER}template <class T> struct Box {{ T v; }};
 namespace legacy {{ namespace only {{ int witness() {{ return 0; }} }} }}
@@ -271,11 +271,24 @@ int main() {{ return vfs::f().v - 7 + z() + stays() + witness(); }}
         &one("m.cpp"),
         "stay legacy::stays\nstay legacy::vfs::f",
     );
-    // WP-405: the plan retargets `using namespace legacy::only;`, a directive
-    // edit Kiln's projection does not model, so the names it reaches refuse
-    // (`projection_directive_edit`; main accepted the image and verify
-    // reported the unpaired directive); a Kiln request.
-    assert_kiln_refused("wp329_retarget_outside_projection", &done, "projection_directive_edit");
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok && e.refusals.is_empty(), "{}", done.summary());
+    assert!(done.dispositions("m.cpp").contains(&BlockDisposition::Mixed), "{}", done.summary());
+    let image = engine_text(&done, "m.cpp");
+    assert!(image.contains("using namespace acme::only;\n"), "{image}");
+    // WP-405: Kiln certifies the image directive in the plan's projection, so
+    // the whole directive is paired (main kept it unpaired, and verify reported
+    // its nomination), and the retained declarator takes Kiln's parenthesized
+    // rooted form.
+    assert!(
+        image.contains("\nusing namespace legacy; using namespace ::acme;\nint z()"),
+        "{image}"
+    );
+    assert!(image.contains("\nBox<int> (::legacy::vfs::f)() {"), "{image}");
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", done.summary());
+    }
 }
 
 /// The declarator is certified without a paired route. Verify still rejects
