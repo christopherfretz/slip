@@ -1,11 +1,1 @@
-states indeterminate_only mismatch verified_by_outcome
-findings 4
-finding derived_indeterminate bindings in default argument 3 of kit::Head_base for <0, legacy::X>
-finding derived_indeterminate bindings in default argument 3 of kit::Head_base for <1, long>
-finding derived_indeterminate bindings in the base-clause of kit::is_empty<legacy::X>
-finding derived_indeterminate bindings in the base-clause of kit::is_empty<long>
-tier 1
-waived substitution/unaccounted base_clause 2
-waived substitution/unaccounted default_arg 2
-template 2 kit::Head_base
-template 2 kit::is_empty
+accept

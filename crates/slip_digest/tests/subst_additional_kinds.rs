@@ -840,7 +840,7 @@ fn incomplete_nttp_type_keys_refuse() {
     let source = include_str!("subst_additional_kinds/nttp_type_pre.cpp");
     let edits: [(Edit, Cause); 2] = [
         (
-            |ast, id| ast.written_refs.note_subst_missing_delegations(id, 1),
+            |ast, id| ast.written_refs.adjust_subst_unaccounted(id, 1),
             Cause::Unaccounted("substitution/unaccounted"),
         ),
         (

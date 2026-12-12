@@ -3888,8 +3888,12 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
                 // Kiln WP-4479 records the PairBox Alias accounts. WP-4544
                 // accounts for the macro-written ordinary calls. Form 5
                 // replaces its Alias sentinel with the three PairBox units.
-                "c0c28abdb1e16e0c386d48e49a8de0bcaada141c5d5a7ae487235199f987d4e7",
-                "29020085f42b0394e42f931cf6d661ab851798c098197e8fb1100fcf6d3d95a9",
+                // Kiln WP-5055 charges each `PairBox<S_n>` alias key: its
+                // `sizeof(S_n)` reads `S_n`, whose extent the replay of the
+                // exception specification (`noexcept(sizeof(q::W<S_n>) ==
+                // 1)`) re-opens and records a miss in.
+                "1e00f305d4b96e293a70ed09127ea91027ef68b80e41a0936c232bf89a4407b2",
+                "3cae9305d3d279e571b0eba0b4da1281472c26fac866ba7c25792d6a5ad7fc5a",
             ),
             (
                 "friend specialisation rows",

@@ -29,6 +29,14 @@ use slip_verify::compare::{Exemptions, compare_groups, verdict};
 const SPEC_MISS_CAUSE: Cause = Cause::Unsupported("kiln/spec-row-miss");
 const LOCAL_SATISFACTION: (&str, Cause) =
     ("<substitution local>", Cause::Unaccounted("substitution/local"));
+/// Kiln WP-5087 (Kiln `spec/ast.md` §18.14.12) gives a substitution row
+/// recorded with no key to link to its `unkeyed` mark: the NTTP
+/// placeholder constraint's satisfaction charges one on both sides.
+const UNKEYED_SATISFACTION: (&str, Cause) =
+    ("<substitution unkeyed satisfaction>", Cause::Unaccounted("substitution/unkeyed"));
+/// The same for the NTTP type of a template template parameter's head.
+const UNKEYED_NTTP_TYPE: (&str, Cause) =
+    ("<substitution unkeyed nttp_type>", Cause::Unaccounted("substitution/unkeyed"));
 
 fn rename_member_rule(ns: &str, cls: &str, post_member: &str, pre_member: &str) -> RuleTable {
     let ns_key = Key {
@@ -842,8 +850,20 @@ fn wp231_every_head_kind_good_outcome_and_wrong_rejection() {
         let post = tmpl.replace("NS", "acme");
         let res =
             compare_pair(&[("main.cpp", &pre)], &[("main.cpp", &post)], "main.cpp", &move_ns, &[]);
-        // Kiln WP-4670 PR4's deduction scope leaves no unkeyed Satisfaction
-        // mark for the NTTP placeholder constraint.
+        if name == "nttp_placeholder_constraint" {
+            // Kiln WP-4670 PR4's deduction scope left no unkeyed Satisfaction
+            // mark for the NTTP placeholder constraint; since Kiln WP-5087
+            // the row is unkeyed, and the unit it charges is the only finding.
+            let (unit, cause) = UNKEYED_SATISFACTION;
+            assert_eq!(res.verdict_kind, VerdictKind::Mismatch, "good/{name}: {res:?}");
+            assert_substitution_causes(name, &res, Some((unit, cause)), Some((unit, cause)));
+            assert_eq!(
+                res.finding_kinds,
+                [(FindingKind::DerivedIndeterminate, unit.to_owned())],
+                "good/{name}: {res:?}"
+            );
+            continue;
+        }
         assert_eq!(res.verdict_kind, VerdictKind::Verified, "good/{name}: {res:?}");
         assert_substitution_causes(name, &res, None, None);
         assert!(res.finding_kinds.is_empty(), "good/{name}: {res:?}");
@@ -968,7 +988,14 @@ fn wp231_every_head_kind_good_outcome_and_wrong_rejection() {
             _ => None,
         };
         assert_eq!(res.verdict_kind, VerdictKind::Mismatch, "wrong/{name}: {res:?}");
-        assert_substitution_causes(name, &res, None, None);
+        // Kiln WP-5087: the rows these heads record with no key to link to
+        // are unkeyed on both sides.
+        let unkeyed = match name {
+            "nttp_placeholder_constraint" => Some(UNKEYED_SATISFACTION),
+            "ttp_head_nttp_type" => Some(UNKEYED_NTTP_TYPE),
+            _ => None,
+        };
+        assert_substitution_causes(name, &res, unkeyed, unkeyed);
         if let Some(keyed) = keyed {
             assert!(
                 res.finding_kinds.contains(&(FindingKind::DerivedChanged, keyed.to_owned())),

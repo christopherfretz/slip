@@ -205,6 +205,9 @@ fn nested_alias_underlying() {
 // ---- Step 8 (N-1): a qualified template name in a dependent qualifier ----
 
 /// Kiln WP-4470 gives `E4<typename T::X>::template Z<int>` its keyed rows.
+/// Since Kiln WP-5008 the pattern's argument prints with its qualifier
+/// (`typename E4<...>::template Z<int>::type`), where
+/// it printed `typename template Z<int>::type` before.
 #[test]
 fn qtn_rows_since_kiln_wp4470() {
     let name = "qtn_qualifier_argument";
@@ -223,7 +226,8 @@ fn qtn_rows_since_kiln_wp4470() {
         verdict.findings,
         [(
             FindingKind::DerivedChanged,
-            "bindings in the match of PP<type-parameter-0-0, typename template Z<int>::type> for <n::S, void>".to_owned(),
+            "bindings in the match of PP<type-parameter-0-0, typename E4<typename type-parameter-0-0::X>::template Z<int>::type> for <n::S, void>"
+                .to_owned(),
         )]
     );
     let verdict = compare(&pre.0, &control.0);

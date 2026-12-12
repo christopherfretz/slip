@@ -1,0 +1,13 @@
+NAMED FLIP, Kiln WP-5033 (K2 of docs/wp/WP-386.md, kept in docs/wp/WP-401.md; Kiln tracks it as
+WP-5139): LLVM's YAMLTraits.cpp in small. The plan moves n::M into a new namespace b. In the
+pre-image, optional<M> == optional<M> also finds by ADL n::operator==(n::MA, std::nullopt_t), and
+checking the conversion to MA reads std::optional<int>'s in_place_t constructor templates, whose
+default template argument is enable_if_t<is_constructible_v<...>, bool>. From Kiln WP-5033 on,
+that variable-template read charges the key `bindings in alias std::__optional_eq_t<n::M, n::M>`
+in the pre-image; the post-image has the same key determinate. A key on one side only keeps the
+observer out of the verified-by-outcome tier (R4): 27 findings, mismatch, `refused r4`. Writing
+__is_constructible directly does not charge. Before Kiln WP-5033 (Kiln 7b2fcb4e3) the observer
+was verified by outcome; this fixture fails visibly once Kiln stops the charge.
+The compilation database names clang++-19, as the corpus does: under clang++ the observer stays
+in the tier at both pins.
+clang++-19 -std=c++17: both images compile.

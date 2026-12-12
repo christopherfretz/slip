@@ -1,1 +1,4 @@
-accept
+states indeterminate_only mismatch
+findings 1
+finding derived_indeterminate bindings in deduction of template <class, class> outer::Val::Val(const type-parameter-0-0 &)<lib::It<int>>
+tier 0

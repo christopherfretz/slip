@@ -1,4 +1,5 @@
-RIGHT IMAGE (WP-345, the JSON `Value` shape): `outer::operator!=(const Val &, const Val &)` is a
+NAMED FLIP, Kiln WP-5102: a right image (WP-345, the JSON `Value` shape), refused since Kiln
+WP-5102 (`docs/wp/WP-401.md`): `outer::operator!=(const Val &, const Val &)` is a
 candidate for the range-for's implicit `__begin != __end` in `outer::legacy::sum`, and trying it
 tries `Val`'s converting constructor template, whose deduction fails (`sizeof(lib::It<int>)` is
 not 1). Moving `sum` out of `outer` drops the operator from the candidates: the failed attempt is
@@ -8,3 +9,9 @@ inequality row; `sum`'s units are the same, so it is accepted (`spec/verify.md` 
 `none` gives the deduction's failed `enable_if_t<false, void>` in both images, as JSON.h's other
 constructors do: an alias attempt has no selection place of its own, so on one side only it would
 be a finding still.
+Since Kiln WP-5102 a failed deduction's key charges the constant-evaluated value reads it made
+(Kiln `cdfac84d4`; `8fd8aa683` accepts): the failed attempt reads `sizeof(lib::It<int>)`, so
+its key is `unaccounted substitution/unaccounted`, and on the pre-image's side only it is a
+`derived_indeterminate` finding: `indeterminate_only mismatch`, not accepted. This is the
+fail-open fix WP-5102 makes, not a wrong verdict: the attempt's result read a value Kiln does not
+account.

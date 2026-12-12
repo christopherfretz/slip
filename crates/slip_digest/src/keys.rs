@@ -182,13 +182,7 @@ impl Walk<'_> {
     /// The entity a declaration is a declaration of: its first
     /// declaration, and for the pattern of a template the template.
     pub(crate) fn entity(&self, d: DeclId) -> DeclId {
-        let ast = self.ast;
-        if let Some((TemplLinkKind::Pattern, i)) = ast.templ_link(d).get()
-            && let Some(t) = ast.templates.info(i)
-        {
-            return ast.first(t.decl);
-        }
-        ast.first(d)
+        crate::query::entity(self.ast, d)
     }
 
     /// `d` is inside a function body, an initialiser or another scope

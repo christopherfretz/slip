@@ -1601,6 +1601,8 @@ pub struct EngineImage {
     /// WP-404: each refusal's `spell_rejected` codes, comma-separated (empty for
     /// another reason), in the order of `refusals`.
     pub refusal_codes: Vec<String>,
+    /// Every pin of the set's site refusals, by display name: sorted, no two equal.
+    pub pins: Vec<String>,
     /// The `m4.*` counters, summed over observers.
     pub counters: BTreeMap<String, u64>,
 }
@@ -1725,6 +1727,15 @@ pub fn engine_image(
         let why = if r.cause == Cause::SiteRefused { r.reason.name() } else { r.cause.name() };
         refusals.push(format!("{why} {path}+{}..{}", r.lo, r.hi));
     }
+    let display: BTreeMap<Digest, &str> =
+        edit_set.subjects.iter().map(|s| (s.id, s.display.as_str())).collect();
+    let pins: BTreeSet<String> = edit_set
+        .pins
+        .iter()
+        .flat_map(|e| &e.pins)
+        .map(|k| display.get(k).map_or_else(|| format!("{k:?}"), |d| (*d).to_owned()))
+        .collect();
+    let pins = pins.into_iter().collect();
     let mut post = files.clone();
     if edit_set.state == SetState::Accepted {
         let edit_set_bytes = edit_set.to_bytes();
@@ -1747,6 +1758,7 @@ pub fn engine_image(
         refusals,
         refusal_subjects,
         refusal_codes,
+        pins,
         counters,
     })
 }

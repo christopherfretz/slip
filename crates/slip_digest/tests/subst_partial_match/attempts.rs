@@ -161,7 +161,7 @@ fn failed_attempt_must_have_a_zero_account() {
     let got = fail_closed_case(&lookup_source("check", ""), &|ast, _| {
         let id = failed_match(ast);
         assert_eq!(ast.written_refs.subst_key(id).unaccounted(), Some(0));
-        ast.written_refs.note_subst_missing_delegations(id, 1);
+        ast.written_refs.adjust_subst_unaccounted(id, 1);
         assert_eq!(ast.written_refs.subst_key(id).unaccounted(), Some(1));
     });
     // The incomplete account is named as such, not as an outcome (WP-341).
@@ -378,7 +378,7 @@ fn diverged_attempt_keeps_every_cause_behind_it() {
         let id = failed_match(ast);
         let refs = &mut ast.written_refs;
         refs.mark_subst_diverged(id);
-        refs.note_subst_missing_delegations(id, 1);
+        refs.adjust_subst_unaccounted(id, 1);
         let key = refs.subst_key(id);
         let entry = refs.subst_fail(id).and_then(|f| f.entry).expect("failure entry");
         refs.note_spec_miss(SpecMiss {

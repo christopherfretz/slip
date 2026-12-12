@@ -8,3 +8,7 @@ added n::S::h::m
 removed n::S::X
 removed n::S::X::m
 # Kiln WP-4670 PR4 records the placeholder binding during deduction.
+# Kiln WP-5087 (Kiln `spec/ast.md` §18.14.12) gives a substitution row
+# recorded with no key to link to its `unkeyed` mark, so both sides
+# charge an unkeyed satisfaction unit (Kiln `0898427a7`; `a45de5bf9` has none).
+indeterminate <substitution unkeyed satisfaction> (unaccounted substitution/unkeyed)
