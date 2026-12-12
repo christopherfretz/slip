@@ -18218,7 +18218,7 @@ fn wp430_macro_shared_by_two_members_remains_atomic() {
         }\n\
         int main() { return $(legacy::move_me)() + $(legacy::hold)() + $(legacy::together)() - 12; }\n";
     let tag = "wp430-macro-shared-envelope";
-    let done = converge(&tag, &[("a.cpp", source)], &one("a.cpp"), "stay legacy::hold()\n");
+    let done = converge(tag, &[("a.cpp", source)], &one("a.cpp"), "stay legacy::hold()\n");
     assert_t1_verified(tag, &done, &["a.cpp"]);
     assert!(done.stays("legacy::together()"));
     assert!(!done.stays("legacy::move_me()"));
