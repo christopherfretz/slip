@@ -419,6 +419,121 @@ fn s9_remove_tree() {
     assert!(e.starts_with("refusing to remove"), "{e}");
 }
 
+/// A store directory with a lock file, and that file opened, as another
+/// process would hold it.
+fn store_with_lock(f: &Fixture, rel: &str) -> (PathBuf, std::fs::File) {
+    f.write(&format!("{rel}/migrate-store/VERSION"), "1");
+    f.write(&format!("{rel}/{}", slip_run::LOCK_FILE), "");
+    let dir = f.path(rel);
+    let lock = std::fs::File::open(dir.join(slip_run::LOCK_FILE)).unwrap();
+    (dir, lock)
+}
+
+/// Whether `dir`'s lock is free within a few seconds. A file closed here
+/// can stay locked for a moment: a child another test spawns holds a copy
+/// of every descriptor between its fork and its exec.
+fn unlocked_soon(dir: &Path) -> bool {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while slip_run::in_use(dir) == Ok(true) {
+        if std::time::Instant::now() > end {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    slip_run::in_use(dir) == Ok(false)
+}
+
+// §6.6, §9.1: `remove_tree` leaves a directory whose lock is held (a
+// running xtask's store) and removes it once the lock is free; a stale
+// lock file (no holder) does not keep a directory.
+#[test]
+fn s6_6_remove_tree_skips_a_locked_store() {
+    let f = Fixture::empty("inv-lock");
+    let corpus = f.path("corpus");
+    let (live, lock) = store_with_lock(&f, "corpus/migrate/llvm-mason-7-1");
+    lock.try_lock().unwrap();
+    assert_eq!(slip_run::in_use(&live), Ok(true));
+    slip_run::remove_tree(&corpus, &live).unwrap();
+    assert!(live.join("migrate-store/VERSION").is_file(), "a held store is not removed");
+    drop(lock);
+    assert!(unlocked_soon(&live));
+    slip_run::remove_tree(&corpus, &live).unwrap();
+    assert!(!live.exists(), "a store whose lock is free is removed");
+
+    let (stale, _unlocked) = store_with_lock(&f, "corpus/migrate/llvm-mason-7-2");
+    slip_run::remove_tree(&corpus, &stale).unwrap();
+    assert!(!stale.exists(), "a stale lock file keeps nothing");
+    f.write("corpus/migrate/old/x", "1");
+    assert_eq!(slip_run::in_use(&f.path("corpus/migrate/old")), Ok(false));
+}
+
+// §6.6: `create_locked_dir` holds the lock from the directory's creation
+// until this process removes the directory itself.
+#[test]
+fn s6_6_a_created_dir_is_locked_until_its_creator_removes_it() {
+    let f = Fixture::empty("inv-lock-own");
+    let corpus = f.path("corpus");
+    f.write("corpus/migrate/.keep", "");
+    let dir = corpus.join("migrate/llvm-mason-7-3");
+    slip_run::create_locked_dir(&dir).unwrap();
+    let other = std::fs::File::open(dir.join(slip_run::LOCK_FILE)).unwrap();
+    assert!(matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
+    assert_eq!(slip_run::in_use(&dir), Ok(true));
+    let again = slip_run::create_locked_dir(&dir).unwrap_err();
+    assert_eq!(again.kind(), std::io::ErrorKind::AlreadyExists);
+    slip_run::remove_tree(&corpus, &dir).unwrap();
+    assert!(!dir.exists(), "its creator removes it");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)) {
+        assert!(std::time::Instant::now() < deadline, "its creator released the lock");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// The child process of `s6_6_the_lock_drops_when_its_holder_exits`: it
+/// locks the directory it is given, says so, and exits without unlocking
+/// once its input closes. Run on its own, it does nothing.
+#[test]
+fn s6_6_lock_holder_child() {
+    let Some(dir) = std::env::var_os("XTASK_TEST_LOCK_CHILD") else { return };
+    slip_run::create_locked_dir(Path::new(&dir)).unwrap();
+    println!("lock-holder: locked");
+    let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut Vec::new());
+    std::process::exit(0);
+}
+
+// §6.6: the lock lives as long as the process that holds it, so a run that
+// ends without cleaning up (a crash) leaves its directory unlocked.
+#[test]
+fn s6_6_the_lock_drops_when_its_holder_exits() {
+    use std::io::BufRead as _;
+    use std::process::{Command, Stdio};
+    let f = Fixture::empty("inv-lock-child");
+    let corpus = f.path("corpus");
+    f.write("corpus/migrate/.keep", "");
+    let dir = corpus.join("migrate/llvm-mason-7-4");
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "s6_6_lock_holder_child", "--nocapture", "--test-threads=1"])
+        .env("XTASK_TEST_LOCK_CHILD", &dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    assert!(
+        lines.by_ref().map_while(Result::ok).any(|l| l.contains("lock-holder: locked")),
+        "the child took the lock"
+    );
+    assert_eq!(slip_run::in_use(&dir), Ok(true));
+    slip_run::remove_tree(&corpus, &dir).unwrap();
+    assert!(dir.is_dir(), "the child's directory stays while it runs");
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+    assert!(unlocked_soon(&dir), "its lock went with it");
+    slip_run::remove_tree(&corpus, &dir).unwrap();
+    assert!(!dir.exists());
+}
+
 // ----------------------------------------------------- §9.1 compare_runs
 
 // §9.1: equal shards in both runs.

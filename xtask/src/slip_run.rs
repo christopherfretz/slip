@@ -1,16 +1,18 @@
 //! Running the `slip` executable from xtask (`spec/harness.md` §9, shared
 //! with §10): finding it, running it with its standard output read,
 //! picking keyed lines out of that output, and removing a tree xtask made
-//! under a corpus directory.
+//! under a corpus directory, unless a running xtask holds it (its lock).
 //!
 //! xtask reaches `slip` only as an executable: it never links the crates
 //! that link Kiln.
 
 use slip_model::json::{self, Value};
 use std::ffi::{OsStr, OsString};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, PoisonError};
 
 /// The Cargo command [`find_slip`] runs when `--slip` is not given.
 pub const BUILD: &str = "cargo build --release --package slip_cli --bin slip";
@@ -211,6 +213,11 @@ pub fn decode_path(encoded: &[u8]) -> Result<PathBuf, String> {
 /// parent must be under the real path of `under`, so that no symbolic link
 /// on the way leads out of it. xtask deletes nothing outside a corpus
 /// directory (`spec/harness.md` §9.1).
+///
+/// A directory another process holds the [`LOCK_FILE`] lock of is left
+/// alone (a note on standard error, and `Ok`): it is a running xtask's
+/// store. One this process holds ([`create_locked_dir`]) is removed, and
+/// its lock released.
 pub fn remove_tree(under: &Path, dir: &Path) -> Result<(), String> {
     let refuse =
         |why: &str| Err(format!("refusing to remove {}: {why} {}", dir.display(), under.display()));
@@ -249,10 +256,94 @@ pub fn remove_tree(under: &Path, dir: &Path) -> Result<(), String> {
     match std::fs::symlink_metadata(dir) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(format!("{}: {e}", dir.display())),
-        Ok(m) if m.is_dir() => walk_remove(dir),
+        Ok(m) if m.is_dir() => {
+            // Held while the tree goes, so no run can take it meanwhile.
+            let DirLock::Free(_held) = lock_for_removal(dir)? else {
+                eprintln!("xtask: not removing {}: a running xtask holds it", dir.display());
+                return Ok(());
+            };
+            walk_remove(dir)
+        }
         Ok(_) => {
             std::fs::remove_file(dir).map_err(|e| format!("cannot remove {}: {e}", dir.display()))
         }
+    }
+}
+
+/// The file in a directory whose `flock`-style lock says a running xtask
+/// uses the directory (`spec/harness.md` §6.6). The kernel drops the lock
+/// when the holding process ends, however it ends, so a crashed run leaves
+/// its directory unlocked.
+pub const LOCK_FILE: &str = "xtask.lock";
+
+/// The locks this process holds, each with its directory. They are held
+/// until [`remove_tree`] removes the directory or the process ends.
+static HELD: Mutex<Vec<(PathBuf, File)>> = Mutex::new(Vec::new());
+
+/// Creates the directory `dir` (its parent must exist; an existing `dir`
+/// is an `AlreadyExists` error) and takes its [`LOCK_FILE`] lock before
+/// returning, for the rest of this process or until [`remove_tree`]
+/// removes it. If the lock cannot be taken, the new directory is removed
+/// again.
+pub fn create_locked_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(dir)?;
+    let locked = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(dir.join(LOCK_FILE))
+        .and_then(|f| f.try_lock().map_err(std::io::Error::from).map(|()| f));
+    match locked {
+        Ok(f) => {
+            HELD.lock().unwrap_or_else(PoisonError::into_inner).push((dir.to_owned(), f));
+            Ok(())
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(dir.join(LOCK_FILE));
+            let _ = std::fs::remove_dir(dir);
+            Err(e)
+        }
+    }
+}
+
+/// Whether a running xtask, this one included, holds `dir`'s [`LOCK_FILE`]
+/// lock. A directory without the file is not in use.
+pub fn in_use(dir: &Path) -> Result<bool, String> {
+    try_lock_dir(dir).map(|lock| matches!(lock, DirLock::Held))
+}
+
+/// A directory's lock as one who would remove the directory finds it.
+enum DirLock {
+    /// Another open file holds it.
+    Held,
+    /// It is free: the lock (this process's own or taken now), or `None`
+    /// for a directory without the file.
+    Free(Option<File>),
+}
+
+/// `dir`'s lock for removing it: this process's own, else one taken
+/// through a new open file.
+fn lock_for_removal(dir: &Path) -> Result<DirLock, String> {
+    let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(i) = held.iter().position(|(d, _)| d == dir) {
+        return Ok(DirLock::Free(Some(held.swap_remove(i).1)));
+    }
+    drop(held);
+    try_lock_dir(dir)
+}
+
+/// Takes `dir`'s lock through a new open file: it is `Held` if any open
+/// file holds it, this process's own included.
+fn try_lock_dir(dir: &Path) -> Result<DirLock, String> {
+    let path = dir.join(LOCK_FILE);
+    let f = match File::open(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(DirLock::Free(None)),
+        Err(e) => return Err(format!("cannot open {}: {e}", path.display())),
+    };
+    match f.try_lock() {
+        Ok(()) => Ok(DirLock::Free(Some(f))),
+        Err(TryLockError::WouldBlock) => Ok(DirLock::Held),
+        Err(TryLockError::Error(e)) => Err(format!("cannot lock {}: {e}", path.display())),
     }
 }
 
