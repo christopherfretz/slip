@@ -1088,7 +1088,7 @@ wrong_images! {
     wp345_operator_candidate_left => "wp345/a1-operator-candidate-left";
     wp345_converting_constructor_candidate_left => "wp345/a2-converting-ctor-candidate-left";
     wp345_operator_callee_changed => "wp345/w3-operator-callee-changed";
-    wp345_range_for_candidate_left => "wp345/a4-range-for-candidate-left";
+    wp345_range_for_candidate_left_refused_since_kiln_wp5102 => "wp345/a4-range-for-candidate-left";
     wp345_template_dependent_callee_changed => "wp345/w5-template-dependent-callee-changed";
     wp345_template_range_for_callee_changed => "wp345/w6-template-range-for-callee-changed";
     // WP-391: an attempt made inside another substitution is compared
