@@ -39,7 +39,9 @@ use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, FriendTarget, NamespaceData};
-use slip_kiln::kiln::ast::friend_form::{FriendBindingRule, FriendBindingStatus, FriendFormFlags};
+use slip_kiln::kiln::ast::friend_form::{
+    FriendBindingRule, FriendBindingStatus, FriendEntity, FriendFormFlags,
+};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
 use slip_kiln::kiln::ast::templates::SpecKind;
@@ -951,7 +953,12 @@ pub(super) fn friend_ties(
             );
         }
 
-        let Some(bound) = binding.bound else {
+        let bound = binding.bound.or_else(|| match ast.friend_entity(d) {
+            FriendEntity::Redeclares(entity) => Some(entity),
+            FriendEntity::NewFriendOnly(entity) => ast.pattern_friend_declared(entity),
+            FriendEntity::NamedPerSpecialization(_) | FriendEntity::Type => None,
+        });
+        let Some(bound) = bound else {
             if binding.status() == FriendBindingStatus::DeferredToInstantiation {
                 continue;
             }
@@ -985,6 +992,7 @@ pub(super) fn friend_ties(
             );
         };
         if binding.introduces {
+            let bound = ast.pattern_friend_declared(ast.entity_key(bound)).unwrap_or(bound);
             for redecl in ast.redecls_of(bound) {
                 let row = ast.decls.get(redecl);
                 if row.misc().friend() == FriendKind::None

@@ -161,6 +161,64 @@ fn derived_keys(o: &Output) -> BTreeSet<Digest> {
         .collect()
 }
 
+#[test]
+fn wp434_pattern_friend_templates_share_the_namespace_unit() {
+    snippet(
+        "namespace legacy {\n\
+         template<class T> struct Expected { template<class U> friend struct Expected; };\n\
+         template<class T> struct Owner { template<class U> friend struct Later; };\n\
+         template<class U> struct Later {};\n\
+         }",
+        |input| {
+            let ast = input.ast;
+            let mut keys = Keys::new(input);
+            let out = digest(input, &RuleTable::empty());
+            let names = names(&out);
+            for name in ["Expected", "Later"] {
+                let ds = decls(ast, name, DeclKind::ClassTemplate);
+                assert_eq!(ds.len(), 2, "{name}: {ds:?}");
+                assert_eq!(ast.first(ds[0]) == ast.first(ds[1]), name == "Expected", "{name}");
+                assert_eq!(ast.entity_key(ds[0]), ast.entity_key(ds[1]), "{name}");
+                assert_eq!(keys.unit_id(ds[0]).unwrap(), keys.unit_id(ds[1]).unwrap(), "{name}");
+                let unit = keys.key_id(ds[0]).unwrap();
+                assert_eq!(names.get(&unit), Some(&format!("legacy::{name}")));
+                let written: Vec<_> = ast
+                    .written_refs
+                    .iter()
+                    .filter_map(|(_, r)| r.entity.filter(|&d| ds.contains(&d)))
+                    .collect();
+                assert!(!written.is_empty(), "{name} has no written target");
+                for d in written {
+                    assert_eq!(keys.key_id(d).unwrap(), unit, "{name}");
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn wp434_first_pattern_friend_preserves_the_linkage_of_the_named_chain() {
+    snippet(
+        "template<class T> struct Owner { friend void c(int); friend void internal(int); };\n\
+         extern \"C\" void c(int) {}\n\
+         static void internal(int) {}",
+        |input| {
+            let ast = input.ast;
+            let mut keys = Keys::new(input);
+            let c = written(ast, "c", DeclKind::Function);
+            let internal = written(ast, "internal", DeclKind::Function);
+            assert_eq!(c.len(), 2);
+            assert_eq!(internal.len(), 2);
+            for ds in [&c, &internal] {
+                assert_eq!(ast.entity_key(ds[0]), ast.entity_key(ds[1]));
+                assert_eq!(keys.key_id(ds[0]).unwrap(), keys.key_id(ds[1]).unwrap());
+            }
+            assert_eq!(keys.key(c[0]).unwrap().parent, Parent::CLinkage);
+            assert!(slip_digest::query::is_tu_local(ast, keys.entity(internal[0])));
+        },
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Tests 1, 6, 8: every pair test.
 

@@ -808,7 +808,9 @@ fn name_string(w: &mut Walk<'_>, lit: StringLitId, origin: ExprId) -> Option<Nam
                 let span = hi - lo;
                 match best {
                     Some((b, _)) if b < span => {}
-                    Some((b, g)) if b == span && ast.first(g) != ast.first(f) => tie = true,
+                    Some((b, g)) if b == span && ast.entity_key(g) != ast.entity_key(f) => {
+                        tie = true
+                    }
                     Some((b, _)) if b == span => {}
                     _ => {
                         best = Some((span, f));

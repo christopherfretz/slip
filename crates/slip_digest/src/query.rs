@@ -183,9 +183,8 @@ impl<'a> Keys<'a> {
         }
     }
 
-    /// The declaration the digest treats as the entity of `d`
-    /// (`Walk::entity`): its first declaration, and for the pattern of a
-    /// template the template.
+    /// The representative of `d`'s entity for the digest walk.
+    /// See [`entity`] for template patterns and pattern friends.
     pub fn entity(&self, d: DeclId) -> DeclId {
         self.w.entity(d)
     }
@@ -876,16 +875,14 @@ pub struct WalkUnit {
     pub key_cause: Option<Cause>,
 }
 
-/// The entity a declaration is a declaration of: its first declaration, and
-/// for the pattern of a template the template ([`Keys::entity`], the walk's).
+/// The redeclaration-chain head for the entity Kiln identifies. For a
+/// template pattern, use the template. A first pattern friend can key a
+/// separate chain. Use the head of that chain for the entity's properties.
 #[must_use]
 pub fn entity(ast: &slip_kiln::kiln::ast::Ast, d: DeclId) -> DeclId {
-    if let Some((slip_kiln::kiln::ast::decl::TemplLinkKind::Pattern, i)) = ast.templ_link(d).get()
-        && let Some(t) = ast.templates.info(i)
-    {
-        return ast.first(t.decl);
-    }
-    ast.first(d)
+    let d = ast.described_template(d).unwrap_or(d);
+    let key = ast.entity_key(d);
+    ast.pattern_friend_declared(key).unwrap_or(key)
 }
 
 /// Whether `e` is a TU-local unit's entity for its **unit id**

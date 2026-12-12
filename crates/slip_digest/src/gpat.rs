@@ -182,7 +182,7 @@ pub(crate) fn join_set_entries(
     // definition-context found set with flag `ADL` whose elements equal the
     // walk's set as entities.
     let walk_set: BTreeSet<DeclId> =
-        walk_decls.iter().map(|&d| ast.first(ast.strip_shadow(d))).collect();
+        walk_decls.iter().map(|&d| ast.entity_key(ast.strip_shadow(d))).collect();
     for &(_, id) in &entries {
         let entry = wr.get(id);
         if entry.flags & REF_DEPENDENT == 0 || entry.entity.is_some() {
@@ -195,7 +195,7 @@ pub(crate) fn join_set_entries(
             return SetJoin::NotAdmitted;
         }
         let entry_set: BTreeSet<DeclId> =
-            fs.decls.iter().map(|fd| ast.first(ast.strip_shadow(fd.decl))).collect();
+            fs.decls.iter().map(|fd| ast.entity_key(ast.strip_shadow(fd.decl))).collect();
         if entry_set != walk_set {
             return SetJoin::NotAdmitted;
         }
@@ -571,7 +571,8 @@ impl RuleScope {
         }
         let ast = w.ast;
         let rules = w.rules;
-        let e = ast.first(ast.strip_shadow(decl));
+        let head = ast.first(ast.strip_shadow(decl));
+        let e = ast.pattern_friend_declared(head).unwrap_or(head);
         // Climb from `e`'s semantic `ctx` through classes/enums/linkage specs to
         // its innermost enclosing namespace (or `None` for the global namespace).
         let innermost_ns = semantic_enclosing_namespace(ast, e);

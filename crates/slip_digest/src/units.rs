@@ -2036,7 +2036,7 @@ mod tests {
             let parent = |d: DeclId| {
                 let p = ast.semantic_parent(d).expect("a class");
                 let n = named(w, "D", DeclKind::CXXRecord);
-                if n.iter().any(|&x| ast.first(x) == ast.first(p)) { "D" } else { "E" }
+                if n.iter().any(|&x| ast.entity_key(x) == ast.entity_key(p)) { "D" } else { "E" }
             };
             let mut seen: Vec<(&str, bool, bool)> = shadows
                 .iter()
