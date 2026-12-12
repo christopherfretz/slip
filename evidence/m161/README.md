@@ -1,0 +1,2 @@
+lib/Support corpus migrate (llvm -> mason, -j 8, --keep) at WP-408 frozen head 17c8a4c69 (Kiln 8842b9f30). Outcomes 9/123/12/7, wrong 0, 0 rejected; movers 915 / stayers 1927 (32.2%); 6 rounds refusal_free. Every round sites_by_reason equals main 7b93ca952 (Kiln 54bcc2504).
+Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.
