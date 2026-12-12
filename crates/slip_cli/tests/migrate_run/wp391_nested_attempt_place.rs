@@ -1,9 +1,11 @@
 //! WP-391: an attempt made inside another substitution is placed through
 //! Kiln's chain (`subst:<outer key>`, Kiln §18.14.12), end to end.
 //!
-//! The template `h` moves from `legacy` to `acme`; `use()` stays and no
-//! longer finds it, so the failed deduction of `h<int>` is lost on one
-//! side. Clang 19: both images exit 0 (the selection is `legacy::h(int)`
+//! The template `h` moves from `legacy::impl`, which `legacy` nominates, to
+//! `acme::impl`; `use()` stays and no longer finds it, so the failed deduction
+//! of `h<int>` is lost on one side. (Since WP-401 an overload set of one
+//! namespace moves whole, so the template is in a namespace of its own.)
+//! Clang 19: both images exit 0 (the selection is `legacy::h(int)`
 //! in both). WP-345 accepts the lost deduction of `h<int>`, whose place is
 //! the call in `use()`, the same in both images. The attempts made in it
 //! (the bindings of the aliases `HasF<int>` and `std::enable_if_t<false,
@@ -32,7 +34,10 @@ template <class, template <class...> class Op, class... Args> struct detector { 
 template <template <class...> class Op, class... Args> struct detector<std::void_t<Op<Args...>>, Op, Args...> { using value_t = std::true_type; };
 template <template <class...> class Op, class... Args> using is_detected = typename detector<void, Op, Args...>::value_t;
 template <class T> using HasF = decltype(std::declval<T>().f());
+namespace impl {
 template <class T> std::enable_if_t<is_detected<HasF, T>::value, int> h(const T &) { return 1; }
+}
+using namespace impl;
 inline int h(int) { return 2; }
 inline int use() { return h(3); }
 }

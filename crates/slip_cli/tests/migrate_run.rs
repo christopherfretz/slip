@@ -2154,7 +2154,9 @@ fn wp329_refused_opening_does_not_pin_other_paired_movers() {
     }
 }
 
-/// The split overload's own cure must not take unrelated directive movers.
+/// A `stay` of one overload holds its whole set (WP-401: S7 overload-set ties), in
+/// the first round and with no pin, and takes no unrelated directive mover. (Before
+/// WP-401 the split set was refused and its own cure pinned the other overloads.)
 #[test]
 fn wp329_overload_split_pins_only_the_curing_overloads() {
     const G: &str = "int sys::g(double) { return 2; }\n";
@@ -2204,28 +2206,13 @@ fn wp329_overload_split_pins_only_the_curing_overloads() {
         let summary = run_migrate(&root, &src, &["main.cpp"], Some(policy), None);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
         let rounds = rounds_of(&summary);
-        assert_eq!(rounds.len(), 2, "{tag}: {summary:?}");
-        assert_eq!(
-            get_u64(&rounds[0], "pins_added"),
-            Some(if two { 2 } else { 1 }),
-            "{tag}: {summary:?}"
-        );
+        assert_eq!(rounds.len(), 1, "{tag}: {summary:?}");
+        assert_eq!(get_u64(&rounds[0], "pins_added"), Some(0), "{tag}: {summary:?}");
         assert_eq!(get_u64(&rounds[0], "pin_none_files"), Some(0), "{tag}: {summary:?}");
-        let pins = fs::read_to_string(root.join("store/pins-explain.1")).unwrap();
-        assert!(pins.contains("legacy::sys::g(double)\tpins=1"), "{tag}: {pins}");
-        if separate {
-            assert!(
-                pins.lines().any(|line| line.contains("cure.h") && line.contains("g(double)")),
-                "{pins}"
-            );
-        }
-        if two {
-            assert!(pins.contains("legacy::sys::h(double)\tpins=1"), "{pins}");
-        }
-        let stays = fs::read_to_string(root.join("store/stay-explain.2")).unwrap();
+        let stays = fs::read_to_string(root.join("store/stay-explain.1")).unwrap();
         let actual: Vec<_> = stays
             .lines()
-            .filter_map(|row| row.strip_prefix("S6\tpin\t"))
+            .filter_map(|row| row.strip_prefix("S7\toverload_set\t"))
             .map(|row| row.split('\t').next().unwrap())
             .collect();
         let want = if two {
@@ -2234,7 +2221,7 @@ fn wp329_overload_split_pins_only_the_curing_overloads() {
             &["legacy::sys::g(double)"][..]
         };
         assert_eq!(actual, want, "{tag}: {stays}");
-        assert!(get_u64(&rounds[1], "movers").is_some_and(|movers| movers >= 3), "{tag}");
+        assert!(get_u64(&rounds[0], "movers").is_some_and(|movers| movers >= 3), "{tag}");
         assert_eq!(clang_runs_fixture(&main, &root.join("pre"), None), 0, "{tag}");
         assert_eq!(
             clang_runs_fixture(&main, &root.join("post"), Some(&root.join("vfs.json"))),

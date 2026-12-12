@@ -267,16 +267,17 @@ fn wp351_relative_directive_without_the_movers_view_is_guarded() {
     wp343_verified("guarded", &report, &patch);
 }
 
-/// Review attack: lookups through the pairs resolve as before. An overload set
-/// split across `legacy` (stays) and `legacy::sys` (both parts), a declaration in
-/// another namespace that hides them, and a call that also finds a moving
-/// overload by argument-dependent lookup; each one's return type is asserted.
+/// Review attack: lookups through the pairs resolve as before. Overload sets of
+/// `legacy` and `legacy::sys` that a dependency's members hold (since WP-401 a set
+/// moves or stays whole), a mover in each namespace beside them, a declaration in
+/// another namespace that hides them, and a call that finds an overload by
+/// argument-dependent lookup; each one's return type is asserted.
 #[test]
 fn wp351_overloads_hiding_and_adl_through_the_pairs_resolve_as_before() {
     let dep = "#pragma once\nnamespace legacy {\nint dep_anchor(); char pick(char);\n\
         namespace sys {\nint stays_sys(); long pick(long); long adl(long);\n}\n}\n";
     let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
-        namespace sys { struct Tm {}; int adl(Tm); short pick(short); }\n}\n";
+        namespace sys { struct Tm {}; int adl(Tm); short pick(short); int moving_sys(); }\n}\n";
     let (patch, report) = wp343_run(
         "overloads",
         &[
@@ -286,14 +287,15 @@ fn wp351_overloads_hiding_and_adl_through_the_pairs_resolve_as_before() {
                 "a.cpp",
                 "#include \"own.h\"\nusing namespace legacy;\nusing namespace sys;\n\
                  namespace legacy { int owned_fn() { return 1; } namespace sys { \
-                 int adl(Tm) { return 2; } short pick(short) { return 3; } } }\n\
+                 int adl(Tm) { return 2; } short pick(short) { return 3; } \
+                 int moving_sys() { return 4; } } }\n\
                  int user() {\n\
                  static_assert(sizeof(pick('a')) == 1);\n\
                  static_assert(sizeof(pick(1L)) == sizeof(long));\n\
                  static_assert(sizeof(pick(short(1))) == sizeof(short));\n\
                  static_assert(sizeof(adl(Tm{})) == sizeof(int));\n\
                  static_assert(sizeof(adl(1L)) == sizeof(long));\n\
-                 return owned_fn() + stays_sys() + adl(Tm{});\n}\n\
+                 return owned_fn() + stays_sys() + adl(Tm{}) + moving_sys();\n}\n\
                  namespace other {\nlong long pick(double);\n\
                  int hidden() { static_assert(sizeof(pick('a')) == sizeof(long long)); \
                  return dep_anchor(); }\n}\n",
