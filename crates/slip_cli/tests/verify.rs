@@ -44,6 +44,8 @@ mod wp383_review_variants;
 
 #[path = "verify/wp420_closed_world.rs"]
 mod wp420_closed_world;
+#[path = "verify/zz_review169r2_strict_header.rs"]
+mod zz_review169r2_strict_header;
 
 #[path = "verify/wp325_destructor.rs"]
 mod wp325_destructor;
