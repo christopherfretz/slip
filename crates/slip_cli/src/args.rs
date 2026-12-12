@@ -6,7 +6,8 @@
 //! usage error unless it may repeat (`--db`, `--only`, `--root`, `--post`,
 //! `--match`, `--name`). `--` ends the options. Paths and `--only` values are
 //! byte strings. `--post-image`, `--key-fields`, `--fields`, `--strict-names`,
-//! `--strict-strings` and `--members-only` are the options without a value.
+//! `--strict-strings`, `--strict-patterns`, `--closed-world` and
+//! `--members-only` are the options without a value.
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -15,7 +16,7 @@ use std::path::PathBuf;
 /// The usage text (§8), printed by `--help` and after a usage error. `__worker` and
 /// `__panic` are not listed.
 pub const USAGE: &str = "\
-usage: slip plan  --db [<name>=]<compile_commands.json>...  [--store <dir>] [-j <n>]
+usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--store <dir>] [-j <n>]
        slip parse (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
                   [--owned <path>]... [--readonly <path>]... [--rebuilt <path>]...
                   [--store <dir>] [-j <n>] [--only <substring>]... [--limit <n>]
@@ -24,7 +25,7 @@ usage: slip plan  --db [<name>=]<compile_commands.json>...  [--store <dir>] [-j 
                   [--worker-jobs <n>] [--worker-stack <size>]
        slip verify --plan <id or file> [--round <n>] [--declared <file>]
                   [[--root <dir>]... [--post <dir>]... | --overlay <id>] [--findings <n>] [--locate <n>] [--report <file>]
-                  [--strict-names] [--strict-strings] [--store <dir>] [-j <n>] [--only <substring>]... [--limit <n>]
+                  [--strict-names] [--strict-strings] [--strict-patterns] [--store <dir>] [-j <n>] [--only <substring>]... [--limit <n>]
                   [--memory <size>] [--observer-memory <size>] [--observer-timeout <seconds>]
                   [--estimate-base <size>] [--estimate-per-byte <n>]
                   [--worker-jobs <n>] [--worker-stack <size>]
@@ -151,6 +152,7 @@ pub struct Db {
 /// `slip plan`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanArgs {
+    pub closed_world: bool,
     /// At least one; several are all named, with distinct names.
     pub dbs: Vec<Db>,
     pub store: PathBuf,
@@ -227,6 +229,8 @@ pub struct VerifyArgs {
     /// `--strict-strings`: stringised-argument notes are findings of kind
     /// `strings_changed` (`spec/verify.md` §7.1, WP-188).
     pub strict_strings: bool,
+    /// Use the open-world pattern comparison and outcome rules.
+    pub strict_patterns: bool,
     /// Harness-only file containing one selected observer id per line.
     pub harness_selection: Option<PathBuf>,
     pub run: RunArgs,
@@ -468,6 +472,7 @@ pub struct MigrateSurveyArgs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MigrateRunArgs {
     pub source: PlanSource,
+    pub closed_world: bool,
     pub from: OsString,
     pub to: OsString,
     pub owned: Vec<PathBuf>,
@@ -491,6 +496,7 @@ pub struct MigrateRunArgs {
 /// `slip __worker` (§8.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerArgs {
+    pub closed_world: bool,
     pub worker_jobs: u64,
     pub worker_stack: u64,
     /// `--findings`: `limit` of every verify job the worker serves.
@@ -596,6 +602,8 @@ const FLAGS: &[&str] = &[
     "--fields",
     "--strict-names",
     "--strict-strings",
+    "--strict-patterns",
+    "--closed-world",
     "--members-only",
     "--json",
     "--unlisted-readonly",
@@ -902,12 +910,17 @@ fn split_db(value: &OsStr) -> Db {
 // ----- the commands -----------------------------------------------------------
 
 fn parse_plan(args: &[OsString]) -> Result<Invocation, UsageError> {
-    let values = options_only(args, &["--db", "--store", "-j"], &["--db"])?;
+    let values = options_only(args, &["--db", "--store", "-j", "--closed-world"], &["--db"])?;
     let dbs = values.dbs()?;
     if dbs.is_empty() {
         return usage("`plan` needs `--db`");
     }
-    Ok(Invocation::Plan(PlanArgs { dbs, store: values.store(), jobs: values.jobs()? }))
+    Ok(Invocation::Plan(PlanArgs {
+        dbs,
+        store: values.store(),
+        jobs: values.jobs()?,
+        closed_world: values.flag("--closed-world"),
+    }))
 }
 
 /// The options of [`RunArgs`].
@@ -963,6 +976,7 @@ fn parse_verify(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--strict-names",
         "--harness-selection",
         "--strict-strings",
+        "--strict-patterns",
     ];
     let values = options_only(args, &with_run_options(&own), &["--only", "--root", "--post"])?;
     let image = values.image()?;
@@ -988,7 +1002,8 @@ fn parse_verify(args: &[OsString]) -> Result<Invocation, UsageError> {
         locate: values.number("--locate", 0)?.unwrap_or(DEFAULT_LOCATE),
         report: values.one("--report").map(PathBuf::from),
         strict_names: values.one("--strict-names").is_some(),
-        strict_strings: values.one("--strict-strings").is_some(),
+        strict_strings: values.flag("--strict-strings"),
+        strict_patterns: values.flag("--strict-patterns"),
         harness_selection,
         run,
     }))
@@ -1443,6 +1458,7 @@ fn parse_migrate(args: &[OsString]) -> Result<Invocation, UsageError> {
 fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let own = [
         "--plan",
+        "--closed-world",
         "--db",
         "--from",
         "--to",
@@ -1467,6 +1483,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         &["--db", "--only", "--owned", "--readonly", "--rebuilt"],
     )?;
     let source = plan_or_db(&values, "migrate run")?;
+    let closed_world = values.flag("--closed-world");
+    if closed_world && matches!(source, PlanSource::Plan(_)) {
+        return usage("`--closed-world` requires `--db`; `--plan` carries its own premise");
+    }
     let from = values
         .one("--from")
         .ok_or_else(|| UsageError("`migrate run` needs `--from`".to_owned()))?
@@ -1493,6 +1513,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let relative_to = values.one("--relative-to").map(PathBuf::from);
     Ok(Invocation::MigrateRun(MigrateRunArgs {
         source,
+        closed_world,
         from,
         to,
         owned,
@@ -1586,8 +1607,9 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-basis",
             "--migrate-transform",
             "--migrate-sites-dir",
+            "--closed-world",
         ],
-        &["--survey-cover-records"],
+        &["--survey-cover-records", "--closed-world"],
         &[],
     )?;
     let survey_from = match values.one("--survey-from") {
@@ -1625,6 +1647,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         return usage("`--survey-cover-records` requires a round-0 survey");
     }
     Ok(Invocation::Worker(WorkerArgs {
+        closed_world: values.flag("--closed-world"),
         worker_jobs: values.number("--worker-jobs", 1)?.unwrap_or(DEFAULT_WORKER_JOBS),
         worker_stack: values.size("--worker-stack", 1)?.unwrap_or(DEFAULT_WORKER_STACK),
         findings: values.number("--findings", 0)?.unwrap_or(DEFAULT_FINDINGS),

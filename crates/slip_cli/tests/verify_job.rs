@@ -138,7 +138,15 @@ impl Tree {
             Ok(()) => content_id(&declared.to_bytes()).unwrap(),
             Err(_) => Digest([0; 32]),
         };
-        Params { pre: 0, declared, declared_id, image: self.image(), limit: 64, locate: 16 }
+        Params {
+            closed_world: false,
+            pre: 0,
+            declared,
+            declared_id,
+            image: self.image(),
+            limit: 64,
+            locate: 16,
+        }
     }
 
     /// The verify task's shard of `observer`, round 1, validated.
@@ -3064,7 +3072,7 @@ fn s9_1_sections_per_outcome() {
     check(&tree, &v, &params, true);
     // `ok`, unverifiable by a guard (P1: no map shard of round 5); the
     // binding names that round.
-    let params5 = Params { pre: 5, ..params.clone() };
+    let params5 = Params { closed_world: false, pre: 5, ..params.clone() };
     let v = tree.verify_with(&o, &params5).unwrap();
     assert_eq!(reason(&v), "pre-image: no map shard");
     check(&tree, &v, &params5, true);
