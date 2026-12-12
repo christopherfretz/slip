@@ -1,0 +1,25 @@
+class	declarator_placement_unknown	sites=6	pin_none=0	pins=6	only=6
+class	spell_rejected	sites=5	pin_none=0	pins=5	only=5
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/Casting.h	6848	6863	llvm::cast_retty_impl	pins=1	obs=23	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/Casting.h	12886	12909	llvm::NullableValueCastFailed	pins=1	obs=23	macro=false	none=
+site	site_refused	declarator_placement_unknown	$CORPUS/llvm/src/llvm/lib/TargetParser/TargetParser.cpp	11308	11339	llvm::AMDGPU::fillValidArchListAMDGCN(llvm::SmallVectorImpl<llvm::StringRef> &)	pins=1	obs=1	macro=false	none=
+site	site_refused	declarator_placement_unknown	$CORPUS/llvm/src/llvm/lib/TargetParser/TargetParser.cpp	11509	11538	llvm::AMDGPU::fillValidArchListR600(llvm::SmallVectorImpl<llvm::StringRef> &)	pins=1	obs=1	macro=false	none=
+site	site_refused	declarator_placement_unknown	$CORPUS/llvm/src/llvm/lib/TargetParser/TargetParser.cpp	11662	11683	llvm::AMDGPU::getIsaVersion(llvm::StringRef)	pins=1	obs=1	macro=false	none=
+site	site_refused	declarator_placement_unknown	$CORPUS/llvm/src/llvm/lib/TargetParser/TargetParser.cpp	14473	14501	llvm::AMDGPU::getCanonicalArchName(const llvm::Triple &, llvm::StringRef)	pins=1	obs=1	macro=false	none=
+site	site_refused	declarator_placement_unknown	$CORPUS/llvm/src/llvm/lib/TargetParser/TargetParser.cpp	14780	14808	llvm::AMDGPU::fillAMDGPUFeatureMap(llvm::StringRef, const llvm::Triple &, llvm::StringMap<bool> &)	pins=1	obs=1	macro=false	none=
+site	site_refused	declarator_placement_unknown	$CORPUS/llvm/src/llvm/lib/TargetParser/TargetParser.cpp	24247	24276	llvm::AMDGPU::insertWaveSizeFeature(llvm::StringRef, const llvm::Triple &, llvm::StringMap<bool> &)	pins=1	obs=1	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/unittests/Support/Casting.cpp	7104	7112	llvm::dyn_cast	pins=1	obs=1	macro=false	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/unittests/Support/FormatVariadicTest.cpp	25696	25703	llvm::fmt_pad	pins=1	obs=1	macro=true	none=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/unittests/Support/FormatVariadicTest.cpp	25821	25831	llvm::fmt_repeat	pins=1	obs=1	macro=true	none=
+pin	09096fc215258733e8343e5c029757370e29ccea35114a835dd5fb795c0f9388	sites=1	classes=spell_rejected
+pin	21e697549a725631b844fbd80682a804f85da21bf08d6cbc4b41c50b3bf2d882	sites=1	classes=declarator_placement_unknown
+pin	2a9c8bcb75860c2fdf9ae254c3351c6c3f445013081b68bd2c186cde475170a7	sites=1	classes=spell_rejected
+pin	324faf4118c1525070945b533f55b411aabc5f94c96c07de6ff70289fbdf005a	sites=1	classes=spell_rejected
+pin	74bfcd14d80d036f9ef8298467ee4511e271c4848925eb611f900ce6e7e0e89e	sites=1	classes=declarator_placement_unknown
+pin	9073779411e999ee4c32fce084fa96b703d23a3f7126811fd91565142c5e593d	sites=1	classes=spell_rejected
+pin	b8ba61550c5d7dc94d5eff2cbfbe16e98c434178a0243728e18bf2d457d62f06	sites=1	classes=declarator_placement_unknown
+pin	bb08fe16c73f5643818c658c5b4fccd68c41ac7724d362bbf87e05b1da37e39b	sites=1	classes=declarator_placement_unknown
+pin	c6fe87d6b3e11528cded4adbaecaabec9fc2fab0f4ede295ff0fb412d2a96249	sites=1	classes=declarator_placement_unknown
+pin	dedd1dfabfff7556735615e9c9ed0200f6b26d5210d9937b9bfe533de8fa5301	sites=1	classes=declarator_placement_unknown
+pin	f08bb3a07597b78743e17b99bda727210b800159530835c2d4bebd0ab5580174	sites=1	classes=spell_rejected
+macro	EXPECT_EQ	sites=2	pin_none=0	reasons=spell_rejected
