@@ -8147,20 +8147,23 @@ fn contested_replace_at_global_scope_pins_the_found_mover() {
 use common::case_scratch;
 
 /// WP-405 (the lib/Support round-2 `fold_error`): a refused name written in a
-/// lambda at namespace scope (here a staying function's default argument, where
-/// Kiln answers no spelling: `kiln_no_evidence`) is held by the closure, which is
-/// no unit. Its refusal pins the declaration whose text holds the lambda (WK1,
-/// `unit_holding`), never the closure: a closure pin is a stay-set key no
-/// `MembersFact` records, and the next round's fold fails closed `unit_unknown`.
+/// lambda at namespace scope (here a moving function's default argument naming
+/// a stayer, where Kiln answers no spelling: `kiln_no_evidence`) is held by the
+/// closure, which is no unit. Its refusal pins the declaration whose text holds
+/// the lambda (WK1, `unit_holding`), never the closure: a closure pin is a
+/// stay-set key no `MembersFact` records, and the next round's fold failed
+/// closed `unit_unknown`.
 #[test]
 fn wp405_a_refusal_in_a_namespace_scope_lambda_pins_its_owner_not_the_closure() {
-    let src = "namespace legacy {\nclass Buf;\ninline int f(int a, int k = [](Buf *b) { return b ? 1 : 0; }(nullptr)) { return a + k; }\nclass Buf { public: int v; };\n}\nint main() { return legacy::f(0); }\n";
-    let files = [("a.cpp", src)];
-    let lp = pin_loop("wp405-closure-pin", &rule(), "stay legacy::f\n", &files, None);
+    let b = "#pragma once\nnamespace ext { template <class T> struct Up { T *p; }; }\nnamespace legacy {\nclass Buf { public: int v; };\n}\n";
+    let h = "#pragma once\n#include \"b.h\"\nnamespace legacy {\nint f(int a, int (*add)(int, ext::Up<Buf>) = [](int t, ext::Up<Buf> mb) { return 0; });\n}\n";
+    let a = "#include \"h.h\"\nint legacy::f(int a, int (*add)(int, ext::Up<Buf>)) { return add(a, {}); }\nint main() { return legacy::f(0); }\n";
+    let files = [("b.h", b), ("h.h", h), ("a.cpp", a)];
+    let lp = pin_loop("wp405-closure-pin", &rule(), "stay legacy::Buf\n", &files, None);
     assert!(!matches!(lp.end, End::FoldError(_) | End::PlanError(_)), "{:?}", lp.end);
     for round in &lp.refusals {
         assert!(round.iter().all(|r| !r.contains("(anonymous class)")), "{:?}", lp.refusals);
     }
     let first = lp.refusals[0].iter().find(|r| r.starts_with("refuse(spell_rejected)"));
-    assert!(first.is_some_and(|r| r.ends_with(" pin legacy::Buf")), "{:?}", lp.refusals);
+    assert!(first.is_some_and(|r| r.contains(" pin legacy::f(")), "{:?}", lp.refusals);
 }
