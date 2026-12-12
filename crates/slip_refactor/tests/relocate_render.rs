@@ -1677,7 +1677,17 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         *w = w.replace(&format!("{root_s}/"), "");
     }
     if img.state != slip_model::editset::SetState::Accepted {
-        oracle_record(tag, &format!("{label}refused [{}] {counts}", refusals.join("; ")));
+        // WP-405: each refusal with its `spell_rejected` code and Kiln session.
+        let coded: Vec<String> = refusals
+            .iter()
+            .zip(img.refusal_codes.iter().zip(&img.refusal_sessions))
+            .map(|(w, (code, session))| match (code.is_empty(), session.is_empty()) {
+                (true, _) => w.clone(),
+                (false, true) => format!("{w} ({code})"),
+                (false, false) => format!("{w} ({code}@{session})"),
+            })
+            .collect();
+        oracle_record(tag, &format!("{label}refused [{}] {counts}", coded.join("; ")));
         return Some(EngineRun {
             _reduction: reduction,
             dir,

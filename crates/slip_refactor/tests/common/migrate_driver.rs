@@ -1601,6 +1601,8 @@ pub struct EngineImage {
     /// WP-404: each refusal's `spell_rejected` codes, comma-separated (empty for
     /// another reason), in the order of `refusals`.
     pub refusal_codes: Vec<String>,
+    /// WP-405: each refusal's Kiln session constructor note, `""` when it has none.
+    pub refusal_sessions: Vec<String>,
     /// Every pin of the set's site refusals, by display name: sorted, no two equal.
     pub pins: Vec<String>,
     /// The `m4.*` counters, summed over observers.
@@ -1712,7 +1714,15 @@ pub fn engine_image(
     let mut refusal_subjects = Vec::new();
     let mut refusal_codes = Vec::new();
     let codes = slip_refactor::relocate::harness::spell_rejected_codes(&edit_set);
+    let mut refusal_sessions = Vec::new();
+    let sessions = slip_refactor::relocate::harness::requal_session_notes(&edit_set);
     for r in &edit_set.refusals {
+        let at = r.file.map(|file| Place { file, lo: r.lo, hi: r.hi });
+        refusal_sessions.push(
+            at.and_then(|p| sessions.get(&p))
+                .map(|c| c.iter().map(String::as_str).collect::<Vec<_>>().join(","))
+                .unwrap_or_default(),
+        );
         refusal_subjects.push(r.display.clone().unwrap_or_default());
         let place = r.file.map(|file| Place { file, lo: r.lo, hi: r.hi });
         refusal_codes.push(
@@ -1758,6 +1768,7 @@ pub fn engine_image(
         refusals,
         refusal_subjects,
         refusal_codes,
+        refusal_sessions,
         pins,
         counters,
     })

@@ -511,8 +511,11 @@ pub(super) fn contested_header_target_run() -> &'static SoftRun {
 /// operator with a class return type (`declarator_placement_unknown`). Pinning
 /// the pair's subjects cannot cure it (a pair stands while its nominee keeps a
 /// movers' part), so every round pinned more movers and the run never converged.
-/// The pair is not written instead: the declarator is kept, the rooted follower
-/// is still paired, and the first round's plan is accepted.
+/// The pair is not written instead: the declarator is kept, the follower is
+/// still paired, and the first round's plan is accepted. WP-405: the follower's
+/// target is kept as written, which Kiln certifies in the plan's projection
+/// (with the first directive unpaired, `detail` finds only `legacy::detail`);
+/// before, Slip wrote it from the root.
 ///
 /// The repro's own declarator, a namespace-scope `Big detail::operator+`, is
 /// certified in its parenthesized rooted form since Kiln WP-4963
@@ -542,10 +545,7 @@ fn wp351_uncertified_declarator_through_a_pair_unpairs_it() {
     );
     assert!(
         patch.contains("\n using namespace legacy;\n-using namespace detail;\n")
-            && added(
-                &patch,
-                &["using namespace ::legacy::detail; using namespace ::acme::detail;"]
-            )
+            && added(&patch, &["using namespace detail; using namespace ::acme::detail;"])
             && !patch.contains("using namespace ::acme;\n"),
         "{patch}"
     );

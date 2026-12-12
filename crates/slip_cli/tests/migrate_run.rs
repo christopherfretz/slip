@@ -2782,12 +2782,26 @@ const WP343_SYS_DEP: &str = "#pragma once\nnamespace legacy {\nint dep_anchor();
 /// component's found namespace; the openings' placement: not declared on the
 /// holder's side). The nominee is declared on one side only, so the target is
 /// written toward it directly, and every lookup through it resolves as before.
-fn wp343_block_target(tag: &str, files: &[(&str, &str)], respelled: &str) {
+///
+/// WP-405: the target is Kiln's spelling in the plan's projection, its replaced
+/// root (`legacy::sys::fs`, rung 1) where that is certified. The patch is
+/// returned for the uses through the directive.
+fn wp343_block_target(tag: &str, files: &[(&str, &str)], respelled: &str) -> String {
     let mut all = vec![("dep/keep.h", WP343_SYS_DEP)];
     all.extend_from_slice(files);
     let (patch, report) = wp343_run(tag, &all, &["a.cpp"]);
     assert!(patch.contains(&format!("\n+  using namespace {respelled};\n")), "{patch}");
     wp343_verified(tag, &report, &patch);
+    patch
+}
+
+/// WP-405, a strategy question (`docs/wp/WP-405.md`): the use through a
+/// respelled block directive is written from the root. The projection reads
+/// the directive's written text, which from the moved holder no longer finds
+/// its nominee, so `stays_fs()` as written is not certified; the rooted path is.
+/// A projection that takes the directive's respelling would keep it as written.
+fn wp343_use_through_the_directive_is_rooted(patch: &str) {
+    assert!(patch.contains("\n+  return ::legacy::sys::fs::stays_fs();\n"), "{patch}");
 }
 
 /// An unqualified target (`using namespace sys;`) in an out-of-line member of a
@@ -2840,7 +2854,7 @@ fn wp343_block_directive_qualified_target_in_a_moved_member_is_respelled() {
 /// target is looked up from `acme`.
 #[test]
 fn wp343_block_directive_in_a_moved_function_in_a_cpp_is_respelled() {
-    wp343_block_target(
+    let patch = wp343_block_target(
         "block-cpp-function",
         &[
             (
@@ -2856,15 +2870,16 @@ fn wp343_block_directive_in_a_moved_function_in_a_cpp_is_respelled() {
                  int user() { return legacy::g(); }\n",
             ),
         ],
-        "::legacy::sys::fs",
+        "legacy::sys::fs",
     );
+    wp343_use_through_the_directive_is_rooted(&patch);
 }
 
 /// An inline function in a header that moves: the header's target is written
 /// once for every includer.
 #[test]
 fn wp343_block_directive_in_a_moved_inline_function_in_a_header_is_respelled() {
-    wp343_block_target(
+    let patch = wp343_block_target(
         "block-header-inline",
         &[
             (
@@ -2880,8 +2895,9 @@ fn wp343_block_directive_in_a_moved_inline_function_in_a_header_is_respelled() {
                  int user() { return legacy::h(); }\n",
             ),
         ],
-        "::legacy::sys::fs",
+        "legacy::sys::fs",
     );
+    wp343_use_through_the_directive_is_rooted(&patch);
 }
 
 #[path = "migrate_run/wp351_relative_directive.rs"]
