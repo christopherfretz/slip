@@ -1900,7 +1900,8 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
 cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
         [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
         [--only <substring>]… [--max-rounds <n>] [-j <n>]
-        [--slip <path>] [--verify-timeout <seconds>] [--keep]
+        [--slip <path>] [--verify-timeout <seconds>]
+        [--verify-fed-rounds <n>] [--keep]
 cargo xtask corpus migrate-plot <corpus>
 ```
 
@@ -1908,6 +1909,38 @@ Runs Slip's own namespace migration planning path end-to-end on a configured
 corpus without editing the corpus source tree, judges every selected
 translation unit on the final image by both `clang` and `slip verify`, records
 the run, and appends a convergence point to an append-only history (`WP-272`).
+
+- **Verify-fed pins (WP-421).** After both judges finish a complete
+  migration attempt, a rejected observer can supply a new stay pin.
+  Use only a typed changed-binding witness from the verified report
+  (`spec/verify.md` §6.2), with the same report binding and selection
+  checks as the verdict. Its source unit id must be an exact member of
+  that attempt's mover set. A rejected observer with no eligible
+  witness retains its verdict and reason. A run-wide verify failure
+  supplies no pins.
+
+  Re-plan from the same pre-image with the accumulated verify-fed
+  stays, and apply and run both judges again. These outer attempts
+  have their own bound, `--verify-fed-rounds <n>` (default 2, with 0
+  disabling retries). They do not consume the planner's inner
+  `--max-rounds`. Every subsequent basis must honour the supplied
+  stays. A trial replaces the previous image only if at least one
+  previously verify-rejected observer passes both judges on the trial
+  image, and the trial preserves or improves the outcomes of every
+  selected observer. An unjudged image cannot supply that improvement.
+  Losing verification to a refusal, indeterminate result or weaker
+  verification tier is a regression. Any wrong outcome stops the run
+  with an error.
+
+  The result records each trial's added pin ids and origins, movers
+  lost and observers cured. A pin origin includes the prior attempt,
+  observer and finding key. List the same origin beside the pin in
+  `pins-explain`. The outer loop stops when no eligible pin remains,
+  a trial yields no acceptable improvement, or the retry bound is
+  reached. Record its stop separately from the selected attempt's
+  planning stop. Publish one history point for the selected result,
+  including its moved percentage over movers plus stayers and the
+  two verification tiers and wrong count.
 
 - **Hidden harness command (`spec/migrate.md` §9 N-D2).** `corpus migrate`
   invokes `slip migrate run` with `SLIP_HARNESS=1`. `slip migrate run` is
@@ -2216,7 +2249,7 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
 cargo xtask corpus target list
 cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--keep]
         [-j <n>] [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
-        [--test-timeout <seconds>] [--fresh-baseline]
+        [--test-timeout <seconds>] [--fresh-baseline] [--verify-fed-rounds <n>]
 cargo xtask corpus target sweep --tier <tier> [the options of run but --plan-only,
         --no-tests, --keep and --fresh-baseline]
 cargo xtask corpus target plot [--history-dir <dir>]

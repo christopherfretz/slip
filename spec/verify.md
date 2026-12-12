@@ -3760,6 +3760,22 @@ pub fn unplaced(pre: Option<&Side>, post: &Side) -> (u64, u64);
 localise; it cannot be, for a verdict with findings, and `fill` then
 takes every name from the post-image.
 
+### 6.2 Changed-binding witnesses for migration
+
+For a mismatch between corresponding bindings, verify may report a
+stay-pin witness with the finding key, binding kind and source unit
+id. A finding without a witness keeps its ordinary verdict and reason.
+The witness must come from the compared Kiln selection or route
+records. Its source id identifies a canonical declaration in the
+pre-image using the same unit-key projection as the migration fold.
+Post-image entities need a proved correspondence to that source id.
+
+Missing, incomparable or ambiguous records produce no witness.
+Display names, finding locations and text in diagnostics do not
+provide binding evidence. A witness identifies a candidate for the
+harness to hold in a new trial. Only a fresh verification of that
+trial establishes its result (`spec/harness.md` §6.6).
+
 ## 7. The run
 
 A run of the verify phase is over a plan, a round, an image, a `Declared`
