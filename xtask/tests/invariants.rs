@@ -140,6 +140,7 @@ fn shard(observer: Digest, status: Status, digest: u8) -> Shard {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        binding_changes: None,
     }
 }
 
