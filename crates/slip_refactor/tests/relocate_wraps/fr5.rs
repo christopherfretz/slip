@@ -566,9 +566,9 @@ pub(super) fn rows() -> impl Iterator<Item = String> {
         };
         let rule = MigrateRule::parse(probe.rule.0, probe.rule.1).unwrap();
         let terminal = match probe.name {
-            "i1d-two-inclusions-two-prefixes" => Some("refuse(inline_view) a.cpp:5:68 pin none"),
+            "i1d-two-inclusions-two-prefixes" => Some("refuse(spell_rejected) a.cpp:5:68 pin none"),
             "i1f-first-inclusion-is-a-class" | "i1g-first-inclusion-is-a-class-stay" => {
-                Some("refuse(inline_view) a.cpp:7:68 pin none")
+                Some("refuse(spell_rejected) a.cpp:7:68 pin none")
             }
             _ => None,
         };
