@@ -1,0 +1,12 @@
+image ""
+template DeclId(20) first=DeclId(20) lex=Some(DeclId(16)) scope=Some(DeclId(16)) friend=None linked=false
+template DeclId(27) first=DeclId(20) lex=Some(DeclId(22)) scope=Some(DeclId(16)) friend=Undeclared linked=true
+friend DeclId(28) target=DeclId(27) first=DeclId(20) key=DeclId(20) binding=FriendBinding { rule: InnermostNamespace, bound: Some(DeclId(20)), via: None, introduces: false, deferred_to_instantiation: false } entity=Redeclares(DeclId(20))
+template DeclId(35) first=DeclId(20) lex=Some(DeclId(30)) scope=Some(DeclId(16)) friend=Declared linked=false
+friend DeclId(36) target=DeclId(35) first=DeclId(20) key=DeclId(20) binding=FriendBinding { rule: InnermostNamespace, bound: Some(DeclId(20)), via: None, introduces: false, deferred_to_instantiation: false } entity=Redeclares(DeclId(20))
+image "#define QUALIFIED\n"
+template DeclId(20) first=DeclId(20) lex=Some(DeclId(16)) scope=Some(DeclId(16)) friend=None linked=false
+template DeclId(27) first=DeclId(27) lex=Some(DeclId(22)) scope=Some(DeclId(16)) friend=Undeclared linked=false
+friend DeclId(28) target=DeclId(27) first=DeclId(27) key=DeclId(27) binding=FriendBinding { rule: Qualified, bound: Some(DeclId(20)), via: None, introduces: false, deferred_to_instantiation: false } entity=NamedPerSpecialization(Some(DeclId(20)))
+template DeclId(34) first=DeclId(20) lex=Some(DeclId(29)) scope=Some(DeclId(16)) friend=Declared linked=false
+friend DeclId(35) target=DeclId(34) first=DeclId(20) key=DeclId(20) binding=FriendBinding { rule: Qualified, bound: Some(DeclId(20)), via: None, introduces: false, deferred_to_instantiation: false } entity=Redeclares(DeclId(20))
