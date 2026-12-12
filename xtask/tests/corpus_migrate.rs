@@ -3676,6 +3676,7 @@ fn wp421_corpus_rejudges_a_trial_before_selecting_its_image() {
         .unwrap();
     let transcript = String::from_utf8(out).unwrap();
     assert!(transcript.contains("verify-fed trial 1: 1 pin(s), 0 cured"), "{transcript}");
+    assert!(transcript.contains("owned moved 88.1%"), "{transcript}");
     let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
     assert_eq!(args.lines().filter(|line| line.starts_with("verify ")).count(), 2, "{args}");
     let databases: Vec<_> = args

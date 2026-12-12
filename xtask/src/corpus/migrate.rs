@@ -867,10 +867,13 @@ fn publish_attempt(
     out: &mut dyn Write,
 ) -> Result<(bool, RunFields), String> {
     let mut selected = run.selected;
-    let percent = selected.sides.as_ref().and_then(|sides| {
-        let movers = sides.movers.len() as u64;
-        let owned = movers + sides.stayers.len() as u64;
-        super::targets::moved_pct(Some(owned), Some(movers))
+    // The fold counts owned stayers separately. Its side IDs also include
+    // read-only dependencies, which must not enter the owned denominator.
+    let count = |key| {
+        selected.history.iter().find(|(name, _)| *name == key).and_then(|(_, value)| value.as_u64())
+    };
+    let percent = count("movers").zip(count("stayers")).and_then(|(movers, stayers)| {
+        super::targets::moved_pct(movers.checked_add(stayers), Some(movers))
     });
     let shown_percent = percent.map_or_else(|| "-".to_owned(), |percent| format!("{percent:.1}%"));
     let percent = percent.map_or(Value::Null, Value::Float);
