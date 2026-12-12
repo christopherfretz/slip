@@ -17,9 +17,10 @@ use slip_model::digests::{
 use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
-    Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, ChangedSite,
-    RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE,
-    SCOPED_STAYER, SiteKind, pattern_digest, set_payload_digest_checked,
+    Accepted, AttemptFeed, BindingChange, BindingEvidence, CHANGED_EXPOSED, CHANGED_MAIN_FILE,
+    CHANGED_OWNED, CandidateDirection, ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING,
+    SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE, SCOPED_STAYER, SelectionRow, SiteKind,
+    pattern_digest, set_payload_digest_checked,
 };
 use slip_model::transform::Ownership;
 use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
@@ -352,6 +353,9 @@ impl fmt::Debug for RelaxedContext<'_> {
 pub struct Comparison {
     /// Every finding, ordered by `(rank, file, key)` (§6, `FindingKind::rank`).
     pub findings: Vec<Finding>,
+    /// Instantiated selection changes and rejected definition-time set
+    /// candidates in matched declared findings. Evidence for a subsequent plan.
+    pub binding_changes: Vec<BindingChange>,
     /// Derived keys only the pre-image has (§4 step 3).
     pub only_pre: u64,
     /// Derived keys only the post-image has.
@@ -932,7 +936,18 @@ fn differing_elems_pass(
     owned: bool,
     created: &[Digest],
 ) -> Option<bool> {
-    let mut by_main = false;
+    differing_elems(has, lacks, lost, owned, created)
+        .try_fold(false, |by_main, (_, elem_by_main)| Some(elem_by_main? || by_main))
+}
+
+/// The index and pass result of each differing element.
+fn differing_elems<'a>(
+    has: &'a RelaxedSite,
+    lacks: &'a RelaxedSite,
+    lost: bool,
+    owned: bool,
+    created: &'a [Digest],
+) -> impl Iterator<Item = (usize, Option<bool>)> + 'a {
     let main = has.main && lacks.main;
     let lacks_hider = hider_of(lacks);
     // FR6 (WE1): the hider made the difference alone only when the image that
@@ -940,34 +955,21 @@ fn differing_elems_pass(
     let hider_alone = !lacks_hider.is_empty()
         && has.clear
         && !lacks_hider.iter().any(|h| has.elems.iter().any(|o| &o.ref_bytes == h));
-    for e in &has.elems {
+    has.elems.iter().enumerate().filter_map(move |(i, e)| {
         if lacks.elems.iter().any(|o| o.ref_bytes == e.ref_bytes) {
-            continue;
-        }
-        let k = e.key?;
-        if created.binary_search(&k).is_ok() {
             return None;
         }
-        let ok = match e.scoped {
-            SCOPED_EXISTING if !lost => true,
-            SCOPED_RULE if main => {
-                by_main = true;
-                true
-            }
-            SCOPED_NON_MOVING if lost && main => {
-                by_main = true;
-                true
-            }
-            SCOPED_RULE if owned => true,
-            SCOPED_NON_MOVING | SCOPED_STAYER if owned && lost => true,
-            SCOPED_ENCLOSING => hider_alone,
-            _ => false,
-        };
-        if !ok {
-            return None;
-        }
-    }
-    Some(by_main)
+        let pass = e.key.filter(|k| created.binary_search(k).is_err()).and(match e.scoped {
+            SCOPED_EXISTING if !lost => Some(false),
+            SCOPED_RULE if main => Some(true),
+            SCOPED_NON_MOVING if lost && main => Some(true),
+            SCOPED_RULE if owned => Some(false),
+            SCOPED_NON_MOVING | SCOPED_STAYER if owned && lost => Some(false),
+            SCOPED_ENCLOSING if hider_alone => Some(false),
+            _ => None,
+        });
+        Some((i, pass))
+    })
 }
 
 /// The hider's declarations of a set site (WP-189 FR6): its `hider_refs`
@@ -1063,6 +1065,93 @@ fn site_passes(
     }
 }
 
+/// The equal frame aligns the set sites. The rows are joined within each site
+/// by slot and specialization. Multiple rows at one coordinate have no
+/// recorded order that could pair their selections across parses.
+fn binding_changes(pre: &RelaxedUnit, post: &RelaxedUnit, out: &mut Vec<BindingChange>) {
+    if pre.frame != post.frame || pre.sites.len() != post.sites.len() {
+        return;
+    }
+    let coordinate = |r: &SelectionRow| (r.slot, r.specialization);
+    for (site, (p, q)) in pre.sites.iter().zip(&post.sites).enumerate() {
+        if p.kind != SiteKind::Set || q.kind != SiteKind::Set || p.keep || q.keep {
+            continue;
+        }
+        runs(&p.selections, &q.selections, coordinate, |(slot, specialization), pp, qq| {
+            let ([p], [q]) = (pp, qq) else { return };
+            let (Some(before), Some(after)) = (p.outcome, q.outcome) else { return };
+            if before == after {
+                return;
+            }
+            let holder = p.holder.filter(|id| Some(*id) == q.holder);
+            if p.unit.is_none() && q.unit.is_none() && holder.is_none() {
+                return;
+            }
+            out.push(BindingChange {
+                key: pre.key,
+                site: site as u64,
+                evidence: BindingEvidence::Selection { slot, specialization, before, after },
+                before_unit: p.unit,
+                after_unit: q.unit,
+                holder,
+            });
+        });
+    }
+}
+
+/// A set refusal can name its mover when exactly one element fails the
+/// ordinary pass rules and that element has an exact fold unit ID.
+fn candidate_change(
+    key: Digest,
+    site: u64,
+    pre: &RelaxedSite,
+    post: &RelaxedSite,
+    exemptions: &Exemptions,
+    owned: bool,
+) -> Option<BindingChange> {
+    if [pre, post].into_iter().any(|s| {
+        s.kind != SiteKind::Set
+            || s.keep
+            || s.candidate_units.as_ref().is_none_or(|ids| ids.len() != s.elems.len())
+            || set_payload_digest_checked(&s.elems) != Some(s.payload)
+    }) {
+        return None;
+    }
+    let mut rejects =
+        [(pre, post, CandidateDirection::Lost), (post, pre, CandidateDirection::Gained)]
+            .into_iter()
+            .flat_map(|(has, lacks, direction)| {
+                differing_elems(
+                    has,
+                    lacks,
+                    direction == CandidateDirection::Lost,
+                    owned,
+                    exemptions.created(),
+                )
+                .filter_map(move |(i, pass)| pass.is_none().then_some((has, direction, i)))
+            });
+    let (has, direction, i) = rejects.next()?;
+    if rejects.next().is_some() {
+        return None;
+    }
+    let elem = &has.elems[i];
+    let candidate = elem.key?;
+    let unit = has.candidate_units.as_ref()?[i]?;
+    if !matches!(elem.scoped, SCOPED_RULE | SCOPED_STAYER)
+        || exemptions.created().binary_search(&candidate).is_ok()
+    {
+        return None;
+    }
+    Some(BindingChange {
+        key,
+        site,
+        evidence: BindingEvidence::Candidate { direction, key: candidate },
+        before_unit: (direction == CandidateDirection::Lost).then_some(unit),
+        after_unit: (direction == CandidateDirection::Gained).then_some(unit),
+        holder: None,
+    })
+}
+
 /// Step 2r (`spec/verify.md` §4 step 2r) for one non-indeterminate key `key`
 /// with differing strict digests in `pk` and `qk`.
 #[allow(clippy::too_many_arguments)]
@@ -1075,6 +1164,7 @@ fn try_step_2r(
     cx: &RelaxedContext<'_>,
     exemptions: &Exemptions,
     stats: &mut RelaxedStats,
+    binding_evidence: Option<&mut Vec<BindingChange>>,
 ) -> Result<Option<Accepted>, CompareError> {
     let (r, a) = diffs;
     // Exactly one unit per side (multiplicity 1 in both images, and in R(k) / A(k)).
@@ -1098,6 +1188,13 @@ fn try_step_2r(
     // Both units have a RelaxedUnit; from here, a refusal counts in `verify.relaxed.refused`.
     if pre_u.relaxed != post_u.relaxed || pre_u.sites.len() != post_u.sites.len() {
         stats.refused += 1;
+        if class == GroupClass::Declared
+            && cx.has_namespace_rule
+            && cx.namespace_rule_used
+            && let Some(out) = binding_evidence
+        {
+            binding_changes(pre_u, post_u, out);
+        }
         return Ok(None);
     }
     let mut changed: Vec<ChangedSite> = Vec::new();
@@ -1109,6 +1206,18 @@ fn try_step_2r(
     for (idx, (pre_s, post_s)) in pre_u.sites.iter().zip(&post_u.sites).enumerate() {
         let Some(differs) = site_passes(pre_s, post_s, cx, exemptions, owned) else {
             stats.refused += 1;
+            if class == GroupClass::Declared
+                && pre_u.frame == post_u.frame
+                && cx.has_namespace_rule
+                && cx.namespace_rule_used
+                && let Some(out) = binding_evidence
+            {
+                out.extend(pre_u.sites.iter().zip(&post_u.sites).enumerate().skip(idx).filter_map(
+                    |(index, (pre, post))| {
+                        candidate_change(key, index as u64, pre, post, exemptions, owned)
+                    },
+                ));
+            }
             return Ok(None);
         };
         if pre_s.kind == SiteKind::Set {
@@ -1180,6 +1289,7 @@ pub fn compare_groups_full(
     let pre_alts = relaxed.map_or(&[][..], |cx| cx.pre_alternates);
     let alt_keys = alternate_keys(alternates, pre_alts);
     let mut findings = Vec::new();
+    let mut binding_evidence = Vec::new();
     let mut used = Vec::new();
     let mut accepted = Vec::new();
     let mut relaxed_stats = RelaxedStats::default();
@@ -1263,6 +1373,7 @@ pub fn compare_groups_full(
                     cx,
                     exemptions,
                     &mut relaxed_stats,
+                    Some(&mut binding_evidence),
                 ) {
                     Ok(Some(acc)) => {
                         accepted.push(acc);
@@ -1368,6 +1479,7 @@ pub fn compare_groups_full(
     used.dedup();
     Ok(Comparison {
         findings,
+        binding_changes: binding_evidence,
         only_pre,
         only_post,
         used,
@@ -1406,8 +1518,17 @@ fn compare_derived(
             (false, false) => {
                 if let Some(cx) = relaxed
                     && !pk.iter().chain(qk).any(|o| o.substitution_attempt)
-                    && let Some(acc) =
-                        try_step_2r(key, pk, qk, (&r, &a), alt_keys, cx, exemptions, relaxed_stats)?
+                    && let Some(acc) = try_step_2r(
+                        key,
+                        pk,
+                        qk,
+                        (&r, &a),
+                        alt_keys,
+                        cx,
+                        exemptions,
+                        relaxed_stats,
+                        None,
+                    )?
                 {
                     accepted.push(acc);
                     continue;
@@ -1654,6 +1775,7 @@ pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: 
     // they take no part in the verdict.
     let Comparison {
         mut findings,
+        binding_changes: _,
         only_pre,
         only_post,
         used,

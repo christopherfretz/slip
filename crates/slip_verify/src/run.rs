@@ -2467,6 +2467,11 @@ impl Report {
             || self.kept_rejected().next().is_some()
     }
 
+    /// Whether the observer at this plan position was judged a mismatch.
+    pub fn observer_mismatch(&self, position: u64) -> bool {
+        self.not_verified.get(&position).is_some_and(|item| item.state == State::Mismatch)
+    }
+
     /// IDs in a verified or unchanged observer state, before the agreement
     /// and run-wide gates. The migration harness reports these explicitly.
     pub fn accepting_observers(&self) -> Vec<Digest> {

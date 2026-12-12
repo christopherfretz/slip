@@ -347,6 +347,7 @@ fn verify_shard(post: &Digests, full: &Comparison) -> Shard {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        binding_changes: None,
     }
 }
 
@@ -401,6 +402,7 @@ fn check(pre: &Digests, post: &Digests, ex: &Exemptions, cov: &mut Coverage) -> 
                     operands_one_sided: 0,
                     notes: vec![],
                     accepted: vec![],
+                    binding_changes: Vec::new(),
                     relaxed_stats: slip_verify::RelaxedStats::default(),
                 })
             {
@@ -590,6 +592,7 @@ fn s4_4_through_groups() {
             operands_one_sided: 0,
             notes: vec![],
             accepted: vec![],
+            binding_changes: Vec::new(),
             relaxed_stats: slip_verify::RelaxedStats::default(),
         };
         assert_eq!(cmp, found);

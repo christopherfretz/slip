@@ -225,6 +225,7 @@ fn map_shard(
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        binding_changes: None,
     };
     shard.validate().unwrap();
     shard

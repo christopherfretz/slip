@@ -9,7 +9,7 @@ use crate::edits::{Edits, PinEntry};
 use crate::migrate::{Consulted, Facts};
 use crate::names::Names;
 use crate::owned_lists::OwnedLists;
-use crate::relaxed::Accepted;
+use crate::relaxed::{Accepted, BindingChange};
 use crate::spellings::Spellings;
 use crate::token_use::TokenUse;
 use crate::verdict::Verdict;
@@ -174,6 +174,9 @@ pub struct Shard {
     /// `Verify`, status `Ok` and a `Mismatch` verdict whose `total` is its
     /// `keys`.
     pub by_outcome: Option<crate::verdict::ByOutcome>,
+    /// Section 66 (ignorable): binding witnesses for stored changed findings.
+    /// Only for an `Ok` verify shard with a `Mismatch` verdict, and non-empty.
+    pub binding_changes: Option<Vec<BindingChange>>,
 }
 
 /// Section 65 (`made_by`) of a map shard: the producer's half of the round-0 reuse key

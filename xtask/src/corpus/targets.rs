@@ -44,9 +44,10 @@ pub const USAGE: &str = "\
 usage: cargo xtask corpus target list
        cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--keep] [-j <n>]
                [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
-               [--test-timeout <seconds>] [--fresh-baseline]
+               [--test-timeout <seconds>] [--fresh-baseline] [--verify-fed-rounds <n>]
        cargo xtask corpus target sweep --tier <tier> [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--history-dir <dir>] [--test-timeout <seconds>]
+               [--verify-fed-rounds <n>]
        cargo xtask corpus target plot [--history-dir <dir>]";
 
 /// When a target runs (`spec/harness.md` §6.6.1).
@@ -825,6 +826,7 @@ pub struct RunOptions {
     pub jobs: Option<usize>,
     pub slip: Option<PathBuf>,
     pub verify_timeout: Option<Duration>,
+    pub verify_fed_rounds: Option<u64>,
     pub history_dir: Option<PathBuf>,
     /// The bound of one test binary run (default 30 minutes).
     pub test_timeout: Option<Duration>,
@@ -864,6 +866,9 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             "--verify-timeout" if o.verify_timeout.is_none() => {
                 o.verify_timeout = Some(Duration::from_secs(positive(arg, &value()?)?));
             }
+            "--verify-fed-rounds" if o.verify_fed_rounds.is_none() => {
+                o.verify_fed_rounds = Some(migrate::parse_verify_fed_rounds(&value()?)?);
+            }
             "--history-dir" if o.history_dir.is_none() => {
                 o.history_dir = Some(PathBuf::from(value()?));
             }
@@ -871,8 +876,16 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
                 o.test_timeout = Some(Duration::from_secs(positive(arg, &value()?)?));
             }
             "--fresh-baseline" if !o.fresh_baseline => o.fresh_baseline = true,
-            "--plan-only" | "--no-tests" | "--keep" | "-j" | "--slip" | "--verify-timeout"
-            | "--history-dir" | "--test-timeout" | "--fresh-baseline" => {
+            "--plan-only"
+            | "--no-tests"
+            | "--keep"
+            | "-j"
+            | "--slip"
+            | "--verify-timeout"
+            | "--verify-fed-rounds"
+            | "--history-dir"
+            | "--test-timeout"
+            | "--fresh-baseline" => {
                 return Err(format!("{arg} given twice"));
             }
             a if a.starts_with('-') => return Err(format!("unknown option {a}")),
@@ -1019,6 +1032,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         jobs: o.jobs.or_else(|| t.jobs.and_then(|j| usize::try_from(j).ok())),
         slip: o.slip.clone(),
         verify_timeout: o.verify_timeout.unwrap_or(migrate::DEFAULT_VERIFY_TIMEOUT),
+        verify_fed_rounds: o.verify_fed_rounds.unwrap_or(migrate::DEFAULT_VERIFY_FED_ROUNDS),
         keep: o.keep,
         keep_failed: o.keep,
         policy: t.policy.as_ref().map(|p| repo.join(p)),

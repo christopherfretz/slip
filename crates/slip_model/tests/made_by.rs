@@ -50,6 +50,7 @@ fn map_shard(facts: bool, made_by: Option<MadeBy>) -> Shard {
         read_only_cuts: None,
         made_by,
         by_outcome: None,
+        binding_changes: None,
     }
 }
 

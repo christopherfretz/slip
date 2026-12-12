@@ -40,6 +40,7 @@ use slip_model::migrate::{
 };
 use slip_model::overlay::HeadMember;
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
+use slip_model::verdict::VerifyFedPin;
 use slip_model::{Digest, Observer, Phase, Shard, Status};
 use slip_reduce::fold::{
     BasisCheckOutcome, Derived, FailedMapSurveys, FoldOptions, FoldOutput, FrozenExplain,
@@ -269,6 +270,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let sel_indices = selected_indices(&plan, &a.run, err);
     let selected: Vec<Observer> = sel_indices.iter().map(|&i| plan.observers[i].clone()).collect();
+    let verify_pins = read_verify_fed_pins(a.verify_fed_pins.as_deref(), &selected)?;
 
     let files_bytes = ownership.to_bytes();
     let files_id =
@@ -354,7 +356,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // ----- Phase 2: multi-round fold -> plan -> reduce -> pin loop -----------
     let plan_start = Instant::now();
     let mut plan_peaks = WorkerPeaks::default();
-    let mut pins: BTreeSet<Digest> = BTreeSet::new();
+    let mut pins: BTreeSet<Digest> = verify_pins.iter().map(|pin| pin.unit).collect();
+    if a.max_pins.is_some_and(|limit| pins.len() as u64 > limit) {
+        return Err(Failure::Input("migrate run: verify-fed seeds exceed --max-pins".to_owned()));
+    }
     let mut frozen = BTreeMap::new();
     // WP-361: the directive fallback set, by real path and offset. It only grows.
     let mut fallback: BTreeSet<(Vec<u8>, u64)> = BTreeSet::new();
@@ -457,6 +462,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 break;
             }
         };
+
+        if let Some(pin) = verify_pins.iter().find(|pin| !fold_out.stay_set.contains(&pin.unit)) {
+            return Err(Failure::Input(format!(
+                "migrate run: verify-fed pin {} is absent from the stay set",
+                pin.unit
+            )));
+        }
 
         // Publish basis parts and basis root.
         for (id, bytes) in &fold_out.parts_bytes {
@@ -686,7 +698,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         write_store_file_atomic(
             &store,
             &format!("pins-explain.{round}"),
-            pins_explain_text(&edit_set, &by_class).as_bytes(),
+            pins_explain_text(&edit_set, &by_class, &verify_pins).as_bytes(),
         )?;
         let mut pins_added = 0u64;
         let mut macro_held = 0u64;
@@ -1180,6 +1192,7 @@ fn stay_explain_text(fold_out: &FoldOutput) -> String {
 fn pins_explain_text(
     edit_set: &EditSet,
     p: &slip_refactor::relocate::harness::PinsByClass,
+    verify_pins: &BTreeSet<VerifyFedPin>,
 ) -> String {
     use slip_model::edits::{PinSite, Place};
     use slip_model::editset::InsertSite;
@@ -1251,6 +1264,9 @@ fn pins_explain_text(
         let classes: Vec<&str> = classes.iter().map(String::as_str).collect();
         let _ = writeln!(out, "pin\t{k}\tsites={sites}\tclasses={}", classes.join(","));
     }
+    for pin in verify_pins {
+        let _ = writeln!(out, "verify-fed\t{pin}");
+    }
     // The refused sites in macros, by macro (design macro-sites §7: "1 macro,
     // 40 sites", not 40 lines): sites, those `pin none`, and their reasons.
     let mut by_macro: BTreeMap<&[u8], (u64, u64, BTreeSet<&str>)> = BTreeMap::new();
@@ -1275,6 +1291,32 @@ fn pins_explain_text(
         );
     }
     out
+}
+
+fn read_verify_fed_pins(
+    file: Option<&Path>,
+    selected: &[Observer],
+) -> Result<BTreeSet<VerifyFedPin>> {
+    let Some(file) = file else { return Ok(BTreeSet::new()) };
+    let text = fs::read_to_string(file)
+        .map_err(|error| Failure::Input(format!("{}: {error}", file.display())))?;
+    let observers: BTreeSet<_> = selected.iter().map(|observer| observer.id).collect();
+    text.lines()
+        .enumerate()
+        .map(|(index, line)| {
+            let pin: VerifyFedPin = line.parse().map_err(|error| {
+                Failure::Input(format!("{}:{}: {error}", file.display(), index + 1))
+            })?;
+            if !observers.contains(&pin.observer) {
+                return Err(Failure::Input(format!(
+                    "{}:{}: pin observer is outside the selection",
+                    file.display(),
+                    index + 1
+                )));
+            }
+            Ok(pin)
+        })
+        .collect()
 }
 
 /// One refused site's columns in `pins-explain.<round>` (see [`pins_explain_text`]).

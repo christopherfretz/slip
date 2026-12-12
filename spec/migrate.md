@@ -2841,7 +2841,10 @@ lookup into shard section 41 (`consulted`):
   `spec/harness.md` §6.6). It does not appear in `--help`, never accepts
   `--write`, and refuses to start unless `SLIP_HARNESS=1` is set in the
   environment (with an error naming N-D2). Users still have no CLI caller for
-  migration planning until WP-194 / K6b.
+  migration planning until WP-194 / K6b. A verify-fed trial (§6.6 of
+  `spec/harness.md`) starts the ordinary pin loop with a set of exact
+  source unit ids from the preceding judged image. These are stay
+  seeds on every fold of the trial.
 - **Basis refusals this package does not plan (`unplanned_refusal`, SF-B2)**:
   dropping a refusal would move what it protects (a user's `stay` among them).
   So the map fails closed, with the error

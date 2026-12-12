@@ -43,7 +43,7 @@ use slip_model::names::{NameNote, Names, NamesEntry};
 use slip_model::overlay::Overlay;
 use slip_model::owned_lists::OwnedList;
 use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
-use slip_model::relaxed::{Accepted, AttemptFeed, RelaxedUnit};
+use slip_model::relaxed::{Accepted, AttemptFeed, BindingChange, RelaxedUnit};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
 use slip_model::verdict::{ByOutcome, FindingKind, Verdict, VerdictKind};
@@ -316,6 +316,7 @@ pub fn verify_caching<S: BuildHasher>(
     // verdict keeps the first `limit`.
     post.outcome = tier(&comparison.findings, &g, &pre_image, &pre.shard.counters, &post);
     drop(pre_image);
+    let binding_changes = std::mem::take(&mut comparison.binding_changes);
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
 
     // Step 6: names, from a second parse of the post-image; G3.
@@ -346,7 +347,36 @@ pub fn verify_caching<S: BuildHasher>(
             }
         }
     }
-    Ok(post.finish(&mut shard, v))
+    let binding_changes = stored_binding_changes(binding_changes, &v);
+    let mut shard = post.finish(&mut shard, v);
+    shard.binding_changes = binding_changes;
+    Ok(shard)
+}
+
+/// Keep only witnesses for actual changed findings retained in the verdict.
+fn stored_binding_changes(
+    mut changes: Vec<BindingChange>,
+    verdict: &Verdict,
+) -> Option<Vec<BindingChange>> {
+    if changes.is_empty() || verdict.kind != VerdictKind::Mismatch {
+        return None;
+    }
+    let findings: HashSet<_> = verdict
+        .findings
+        .iter()
+        .filter(|finding| finding.kind == FindingKind::Changed)
+        .filter_map(|finding| finding.key)
+        .collect();
+    changes.retain(|change| findings.contains(&change.key));
+    changes.sort_unstable_by_key(BindingChange::coordinate);
+    let changes: Vec<_> = changes
+        .chunk_by(|a, b| a.coordinate() == b.coordinate())
+        .filter_map(|same_coordinate| match same_coordinate {
+            [change] if change.valid() => Some(*change),
+            _ => None,
+        })
+        .collect();
+    (!changes.is_empty()).then_some(changes)
 }
 
 /// Whether `declared` contains at least one namespace rule (`m4-trusted-base-gaps.md` §5.1).
@@ -2281,6 +2311,67 @@ mod tests {
     use slip_model::{Command, Language, Origin};
 
     use super::*;
+
+    // spec/verify.md §6.2: a witness needs a stored Changed finding at an unambiguous coordinate.
+    #[test]
+    fn stored_binding_changes_follow_the_finding_cap() {
+        use slip_model::relaxed::{BindingEvidence, SelectionOutcome, SelectionTarget};
+        use slip_model::verdict::Finding;
+
+        let key = Digest([1; 32]);
+        let before = SelectionOutcome {
+            target: SelectionTarget::Entity(Digest([2; 32])),
+            rewritten: false,
+            reversed: false,
+        };
+        let change = BindingChange {
+            key,
+            site: 1,
+            evidence: BindingEvidence::Selection {
+                slot: 0,
+                specialization: Digest([3; 32]),
+                before,
+                after: SelectionOutcome { target: SelectionTarget::Builtin, ..before },
+            },
+            before_unit: None,
+            after_unit: None,
+            holder: None,
+        };
+        let conflict = BindingChange { site: 2, ..change };
+        let mut verdict = Verdict {
+            kind: VerdictKind::Mismatch,
+            total: 2,
+            findings: vec![Finding {
+                kind: FindingKind::Changed,
+                key: Some(key),
+                file: b"/src/a.cpp".to_vec(),
+                pre: Some(Digest([4; 32])),
+                post: Some(Digest([5; 32])),
+                name: String::new(),
+                location: None,
+            }],
+            ..verified(Digest([6; 32]), Digest([7; 32]))
+        };
+        let records = vec![
+            BindingChange { key: Digest([8; 32]), ..change },
+            conflict,
+            change,
+            BindingChange { before_unit: Some(Digest([9; 32])), ..conflict },
+            BindingChange {
+                site: 3,
+                evidence: BindingEvidence::Selection {
+                    slot: 0,
+                    specialization: Digest([3; 32]),
+                    before,
+                    after: before,
+                },
+                ..change
+            },
+        ];
+        assert_eq!(stored_binding_changes(records.clone(), &verdict), Some(vec![change]));
+        verdict.findings.clear();
+        assert_eq!(stored_binding_changes(records, &verdict), None);
+    }
 
     fn digests(scheme: u64) -> Digests {
         let groups = vec![Group {
