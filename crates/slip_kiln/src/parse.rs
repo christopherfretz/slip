@@ -18,7 +18,7 @@ use crate::check::{
 use crate::kiln::ast::Ast;
 use crate::kiln::lex::{Interner, LexOptions};
 use crate::kiln::oven::Oven;
-use crate::kiln::pp::PpRecord;
+use crate::kiln::pp::{PpRecord, SkippedInclusion};
 use crate::kiln::source::fx::FxHashSet;
 use crate::kiln::source::{
     DirCache, FileId, FileOrigin, Loc, Overlay, Resolved, SourceManager, WorkDir,
@@ -1072,14 +1072,8 @@ fn collect_inclusion_evidence(
     let Some(record) = fe.pp.record() else { return (None, Vec::new()) };
     let mut evidence =
         crate::inclusions::Inclusions::from_record(record, fe.sm, fe.interner, fe.main_file);
-    let found: std::collections::BTreeSet<_> = record
-        .skipped_inclusions()
-        .iter()
-        .filter_map(|row| {
-            let file = row.resolved_file()?;
-            (!record.cond_provenance(row.cond()?).is_empty()).then_some(file)
-        })
-        .collect();
+    let found: std::collections::BTreeSet<_> =
+        record.skipped_inclusions().iter().filter_map(SkippedInclusion::resolved_file).collect();
     let mut paths = Vec::new();
     let mut unmapped = std::collections::BTreeSet::new();
     for file in found {

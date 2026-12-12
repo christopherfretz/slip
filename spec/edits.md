@@ -3603,7 +3603,7 @@ report <severity>: [<path>:<line>:<column>: ]<message> (<n> observer(s), first <
 failed run <kind>: <message> (<n> observer(s), first <main file>)
 finding <kind> <name>: <n> observer(s), first <main file>[: <path>:<line>:<column>]
 ownership pending <causes> at <path>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    the lines of verify.md §9.4 (section 44, WP-180 fix round 4), after the ownership lines of verify.md §9.6; each makes the result not verified
-note: verify.ownership.predefine_skipped_includes <groups> (predefine skipped read-only group whose inclusions resolve to read-only targets outside the ordering graph, limit (iii))    WP-431, omitted when 0
+note: verify.ownership.predefine_skipped_includes <groups> (predefine skipped read-only group holding an inclusion, limit (iii))    WP-216, omitted when 0
 note: verify.ownership.cmdline_once_guard_skips <skips> (guard or once skip of a read-only file decided by a command-line macro or forced include; another build's flags may enter the file; not refused, limit (iii))    verify.md §9.4, WP-247 fix round 1; omitted when 0
 note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group, limit (iii))    informational, omitted when 0
 note: cmdline skipped by macro[ (top 20 of <n>)]: <name>=<groups>, …    top 20 root macros by groups descending, macro name ascending on ties (N-g1); `(top 20 of <n>)` shown only when more than 20 distinct root macros occur

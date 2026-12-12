@@ -640,8 +640,8 @@ struct CmdlineSite {
 /// (`spec/verify.md` §7.2, §9.6; WP-180 limit (iii) option (c)).
 pub const CMDLINE_SKIPPED_COUNTER: &str = "verify.ownership.cmdline_skipped_groups";
 
-/// Count of determinate predefine-only groups with skipped inclusions
-/// (`spec/verify.md` §2.1 limit (iii), §7.2; WP-431).
+/// Count of predefine-only groups with skipped inclusions
+/// (`spec/verify.md` §2.1 limit (iii), §7.2; WP-216).
 pub const PREDEFINE_SKIPPED_COUNTER: &str = "verify.ownership.predefine_skipped_includes";
 
 /// Counter name for guard and once skips of read-only files that a
@@ -3815,14 +3815,14 @@ impl Report {
     /// per-site lines, then `note: cmdline skipped group: <n> more (see the
     /// report)`. Empty when none occurred. Also printed by `slip check` /
     /// `slip rename` among their detail lines. First, when not 0, the
-    /// `verify.ownership.predefine_skipped_includes` note (WP-431), and the
+    /// `verify.ownership.predefine_skipped_includes` note (WP-216), and the
     /// `verify.ownership.cmdline_once_guard_skips` note (WP-247 fix round 1).
     pub fn cmdline_skipped_text(&self, out: &mut String) {
         if self.predefine_skipped_includes > 0 {
             let _ = writeln!(
                 out,
-                "note: {PREDEFINE_SKIPPED_COUNTER} {} (predefine skipped read-only group whose \
-                 inclusions resolve to read-only targets outside the ordering graph, limit (iii))",
+                "note: {PREDEFINE_SKIPPED_COUNTER} {} (predefine skipped read-only group holding \
+                 an inclusion, limit (iii))",
                 self.predefine_skipped_includes,
             );
         }

@@ -121,7 +121,7 @@ pub enum PpEventKind {
     Define { def: u32 },
     /// An `#undef` (or `-U`) of name `name`, ending definition `ended`.
     /// `cmdline` is true iff the undef came from `-U` / `PpOptions::undefines`
-    /// (`DefSource::is_command_line`; WP-180 limit (iii)).
+    /// (`DefSource::CommandLine`; WP-180 limit (iii)).
     Undef { name: u32, ended: Option<u32>, cmdline: bool },
     /// A `push_macro` or `pop_macro` of `name`, matched or not, by
     /// `#pragma` or `_Pragma` (Kiln's `PpRecord::stack_events()`). The walk
@@ -238,8 +238,12 @@ pub struct PpDef {
     pub file: Option<FileId>,
     /// The definition it replaced by a redefinition (`DefEnd::Replaced`).
     pub prev: Option<u32>,
-    /// Whether this definition came from `-D` or a forced include.
+    /// Whether this definition came from the command line (`-D` /
+    /// `PpOptions::defines`, `DefSource::CommandLine`; WP-180 limit (iii)).
     pub cmdline: bool,
+    /// Whether this definition is a compiler predefine (the predefines text
+    /// of `<built-in>`, `DefSource::Predefined`; limit (iii), WP-216 round 3).
+    pub predefined: bool,
 }
 
 /// The translation unit's conditional directives and the `#define`,
@@ -269,8 +273,11 @@ pub struct PpStream {
     /// One past the largest `CondIx` in `events`.
     pub conds: u32,
     /// Whether any definition or undef in the stream came from the command
-    /// line or a forced include (section 47 fast path).
+    /// line (`DefSource::CommandLine`; WP-180 limit (iii) fast path).
     pub has_cmdline: bool,
+    /// Whether any definition in the stream is a compiler predefine
+    /// (`DefSource::Predefined`; limit (iii), WP-216 round 3).
+    pub has_predefined: bool,
     /// Some instance holding a directive could not be placed in the order
     /// (its inclusion or import location was not found): its directives
     /// follow everything else, and the walk fails closed.
@@ -337,9 +344,6 @@ struct SkippedIncludes {
     /// Only groups holding a skipped inclusion have an entry.
     enclosing: Vec<Option<CondIx>>,
     directives: Vec<SkippedDirective>,
-    /// Proven configuration bits and whether command-line provenance
-    /// might come entirely from the ambient context.
-    provenance: Vec<(Provenance, bool)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -394,8 +398,8 @@ mod metered {
     use std::ops::Index;
 
     use crate::kiln::pp::{
-        CondIx, Conditional, DefIx, Definition, ImageUnit, IncContext, Inclusion, PpRecord,
-        Provenance, Read, ReadOwner, SkippedInclusion, StackEvent, Undef,
+        CondIx, Conditional, DefIx, Definition, ImageUnit, IncContext, Inclusion, PpRecord, Read,
+        ReadOwner, SkippedInclusion, StackEvent, Undef,
     };
     use crate::kiln::source::{Loc, SourceManager};
 
@@ -577,12 +581,6 @@ mod metered {
             self.bump(1);
             self.inner.enclosing(c)
         }
-
-        #[inline]
-        pub(super) fn cond_provenance(&self, c: CondIx) -> Provenance {
-            self.bump(1);
-            self.inner.cond_provenance(c)
-        }
     }
 }
 
@@ -620,7 +618,7 @@ impl Inclusions {
         let (names, name_strs) = read_names(&mrec, interner);
         let def_origin = collect_def_origins(&mrec, sm, main_file, &rows, &names);
 
-        let (skipped_includes, unplaced_skipped_inc) = skipped_includes(&mrec, sm);
+        let (skipped_includes, unplaced_skipped_inc) = skipped_includes(&mrec);
         let (main_skipped_conds, imported_skipped_conds) =
             skipped_conds(&mrec, sm, &mut rows, &def_origin, &skipped_includes.enclosing);
 
@@ -646,17 +644,6 @@ impl Inclusions {
         (inc, steps.get())
     }
 
-    /// Configuration provenance attributable to this group's condition
-    /// or an earlier branch. Ambient configuration alone does not make
-    /// a source-driven skipped condition configurable.
-    pub fn skipped_include_provenance(&self, cond: u32, read_cmdline: bool) -> Provenance {
-        let Some(&(known, ambiguous_cmdline)) = self.skipped_includes.provenance.get(cond as usize)
-        else {
-            return Provenance::EMPTY;
-        };
-        if ambiguous_cmdline && read_cmdline { known | Provenance::CMDLINE } else { known }
-    }
-
     pub(crate) fn forget_unmapped_skipped_targets(
         &mut self,
         unmapped: &std::collections::BTreeSet<FileId>,
@@ -677,6 +664,9 @@ impl Inclusions {
         mut safe_target: impl FnMut(FileId) -> bool,
     ) -> Vec<Option<SkippedIncludeCheck>> {
         let evidence = &self.skipped_includes;
+        if !evidence.directives.iter().any(|d| d.unlogged_probe) {
+            return Vec::new();
+        }
         let mut checks: Vec<_> = evidence
             .enclosing
             .iter()
@@ -913,7 +903,7 @@ fn inclusion_rows(record: &MeteredRecord<'_>) -> Vec<InclusionRow> {
 
 /// Every skipped conditional of `record` with its `reads_earlier_self`
 /// Collects Kiln's resolved targets and the groups they belong to (WP-3865).
-fn skipped_includes(record: &MeteredRecord<'_>, sm: &SourceManager) -> (SkippedIncludes, bool) {
+fn skipped_includes(record: &MeteredRecord<'_>) -> (SkippedIncludes, bool) {
     let mut directives = Vec::new();
     let mut unplaced = false;
     for row in record.skipped_inclusions() {
@@ -934,57 +924,7 @@ fn skipped_includes(record: &MeteredRecord<'_>, sm: &SourceManager) -> (SkippedI
         skipped_inc_ancestors(record.conds().len(), directives.iter().map(|d| d.cond), |c| {
             record.enclosing(c)
         });
-    let provenance = skipped_group_provenance(record, sm, &enclosing);
-    directives.retain(|d| !record.cond_provenance(d.cond).is_empty());
-    (SkippedIncludes { enclosing, directives, provenance }, unplaced)
-}
-
-/// Kiln's conditional bit also carries the provenance of entering a
-/// file or a taken enclosing group. A bit shared with that context
-/// must be attributed to a read before it can decide a skipped include.
-fn skipped_group_provenance(
-    record: &MeteredRecord<'_>,
-    sm: &SourceManager,
-    enclosing: &[Option<CondIx>],
-) -> Vec<(Provenance, bool)> {
-    let mut branch_reads = vec![Provenance::EMPTY; enclosing.len()];
-    let mut result = vec![(Provenance::EMPTY, false); enclosing.len()];
-    for (i, cond) in record.conds().iter().enumerate() {
-        let c = CondIx::from_index(i);
-        let aggregate = record.cond_provenance(c);
-        if aggregate.is_empty() || cond.kind() == CondKind::Endif {
-            continue;
-        }
-        let Some(opener) = cond.opener() else { continue };
-        let local = &mut branch_reads[opener.index()];
-        for def in record.reads(c).iter().filter_map(kiln_pp::Read::def) {
-            *local |= record.def(def).provenance;
-        }
-        let Some(outer) = enclosing[i] else { continue };
-        let ambient = if outer != c {
-            if matches!(
-                record.cond(outer).outcome(),
-                CondOutcome::NotTaken | CondOutcome::NotEvaluated | CondOutcome::Dead
-            ) {
-                // The skipped outer group accounts for this directive.
-                continue;
-            }
-            record.cond_provenance(outer)
-        } else if let IncContext::Inclusion(ix) = record.inclusion_of(sm, cond.hash) {
-            record.incs().get(ix.index()).map_or(Provenance::EMPTY, |row| row.provenance)
-        } else {
-            Provenance::EMPTY
-        };
-        let mut known = *local;
-        for bit in [Provenance::CMDLINE, Provenance::PREDEFINE] {
-            if aggregate.contains(bit) && !ambient.contains(bit) {
-                known |= bit;
-            }
-        }
-        result[i] =
-            (known, ambient.contains(Provenance::CMDLINE) && !known.contains(Provenance::CMDLINE));
-    }
-    result
+    (SkippedIncludes { enclosing, directives }, unplaced)
 }
 
 /// Marks the conditional of each directive and every ancestor, in O(N).
@@ -1135,7 +1075,8 @@ fn compact_defs(
                 name,
                 file: def_origin.get(i).copied().flatten().map(DefOrigin::file),
                 prev: None,
-                cmdline: def.source.is_command_line(),
+                cmdline: def.source == DefSource::CommandLine,
+                predefined: def.source == DefSource::Predefined,
             });
         }
     }
@@ -1271,7 +1212,7 @@ fn event_kind(record: &MeteredRecord<'_>, cx: &EventCtx<'_>, item: Item) -> Opti
             PpEventKind::Undef {
                 name: cx.names[&u.name],
                 ended: compact(u.ended),
-                cmdline: u.source.is_command_line(),
+                cmdline: u.source == DefSource::CommandLine,
             }
         }
         Item::Stack(i) => {
@@ -1395,6 +1336,7 @@ fn build_stream(
     }
     let has_cmdline = has_cmdline(&defs, &events);
     let incs = inc_facts(record, sm, names, slots, &file_of);
+    let has_predefined = defs.iter().any(|d| d.predefined);
     PpStream {
         events,
         reads,
@@ -1404,6 +1346,7 @@ fn build_stream(
         name_strs,
         conds: max_cond,
         has_cmdline,
+        has_predefined,
         unordered,
     }
 }

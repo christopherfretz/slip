@@ -504,8 +504,8 @@ pub struct Output {
     /// table); recorded as counter `verify.ownership.cmdline_skipped_groups`
     /// and per-site notes without refusing the run.
     pub cmdline_skipped_groups: Vec<CmdlineSkippedGroup>,
-    /// Determinate groups skipped under predefine-only provenance, with
-    /// resolved read-only targets outside the ordering graph (WP-431).
+    /// Groups holding a skipped inclusion whose only recorded configuration
+    /// input is a compiler predefine (WP-216).
     /// Recorded as `verify.ownership.predefine_skipped_includes`.
     pub predefine_skipped_includes: u64,
     /// A matching ownership rule consulted a skipped-include search outside

@@ -3367,10 +3367,6 @@ fn hidden_causes(shard: &Shard) -> BTreeMap<String, u64> {
 #[test]
 fn wp231_type_traits_repro_verifies_complete_default_arguments() {
     let f = Fixture::new("wp231-type-traits");
-    // GCC 14's cstdint probes this optional freestanding header. Give
-    // the skipped include a read-only target so this test measures the
-    // default-argument accounts. A hosted parse must leave it skipped.
-    f.write("dep/stdint-gcc.h", "#error freestanding branch entered\n");
     f.write(
         "s/a.cpp",
         "#include <cstdint>\n\
@@ -3386,12 +3382,11 @@ fn wp231_type_traits_repro_verifies_complete_default_arguments() {
          int u() { return acme::m(); }\n",
     );
     let dir = Fixture::text(&f.path("s"));
-    let dep = Fixture::text(&f.path("dep"));
     f.write(
         "cdb.json",
         &format!(
             "[{{\"directory\": \"{dir}\", \"file\": \"a.cpp\", \"command\": \"clang++ \
-             -std=c++20 -I{dep} -c a.cpp\"}}]\n"
+             -std=c++20 -c a.cpp\"}}]\n"
         ),
     );
     let plan = f.parse();

@@ -135,8 +135,16 @@ fn wp431_survey_refreshes_unopened_skipped_targets() {
         "#include \"dep/ro.h\"\nnamespace legacy { int move_me() { return 1; } }\n",
     )
     .unwrap();
-    fs::write(dep.join("ro.h"), "#if !__STDC_HOSTED__\n#include \"unopened.h\"\n#endif\n").unwrap();
-    let db = write_cdb(&root, &["src/a.cpp"]);
+    fs::write(dep.join("ro.h"), "#ifndef OMIT\n#include \"unopened.h\"\n#endif\n").unwrap();
+    let db = root.join("compile_commands.json");
+    fs::write(
+        &db,
+        format!(
+            r#"[{{"directory":"{}","file":"src/a.cpp","command":"c++ -std=c++20 -I. -DOMIT -c src/a.cpp"}}]"#,
+            root.display(),
+        ),
+    )
+    .unwrap();
     let target = dep.join("unopened.h");
 
     let args = [
