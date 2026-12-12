@@ -28,6 +28,13 @@ constructor.
   `derived_changed` records of a candidate only the post image considers,
   removed by SFINAE (a verify grading gap, WP-159's class), with two minimal
   shapes that verify.
+- `g9-retarget-whole-rename`, `g10-retarget-split-nominee`,
+  `g11-refuse-visibility`: not Kiln requests. Slip refused a unit's whole
+  projection for a retargeted directive or one refused for its visibility
+  (`projection_directive_edit`); Kiln's split already reads the directive as
+  written. Each README has the spelling Kiln gives once Slip passes nothing.
+- `g12-guarded-pair-nomination`: `DirectiveNomination` on a guarded pair's
+  added directive, whose guard has no input.
 
 Run one with a built `slip`:
 
