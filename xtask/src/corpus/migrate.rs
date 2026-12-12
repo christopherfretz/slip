@@ -695,7 +695,7 @@ pub fn run_recorded(
         fs::read(&slip).map_err(|err| Failure::Error(format!("{}: {err}", slip.display())))?;
     let slip_digest = content_digest(&slip_bytes).to_string();
 
-    let run_tag = format!("{}-{}-{}", ns_slug(&opts.from), ns_slug(&opts.to), std::process::id());
+    let run_tag = run_tag(&opts.from, &opts.to, std::process::id());
     let (work_dir, work_parent) =
         make_work_dir(repo, &layout, &c.name, &run_tag, env).map_err(e)?;
     let database = match &opts.database {
@@ -1660,7 +1660,23 @@ pub fn append_history_line(path: &Path, entry: &Value) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 // Work directory selection (supports read-only corpus directories!)
 
-/// Creates a writable scratch directory for one migration run. Prefers
+/// A run's tag, its work directory's name: `<from>-<to>-<pid>-<ns>`, `<ns>`
+/// the wall clock in nanoseconds since the epoch, made strictly increasing
+/// within the process. Process ids are reused, so the pid alone does not
+/// make it unique (`spec/harness.md` §6.6).
+fn run_tag(from: &str, to: &str, pid: u32) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX));
+    let next = |last: u64| now.max(last.saturating_add(1));
+    let last = LAST.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |l| Some(next(l)));
+    format!("{}-{}-{pid}-{}", ns_slug(from), ns_slug(to), next(last.unwrap_or_else(|l| l)))
+}
+
+/// Creates a writable scratch directory for one migration run, locked
+/// ([`slip_run::create_locked_dir`]) from its creation on. Prefers
 /// `<layout.dir>/migrate/<tag>`; if `<layout.dir>` is read-only (e.g. a shared
 /// read-only host corpus copy), falls back to `$CARGO_TARGET_DIR/tmp/corpus-migrate`
 /// or `<repo>/target/tmp/corpus-migrate`.
@@ -1676,7 +1692,7 @@ fn make_work_dir(
         let mut path = parent.join(tag);
         let mut suffix = 1_u64;
         loop {
-            match fs::create_dir(&path) {
+            match slip_run::create_locked_dir(&path) {
                 Ok(()) => return Ok(path),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                     path = parent.join(format!("{tag}-{suffix}"));
@@ -2882,4 +2898,39 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 fn say(out: &mut dyn Write, line: &str) {
     let _ = writeln!(out, "{line}");
     let _ = out.flush();
+}
+
+#[cfg(test)]
+mod store_lock_tests {
+    use super::*;
+
+    // §6.6: a run's tag is unique beyond its process id, which is reused.
+    #[test]
+    fn s6_6_two_run_tags_with_one_pid_differ() {
+        let (a, b) = (run_tag("llvm", "mason", 7), run_tag("llvm", "mason", 7));
+        assert_ne!(a, b);
+        for t in [&a, &b] {
+            let ns = t.strip_prefix("llvm-mason-7-").unwrap();
+            assert!(!ns.is_empty() && ns.bytes().all(|c| c.is_ascii_digit()), "{t}");
+        }
+    }
+
+    // §6.6: the work directory is locked when `make_work_dir` returns it,
+    // before the run puts anything in it, and the run's own cleanup still
+    // removes it.
+    #[test]
+    fn s6_6_the_work_dir_is_locked_from_its_creation() {
+        let dir = crate::case_scratch::Scratch::in_absolute_test_root_or_temp("wp-store-lock", "")
+            .unwrap();
+        let layout = Layout::new(dir.path(), "c");
+        fs::create_dir_all(&layout.dir).unwrap();
+        let (work, parent) =
+            make_work_dir(dir.path(), &layout, "c", "a-b-7-1", &Env::default()).unwrap();
+        assert_eq!(parent, layout.dir.join("migrate"));
+        assert_eq!(fs::read_dir(&work).unwrap().count(), 1, "only the lock file");
+        let other = fs::File::open(work.join(slip_run::LOCK_FILE)).unwrap();
+        assert!(matches!(other.try_lock(), Err(fs::TryLockError::WouldBlock)));
+        slip_run::remove_tree(&parent, &work).unwrap();
+        assert!(!work.exists());
+    }
 }
