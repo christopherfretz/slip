@@ -20,14 +20,14 @@ use slip_model::migrate::{
     Consulted, DefinedFact, DestinationExtension, DestinationFact, DestinationKind,
     DestinationPrefix, DirectiveFallback, ExistingEntry, ExistingFact, FACT_KIND_DEFINED,
     FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS,
-    FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP,
+    FACT_KIND_ODR_USES, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP,
     FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
     FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass, HoldRoute, HoldRow,
     LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
-    NamespaceOpening, OpeningRole, OwnedRefsFact, OwnershipFact, PinsPart, Policy, PolicyEntry,
-    PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RootMoverSet, RootMovers,
-    RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit,
-    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
+    NamespaceOpening, OdrUsesFact, OpeningRole, OwnedRefsFact, OwnershipFact, PinsPart, Policy,
+    PolicyEntry, PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RootMoverSet,
+    RootMovers, RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit,
+    UnnamedUnit, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
     consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
     is_wildcard_target, local_unit_key, normalise_signature, parse_namespace_path,
 };
@@ -760,12 +760,22 @@ pub struct FoldOutput {
     pub mover_units: Vec<Digest>,
     /// WP-295: the files whose use record (`used_declared_only`) is incomplete, sorted.
     pub incomplete_use_files: Vec<Vec<u8>>,
+    /// Declared-only entities ODR-used in some observer and defined in none.
+    pub t2_entities: Vec<T2Entity>,
     /// Design 11 §1.7: frozen observers and their direct S8 evidence.
     pub frozen_explain: FrozenExplain,
 }
 
 // ---------------------------------------------------------------------------
 // Internal accumulator for one namespace block
+
+/// An ODR-used entity with no definition in the observed program.
+#[derive(Clone, Debug)]
+pub struct T2Entity {
+    pub key: Digest,
+    pub name: String,
+    pub declaration: Vec<u8>,
+}
 
 /// Per-opening intermediate fold state before Pass 5b's cross-file content-key
 /// collision check (WP-232, design 232r Rule C).
@@ -1183,6 +1193,9 @@ fn fold_from_summary(
     // member_key -> (enclosing_unit_key, is_virtual)
     let mut all_declared_only_members: BTreeMap<Digest, (Digest, bool)> = BTreeMap::new();
     let mut all_used_declared_only: BTreeSet<Digest> = BTreeSet::new();
+    let mut odr_used: BTreeMap<Digest, String> = BTreeMap::new();
+    let mut odr_unknown = BTreeSet::new();
+    let mut legacy_virtual_members = BTreeSet::new();
     // WA3: every unit key recorded in at least one `MembersFact`, as a member of an
     // opening or (MF3) as a unit written outside every opening (`outside_opening`).
     let mut all_member_units: HashSet<Digest> = HashSet::new();
@@ -1447,8 +1460,58 @@ fn fold_from_summary(
                     for dm in &fact.declared_only_members {
                         note_least(&mut declared_only_file, dm.member, &blob.file);
                     }
+                    if let Some(payload) = blob.row(FACT_KIND_ODR_USES) {
+                        let evidence =
+                            OdrUsesFact::from_bytes(payload).map_err(|e| FoldError::BadBlob {
+                                blob: blob_id,
+                                detail: format!("odr_uses row: {e}"),
+                            })?;
+                        if evidence
+                            .used
+                            .iter()
+                            .map(|entry| &entry.key)
+                            .chain(&evidence.unknown)
+                            .any(|key| {
+                                fact.declared_only.binary_search(key).is_err()
+                                    && fact
+                                        .declared_only_members
+                                        .binary_search_by_key(key, |m| m.member)
+                                        .is_err()
+                            })
+                        {
+                            return Err(FoldError::BadBlob {
+                                blob: blob_id,
+                                detail: "ODR use without a matching declared-only entity"
+                                    .to_owned(),
+                            });
+                        }
+                        for entry in evidence.used {
+                            match odr_used.entry(entry.key) {
+                                std::collections::btree_map::Entry::Occupied(mut name) => {
+                                    if entry.name < *name.get() {
+                                        name.insert(entry.name);
+                                    }
+                                }
+                                std::collections::btree_map::Entry::Vacant(name) => {
+                                    name.insert(entry.name);
+                                }
+                            }
+                        }
+                        odr_unknown.extend(evidence.unknown);
+                    } else {
+                        // Kind 6 never recorded uses of namespace-scope declarations.
+                        odr_unknown.extend(fact.declared_only.iter().copied());
+                        legacy_virtual_members.extend(
+                            fact.declared_only_members
+                                .iter()
+                                .filter(|dm| dm.is_virtual)
+                                .map(|dm| dm.member),
+                        );
+                    }
                     all_declared_only.extend(fact.declared_only);
-                    if !fact.declared_only_members.is_empty() {
+                    if blob.row(FACT_KIND_ODR_USES).is_none()
+                        && !fact.declared_only_members.is_empty()
+                    {
                         let members_here: Vec<Digest> =
                             fact.declared_only_members.iter().map(|dm| dm.member).collect();
                         blob_doms.insert(blob_idx, members_here);
@@ -1463,6 +1526,14 @@ fn fold_from_summary(
                                 }
                             })
                             .or_insert((dm.unit, dm.is_virtual));
+                    }
+                }
+                FACT_KIND_ODR_USES => {
+                    if blob.row(FACT_KIND_DEFINED).is_none() {
+                        return Err(FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: "ODR-use row without a defined row".to_owned(),
+                        });
                     }
                 }
                 FACT_KIND_USED_DECLARED_ONLY => {
@@ -1938,9 +2009,25 @@ fn fold_from_summary(
             }
         }
     }
-    // S2 (namespace-scope): declared in owned code and defined in no observer (unless policy `moves`).
+    // S2 joins the ODR-use and definition evidence across observers.
+    let t2_entities = odr_used
+        .iter()
+        .filter(|(key, _)| !all_defined.contains(*key))
+        .filter_map(|(key, name)| {
+            Some(T2Entity {
+                key: *key,
+                name: name.clone(),
+                declaration: declared_only_file.get(key)?.clone(),
+            })
+        })
+        .collect();
     for key in &all_declared_only {
-        if !all_defined.contains(key) && !policy_moves.contains(key) {
+        if (odr_used.contains_key(key)
+            || odr_unknown.contains(key)
+            || all_used_declared_only.contains(key))
+            && !all_defined.contains(key)
+            && !policy_moves.contains(key)
+        {
             stay_set.entry(*key).or_default().insert(StayReason::S2DeclaredOnly);
             let mut p = Prov::arm("declared_only");
             p.at = declared_only_file.get(key).map(|f| (f.clone(), 0));
@@ -1948,23 +2035,27 @@ fn fold_from_summary(
         }
     }
     // S2 (class members, hidden friends, template instantiations, `09` §4 S2, WA3 & WA5):
-    // holds its enclosing class or primary template unit iff virtual, used in some observer,
-    // or seen by an observer with an incomplete use record. Skipped if defined in any observer
-    // or declared at namespace scope in any observer (not a hidden friend).
+    // An ODR-used or unknown member holds its enclosing class or primary template,
+    // unless defined or declared at namespace scope in an observer.
     // WP-295: the members holding each unit, by arm (0 virtual, 1 used, 2 incomplete).
     let mut member_holds: BTreeMap<Digest, Vec<(u8, Digest)>> = BTreeMap::new();
     for (member, &(unit, is_virtual)) in &all_declared_only_members {
         if all_defined.contains(member) || all_declared_only.contains(member) {
             continue;
         }
-        if (is_virtual || all_used_declared_only.contains(member))
+        if (odr_used.contains_key(member)
+            || odr_unknown.contains(member)
+            || legacy_virtual_members.contains(member)
+            || all_used_declared_only.contains(member))
             && !policy_moves.contains(member)
             && !policy_moves.contains(&unit)
         {
             stay_set.entry(unit).or_default().insert(StayReason::S2DeclaredOnly);
             let arm = if is_virtual {
                 0
-            } else if used_by_incomplete.contains(member) {
+            } else if !odr_used.contains_key(member)
+                && (odr_unknown.contains(member) || used_by_incomplete.contains(member))
+            {
                 2
             } else {
                 1
@@ -3222,6 +3313,7 @@ fn fold_from_summary(
         stay_why,
         mover_units: mover_units.into_iter().collect(),
         incomplete_use_files: incomplete_use_files.into_iter().collect(),
+        t2_entities,
         frozen_explain: FrozenExplain { observers: frozen_observers, movers, stayers, s8_units },
         counters: [
             Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },

@@ -184,6 +184,7 @@ impl SurveyFixture {
             let obs = tree.observer(main, "c++20", extra_args);
             let mut opts = ParseOptions::default();
             opts.pp_record = true;
+            opts.odr_uses = true;
             opts.written = true;
             let r_clone = r.clone();
             let own_clone = ownership.clone();
@@ -438,7 +439,7 @@ int main_use() {
     int a = hash_value(t);
     legacy::Flags f = legacy::A | legacy::B;
     int b = CALL_LEGACY(owned_fn);
-    int c = leg::pinned_fn();
+    int c = leg::pinned_fn() + legacy::decl_only_fn();
     acme::Resident r{a + b + c + static_cast<int>(f)};
     return r.x + ro_caller() + (rtti_and_strings() != nullptr);
 }

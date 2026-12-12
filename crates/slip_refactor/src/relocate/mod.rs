@@ -124,14 +124,6 @@ pub struct ObserverFacts {
     /// Number of token-table passes made to build the directive table for this
     /// translation unit (`m4.s0.directive_table_passes`, always 1).
     pub directive_table_passes: u64,
-    /// WP-217: declared-only members the S2 use scan found used that Kiln does not mark
-    /// odr-used (`DeclFlags::USED`): a counter, not a refusal (ledger row 13).
-    pub used_unconfirmed: u64,
-    /// WP-217 fix round 1: declared-only members Kiln marks odr-used (`DeclFlags::USED`)
-    /// that the S2 use scan placed in no file, recorded as used in the translation unit's
-    /// main file instead (ledger row 13). The stay decision is the same; a census reads
-    /// how often the scan misses.
-    pub used_attributed: u64,
     /// WP-254 FR1 (N4): declarations under `--from` in unlisted files that could not be
     /// keyed (counted rather than silently dropped in `ownership::collect`).
     pub unlisted_unkeyed: u64,
@@ -222,12 +214,7 @@ pub fn extract_facts_from_digest(
         rebuilt_bound,
         bqual_unattributed,
     } = ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache)?;
-    let defined::Collected {
-        defined: def_rows,
-        used: used_rows,
-        used_unconfirmed,
-        used_attributed,
-    } = defined::collect(unit, rule, pp_complete, &mut keys, &mut ns_cache, &mut file_cache)?;
+    let def_rows = defined::collect(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
     let mut ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
     block_scope_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::specialisation_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
@@ -266,8 +253,12 @@ pub fn extract_facts_from_digest(
     for (file, fact) in own_rows {
         by_file.entry(file).or_default().push(fact.into_row());
     }
-    for (file, fact) in def_rows {
-        by_file.entry(file).or_default().push(fact.into_row());
+    for (file, (defined, odr_uses)) in def_rows {
+        let rows = by_file.entry(file).or_default();
+        rows.push(defined.into_row());
+        if let Some(odr_uses) = odr_uses {
+            rows.push(odr_uses.into_row());
+        }
     }
     for (file, fact) in mem_rows {
         by_file.entry(file).or_default().push(fact.into_row());
@@ -283,9 +274,6 @@ pub fn extract_facts_from_digest(
         by_file.entry(file).or_default().push(PrimariesFact { links }.into_physical_friends_row());
     }
     for (file, fact) in ex_rows {
-        by_file.entry(file).or_default().push(fact.into_row());
-    }
-    for (file, fact) in used_rows {
         by_file.entry(file).or_default().push(fact.into_row());
     }
     for (file, row) in hold_rows.into_rows() {
@@ -321,8 +309,6 @@ pub fn extract_facts_from_digest(
         survey_fact_bytes,
         owned_refs_bytes,
         directive_table_passes,
-        used_unconfirmed,
-        used_attributed,
         unlisted_unkeyed,
         bqual_unattributed,
         work,

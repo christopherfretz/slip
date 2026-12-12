@@ -234,6 +234,7 @@ impl Fixture {
             let obs = tree.observer(main, std, extra_args);
             let mut opts = ParseOptions::default();
             opts.pp_record = true;
+            opts.odr_uses = true;
             opts.written = true;
             let r = r_rule.clone();
             let own = ownership.clone();
@@ -4922,7 +4923,7 @@ fn render_sfg1_linkage_blocks_in_the_root() {
             "namespace legacy {{\n{open}struct Y {{ int v; }};\nint w();\n}}\nstruct Z {{ int v; }};\n}}\n"
         );
         let a = format!(
-            "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Z) &z) {{ return y.v + z.v; }}\n{MINE7}"
+            "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Z) &z) {{ return y.v + z.v + legacy::w(); }}\n{MINE7}"
         );
         let tag = format!("sfg1_braced_{lk}_s2_inside");
         let r = run(&tag, &[("x.h", &x), ("a.cpp", &a)], &one("a.cpp"), "");
@@ -5859,8 +5860,9 @@ fn render_sfi4_lambda_in_lambda_default_argument() {
 
 /// SF-I3 and SF-I4 (Y6): an entity seen only at block scope is named by its
 /// namespace-qualified name only, in a nested namespace too: `stay legacy::inner::x` and
-/// `moves legacy::inner::x` name the inner one (declared only, S2), and a bare `stay x` or
-/// `moves x` names nothing, though nothing else is called `x`.
+/// `moves legacy::inner::x` name the inner one. Both declarations are used only in
+/// `sizeof`, so only the explicit stay policy holds one. A bare `stay x` or `moves x`
+/// names nothing, though nothing else is called `x`.
 #[test]
 fn render_sfi3_block_first_bare_names() {
     let files = [
@@ -5896,7 +5898,7 @@ fn render_sfi3_block_first_bare_names() {
         !r.out.stay_set.contains(&ix) && !r.stays("legacy::inner::g3"),
         "sfi4_inner_moves: {s}"
     );
-    assert!(r.out.stay_set.contains(&lx) && r.stays("legacy::g"), "sfi4_inner_moves: {s}");
+    assert!(!r.out.stay_set.contains(&lx) && !r.stays("legacy::g"), "sfi4_inner_moves: {s}");
     link("sfi4_inner_moves", &r, &["g.cpp", "m.cpp"]);
     for pol in ["stay x\n", "moves x\n"] {
         let (_tree, _scratch, e) = fold_error("sfi3_bare", &files, &obs, pol);
@@ -6157,13 +6159,9 @@ fn render_sfi1_hidden_friend_writer() {
     }
 }
 
-/// WP-197's possible item (FR9 item 8): a function template declared in owned code and
-/// defined only in a dependency (`dep/impl.cpp`, explicitly instantiated there and not
-/// rebuilt) is declared only: S2 holds it, beside a defined overload and a defined
-/// function template, whether or not an observer uses it, and so is a variable template
-/// declared `extern` only (a dependency's `dep/use.cpp`,
-/// which no observer reads, calls it), so its uses keep calling the symbol the
-/// dependency defines.
+/// A function template and an extern variable template are defined only in
+/// a dependency. The ODR use in either observed translation unit holds them
+/// so their calls and reads still link to the dependency's definitions.
 #[test]
 fn render_item8_declared_only_function_template() {
     let xh = "namespace legacy {\ntemplate <class T> int tf(T *);\nint tf(int);\n\
@@ -6174,16 +6172,24 @@ fn render_item8_declared_only_function_template() {
     let use_ =
         "#include \"x.h\"\nint u() { int i = 0; return legacy::tf(&i) + legacy::vt<int>; }\n";
     let dcpp = "#include \"x.h\"\nnamespace legacy {\nint tf(int) { return 0; }\n}\n";
-    for (n, call) in [("used", "$(legacy::tf)(&i) + $(legacy::vt)<int> + "), ("unused", "u() + ")] {
+    for (n, call) in
+        [("used", "$(legacy::tf)(&i) + $(legacy::vt)<int> + "), ("other_observer", "u() + ")]
+    {
         let m = format!(
             "#include \"x.h\"\nint u();\nint main() {{ int i = 0; return {call}$(legacy::tf|legacy::tf(int))(0) + \
              $(legacy::td)(0) + $(legacy::K){{}}.v == 4 ? 0 : 1; }}\n"
         );
+        let other_use = if n == "other_observer" {
+            "int observed(int *p) { return $(legacy::tf)(p) + $(legacy::vt)<int>; }"
+        } else {
+            ""
+        };
+        let d = format!("{dcpp}{other_use}");
         let files = [
             ("x.h", xh),
             ("dep/impl.cpp", dep),
             ("dep/use.cpp", use_),
-            ("d.cpp", dcpp),
+            ("d.cpp", &d),
             ("m.cpp", &m),
         ];
         let obs: [(&str, &[&str]); 2] = [("d.cpp", &[]), ("m.cpp", &[])];
@@ -8067,8 +8073,9 @@ fn render_nl3_requires_expression_lambda() {
                 );
                 let cb = stays_either(r, "legacy::Cb");
                 assert_eq!(cb, stays_either(r, "legacy::bx"), "{t} {pn}: Cb and bx split:\n{s}");
-                // `bx` is declared only (S2): it stays, and holds `Cb` through the tie.
-                assert!(cb, "{t} {pn}: Cb moves:\n{s}");
+                // The direct case ODR-uses bx. The other cases exercise the
+                // declaration tie with a policy stay and with no ODR use.
+                assert_eq!(cb, t == "direct" || pn == "stay_cb", "{t} {pn}:\n{s}");
             },
         );
     }
@@ -8403,6 +8410,7 @@ fn assert_bitmask_complete_default_arguments(fx: &Fixture) {
     let ownership = fx.ownership.clone();
     let mut opts = ParseOptions::default();
     opts.pp_record = true;
+    opts.odr_uses = true;
     opts.written = true;
     let (_, out) = std::thread::Builder::new()
         .stack_size(slip_digest::STACK_SIZE)
@@ -18119,4 +18127,25 @@ int h() { return call(L{}) + call(lam); }
         assert!(run.accepted && run.clang_ok, "{tag}: {:?}\n{}", run.refusals, done.summary());
         assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)), "{tag}");
     }
+}
+
+#[test]
+fn wp429_unevaluated_sfinae_traits_move_and_verify() {
+    let src = "namespace legacy {
+        template<class T> struct HasTraits {
+            template<class U> static char test(typename U::type *);
+            template<class> static long test(...);
+            static constexpr bool value = sizeof(test<T>(nullptr)) == sizeof(char);
+        };
+        struct Input { using type = int; };
+    }
+    using type = decltype(legacy::HasTraits<legacy::Input>::value);
+    static_assert(sizeof(legacy::HasTraits<legacy::Input>) > 0);
+    static_assert(legacy::HasTraits<legacy::Input>::value);";
+    let done = converge("wp429-sfinae", &[("u.cpp", src)], &one("u.cpp"), "");
+    assert!(!done.stays("legacy::HasTraits"), "{}", done.summary());
+    let post = engine_text(&done, "u.cpp");
+    assert!(post.contains("decltype(acme::HasTraits<acme::Input>::value)"), "{post}");
+    assert!(post.contains("sizeof(acme::HasTraits<acme::Input>)"), "{post}");
+    assert_t1_verified("wp429-sfinae", &done, &["u.cpp"]);
 }

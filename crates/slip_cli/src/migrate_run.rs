@@ -115,6 +115,7 @@ struct RoundSummary {
     physical_friend_links: u64,
     /// The stay set's entries by their first rule (`S2`, `S7`, ...; WP-295, D-C).
     stay_seeds_by_rule: BTreeMap<String, u64>,
+    t2_entities: Vec<slip_reduce::fold::T2Entity>,
     /// The round's blocking refused sites by class (a site refusal's reason, any
     /// other refusal's cause), those of them with `pin none`, and the files of the
     /// latter (WP-295, conv-plan-2 §2: the last round's are the floor).
@@ -421,6 +422,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     stayers: 0,
                     physical_friend_links: 0,
                     stay_seeds_by_rule: BTreeMap::new(),
+                    t2_entities: Vec::new(),
                     sites_by_reason: BTreeMap::new(),
                     pin_none_by_reason: BTreeMap::new(),
                     pin_none_files: 0,
@@ -741,6 +743,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             stayers: fold_count("m4.fold.stayers"),
             physical_friend_links: fold_out.physical_friend_links,
             stay_seeds_by_rule: stay_seeds_by_rule(&fold_out.stay_set),
+            t2_entities: fold_out.t2_entities.clone(),
             sites_by_reason: by_class.classes.iter().map(|(c, e)| (c.clone(), e.0)).collect(),
             pin_none_by_reason: by_class
                 .classes
@@ -1683,6 +1686,26 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("movers", json_u64(rs.movers)),
         ("stayers", json_u64(rs.stayers)),
         ("stay_seeds_by_rule", map_to_json(&rs.stay_seeds_by_rule)),
+        (
+            "t2_entities",
+            Value::Array(
+                rs.t2_entities
+                    .iter()
+                    .map(|entity| {
+                        json_obj(vec![
+                            ("key", Value::Str(entity.key.to_string())),
+                            ("name", Value::Str(entity.name.clone())),
+                            (
+                                "declaration",
+                                Value::Str(
+                                    String::from_utf8_lossy(&entity.declaration).into_owned(),
+                                ),
+                            ),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
         ("sites_by_reason", map_to_json(&rs.sites_by_reason)),
         ("pin_none_by_reason", map_to_json(&rs.pin_none_by_reason)),
         ("pin_none_files", json_u64(rs.pin_none_files)),

@@ -75,6 +75,8 @@ pub const FACT_KIND_READING: u64 = 33;
 pub const FACT_KIND_PHYSICAL_FRIENDS: u64 = 34;
 /// Fact kind 35 (WP-316): definition-time ordinary lookup edges for S6.
 pub const FACT_KIND_ORDINARY_LOOKUP: u64 = 35;
+/// Kiln ODR-use evidence for the declared-only entities in this file.
+pub const FACT_KIND_ODR_USES: u64 = 37;
 /// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
 /// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
 pub const BASIS_EXT_DESTINATION: u64 = 32;
@@ -866,6 +868,9 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         }
         FACT_KIND_USED_DECLARED_ONLY => {
             UsedDeclaredOnlyFact::from_bytes(payload)?;
+        }
+        FACT_KIND_ODR_USES => {
+            OdrUsesFact::from_bytes(payload)?;
         }
         FACT_KIND_LOOKUP_HOLDS => {
             LookupHoldsFact::from_bytes(payload)?;
@@ -2137,6 +2142,73 @@ impl UsedDeclaredOnlyFact {
     /// Wraps as a [`FactRow`].
     pub fn into_row(&self) -> FactRow {
         FactRow { kind: FACT_KIND_USED_DECLARED_ONLY, payload: self.to_bytes() }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fact kind 37: OdrUsesFact (S2, WP-429)
+
+/// A recorded ODR use and the declaration's display name for the T2 report.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct OdrUsed {
+    pub key: Digest,
+    pub name: String,
+}
+
+/// Per-observer evidence covering the accompanying DefinedFact's declared-only keys.
+/// A covered key absent from both lists is known unused. A file with an old
+/// DefinedFact and no ODR-use row has only the legacy use evidence.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct OdrUsesFact {
+    /// Keys for which Kiln recorded an ODR use, in ascending order.
+    pub used: Vec<OdrUsed>,
+    /// Keys with incomplete ODR-use evidence, in ascending order, disjoint from used.
+    pub unknown: Vec<Digest>,
+}
+
+impl OdrUsesFact {
+    /// Decodes and validates the two canonical key lists.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut d = Decoder::new(bytes);
+        let count = d.count()?;
+        let mut used: Vec<OdrUsed> = Vec::with_capacity(count.min(1024));
+        for _ in 0..count {
+            let at = d.offset();
+            let key = d.digest()?;
+            let name = d.str()?.to_owned();
+            if used.last().is_some_and(|prev| prev.key >= key) {
+                return Err(malformed(at, "OdrUsesFact used keys are not strictly ascending"));
+            }
+            used.push(OdrUsed { key, name });
+        }
+        let count = d.count()?;
+        let mut unknown = Vec::with_capacity(count.min(1024));
+        for _ in 0..count {
+            let at = d.offset();
+            let key = d.digest()?;
+            if unknown.last().is_some_and(|prev| *prev >= key)
+                || used.binary_search_by_key(&key, |entry| entry.key).is_ok()
+            {
+                return Err(malformed(at, "OdrUsesFact unknown key repeated or out of order"));
+            }
+            unknown.push(key);
+        }
+        d.finish()?;
+        Ok(Self { used, unknown })
+    }
+
+    /// Encodes as a canonical fact row.
+    pub fn into_row(&self) -> FactRow {
+        let mut e = Encoder::new();
+        e.count(self.used.len());
+        for used in &self.used {
+            e.digest(&used.key).str(&used.name);
+        }
+        e.count(self.unknown.len());
+        for key in &self.unknown {
+            e.digest(key);
+        }
+        FactRow { kind: FACT_KIND_ODR_USES, payload: e.into_bytes() }
     }
 }
 
