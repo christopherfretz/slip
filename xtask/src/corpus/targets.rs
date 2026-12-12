@@ -1,5 +1,6 @@
 //! The breadth target registry, `bench/targets.toml`, and
-//! `cargo xtask corpus target list|run|plot` (`spec/harness.md` §6.6.1).
+//! `cargo xtask corpus target list|run|sweep|plot` (`spec/harness.md` §6.6.1,
+//! §6.6.2, §6.6.3).
 //!
 //! A target is one table of the registry: a corpus, a migration (`from`,
 //! `to`, an optional policy), an ownership, and a selection, either the
@@ -7,7 +8,9 @@
 //! of the translation units' paths (`only`). A table may name a `base` and
 //! inherits every key of it but `base`, `tier` and `state`. `target run`
 //! runs the migration of `corpus migrate` (§6.6) on the target's selection
-//! and records the run in the target's own result file and history file.
+//! and records the run in the target's own result file and history file;
+//! for a target with tests it also builds and runs them before and after
+//! ([`crate::corpus::target_tests`]).
 //! The file is read with the line reader of [`crate::lint::manifest`] in the
 //! subset of TOML `bench/corpora.toml` uses, with array tables added.
 
@@ -27,6 +30,7 @@ use crate::corpus::build_env::{BuildEnv, Jobserver};
 use crate::corpus::closure;
 use crate::corpus::migrate::{self, Database, Env, Failure, Options, Record, TargetRecord};
 use crate::corpus::migrate_plot::{self, HistoryPoint};
+use crate::corpus::target_tests;
 use crate::corpus::{self, Corpus, Layout, find_tool, rows};
 use crate::lint::manifest::{self, Entry};
 use crate::slip_run;
@@ -40,6 +44,9 @@ pub const USAGE: &str = "\
 usage: cargo xtask corpus target list
        cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--keep] [-j <n>]
                [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
+               [--test-timeout <seconds>] [--fresh-baseline]
+       cargo xtask corpus target sweep --tier <tier> [-j <n>] [--slip <path>]
+               [--verify-timeout <seconds>] [--history-dir <dir>] [--test-timeout <seconds>]
        cargo xtask corpus target plot [--history-dir <dir>]";
 
 /// When a target runs (`spec/harness.md` §6.6.1).
@@ -431,6 +438,29 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
             format!("`{name}.excluded` keeps units out of a closure, and `{name}` has no `tests`"),
         ));
     }
+    for (kind, list) in [("patch", &patch), ("expected_diff", &expected_diff)] {
+        if let Some(first) = list.first()
+            && tests.is_empty()
+        {
+            problems.push(Problem::new(
+                first.line,
+                format!("`{name}.{kind}` is about tests, and `{name}` has no `tests`"),
+            ));
+        }
+    }
+    for d in &expected_diff {
+        let binary = d.subject.split_once(':').map(|(b, _)| b);
+        if !binary.is_some_and(|b| tests.iter().any(|t| t == b)) {
+            problems.push(Problem::new(
+                d.line,
+                format!(
+                    "`{name}.expected_diff`: `{}` is not `<test binary>:<Suite.Name>` with a \
+                     binary of `tests`",
+                    d.subject
+                ),
+            ));
+        }
+    }
     if state == "met" {
         for d in expected_diff.iter().filter(|d| d.owner.as_deref().is_none_or(str::is_empty)) {
             problems.push(Problem::new(
@@ -577,6 +607,14 @@ pub fn check(text: &str, read: &dyn Fn(&str) -> Option<String>) -> Vec<Problem> 
                 t.line,
                 format!("`{}`: corpus `{}` is not a table of {}", t.name, t.corpus, rows::CORPORA),
             ));
+        }
+        for p in &t.patch {
+            if read(&p.subject).is_none() {
+                problems.push(Problem::new(
+                    p.line,
+                    format!("`{}`: companion patch {} does not exist", t.name, p.subject),
+                ));
+            }
         }
         if let Some(policy) = &t.policy {
             match read(policy) {
@@ -752,6 +790,7 @@ pub fn render_list(targets: &[Target]) -> String {
 
 /// The options of `target run`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[allow(clippy::struct_excessive_bools, reason = "one flag per command-line switch")]
 pub struct RunOptions {
     pub target: String,
     pub plan_only: bool,
@@ -761,6 +800,18 @@ pub struct RunOptions {
     pub slip: Option<PathBuf>,
     pub verify_timeout: Option<Duration>,
     pub history_dir: Option<PathBuf>,
+    /// The bound of one test binary run (default 30 minutes).
+    pub test_timeout: Option<Duration>,
+    /// Build the baseline even when the cache has it.
+    pub fresh_baseline: bool,
+    /// The baseline cache's root (default `$SLIP_BUILD_ROOT/baseline`, else
+    /// `<target dir>/baseline`).
+    pub baseline_root: Option<PathBuf>,
+    /// The directory of the two sides (default
+    /// `<target dir>/corpus-targets/<target>`); `support-tests --work`.
+    pub work: Option<PathBuf>,
+    /// Overrides the row's `max_rounds` (`support-tests --max-rounds`).
+    pub max_rounds: Option<u64>,
 }
 
 /// Parses the arguments after `corpus target run`.
@@ -790,8 +841,14 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             "--history-dir" if o.history_dir.is_none() => {
                 o.history_dir = Some(PathBuf::from(value()?));
             }
+            "--test-timeout" if o.test_timeout.is_none() => {
+                o.test_timeout = Some(Duration::from_secs(positive(arg, &value()?)?));
+            }
+            "--fresh-baseline" if !o.fresh_baseline => o.fresh_baseline = true,
             "--plan-only" | "--no-tests" | "--keep" | "-j" | "--slip" | "--verify-timeout"
-            | "--history-dir" => return Err(format!("{arg} given twice")),
+            | "--history-dir" | "--test-timeout" | "--fresh-baseline" => {
+                return Err(format!("{arg} given twice"));
+            }
             a if a.starts_with('-') => return Err(format!("unknown option {a}")),
             a if o.target.is_empty() => a.clone_into(&mut o.target),
             a => return Err(format!("unexpected argument `{a}`")),
@@ -931,7 +988,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         readonly: paths(&t.readonly),
         rebuilt: paths(&t.rebuilt),
         only: t.only.clone(),
-        max_rounds: t.max_rounds,
+        max_rounds: o.max_rounds.unwrap_or(t.max_rounds),
         jobs: o.jobs.or_else(|| t.jobs.and_then(|j| usize::try_from(j).ok())),
         slip: o.slip.clone(),
         verify_timeout: o.verify_timeout.unwrap_or(migrate::DEFAULT_VERIFY_TIMEOUT),
@@ -943,9 +1000,8 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
     }
 }
 
-/// Refuses a run of `t` under `o` that cannot be measured: a parked target,
-/// or a target with tests whose tests would have to run.
-fn runnable(t: &Target, o: &RunOptions) -> Result<(), Failure> {
+/// Refuses a run of a parked target.
+fn runnable(t: &Target) -> Result<(), Failure> {
     if t.state == "parked" {
         return Err(Failure::Usage(format!(
             "`{}` is parked: {} (until {})",
@@ -954,23 +1010,13 @@ fn runnable(t: &Target, o: &RunOptions) -> Result<(), Failure> {
             t.until.as_deref().unwrap_or_default()
         )));
     }
-    if !t.tests.is_empty() && !o.no_tests && !o.plan_only {
-        return Err(Failure::Usage(format!(
-            "`{}` has tests, and this harness does not build or run them yet: pass --no-tests \
-             (or --plan-only)",
-            t.name
-        )));
-    }
     Ok(())
 }
 
-/// Runs `target run`; returns the measured verdict.
-pub fn run(repo: &Path, o: &RunOptions, env: &Env, out: &mut dyn Write) -> Result<bool, Failure> {
-    let targets = load(repo).map_err(Failure::Error)?;
-    let t = find(&targets, &o.target).map_err(Failure::Usage)?;
-    runnable(t, o)?;
-    let mut opts = migrate_options(repo, t, o);
-    let mut selection = vec![
+/// The registry's fields of a run's `selection`: its `tests`, its
+/// `excluded` units and, for a closure, its unit count.
+pub fn selection_fields(t: &Target, closure_units: usize) -> Vec<(&'static str, Value)> {
+    let mut fields = vec![
         ("target_tests", Value::Array(t.tests.iter().cloned().map(Value::Str).collect())),
         (
             "excluded",
@@ -988,6 +1034,28 @@ pub fn run(repo: &Path, o: &RunOptions, env: &Env, out: &mut dyn Write) -> Resul
             ),
         ),
     ];
+    if !t.tests.is_empty() {
+        fields.push(("closure_units", Value::Int(i128::try_from(closure_units).unwrap_or(0))));
+    }
+    fields
+}
+
+/// Runs `target run`; returns the measured verdict.
+pub fn run(
+    repo: &Path,
+    o: &RunOptions,
+    env: &Env,
+    out: &mut (dyn Write + Send),
+) -> Result<bool, Failure> {
+    let targets = load(repo).map_err(Failure::Error)?;
+    let t = find(&targets, &o.target).map_err(Failure::Usage)?;
+    runnable(t)?;
+    if !t.tests.is_empty() && !o.no_tests && !o.plan_only {
+        return target_tests::run(repo, t, o, env, out);
+    }
+    let mut opts = migrate_options(repo, t, o);
+    let mut selection = selection_fields(t, 0);
+    selection.retain(|(k, _)| *k != "closure_units");
     let mut result_fields = Vec::new();
     let mut scratch = None;
     if !t.tests.is_empty() {
@@ -1049,6 +1117,7 @@ pub fn run(repo: &Path, o: &RunOptions, env: &Env, out: &mut dyn Write) -> Resul
         selection,
         result_fields,
         witnesses: witnesses(t),
+        defer_history: false,
     }));
     let migrated = migrate::run_recorded(repo, &t.corpus, &opts, env, &record, out)?;
     let result = fs::read(&migrated.result).ok().and_then(|b| json::parse(&b).ok());
@@ -1083,6 +1152,7 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     put("commit", text(point, "commit"));
     put("kiln_pin", text(point, "kiln_pin"));
     let totals = point.get("totals").cloned().unwrap_or(Value::Null);
+    let tests = point.get("tests");
     for (label, key) in [
         ("units", "total"),
         ("verified", "verified"),
@@ -1100,7 +1170,11 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
         if key == "unjudged" && n.is_none() {
             continue;
         }
-        put(label, Some(n.unwrap_or(0).to_string()));
+        // A target's tests add the differences on accepted code to `wrong`
+        // (design §2, class T1).
+        let n = n.unwrap_or(0)
+            + if key == "wrong" { tests.and_then(|t| num(t, "wrong")).unwrap_or(0) } else { 0 };
+        put(label, Some(n.to_string()));
     }
     put("status", text(point, "status"));
     put("stop_reason", text(point, "stop_reason"));
@@ -1142,6 +1216,24 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     }
     let mut put =
         |k: &'static str, v: Option<String>| fields.push((k, v.unwrap_or_else(|| "-".to_owned())));
+    if let Some(t) = tests {
+        put("tests", text(t, "status"));
+        put("baseline", text(t, "baseline"));
+        for (label, key) in [
+            ("binaries", "binaries"),
+            ("same", "same"),
+            ("differ", "differ"),
+            ("declared", "declared"),
+            ("tests_wrong", "wrong"),
+            ("flaky", "flaky"),
+            ("build_failed", "build_failed"),
+            ("not_compiled", "not_compiled"),
+            ("readonly_edited", "readonly_edited"),
+            ("frozen_unlisted", "frozen_unlisted"),
+        ] {
+            put(label, num(t, key).map(|n| n.to_string()));
+        }
+    }
     put("wall", num(point, "wall_ns").map(secs));
     put("rss_sum", num(point, "peak_rss_sum").map(gib));
     put("rss_max", num(point, "peak_rss_max").map(gib));
@@ -1355,6 +1447,75 @@ pub fn svg_path(repo: &Path) -> PathBuf {
 }
 
 // ---------------------------------------------------------------------------
+// `target sweep`
+
+/// The options of `target sweep`: a tier, and `target run`'s options for
+/// every target of it.
+pub fn parse_sweep_args(args: &[String]) -> Result<(String, RunOptions), String> {
+    let mut tier = None;
+    let mut rest = Vec::new();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--tier" if tier.is_none() => {
+                tier = Some(it.next().cloned().ok_or("--tier needs a value")?);
+            }
+            "--tier" => return Err("--tier given twice".to_owned()),
+            "--plan-only" | "--no-tests" | "--keep" | "--fresh-baseline" => {
+                return Err(format!("{arg} is an option of `target run`, not of `sweep`"));
+            }
+            a => rest.push(a.to_owned()),
+        }
+    }
+    let tier = tier.ok_or("missing --tier <tier>")?;
+    if !TIERS.contains(&tier.as_str()) {
+        return Err(format!("tier `{tier}` is not one of {}", TIERS.join(", ")));
+    }
+    // `run`'s parser, with a stand-in target in the place of each one.
+    rest.insert(0, "<target>".to_owned());
+    let mut o = parse_run_args(&rest)?;
+    o.target.clear();
+    Ok((tier, o))
+}
+
+/// `target sweep`: `target run` of every target of `tier` that is not
+/// parked, in the registry's order, each whatever the one before did.
+/// `Ok(true)` when every run passed.
+pub fn sweep(
+    repo: &Path,
+    tier: &str,
+    o: &RunOptions,
+    env: &Env,
+    out: &mut (dyn Write + Send),
+) -> Result<bool, Failure> {
+    let targets = load(repo).map_err(Failure::Error)?;
+    let chosen: Vec<&Target> =
+        targets.iter().filter(|t| t.tier == tier && t.state != "parked").collect();
+    let parked = targets.iter().filter(|t| t.tier == tier && t.state == "parked").count();
+    say(
+        out,
+        &format!("sweep {tier}: {} target(s), {parked} parked target(s) not run", chosen.len()),
+    );
+    let mut ends = Vec::new();
+    for t in &chosen {
+        say(out, &format!("sweep {tier}: target {}", t.name));
+        let run_o = RunOptions { target: t.name.clone(), ..o.clone() };
+        let end = match run(repo, &run_o, env, out) {
+            Ok(true) => "passed".to_owned(),
+            Ok(false) => "failed".to_owned(),
+            Err(Failure::Usage(e) | Failure::Error(e)) => format!("error: {e}"),
+        };
+        ends.push((t.name.clone(), end));
+    }
+    let passed = ends.iter().filter(|(_, e)| e == "passed").count();
+    say(out, &format!("sweep {tier}: {passed} of {} passed", ends.len()));
+    for (name, end) in &ends {
+        say(out, &format!("  {name}: {end}"));
+    }
+    Ok(passed == ends.len())
+}
+
+// ---------------------------------------------------------------------------
 // Entry point
 
 /// Runs `corpus target <args>` with an injectable `env` and `out`.
@@ -1362,7 +1523,7 @@ pub fn dispatch(
     repo: &Path,
     args: &[String],
     env: &Env,
-    out: &mut dyn Write,
+    out: &mut (dyn Write + Send),
 ) -> Result<bool, Failure> {
     match args.split_first() {
         Some((cmd, rest)) if cmd == "list" => {
@@ -1374,8 +1535,14 @@ pub fn dispatch(
             Ok(true)
         }
         Some((cmd, rest)) if cmd == "run" => {
-            let o = parse_run_args(rest).map_err(Failure::Usage)?;
+            let mut o = parse_run_args(rest).map_err(Failure::Usage)?;
+            o.baseline_root.clone_from(&env_baseline_root());
             run(repo, &o, env, out)
+        }
+        Some((cmd, rest)) if cmd == "sweep" => {
+            let (tier, mut o) = parse_sweep_args(rest).map_err(Failure::Usage)?;
+            o.baseline_root.clone_from(&env_baseline_root());
+            sweep(repo, &tier, &o, env, out)
         }
         Some((cmd, rest)) if cmd == "plot" => {
             let dir = match rest {
@@ -1402,20 +1569,33 @@ pub fn dispatch(
     }
 }
 
-/// Entry point for `cargo xtask corpus target`.
-pub fn main(repo: &Path, args: &[String]) -> ExitCode {
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("{USAGE}");
-        return ExitCode::SUCCESS;
-    }
-    let env = Env {
+/// `$SLIP_BUILD_ROOT/baseline`, the baseline cache's root, when set.
+fn env_baseline_root() -> Option<PathBuf> {
+    std::env::var_os("SLIP_BUILD_ROOT")
+        .filter(|v| !v.is_empty())
+        .map(|r| PathBuf::from(r).join("baseline"))
+}
+
+fn process_env() -> Env {
+    Env {
         corpus_dir: std::env::var_os("SLIP_CORPUS_DIR"),
         target_dir: std::env::var_os("CARGO_TARGET_DIR"),
         path: std::env::var_os("PATH"),
         probe_cache: None,
-    };
+    }
+}
+
+/// `target run` with `o` from the process's environment, as a command:
+/// 0 passed, 1 a measured failure, 2 an error (`corpus support-tests`).
+pub fn run_main(repo: &Path, o: &RunOptions) -> ExitCode {
+    let mut o = o.clone();
+    o.baseline_root = env_baseline_root();
     let mut stdout = std::io::stdout();
-    match dispatch(repo, args, &env, &mut stdout) {
+    exit_code(run(repo, &o, &process_env(), &mut stdout))
+}
+
+fn exit_code(r: Result<bool, Failure>) -> ExitCode {
+    match r {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
         Err(Failure::Usage(e)) => {
@@ -1427,6 +1607,16 @@ pub fn main(repo: &Path, args: &[String]) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// Entry point for `cargo xtask corpus target`.
+pub fn main(repo: &Path, args: &[String]) -> ExitCode {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    let mut stdout = std::io::stdout();
+    exit_code(dispatch(repo, args, &process_env(), &mut stdout))
 }
 
 #[cfg(test)]
@@ -1536,6 +1726,21 @@ mod tests {
             (
                 "[[t.expected_diff]]\ntest = \"A.b\"\nwhy = \"T2\"\nuntil = \"u\"\n",
                 "`t` is met and its expected difference `A.b` has no `owner`",
+            ),
+            // H-2: an expected difference names a test of one of the
+            // target's binaries; a companion patch exists; both need tests.
+            (
+                "[[t.expected_diff]]\ntest = \"T9:A.b\"\nwhy = \"T2\"\nuntil = \"u\"\nowner = \"K-1\"\n",
+                "`t.expected_diff`: `T9:A.b` is not `<test binary>:<Suite.Name>`",
+            ),
+            (
+                "[[t.patch]]\npath = \"p/none.patch\"\nwhy = \"w\"\nuntil = \"u\"\n",
+                "`t`: companion patch p/none.patch does not exist",
+            ),
+            (
+                "[u]\ncorpus = \"tiny\"\nfrom = \"a\"\nto = \"b\"\ntier = \"manual\"\nstate = \"planned\"\n\
+                 [[u.patch]]\npath = \"p/root.policy\"\nwhy = \"w\"\nuntil = \"u\"\n",
+                "`u.patch` is about tests, and `u` has no `tests`",
             ),
             ("[[t.colours]]\n", "`[[t.colours]]` is not `[[<target>.<list>]]`"),
             ("[[nobody.excluded]]\n", "`[[nobody.excluded]]` names no target `[nobody]`"),
@@ -1736,7 +1941,7 @@ mod tests {
     #[test]
     fn an_owned_expected_diff_of_a_met_target_passes() {
         let text = registry(
-            "[[root.expected_diff]]\ntest = \"PassManager.Name\"\n\
+            "[[root.expected_diff]]\ntest = \"T1:PassManager.Name\"\n\
              why = \"a pass name derived from the type's spelling\"\n\
              until = \"never: the name is the namespace's\"\nowner = \"Slip package P-9\"\n",
         );
@@ -1783,13 +1988,15 @@ mod tests {
         assert!(only_sys.until.as_deref().is_some_and(|u| u.contains("`only` directive")));
         assert_eq!(target(&targets, "leaves").tests.len(), 16);
         assert_eq!(target(&targets, "codegen").tests.len(), 21);
-        // The registry row reproduces `corpus support-tests`'s selection.
+        // The registry row is `corpus support-tests`'s (WP-364) selection,
+        // which is now its alias.
         let support = target(&targets, "support");
-        assert_eq!(support.owned, super::super::support_tests::OWNED);
+        assert_eq!(support.owned, ["src/llvm", "src/third-party/unittest"]);
         assert_eq!(
             support.excluded.iter().map(|x| x.subject.as_str()).collect::<Vec<_>>(),
-            super::super::support_tests::EXCLUDED.map(|(u, _)| u)
+            ["third-party/unittest/googletest/src/gtest-all.cc"]
         );
+        assert_eq!(super::super::support_tests::TARGET, support.name);
     }
 
     #[test]
