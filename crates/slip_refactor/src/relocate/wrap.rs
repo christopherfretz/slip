@@ -41,6 +41,7 @@ use slip_model::migrate::{BASIS_FILE_EXT_ROOT_MOVERS, BasisLookup, BasisPartLoad
 use super::blocks::opening_start;
 use super::is_synthetic_or_invalid;
 use super::requalify::retained::certify_anonymous_wraps;
+use super::wrap_directives::{checked_cuts, directives};
 
 /// Bound on a walk along one conditional's chain of directives.
 const MAX_COND_CHAIN: usize = 4096;
@@ -210,22 +211,20 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
         for run in &decision.runs {
             let cert = match certify_run(unit, root.file, inner, run.lo, run.hi)? {
                 Ok(c) => c,
-                Err(note) => return refuse(note),
+                Err(note) => match certify_directive_run(unit, root.file, inner, run.lo, run.hi) {
+                    Some(c) => c,
+                    None => return refuse(note),
+                },
             };
-            halves.push((
-                root.file,
-                insert_claim(run.lo, LEAD_ORDER, cert.lead, &lead_pieces, &pins),
-            ));
-            halves.push((
-                root.file,
-                insert_claim(run.hi, TRAIL_ORDER, cert.trail, &trail_pieces, &pins),
-            ));
-            runs.push(WrapRun {
-                lo: run.lo,
-                hi: run.hi,
-                extent: cert.extent,
-                openings: openings.clone(),
-            });
+            let extent = cert.extent;
+            for (at, order, token, pieces) in [
+                (run.lo, LEAD_ORDER, cert.lead, &lead_pieces),
+                (run.hi, TRAIL_ORDER, cert.trail, &trail_pieces),
+            ] {
+                let claim = insert_claim(at, order, token, pieces, &pins, cert.directive);
+                halves.push((root.file, claim));
+            }
+            runs.push(WrapRun { lo: run.lo, hi: run.hi, extent, openings: openings.clone() });
         }
     }
     let anonymous = runs
@@ -243,6 +242,7 @@ struct Certified {
     lead: TokenRange,
     trail: TokenRange,
     extent: Span,
+    directive: bool,
 }
 
 /// P-place and P-cond for one run `[lo, hi)` of `inner` in `file`; `Ok(Err(note))`
@@ -291,7 +291,48 @@ fn certify_run(
     if !conds_balanced(unit, extent) {
         return Ok(Err("cond_imbalance".to_owned()));
     }
-    Ok(Ok(Certified { lead: TokenRange { lo, hi: u64::from(lead_hi) }, trail, extent }))
+    Ok(Ok(Certified {
+        lead: TokenRange { lo, hi: u64::from(lead_hi) },
+        trail,
+        extent,
+        directive: false,
+    }))
+}
+
+fn certify_directive_run(
+    unit: &Unit<'_>,
+    file: FileId,
+    inner: DeclId,
+    lo: u64,
+    hi: u64,
+) -> Option<Certified> {
+    let pp = unit.pp_record()?;
+    let sm = unit.sm();
+    let offset = |at| {
+        let (f, offset) = sm.offset_of(at)?;
+        (f == file).then_some(u64::from(offset))
+    };
+    let guard = |at| Some(TokenRange { lo: offset(at)?, hi: offset(unit.token_end(at)?)? });
+    for wrap in directives(pp) {
+        let Some(raw_lo) = offset(wrap.directive.lo) else { continue };
+        if raw_lo < lo || raw_lo - lo > 1 {
+            continue;
+        }
+        let Some(extent) = checked_cuts(unit, file, inner, wrap.directive) else { continue };
+        if offset(extent.lo) != Some(lo) || offset(extent.hi) != Some(hi) {
+            continue;
+        }
+        if !conds_balanced(unit, extent) {
+            continue;
+        }
+        let lead = guard(wrap.directive.lo)?;
+        let last = unit.tokens().token_before(wrap.directive.hi)?;
+        let trail = TokenRange { lo: offset(last.lo)?, hi: offset(last.hi)? };
+        if wrap.last_hash <= last.lo && trail.hi <= hi {
+            return Some(Certified { lead, trail, extent, directive: true });
+        }
+    }
+    None
 }
 
 fn trailing_guard(
@@ -446,7 +487,18 @@ fn insert_claim(
     token: TokenRange,
     pieces: &[Piece],
     subjects: &[Digest],
+    directive: bool,
 ) -> InsertClaim {
+    let mut pieces = pieces.to_vec();
+    if directive {
+        // Keep the preprocessing directive on its own logical line.
+        if let Some(Piece::Literal(first)) = pieces.first_mut() {
+            first.insert(0, b'\n');
+        }
+        if let Some(Piece::Literal(last)) = pieces.last_mut() {
+            last.push(b'\n');
+        }
+    }
     InsertClaim {
         file: 0,
         at,
@@ -454,7 +506,7 @@ fn insert_claim(
         rank,
         stance: InsertStance::Insert,
         token: Some(token),
-        pieces: pieces.to_vec(),
+        pieces,
         subjects: subjects.to_vec(),
         reason: Reason::None,
         tiers: tiers::T0,

@@ -1330,6 +1330,12 @@ pub enum BarrierKind {
     /// there, never at their own spans), and on every opening inside it over the whole
     /// body. The fold keeps the root whole.
     ForeignOpening = 6,
+    /// Checked cuts enclosing a complete conditional chain.
+    ConditionalEnvelope = 7,
+    /// Checked cuts enclosing a complete inclusion directive.
+    IncludeEnvelope = 8,
+    /// Checked cuts enclosing a shared macro invocation.
+    MacroEnvelope = 9,
 }
 
 impl BarrierKind {
@@ -1345,6 +1351,9 @@ impl BarrierKind {
             4 => Some(BarrierKind::Unrecognised),
             5 => Some(BarrierKind::SkippedGroup),
             6 => Some(BarrierKind::ForeignOpening),
+            7 => Some(BarrierKind::ConditionalEnvelope),
+            8 => Some(BarrierKind::IncludeEnvelope),
+            9 => Some(BarrierKind::MacroEnvelope),
             _ => None,
         }
     }
