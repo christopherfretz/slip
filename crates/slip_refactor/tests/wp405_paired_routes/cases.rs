@@ -139,8 +139,7 @@ static_assert(fits(3ul));
 int main() {{ return fits(3ul) ? 0 : 1; }}
 "
     );
-    for (tag, src) in
-        [("wp405_block_directive", &block), ("wp405_macro_directive", &macro_written)]
+    for (tag, src) in [("wp405_block_directive", &block), ("wp405_macro_directive", &macro_written)]
     {
         let done = converge(tag, &[("m.cpp", src)], &one("m.cpp"), "");
         assert_eq!(
@@ -167,6 +166,23 @@ namespace legacy { constexpr int unrelated() { return 42; } }
 static_assert(legacy::detail::fits(3ul));
 int main() { return legacy::detail::fits(3ul) ? 0 : 1; }
 ";
+    // A chain whose second directive is in a namespace under `--from`: one
+    // unpaired directive on the path keeps the whole route held.
+    let chain = "namespace legacy { namespace a {
+struct V { int v; };
+constexpr bool operator==(V a, unsigned b) { return unsigned(a.v) == b; }
+} namespace b { using namespace a; }
+constexpr int unrelated() { return 42; } }
+using namespace legacy::b;
+template <class T> constexpr bool fits(T n) { return n == static_cast<unsigned>(n); }
+static_assert(fits(3ul));
+int main() { return fits(3ul) ? 0 : 1; }
+";
+    let tag = "wp405_chain_with_unpaired_link";
+    let done = converge(tag, &[("m.cpp", chain)], &one("m.cpp"), "");
+    assert_eq!(done.reasons("legacy::a::operator=="), [StayReason::S4Adl], "{}", done.summary());
+    assert_sound(tag, &done);
+
     let tag = "wp405_moving_namespace_directive";
     let done = converge(tag, &[("m.cpp", moving)], &one("m.cpp"), "stay legacy::detail::fits");
     assert!(done.stays("legacy::impl::operator=="), "{}", done.summary());
@@ -174,10 +190,10 @@ int main() { return legacy::detail::fits(3ul) ? 0 : 1; }
     assert_sound(tag, &done);
 }
 
-/// Attack: the destination already declares a same-name function. U1 does not
-/// pair a directive whose image could find a resident (`keep`), so the moved
-/// operator is not served by the old directive: the outcome is safe either way
-/// (the operator stays, or the plan is refused, or verify rejects the image).
+/// Attack: the destination already declares a same-name function. The pair
+/// makes the resident `acme::operator==` visible to the template's definition
+/// too, so its image found set is not the image of the pre-image one: verify
+/// rejects the image (never a wrong one).
 #[test]
 fn wp405_resident_same_name_function_is_safe() {
     let dep = "namespace acme {
@@ -196,14 +212,13 @@ int main() {{ return fits(3ul) && unrelated() == 42 ? 0 : 1; }}
     let tag = "wp405_resident_operator";
     let files = [("dep/r.h", dep), ("m.cpp", src.as_str())];
     let done = converge(tag, &files, &one("m.cpp"), "stay legacy::unrelated");
+    assert!(done.stays("legacy::unrelated()"), "{}", done.summary());
+    assert!(!done.stays("legacy::operator=="), "{}", done.summary());
     assert_sound(tag, &done);
     let e = engine(&done);
-    if verify_target() && e.edited && done.stays("legacy::unrelated()") {
-        let image = engine_text(&done, "m.cpp");
-        let paired = image.contains("using namespace ::acme;");
-        assert!(
-            paired || done.stays("legacy::operator==") || e.verified != Some(true),
-            "an unpaired directive lost the moved operator and verify accepted:\n{image}"
-        );
+    let image = engine_text(&done, "m.cpp");
+    assert!(image.contains("using namespace legacy; using namespace ::acme;"), "{image}");
+    if verify_target() {
+        assert_eq!(e.verified, Some(false), "the resident joins the found set:\n{image}");
     }
 }

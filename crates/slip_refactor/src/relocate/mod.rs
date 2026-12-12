@@ -299,16 +299,15 @@ pub fn extract_facts_from_digest(
         by_file.entry(file).or_default().push(fact.into_row());
     }
 
-    let (survey_fact_bytes, directive_table_passes) =
-        collect_survey_rows(
-            unit,
-            rule,
-            &paired_reach,
-            &mut keys,
-            &mut ns_cache,
-            &mut file_cache,
-            &mut by_file,
-        )?;
+    let (survey_fact_bytes, directive_table_passes) = collect_survey_rows(
+        unit,
+        rule,
+        &paired_reach,
+        &mut keys,
+        &mut ns_cache,
+        &mut file_cache,
+        &mut by_file,
+    )?;
     let mut owned_refs_bytes = 0u64;
     for (file, fact) in survey_owned_refs::collect(unit, &mut keys, &mut ns_cache, &mut file_cache)
     {

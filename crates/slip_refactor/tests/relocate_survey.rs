@@ -1884,7 +1884,8 @@ using namespace legacy;
 template <class T> static constexpr bool fits(T n) { return n == static_cast<unsigned>(n); }
 template <class T> bool blk(T n) { using namespace legacy; return n == static_cast<unsigned>(n); }
 ";
-    let fx = SurveyFixture::build("wp405-paired-reach", &[("a.cpp", src)], &[("a.cpp", &[])], false);
+    let fx =
+        SurveyFixture::build("wp405-paired-reach", &[("a.cpp", src)], &[("a.cpp", &[])], false);
     let dirs = fx.directives(0, "a.cpp");
     assert_eq!(dirs.entries.len(), 2, "{dirs:#?}");
     let key = key_of_entity(&fx, 0, "a.cpp", "legacy::operator==(legacy::V, unsigned int)");

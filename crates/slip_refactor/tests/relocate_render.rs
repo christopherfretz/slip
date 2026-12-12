@@ -15737,12 +15737,15 @@ int unrelated() { return 42; }
 }
 
 /// WP-346: a range-for candidate found through a using-directive is held by
-/// Kiln's route for it (token-less pattern rows, `spec/ast.md` §18.15): here a
-/// file-scope `using namespace` before a template outside `--from` (as `<mutex>`
-/// included after `using namespace llvm;`), and a namespace-scope one before a
-/// template under `--from`, which stays with its candidate.
+/// Kiln's route for it (token-less pattern rows, `spec/ast.md` §18.15) when the
+/// directive is a namespace-scope one under `--from` before a template under
+/// `--from`, which stays with its candidate. WP-405
+/// (`spec/landed/migrate/WP-405.md`): a file-scope `using namespace` before a
+/// template outside `--from` (as `<mutex>` included after `using namespace
+/// llvm;`) is U1's to pair or retarget, so the route is alive on both sides and
+/// the candidate moves (it was an S4 stayer).
 #[test]
-fn wp346_range_for_candidate_through_a_directive_stays() {
+fn wp346_range_for_candidate_through_a_directive_stays_or_is_paired() {
     let lib = "namespace legacy { namespace impl {
 struct It { int v; };
 inline bool operator!=(It l, It r) { return l.v != r.v; }
@@ -15754,9 +15757,15 @@ inline bool operator!=(It l, It r) { return l.v != r.v; }
 template<class C> int sum(const C &c) {{ int n = 0; for (const auto &x : c) n += x; return n; }}
 "
     );
-    let got = run("wp346_range_for_file_directive", &[("t.cpp", &outside)], &[("t.cpp", &[])], "");
-    assert_eq!(got.reasons(op), [StayReason::S4Adl], "{}", got.summary());
+    let got =
+        converge("wp346_range_for_file_directive", &[("t.cpp", &outside)], &[("t.cpp", &[])], "");
+    assert!(!got.stays(op), "{}", got.summary());
     assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
+    let e = engine(&got);
+    assert!(e.accepted && e.clang_ok, "{:?}\n{}", e.refusals, got.summary());
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", engine_text(&got, "t.cpp"));
+    }
     let under = format!(
         "{lib}namespace legacy {{ namespace user {{
 using namespace impl;
