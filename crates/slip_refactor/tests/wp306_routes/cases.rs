@@ -216,7 +216,7 @@ int main() { Number a{1}; return detail::hash_value(a += 3L) - 4; }
             "spell_rejected m.cpp+297..315",
         ]
     );
-    assert_eq!(e.refusal_codes, ["in_place_not_redecl"; 3], "WP-404 codes");
+    assert_eq!(e.refusal_codes, ["admit_names_other"; 3], "WP-404 codes");
     let root = done.fx.tree.root();
     assert_eq!(
         clang_image_exit(&root.join("zz_epre"), &root.join("pre-objects"), &one("m.cpp")),
