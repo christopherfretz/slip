@@ -1,0 +1,2 @@
+-167 C-2 + -171 C-4 early combined, 29ec4e162 (Kiln 2b4d92d03), lib-support-slice: round-1 movers 2839/2842, final 926 (32.6%), wrong 0, verified 12 vbo 121 indet 6 vr 0, pins 637. Final seeds S6 1152, S4 439, S7 279, PhysicalFriend 114. Same final as -171 alone (927): the combination adds nothing until C-1 clears S6.
+Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.
