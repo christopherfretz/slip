@@ -1,0 +1,18 @@
+class	rebuilt	sites=2	pin_none=0	pins=2	only=2
+class	spell_rejected	sites=6	pin_none=0	pins=6	only=6
+site	site_refused	rebuilt	$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc	22265	22284	llvm::AArch64::ExtensionDependency	pins=1	obs=1	macro=false	none=	spell=
+site	site_refused	rebuilt	$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc	33107	33112	llvm::AArch64::Alias	pins=1	obs=1	macro=false	none=	spell=
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc	29007	29017	llvm::sys::fs::direntType(dirent *)	pins=1	obs=1	macro=false	none=	spell=admit_image_lookup_failed
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc	45288	45301	llvm::sys::path::getEnvTempDir()	pins=1	obs=1	macro=false	none=	spell=admit_image_lookup_failed
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc	45410	45426	llvm::sys::path::getDarwinConfDir(bool, llvm::SmallVectorImpl<char> &)	pins=1	obs=1	macro=false	none=	spell=admit_image_lookup_failed
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc	45494	45511	llvm::sys::path::getDefaultTempDir(bool)	pins=1	obs=1	macro=false	none=	spell=admit_image_lookup_failed
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp	26601	26612	llvm::vfs::getUniqueID(llvm::hash_code)	pins=1	obs=1	macro=false	none=	spell=admit_image_lookup_failed
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp	26839	26848	llvm::vfs::getFileID(llvm::sys::fs::UniqueID, llvm::StringRef, llvm::StringRef)	pins=1	obs=1	macro=false	none=	spell=admit_image_lookup_failed
+pin	014ae21a09b2d30e433387fe8840aef9203b0f6a00c0e07869d6ae2d79ef7347	sites=1	classes=rebuilt
+pin	12aa5380dc4f87419e1fe8ae1c2aa86ddb2af4c0bd58336c60295aeacb8e1430	sites=1	classes=spell_rejected
+pin	4e9635d8427a22b6dcfd6b3b335745b4905f1f59230b5a0b64cf65d54d4be39b	sites=1	classes=spell_rejected
+pin	51063953133916c1c96e7b64baa7b492616e29f3d7c93678afcb7fc6b6a7d239	sites=1	classes=spell_rejected
+pin	5e4b6def90bf5598a025bf3685150cb3e7fef5d6d5642b00ca536ed83b9580fb	sites=1	classes=spell_rejected
+pin	8453639274177faa726fff5eaaef35ba3cca680d69485e73c9199032375c1705	sites=1	classes=spell_rejected
+pin	94b0e80f090883fa03140bd0f8ba68f056460332ea4fa7db214be7061f199db3	sites=1	classes=rebuilt
+pin	ec5f06028044a41f7ee3685d2fab3e639f574e221e5f38b4decf2d0ac8466724	sites=1	classes=spell_rejected
