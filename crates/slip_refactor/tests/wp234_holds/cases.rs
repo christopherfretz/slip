@@ -1160,24 +1160,34 @@ fn adl_hold_v9_uninstantiated_no_row() {
     assert!(!r.stays("legacy::K"), "{}", r.summary());
 }
 
-/// `v10` (UDIR): file-scope `using namespace legacy;` (`fixed` directive) + `fixed` holder
-/// gives `ord_udir(legacy::operator|, fixed, fixed)` -> `operator|` stays via `S4Adl`, `K` moves.
+/// `v10` (UDIR): file-scope `using namespace legacy;` + `fixed` holder. The
+/// directive is owned, editable and outside `--from`, so U1 pairs or retargets
+/// it and the route reaches `operator|` on either side (WP-406): no hold row,
+/// both move, and the engine's image verifies. Until WP-406 it held
+/// `ord_udir(legacy::operator|, fixed)` and `operator|` stayed (`S4Adl`).
 #[test]
 fn adl_hold_v10_file_scope_udir() {
     let x = "namespace ext { enum E : unsigned { ex = 1, ey = 2 }; }\n\
              namespace legacy { constexpr int operator|(ext::E, ext::E) { return 0; } struct K { int v; }; }\n";
-    let m = "#include \"x.h\"\nusing namespace legacy;\nint main() { return (ext::ex | ext::ey) + $(K|legacy::K){}.v; }\n";
-    let r = run_full("adl_hold_v10", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), &["m.cpp"], "");
-    assert_hold_golden(
-        "adl_hold_v10",
-        &r,
-        &["m.cpp h_op holder=fixed routes=[ord_udir(legacy::operator|(ext::E, ext::E), fixed)]"],
-    );
+    let m = "#include \"x.h\"\nusing namespace legacy;\nint main() { return (ext::ex | ext::ey) + K{}.v; }\n";
+    let r = converge("adl_hold_v10", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), "");
+    assert_hold_golden("adl_hold_v10", &r, &[]);
     assert!(
-        stays_either(&r, "legacy::operator|") && !stays_either(&r, "legacy::K"),
+        !stays_either(&r, "legacy::operator|") && !stays_either(&r, "legacy::K"),
         "{}",
         r.summary()
     );
+    let e = engine(&r);
+    assert!(e.accepted && e.edited && e.clang_ok, "{:?}\n{}", e.refusals, r.summary());
+    let (pre, post) = case_exits(&r, &["m.cpp"]);
+    assert!(
+        pre.is_some() && post == pre,
+        "exits {pre:?} -> {post:?}\n{}",
+        engine_text(&r, "m.cpp")
+    );
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", engine_text(&r, "m.cpp"));
+    }
 }
 
 /// `v11` (VIA ADL-only, outside target): `combine(legacy::fx)` via `using ::ext::combine;`.
@@ -1271,7 +1281,8 @@ fn adl_hold_v13_noncall_probe() {
 
 /// `v15` (UDIR duplicate directives + Kiln WP-3961 at `ad39b2f43`): two `using namespace legacy;`
 /// at global scope emit two `ord_udir` routes plus `adl_ns` on `!=` (no longer `routes=incomplete`!).
-/// Under `stay legacy::S`, `operator!=` stays via `S4Adl`, while `f` moves cleanly (`nm` checked!).
+/// Under `stay legacy::S`, `operator!=` stays via `S4Adl` (the header's ADL row; the ordinary
+/// route through the directives is paired, WP-406), while `f` moves cleanly (`nm` checked!).
 #[test]
 fn adl_hold_v15_dup_directive() {
     let x = "namespace legacy {\nstruct S { int v; };\nint f(int x) { return x; }\nconstexpr bool operator!=(S a, S b) { return a.v != b.v; }\n}\n";
@@ -1289,7 +1300,8 @@ fn adl_hold_v15_dup_directive() {
         "adl_hold_v15",
         &r,
         &[
-            "m.cpp h_op holder=fixed routes=[adl_ns(legacy::operator!=(legacy::S, legacy::S), [legacy::S]), ord_udir(legacy::operator!=(legacy::S, legacy::S), fixed)]",
+            // No m.cpp row: its ordinary route runs through file-scope
+            // directives U1 pairs, so the row is alive (WP-406).
             // The operator's own row: `S` brings it to client code (WP-346).
             "x.h h_op holder=none routes=[adl_ns(legacy::operator!=(legacy::S, legacy::S), [legacy::S])]",
         ],

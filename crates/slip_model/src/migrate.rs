@@ -1160,7 +1160,7 @@ impl OwnershipFact {
 /// A class member is not a unit: S2 on `member` holds its enclosing
 /// namespace-scope class `unit` iff `is_virtual` is true or some observer
 /// uses `member` (or has an incomplete use record).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DeclaredOnlyMember {
     /// Pre-image `KeyId` of the class member (method, ctor, dtor, conversion or static var).
     pub member: Digest,
@@ -1168,6 +1168,9 @@ pub struct DeclaredOnlyMember {
     pub unit: Digest,
     /// `true` iff the member is virtual (explicitly or overriding a base virtual).
     pub is_virtual: bool,
+    /// The member's qualified display name, for the stay explanation only (WP-406);
+    /// never compared, so a name that differs between observers changes nothing.
+    pub name: String,
 }
 
 /// Built-in fact kind 2 (`FACT_KIND_DEFINED`): definitions and non-defining
@@ -1234,7 +1237,7 @@ impl DefinedFact {
         }
         e.count(self.declared_only_members.len());
         for m in &self.declared_only_members {
-            e.digest(&m.member).digest(&m.unit).u8(u8::from(m.is_virtual));
+            e.digest(&m.member).digest(&m.unit).u8(u8::from(m.is_virtual)).str(&m.name);
         }
         e.into_bytes()
     }
@@ -1280,6 +1283,7 @@ impl DefinedFact {
                 1 => true,
                 _ => return Err(malformed(virt_at, "boolean byte is not 0 or 1")),
             };
+            let name = d.str()?.to_owned();
             if member == unit {
                 return Err(malformed(at, "DeclaredOnlyMember member equals unit"));
             }
@@ -1297,7 +1301,7 @@ impl DefinedFact {
                     "DefinedFact declared_only_members overlaps defined or declared_only",
                 ));
             }
-            declared_only_members.push(DeclaredOnlyMember { member, unit, is_virtual });
+            declared_only_members.push(DeclaredOnlyMember { member, unit, is_virtual, name });
         }
         d.finish()?;
         if defined.is_empty() && declared_only.is_empty() && declared_only_members.is_empty() {

@@ -319,6 +319,12 @@ pub struct PinsByClass {
     /// tier where the reason does, `spec/edits.md` §2.2: `macro_body` is tier 2,
     /// `pasted` tier 3, `crossing` X).
     pub macro_pin_none: BTreeMap<String, u64>,
+    /// WP-404: the `spell_rejected` sites by [`spell_class`] (`spell_rejected:<code>`);
+    /// they sum to the class's sites.
+    pub spell: BTreeMap<String, u64>,
+    /// WP-404: per key some `spell_rejected` site pins, the [`spell_class`]es of
+    /// those sites.
+    pub spell_keys: BTreeMap<Digest, BTreeSet<String>>,
 }
 
 impl PinsByClass {
@@ -343,6 +349,23 @@ impl PinsByClass {
             }
         }
         PinSplit { per_use, hf_only, hf_roots: self.classes.get(Self::HF).map_or(0, |c| c.0) }
+    }
+
+    /// WP-404: the classes of the sites that pin `key`, a `spell_rejected` site's as
+    /// its [`spell_class`].
+    pub fn key_classes(&self, key: &Digest) -> BTreeSet<String> {
+        let Some((classes, _)) = self.keys.get(key) else { return BTreeSet::new() };
+        let spell = Reason::SpellRejected.name();
+        let mut out: BTreeSet<String> = classes.iter().filter(|c| *c != spell).cloned().collect();
+        if classes.iter().any(|c| c == spell) {
+            match self.spell_keys.get(key) {
+                Some(s) => out.extend(s.iter().cloned()),
+                None => {
+                    out.insert(spell_class(None));
+                }
+            }
+        }
+        out
     }
 
     /// M-0 (macro viability §3.5): whether `key` is held by a refused macro site
@@ -424,7 +447,49 @@ pub fn pins_by_class_except(edit_set: &EditSet, cured: &DirectiveContests) -> Pi
             PinSite::Insert(InsertSite { file: r.file, at: r.at, side: r.side, rank: r.rank });
         note(class_of(r.cause, r.reason), Some(site), r.macro_site.is_some());
     }
+    // WP-404: the `spell_rejected` sites by code, and the codes that pin each key.
+    let codes = spell_rejected_codes(edit_set);
+    for r in &edit_set.refusals {
+        if r.cause != Cause::SiteRefused || r.reason != Reason::SpellRejected {
+            continue;
+        }
+        let place = r.file.map(|file| Place { file, lo: r.lo, hi: r.hi });
+        let class = spell_class(place.and_then(|p| codes.get(&p)));
+        *out.spell.entry(class.clone()).or_default() += 1;
+        for k in place.and_then(|p| edit_set.pins_of(PinSite::Range(p))).unwrap_or(&[]) {
+            out.spell_keys.entry(*k).or_default().insert(class.clone());
+        }
+    }
     out
+}
+
+/// WP-404: the `spell_rejected` codes of a reduced [`EditSet`]'s refused sites, from
+/// the note each such refusal carries at its site
+/// ([`requalify::rejected::SPELL_NOTE`]); a site observers refuse for different codes
+/// has each.
+pub fn spell_rejected_codes(edit_set: &EditSet) -> BTreeMap<Place, BTreeSet<String>> {
+    let mut out: BTreeMap<Place, BTreeSet<String>> = BTreeMap::new();
+    for r in &edit_set.reports {
+        let Some(place) = r.report.place else { continue };
+        let Some(code) = r.report.message.strip_prefix(requalify::rejected::SPELL_NOTE.as_bytes())
+        else {
+            continue;
+        };
+        out.entry(place).or_default().insert(String::from_utf8_lossy(code).into_owned());
+    }
+    out
+}
+
+/// WP-404: the class of a `spell_rejected` site with `codes`,
+/// `spell_rejected:<code>` (codes comma-separated when observers disagree;
+/// `spell_rejected:unnoted` with none).
+pub fn spell_class(codes: Option<&BTreeSet<String>>) -> String {
+    match codes {
+        Some(c) if !c.is_empty() => {
+            format!("spell_rejected:{}", c.iter().map(String::as_str).collect::<Vec<_>>().join(","))
+        }
+        _ => "spell_rejected:unnoted".to_owned(),
+    }
 }
 
 /// M-0 (macro viability §3.5): the accepted edits of a reduced [`EditSet`] at a macro

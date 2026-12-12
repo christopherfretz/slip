@@ -545,11 +545,12 @@ impl BlobSink for StoreBlobSink<'_> {
     }
 }
 
-fn survey_counters(facts: &ObserverFacts) -> [Counter; 3] {
+fn survey_counters(facts: &ObserverFacts) -> [Counter; 4] {
     [
         ("m4.s0.fact_bytes", facts.survey_fact_bytes),
         ("m4.s0.directive_table_passes", facts.directive_table_passes),
         ("m4.survey.owned_refs_bytes", facts.owned_refs_bytes),
+        ("m4.survey.paired_routes", facts.paired_routes),
     ]
     .map(|(name, value)| Counter { name: name.to_owned(), value })
 }

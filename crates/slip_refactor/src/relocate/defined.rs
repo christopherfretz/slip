@@ -189,7 +189,12 @@ pub(super) fn collect(
                 .and_modify(|cur| {
                     cur.is_virtual |= is_virtual;
                 })
-                .or_insert(DeclaredOnlyMember { member: key_id, unit: unit_key, is_virtual });
+                .or_insert_with(|| DeclaredOnlyMember {
+                    member: key_id,
+                    unit: unit_key,
+                    is_virtual,
+                    name: slip_digest::display_name(ast, e),
+                });
         } else {
             continue;
         }
@@ -301,7 +306,12 @@ fn class_emission(
     if unit == key {
         return Err(no_key("it is its own unit"));
     }
-    Ok(Some(ClassRecord::Member(DeclaredOnlyMember { member: key, unit, is_virtual: true })))
+    Ok(Some(ClassRecord::Member(DeclaredOnlyMember {
+        member: key,
+        unit,
+        is_virtual: true,
+        name: slip_digest::display_name(ast, e),
+    })))
 }
 
 /// WP-295 D-B (a): function `d` is an implicit instantiation of a function template or
