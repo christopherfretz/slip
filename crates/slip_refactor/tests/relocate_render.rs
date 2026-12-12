@@ -16229,56 +16229,6 @@ fn assert_t1_verified(tag: &str, done: &Done, mains: &[&str]) {
     }
 }
 
-/// As [`assert_t1_verified`], for an image that changes a stringized copy:
-/// G-str (`spec/digest.md` §9) reads the overlay's spans and spelled
-/// obligations, and this harness verifies two trees, where a changed string is
-/// always `changed`. The same image is verified by overlay in `slip_cli`'s
-/// `migrate_run` (`wp366_t1_*_overlay_verified`); here the tree verdict is
-/// pinned to that one finding kind on the stringizing function.
-fn assert_t1_verified_by_overlay(tag: &str, done: &Done, function: &str) {
-    let e = engine(done);
-    let img = t1_images(done);
-    assert!(e.accepted && e.edited && e.clang_ok, "{tag}: {:?}\n{img}", e.refusals);
-    if verify_target() {
-        let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref()).map(|(o, _)| o);
-        let want = format!("finding changed 1 {function}");
-        assert!(
-            matches!(outcome, Some(verify_cli::Outcome::Rejected(r))
-                if r.lines.contains(&want)
-                    && r.lines.iter().filter(|l| l.starts_with("finding ")).count() == 1),
-            "{tag}: {outcome:?}\n{img}"
-        );
-    }
-}
-
-/// The engine refuses `site` (`<file>+<lo>..<hi>`) with `reason`, pinned by
-/// the subject `pin` (§11.9), and leaves `file` as written: a refusal from
-/// Kiln's fates (WP-374, design macro-sites §1.2 (C), (P)), counted
-/// `m4.rq.t1.<cause>` once. The pre image is clang's (the case's `main`).
-fn assert_t1_fates_refused(tag: &str, done: &Done, reason: &str, cause: &str, pin: &str) {
-    let e = engine(done);
-    let img = t1_images(done);
-    let mine: Vec<(&String, &String)> = e
-        .refusals
-        .iter()
-        .zip(&e.refusal_subjects)
-        .filter(|(r, _)| r.split(' ').next() == Some(reason))
-        .collect();
-    assert!(!e.accepted && !mine.is_empty(), "{tag}: {:?}\n{img}", e.refusals);
-    assert!(
-        mine.iter().any(|(_, s)| s.as_str() == pin),
-        "{tag}: want `{pin}` pinned: {:?} {:?}\n{img}",
-        e.refusals,
-        e.refusal_subjects
-    );
-    assert_eq!(t1_count(done, &format!("m4.rq.t1.{cause}")), 1, "{tag}\n{img}");
-    for (rel, pre, _) in &done.fx.sources {
-        assert_eq!(&engine_text(done, rel), pre, "{tag}: {rel} written");
-    }
-    let (pre, _) = case_exits(done, &["m.cpp"]);
-    assert!(pre.is_some(), "{tag}: the pre image compiles and runs");
-}
-
 /// The engine refuses the round, with a refusal of `reason` (a site's reason, or
 /// reduce's cause).
 fn assert_t1_refused(tag: &str, done: &Done, reason: &str) {

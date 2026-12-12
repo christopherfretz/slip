@@ -179,6 +179,7 @@ struct UnitRound {
     map_failure: Option<String>,
     rq_emitted: BTreeMap<String, u64>,
     rq_retained: BTreeMap<String, u64>,
+    rq_kept: BTreeMap<String, u64>,
     rq_dropped: BTreeMap<String, u64>,
     digest_indeterminate: BTreeMap<String, u64>,
     h_violation: u64,
@@ -1560,14 +1561,12 @@ fn record_proposals(
     retained: &mut RetainedSpellings,
     heads: &mut HeadObligations,
 ) {
-    let has_retained = sites.iter().any(|site| site.retained_spelling.is_some());
     let claims: BTreeSet<_> = edits
         .into_iter()
         .flat_map(|edits| {
             edits.claims.iter().filter_map(|claim| {
                 let file = edits.files.get(claim.file as usize)?;
-                let counts = claim.stance == Stance::Replace
-                    || (has_retained && claim.stance == Stance::Keep);
+                let counts = matches!(claim.stance, Stance::Replace | Stance::Keep);
                 counts.then_some(((file.path.as_slice(), claim.lo, claim.hi), claim.stance))
             })
         })
@@ -1593,6 +1592,10 @@ fn record_proposals(
             {
                 retained.insert((site.path.clone(), target.1, target.2, key));
                 &mut round.rq_retained
+            } else if kind.starts_with("spell_") && claims.contains(&(target, Stance::Keep)) {
+                // WP-405: Kiln certifies the name as written in the plan's
+                // projection; the keep is the writer's output.
+                &mut round.rq_kept
             } else {
                 &mut round.rq_dropped
             };
@@ -2038,6 +2041,7 @@ fn unit_round_json(round: &UnitRound) -> Value {
         ("map_failure", opt_str(round.map_failure.as_deref())),
         ("rq_emitted", map_to_json(&round.rq_emitted)),
         ("rq_retained", map_to_json(&round.rq_retained)),
+        ("rq_kept", map_to_json(&round.rq_kept)),
         ("rq_dropped", map_to_json(&round.rq_dropped)),
         ("digest_indeterminate", map_to_json(&round.digest_indeterminate)),
         ("h_violation", json_u64(round.h_violation)),
