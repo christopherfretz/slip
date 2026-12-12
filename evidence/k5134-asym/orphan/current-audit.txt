@@ -1,0 +1,36 @@
+image ""
+Some("inst") 5c69dbbc25b29af2dd0d4762891dd11f7466799e06f3bb53894b0712f010820d 4b22d9bfe1c811876834f0b79477867b1868d0b0f41ba46043f7410f01475998
+Some("template <class, CB<requires (U a, U b) { a + b; }>> void ff()") 6f7128fdd55c368fab3f8cba153387153c14385cf073488d643ca0ea0ad87bb2 d96c0c5824dc26d09a42d0242114d9b73004c05acff4d1c3dcd3be61258ac7bf
+Some("S") 7d8085500e1dc8918ddb58b61ca6c21ac2c63367717f9af33fee1d41940ba253 b375875b75175262fabbfdce055289334c04b7d3c1ab254a4e71a52a20b0bb4b
+Some("S::<friend template <class, CB<requires (U a, U b) { a + b; }>> void ff()>") c74e8e97d9e04fcac2d6fe731a19d4ebe60306f80eb298079d6eb1896f01887e 043875a8f33bd26ae696a25effc544eebffb7db26c85ee70dbe06efeea396474
+Some("CB") e638046813776e4a89c463a93eaf211fca13aa5a9c06071a22cef8d6080e3541 b784c0c6a753a36c679ae3b9b81f0d9a6df4fffae3a1c878cfd2c4460ccabef2
+Some("<substitution off>") 1353419f82056256d756e0f5ff51b18801ff44efdb15dca00cb47e44251a1c5c 798363ebb6ea6712d8dd6132d792946fb91d34e3a9b05cb0e401fd9101b1c14a
+Some("<order>::<operands>") c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f a36998907d3a3c93af37963cb7283ba46ab82238189e9bb7d8f3f335b73899fc
+Some("S<char>::<friend template <class, CB<requires (U a, U b) { a + b; }>> void ff()>") 4c7fa875b84951755be47f86c1a60ae3fe5eaa24efd8e5a96dc350281b0164d7 25ce63ed177e417e31d0286f185f4c5aa0c00f323979349173bfdccb36b90968
+Some("S<char>") 61b60751ad785739bcbfdcd133117de3ea19f4f2e6981818390e2a544bf0e577 47846275eae33479818cef3fb075e9113653d686e09cbaf3051a5988241c7d31
+Some("S<char>::S()") 74492cb7f676bc8c36d2fa75058b84c17b8433422c0baecff22eecf8651576d4 98e06780dc222771a9393b4f4957c6ef9a614c26f903a6ce3b36fcab7f45d5bc
+Some("S<char>::<definition>") a77bf33b1bc38c21c4f65746df8ba5bfdd8c5e98c3c92a56b64309c657693d07 168683d7b0b44418fd3ec3adc1b695fb65ebda48b75975998a895e7d16601269
+Some("S<char>::S()::<definition>") b1dda8cf157892067b0d785a3207f22738b427d170f93e463665a38ff04cb0c0 0a088b74e600ddd941965298a22fef4e0aa7d49e343a224da90889c07fcaccab
+Some("S<char>::S()::<exception_spec>") c704827c542759d6540532043b69998d64ee330627e72840cc5b8b3cd44f7f05 4c0fe26ad3e84fd02d4d19c40e6244fd72ae71f18f0556c8c2b71e0491583adf
+Some("<order>") 90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727 80fb28d0f80a36e956406c9e764f65a64323abf62143dc1690b2bf19d8eda0fa
+unaccounted: probe.cpp:8:47 BinaryOperator (expr=9, deps=ExprDeps(39), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+unaccounted: probe.cpp:8:47 BinaryOperator (expr=14, deps=ExprDeps(39), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+unaccounted: probe.cpp:8:47 BinaryOperator (expr=19, deps=ExprDeps(39), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+image "#define QUALIFIED\n"
+Some("inst") 5c69dbbc25b29af2dd0d4762891dd11f7466799e06f3bb53894b0712f010820d 4b22d9bfe1c811876834f0b79477867b1868d0b0f41ba46043f7410f01475998
+Some("template <class, CB<requires (U a, U b) { a + b; }>> void ff()") 6f7128fdd55c368fab3f8cba153387153c14385cf073488d643ca0ea0ad87bb2 d96c0c5824dc26d09a42d0242114d9b73004c05acff4d1c3dcd3be61258ac7bf
+Some("S") 7d8085500e1dc8918ddb58b61ca6c21ac2c63367717f9af33fee1d41940ba253 b375875b75175262fabbfdce055289334c04b7d3c1ab254a4e71a52a20b0bb4b
+Some("S::<friend template <class, CB<requires (U a, U b) { a + b; }>> void ff()>") c74e8e97d9e04fcac2d6fe731a19d4ebe60306f80eb298079d6eb1896f01887e 043875a8f33bd26ae696a25effc544eebffb7db26c85ee70dbe06efeea396474
+Some("CB") e638046813776e4a89c463a93eaf211fca13aa5a9c06071a22cef8d6080e3541 b784c0c6a753a36c679ae3b9b81f0d9a6df4fffae3a1c878cfd2c4460ccabef2
+Some("<substitution off>") 1353419f82056256d756e0f5ff51b18801ff44efdb15dca00cb47e44251a1c5c 798363ebb6ea6712d8dd6132d792946fb91d34e3a9b05cb0e401fd9101b1c14a
+Some("<order>::<operands>") c1e29feaa839b19744456a9ea1f631abf45943675849afc337e21ac4c16b675f a36998907d3a3c93af37963cb7283ba46ab82238189e9bb7d8f3f335b73899fc
+Some("S<char>::<friend template <class, CB<requires (U a, U b) { a + b; }>> void ff()>") 4c7fa875b84951755be47f86c1a60ae3fe5eaa24efd8e5a96dc350281b0164d7 25ce63ed177e417e31d0286f185f4c5aa0c00f323979349173bfdccb36b90968
+Some("S<char>") 61b60751ad785739bcbfdcd133117de3ea19f4f2e6981818390e2a544bf0e577 47846275eae33479818cef3fb075e9113653d686e09cbaf3051a5988241c7d31
+Some("S<char>::S()") 74492cb7f676bc8c36d2fa75058b84c17b8433422c0baecff22eecf8651576d4 98e06780dc222771a9393b4f4957c6ef9a614c26f903a6ce3b36fcab7f45d5bc
+Some("S<char>::<definition>") a77bf33b1bc38c21c4f65746df8ba5bfdd8c5e98c3c92a56b64309c657693d07 168683d7b0b44418fd3ec3adc1b695fb65ebda48b75975998a895e7d16601269
+Some("S<char>::S()::<definition>") b1dda8cf157892067b0d785a3207f22738b427d170f93e463665a38ff04cb0c0 0a088b74e600ddd941965298a22fef4e0aa7d49e343a224da90889c07fcaccab
+Some("S<char>::S()::<exception_spec>") c704827c542759d6540532043b69998d64ee330627e72840cc5b8b3cd44f7f05 4c0fe26ad3e84fd02d4d19c40e6244fd72ae71f18f0556c8c2b71e0491583adf
+Some("<order>") 90e57be718dc692bf83c6840f9943efc0a6736288f39c81c91bd01b2d339f727 80fb28d0f80a36e956406c9e764f65a64323abf62143dc1690b2bf19d8eda0fa
+unaccounted: probe.cpp:9:47 BinaryOperator (expr=9, deps=ExprDeps(39), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+unaccounted: probe.cpp:9:47 BinaryOperator (expr=14, deps=ExprDeps(39), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
+unaccounted: probe.cpp:9:47 BinaryOperator (expr=19, deps=ExprDeps(39), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan)
