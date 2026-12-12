@@ -6030,6 +6030,20 @@ fn wp407_h_reach_is_forward_only() {
         ]
     );
 
+    // Two rows lose the reach from `B`: one entry per function and type, at its least site.
+    let mut first = reach(UnitRef::Keyed(k_f));
+    first.site = 5;
+    first.routes = vec![adl_route(UnitRef::Keyed(k_f), vec![UnitRef::Keyed(k_b)])];
+    let out = fold_holds(
+        b"/src/f.h",
+        &ents,
+        vec![],
+        vec![first, reach(UnitRef::Keyed(k_f))],
+        "stay legacy::f\n",
+    );
+    let lost: Vec<_> = out.adl_reach_lost.iter().map(|r| (r.from, r.site)).collect();
+    assert_eq!(lost, vec![(k_b, 5), (k_c, 81)]);
+
     // A keyless (pinned) function holds nothing either.
     let out = fold_holds(b"/src/f.h", &ents, vec![], vec![reach(UnitRef::Pinned)], "");
     assert!(!out.stay_set.contains(&k_b) && !out.stay_set.contains(&k_c));
