@@ -2043,11 +2043,52 @@ mod tests {
         // which is now its alias.
         let support = target(&targets, "support");
         assert_eq!(support.owned, ["src/llvm", "src/third-party/unittest"]);
-        assert_eq!(
-            support.excluded.iter().map(|x| x.subject.as_str()).collect::<Vec<_>>(),
-            ["third-party/unittest/googletest/src/gtest-all.cc"]
-        );
+        assert!(support.excluded.is_empty(), "Kiln WP-5109 covers gtest-all.cc");
         assert_eq!(super::super::support_tests::TARGET, support.name);
+    }
+
+    /// WP-432, spec/harness.md §6.6.1 and spec/edits.md §2.1.
+    #[test]
+    fn dependency_stays_generated_headers_are_readonly_inside_rebuilt_build() {
+        use slip_model::transform::{FileClass, Ownership};
+
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let targets = parse(&fs::read_to_string(repo.join(REGISTRY)).unwrap()).unwrap();
+        let b2 = target(&targets, "tp.dependency-stays");
+        let opts = migrate_options(repo, b2, &RunOptions::default());
+        assert!(opts.closed_world, "the closure includes gtest-all.cc");
+
+        let layout = Layout::new(Path::new("/corpus"), &b2.corpus);
+        let (owned, readonly, rebuilt) =
+            migrate::resolve_ownership(&b2.corpus, &layout, &opts).unwrap();
+        let paths = |paths: Vec<PathBuf>| {
+            let mut bytes: Vec<Vec<u8>> =
+                paths.iter().map(|path| path.as_os_str().as_encoded_bytes().to_vec()).collect();
+            bytes.sort();
+            bytes
+        };
+        let mut files =
+            Ownership { owned: paths(owned), readonly: paths(readonly), rebuilt: paths(rebuilt) };
+        files.validate().unwrap();
+        for header in
+            ["build/include/llvm/Config/abi-breaking.h", "build/include/llvm/Support/Extension.def"]
+        {
+            let path = layout.dir.join(header);
+            let (class, entry) = files.class_of(path.as_os_str().as_encoded_bytes());
+            assert_eq!(class, FileClass::ReadOnly, "{header}");
+            assert!(entry.is_some(), "{header} is covered by an explicit entry");
+        }
+        assert_eq!(
+            files.class(b"/corpus/llvm/build/include/llvm/IR/IntrinsicEnums.inc"),
+            FileClass::Rebuilt
+        );
+
+        files.readonly.push(b"/corpus/llvm/build".to_vec());
+        files.readonly.sort();
+        assert_eq!(
+            files.validate().unwrap_err(),
+            "rebuilt[0]: a rebuilt entry is also in readonly"
+        );
     }
 
     #[test]
