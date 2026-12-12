@@ -14802,10 +14802,11 @@ fn rq_link_oracle_variants() {
 /// WP-249 FR1, MF-1: R4 when the route moves with the root. The review's repros
 /// (`zz249_r4_alias_moves`, `zz249_r4_directive_abs_moves`) kept the written name
 /// while its alias or directive moved: clang accepted the image and the exit status
-/// changed (0 → 1). WP-405: Kiln's projection answers both spellings through
-/// the inline namespace (`relocate_requalify`'s `rq_r4_route_moves`); they and
-/// the controls without `inline` are spelled, exit as the pre image and, in the
-/// verify target, verify.
+/// changed (0 → 1). WP-405: Kiln's projection answers both spellings
+/// (`relocate_requalify`'s `rq_r4_route_moves`), both without the inline
+/// namespace the written name passed over (`other::f()`, `::legacy::p::f()`:
+/// the written shape, which Kiln certifies). They and the controls without `inline` are spelled, exit as the
+/// pre image and, in the verify target, verify.
 #[test]
 fn rq_r4_route_moves_refuses_controls_verify() {
     let alias = "namespace other { inline namespace v1 { inline int f() { return 1; } } }\nnamespace third { inline int f() { return 2; } }\nnamespace AL = ::third;\nnamespace legacy { namespace AL = ::other; }\nnamespace legacy { inline int g() { return AL::f(); } }\nint main() { return legacy::g() - 1; }\n";
@@ -14817,8 +14818,9 @@ fn rq_r4_route_moves_refuses_controls_verify() {
         )
     };
     let cases = [
-        // WP-405: Kiln's projection spells both through the inline namespace.
-        ("rq_r4_alias_moves", alias.to_owned(), "stay legacy::g\n", Some("return other::v1::f();")),
+        // WP-405: Slip proposes both without the inline namespace the written
+        // name passed over, and Kiln certifies them.
+        ("rq_r4_alias_moves", alias.to_owned(), "stay legacy::g\n", Some("return other::f();")),
         (
             "rq_r4c_alias_moves_noinline",
             noinline(alias),
@@ -14829,7 +14831,7 @@ fn rq_r4_route_moves_refuses_controls_verify() {
             "rq_r4_directive_abs_moves",
             directive.to_owned(),
             "stay legacy::g\nstay legacy::p::v1::f\n",
-            Some("return ::legacy::p::v1::f();"),
+            Some("return ::legacy::p::f();"),
         ),
         (
             "rq_r4c_directive_abs_moves_noinline",
@@ -17596,9 +17598,12 @@ void initializeVerPass(PassRegistry &);
 int moving();
 }
 ";
+/// WP-405: `moving` is defined in an opening of its namespace. Its qualified
+/// out-of-line definition (`int legacy::moving()`) in a split namespace is a
+/// Kiln limit (WP-5168), `wp405_out_of_line_mover_definition_in_a_split_namespace`.
 const WP398_DOM: &str = "#include \"ps.h\"
 void legacy::initializeDomPass(PassRegistry &) {}
-int legacy::moving() { return 0; }
+namespace legacy { int moving() { return 0; } }
 int main() { legacy::PassRegistry r; legacy::initializeVerPass(r); return legacy::moving(); }
 ";
 /// `SafepointIRVerifier.cpp:249`: the pasted `initializeDomPass(Registry)` is
@@ -17646,6 +17651,24 @@ fn wp398_pasted_call_kept_adl_route_from_bringers() {
     if verify_target() {
         assert_eq!(run.verified, Some(true), "{}", done.summary());
     }
+}
+
+/// WP-405, named limit (Kiln WP-5168, design first): the qualified out-of-line
+/// definition of a mover in a split namespace. The declaration in `h.h`'s split
+/// opening moves; the definition at file scope does not follow it in Kiln's
+/// projection, so every form of the declarator is refused `QualifierUnstable`.
+/// When WP-5168 lands, `int legacy::moving()` is respelled `acme::moving` and
+/// this test flips.
+#[test]
+fn wp405_out_of_line_mover_definition_in_a_split_namespace() {
+    let h = "#pragma once\nnamespace legacy {\nstruct PassRegistry {};\nvoid initializeDomPass(PassRegistry &);\nint moving();\n}\n";
+    let dom = "#include \"h.h\"\nvoid legacy::initializeDomPass(PassRegistry &) {}\nint legacy::moving() { return 0; }\nint main() { legacy::PassRegistry r; legacy::initializeDomPass(r); return legacy::moving(); }\n";
+    let files = [("h.h", h), ("dom.cpp", dom)];
+    let done = converge("wp405_ool_mover", &files, &one("dom.cpp"), "stay legacy::initializeDomPass\n");
+    assert_kiln_refused("wp405_ool_mover", &done, "kiln_qualifier_unstable");
+    let lo = dom.find("legacy::moving()").unwrap();
+    let site = format!("spell_rejected dom.cpp+{lo}..{}", lo + "legacy::moving".len());
+    assert_eq!(engine(&done).refusals, [site], "{}", done.summary());
 }
 
 /// WP-398: the same call written in text is kept for the same reason (before
@@ -17832,6 +17855,42 @@ const WP398_M: &str = "#include \"r.h\"
 int main() { char c = 0; legacy::msgpack::Reader r{&c}; return r.read(); }
 ";
 
+/// The WP-398 split the corpus way: `read` and `Reader` stay. WP-405:
+/// `Endianness` stays too, so `msgpack` is not split ([`wp398_kiln_limits`]).
+const WP398_STAY: &str = "stay legacy::support::endian::read\nstay legacy::msgpack::Reader\nstay legacy::msgpack::Endianness";
+
+/// WP-405, named limits: with `Endianness` moving, `msgpack` is split and the
+/// round refuses, beside the dependent call, two sites Kiln's projection
+/// refuses. `using namespace msgpack;` is a directive whose nominee keeps a
+/// part on each side (`kiln_qualifier_unstable`, Kiln WP-5160). The second
+/// `endian::read` gets `NoEvidence` as written and relative through the
+/// directives, and its rooted form follows the `(int)` cast's `)`
+/// (`kiln_qualifier_glues`, Kiln WP-5167). When those land, the cases drop
+/// `Endianness` from [`WP398_STAY`] and spell it `::acme::msgpack::Endianness`.
+fn wp398_kiln_limits(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], c: &str) {
+    let stay = "stay legacy::support::endian::read\nstay legacy::msgpack::Reader";
+    let done = converge(tag, files, obs, stay);
+    let run = engine(&done);
+    let at = |needle: &str, len: usize| {
+        let lo = c.find(needle).unwrap();
+        format!("spell_rejected r.cpp+{lo}..{}", lo + len)
+    };
+    assert!(!run.accepted, "{}", engine_text(&done, "r.cpp"));
+    assert_eq!(
+        run.refusals,
+        [at("msgpack;", 7), at("endian::read<T", 12), at("endian::read<char", 12)],
+        "{}",
+        done.summary()
+    );
+    assert_eq!(
+        run.refusal_codes,
+        ["kiln_qualifier_unstable", "anchor_unnamed", "kiln_qualifier_glues"],
+        "{}",
+        done.summary()
+    );
+    assert_eq!(run.pin_none, 0, "{}", done.summary());
+}
+
 /// WP-398, named limit (Kiln request; `spec/migrate.md` §11.4, Kiln WP-4464,
 /// WP-5114): the dependent call's anchor has no found entity (Kiln records its
 /// definition set, §18.12, but no `found`), so its direct spelling is
@@ -17843,11 +17902,15 @@ int main() { char c = 0; legacy::msgpack::Reader r{&c}; return r.read(); }
 /// the found set, which stay (`pin_none`, `units_stay`: `MsgPackReader.cpp`'s five
 /// sites). When Kiln says which dependent operands no mangled type holds, this
 /// site is spelled and the first half of this test flips.
+///
+/// WP-405: `Endianness` stays in these cases ([`WP398_STAY`]); with it moving
+/// too, the round also refuses two Kiln limits ([`wp398_kiln_limits`]).
 #[test]
 fn wp398_dependent_call_through_paired_namespace_pins_its_mover() {
     let files = [("e.h", WP398_E), ("r.h", WP398_R), ("r.cpp", WP398_C), ("main.cpp", WP398_M)];
     let obs: Vec<(&str, &[&str])> = vec![("main.cpp", &[][..]), ("r.cpp", &[][..])];
-    let stay = "stay legacy::support::endian::read\nstay legacy::msgpack::Reader";
+    wp398_kiln_limits("wp398_dependent_split", &files, &obs, WP398_C);
+    let stay = WP398_STAY;
     let done = converge("wp398_dependent", &files, &obs, stay);
     let run = engine(&done);
     let lo = WP398_C.find("endian::read<T").unwrap();
@@ -17865,8 +17928,8 @@ fn wp398_dependent_call_through_paired_namespace_pins_its_mover() {
     assert!(run.accepted && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
     assert_eq!(run.pin_none, 0, "{}", done.summary());
     let text = engine_text(&done, "r.cpp");
-    // `endian::read` as written (`Endianness`, a mover, is spelled).
-    assert!(text.contains("(int)endian::read<T, ::acme::msgpack::Endianness>(Current)"), "{text}");
+    // `endian::read` as written.
+    assert!(text.contains("(int)endian::read<T, Endianness>(Current)"), "{text}");
     assert_eq!(case_exits(&done, &["main.cpp", "r.cpp"]), (Some(0), Some(0)));
     if verify_target() {
         assert_eq!(run.verified, Some(true), "{}", done.summary());
@@ -17895,7 +17958,7 @@ fn wp398_paired_nominee_pins_every_mover() {
     let files =
         [("e.h", e.as_str()), ("r.h", WP398_R), ("r.cpp", c.as_str()), ("main.cpp", WP398_M)];
     let obs: Vec<(&str, &[&str])> = vec![("main.cpp", &[][..]), ("r.cpp", &[][..])];
-    let stay = "stay legacy::support::endian::read\nstay legacy::msgpack::Reader";
+    let stay = WP398_STAY;
     let done = converge("wp398_nominee", &files, &obs, stay);
     let run = engine(&done);
     let lo = c.find("endian::read<T").unwrap();
@@ -17914,7 +17977,7 @@ fn wp398_paired_nominee_pins_every_mover() {
     assert!(run.accepted && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
     assert_eq!(run.pin_none, 0, "{}", done.summary());
     let text = engine_text(&done, "r.cpp");
-    assert!(text.contains("(int)endian::read<T, ::acme::msgpack::Endianness>(Current)"), "{text}");
+    assert!(text.contains("(int)endian::read<T, Endianness>(Current)"), "{text}");
     assert_eq!(case_exits(&done, &["main.cpp", "r.cpp"]), (Some(0), Some(0)));
     if verify_target() {
         assert_eq!(run.verified, Some(true), "{}", done.summary());
@@ -17933,7 +17996,8 @@ fn wp398_paired_nominee_mover_elsewhere_pinned() {
     );
     let files = [("e.h", WP398_E), ("r.h", WP398_R), ("r.cpp", WP398_C), ("main.cpp", m.as_str())];
     let obs: Vec<(&str, &[&str])> = vec![("main.cpp", &[][..]), ("r.cpp", &[][..])];
-    let stay = "stay legacy::support::endian::read\nstay legacy::msgpack::Reader\nstay legacy::support::endian::other";
+    let stay = format!("{WP398_STAY}\nstay legacy::support::endian::other");
+    let stay = stay.as_str();
     let done = converge("wp398_far", &files, &obs, stay);
     let run = engine(&done);
     let lo = WP398_C.find("endian::read<T").unwrap();
