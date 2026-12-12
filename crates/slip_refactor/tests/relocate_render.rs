@@ -17460,3 +17460,112 @@ fn rq_t2_line_splice_in_body_name_refuses() {
 /// uses, every proof line of p1, p2, p6a and p6b.
 #[path = "wp387_heads/cases.rs"]
 mod wp387_heads;
+
+/// WP-405 (C-1) repro: a stayer's names for members moving out of a namespace
+/// that also holds an `#if`-guarded declaration (never cut by the plan). Kiln's
+/// split projection answers each spelling: as written, `detail::` would name
+/// the retained view's `llvm::detail`, so the changed component is replaced
+/// and the rest kept as written (`mason::detail::`, not rooted).
+#[test]
+fn wp405_stayer_respells_moved_members_past_a_guarded_member() {
+    const HEADER: &str = "#pragma once\nnamespace llvm {\nnamespace detail {\n#ifndef NDEBUG\nstruct First { int a; };\n#endif\ninline unsigned combineHashValue(unsigned a, unsigned b) { return a * 31 + b; }\nstruct DenseSetEmpty {};\n}\nstruct Stayer { static unsigned getHashValue(unsigned a, unsigned b) { detail::DenseSetEmpty Empty; (void)Empty; return detail::combineHashValue(a, b); } };\n}\n";
+    const MAIN: &str = "#include \"dense.h\"\nint main() { return llvm::Stayer::getHashValue(1, 2) == 33 ? 0 : 1; }\n";
+    let tag = "wp405-c1-repro";
+    let rule = MigrateRule::parse("llvm", "mason").unwrap();
+    let files = [("dense.h", HEADER), ("m.cpp", MAIN)];
+    let done = converge_fx(
+        tag,
+        Fixture::build_rule(tag, &rule, &files, &one("m.cpp")),
+        "stay llvm::Stayer\n",
+    );
+    assert!(done.stays("llvm::Stayer"), "{}", done.summary());
+    for moved in ["llvm::detail::combineHashValue", "llvm::detail::DenseSetEmpty"] {
+        assert!(!done.stays(moved), "{moved}: {}", done.summary());
+    }
+    let image = engine(&done);
+    assert!(image.accepted && image.edited && image.clang_ok, "{}", done.summary());
+    let header = engine_text(&done, "dense.h");
+    for want in
+        ["mason::detail::DenseSetEmpty Empty;", "return mason::detail::combineHashValue(a, b);"]
+    {
+        assert!(header.contains(want), "{want}:\n{header}");
+    }
+    assert_eq!(engine_exit(oracle::oracle(), &done), Some(0));
+}
+
+/// WP-405: staying code names a mover through a moving namespace. Kiln's split
+/// projection refuses the spelling as written (`a::` no longer names anything
+/// from the retained `legacy`) and certifies the written-relative form with only
+/// the changed component replaced: `acme::a::f()`, not rooted.
+#[test]
+fn wp405_relative_form_replaces_only_the_changed_components() {
+    let files = [(
+        "m.cpp",
+        "namespace legacy { namespace a { inline int f() { return 1; } } }\n\
+         namespace legacy { struct Stayer { static int g() { return a::f() - 1; } }; }\n\
+         int main() { return legacy::Stayer::g(); }\n",
+    )];
+    let done = converge("wp405_rel", &files, &one("m.cpp"), "stay legacy::Stayer\n");
+    let e = engine(&done);
+    assert!(e.accepted && e.edited, "{:?}", e.refusals);
+    let m = engine_text(&done, "m.cpp");
+    assert!(m.contains("return acme::a::f() - 1;"), "{m}");
+    assert_eq!(rq_same_exit("wp405_rel", &done, &["m.cpp"]), Some(0));
+}
+
+/// WP-405: the written-relative form would bind elsewhere (the stayer declares
+/// its own `acme`), so Kiln refuses it and the name falls back to the rooted
+/// form, which Kiln certifies.
+#[test]
+fn wp405_rooted_fallback_when_the_relative_form_binds_elsewhere() {
+    let files = [(
+        "m.cpp",
+        "namespace legacy { namespace a { inline int f() { return 1; } } }\n\
+         namespace legacy { struct Stayer { struct acme {}; static int g() { return a::f() - 1; } }; }\n\
+         int main() { return legacy::Stayer::g(); }\n",
+    )];
+    let done = converge("wp405_rooted", &files, &one("m.cpp"), "stay legacy::Stayer\n");
+    let e = engine(&done);
+    assert!(e.accepted && e.edited, "{:?}", e.refusals);
+    let m = engine_text(&done, "m.cpp");
+    assert!(m.contains("return ::acme::a::f() - 1;"), "{m}");
+    assert_eq!(rq_same_exit("wp405_rooted", &done, &["m.cpp"]), Some(0));
+}
+
+/// WP-405: a relative leader naming a namespace with two views (`detail` keeps
+/// a stayer in `legacy` and moves a member to `acme`) under a paired
+/// `using namespace` directive would be ambiguous; Kiln answers
+/// `QualifierUnstable` for the relative form and certifies the rooted one.
+#[test]
+fn wp405_two_view_leader_under_a_paired_directive_goes_rooted() {
+    let files = [(
+        "m.cpp",
+        "namespace legacy { namespace detail { inline int f() { return 1; } inline int s() { return 2; } } }\n\
+         using namespace legacy;\n\
+         int main() { return detail::f() + detail::s() - 3; }\n",
+    )];
+    let done = converge("wp405_twoview", &files, &one("m.cpp"), "stay legacy::detail::s\n");
+    let e = engine(&done);
+    assert!(e.accepted && e.edited, "{:?}", e.refusals);
+    let m = engine_text(&done, "m.cpp");
+    assert!(m.contains("::acme::detail::f()"), "{m}");
+    assert_eq!(rq_same_exit("wp405_twoview", &done, &["m.cpp"]), Some(0));
+}
+
+/// WP-405: a using-declaration naming a mover is respelled like any qualified
+/// name: the changed components are replaced as written.
+#[test]
+fn wp405_using_declaration_naming_a_mover_is_respelled() {
+    let files = [(
+        "m.cpp",
+        "namespace legacy { namespace a { inline int f() { return 1; } } inline int k() { return 0; } }\n\
+         using legacy::a::f;\n\
+         int main() { return f() + legacy::k() - 1; }\n",
+    )];
+    let done = converge("wp405_using", &files, &one("m.cpp"), "stay legacy::k\n");
+    let e = engine(&done);
+    assert!(e.accepted && e.edited, "{:?}", e.refusals);
+    let m = engine_text(&done, "m.cpp");
+    assert!(m.contains("using acme::a::f;"), "{m}");
+    assert_eq!(rq_same_exit("wp405_using", &done, &["m.cpp"]), Some(0));
+}

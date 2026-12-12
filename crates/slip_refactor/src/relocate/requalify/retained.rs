@@ -4,6 +4,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_kiln::Unit;
+use slip_kiln::kiln::ast::NsCounterfactual;
 use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
 use slip_kiln::kiln::ast::ids::DeclId;
@@ -205,11 +206,7 @@ pub(super) fn session<'u>(
         return no(SpellRejected::ProjectionRuleNotSimple);
     };
     let Some(openings) = world.retained_openings() else {
-        return no(if world.has_refused_openings() {
-            SpellRejected::ProjectionOpeningsRefused
-        } else {
-            SpellRejected::ProjectionNoRenamedOpening
-        });
+        return no(SpellRejected::ProjectionOpeningsRefused);
     };
     let Some(pp) = unit.pp_record() else { return no(SpellRejected::ProjectionNoPpRecord) };
     let ast = unit.ast();
@@ -219,6 +216,11 @@ pub(super) fn session<'u>(
             && ast.written_refs.get(row.terminal).role == RefRole::NamespaceAlias
     }) {
         return no(SpellRejected::ProjectionAliasEdit);
+    }
+    if openings.is_empty() && after_image.is_empty() {
+        // No opening is renamed this round (every one stays, or its block is
+        // refused) and no directive is added: the projection is the unit.
+        return Ok(Ok(RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)));
     }
     let new_root = ast.symbols().intern(new_root);
     let projection = if world.has_wrapped_openings() {
@@ -284,7 +286,7 @@ mod tests {
     use crate::case_scratch::Scratch;
     use crate::relocate::blocks::build_root_segments;
     use crate::relocate::wrap::WrapRun;
-    use slip_kiln::kiln::requal::respell_admissible_projected;
+    use slip_kiln::kiln::requal::{RequalReason, respell_admissible_projected};
 
     /// Use the same projection and directive conversion as the renderer.
     /// Both the lead's insertion order and the edited-opening set matter.
@@ -468,17 +470,22 @@ struct Stayer { static unsigned getHashValue(unsigned a, unsigned b) { detail::D
                         continue;
                     }
                     asked += 1;
-                    eprintln!("C1 GATE row {id:?} {name} role {:?}", r.role);
-                    eprintln!("  owner {:?}", session.projected_ref_owner(id));
-                    for (replaced, rooted) in [(0, false), (1, false), (1, true)] {
-                        let got = respell_admissible_projected(&session, id, replaced, rooted);
-                        let got = got.map(|path| {
-                            path.iter().map(|s| ast.symbols().as_str(*s).to_owned()).collect::<Vec<_>>()
-                        });
-                        eprintln!("  respell_admissible_projected(replaced {replaced}, rooted {rooted}) = {got:?}");
+                    assert!(session.projected_ref_owner(id).is_ok(), "{name}: owner");
+                    // As written, `detail::` would name the retained view's
+                    // `llvm::detail`, which no longer holds the member.
+                    assert_eq!(
+                        respell_admissible_projected(&session, id, 0, false),
+                        Err(RequalReason::QualifierUnstable),
+                        "{name}: as written"
+                    );
+                    for rooted in [false, true] {
+                        let path = respell_admissible_projected(&session, id, 1, rooted)
+                            .unwrap_or_else(|why| panic!("{name}: rooted {rooted}: {why:?}"));
+                        let path: Vec<_> = path.iter().map(|&s| ast.symbols().as_str(s)).collect();
+                        assert_eq!(path, ["mason", "detail"], "{name}: rooted {rooted}");
                     }
                 }
-                assert!(asked >= 2);
+                assert_eq!(asked, 2);
             })
             .unwrap();
         result.expect("Kiln parsed the gate fixture");

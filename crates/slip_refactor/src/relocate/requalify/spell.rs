@@ -165,7 +165,8 @@ pub(super) fn spell(
     if std::env::var_os("SLIP_DEBUG_SPELL").is_some() {
         let r = ask.unit.ast().written_refs.get(ask.anchor);
         eprintln!(
-            "DEBUG spell site {:?} role {:?} rung {rung:?} side {side:?} head {} -> {:?}",
+            "DEBUG spell [{}] site {:?} role {:?} rung {rung:?} side {side:?} head {} -> {:?}",
+            std::thread::current().name().unwrap_or("-"),
             ask.site,
             r.role,
             ask.head,
@@ -264,7 +265,7 @@ fn pieces_of(
         }
     };
     let fallback = AnchorPiece { piece: anchor.piece.clone(), lo: anchor.lo };
-    projected(ask, rung, replaced, global, anchor).or_else(|_| {
+    projected(ask, rung, replaced, global, anchor).or_else(|why| {
         let in_place = if member {
             in_place_member_path(ask, owner, &components, fallback.lo)
                 .map(|path| spelled(false, path, fallback, 1))
@@ -272,7 +273,11 @@ fn pieces_of(
         } else {
             in_place_path(ask, owner).map(|path| spelled(true, path, fallback, 3))
         };
-        in_place.map(Spelled::Replace).map_err(|_| Reason::DeclaratorPlacementUnknown.into())
+        // Kiln's reason for the projection, else the placement's.
+        in_place.map(Spelled::Replace).map_err(|_| match why {
+            Why::Kiln(_) => why,
+            _ => Reason::DeclaratorPlacementUnknown.into(),
+        })
     })
 }
 
@@ -295,6 +300,12 @@ fn projected(
         && respell_admissible(session, ask.anchor, 0, NsRef::Real(ast.tu), false).is_ok()
     {
         return Ok(Spelled::Keep);
+    }
+    if std::env::var_os("SLIP_DEBUG_SPELL").is_some() && replaced > 0 {
+        eprintln!(
+            "DEBUG relative: {:?}",
+            respell_admissible_projected(session, ask.anchor, replaced, false)
+        );
     }
     if replaced > 0
         && !global

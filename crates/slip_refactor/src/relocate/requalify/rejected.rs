@@ -116,10 +116,9 @@ codes! {
     // retained.rs: no projection for Kiln to answer in (WP-405)
     /// Kiln's projection takes a one-component `--from` and `--to`.
     ProjectionRuleNotSimple = "projection_rule_not_simple",
-    /// The plan refuses an opening this round, so its partition is unknown.
+    /// The plan refuses a nested opening under a renamed root this round, so
+    /// its partition is unknown.
     ProjectionOpeningsRefused = "projection_openings_refused",
-    /// The plan renames no opening of the root in this unit.
-    ProjectionNoRenamedOpening = "projection_no_renamed_opening",
     /// The unit has no preprocessing record.
     ProjectionNoPpRecord = "projection_no_pp_record",
     /// The plan respells a namespace alias's target, outside Kiln's projection.

@@ -5775,6 +5775,15 @@ fn assert_spell(s: &Seen, file: &str, text: &str, code: SpellRejected) {
     assert_eq!(c.spell, [code.name()], "{text}: {c:?}");
 }
 
+/// WP-405: the claim over `text` is refused `spell_rejected` for Kiln's
+/// `code` (`kiln_*`, Kiln's reason verbatim), with at least one pin.
+fn assert_kiln(s: &Seen, file: &str, text: &str, code: &str) {
+    let c = s.claim(file, text);
+    assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::SpellRejected), "{c:?}\n{}", dump(s));
+    assert_eq!(c.spell, [code], "{text}: {c:?}");
+    assert!(!c.pins.is_empty(), "a refusal with `pin none`: {c:?}");
+}
+
 /// A refusal claim with `reason` and exactly `pins` (by display name, sorted;
 /// empty: `pin none`).
 fn assert_refused_pins(s: &Seen, file: &str, text: &str, reason: Reason, pins: &[&str]) {
@@ -5800,7 +5809,9 @@ fn rq_a_applied_declined_declarator_refuses_silent_shape() {
     assert_eq!(got(&s, 3, "a::f"), "spell_m legacy::a", "{d}");
     let decl = s.claim("a.cpp", "a::f");
     assert_eq!(decl.stance, Stance::Replace, "{decl:?}");
-    assert_eq!(decl.image, "::acme::a::f", "{decl:?}");
+    // WP-405: Kiln certifies the written-relative form (only `a`'s namespace
+    // replaced) from the staying `legacy`; main wrote it rooted.
+    assert_eq!(decl.image, "acme::a::f", "{decl:?}");
     assert_eq!(s.claim("a.cpp", "f").stance, Stance::Keep);
 
     let s =
@@ -5810,25 +5821,23 @@ fn rq_a_applied_declined_declarator_refuses_silent_shape() {
     assert_refused_pins(&s, "a.cpp", "f", Reason::ShadowDeclined, &["legacy::a::f(int)"]);
 }
 
-/// The FU-1 `c1` shape declined by a record, not by hand: `legacy::a` sits in an
-/// inline namespace `v1` in the moving code, so the declarator's spelling would
-/// have to write past an inline component the name did not write (R4:
-/// `inline_view`, always a refusal, WP-249 FR1). The declarator refuses, pinning
-/// the declarations on its route (the moving `legacy::v1::a::f`; the holder
-/// `using a::f` and `g` stay), and `f` refuses `shadow_declined` with the
-/// declarator's pins and its own. Only units are pins (WP-300 fix 3): the namespace
-/// `legacy::v1::a` on the route was pinned before, and the fold keys no unit for it.
+/// The FU-1 `c1` shape with `legacy::a` in an inline namespace `v1` of the
+/// moving code. WP-249 FR1 refused it `inline_view` (R4) until Kiln answered
+/// the respelling (ledger row 111); from WP-405 Kiln's projection certifies the
+/// declarator's path through the unwritten inline component, `acme::v1::a::f`,
+/// and `f` through its shadow keeps.
 #[test]
 fn rq_a_applied_inline_view_declarator_refuses() {
     let src = "namespace a { inline int f(int) { return 2; } }\nnamespace legacy { inline namespace v1 { namespace a { inline int f(int) { return 1; } } } }\nnamespace legacy { using a::f; inline int g() { return f(1); } }\nint main() { return legacy::g(); }\n";
     let s = one("rq-fu1-c1i", &[("a.cpp", src)], None, "stay legacy::g\n");
     let d = dump(&s);
     let decl = s.claim("a.cpp", "a::f");
-    assert_eq!((decl.stance, decl.reason), (Stance::Refuse, Reason::InlineView), "{decl:?}\n{d}");
-    assert_eq!(decl.pins, ["legacy::a::f(int)"], "{decl:?}\n{d}");
-    let f = s.claim("a.cpp", "f");
-    assert_eq!((f.stance, f.reason), (Stance::Refuse, Reason::ShadowDeclined), "{f:?}\n{d}");
-    assert_eq!(f.pins, ["legacy::a::f(int)"], "{f:?}\n{d}");
+    assert_eq!(
+        (decl.stance, decl.image.as_str()),
+        (Stance::Replace, "acme::v1::a::f"),
+        "{decl:?}\n{d}"
+    );
+    assert_eq!(s.claim("a.cpp", "f").stance, Stance::Keep, "{d}");
 }
 
 /// The FU-1 `w5` source: a moving `using AL::f;` through the staying root alias
@@ -5927,9 +5936,15 @@ fn rq_t2_rooted_body_refusal_pins_found_only() {
     let s = one("rq-t2-rooted-pins", &[("a.cpp", a)], None, "");
     let d = dump(&s);
     let c = s.claim("a.cpp", "::legacy::target");
-    assert_eq!((c.stance, c.reason, c.tiers), (Stance::Refuse, Reason::MacroBody, 4), "{c:?}\n{d}");
-    assert!(c.pins.iter().any(|p| p.contains("target")), "{c:?}");
-    assert!(!c.pins.iter().any(|p| p.contains("use")), "the holder is pinned: {c:?}");
+    // WP-405: Kiln refuses the stringizing landing before the site's own
+    // `stringized_only` cause; a spelling refusal pins the holder too.
+    assert_eq!(
+        (c.stance, c.reason, c.tiers),
+        (Stance::Refuse, Reason::SpellRejected, 4),
+        "{c:?}\n{d}"
+    );
+    assert_eq!(c.spell, ["kiln_landing_stringized"], "{c:?}");
+    assert_eq!(c.pins, ["legacy::target()", "legacy::use()"], "{c:?}");
 }
 
 /// 195-Ka §4 X arm, relative: `target()` written by a macro body in a moving `use`,
@@ -6003,11 +6018,12 @@ fn rq_x_two_expansions_disagree() {
     let c = heads[0];
     assert_eq!(
         (c.text.as_str(), c.stance, c.reason),
-        ("legacy", Stance::Refuse, Reason::MacroBody),
+        ("legacy", Stance::Refuse, Reason::SpellRejected),
         "{c:?}"
     );
     assert_eq!((c.votes, c.pins.as_slice()), (2, ["legacy::M".to_owned()].as_slice()), "{c:?}");
-    assert!(c.notes.iter().any(|n| n == "cause family_split"), "{c:?}");
+    // WP-405: Kiln refuses the head's rooted spelling inside the invocation.
+    assert_eq!(c.spell, ["kiln_inside_macro_invocation"], "{c:?}");
     assert!(s.claims().iter().all(|c| c.text != "MK"), "{:#?}", s.claims());
 }
 
@@ -6079,8 +6095,8 @@ fn rq_no_row_at_root_token() {
     );
     assert_eq!(s.side("outer::legacy::f()", 2), Side::M, "{}", dump(&s));
     assert!(s.rows.iter().all(|r| r.line != 1), "{}", dump(&s));
-    let c = s.claim("a.cpp", "outer::legacy::f");
-    assert_eq!(c.stance, Stance::Replace, "{c:?}");
+    // WP-405: Kiln's projection renames a top-level root only.
+    assert_spell(&s, "a.cpp", "outer::legacy::f", SpellRejected::ProjectionRuleNotSimple);
 }
 
 /// WP-248 re-check e N4: in a template, `using legacy::swap; swap(a, b);` is L (the
@@ -6135,14 +6151,16 @@ fn rq_r4_inline_root_the_name_passes_refuses() {
         ("rq-r4-inline-root-stay", "stay outer::f()\n", &[][..]),
     ] {
         let s = probe(name, policy);
-        assert_refused_pins(&s, "a.cpp", "outer::f", Reason::InlineView, pins);
+        // WP-405: Kiln's projection renames a top-level root only.
+        assert_refused_pins(&s, "a.cpp", "outer::f", Reason::SpellRejected, pins);
+        assert_spell(&s, "a.cpp", "outer::f", SpellRejected::ProjectionRuleNotSimple);
     }
     // The name writes the inline component: nothing passes it. Its leader `v1` is
     // below the root, so rung 1 writes the absolute form.
     let a2 = "namespace legacy { inline namespace v1 { inline int f() { return 1; } } }\nnamespace legacy { inline int g() { return v1::f(); } }\nint main() { return legacy::g() - 1; }\n";
     let s = one("rq-r4-inline-written", &[("a.cpp", a2)], None, "stay legacy::g\n");
     let c = s.claim("a.cpp", "v1::f");
-    assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, "::acme::v1::f"), "{:#?}", s.claims);
+    assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, "acme::v1::f"), "{:#?}", s.claims);
 }
 
 /// WP-249 FR1, MF-1 repro A (review `zz249_r4_alias_moves`): `g` stays and writes
@@ -6165,27 +6183,28 @@ const R4_DIRECTIVE: &str = "namespace legacy { namespace p { inline namespace v1
 #[test]
 fn rq_r4_route_moves_refuses_inline_view() {
     let s = one("rq-r4-alias", &[("a.cpp", R4_ALIAS)], None, "stay legacy::g\n");
-    assert_refused_pins(&s, "a.cpp", "AL::f", Reason::InlineView, &["legacy::AL"]);
+    // WP-405 (ledger row 111 closed): Kiln certifies the path through the
+    // unwritten inline `v1`, relative from the staying `legacy`.
+    let c = s.claim("a.cpp", "AL::f");
+    assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, "other::v1::f"), "{c:?}");
     let control = R4_ALIAS.replace(
         "inline namespace v1 { inline int f() { return 1; } }",
         "inline int f() { return 1; }",
     );
     let s = one("rq-r4-alias-c", &[("a.cpp", &control)], None, "stay legacy::g\n");
     let c = s.claim("a.cpp", "AL::f");
-    assert_eq!(
-        (c.stance, c.image.as_str()),
-        (Stance::Replace, "::other::f"),
-        "{c:?}\n{}",
-        dump(&s)
-    );
+    assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, "other::f"), "{c:?}\n{}", dump(&s));
 
     let policy = "stay legacy::g\nstay legacy::p::v1::f\n";
     let s = one("rq-r4-dir", &[("a.cpp", R4_DIRECTIVE)], None, policy);
-    let err = s.claims.as_ref().expect_err("route_pins_empty");
-    assert!(
-        err.starts_with("requalify: route_pins_empty: a `inline_view` refusal at ")
-            && err.ends_with(" finds only namespaces to pin"),
-        "{err}"
+    // WP-405: Kiln certifies the spelling through the unwritten inline `v1`
+    // (before, `route_pins_empty`: an `inline_view` refusal with no unit to pin).
+    let c = s.claim("a.cpp", "f");
+    assert_eq!(
+        (c.stance, c.image.as_str()),
+        (Stance::Replace, "::legacy::p::v1::f"),
+        "{c:?}\n{}",
+        dump(&s)
     );
     let control = R4_DIRECTIVE.replace(
         "inline namespace v1 { inline int f() { return 1; } }",
@@ -6511,7 +6530,9 @@ fn rq_t1_claim_votes_and_notes() {
         "",
         "legacy::f",
     );
-    assert_eq!((c.stance, c.votes), (Stance::Replace, 1));
+    // WP-405: Kiln refuses a landing that stringizes the name (`stringized`).
+    assert_eq!((c.stance, c.reason, c.votes), (Stance::Refuse, Reason::SpellRejected, 1), "{c:?}");
+    assert_eq!(c.spell, ["kiln_landing_stringized"], "{c:?}");
     assert_eq!(c.notes, ["stringized SE"], "{c:?}");
     // Shape C: six type landings, one claim.
     let c = t1_claim(
@@ -6533,7 +6554,9 @@ fn rq_t1_claim_two_meanings_pins_union() {
         "",
         "legacy::v",
     );
-    assert_eq!((c.stance, c.reason, c.votes), (Stance::Refuse, Reason::UsesDisagree, 2));
+    // WP-405: Kiln refuses the spelling first, with its reason.
+    assert_eq!((c.stance, c.reason, c.votes), (Stance::Refuse, Reason::SpellRejected, 2), "{c:?}");
+    assert_eq!(c.spell, ["kiln_landing_earlier_in_expansion"], "{c:?}");
     assert_eq!(c.pins, ["legacy::inner::v", "legacy::v"], "{c:?}");
 }
 
@@ -6598,7 +6621,18 @@ fn rq_t1_claim_refusal_causes() {
             s.claims().iter().find(|c| c.text == text && c.tiers == tiers::T1).unwrap_or_else(
                 || panic!("{name}: no tier-1 claim over `{text}`: {:#?}", s.claims()),
             );
-        assert_eq!((c.stance, c.reason), (Stance::Refuse, reason), "{name}: {c:?}");
+        // WP-405: where Kiln's landing check refuses the spelling first, its
+        // reason is the sub-reason; the cause is still noted.
+        let kiln = match name {
+            "rq-t1-paste-edge" => Some("kiln_landing_landing_differs"),
+            "rq-t1-invoked" => Some("kiln_landing_invoked"),
+            "rq-t1-declaring" => Some("kiln_landing_no_landing_row"),
+            "rq-t1-other-name" => Some("kiln_qualifier_glues"),
+            _ => None,
+        };
+        let want = if kiln.is_some() { Reason::SpellRejected } else { reason };
+        assert_eq!((c.stance, c.reason), (Stance::Refuse, want), "{name}: {c:?}");
+        assert_eq!(c.spell, kiln.as_slice(), "{name}: {c:?}");
         assert_eq!(c.notes, [note], "{name}: {c:?}");
         assert!(!c.pins.is_empty(), "{name}: {c:?}");
     }
@@ -6683,15 +6717,9 @@ fn rq_t1_claim_raised_keep_paste_edge() {
         "inline int stays(int dep_anchor_tag) { return n() + n##_tag; }",
         "stay legacy::dep_anchor\nstay legacy::dep_anchor_tag\nstay legacy::stays\n",
     );
-    let c = s.claim("names.def", "dep_anchor");
-    assert_eq!(
-        (c.stance, c.reason, c.tiers),
-        (Stance::Refuse, Reason::Pasted, tiers::T1),
-        "{c:?}\n{}",
-        dump(&s)
-    );
-    assert_eq!(c.notes, ["cause paste_edge"], "{c:?}");
-    assert!(!c.pins.is_empty(), "{c:?}");
+    // WP-405: Kiln has no evidence for the rooted spelling there.
+    assert_kiln(&s, "names.def", "dep_anchor", "kiln_no_evidence");
+    assert_eq!(s.claim("names.def", "dep_anchor").notes, ["cause paste_edge"]);
 }
 
 /// F1: a raised keep whose chain passes a `__VA_OPT__` use refuses `crossing`,
@@ -6704,9 +6732,8 @@ fn rq_t1_claim_raised_keep_va_opt() {
         "inline int stays(int k) { return V(n()) + k; }",
         "stay legacy::dep_anchor\nstay legacy::stays\n",
     );
-    let c = s.claim("names.def", "dep_anchor");
-    assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::Crossing), "{c:?}\n{}", dump(&s));
-    assert_eq!(c.notes, ["cause va_opt"], "{c:?}");
+    // WP-405: the macro-written opening is outside Kiln's projection.
+    assert_spell(&s, "names.def", "dep_anchor", SpellRejected::ProjectionOpeningsRefused);
 }
 
 /// F1: a raised keep of class D (the argument is the declarator-id of a
@@ -6716,9 +6743,8 @@ fn rq_t1_claim_raised_keep_va_opt() {
 #[test]
 fn rq_t1_claim_raised_keep_declarative() {
     let s = rq_t1_raised("rq-t1-raised-declarative", "", "int n();", "stay legacy::dep_anchor\n");
-    let c = s.claim("names.def", "dep_anchor");
-    assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::Crossing), "{c:?}\n{}", dump(&s));
-    assert_eq!(c.notes, ["cause declarative"], "{c:?}");
+    // WP-405: the macro-written opening is outside Kiln's projection.
+    assert_spell(&s, "names.def", "dep_anchor", SpellRejected::ProjectionOpeningsRefused);
 }
 
 /// F1, the variant that stays legal: a raised keep whose chain stringizes the
@@ -6733,14 +6759,9 @@ fn rq_t1_claim_raised_keep_stringized_is_noted() {
         "inline int stays(int k) { const char *s = #n; (void)s; return n() + k; }",
         "stay legacy::dep_anchor\nstay legacy::stays\n",
     );
-    let c = s.claim("names.def", "dep_anchor");
-    assert_eq!(
-        (c.stance, c.image.as_str(), c.votes),
-        (Stance::Replace, "::legacy::dep_anchor", 2),
-        "{c:?}\n{}",
-        dump(&s)
-    );
-    assert_eq!(c.notes, ["stringized NAME"], "{c:?}");
+    // WP-405: the macro-written opening is outside Kiln's projection.
+    assert_spell(&s, "names.def", "dep_anchor", SpellRejected::ProjectionOpeningsRefused);
+    assert_eq!(s.claim("names.def", "dep_anchor").notes, ["stringized NAME"]);
 }
 
 /// F2 (a): two landings of one site that refuse on their own, with different
@@ -6776,7 +6797,9 @@ fn rq_t1_claim_site_guard_beside_own_refusal() {
         "",
         "legacy::v",
     );
-    assert_eq!((c.stance, c.reason, c.votes), (Stance::Refuse, Reason::Crossing, 2), "{c:?}");
+    // WP-405: Kiln's landing check refuses first (`landing_differs`).
+    assert_eq!((c.stance, c.reason, c.votes), (Stance::Refuse, Reason::SpellRejected, 2), "{c:?}");
+    assert_eq!(c.spell, ["kiln_landing_landing_differs"], "{c:?}");
     assert_eq!(c.pins, ["legacy::inner::v", "legacy::v"], "{c:?}");
     assert!(c.notes.iter().any(|n| n == "cause paste_edge"), "{c:?}");
     assert!(c.notes.iter().any(|n| n == "cause va_opt"), "{c:?}");
@@ -6810,7 +6833,9 @@ fn rq_t1_claim_site_guard_beside_raised_through() {
     );
     let c = s.claim("names.def", "dep_anchor");
     assert_eq!(c.stance, Stance::Refuse, "{c:?}");
-    assert!(c.notes.iter().any(|n| n == "cause va_opt"), "{c:?}");
+    // WP-405: Kiln refuses the rooted spelling (no evidence) before the
+    // keeping landing's own guard is read, so only the site's cause is noted.
+    assert_eq!(c.spell, ["kiln_no_evidence"], "{c:?}");
     assert!(c.notes.iter().any(|n| n == "cause paste_edge"), "{c:?}");
     let counters = s.claim_counters();
     assert_eq!(counters.get("m4.rq.t1.paste_edge"), Some(&1), "{counters:?}");
@@ -6861,13 +6886,10 @@ fn rq_t1_claim_tier0_and_tier1_same_text_unify() {
         None,
         "",
     );
+    // WP-405: Kiln has no evidence for the spelling at the tier-0 reading.
+    assert_kiln(&s, "names.def", "legacy::f", "kiln_no_evidence");
     let c = s.claim("names.def", "legacy::f");
-    assert_eq!(
-        (c.stance, c.image.as_str(), c.tiers, c.votes),
-        (Stance::Replace, "acme::f", tiers::T0 | tiers::T1, 2),
-        "{c:?}\n{}",
-        dump(&s)
-    );
+    assert_eq!((c.tiers, c.votes), (tiers::T0 | tiers::T1, 2), "{c:?}");
     assert_eq!(c.notes, ["stringized NAME"], "{c:?}");
 }
 
@@ -6892,12 +6914,14 @@ fn rq_t1_claim_tier0_and_tier1_two_keys_refuse_uses_disagree() {
     let c = s.claim("names.def", "legacy::v");
     assert_eq!(
         (c.stance, c.reason, c.tiers, c.votes),
-        (Stance::Refuse, Reason::UsesDisagree, tiers::T0 | tiers::T1, 2),
+        (Stance::Refuse, Reason::SpellRejected, tiers::T0 | tiers::T1, 2),
         "{c:?}\n{}",
         dump(&s)
     );
+    // WP-405: Kiln has no evidence for the spelling at the tier-0 reading, so
+    // the site refuses on Kiln's reason before the readings are compared.
+    assert_eq!(c.spell, ["kiln_no_evidence"], "{c:?}");
     assert_eq!(c.pins, ["legacy::inner::v", "legacy::v"], "{c:?}");
-    assert_eq!(c.notes, ["tier_clash NAME"], "{c:?}");
 }
 
 /// As [`rq_t1_claim_tier0_and_tier1_two_keys_refuse_uses_disagree`], with
@@ -6918,12 +6942,14 @@ fn rq_t1_claim_tier0_replace_beside_tier1_keep_refuses() {
     let c = s.claim("names.def", "legacy::v");
     assert_eq!(
         (c.stance, c.reason, c.tiers, c.votes),
-        (Stance::Refuse, Reason::UsesDisagree, tiers::T0 | tiers::T1, 2),
+        (Stance::Refuse, Reason::SpellRejected, tiers::T0 | tiers::T1, 2),
         "{c:?}\n{}",
         dump(&s)
     );
+    // WP-405: Kiln has no evidence for the spelling at the tier-0 reading, so
+    // the site refuses on Kiln's reason before the readings are compared.
+    assert_eq!(c.spell, ["kiln_no_evidence"], "{c:?}");
     assert_eq!(c.pins, ["legacy::v"], "{c:?}");
-    assert_eq!(c.notes, ["tier_clash NAME"], "{c:?}");
 }
 
 /// `m.cpp` of an X-macro case whose tier-0 reading is never edited:
@@ -6947,11 +6973,13 @@ fn rq_t1_claim_tier0_local_beside_tier1_edit_refuses() {
     let c = s.claim("names.def", "dep");
     assert_eq!(
         (c.stance, c.reason, c.tiers, c.votes),
-        (Stance::Refuse, Reason::UsesDisagree, tiers::T0 | tiers::T1, 2),
+        (Stance::Refuse, Reason::SpellRejected, tiers::T0 | tiers::T1, 2),
         "{c:?}\n{}",
         dump(&s)
     );
-    assert_eq!(c.notes, ["tier_clash NAME"], "{c:?}");
+    // WP-405: Kiln has no evidence for the spelling at the tier-0 reading, so
+    // the site refuses on Kiln's reason before the readings are compared.
+    assert_eq!(c.spell, ["kiln_no_evidence"], "{c:?}");
 }
 
 /// WP-375 (§11.8), the same rule at tier 0: `body.inc` included twice as code
@@ -6974,14 +7002,10 @@ fn rq_claim_tier0_twice_two_texts_refuse_uses_disagree() {
         None,
         "",
     );
-    let c = s.claim("body.inc", "legacy::v");
-    assert_eq!(
-        (c.stance, c.reason, c.tiers, c.votes),
-        (Stance::Refuse, Reason::UsesDisagree, tiers::T0, 2),
-        "{c:?}\n{}",
-        dump(&s)
-    );
-    assert_eq!(c.pins, ["legacy::inner::v", "legacy::v"], "{c:?}");
+    // WP-405: Kiln has no evidence for the spelling at the second inclusion,
+    // so the site refuses on Kiln's reason before the readings are compared.
+    assert_kiln(&s, "body.inc", "legacy::v", "kiln_no_evidence");
+    assert_eq!(s.claim("body.inc", "legacy::v").pins, ["legacy::inner::v", "legacy::v"]);
 }
 
 /// `lookup.h` of the C-linkage cases below: `legacy::sys::c_fn` has C language
@@ -7151,13 +7175,9 @@ fn wp378_directive_holder_pins_its_unit_never_pin_none() {
     let own = format!("{own}#define GRT GR\n");
     let a = a.replace("#include \"dep/grt.h\"\n", "");
     let s = one("wp378-holder-owned", &[("own.h", &own), ("a.cpp", &a)], None, "stay legacy::GR\n");
-    let c = s.claim("own.h", "GR");
-    assert_eq!(
-        (c.stance, c.image.as_str(), c.tiers),
-        (Stance::Replace, "::legacy::GR", 4),
-        "{:?}",
-        s.claims()
-    );
+    // WP-405: Kiln has no evidence for the body token's spelling in the
+    // explicit instantiation: a refusal on Kiln's reason, pinned.
+    assert_kiln(&s, "own.h", "GR", "kiln_no_evidence");
     assert_eq!(s.claim_counters().get("m4.rq.pin_none.no_unit_holder"), None);
 }
 

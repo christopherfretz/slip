@@ -330,18 +330,27 @@ impl<'u> World<'u> {
     }
 
     /// Every opening the plan renames, along with its W1 runs when it wraps.
-    /// A refused opening leaves the planned partition unknown.
+    /// A refused root opening's block is not applied this round, so it keeps
+    /// its name and is left out (Kiln reads it as retained). A refused nested
+    /// opening under a renamed root leaves the planned partition unknown.
     pub(super) fn retained_openings(&self) -> Option<Vec<(DeclId, Option<&RootSegments>)>> {
-        if self.has_refused_openings() {
+        let renamed = |root: &DeclId| {
+            self.roots.get(root) == Some(&Planned::Renamed) && !self.refused.contains(root)
+        };
+        if self
+            .refused
+            .iter()
+            .any(|d| !self.roots.contains_key(d) && self.root_of(*d).is_none_or(|r| renamed(&r)))
+        {
             return None;
         }
         let openings: Vec<_> = self
             .roots
-            .iter()
-            .filter(|&(_, &placement)| placement == Planned::Renamed)
-            .map(|(&root, _)| (root, self.wrapped.get(&root)))
+            .keys()
+            .filter(|root| renamed(root))
+            .map(|&root| (root, self.wrapped.get(&root)))
             .collect();
-        (!openings.is_empty()).then_some(openings)
+        Some(openings)
     }
 
     /// Selected lexical root openings for Kiln's in-place declarator query.

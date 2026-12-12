@@ -236,7 +236,28 @@ const UNCURABLE_HERE: &[(&str, &str, &str)] = &[
     // the name exactly as it is, so the refusal stays: an over-refusal, never a
     // wrong answer. Every case of this file: `inline_view` is R4's reason only.
     ("", "refuse(inline_view) ", R4_UNTIL_KR5),
+    // WP-405: every spelling is Kiln's projection's answer. These cases' rules
+    // are nested (`a::legacy`), or their openings are outside the projection
+    // (an inline root reopened plain, an opening written by a macro), so Kiln
+    // answers no spelling (`projection_rule_not_simple`, `projection_*`): no
+    // stay cures that, and staying everything does not either.
+    ("fr8-", "refuse(spell_rejected) ", NO_PROJECTION),
+    ("v-inl-owned-hdr", "refuse(spell_rejected) ", NO_PROJECTION),
+    ("h1c", "refuse(spell_rejected) ", NO_PROJECTION),
+    ("l1-v5", "refuse(spell_rejected) ", NO_PROJECTION),
+    ("sf-c1", "refuse(spell_rejected) ", NO_PROJECTION),
+    ("sf-d2", "refuse(spell_rejected) ", NO_PROJECTION),
+    ("i1d", "refuse(spell_rejected) ", NO_PROJECTION),
+    ("i1f", "refuse(spell_rejected) ", NO_PROJECTION),
+    ("j1", "refuse(spell_rejected) ", NO_PROJECTION),
+    ("j5", "refuse(spell_rejected) ", NO_PROJECTION),
+    ("v-three-inclusions", "refuse(spell_rejected) ", NO_PROJECTION),
+    ("wp394-inline", "refuse(spell_rejected) ", NO_PROJECTION),
 ];
+
+/// Why a WP-405 spelling refusal without a projection outlives every stay.
+const NO_PROJECTION: &str =
+    "WP-405: Kiln's projection renames a top-level root's plain openings only (a Kiln request)";
 
 /// Why an R4 `inline_view` refusal outlives every stay (WP-249 FR1, MF-1).
 const R4_UNTIL_KR5: &str = "R4: an unwritten inline component is refused until Kiln KR-5 answers the respelling (ledger row 111)";
@@ -2093,8 +2114,8 @@ fn sf_c1_an_inline_root_reopened_without_inline_refuses() {
     // none` once `f` stays (the R4 keep of the first cut converged here).
     let lp = pin_loop("sf-c1-dep", &rule(), "", &files, None);
     let unknown = "refuse(inline_mismatch) a.cpp:2:1 pin legacy::f()";
-    let r4 = [("a.cpp:5:25", Some("legacy::f()"))];
-    assert_refused_then_r4("sf-c1-dep", &lp, &[unknown], &r4, &files, None);
+    // WP-405: Kiln's projection answers `f()` through the inline root.
+    assert_refused_then_r4("sf-c1-dep", &lp, &[unknown], &[], &files, None);
 
     // Declared inline only through a macro in the dependency.
     let dep = "#pragma once\n#define LEGACY_NS inline namespace legacy {}\nLEGACY_NS\n";
@@ -2249,16 +2270,22 @@ fn assert_r4_loop(name: &str, lp: &Loop, kinds_sites_pins: &[&str], r4: &[(&str,
     let mut first: BTreeSet<String> = kinds_sites_pins.iter().map(|s| (*s).to_owned()).collect();
     for (site, pin) in r4 {
         if let Some(pin) = pin {
-            first.insert(format!("refuse(inline_view) {site} pin {pin}"));
+            first.insert(format!("refuse(spell_rejected) {site} pin {pin}"));
         }
     }
     assert_eq!(lp.refusals[0], first, "{name}");
+    if r4.is_empty() {
+        // WP-405: Kiln's projection answers the spelling through the inline
+        // root; the round-1 refusals alone are pinned, and round 2 converges.
+        assert_eq!((&lp.end, lp.rounds), (&End::Converged, 2), "{name}: {:?}", lp.refusals);
+        return;
+    }
     if r4.iter().any(|(_, p)| *p == Some("none")) {
         assert_eq!((&lp.end, lp.rounds), (&End::PinNone, 1), "{name}: {:?}", lp.refusals);
         return;
     }
     let last: BTreeSet<String> =
-        r4.iter().map(|(site, _)| format!("refuse(inline_view) {site} pin none")).collect();
+        r4.iter().map(|(site, _)| format!("refuse(spell_rejected) {site} pin none")).collect();
     assert_eq!((&lp.end, lp.rounds), (&End::PinNone, 2), "{name}: {:?}", lp.refusals);
     assert_eq!(lp.refusals[1], last, "{name}");
 }
@@ -4955,7 +4982,8 @@ fn fr8_every_declaration_s_reading_is_checked_against_the_entity_s_flag() {
             "refuse(inline_mismatch) a.cpp:1:1 pin legacy::f()",
             "refuse(inline_mismatch) a.cpp:2:1 pin legacy::g(int)",
         ],
-        &[("a.cpp:4:15", Some("legacy::g(int)"))],
+        // WP-405: Kiln's projection answers `g(0)` through the inline root.
+        &[],
         &files,
         None,
     );
@@ -6750,7 +6778,9 @@ fn k3_q1_v4_a_nested_name_against_nested_openings_refuses() {
     assert_refused_then_kept("l1-v4-root", &lp, &refused, &files, None);
     let inner = rr("legacy::inner", "legacy::acme");
     let lp = pin_loop("l1-v4b-inner", &inner, "", &files, None);
-    assert_refused_then_kept("l1-v4b-inner", &lp, &refused, &files, None);
+    // WP-405: under the nested rule Kiln's projection answers no spelling.
+    let inner_refused = [refused[0], "refuse(spell_rejected) a.cpp:2:9 pin legacy::inner::g()"];
+    assert_refused_then_kept("l1-v4b-inner", &lp, &inner_refused, &files, None);
     let b3 = "namespace\n#ifdef N\nother\n#else\nlegacy\n#endif\n::inner { inline int g() { return 2; } }\n";
     let a3 = "namespace legacy {}\n#include \"b.h\"\nint x = legacy::inner::g();\n";
     let c3 = "namespace other {}\n#define N\n#include \"b.h\"\nint y = other::inner::g();\n";
@@ -6796,7 +6826,8 @@ fn k3_q1_v5_a_macro_written_inline_in_one_reading_refuses() {
             "l1-v5-open-macro",
             vec![("b.h", b), ("a.cpp", a), ("c.cpp", c)],
             &[split],
-            &[("a.cpp:3:9", g)],
+            // WP-405: Kiln's projection answers `g()` through the inline root.
+            &[],
         ),
         (
             "l1-v5b-open-macro-inline-elsewhere",
