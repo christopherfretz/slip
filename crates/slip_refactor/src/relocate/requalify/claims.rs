@@ -679,6 +679,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             Stance::Refuse { reason, pins }
                         }
                     };
+                    let stance = guard_pins(row, after_image, stance);
                     let stance = rooted_target_pins(ast, row, after_image, stance);
                     let stance = kept_rooted_pins(ast, row, &kept_rooted, stance);
                     if let Some(off) = kept_rooted_site(ast, row, &kept_rooted, &image.sites)
@@ -1555,6 +1556,7 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
             }
             pa.units.extend(pb.units);
             pa.names.extend(pb.names);
+            pa.paired_movers.extend(pb.paired_movers);
         }
         (_, s) => {
             if rank(&s) > rank(&prev.stance) {
@@ -1674,6 +1676,24 @@ fn paired_route_movers(row: &Row, after_image: &udir::AfterImage) -> Vec<(Digest
         .flatten()
         .cloned()
         .collect()
+}
+
+/// WP-400: a `replace` of a name that stepped through a namespace only a guard
+/// declares on `M` (`row.guards`) also names the guarded pairs' movers, the
+/// ones that make each guard necessary: an observer without the guard keeps the
+/// name, and the `contested` site then pins them (§8.3, WD4). Staying them
+/// leaves the directive unpaired, so no guard is written and every view keeps
+/// the name as written.
+fn guard_pins(row: &Row, after_image: &udir::AfterImage, mut stance: Stance) -> Stance {
+    if let Stance::Replace { pins, .. } = &mut stance {
+        for d in &row.guards {
+            if let Some(udir::UdirEdit::Pair { subjects, .. }) = after_image.get(d).map(|a| &a.edit)
+            {
+                pins.paired_movers.extend(subjects.iter().cloned());
+            }
+        }
+    }
+    stance
 }
 
 /// WP-398: the namespaces nominated by the directives U1 pairs on `row`'s routes.

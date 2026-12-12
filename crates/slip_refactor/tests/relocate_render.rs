@@ -18161,3 +18161,93 @@ int g() { return Magic; }
 ";
     wp400_case("wp400_plain", &[("a.cpp", a)], "a.cpp", &[], &["return Magic;"]);
 }
+
+/// WP-400 review r1 F1: a header read by a unit whose directive is guarded
+/// (`a.cpp`) and by one without the guard (`c.cpp`). The leader of
+/// `remarks::Magic` is ambiguous only in `a.cpp`'s image, so `c.cpp` keeps what
+/// `a.cpp` respells and the site is `contested`; it pins the mover that makes
+/// the guard necessary (`legacy::remarks::other()`), never none (WD4). Staying
+/// it leaves the directive unpaired: no guard, and the header compiles as
+/// written in both units.
+const WP400_L: &str = "#pragma once
+#include \"h.h\"
+inline int lead() { return remarks::Magic; }
+";
+const WP400_LA: &str = "#include \"h.h\"
+using namespace legacy;
+using namespace legacy::remarks;
+#include \"l.h\"
+int g() { return lead(); }
+";
+const WP400_LC: &str = "#include \"h.h\"
+namespace legacy { int mm(); }
+using namespace legacy;
+#include \"l.h\"
+int c() { return lead() - 7 + legacy::mm(); }
+";
+
+#[test]
+fn wp400_shared_header_contested_site_pins_the_guard_movers() {
+    let files = [
+        ("h.h", WP400_H),
+        ("m.cpp", WP400_M),
+        ("l.h", WP400_L),
+        ("a.cpp", WP400_LA),
+        ("c.cpp", WP400_LC),
+    ];
+    let obs: Vec<(&str, &[&str])> =
+        vec![("a.cpp", &[][..]), ("m.cpp", &[][..]), ("c.cpp", &[][..])];
+    let stay = "stay legacy::remarks::Magic\nstay legacy::yaml::remarks::Deep";
+    for (i, policy) in [stay.to_string(), format!("{stay}\nstay legacy::mm")].iter().enumerate() {
+        let done = converge(&format!("wp400_shared_{i}"), &files, &obs, policy);
+        let run = engine(&done);
+        assert!(!run.accepted, "{:?}\n{}", run.refusals, done.summary());
+        assert_eq!(run.refusals, ["contested l.h+55..69"], "{}", done.summary());
+        assert_eq!(run.pins, ["legacy::remarks::other()"], "{}", done.summary());
+        assert_eq!(run.pin_none, 0);
+        // The next round, with the pin staying.
+        let cured = format!("{policy}\nstay legacy::remarks::other");
+        let done = converge(&format!("wp400_shared_cured_{i}"), &files, &obs, &cured);
+        let run = engine(&done);
+        assert!(run.accepted && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+        for f in ["l.h", "a.cpp"] {
+            let text = engine_text(&done, f);
+            assert!(!text.contains("namespace acme { namespace remarks"), "guard:\n{text}");
+        }
+        assert!(engine_text(&done, "l.h").contains("return remarks::Magic;"));
+        assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
+        if verify_target() {
+            assert_eq!(run.verified, Some(true), "{}", done.summary());
+        }
+    }
+}
+
+/// WP-400 review r1 F1, through the in-process migrate driver: the `contested`
+/// site of [`wp400_shared_header_contested_site_pins_the_guard_movers`] pins the
+/// guard's mover, so the round stops on a pin, never on `pin none` (WD4).
+#[test]
+fn wp400_shared_header_contested_site_pins_through_the_driver() {
+    let files = [
+        ("h.h", WP400_H),
+        ("m.cpp", WP400_M),
+        ("l.h", WP400_L),
+        ("a.cpp", WP400_LA),
+        ("c.cpp", WP400_LC),
+    ];
+    let obs: &[(&str, &[&str])] = &[("a.cpp", &[]), ("m.cpp", &[]), ("c.cpp", &[])];
+    let stay = "stay legacy::remarks::Magic\nstay legacy::yaml::remarks::Deep\n";
+    for (i, policy) in [stay.to_string(), format!("{stay}stay legacy::mm\n")].iter().enumerate() {
+        let res = common::migrate_driver::run_inline_case(
+            &format!("wp400_wd4_{i}"),
+            rule(),
+            policy,
+            &files,
+            &[],
+            "refused",
+            &["refuse(contested) l.h:3:28 pin legacy::remarks::other()"],
+            Some(obs),
+        )
+        .unwrap_or_else(|e| panic!("wp400_wd4_{i}: driver error: {e}"));
+        assert!(res.passed, "{}", res.summary());
+    }
+}

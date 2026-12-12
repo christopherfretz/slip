@@ -514,9 +514,9 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
             .map(|(&d, _)| d)
             .collect();
         let guarded = set
-            .values()
-            .filter_map(|a| match &a.edit {
-                UdirEdit::Pair { guard: Some(rest), .. } => Some(rest.clone()),
+            .iter()
+            .filter_map(|(&d, a)| match &a.edit {
+                UdirEdit::Pair { guard: Some(rest), .. } => Some((d, rest.clone())),
                 _ => None,
             })
             .collect();
