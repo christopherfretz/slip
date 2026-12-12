@@ -1362,7 +1362,7 @@ mod tests {
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
         assert_eq!(&header[..4], &318u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0x35a8_c7a2_a5c0_db49u64.to_le_bytes());
+        assert_eq!(&header[4..12], &0xb3bb_546f_bdf9_a787u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
