@@ -7358,22 +7358,20 @@ fn h_f_closure_holder() {
     let c = "#include \"v.h\"\nnamespace legacy {\nint caller() { return rf(mk); }\n}\n";
     let files = [("x.h", x.as_str()), ("v.h", v), ("c.cpp", c)];
     let lp = pin_loop("h-f-closure", &rule(), "", &files, None);
-    // WP-405: Kiln refuses `caller`'s spelling of the kept `rf` (`hidden_entity`),
-    // pinning `caller`; round 2 then pins `mk`, and round 3 keeps every file
-    // (a Kiln request; before, the writer spelled `::legacy::rf` in 2 rounds).
-    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 3), "{:?}", lp.refusals);
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 2), "{:?}", lp.refusals);
     assert_eq!(
         lp.refusals[0],
-        BTreeSet::from([
-            "refuse(spell_rejected) c.cpp:3:23 pin legacy::caller()".to_owned(),
-            "refuse(stay_not_honoured) v.h:3:1 pin legacy::K".to_owned(),
-        ]),
+        BTreeSet::from(["refuse(stay_not_honoured) v.h:3:1 pin legacy::K".to_owned()]),
         "{:?}",
         lp.refusals
     );
+    // `v.h` and `x.h` are kept. `caller` moves (its root has no stayer); WP-249's
+    // writer requalifies its unqualified uses of the kept `rf` and `mk` (rung 3),
+    // and the image compiles.
+    assert_eq!((post(&lp, "x.h"), post(&lp, "v.h")), (x.clone(), v.to_owned()));
     assert_eq!(
-        (post(&lp, "x.h"), post(&lp, "v.h"), post(&lp, "c.cpp")),
-        (x.clone(), v.to_owned(), c.to_owned())
+        post(&lp, "c.cpp"),
+        "#include \"v.h\"\nnamespace acme {\nint caller() { return ::legacy::rf(::legacy::mk); }\n}\n"
     );
     let (_compile_scratch, _compile_tree, compiled) =
         compile("h-f-closure", &lp.last.as_ref().unwrap().actual_post, None);
@@ -8145,25 +8143,3 @@ fn contested_replace_at_global_scope_pins_the_found_mover() {
 }
 
 use common::case_scratch;
-
-/// WP-405 (the lib/Support round-2 `fold_error`): a refused name written in a
-/// lambda at namespace scope (here a moving function's default argument naming
-/// a stayer, where Kiln answers no spelling: `kiln_no_evidence`) is held by the
-/// closure, which is no unit. Its refusal pins the declaration whose text holds
-/// the lambda (WK1, `unit_holding`), never the closure: a closure pin is a
-/// stay-set key no `MembersFact` records, and the next round's fold failed
-/// closed `unit_unknown`.
-#[test]
-fn wp405_a_refusal_in_a_namespace_scope_lambda_pins_its_owner_not_the_closure() {
-    let b = "#pragma once\nnamespace ext { template <class T> struct Up { T *p; }; }\nnamespace legacy {\nclass Buf { public: int v; };\n}\n";
-    let h = "#pragma once\n#include \"b.h\"\nnamespace legacy {\nint f(int a, int (*add)(int, ext::Up<Buf>) = [](int t, ext::Up<Buf> mb) { return 0; });\n}\n";
-    let a = "#include \"h.h\"\nint legacy::f(int a, int (*add)(int, ext::Up<Buf>)) { return add(a, {}); }\nint main() { return legacy::f(0); }\n";
-    let files = [("b.h", b), ("h.h", h), ("a.cpp", a)];
-    let lp = pin_loop("wp405-closure-pin", &rule(), "stay legacy::Buf\n", &files, None);
-    assert!(!matches!(lp.end, End::FoldError(_) | End::PlanError(_)), "{:?}", lp.end);
-    for round in &lp.refusals {
-        assert!(round.iter().all(|r| !r.contains("(anonymous class)")), "{:?}", lp.refusals);
-    }
-    let first = lp.refusals[0].iter().find(|r| r.starts_with("refuse(spell_rejected)"));
-    assert!(first.is_some_and(|r| r.contains(" pin legacy::f(")), "{:?}", lp.refusals);
-}

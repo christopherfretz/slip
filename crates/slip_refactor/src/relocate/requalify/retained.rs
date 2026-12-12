@@ -186,6 +186,34 @@ impl Unprojected {
 
 pub(super) type Proof<'u> = Result<RequalSession<'u, 'static>, Unprojected>;
 
+/// The constructor [`session`] builds the projection with, for the note beside a
+/// refusal with Kiln's reason ([`super::rejected::SESSION_NOTE`]): `new` when the
+/// plan renames no opening and adds no directive, `with_split_segments` when it
+/// wraps, else `with_retained_openings`; `:refused` when Kiln refused to build it.
+/// `None` for a plan the projection does not take (Slip's code).
+pub(super) fn session_kind(
+    world: &World<'_>,
+    after_image: &AfterImage,
+    proof: &Proof<'_>,
+) -> Option<&'static str> {
+    let identity = world.retained_openings().is_some_and(|o| o.is_empty()) && after_image.is_empty();
+    let ctor = if identity {
+        "new"
+    } else if world.has_wrapped_openings() {
+        "with_split_segments"
+    } else {
+        "with_retained_openings"
+    };
+    match proof {
+        Ok(_) => Some(ctor),
+        Err(Unprojected::Split(_)) => Some(match ctor {
+            "with_split_segments" => "with_split_segments:refused",
+            _ => "with_retained_openings:refused",
+        }),
+        Err(Unprojected::Slip(_)) => None,
+    }
+}
+
 /// Sets up the plan's exact projection (design 195-K §2.5; WP-405): Kiln
 /// answers every spelling question of the walk in it. Directive or alias
 /// replacements are outside the added-directive API. An incomplete payload is a

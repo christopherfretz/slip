@@ -480,6 +480,19 @@ pub fn spell_rejected_codes(edit_set: &EditSet) -> BTreeMap<Place, BTreeSet<Stri
     out
 }
 
+/// WP-405: the session constructors noted beside a refused site's Kiln reason
+/// ([`requalify::rejected::SESSION_NOTE`]), by site.
+pub fn requal_session_notes(edit_set: &EditSet) -> BTreeMap<Place, BTreeSet<String>> {
+    let mut out: BTreeMap<Place, BTreeSet<String>> = BTreeMap::new();
+    for r in &edit_set.reports {
+        let Some(place) = r.report.place else { continue };
+        let prefix = requalify::rejected::SESSION_NOTE.as_bytes();
+        let Some(kind) = r.report.message.strip_prefix(prefix) else { continue };
+        out.entry(place).or_default().insert(String::from_utf8_lossy(kind).into_owned());
+    }
+    out
+}
+
 /// WP-404: the class of a `spell_rejected` site with `codes`,
 /// `spell_rejected:<code>` (codes comma-separated when observers disagree;
 /// `spell_rejected:unnoted` with none).

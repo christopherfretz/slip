@@ -18,6 +18,12 @@ use slip_model::edits::Reason;
 /// followed by its [`SpellRejected::name`].
 pub const SPELL_NOTE: &str = "spell_rejected: ";
 
+/// The prefix of the note beside a `spell_rejected` refusal with Kiln's reason
+/// naming the session constructor Kiln answered in (WP-405, diagnostic only):
+/// `new` (the identity session), `with_retained_openings` or
+/// `with_split_segments`, with `:refused` when the constructor refused.
+pub const SESSION_NOTE: &str = "requal_session: ";
+
 macro_rules! codes {
     ($($(#[$doc:meta])* $v:ident = $name:literal,)*) => {
         /// Why a name is refused `spell_rejected`: one code per branch or

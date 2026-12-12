@@ -4164,6 +4164,14 @@ projection answers inline and unnamed components (§11.5).
 
 - **RQ-11** A refusal pins by 11.9 in order; `pin none` is reported with the verdict.
 
+A unit named below is a namespace-scope unit; a closure type at namespace scope
+(a lambda in a variable's initializer or a default argument) or a
+requires-expression's body is none, and the unit of the declaration whose text
+holds it is named instead (WK1), or nothing when no declaration owns it (WP-405:
+a closure pin was a stay-set key no `MembersFact` records, and the next round's
+fold failed closed `unit_unknown`;
+`wp405_pin_unit_of_a_namespace_scope_closure_is_its_owner`).
+
 Pins are movers only (a unit inside the root, π not `Out`, the basis does not
 keep), in this order until non-empty: (1) the unit holding the name and the
 units of its found declarations (for a name rooted by its spelling in a macro

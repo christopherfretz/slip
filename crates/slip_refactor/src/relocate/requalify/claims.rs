@@ -83,13 +83,14 @@ use slip_model::{Digest, FileRef};
 use super::bodies;
 use super::landings::{self, Combined, Fault, Want};
 use super::propose::{self, Decision, Judge};
-use super::rejected::{SPELL_NOTE, SpellRejected, Why};
+use super::rejected::{SESSION_NOTE, SPELL_NOTE, SpellRejected, Why};
 use super::rows::{self, BodyKey, Cause, Classifier, Proposal, Row, RowClass, RowsOut, Site};
 use super::spell::{self, Ask};
 use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
 use crate::relocate::fates::{self, Account, Block};
+use crate::relocate::keyless::{Holder, unit_holding};
 use crate::relocate::{FileCache, NsCache, namespace_scope_unit};
 
 /// Where a claim is: its file range, tier bits and outermost invocation.
@@ -329,6 +330,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     // cannot cure it, since a pair stands while its nominee has a movers' part.
     // WP-379: so is a name in a rebuilt file P0 would edit through a pair.
     let mut unpaired: HashSet<DeclId> = HashSet::new();
+    // WP-405: the projection's constructor, noted beside a refusal with Kiln's reason.
+    let mut requal_session: Option<&'static str> = None;
     let (
         classifier,
         rows,
@@ -838,7 +841,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             .written_refs
                             .get(row.id)
                             .enclosing
-                            .map(|h| namespace_scope_unit(ast, keys, h))
+                            .and_then(|h| pin_unit(ast, keys, h))
                             .into_iter()
                             .collect();
                         family
@@ -983,6 +986,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             unpaired.extend(unpair);
             continue;
         }
+        requal_session = projection_cell.get().and_then(|proof| {
+            proof.as_ref().ok().and_then(|p| retained::session_kind(&world, &image.set, p))
+        });
         break (
             classifier,
             rows,
@@ -1250,6 +1256,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 // explanation (diagnostic only).
                 if let Some(code) = why.code() {
                     builder.push_note(file, lo, hi, format!("{SPELL_NOTE}{code}").into_bytes());
+                }
+                if let (Why::Kiln(_), Some(kind)) = (why, requal_session) {
+                    builder.push_note(file, lo, hi, format!("{SESSION_NOTE}{kind}").into_bytes());
                 }
                 finish(builder, &mut counters);
                 *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
@@ -1654,9 +1663,9 @@ fn anchor_name(ast: &Ast, anchor: WrittenRefId) -> Option<Symbol> {
 /// fact, so it is left out (`non_units`), never pinned.
 fn route_pins(ast: &Ast, keys: &Keys<'_>, row: &Row) -> Pins {
     let mut units: Vec<DeclId> =
-        row.route_decls.iter().map(|&d| namespace_scope_unit(ast, keys, d)).collect();
+        row.route_decls.iter().filter_map(|&d| pin_unit(ast, keys, d)).collect();
     if let Some(hd) = ast.written_refs.get(row.id).enclosing {
-        units.push(namespace_scope_unit(ast, keys, hd));
+        units.extend(pin_unit(ast, keys, hd));
     }
     let (units, non_units) =
         units.into_iter().partition(|&u| ast.decls.get(u).kind() != DeclKind::Namespace);
@@ -1870,12 +1879,31 @@ fn holder_and_found(
         .found(id, r)
         .unwrap_or_default()
         .iter()
-        .map(|&d| namespace_scope_unit(ast, keys, d))
+        .filter_map(|&d| pin_unit(ast, keys, d))
         .collect();
     if !rooted && let Some(h) = r.enclosing {
-        units.push(namespace_scope_unit(ast, keys, h));
+        units.extend(pin_unit(ast, keys, h));
     }
     Pins { units, names: row_names(ast, id), ..Pins::default() }
+}
+
+/// The unit a pin names for declaration `d`: its [`namespace_scope_unit`], except
+/// where that is no unit: a closure type at namespace scope (a lambda in a
+/// variable's initializer or a default argument) or a requires-expression's body,
+/// whose text is the owning declaration's (WK1, [`unit_holding`]); `None` when no
+/// declaration owns it. WP-405: a closure pin was a stay-set key no `MembersFact`
+/// records, and the next round's fold failed closed `unit_unknown`.
+fn pin_unit(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> Option<DeclId> {
+    let unit = namespace_scope_unit(ast, keys, d);
+    if ast.closure_lambda(unit).is_none()
+        && ast.decls.get(unit).kind() != DeclKind::RequiresExprBody
+    {
+        return Some(unit);
+    }
+    match unit_holding(ast, keys, &mut None, d) {
+        Holder::Unit(u) => Some(u),
+        Holder::Text | Holder::Outside => None,
+    }
 }
 
 /// The pin set of a refusal (§11.9, RQ-11): the movers among the units of (1);
@@ -2828,6 +2856,56 @@ fn a_applied(
 
 #[cfg(test)]
 mod tests {
+    /// WP-405 (the lib/Support round-2 `fold_error`): a name in a lambda at
+    /// namespace scope (here a default argument's, `Caching.h`'s `localCache`
+    /// shape) is held by the closure, which is no unit; a refusal there pins the
+    /// function whose text holds the lambda. Before, it pinned the closure, a
+    /// stay-set key no `MembersFact` records, and the next fold failed closed
+    /// `unit_unknown`.
+    #[test]
+    fn wp405_pin_unit_of_a_namespace_scope_closure_is_its_owner() {
+        use slip_kiln::ParseOptions;
+        use slip_kiln::tree::Tree;
+        let src = "namespace legacy {\nstruct Buf { int v; };\n\
+                   int f(int a, int (*add)(Buf *) = [](Buf *b) { return 0; });\n}\n";
+        let exe = std::env::current_exe().unwrap();
+        let tree =
+            Tree::new(exe.parent().unwrap(), "wp405-pin-unit", &[("main.cpp", src.as_bytes())])
+                .unwrap();
+        let obs = tree.observer("main.cpp", "c++20", &[]);
+        let mut o = ParseOptions::default();
+        o.written = true;
+        let (got, errs) = tree
+            .parse(&obs, &o, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let sp = |_: slip_kiln::kiln::source::FileId| Vec::new();
+                let inp =
+                    slip_digest::Input { ast, sm: unit.sm(), subject_path: &sp, inclusions: None };
+                let keys = Keys::new(&inp);
+                let closure = ast
+                    .decls
+                    .ids()
+                    .find(|&d| ast.closure_lambda(d).is_some())
+                    .expect("the default argument's closure");
+                let f = ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        ast.decls.get(d).kind() == DeclKind::Function
+                            && ast.decls.get(d).name().as_ident().map(|s| ast.symbols().as_str(s))
+                                == Some("f")
+                    })
+                    .expect("f");
+                // The closure's own namespace-scope unit is itself; its pin is `f`'s.
+                assert_eq!(namespace_scope_unit(ast, &keys, closure), keys.entity(closure));
+                (pin_unit(ast, &keys, closure), namespace_scope_unit(ast, &keys, f))
+            })
+            .unwrap();
+        assert!(errs.is_empty(), "{errs:?}");
+        assert_eq!(got.0, Some(got.1));
+    }
+
     use super::*;
 
     // Each chain fault's refusal and cause (design macro-sites §6 A1). A record
