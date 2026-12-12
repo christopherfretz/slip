@@ -1889,6 +1889,8 @@ mod tests {
             ("-fkiln-discard-marks=off", "discard_check"),
             ("-fkiln-discard-trials-log=trials.log", "discard_check"),
             ("-fkiln-discard-trials-skip=trials.log", "discard_check"),
+            ("-fkiln-odr-uses", "odr_uses"),
+            ("-fkiln-dump-odr-uses", "odr_uses"),
         ] {
             let actual = Args::parse_as("kiln", &[arg.to_owned()]);
             assert_eq!(io_change(&base, &actual), Some(field), "{arg}");
