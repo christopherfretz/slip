@@ -4647,19 +4647,11 @@ fn target_run_plan_only_runs_no_judge() {
     assert!(line.contains(" unjudged=4 ") && line.ends_with(" plan_only=true"), "{line}");
 }
 
-/// H-1: a target with tests is refused without `--no-tests` (tests before and
-/// after are not run yet), and an unknown target names the list command.
+/// H-1: an unknown target names the list command.
 #[test]
-fn target_run_refuses_tests_and_unknown_targets() {
+fn target_run_refuses_unknown_targets() {
     let fx = target_fixture();
-    fs::write(
-        fx.repo.join("bench/targets.toml"),
-        format!("{MINI_TARGETS}[mini-tests]\nbase = \"mini-all\"\ntests = [\"T\"]\ntier = \"manual\"\nstate = \"planned\"\n"),
-    )
-    .unwrap();
     let mut out = Vec::new();
-    let err = targets::run(&fx.repo, &target_options(&fx, "mini-tests"), &fx.env(), &mut out);
-    assert!(matches!(&err, Err(Failure::Usage(m)) if m.contains("pass --no-tests")), "{err:?}");
     let err = targets::run(&fx.repo, &target_options(&fx, "nobody"), &fx.env(), &mut out);
     assert!(matches!(&err, Err(Failure::Usage(m)) if m.contains("target list")), "{err:?}");
     assert!(!fx.stage.join("slip-args").exists(), "nothing ran");
@@ -4992,6 +4984,366 @@ fn target_run_refuses_a_parked_target() {
     assert!(!fx.stage.join("slip-args").exists(), "nothing ran");
 }
 
+/// H-2: the stand-ins of a tests run, in `<stage>/tests-bin`, first on the
+/// returned environment's `PATH`.
+/// - `cmake` answers the file API with T1 (`ok_tu`, `unchanged_tu`: units
+///   verify accepts) and T2 (on A and B: refused, rejected and
+///   indeterminate units, and the excluded `gen.cpp`);
+/// - `make <T>` records its arguments and `MAKEFLAGS`, fails when the
+///   sources have `break_<T>`, and otherwise installs the test binary;
+/// - the test binary writes a gtest report of the lines of the sources'
+///   `tests_<T>.txt` (`<name> passed|failed`), so a patch changes them;
+/// - `time -v -o <file>` runs its command.
+///
+/// The corpus gets a fetch stamp, so the baseline is cached.
+fn tests_fixture(fx: &MigrateFixture, final_patch: &str, registry_extra: &str) -> Env {
+    let reply = fx.stage.join("file-api-reply");
+    let s = |v: &[&str]| v.iter().map(|u| (*u).to_owned()).collect::<Vec<_>>();
+    write_file_api_reply(
+        &reply,
+        &[
+            ("t1#", "T1", &[], s(&["ok_tu.cpp", "unchanged_tu.cpp"])),
+            ("t2#", "T2", &["a#", "b#"], Vec::new()),
+            ("a#", "A", &[], s(&["refused_tu.cpp", "clang_rejected_tu.cpp"])),
+            ("b#", "B", &[], s(&["verify_rejected_tu.cpp", "indeterminate_tu.cpp", "gen.cpp"])),
+        ],
+    );
+    let bin = fx.stage.join("tests-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let stage = fx.stage.display();
+    let scripts = [
+        (
+            "cmake",
+            format!(
+                "#!/bin/sh\nset -eu\necho \"cmake $*\" >> {stage}/cmake-calls\n\
+                 mkdir -p .cmake/api/v1/reply\ncp {}/* .cmake/api/v1/reply/\n\
+                 printf '[]\\n' > compile_commands.json\n",
+                reply.display()
+            ),
+        ),
+        (
+            "make",
+            format!(
+                "#!/bin/sh\nfor t; do :; done\n\
+                 echo \"make $* MAKEFLAGS=${{MAKEFLAGS-}}\" >> {stage}/make-calls\n\
+                 if [ -e ../src/break_$t ]; then echo \"make: *** [$t] Error 1\"; exit 2; fi\n\
+                 mkdir -p bin\ncp {stage}/test-binary bin/$t\n"
+            ),
+        ),
+        ("time", "#!/bin/sh\nshift 3\nexec \"$@\"\n".to_owned()),
+    ];
+    for (name, text) in &scripts {
+        common::write_executable(&bin.join(name), text).unwrap();
+    }
+    common::write_executable(
+        &fx.stage.join("test-binary"),
+        "#!/bin/sh\nname=$(basename \"$0\")\nout=\"\"\nfor a; do case \"$a\" in \
+         --gtest_output=json:*) out=\"${a#--gtest_output=json:}\" ;; esac; done\n\
+         { printf '{\"tests\": 1, \"testsuites\": [{\"name\": \"S\", \"testsuite\": ['\n\
+         sep=\"\"\nwhile read -r test result; do\n\
+         extra=\"\"; [ \"$result\" = passed ] || extra=', \"failures\": [{\"failure\": \"x\"}]'\n\
+         printf '%s{\"name\": \"%s\", \"status\": \"RUN\", \"result\": \"COMPLETED\"%s}' \
+         \"$sep\" \"$test\" \"$extra\"\nsep=\", \"\n\
+         done < \"$(dirname \"$0\")/../../src/tests_$name.txt\"\nprintf ']}]}\\n'; } > \"$out\"\n",
+    )
+    .unwrap();
+    fs::write(fx.layout.src.join("tests_T1.txt"), "a passed\nb passed\n").unwrap();
+    fs::write(fx.layout.src.join("tests_T2.txt"), "c passed\nd passed\n").unwrap();
+    fs::write(fx.layout.dir.join("fetch.stamp"), "step fetch\ncommit c1\n").unwrap();
+    fs::write(fx.stage.join("final.patch"), final_patch).unwrap();
+    fs::write(
+        fx.repo.join("bench/targets.toml"),
+        format!(
+            "{MINI_TARGETS}[mini-tests]\nbase = \"mini-all\"\ntests = [\"T1\", \"T2\"]\n\
+             tier = \"manual\"\nstate = \"planned\"\n\
+             [[mini-tests.excluded]]\nunit = \"gen.cpp\"\nwhy = \"w\"\nuntil = \"u\"\n\
+             {registry_extra}"
+        ),
+    )
+    .unwrap();
+    let mut env = fx.env();
+    let mut path = OsString::from(&bin);
+    path.push(":");
+    path.push(env.path.clone().unwrap_or_default());
+    env.path = Some(path);
+    env
+}
+
+/// T1's `b` fails and T2's `d` fails and `e` appears.
+const TESTS_PATCH: &str = "--- tests_T1.txt\n+++ tests_T1.txt\n@@ -1,2 +1,2 @@\n a passed\n\
+                           -b passed\n+b failed\n--- tests_T2.txt\n+++ tests_T2.txt\n\
+                           @@ -1,2 +1,3 @@\n c passed\n-d passed\n+d failed\n+e passed\n";
+
+fn tests_run(fx: &MigrateFixture, env: &Env, opts: &RunOptions) -> (Result<bool, Failure>, String) {
+    let mut out = Vec::new();
+    let r = targets::run(&fx.repo, opts, env, &mut out);
+    (r, String::from_utf8_lossy(&out).into_owned())
+}
+
+fn tests_doc(fx: &MigrateFixture) -> Value {
+    read_json(&fx.repo.join("bench/results/targets/mini-tests.tests.json"))
+}
+
+fn binary_doc<'a>(doc: &'a Value, name: &str) -> &'a Value {
+    get_field(doc, "binaries")
+        .and_then(Value::as_array)
+        .and_then(|b| b.iter().find(|b| get_field(b, "name").and_then(Value::as_str) == Some(name)))
+        .unwrap_or_else(|| panic!("no binary {name}"))
+}
+
+fn tests_of(b: &Value, list: &str) -> Vec<String> {
+    get_field(b, list)
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("no {list}"))
+        .iter()
+        .map(|d| get_field(d, "test").and_then(Value::as_str).unwrap().to_owned())
+        .collect()
+}
+
+/// The side directories a run must reap on every way out.
+fn assert_reaped(fx: &MigrateFixture) {
+    let work = fx.repo.join("target/corpus-targets/mini-tests");
+    for side in ["baseline", "migrated"] {
+        for part in ["src", "build", "tmp"] {
+            let p = work.join(side).join(part);
+            assert!(!p.exists(), "{} is not reaped", p.display());
+        }
+    }
+}
+
+/// H-2 (`spec/harness.md` §6.6.3), the review attacks on the comparison:
+/// a difference in a binary whose units verify all accepted (T1) is
+/// `wrong`; a difference in T2, which has refused and rejected units, is
+/// not; a declared one (`T2:S.d`) is `declared`; a test on the migrated
+/// side only (`S.e`) differs. The binaries are built one after another with
+/// `make -k --output-sync=target <T>` and no `-j` of the harness's own, and
+/// both sides are reaped. A second run reuses the cached baseline and says
+/// so (no baseline build); a corpus change (the fetched commit) or a tool
+/// change (`make`'s bytes) is a new baseline.
+#[test]
+fn target_tests_compare_per_binary_and_reuse_a_baseline_only_under_its_key() {
+    let fx = target_fixture();
+    let env = tests_fixture(
+        &fx,
+        TESTS_PATCH,
+        "[[mini-tests.expected_diff]]\ntest = \"T2:S.d\"\nwhy = \"T2\"\nuntil = \"u\"\n",
+    );
+    let opts = target_options(&fx, "mini-tests");
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    assert!(matches!(r, Ok(false)), "{r:?}\n{transcript}");
+    assert!(
+        transcript.contains("closure: 2 binaries (T1 T2), 4 target(s), 6 unit(s), 1 excluded"),
+        "{transcript}"
+    );
+    assert!(transcript.contains("baseline: cached as"), "{transcript}");
+    let doc = tests_doc(&fx);
+    assert_eq!(get_field(&doc, "status").and_then(Value::as_str), Some("wrong"), "{transcript}");
+    let source = |doc: &Value| {
+        get_field(doc, "baseline")
+            .and_then(|b| get_field(b, "source"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    assert_eq!(source(&doc).as_deref(), Some("built"));
+    let t1 = binary_doc(&doc, "T1");
+    assert_eq!(get_field(t1, "status").and_then(Value::as_str), Some("wrong"));
+    assert_eq!(tests_of(t1, "wrong"), ["S.b"]);
+    let t2 = binary_doc(&doc, "T2");
+    assert_eq!(get_field(t2, "status").and_then(Value::as_str), Some("differ"));
+    assert_eq!(tests_of(t2, "declared"), ["S.d"]);
+    assert_eq!(tests_of(t2, "differ"), ["S.e"]);
+    assert_eq!(tests_of(t2, "wrong"), Vec::<String>::new());
+    assert!(transcript.contains("wrong=1"), "the summary line counts the test: {transcript}");
+    let calls = fs::read_to_string(fx.stage.join("make-calls")).unwrap();
+    let lines: Vec<&str> = calls.lines().collect();
+    assert_eq!(lines.len(), 4, "{calls}");
+    for (line, t) in lines.iter().zip(["T1", "T2", "T1", "T2"]) {
+        let (args, flags) = line.split_once(" MAKEFLAGS=").unwrap();
+        assert_eq!(args, format!("make -k --output-sync=target {t}"));
+        assert!(
+            flags.split_whitespace().all(|f| f.starts_with("--jobserver-auth=")),
+            "MAKEFLAGS is the caller's jobserver and nothing else: no -j of the harness's own: \
+             {flags}"
+        );
+    }
+    assert_reaped(&fx);
+    let history = fs::read_to_string(fx.repo.join("curves/mini-tests.jsonl")).unwrap();
+    assert_eq!(history.lines().count(), 1, "one history line per run");
+    assert!(history.contains("\"tests\""), "{history}");
+
+    // The same corpus and tools: the baseline is reused, not rebuilt.
+    fs::remove_file(fx.stage.join("make-calls")).unwrap();
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    assert!(matches!(r, Ok(false)), "{r:?}\n{transcript}");
+    assert!(transcript.contains("baseline: reused"), "{transcript}");
+    let doc = tests_doc(&fx);
+    assert_eq!(source(&doc).as_deref(), Some("cached"));
+    assert_eq!(get_field(&doc, "status").and_then(Value::as_str), Some("wrong"));
+    let calls = fs::read_to_string(fx.stage.join("make-calls")).unwrap();
+    assert_eq!(calls.lines().count(), 2, "only the migrated side builds: {calls}");
+    assert_reaped(&fx);
+
+    // A corpus change: not reused.
+    fs::write(fx.layout.dir.join("fetch.stamp"), "step fetch\ncommit c2\n").unwrap();
+    let (_, transcript) = tests_run(&fx, &env, &opts);
+    assert!(!transcript.contains("baseline: reused"), "{transcript}");
+    assert!(transcript.contains("baseline: cached as"), "{transcript}");
+    // A toolchain change (another `make`): not reused.
+    let make = fx.stage.join("tests-bin/make");
+    let text = fs::read_to_string(&make).unwrap();
+    common::write_executable(&make, format!("{text}# another make\n")).unwrap();
+    let (_, transcript) = tests_run(&fx, &env, &opts);
+    assert!(!transcript.contains("baseline: reused"), "{transcript}");
+    // `--fresh-baseline` rebuilds whatever the cache holds.
+    let fresh = RunOptions { fresh_baseline: true, ..opts.clone() };
+    let (_, transcript) = tests_run(&fx, &env, &fresh);
+    assert!(transcript.contains("baseline: --fresh-baseline: not reused"), "{transcript}");
+}
+
+/// H-2, review attacks: a migrated binary that fails to build is never
+/// `same` (every test differs) and never `wrong`; a migration that edits a
+/// read-only source (`src/dep`) fails the run, though every test kept its
+/// outcome.
+#[test]
+fn target_tests_a_failed_build_differs_and_a_read_only_edit_fails() {
+    let fx = target_fixture();
+    let patch = "--- break_T1\n+++ break_T1\n@@ -0,0 +1 @@\n+x\n";
+    let env = tests_fixture(&fx, patch, "");
+    let opts = target_options(&fx, "mini-tests");
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    assert!(matches!(r, Ok(false)), "{r:?}\n{transcript}");
+    let doc = tests_doc(&fx);
+    assert_eq!(get_field(&doc, "status").and_then(Value::as_str), Some("differ"), "{transcript}");
+    let t1 = binary_doc(&doc, "T1");
+    assert_eq!(get_field(t1, "status").and_then(Value::as_str), Some("build_failed"));
+    assert_eq!(tests_of(t1, "differ"), ["S.a", "S.b"]);
+    assert_eq!(tests_of(t1, "wrong"), Vec::<String>::new());
+    assert_eq!(get_field(binary_doc(&doc, "T2"), "status").and_then(Value::as_str), Some("same"));
+    assert_reaped(&fx);
+
+    let patch = "--- dep/keep.h\n+++ dep/keep.h\n@@ -1,2 +1,3 @@\n #pragma once\n \
+                 namespace legacy { int dep_anchor(); }\n+// edited\n";
+    fs::write(fx.stage.join("final.patch"), patch).unwrap();
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    assert!(matches!(r, Ok(false)), "{r:?}\n{transcript}");
+    let doc = tests_doc(&fx);
+    assert_eq!(
+        get_field(&doc, "status").and_then(Value::as_str),
+        Some("readonly_edited"),
+        "{transcript}"
+    );
+    assert_eq!(
+        get_field(&doc, "readonly").and_then(|r| get_field(r, "changed")),
+        Some(&Value::Array(vec![Value::Str("src/dep/keep.h".to_owned())]))
+    );
+    assert_reaped(&fx);
+}
+
+/// H-2, review attack: a run that ends in an error (a companion patch that
+/// does not apply) reaps both sides and still appends its history line,
+/// with the error.
+#[test]
+fn target_tests_reap_and_record_on_an_error() {
+    let fx = target_fixture();
+    fs::create_dir_all(fx.repo.join("bench/patches")).unwrap();
+    fs::write(
+        fx.repo.join("bench/patches/bad.patch"),
+        "--- nothing.txt\n+++ nothing.txt\n@@ -1 +1 @@\n-a\n+b\n",
+    )
+    .unwrap();
+    let env = tests_fixture(
+        &fx,
+        TESTS_PATCH,
+        "[[mini-tests.patch]]\npath = \"bench/patches/bad.patch\"\nwhy = \"w\"\nuntil = \"u\"\n",
+    );
+    let (r, transcript) = tests_run(&fx, &env, &target_options(&fx, "mini-tests"));
+    assert!(matches!(&r, Err(Failure::Error(m)) if m.contains("bad.patch")), "{r:?}\n{transcript}");
+    assert_reaped(&fx);
+    let history = fs::read_to_string(fx.repo.join("curves/mini-tests.jsonl")).unwrap();
+    assert_eq!(history.lines().count(), 1, "{history}");
+    assert!(
+        history.contains("\"status\":\"error\"") || history.contains("\"status\": \"error\""),
+        "{history}"
+    );
+}
+
+/// H-2: `target sweep` runs every target of a tier that is not parked, in
+/// the registry's order, and says how each ended.
+#[test]
+fn target_sweep_runs_a_tier_but_its_parked_targets() {
+    let fx = target_fixture();
+    fs::write(
+        fx.repo.join("bench/targets.toml"),
+        format!(
+            "{MINI_TARGETS}[mini-all.parked]\nbase = \"mini-all\"\ntier = \"manual\"\n\
+             state = \"parked\"\nwhy = \"w\"\nuntil = \"u\"\n\
+             [mini-all.daily]\nbase = \"mini-all\"\ntier = \"daily\"\nstate = \"planned\"\n"
+        ),
+    )
+    .unwrap();
+    let opts = RunOptions { target: String::new(), ..target_options(&fx, "") };
+    let mut out = Vec::new();
+    let r = targets::sweep(&fx.repo, "manual", &opts, &fx.env(), &mut out);
+    let transcript = String::from_utf8_lossy(&out).into_owned();
+    assert!(r.is_ok(), "{r:?}\n{transcript}");
+    assert!(
+        transcript.contains("sweep manual: 2 target(s), 1 parked target(s) not run"),
+        "{transcript}"
+    );
+    assert!(transcript.contains("sweep manual: target mini-all\n"), "{transcript}");
+    assert!(transcript.contains("sweep manual: target mini-all.child\n"), "{transcript}");
+    assert!(!transcript.contains("target mini-all.daily"), "{transcript}");
+    assert!(transcript.contains("  mini-all: "), "{transcript}");
+    assert!(targets::result_path(&fx.repo, "mini-all.child").is_file());
+    assert!(!targets::result_path(&fx.repo, "mini-all.parked").exists());
+}
+
+/// H-2: a unit the plan froze that the registry's `frozen` does not name
+/// fails the run, though every test kept its outcome; declared, it passes.
+#[test]
+fn target_tests_an_unlisted_frozen_unit_fails_the_run() {
+    let fx = target_fixture();
+    let summary_file = fx.stage.join("summary.json");
+    let mut summary = read_json(&summary_file);
+    let Value::Array(units) = edit_field(&mut summary, "units") else { unreachable!() };
+    let refused = units
+        .iter_mut()
+        .find(|u| {
+            get_field(u, "main_path")
+                .and_then(Value::as_str)
+                .is_some_and(|p| p.ends_with("/refused_tu.cpp"))
+        })
+        .unwrap();
+    *edit_field(refused, "frozen") = Value::Bool(true);
+    write_json(&summary_file, &summary);
+    // A patch that changes no test's outcome.
+    let patch = "--- notes.txt\n+++ notes.txt\n@@ -0,0 +1 @@\n+x\n";
+    let env = tests_fixture(&fx, patch, "");
+    let opts = target_options(&fx, "mini-tests");
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    let doc = tests_doc(&fx);
+    let frozen = get_field(&doc, "frozen").and_then(|f| get_field(f, "unlisted")).cloned();
+    assert_eq!(
+        frozen,
+        Some(Value::Array(vec![Value::Str("refused_tu.cpp".to_owned())])),
+        "{transcript}"
+    );
+    assert_eq!(get_field(&doc, "status").and_then(Value::as_str), Some("same"), "{transcript}");
+    assert!(matches!(r, Ok(false)), "{r:?}\n{transcript}");
+
+    let registry = fs::read_to_string(fx.repo.join("bench/targets.toml")).unwrap();
+    fs::write(
+        fx.repo.join("bench/targets.toml"),
+        format!("{registry}[[mini-tests.frozen]]\nunit = \"refused_tu.cpp\"\nwhy = \"w\"\nuntil = \"u\"\n"),
+    )
+    .unwrap();
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    let doc = tests_doc(&fx);
+    let frozen = get_field(&doc, "frozen").and_then(|f| get_field(f, "unlisted")).cloned();
+    assert_eq!(frozen, Some(Value::Array(Vec::new())), "{transcript}");
+    assert!(matches!(r, Ok(true)), "{r:?}\n{transcript}");
+}
+
 /// R-1 review (§6.6.2): a target whose fold failed checks no witness, and says
 /// so: the line prints `witnesses=-` and the history line has no witness
 /// counts, never `0/0`.
@@ -5026,4 +5378,94 @@ fn target_run_fold_error_checks_no_witness_and_prints_dash() {
     assert!(!args.lines().any(|l| l.starts_with("units ")), "{args}");
     let history = fs::read_to_string(fx.repo.join("curves/mini-witness.jsonl")).unwrap();
     assert!(!history.contains("witnesses_"), "{history}");
+}
+
+/// H-2 review round 1 F1: the baseline side is configured with the corpus
+/// row's cmake arguments as they are now (`bench/corpora.toml`), so the cache
+/// key holds those arguments, not the corpus's `configure.stamp` (written by
+/// the last `corpus configure`): a row change without a reconfigure is a new
+/// key, never a cached baseline built with the old arguments.
+#[test]
+fn target_tests_a_row_configure_change_is_a_new_baseline() {
+    let fx = target_fixture();
+    let env = tests_fixture(&fx, TESTS_PATCH, "");
+    let opts = target_options(&fx, "mini-tests");
+    let (_, transcript) = tests_run(&fx, &env, &opts);
+    assert!(transcript.contains("baseline: cached as"), "{transcript}");
+
+    let toml = fx.repo.join("bench/corpora.toml");
+    let text = fs::read_to_string(&toml).unwrap();
+    assert!(text.contains("configure = []"), "{text}");
+    fs::write(&toml, text.replacen("configure = []", "configure = [\"-DPROBE_ROW_CHANGE=ON\"]", 1))
+        .unwrap();
+    fs::remove_file(fx.stage.join("cmake-calls")).unwrap();
+    let (_, transcript) = tests_run(&fx, &env, &opts);
+    let calls = fs::read_to_string(fx.stage.join("cmake-calls")).unwrap();
+    assert!(calls.contains("-DPROBE_ROW_CHANGE=ON"), "the migrated side has the new args: {calls}");
+    assert!(
+        !transcript.contains("baseline: reused"),
+        "a baseline configured without -DPROBE_ROW_CHANGE=ON was reused against a migrated side \
+         configured with it:\n{transcript}\ncmake calls:\n{calls}"
+    );
+}
+
+/// H-2 review round 1 F3, `spec/harness.md` §6.6.3: "the run appends one history line ... also when
+/// it ends in an error". An error on the baseline side (here a baseline
+/// report that is not JSON) after the migration ran returns before the
+/// deferred history line is written.
+#[test]
+fn target_tests_a_baseline_error_still_appends_the_history_line() {
+    let fx = target_fixture();
+    let env = tests_fixture(&fx, TESTS_PATCH, "");
+    common::write_executable(
+        &fx.stage.join("test-binary"),
+        "#!/bin/sh\nfor a; do case \"$a\" in --gtest_output=json:*) out=\"${a#--gtest_output=json:}\" ;; \
+         esac; done\nprintf 'not json' > \"$out\"\n",
+    )
+    .unwrap();
+    let (r, transcript) = tests_run(&fx, &env, &target_options(&fx, "mini-tests"));
+    assert!(matches!(&r, Err(Failure::Error(_))), "{r:?}\n{transcript}");
+    assert!(fx.stage.join("slip-args").exists(), "the migration ran:\n{transcript}");
+    assert_reaped(&fx);
+    let history = fs::read_to_string(fx.repo.join("curves/mini-tests.jsonl")).unwrap_or_default();
+    assert_eq!(
+        history.lines().count(),
+        1,
+        "no history line for a run whose migration ran and whose baseline errored: {r:?}\n{transcript}"
+    );
+}
+
+/// H-2 review round 1 F2: a companion patch that applies: it runs after the read-only check (so it
+/// may edit a read-only file, `src/dep/keep.h`), and the migrated binaries
+/// are built from the tree it leaves (T1's `b` passes again).
+#[test]
+fn target_tests_a_companion_patch_applies_after_the_read_only_check() {
+    let fx = target_fixture();
+    fs::create_dir_all(fx.repo.join("bench/patches")).unwrap();
+    fs::write(
+        fx.repo.join("bench/patches/fix.patch"),
+        "--- tests_T1.txt\n+++ tests_T1.txt\n@@ -1,2 +1,2 @@\n a passed\n-b failed\n+b passed\n\
+         --- dep/keep.h\n+++ dep/keep.h\n@@ -1,2 +1,3 @@\n #pragma once\n \
+         namespace legacy { int dep_anchor(); }\n+// companion\n",
+    )
+    .unwrap();
+    let env = tests_fixture(
+        &fx,
+        TESTS_PATCH,
+        "[[mini-tests.patch]]\npath = \"bench/patches/fix.patch\"\nwhy = \"w\"\nuntil = \"u\"\n",
+    );
+    let (r, transcript) = tests_run(&fx, &env, &target_options(&fx, "mini-tests"));
+    assert!(r.is_ok(), "{r:?}\n{transcript}");
+    let doc = tests_doc(&fx);
+    assert_eq!(
+        get_field(&doc, "readonly").and_then(|r| get_field(r, "changed")),
+        Some(&Value::Array(Vec::new())),
+        "{transcript}"
+    );
+    assert_eq!(
+        get_field(binary_doc(&doc, "T1"), "status").and_then(Value::as_str),
+        Some("same"),
+        "{transcript}"
+    );
+    assert_reaped(&fx);
 }
