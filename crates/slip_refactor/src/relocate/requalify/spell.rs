@@ -2,46 +2,42 @@
 //! 195-K §2.5): the pieces that replace a written name's whole claim site, from
 //! its first component (or its `::`) through its anchor (R12).
 //!
-//! **Interim of Kiln KR-5 (ledger rows 111 and 112, closed by K4).** Until Kiln
-//! returns the identifiers of a respelled name and says whether a name may be
-//! respelled at all, this module reads them from Kiln's records it already has:
+//! **Kiln answers every spelling (WP-405, C-1).** Each question is asked in the
+//! plan's exact projection ([`super::retained::session`]: the openings the plan
+//! renames in place, its W1 segments and its added directives), never in a view
+//! that cuts a namespace and pastes it under `--to`. Slip does not decide what a
+//! path names: shadowing, inline and unnamed components, and macros named like
+//! a component are Kiln's. The forms, in order (195-K §2.5):
 //!
-//! - **The namespace path derivation (row 111).** A view's components are the
-//!   names of the namespaces that hold it (`Decl::ctx`, through linkage and
-//!   `export` blocks), each read from the namespace declaration's own name; a
-//!   path is accepted only if Kiln's `resolve_ns_path` names the view by it from
-//!   the translation unit (for a view that moves, under the counterfactual that
-//!   gives the root's content to `--to`).
-//! - **The respellable allow-list (row 112).** A name is respelled only when its
-//!   anchor ends the claim site and is one plain tier-0 identifier of an owned
-//!   file (tier 1 when the site is argument text, every component then at tier
-//!   1: `Row::landing`; tier 2 when it is replacement-list text, every
-//!   component then a tier-2 token of an owned file: `Row::body`), or a plain tier-0 operator declarator-id with a
-//!   selected namespace route (WP-306). An unqualified identifier also starts its site. Every written
-//!   component before the anchor names
-//!   a namespace; and no component of the view is unnamed, or inline without
-//!   the row writing it (R4, item 8: always a refusal, `inline_view`, decided
-//!   from Kiln's `is_inline` flag; whether a shorter spelling names the same
-//!   set is lookup, Kiln's KR-5, never decided here).
-//! - **No trivia inside the name (ledger row 110).** Kiln records each
-//!   component's token, not the `::` between them nor any blank or comment;
-//!   until it does (Kiln WP-4309), a name whose recorded tokens are not
-//!   separated by exactly a `::`'s two bytes is `refuse(comment_in_name)` (a
-//!   respelling would drop what is there). The gaps' bytes are never read.
+//! 1. the name as written, when Kiln certifies it (`respell_admissible` with no
+//!    component replaced, toward the translation unit): a keep;
+//! 2. for a name written qualified and not rooted, its namespace components
+//!    replaced by the path Kiln returns for the anchor's projected namespace
+//!    (`respell_admissible_projected`), not rooted: rung 1;
+//! 3. the same path rooted, `::` first: rung 3 (rung 1 when the name was
+//!    written rooted).
 //!
-//! Kiln supplies the names. The source range checks only confirm their exact
-//! spelling and that the edit can be placed.
+//! When Kiln refuses all of them the name is `spell_rejected` with Kiln's
+//! `RequalReason` of the rooted form as its code (`kiln_<reason>`). A function
+//! or variable declarator takes Kiln's declarator queries (an exact-site proof:
+//! its type specifier can fuse with a new qualifier).
+//!
+//! What stays Slip's is placement: the anchor's token ([`anchor_piece`], at the
+//! site's tier), no trivia inside the name (ledger row 110, [`only_tokens`]),
+//! and the lexer's check that the pieces leave every token where it is
+//! ([`spliced`]).
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, RouteKind, WrittenRef, WrittenRefId};
-use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, resolve_ns_path};
+use slip_kiln::kiln::ast::{Ast, NsRef};
 use slip_kiln::kiln::requal::{
-    MemberDeclaratorForm, RequalSession, SplitSegmentRefusal, UnchangedDeclarator,
-    respell_admissible, respell_member_declarator_admissible, respell_member_declarator_in_place,
-    respell_namespace_declarator_admissible, respell_out_of_line_in_place,
+    MemberDeclaratorForm, RequalSession, UnchangedDeclarator, respell_admissible,
+    respell_admissible_projected, respell_member_declarator_admissible,
+    respell_member_declarator_in_place, respell_namespace_declarator_admissible,
+    respell_out_of_line_in_place,
 };
 use slip_kiln::kiln::source::Span;
 use slip_kiln::kiln::source::symbol::Symbol;
@@ -49,34 +45,36 @@ use slip_kiln::ranges::{Tier, file_range_of_span_in, token_range_or_why};
 use slip_kiln::sites::{Located, Sites};
 use slip_model::Digest;
 use slip_model::edits::{Piece, Reason, tiers};
-
-use super::rejected::{SpellRejected as R, Why};
 use slip_model::migrate::MigrateRule;
 
+use super::rejected::{SpellRejected as R, Why};
+use super::retained::Unprojected;
 use super::rows::Site;
 use super::world::{Side, World};
 
-/// Bound on a namespace's depth and on a qualifier chain's length.
+/// Bound on a qualifier chain's length.
 const MAX_DEPTH: usize = 256;
 
-/// Which written form an edit takes (195-K §2.5, J0's fixed rungs).
+/// Which written form an edit asks for (195-K §2.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Rung {
-    /// Rung 1 for a `Reroot`: the root's own components respelled under `--to`,
-    /// nothing else of the name changes (253r §2.3 row 3).
+    /// A `Reroot`: the walk is alive once the root's components are respelled.
     Reroot,
-    /// Rung 1 for a qualified `Spell`: the written qualifier with its changed
-    /// components replaced, `::` kept if written.
+    /// A qualified `Spell`: the name as written, else its namespace components
+    /// replaced, else rooted.
     Written,
-    /// Rung 3: the full path with `::`.
+    /// An unqualified `Spell`: the name as written, else rooted.
     Full,
+    /// Rule 3's rooted spelling of a landing (§11.8): rooted only.
+    Rooted,
 }
 
-/// What an edit wrote: its pieces and the rung it took (a rung 1 that can only
-/// be written absolutely is counted as rung 3).
+/// What an edit wrote: its pieces and the rung it took, a keep Kiln certifies
+/// with the declarator's binding obligation, or a keep of the name as written.
 pub(super) enum Spelled {
     Replace(Replacement),
     KeepCertified(Digest),
+    Keep,
 }
 
 pub(super) struct Replacement {
@@ -86,59 +84,9 @@ pub(super) struct Replacement {
     pub(super) unkeyed: bool,
 }
 
-/// One namespace of a view's path, outermost first.
-#[derive(Clone, Copy, Debug)]
-struct Component {
-    /// The namespace (its primary declaration).
-    ns: DeclId,
-    /// Its name; `None` for an unnamed namespace.
-    name: Option<Symbol>,
-    inline: bool,
-}
-
-/// The namespaces holding `view` (itself included), outermost first: Kiln's
-/// `ctx` chain through linkage and `export` blocks to the translation unit
-/// (row 111). `None` when the chain meets anything else or never ends.
-fn view_path(ast: &Ast, view: DeclId) -> Option<Vec<Component>> {
-    let mut out = Vec::new();
-    let mut cur = ast.primary_context(ast.redecl_context(view));
-    for _ in 0..MAX_DEPTH {
-        match ast.decls.get(cur).kind() {
-            DeclKind::TranslationUnit => {
-                out.reverse();
-                return Some(out);
-            }
-            DeclKind::Namespace => {
-                let anon = ast.is_anonymous_namespace(cur);
-                let name = if anon { None } else { ast.decls.get(cur).name().as_ident() };
-                if !anon && name.is_none() {
-                    return None;
-                }
-                out.push(Component { ns: cur, name, inline: ast.is_inline_namespace(cur) });
-                let parent = ast.decls.get(cur).ctx()?;
-                cur = ast.primary_context(ast.redecl_context(parent));
-            }
-            _ => return None,
-        }
-    }
-    None
-}
-
-/// The namespace a qualifier component names (its found declaration, an alias
-/// followed by Kiln), and whether it was written as an alias.
-fn component_namespace(ast: &Ast, d: DeclId) -> Option<(DeclId, bool)> {
-    match ast.decls.get(d).kind() {
-        DeclKind::Namespace => Some((ast.primary_context(d), false)),
-        DeclKind::NamespaceAlias => {
-            let t = ast.resolve_alias(d);
-            (ast.decls.get(t).kind() == DeclKind::Namespace).then(|| (ast.primary_context(t), true))
-        }
-        _ => None,
-    }
-}
-
-/// The written name's components, leader first, and whether `::` leads it.
-fn chain(ast: &Ast, anchor: WrittenRefId) -> Result<(Vec<WrittenRefId>, bool), Why> {
+/// The written name's components, leader first (Kiln's qualifier links), and
+/// whether `::` leads it.
+fn components(ast: &Ast, anchor: WrittenRefId) -> Result<(Vec<WrittenRefId>, bool), Why> {
     let wr = &ast.written_refs;
     let mut out = vec![anchor];
     let mut cur = anchor;
@@ -169,8 +117,13 @@ pub(super) struct Ask<'a> {
     pub(super) rule: &'a MigrateRule,
     pub(super) sites: &'a Sites<'a, 'a>,
     pub(super) world: &'a World<'a>,
+    /// The unit as it is, for Kiln's in-place declarator queries.
     pub(super) requal: Option<&'a RequalSession<'a, 'static>>,
-    pub(super) retained: Option<Result<&'a RequalSession<'a, 'static>, &'a SplitSegmentRefusal>>,
+    /// The plan's exact projection, where Kiln answers every spelling, or why
+    /// there is none.
+    pub(super) projection: Result<&'a RequalSession<'a, 'static>, &'a Unprojected>,
+    /// A retained declarator of a wrapped plan with no projection, which a
+    /// paired mover's pin cures: refused `declarator_placement_unknown`.
     pub(super) refuse_wrapped_retained: bool,
     /// The anchor row.
     pub(super) anchor: WrittenRefId,
@@ -183,26 +136,24 @@ pub(super) struct Ask<'a> {
     /// tier 1) or replacement-list text (`Tier::MacroBody`, `Row::body`:
     /// every component a tier-2 token, `Sites::body_token`).
     pub(super) tier: Tier,
-    /// The namespace declarations each component before the anchor found
-    /// (`Classifier::found`), leader first.
-    pub(super) qualifiers: Vec<Vec<DeclId>>,
     /// `site` is a head site's (`Row::head`; design macro-viability §3.1,
     /// H2): the head's bytes, leader through the last qualifier component,
     /// without the `::` before the anchor. The spelling is the rooted path
-    /// of the view alone ([`head_pieces`]); the anchor is not written.
+    /// Kiln returns ([`head_replacement`]); the anchor is not written.
     pub(super) head: bool,
 }
 
-/// The pieces of a `Spell` toward `view` on `side` at `rung` (`Written` or
-/// `Full`), or of a `Reroot` (`Rung::Reroot`, `view` unread).
+/// The pieces of an edit at `rung` toward `view` on `side` (`view` is read
+/// only by the declarator queries).
 ///
 /// # Errors
 ///
-/// The reason the name is not respelled: `spell_rejected`, a [`Why::Spell`] of its code (the
-/// allow-list, row 112, or the path derivation, row 111),
-/// [`Reason::CommentInName`] (row 110), [`Reason::UnnamedView`] or
-/// [`Reason::InlineView`] (R4). `spell_rejected` too when the
-/// written pieces would not lex as written where they stand ([`spliced`]).
+/// The reason the name is not respelled: `spell_rejected` with Kiln's reason
+/// ([`Why::Kiln`]) or Slip's code ([`Why::Spell`]: placement, or a projection
+/// Kiln's API does not take), [`Reason::CommentInName`] (row 110), or
+/// [`Reason::DeclaratorPlacementUnknown`] for a declarator Kiln does not
+/// certify. `spell_rejected` too when the written pieces would not lex as
+/// written where they stand ([`spliced`]).
 pub(super) fn spell(
     ask: &Ask<'_>,
     keys: &mut Keys<'_>,
@@ -258,81 +209,84 @@ fn pieces_of(
     view: DeclId,
 ) -> Result<Spelled, Why> {
     let ast = ask.unit.ast();
-    let (components, global) = chain(ast, ask.anchor)?;
-    if components.len() != ask.qualifiers.len() + 1 {
-        return Err(R::QualifierCountMismatch.into());
-    }
+    let (components, global) = components(ast, ask.anchor)?;
+    let qualifiers = &components[..components.len() - 1];
+    let replaced = u8::try_from(qualifiers.len()).map_err(|_| R::QualifierTooDeep)?;
     if ask.head {
-        return head_pieces(ask, &components[..components.len() - 1], global, rung, side, view);
+        // H2: a head's edit is always rooted, the path alone.
+        only_tokens(ask, qualifiers, global, None)?;
+        let session = ask.projection.map_err(Unprojected::why)?;
+        let path = respell_admissible_projected(session, ask.anchor, replaced, true)?;
+        return Ok(Spelled::Replace(head_replacement(texts(ast, path))));
     }
     let anchor = anchor_piece(ask, keys)?;
-    only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo))?;
-    let unqualified = components.len() == 1 && !global;
-    let needs_declarator_proof =
-        side == Side::M && !global && function_or_variable_declarator(ast, ask.terminal);
-    let exact_spelling = |anchor: AnchorPiece| {
-        if needs_declarator_proof && ast.written_refs.get(ask.anchor).role == RefRole::Nns {
-            return in_place_member_path(ask, view, &components, anchor.lo)
-                .map(|path| Spelled::Replace(spelled(false, path, anchor, 1)))
-                .map_err(Why::from);
-        }
-        in_place_path(ask, view)
-            .map(|path| Spelled::Replace(spelled(true, path, anchor, 3)))
-            .map_err(|why| {
-                if needs_declarator_proof { Reason::DeclaratorPlacementUnknown.into() } else { why }
-            })
-    };
-    let (lead, path): (bool, Vec<Vec<u8>>) = match rung {
-        Rung::Reroot => reroot(ask, global)?,
-        Rung::Written | Rung::Full => {
-            let image = match image_path(ask, side, view) {
-                Ok(image) => image,
-                Err(Why::Spell(_)) if side == Side::M => {
-                    return exact_spelling(anchor);
-                }
-                Err(reason) => return Err(reason),
-            };
-            let names: Vec<Vec<u8>> = image.iter().map(|c| c.text.clone()).collect();
-            let (lead, dropped) = if rung == Rung::Full || unqualified || global {
-                (true, 0)
-            } else {
-                relative(ask, &names)?
-            };
-            // R4: an inline component the edit writes past is written only where
-            // the row wrote it (a component the leader's lookup supplies is not
-            // passed over). Any other is `inline_view`, always: whether the
-            // name as written, or a shorter spelling, still names the same set
-            // is lookup (Kiln KR-5), never decided from the sides here (WP-249
-            // FR1, MF-1: the route can move with the root).
-            let written: Vec<DeclId> = ask
-                .qualifiers
-                .iter()
-                .filter_map(|set| one_namespace(ast, set).map(|(ns, _)| ns))
-                .collect();
-            if image[dropped..].iter().any(|c| c.inline && !written.contains(&c.ns)) {
-                return Err(Reason::InlineView.into());
-            }
-            (lead, names[dropped..].to_vec())
-        }
-    };
-    if lead && needs_declarator_proof {
-        return exact_spelling(anchor);
-    }
-    if lead && !global {
+    only_tokens(ask, qualifiers, global, Some(anchor.lo))?;
+    let declarator = function_or_variable_declarator(ast, ask.terminal);
+    if declarator && side == Side::S && rung != Rung::Reroot && rung != Rung::Rooted {
+        // A retained declarator: Kiln's declarator queries in the projection.
+        let refuse = Why::from(Reason::DeclaratorPlacementUnknown);
         if ask.refuse_wrapped_retained {
-            return Err(Reason::DeclaratorPlacementUnknown.into());
+            return Err(refuse);
         }
-        if let Some(retained) = ask.retained {
-            let session = retained.map_err(|_| Why::from(Reason::DeclaratorPlacementUnknown))?;
-            return retained_declarator(ask, session, view, components.len() - 1, anchor)
-                .map_err(Why::from);
-        }
+        let session = ask.projection.map_err(|_| refuse)?;
+        return retained_declarator(ask, session, view, qualifiers.len(), anchor)
+            .map_err(Why::from);
     }
-    let rung_n = match (rung, lead && !global) {
-        (Rung::Reroot, _) | (Rung::Written, false) => 1,
-        (Rung::Written, true) | (Rung::Full, _) => 3,
-    };
-    Ok(Spelled::Replace(spelled(lead, path, anchor, rung_n)))
+    let needs_declarator_proof = side == Side::M && !global && declarator;
+    if needs_declarator_proof && ast.written_refs.get(ask.anchor).role == RefRole::Nns {
+        return in_place_member_path(ask, view, &components, anchor.lo)
+            .map(|path| Spelled::Replace(spelled(false, path, anchor, 1)))
+            .map_err(Why::from);
+    }
+    if !needs_declarator_proof {
+        return projected(ask, rung, replaced, global, anchor);
+    }
+    // A moved declarator: the projection's answer, else Kiln's in-place query
+    // over the openings the plan renames.
+    let fallback = AnchorPiece { piece: anchor.piece.clone(), lo: anchor.lo };
+    projected(ask, rung, replaced, global, anchor).or_else(|_| {
+        in_place_path(ask, view)
+            .map(|path| Spelled::Replace(spelled(true, path, fallback, 3)))
+            .map_err(|_| Reason::DeclaratorPlacementUnknown.into())
+    })
+}
+
+/// The forms of 195-K §2.5 in order, each certified by Kiln in the plan's
+/// projection: the name as written (a keep; not for rule 3's [`Rung::Rooted`]),
+/// its `replaced` namespace components replaced by the anchor's projected
+/// namespace path (a name written qualified, not rooted: rung 1), then that
+/// path rooted (rung 3, or rung 1 when the name was written rooted). The
+/// refusal is Kiln's reason for the rooted form.
+fn projected(
+    ask: &Ask<'_>,
+    rung: Rung,
+    replaced: u8,
+    global: bool,
+    anchor: AnchorPiece,
+) -> Result<Spelled, Why> {
+    let ast = ask.unit.ast();
+    let session = ask.projection.map_err(Unprojected::why)?;
+    if rung != Rung::Rooted
+        && respell_admissible(session, ask.anchor, 0, NsRef::Real(ast.tu), false).is_ok()
+    {
+        return Ok(Spelled::Keep);
+    }
+    if replaced > 0
+        && !global
+        && rung != Rung::Rooted
+        && let Ok(path) = respell_admissible_projected(session, ask.anchor, replaced, false)
+        && !path.is_empty()
+    {
+        return Ok(Spelled::Replace(spelled(false, texts(ast, path), anchor, 1)));
+    }
+    let path = respell_admissible_projected(session, ask.anchor, replaced, true)?;
+    let rung = if global && matches!(rung, Rung::Written | Rung::Reroot) { 1 } else { 3 };
+    Ok(Spelled::Replace(spelled(true, texts(ast, path), anchor, rung)))
+}
+
+/// The identifiers of a path Kiln returned.
+fn texts(ast: &Ast, path: Vec<Symbol>) -> Vec<Vec<u8>> {
+    path.into_iter().map(|s| ast.symbols().as_str(s).as_bytes().to_vec()).collect()
 }
 
 /// Adding a leading `::` to these declarators requires exact-site proof.
@@ -662,38 +616,6 @@ fn only_tokens(
     Ok(())
 }
 
-/// H2 (design macro-viability §3.1): the pieces of a head site, the rooted
-/// path of `view` on `side` (`::` and its components, each an identifier
-/// without a key), always rung 3; for a `Reroot` (`rung`), the written
-/// head with its root respelled, led by `::`. The head's tokens are the site's alone,
-/// separated by exactly `::` ([`only_tokens`]); an inline component the
-/// head does not write is `inline_view` (R4), as for a whole name. The
-/// anchor's identity is the head obligation's (§3.4), not a piece's.
-fn head_pieces(
-    ask: &Ask<'_>,
-    qualifiers: &[WrittenRefId],
-    global: bool,
-    rung: Rung,
-    side: Side,
-    view: DeclId,
-) -> Result<Spelled, Why> {
-    let ast = ask.unit.ast();
-    only_tokens(ask, qualifiers, global, None)?;
-    if rung == Rung::Reroot {
-        // The written head is rooted by its spelling (its leader names the
-        // root or a namespace above it): its root respelled, led by `::`.
-        let (_, path) = reroot(ask, true)?;
-        return Ok(Spelled::Replace(head_replacement(path)));
-    }
-    let image = image_path(ask, side, view)?;
-    let written: Vec<DeclId> =
-        ask.qualifiers.iter().filter_map(|set| one_namespace(ast, set).map(|(ns, _)| ns)).collect();
-    if image.iter().any(|c| c.inline && !written.contains(&c.ns)) {
-        return Err(Reason::InlineView.into());
-    }
-    Ok(Spelled::Replace(head_replacement(image.into_iter().map(|c| c.text).collect())))
-}
-
 /// A head's pieces: `::` before each component of `path`, each an
 /// identifier without a key; rung 3.
 fn head_replacement(path: Vec<Vec<u8>>) -> Replacement {
@@ -703,231 +625,4 @@ fn head_replacement(path: Vec<Vec<u8>>) -> Replacement {
         pieces.push(Piece::Identifier { text, key: None });
     }
     Replacement { pieces, rung: 3, unkeyed: false }
-}
-
-/// The single namespace a qualifier component's found set names, if one.
-fn one_namespace(ast: &Ast, set: &[DeclId]) -> Option<(DeclId, bool)> {
-    let mut out: Option<(DeclId, bool)> = None;
-    for &d in set {
-        let (ns, alias) = component_namespace(ast, d)?;
-        match out {
-            Some((n, _)) if n != ns => return None,
-            Some((n, a)) => out = Some((n, a || alias)),
-            None => out = Some((ns, alias)),
-        }
-    }
-    out
-}
-
-/// A component of the image path: the namespace it names now (`None` for a
-/// namespace `--to` creates) and its text.
-struct ImageComponent {
-    ns: DeclId,
-    text: Vec<u8>,
-    inline: bool,
-}
-
-/// The view's path in the image (row 111): its own names for a view that
-/// stays (`S`) or is outside the root (`Out`); `--to` and the names below the
-/// root for a view that moves (`M`). Accepted only when `resolve_ns_path`
-/// names the view by it from the translation unit.
-fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<Vec<ImageComponent>, Why> {
-    let ast = ask.unit.ast();
-    let path = view_path(ast, view).ok_or(R::ImageViewPathUnknown)?;
-    if path.iter().any(|c| c.name.is_none()) {
-        return Err(Reason::UnnamedView.into());
-    }
-    let text = |c: &Component| -> Vec<u8> {
-        c.name.map(|s| ast.symbols().as_str(s).as_bytes().to_vec()).unwrap_or_default()
-    };
-    let target = NsRef::Real(ast.primary_context(ast.redecl_context(view)));
-    match side {
-        Side::S | Side::Out => {
-            let syms: Vec<Symbol> = path.iter().filter_map(|c| c.name).collect();
-            let got = resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
-                .map_err(|_| R::ImageLookupFailed)?;
-            if got != Some(target) {
-                return Err(R::ImageNamesOther.into());
-            }
-            Ok(path
-                .iter()
-                .map(|c| ImageComponent { ns: c.ns, text: text(c), inline: c.inline })
-                .collect())
-        }
-        Side::M => {
-            let from = &ask.rule.from;
-            let to = &ask.rule.to;
-            // The root's position on the view's path: the view is the root or
-            // under it.
-            if path.len() < from.len()
-                || path[..from.len()].iter().zip(from).any(|(c, f)| text(c) != *f)
-            {
-                return Err(R::MovedViewOutsideFrom.into());
-            }
-            let below = &path[from.len()..];
-            // The image's components: `--to` (which names no namespace of the
-            // unit's path), then the ones below the root.
-            let mut syms: Vec<Symbol> = to
-                .iter()
-                .map(|t| std::str::from_utf8(t).map(|s| ast.symbols().intern(s)))
-                .collect::<Result<_, _>>()
-                .map_err(|_| R::MovedToNotUtf8)?;
-            syms.extend(below.iter().filter_map(|c| c.name));
-            let empty = resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
-                .map_err(|_| R::MovedLookupFailed)?;
-            if empty.is_none() {
-                admit_moved(ast, &path, from.len(), &syms[..to.len()], &syms, target)?;
-            }
-            // `--to`'s components are never inline here: the root keeps its own
-            // inline-ness (WB1) and is not one of the view's written components.
-            let mut out: Vec<ImageComponent> = to
-                .iter()
-                .map(|t| ImageComponent { ns: ast.tu, text: t.clone(), inline: false })
-                .collect();
-            out.extend(below.iter().map(|c| ImageComponent {
-                ns: c.ns,
-                text: text(c),
-                inline: c.inline,
-            }));
-            Ok(out)
-        }
-    }
-}
-
-/// Admits a moved view's image path when it names no namespace of the unit
-/// yet: under the counterfactual that creates the missing components of
-/// `--to` and gives it the root's child on the view's path (or, for the root
-/// itself, the new `--to`), the path must name the view (or `--to`).
-fn admit_moved(
-    ast: &Ast,
-    path: &[Component],
-    root_len: usize,
-    to: &[Symbol],
-    image: &[Symbol],
-    target: NsRef,
-) -> Result<(), Why> {
-    let tu = NsRef::Real(ast.tu);
-    // The longest prefix of `--to` that exists.
-    let mut parent = tu;
-    let mut new_ns: Vec<NewNs> = Vec::new();
-    for (i, &sym) in to.iter().enumerate() {
-        if new_ns.is_empty() {
-            let got = resolve_ns_path(ast, &NsCounterfactual::NONE, tu, &to[..=i])
-                .map_err(|_| R::AdmitToLookupFailed)?;
-            if let Some(n) = got {
-                parent = n;
-                continue;
-            }
-        }
-        new_ns.push(NewNs { parent, name: sym, inline: false });
-        parent = NsRef::New(u32::try_from(new_ns.len() - 1).map_err(|_| R::AdmitNewNsOverflow)?);
-    }
-    let to_ref = parent;
-    let rehome: Vec<(DeclId, NsRef)> =
-        path.get(root_len).map(|child| vec![(child.ns, to_ref)]).unwrap_or_default();
-    let expected = if path.len() == root_len { to_ref } else { target };
-    let cf = NsCounterfactual { new_ns: &new_ns, rehome_ns: &rehome, ..NsCounterfactual::NONE };
-    match resolve_ns_path(ast, &cf, tu, image) {
-        Ok(Some(got)) if got == expected => Ok(()),
-        _ => Err(R::AdmitNamesOther.into()),
-    }
-}
-
-/// Rung 1 of a qualified `Spell` not led by `::`: when the written leader
-/// names the root or a namespace above it (`legacy::…`, `outer::legacy::…`:
-/// rooted by its spelling), the image path without the path of the namespace
-/// that holds the leader, when the image path starts with it (only the
-/// changed components replaced); else the absolute form (`lead`), counted as
-/// rung 3. A leader below the root, an alias or no namespace takes the
-/// absolute form: its lookup starts at the holder, whose scope the move may
-/// change (the reference rewriter's rule; review `detail` on both sides).
-fn relative(ask: &Ask<'_>, image: &[Vec<u8>]) -> Result<(bool, usize), Why> {
-    let ast = ask.unit.ast();
-    let Some((c0, alias)) = ask.qualifiers.first().and_then(|set| one_namespace(ast, set)) else {
-        return Ok((true, 0));
-    };
-    if alias {
-        return Ok((true, 0));
-    }
-    let leader_path = view_path(ast, c0).ok_or(R::LeaderViewPathUnknown)?;
-    if leader_path.iter().any(|c| c.name.is_none()) {
-        return Ok((true, 0));
-    }
-    let leader_names: Vec<Vec<u8>> = leader_path
-        .iter()
-        .filter_map(|c| c.name.map(|s| ast.symbols().as_str(s).as_bytes().to_vec()))
-        .collect();
-    if leader_names.len() > ask.rule.from.len()
-        || ask.rule.from[..leader_names.len()] != leader_names[..]
-    {
-        return Ok((true, 0));
-    }
-    let base: Vec<Vec<u8>> = leader_names[..leader_names.len() - 1].to_vec();
-    if image.len() > base.len() && image[..base.len()] == base[..] {
-        Ok((false, base.len()))
-    } else {
-        Ok((true, 0))
-    }
-}
-
-/// Rung 1 of a `Reroot`: the written components that name the root and the
-/// namespaces above it, replaced by `--to` relative to where the leader is
-/// looked up (or absolutely when `--to` is not under it, or `::` was
-/// written); the components after the root re-emitted from their namespaces'
-/// own names.
-fn reroot(ask: &Ask<'_>, global: bool) -> Result<(bool, Vec<Vec<u8>>), Why> {
-    let ast = ask.unit.ast();
-    let from = &ask.rule.from;
-    let to = &ask.rule.to;
-    let mut named: Vec<DeclId> = Vec::with_capacity(ask.qualifiers.len());
-    for set in &ask.qualifiers {
-        match one_namespace(ast, set) {
-            Some((ns, false)) => named.push(ns),
-            // An alias, or a component naming no one namespace: not respelled.
-            _ => return Err(R::RerootQualifierNotNamespace.into()),
-        }
-    }
-    let paths: Vec<Vec<Component>> = named
-        .iter()
-        .map(|&ns| view_path(ast, ns).ok_or(Why::from(R::RerootViewPathUnknown)))
-        .collect::<Result<_, _>>()?;
-    let text = |c: &Component| -> Option<Vec<u8>> {
-        c.name.map(|s| ast.symbols().as_str(s).as_bytes().to_vec())
-    };
-    // The component that names the root.
-    let j = paths
-        .iter()
-        .position(|p| {
-            p.len() == from.len() && p.iter().zip(from).all(|(c, f)| text(c).as_ref() == Some(f))
-        })
-        .ok_or(R::RerootNoRootComponent)?;
-    // Components 0..=j name `from[len - (j + 1)..]`, each the previous one's
-    // child.
-    if j + 1 > from.len() {
-        return Err(R::RerootRootTooDeep.into());
-    }
-    for i in 1..=j {
-        let parent = paths[i].len().checked_sub(2).map(|k| paths[i][k].ns);
-        if parent != Some(named[i - 1]) {
-            return Err(R::RerootChainBrokenAbove.into());
-        }
-    }
-    let base = &from[..from.len() - (j + 1)];
-    let (lead, mut out) = if global || !to.starts_with(base) {
-        (true, to.clone())
-    } else {
-        (false, to[base.len()..].to_vec())
-    };
-    if out.is_empty() {
-        return Err(R::RerootEmptySpelling.into());
-    }
-    for (i, p) in paths.iter().enumerate().skip(j + 1) {
-        let parent = p.len().checked_sub(2).map(|k| p[k].ns);
-        if parent != Some(named[i - 1]) {
-            return Err(R::RerootChainBrokenBelow.into());
-        }
-        let last = p.last().ok_or(R::RerootEmptyPath)?;
-        out.push(text(last).ok_or(Why::from(Reason::UnnamedView))?);
-    }
-    Ok((lead, out))
 }

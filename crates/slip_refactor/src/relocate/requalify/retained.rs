@@ -16,6 +16,7 @@ use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc};
 use slip_model::migrate::MigrateRule;
 
+use super::rejected::{SpellRejected, Why};
 use super::rows::{Proposal, Row};
 use super::udir::{AfterImage, PAIR_ORDER, UdirEdit};
 use super::world::World;
@@ -163,33 +164,61 @@ fn added_directive<'a>(
     })
 }
 
-type Proof<'u> = Result<RequalSession<'u, 'static>, SplitSegmentRefusal>;
+/// Why the plan has no projection for Kiln to answer in: Kiln refused the
+/// split, or the plan's edits are outside what the projection takes.
+#[derive(Clone, Debug)]
+pub(super) enum Unprojected {
+    Split(SplitSegmentRefusal),
+    Slip(SpellRejected),
+}
 
-/// Sets up the plan's exact projection for retained declarator queries. Directive
-/// or alias replacements are outside the added-directive API. An incomplete
-/// payload is a map error; a Kiln refusal leaves the existing cure available.
+impl Unprojected {
+    /// The refusal of a spelling asked in no projection: Kiln's reason, or the
+    /// code of the input Kiln's projection does not take.
+    pub(super) fn why(&self) -> Why {
+        match self {
+            Unprojected::Split(refusal) => Why::Kiln(refusal.reason),
+            Unprojected::Slip(code) => Why::Spell(*code),
+        }
+    }
+}
+
+pub(super) type Proof<'u> = Result<RequalSession<'u, 'static>, Unprojected>;
+
+/// Sets up the plan's exact projection (design 195-K §2.5; WP-405): Kiln
+/// answers every spelling question of the walk in it. Directive or alias
+/// replacements are outside the added-directive API. An incomplete payload is a
+/// map error; a projection Kiln refuses, or one the plan's edits are outside
+/// of, is `Err` in the proof, the refusal of every spelling asked in it.
 pub(super) fn session<'u>(
     unit: &'u Unit<'u>,
     rule: &MigrateRule,
     world: &World<'u>,
     rows: &[Row],
     after_image: &AfterImage,
-) -> Result<Option<Proof<'u>>, String> {
+) -> Result<Proof<'u>, String> {
+    let no = |code| Ok(Err(Unprojected::Slip(code)));
     let ([_], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
-        return Ok(None);
+        return no(SpellRejected::ProjectionRuleNotSimple);
     };
-    let (Some(openings), Some(pp), Ok(new_root)) =
-        (world.retained_openings(), unit.pp_record(), std::str::from_utf8(new_root))
-    else {
-        return Ok(None);
+    let Ok(new_root) = std::str::from_utf8(new_root) else {
+        return no(SpellRejected::ProjectionRuleNotSimple);
     };
+    let Some(openings) = world.retained_openings() else {
+        return no(if world.has_refused_openings() {
+            SpellRejected::ProjectionOpeningsRefused
+        } else {
+            SpellRejected::ProjectionNoRenamedOpening
+        });
+    };
+    let Some(pp) = unit.pp_record() else { return no(SpellRejected::ProjectionNoPpRecord) };
     let ast = unit.ast();
     let sm = unit.sm();
     if rows.iter().any(|row| {
         matches!(row.proposal, Proposal::Reroot | Proposal::Spell { .. })
             && ast.written_refs.get(row.terminal).role == RefRole::NamespaceAlias
     }) {
-        return Ok(None);
+        return no(SpellRejected::ProjectionAliasEdit);
     }
     let new_root = ast.symbols().intern(new_root);
     let projection = if world.has_wrapped_openings() {
@@ -198,7 +227,7 @@ pub(super) fn session<'u>(
                 check_coverage(&projection.edited, &projection.segments)?;
                 Some(projection)
             }
-            Err(refusal) => return Ok(Some(Err(refusal))),
+            Err(refusal) => return Ok(Err(Unprojected::Split(refusal))),
         }
     } else {
         None
@@ -206,10 +235,12 @@ pub(super) fn session<'u>(
     let boundaries = projection.as_ref().map(|p| &p.pair_boundaries);
     let mut additions = Vec::new();
     for (&decl, applied) in after_image {
-        let UdirEdit::Pair { file, at, path, .. } = &applied.edit else { return Ok(None) };
+        let UdirEdit::Pair { file, at, path, .. } = &applied.edit else {
+            return no(SpellRejected::ProjectionDirectiveEdit);
+        };
         let directive = match added_directive(unit, decl, *file, *at, path, boundaries) {
             Ok(directive) => directive,
-            Err(refusal) => return Ok(Some(Err(refusal))),
+            Err(refusal) => return Ok(Err(Unprojected::Split(refusal))),
         };
         additions.push((decl, directive));
     }
@@ -239,7 +270,7 @@ pub(super) fn session<'u>(
             },
         )
     };
-    Ok(Some(result))
+    Ok(result.map_err(Unprojected::Split))
 }
 
 #[cfg(test)]
@@ -371,9 +402,11 @@ struct DenseSetEmpty {};
 struct Stayer { static unsigned getHashValue(unsigned a, unsigned b) { detail::DenseSetEmpty Empty; (void)Empty; return detail::combineHashValue(a, b); } };
 }
 ";
-        const MAIN: &[u8] = b"#include \"dense.h\"\nunsigned use() { return llvm::Stayer::getHashValue(1, 2); }\n";
+        const MAIN: &[u8] =
+            b"#include \"dense.h\"\nunsigned use() { return llvm::Stayer::getHashValue(1, 2); }\n";
         let scratch = Scratch::in_test_root_or_temp("c1-gate").unwrap();
-        let tree = Tree::new(&scratch, "c1gate", &[("main.cpp", MAIN), ("dense.h", HEADER)]).unwrap();
+        let tree =
+            Tree::new(&scratch, "c1gate", &[("main.cpp", MAIN), ("dense.h", HEADER)]).unwrap();
         let observer = tree.observer("main.cpp", "c++17", &["-fclang-compat=19"]);
         let mut opts = ParseOptions::default();
         opts.pp_record = true;

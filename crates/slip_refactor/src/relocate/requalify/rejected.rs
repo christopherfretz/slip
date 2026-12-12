@@ -11,6 +11,7 @@
 //! [`Why::reason`] is the one place `Reason::SpellRejected` is written in the
 //! requalifier; a test reads the module's sources for any other.
 
+use slip_kiln::kiln::requal::RequalReason;
 use slip_model::edits::Reason;
 
 /// The prefix of the note a `spell_rejected` refusal carries at its site,
@@ -155,29 +156,76 @@ codes! {
     RootedKeepCertified = "rooted_keep_certified",
     /// A destructor name's companion binding conflicts with the move.
     DestructorConflict = "destructor_conflict",
+    // retained.rs: the plan's projection (WP-405) has no Kiln session
+    /// Kiln's projection takes a one-component `--from` and `--to`.
+    ProjectionRuleNotSimple = "projection_rule_not_simple",
+    /// The plan refuses an opening this round, so its partition is unknown.
+    ProjectionOpeningsRefused = "projection_openings_refused",
+    /// The plan renames no opening of the root in this unit.
+    ProjectionNoRenamedOpening = "projection_no_renamed_opening",
+    /// The unit has no preprocessing record.
+    ProjectionNoPpRecord = "projection_no_pp_record",
+    /// The plan respells a namespace alias's target, outside Kiln's projection.
+    ProjectionAliasEdit = "projection_alias_edit",
+    /// The plan rewrites a using-directive other than by an added pair.
+    ProjectionDirectiveEdit = "projection_directive_edit",
 }
 
-/// A refusal of the requalifier: `spell_rejected` with its code, or any other
-/// reason.
+/// A refusal of the requalifier: `spell_rejected` with its code, `spell_rejected`
+/// with Kiln's own reason (WP-405: the projection refused every spelling), or any
+/// other reason.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
     Spell(SpellRejected),
+    Kiln(RequalReason),
     Other(Reason),
+}
+
+/// The note name of Kiln's refusal, `kiln_` and the reason in `snake_case`
+/// (a landing's reason after it; a macro's symbol is not part of the name).
+pub fn kiln_code(reason: RequalReason) -> String {
+    let variant = match reason {
+        RequalReason::QualifierIsMacro(_) => "QualifierIsMacro".to_owned(),
+        RequalReason::Landing(l) => format!("Landing{l:?}"),
+        other => format!("{other:?}"),
+    };
+    let mut out = String::from("kiln_");
+    for (i, c) in variant.chars().filter(char::is_ascii_alphanumeric).enumerate() {
+        if c.is_ascii_uppercase() {
+            if i > 0 {
+                out.push('_');
+            }
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 impl Why {
     /// The refusal's reason (`spec/edits.md` §2.3).
     pub const fn reason(self) -> Reason {
         match self {
-            Why::Spell(_) => Reason::SpellRejected,
+            Why::Spell(_) | Why::Kiln(_) => Reason::SpellRejected,
             Why::Other(r) => r,
         }
     }
 
-    /// The `spell_rejected` code, if the refusal is one.
+    /// The `spell_rejected` code, if the refusal is one of Slip's.
     pub const fn spell(self) -> Option<SpellRejected> {
         match self {
             Why::Spell(s) => Some(s),
+            Why::Kiln(_) | Why::Other(_) => None,
+        }
+    }
+
+    /// The note's code of a `spell_rejected` refusal: Slip's code, or Kiln's
+    /// reason ([`kiln_code`]).
+    pub fn code(self) -> Option<String> {
+        match self {
+            Why::Spell(s) => Some(s.name().to_owned()),
+            Why::Kiln(r) => Some(kiln_code(r)),
             Why::Other(_) => None,
         }
     }
@@ -186,6 +234,12 @@ impl Why {
 impl From<SpellRejected> for Why {
     fn from(s: SpellRejected) -> Self {
         Why::Spell(s)
+    }
+}
+
+impl From<RequalReason> for Why {
+    fn from(r: RequalReason) -> Self {
+        Why::Kiln(r)
     }
 }
 
@@ -239,5 +293,20 @@ mod tests {
         assert_eq!(Why::Spell(SpellRejected::DestructorConflict).reason().name(), "spell_rejected");
         assert_eq!(Why::from(Reason::InlineView).reason(), Reason::InlineView);
         assert_eq!(Why::from(Reason::InlineView).spell(), None);
+        assert_eq!(Why::from(RequalReason::QualifierUnstable).reason().name(), "spell_rejected");
+    }
+
+    /// WP-405: Kiln's reason is noted verbatim, in `snake_case`.
+    #[test]
+    fn wp405_kiln_codes() {
+        use slip_kiln::kiln::requal::LandingReason;
+        let code = |r| Why::from(r).code().unwrap();
+        assert_eq!(code(RequalReason::QualifierUnstable), "kiln_qualifier_unstable");
+        assert_eq!(code(RequalReason::NoEvidence), "kiln_no_evidence");
+        assert_eq!(
+            code(RequalReason::Landing(LandingReason::NoLandingRow)),
+            "kiln_landing_no_landing_row"
+        );
+        assert_eq!(Why::from(Reason::InlineView).code(), None);
     }
 }
