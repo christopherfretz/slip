@@ -36,6 +36,7 @@ fn fmt_class(c: HoldClass) -> &'static str {
         HoldClass::HEnt => "h_ent",
         HoldClass::HDep => "h_dep",
         HoldClass::HNamed => "h_named",
+        HoldClass::HReach => "h_reach",
     }
 }
 

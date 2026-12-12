@@ -342,8 +342,11 @@ fn collect_from_refs(
 /// entity its arguments associate. Kiln answers the associated entities of each
 /// parameter type, with the entities that bring each namespace (`spec/ast.md`
 /// §29.2 and §18.16.2), and the bringers of the function's own namespace make one
-/// kind 7 `adl_ns` row at its first declaration (class `h_op`): the function
-/// stays on the side of at least one of them (WP-346).
+/// kind 7 `adl_ns` row at its first declaration (class `h_reach`): the function
+/// follows them, and stays when they all stay (WP-346). The row is a potential
+/// reach, not a use, so it is forward-only: a function that stays for another
+/// reason holds none of its bringers, and the fold reports the reach as lost.
+/// Every use of the function in the run has its own row (WP-407).
 ///
 /// Kiln's answer covers a dependent parameter type with what every
 /// specialisation associates: the class template of a template-id such as
@@ -460,7 +463,7 @@ fn collect_adl_bringers(
                 None => at.insert(resolve_site(sm, main_file, file_cache, node.loc())?),
             };
             out.entry(file.clone()).or_default().push(HoldRow {
-                class: HoldClass::HOp,
+                class: HoldClass::HReach,
                 site: *site,
                 holder: None,
                 routes: vec![HoldRoute { found, kind: ModelRouteKind::AdlNs { bringers } }],

@@ -5989,6 +5989,113 @@ fn adl_hold_found_stays() {
     );
 }
 
+/// WP-407: an `h_reach` row (a non-member function's potential reach from its parameter
+/// types, WP-346) is forward-only. The function follows its bringer: when the bringer
+/// stays, the function stays as `S4Adl` (arm `adl:h_reach`). A function that stays for
+/// another reason holds no bringer: the bringer moves, the guard accepts the row, and
+/// the fold reports the lost reach, one entry per function and bringer.
+#[test]
+fn wp407_h_reach_is_forward_only() {
+    let (k_b, k_c, k_f) = (d(1), d(2), d(3));
+    let ents = [(k_b, "legacy::B"), (k_c, "legacy::C"), (k_f, "legacy::f")];
+    let reach = |found: UnitRef| HoldRow {
+        class: HoldClass::HReach,
+        site: 81,
+        holder: None,
+        routes: vec![adl_route(found, vec![UnitRef::Keyed(k_b), UnitRef::Keyed(k_c)])],
+    };
+
+    // The function stays: neither bringer is held, the reach from each is reported.
+    let out = fold_holds(b"/src/f.h", &ents, vec![], vec![reach(UnitRef::Keyed(k_f))], "stay legacy::f\n");
+    assert_eq!(out.stay_set.get(&k_f), Some(&[StayReason::S3Policy][..]));
+    assert!(!out.stay_set.contains(&k_b), "a staying function holds no bringer");
+    assert!(!out.stay_set.contains(&k_c), "a staying function holds no bringer");
+    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    let lost: Vec<_> = out
+        .adl_reach_lost
+        .iter()
+        .map(|r| (r.function, r.function_name.as_str(), r.from, r.from_name.as_str(), r.site))
+        .collect();
+    assert_eq!(
+        lost,
+        vec![
+            (UnitRef::Keyed(k_f), "legacy::f", k_b, "legacy::B", 81),
+            (UnitRef::Keyed(k_f), "legacy::f", k_c, "legacy::C", 81),
+        ]
+    );
+
+    // A keyless (pinned) function holds nothing either.
+    let out = fold_holds(b"/src/f.h", &ents, vec![], vec![reach(UnitRef::Pinned)], "");
+    assert!(!out.stay_set.contains(&k_b) && !out.stay_set.contains(&k_c));
+    assert_eq!(out.adl_reach_lost.len(), 2);
+    assert!(out.adl_reach_lost.iter().all(|r| r.function == UnitRef::Pinned));
+
+    // Forward: both bringers stay, so the function follows them.
+    let out = fold_holds(
+        b"/src/f.h",
+        &ents,
+        vec![],
+        vec![reach(UnitRef::Keyed(k_f))],
+        "stay legacy::B\nstay legacy::C\n",
+    );
+    assert_eq!(out.stay_set.get(&k_f), Some(&[StayReason::S4Adl][..]));
+    assert!(out.adl_reach_lost.is_empty());
+    assert_eq!(
+        out.notes,
+        vec![format!("s4_adl: `legacy::f` ({k_f}) stays via h_reach at /src/f.h@81")]
+    );
+
+    // One bringer stays and the function moves: alive, nothing added, nothing lost.
+    let out = fold_holds(b"/src/f.h", &ents, vec![], vec![reach(UnitRef::Keyed(k_f))], "stay legacy::B\n");
+    assert!(!out.stay_set.contains(&k_f) && !out.stay_set.contains(&k_c));
+    assert!(out.adl_reach_lost.is_empty());
+
+    // Nothing stays: everything moves together.
+    let out = fold_holds(b"/src/f.h", &ents, vec![], vec![reach(UnitRef::Keyed(k_f))], "");
+    assert!(out.stay_set.entries.is_empty(), "{:?}", out.stay_set.entries);
+    assert!(out.adl_reach_lost.is_empty());
+
+    // The guard accepts a lost reach and still fails a violated row of any other class.
+    let stays = |k: &Digest| *k == k_f;
+    let rows = vec![(b"/src/f.h".to_vec(), reach(UnitRef::Keyed(k_f)))];
+    assert!(check_holds(&rows, &stays).is_ok());
+    let mut op = reach(UnitRef::Keyed(k_f));
+    op.class = HoldClass::HOp;
+    assert!(check_holds(&[(b"/src/f.h".to_vec(), op)], &stays).is_err());
+    // A moving function whose bringers all stay is violated even for `h_reach`: the fold
+    // repairs it by keeping the function.
+    let stays_b = |k: &Digest| *k == k_b || *k == k_c;
+    assert!(check_holds(&rows, &stays_b).is_err());
+}
+
+/// WP-407: an evidence row keeps its power to hold beside an `h_reach` row with the same
+/// routes: in one blob the two collapse to the evidence class (the least wire code), and
+/// the evidence row holds the bringer of a staying function.
+#[test]
+fn wp407_evidence_row_still_holds_beside_h_reach() {
+    let (k_b, k_f) = (d(1), d(2));
+    let ents = [(k_b, "legacy::B"), (k_f, "legacy::f")];
+    let row = |class| HoldRow {
+        class,
+        site: 9,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_f), vec![UnitRef::Keyed(k_b)])],
+    };
+    let out = fold_holds(
+        b"/src/f.h",
+        &ents,
+        vec![],
+        vec![row(HoldClass::HReach), row(HoldClass::HNamed)],
+        "stay legacy::f\n",
+    );
+    assert_eq!(out.stay_set.get(&k_b), Some(&[StayReason::S4Adl][..]));
+    assert!(out.adl_reach_lost.is_empty(), "{:?}", out.adl_reach_lost);
+    assert_eq!(
+        out.notes,
+        vec![format!("s4_adl: `legacy::B` ({k_b}) stays via h_named at /src/f.h@9")]
+    );
+}
+
 /// WP-226 / F1-ADL §7 `two_enums`:
 /// 1) Found stays with multiple moving bringers -> ONLY the least-key bringer holds (NOT all!).
 /// 2) F1 `two_enums` two-step chain: `stay F` holds `using_op` (iter 1), then `G | G` holds

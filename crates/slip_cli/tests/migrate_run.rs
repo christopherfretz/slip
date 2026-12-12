@@ -1996,7 +1996,9 @@ fn migrate_run_records_movers_and_enforces_max_pins() {
 /// the arm that fired and what it came through: a namespace-scope function declared
 /// only (S2 `declared_only`), a class held by a used declared-only member (S2
 /// `member[…]`), the primary template of a declared-only explicit specialization (S7,
-/// `dependent_to_primary`) and the policy (S3).
+/// `dependent_to_primary`) and the policy (S3). A declared-only free function over a
+/// class (`dead(P)`) stays without holding the class: its lost reach has an
+/// `adl_reach_lost` line and the summary counts it (WP-407).
 #[test]
 fn migrate_run_writes_stay_explanation() {
     let root = test_root("stay-explain");
@@ -2007,7 +2009,9 @@ fn migrate_run_writes_stay_explanation() {
              int only();\n\
              template <class T> int t(T) { return 0; }\n\
              template <> int t<char>(char);\n\
-             inline int s() { return 0; }\n}\n";
+             inline int s() { return 0; }\n\
+             struct P {};\n\
+             int dead(P);\n}\n";
     let a = "#include \"h.h\"\nnamespace legacy {\ninline int m() { return 1; }\n}\n\
              int u() { legacy::C c; return c.f() + legacy::only() + legacy::m() + legacy::s(); }\n";
     fs::write(src.join("h.h"), h).unwrap();
@@ -2031,9 +2035,23 @@ fn migrate_run_writes_stay_explanation() {
     let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
     let text = fs::read_to_string(root.join("store").join("stay-explain.1")).unwrap();
+    // WP-407: the lost reach of `dead` from `P`, and its count in the summary.
+    let lost: Vec<Vec<&str>> = text
+        .lines()
+        .filter(|l| l.starts_with("adl_reach_lost\t"))
+        .map(|l| l.split('\t').collect())
+        .collect();
+    assert_eq!(lost.len(), 1, "{text}");
+    assert_eq!(lost[0].len(), 5, "{text}");
+    assert_eq!(lost[0][1], "legacy::dead(legacy::P)", "{text}");
+    assert!(lost[0][3].starts_with("from=legacy::P="), "{text}");
+    assert!(lost[0][4].starts_with("at=") && lost[0][4].contains("h.h@"), "{text}");
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(get_u64(&summary, "adl_reach_lost"), Some(1));
     // Each line without its key column and with the `at` file reduced to its name.
     let lines: Vec<String> = text
         .lines()
+        .filter(|l| !l.starts_with("adl_reach_lost\t"))
         .map(|l| {
             let mut cols: Vec<&str> = l.split('\t').collect();
             assert_eq!(cols.len(), 6, "{l}");
@@ -2051,6 +2069,7 @@ fn migrate_run_writes_stay_explanation() {
     assert_eq!(
         lines,
         [
+            "S2 declared_only legacy::dead(legacy::P) via=0 at=h.h@0",
             "S2 declared_only legacy::only() via=0 at=h.h@0",
             "S2 declared_only legacy::t<char>(char) via=0 at=h.h@0",
             "S2 member[virtual=0,used=1,incomplete=0] legacy::C via=1 at=h.h@0",
@@ -2068,7 +2087,10 @@ fn migrate_run_writes_stay_explanation() {
         let c: Vec<&str> = l.split('\t').collect();
         (c[0].to_owned(), c[1].to_owned(), c[2].to_owned(), c[3].to_owned())
     };
-    let entries: Vec<&str> = text.lines().filter(|l| !l.starts_with("incomplete_use\t")).collect();
+    let entries: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.starts_with("incomplete_use\t") && !l.starts_with("adl_reach_lost\t"))
+        .collect();
     assert!(entries.windows(2).all(|w| sort_key(&w[0]) < sort_key(&w[1])), "{text}");
     // The round's pins by refusal class sit next to it, well formed and as deterministic.
     let pins = fs::read_to_string(root.join("store").join("pins-explain.1")).unwrap();

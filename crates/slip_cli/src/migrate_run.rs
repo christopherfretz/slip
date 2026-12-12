@@ -1144,13 +1144,32 @@ impl MacroLine {
 
 /// The stay explanation of one round, `stay-explain.<round>` in the store
 /// (`spec/harness.md` §6.6; WP-295): a line per file whose use record is incomplete,
-/// then a line per stay-set entry, sorted by rule, arm, name and key, as
+/// then a line per lost potential argument-dependent reach (WP-407) as
+/// `adl_reach_lost TAB <function name> TAB <function key|pinned> TAB from=<name>=<key>
+/// TAB at=<file>@<offset>`, then a line per stay-set entry, sorted by rule, arm, name
+/// and key, as
 /// `rule TAB arm TAB name TAB key TAB via=<count>:<name>=<key>;… TAB at=<file>@<offset>`.
 fn stay_explain_text(fold_out: &FoldOutput) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
     for f in &fold_out.incomplete_use_files {
         let _ = writeln!(out, "incomplete_use\t{}", String::from_utf8_lossy(f));
+    }
+    for r in &fold_out.adl_reach_lost {
+        let function = match r.function {
+            slip_model::migrate::UnitRef::Keyed(k) => k.to_string(),
+            slip_model::migrate::UnitRef::Pinned => "pinned".to_owned(),
+            slip_model::migrate::UnitRef::Fixed => "fixed".to_owned(),
+        };
+        let _ = writeln!(
+            out,
+            "adl_reach_lost\t{}\t{function}\tfrom={}={}\tat={}@{}",
+            r.function_name,
+            r.from_name,
+            r.from,
+            String::from_utf8_lossy(&r.file),
+            r.site,
+        );
     }
     let mut rows: Vec<_> = fold_out.stay_why.iter().collect();
     rows.sort_by(|a, b| (a.rule, &a.arm, &a.name, a.key).cmp(&(b.rule, &b.arm, &b.name, b.key)));
@@ -1807,6 +1826,12 @@ fn render_summary_json(
         ("policy", final_fold.map_or(Value::Null, policy_report_json)),
         ("sides", final_fold.map_or(Value::Null, sides_json)),
         ("stayer_census", final_fold.map_or(Value::Null, |f| stayer_census_json(f, pinned_by))),
+        // WP-407: the lost potential argument-dependent reaches of the last round (the
+        // `adl_reach_lost` lines of its `stay-explain`).
+        (
+            "adl_reach_lost",
+            final_fold.map_or(Value::Null, |f| json_u64(f.adl_reach_lost.len() as u64)),
+        ),
         ("overlay", opt_str(overlay_id.map(|d| d.to_string()).as_deref())),
         ("changed_files", Value::Array(changed_json)),
         ("line_directives", json_u64(line_counts.directives)),

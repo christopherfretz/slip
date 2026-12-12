@@ -1087,7 +1087,7 @@ fn basis_lookup_records_negative_and_loads_only_queried_files() {
 #[allow(clippy::too_many_lines, reason = "covers every HoldClass, UnitRef, RouteKind and guard")]
 #[test]
 fn lookup_holds_round_trip_and_reader_guards() {
-    // All 6 HoldClass codes and names round-trip; unlisted codes return None.
+    // All 7 HoldClass codes and names round-trip; unlisted codes return None.
     for (code, cls, name) in [
         (1, HoldClass::HOp, "h_op"),
         (2, HoldClass::HImp, "h_imp"),
@@ -1095,13 +1095,14 @@ fn lookup_holds_round_trip_and_reader_guards() {
         (4, HoldClass::HRo, "h_ro"),
         (5, HoldClass::HEnt, "h_ent"),
         (6, HoldClass::HNamed, "h_named"),
+        (7, HoldClass::HReach, "h_reach"),
     ] {
         assert_eq!(cls.code(), code);
         assert_eq!(HoldClass::from_code(code), Some(cls));
         assert_eq!(cls.name(), name);
     }
     assert_eq!(HoldClass::from_code(0), None);
-    assert_eq!(HoldClass::from_code(7), None);
+    assert_eq!(HoldClass::from_code(8), None);
 
     // Round-trip every HoldClass, UnitRef (Keyed, Pinned, Fixed), and RouteKind
     // (AdlNs single/multi, OrdNs, OrdUdir, mixed ADL+ordinary).
@@ -1189,8 +1190,8 @@ fn lookup_holds_round_trip_and_reader_guards() {
     assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
     assert!(LookupHoldsFact { rows: Vec::new() }.validate().is_err());
 
-    // Reader guard 2: unlisted HoldClass (0, 7) rejected.
-    for bad_cls in [0u64, 7] {
+    // Reader guard 2: unlisted HoldClass (0, 8) rejected.
+    for bad_cls in [0u64, 8] {
         let mut e = Encoder::new();
         e.count(1).uv(bad_cls).uv(10).u8(0).count(1).uv(2).uv(1).count(1).uv(3);
         assert_eq!(

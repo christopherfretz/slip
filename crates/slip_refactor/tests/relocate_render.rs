@@ -17460,3 +17460,7 @@ fn rq_t2_line_splice_in_body_name_refuses() {
 /// uses, every proof line of p1, p2, p6a and p6b.
 #[path = "wp387_heads/cases.rs"]
 mod wp387_heads;
+
+/// WP-407: the potential-reach row of a non-member function is forward-only.
+#[path = "wp407_reach/cases.rs"]
+mod wp407_reach;

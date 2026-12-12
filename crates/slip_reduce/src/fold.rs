@@ -645,6 +645,23 @@ pub struct StayLink {
     pub at: Option<(Vec<u8>, u64)>,
 }
 
+/// WP-407: the potential argument-dependent reach of a non-member function from one of
+/// its parameter types (an `h_reach` row of fact kind 7) that the fold let go: the
+/// function stays and the type moves. A use of the function in the run has its own row.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AdlReachLost {
+    /// The function's unit (`pinned` for a keyless one) and name (empty when the fold
+    /// knows none).
+    pub function: UnitRef,
+    pub function_name: String,
+    /// The moving bringer and its name.
+    pub from: Digest,
+    pub from_name: String,
+    /// The row's site.
+    pub file: Vec<u8>,
+    pub site: u64,
+}
+
 /// Where a fixed-point addition came from (WP-295): a neighbour over an edge, or the
 /// index of the rule that added it.
 #[derive(Clone, Copy, Debug)]
@@ -761,6 +778,10 @@ pub struct FoldOutput {
     /// WP-404: the owned units under `--from` the stay set holds (the stayers,
     /// `m4.fold.stayers` of them), sorted. Diagnostic, as `mover_units` is.
     pub stayer_units: Vec<Digest>,
+    /// WP-407: each potential argument-dependent reach the fold let go (an `h_reach`
+    /// row whose function stays while every bringer moves), one entry per function and
+    /// bringer, sorted. Diagnostic, as `stay_why` is.
+    pub adl_reach_lost: Vec<AdlReachLost>,
     /// WP-295: the files whose use record (`used_declared_only`) is incomplete, sorted.
     pub incomplete_use_files: Vec<Vec<u8>>,
     /// Design 11 §1.7: frozen observers and their direct S8 evidence.
@@ -2185,8 +2206,26 @@ fn fold_from_summary(
 
     // Post-fixpoint `adl_hold` guard (`spec/migrate.md` §4.3, F1-ADL §3.3):
     // every `lookup_holds` row must have at least one live route; fail closed otherwise.
+    // WP-407: an `h_reach` row whose function stays and whose bringers all move is
+    // let go, not violated; it is reported below.
+    let mut reach_lost: Vec<(Vec<u8>, u64, UnitRef, Digest)> = Vec::new();
     if !all_lookup_holds.is_empty() {
-        check_holds(&all_lookup_holds, &|k: &Digest| stay_set.contains_key(k))?;
+        let stays = |k: &Digest| stay_set.contains_key(k);
+        check_holds(&all_lookup_holds, &stays)?;
+        for (file, row) in &all_lookup_holds {
+            if !reach_is_lost(row, &stays) {
+                continue;
+            }
+            for route in &row.routes {
+                if let RouteKind::AdlNs { bringers } = &route.kind {
+                    for b in bringers {
+                        if let UnitRef::Keyed(k) = b {
+                            reach_lost.push((file.clone(), row.site, route.found, *k));
+                        }
+                    }
+                }
+            }
+        }
     }
     // The units check below takes such an entity through its units (including enclosing
     // namespace-scope units held by S1g in a rebuilt root opening).
@@ -3199,6 +3238,23 @@ fn fold_from_summary(
         })
         .collect();
     drop(prov);
+    let mut adl_reach_lost: Vec<AdlReachLost> = reach_lost
+        .into_iter()
+        .map(|(file, site, function, from)| AdlReachLost {
+            function,
+            function_name: match function {
+                UnitRef::Keyed(k) => name_of(&k),
+                UnitRef::Pinned | UnitRef::Fixed => String::new(),
+            },
+            from,
+            from_name: name_of(&from),
+            file,
+            site,
+        })
+        .collect();
+    adl_reach_lost.sort();
+    // One entry per function and bringer, at its least site.
+    adl_reach_lost.dedup_by(|b, a| a.function == b.function && a.from == b.from);
     // `spec/migrate.md` §4.3: every unit an `only` entry binds that stays has a line in
     // the report, with the rule and arm that keep it.
     only_stayer_notes(&bindings, &stay_why, &mut notes);
@@ -3225,6 +3281,7 @@ fn fold_from_summary(
         stay_why,
         mover_units: mover_units.into_iter().collect(),
         stayer_units: stayer_units.into_iter().collect(),
+        adl_reach_lost,
         incomplete_use_files: incomplete_use_files.into_iter().collect(),
         frozen_explain: FrozenExplain { observers: frozen_observers, movers, stayers, s8_units },
         counters: [
@@ -3871,9 +3928,23 @@ fn route_kind_rank(kind: &RouteKind) -> u8 {
     }
 }
 
+/// Whether `row` is a potential reach the fold lets go (WP-407): an `h_reach` row with no
+/// live route whose function stays. It is forward-only: the function follows its
+/// bringers (a moving function is repaired by staying), and a staying function holds
+/// none of them.
+fn reach_is_lost(row: &HoldRow, stays: &dyn Fn(&Digest) -> bool) -> bool {
+    row.class == HoldClass::HReach
+        && !row_is_alive(row, stays)
+        && row.routes.iter().all(|r| unit_side(r.found, stays) == UnitSide::Stay)
+}
+
 /// Chooses the repair for a violated `row`: fewest units, ties broken by route order
-/// (ADL first) then least key (`spec/migrate.md` §4.3, F1-ADL §3.3).
+/// (ADL first) then least key (`spec/migrate.md` §4.3, F1-ADL §3.3). A lost reach
+/// (`reach_is_lost`, WP-407) has none.
 fn choose_row_repair(row: &HoldRow, stays: &dyn Fn(&Digest) -> bool) -> Option<Vec<Digest>> {
+    if reach_is_lost(row, stays) {
+        return None;
+    }
     let mut best: Option<(usize, u8, Vec<Digest>)> = None;
     for route in &row.routes {
         let Some(repair) = route_repair(route, row.holder, stays) else {
@@ -4120,13 +4191,14 @@ fn check_hold_units(
 
 /// The `adl_hold` post-fixpoint guard (`spec/migrate.md` §4.3, F1-ADL §3.3).
 /// Every `lookup_holds` row must have at least one live route once the stay set is at
-/// its fixed point; fails closed with [`FoldError::AdlHold`] otherwise.
+/// its fixed point, except a lost potential reach (an `h_reach` row whose function
+/// stays, WP-407); fails closed with [`FoldError::AdlHold`] otherwise.
 pub fn check_holds(
     rows: &[(Vec<u8>, HoldRow)],
     stays: &dyn Fn(&Digest) -> bool,
 ) -> Result<(), FoldError> {
     for (file, row) in rows {
-        if !row_is_alive(row, stays) {
+        if !row_is_alive(row, stays) && !reach_is_lost(row, stays) {
             return Err(FoldError::AdlHold {
                 file: file.clone(),
                 site: row.site,
