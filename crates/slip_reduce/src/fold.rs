@@ -621,7 +621,7 @@ pub struct StayWhy {
     /// held by its declared-only members, counted by the first arm that holds each:
     /// virtual, used by some observer, or counted as used by an observer whose use
     /// record is incomplete); `policy` or `outside_only` (S3); `pin` (S6); `primary_to_dependent`,
-    /// `dependent_to_primary`, `unit_text` or `unnamed_positional` (S7),
+    /// `dependent_to_primary`, `unit_text`, `unnamed_positional` or `overload_set` (S7),
     /// `physical_friend` (shared friend text); a rule's own
     /// (S4: `adl:<hold class>`).
     pub arm: String,
@@ -2037,6 +2037,10 @@ fn fold_from_summary(
         prov.entry((key, StayReason::S8Frozen)).or_insert_with(|| Prov::arm("frozen"));
     }
 
+    // S7 overload-set ties (`spec/landed/migrate/WP-401.md`): the units of one overload set
+    // move or stay together.
+    let overload_edges = overload_set_ties(&entities, &local_entities);
+
     // A pair annotated in any observer is physical in both directions.
     let edge_reason = |from, to, s7_arm| {
         if !physical_friends.is_empty() && physical_friends.contains(&unordered_link(from, to)) {
@@ -2087,6 +2091,17 @@ fn fold_from_summary(
                             other,
                             StayReason::S6Pin,
                             Came::Edge(node, "ordinary_lookup"),
+                        ));
+                    }
+                }
+            }
+            if let Some(peers) = overload_edges.get(&node) {
+                for &other in peers {
+                    if !stay_set.contains_key(&other) {
+                        additions.push((
+                            other,
+                            StayReason::S7Primary,
+                            Came::Edge(node, "overload_set"),
                         ));
                     }
                 }
@@ -3739,6 +3754,53 @@ fn unordered_link(a: Digest, b: Digest) -> (Digest, Digest) {
 /// SF-E3: the `friend_first_declaration` guard (`09` §7 U4). Every primaries link (a
 /// friend-first tie or an S7 link) must have both ends on one side once the stay set is at
 /// its fixed point. `O(E log V)`.
+/// S7 overload-set ties (`spec/landed/migrate/WP-401.md`): an overload set is every
+/// function, function template and namespace-scope using-declarator that Kiln designates
+/// by one simple name in one namespace (`Designator::spelling` under `Designator::scope`,
+/// inline and unnamed segments left out, since their members are found from the parent;
+/// a friend-first or block-first function is designated in its namespace too). The set's
+/// holders are tied pairwise (a star over the sorted set): each entity that is a unit of
+/// its own, and the units whose text writes each one that is not. A set split across the
+/// two roots leaves a call written by its old name with fewer candidates, and the
+/// candidates the post-image no longer tries form checks the pre-image alone has. The
+/// grouping reads Kiln's designators only; it is coarser than any lookup (a static
+/// function and an external one of the same name in two files are tied), which only
+/// keeps more units together.
+fn overload_set_ties(
+    entities: &BTreeMap<Digest, EntityInfo>,
+    local_entities: &BTreeMap<(Digest, Vec<u8>), EntityInfo>,
+) -> BTreeMap<Digest, BTreeSet<Digest>> {
+    type SetName<'a> = (Vec<&'a [u8]>, &'a [u8]);
+    let mut sets: BTreeMap<SetName<'_>, BTreeSet<Digest>> = BTreeMap::new();
+    let locals = local_entities.iter().map(|((raw, file), info)| (local_unit_key(raw, file), info));
+    for (key, info) in entities.iter().map(|(k, i)| (*k, i)).chain(locals) {
+        let Some(d) = &info.designator else { continue };
+        let overloadable = matches!(info.kind, KeyKind::Function | KeyKind::FunctionTemplate)
+            || d.how == designator::DesignatorHow::UsingDecl;
+        if !overloadable {
+            continue;
+        }
+        let scope: Vec<&[u8]> =
+            d.scope.iter().filter(|s| !s.inline && !s.unnamed).map(|s| s.name.as_slice()).collect();
+        let holders = sets.entry((scope, d.spelling.as_slice())).or_default();
+        if info.ever_unit {
+            holders.insert(key);
+        } else {
+            holders.extend(info.units.iter().copied());
+        }
+    }
+    let mut edges: BTreeMap<Digest, BTreeSet<Digest>> = BTreeMap::new();
+    for holders in sets.values() {
+        let mut it = holders.iter().copied();
+        let Some(hub) = it.next() else { continue };
+        for other in it {
+            edges.entry(hub).or_default().insert(other);
+            edges.entry(other).or_default().insert(hub);
+        }
+    }
+    edges
+}
+
 pub fn check_ties(
     primary_to_dependents: &BTreeMap<Digest, BTreeSet<Digest>>,
     stays: &dyn Fn(&Digest) -> bool,

@@ -9238,3 +9238,85 @@ fn only_outside_seed_skips_dependency_units() {
     assert_eq!(out.stay_set.get(&dep), Some(&[StayReason::S1Dependency][..]));
     assert_eq!(only_counter(&out, "m4.fold.outside_only"), Some(1));
 }
+
+/// `spec/landed/migrate/WP-401.md`, S7 overload-set ties: one pinned overload of
+/// `legacy::begin` holds every function, function template and using-declarator Kiln
+/// designates `legacy::begin` (an inline segment left out), and the unit that writes a
+/// friend-first one; another name, a nested non-inline namespace and a class of the same
+/// name are not tied, and with no pin the whole set moves.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one entry per member and non-member of the set")]
+fn fold_overload_set_stays_together() {
+    use DesignatorHow::{Declared, FriendFirst, UsingDecl};
+    let entry = |key: Digest, kind: KeyKind, unit: Option<Digest>, desig: Designator| {
+        let path: Vec<Vec<u8>> = desig.scope.iter().map(|s| s.name.clone()).collect();
+        OwnershipEntry {
+            key,
+            kind,
+            dependency: false,
+            rebuilt_opening: false,
+            is_unit: unit.is_none(),
+            unit,
+            name: String::from_utf8_lossy(&desig.spelling).into_owned(),
+            designator: Some(desig),
+            designator_known: true,
+            namespace_path: path,
+        }
+    };
+    let (pinned, f2, tmpl, inl, using, cls, friend) = (d(1), d(2), d(3), d(4), d(5), d(6), d(7));
+    let (other_name, nested, class_same) = (d(8), d(9), d(10));
+    let legacy = [("legacy", false)];
+    let entities = vec![
+        entry(pinned, KeyKind::Function, None, desig_ident(&legacy, "begin", Declared)),
+        entry(f2, KeyKind::Function, None, desig_ident(&legacy, "begin", Declared)),
+        entry(tmpl, KeyKind::FunctionTemplate, None, desig_ident(&legacy, "begin", Declared)),
+        entry(
+            inl,
+            KeyKind::Function,
+            None,
+            desig_ident(&[("legacy", false), ("v1", true)], "begin", Declared),
+        ),
+        entry(using, KeyKind::UsingDeclaration, None, desig_ident(&legacy, "begin", UsingDecl)),
+        entry(cls, KeyKind::Class, None, desig_ident(&legacy, "S", Declared)),
+        entry(friend, KeyKind::Function, Some(cls), desig_ident(&legacy, "begin", FriendFirst)),
+        entry(other_name, KeyKind::Function, None, desig_ident(&legacy, "end", Declared)),
+        entry(
+            nested,
+            KeyKind::Function,
+            None,
+            desig_ident(&[("legacy", false), ("sub", false)], "begin", Declared),
+        ),
+        entry(class_same, KeyKind::Class, None, desig_ident(&legacy, "begin", Declared)),
+    ];
+    let units = [pinned, f2, tmpl, inl, using, cls, other_name, nested, class_same];
+    let mut store = BTreeMap::new();
+    let b1 = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/a.h".to_vec(),
+            vec![OwnershipFact { entities, local: Vec::new() }.into_row(), members_row(&units)],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b1])))] };
+
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    opts.pins = vec![pinned];
+    let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
+    assert_eq!(out.stay_set.get(&pinned), Some(&[StayReason::S6Pin][..]));
+    for k in [f2, tmpl, inl, using, cls, friend] {
+        assert_eq!(out.stay_set.get(&k), Some(&[StayReason::S7Primary][..]), "{k:?} stays");
+    }
+    for k in [f2, tmpl, inl, using, cls] {
+        let why = out.stay_why.iter().find(|w| w.key == k).expect("explained");
+        assert_eq!(why.arm, "overload_set", "{k:?}");
+    }
+    for k in [other_name, nested, class_same] {
+        assert!(!out.stay_set.contains(&k), "{k:?} is not in the set and moves");
+    }
+
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
+    for k in units.iter().chain([&friend]) {
+        assert!(!out.stay_set.contains(k), "{k:?}: a tie seeds no stay");
+    }
+}
