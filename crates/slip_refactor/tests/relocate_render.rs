@@ -17819,6 +17819,61 @@ fn wp398_paired_nominee_mover_elsewhere_pinned() {
     }
 }
 
+/// WP-398, a pair of the root: `support::endian::read<T, endianness::big>(p)`
+/// is a dependent call (refused, Kiln WP-4464) whose leader `support` is found
+/// through `using namespace legacy;`, which U1 pairs. Staying every mover of the
+/// root would keep it whole; U1's keys for the root pair are a sample of them
+/// (eight at most). `legacy::support` is opened in `e.h`'s root opening beside
+/// `endianness`, which moves: the plan splits that opening, so `support` is
+/// opened on both sides and the leader is ambiguous whatever of `support`
+/// stays. The refusal pins the units of the root openings that hold
+/// `legacy::support` (`endianness`, `other`, `s0`..`s2`), not `msgpack`'s; with
+/// them staying the call is kept and the rest of the root moves.
+#[test]
+fn wp398_root_pair_pins_the_leaders_root_openings() {
+    let e = WP398_E.replace(
+        "inline int other() { return 0; }\n}",
+        "inline int other() { return 0; }\n}\ninline int s0() { return 0; }\n\
+         inline int s1() { return 1; }\ninline int s2() { return 2; }",
+    );
+    let c = "#include \"r.h\"
+using namespace legacy;
+template <class T> int h(const char *p) { return (int)support::endian::read<T, endianness::big>(p); }
+int k() { return support::endian::other(); }
+int user() { char c = 0; return h<char>(&c) + k(); }
+";
+    let m = "int user();\nint main() { return user(); }\n";
+    let files = [("e.h", e.as_str()), ("r.h", WP398_R), ("r.cpp", c), ("main.cpp", m)];
+    let obs: Vec<(&str, &[&str])> = vec![("main.cpp", &[][..]), ("r.cpp", &[][..])];
+    let stay = "stay legacy::support::endian::read";
+    let done = converge("wp398_root_pair", &files, &obs, stay);
+    let run = engine(&done);
+    let lo = c.find("support::endian::read").unwrap();
+    let site = format!("spell_rejected r.cpp+{lo}..{}", lo + "support::endian::read".len());
+    assert_eq!(run.refusals, [site], "{}", done.summary());
+    assert_eq!(run.pin_none, 0, "{}", done.summary());
+    let want = [
+        "legacy::endianness",
+        "legacy::support::endian::other()",
+        "legacy::support::s0()",
+        "legacy::support::s1()",
+        "legacy::support::s2()",
+    ];
+    assert_eq!(run.pins, want, "{}", done.summary());
+    let cured =
+        want.iter().fold(stay.to_owned(), |p, w| format!("{p}\nstay {}", w.trim_end_matches("()")));
+    let done = converge("wp398_root_pair_cured", &files, &obs, &cured);
+    let run = engine(&done);
+    assert!(run.accepted && run.edited && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    assert_eq!(run.pin_none, 0, "{}", done.summary());
+    let text = engine_text(&done, "r.cpp");
+    assert!(text.contains("(int)support::endian::read<T, endianness::big>(p)"), "{text}");
+    assert_eq!(case_exits(&done, &["main.cpp", "r.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+}
+
 /// WP-398, a refusal through a moving bringer pins it: `fun(r, s)` is pasted
 /// (`CALL(un, r, s)`) in the staying `legacy::g`, found by ordinary lookup and by
 /// argument-dependent lookup through `R` (read-only, stays) and `S`, which

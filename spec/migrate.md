@@ -4158,9 +4158,12 @@ the holder, 253r2 §2.6; for a name P0 would edit that cannot be edited where it
 is written, `crossing` or `pasted`, also the units of the carriers of its
 argument-dependent routes' bringers, WP-398); then, for a refusal of a spelling
 whose routes go through a directive U1 pairs, the movers of the units the unit
-declares in the directive's nominee or below it (not the root), with the movers
-U1 keyed for that pair (staying them keeps the namespace whole and the directive
-unpaired, WP-398); (2) the `post` side of a `Changed` verdict (K3; none
+declares in the directive's nominee or below it, with the movers U1 keyed for
+that pair (staying them keeps the namespace whole and the directive unpaired);
+for a pair of the root, the movers of the units declared in the root openings
+that hold the namespace the name's leader names under the root, so the plan
+does not split them and that namespace is not opened in the movers' part (no
+U1 keys: they sample the root), WP-398; (2) the `post` side of a `Changed` verdict (K3; none
 under J0); (3) every mover of the unit declaring a name the written name looked
 up (Kiln's `lookup_names` of each component, from the anchor to the leader;
 name equality, no lookup); (4) `pin none`, counted `m4.rq.pin_none`.
