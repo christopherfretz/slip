@@ -1,0 +1,2 @@
+-174 frozen head c41948e3f (Kiln 54bcc2504). lib-support-slice: 9/123/12/7, wrong 0, movers 1664->920, moved_owned 32.4% (920/2842; main 915). ir-small: verified 0, vbo 0, indet 275, verify_rejected 25 (main 26), clang_rejected (see outcomes), wrong 0, movers 4472->2132 (main 2131), pins 1866 (main 1868).
+Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.
