@@ -4947,10 +4947,11 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
         )
     );
 
-    // 2. `@<key>` disambiguation pins exactly the named unit, never both.
+    // 2. `@<key>` disambiguation binds exactly the named unit, never both; the other
+    // stays only through the overload-set tie (WP-401), never by the policy.
     let out1 = run(&format!("stay @{k1}\n")).unwrap();
     assert_eq!(out1.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
-    assert!(!out1.stay_set.contains(&k2));
+    assert_eq!(out1.stay_set.get(&k2), Some(&[StayReason::S7Primary][..]));
     assert_eq!(
         out1.bindings,
         vec![PolicyBinding {
@@ -4961,7 +4962,7 @@ fn fold_wp224_ambiguous_full_name_refused_and_key_disambiguation() {
     );
 
     let out2 = run(&format!("stay @{k2}\n")).unwrap();
-    assert!(!out2.stay_set.contains(&k1));
+    assert_eq!(out2.stay_set.get(&k1), Some(&[StayReason::S7Primary][..]));
     assert_eq!(out2.stay_set.get(&k2), Some(&[StayReason::S3Policy][..]));
 
     let out_both = run(&format!("stay @{k1}\nstay @{k2}\n")).unwrap();
@@ -5111,25 +5112,27 @@ fn fold_wp224_moves_ambiguity_and_stay_moves_interaction() {
         )
     );
 
-    // `moves @<k1>` releases only `k1`; `k2` remains S2.
+    // `moves @<k1>` releases only `k1` from S2; `k2` remains S2, and its overload set
+    // holds `k1` (S7 overload-set tie, WP-401: `moves` overrides S2 alone).
     let out1 = run(&format!("moves @{k1}\n")).unwrap();
-    assert!(!out1.stay_set.contains(&k1));
+    assert_eq!(out1.stay_set.get(&k1), Some(&[StayReason::S7Primary][..]));
     assert_eq!(out1.stay_set.get(&k2), Some(&[StayReason::S2DeclaredOnly][..]));
 
-    // `moves @<k2>` releases only `k2`; `k1` remains S2.
+    // `moves @<k2>` releases only `k2` from S2; `k1` remains S2 and holds `k2`.
     let out2 = run(&format!("moves @{k2}\n")).unwrap();
     assert_eq!(out2.stay_set.get(&k1), Some(&[StayReason::S2DeclaredOnly][..]));
-    assert!(!out2.stay_set.contains(&k2));
+    assert_eq!(out2.stay_set.get(&k2), Some(&[StayReason::S7Primary][..]));
 
     // Name target `moves legacy::use` releases both.
     let out_base = run("moves legacy::use\n").unwrap();
     assert!(!out_base.stay_set.contains(&k1));
     assert!(!out_base.stay_set.contains(&k2));
 
-    // `moves legacy::use` + `stay @<k1>`: `k2` moves, `k1` stays via S3 (not S2).
+    // `moves legacy::use` + `stay @<k1>`: `k1` stays via S3 (not S2), and `k2`, which
+    // `moves` released from S2, stays with its overload set (S7, WP-401).
     let out_mix = run(&format!("moves legacy::use\nstay @{k1}\n")).unwrap();
     assert_eq!(out_mix.stay_set.get(&k1), Some(&[StayReason::S3Policy][..]));
-    assert!(!out_mix.stay_set.contains(&k2));
+    assert_eq!(out_mix.stay_set.get(&k2), Some(&[StayReason::S7Primary][..]));
 
     // `moves @<k1>` + `stay @<k1>`: `moves` overrides S2 only; `stay` S3 still holds `k1`.
     let out_same = run(&format!("moves @{k1}\nstay @{k1}\n")).unwrap();
@@ -5219,18 +5222,21 @@ fn fold_wp224_operator_and_anon_namespace_base_vs_full() {
     }
     assert!(!out_anon.stay_set.contains(&keys[0]));
 
-    // Unique labels bind exactly one.
-    let out_u1 = run("stay legacy::operator<(A, A)\n").unwrap();
-    assert_eq!(out_u1.stay_set.entries.len(), 1);
-    assert!(out_u1.stay_set.contains(&keys[0]));
-
-    let out_u2 = run("stay legacy::operator()(int)\n").unwrap();
-    assert_eq!(out_u2.stay_set.entries.len(), 1);
-    assert!(out_u2.stay_set.contains(&keys[4]));
-
-    let out_u3 = run("stay legacy::(anonymous namespace)::f(int)\n").unwrap();
-    assert_eq!(out_u3.stay_set.entries.len(), 1);
-    assert!(out_u3.stay_set.contains(&keys[10]));
+    // Unique labels bind exactly one; the rest of its overload set stays through the
+    // tie (S7, WP-401), not the policy.
+    for (pol, bound, set) in [
+        ("stay legacy::operator<(A, A)\n", keys[0], &keys[0..4]),
+        ("stay legacy::operator()(int)\n", keys[4], &keys[4..8]),
+        ("stay legacy::(anonymous namespace)::f(int)\n", keys[10], &keys[10..14]),
+    ] {
+        let out = run(pol).unwrap();
+        assert_eq!(out.stay_set.entries.len(), set.len(), "{pol}");
+        assert_eq!(out.bindings[0].units, vec![bound], "{pol}");
+        for k in set {
+            let want = if *k == bound { StayReason::S3Policy } else { StayReason::S7Primary };
+            assert_eq!(out.stay_set.get(k), Some(&[want][..]), "{pol}");
+        }
+    }
 
     // Colliding labels are refused as `PolicyAmbiguous`.
     for (pol, want_k1, want_k2) in [
@@ -9241,15 +9247,16 @@ fn only_outside_seed_skips_dependency_units() {
 
 /// `spec/landed/migrate/WP-401.md`, S7 overload-set ties: one pinned overload of
 /// `legacy::begin` holds every function, function template and using-declarator Kiln
-/// designates `legacy::begin` (an inline segment left out), and the unit that writes a
-/// friend-first one; another name, a nested non-inline namespace and a class of the same
+/// designates `legacy::begin` (an inline segment left out), the unit that writes a
+/// friend-first one, and a TU-local one in another file (which overloads with the
+/// external ones); another name, a nested non-inline namespace and a class of the same
 /// name are not tied, and with no pin the whole set moves.
 #[test]
 #[allow(clippy::too_many_lines, reason = "one entry per member and non-member of the set")]
 fn fold_overload_set_stays_together() {
     use DesignatorHow::{Declared, FriendFirst, UsingDecl};
     let entry = |key: Digest, kind: KeyKind, unit: Option<Digest>, desig: Designator| {
-        let path: Vec<Vec<u8>> = desig.scope.iter().map(|s| s.name.clone()).collect();
+        let path: Vec<Vec<u8>> = desig.scope.iter().map(|s| s.rendered().to_vec()).collect();
         OwnershipEntry {
             key,
             kind,
@@ -9289,6 +9296,8 @@ fn fold_overload_set_stays_together() {
         entry(class_same, KeyKind::Class, None, desig_ident(&legacy, "begin", Declared)),
     ];
     let units = [pinned, f2, tmpl, inl, using, cls, other_name, nested, class_same];
+    let local_raw = d(11);
+    let local = local_unit_key(&local_raw, b"/src/b.cpp");
     let mut store = BTreeMap::new();
     let b1 = put_blob(
         &mut store,
@@ -9297,16 +9306,36 @@ fn fold_overload_set_stays_together() {
             vec![OwnershipFact { entities, local: Vec::new() }.into_row(), members_row(&units)],
         ),
     );
-    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b1])))] };
+    let b2 = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/b.cpp".to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: Vec::new(),
+                    local: vec![entry(
+                        local_raw,
+                        KeyKind::Function,
+                        None,
+                        desig_ident(&[("legacy", false), ("", false)], "begin", Declared),
+                    )],
+                }
+                .into_row(),
+                members_row(&[local]),
+            ],
+        ),
+    );
+    let shards =
+        VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b1, b2])))] };
 
     let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
     opts.pins = vec![pinned];
     let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
     assert_eq!(out.stay_set.get(&pinned), Some(&[StayReason::S6Pin][..]));
-    for k in [f2, tmpl, inl, using, cls, friend] {
+    for k in [f2, tmpl, inl, using, cls, friend, local] {
         assert_eq!(out.stay_set.get(&k), Some(&[StayReason::S7Primary][..]), "{k:?} stays");
     }
-    for k in [f2, tmpl, inl, using, cls] {
+    for k in [f2, tmpl, inl, using, cls, local] {
         let why = out.stay_why.iter().find(|w| w.key == k).expect("explained");
         assert_eq!(why.arm, "overload_set", "{k:?}");
     }
@@ -9316,7 +9345,7 @@ fn fold_overload_set_stays_together() {
 
     let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
     let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
-    for k in units.iter().chain([&friend]) {
+    for k in units.iter().chain([&friend, &local]) {
         assert!(!out.stay_set.contains(k), "{k:?}: a tie seeds no stay");
     }
 }

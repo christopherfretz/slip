@@ -3764,16 +3764,22 @@ fn unordered_link(a: Digest, b: Digest) -> (Digest, Digest) {
 /// two roots leaves a call written by its old name with fewer candidates, and the
 /// candidates the post-image no longer tries form checks the pre-image alone has. The
 /// grouping reads Kiln's designators only; it is coarser than any lookup (a static
-/// function and an external one of the same name in two files are tied), which only
-/// keeps more units together.
+/// function is tied to every external function of its name, whichever files declare
+/// them), which only keeps more units together. TU-local members of two files are not
+/// tied to each other except through the external ones.
 fn overload_set_ties(
     entities: &BTreeMap<Digest, EntityInfo>,
     local_entities: &BTreeMap<(Digest, Vec<u8>), EntityInfo>,
 ) -> BTreeMap<Digest, BTreeSet<Digest>> {
     type SetName<'a> = (Vec<&'a [u8]>, &'a [u8]);
-    let mut sets: BTreeMap<SetName<'_>, BTreeSet<Digest>> = BTreeMap::new();
-    let locals = local_entities.iter().map(|((raw, file), info)| (local_unit_key(raw, file), info));
-    for (key, info) in entities.iter().map(|(k, i)| (*k, i)).chain(locals) {
+    /// One set's holders: the program-wide ones, and the TU-local ones by file.
+    type Holders<'a> = (BTreeSet<Digest>, BTreeMap<&'a [u8], BTreeSet<Digest>>);
+    let mut sets: BTreeMap<SetName<'_>, Holders<'_>> = BTreeMap::new();
+    let program = entities.iter().map(|(k, i)| (*k, None, i));
+    let locals = local_entities
+        .iter()
+        .map(|((raw, file), info)| (local_unit_key(raw, file), Some(file.as_slice()), info));
+    for (key, file, info) in program.chain(locals) {
         let Some(d) = &info.designator else { continue };
         let overloadable = matches!(info.kind, KeyKind::Function | KeyKind::FunctionTemplate)
             || d.how == designator::DesignatorHow::UsingDecl;
@@ -3782,7 +3788,11 @@ fn overload_set_ties(
         }
         let scope: Vec<&[u8]> =
             d.scope.iter().filter(|s| !s.inline && !s.unnamed).map(|s| s.name.as_slice()).collect();
-        let holders = sets.entry((scope, d.spelling.as_slice())).or_default();
+        let (wide, by_file) = sets.entry((scope, d.spelling.as_slice())).or_default();
+        let holders = match file {
+            None => wide,
+            Some(f) => by_file.entry(f).or_default(),
+        };
         if info.ever_unit {
             holders.insert(key);
         } else {
@@ -3790,12 +3800,21 @@ fn overload_set_ties(
         }
     }
     let mut edges: BTreeMap<Digest, BTreeSet<Digest>> = BTreeMap::new();
-    for holders in sets.values() {
-        let mut it = holders.iter().copied();
-        let Some(hub) = it.next() else { continue };
-        for other in it {
-            edges.entry(hub).or_default().insert(other);
-            edges.entry(other).or_default().insert(hub);
+    let mut star = |holders: &mut dyn Iterator<Item = Digest>| {
+        let Some(hub) = holders.next() else { return };
+        for other in holders {
+            if other != hub {
+                edges.entry(hub).or_default().insert(other);
+                edges.entry(other).or_default().insert(hub);
+            }
+        }
+    };
+    for (wide, by_file) in sets.values() {
+        star(&mut wide.iter().copied());
+        // Each file's TU-local members overload with the program-wide ones, never
+        // with another file's.
+        for local in by_file.values() {
+            star(&mut wide.iter().take(1).chain(local.iter()).copied());
         }
     }
     edges
