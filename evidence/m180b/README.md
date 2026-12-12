@@ -1,0 +1,2 @@
+-180 seam-fix freeze 1201814dd (Kiln a3e1ff69e), lib-support-slice: verified 9 vbo 123 unchanged 12 indet 7 vr 0, wrong 0, movers 1664->1014, moved_owned 35.7% (1014/2842; main 915 = 32.2%). YAMLParser.cpp verified by outcome again.
+Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.
