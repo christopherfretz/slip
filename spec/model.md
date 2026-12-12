@@ -564,7 +564,8 @@ An **observer** is one compilation: a `Command`. Two database entries that
 normalise to the same `Command` are one observer, whichever configurations
 they came from. A configuration is a label on a compilation database.
 
-The plan, kind `PLAN`, version 1. All sections are required.
+The plan, kind `PLAN`, version 1. Sections 1 through 4 are required.
+Section 5 is optional and non-ignorable. Its absence means open world.
 
 | Id | Section | Payload |
 |---|---|---|
@@ -572,6 +573,7 @@ The plan, kind `PLAN`, version 1. All sections are required.
 | 2 | configurations | `list<Configuration>` in the order given on the command line |
 | 3 | observers | `list<Observer>` in plan order (below) |
 | 4 | excluded | `list<Excluded>` sorted by (`configuration`, `entry`) |
+| 5 | closed_world | `uv(1)`, present only when the plan declares the premise (`migrate.md` §1.1). Its JSON value is `true`. |
 
 ```
 Configuration := name:     str        unique within the plan
@@ -1607,7 +1609,9 @@ ChangedSite := index: uv, rows: uv, flags: uv
                                     WP-189's non_overloadable and constraint_spine sites; a reader
                                     honours a record without it),
                                     bit 1 main_file (a lost non-moving member passed by the main-file
-                                    exemption, verify.md §4 step 2r); no other bit (WP-189 FR2)
+                                    exemption, verify.md §4 step 2r),
+                                    bit 2 owned (the template is defined in owned text in both images
+                                    and the closed-world premise applies); no other bit
 ```
 
 Invariants checked after section 37 (`watched_rows`), in order:
@@ -1621,7 +1625,7 @@ Invariants checked after section 37 (`watched_rows`), in order:
 | strictly ascending by `(class, key)` | first byte of entry `i` | `sections.relaxed[i]` |
 | `changed` non-empty or `strings > 0` | first byte of entry `i` | `sections.relaxed[i]` |
 | `changed` strictly ascending by `index` | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
-| `changed[j].flags` has no bit above 1: "a changed set site has an unknown flag" | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
+| `changed[j].flags` has no bit above 2: "a changed set site has an unknown flag" | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
 | `name` at most 4096 bytes | first byte of `name` | `sections.relaxed[i].name` |
 
 JSON: member `"relaxed"` holding an array of objects with members `"class"`,

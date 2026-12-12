@@ -413,6 +413,7 @@ mod tests {
             }
         };
         let plan = Plan {
+            closed_world: false,
             tool_slip: "0.0.0".to_owned(),
             tool_kiln: "1.3.0".to_owned(),
             configurations: Vec::new(),

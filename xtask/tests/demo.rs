@@ -794,6 +794,7 @@ fn plan(src: &Path) -> Plan {
     let mains: Vec<String> =
         ["b.cpp", "c.cpp", "d.cpp"].iter().map(|m| format!("{}/lib/{m}", src.display())).collect();
     Plan {
+        closed_world: false,
         tool_slip: "0.0.0".into(),
         tool_kiln: "1.3.0".into(),
         configurations: vec![Configuration {

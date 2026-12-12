@@ -1264,8 +1264,12 @@ to the store (opened shared) and prints, on standard output:
 ```
 plan <plan id>
 observers <n>
+closed_world true              only when the plan declares the premise
 excluded <reason> <n>          one line per reason of spec/model.md §7, in its order, zeros included
 ```
+
+`--closed-world` records the operator's coverage declaration in the plan
+(`spec/migrate.md` §1.1). The plan ID covers it.
 
 Main files are hashed on as many threads as CPU tokens can be had without
 waiting (§3: the implicit token, then pool tokens while one is idle), at
@@ -1287,7 +1291,8 @@ observers of a plan: each `ok` shard carries the observer's `digests`.
   Commands that run Kiln against the loaded plan (`parse`, `verify`,
   `declare`, `units`, `map`, `rename`, `check`) refuse a plan whose
   `tool_kiln` differs from this binary's Kiln identity (`Input` error naming
-  both Kiln identities).
+  both Kiln identities). `parse` prints `closed_world true` after the plan
+  ID when the stored plan declares the premise.
 - `--db …`: the plan is built and published as by `plan`, with the same
   output, and then parsed. Exactly one of `--plan` and `--db` is given.
 - `--only` keeps the observers whose main file path contains the substring
@@ -1649,6 +1654,8 @@ observers of a plan, and prints the run's report (`spec/verify.md` §7).
   (`spec/verify.md` §7.1).
 - `--strict-strings`: stringised macro-argument notes (`strings_changed`)
   become findings (`spec/verify.md` §7.1, WP-188).
+- `--strict-patterns`: keep unwitnessed changed set sites as residue at the
+  outcome tier, including on a closed-world plan (`spec/verify.md` §9.3).
 - The other options are those of `parse`, with the same meaning.
 
 In this order: the store is opened exclusively and the signal handling

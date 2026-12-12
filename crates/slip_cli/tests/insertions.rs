@@ -731,6 +731,7 @@ fn insert_at_directive_refused_by_slip_check() {
     };
     let obs_id = cmd.observer_id();
     let plan = Plan {
+        closed_world: false,
         tool_slip: "slip test".into(),
         tool_kiln: slip_kiln::kiln_version().into(),
         configurations: vec![Configuration {

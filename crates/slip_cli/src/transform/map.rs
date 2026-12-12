@@ -205,7 +205,7 @@ pub(crate) fn plan_of(
     match source {
         PlanSource::Db(dbs) => {
             let clock = Clock::start(StepName::Plan);
-            let built = commands::build_and_publish(dbs, run.jobs, store, out)?;
+            let built = commands::build_and_publish(dbs, false, run.jobs, store, out)?;
             steps.push(clock.end(None));
             Ok(built)
         }

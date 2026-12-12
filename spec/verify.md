@@ -39,6 +39,24 @@ entity is on one side only. It does not claim the names inside the
 substitutions Kiln did not record (§8). The two claims are counted apart
 everywhere and never summed; `verified` keeps its meaning.
 
+### 1.1 Closed-world premise
+
+A closed-world plan declares that its observers include every translation
+unit that can include or import the run's owned files (`migrate.md` §1.1).
+Verify uses that declaration only if the full stored observer set is
+selected and can participate in comparison. A plan exclusion for a
+compilation, an omitted observer or an observer that cannot be compared
+withholds the closed-world exemptions for the run. The report gives the
+declared premise and its availability.
+
+The premise extends step 2r to selected changes of found sets in owned
+files. Every instantiated selection still compares in both images. When
+the full run records no instantiation at an eligible owned site, the
+outcome tier can accept the site while listing the difference (§9.3).
+`--strict-patterns` requests the open-world comparison and outcome rules
+for this run. The report still states the stored declaration and reports
+the premise as ineffective.
+
 ## 2. Declared changes
 
 ```
@@ -2197,7 +2215,9 @@ finding is emitted). Each changed set site records `flags` (`model.md`
 §8.11): `exposed` (bit 0), always set since WP-189's `non_overloadable` and
 `constraint_spine` interims were retired at Kiln pin `fba458ceb` (a reader
 honours a record without it), and `main_file` (bit 1) when some element
-passed by the main-file exemption alone. A site passes when its strict payloads are equal; or it is
+passed by the main-file exemption alone. `owned` (bit 2) records that the
+template is defined in owned text in both images under the effective
+closed-world premise. A site passes when its strict payloads are equal; or it is
 a set site (`keep == false`) accepted under **condition 1** (a namespace rule
 with non-zero `rule_use` in this observer) and **condition 2** (each side's
 `payload` matching `payload_digest(count ‖ sorted, unique elems.ref_bytes)`,
@@ -2241,8 +2261,14 @@ imported and keeps it); and not when its path as the command names it, or
 its real path, lacks a source extension (`.cpp .cc .cxx .c++ .cp .C`, case
 as written: so `.h .hh .hpp .hxx .inc .ipp .tcc`, module-interface
 extensions and an extensionless file are refused, even with `-x c++`).
-`scoped == 4` (a mover or destination member at a site whose context did
-not move), a gained `scoped == 3`, and `scoped == 0` never pass); or it is a string site accepted with a namespace rule in
+The closed-world premise also admits the same lost and gained
+`scoped == 2` and lost `scoped == 3` elements for a template defined in
+owned text in both images. At such an owned site a lost pre-image
+`scoped == 4` (a mover at a site whose context stayed) also passes.
+A gained `scoped == 4`, a gained `scoped == 3` and `scoped == 0` never
+pass. The `scoped == 1` hider conditions apply unchanged. These rules
+still require equality of the relaxed digest, including the selection
+rows in both images); or it is a string site accepted with a namespace rule in
 the declaration, equal non-empty `marks`, and every claim holding in both
 parses of this observer. If every site passes yet no site's strict payloads
 differ, the strict digests could not have differed and comparison fails with
@@ -4178,7 +4204,9 @@ empty message.
   entity (or built-in) with the same C++20 rewritten/reversed flags and binary
   fold slot, and the cross-observer witness fold (§9.3) requires every changed
   set site to have at least one witnessed selection row somewhere in the run
-  (otherwise `pattern_unwitnessed` residue). Every distinct accepted G-pat
+  (otherwise `pattern_unwitnessed` residue). Under the closed-world premise
+  a changed owned pattern with no witnessed site can pass at the outcome
+  tier (§9.3). Every distinct accepted G-pat
   pattern key emits a per-key **`pattern_accepted`** note in the verify report
   (§9.4: all keys in JSON `"patterns"."notes"`, up to 100 `note:
   pattern_accepted:` lines in text) so a reader can inspect every template to
@@ -5245,11 +5273,34 @@ index, file, name)`). Unwitnessed pattern sites are **residue** of category
 `unwitnessed_patterns` in `RSLT` version 4 (`edits.md` §8.5), and requires
 `--allow-residue` to apply.
 
+With an effective closed-world premise, an unwitnessed site is eligible
+for `verified-by-outcome` if every contributing comparison records it as
+owned. The report retains the site in the unwitnessed listing and identifies
+the outcome-tier acceptance. An observer gets that tier only when all its
+remaining findings and unwitnessed sites are eligible for it. Its strict
+verdict and residue are retained. With `--strict-patterns`, the usual
+open-world comparison, verdict and residue rules apply. An actual
+difference in a selection row remains a finding.
+
 ### 9.4 What is added to the report (§7.1)
 
-The report keeps its name, `slip.verify.v1`: every member and line of
-§7.1 is unchanged, and a run with a tree image and no rule writes exactly
-the M1 document. Members added, each present only when it applies:
+The report keeps its name, `slip.verify.v1`. Every report gives the
+booleans `closed_world`, `closed_world_effective` and `strict_patterns`.
+When comparison used the premise, `observers.strict_verified` counts
+strictly verified observers after accounting for pattern residue and
+missing coverage. The comparison-state counts of §7.1 are unchanged.
+For a closed-world plan, `outcome_verdict` is `verified`,
+`verified_by_outcome` or `not_verified`. The outcome tier still needs
+the run-wide agreement, ownership and spelling checks to pass.
+When any selected observer could not be compared, a run that used the
+closed-world comparison reports a run-wide failure.
+
+The `patterns.residue_observers` list gives each affected observer ID and
+its site count when comparison used the premise. The `verified_by_outcome`
+row of an observer that clears this residue includes `pattern_sites`.
+The existing `keys` count covers only substitution and operand evidence.
+
+Other members, each present only when it applies:
 
 ```
 "overlay": <id of the OVLY container>                      for an image of the overlay form; "image" is then []

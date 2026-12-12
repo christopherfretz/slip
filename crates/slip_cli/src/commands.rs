@@ -128,6 +128,7 @@ fn sources(dbs: &[Db]) -> Vec<Source> {
 /// its id and the status of `plan`.
 pub(crate) fn build_and_publish(
     dbs: &[Db],
+    closed_world: bool,
     jobs: Option<usize>,
     store: &Store,
     out: &mut dyn Write,
@@ -143,13 +144,17 @@ pub(crate) fn build_and_publish(
     let threads = held.len().max(1);
     let built = cdb_plan::build(&sources(dbs), &KilnCheck, &tool(), threads);
     drop(held);
-    let plan = built.map_err(|e| match e {
+    let mut plan = built.map_err(|e| match e {
         PlanError::Usage(detail) => Failure::Usage(detail),
         e @ PlanError::Database { .. } => Failure::Input(e.to_string()),
     })?;
+    plan.closed_world = closed_world;
     let id = store.publish_plan(&plan.to_bytes()).map_err(|e| store_failure(store.root(), &e))?;
     let _ = writeln!(out, "plan {id}");
     let _ = writeln!(out, "observers {}", plan.observers.len());
+    if plan.closed_world {
+        let _ = writeln!(out, "closed_world true");
+    }
     let mut code = status::OK;
     for reason in Reason::ALL {
         let n = plan.excluded.iter().filter(|x| x.reason == reason).count();
@@ -174,7 +179,7 @@ pub(crate) fn token_pool(jobs: Option<usize>) -> Pool {
 
 fn plan(a: &PlanArgs, out: &mut dyn Write, _err: &mut dyn Write) -> Result<u8> {
     let store = open_store(&a.store, Access::Shared)?;
-    let (_, _, code) = build_and_publish(&a.dbs, a.jobs, &store, out)?;
+    let (_, _, code) = build_and_publish(&a.dbs, a.closed_world, a.jobs, &store, out)?;
     Ok(code)
 }
 
@@ -189,10 +194,13 @@ fn parse(a: &ParseArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> 
     signals::install(Box::new(pool::cleanup_on_signal(&store)));
 
     let (plan, id, plan_code) = match &a.source {
-        PlanSource::Db(dbs) => build_and_publish(dbs, a.run.jobs, &store, out)?,
+        PlanSource::Db(dbs) => build_and_publish(dbs, false, a.run.jobs, &store, out)?,
         PlanSource::Plan(x) => {
             let (plan, id) = load_plan_for_kiln(&store, x)?;
             let _ = writeln!(out, "plan {id}");
+            if plan.closed_world {
+                let _ = writeln!(out, "closed_world true");
+            }
             (plan, id, status::OK)
         }
     };

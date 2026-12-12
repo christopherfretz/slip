@@ -42,6 +42,9 @@ mod wp383_explicit_instantiation;
 #[path = "verify/wp383_review_variants.rs"]
 mod wp383_review_variants;
 
+#[path = "verify/wp420_closed_world.rs"]
+mod wp420_closed_world;
+
 #[path = "verify/wp325_destructor.rs"]
 mod wp325_destructor;
 

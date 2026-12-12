@@ -29,6 +29,25 @@ In JSON:
 { "from": ["legacy"], "to": ["acme"] }
 ```
 
+### 1.1 The closed-world premise
+
+`slip plan --closed-world` and `slip migrate run --db ... --closed-world`
+record the operator's declaration that every translation unit that can
+include or import the run's owned files is among the plan's observers.
+The stored plan identifies that exact observer set. Using an existing
+`--plan` inherits its declaration. Neither selecting a subset of observers
+nor opening a previous plan adds the premise. Verify uses it only with
+complete coverage of the stored observer set (`spec/verify.md` §1).
+
+The plan, migration and verification reports state the premise. Verify also
+reports whether it could use the premise for the requested selection. The
+LLVM corpus targets that provide a whole slice declare the premise on the
+plan for that slice. An explicit target exclusion or a missing closure
+entry in the compilation database leaves the target's plan open-world.
+
+The premise changes verify's comparison and its outcome tier. Raw facts,
+the fold, the stay set and the edits use the same rules.
+
 ## 2. Per-file raw fact blobs (`FactBlob`)
 
 A **raw fact** is a pure function of one translation unit, the migration rule

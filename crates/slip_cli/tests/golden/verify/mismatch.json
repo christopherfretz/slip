@@ -1,6 +1,9 @@
 {
   "report": "slip.verify.v1",
   "plan": "<id>",
+  "closed_world": false,
+  "closed_world_effective": false,
+  "strict_patterns": false,
   "round": 0,
   "declared": "<id>",
   "rules": "<id>",
