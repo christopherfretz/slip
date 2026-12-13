@@ -30,7 +30,7 @@ use slip_exec::process::{self, ProcSampler};
 use slip_exec::signals;
 use slip_exec::store::{Access, Object, Store};
 use slip_model::declared::{Declared, ExistingLocal};
-use slip_model::edits::{Place, Stance};
+use slip_model::edits::{Place, Reason, Stance};
 use slip_model::editset::{Cause, EditSet, SetState};
 use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
@@ -82,6 +82,46 @@ struct PhaseMetrics {
     peaks: WorkerPeaks,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ForcedSite {
+    path: Vec<u8>,
+    lo: u64,
+    hi: u64,
+    class: String,
+}
+
+const M1_AUDIT: &[u8] = b"probe m1 ";
+
+fn m1_sites(set: &EditSet) -> Vec<ForcedSite> {
+    let edits: BTreeSet<_> = set.edits.iter().map(|e| (e.file, e.lo, e.hi)).collect();
+    set.reports
+        .iter()
+        .filter_map(|r| {
+            let class = std::str::from_utf8(r.report.message.strip_prefix(M1_AUDIT)?).ok()?;
+            let place = r.report.place?;
+            let (file, lo, hi) = (place.file, place.lo, place.hi);
+            let survived = if class.starts_with("f1.") || class.starts_with("f3.") {
+                edits.contains(&(file, lo, hi))
+            } else {
+                set.kept.binary_search(&place).is_ok()
+                    || (lo == hi
+                        && set.insertions.kept.iter().any(|k| (k.file, k.at) == (file, lo)))
+            };
+            survived.then(|| ForcedSite {
+                path: set.files[file as usize].path.clone(),
+                lo,
+                hi,
+                class: class.to_owned(),
+            })
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// A name's proposal that produced no write or certified retain in map.
+type MissingProposal = (Vec<u8>, u64, u64, String);
+
 /// One round's recorded outcome for `--rounds-dir` and `--summary`.
 #[derive(Clone, Debug, Default)]
 struct RoundSummary {
@@ -92,6 +132,7 @@ struct RoundSummary {
     edits: u64,
     edit_set_state: Option<String>,
     edit_set_id: Option<String>,
+    m1_forced_sites: Option<Vec<ForcedSite>>,
     basis_id: Option<String>,
     basis_verified: bool,
     stay_set_size: u64,
@@ -233,6 +274,11 @@ impl UnitTrack {
 #[allow(clippy::too_many_lines)]
 pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> {
     let coordinator_start = Instant::now();
+    let m1_force = std::env::var_os("SLIP_CF_FORCE").is_some();
+    let m1_macro = std::env::var_os("SLIP_CF_FORCE_MACRO").is_some();
+    let m1_rebuilt =
+        m1_force && std::env::var("SLIP_CF_TARGET").as_deref() == Ok("tp.dependency-stays");
+    let m1 = m1_force || m1_macro;
     // Defense-in-depth gate check (also enforced in `lib.rs::run` before arg parsing).
     if let Err(msg) = require_harness_gate() {
         return Err(Failure::Input(format!("migrate run: {msg}")));
@@ -421,6 +467,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     edits: 0,
                     edit_set_state: None,
                     edit_set_id: None,
+                    m1_forced_sites: None,
                     basis_id: None,
                     basis_verified: false,
                     stay_set_size: 0,
@@ -538,8 +585,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut indeterminate: BTreeMap<String, u64> = BTreeMap::new();
         let mut requalify_refusals: BTreeMap<String, u64> = BTreeMap::new();
         let mut t2_sites = BTreeSet::new();
+        let mut m1_missing = m1.then(|| vec![Vec::<MissingProposal>::new(); tracks.len()]);
 
-        for (obs, track) in selected.iter().zip(tracks.iter_mut()) {
+        for (index, (obs, track)) in selected.iter().zip(tracks.iter_mut()).enumerate() {
             track.proposed_edits_last_round = false;
             let shard_bytes = store
                 .read_shard(&plan_id, Phase::Map, round, &obs.id)
@@ -562,6 +610,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         evidence,
                         &mut retained,
                         &mut heads,
+                        m1_missing
+                            .as_mut()
+                            .map(|missing| (&mut missing[index], m1_macro, m1_rebuilt)),
                     );
                     let dropped = evidence.rq_dropped.values().sum::<u64>();
                     if dropped != 0 {
@@ -670,6 +721,30 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         )
         .map_err(crate::transform::failure)?;
 
+        let m1_forced_sites = m1.then(|| m1_sites(&edit_set));
+        if let Some(missing) = m1_missing {
+            let keeps: BTreeSet<_> = m1_forced_sites
+                .iter()
+                .flatten()
+                .filter(|s| !s.class.starts_with("f1.") && !s.class.starts_with("f3."))
+                .map(|s| (s.path.as_slice(), s.lo, s.hi))
+                .collect();
+            for (track, missing) in tracks.iter_mut().zip(missing) {
+                let Some(evidence) = track.rounds.last_mut() else { continue };
+                let mut dropped = 0;
+                for (path, lo, hi, kind) in missing {
+                    if !keeps.contains(&(path.as_slice(), lo, hi)) {
+                        *evidence.rq_dropped.entry(kind).or_insert(0) += 1;
+                        dropped += 1;
+                    }
+                }
+                if dropped > 0 {
+                    *requalify_refusals.entry("rq_unemitted".to_owned()).or_insert(0) += dropped;
+                    track.refuse("rq_unemitted".to_owned());
+                }
+            }
+        }
+
         let mut counts = count_edit_set_refusals(&edit_set);
         for (k, v) in requalify_refusals {
             *counts.requalify_refusals.entry(k).or_insert(0) += v;
@@ -745,6 +820,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             edits: edit_set.edits.len() as u64,
             edit_set_state: Some(edit_set.state.name().to_owned()),
             edit_set_id: Some(edit_set_id.to_string()),
+            m1_forced_sites,
             basis_id: Some(basis_id.to_string()),
             basis_verified: true,
             stay_set_size: fold_out.stay_set.entries.len() as u64,
@@ -1328,7 +1404,7 @@ fn pins_explain_text(
 /// WP-404: a `spell_rejected` site's codes, comma-separated; else empty.
 fn spell_column(codes: &BTreeMap<Place, BTreeSet<String>>, r: &SiteRow<'_>) -> String {
     match r.file {
-        Some(file) if r.reason == slip_model::edits::Reason::SpellRejected => codes
+        Some(file) if r.reason == Reason::SpellRejected => codes
             .get(&Place { file, lo: r.lo, hi: r.hi })
             .map(|c| c.iter().map(String::as_str).collect::<Vec<_>>().join(","))
             .unwrap_or_default(),
@@ -1339,7 +1415,7 @@ fn spell_column(codes: &BTreeMap<Place, BTreeSet<String>>, r: &SiteRow<'_>) -> S
 /// One refused site's columns in `pins-explain.<round>` (see [`pins_explain_text`]).
 struct SiteRow<'a> {
     cause: Cause,
-    reason: slip_model::edits::Reason,
+    reason: Reason,
     file: Option<u64>,
     lo: u64,
     hi: u64,
@@ -1593,6 +1669,7 @@ fn record_proposals(
     round: &mut UnitRound,
     retained: &mut RetainedSpellings,
     heads: &mut HeadObligations,
+    mut missing: Option<(&mut Vec<MissingProposal>, bool, bool)>,
 ) {
     let has_retained = sites.iter().any(|site| site.retained_spelling.is_some());
     let claims: BTreeSet<_> = edits
@@ -1606,6 +1683,34 @@ fn record_proposals(
             })
         })
         .collect();
+    let may_force_keep: BTreeSet<_> =
+        if let (Some(edits), Some((_, macros, rebuilt))) = (edits, &missing) {
+            let range = |p: Place| (edits.files[p.file as usize].path.as_slice(), p.lo, p.hi);
+            edits
+                .reports
+                .iter()
+                .filter(|r| r.message == b"probe m1 f2.declarator_placement_unknown")
+                .filter_map(|r| r.place)
+                .map(range)
+                .chain(
+                    edits
+                        .claims
+                        .iter()
+                        .filter(|c| {
+                            c.stance == Stance::Refuse
+                                && ((*macros
+                                    && matches!(
+                                        c.reason,
+                                        Reason::MacroBody | Reason::DirectiveVisibilityUnknown
+                                    ))
+                                    || (*rebuilt && c.reason == Reason::Rebuilt))
+                        })
+                        .map(|c| range(Place { file: c.file, lo: c.lo, hi: c.hi })),
+                )
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
     for site in sites {
         let kind = site.proposal.split_whitespace().next().unwrap_or("");
         let target = (site.path.as_slice(), u64::from(site.lo), u64::from(site.hi));
@@ -1627,6 +1732,11 @@ fn record_proposals(
             {
                 retained.insert((site.path.clone(), target.1, target.2, key));
                 &mut round.rq_retained
+            } else if may_force_keep.contains(&target)
+                && let Some((missing, _, _)) = &mut missing
+            {
+                missing.push((site.path.clone(), target.1, target.2, kind.to_owned()));
+                continue;
             } else {
                 &mut round.rq_dropped
             };
@@ -1791,6 +1901,23 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("peak_rss_max", json_u64(rs.peaks.max)),
         ("peak_rss_sum", json_u64(rs.peaks.sum)),
     ];
+    if let Some(forced) = &rs.m1_forced_sites {
+        let mut counts = BTreeMap::<String, u64>::new();
+        let sites = forced
+            .iter()
+            .map(|site| {
+                *counts.entry(site.class.clone()).or_insert(0) += 1;
+                json_obj(vec![
+                    ("class", Value::Str(site.class.clone())),
+                    ("path", Value::Str(String::from_utf8_lossy(&site.path).into_owned())),
+                    ("lo", json_u64(site.lo)),
+                    ("hi", json_u64(site.hi)),
+                ])
+            })
+            .collect();
+        fields.push(("forced_sites", Value::Array(sites)));
+        fields.push(("forced_sites_by_class", map_to_json(&counts)));
+    }
     if rs.physical_friend_links > 0 {
         fields.push(("physical_friend_links", json_u64(rs.physical_friend_links)));
     }

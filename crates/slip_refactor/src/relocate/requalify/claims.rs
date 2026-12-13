@@ -61,7 +61,7 @@
 //! the looked-up names) as its subjects (§11.8; WP-295 D-A), so that the
 //! `contested` refusal a `keep` elsewhere makes of it pins them (§8.3, WD4).
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use slip_digest::query::Keys;
@@ -302,6 +302,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     decline: &dyn Fn(WrittenRefId) -> bool,
 ) -> Result<(), String> {
     let ast = unit.ast();
+    let force = std::env::var_os("SLIP_CF_FORCE").is_some();
+    const F2: &[u8] = b"probe m1 f2.declarator_placement_unknown";
     // π from `plan_blocks`' claims, before any claim of ours is added (§11.2).
     let mut world = World::build(unit, rule, ownership, builder)?;
     let has_refused_openings = world.has_refused_openings();
@@ -337,6 +339,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         udir_counters,
         mut claims,
         notes,
+        forced_edits,
+        forced_keeps,
         t1_counters,
         rooted_via,
         fallen_unseen,
@@ -366,6 +370,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         let retained_requal = OnceCell::new();
         let mut claims: Vec<Claim> = Vec::new();
         let mut notes: Vec<(FileId, u64, u64, Vec<u8>)> = Vec::new();
+        let mut forced_edits = BTreeMap::<_, Vec<(&[u8], Vec<Piece>)>>::new();
+        let mut forced_keeps = BTreeSet::new();
         let mut unpair: Vec<DeclId> = Vec::new();
         // §11.8 (design macro-sites §1.3): the landings of each tier-1 site in
         // this observer, combined after every row is read.
@@ -544,6 +550,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         Some(Cause::ShadowDead | Cause::StepDisagree) => route_pins(ast, keys, row),
                         _ => holder_and_found(&classifier, ast, keys, row.id, false),
                     };
+                    let mut force_keep = false;
                     let stance = match decision {
                         _ if declined => Stance::Refuse {
                             reason: SpellRejected::DeclinedByHand.into(),
@@ -601,14 +608,38 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 tier,
                                 qualifiers,
                                 head: row.head.is_some(),
+                                force,
+                                forced: Cell::new(None),
                             };
                             match spell::spell(&ask, keys, rung, view_side, view) {
-                                Ok(spell::Spelled::Replace(s)) => Stance::Replace {
-                                    pieces: s.pieces,
-                                    rung: s.rung,
-                                    unkeyed: s.unkeyed,
-                                    pins: holder_and_found(&classifier, ast, keys, row.id, false),
-                                },
+                                Ok(spell::Spelled::Replace(s)) => {
+                                    if let Some(class) = s.forced {
+                                        let pieces = if argument
+                                            || body.is_some()
+                                            || t0_readings.contains_key(&row.id)
+                                        {
+                                            one_obligation(s.pieces.clone())
+                                        } else {
+                                            s.pieces.clone()
+                                        };
+                                        forced_edits
+                                            .entry((file, at.lo, at.hi))
+                                            .or_default()
+                                            .push((class, pieces));
+                                    }
+                                    Stance::Replace {
+                                        pieces: s.pieces,
+                                        rung: s.rung,
+                                        unkeyed: s.unkeyed,
+                                        pins: holder_and_found(
+                                            &classifier,
+                                            ast,
+                                            keys,
+                                            row.id,
+                                            false,
+                                        ),
+                                    }
+                                }
                                 Ok(spell::Spelled::KeepCertified(key)) => Stance::KeepSpelling(key),
                                 // R4 (WP-249 FR1, MF-1): the route the name binds
                                 // through (an alias, a directive, a using-declaration)
@@ -618,6 +649,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     reason: Reason::InlineView.into(),
                                     pins: route_pins(ast, keys, row),
                                 },
+                                Err(Why::Other(Reason::DeclaratorPlacementUnknown)) if force => {
+                                    force_keep = true;
+                                    forced_keeps.insert((file, at.lo, at.hi));
+                                    Stance::Keep
+                                }
                                 Err(reason @ Why::Other(Reason::DeclaratorPlacementUnknown))
                                     if retained_declarator =>
                                 {
@@ -731,7 +767,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     // more than one landing (tier 1), or some landing edits
                     // (tier 2, always rung 3).
                     let mut cause = None;
-                    let rooted = if asks_rooted(row, site)
+                    let rooted = if !force_keep
+                        && asks_rooted(row, site)
                         && !matches!(stance, Stance::Refuse { .. })
                     {
                         let target = match row.proposal {
@@ -755,6 +792,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     tier,
                                     qualifiers: qualifier_sets(&classifier, ast, row.id),
                                     head: row.head.is_some(),
+                                    force,
+                                    forced: Cell::new(None),
                                 };
                                 let rung = head_rung(row, spell::Rung::Full);
                                 match spell::spell(&ask, keys, rung, side, view) {
@@ -776,7 +815,16 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                         cause = Some("captured");
                                         Err(Reason::MacroBody.into())
                                     }
-                                    Ok(spell::Spelled::Replace(s)) => Ok(one_obligation(s.pieces)),
+                                    Ok(spell::Spelled::Replace(s)) => {
+                                        let pieces = one_obligation(s.pieces);
+                                        if let Some(class) = s.forced {
+                                            forced_edits
+                                                .entry((file, at.lo, at.hi))
+                                                .or_default()
+                                                .push((class, pieces.clone()));
+                                        }
+                                        Ok(pieces)
+                                    }
                                     Ok(spell::Spelled::KeepCertified(_)) => {
                                         Err(SpellRejected::RootedKeepCertified.into())
                                     }
@@ -997,6 +1045,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             udir_counters,
             claims,
             notes,
+            forced_edits,
+            forced_keeps,
             t1_counters,
             kept_rooted.into_iter().flat_map(|(_, via)| via).collect::<HashSet<DeclId>>(),
             fallen_unseen.into_iter().collect::<HashMap<DeclId, Vec<Vec<u8>>>>(),
@@ -1059,7 +1109,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     }
     let mut by_site: BTreeMap<(FileId, u64, u64), Claim> = BTreeMap::new();
     for (k, group) in groups {
-        if let Some(c) = settle(group, &mut counters)? {
+        if let Some(mut c) = settle(group, &mut counters)? {
+            if forced_keeps.contains(&k) && matches!(c.stance, Stance::Replace { .. }) {
+                c.stance = Stance::Keep;
+            }
             by_site.insert(k, c);
         }
     }
@@ -1143,6 +1196,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     continue;
                 }
                 builder.push_keep(file, lo, hi, tier, macro_site, files)?;
+                if forced_keeps.contains(&(file, lo, hi)) {
+                    builder.push_note(file, lo, hi, F2.to_vec());
+                }
                 finish(builder, &mut counters);
                 if let Stance::KeepSpelling(key) = c.stance {
                     builder.retained_spellings.insert((file, lo, hi), key);
@@ -1172,7 +1228,16 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     builder.ensure_subject(*k, disp.clone());
                 }
                 let subjects: Vec<Digest> = keys_pinned.into_iter().map(|(k, _)| k).collect();
+                let forced: BTreeSet<_> = forced_edits
+                    .get(&(file, lo, hi))
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(class, candidate)| (*candidate == pieces).then_some(*class))
+                    .collect();
                 builder.push_replace(file, lo, hi, pieces, subjects, tier, macro_site, files)?;
+                for class in forced {
+                    builder.push_note(file, lo, hi, class.to_vec());
+                }
                 finish(builder, &mut counters);
                 *counters.entry(format!("m4.rq.edits.rung{rung}")).or_default() += 1;
                 if unkeyed {

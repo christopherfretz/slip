@@ -32,6 +32,8 @@
 //! Kiln supplies the names. The source range checks only confirm their exact
 //! spelling and that the edit can be placed.
 
+use std::cell::Cell;
+
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::DeclKind;
@@ -84,6 +86,7 @@ pub(super) struct Replacement {
     pub(super) rung: u8,
     /// The anchor carries no key (`Piece::Identifier` without one).
     pub(super) unkeyed: bool,
+    pub(super) forced: Option<&'static [u8]>,
 }
 
 /// One namespace of a view's path, outermost first.
@@ -191,6 +194,8 @@ pub(super) struct Ask<'a> {
     /// without the `::` before the anchor. The spelling is the rooted path
     /// of the view alone ([`head_pieces`]); the anchor is not written.
     pub(super) head: bool,
+    pub(super) force: bool,
+    pub(super) forced: Cell<Option<&'static [u8]>>,
 }
 
 /// The pieces of a `Spell` toward `view` on `side` at `rung` (`Written` or
@@ -210,11 +215,12 @@ pub(super) fn spell(
     side: Side,
     view: DeclId,
 ) -> Result<Spelled, Why> {
-    let out = pieces_of(ask, keys, rung, side, view)?;
-    if let Spelled::Replace(r) = &out
-        && !spliced(ask, &r.pieces)
-    {
-        return Err(R::SpliceJoinsTokens.into());
+    let mut out = pieces_of(ask, keys, rung, side, view)?;
+    if let Spelled::Replace(r) = &mut out {
+        if !spliced(ask, &r.pieces) {
+            return Err(R::SpliceJoinsTokens.into());
+        }
+        r.forced = ask.forced.get();
     }
     Ok(out)
 }
@@ -265,12 +271,21 @@ fn pieces_of(
     if ask.head {
         return head_pieces(ask, &components[..components.len() - 1], global, rung, side, view);
     }
-    let anchor = anchor_piece(ask, keys)?;
+    let anchor = match anchor_piece(ask, keys) {
+        Err(Why::Spell(R::AnchorUnnamed)) if ask.force => {
+            let edit = reroot_unnamed(ask, &components, global).ok_or(R::AnchorUnnamed)?;
+            ask.forced.set(Some(b"probe m1 f3.anchor_unnamed"));
+            return Ok(Spelled::Replace(edit));
+        }
+        other => other?,
+    };
     only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo))?;
     let unqualified = components.len() == 1 && !global;
     let needs_declarator_proof =
         side == Side::M && !global && function_or_variable_declarator(ast, ask.terminal);
     let exact_spelling = |anchor: AnchorPiece| {
+        // The exact-site answer does not use the computed counterfactual path.
+        ask.forced.set(None);
         if needs_declarator_proof && ast.written_refs.get(ask.anchor).role == RefRole::Nns {
             return in_place_member_path(ask, view, &components, anchor.lo)
                 .map(|path| Spelled::Replace(spelled(false, path, anchor, 1)))
@@ -328,6 +343,7 @@ fn pieces_of(
             return Err(Reason::DeclaratorPlacementUnknown.into());
         }
         if let Some(retained) = ask.retained {
+            ask.forced.set(None);
             let session = retained.map_err(|_| Why::from(Reason::DeclaratorPlacementUnknown))?;
             return retained_declarator(ask, session, view, components.len() - 1, anchor)
                 .map_err(Why::from);
@@ -440,7 +456,7 @@ fn spelled(lead: bool, path: Vec<Vec<u8>>, anchor: AnchorPiece, rung: u8) -> Rep
     }
     let unkeyed = matches!(anchor.piece, Piece::Identifier { key: None, .. });
     pieces.push(anchor.piece);
-    Replacement { pieces, rung, unkeyed }
+    Replacement { pieces, rung, unkeyed, forced: None }
 }
 
 /// The whole-namespace view may need to move an unrelated reopening.
@@ -695,7 +711,7 @@ fn head_replacement(path: Vec<Vec<u8>>) -> Replacement {
         pieces.push(Piece::Literal(b"::".to_vec()));
         pieces.push(Piece::Identifier { text, key: None });
     }
-    Replacement { pieces, rung: 3, unkeyed: false }
+    Replacement { pieces, rung: 3, unkeyed: false, forced: None }
 }
 
 /// The single namespace a qualifier component's found set names, if one.
@@ -766,8 +782,14 @@ fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<Vec<ImageCompon
             syms.extend(below.iter().filter_map(|c| c.name));
             let empty = resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
                 .map_err(|_| R::MovedLookupFailed)?;
-            if empty.is_none() {
-                admit_moved(ast, &path, from.len(), &syms[..to.len()], &syms, target)?;
+            if empty.is_none()
+                && let Err(why) =
+                    admit_moved(ast, &path, from.len(), &syms[..to.len()], &syms, target)
+            {
+                if !ask.force {
+                    return Err(why);
+                }
+                ask.forced.set(Some(b"probe m1 f1.admit_moved"));
             }
             // `--to`'s components are never inline here: the root keeps its own
             // inline-ness (WB1) and is not one of the view's written components.
@@ -896,6 +918,44 @@ fn relative(ask: &Ask<'_>, image: &[Vec<u8>]) -> Result<(bool, usize), Why> {
     } else {
         Ok((true, 0))
     }
+}
+
+/// M1's unkeyed reroot keeps the dependent identifier's recorded spelling.
+fn reroot_unnamed(ask: &Ask<'_>, components: &[WrittenRefId], global: bool) -> Option<Replacement> {
+    let ast = ask.unit.ast();
+    let anchor = ast.written_refs.get(ask.anchor);
+    let (file, lo, hi) = ask.site;
+    let range = token_range_or_why(ask.unit, anchor.range).ok()?;
+    if range.file != file || range.tier != ask.tier || range.lo < lo || range.hi != hi {
+        return None;
+    }
+    // Read only the bytes of Kiln's recorded single token, then apply the
+    // same name-token and trivia checks as for a keyed anchor.
+    let text = ask.unit.sm().text(file).get(range.lo as usize..hi as usize)?;
+    if !slip_kiln::kiln::lex::is_identifier(text) {
+        return None;
+    }
+    let text = text.as_bytes();
+    let (f, l, h) = if ask.tier == Tier::MacroBody {
+        let (f, l, h) = ask.sites.body_token(anchor.range, text)?;
+        (f, u64::from(l), u64::from(h))
+    } else {
+        anchor_token_at(&ask.sites.name_token(anchor.range, text), ask.tier).ok()?
+    };
+    if (f, l, h) != (file, u64::from(range.lo), u64::from(hi)) {
+        return None;
+    }
+    only_tokens(ask, &components[..components.len() - 1], global, Some(range.lo)).ok()?;
+    let (lead, path) = reroot(ask, global).ok()?;
+    // A Dependent piece denotes a changed identifier spelling and introduces
+    // a rename-token declaration. The anchor does not change in this probe.
+    let piece = Piece::Literal(text.to_vec());
+    let mut edit = spelled(lead, path, AnchorPiece { piece, lo: range.lo }, 1);
+    let Some(Piece::Literal(anchor)) = edit.pieces.pop() else { return None };
+    let Some(Piece::Literal(separator)) = edit.pieces.last_mut() else { return None };
+    separator.extend(anchor);
+    edit.unkeyed = true;
+    Some(edit)
 }
 
 /// Rung 1 of a `Reroot`: the written components that name the root and the
