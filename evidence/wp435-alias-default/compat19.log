@@ -1,0 +1,92 @@
+Slip bindings in alias visit_t<type-parameter-0-0, type-parameter-0-1...>: [Unaccounted("spelling/converted-argument"), Unaccounted("spelling/decltype")]
+Kiln get_t DefaultArg SubstKeyId(1), account Some(0), spellings [(Arg { index: 0, elem: None }, Written(Arg(TemplateArg { kind: Value, a: 120, b: 2 }))), (Arg { index: 1, elem: None }, Written(Arg(TemplateArg { kind: Type, a: 1264, b: 0 }))), (Arg { index: 2, elem: None }, CanonicalOnly(Default)), (ArgDecltype { index: 2, ordinal: 0 }, Written(Type(QualType(161)))), (Decltype { slot: 0, ordinal: 0 }, Written(Type(QualType(161))))]
+ DEFAULT parameter index Some(3)
+QualType(171) QualType(169) TemplateSpecialization { name: TemplateNameId(5), args: ArgListId(27), underlying: Some(QualType(170)), alias: true }
+  template alt_t DeclId(26), alias=true
+  Expr { expr: ExprId(23), profile: None }
+  arg expression ExprNode { kind: SubstNonTypeTemplateParmExpr, bits: 0, deps: ExprDeps(0), aux: 0, ty: QualType(15), loc: Loc(446), a: 40, b: 22 }
+  Type(QualType(162))
+    QualType(162) QualType(160) SubstTemplateTypeParm { replacement: QualType(161), associated: DeclId(45), index: 2, pack_index: None }
+      QualType(161) QualType(160) Decltype { expr: ExprId(21), underlying: QualType(29) }
+  underlying
+    QualType(170) QualType(169) DependentName { keyword: Typename, nns: NnsId(10), name: Symbol(362) }
+      QualType(168) QualType(166) TemplateSpecialization { name: TemplateNameId(2), args: ArgListId(33), underlying: Some(QualType(167)), alias: false }
+        template Alt DeclId(22), alias=false
+        Expr { expr: ExprId(25), profile: Some(ProfileId(6)) }
+        arg expression ExprNode { kind: SubstNonTypeTemplateParmExpr, bits: 0, deps: ExprDeps(0), aux: 0, ty: QualType(15), loc: Loc(141), a: 23, b: 24 }
+        Type(QualType(163))
+          QualType(163) QualType(160) SubstTemplateTypeParm { replacement: QualType(160), associated: DeclId(26), index: 1, pack_index: None }
+            QualType(160) QualType(160) DependentDecltype(ProfileId(5))
+        underlying
+          QualType(167) QualType(166) TemplateSpecialization { name: TemplateNameId(2), args: ArgListId(34), underlying: None, alias: false }
+            template Alt DeclId(22), alias=false
+            Value { ty: QualType(15), value: ConstValueId(2) }
+            Type(QualType(163))
+              QualType(163) shared
+  record KeySpelling { args: ArgListId(25), written: 2, rest: Default, formed: false, root: None, run_start: 0, order_dependent: false }
+  root slots [RootSlot { tag: Args, a: 36, b: 0 }]
+  canonical arguments [Value { ty: QualType(15), value: ConstValueId(2) }, Type(QualType(122)), Type(QualType(160))]
+  sugared arguments [Value { ty: QualType(15), value: ConstValueId(2) }, Type(QualType(158)), Type(QualType(161))]
+Kiln visit_t Alias SubstKeyId(2), account Some(0), spellings [(Arg { index: 0, elem: None }, Written(Arg(TemplateArg { kind: Type, a: 1480, b: 0 }))), (Arg { index: 1, elem: Some(0) }, Written(Arg(TemplateArg { kind: Type, a: 1496, b: 0 }))), (Decltype { slot: 0, ordinal: 0 }, Written(Type(QualType(161))))]
+  ROOT QualType(181) canonical QualType(181)
+QualType(181) QualType(181) DependentName { keyword: Typename, nns: NnsId(11), name: Symbol(362) }
+  QualType(179) QualType(179) TemplateSpecialization { name: TemplateNameId(4), args: ArgListId(39), underlying: None, alias: false }
+    template Result DeclId(30), alias=false
+    Type(QualType(105))
+      QualType(105) QualType(105) CanonTemplateTypeParm { depth: 0, index: 0, pack: false }
+    Type(QualType(174))
+      QualType(174) QualType(174) PackExpansion { pattern: QualType(169), num_expansions: None }
+        QualType(169) QualType(169) DependentName { keyword: Typename, nns: NnsId(9), name: Symbol(362) }
+          QualType(166) QualType(166) TemplateSpecialization { name: TemplateNameId(2), args: ArgListId(28), underlying: None, alias: false }
+            template Alt DeclId(22), alias=false
+            Value { ty: QualType(15), value: ConstValueId(2) }
+            Type(QualType(160))
+              QualType(160) QualType(160) DependentDecltype(ProfileId(5))
+  ROOT QualType(196) canonical QualType(181)
+QualType(196) QualType(181) TemplateSpecialization { name: TemplateNameId(7), args: ArgListId(63), underlying: Some(QualType(182)), alias: true }
+  template result_t DeclId(35), alias=true
+  Type(QualType(188))
+    QualType(188) QualType(105) SubstTemplateTypeParm { replacement: QualType(105), associated: DeclId(50), index: 0, pack_index: None }
+      QualType(105) QualType(105) CanonTemplateTypeParm { depth: 0, index: 0, pack: false }
+  Type(QualType(195))
+    QualType(195) QualType(174) PackExpansion { pattern: QualType(194), num_expansions: None }
+      QualType(194) QualType(169) TemplateSpecialization { name: TemplateNameId(6), args: ArgListId(53), underlying: Some(QualType(172)), alias: true }
+        template get_t DeclId(45), alias=true
+        alias_converted=[Expr { expr: ExprId(15), profile: None }, Type(QualType(122))]
+        Expr { expr: ExprId(15), profile: None }
+        arg expression ExprNode { kind: DeclRefExpr, bits: 1, deps: ExprDeps(0), aux: 2, ty: QualType(12 const), loc: Loc(560), a: 46, b: 0 }
+        Type(QualType(189))
+          QualType(189) QualType(122) SubstTemplateTypeParm { replacement: QualType(186), associated: DeclId(50), index: 1, pack_index: Some(0) }
+            QualType(186) QualType(122) TemplateTypeParm(DeclId(52))
+        underlying
+          QualType(172) QualType(169) SubstTemplateTypeParm { replacement: QualType(169), associated: DeclId(45), index: 3, pack_index: None }
+            QualType(169) QualType(169) DependentName { keyword: Typename, nns: NnsId(9), name: Symbol(362) }
+              QualType(166) QualType(166) TemplateSpecialization { name: TemplateNameId(2), args: ArgListId(28), underlying: None, alias: false }
+                template Alt DeclId(22), alias=false
+                Value { ty: QualType(15), value: ConstValueId(2) }
+                Type(QualType(160))
+                  QualType(160) QualType(160) DependentDecltype(ProfileId(5))
+  underlying
+    QualType(182) QualType(181) DependentName { keyword: Typename, nns: NnsId(12), name: Symbol(362) }
+      QualType(180) QualType(179) TemplateSpecialization { name: TemplateNameId(4), args: ArgListId(46), underlying: None, alias: false }
+        template Result DeclId(30), alias=false
+        Type(QualType(176))
+          QualType(176) QualType(105) SubstTemplateTypeParm { replacement: QualType(105), associated: DeclId(35), index: 0, pack_index: None }
+            QualType(105) shared
+        Type(QualType(178))
+          QualType(178) QualType(174) PackExpansion { pattern: QualType(177), num_expansions: None }
+            QualType(177) QualType(169) SubstTemplateTypeParm { replacement: QualType(173), associated: DeclId(35), index: 1, pack_index: Some(0) }
+              QualType(173) QualType(169) TemplateSpecialization { name: TemplateNameId(6), args: ArgListId(18), underlying: Some(QualType(172)), alias: true }
+                template get_t DeclId(45), alias=true
+                alias_converted=[Expr { expr: ExprId(15), profile: None }, Type(QualType(122))]
+                Expr { expr: ExprId(15), profile: None }
+                arg expression ExprNode { kind: DeclRefExpr, bits: 1, deps: ExprDeps(0), aux: 2, ty: QualType(12 const), loc: Loc(560), a: 46, b: 0 }
+                Type(QualType(158))
+                  QualType(158) QualType(122) TemplateTypeParm(DeclId(48))
+                underlying
+                  QualType(172) shared
+  record KeySpelling { args: ArgListId(51), written: 2, rest: Default, formed: false, root: Some(QualType(196)), run_start: 1, order_dependent: false }
+  root slots [RootSlot { tag: Type, a: 1448, b: 0 }]
+  canonical arguments [Type(QualType(105)), Pack(ArgListId(48))]
+  sugared arguments [Type(QualType(185)), Pack(ArgListId(49))]
+  -> get_t DefaultArg Some(SubstKeyId(1))
