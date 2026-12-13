@@ -1,0 +1,81 @@
+{
+  "round": 2,
+  "stop_reason": "continue",
+  "planned": 151,
+  "unparsed": 0,
+  "edits": 0,
+  "edit_set_state": "refused",
+  "edit_set_id": "991ea8eaada13d025a50a95b77536b053f1ff1005d6acef0452b627c31de4f40",
+  "basis_id": "c2e7ea7451ad83685b901b5f98a574d6eeb6836307ea838e3b839dbef5c6419e",
+  "basis_verified": true,
+  "stay_set_size": 1695,
+  "pins_added": 170,
+  "pins_total": 509,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 1213,
+  "stayers": 1626,
+  "stay_seeds_by_rule": {
+    "PhysicalFriend": 115,
+    "S1g": 2,
+    "S2": 1,
+    "S4": 390,
+    "S6": 913,
+    "S7": 274
+  },
+  "t2_entities": [
+    {
+      "key": "fae7d7b1a756750ea1fa8a94f4ed68784a47c2ef95abb17af6db575ead51b123",
+      "name": "llvm::itaniumDemangle(std::basic_string_view<char>, bool)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/Demangle/Demangle.h"
+    }
+  ],
+  "sites_by_reason": {
+    "declarator_placement_unknown": 2,
+    "spell_rejected": 156,
+    "spell_rejected:admit_image_lookup_failed": 153,
+    "spell_rejected:anchor_unnamed": 3,
+    "stay_not_honoured": 5,
+    "unnamed_view": 1
+  },
+  "pin_none_by_reason": {},
+  "pin_none_files": 0,
+  "pins_per_use": 72,
+  "pins_hf_only": 98,
+  "hf_roots": 5,
+  "macro_held": 0,
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 0,
+  "macro_edited_t2": 0,
+  "block_refusals": {
+    "declarator_placement_unknown": 2,
+    "spell_rejected": 156,
+    "stay_not_honoured": 5,
+    "unnamed_view": 1
+  },
+  "requalify_refusals": {
+    "rq_unemitted": 4178
+  },
+  "contested": {},
+  "indeterminate": {
+    "unaccounted": 18445
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 5,
+  "wraps": 0,
+  "wrap_causes": {
+    "cond_imbalance": 3,
+    "not_plain:anonymous": 1
+  },
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 75716672493,
+  "peak_rss_max": 328876032,
+  "peak_rss_sum": 2644692992,
+  "physical_friend_links": 153
+}

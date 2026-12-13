@@ -1,0 +1,84 @@
+{
+  "round": 3,
+  "stop_reason": "continue",
+  "planned": 151,
+  "unparsed": 0,
+  "edits": 0,
+  "edit_set_state": "refused",
+  "edit_set_id": "e73d7db41226dc2f3d364b327594b18b1c52bc31cc668d8f8cb2cd6250bdbb90",
+  "basis_id": "38099e88e0b2ecde29cf6443c00ec67f3d364bd10dcc7302b202e1ede8fc9a2f",
+  "basis_verified": true,
+  "stay_set_size": 1884,
+  "pins_added": 47,
+  "pins_total": 556,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 1024,
+  "stayers": 1815,
+  "stay_seeds_by_rule": {
+    "PhysicalFriend": 115,
+    "S1g": 2,
+    "S2": 1,
+    "S4": 393,
+    "S6": 1083,
+    "S7": 290
+  },
+  "t2_entities": [
+    {
+      "key": "fae7d7b1a756750ea1fa8a94f4ed68784a47c2ef95abb17af6db575ead51b123",
+      "name": "llvm::itaniumDemangle(std::basic_string_view<char>, bool)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/Demangle/Demangle.h"
+    }
+  ],
+  "sites_by_reason": {
+    "contested": 10,
+    "declarator_placement_unknown": 3,
+    "spell_rejected": 23,
+    "spell_rejected:admit_image_lookup_failed": 23,
+    "stay_not_honoured": 4,
+    "tag_declares": 1
+  },
+  "pin_none_by_reason": {},
+  "pin_none_files": 0,
+  "pins_per_use": 19,
+  "pins_hf_only": 28,
+  "hf_roots": 4,
+  "macro_held": 0,
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 0,
+  "macro_edited_t2": 0,
+  "block_refusals": {
+    "declarator_placement_unknown": 3,
+    "spell_rejected": 23,
+    "stay_not_honoured": 4,
+    "tag_declares": 1
+  },
+  "requalify_refusals": {
+    "rq_unemitted": 1047
+  },
+  "contested": {
+    "contested": 10,
+    "rq_contested": 10
+  },
+  "indeterminate": {
+    "unaccounted": 18445
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 4,
+  "wraps": 0,
+  "wrap_causes": {
+    "cond_imbalance": 2,
+    "not_plain:anonymous": 1
+  },
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 105469057881,
+  "peak_rss_max": 328876032,
+  "peak_rss_sum": 1973223424,
+  "physical_friend_links": 153
+}
