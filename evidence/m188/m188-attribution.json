@@ -1,0 +1,219 @@
+{
+  "accepted_forced": {
+    "by_class": {
+      "f1.admit_moved": 806,
+      "f2.declarator_placement_unknown": 35,
+      "f3.anchor_unnamed": 4
+    },
+    "by_force": {
+      "f1": 806,
+      "f2": 35,
+      "f3": 4
+    },
+    "distinct_sites": 845
+  },
+  "accepted_round": 4,
+  "associated_forced": {
+    "by_class": {
+      "f1.admit_moved": 0,
+      "f2.declarator_placement_unknown": 0,
+      "f3.anchor_unnamed": 0
+    },
+    "by_force": {
+      "f1": 0,
+      "f2": 0,
+      "f3": 0
+    },
+    "distinct_sites": 0
+  },
+  "associated_sites": [],
+  "attributed_observers": [],
+  "edit_set": "45e90a02a613500d0d83c15891a4b235feb97d46b24277edc006eced37940ab8",
+  "forced_source": "accepted_round",
+  "overlay": "b2c94f78a7e1efcd405d7a8affc072cc2963054a7fd598025d6af43127afea90",
+  "overlay_geometry_available": true,
+  "plan_state": "complete",
+  "result_totals": {
+    "broken": 0,
+    "clang_rejected": 5,
+    "frozen": 0,
+    "indeterminate": 133,
+    "refused": 0,
+    "total": 151,
+    "unchanged": 11,
+    "verified": 0,
+    "verified_by_outcome": 0,
+    "verify_rejected": 2,
+    "wrong": 0
+  },
+  "rounds": [
+    {
+      "edit_set_state": "refused",
+      "movers": 2839,
+      "pins_added": 20,
+      "pins_total": 20,
+      "round": 1,
+      "sites_by_reason": {
+        "directive_visibility_unknown": 2,
+        "macro_body": 9
+      },
+      "stayers": 3
+    },
+    {
+      "edit_set_state": "refused",
+      "movers": 1683,
+      "pins_added": 102,
+      "pins_total": 122,
+      "round": 2,
+      "sites_by_reason": {
+        "contested": 85,
+        "directive_visibility_unknown": 1,
+        "found_split": 4,
+        "macro_body": 2,
+        "spell_rejected": 25,
+        "spell_rejected:anchor_unnamed": 25,
+        "stay_not_honoured": 11,
+        "tag_declares": 5,
+        "unnamed_view": 7
+      },
+      "stayers": 1159
+    },
+    {
+      "edit_set_state": "refused",
+      "movers": 1541,
+      "pins_added": 55,
+      "pins_total": 177,
+      "round": 3,
+      "sites_by_reason": {
+        "spell_rejected": 3,
+        "spell_rejected:anchor_unnamed": 3,
+        "stay_not_honoured": 2
+      },
+      "stayers": 1301
+    },
+    {
+      "edit_set_state": "accepted",
+      "movers": 1486,
+      "pins_added": 0,
+      "pins_total": 177,
+      "round": 4,
+      "sites_by_reason": {},
+      "stayers": 1356
+    }
+  ],
+  "schema": "slip.m1.attribution.v1",
+  "status": "attributed_lower_bound",
+  "stayer_census": {
+    "by_rule": {
+      "PhysicalFriend:physical_friend": 118,
+      "S1g:rebuilt_opening": 2,
+      "S2:declared_only": 1,
+      "S4:adl:h_dep": 3,
+      "S4:adl:h_ent": 16,
+      "S4:adl:h_imp": 18,
+      "S4:adl:h_named": 9,
+      "S4:adl:h_op": 23,
+      "S4:adl:h_reach": 283,
+      "S4:adl:h_ro": 1,
+      "S6:ordinary_lookup": 570,
+      "S6:pin": 175,
+      "S7:dependent_to_primary": 30,
+      "S7:primary_to_dependent": 107
+    },
+    "moved_pct": 52.3,
+    "movers": 1486,
+    "pinned_by_class": {
+      "contested": 4,
+      "contested,stay_not_honoured": 6,
+      "contested,stay_not_honoured,tag_declares": 3,
+      "directive_visibility_unknown": 5,
+      "found_split": 2,
+      "found_split,spell_rejected:anchor_unnamed": 1,
+      "macro_body": 18,
+      "macro_body,stay_not_honoured": 2,
+      "spell_rejected:anchor_unnamed": 19,
+      "stay_not_honoured": 112,
+      "stay_not_honoured,tag_declares": 1,
+      "unnamed_view": 2
+    },
+    "stayers": 1356
+  },
+  "stop_reason": "refusal_free",
+  "unattributed_by_outcome": {
+    "clang_rejected": 5,
+    "verify_rejected": 2
+  },
+  "unattributed_observers": [
+    {
+      "cause": "llvm/lib/Support/Program.cpp:32:5: error: reference to 'sys' is ambiguous",
+      "main": "$CORPUS/llvm/src/llvm/lib/Support/Program.cpp",
+      "matches": [],
+      "observer": "13ba595c70f2cf5bd630ae4ad9ee78059bfae96794e04be9185cadd36161d69d",
+      "other_evidence": {
+        "unlocated_or_no_image_bytes": 1
+      },
+      "outcome": "clang_rejected"
+    },
+    {
+      "cause": "llvm/lib/Support/FormatVariadic.cpp:155:6: error: reference to 'support' is ambiguous",
+      "main": "$CORPUS/llvm/src/llvm/lib/Support/FormatVariadic.cpp",
+      "matches": [],
+      "observer": "1bd47786d6fa8f17f9b9f62bb0a3b071ab39cdf0c8a4054dd0c23b552f4ddacf",
+      "other_evidence": {
+        "unlocated_or_no_image_bytes": 1
+      },
+      "outcome": "clang_rejected"
+    },
+    {
+      "cause": "mismatch",
+      "main": "$CORPUS/llvm/src/llvm/lib/Support/JSON.cpp",
+      "matches": [],
+      "observer": "39232b5e01bb1249240a857534bdabd1a91ce2e82055befc644dae19028e34ee",
+      "other_evidence": {
+        "no_intersecting_forced_range": 1
+      },
+      "outcome": "verify_rejected"
+    },
+    {
+      "cause": "llvm/lib/Support/Signals.cpp:98:6: error: reference to 'sys' is ambiguous",
+      "main": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+      "matches": [],
+      "observer": "72f5bfae0794e54211703e45dc34bcd7ade94948c61f5476ea5d39dbf8f8bd36",
+      "other_evidence": {
+        "unlocated_or_no_image_bytes": 1
+      },
+      "outcome": "clang_rejected"
+    },
+    {
+      "cause": "llvm/lib/Support/CommandLine.cpp:805:6: error: reference to 'cl' is ambiguous",
+      "main": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "matches": [],
+      "observer": "98fdfbdac38a672984f37126412993a162ee7b9130d93d72c453340de6e23c3a",
+      "other_evidence": {
+        "unlocated_or_no_image_bytes": 1
+      },
+      "outcome": "clang_rejected"
+    },
+    {
+      "cause": "llvm/lib/Support/YAMLParser.cpp:608:6: error: reference to 'yaml' is ambiguous",
+      "main": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "matches": [],
+      "observer": "9e8008fb04c8b26236c45186365e65d85590f4efd8e64fd4dccf0435a6e85e0b",
+      "other_evidence": {
+        "unlocated_or_no_image_bytes": 1
+      },
+      "outcome": "clang_rejected"
+    },
+    {
+      "cause": "mismatch",
+      "main": "$CORPUS/llvm/src/llvm/lib/Support/SpecialCaseList.cpp",
+      "matches": [],
+      "observer": "eae393235299ea9de5a58acb9d3862ce719917059d5fe6de0f7e3ac7284d44ac",
+      "other_evidence": {
+        "no_intersecting_forced_range": 2
+      },
+      "outcome": "verify_rejected"
+    }
+  ],
+  "verify_report_available": true
+}
