@@ -35,7 +35,7 @@
 use std::collections::{HashMap, HashSet};
 
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::lookup::LookupKind;
@@ -641,6 +641,7 @@ fn retained_global_root(
     directive: DeclId,
     nominee: DeclId,
     root: Symbol,
+    destination: Symbol,
     rooted: bool,
 ) -> bool {
     let ast = unit.ast();
@@ -653,6 +654,23 @@ fn retained_global_root(
         return false;
     }
     let Some(at) = ast.decl_extent(directive).map(|e| e.name.lo) else { return false };
+    // The fallback cannot see prior directive edits. A direct qualified
+    // nomination is independent of those imports. For an unqualified one,
+    // no written directive may add an earlier import. A fresh destination
+    // cannot inject names through an existing inline namespace.
+    if ast.decls.ids().any(|d| {
+        let node = ast.decls.get(d);
+        (matches!(node.kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
+            && node.ctx() == Some(ast.tu)
+            && node.name().as_ident() == Some(destination))
+            || (!rooted
+                && d != directive
+                && node.kind() == DeclKind::UsingDirective
+                && !node.has(DeclFlags::IMPLICIT)
+                && !ast.decl_extent(d).is_some_and(|e| is_before_in_tu(sm, at, e.full.lo)))
+    }) {
+        return false;
+    }
     let Ok(view) = NamespaceLookupAt::new(ast, sm, &NsCounterfactual::NONE) else { return false };
     let Ok(Some(answer)) =
         view.lookup(at, directive, &[], rooted, DeclName::ident(root), LookupKind::Namespace)
@@ -668,6 +686,41 @@ fn retained_global_root(
                     .decl_extent(d)
                     .is_some_and(|e| e.locus.is_file() && is_before_in_tu(sm, e.locus, at))
         })
+}
+
+fn prove_old_leg(
+    unit: &Unit<'_>,
+    world: &World<'_>,
+    view: Option<&NamespaceLookupAt<'_, '_>>,
+    directive: DeclId,
+    terminal: WrittenRefId,
+    old_root: Symbol,
+    new_path: &[Symbol],
+) -> Option<OldLeg> {
+    let ast = unit.ast();
+    let (old, global, range) = written_nomination(unit, terminal)?;
+    let nominee = ast.using_target(directive)?;
+    let Some(view) = view else {
+        let [new_root] = new_path else { return None };
+        return (old == [old_root]
+            && retained_global_root(unit, world, directive, nominee, old_root, *new_root, global))
+        .then_some(OldLeg::Visible);
+    };
+    let retained = view.split_directive_respelling(directive, &old, global).ok()?;
+    if retained == Some(NsRef::Real(ast.first(nominee))) {
+        return Some(OldLeg::Visible);
+    }
+    let site = ast.decl_extent(directive)?.name.lo;
+    let mut canonical_old = new_path.to_vec();
+    canonical_old[0] = old_root;
+    // Changes to another directive or alias can change how a written path
+    // reaches a namespace. They cannot create a retained canonical namespace.
+    // Require absence of both paths.
+    let absent = retained.is_none()
+        && absent_nomination(view, directive, site, &old, global)
+        && (global && old == canonical_old
+            || absent_nomination(view, directive, site, &canonical_old, true));
+    absent.then_some(OldLeg::Absent(range))
 }
 
 /// Rechecks the active pairs and the possible fallback refusals against the
@@ -704,32 +757,7 @@ fn projected_pairs(
     let terminals = directive_targets(unit);
     let prove_old = |directive, path: &[Symbol]| {
         let terminal = *terminals.get(&directive)?;
-        let (old, global, range) = written_nomination(unit, terminal)?;
-        let nominee = ast.using_target(directive)?;
-        let Some(view) = &view else {
-            return (path.len() == 1
-                && old == [old_root]
-                && retained_global_root(unit, world, directive, nominee, old_root, global))
-            .then_some(OldLeg::Visible);
-        };
-        let retained = view.split_directive_respelling(directive, &old, global).ok()?;
-        if retained == Some(NsRef::Real(ast.first(nominee))) {
-            return Some(OldLeg::Visible);
-        }
-        let site = ast.decl_extent(directive)?.name.lo;
-        let mut canonical_old = path.to_vec();
-        canonical_old[0] = old_root;
-        // Changes to another directive or alias can change how a written
-        // path reaches a namespace. They cannot create the retained namespace
-        // under its canonical path. Require absence of both.
-        if retained.is_some()
-            || !absent_nomination(view, directive, site, &old, global)
-            || !(global && old == canonical_old
-                || absent_nomination(view, directive, site, &canonical_old, true))
-        {
-            return None;
-        }
-        Some(OldLeg::Absent(range))
+        prove_old_leg(unit, world, view.as_ref(), directive, terminal, old_root, path)
     };
 
     for (&directive, applied) in withheld {
