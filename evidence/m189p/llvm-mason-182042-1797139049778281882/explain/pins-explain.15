@@ -1,0 +1,32 @@
+class	spell_rejected	sites=21	pin_none=11	pins=10	only=10
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/FileCollector.cpp	3308	3330	llvm::sys::fs::make_absolute(llvm::SmallVectorImpl<char> &)	pins=1	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp	3095	3102		pins=0	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/LockFileManager.cpp	4808	4830	llvm::sys::fs::make_absolute(llvm::SmallVectorImpl<char> &)	pins=1	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1266	1271		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1345	1350		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1406	1411		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1474	1479		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1704	1709		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3146	3155		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3238	3247		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3972	3981		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	4576	4585		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Process.cpp	932	935	llvm::sys::unicode::nameToCodepointLooseMatching(llvm::StringRef)	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Program.cpp	699	702	llvm::sys::unicode::nameToCodepointLooseMatching(llvm::StringRef)	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/SlowDynamicAPInt.cpp	548	554		pins=0	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/UnicodeNameToCodepoint.cpp	12139	12150	llvm::sys::unicode::nameToCodepoint(llvm::StringRef, bool, llvm::SmallString<64> &)	pins=1	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Process.inc	1576	1579	llvm::sys::unicode::nameToCodepointLooseMatching(llvm::StringRef)	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Program.inc	1877	1880	llvm::sys::unicode::nameToCodepointLooseMatching(llvm::StringRef)	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp	10000	10022	llvm::sys::fs::make_absolute(llvm::SmallVectorImpl<char> &)	pins=1	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp	67289	67311	llvm::sys::fs::make_absolute(llvm::SmallVectorImpl<char> &)	pins=1	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp	75797	75825	llvm::sys::fs::make_absolute(llvm::SmallVectorImpl<char> &)	pins=1	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+pin	7b99a90ea44ef8eef99870da069f6ee7843ed696128043809a5bae3613d85f38	sites=4	classes=spell_rejected
+pin	7e405f0f60a28378e11a81e3196f19f04ee9aa9c258c38030868eb6b36080ef9	sites=4	classes=spell_rejected
+pin	7ead66fde3cf3a594727cb76d5f6ed075e247f0fe235bf94ecdc91b738e07593	sites=4	classes=spell_rejected
+pin	814a6c79c09ebfd43e04c2b1afefb76ce96367eb0d775bdc3da4ddeabb0c35be	sites=4	classes=spell_rejected
+pin	8453639274177faa726fff5eaaef35ba3cca680d69485e73c9199032375c1705	sites=4	classes=spell_rejected
+pin	8644f440a0ee70fe6aa8cfb5e3cf42b0493c11cf4d8ce8bf9d412feb309f0296	sites=4	classes=spell_rejected
+pin	873b7c9fb1bb9ce508a0cc659bea189bda69f7429739ee371d6f5063154e63b9	sites=4	classes=spell_rejected
+pin	889e2bfd88fc2c70d5ab36ec102cb5a3646247ca9f4563c5e15bcc61904b51f0	sites=4	classes=spell_rejected
+pin	be87c749b6886a862d35d3b6e76eeb32d54ff93ac7cb37a37a2702f1849f628c	sites=1	classes=spell_rejected
+pin	bf77b09ed97ea870523ef6b6ebbc5c0fae56742878b383b65423340204e16ed4	sites=5	classes=spell_rejected

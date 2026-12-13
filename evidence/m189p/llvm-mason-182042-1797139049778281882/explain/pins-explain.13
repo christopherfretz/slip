@@ -1,0 +1,24 @@
+class	spell_rejected	sites=15	pin_none=11	pins=8	only=8
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp	3095	3102		pins=0	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1266	1271		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1345	1350		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1406	1411		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1474	1479		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1704	1709		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3146	3155		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3238	3247		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3972	3981		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	4576	4585		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Process.cpp	932	935	llvm::sys::path::getDarwinConfDir(bool, llvm::SmallVectorImpl<char> &)	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Program.cpp	699	702	llvm::sys::path::getDarwinConfDir(bool, llvm::SmallVectorImpl<char> &)	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/SlowDynamicAPInt.cpp	548	554		pins=0	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Process.inc	1576	1579	llvm::sys::path::getDarwinConfDir(bool, llvm::SmallVectorImpl<char> &)	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Program.inc	1877	1880	llvm::sys::path::getDarwinConfDir(bool, llvm::SmallVectorImpl<char> &)	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+pin	5e4b6def90bf5598a025bf3685150cb3e7fef5d6d5642b00ca536ed83b9580fb	sites=4	classes=spell_rejected
+pin	60cdab43586f04febc7ed259ab7b76c617ec94333e66f462f8f1d731e51d1a91	sites=4	classes=spell_rejected
+pin	6121534f30005c5f51ca8f145461f23b9d480a002ac7c59b4948147a664308e4	sites=4	classes=spell_rejected
+pin	618d800f84c4e46f246f790eebd010357c7c2a842010b6c72d6cd5857e3afd82	sites=4	classes=spell_rejected
+pin	6330e25752a62574ef51b28df4c46a63cd2b7b9edfba014719755cb6471b1d0a	sites=4	classes=spell_rejected
+pin	64f69a973231bd2ddcb0b589cb23b1f43b9cfe5e681104008e2ec565db804c3e	sites=4	classes=spell_rejected
+pin	687bc91a941e996c50e545fc99a67c3d7a638e5865fa9ad8ff20724148a78cf2	sites=4	classes=spell_rejected
+pin	69670038a1ddc9ac4313968ac1012fb013742771c6da97c076c6ef0b207940c7	sites=4	classes=spell_rejected

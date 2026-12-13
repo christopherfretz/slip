@@ -1,0 +1,95 @@
+class	spell_rejected	sites=70	pin_none=11	pins=24	only=24
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	5687	5707	llvm::hashing::detail::fetch64(const char *)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	5713	5731	llvm::hashing::detail::fetch64(const char *)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	5865	5885	llvm::hashing::detail::fetch32(const char *)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	5891	5909	llvm::hashing::detail::fetch32(const char *)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	9019	9034	llvm::hashing::detail::hash_4to8_bytes(const char *, unsigned long, unsigned long)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	9098	9114	llvm::hashing::detail::hash_9to16_bytes(const char *, unsigned long, unsigned long)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	9179	9196	llvm::hashing::detail::hash_17to32_bytes(const char *, unsigned long, unsigned long)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	9245	9262	llvm::hashing::detail::hash_33to64_bytes(const char *, unsigned long, unsigned long)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	9311	9326	llvm::hashing::detail::hash_1to3_bytes(const char *, unsigned long, unsigned long)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	9355	9357	llvm::hashing::detail::k2	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	9923	9936	llvm::hashing::detail::hash_16_bytes(unsigned long, unsigned long)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	9943	9945	llvm::hashing::detail::k1	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	10000	10002	llvm::hashing::detail::k1	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	10040	10042	llvm::hashing::detail::k1	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	10068	10077	llvm::hashing::detail::shift_mix(unsigned long)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	10128	10141	llvm::hashing::detail::hash_16_bytes(unsigned long, unsigned long)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	10412	10419	llvm::hashing::detail::fetch64(const char *)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	10441	10448	llvm::hashing::detail::fetch64(const char *)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	10532	10539	llvm::hashing::detail::fetch64(const char *)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	10549	10556	llvm::hashing::detail::fetch64(const char *)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	10841	10848	llvm::hashing::detail::fetch64(const char *)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	10863	10865	llvm::hashing::detail::k1	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	10907	10914	llvm::hashing::detail::fetch64(const char *)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	10930	10932	llvm::hashing::detail::k1	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	10963	10970	llvm::hashing::detail::fetch64(const char *)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	11025	11027	llvm::hashing::detail::k1	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	11043	11045	llvm::hashing::detail::k1	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	11126	11133	llvm::hashing::detail::fetch64(const char *)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	11365	11378	llvm::hashing::detail::hash_16_bytes(unsigned long, unsigned long)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	11379	11392	llvm::hashing::detail::hash_16_bytes(unsigned long, unsigned long)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	11403	11412	llvm::hashing::detail::shift_mix(unsigned long)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	11419	11421	llvm::hashing::detail::k1	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	11453	11466	llvm::hashing::detail::hash_16_bytes(unsigned long, unsigned long)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	11477	11486	llvm::hashing::detail::shift_mix(unsigned long)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	11497	11499	llvm::hashing::detail::k1	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	24288	24295	llvm::hashing::detail::fetch32(const char *)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	24309	24322	llvm::hashing::detail::hash_16_bytes(unsigned long, unsigned long)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	24340	24347	llvm::hashing::detail::fetch32(const char *)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h	2582	2598	llvm::is_detected	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h	5872	5896	llvm::TypesAreDistinct	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h	14705	14716	llvm::is_detected	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h	56753	56768	llvm::makeVisitor	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h	62708	62719	llvm::is_detected	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h	69088	69099	llvm::is_detected	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h	69440	69451	llvm::is_detected	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h	88109	88131	llvm::index_range	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h	88168	88190	llvm::index_range	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h	95163	95181	llvm::is_incomplete_v	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/ErrorHandling.h	1863	1884	llvm::fatal_error_handler_t	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/ErrorHandling.h	2408	2435	llvm::ScopedFatalErrorHandler	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/ErrorHandling.h	2497	2523	llvm::ScopedFatalErrorHandler	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/ErrorHandling.h	4251	4272	llvm::fatal_error_handler_t	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/MathExtras.h	1235	1247	llvm::enableif_int	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/MathExtras.h	1394	1406	llvm::enableif_int	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/MathExtras.h	11673	11682	llvm::isMask_64(unsigned long)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/MathExtras.h	12516	12532	llvm::isShiftedMask_32(unsigned int)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/type_traits.h	2449	2471	llvm::const_pointer_or_const_ref<type-parameter-0-0, typename enable_if<std::is_pointer_v<T>, void>::type>	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Chrono.cpp	1015	1022	llvm::getStructTM(std::chrono::time_point<std::chrono::system_clock, std::chrono::duration<long, std::ratio<1, 1000000000>>>)	pins=1	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp	3095	3102		pins=0	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1266	1271		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1345	1350		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1406	1411		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1474	1479		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1704	1709		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3146	3155		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3238	3247		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3972	3981		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	4576	4585		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/SlowDynamicAPInt.cpp	548	554		pins=0	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Unix.h	2780	2787	llvm::sys::toTimeSpec(std::chrono::time_point<std::chrono::system_clock, std::chrono::duration<long, std::ratio<1, 1000000000>>>)	pins=1	obs=7	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+pin	108acc6b3419fbc9540b4f9f9610ba62171c3d99de3d6dbd2450b57a6bf341f0	sites=2	classes=spell_rejected
+pin	146089d74405374bcf252055998569ab6532911bd498206b289018a42f5328d6	sites=9	classes=spell_rejected
+pin	15517940368c03362798360dd1e401483be3d5fae2c7be187403e7c508364fd0	sites=1	classes=spell_rejected
+pin	1cadd2c705a75f19c578dd93a98f21be384cc494b1d4e2b5962237983a927cb7	sites=1	classes=spell_rejected
+pin	2b5d0b07c4800af2a148741a88d1a55086b8e9d67e9abd6519c6741c3942f19b	sites=1	classes=spell_rejected
+pin	335fe371bfb5a92024462343fe59aae7f097261accc498540d62aa20450f469b	sites=2	classes=spell_rejected
+pin	439b68514c8218d07ba32f29c0895a9ea0e24608f60d2b025886cb753007b946	sites=1	classes=spell_rejected
+pin	5089012a268ea55c7ebfd70c98e24677af26426a0f5c00163a9fc6aa9e8f2ace	sites=2	classes=spell_rejected
+pin	5ad1f32edc4c387fea49ac15baa09d4b4befbeaae6fa91493adee57838f32ff5	sites=1	classes=spell_rejected
+pin	5ad8cb32a6759aa6e1cddb029f4f4277b9677a39c392d67c4b3e1c032e02d6e5	sites=4	classes=spell_rejected
+pin	61878702c1407008da031af1f2c399d095d33b4a845f605b80385b0c1a344687	sites=1	classes=spell_rejected
+pin	6e96fc34993333312083cfdf54fc53493b205f7ed5a8f4fd42502ecf6370815b	sites=5	classes=spell_rejected
+pin	7e15d77582b86aba71909b40c8497267324c81b42c0160128e427af53848aeaa	sites=1	classes=spell_rejected
+pin	91f4659aada3094a33cfa5b35aff9d95a6abaade8f2b913e54b2faf7b3c05469	sites=2	classes=spell_rejected
+pin	9bcb1339c1b4c825eb77b4300bfd83f85ac33df9b3f5d70ba0a764b129b78dd9	sites=1	classes=spell_rejected
+pin	a02c3f2f27f65b8e3cac5188151d2c0eed855456c40fff0d0733b84526bf0cb6	sites=1	classes=spell_rejected
+pin	ba44184db7333ce382471e82ba039822e03058c82bc1ccdf0fbb5c2981bdb7e8	sites=1	classes=spell_rejected
+pin	c2ca2aa2203a1e85b6f54a4fbccc34a1c2d131af3fdd36de286cb2b20e1b638e	sites=1	classes=spell_rejected
+pin	c9c6745ddff406aa72bbb76ba73cac5b40a4114b1105d842a9f9d5207fbc2683	sites=3	classes=spell_rejected
+pin	cb14e5b854e75db722ae6d6f5568c48d266cc3c73fba02e7ee62b1d051841ffb	sites=1	classes=spell_rejected
+pin	d2f6dd9adf3b3a55d250b0b163eaad9a01320123bd4129161302b4dacc295190	sites=10	classes=spell_rejected
+pin	de61470f0186021f8119f291b6e91df2404696bdaea572162bf3e7616c8c4c50	sites=1	classes=spell_rejected
+pin	e217bc6e8594f3e64663977076d93fd0f9edde7ad9a3b1bbb4f3d3099a2e1788	sites=6	classes=spell_rejected
+pin	f1918c2cc5d450eaa5b90a8244483298debbc0c056ea81430d140a6437dec0b6	sites=1	classes=spell_rejected

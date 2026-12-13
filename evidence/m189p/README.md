@@ -1,0 +1,2 @@
+-189 positive residue run bae4de4f1 (C-1/O1 historical tree, Kiln ce4823440 = tree 63663a4e), lib-support-slice.residue budget 32, max 24 rounds: status unfinished, stop_reason max_rounds, 24 rounds, pins 932, movers 1672->599 (21.1% owned), refused 137, residue 0 sites, wrong 0. The plan never stopped pinning, so residue never engaged.
+Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.

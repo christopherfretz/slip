@@ -1,0 +1,14 @@
+class	spell_rejected	sites=12	pin_none=11	pins=1	only=1
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/FileSystem.h	18403	18411	llvm::sys::fs::is_local(const llvm::Twine &)	pins=1	obs=25	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp	3095	3102		pins=0	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1266	1271		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1345	1350		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1406	1411		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1474	1479		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1704	1709		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3146	3155		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3238	3247		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3972	3981		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	4576	4585		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/SlowDynamicAPInt.cpp	548	554		pins=0	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+pin	de50131f99795155cfb303fa517f7f898f889de98f5e17c7e1ee215a54e47c8b	sites=1	classes=spell_rejected

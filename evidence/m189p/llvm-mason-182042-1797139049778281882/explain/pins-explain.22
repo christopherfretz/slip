@@ -1,0 +1,29 @@
+class	spell_rejected	sites=18	pin_none=11	pins=10	only=10
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/FileCollector.h	3982	4003	llvm::sys::fs::is_directory(const llvm::Twine &)	pins=2	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/CachePruning.cpp	5247	5268	llvm::sys::fs::is_directory(const llvm::Twine &)	pins=2	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp	3095	3102		pins=0	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1266	1271		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1345	1350		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1406	1411		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1474	1479		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1704	1709		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3146	3155		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3238	3247		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3972	3981		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	4576	4585		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Process.cpp	932	935	llvm::sys::COMThreadingMode	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Program.cpp	699	702	llvm::sys::COMThreadingMode	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/SlowDynamicAPInt.cpp	548	554		pins=0	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Process.inc	1576	1579	llvm::sys::COMThreadingMode	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Program.inc	1877	1880	llvm::sys::COMThreadingMode	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp	11669	11696	llvm::sys::fs::is_directory(const llvm::Twine &)	pins=2	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+pin	bd9c4be905774920538a728717ea4252c5cea39f18e83db3e997bfa69cc37637	sites=4	classes=spell_rejected
+pin	c3157ee7cd3cf047712bab88329bb3a4dd500b947a5a30c0c7848f1eb5e16fd0	sites=4	classes=spell_rejected
+pin	c5de2d08e4fe13267162b0d3d3f1bc085c2b83b3987e33d5ac1ba65a6a411780	sites=4	classes=spell_rejected
+pin	cb38369eb933daba847ff5d018813c50265aa2364fc8899422fcaa6c98a7dd3d	sites=4	classes=spell_rejected
+pin	cd38c69a1ea22f1c2cc63f01890d9e3428a08b8047c5c21b2ef0e74247ce4a6a	sites=4	classes=spell_rejected
+pin	cfe4152265ab534214cef3df9e3b99978b752d9da171b3ec119190d5676d635a	sites=4	classes=spell_rejected
+pin	d31ada94ba8b7a3103c4edd812988ad7256f529ecbe1b1ee9cbcc15bc90a2fc9	sites=4	classes=spell_rejected
+pin	d57b5d9fdb3cfd099ba5a70cdcda2e2da8e47fe159661719fbbfd27744caf645	sites=4	classes=spell_rejected
+pin	dda2f84e903b97ea945fa488d2a8a173b0d85d413b7cfc2d22f68a9eb0f75368	sites=3	classes=spell_rejected
+pin	f03dd2b1d9841dd460936afce4c859718376d1fd75d9a1fca589a370d42f92e2	sites=3	classes=spell_rejected

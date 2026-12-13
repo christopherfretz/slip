@@ -1,0 +1,37 @@
+class	spell_rejected	sites=24	pin_none=12	pins=12	only=12
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	7214	7216	llvm::hashing::detail::k3	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	7583	7589	llvm::hashing::detail::rotate(unsigned long, unsigned long)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	7835	7837	llvm::hashing::detail::k0	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	8015	8017	llvm::hashing::detail::k3	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	8215	8217	llvm::hashing::detail::k0	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	8843	8845	llvm::hashing::detail::k0	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	8880	8882	llvm::hashing::detail::k0	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/include/llvm/Support/MathExtras.h	11454	11463	llvm::isMask_32(unsigned int)	pins=1	obs=1	macro=false	none=	spell=kiln_directive_nomination@with_split_segments:refused
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Chrono.cpp	1015	1022		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp	3095	3102		pins=0	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1266	1271		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1345	1350		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1406	1411		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1474	1479		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	1704	1709		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3146	3155		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3238	3247		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	3972	3981		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Path.cpp	4576	4585		pins=0	obs=1	macro=false	none=units_stay	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Process.cpp	932	935	llvm::sys::fs::copy_file(const llvm::Twine &, int)	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Program.cpp	699	702	llvm::sys::fs::copy_file(const llvm::Twine &, int)	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/SlowDynamicAPInt.cpp	548	554		pins=0	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Process.inc	1576	1579	llvm::sys::fs::copy_file(const llvm::Twine &, int)	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+site	site_refused	spell_rejected	$CORPUS/llvm/src/llvm/lib/Support/Unix/Program.inc	1877	1880	llvm::sys::fs::copy_file(const llvm::Twine &, int)	pins=8	obs=1	macro=false	none=	spell=kiln_qualifier_unstable@with_split_segments
+pin	030877630d6039e948ac579c49aeec9e596f8ac97318ff5d00ce270e16a1aa21	sites=1	classes=spell_rejected
+pin	26869fb373539680cfe50a6aaa3a1cd31b6dd9ab685ee5124d218a2bc89547cc	sites=1	classes=spell_rejected
+pin	7413295520346effeb346c724e5d3a8adcff17271cc9dfc36c353ba83929101e	sites=2	classes=spell_rejected
+pin	7a92d3b2e3f08f323f4127f5110ab714ce33acd1347d523f25b5c66732c9d8be	sites=4	classes=spell_rejected
+pin	dba60251d0ce826140f0817d612fc784eb8f3b0990ba9f1be688e26264078448	sites=4	classes=spell_rejected
+pin	dd84ee82f7151ebc389828fa91b906cb78fba0c0c2826e8887e42986a0bfd63c	sites=4	classes=spell_rejected
+pin	de0defad3a69ec195b09d80338a9823598b44b97178d466a6850370b8fe8516d	sites=4	classes=spell_rejected
+pin	dee0b69340561cb0bfb6ca4db0bba45715adf30d8f63024c1555fedb4b1284f5	sites=4	classes=spell_rejected
+pin	e0ed88ce6c3f5cc547423963084299949baadc38444aad41efc0e5161eec160a	sites=4	classes=spell_rejected
+pin	e3142bd3952ed3771fd027247acad6b0a6d7b1245a9b96cd4432f4ea2e3f3722	sites=4	classes=spell_rejected
+pin	e473f01150dc2158062986909b66fe0825215beb56f36c3bdff693d057762761	sites=4	classes=spell_rejected
+pin	e545f9295ab380c5bec0b56bf3f4f7e40e98fb4d9c09c35979c421507aa7b67e	sites=4	classes=spell_rejected
