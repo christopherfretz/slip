@@ -980,7 +980,6 @@ pub(super) fn friend_ties(
             ));
         };
 
-        let bound = keys.entity(bound);
         let mut tie_to = |target| {
             let target = ast.described_template(target).unwrap_or(target);
             let friend_ent = namespace_scope_unit(ast, keys, target);
@@ -995,8 +994,7 @@ pub(super) fn friend_ties(
             );
         };
         if binding.introduces {
-            let pattern = ast.template_info(bound).and_then(|i| i.pattern).unwrap_or(bound);
-            for redecl in ast.redecls_of(pattern) {
+            for redecl in ast.redecls_of(bound) {
                 let row = ast.decls.get(redecl);
                 if row.misc().friend() == FriendKind::None
                     && row.ctx().is_some_and(|c| {
