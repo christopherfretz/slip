@@ -2965,3 +2965,6 @@ mod wp397_witness_e2e;
 
 #[path = "migrate_run/wp406_paired_routes.rs"]
 mod wp406_paired_routes;
+
+#[path = "migrate_run/wp190_old_directive.rs"]
+mod wp190_old_directive;
