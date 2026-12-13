@@ -2983,3 +2983,5 @@ mod wp197_guarded_namespace;
 mod zz_wp197_probes;
 #[path = "migrate_run/zz_wp197_probes2.rs"]
 mod zz_wp197_probes2;
+#[path = "migrate_run/zz_wp197_probes3.rs"]
+mod zz_wp197_probes3;
