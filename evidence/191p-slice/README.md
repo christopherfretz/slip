@@ -1,0 +1,2 @@
+D-1 preview 3db277284 on Kiln 1a397ef62, lib-support-slice, judged 12:32 ET 12-13: moved 47.3% (1343/2837), wrong 0, clang_rejected 0, verified 13, vbo 120, refused 7, unchanged 11.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
