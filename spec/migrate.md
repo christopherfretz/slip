@@ -760,6 +760,14 @@ keyless name. `09` §7:
   P0 records `directive_visibility_unknown` at the directive and pins
   those units.
 
+The U1 basis decision marks a pair shared when more than one survey
+reading contributes at the directive's physical offset. Identical fact
+blobs still count all contributing observers. Per-file basis extension 21
+encodes the marker in bit 3 of the decision code, only for `pair` and
+`pair_guarded`. When a shared pair cannot be written in one reading, P0
+refuses it so another reading cannot write it alone. An unwritable sole
+reading keeps the per-use fallback.
+
 Decided from the reached keys alone, U3 is wrong in three shapes, each with
 a `_dep` variant where a dependency declares `acme::in::rf` and the post
 image compiles and calls it:

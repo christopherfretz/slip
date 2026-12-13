@@ -1291,6 +1291,8 @@ impl DirectiveAfter {
 pub struct DirectiveDecision {
     pub file_offset: u64,
     pub after: DirectiveAfter,
+    /// More than one survey reading contributed to a proposed shared pair.
+    pub shared_pair: bool,
     pub subjects: Vec<(Digest, String)>,
 }
 
@@ -1301,6 +1303,8 @@ pub struct DirectiveDecisions {
     pub entries: Vec<DirectiveDecision>,
 }
 
+const SHARED_PAIR: u64 = 1 << 3;
+
 impl DirectiveDecisions {
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.entries.is_empty() {
@@ -1309,6 +1313,9 @@ impl DirectiveDecisions {
         for (i, e) in self.entries.iter().enumerate() {
             if e.after == DirectiveAfter::Keep {
                 return Err("DirectiveDecisions lists a Keep entry");
+            }
+            if e.shared_pair && !e.after.is_pair() {
+                return Err("DirectiveDecisions marks a non-pair as shared");
             }
             if i > 0 && self.entries[i - 1].file_offset >= e.file_offset {
                 return Err("DirectiveDecisions entries are not strictly ascending by file_offset");
@@ -1328,7 +1335,8 @@ impl DirectiveDecisions {
         let mut enc = Encoder::new();
         enc.count(self.entries.len());
         for e in &self.entries {
-            enc.uv(e.file_offset).uv(e.after.code());
+            let code = e.after.code() | if e.shared_pair { SHARED_PAIR } else { 0 };
+            enc.uv(e.file_offset).uv(code);
             enc.count(e.subjects.len());
             for (key, name) in &e.subjects {
                 enc.digest(key).str(name);
@@ -1349,10 +1357,15 @@ impl DirectiveDecisions {
             let at = d.offset();
             let file_offset = d.uv()?;
             let after_at = d.offset();
-            let after = DirectiveAfter::from_code(d.uv()?)
+            let code = d.uv()?;
+            let shared_pair = code & SHARED_PAIR != 0;
+            let after = DirectiveAfter::from_code(code & !SHARED_PAIR)
                 .ok_or_else(|| malformed(after_at, "unlisted DirectiveAfter value"))?;
             if after == DirectiveAfter::Keep {
                 return Err(malformed(after_at, "DirectiveDecisions lists a Keep entry"));
+            }
+            if shared_pair && !after.is_pair() {
+                return Err(malformed(after_at, "DirectiveDecisions marks a non-pair as shared"));
             }
             if i > 0 && entries[i - 1].file_offset >= file_offset {
                 return Err(malformed(
@@ -1380,7 +1393,7 @@ impl DirectiveDecisions {
                     "DirectiveDecisions: subjects do not match the decision",
                 ));
             }
-            entries.push(DirectiveDecision { file_offset, after, subjects });
+            entries.push(DirectiveDecision { file_offset, after, shared_pair, subjects });
         }
         d.finish()?;
         Ok(DirectiveDecisions { entries })
