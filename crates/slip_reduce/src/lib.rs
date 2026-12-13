@@ -37,13 +37,14 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
 
-use slip_model::Digest;
 use slip_model::declared::Declared;
+use slip_model::edits::Stance;
 use slip_model::editset::EditSet;
 use slip_model::hash::{BASIS_TAG, Hasher};
 use slip_model::keys::Rule;
 use slip_model::transform::{Transform, TransformKind};
 use slip_model::wire::Encoder;
+use slip_model::{Digest, FileRef};
 
 pub use crate::declared::declared;
 pub use crate::meter::Peak;
@@ -87,6 +88,19 @@ pub struct ResidueOptions<'a> {
     pub dropped: &'a BTreeSet<ResidueRange>,
 }
 
+/// One opt-in D-1 candidate for a checked tier-0 claim. The map shard
+/// remains the basis of the reduction, including when its claim is refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClaimAlternative {
+    pub shard: Digest,
+    pub file: FileRef,
+    pub lo: u64,
+    pub hi: u64,
+    pub original: Stance,
+    /// `None` retains the as-written text at this site.
+    pub replacement: Option<Vec<u8>>,
+}
+
 /// The shards of a run, in plan order (§5.7). `Sync`: the first pass and
 /// the second read shards from several threads (landed WP-062 §1).
 #[allow(clippy::len_without_is_empty)]
@@ -105,6 +119,10 @@ pub trait Shards: Sync {
     /// as `observer <file> has errors`, `09-namespace-migration.md` §3.1).
     fn observer_file(&self, _index: usize) -> Option<String> {
         None
+    }
+    /// Explicit alternatives selected for one migration judge pass.
+    fn claim_alternatives(&self, _index: usize) -> &[ClaimAlternative] {
+        &[]
     }
 }
 
@@ -476,8 +494,12 @@ fn first_pass_run(
                 entries.push(BasisEntry { observer: ctx.shards.observer(index), shard: None });
             }
             Ok(r) => {
+                if r.shard.is_none() && !ctx.shards.claim_alternatives(index).is_empty() {
+                    least.offer(index, "a judge alternative has no checked map shard".into());
+                }
                 if let Some(shard) = &r.shard
-                    && let Err(m) = pass1::fold(ctx, index as u64, shard, &mut records, &mut joined)
+                    && let Err(m) =
+                        pass1::fold(ctx, index, shard, r.entry.shard, &mut records, &mut joined)
                 {
                     least.offer(index, m);
                 }

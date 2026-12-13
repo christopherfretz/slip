@@ -1,0 +1,231 @@
+//! Bounded D-1 passes over the same map shards and folded basis.
+
+use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::io::Write;
+use std::sync::Arc;
+
+use slip_apply::{Blobs as _, LineCounts};
+use slip_exec::store::{Object, Store};
+use slip_model::declared::Declared;
+use slip_model::editset::{EditSet, SetState};
+use slip_model::overlay::Overlay;
+use slip_model::transform::Transform;
+use slip_model::{Digest, Observer, Plan};
+use slip_verify::run::migration::{JudgeInput, SiteAnswer};
+
+use super::judge_sites::{self, Offers, Site};
+use super::{HeadObligations, RetainedSpellings, commands, head_obligations, kept_spellings};
+use crate::args::{DEFAULT_FINDINGS, DEFAULT_LOCATE, ImageArgs, MigrateRunArgs, VerifyArgs};
+use crate::commands::{Failure, Result};
+use crate::image::Image;
+use crate::transform::reduce::reduce_round_with_claims;
+use crate::transform::store::{DiskFiles, StoreBlobs};
+
+/// Keeps internal judge shards outside normal standalone verify rounds.
+pub(super) const FIRST_VERIFY_ROUND: u64 = 1 << 63;
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Counts {
+    pub passes: u64,
+    pub plan: u64,
+    pub post: u64,
+    pub refuted: u64,
+    pub unobserved: u64,
+    pub unattributed: BTreeSet<Digest>,
+}
+
+pub(super) struct Winner {
+    pub set_id: Digest,
+    pub set: EditSet,
+    pub overlay_id: Digest,
+    pub overlay: Arc<Overlay>,
+    pub line_counts: LineCounts,
+    pub sites: BTreeSet<Site>,
+}
+
+pub(super) struct Basis<'a> {
+    pub store: &'a Store,
+    pub plan: &'a Plan,
+    pub plan_id: Digest,
+    pub selected: &'a [Observer],
+    pub selection: &'a [usize],
+    pub request: (Digest, &'a Transform),
+    pub round: u64,
+    pub args: &'a MigrateRunArgs,
+    pub ordinary: &'a EditSet,
+    pub retained: &'a RetainedSpellings,
+    pub heads: &'a HeadObligations,
+}
+
+impl Basis<'_> {
+    #[allow(clippy::too_many_lines, reason = "the pass binds one basis, image and verify report")]
+    pub fn run(
+        &self,
+        offers: &Offers,
+        observed: &BTreeSet<Digest>,
+        remaining_dropped: &BTreeSet<slip_reduce::ResidueRange>,
+        make_declared: impl FnOnce() -> Result<Declared>,
+        next_verify_round: &mut u64,
+        err: &mut dyn Write,
+    ) -> Result<(Option<Winner>, Counts)> {
+        let mut choices = offers.choices(observed, self.ordinary);
+        let mut counts = Counts::default();
+        if choices.is_empty() {
+            return Ok((None, counts));
+        }
+        let mut make_declared = Some(make_declared);
+        let mut declared = None;
+        let blobs = StoreBlobs(self.store);
+        let spent = *next_verify_round - FIRST_VERIFY_ROUND;
+        for _ in 0..self.args.judge_rounds.saturating_sub(spent) {
+            let alternatives = offers.alternatives(&choices);
+            let (set_id, set, _) = reduce_round_with_claims(
+                self.store,
+                self.plan_id,
+                self.plan,
+                self.round,
+                self.selection,
+                self.request,
+                self.args.run.jobs.unwrap_or(1).max(1),
+                None,
+                Some(&alternatives),
+            )
+            .map_err(crate::transform::failure)?;
+            if set.state != SetState::Accepted
+                || remaining_dropped.iter().any(|(path, lo, hi)| {
+                    !choices.keys().any(|s| {
+                        s.file.path == *path && u64::from(s.lo) == *lo && u64::from(s.hi) == *hi
+                    })
+                })
+            {
+                // An unrelated refusal still needs the ordinary pin path.
+                break;
+            }
+            let kept = kept_spellings(&set, self.retained.clone())?;
+            let heads = head_obligations(&set, self.heads)?;
+            let mut all_kept = kept.clone();
+            judge_sites::kept_spellings(&set, &choices, &mut all_kept);
+            let Ok((mut overlay, line_counts)) = slip_apply::build_counted(
+                &set,
+                set_id,
+                &DiskFiles,
+                &all_kept,
+                &heads,
+                &mut |_, bytes| blobs.put(bytes).map(|_| ()),
+            ) else {
+                // Candidate geometry cannot be applied under ordinary guards.
+                break;
+            };
+            let sites = judge_sites::bind(&set, &mut overlay, &choices, &kept);
+            overlay
+                .validate()
+                .map_err(|e| Failure::Input(format!("migration judge overlay: {e}")))?;
+            let overlay_id = self
+                .store
+                .publish_object(Object::Overlay, &overlay.to_bytes())
+                .map_err(|e| commands::store_failure(self.store.root(), &e))?;
+            let overlay = Arc::new(overlay);
+            let image = Image::overlay(overlay_id, Arc::clone(&overlay));
+            if let Some(make) = make_declared.take() {
+                let decl = make()?;
+                let id = self
+                    .store
+                    .publish_declared(&decl.to_bytes())
+                    .map_err(|e| commands::store_failure(self.store.root(), &e))?;
+                declared = Some((id, decl));
+            }
+            let (declared_id, declared) = declared.as_ref().expect("first pass publishes DECL");
+            let round = *next_verify_round;
+            *next_verify_round = round
+                .checked_add(1)
+                .ok_or_else(|| Failure::Input("migration judge round exceeds u64".into()))?;
+            let args = VerifyArgs {
+                plan: OsString::from(self.plan_id.to_string()),
+                round,
+                declared: None,
+                image: ImageArgs::default(),
+                overlay: Some(overlay_id),
+                findings: DEFAULT_FINDINGS,
+                locate: DEFAULT_LOCATE,
+                report: None,
+                strict_names: false,
+                strict_strings: false,
+                strict_patterns: true,
+                harness_selection: None,
+                run: self.args.run.clone(),
+            };
+            let (_, report) = crate::verify_cmd::verify_pass(
+                &args,
+                self.store,
+                (self.plan, self.plan_id),
+                (declared, *declared_id),
+                &image,
+                self.selected,
+                true,
+                err,
+            )?;
+            let checked = report
+                .migration_verdicts(JudgeInput {
+                    plan: self.plan_id,
+                    declared: *declared_id,
+                    round,
+                    overlay: overlay_id,
+                    sites: &sites,
+                })
+                .ok_or_else(|| {
+                    Failure::Input("migration judge is missing its exact-image report".into())
+                })?;
+            counts.passes += 1;
+            counts.unattributed = checked.unattributed;
+            let mut all = true;
+            let mut expired = false;
+            for ((_, choice), (site, &answer)) in
+                choices.iter_mut().zip(sites.iter().zip(&checked.sites))
+            {
+                if answer != SiteAnswer::Refuted
+                    && choice.plan_certified()
+                    && site.ordinary.is_some()
+                    && !checked.observers.iter().any(|o| {
+                        o.sites.contains(&site.location)
+                            && !choice.joined.readings.contains_key(&o.observer)
+                    })
+                {
+                    continue;
+                }
+                match answer {
+                    SiteAnswer::Confirmed => continue,
+                    SiteAnswer::Refuted => counts.refuted += 1,
+                    SiteAnswer::Unobserved => counts.unobserved += 1,
+                }
+                all = false;
+                expired |= !choice.advance();
+            }
+            if all {
+                counts.plan = choices.values().filter(|c| c.plan_certified()).count() as u64;
+                counts.post = choices.len() as u64 - counts.plan;
+                let stored = self
+                    .store
+                    .publish_object(Object::EditSet, &set.to_bytes())
+                    .map_err(|e| commands::store_failure(self.store.root(), &e))?;
+                debug_assert_eq!(stored, set_id);
+                return Ok((
+                    Some(Winner {
+                        set_id,
+                        set,
+                        overlay_id,
+                        overlay,
+                        line_counts,
+                        sites: choices.into_keys().collect(),
+                    }),
+                    counts,
+                ));
+            }
+            if expired {
+                // Discard the provisional image and keep every original pin.
+                break;
+            }
+        }
+        Ok((None, counts))
+    }
+}

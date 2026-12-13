@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::json::Value;
+use slip_model::overlay::Overlay;
 use slip_model::spellings::Spellings;
 use slip_model::{Digest, Shard};
 
@@ -62,6 +63,49 @@ pub struct CandidateSite {
     /// readers that failed to parse, with the answer from its bound verify
     /// shard. Only a complete coverage check may omit a reader.
     pub readers: Option<BTreeMap<Digest, CandidateReading>>,
+}
+
+/// Rebuild the final overlay's role-scoped ordinary obligations. The caller
+/// still has to supply the exact tested image and every required reader.
+pub fn final_sites(overlay: &Overlay) -> Option<Vec<CandidateSite>> {
+    let mut by_site = BTreeMap::new();
+    for role in &overlay.spelling_roles {
+        let index = usize::try_from(role.spelling).ok()?;
+        let spelling = overlay.spellings.get(index)?;
+        let file = overlay.files.get(usize::try_from(spelling.file).ok()?)?;
+        let physical = PhysicalSite {
+            path: file.path.clone(),
+            pre_content: file.pre.content,
+            lo: role.pre_lo,
+            hi: role.pre_hi,
+        };
+        let (slots, readers) = by_site.entry(physical).or_insert_with(|| {
+            (
+                OrdinarySlots { lo: spelling.lo, hi: spelling.hi, indices: BTreeMap::new() },
+                BTreeMap::new(),
+            )
+        });
+        if (slots.lo, slots.hi) != (spelling.lo, spelling.hi)
+            || readers.insert(role.observer, CandidateReading::Slot(index)).is_some()
+        {
+            return None;
+        }
+        let usage =
+            if role.candidate_only { SlotUse::CandidateOnly } else { SlotUse::AlsoUnconditional };
+        if slots.indices.insert(index, usage).is_some_and(|old| old != usage) {
+            return None;
+        }
+    }
+    Some(
+        by_site
+            .into_iter()
+            .map(|(location, (ordinary, readers))| CandidateSite {
+                location,
+                ordinary: Some(ordinary),
+                readers: Some(readers),
+            })
+            .collect(),
+    )
 }
 
 /// Candidate evidence from the verify parse, bound to the report's image.
@@ -143,12 +187,15 @@ pub struct MigrationReport {
     pub observers: Vec<MigrationVerdict>,
     /// One result per candidate site, parallel to [`JudgeInput::sites`].
     pub sites: Vec<SiteAnswer>,
+    /// Readers with a determinate rejection that has no exact site association.
+    pub unattributed: BTreeSet<Digest>,
 }
 
 #[derive(Clone, Debug)]
 pub(super) struct ObserverRow {
     id: Digest,
     state: State,
+    post_scope_known: bool,
     /// Indices of overlay files read with the bound post-image content.
     post_files: BTreeSet<usize>,
     /// The ordinary section already accepted by `Report::read_sections`.
@@ -163,14 +210,17 @@ impl ObserverRow {
         post: Option<&Shard>,
     ) -> Self {
         let mut post_files = BTreeSet::new();
+        let mut post_scope_known = state == State::Unchanged;
         if let (Some(overlay), Some(inputs)) = (overlay, post.and_then(|s| s.inputs.as_deref())) {
             let files = &overlay.overlay.files;
+            post_scope_known = true;
             for file in inputs {
-                if let Ok(i) = files.binary_search_by(|f| f.path.cmp(&file.path))
-                    && files[i].post.size == file.size
-                    && files[i].post.content == file.content
-                {
-                    post_files.insert(i);
+                if let Ok(i) = files.binary_search_by(|f| f.path.cmp(&file.path)) {
+                    if files[i].post.size == file.size && files[i].post.content == file.content {
+                        post_files.insert(i);
+                    } else {
+                        post_scope_known = false;
+                    }
                 }
             }
         }
@@ -179,7 +229,7 @@ impl ObserverRow {
         } else {
             None
         };
-        Self { id, state, post_files, spellings }
+        Self { id, state, post_scope_known, post_files, spellings }
     }
 
     fn spelling_answer(&self, index: usize) -> SiteAnswer {
@@ -194,6 +244,16 @@ impl ObserverRow {
             return SiteAnswer::Refuted;
         }
         SiteAnswer::Unobserved
+    }
+
+    fn saw_spelling(&self, slots: &OrdinarySlots) -> bool {
+        self.spellings.as_ref().is_some_and(|s| {
+            slots.indices.keys().any(|&index| {
+                let index = index as u64;
+                crate::spelling::held(&s.held, index)
+                    || s.failed.binary_search_by_key(&index, |failure| failure.index).is_ok()
+            })
+        })
     }
 }
 
@@ -279,18 +339,15 @@ impl Report {
         if sites.unknown_scope {
             global.insert(MigrationReason::Coverage);
         }
-        if self
-            .spellings()
-            .iter()
-            .enumerate()
-            .any(|(i, o)| !o.passed() && !sites.candidate_only.contains(&i))
-        {
-            global.insert(MigrationReason::Spelling);
-        }
-
+        let spelling_files =
+            self.failed_spelling_files(overlay, &sites.candidate_only).unwrap_or_else(|| {
+                global.insert(MigrationReason::Spelling);
+                BTreeSet::new()
+            });
         let closed_world_lost = self.pattern_premise.requested && !self.closed_world_complete();
         let run_wide_failure = closed_world_lost
             || !global.is_empty()
+            || !spelling_files.is_empty()
             || sites.answers.iter().any(|a| *a != SiteAnswer::Confirmed);
         let verdict = self.verdict_with_gate(run_wide_failure);
         let by_outcome = self.outcome_observers();
@@ -301,6 +358,11 @@ impl Report {
                 let (observer, state) = (row.id, row.state);
                 let mut reasons = global.clone();
                 let mut rejected_sites = BTreeSet::new();
+                if !spelling_files.is_empty()
+                    && (!row.post_scope_known || !row.post_files.is_disjoint(&spelling_files))
+                {
+                    reasons.insert(MigrationReason::Spelling);
+                }
                 if self.has_residue(&observer) {
                     reasons.insert(MigrationReason::Residue);
                 }
@@ -334,7 +396,44 @@ impl Report {
                 MigrationVerdict { observer, tier, reasons, sites: rejected_sites }
             })
             .collect();
-        Some(MigrationReport { verdict, run_wide_failure, observers, sites: sites.answers })
+        Some(MigrationReport {
+            verdict,
+            run_wide_failure,
+            observers,
+            sites: sites.answers,
+            unattributed: self.unattributed_rejections(&sites.attributed_parse_errors),
+        })
+    }
+
+    fn failed_spelling_files(
+        &self,
+        overlay: Option<&OverlayRun>,
+        candidate_only: &BTreeSet<usize>,
+    ) -> Option<BTreeSet<usize>> {
+        self.spellings()
+            .iter()
+            .enumerate()
+            .filter(|(i, outcome)| !outcome.passed() && !candidate_only.contains(i))
+            .map(|(i, _)| Some(overlay?.overlay.spellings.get(i)?.file as usize))
+            .collect()
+    }
+
+    fn unattributed_rejections(
+        &self,
+        attributed_parse_errors: &BTreeSet<Digest>,
+    ) -> BTreeSet<Digest> {
+        self.not_verified
+            .values()
+            .filter(|entry| {
+                match entry.independent.as_ref().map_or(entry.state, |(state, _)| *state) {
+                    State::NotParsed => !attributed_parse_errors.contains(&entry.observer),
+                    // Digest findings have no binding to a provisional spelling obligation.
+                    State::Mismatch => entry.findings > entry.indeterminate,
+                    _ => false,
+                }
+            })
+            .map(|entry| entry.observer)
+            .collect()
     }
 }
 
@@ -344,6 +443,7 @@ struct CheckedSites<'a> {
     claimed_slots: BTreeSet<usize>,
     candidate_only: BTreeSet<usize>,
     rejected_by_reader: BTreeMap<Digest, Vec<(&'a PhysicalSite, SiteAnswer)>>,
+    attributed_parse_errors: BTreeSet<Digest>,
     answers: Vec<SiteAnswer>,
     unknown_scope: bool,
 }
@@ -378,10 +478,26 @@ impl<'a> CheckedSites<'a> {
             self.unknown_scope = true;
             return;
         }
-        let answer = site_answer(file, readers, observers);
+        let additional: Vec<_> = site
+            .ordinary
+            .as_ref()
+            .into_iter()
+            .flat_map(|slots| {
+                observers.iter().filter_map(move |(&id, row)| {
+                    (!readers.contains_key(&id)
+                        && row.post_files.contains(&file)
+                        && row.saw_spelling(slots))
+                    .then_some(id)
+                })
+            })
+            .collect();
+        let mut answer = site_answer(file, readers, observers, &mut self.attributed_parse_errors);
+        if answer == SiteAnswer::Confirmed && !additional.is_empty() {
+            answer = SiteAnswer::Unobserved;
+        }
         self.answers.push(answer);
         if answer != SiteAnswer::Confirmed {
-            for &reader in readers.keys() {
+            for reader in readers.keys().copied().chain(additional) {
                 self.rejected_by_reader.entry(reader).or_default().push((physical, answer));
             }
         }
@@ -436,8 +552,10 @@ fn site_answer(
     file: usize,
     readers: &BTreeMap<Digest, CandidateReading>,
     observers: &BTreeMap<Digest, &ObserverRow>,
+    attributed_parse_errors: &mut BTreeSet<Digest>,
 ) -> SiteAnswer {
     let mut confirmed = !readers.is_empty();
+    let mut refuted = false;
     for (id, reading) in readers {
         let row = observers[id];
         let answer = match *reading {
@@ -447,11 +565,20 @@ fn site_answer(
         let read_file = row.post_files.contains(&file);
         let parsed = matches!(row.state, State::Verified | State::Mismatch);
         if answer == SiteAnswer::Refuted && read_file && (parsed || row.state == State::NotParsed) {
-            return SiteAnswer::Refuted;
+            refuted = true;
+            if row.state == State::NotParsed {
+                attributed_parse_errors.insert(*id);
+            }
         }
         confirmed &= answer == SiteAnswer::Confirmed && parsed && read_file;
     }
-    if confirmed { SiteAnswer::Confirmed } else { SiteAnswer::Unobserved }
+    if refuted {
+        SiteAnswer::Refuted
+    } else if confirmed {
+        SiteAnswer::Confirmed
+    } else {
+        SiteAnswer::Unobserved
+    }
 }
 
 fn provisional_tier(state: State, reasons: &mut BTreeSet<MigrationReason>) -> MigrationTier {

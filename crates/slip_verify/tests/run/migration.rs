@@ -9,8 +9,8 @@ use slip_verify::run::migration::{
 };
 
 use super::{
-    Declared, Digest, MAP_OK, Report, RunVerdict, Shard, Status, d, header, tier_shard,
-    unparsed_shard, verified,
+    Declared, Digest, FindingKind, MAP_OK, Report, RunVerdict, Shard, Status, d, finding, header,
+    mismatch, tier_shard, unparsed_shard, verified,
 };
 
 const IMAGE: Digest = Digest([0xab; 32]);
@@ -38,6 +38,7 @@ fn report_with_spellings(closed_world: bool, residue: bool, spellings: Vec<Oblig
             }],
             spellings,
             heads: vec![],
+            spelling_roles: Vec::new(),
             residue: if residue {
                 vec![ResidueSite {
                     path: FILE.to_vec(),
@@ -121,6 +122,7 @@ fn a_diagnosed_sole_reader_cannot_witness_a_site_in_an_independent_tu() {
     let sites = [site(&[(1, SiteAnswer::Confirmed)])];
     let judged = report.migration_verdicts(input(&sites)).unwrap();
     assert_eq!(judged.sites, [SiteAnswer::Unobserved]);
+    assert_eq!(judged.unattributed, [d(1)].into());
     assert_eq!(judged.verdict, RunVerdict::NotVerified);
     assert!(judged.run_wide_failure);
     assert_eq!(judged.observers[0].observer, d(2));
@@ -145,6 +147,48 @@ fn a_diagnosed_sole_reader_cannot_witness_a_site_in_an_independent_tu() {
     let site = &rows[1].get("sites").unwrap().as_array().unwrap()[0];
     assert_eq!(site.get("path").unwrap().as_str(), Some("/s/shared.h"));
     assert_eq!(site.get("lo").unwrap().as_u64(), Some(4));
+}
+
+#[test]
+fn an_unseen_ordinary_spelling_keeps_its_file_scope() {
+    let mut report =
+        report_with_spellings(false, false, vec![Obligation { file: 0, lo: 5, hi: 7, key: d(5) }]);
+    add_parse(&mut report, 0, unparsed_shard(1, Status::Diagnosed, "invalid declarator"));
+    let mut independent = with_spellings(verified(2), 0, &[], &[]);
+    independent.inputs = Some(vec![FileRef { path: MAIN.to_vec(), size: 11, content: d(0xcd) }]);
+    add_bound(&mut report, 1, independent);
+    let judged = report.migration_verdicts(input(&[])).unwrap();
+    assert!(judged.run_wide_failure);
+    assert_eq!(judged.verdict, RunVerdict::NotVerified);
+    assert!(judged.observers[0].reasons.contains(&MigrationReason::Spelling));
+    assert_eq!(judged.observers[1].tier, MigrationTier::Verified);
+    assert!(!judged.observers[1].reasons.contains(&MigrationReason::Spelling));
+}
+
+#[test]
+fn unattributed_rejections_are_counted_per_reader() {
+    let mut both_unparsed = report(false, false);
+    for id in [1, 2] {
+        add_parse(
+            &mut both_unparsed,
+            u64::from(id - 1),
+            unparsed_shard(id, Status::Diagnosed, "invalid declarator"),
+        );
+    }
+    let sites = [site(&[(1, SiteAnswer::Refuted), (2, SiteAnswer::Unobserved)])];
+    let judged = both_unparsed.migration_verdicts(input(&sites)).unwrap();
+    assert_eq!(judged.sites, [SiteAnswer::Refuted]);
+    assert_eq!(judged.unattributed, [d(2)].into());
+
+    let mut two_mismatches = report(false, false);
+    add_parse(
+        &mut two_mismatches,
+        0,
+        mismatch(1, vec![finding(FindingKind::Changed, 3, "/s/other.h", "other")]),
+    );
+    add_parse(&mut two_mismatches, 1, tier_shard(2, 1, false));
+    let judged = two_mismatches.migration_verdicts(input(&sites)).unwrap();
+    assert_eq!(judged.unattributed, [d(1)].into());
 }
 
 #[test]
@@ -314,4 +358,20 @@ fn an_unkeyed_ordinary_answer_does_not_confirm_or_refute_its_site() {
     assert_eq!(judged.observers[0].tier, MigrationTier::Unverified);
     assert!(judged.observers[0].reasons.contains(&MigrationReason::SiteUnobserved));
     assert_eq!(judged.observers[1].tier, MigrationTier::Verified);
+}
+
+#[test]
+fn an_additional_post_reader_needs_its_own_expected_binding() {
+    let mut report =
+        report_with_spellings(false, false, vec![Obligation { file: 0, lo: 5, hi: 7, key: d(5) }]);
+    add_parse(&mut report, 0, with_spellings(verified(1), 1, &[0], &[]));
+    add_parse(&mut report, 1, with_spellings(verified(2), 1, &[0], &[]));
+    let candidates = [ordinary_site(&[(1, 0)], &[(0, SlotUse::CandidateOnly)])];
+    let judged = report.migration_verdicts(input(&candidates)).unwrap();
+    assert_eq!(judged.sites, [SiteAnswer::Unobserved]);
+    for row in judged.observers {
+        assert_eq!(row.tier, MigrationTier::Unverified);
+        assert!(row.reasons.contains(&MigrationReason::SiteUnobserved));
+        assert!(row.sites.contains(&candidates[0].location));
+    }
 }

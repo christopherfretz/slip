@@ -154,6 +154,8 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         Some(path) => harness_observers(&plan, path)?,
         None => commands::select_for_phase(&plan, &a.run, err),
     };
+    let migration = a.harness_selection.is_some()
+        && image.overlay_of().is_some_and(|(_, o)| !o.spelling_roles.is_empty());
     let (summary, report) = verify_pass(
         a,
         &store,
@@ -161,7 +163,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         (&declared, declared_id),
         &image,
         &selected,
-        false,
+        migration,
         err,
     )?;
 
@@ -187,6 +189,21 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
                 "run_wide_failure".to_owned(),
                 json::Value::Bool(report.run_wide_failure()),
             ));
+            if migration && let Some((overlay, image)) = image.overlay_of() {
+                use slip_verify::run::migration::{JudgeInput, final_sites};
+                let sites =
+                    final_sites(image).ok_or_else(|| input("invalid migration spelling scope"))?;
+                let scoped = report
+                    .migration_verdicts(JudgeInput {
+                        plan: plan_id,
+                        declared: declared_id,
+                        round: a.round,
+                        overlay,
+                        sites: &sites,
+                    })
+                    .ok_or_else(|| input("missing migration verification scope"))?;
+                fields.push(("migration_verdicts".to_owned(), scoped.verdicts_json()));
+            }
         }
         write_report(path, &doc)?;
     }

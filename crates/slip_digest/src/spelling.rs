@@ -175,6 +175,20 @@ pub fn check_spellings_and_heads(
     obligations: &[Obligation],
     heads: &[HeadObligation],
 ) -> (Vec<Spelling>, Vec<Vec<Spelling>>) {
+    check_spellings_and_heads_with_roles(unit, input, walk, obligations, heads, &[])
+}
+
+/// The D-1 spelling check also requires a name with the recorded role.
+/// `roles` is empty for an ordinary check, or parallel to `obligations`.
+/// A role requirement adds to the ordinary key check on all answering names.
+pub fn check_spellings_and_heads_with_roles(
+    unit: &Unit<'_>,
+    input: &Input<'_>,
+    walk: &WalkInputs<'_>,
+    obligations: &[Obligation],
+    heads: &[HeadObligation],
+    roles: &[Option<Role>],
+) -> (Vec<Spelling>, Vec<Vec<Spelling>>) {
     // Nothing can be checked: the spellings are not seen, and the head
     // members, which this observer read, are incomplete (WP-385 §4).
     let not_seen = || {
@@ -190,12 +204,16 @@ pub fn check_spellings_and_heads(
         debug_assert!(false, "check_spellings: the unit and the input are of two parses");
         return not_seen();
     }
-    if !written::recorded(unit) {
+    if !written::recorded(unit) || (!roles.is_empty() && roles.len() != obligations.len()) {
         return not_seen();
     }
     let placed = if obligations.is_empty() { Vec::new() } else { placed_refs(unit, input) };
     let mut check = Check::new(unit, input, walk);
-    let spellings = obligations.iter().map(|ob| check.one(&placed, ob)).collect();
+    let spellings = obligations
+        .iter()
+        .enumerate()
+        .map(|(i, ob)| check.one(&placed, ob, roles.get(i).copied().flatten()))
+        .collect();
     let heads = if heads.is_empty() {
         Vec::new()
     } else {
@@ -916,7 +934,7 @@ impl<'a, 'u> Check<'a, 'u> {
 }
 
 impl Check<'_, '_> {
-    fn one(&mut self, placed: &[Placed], ob: &Obligation) -> Spelling {
+    fn one(&mut self, placed: &[Placed], ob: &Obligation, role: Option<Role>) -> Spelling {
         if ob.lo >= ob.hi || ob.file.is_empty() {
             return Spelling::NotSeen;
         }
@@ -924,7 +942,9 @@ impl Check<'_, '_> {
         // `lo`; in unit order.
         let answering: Vec<&Placed> =
             placed.iter().filter(|p| p.path == ob.file && p.hi == ob.hi && p.lo >= ob.lo).collect();
-        if answering.is_empty() {
+        if answering.is_empty()
+            || role.is_some_and(|role| !answering.iter().any(|p| p.role == role))
+        {
             return Spelling::NotSeen;
         }
         // §10.2 rules 4 and 5: every answering name has a referent whose
@@ -1376,6 +1396,48 @@ fn collisions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn d1_spelling_requires_the_recorded_written_role() {
+        let source = "namespace n { int f(); } int v = ::n::f();";
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &[("main.cpp", source)],
+            main: "main.cpp",
+            include: &[],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse_with_tables(&snippet, &Default::default(), |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &|id| p.path(id).unwrap_or("").as_bytes().to_vec(),
+                inclusions: Some(p.inclusions()),
+            };
+            let target =
+                p.ast.decls.ids().find(|&d| crate::display_name(p.ast, d) == "n::f").unwrap();
+            let key = Keys::new(&input).key_id(target).unwrap();
+            let lo = u32::try_from(source.find("::n::f").unwrap()).unwrap();
+            let obligation = Obligation { file: b"main.cpp".to_vec(), lo, hi: lo + 6, key };
+            let walk = WalkInputs {
+                rules: &RuleTable::empty(),
+                read_only: ReadOnly::EVERY_FILE,
+                existing: &[],
+                existing_local: &[],
+                existing_openings: &[],
+            };
+            let (answers, _) = check_spellings_and_heads_with_roles(
+                p.unit(),
+                &input,
+                &walk,
+                &[obligation.clone(), obligation],
+                &[],
+                &[Some(Role::Expr), Some(Role::Type)],
+            );
+            assert_eq!(answers, [Spelling::Holds, Spelling::NotSeen]);
+        })
+        .unwrap();
+    }
 
     /// The whole written range of every resolved reference to the
     /// declaration displayed as `target`, as text (`-` for none).

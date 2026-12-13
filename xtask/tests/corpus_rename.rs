@@ -516,6 +516,7 @@ impl World {
                 }],
                 spellings: Vec::new(),
                 heads: Vec::new(),
+                spelling_roles: Vec::new(),
                 residue: Vec::new(),
             };
             st.publish_blob(POST.as_bytes()).unwrap();

@@ -919,6 +919,7 @@ fn lists(cases: &[(&[u8], Case)]) -> (Vec<FileRef>, Vec<FileRef>, Overlay) {
             files,
             spellings: vec![],
             heads: Vec::new(),
+            spelling_roles: Vec::new(),
             residue: Vec::new(),
         },
     )
@@ -989,6 +990,7 @@ fn s5_3_guards_duplicate_entries() {
         files: vec![],
         spellings: vec![],
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
         residue: Vec::new(),
     };
     let p = b"/s/p.h";

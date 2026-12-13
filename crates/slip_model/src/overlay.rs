@@ -43,6 +43,24 @@ pub struct OverlayFile {
     pub spans: Vec<OverlaySpan>,
 }
 
+impl OverlayFile {
+    /// The post-image coordinates of an unchanged pre-image range.
+    pub fn kept_post_range(&self, lo: u64, hi: u64) -> Option<(u64, u64)> {
+        let at = self.spans.partition_point(|span| span.pre_hi <= lo);
+        if lo >= hi || hi > self.pre.size || self.spans.get(at).is_some_and(|span| span.pre_lo < hi)
+        {
+            return None;
+        }
+        let range = if let Some(prior) = at.checked_sub(1).and_then(|i| self.spans.get(i)) {
+            let post = |pre| prior.post_hi.checked_add(pre - prior.pre_hi);
+            (post(lo)?, post(hi)?)
+        } else {
+            (lo, hi)
+        };
+        (range.1 <= self.post.size).then_some(range)
+    }
+}
+
 /// A spelling obligation (`spec/verify.md` §10.1). The derived order is
 /// the overlay's: `(file, lo, hi, key)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -54,6 +72,21 @@ pub struct Obligation {
     pub hi: u64,
     /// The entity meant, in the key space of the pre-image.
     pub key: KeyId,
+}
+
+/// The recorded written-name role required by one reader of a D-1 candidate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SpellingRole {
+    /// Index into the overlay's ordinary `spellings`.
+    pub spelling: u64,
+    pub observer: Digest,
+    /// Kiln `RefRole` of the required binding, under the plan's Kiln pin.
+    pub role: u8,
+    /// Physical pre-image range of the candidate in the spelling's file.
+    pub pre_lo: u64,
+    pub pre_hi: u64,
+    /// True when no ordinary edit requires this slot independently of D-1.
+    pub candidate_only: bool,
 }
 
 /// One member of a [`HeadObligation`]: an anchor's spelling and the
@@ -137,11 +170,21 @@ pub struct Overlay {
     /// obligations too, numbered after `spellings`
     /// ([`Overlay::obligation_count`]).
     pub heads: Vec<HeadObligation>,
+    /// D-1 written-role requirements, strictly ascending by (spelling, observer).
+    pub spelling_roles: Vec<SpellingRole>,
     /// Accepted migration residue, strictly ascending by `(path, lo, hi)`.
     pub residue: Vec<ResidueSite>,
 }
 
 impl Overlay {
+    pub fn spelling_role(&self, spelling: u64, observer: Digest) -> Option<u8> {
+        let index = self
+            .spelling_roles
+            .binary_search_by_key(&(spelling, observer), |r| (r.spelling, r.observer))
+            .ok()?;
+        self.spelling_roles.get(index).map(|r| r.role)
+    }
+
     /// The index in `files` of the file at `real_path` (a binary search:
     /// `files` is sorted by path).
     pub fn find(&self, real_path: &[u8]) -> Option<usize> {

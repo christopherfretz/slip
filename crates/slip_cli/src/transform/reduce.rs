@@ -2,6 +2,7 @@
 //! shards of a transform's round to the edit set and its declared
 //! changes, published. It parses nothing and starts no worker.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -11,7 +12,7 @@ use slip_model::declared::Declared;
 use slip_model::editset::{EditSet, SetState};
 use slip_model::transform::Transform;
 use slip_model::{Digest, Plan};
-use slip_reduce::{Options, ReduceError, ResidueOptions};
+use slip_reduce::{ClaimAlternative, Options, ReduceError, ResidueOptions};
 
 use super::lines::{edit_set_details, edit_set_summary};
 use super::store::{
@@ -70,7 +71,24 @@ pub(crate) fn reduce_round_with_residue(
     threads: usize,
     residue: Option<&ResidueOptions<'_>>,
 ) -> Result<Reduced, CommandError> {
-    let shards = StoreShards::new(store, plan_id, plan, round, selected);
+    reduce_round_with_claims(store, plan_id, plan, round, selected, request, threads, residue, None)
+}
+
+/// Reduce checked D-1 alternatives while preserving the original shard basis.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn reduce_round_with_claims(
+    store: &Store,
+    plan_id: Digest,
+    plan: &Plan,
+    round: u64,
+    selected: &[usize],
+    request: (Digest, &Transform),
+    threads: usize,
+    residue: Option<&ResidueOptions<'_>>,
+    alternatives: Option<&BTreeMap<Digest, Vec<ClaimAlternative>>>,
+) -> Result<Reduced, CommandError> {
+    let shards =
+        StoreShards::new(store, plan_id, plan, round, selected).with_alternatives(alternatives);
     let scratch = store.scratch_dir().map_err(|e| store_error(store, &e))?;
     let options = Options { fan_in: FAN_IN, threads: threads.max(1), scratch };
     // Guard G1 (`spec/edits.md` §4.2; WP-174 I0), decided from the plan:
@@ -122,6 +140,11 @@ pub(crate) fn reduce_round_with_residue(
         };
         CommandError::Input(format!("plan {plan_id} round {round}: the edit set: {why}"))
     })?;
+    if alternatives.is_some() {
+        let id = slip_model::formats::content_id(&reduced.edits.to_bytes())
+            .map_err(|e| CommandError::Input(e.to_string()))?;
+        return Ok((id, reduced.edits, None));
+    }
     let set_id = store
         .publish_object(Object::EditSet, &reduced.edits.to_bytes())
         .map_err(|e| store_error(store, &e))?;

@@ -250,7 +250,14 @@ pub fn build_counted(
         "two landings of spelled text are distinct ranges of a post-image"
     );
     let residue = set.residue.clone();
-    let overlay = Overlay { edits: set_id, files: out_files, spellings, heads: head_out, residue };
+    let overlay = Overlay {
+        edits: set_id,
+        files: out_files,
+        spellings,
+        heads: head_out,
+        spelling_roles: Vec::new(),
+        residue,
+    };
     debug_assert_eq!(overlay.validate(), Ok(()), "build makes a valid overlay");
     Ok((overlay, line_counts))
 }
@@ -296,17 +303,12 @@ fn merge_heads(set: &EditSet, heads: &[PreHead]) -> Result<Heads, ApplyError> {
 }
 
 /// Locate unchanged bytes using the last applied edit before the keep.
+///
+/// # Errors
+/// The range is outside the pre-image or meets an applied edit.
 fn kept_post_range(file: &OverlayFile, place: Place) -> Result<(u64, u64), ApplyError> {
-    let bad = || ApplyError::Invalid(format!("retained spelling {place:?} meets an edit"));
-    let at = file.spans.partition_point(|span| span.pre_hi <= place.lo);
-    if place.hi > file.pre.size || file.spans.get(at).is_some_and(|span| span.pre_lo < place.hi) {
-        return Err(bad());
-    }
-    let Some(prior) = at.checked_sub(1).and_then(|i| file.spans.get(i)) else {
-        return Ok((place.lo, place.hi));
-    };
-    let post = |pre| prior.post_hi.checked_add(pre - prior.pre_hi).ok_or_else(bad);
-    Ok((post(place.lo)?, post(place.hi)?))
+    file.kept_post_range(place.lo, place.hi)
+        .ok_or_else(|| ApplyError::Invalid(format!("retained spelling {place:?} meets an edit")))
 }
 
 /// Reads one file of the pre-image and checks it against its `FileRef`.

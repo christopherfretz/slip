@@ -63,6 +63,34 @@ pub fn plan_unit_for_harness<L: BasisPartLoader>(
     part_loader: &L,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
 ) -> Result<(MigratePlan, Survey), String> {
+    plan_unit_with_judge_sites(
+        unit,
+        rule,
+        ownership,
+        transform_id,
+        basis_root,
+        part_loader,
+        subject_path,
+        false,
+    )
+}
+
+/// As [`plan_unit_for_harness`], with optional D-1 offers from the claim writer.
+///
+/// # Errors
+///
+/// The ordinary planning and survey failures.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_unit_with_judge_sites<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    transform_id: Digest,
+    basis_root: &BasisRoot,
+    part_loader: &L,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    judge_sites: bool,
+) -> Result<(MigratePlan, Survey), String> {
     require_harness_gate()?;
     let input = unit_plan_input(unit, subject_path);
     let mut keys = Keys::new(&input);
@@ -78,6 +106,9 @@ pub fn plan_unit_for_harness<L: BasisPartLoader>(
     // WP-351: the survey walks the directives the claims leave unpaired, so it
     // runs after them.
     let mut block_plan = builder.clone();
+    if judge_sites {
+        builder.enable_judge_sites();
+    }
     write_requalify_claims(
         unit,
         rule,

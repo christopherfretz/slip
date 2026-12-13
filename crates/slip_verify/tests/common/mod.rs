@@ -136,6 +136,7 @@ pub fn overlay() -> Overlay {
             Obligation { file: 1, lo: 0, hi: 3, key: key(0x42) },
         ],
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
         residue: Vec::new(),
     }
 }

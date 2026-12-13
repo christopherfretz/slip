@@ -121,6 +121,8 @@ pub struct MigratePlan {
     pub consulted: Consulted,
     /// Deterministic `m4.*` shard counters, sorted by name.
     pub counters: Vec<Counter>,
+    /// D-1 candidate offers collected by the harness on request.
+    pub judge_sites: Vec<JudgeSite>,
 }
 
 /// Site key in pre-indexed `FileId` space (remapped to sorted `edits.files`
@@ -1300,13 +1302,14 @@ pub(super) fn write_requalify_claims<L: BasisPartLoader>(
 }
 
 pub(super) fn finish_unit_plan<L: BasisPartLoader>(
-    builder: MigrateClaimBuilder,
+    mut builder: MigrateClaimBuilder,
     transform_id: Digest,
     basis: BasisLookup<'_, L>,
 ) -> MigratePlan {
+    let judge_sites = builder.take_judge_sites();
     let (edits, pins, counters) = builder.finish(transform_id);
     let consulted = basis.into_consulted();
-    MigratePlan { edits, pins, consulted, counters }
+    MigratePlan { edits, pins, consulted, counters, judge_sites }
 }
 
 // ---------------------------------------------------------------------------

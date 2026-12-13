@@ -1248,14 +1248,15 @@ fn execute_run(
     let mut verify_rss = RssPeaks::default();
     let mut kept: Option<KeptCounts> = None;
     let has_residue = !summary.residue.sites.is_empty();
-    if (!judged_units.is_empty() || (has_residue && !opts.plan_only))
+    let has_judge_sites = summary.certified_sites > 0;
+    if (!judged_units.is_empty() || ((has_residue || has_judge_sites) && !opts.plan_only))
         && let Some(ov_hex) = &summary.overlay_id
     {
         let ov_id =
             Digest::from_hex(ov_hex).ok_or_else(|| format!("invalid overlay digest: {ov_hex}"))?;
         // Post-image readers can be affected even if the pre-image did not
         // mark them edited. Verify the whole selection for an admitted site.
-        let verify_units = if plan.closed_world || has_residue {
+        let verify_units = if plan.closed_world || has_residue || has_judge_sites {
             summary.units.iter().collect::<Vec<_>>()
         } else {
             judged_units.clone()
@@ -1327,7 +1328,6 @@ fn execute_run(
             .map_err(|e| format!("cannot write verify selection: {e}"))?;
         let verify_selected =
             verify_units.iter().map(|unit| obs_by_id[&unit.observer].id).collect();
-        let verify_round = 1_u64;
         let decl_bytes =
             fs::read(&decl_path).map_err(|error| format!("cannot read migration DECL: {error}"))?;
         let (_, decl_id) = Declared::from_bytes_with_id(&decl_bytes)
@@ -1336,8 +1336,6 @@ fn execute_run(
             "verify".into(),
             "--plan".into(),
             verify_plan.to_string().into(),
-            "--round".into(),
-            verify_round.to_string().into(),
             "--store".into(),
             verify_store_dir.clone().into(),
             "--declared".into(),
@@ -1356,29 +1354,36 @@ fn execute_run(
         if let Some(j) = opts.jobs {
             v_args.extend(["-j".into(), j.to_string().into()]);
         }
-        let mut verify_cmd = Command::new(slip);
-        verify_cmd.args(&v_args).env("SLIP_HARNESS", "1");
-        let v_out = run_verify_child(verify_cmd, "verify", opts.verify_timeout)?;
-        if !matches!(v_out.status.code(), Some(0 | 1 | 4)) {
-            let stderr = String::from_utf8_lossy(&v_out.stderr);
-            return Err(
-                format!("`slip verify` failed ({}): {}", v_out.status, stderr.trim()).into()
-            );
-        }
-        let checked_verify = judged_run(
-            &v_out,
-            "verify",
-            Phase::Verify,
-            verify_plan,
-            verify_round,
-            &verify_store_dir,
-            &verify_selected,
-        )?;
-        verify_rss = verify_rss.across(checked_verify.rss);
-
-        let report_bytes = fs::read(&verify_report_path)
-            .map_err(|error| format!("cannot read slip verify report: {error}"))?;
-        if let Ok(report) = json::parse(&report_bytes) {
+        for verify_round in 1..=2 {
+            let mut verify_cmd = Command::new(slip);
+            verify_cmd
+                .args(&v_args)
+                .arg("--round")
+                .arg(verify_round.to_string())
+                .env("SLIP_HARNESS", "1");
+            if verify_round == 2 {
+                verify_cmd.arg("--strict-patterns");
+            }
+            let v_out = run_verify_child(verify_cmd, "verify", opts.verify_timeout)?;
+            if !matches!(v_out.status.code(), Some(0 | 1 | 4)) {
+                let stderr = String::from_utf8_lossy(&v_out.stderr);
+                return Err(
+                    format!("`slip verify` failed ({}): {}", v_out.status, stderr.trim()).into()
+                );
+            }
+            let checked_verify = judged_run(
+                &v_out,
+                "verify",
+                Phase::Verify,
+                verify_plan,
+                verify_round,
+                &verify_store_dir,
+                &verify_selected,
+            )?;
+            verify_rss = verify_rss.across(checked_verify.rss);
+            let report_bytes = fs::read(&verify_report_path)
+                .map_err(|error| format!("cannot read slip verify report: {error}"))?;
+            let Ok(report) = json::parse(&report_bytes) else { break };
             let verdicts =
                 parse_verify_verdicts(&report, &verify_units, verify_plan, verify_round, ov_id)?;
             check_verify_report_binding(
@@ -1389,12 +1394,26 @@ fn execute_run(
             )?;
             if verify_status(&report) == v_out.status.code() {
                 verify_verdicts = verdicts.unwrap_or_default();
+                if verify_round == 1
+                    && has_judge_sites
+                    && plan.closed_world
+                    && verify_verdicts.values().any(|v| {
+                        matches!(v, VerifyVerdict::Indeterminate { cause }
+                            if cause.split(',').any(|r| r == "open_world_evidence_missing"))
+                    })
+                {
+                    // Recompute independent evidence from the same image, without
+                    // carrying any claim from the failed closed-world premise.
+                    verify_verdicts.clear();
+                    continue;
+                }
                 let judged: BTreeSet<_> =
                     judged_units.iter().map(|u| u.observer.as_str()).collect();
                 verify_verdicts
                     .retain(|id, verdict| judged.contains(id.as_str()) || verdict.is_residue());
             }
             kept = Some(asked::kept_counts(&report)?);
+            break;
         }
         if has_residue
             && summary
@@ -2310,7 +2329,8 @@ fn parse_report_outcomes(
         _ => {}
     }
     if let Some(rows) = get_field(report, "migration_verdicts") {
-        let scoped = parse_migration_verdicts(rows, &selected, verdicts)?;
+        let scoped =
+            parse_migration_verdicts(rows, &selected, &accepting_ids, &by_outcome, verdicts)?;
         if status == 0 && scoped.values().any(|v| !matches!(v, VerifyVerdict::Accepted)) {
             return None;
         }
@@ -2340,6 +2360,8 @@ fn parse_report_outcomes(
 fn parse_migration_verdicts(
     rows: &Value,
     selected: &BTreeSet<&str>,
+    accepting: &BTreeSet<&str>,
+    by_outcome: &BTreeSet<&str>,
     mut comparisons: BTreeMap<String, VerifyVerdict>,
 ) -> Option<BTreeMap<String, VerifyVerdict>> {
     let mut verdicts = BTreeMap::new();
@@ -2377,19 +2399,23 @@ fn parse_migration_verdicts(
             return None;
         }
         let verdict = match get_str(row, "verdict")? {
-            "verified" | "unchanged" if reasons.is_empty() && sites.is_empty() => {
+            "verified" | "unchanged"
+                if accepting.contains(observer)
+                    && prior.is_none()
+                    && reasons.is_empty()
+                    && sites.is_empty() =>
+            {
                 VerifyVerdict::Accepted
             }
-            "verified_by_outcome" if reasons.is_empty() && sites.is_empty() => {
-                let cause = match prior {
-                    Some(VerifyVerdict::Indeterminate { cause }) => cause,
-                    _ => "migration_outcome".to_owned(),
-                };
+            "verified_by_outcome"
+                if by_outcome.contains(observer) && reasons.is_empty() && sites.is_empty() =>
+            {
+                let Some(VerifyVerdict::Indeterminate { cause }) = prior else { return None };
                 VerifyVerdict::AcceptedByOutcome { cause }
             }
             "unverified" if residue => match prior {
                 Some(v @ VerifyVerdict::UnverifiedResidue { .. }) => v,
-                _ => VerifyVerdict::UnverifiedResidue { independent: None },
+                _ => return None,
             },
             "unverified" if !reasons.is_empty() => match prior {
                 Some(v @ VerifyVerdict::Rejected { .. }) => v,
@@ -2567,6 +2593,7 @@ struct MigrateSummary {
     line_directives: Option<u64>,
     /// The uses of replace edits that shift lines (WP-390); `None` likewise.
     line_shifting_edits: Option<u64>,
+    certified_sites: u64,
     rounds_raw: Value,
     survey: PhaseMetrics,
     plan: PhaseMetrics,
@@ -2918,6 +2945,15 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         return Err("migration summary `rounds_run` does not match `rounds`".to_owned());
     }
     let pins = PinRecord::parse(v, members(&rounds_raw).unwrap_or(&[]))?;
+    let certified_sites = if let Some(round) = members(&rounds_raw).and_then(|rs| rs.last()) {
+        ["m4.rq.cert.plan", "m4.rq.cert.post"].into_iter().try_fold(0u64, |sum, field| {
+            let count = get_field(round, field).map_or(Ok(0), |_| summary_number(round, field))?;
+            sum.checked_add(count)
+                .ok_or_else(|| "migration summary certificate count exceeds u64".to_owned())
+        })?
+    } else {
+        0
+    };
     let s8_units = members(&rounds_raw)
         .and_then(|rounds| rounds.last())
         .filter(|round| get_field(round, "s8_units").is_some())
@@ -2959,6 +2995,7 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         changed_files,
         line_directives,
         line_shifting_edits,
+        certified_sites,
         rounds_raw,
         survey: phase("survey")?,
         plan: phase("plan")?,

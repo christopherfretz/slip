@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 
 use slip_digest::map::{counters as walk_counters, with_input};
 use slip_digest::spelling::{
-    Spelling, WalkInputs, check_pre_string_claims, check_spellings_and_heads,
+    Spelling, WalkInputs, check_pre_string_claims, check_spellings_and_heads_with_roles,
 };
 use slip_digest::{
     Detail, MarkableEdit, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, Relax, RelaxScope,
@@ -32,6 +32,7 @@ use slip_digest::{
 };
 use slip_exec::store::Store;
 use slip_exec::worker::Job;
+use slip_kiln::kiln::ast::written_refs::RefRole;
 use slip_kiln::{Lookups, ParseOptions};
 use slip_model::agreement::{Binding, Declares, ExistingUse, RebuiltUse, RuleUse, Surplus, Use};
 use slip_model::declared::{Declared, ExistingOpening};
@@ -752,8 +753,15 @@ fn overlay_walk<'o>(
                             existing_local,
                             existing_openings,
                         };
-                        let (mut res, by_head) =
-                            check_spellings_and_heads(unit, input, &walk, &obligations, &heads);
+                        let roles = candidate_roles(l.overlay(), observer.id, &indices)?;
+                        let (mut res, by_head) = check_spellings_and_heads_with_roles(
+                            unit,
+                            input,
+                            &walk,
+                            &obligations,
+                            &heads,
+                            &roles,
+                        );
                         // The members after the spellings, head by head:
                         // the numbering of `Overlay::obligation`.
                         res.extend(by_head.into_iter().flatten());
@@ -870,6 +878,30 @@ fn overlay_again<R: Send>(
     let value = ran.flatten().transpose()?;
     let ok = shard.outcome.status == Status::Ok;
     Ok((shard, value.filter(|_| ok)))
+}
+
+fn candidate_roles(
+    overlay: &Overlay,
+    observer: Digest,
+    indices: &[u64],
+) -> Result<Vec<Option<RefRole>>, String> {
+    if overlay.spelling_roles.is_empty() {
+        return Ok(Vec::new());
+    }
+    indices
+        .iter()
+        .map(|&index| {
+            overlay
+                .spelling_role(index, observer)
+                .map(|role| {
+                    RefRole::ALL
+                        .get(usize::from(role))
+                        .copied()
+                        .ok_or_else(|| format!("spelling {index} has unknown Kiln role {role}"))
+                })
+                .transpose()
+        })
+        .collect()
 }
 
 /// Section 26 (§10.4) from `check_spellings_and_heads`'s answers, parallel

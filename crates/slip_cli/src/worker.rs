@@ -62,6 +62,7 @@ pub struct MigratePlanWorker {
     pub basis_id: Digest,
     pub transform_id: Digest,
     pub sites_dir: Option<std::path::PathBuf>,
+    pub judge_sites: bool,
 }
 
 /// The map task (`spec/model.md` §8.5): one observer through Kiln's front
@@ -869,7 +870,7 @@ fn map_shard_migrate_plan(
                     ownership,
                     &classify_path,
                 )?;
-                let (plan, rq) = slip_refactor::relocate::harness::plan_unit_for_harness(
+                let (plan, rq) = slip_refactor::relocate::harness::plan_unit_with_judge_sites(
                     unit,
                     rule,
                     ownership,
@@ -877,6 +878,7 @@ fn map_shard_migrate_plan(
                     &basis_root,
                     &part_loader,
                     &classify_path,
+                    mp.judge_sites,
                 )?;
                 Ok((digest_out, obs_facts, plan, rq))
             })?
@@ -938,14 +940,19 @@ fn map_shard_migrate_plan(
         });
 
         if let Some(dir) = &mp.sites_dir {
-            let encoded = encode_site_proposals(&rq.sites);
-            let tmp = dir.join(format!(".{}.{}.tmp", observer.id, std::process::id()));
-            let dst = dir.join(format!("{}.sites", observer.id));
-            std::fs::write(&tmp, &encoded)
-                .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-            if let Err(e) = std::fs::rename(&tmp, &dst) {
-                let _ = std::fs::remove_file(&tmp);
-                return Err(format!("cannot rename {}: {e}", dst.display()));
+            let regular = ("sites", encode_site_proposals(&rq.sites));
+            let judge = mp
+                .judge_sites
+                .then(|| ("judge", crate::migrate_run::judge_sites::encode(&plan.judge_sites)));
+            for (kind, encoded) in std::iter::once(regular).chain(judge) {
+                let tmp = dir.join(format!(".{}.{kind}.{}.tmp", observer.id, std::process::id()));
+                let dst = dir.join(format!("{}.{kind}", observer.id));
+                std::fs::write(&tmp, &encoded)
+                    .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+                if let Err(e) = std::fs::rename(&tmp, &dst) {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(format!("cannot rename {}: {e}", dst.display()));
+                }
             }
         }
     }
@@ -1142,6 +1149,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
             basis_id,
             transform_id,
             sites_dir: args.migrate_sites_dir.clone(),
+            judge_sites: args.migrate_judge_sites,
         }),
         _ => None,
     };

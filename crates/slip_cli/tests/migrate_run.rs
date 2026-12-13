@@ -2458,6 +2458,9 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
 #[path = "migrate_run/wp329_retained_spelling.rs"]
 mod wp329_retained_spelling;
 
+#[path = "migrate_run/wp438_judge.rs"]
+mod wp438_judge;
+
 /// WP-343: one fixture of `spec/landed/migrate/WP-343.md` run end to end:
 /// `migrate run` (read-only `src/dep/`, the rest owned), the post-image of each
 /// TU compiled by real `clang++` through the overlay, and `slip verify` on every

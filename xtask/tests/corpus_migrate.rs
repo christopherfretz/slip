@@ -440,6 +440,7 @@ impl MigrateFixture {
                 files: ov_files,
                 spellings: Vec::new(),
                 heads: Vec::new(),
+                spelling_roles: Vec::new(),
                 residue: Vec::new(),
             };
             let oid = (!ov.files.is_empty())
@@ -2141,6 +2142,9 @@ fn migration_verdicts_grade_independent_observers_on_a_failed_run() {
         vec![failed.clone(), strict.clone()],
         vec![failed.clone(), strict.clone(), strict.clone()],
         vec![failed.clone(), strict.clone(), row("z", "verified", &[])],
+        vec![row("a", "verified", &[]), strict.clone(), unseen.clone()],
+        vec![failed.clone(), row("b", "verified_by_outcome", &[]), unseen.clone()],
+        vec![failed.clone(), row("b", "unverified", &["residue"]), unseen.clone()],
         vec![failed, unseen, row("b", "verified", &["residue"])],
     ] {
         *edit_field(&mut report, "migration_verdicts") = Value::Array(rows);

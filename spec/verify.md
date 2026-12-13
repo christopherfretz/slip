@@ -5833,6 +5833,11 @@ identity and written-site correspondence. A diagnostic's main file or
 nearby source line alone is insufficient. Retain the original diagnostic
 on its observer when no provisional site can be identified.
 
+Kiln WP-5218 supplies the physical diagnostic location and macro chain.
+Until that record is available, a presumed location cannot attribute a
+parse error. Count that observer in `judge_unattributed` and keep any
+candidate that depends on its answer unobserved.
+
 A refuted or unobserved provisional site prevents acceptance of every
 observer that could read it. A shared site that one observer confirms while
 a second required observer fails to parse remains unobserved. If the failed
@@ -5956,6 +5961,12 @@ the observer prevents its acceptance. A stale declaration rule or rejection
 without a proven scope prevents any affected acceptance, and applies to the
 entire selection when its scope is unknown. Plan and coverage integrity
 remain required even for observers with successful post parses.
+
+A failed ordinary spelling obligation affects observers that read its file.
+A verified disjoint post-image input list excludes the observer from that
+obligation's scope. An incomplete or inconsistent input list cannot prove
+disjointness. The whole-run verdict still rejects an unseen or failed
+ordinary obligation.
 
 A parse failure in an identified observer may coexist with acceptance of
 an independent observer. Once the closed-world premise is ineffective, an
