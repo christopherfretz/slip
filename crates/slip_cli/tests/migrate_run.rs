@@ -3039,3 +3039,75 @@ int main() { return !legacy::compare(1); }
         assert_eq!(clang_runs_fixture(&main, &root.join("bin"), Some(&vfs)), 0);
     }
 }
+
+#[test]
+fn wp425_zero_selections_can_change_cxx17_template_id_parsing() {
+    let root = test_root("wp425-template-id-parse");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    let main = src.join("main.cpp");
+    fs::write(
+        &main,
+        "
+// Ordinary lookup falls back to this non-template when legacy::read is absent.
+int read(int, void *, unsigned long);
+
+namespace legacy::support::endian {
+template <class T, unsigned long Alignment>
+T read(const void *, int) { return T{}; }
+
+template <class T, unsigned long Alignment, class CharT>
+T readNext(const CharT *&p, int order) {
+  return read<T, Alignment>(p, order);
+}
+}
+// readNext is intentionally never instantiated.
+",
+    )
+    .unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["main.cpp"]);
+    let entries = fs::read_to_string(&cdb).unwrap().replace("-std=c++20", "-std=c++17");
+    fs::write(&cdb, entries).unwrap();
+    let policy = root.join("policy");
+    fs::write(&policy, "stay legacy::support::endian::read\n").unwrap();
+
+    for (mode, closed) in [("open", false), ("closed", true)] {
+        let store = root.join(format!("{mode}-store"));
+        let vfs = root.join(format!("{mode}.vfs"));
+        let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+        for (flag, path) in [
+            ("--db", &cdb),
+            ("--owned", &src),
+            ("--policy", &policy),
+            ("--store", &store),
+            ("--vfs", &vfs),
+        ] {
+            args.push(flag.into());
+            args.push(path.as_os_str().to_owned());
+        }
+        if closed {
+            args.push("--closed-world".into());
+        }
+        let (code, out, err) = run_slip_env(&args, Some("1"));
+        assert_eq!(code, 0, "{mode}: out={out} err={err}");
+        let clang = |standard: &str| {
+            oracle::oracle()
+                .compile()
+                .args([standard, "-fsyntax-only", "-ivfsoverlay"])
+                .arg(&vfs)
+                .arg(&main)
+                .output()
+                .unwrap()
+        };
+        let cxx17 = clang("-std=c++17");
+        let stderr = String::from_utf8_lossy(&cxx17.stderr);
+        // The prototype currently cuts this dependency. A correct relaxation
+        // must preserve C++17 parsing here even with a complete zero-selection group.
+        assert_eq!(cxx17.status.success(), !closed, "{mode}: {stderr}");
+        if closed {
+            assert!(stderr.contains("'read' does not name a template"), "{stderr}");
+        }
+        let cxx20 = clang("-std=c++20");
+        assert!(cxx20.status.success(), "{}", String::from_utf8_lossy(&cxx20.stderr));
+    }
+}
