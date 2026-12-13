@@ -826,6 +826,101 @@ pub(super) fn operator_using(ast: &Ast, row: &WrittenRef) -> bool {
         })
 }
 
+/// Diagnostic-only corpus census using the same projection as Map.
+pub(super) fn trace_bitmask_any(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    rows: &[super::rows::Row],
+    projection: &Result<Option<super::retained::PlanSession<'_>>, String>,
+) {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let Some(pp) = unit.pp_record() else {
+        eprintln!("any coverage pp=missing");
+        return;
+    };
+    let symbols = ast.symbols();
+    let defs: Vec<_> = pp
+        .defs()
+        .iter()
+        .filter(|def| {
+            symbols.as_str(def.def.name()) == "LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE"
+                && sm.offset_of(def.hash).is_some_and(|(file, _)| {
+                    unit.real_path(file).is_some_and(|path| path.ends_with(b"/BitmaskEnum.h"))
+                })
+        })
+        .filter_map(|def| pp.def_of(&def.def))
+        .collect();
+    for def in &defs {
+        eprintln!(
+            "any coverage definition={def:?} expansions={:?}",
+            pp.expansions_of(*def).collect::<Vec<_>>(),
+        );
+    }
+    let proof =
+        projection.as_ref().ok().and_then(Option::as_ref).and_then(|p| p.for_spelling(true));
+    let mut total = 0;
+    for (id, row) in ast.written_refs.iter() {
+        if row.role != RefRole::UsingDecl {
+            continue;
+        }
+        let Some(found) = row.found.or(row.entity) else { continue };
+        let named = ast.strip_shadow(found);
+        if !ast.decls.get(named).name().as_ident().is_some_and(|sym| symbols.as_str(sym) == "any") {
+            continue;
+        }
+        let Some(body) =
+            body_range(unit, Span::new(ast.written_refs.qualified_lo(id), row.range.hi))
+        else {
+            continue;
+        };
+        if !defs.contains(&body.def) {
+            continue;
+        }
+        total += 1;
+        let key = row.entity.map(|entity| keys.key_id(slip_kiln::written::origin(unit, entity)));
+        let geometry = (body.range.file, body.range.lo, body.range.hi);
+        let plan = rows.iter().find(|row| row.id == id).map(|row| {
+            (
+                row.class,
+                row.proposal.name(),
+                row.site == Some(geometry),
+                row.landing == Some(geometry),
+            )
+        });
+        eprintln!("any row={id:?} body={body:?} plan={plan:?} key={key:?}");
+        let Some(Ok(session)) = proof else {
+            eprintln!("any result row={id:?} projection={:?}", proof.map(|r| r.map(|_| ())));
+            continue;
+        };
+        let Ok((chain, rooted)) = chain(ast, id) else {
+            eprintln!("any result row={id:?} chain=refused");
+            continue;
+        };
+        let Ok(replaced) = u8::try_from(chain.len() - 1) else {
+            eprintln!("any result row={id:?} qualifiers=overflow");
+            continue;
+        };
+        let target = session.projected_owner(named);
+        let Ok(target) = target else {
+            eprintln!("any result row={id:?} owner={target:?}");
+            continue;
+        };
+        let cert = placement_certificate(session, id, replaced, target, true);
+        let exact = cert.as_ref().is_ok_and(|cert| {
+            (cert.site.file, cert.site.lo, cert.site.hi) == geometry
+                && matches!(cert.site.place, Place::Body { def, toks } if def == body.def && toks == body.toks)
+                && cert.landings.iter().any(|landing| landing.row == Some(id))
+        });
+        let respell = respell_admissible(session, id, replaced, target, true)
+            .map(|path| path.into_iter().map(|sym| symbols.as_str(sym)).collect::<Vec<_>>());
+        eprintln!(
+            "any result row={id:?} rooted={rooted} exact={exact} certificate={cert:?} respell={respell:?}"
+        );
+    }
+    eprintln!("any totals definitions={} rows={total}", defs.len());
+}
+
 fn operator_using_spelling(
     ask: &Ask<'_>,
     qualifiers: usize,

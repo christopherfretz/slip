@@ -377,6 +377,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         });
         let after_image = &image.set;
         let retained_requal = OnceCell::new();
+        if std::env::var_os("SLIP_M4_ANY_TRACE").is_some() {
+            let projection = retained_requal
+                .get_or_init(|| retained::session(unit, rule, &world, &rows, after_image));
+            spell::trace_bitmask_any(unit, keys, &rows, projection);
+        }
         let mut claims: Vec<Claim> = Vec::new();
         let mut notes: Vec<(FileId, u64, u64, Vec<u8>)> = Vec::new();
         let mut unpair: Vec<DeclId> = Vec::new();
