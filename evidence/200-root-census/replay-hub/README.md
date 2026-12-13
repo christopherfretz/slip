@@ -1,0 +1,2 @@
+Hub replay of 3791d2534 on the kept ee2a10248 slice store (14:40-14:45 ET 12-13).
+Result: no_pins frees 1490 of 1493 owned stayers. Removing ANY single root (IO, operator~, the whole operator site, IO plus that site) frees 0; IO, operator~ and BitmaskEnumDetail::any EACH alone hold the same 1137. A giant component is held redundantly by many roots. Small roots free 2-15 each. An all-270-keys scan follows.
