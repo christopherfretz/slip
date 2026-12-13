@@ -677,7 +677,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     .as_ref()
                                     .map_err(|defect| format!("requalify: {defect}"))?
                                     .as_ref()
-                                    .map(Result::as_ref)
+                                    .and_then(|projection| projection.for_spelling(operator_using))
                             } else {
                                 None
                             };
@@ -885,7 +885,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 .as_ref()
                                 .map_err(|defect| format!("requalify: {defect}"))?
                                 .as_ref()
-                                .map(Result::as_ref)
+                                .and_then(|projection| projection.for_spelling(operator_using))
                         } else {
                             None
                         };
@@ -1141,7 +1141,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             unpaired.extend(unpair);
             continue;
         }
-        if let Some(Ok(Some(Ok(session)))) = retained_requal.get()
+        if let Some(Ok(Some(projection))) = retained_requal.get()
+            && let Some(Ok(session)) = projection.for_spelling(true)
             && !session.respelled_directives().into_iter().all(|id| {
                 // A-applied can later withdraw a claim that relied on a using-shadow.
                 independent_nomination(&rows, id)

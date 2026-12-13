@@ -21,7 +21,8 @@ use slip_kiln::ranges::{FileRange, Tier, token_range_or_why};
 use slip_model::migrate::MigrateRule;
 
 use super::rows::{Proposal, Row, Site};
-use super::udir::{AfterImage, PAIR_ORDER, UdirEdit};
+use super::spell;
+use super::udir::{self, AfterImage, PAIR_ORDER, UdirEdit};
 use super::world::World;
 use crate::relocate::blocks::{MacroRootCut, RootSegments};
 use crate::relocate::wrap::{LEAD_ORDER, TRAIL_ORDER, WrapRun};
@@ -296,7 +297,19 @@ fn added_directive<'a>(
     })
 }
 
-type Proof<'u> = Result<RequalSession<'u, 'static>, SplitSegmentRefusal>;
+pub(super) struct PlanSession<'u> {
+    proof: Result<RequalSession<'u, 'static>, SplitSegmentRefusal>,
+    operator_only: bool,
+}
+
+impl<'u> PlanSession<'u> {
+    pub(super) fn for_spelling(
+        &self,
+        operator_using: bool,
+    ) -> Option<Result<&RequalSession<'u, 'static>, &SplitSegmentRefusal>> {
+        (!self.operator_only || operator_using).then(|| self.proof.as_ref())
+    }
+}
 
 /// A replacement of one unqualified nomination identifier must cover its
 /// exact tier-zero token. A qualified spelling would need a different claim.
@@ -311,9 +324,9 @@ fn plain_nomination_site(unit: &Unit<'_>, row: &WrittenRef) -> Option<Site> {
     Some((file, lo, hi))
 }
 
-/// Sets up the plan's exact projection for retained declarator queries. Directive
-/// or alias replacements are outside the added-directive API. An incomplete
-/// payload is a map error; a Kiln refusal leaves the existing cure available.
+/// Sets up the plan's exact projection for retained declarator and operator
+/// using-declarator queries. Certified retargets support operator using-declarators.
+/// An incomplete payload is a map error; a refusal leaves the existing cure.
 pub(super) fn session<'u>(
     unit: &'u Unit<'u>,
     rule: &MigrateRule,
@@ -321,7 +334,7 @@ pub(super) fn session<'u>(
     rows: &[Row],
     (after_image, kept_rooted): (&AfterImage, &[(DeclId, Vec<DeclId>)]),
     allow_covered_nominations: bool,
-) -> Result<Option<Proof<'u>>, String> {
+) -> Result<Option<PlanSession<'u>>, String> {
     let ([_], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
         return Ok(None);
     };
@@ -338,6 +351,24 @@ pub(super) fn session<'u>(
     }) {
         return Ok(None);
     }
+    let mut retargets = Vec::new();
+    for (&decl, applied) in after_image {
+        match &applied.edit {
+            edit @ UdirEdit::Retarget { .. } => retargets.push((decl, edit)),
+            UdirEdit::RefuseVisibility { .. } => return Ok(None),
+            UdirEdit::Pair { .. } => {}
+        }
+    }
+    let operator_only = !retargets.is_empty();
+    if operator_only
+        && !rows.iter().any(|row| {
+            row.id == row.terminal && spell::operator_using(ast, ast.written_refs.get(row.id))
+        })
+    {
+        return Ok(None);
+    }
+    let refuse =
+        |reason| (!operator_only).then_some(PlanSession { proof: Err(reason), operator_only });
     let new_root = ast.symbols().intern(new_root);
     let projection = if world.has_wrapped_openings() {
         match Projection::from_openings(unit, &openings) {
@@ -345,7 +376,7 @@ pub(super) fn session<'u>(
                 check_coverage(&projection.edited, &projection.segments)?;
                 Some(projection)
             }
-            Err(refusal) => return Ok(Some(Err(refusal))),
+            Err(refusal) => return Ok(refuse(refusal)),
         }
     } else {
         None
@@ -353,10 +384,10 @@ pub(super) fn session<'u>(
     let boundaries = projection.as_ref().map(|p| &p.pair_boundaries);
     let mut additions = Vec::new();
     for (&decl, applied) in after_image {
-        let UdirEdit::Pair { file, at, path, .. } = &applied.edit else { return Ok(None) };
+        let UdirEdit::Pair { file, at, path, .. } = &applied.edit else { continue };
         let directive = match added_directive(unit, decl, *file, *at, path, boundaries) {
             Ok(directive) => directive,
-            Err(refusal) => return Ok(Some(Err(refusal))),
+            Err(refusal) => return Ok(refuse(refusal)),
         };
         additions.push((decl, directive));
     }
@@ -396,15 +427,21 @@ pub(super) fn session<'u>(
                 || required_nomination(unit, session, after_image, kept_rooted, id).is_none()
         })
     {
-        return Ok(Some(Err(SplitSegmentRefusal {
+        return Ok(refuse(SplitSegmentRefusal {
             segment: None,
             opening: None,
             boundary: None,
             decl: ast.written_refs.get(directive).enclosing,
             reason: RequalReason::DirectiveNomination,
-        })));
+        }));
     }
-    Ok(Some(result))
+    Ok(match result {
+        Ok(session) if udir::certifies_retargets(unit, &session, &retargets) => {
+            Some(PlanSession { proof: Ok(session), operator_only })
+        }
+        Ok(_) => None,
+        Err(refusal) => refuse(refusal),
+    })
 }
 
 /// The exact tier-zero edit the plan must emit to cover a Kiln assumption.
@@ -599,7 +636,7 @@ using namespace legacy::sys;
             let file = unit.main_file().unwrap();
             let offset = |at| sm.offset_of(at).unwrap().1;
             let unpaired = session(unit, rule, world, &[], (&AfterImage::new(), &[]), true);
-            assert!(unpaired.unwrap().unwrap().is_ok());
+            assert!(unpaired.unwrap().unwrap().for_spelling(false).unwrap().is_ok());
 
             let mut directives = ast
                 .written_refs
@@ -638,21 +675,21 @@ using namespace legacy::sys;
                 },
             };
             let mut image = AfterImage::from([(first, root_pair.clone())]);
-            let refusal =
-                session(unit, rule, world, &[], (&image, &[]), true).unwrap().unwrap().unwrap_err();
+            let plan = session(unit, rule, world, &[], (&image, &[]), true).unwrap().unwrap();
+            let refusal = plan.for_spelling(false).unwrap().unwrap_err();
             assert_eq!(refusal.reason, RequalReason::DirectiveNomination);
             assert_eq!(refusal.decl, Some(follower));
 
             let rooted_followers = [(follower, vec![first])];
-            let session = session(unit, rule, world, &[], (&image, &rooted_followers), true)
-                .unwrap()
+            let plan = session(unit, rule, world, &[], (&image, &rooted_followers), true)
                 .unwrap()
                 .unwrap();
+            let session = plan.for_spelling(false).unwrap().unwrap();
             let range = (file, offset(row.range.lo), offset(row.range.hi));
             assert_eq!(plain_nomination_site(unit, row), Some(range));
             assert!(plain_nomination_site(unit, qualified).is_none());
             assert_eq!(
-                required_nomination(unit, &session, &image, &rooted_followers, second),
+                required_nomination(unit, session, &image, &rooted_followers, second),
                 Some((range, b"::legacy::sys".to_vec()))
             );
 
