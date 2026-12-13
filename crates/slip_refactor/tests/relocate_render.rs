@@ -18308,6 +18308,36 @@ fn wp430_conditional_holds_only_the_chain_members() {
 }
 
 #[test]
+fn wp430_touching_and_separated_conditional_envelopes_hold_their_own_members() {
+    for (tag, gap) in
+        [("wp430-touching", ""), ("wp430-separated", "int gap_move() { return 0; }\n")]
+    {
+        let source = format!(
+            "namespace legacy {{\n\
+             int first_move() {{ return 0; }}\n\
+             #if 1\nint hold0() {{ return 1; }}\n#endif\n{gap}\
+             #if 1\nint hold() {{ return 7; }}\nint together() {{ return 2; }}\n#endif\n\
+             int move_me() {{ return 3; }}\n}}\n\
+             int main() {{ return $(legacy::move_me)() + $(legacy::hold)() + \
+             $(legacy::hold0)() + $(legacy::together)() + $(legacy::first_move)() - 13; }}\n"
+        );
+        let done = converge(
+            tag,
+            &[("a.cpp", &source)],
+            &one("a.cpp"),
+            "stay legacy::hold()\nstay legacy::hold0()\n",
+        );
+        assert_t1_verified(tag, &done, &["a.cpp"]);
+        assert_eq!(done.stays("legacy::together()"), gap.is_empty(), "{tag}: {}", done.summary());
+        assert!(!done.stays("legacy::first_move()"), "{tag}: {}", done.summary());
+        assert!(!done.stays("legacy::move_me()"), "{tag}: {}", done.summary());
+        if !gap.is_empty() {
+            assert!(!done.stays("legacy::gap_move()"), "{}", done.summary());
+        }
+    }
+}
+
+#[test]
 fn wp430_adjacent_conditional_wrap_keeps_root_directive_pair() {
     let source = "template<class T> struct Box { T value; };
 namespace legacy {
@@ -18391,6 +18421,25 @@ fn wp430_macro_shared_by_two_members_remains_atomic() {
     for refusal in &done.rounds[0] {
         assert_eq!(refusal.pins, [done.fx.key("legacy::together()")]);
     }
+}
+
+#[test]
+fn wp430_two_members_written_in_one_macro_argument_keep_the_root() {
+    let source = "#define KEEP(x) x\n\
+        namespace legacy {\n\
+        KEEP(int hold() { return 7; } int move_me() { return 3; })\n\
+        int other() { return 1; }\n\
+        }\n\
+        int main() { return $(legacy::move_me)() + $(legacy::hold)() + $(legacy::other)() - 11; }\n";
+    let tag = "wp430-two-members-one-argument";
+    let done = converge(tag, &[("a.cpp", source)], &one("a.cpp"), "stay legacy::hold()\n");
+    assert!(done.refused(0, "a.cpp", BlockRefusalKind::StayNotHonoured), "{}", done.summary());
+    assert!(done.refused(0, "a.cpp", BlockRefusalKind::MacroBody), "{}", done.summary());
+    assert!(done.stays("legacy::move_me()"), "{}", done.summary());
+    assert!(done.stays("legacy::other()"), "{}", done.summary());
+    let image = engine(&done);
+    assert!(!image.edited, "{:?}", image.refusals);
+    assert_eq!(engine_text(&done, "a.cpp"), done.fx.sources[0].1);
 }
 
 #[test]

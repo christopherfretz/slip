@@ -4503,7 +4503,7 @@ fn enclose_stayers(
             if hi <= prior_hi {
                 continue;
             }
-            if lo <= prior_hi {
+            if lo < prior_hi {
                 return (normal, holds);
             }
         }

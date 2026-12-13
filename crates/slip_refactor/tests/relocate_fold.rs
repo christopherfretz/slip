@@ -6966,6 +6966,40 @@ fn wp237_fr1_forced_include_undef_and_include_barriers_seen() {
     );
 }
 
+#[test]
+fn wp430_macro_written_lookup_declarations_keep_their_macro_barrier() {
+    for (tag, declaration, use_) in
+        [("alias", "namespace d2 = detail;", "d2::f()"), ("using-decl", "using detail::f;", "f()")]
+    {
+        let source = format!(
+            "namespace detail {{ int f() {{ return 100; }} }}\n\
+             #define ALIAS {declaration}\n\
+             namespace legacy {{\n\
+             namespace detail {{ int f() {{ return 3; }} }}\n\
+             ALIAS\n\
+             int hold() {{ return {use_} + 4; }}\n\
+             int move_me() {{ return 3; }}\n}}\n"
+        );
+        let fx = Fixture::build(tag, &[("a.cpp", &source)], &[("a.cpp", &[])]);
+        let members = fx.extracted[0]
+            .blobs
+            .values()
+            .find(|(blob, _)| blob.file == fx.path("a.cpp"))
+            .and_then(|(blob, _)| blob.row(FACT_KIND_MEMBERS))
+            .map(|row| MembersFact::from_bytes(row).unwrap())
+            .expect("members of legacy");
+        let lo = (source.find("\nALIAS\n").unwrap() + 1) as u64;
+        let hi = lo + "ALIAS".len() as u64;
+        assert!(
+            members.openings.iter().flat_map(|opening| &opening.barriers).any(|barrier| {
+                (barrier.lo, barrier.hi, barrier.kind) == (lo, hi, BarrierKind::MacroExpansion)
+            }),
+            "{tag}: {:?}",
+            members.openings
+        );
+    }
+}
+
 /// Check the exact retained source selected by the fold.
 #[track_caller]
 fn assert_run_texts(fx: &Fixture, file: &str, block: &BlockDecision, expected: &[&str]) {
