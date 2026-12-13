@@ -6,14 +6,15 @@ use std::{
 };
 
 use slip_exec::worker::{FRAME_MAX, Job, ToCoordinator, ToWorker, read_frame, write_frame};
-use slip_model::{Digest, Phase, Plan, Shard};
+use slip_model::{Digest, Phase, Plan, RunRecord, Shard};
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
-    if let [flag, store, plan] = args.as_slice()
+    if let [flag, store, plan, survey @ ..] = args.as_slice()
         && flag == "--list"
     {
-        list_readers(store, plan);
+        assert!(survey.len() <= 1, "usage: replay --list STORE PLAN [SURVEY_RUN]");
+        list_readers(store, plan, survey.first().map(String::as_str));
         return;
     }
     let [slip, store, plan, basis, transform, observer, from, to, out] = args.as_slice() else {
@@ -91,7 +92,7 @@ fn main() {
 
 /// The survey records every physical input, including a header that emits no
 /// applicable AST row. Require a complete census before skipping an observer.
-fn list_readers(store: &str, plan: &str) {
+fn list_readers(store: &str, plan: &str, survey_run: Option<&str>) {
     let store = std::path::Path::new(store);
     let plan_id = Digest::from_hex(plan).expect("plan id");
     let plan = Plan::from_bytes(
@@ -99,15 +100,26 @@ fn list_readers(store: &str, plan: &str) {
     )
     .expect("kept plan");
     let survey = store.join("shards").join(plan_id.to_string()).join("map.0");
+    let mut selected = survey_run.map(|path| {
+        let run =
+            RunRecord::from_bytes(&fs::read(path).expect("survey run bytes")).expect("survey run");
+        assert_eq!((run.run.plan, run.run.phase, run.run.round), (plan_id, Phase::Map, 0));
+        run.jobs.into_iter().map(|job| job.observer).collect::<std::collections::BTreeSet<_>>()
+    });
     let mut missing = 0;
     for observer in plan.observers {
+        if selected.as_mut().is_some_and(|ids| !ids.remove(&observer.id)) {
+            continue;
+        }
         let file = survey.join(format!("{}.shard", observer.id));
         let input = fs::read(file)
             .ok()
             .and_then(|bytes| Shard::from_bytes(&bytes).ok())
             .and_then(|shard| shard.inputs);
         let Some(files) = input else {
-            eprintln!("missing inputs for {}", observer.id);
+            if missing < 8 {
+                eprintln!("missing inputs for {}", observer.id);
+            }
             missing += 1;
             continue;
         };
@@ -116,5 +128,6 @@ fn list_readers(store: &str, plan: &str) {
             println!("{} {}", observer.id, String::from_utf8_lossy(basename));
         }
     }
+    assert!(selected.is_none_or(|ids| ids.is_empty()), "survey observer missing from plan");
     assert_eq!(missing, 0, "incomplete survey input census");
 }

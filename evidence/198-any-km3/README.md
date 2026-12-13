@@ -9,7 +9,8 @@ identifier still follows the measurement variant's refusal path.
 Use a scratch copy of the kept **M-4** run's migrate-store, including
 blobs and Map shards. Keep the original source paths available. Set
 `store`, `plan`, `transform` and `out` to the scratch migrate-store,
-plan digest, run's transform digest and output directory. Use `basis.1`
+plan digest, run's transform digest and output directory. Set `survey`
+to the kept initial `map.0.*.run` record. Use `basis.1`
 for the first closed-world plan.
 
 ```sh
@@ -21,7 +22,7 @@ rustc --edition 2024 -L "dependency=$deps" \
   --extern "slip_exec=$(ls -t "$deps"/libslip_exec-*.rlib | head -1)" \
   --extern "slip_model=$(ls -t "$deps"/libslip_model-*.rlib | head -1)" \
   evidence/198-any-km3/replay.rs -o "$out/replay"
-"$out/replay" --list "$store" "$plan" > "$out/readers.tsv"
+"$out/replay" --list "$store" "$plan" "$survey" > "$out/readers.tsv"
 while read -r observer name; do
   "$out/replay" "$target/debug/slip" "$store" "$plan" "$store/basis.1" \
     "$transform" "$observer" llvm mason "$out/$observer" \
