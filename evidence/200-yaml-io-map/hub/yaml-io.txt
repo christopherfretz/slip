@@ -1,0 +1,16 @@
+yaml-io opening=DeclId(66001) root=DeclId(65997) site=Some(("YAMLParser.h", 1519, false)) side=Some(M) wrapped=false refused=false
+yaml-io opening=DeclId(71386) root=DeclId(71384) site=Some(("YAMLTraits.h", 1080, false)) side=Some(M) wrapped=false refused=false
+yaml-io opening=DeclId(75718) root=DeclId(75717) site=Some(("YAMLTraits.h", 73333, true)) side=Some(S) wrapped=false refused=true
+yaml-io opening=DeclId(75744) root=DeclId(75743) site=Some(("YAMLTraits.h", 73386, true)) side=Some(S) wrapped=false refused=true
+yaml-io opening=DeclId(75770) root=DeclId(75769) site=Some(("YAMLTraits.h", 73439, true)) side=Some(S) wrapped=false refused=true
+yaml-io opening=DeclId(75796) root=DeclId(75795) site=Some(("YAMLTraits.h", 73492, true)) side=Some(S) wrapped=false refused=true
+yaml-io site=1228 kiln=Err(QualifierUnstable)
+yaml-io site=1228 terminal=WrittenRefId(87345) view=DeclId(66001) selected=Some([DeclId(65997), DeclId(71384)])
+yaml-io site=1270 kiln=Err(QualifierUnstable)
+yaml-io site=1270 terminal=WrittenRefId(87347) view=DeclId(66001) selected=Some([DeclId(65997), DeclId(71384)])
+yaml-io site=1298 kiln=Err(QualifierUnstable)
+yaml-io site=1298 terminal=WrittenRefId(87350) view=DeclId(66001) selected=Some([DeclId(65997), DeclId(71384)])
+yaml-io site=1346 kiln=Err(QualifierUnstable)
+yaml-io site=1346 terminal=WrittenRefId(87354) view=DeclId(66001) selected=Some([DeclId(65997), DeclId(71384)])
+yaml-io site=1404 kiln=Err(QualifierUnstable)
+yaml-io site=1404 terminal=WrittenRefId(87357) view=DeclId(66001) selected=Some([DeclId(65997), DeclId(71384)])
