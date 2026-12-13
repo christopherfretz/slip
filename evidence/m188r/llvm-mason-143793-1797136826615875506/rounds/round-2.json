@@ -1,0 +1,279 @@
+{
+  "round": 2,
+  "stop_reason": "continue",
+  "planned": 151,
+  "unparsed": 0,
+  "edits": 0,
+  "edit_set_state": "refused",
+  "edit_set_id": "a012d6a088fc437cb58a94951745f89501f2e5e4d2d07973bf76581562c8ace2",
+  "basis_id": "08b5cc0febc14bd9a31f11006d09178bca1648d9bd0f9b51ee51b843427b6a27",
+  "basis_verified": true,
+  "stay_set_size": 1204,
+  "pins_added": 107,
+  "pins_total": 127,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 1683,
+  "stayers": 1159,
+  "stay_seeds_by_rule": {
+    "PhysicalFriend": 118,
+    "S1g": 2,
+    "S2": 1,
+    "S4": 324,
+    "S6": 575,
+    "S7": 184
+  },
+  "t2_entities": [
+    {
+      "key": "fae7d7b1a756750ea1fa8a94f4ed68784a47c2ef95abb17af6db575ead51b123",
+      "name": "llvm::itaniumDemangle(std::basic_string_view<char>, bool)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/Demangle/Demangle.h"
+    }
+  ],
+  "sites_by_reason": {
+    "contested": 85,
+    "declarator_placement_unknown": 5,
+    "directive_visibility_unknown": 1,
+    "found_split": 4,
+    "macro_body": 2,
+    "spell_rejected": 25,
+    "spell_rejected:anchor_unnamed": 25,
+    "stay_not_honoured": 11,
+    "tag_declares": 5,
+    "unnamed_view": 7
+  },
+  "pin_none_by_reason": {
+    "contested": 1
+  },
+  "pin_none_files": 1,
+  "pins_per_use": 47,
+  "pins_hf_only": 60,
+  "hf_roots": 11,
+  "macro_held": 2,
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 0,
+  "macro_edited_t2": 0,
+  "block_refusals": {
+    "declarator_placement_unknown": 5,
+    "directive_visibility_unknown": 1,
+    "found_split": 4,
+    "macro_body": 2,
+    "spell_rejected": 25,
+    "stay_not_honoured": 11,
+    "tag_declares": 5,
+    "unnamed_view": 7
+  },
+  "requalify_refusals": {
+    "m4.rq.t2.declarative": 12,
+    "rq_unemitted": 1580
+  },
+  "contested": {
+    "contested": 85,
+    "rq_contested": 85
+  },
+  "indeterminate": {
+    "unaccounted": 18445
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 11,
+  "wraps": 0,
+  "wrap_causes": {
+    "cond_imbalance": 1
+  },
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 196863295091,
+  "peak_rss_max": 332734464,
+  "peak_rss_sum": 3609366528,
+  "forced_sites": [
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 34057,
+      "hi": 34087
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 34537,
+      "hi": 34573
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 34913,
+      "hi": 34947
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 35404,
+      "hi": 35426
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 45381,
+      "hi": 45404
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 46225,
+      "hi": 46248
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 48503,
+      "hi": 48530
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 92843,
+      "hi": 92865
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 93922,
+      "hi": 93943
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 94628,
+      "hi": 94648
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 95045,
+      "hi": 95071
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 95953,
+      "hi": 95973
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 96200,
+      "hi": 96223
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 96320,
+      "hi": 96341
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 96423,
+      "hi": 96449
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 96554,
+      "hi": 96578
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 96810,
+      "hi": 96838
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 96902,
+      "hi": 96926
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 97289,
+      "hi": 97313
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 97748,
+      "hi": 97774
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 97809,
+      "hi": 97838
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Program.cpp",
+      "lo": 2302,
+      "hi": 2320
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Program.cpp",
+      "lo": 3039,
+      "hi": 3077
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Program.cpp",
+      "lo": 3393,
+      "hi": 3406
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Program.inc",
+      "lo": 1959,
+      "hi": 1981
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Signals.inc",
+      "lo": 12034,
+      "hi": 12057
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Signals.inc",
+      "lo": 12475,
+      "hi": 12495
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 22101,
+      "hi": 22117
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 22379,
+      "hi": 22391
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 24797,
+      "hi": 24812
+    }
+  ],
+  "forced_sites_by_class": {
+    "f2.declarator_placement_unknown": 30
+  },
+  "physical_friend_links": 153
+}

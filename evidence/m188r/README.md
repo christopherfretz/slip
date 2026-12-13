@@ -1,0 +1,2 @@
+M1 rung 2, 18a1f640a lib-support-slice SLIP_CF_FORCE=1 SLIP_CF_UNFORCE_SITES=5 refuted F2 ranges (F5 off): moved 1481/2842 52.1%, 4 rounds, 182 pins; clang_rejected 4, verify_rejected 2, indeterminate 134, verified 0, vbo 0, wrong 0. Unforcing the 5 refuted sites did not clear the run-wide gate (4 clang rejects remain), so verdicts stay indeterminate.
+Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.

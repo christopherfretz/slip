@@ -1,0 +1,5261 @@
+{
+  "round": 4,
+  "stop_reason": "refusal_free",
+  "planned": 151,
+  "unparsed": 0,
+  "edits": 5859,
+  "edit_set_state": "accepted",
+  "edit_set_id": "d3ba1988d0ec9606a5d8a92c49300877689af89b601ab568622eb97943378436",
+  "basis_id": "f3c73b7b0968c5a8d94e89604b9f461856cb30b68d55ef312a12fe5e656ada0c",
+  "basis_verified": true,
+  "stay_set_size": 1430,
+  "pins_added": 0,
+  "pins_total": 182,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 1481,
+  "stayers": 1361,
+  "stay_seeds_by_rule": {
+    "PhysicalFriend": 118,
+    "S1g": 2,
+    "S2": 1,
+    "S4": 353,
+    "S6": 752,
+    "S7": 204
+  },
+  "t2_entities": [
+    {
+      "key": "fae7d7b1a756750ea1fa8a94f4ed68784a47c2ef95abb17af6db575ead51b123",
+      "name": "llvm::itaniumDemangle(std::basic_string_view<char>, bool)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/Demangle/Demangle.h"
+    }
+  ],
+  "sites_by_reason": {},
+  "pin_none_by_reason": {},
+  "pin_none_files": 0,
+  "pins_per_use": 0,
+  "pins_hf_only": 0,
+  "hf_roots": 0,
+  "macro_held": 0,
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 19,
+  "macro_edited_t2": 2,
+  "block_refusals": {},
+  "requalify_refusals": {},
+  "contested": {},
+  "indeterminate": {
+    "unaccounted": 18445
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 0,
+  "wraps": 726,
+  "wrap_causes": {},
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 139113451855,
+  "peak_rss_max": 329674752,
+  "peak_rss_sum": 1873305600,
+  "forced_sites": [
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/BitmaskEnum.h",
+      "lo": 5398,
+      "hi": 5417
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/BitmaskEnum.h",
+      "lo": 7362,
+      "hi": 7381
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/DenseMapInfo.h",
+      "lo": 7863,
+      "hi": 7887
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/DenseMapInfo.h",
+      "lo": 8264,
+      "hi": 8288
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/DenseMapInfo.h",
+      "lo": 9169,
+      "hi": 9193
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/DenseSet.h",
+      "lo": 6559,
+      "hi": 6580
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/DenseSet.h",
+      "lo": 6687,
+      "hi": 6708
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/DenseSet.h",
+      "lo": 7066,
+      "hi": 7087
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/DenseSet.h",
+      "lo": 7265,
+      "hi": 7286
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/FoldingSet.h",
+      "lo": 32762,
+      "hi": 32781
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h",
+      "lo": 13997,
+      "hi": 14013
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h",
+      "lo": 14284,
+      "hi": 14300
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h",
+      "lo": 15637,
+      "hi": 15655
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h",
+      "lo": 15930,
+      "hi": 15940
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h",
+      "lo": 16016,
+      "hi": 16026
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h",
+      "lo": 17385,
+      "hi": 17401
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h",
+      "lo": 17508,
+      "hi": 17526
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h",
+      "lo": 17739,
+      "hi": 17749
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h",
+      "lo": 17833,
+      "hi": 17843
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h",
+      "lo": 19112,
+      "hi": 19122
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h",
+      "lo": 19374,
+      "hi": 19392
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h",
+      "lo": 22248,
+      "hi": 22258
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 14827,
+      "hi": 14834
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 16289,
+      "hi": 16305
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 16489,
+      "hi": 16497
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 16732,
+      "hi": 16746
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 16754,
+      "hi": 16768
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 17265,
+      "hi": 17279
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 20927,
+      "hi": 20935
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 34976,
+      "hi": 35003
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 35131,
+      "hi": 35155
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 35380,
+      "hi": 35404
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 35509,
+      "hi": 35536
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 37786,
+      "hi": 37810
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 37866,
+      "hi": 37890
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 42791,
+      "hi": 42815
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 43181,
+      "hi": 43205
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 43834,
+      "hi": 43841
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 43984,
+      "hi": 43991
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 44592,
+      "hi": 44616
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 45250,
+      "hi": 45257
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 45406,
+      "hi": 45413
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 45855,
+      "hi": 45879
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 45946,
+      "hi": 45970
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 46676,
+      "hi": 46700
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 47864,
+      "hi": 47885
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 52589,
+      "hi": 52613
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 54873,
+      "hi": 54897
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 55045,
+      "hi": 55069
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 57970,
+      "hi": 57974
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 58376,
+      "hi": 58383
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 59061,
+      "hi": 59065
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 59476,
+      "hi": 59483
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 59991,
+      "hi": 60012
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 62139,
+      "hi": 62163
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 62296,
+      "hi": 62317
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 63709,
+      "hi": 63730
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 64406,
+      "hi": 64410
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 64713,
+      "hi": 64720
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 66918,
+      "hi": 66939
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 67365,
+      "hi": 67386
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 68639,
+      "hi": 68660
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 70271,
+      "hi": 70275
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 70453,
+      "hi": 70460
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 70761,
+      "hi": 70768
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/IntervalMap.h",
+      "lo": 71921,
+      "hi": 71928
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/PointerIntPair.h",
+      "lo": 3128,
+      "hi": 3149
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h",
+      "lo": 14948,
+      "hi": 14977
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h",
+      "lo": 25482,
+      "hi": 25492
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h",
+      "lo": 25549,
+      "hi": 25559
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h",
+      "lo": 33588,
+      "hi": 33607
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h",
+      "lo": 33764,
+      "hi": 33783
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h",
+      "lo": 33822,
+      "hi": 33841
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h",
+      "lo": 33899,
+      "hi": 33918
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h",
+      "lo": 52743,
+      "hi": 52771
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h",
+      "lo": 53222,
+      "hi": 53250
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h",
+      "lo": 61166,
+      "hi": 61197
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h",
+      "lo": 63280,
+      "hi": 63307
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h",
+      "lo": 69969,
+      "hi": 69994
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h",
+      "lo": 70059,
+      "hi": 70080
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/StringExtras.h",
+      "lo": 10719,
+      "hi": 10735
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/StringExtras.h",
+      "lo": 10817,
+      "hi": 10833
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/StringExtras.h",
+      "lo": 10920,
+      "hi": 10936
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/StringMap.h",
+      "lo": 4932,
+      "hi": 4955
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/StringMap.h",
+      "lo": 4989,
+      "hi": 5012
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/ilist_iterator.h",
+      "lo": 3051,
+      "hi": 3083
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/ilist_iterator.h",
+      "lo": 3125,
+      "hi": 3161
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/ilist_iterator.h",
+      "lo": 3482,
+      "hi": 3518
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/ilist_iterator.h",
+      "lo": 3636,
+      "hi": 3664
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/ilist_iterator.h",
+      "lo": 3702,
+      "hi": 3734
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/ilist_iterator.h",
+      "lo": 8189,
+      "hi": 8221
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/ilist_iterator.h",
+      "lo": 8246,
+      "hi": 8282
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/ilist_iterator.h",
+      "lo": 8590,
+      "hi": 8626
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/ilist_iterator.h",
+      "lo": 8751,
+      "hi": 8779
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/ilist_iterator.h",
+      "lo": 8817,
+      "hi": 8849
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/ilist_node.h",
+      "lo": 2582,
+      "hi": 2614
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/ilist_node.h",
+      "lo": 2953,
+      "hi": 2977
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/ilist_node.h",
+      "lo": 3036,
+      "hi": 3068
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/simple_ilist.h",
+      "lo": 3508,
+      "hi": 3542
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/simple_ilist.h",
+      "lo": 3587,
+      "hi": 3619
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/simple_ilist.h",
+      "lo": 3640,
+      "hi": 3674
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/simple_ilist.h",
+      "lo": 3715,
+      "hi": 3742
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/simple_ilist.h",
+      "lo": 3843,
+      "hi": 3877
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Allocator.h",
+      "lo": 2614,
+      "hi": 2637
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Allocator.h",
+      "lo": 2670,
+      "hi": 2693
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Chrono.h",
+      "lo": 2665,
+      "hi": 2679
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Chrono.h",
+      "lo": 2728,
+      "hi": 2740
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Chrono.h",
+      "lo": 3081,
+      "hi": 3095
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Chrono.h",
+      "lo": 3128,
+      "hi": 3142
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Chrono.h",
+      "lo": 3251,
+      "hi": 3263
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Chrono.h",
+      "lo": 3316,
+      "hi": 3328
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Chrono.h",
+      "lo": 6150,
+      "hi": 6162
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 9750,
+      "hi": 9763
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 9813,
+      "hi": 9826
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 10870,
+      "hi": 10884
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 10983,
+      "hi": 10993
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 11064,
+      "hi": 11082
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 11132,
+      "hi": 11150
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 11183,
+      "hi": 11196
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 11254,
+      "hi": 11267
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 11327,
+      "hi": 11339
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 11387,
+      "hi": 11399
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 11431,
+      "hi": 11446
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 11492,
+      "hi": 11507
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 11865,
+      "hi": 11879
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 11931,
+      "hi": 11939
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 12000,
+      "hi": 12017
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 12092,
+      "hi": 12108
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 12415,
+      "hi": 12433
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 12495,
+      "hi": 12508
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 12557,
+      "hi": 12569
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 12627,
+      "hi": 12642
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 12690,
+      "hi": 12699
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 12790,
+      "hi": 12804
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 12831,
+      "hi": 12841
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 12902,
+      "hi": 12920
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 12961,
+      "hi": 12973
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 13088,
+      "hi": 13104
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 13208,
+      "hi": 13226
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 20609,
+      "hi": 20627
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 28545,
+      "hi": 28564
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 28755,
+      "hi": 28766
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 29274,
+      "hi": 29292
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 32102,
+      "hi": 32114
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 32302,
+      "hi": 32315
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 32365,
+      "hi": 32378
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 32834,
+      "hi": 32847
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 32858,
+      "hi": 32870
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 32871,
+      "hi": 32884
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 33023,
+      "hi": 33036
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 33052,
+      "hi": 33065
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 33115,
+      "hi": 33128
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 33277,
+      "hi": 33290
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 33597,
+      "hi": 33609
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 34244,
+      "hi": 34256
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 34899,
+      "hi": 34911
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 35567,
+      "hi": 35579
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 36248,
+      "hi": 36260
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 36949,
+      "hi": 36961
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 37654,
+      "hi": 37666
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 38309,
+      "hi": 38321
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 38973,
+      "hi": 38985
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 39685,
+      "hi": 39697
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 40556,
+      "hi": 40575
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 40620,
+      "hi": 40631
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 40670,
+      "hi": 40681
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 41710,
+      "hi": 41722
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 41793,
+      "hi": 41804
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 41847,
+      "hi": 41864
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 43915,
+      "hi": 43925
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 44035,
+      "hi": 44045
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 44480,
+      "hi": 44491
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 45358,
+      "hi": 45369
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 45717,
+      "hi": 45728
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 45992,
+      "hi": 46003
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 46342,
+      "hi": 46353
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 46734,
+      "hi": 46745
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 47701,
+      "hi": 47714
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 48607,
+      "hi": 48618
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 49523,
+      "hi": 49532
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 50452,
+      "hi": 50463
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 50503,
+      "hi": 50514
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 51107,
+      "hi": 51118
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 51873,
+      "hi": 51884
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 54137,
+      "hi": 54148
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 54189,
+      "hi": 54200
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 54783,
+      "hi": 54796
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 57315,
+      "hi": 57325
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 57327,
+      "hi": 57336
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 60295,
+      "hi": 60308
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 61905,
+      "hi": 61915
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 61917,
+      "hi": 61926
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 63183,
+      "hi": 63196
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 64050,
+      "hi": 64058
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/CommandLine.h",
+      "lo": 64060,
+      "hi": 64066
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 1699,
+      "hi": 1708
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 1874,
+      "hi": 1895
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 2356,
+      "hi": 2365
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 2715,
+      "hi": 2724
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 2988,
+      "hi": 2997
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 3170,
+      "hi": 3191
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 3613,
+      "hi": 3622
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 3878,
+      "hi": 3887
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 4739,
+      "hi": 4760
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 4990,
+      "hi": 5005
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 5122,
+      "hi": 5137
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 5231,
+      "hi": 5246
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 5333,
+      "hi": 5348
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 5392,
+      "hi": 5407
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 6137,
+      "hi": 6158
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 6452,
+      "hi": 6467
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 6504,
+      "hi": 6519
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 6599,
+      "hi": 6614
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 6880,
+      "hi": 6895
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 7160,
+      "hi": 7175
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 7284,
+      "hi": 7299
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 7436,
+      "hi": 7451
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 7701,
+      "hi": 7722
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 7957,
+      "hi": 7970
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 14983,
+      "hi": 14992
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Endian.h",
+      "lo": 16376,
+      "hi": 16385
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FileSystem.h",
+      "lo": 30463,
+      "hi": 30471
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FileSystem.h",
+      "lo": 30474,
+      "hi": 30483
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FileSystem.h",
+      "lo": 36271,
+      "hi": 36277
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FileSystem.h",
+      "lo": 40876,
+      "hi": 40882
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FileSystem.h",
+      "lo": 43092,
+      "hi": 43098
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FileSystem.h",
+      "lo": 44955,
+      "hi": 44961
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FileSystem.h",
+      "lo": 47945,
+      "hi": 47955
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FileSystem.h",
+      "lo": 48194,
+      "hi": 48204
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FormatProviders.h",
+      "lo": 4757,
+      "hi": 4796
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FormatProviders.h",
+      "lo": 4822,
+      "hi": 4854
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FormatProviders.h",
+      "lo": 6952,
+      "hi": 6990
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FormatProviders.h",
+      "lo": 7016,
+      "hi": 7048
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FormatProviders.h",
+      "lo": 7934,
+      "hi": 7971
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FormatProviders.h",
+      "lo": 9015,
+      "hi": 9050
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FormatProviders.h",
+      "lo": 11521,
+      "hi": 11558
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FormatProviders.h",
+      "lo": 11584,
+      "hi": 11616
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FormatProviders.h",
+      "lo": 15037,
+      "hi": 15077
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FormatVariadicDetails.h",
+      "lo": 4420,
+      "hi": 4438
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FormatVariadicDetails.h",
+      "lo": 4560,
+      "hi": 4580
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FormatVariadicDetails.h",
+      "lo": 4592,
+      "hi": 4615
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FormatVariadicDetails.h",
+      "lo": 4662,
+      "hi": 4685
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FormatVariadicDetails.h",
+      "lo": 4755,
+      "hi": 4775
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FormatVariadicDetails.h",
+      "lo": 5317,
+      "hi": 5338
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FormatVariadicDetails.h",
+      "lo": 5350,
+      "hi": 5372
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/FormatVariadicDetails.h",
+      "lo": 5415,
+      "hi": 5437
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/JSON.h",
+      "lo": 12010,
+      "hi": 12016
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/JSON.h",
+      "lo": 12096,
+      "hi": 12103
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/JSON.h",
+      "lo": 12493,
+      "hi": 12499
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/JSON.h",
+      "lo": 12589,
+      "hi": 12596
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/JSON.h",
+      "lo": 13068,
+      "hi": 13084
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/JSON.h",
+      "lo": 13442,
+      "hi": 13458
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/JSON.h",
+      "lo": 21457,
+      "hi": 21463
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/JSON.h",
+      "lo": 21553,
+      "hi": 21560
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/JSON.h",
+      "lo": 21676,
+      "hi": 21682
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/JSON.h",
+      "lo": 21779,
+      "hi": 21786
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/JSON.h",
+      "lo": 31850,
+      "hi": 31855
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Parallel.h",
+      "lo": 3973,
+      "hi": 3982
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Parallel.h",
+      "lo": 4082,
+      "hi": 4105
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Parallel.h",
+      "lo": 4827,
+      "hi": 4836
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Parallel.h",
+      "lo": 5802,
+      "hi": 5818
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Parallel.h",
+      "lo": 6089,
+      "hi": 6098
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Parallel.h",
+      "lo": 7527,
+      "hi": 7545
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Parallel.h",
+      "lo": 8238,
+      "hi": 8256
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Program.h",
+      "lo": 6208,
+      "hi": 6225
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+      "lo": 6105,
+      "hi": 6113
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+      "lo": 19379,
+      "hi": 19402
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+      "lo": 22856,
+      "hi": 22879
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+      "lo": 30432,
+      "hi": 30455
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+      "lo": 31089,
+      "hi": 31112
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScopedPrinter.h",
+      "lo": 16886,
+      "hi": 16906
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScopedPrinter.h",
+      "lo": 16971,
+      "hi": 16991
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/SwapByteOrder.h",
+      "lo": 2335,
+      "hi": 2354
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/VersionTuple.h",
+      "lo": 6770,
+      "hi": 6794
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/VersionTuple.h",
+      "lo": 6872,
+      "hi": 6896
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/VersionTuple.h",
+      "lo": 6971,
+      "hi": 6995
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLParser.h",
+      "lo": 12080,
+      "hi": 12084
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLParser.h",
+      "lo": 12276,
+      "hi": 12284
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLParser.h",
+      "lo": 12462,
+      "hi": 12474
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLParser.h",
+      "lo": 12536,
+      "hi": 12548
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLParser.h",
+      "lo": 12976,
+      "hi": 12988
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLParser.h",
+      "lo": 13280,
+      "hi": 13284
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLParser.h",
+      "lo": 13569,
+      "hi": 13577
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 11111,
+      "hi": 11134
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 11498,
+      "hi": 11516
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 11797,
+      "hi": 11808
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 12138,
+      "hi": 12150
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 12680,
+      "hi": 12697
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 13066,
+      "hi": 13077
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 13416,
+      "hi": 13434
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 13850,
+      "hi": 13870
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 14002,
+      "hi": 14014
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 14254,
+      "hi": 14267
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 14695,
+      "hi": 14715
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 14867,
+      "hi": 14879
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 15129,
+      "hi": 15142
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 15554,
+      "hi": 15574
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 15728,
+      "hi": 15740
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 15984,
+      "hi": 15997
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 16356,
+      "hi": 16370
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 16756,
+      "hi": 16775
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 18173,
+      "hi": 18191
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 18293,
+      "hi": 18301
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 18499,
+      "hi": 18516
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 26814,
+      "hi": 26825
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 26939,
+      "hi": 26947
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 27633,
+      "hi": 27645
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 28990,
+      "hi": 29002
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 29278,
+      "hi": 29290
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 29462,
+      "hi": 29474
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 29598,
+      "hi": 29616
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 30237,
+      "hi": 30255
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 32143,
+      "hi": 32163
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 32256,
+      "hi": 32268
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 32279,
+      "hi": 32292
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 32459,
+      "hi": 32471
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 32506,
+      "hi": 32529
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 32690,
+      "hi": 32702
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 32808,
+      "hi": 32826
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 33043,
+      "hi": 33055
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 33166,
+      "hi": 33178
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 33280,
+      "hi": 33292
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 33371,
+      "hi": 33383
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 33428,
+      "hi": 33440
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 33667,
+      "hi": 33679
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 33786,
+      "hi": 33803
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 34009,
+      "hi": 34026
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 34248,
+      "hi": 34260
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 34416,
+      "hi": 34434
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 34649,
+      "hi": 34667
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 34799,
+      "hi": 34810
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 34850,
+      "hi": 34868
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 35110,
+      "hi": 35130
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 35232,
+      "hi": 35244
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 35259,
+      "hi": 35272
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 35379,
+      "hi": 35401
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 35495,
+      "hi": 35508
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 35986,
+      "hi": 35999
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 36460,
+      "hi": 36473
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 36640,
+      "hi": 36664
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 36822,
+      "hi": 36835
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 37148,
+      "hi": 37160
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 37223,
+      "hi": 37242
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 37361,
+      "hi": 37380
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 37545,
+      "hi": 37557
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 37594,
+      "hi": 37611
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 37684,
+      "hi": 37692
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 37725,
+      "hi": 37742
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 37784,
+      "hi": 37792
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 37822,
+      "hi": 37839
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 37878,
+      "hi": 37886
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 37921,
+      "hi": 37938
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 38021,
+      "hi": 38034
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 38038,
+      "hi": 38050
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 38096,
+      "hi": 38108
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 38159,
+      "hi": 38171
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 38238,
+      "hi": 38256
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 38343,
+      "hi": 38357
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 38457,
+      "hi": 38471
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 38633,
+      "hi": 38647
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 38862,
+      "hi": 38876
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 39034,
+      "hi": 39048
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 55717,
+      "hi": 55727
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 55731,
+      "hi": 55736
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 59393,
+      "hi": 59398
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 59413,
+      "hi": 59418
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 59454,
+      "hi": 59466
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 59528,
+      "hi": 59546
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 59832,
+      "hi": 59844
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 59854,
+      "hi": 59859
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 59874,
+      "hi": 59879
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 59901,
+      "hi": 59913
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 60134,
+      "hi": 60152
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 60164,
+      "hi": 60169
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 60184,
+      "hi": 60189
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 60211,
+      "hi": 60223
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 60470,
+      "hi": 60475
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 60490,
+      "hi": 60495
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 60513,
+      "hi": 60525
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 60766,
+      "hi": 60771
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 60786,
+      "hi": 60791
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 60809,
+      "hi": 60821
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 61066,
+      "hi": 61071
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 61086,
+      "hi": 61091
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 61109,
+      "hi": 61121
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 61647,
+      "hi": 61653
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 61668,
+      "hi": 61674
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 61698,
+      "hi": 61710
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 61764,
+      "hi": 61782
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 61903,
+      "hi": 61921
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 62199,
+      "hi": 62211
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 62221,
+      "hi": 62227
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 62242,
+      "hi": 62248
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 62268,
+      "hi": 62280
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 62579,
+      "hi": 62597
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 62609,
+      "hi": 62615
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 62630,
+      "hi": 62636
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 62656,
+      "hi": 62668
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 63004,
+      "hi": 63010
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 63025,
+      "hi": 63031
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 63050,
+      "hi": 63062
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 63390,
+      "hi": 63396
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 63411,
+      "hi": 63417
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 63436,
+      "hi": 63448
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 63783,
+      "hi": 63789
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 63804,
+      "hi": 63810
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 63829,
+      "hi": 63841
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/AMDGPUMetadata.cpp",
+      "lo": 9171,
+      "hi": 9182
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/AMDGPUMetadata.cpp",
+      "lo": 9374,
+      "hi": 9386
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CachePruning.cpp",
+      "lo": 978,
+      "hi": 992
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CachePruning.cpp",
+      "lo": 5247,
+      "hi": 5268
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CachePruning.cpp",
+      "lo": 5824,
+      "hi": 5841
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CachePruning.cpp",
+      "lo": 5883,
+      "hi": 5903
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CachePruning.cpp",
+      "lo": 5980,
+      "hi": 5995
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CachePruning.cpp",
+      "lo": 7422,
+      "hi": 7439
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CachePruning.cpp",
+      "lo": 7521,
+      "hi": 7548
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CachePruning.cpp",
+      "lo": 7938,
+      "hi": 7957
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CachePruning.cpp",
+      "lo": 8170,
+      "hi": 8196
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CachePruning.cpp",
+      "lo": 8779,
+      "hi": 8794
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CachePruning.cpp",
+      "lo": 9170,
+      "hi": 9185
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CachePruning.cpp",
+      "lo": 10341,
+      "hi": 10360
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CachePruning.cpp",
+      "lo": 10459,
+      "hi": 10478
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Caching.cpp",
+      "lo": 1797,
+      "hi": 1814
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Caching.cpp",
+      "lo": 1954,
+      "hi": 1969
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Caching.cpp",
+      "lo": 2363,
+      "hi": 2381
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Caching.cpp",
+      "lo": 3490,
+      "hi": 3507
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Caching.cpp",
+      "lo": 3668,
+      "hi": 3685
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Caching.cpp",
+      "lo": 4406,
+      "hi": 4436
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Caching.cpp",
+      "lo": 6627,
+      "hi": 6654
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Caching.cpp",
+      "lo": 7021,
+      "hi": 7038
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Caching.cpp",
+      "lo": 7152,
+      "hi": 7169
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Caching.cpp",
+      "lo": 7178,
+      "hi": 7195
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Caching.cpp",
+      "lo": 7234,
+      "hi": 7253
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Caching.cpp",
+      "lo": 7256,
+      "hi": 7276
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 4108,
+      "hi": 4120
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 4235,
+      "hi": 4245
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 4284,
+      "hi": 4300
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 7551,
+      "hi": 7565
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 7639,
+      "hi": 7647
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 7750,
+      "hi": 7766
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 8964,
+      "hi": 8978
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 9218,
+      "hi": 9226
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 13838,
+      "hi": 13846
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 13877,
+      "hi": 13891
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 14211,
+      "hi": 14229
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 14253,
+      "hi": 14271
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 16765,
+      "hi": 16781
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 18970,
+      "hi": 18989
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 21410,
+      "hi": 21426
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 25280,
+      "hi": 25296
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 25339,
+      "hi": 25349
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 25722,
+      "hi": 25739
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 26354,
+      "hi": 26366
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 26409,
+      "hi": 26422
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 26525,
+      "hi": 26539
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 26582,
+      "hi": 26595
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 34057,
+      "hi": 34087
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 34537,
+      "hi": 34573
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 34913,
+      "hi": 34947
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 35404,
+      "hi": 35426
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 45381,
+      "hi": 45404
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 46225,
+      "hi": 46248
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 48503,
+      "hi": 48530
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 51175,
+      "hi": 51194
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 56887,
+      "hi": 56901
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 59440,
+      "hi": 59454
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 61421,
+      "hi": 61433
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 61561,
+      "hi": 61573
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 61685,
+      "hi": 61699
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 61760,
+      "hi": 61773
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 69122,
+      "hi": 69135
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 69248,
+      "hi": 69256
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 69366,
+      "hi": 69375
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 76618,
+      "hi": 76629
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 77980,
+      "hi": 77993
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 78339,
+      "hi": 78350
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 89705,
+      "hi": 89723
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 90008,
+      "hi": 90016
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 90102,
+      "hi": 90114
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 90150,
+      "hi": 90160
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 90168,
+      "hi": 90187
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 90195,
+      "hi": 90202
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 90227,
+      "hi": 90234
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 90342,
+      "hi": 90350
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 90399,
+      "hi": 90411
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 90447,
+      "hi": 90457
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 90465,
+      "hi": 90484
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 90492,
+      "hi": 90499
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 90524,
+      "hi": 90531
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 90815,
+      "hi": 90823
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 90885,
+      "hi": 90897
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 90927,
+      "hi": 90946
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 90954,
+      "hi": 90961
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 90986,
+      "hi": 90993
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 91041,
+      "hi": 91049
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 91071,
+      "hi": 91083
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 91107,
+      "hi": 91124
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 91211,
+      "hi": 91219
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 91260,
+      "hi": 91272
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 91302,
+      "hi": 91312
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 91320,
+      "hi": 91339
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 91347,
+      "hi": 91354
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 91379,
+      "hi": 91386
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 91471,
+      "hi": 91479
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 91543,
+      "hi": 91553
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 91561,
+      "hi": 91569
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 91584,
+      "hi": 91591
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 91616,
+      "hi": 91623
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 91715,
+      "hi": 91723
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 91785,
+      "hi": 91795
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 91803,
+      "hi": 91811
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 91826,
+      "hi": 91833
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 91858,
+      "hi": 91865
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 92192,
+      "hi": 92200
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 92247,
+      "hi": 92259
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 92285,
+      "hi": 92304
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 92312,
+      "hi": 92319
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 92843,
+      "hi": 92865
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 93922,
+      "hi": 93943
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 94628,
+      "hi": 94648
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 95045,
+      "hi": 95071
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 95953,
+      "hi": 95973
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 96200,
+      "hi": 96223
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 96320,
+      "hi": 96341
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 96423,
+      "hi": 96449
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 96554,
+      "hi": 96578
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 96810,
+      "hi": 96838
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 96902,
+      "hi": 96926
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 97289,
+      "hi": 97313
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 97748,
+      "hi": 97774
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp",
+      "lo": 97809,
+      "hi": 97838
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/CrashRecoveryContext.cpp",
+      "lo": 2467,
+      "hi": 2487
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/DebugCounter.cpp",
+      "lo": 4059,
+      "hi": 4069
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/DebugCounter.cpp",
+      "lo": 4077,
+      "hi": 4085
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/DebugCounter.cpp",
+      "lo": 4149,
+      "hi": 4167
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/DebugCounter.cpp",
+      "lo": 4169,
+      "hi": 4181
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/DebugCounter.cpp",
+      "lo": 4281,
+      "hi": 4291
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/DebugCounter.cpp",
+      "lo": 4299,
+      "hi": 4311
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/DebugCounter.cpp",
+      "lo": 4319,
+      "hi": 4331
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/DebugCounter.cpp",
+      "lo": 4365,
+      "hi": 4373
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/DebugCounter.cpp",
+      "lo": 4388,
+      "hi": 4396
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/DebugCounter.cpp",
+      "lo": 4545,
+      "hi": 4555
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/DebugCounter.cpp",
+      "lo": 4563,
+      "hi": 4575
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/DebugCounter.cpp",
+      "lo": 4583,
+      "hi": 4595
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/DebugCounter.cpp",
+      "lo": 4622,
+      "hi": 4630
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/DebugCounter.cpp",
+      "lo": 4645,
+      "hi": 4653
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/ErrorHandling.cpp",
+      "lo": 4283,
+      "hi": 4308
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileCollector.cpp",
+      "lo": 1222,
+      "hi": 1240
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileCollector.cpp",
+      "lo": 1606,
+      "hi": 1624
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileCollector.cpp",
+      "lo": 3308,
+      "hi": 3330
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileCollector.cpp",
+      "lo": 3413,
+      "hi": 3430
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileCollector.cpp",
+      "lo": 3536,
+      "hi": 3570
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileCollector.cpp",
+      "lo": 5849,
+      "hi": 5869
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileCollector.cpp",
+      "lo": 6015,
+      "hi": 6056
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileCollector.cpp",
+      "lo": 6165,
+      "hi": 6177
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 1175,
+      "hi": 1187
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 1194,
+      "hi": 1216
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 2179,
+      "hi": 2201
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 2212,
+      "hi": 2224
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 3809,
+      "hi": 3820
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 3832,
+      "hi": 3843
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 4098,
+      "hi": 4110
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 4130,
+      "hi": 4142
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 4234,
+      "hi": 4246
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 4294,
+      "hi": 4334
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 4463,
+      "hi": 4485
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 4505,
+      "hi": 4527
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 4528,
+      "hi": 4553
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 4593,
+      "hi": 4615
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 5336,
+      "hi": 5348
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 5351,
+      "hi": 5364
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 5406,
+      "hi": 5417
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 5557,
+      "hi": 5572
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 5581,
+      "hi": 5591
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 6081,
+      "hi": 6094
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 6170,
+      "hi": 6183
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 6206,
+      "hi": 6219
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp",
+      "lo": 6244,
+      "hi": 6257
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/GraphWriter.cpp",
+      "lo": 3233,
+      "hi": 3249
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/GraphWriter.cpp",
+      "lo": 4522,
+      "hi": 4537
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/GraphWriter.cpp",
+      "lo": 4591,
+      "hi": 4609
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/GraphWriter.cpp",
+      "lo": 5046,
+      "hi": 5068
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/IntervalMap.cpp",
+      "lo": 3149,
+      "hi": 3156
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/IntervalMap.cpp",
+      "lo": 3497,
+      "hi": 3504
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/IntervalMap.cpp",
+      "lo": 3673,
+      "hi": 3680
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/IntervalMap.cpp",
+      "lo": 3691,
+      "hi": 3698
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/IntervalMap.cpp",
+      "lo": 3885,
+      "hi": 3892
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/JSON.cpp",
+      "lo": 7479,
+      "hi": 7486
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/JSON.cpp",
+      "lo": 22181,
+      "hi": 22186
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/JSON.cpp",
+      "lo": 24890,
+      "hi": 24896
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/JSON.cpp",
+      "lo": 24910,
+      "hi": 24915
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/JSON.cpp",
+      "lo": 24996,
+      "hi": 25001
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/JSON.cpp",
+      "lo": 25006,
+      "hi": 25013
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/LockFileManager.cpp",
+      "lo": 4298,
+      "hi": 4321
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/LockFileManager.cpp",
+      "lo": 4535,
+      "hi": 4550
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/LockFileManager.cpp",
+      "lo": 4566,
+      "hi": 4593
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 6938,
+      "hi": 6965
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 6989,
+      "hi": 7016
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 7050,
+      "hi": 7077
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 7115,
+      "hi": 7142
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 7176,
+      "hi": 7203
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 7249,
+      "hi": 7276
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 7306,
+      "hi": 7333
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 7383,
+      "hi": 7410
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 7638,
+      "hi": 7665
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 7749,
+      "hi": 7776
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 8117,
+      "hi": 8132
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 9126,
+      "hi": 9141
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 9187,
+      "hi": 9216
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 9242,
+      "hi": 9270
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 9878,
+      "hi": 9893
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 10340,
+      "hi": 10355
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 10538,
+      "hi": 10553
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 10733,
+      "hi": 10751
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 13761,
+      "hi": 13776
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 14815,
+      "hi": 14835
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 14852,
+      "hi": 14867
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 15782,
+      "hi": 15797
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 15975,
+      "hi": 15990
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 16262,
+      "hi": 16282
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 16318,
+      "hi": 16333
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 16520,
+      "hi": 16538
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 16579,
+      "hi": 16597
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 16633,
+      "hi": 16651
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 17693,
+      "hi": 17708
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 17925,
+      "hi": 17937
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 18218,
+      "hi": 18238
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 18274,
+      "hi": 18289
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 18530,
+      "hi": 18548
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 18589,
+      "hi": 18607
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 18643,
+      "hi": 18661
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp",
+      "lo": 19721,
+      "hi": 19749
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Parallel.cpp",
+      "lo": 6937,
+      "hi": 6955
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Parallel.cpp",
+      "lo": 7155,
+      "hi": 7189
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Parallel.cpp",
+      "lo": 7239,
+      "hi": 7258
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+      "lo": 1266,
+      "hi": 1271
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+      "lo": 1345,
+      "hi": 1350
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+      "lo": 1406,
+      "hi": 1411
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+      "lo": 1474,
+      "hi": 1479
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+      "lo": 1704,
+      "hi": 1709
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+      "lo": 5739,
+      "hi": 5764
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+      "lo": 6364,
+      "hi": 6379
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+      "lo": 6400,
+      "hi": 6419
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+      "lo": 6598,
+      "hi": 6623
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+      "lo": 25556,
+      "hi": 25564
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+      "lo": 25567,
+      "hi": 25576
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/PluginLoader.cpp",
+      "lo": 790,
+      "hi": 805
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/PrettyStackTrace.cpp",
+      "lo": 3655,
+      "hi": 3668
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/PrettyStackTrace.cpp",
+      "lo": 9426,
+      "hi": 9447
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Program.cpp",
+      "lo": 1714,
+      "hi": 1731
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Program.cpp",
+      "lo": 1851,
+      "hi": 1862
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Program.cpp",
+      "lo": 2054,
+      "hi": 2065
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Program.cpp",
+      "lo": 2075,
+      "hi": 2079
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Program.cpp",
+      "lo": 2302,
+      "hi": 2320
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Program.cpp",
+      "lo": 3039,
+      "hi": 3077
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Program.cpp",
+      "lo": 3393,
+      "hi": 3406
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/RandomNumberGenerator.cpp",
+      "lo": 1148,
+      "hi": 1162
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/RandomNumberGenerator.cpp",
+      "lo": 1172,
+      "hi": 1182
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/RandomNumberGenerator.cpp",
+      "lo": 1192,
+      "hi": 1200
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/RandomNumberGenerator.cpp",
+      "lo": 1242,
+      "hi": 1250
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp",
+      "lo": 5005,
+      "hi": 5028
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+      "lo": 1844,
+      "hi": 1852
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+      "lo": 1903,
+      "hi": 1915
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+      "lo": 1943,
+      "hi": 1953
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+      "lo": 2098,
+      "hi": 2112
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+      "lo": 2135,
+      "hi": 2143
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+      "lo": 2194,
+      "hi": 2206
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+      "lo": 2236,
+      "hi": 2246
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+      "lo": 3016,
+      "hi": 3042
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+      "lo": 4026,
+      "hi": 4052
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+      "lo": 5962,
+      "hi": 5984
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+      "lo": 6140,
+      "hi": 6162
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+      "lo": 6257,
+      "hi": 6279
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+      "lo": 6591,
+      "hi": 6606
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+      "lo": 6679,
+      "hi": 6705
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+      "lo": 9957,
+      "hi": 9972
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+      "lo": 10032,
+      "hi": 10058
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/SipHash.cpp",
+      "lo": 3288,
+      "hi": 3304
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/SipHash.cpp",
+      "lo": 3326,
+      "hi": 3342
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/SipHash.cpp",
+      "lo": 3640,
+      "hi": 3656
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/SipHash.cpp",
+      "lo": 4438,
+      "hi": 4455
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/SipHash.cpp",
+      "lo": 4587,
+      "hi": 4604
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/SipHash.cpp",
+      "lo": 5399,
+      "hi": 5415
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/SourceMgr.cpp",
+      "lo": 2166,
+      "hi": 2183
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Statistic.cpp",
+      "lo": 3180,
+      "hi": 3195
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Statistic.cpp",
+      "lo": 5284,
+      "hi": 5304
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Statistic.cpp",
+      "lo": 7168,
+      "hi": 7188
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/TimeProfiler.cpp",
+      "lo": 3597,
+      "hi": 3609
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/TimeProfiler.cpp",
+      "lo": 11741,
+      "hi": 11753
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 1823,
+      "hi": 1838
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 2102,
+      "hi": 2110
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 2240,
+      "hi": 2250
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 2455,
+      "hi": 2469
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 2491,
+      "hi": 2499
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 2547,
+      "hi": 2557
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 2567,
+      "hi": 2579
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 2834,
+      "hi": 2842
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 2945,
+      "hi": 2953
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 2961,
+      "hi": 2971
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 5254,
+      "hi": 5266
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 8262,
+      "hi": 8282
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 9622,
+      "hi": 9642
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 10468,
+      "hi": 10488
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 10608,
+      "hi": 10628
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 11220,
+      "hi": 11240
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 13681,
+      "hi": 13701
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 13908,
+      "hi": 13928
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 14062,
+      "hi": 14082
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 14218,
+      "hi": 14238
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 14977,
+      "hi": 14997
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+      "lo": 15728,
+      "hi": 15748
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/TypeSize.cpp",
+      "lo": 891,
+      "hi": 901
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/TypeSize.cpp",
+      "lo": 911,
+      "hi": 919
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc",
+      "lo": 36208,
+      "hi": 36221
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc",
+      "lo": 36818,
+      "hi": 36824
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc",
+      "lo": 36960,
+      "hi": 36966
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Program.inc",
+      "lo": 1959,
+      "hi": 1981
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Signals.inc",
+      "lo": 4823,
+      "hi": 4838
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Signals.inc",
+      "lo": 4856,
+      "hi": 4876
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Signals.inc",
+      "lo": 10464,
+      "hi": 10479
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Signals.inc",
+      "lo": 10521,
+      "hi": 10541
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Signals.inc",
+      "lo": 12034,
+      "hi": 12057
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Signals.inc",
+      "lo": 12475,
+      "hi": 12495
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Signals.inc",
+      "lo": 13121,
+      "hi": 13144
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Signals.inc",
+      "lo": 27238,
+      "hi": 27258
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp",
+      "lo": 7234,
+      "hi": 7249
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp",
+      "lo": 7887,
+      "hi": 7905
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp",
+      "lo": 10000,
+      "hi": 10022
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp",
+      "lo": 10488,
+      "hi": 10508
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp",
+      "lo": 10558,
+      "hi": 10573
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp",
+      "lo": 96230,
+      "hi": 96241
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp",
+      "lo": 96261,
+      "hi": 96270
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp",
+      "lo": 96301,
+      "hi": 96312
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp",
+      "lo": 96329,
+      "hi": 96338
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp",
+      "lo": 98686,
+      "hi": 98703
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp",
+      "lo": 99041,
+      "hi": 99055
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp",
+      "lo": 99233,
+      "hi": 99250
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp",
+      "lo": 100055,
+      "hi": 100069
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/WithColor.cpp",
+      "lo": 568,
+      "hi": 586
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/WithColor.cpp",
+      "lo": 784,
+      "hi": 801
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/WithColor.cpp",
+      "lo": 821,
+      "hi": 828
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/WithColor.cpp",
+      "lo": 858,
+      "hi": 866
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/WithColor.cpp",
+      "lo": 921,
+      "hi": 929
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/WithColor.cpp",
+      "lo": 930,
+      "hi": 943
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/WithColor.cpp",
+      "lo": 998,
+      "hi": 1015
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/WithColor.cpp",
+      "lo": 1179,
+      "hi": 1192
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/WithColor.cpp",
+      "lo": 1262,
+      "hi": 1274
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 20154,
+      "hi": 20161
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 20203,
+      "hi": 20208
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 20263,
+      "hi": 20268
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 20338,
+      "hi": 20343
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 20409,
+      "hi": 20414
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 20494,
+      "hi": 20499
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 20571,
+      "hi": 20576
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 20650,
+      "hi": 20655
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 20725,
+      "hi": 20730
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 20798,
+      "hi": 20803
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 20867,
+      "hi": 20872
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 20957,
+      "hi": 20962
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 21045,
+      "hi": 21050
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 21116,
+      "hi": 21121
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 21204,
+      "hi": 21209
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 21288,
+      "hi": 21293
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 21374,
+      "hi": 21379
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 21456,
+      "hi": 21461
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 21514,
+      "hi": 21519
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 21576,
+      "hi": 21581
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 21640,
+      "hi": 21645
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 21715,
+      "hi": 21720
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 21777,
+      "hi": 21782
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 21841,
+      "hi": 21846
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 21899,
+      "hi": 21904
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 21980,
+      "hi": 21985
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 22037,
+      "hi": 22042
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 22101,
+      "hi": 22117
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 22379,
+      "hi": 22391
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 24797,
+      "hi": 24812
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 67581,
+      "hi": 67586
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 67619,
+      "hi": 67624
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 67646,
+      "hi": 67651
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 67777,
+      "hi": 67789
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 67860,
+      "hi": 67865
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 68073,
+      "hi": 68078
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 68190,
+      "hi": 68195
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 68304,
+      "hi": 68309
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 68379,
+      "hi": 68384
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 68859,
+      "hi": 68864
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 68941,
+      "hi": 68946
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 69154,
+      "hi": 69159
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 69392,
+      "hi": 69397
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 69539,
+      "hi": 69544
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 69765,
+      "hi": 69770
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 69906,
+      "hi": 69911
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 70060,
+      "hi": 70065
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 70136,
+      "hi": 70141
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 70262,
+      "hi": 70267
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 70292,
+      "hi": 70297
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp",
+      "lo": 70324,
+      "hi": 70329
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp",
+      "lo": 15318,
+      "hi": 15330
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp",
+      "lo": 15395,
+      "hi": 15407
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp",
+      "lo": 15651,
+      "hi": 15663
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp",
+      "lo": 15692,
+      "hi": 15704
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp",
+      "lo": 15948,
+      "hi": 15960
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp",
+      "lo": 16153,
+      "hi": 16165
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp",
+      "lo": 17273,
+      "hi": 17294
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp",
+      "lo": 19979,
+      "hi": 19999
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp",
+      "lo": 20086,
+      "hi": 20104
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp",
+      "lo": 20488,
+      "hi": 20500
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp",
+      "lo": 25693,
+      "hi": 25705
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp",
+      "lo": 27232,
+      "hi": 27244
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp",
+      "lo": 27356,
+      "hi": 27368
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp",
+      "lo": 27501,
+      "hi": 27518
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp",
+      "lo": 27712,
+      "hi": 27732
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp",
+      "lo": 31883,
+      "hi": 31900
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp",
+      "lo": 31903,
+      "hi": 31921
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp",
+      "lo": 31934,
+      "hi": 31951
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp",
+      "lo": 31966,
+      "hi": 31983
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 3847,
+      "hi": 3863
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 3904,
+      "hi": 3920
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 3961,
+      "hi": 3977
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 4018,
+      "hi": 4034
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 4476,
+      "hi": 4492
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 4684,
+      "hi": 4700
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 8263,
+      "hi": 8279
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 8290,
+      "hi": 8306
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 8613,
+      "hi": 8629
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 8664,
+      "hi": 8680
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 8723,
+      "hi": 8739
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 8754,
+      "hi": 8770
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 9242,
+      "hi": 9258
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 9274,
+      "hi": 9290
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 9342,
+      "hi": 9358
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 9374,
+      "hi": 9390
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 9427,
+      "hi": 9443
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 9466,
+      "hi": 9482
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 10109,
+      "hi": 10125
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 10166,
+      "hi": 10182
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 10379,
+      "hi": 10395
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 10414,
+      "hi": 10430
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 10453,
+      "hi": 10469
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 10487,
+      "hi": 10503
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 18746,
+      "hi": 18762
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 18809,
+      "hi": 18825
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 28434,
+      "hi": 28450
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 28461,
+      "hi": 28477
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 28534,
+      "hi": 28550
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 28565,
+      "hi": 28581
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 29091,
+      "hi": 29107
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 29144,
+      "hi": 29160
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 29280,
+      "hi": 29296
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 29312,
+      "hi": 29328
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 30009,
+      "hi": 30025
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 30041,
+      "hi": 30057
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 30115,
+      "hi": 30131
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 30147,
+      "hi": 30163
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 30214,
+      "hi": 30230
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 30261,
+      "hi": 30277
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 33061,
+      "hi": 33077
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 33093,
+      "hi": 33109
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 33158,
+      "hi": 33174
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 33190,
+      "hi": 33206
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 33671,
+      "hi": 33687
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 33699,
+      "hi": 33715
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 33803,
+      "hi": 33819
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp",
+      "lo": 33831,
+      "hi": 33847
+    }
+  ],
+  "forced_sites_by_class": {
+    "f1.admit_moved": 831,
+    "f2.declarator_placement_unknown": 30,
+    "f3.anchor_unnamed": 4
+  },
+  "physical_friend_links": 153
+}
