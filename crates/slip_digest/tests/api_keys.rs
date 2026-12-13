@@ -247,6 +247,49 @@ fn wp434_pattern_friend_shares_a_chain_written_after_instantiation() {
 }
 
 #[test]
+fn wp434_allocator_friend_and_namespace_definition_have_one_unit() {
+    // Reduced from llvm/Support/Allocator.h: the allocator grants access before
+    // SpecificBumpPtrAllocator has a namespace-scope definition.
+    snippet(
+        r"namespace legacy {
+            struct MallocAllocator {};
+            template<class AllocatorT = MallocAllocator, unsigned SlabSize = 4096,
+                     unsigned SizeThreshold = SlabSize, unsigned GrowthDelay = 128>
+            class BumpPtrAllocatorImpl {
+                template<class T> friend class SpecificBumpPtrAllocator;
+                int hidden = 17;
+            };
+            using BumpPtrAllocator = BumpPtrAllocatorImpl<>;
+            template<class T> class SpecificBumpPtrAllocator {
+                BumpPtrAllocator Allocator;
+            public:
+                int get() { return Allocator.hidden; }
+            };
+            int use(SpecificBumpPtrAllocator<int>& p) { return p.get(); }
+        }",
+        |input| {
+            let ast = input.ast;
+            let ds = decls(ast, "SpecificBumpPtrAllocator", DeclKind::ClassTemplate);
+            let [pattern, defined, inst] = ds[..] else { panic!("{ds:?}") };
+            assert_eq!(ast.first(pattern), pattern);
+            assert_eq!(ast.first(inst), defined);
+            assert_eq!(ast.pattern_friend_declared(pattern), Some(defined));
+
+            let mut keys = Keys::new(input);
+            let unit = keys.unit_id(defined).unwrap();
+            for d in ds {
+                assert_eq!(keys.unit_id(d).unwrap(), unit);
+            }
+            let rules = RuleTable::empty();
+            let out = digest(input, &rules);
+            assert_eq!(names(&out)[&unit], "legacy::SpecificBumpPtrAllocator");
+            let units = out.digests.groups.iter().flat_map(|g| g.units.iter().flatten());
+            assert_eq!(units.filter(|u| u.key == unit).count(), 1);
+        },
+    );
+}
+
+#[test]
 fn wp434_pattern_friend_keeps_its_unit_when_only_the_instantiation_declares_it() {
     let first = "template<class T> struct A { friend void f(long); };";
     let second = "template<class T> struct B { friend void f(long); };";

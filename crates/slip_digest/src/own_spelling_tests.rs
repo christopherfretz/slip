@@ -861,6 +861,50 @@ fn pending_cause_matching_is_exact() {
     assert!(!pending_names_cause(wrong_comment, "spelling/friend-name"));
 }
 
+#[test]
+fn wp434_instantiated_friend_without_written_chain_uses_its_first_head() {
+    use slip_kiln::kiln::ast::friend_form::FriendFormAnswer;
+
+    // Kiln matches the two parameter types. The digest retains the alignment
+    // attribute on the typedef, so the two heads have different streams.
+    let src = "namespace legacy {\n\
+               using Aligned __attribute__((aligned(8))) = int;\n\
+               template<class T> struct A { template<Aligned U> friend struct G; };\n\
+               template<class T> struct B { template<int U> friend struct G; };\n\
+               A<int> a;\n\
+               B<int> b;\n\
+               }";
+    crate::decl_func::tests::with_walk(src, |w| {
+        let ast = w.ast;
+        let ds = crate::decl_func::tests::of_kind(w, DeclKind::Friend);
+        let [pattern_friend, _, first_friend, later_friend] = ds[..] else { panic!("{ds:?}") };
+        let target = |d| match ast.decls.friend_target(d) {
+            FriendTarget::Decl(t) => t,
+            other => panic!("{other:?}"),
+        };
+        let (pattern, first, later) =
+            (target(pattern_friend), target(first_friend), target(later_friend));
+        assert_eq!(ast.decls.get(later).kind(), DeclKind::ClassTemplate);
+        assert!(matches!(ast.friend_form(later_friend), FriendFormAnswer::None));
+        assert!(crate::templ::made_by_instantiation(w, later_friend));
+        assert_eq!(ast.pattern_friend_declared(pattern), Some(first));
+        assert_eq!(ast.first(later), first);
+        assert_eq!(w.representative(later), later, "the chain has no written declaration");
+
+        let mut head = |t| {
+            let mut stream = Stream::new();
+            let params = ast.template_info(t).expect("friend class template").params;
+            super::write_friend_heads_key(w, &mut stream, &[params]);
+            stream.finish("friend head").digest
+        };
+        let first_head = head(first);
+        assert_ne!(first_head, head(later));
+        let mut actual = Stream::new();
+        super::friend_name(w, &mut actual, later_friend, FriendTarget::Decl(later));
+        assert_eq!(actual.finish("friend head").digest, first_head);
+    });
+}
+
 /// WP-126 FR1 (kills R7): off unit level (`w.in_key > 0`), a resolved
 /// `FriendForm` raises `w.left_out` when its qualifier names a type or it has
 /// written template arguments, and does not raise `w.left_out` for a
