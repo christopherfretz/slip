@@ -1,0 +1,2 @@
+M1 F5 with -190 old-leg fix, e404a0064 lib-support-slice SLIP_CF_FORCE=1 SLIP_CF_FORCE_MACRO=1 fresh store: moved 2828/2842 99.5%, 2 rounds, 6 pins; clang_rejected 107 (was 121: the 14 old-leg units are gone), indeterminate 33, vr 0, verified 0, vbo 0, wrong 0. Extras: final.patch, verify-store.tgz.
+Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.
