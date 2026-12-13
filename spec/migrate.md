@@ -3974,7 +3974,9 @@ applied image. A spelling §11.5 does not admit is `refuse` with §11.5's reason
 **D-1, certify the selected spelling.** The table still fixes P0's initial
 choice. Read a site's candidates in the order below. Begin with P0's choice
 and continue with later candidates if needed. A numeric rung in the J0 table
-above identifies a J0 spelling and does not set a D-1 rung number.
+above identifies a J0 spelling. The physical spelling sets its D-1 starting
+rung. In particular, P0's existing full spelling with a leading `::` starts
+at rung 4.
 
 | Rung | Physical spelling |
 |---|---|

@@ -5961,9 +5961,10 @@ A parse failure in an identified observer may coexist with acceptance of
 an independent observer. Once the closed-world premise is ineffective, an
 individual verdict may use evidence valid under the existing open-world
 comparison and acceptance rules. If the available evidence relied on
-closed-world exemptions, it must be checked again under the open-world
-rules or the observer remains unverified. The whole-run verdict and its
-failures remain as in §§7 and 9.4. For example, if A fails to parse and B
+closed-world exemptions, compare the same parsed image under the open-world
+rules. An observer without that evidence remains unverified. The whole-run
+verdict and its failures remain as in §§7 and 9.4. For example, if A fails
+to parse and B
 is a clean reader of an independent, confirmed site, the run remains not
 verified and B can earn its own verdict. If A is also a required reader of
 B's provisional site, neither observer can earn a verified verdict for that
