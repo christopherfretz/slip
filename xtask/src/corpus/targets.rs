@@ -1210,6 +1210,9 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     let (r1, fin) = (num(point, "movers_round1"), num(point, "movers_final"));
     put("movers", r1.zip(fin).map(|(a, b)| format!("{a}->{b}")));
     put("moved", moved_pct(r1, fin).map(|p| format!("{p:.1}%")));
+    // WP-404: completeness, the last round's movers over its movers and stayers.
+    let (movers, stayers) = (num(point, "movers"), num(point, "stayers"));
+    put("moved_owned", movers.zip(stayers).map(|(m, s)| migrate::moved_text(m, s)));
     put("pins", num(point, "pins_added").map(|n| n.to_string()));
     let wraps = result
         .and_then(|r| r.get("rounds"))
@@ -1245,22 +1248,7 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     let mut put =
         |k: &'static str, v: Option<String>| fields.push((k, v.unwrap_or_else(|| "-".to_owned())));
     if let Some(t) = tests {
-        put("tests", text(t, "status"));
-        put("baseline", text(t, "baseline"));
-        for (label, key) in [
-            ("binaries", "binaries"),
-            ("same", "same"),
-            ("differ", "differ"),
-            ("declared", "declared"),
-            ("tests_wrong", "wrong"),
-            ("flaky", "flaky"),
-            ("build_failed", "build_failed"),
-            ("not_compiled", "not_compiled"),
-            ("readonly_edited", "readonly_edited"),
-            ("frozen_unlisted", "frozen_unlisted"),
-        ] {
-            put(label, num(t, key).map(|n| n.to_string()));
-        }
+        test_fields(t, &mut put);
     }
     put("wall", num(point, "wall_ns").map(secs));
     put("rss_sum", num(point, "peak_rss_sum").map(gib));
@@ -1274,6 +1262,28 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
         line.push_str(&migrate::premise_text(*closed, point.get("selection")));
     }
     line
+}
+
+/// The run line's fields from a target's test comparison (`spec/harness.md` §6.6.1).
+fn test_fields(t: &Value, put: &mut impl FnMut(&'static str, Option<String>)) {
+    let num = |k: &str| t.get(k).and_then(Value::as_u64).map(|n| n.to_string());
+    let text = |k: &str| t.get(k).and_then(Value::as_str).map(str::to_owned);
+    put("tests", text("status"));
+    put("baseline", text("baseline"));
+    for (label, key) in [
+        ("binaries", "binaries"),
+        ("same", "same"),
+        ("differ", "differ"),
+        ("declared", "declared"),
+        ("tests_wrong", "wrong"),
+        ("flaky", "flaky"),
+        ("build_failed", "build_failed"),
+        ("not_compiled", "not_compiled"),
+        ("readonly_edited", "readonly_edited"),
+        ("frozen_unlisted", "frozen_unlisted"),
+    ] {
+        put(label, num(key));
+    }
 }
 
 /// `moved %` (`movers_final / movers_round1`), when round 1 moved any.
@@ -2110,7 +2120,7 @@ mod tests {
             br#"{"target":"t","commit":"abc","kiln_pin":"def","rounds":3,"stop_reason":"stuck","status":"ok",
                 "totals":{"total":10,"wrong":0,"verified":6,"verified_by_outcome":1,"refused":1,"verify_rejected":0,
                 "clang_rejected":0,"unchanged":2,"indeterminate":0},
-                "movers_round1":200,"movers_final":150,"pins_added":4,"wall_ns":61000000000,
+                "movers_round1":200,"movers_final":150,"movers":150,"stayers":50,"pins_added":4,"wall_ns":61000000000,
                 "peak_rss_sum":2147483648,"peak_rss_max":1073741824}"#,
         )
         .unwrap();
@@ -2127,6 +2137,7 @@ mod tests {
             "wrong=0",
             "movers=200->150",
             "moved=75.0%",
+            "moved_owned=75.0%(150/200)",
             "pins=4",
             "wraps=5",
             "survey=2s",

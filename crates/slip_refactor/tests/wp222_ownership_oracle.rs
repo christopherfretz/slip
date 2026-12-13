@@ -507,8 +507,10 @@ int use() { return f(legacy::a, 1) + f(legacy::b, 1) + legacy::wp222_cfun(nullpt
     let c = run("o222_p8_global", "legacy", "acme", &[("t.cpp", src_global_def)], &["t.cpp"], "");
     check_oracle("o222_p8_global", &c);
     let out = c.fold.as_ref().unwrap_or_else(|e| panic!("o222_p8_global: fold: {e}"));
-    // WP-346: `S` stays with it, as the class that brings `wp222_cfun(S *)` (kind 7 `h_op`).
-    assert_eq!(out.stay_set.entries.len(), 2, "only global-defined extern C decl and S stay");
+    // WP-407: `S` brings `wp222_cfun(S *)`, but that potential reach (kind 7 `h_reach`) is
+    // forward-only: the staying function holds nothing, `S` moves and the reach is lost.
+    assert_eq!(out.stay_set.entries.len(), 1, "only the global-defined extern C decl stays");
+    assert_eq!(out.adl_reach_lost.len(), 1, "{:?}", out.adl_reach_lost);
 
     // 2. Same shape with `extern "C"` defined inside `legacy`: everything moves & verifies.
     all_move(
