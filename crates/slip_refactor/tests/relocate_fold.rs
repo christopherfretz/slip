@@ -14,9 +14,10 @@ use slip_kiln::tree::Tree;
 use slip_model::migrate::{
     BarrierKind, BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, DefinedFact,
     FACT_KIND_DEFINED, FACT_KIND_MACRO_NAMES, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP,
-    FACT_KIND_READING, FACT_KIND_UNCOVERED, FACT_KIND_USED_DECLARED_ONLY, FactBlob, LocalResident,
-    MacroNamesFact, MembersFact, MigrateRule, OwnershipFact, Policy, ReadingFact, RoleGap,
-    StayReason, UncoveredCause, UncoveredFact, UnnamedUnit, UsedDeclaredOnlyFact, local_unit_key,
+    FACT_KIND_PRIMARIES, FACT_KIND_READING, FACT_KIND_UNCOVERED, FACT_KIND_USED_DECLARED_ONLY,
+    FactBlob, LocalResident, MacroNamesFact, MembersFact, MigrateRule, OwnershipFact, Policy,
+    PrimariesFact, PrimaryLink, ReadingFact, RoleGap, StayReason, UncoveredCause, UncoveredFact,
+    UnnamedUnit, UsedDeclaredOnlyFact, local_unit_key,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Shard};
@@ -1575,6 +1576,7 @@ fn fold_wp434_class_friend_uses_the_recorded_binding() {
             "namespace legacy {{\n\
              template<class T> struct C {{ template<class U> friend struct F; private: int p = 3; }};\n\
              {demand}\n\
+             template<class U> struct F;\n\
              template<class U> struct F {{ int get() {{ return C<U>{{}}.p; }} }};\n\
              }}\n"
         );
@@ -1593,6 +1595,42 @@ fn fold_wp434_class_friend_uses_the_recorded_binding() {
         );
         assert_eq!(out.physical_friend_links, 0, "{tag}");
     }
+}
+
+#[test]
+fn fold_wp434_instantiation_only_friend_chain_is_not_a_pattern_binding() {
+    let source = "namespace legacy {\n\
+                  template<class T> struct Owner { template<class U> friend struct F; };\n\
+                  Owner<int> instance;\n\
+                  }\n";
+    let (_scratch, _tree, facts) =
+        try_extract("wp434_instantiation_only", &[("a.cpp", source)], "a.cpp");
+    let facts = facts.expect("the instantiation-only friend is a valid observer");
+    assert!(
+        facts.blobs.values().all(|(blob, _)| blob.row(FACT_KIND_PRIMARIES).is_none()),
+        "a namespace chain created only by instantiation cannot be tied to the pattern"
+    );
+}
+
+#[test]
+fn fold_wp434_unbound_redeclaring_friend_ties_the_second_pattern() {
+    let source = "namespace legacy {\n\
+                  template<class T> struct First { template<class U> friend struct F; };\n\
+                  template<class T> struct Second { template<class U> friend struct F; };\n\
+                  template<class U> struct F;\n\
+                  }\n";
+    let fx = Fixture::build("wp434_redeclaring_pattern", &[("a.cpp", source)], &[("a.cpp", &[])]);
+    let friend = fx.key_named("legacy::F");
+    let first = fx.key_named("legacy::First");
+    let second = fx.key_named("legacy::Second");
+    let links: Vec<_> = fx.extracted[0]
+        .blobs
+        .values()
+        .filter_map(|(blob, _)| blob.row(FACT_KIND_PRIMARIES))
+        .flat_map(|row| PrimariesFact::from_bytes(row).unwrap().links)
+        .collect();
+    assert!(links.contains(&PrimaryLink { dependent: friend, primary: first }), "{links:?}");
+    assert!(links.contains(&PrimaryLink { dependent: friend, primary: second }), "{links:?}");
 }
 
 #[test]
