@@ -1,0 +1,2 @@
+-180 freeze 2dbef4b9a (main 2936bc020, Kiln e6c169b5f) SupportTests: 1145/3889 = 29.4% (main 1057), wrong 0. Sanitized store without blobs.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
