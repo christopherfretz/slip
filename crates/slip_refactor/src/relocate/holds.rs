@@ -1738,7 +1738,7 @@ mod tests {
 
     #[test]
     fn wp406_paired_route_retains_the_pinned_part_of_the_nominee() {
-        let directive = DeclId::from_index(1);
+        let directive = DeclId::new(1);
         let mut paired = PairedReach::default();
         credit_paired_route(&[directive], UnitRef::Pinned, &mut paired);
         assert_eq!(paired.routes, 1);
