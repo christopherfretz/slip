@@ -1,0 +1,2 @@
+D-1 fix freeze 744429d89 on Kiln 1a397ef62, SupportTests, judged 15:08 ET 12-13: 28.5% (1110/3889), wrong 0, clang_rejected 0, refused 96, indeterminate 32, 7 rounds refusal_free.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
