@@ -1,0 +1,4 @@
+round	key	name	reason	path	lo	hi	spelling
+1	90c2b9b121118889338eefecc20eb2606db3690465fc32f33d54ac45dfd6f777	llvm::make_second_range	spell_rejected	include/llvm/ADT/STLExtras.h	53131	53146	anchor_unnamed
+1	cb60094cf0871220180a2de99dcef5f5666f1c93923b5ee798fb1afffc2f24c4	llvm::map_range	spell_rejected	include/llvm/ADT/STLExtras.h	52646	52661	anchor_unnamed
+1	a931c2c7d5e81672e48462699e96b390f2ba3907fc30bbecf7e356fd4c36048b	llvm::hashing::detail::hash_combine_range_impl	spell_rejected	include/llvm/ADT/Hashing.h	18538	18586	anchor_unnamed

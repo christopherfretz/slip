@@ -341,6 +341,18 @@ impl<'u> World<'u> {
         'u: 'a,
     {
         let ast = self.ast;
+        let trace = |stage, decl: DeclId, reason: &dyn std::fmt::Debug| {
+            if std::env::var_os("SLIP_PROBE_DEPENDENT_SITES").is_some() {
+                let node = ast.decls.get(decl);
+                let name = node.name().as_ident().map(|symbol| ast.symbols().as_str(symbol));
+                let where_at = self.sm.offset_of(node.loc()).and_then(|(file, offset)| {
+                    let name =
+                        std::path::Path::new(self.sm.file_name(file)).file_name()?.to_str()?;
+                    Some((name, offset))
+                });
+                eprintln!("identity-move\t{stage}\t{decl:?}\t{name:?}\t{where_at:?}\t{reason:?}");
+            }
+        };
         let mut placements = HashMap::new();
         for decl in ast.decls.ids() {
             if is_synthetic_or_invalid(ast, decl)
@@ -367,7 +379,14 @@ impl<'u> World<'u> {
             }
             let entity = ast.entity_key(ast.described_template(decl).unwrap_or(decl));
             let side = self.compute_side(decl);
-            if side == Side::Out || placements.insert(entity, side).is_some_and(|old| old != side) {
+            if side == Side::Out {
+                trace("outside", decl, &side);
+                return None;
+            }
+            if let Some(old) = placements.insert(entity, side)
+                && old != side
+            {
+                trace("conflicting_sides", decl, &(old, side));
                 return None;
             }
         }
@@ -385,7 +404,23 @@ impl<'u> World<'u> {
         }
         moved.sort_unstable();
         retained.sort_unstable();
-        DeclIdentityMove::new(ast, self.sm, rename, &moved, &retained).ok()
+        let result = DeclIdentityMove::new(ast, self.sm, rename, &moved, &retained);
+        if let Err(reason) = &result {
+            use slip_kiln::kiln::definition_lookup::DeclIdentityMoveError as Error;
+            match reason {
+                Error::InvalidSelection(decl)
+                | Error::InvalidRetainedSpecialization(decl)
+                | Error::ConflictingSelection(decl)
+                | Error::SpecializationWithoutTemplate(decl)
+                | Error::Unkeyable(decl)
+                | Error::DestinationAmbiguous { incoming: decl, .. }
+                | Error::DestinationCollision { incoming: decl, .. } => {
+                    trace("kiln_projection_refused", *decl, reason);
+                }
+                _ => eprintln!("identity-move\tprojection_refused\t{reason:?}"),
+            }
+        }
+        result.ok()
     }
 
     pub(super) fn has_wrapped_openings(&self) -> bool {
