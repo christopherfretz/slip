@@ -1,0 +1,2 @@
+-170 C-6 prototype 4970f1bd7 (Kiln #1710 fdcf66c97), lib-support-slice: planned moved 61.5% (1746/2837) vs control 1089; wrong 0 but verified 0, vbo 0, verify_rejected 102, clang_rejected 1, clang_failed 1, indet 36; verify findings 18691 (changed).
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
