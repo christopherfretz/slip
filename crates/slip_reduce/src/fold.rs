@@ -39,9 +39,13 @@ use crate::Shards;
 use crate::directives::U1Directives;
 
 mod frozen;
+mod stayer_runs;
 
 use frozen::{BlobSeeds, explain_observer, unvouched_files};
 pub use frozen::{FrozenExplain, FrozenFile, FrozenMapFailure, FrozenObserver};
+use stayer_runs::{
+    ChainCensus, ConditionalLayout, NestedOpening, contains, covers, intersects, plan_runs,
+};
 
 /// Default maximum number of iterations permitted for the stay-set fixed-point
 /// loop before failing closed with [`FoldError::FixedPointLimit`].
@@ -222,6 +226,16 @@ pub enum Wraps {
     Wired,
 }
 
+/// Whether the map can certify retained wraps that cover unread conditional arms.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CondCover {
+    /// Drop a run that would cover an unread chain.
+    #[default]
+    Off,
+    /// Send whole unread chains to the map for Kiln's scope certification.
+    On,
+}
+
 /// Inputs to [`fold`].
 pub struct FoldOptions {
     /// The migration rule (`--from`, `--to`).
@@ -247,6 +261,8 @@ pub struct FoldOptions {
     /// Whether stayer runs are wrapped (rule H-F, `spec/migrate.md` §4.4; WP-252). No
     /// default: production passes [`Wraps::Wired`].
     pub wraps: Wraps,
+    /// Whether a wrap may cover a whole unread conditional chain (WP-436).
+    pub cond_cover: CondCover,
     /// Whether derived edits for `--rebuilt` files are wired (OWN-G3, no default).
     pub derived: Derived,
     /// OWN-G2: when `false` (the default), a file covered by none of `ownership`'s
@@ -270,6 +286,7 @@ impl fmt::Debug for FoldOptions {
             .field("max_fixed_point_steps", &self.max_fixed_point_steps)
             .field("ownership", &self.ownership)
             .field("wraps", &self.wraps)
+            .field("cond_cover", &self.cond_cover)
             .field("derived", &self.derived)
             .field("unlisted_readonly", &self.unlisted_readonly)
             .finish()
@@ -292,6 +309,7 @@ impl FoldOptions {
             max_fixed_point_steps: DEFAULT_MAX_FIXED_POINT_STEPS,
             ownership,
             wraps,
+            cond_cover: CondCover::Off,
             derived,
             unlisted_readonly: false,
         }
@@ -766,7 +784,8 @@ pub struct FoldOutput {
     /// `Mixed`; under `Wraps::Unwired` the two are equal); WP-254:
     /// `m4.fold.generated_held` and `m4.fold.unlisted_root_files`; WP-295: `m4.fold.movers`
     /// and `m4.fold.stayers` (owned units under `--from` the stay set does not, resp. does,
-    /// hold).
+    /// hold); WP-436: `m4.fold.cond_empty`, `cond_move`, `cond_stay`, `cond_split` and
+    /// `cond_stuck` (whole unread chains classified by wrap planning before rule H-F).
     pub counters: Vec<Counter>,
     /// WP-295: why each stay-set entry stays, in `stay_set.entries` order (the stay
     /// explanation, `spec/harness.md` §6.6).
@@ -2372,6 +2391,7 @@ fn fold_from_summary(
     let mut macro_name_blocks: u64 = 0;
     let mut stay_not_honoured_roots: u64 = 0;
     let mut mixed_roots: u64 = 0;
+    let mut chain_census = ChainCensus::default();
     for file in &touched_files {
         let mut pending_openings: Vec<PendingOpening<'_>> = Vec::new();
         let mut root_movers: Vec<RootMoverSet> = Vec::new();
@@ -2407,7 +2427,6 @@ fn fold_from_summary(
             let mut total_stayers = vec![0usize; n];
             let mut total_movers = vec![0usize; n];
             let mut subtree_movers: Vec<BTreeSet<Digest>> = vec![BTreeSet::new(); n];
-            let mut nested_spans: Vec<Vec<(u64, u64)>> = vec![Vec::new(); n];
             let mut enclosing: Vec<Option<usize>> = vec![None; n];
 
             for i in 0..n {
@@ -2424,13 +2443,21 @@ fn fold_from_summary(
                         total_stayers[i] += direct_stayers[j].len();
                         total_movers[i] += direct_movers[j].len();
                         subtree_movers[i].extend(direct_movers[j].iter().map(|m| m.key));
-                        nested_spans[i].push((oj, aj.close_offset));
                         // Since `ordered` is ascending by `open_offset`, later `i` is a tighter
                         // enclosing opening for `j`.
                         enclosing[j] = Some(i);
                     }
                 }
                 let _ = oi;
+            }
+            let mut nested_spans = vec![Vec::new(); n];
+            for (i, parent) in enclosing.iter().enumerate() {
+                if let Some(parent) = *parent {
+                    nested_spans[parent].push(NestedOpening {
+                        span: (ordered[i].0, ordered[i].1.close_offset),
+                        has_stayers: total_stayers[i] > 0,
+                    });
+                }
             }
 
             // Compute base dispositions, then propagate Mixed down to nested openings that hold
@@ -2902,25 +2929,46 @@ fn fold_from_summary(
             // written, so none is computed: rule H-F below refuses every root that would
             // need one.
             let mut runs_all: Vec<Vec<StayerRun>> = vec![Vec::new(); n];
+            let mut provisional = vec![Vec::new(); n];
             if options.wraps == Wraps::Wired {
+                let mut unread_by_block = vec![Vec::new(); n];
+                let mut blocked_by_conditional = vec![false; n];
                 for i in 0..n {
-                    if dispositions[i] != BlockDisposition::Mixed || block_refused[i] {
+                    if dispositions[i] != BlockDisposition::Mixed {
                         continue;
                     }
-                    let acc = ordered[i].1;
-                    let Some(unread) = unread_chains(acc) else { continue };
-                    let runs = &mut runs_all[i];
-                    *runs = compute_stayer_runs(
-                        &direct_stayers[i],
-                        &direct_movers[i],
-                        acc,
-                        &refused_spans_all[i],
-                        &nested_spans[i],
-                    );
-                    runs.retain(|run| {
-                        let idx = unread.partition_point(|&(_, end)| end <= run.lo);
-                        unread.get(idx).is_none_or(|&(start, _)| run.hi <= start)
-                    });
+                    let (open, acc) = ordered[i];
+                    if enclosing[i].is_some_and(|p| {
+                        blocked_by_conditional[p]
+                            || intersects(&unread_by_block[p], (open, acc.close_offset))
+                    }) {
+                        blocked_by_conditional[i] = true;
+                        continue;
+                    }
+                    let Some(layout) = ConditionalLayout::from_block(acc, &nested_spans[i]) else {
+                        blocked_by_conditional[i] = true;
+                        continue;
+                    };
+                    if !block_refused[i] {
+                        let plan = plan_runs(
+                            &direct_stayers[i],
+                            &direct_movers[i],
+                            acc,
+                            &refused_spans_all[i],
+                            &nested_spans[i],
+                            &layout,
+                            options.cond_cover,
+                        );
+                        runs_all[i] = plan.runs;
+                        chain_census.add(plan.census);
+                        for split in plan.splits {
+                            let (lo, hi) = split.span;
+                            refusal_maps[i]
+                                .insert((lo, hi, BlockRefusalKind::CondSplit), split.movers);
+                            provisional[i].push(split.span);
+                        }
+                    }
+                    unread_by_block[i] = layout.unread;
                 }
             }
 
@@ -2929,7 +2977,9 @@ fn fold_from_summary(
             // `Mixed`: not kept) must leave every stayer of its subtree in place. A direct
             // stayer of any opening `b` of the subtree (the members fact merged over every
             // observer and reading) is covered only when wraps are wired, `b` is not
-            // refused, and a run of `b` itself holds its extent. One that is not refuses
+            // refused, and a run of `b` itself holds its extent. A `cond_split` refusal
+            // provisionally accounts for its own stayers with its internal movers' pins.
+            // An uncovered stayer refuses
             // the root `stay_not_honoured` at its extent, pinning its subtree movers across
             // every view (never empty: after D-skip a root with a stayer and no mover is
             // `AllStayers`), and no block of the subtree keeps a run. It is recorded beside
@@ -2947,7 +2997,7 @@ fn fold_from_summary(
                     direct_stayers[b].iter().any(|m| {
                         !(options.wraps == Wraps::Wired
                             && !block_refused[b]
-                            && runs_all[b].iter().any(|run| run.lo <= m.lo && m.hi <= run.hi))
+                            && (covers(&runs_all[b], m) || contains(&provisional[b], (m.lo, m.hi))))
                     })
                 });
                 if !uncovered {
@@ -3322,6 +3372,9 @@ fn fold_from_summary(
             policy_only
                 .is_some()
                 .then(|| Counter { name: "m4.fold.outside_only".to_owned(), value: outside_only }),
+        )
+        .chain(
+            chain_census.counters().map(|(name, value)| Counter { name: name.to_owned(), value }),
         )
         .collect(),
     })
@@ -4282,196 +4335,6 @@ fn nesting_split_roots(
         }
     }
     flagged
-}
-
-/// Computes the stayer runs of one `Mixed` namespace opening from its member rows only
-/// (design 194r §2.3, `spec/migrate.md` §4.4): no file byte is read.
-///
-/// A run is a maximal sequence of consecutive stayer rows with, between them, no mover
-/// row, nested opening, keyless or unnamed unit row, run-ending barrier or conditional
-/// branch boundary. A stayer inside a run-ending barrier span or at a refused span
-/// is in no run, so rule H-F refuses its root. A complete skipped conditional
-/// branch with no skipped-group barrier can hold a run from another reader.
-/// Stayer rows at one range, or overlapping, are one run.
-///
-/// Runs in `O((S + M + B) log(M + B))` by indexing point obstacles and merged disjoint
-/// obstacle intervals before sweeping stayers.
-fn compute_stayer_runs(
-    stayers: &[&MemberUnit],
-    movers: &[&MemberUnit],
-    acc: &BlockAcc,
-    refused: &BTreeSet<(u64, u64)>,
-    nested_spans: &[(u64, u64)],
-) -> Vec<StayerRun> {
-    let covering = |b: &&MemberBarrier| {
-        !matches!(
-            b.kind,
-            BarrierKind::Directive
-                | BarrierKind::ConditionalBranch
-                | BarrierKind::ReadConditionalBranch
-                | BarrierKind::ConditionalChain
-        )
-    };
-    // Stayers a run may hold: not refused, and in no run-ending barrier's span.
-    let barrier_spans: Vec<(u64, u64)> = {
-        let mut v: Vec<(u64, u64)> = acc
-            .barriers
-            .iter()
-            .filter(covering)
-            .filter(|b| b.lo < b.hi)
-            .map(|b| (b.lo, b.hi))
-            .collect();
-        v.sort_unstable();
-        merge_spans(v)
-    };
-    let in_barrier = |m: &MemberUnit| {
-        let idx = barrier_spans.partition_point(|&(lo, _)| lo <= m.lo);
-        idx > 0 && m.hi <= barrier_spans[idx - 1].1
-    };
-    let wrappable: Vec<&MemberUnit> = stayers
-        .iter()
-        .copied()
-        .filter(|m| !refused.contains(&(m.lo, m.hi)) && !in_barrier(m))
-        .collect();
-    if wrappable.is_empty() {
-        return Vec::new();
-    }
-
-    // Every other row is an obstacle: a point (`lo == hi`) or a non-empty interval.
-    let mut points: Vec<u64> = Vec::new();
-    let mut raw_spans: Vec<(u64, u64)> = Vec::with_capacity(
-        movers.len() + acc.barriers.len() + nested_spans.len() + acc.unnamed.len(),
-    );
-    let mut obstacle = |lo: u64, hi: u64| {
-        if lo == hi {
-            points.push(lo);
-        } else if lo < hi {
-            raw_spans.push((lo, hi));
-        }
-    };
-    for mv in movers {
-        obstacle(mv.lo, mv.hi);
-    }
-    for b in &acc.barriers {
-        match b.kind {
-            BarrierKind::Directive
-            | BarrierKind::ReadConditionalBranch
-            | BarrierKind::ConditionalChain => {}
-            BarrierKind::ConditionalBranch => {
-                obstacle(b.lo, b.lo);
-                obstacle(b.hi, b.hi);
-            }
-            _ => obstacle(b.lo, b.hi),
-        }
-    }
-    for &(nlo, nhi) in nested_spans {
-        obstacle(nlo, nhi);
-    }
-    for u in &acc.unnamed {
-        obstacle(u.lo, u.hi);
-    }
-    for u in &acc.unkeyed {
-        obstacle(u.lo, u.hi);
-    }
-    points.sort_unstable();
-    points.dedup();
-    raw_spans.sort_unstable();
-    let span_obstacles = merge_spans(raw_spans);
-
-    let mut runs: Vec<StayerRun> = Vec::new();
-    let mut cur_lo = wrappable[0].lo;
-    let mut cur_hi = wrappable[0].hi;
-    let mut cur_keys: BTreeSet<Digest> = BTreeSet::new();
-    cur_keys.insert(wrappable[0].key);
-
-    for m in &wrappable[1..] {
-        let merges = if m.lo <= cur_hi {
-            true
-        } else {
-            let (gap_lo, gap_hi) = (cur_hi, m.lo);
-            // Any point obstacle in `[gap_lo, gap_hi]`.
-            let p_idx = points.partition_point(|&p| p < gap_lo);
-            let point_between = p_idx < points.len() && points[p_idx] <= gap_hi;
-            // Any interval obstacle overlapping `(gap_lo, gap_hi)`.
-            let s_idx = span_obstacles.partition_point(|&(_, hi)| hi <= gap_lo);
-            let span_between = s_idx < span_obstacles.len() && span_obstacles[s_idx].0 < gap_hi;
-            !point_between && !span_between
-        };
-        if merges {
-            cur_hi = cur_hi.max(m.hi);
-            cur_keys.insert(m.key);
-        } else {
-            runs.push(StayerRun { lo: cur_lo, hi: cur_hi, keys: cur_keys.into_iter().collect() });
-            cur_lo = m.lo;
-            cur_hi = m.hi;
-            cur_keys = BTreeSet::new();
-            cur_keys.insert(m.key);
-        }
-    }
-    runs.push(StayerRun { lo: cur_lo, hi: cur_hi, keys: cur_keys.into_iter().collect() });
-    runs
-}
-
-/// The smallest complete chain of each branch for which no reader reported
-/// a taken group. An incomplete or ambiguous record leaves no basis for a
-/// mixed wrap. The sorted chain stack respects nesting in the recorded spans.
-fn unread_chains(acc: &BlockAcc) -> Option<Vec<(u64, u64)>> {
-    let geometry = |b: &MemberBarrier| (b.lo, b.hi);
-    let read: BTreeSet<_> = acc
-        .barriers
-        .iter()
-        .filter(|b| b.kind == BarrierKind::ReadConditionalBranch)
-        .map(geometry)
-        .collect();
-    let branches: BTreeSet<_> = acc
-        .barriers
-        .iter()
-        .filter(|b| matches!(b.kind, BarrierKind::ConditionalBranch | BarrierKind::SkippedGroup))
-        .filter(|b| b.lo < b.hi && !read.contains(&geometry(b)))
-        .map(geometry)
-        .collect();
-    if branches.is_empty() {
-        return Some(Vec::new());
-    }
-    let mut chains: Vec<_> = acc
-        .barriers
-        .iter()
-        .filter(|b| b.kind == BarrierKind::ConditionalChain)
-        .map(geometry)
-        .collect();
-    chains.sort_unstable_by_key(|&(lo, hi)| (lo, std::cmp::Reverse(hi)));
-    let mut stack: Vec<(u64, u64)> = Vec::new();
-    let mut chains = chains.into_iter().peekable();
-    let mut guarded = BTreeSet::new();
-    for (lo, hi) in branches {
-        while let Some((start, end)) = chains.next_if(|&(start, _)| start <= lo) {
-            while stack.last().is_some_and(|&(_, outer_end)| outer_end <= start) {
-                stack.pop();
-            }
-            if stack.last().is_some_and(|&(_, outer_end)| outer_end < end) {
-                return None;
-            }
-            stack.push((start, end));
-        }
-        let i = stack.partition_point(|&(_, end)| hi <= end).checked_sub(1)?;
-        guarded.insert(stack[i]);
-    }
-    Some(merge_spans(guarded.into_iter().collect()))
-}
-
-/// Merges sorted intervals that overlap or touch into disjoint ones.
-fn merge_spans(sorted: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
-    let mut out: Vec<(u64, u64)> = Vec::with_capacity(sorted.len());
-    for (lo, hi) in sorted {
-        if let Some(last) = out.last_mut()
-            && lo <= last.1
-        {
-            last.1 = last.1.max(hi);
-        } else {
-            out.push((lo, hi));
-        }
-    }
-    out
 }
 
 // ---------------------------------------------------------------------------

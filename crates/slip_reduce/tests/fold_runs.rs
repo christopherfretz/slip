@@ -11,13 +11,13 @@ use slip_model::migrate::{
     BASIS_FILE_EXT_ROOT_MOVERS, BarrierKind, BlockDisposition, BlockRefusalKind, FACT_KIND_MEMBERS,
     FACT_KIND_READING, FactBlob, FactRow, Facts, MemberBarrier, MemberUnit, MembersFact,
     MigrateRule, NamespaceOpening, OpeningRole, OwnershipEntry, OwnershipFact, ReadInstance,
-    ReadingFact, RootMovers, StayReason, StayerRun,
+    ReadingFact, RootMovers, StayReason, StayerRun, StayerRunEdge,
 };
 use slip_model::{Digest, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
 use slip_reduce::fold::{
-    Derived, FileSource, FoldContext, FoldError, FoldOptions, FoldOutput, FoldRule, NoFiles, Wraps,
-    fold,
+    CondCover, Derived, FileSource, FoldContext, FoldError, FoldOptions, FoldOutput, FoldRule,
+    NoFiles, Wraps, fold,
 };
 
 const FILE: &[u8] = b"/src/m.h";
@@ -206,10 +206,18 @@ fn opts() -> FoldOptions {
 
 /// Folds one observer's view: `ents` and `openings` of `FILE`.
 fn fold_one(ents: Vec<OwnershipEntry>, openings: Vec<NamespaceOpening>) -> FoldOutput {
+    fold_with(ents, openings, &mut opts())
+}
+
+fn fold_with(
+    ents: Vec<OwnershipEntry>,
+    openings: Vec<NamespaceOpening>,
+    options: &mut FoldOptions,
+) -> FoldOutput {
     let mut store = BTreeMap::new();
     let b = put(&mut store, ents, openings);
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), vec![b])))] };
-    fold(&shards, &store, &NoFiles, &mut opts()).unwrap()
+    fold(&shards, &store, &NoFiles, options).unwrap()
 }
 
 fn runs_at(out: &FoldOutput, open: u64) -> Vec<StayerRun> {
@@ -224,7 +232,11 @@ fn kind41(out: &FoldOutput) -> Option<RootMovers> {
 }
 
 fn run(lo: u64, hi: u64, keys: &[Digest]) -> StayerRun {
-    StayerRun { lo, hi, keys: keys.to_vec() }
+    anchored_run(lo, hi, keys, [StayerRunEdge::Row; 2])
+}
+
+fn anchored_run(lo: u64, hi: u64, keys: &[Digest], edges: [StayerRunEdge; 2]) -> StayerRun {
+    StayerRun { lo, hi, keys: keys.to_vec(), edges }
 }
 
 /// The refusal kinds recorded on the root opening at `open`.
@@ -648,3 +660,6 @@ fn unwired_writes_no_runs_and_no_kind41() {
     );
     assert!(kind41(&out).is_none());
 }
+
+#[path = "fold_runs/conditional.rs"]
+mod conditional;
