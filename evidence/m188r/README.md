@@ -1,0 +1,2 @@
+M1 rung 2 (18a1f640a, 5 F2 unforced) exact artifacts: final.patch, verify-report.json, verify-store.tgz (verify-store + verify-observers + vfs.json), post/ = post-images of CommandLine.cpp, Program.cpp, Unix/Signals.inc, YAMLParser.cpp (corpus pre-image + final.patch, applied cleanly with patch -p0).
+Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.
