@@ -1,11 +1,10 @@
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::{ParseOptions, kiln::pp::CondIx, tree::Tree};
-use std::path::Path;
 
 fn main() {
-    let dir = Path::new("/build/wp185-r2-check/scope-repro");
+    let dir = std::env::current_dir().unwrap();
     let source = std::fs::read_to_string(dir.join("pre.cpp")).unwrap();
-    let tree = Tree::new(dir, "kiln-probe", &[("a.cpp", source.as_bytes())]).unwrap();
+    let tree = Tree::new(&dir, "kiln-probe", &[("a.cpp", source.as_bytes())]).unwrap();
     let mut options = ParseOptions::default();
     options.pp_record = true;
     options.written = true;
