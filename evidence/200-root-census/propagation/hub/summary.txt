@@ -1,0 +1,60 @@
+rule	internal	entering	exiting	global
+PhysicalFriend	127	0	0	153
+S4:adl:h_reach	497	62	26	753
+S6:ordinary_lookup	4263	0	0	4345
+S7	228	6	6	455
+
+root	rules	cohort_reached_inside	cohort_reached_full	cohort_mutually_reachable_inside
+add4c9c9	S6:ordinary_lookup	633	633	633
+2a0d317f	S6:ordinary_lookup	633	633	633
+c87942de	S6:ordinary_lookup	633	633	633
+add4c9c9	all	1085	1085	928
+2a0d317f	all	1085	1085	928
+c87942de	all	1085	1085	928
+add4c9c9	all except PhysicalFriend	975	975	818
+2a0d317f	all except PhysicalFriend	975	975	818
+c87942de	all except PhysicalFriend	975	975	818
+add4c9c9	all except S4:adl:h_reach	928	928	928
+2a0d317f	all except S4:adl:h_reach	928	928	928
+c87942de	all except S4:adl:h_reach	928	928	928
+add4c9c9	all except S6:ordinary_lookup	27	27	2
+2a0d317f	all except S6:ordinary_lookup	1	1	1
+c87942de	all except S6:ordinary_lookup	1	1	1
+add4c9c9	all except S7	846	846	743
+2a0d317f	all except S7	846	846	743
+c87942de	all except S7	846	846	743
+
+root	reason	arm	internal_witness_links	cohort_targets
+2a0d317f	PhysicalFriend	physical_friend	121	121
+2a0d317f	S4Adl	adl:h_dep	3	3
+2a0d317f	S4Adl	adl:h_ent	5	5
+2a0d317f	S4Adl	adl:h_imp	119	19
+2a0d317f	S4Adl	adl:h_named	9	9
+2a0d317f	S4Adl	adl:h_op	28	25
+2a0d317f	S4Adl	adl:h_reach	298	263
+2a0d317f	S4Adl	adl:h_ro	1	1
+2a0d317f	S6Pin	ordinary_lookup	623	623
+2a0d317f	S7Primary	dependent_to_primary	35	35
+2a0d317f	S7Primary	primary_to_dependent	157	157
+add4c9c9	PhysicalFriend	physical_friend	117	117
+add4c9c9	S4Adl	adl:h_dep	3	3
+add4c9c9	S4Adl	adl:h_ent	9	8
+add4c9c9	S4Adl	adl:h_imp	137	19
+add4c9c9	S4Adl	adl:h_named	9	9
+add4c9c9	S4Adl	adl:h_op	27	26
+add4c9c9	S4Adl	adl:h_reach	298	260
+add4c9c9	S4Adl	adl:h_ro	1	1
+add4c9c9	S6Pin	ordinary_lookup	638	638
+add4c9c9	S7Primary	dependent_to_primary	34	34
+add4c9c9	S7Primary	primary_to_dependent	155	155
+c87942de	PhysicalFriend	physical_friend	121	121
+c87942de	S4Adl	adl:h_dep	3	3
+c87942de	S4Adl	adl:h_ent	5	5
+c87942de	S4Adl	adl:h_imp	128	21
+c87942de	S4Adl	adl:h_named	9	9
+c87942de	S4Adl	adl:h_op	27	25
+c87942de	S4Adl	adl:h_reach	268	242
+c87942de	S4Adl	adl:h_ro	1	1
+c87942de	S6Pin	ordinary_lookup	634	634
+c87942de	S7Primary	dependent_to_primary	36	36
+c87942de	S7Primary	primary_to_dependent	155	155
