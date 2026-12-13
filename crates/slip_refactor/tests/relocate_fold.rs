@@ -579,7 +579,8 @@ Alternate second_entry_type;
     let members = fx.extracted[0]
         .blobs
         .values()
-        .find_map(|(blob, _)| (blob.file == file).then(|| blob.row(FACT_KIND_MEMBERS)).flatten())
+        .filter(|(blob, _)| blob.file == file)
+        .find_map(|(blob, _)| blob.row(FACT_KIND_MEMBERS))
         .map(|bytes| MembersFact::from_bytes(bytes).unwrap())
         .expect("members fact for h.h");
     let [opening] = members.openings.as_slice() else {
