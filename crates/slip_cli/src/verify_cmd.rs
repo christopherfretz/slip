@@ -154,100 +154,16 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         Some(path) => harness_observers(&plan, path)?,
         None => commands::select_for_phase(&plan, &a.run, err),
     };
-    let closed_world = plan.closed_world
-        && !a.strict_patterns
-        && selected.len() == plan.observers.len()
-        && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile);
-    let tokens = commands::token_pool(a.run.jobs);
-    let options = commands::pool_options(&a.run, tokens.jobs(), err);
-    let mut worker = commands::worker_command(&a.run)?;
-    worker.args.extend(worker_options(a.findings, a.locate));
-    if closed_world {
-        worker.args.push("--closed-world".into());
-    }
-    let extra = JobExtra {
-        transform: None,
-        post: Some(Post { pre: 0, declared: declared_id, image: image.to_post() }),
-        files: None,
-    };
-
-    let run = pool::run_with(
+    let (summary, report) = verify_pass(
+        a,
         &store,
-        &plan_id,
+        (&plan, plan_id),
+        (&declared, declared_id),
+        &image,
         &selected,
-        Phase::Verify,
-        a.round,
-        &extra,
-        &worker,
-        &options,
-        &tokens,
-        &ProcSampler,
-    );
-    let summary = match run {
-        Ok(summary) => summary,
-        Err(PoolError::Cancelled) => return Err(Failure::Interrupted),
-        Err(PoolError::Store(e)) => return Err(commands::store_failure(store.root(), &e)),
-        Err(PoolError::Io(e)) => return Err(Failure::Input(format!("verify: {e}"))),
-        Err(PoolError::Refused(what)) => {
-            unreachable!("verify gives every job a post and no transform: {what}")
-        }
-    };
-
-    // The report (§7.1), observer by observer in plan order.
-    let header = Header {
-        plan: plan_id,
-        round: a.round,
-        declared: declared_id,
-        rules: declared.rules_id(),
-        image: image.maps().iter().map(|m| (m.subject.clone(), m.post.clone())).collect(),
-        limit: a.findings,
-        locate: a.locate,
-        plan_observers: plan.observers.len() as u64,
-        run: args::os_bytes(summary.run_path.as_os_str()).into_owned(),
-    };
-    let mut report = Report::new(header, &declared);
-    report.set_pattern_premise(plan.closed_world, closed_world, a.strict_patterns);
-    if let Some((ov_id, ov)) = image.overlay_of() {
-        report.overlay(ov_id, ov);
-    }
-    if a.strict_names {
-        // `--strict-names` (`spec/verify.md` §7.1): before the first `add`.
-        report.strict_names();
-    }
-    if a.strict_strings {
-        // `--strict-strings` (`spec/verify.md` §7.1, WP-188): before the first `add`.
-        report.strict_strings();
-    }
-    let positions: HashMap<Digest, u64> =
-        plan.observers.iter().enumerate().map(|(i, o)| (o.id, i as u64)).collect();
-    let last = last_shards(&summary.run);
-    let mut ownership_fold = OwnershipFolder::new(&store);
-    for o in &selected {
-        let verify = this_runs_shard(&store, &plan_id, a.round, o, &last)?;
-        // The comparison needs a map for parsed or diagnosed post-images.
-        // Residue grading also uses the pre-image when the post job failed.
-        let map = if report.has_residue_paths()
-            || verify.as_ref().is_some_and(|s| {
-                matches!(s.outcome.status, Status::Ok | Status::Diagnosed | Status::Rejected)
-            }) {
-            map_status(&store, &plan_id, 0, &o.id, Some(&mut report))?
-        } else {
-            None
-        };
-        let position = positions[&o.id];
-        ownership_fold
-            .add_observer(&mut report, position, &o.id, &o.main.path, verify.as_ref(), map)
-            .map_err(input)?;
-        report.directory_at(position, &o.command.directory);
-    }
-    let peak = ownership_fold
-        .finish(&mut report, a.findings as usize, &|pos| {
-            plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())
-        })
-        .map_err(input)?;
-    if report.has_rules() {
-        report.set_ownership_counters(peak.counters());
-    }
+        false,
+        err,
+    )?;
 
     if let Some(path) = &a.report {
         let mut doc = report.to_json();
@@ -281,6 +197,121 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         RunVerdict::NotVerified => status::FINDINGS,
         RunVerdict::Incomplete => status::INCOMPLETE,
     })
+}
+
+/// Runs the verifier on an already-bound plan and image. The caller owns the
+/// store and has checked map provenance and that this round can store verify
+/// shards.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn verify_pass(
+    a: &VerifyArgs,
+    store: &Store,
+    (plan, plan_id): (&slip_model::Plan, Digest),
+    (declared, declared_id): (&Declared, Digest),
+    image: &Image,
+    selected: &[Observer],
+    migration: bool,
+    err: &mut dyn Write,
+) -> Result<(pool::Summary, Report)> {
+    let closed_world = plan.closed_world
+        && !a.strict_patterns
+        && selected.len() == plan.observers.len()
+        && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile);
+    let tokens = commands::token_pool(a.run.jobs);
+    let options = commands::pool_options(&a.run, tokens.jobs(), err);
+    let mut worker = commands::worker_command(&a.run)?;
+    worker.args.extend(worker_options(a.findings, a.locate));
+    if closed_world {
+        worker.args.push("--closed-world".into());
+    }
+    let extra = JobExtra {
+        transform: None,
+        post: Some(Post { pre: 0, declared: declared_id, image: image.to_post() }),
+        files: None,
+    };
+
+    let run = pool::run_with(
+        store,
+        &plan_id,
+        selected,
+        Phase::Verify,
+        a.round,
+        &extra,
+        &worker,
+        &options,
+        &tokens,
+        &ProcSampler,
+    );
+    let summary = match run {
+        Ok(summary) => summary,
+        Err(PoolError::Cancelled) => return Err(Failure::Interrupted),
+        Err(PoolError::Store(e)) => return Err(commands::store_failure(store.root(), &e)),
+        Err(PoolError::Io(e)) => return Err(Failure::Input(format!("verify: {e}"))),
+        Err(PoolError::Refused(what)) => {
+            unreachable!("verify gives every job a post and no transform: {what}")
+        }
+    };
+
+    // The report (§7.1), observer by observer in plan order.
+    let header = Header {
+        plan: plan_id,
+        round: a.round,
+        declared: declared_id,
+        rules: declared.rules_id(),
+        image: image.maps().iter().map(|m| (m.subject.clone(), m.post.clone())).collect(),
+        limit: a.findings,
+        locate: a.locate,
+        plan_observers: plan.observers.len() as u64,
+        run: args::os_bytes(summary.run_path.as_os_str()).into_owned(),
+    };
+    let mut report = Report::new(header, declared);
+    if migration {
+        report.enable_migration_verdicts();
+    }
+    report.set_pattern_premise(plan.closed_world, closed_world, a.strict_patterns);
+    if let Some((ov_id, ov)) = image.overlay_of() {
+        report.overlay(ov_id, ov);
+    }
+    if a.strict_names {
+        // `--strict-names` (`spec/verify.md` §7.1): before the first `add`.
+        report.strict_names();
+    }
+    if a.strict_strings {
+        // `--strict-strings` (`spec/verify.md` §7.1, WP-188): before the first `add`.
+        report.strict_strings();
+    }
+    let positions: HashMap<Digest, u64> =
+        plan.observers.iter().enumerate().map(|(i, o)| (o.id, i as u64)).collect();
+    let last = last_shards(&summary.run);
+    let mut ownership_fold = OwnershipFolder::new(store);
+    for o in selected {
+        let verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
+        // The comparison needs a map for parsed or diagnosed post-images.
+        // Residue grading also uses the pre-image when the post job failed.
+        let map = if report.has_residue_paths()
+            || verify.as_ref().is_some_and(|s| {
+                matches!(s.outcome.status, Status::Ok | Status::Diagnosed | Status::Rejected)
+            }) {
+            map_status(store, &plan_id, 0, &o.id, Some(&mut report))?
+        } else {
+            None
+        };
+        let position = positions[&o.id];
+        ownership_fold
+            .add_observer(&mut report, position, &o.id, &o.main.path, verify.as_ref(), map)
+            .map_err(input)?;
+        report.directory_at(position, &o.command.directory);
+    }
+    let peak = ownership_fold
+        .finish(&mut report, a.findings as usize, &|pos| {
+            plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())
+        })
+        .map_err(input)?;
+    if report.has_rules() {
+        report.set_ownership_counters(peak.counters());
+    }
+
+    Ok((summary, report))
 }
 
 /// The declared changes of `--declared` (or none): read, validated (a

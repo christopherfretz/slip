@@ -2042,8 +2042,14 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `observers.plan` must equal the stored plan's observer count, and its
     `run` path bytes must match the path decoded from the child's run line.
     A non-object or a missing or mismatched identity field fails the run.
-    Acceptance requires the matching report selection and count, a
-    positive state, and no applicable per-observer or run-wide failure.
+    Acceptance requires the matching report selection and count. Reports
+    with D-1 `migration_verdicts` use the explicit grade for each selected
+    observer (`spec/verify.md` §10.5). A missing, duplicate or unknown
+    observer in that section invalidates the grades. A scoped grade still
+    requires the external Clang verdict. The whole-run verify verdict
+    must agree with the verify exit status in both report forms.
+    Without `migration_verdicts`, acceptance requires a positive state
+    and no applicable per-observer or run-wide failure.
     `--verify-timeout <seconds>`
     sets the deadline for each of `slip parse` and `slip verify`, with a
     default of 900 seconds (15 minutes). Parse finishes at status 0 or 1
