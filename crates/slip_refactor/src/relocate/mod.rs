@@ -955,7 +955,9 @@ pub(super) fn friend_ties(
 
         let bound = binding.bound.or_else(|| match ast.friend_entity(d) {
             FriendEntity::Redeclares(entity) => Some(entity),
-            FriendEntity::NewFriendOnly(entity) => ast.pattern_friend_declared(entity),
+            FriendEntity::NewFriendOnly(entity) => ast
+                .pattern_friend_declared(ast.entity_key(entity))
+                .filter(|&chain| keys.entity(entity) == chain),
             FriendEntity::NamedPerSpecialization(_) | FriendEntity::Type => None,
         });
         let Some(bound) = bound else {
@@ -992,8 +994,9 @@ pub(super) fn friend_ties(
             );
         };
         if binding.introduces {
-            let bound = ast.pattern_friend_declared(ast.entity_key(bound)).unwrap_or(bound);
-            for redecl in ast.redecls_of(bound) {
+            let bound = keys.entity(bound);
+            let pattern = ast.template_info(bound).and_then(|i| i.pattern).unwrap_or(bound);
+            for redecl in ast.redecls_of(pattern) {
                 let row = ast.decls.get(redecl);
                 if row.misc().friend() == FriendKind::None
                     && row.ctx().is_some_and(|c| {

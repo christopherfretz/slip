@@ -1,5 +1,7 @@
-# WP-158 fix round, review F1. Kiln instantiates the definition.
-# The later friend declaration shares its namespace identity, and the
-# changed overload in the instantiated body rejects the wrong image.
-exact derived
-derived-changed fr(X, D *)::<definition>
+# WP-158 fix round, review F1 (spec/digest.md §2.3 "a friend definition
+# not instantiated"): fr defined and then declared again in one class
+# template. The two written friend declarations collide even when Kiln
+# instantiates the definition. The friend's unit is indeterminate on both
+# sides, so the pair fails closed.
+indeterminate S::friend fr(X, D *)
+collisions 1

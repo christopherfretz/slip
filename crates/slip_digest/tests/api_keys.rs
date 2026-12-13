@@ -222,6 +222,61 @@ fn wp434_first_pattern_friend_preserves_the_linkage_of_the_named_chain() {
     );
 }
 
+#[test]
+fn wp434_pattern_friend_shares_a_chain_written_after_instantiation() {
+    snippet(
+        "template<class T> struct A { friend void f(long); template<class U> friend class G; };\n\
+         A<int> a;\n\
+         void f(long);\n\
+         template<class U> struct G {};",
+        |input| {
+            let ast = input.ast;
+            let mut keys = Keys::new(input);
+            for (name, kind) in [("f", DeclKind::Function), ("G", DeclKind::ClassTemplate)] {
+                let ds = decls(ast, name, kind);
+                assert_eq!(ds.len(), 3, "{name}: {ds:?}");
+                let [pattern, instance, named] = ds[..] else { unreachable!() };
+                assert_eq!(ast.pattern_friend_declared(pattern), Some(instance));
+                assert_eq!(ast.first(named), instance);
+                assert_eq!(keys.entity(pattern), instance);
+                assert_eq!(keys.key_id(pattern).unwrap(), keys.key_id(named).unwrap());
+                assert_eq!(keys.key(named).unwrap().parent, Parent::Root);
+            }
+        },
+    );
+}
+
+#[test]
+fn wp434_pattern_friend_keeps_its_unit_when_only_the_instantiation_declares_it() {
+    let first = "template<class T> struct A { friend void f(long); };";
+    let second = "template<class T> struct B { friend void f(long); };";
+    let before = snippet(&format!("{first}\n{second}"), |input| {
+        let ds = decls(input.ast, "f", DeclKind::Function);
+        assert_eq!(ds.len(), 2);
+        let mut keys = Keys::new(input);
+        let key = keys.key_id(ds[0]).unwrap();
+        assert_eq!(keys.key_id(ds[1]).unwrap(), key);
+        key
+    });
+    for with in [format!("{first}\n{second}\nA<int> a;"), format!("{first}\nA<int> a;\n{second}")] {
+        snippet(&with, |input| {
+            let ast = input.ast;
+            let ds = decls(ast, "f", DeclKind::Function);
+            assert_eq!(ds.len(), 3, "{ds:?}");
+            let pattern = ds[0];
+            let instance = ast.pattern_friend_declared(pattern).unwrap();
+            let mut keys = Keys::new(input);
+            let derived = keys.key_id(instance).unwrap();
+            assert_ne!(derived, before);
+            assert!(derived_keys(&digest(input, &RuleTable::empty())).contains(&derived));
+            for d in ds {
+                assert_eq!(ast.entity_key(d), pattern);
+                assert_eq!(keys.key_id(d).unwrap(), if d == instance { derived } else { before });
+            }
+        });
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tests 1, 6, 8: every pair test.
 
@@ -257,10 +312,27 @@ struct Tally {
 }
 
 /// The representative comes from the chain head of `d` or of its template.
-/// When that head is a first pattern friend, follow its separate chain.
+/// A first pattern friend joins a separate chain with a written declaration.
 fn entity_oracle(ast: &Ast, d: DeclId) -> DeclId {
-    let head = ast.described_template(d).map_or_else(|| ast.first(d), |t| ast.first(t));
-    ast.pattern_friend_declared(head).unwrap_or(head)
+    let d = ast.described_template(d).unwrap_or(d);
+    let head = ast.first(d);
+    let instantiation_chain = |other| {
+        let pattern = ast.template_info(other).and_then(|i| i.pattern).unwrap_or(other);
+        ast.self_and_prev(ast.latest(pattern)).all(|r| ast.instantiated_from(r).is_some())
+    };
+    if let Some(other) = ast.pattern_friend_declared(head) {
+        if !instantiation_chain(other) {
+            return other;
+        }
+    } else if let Some(pattern) = ast.pattern_friend_first(head) {
+        let d_pattern = ast.template_info(d).and_then(|i| i.pattern).unwrap_or(d);
+        let head_pattern = ast.template_info(head).and_then(|i| i.pattern).unwrap_or(head);
+        let on_chain = ast.self_and_prev(ast.latest(head_pattern)).any(|r| r == d_pattern);
+        if !on_chain && instantiation_chain(head) {
+            return pattern;
+        }
+    }
+    head
 }
 
 /// Whether the compiler declared entity `e`: it is a builtin, or no

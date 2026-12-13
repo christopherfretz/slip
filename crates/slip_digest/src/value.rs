@@ -809,7 +809,7 @@ fn name_string(w: &mut Walk<'_>, lit: StringLitId, origin: ExprId) -> Option<Nam
                 match best {
                     Some((b, _)) if b < span => {}
                     Some((b, g)) if b == span && ast.entity_key(g) != ast.entity_key(f) => {
-                        tie = true
+                        tie = true;
                     }
                     Some((b, _)) if b == span => {}
                     _ => {

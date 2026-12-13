@@ -875,14 +875,25 @@ pub struct WalkUnit {
     pub key_cause: Option<Cause>,
 }
 
-/// The redeclaration-chain head for the entity Kiln identifies. For a
-/// template pattern, use the template. A first pattern friend can key a
-/// separate chain. Use the head of that chain for the entity's properties.
+/// The redeclaration-chain head for the digest unit. Promote a template
+/// pattern to its template. A first pattern friend can share a unit with
+/// a separate chain that has a written declaration. An instantiation-only
+/// chain has its own derived unit (§2.2) and leaves the pattern's unit in
+/// place even when Kiln identifies the two chains as one entity.
 #[must_use]
 pub fn entity(ast: &slip_kiln::kiln::ast::Ast, d: DeclId) -> DeclId {
     let d = ast.described_template(d).unwrap_or(d);
     let key = ast.entity_key(d);
-    ast.pattern_friend_declared(key).unwrap_or(key)
+    let Some(chain) = ast.pattern_friend_declared(key) else { return key };
+    if ast.first(d) == chain && !ast.is_pattern_friend_link(d) {
+        return chain;
+    }
+
+    // A template's redeclarations and instantiation origins are recorded
+    // on its pattern. The first declaration can be instantiated even when
+    // a later declaration in the chain is written in the namespace.
+    let pattern = ast.template_info(chain).and_then(|i| i.pattern).unwrap_or(chain);
+    if ast.redecls_of(pattern).any(|r| ast.instantiated_from(r).is_none()) { chain } else { key }
 }
 
 /// Whether `e` is a TU-local unit's entity for its **unit id**

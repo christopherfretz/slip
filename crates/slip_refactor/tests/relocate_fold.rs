@@ -1565,27 +1565,34 @@ fn fold_wp291_instantiated_class_friend_ties_the_class() {
     }
 }
 
-/// WP-5134 provides the later declaration of this pattern friend without
-/// requiring an instantiation of the granting class.
+/// WP-5134 provides the later written declaration of this pattern friend,
+/// including when an instantiation declares the namespace entity first.
 #[test]
-fn fold_wp434_uninstantiated_class_friend_uses_the_recorded_binding() {
-    let source = "namespace legacy {\n\
-                  template<class T> struct C { template<class U> friend struct F; private: int p = 3; };\n\
-                  template<class U> struct F { int get() { return C<U>{}.p; } };\n\
-                  }\n";
-    let fx = Fixture::build(
-        "wp291_class_friend_uninstantiated",
-        &[("a.cpp", source)],
-        &[("a.cpp", &[])],
-    );
-    let mut opts = fx.opts();
-    opts.policy = Policy::parse("stay legacy::F\n").unwrap();
-    let out = fx.fold_with(&mut opts).unwrap();
-    assert_eq!(
-        out.stay_set.get(&fx.key_named("legacy::C")),
-        Some([StayReason::S7Primary].as_slice())
-    );
-    assert_eq!(out.physical_friend_links, 0);
+fn fold_wp434_class_friend_uses_the_recorded_binding() {
+    for (tag, demand) in [("pattern", ""), ("instance_first", "static_assert(sizeof(C<int>) > 0);")]
+    {
+        let source = format!(
+            "namespace legacy {{\n\
+             template<class T> struct C {{ template<class U> friend struct F; private: int p = 3; }};\n\
+             {demand}\n\
+             template<class U> struct F {{ int get() {{ return C<U>{{}}.p; }} }};\n\
+             }}\n"
+        );
+        let fx = Fixture::build(
+            &format!("wp434_class_friend_{tag}"),
+            &[("a.cpp", &source)],
+            &[("a.cpp", &[])],
+        );
+        let mut opts = fx.opts();
+        opts.policy = Policy::parse("stay legacy::F\n").unwrap();
+        let out = fx.fold_with(&mut opts).unwrap();
+        assert_eq!(
+            out.stay_set.get(&fx.key_named("legacy::C")),
+            Some([StayReason::S7Primary].as_slice()),
+            "{tag}"
+        );
+        assert_eq!(out.physical_friend_links, 0, "{tag}");
+    }
 }
 
 #[test]

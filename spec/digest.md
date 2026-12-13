@@ -203,6 +203,12 @@ from the canonical candidate, once, so the unit does not depend on which
 specialisation came first, and a definition another candidate holds is
 no part of it (that definition is its class specialisation's).
 
+When Kiln identifies a pattern friend with a separate redeclaration
+chain (WP-5134), the pattern friend shares its unit with that chain if
+the chain contains a written declaration. A chain made entirely by
+instantiation adds a derived unit and retains the pattern friend's
+declared unit (WP-434).
+
 A declaration in the body of a templated function, or of an instantiation
 of one, that names an entity outside that function (a block-scope
 `extern` declaration of a function or variable, a friend of a local
@@ -515,10 +521,9 @@ Kiln WP-3686 (PR #948 `60449e5d9`, pinned in WP-191) fixed this: in both
 two-class orders `fr(X, D *)::<definition>` is instantiated and differs
 (`rules/wp158/friend-two-classes-rev`, pitfall R26 `bad/`). The original
 request to Kiln is recorded in `docs/wp/WP-158.md` ("Fix round 1", "For
-Kiln"). The rules pair `rules/wp158/friend-two-classes-rev` and the
-pitfall row R26 check the differing definition. At the WP-5134 pin with
-the WP-434 identity reader, `friend-twice-one-class-rev` also records a
-difference in `fr(X, D *)::<definition>` and zero collisions.
+Kiln"). The rules pairs `rules/wp158/friend-two-classes-rev` (now
+differing) and `friend-twice-one-class-rev` (failing closed via the
+collision) and the pitfall row R26 pin this behaviour.
 
 ### 2.4 Operand units
 

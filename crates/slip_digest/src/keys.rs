@@ -179,7 +179,7 @@ const CTX_LIMIT: u32 = 4096;
 const LOCAL_ENTITY: Cause = Cause::Unaccounted("key/local");
 
 impl Walk<'_> {
-    /// The chain representative of the entity Kiln identifies.
+    /// The redeclaration-chain representative of the digest unit.
     pub(crate) fn entity(&self, d: DeclId) -> DeclId {
         crate::query::entity(self.ast, d)
     }
