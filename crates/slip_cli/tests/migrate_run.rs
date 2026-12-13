@@ -2981,3 +2981,5 @@ mod wp190_old_directive;
 mod wp197_guarded_namespace;
 #[path = "migrate_run/zz_wp197_probes.rs"]
 mod zz_wp197_probes;
+#[path = "migrate_run/zz_wp197_probes2.rs"]
+mod zz_wp197_probes2;
