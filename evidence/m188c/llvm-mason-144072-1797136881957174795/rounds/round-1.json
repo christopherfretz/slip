@@ -1,0 +1,677 @@
+{
+  "round": 1,
+  "stop_reason": "continue",
+  "planned": 303,
+  "unparsed": 0,
+  "edits": 0,
+  "edit_set_state": "refused",
+  "edit_set_id": "03fd16e1b68bca158184d338254fb49d330d0a065a5302794a9ebef8b2dd22a0",
+  "basis_id": "f1828f1a6ded18fd39fd73199d19724469339310e8dab6cb400d98231988cd21",
+  "basis_verified": true,
+  "stay_set_size": 3742,
+  "pins_added": 4,
+  "pins_total": 4,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 212,
+  "stayers": 17,
+  "stay_seeds_by_rule": {
+    "S1": 3741,
+    "S1g": 1
+  },
+  "t2_entities": [],
+  "sites_by_reason": {
+    "directive_visibility_unknown": 1
+  },
+  "pin_none_by_reason": {},
+  "pin_none_files": 0,
+  "pins_per_use": 4,
+  "pins_hf_only": 0,
+  "hf_roots": 0,
+  "macro_held": 0,
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 0,
+  "macro_edited_t2": 0,
+  "block_refusals": {
+    "directive_visibility_unknown": 1
+  },
+  "requalify_refusals": {},
+  "contested": {},
+  "indeterminate": {
+    "unaccounted": 90733,
+    "unsupported": 178
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 0,
+  "wraps": 0,
+  "wrap_causes": {},
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 334130245363,
+  "peak_rss_max": 329674752,
+  "peak_rss_sum": 3609255936,
+  "forced_sites": [
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 18114,
+      "hi": 18118
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 18190,
+      "hi": 18197
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 18268,
+      "hi": 18276
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 18328,
+      "hi": 18337
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 18378,
+      "hi": 18386
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 18426,
+      "hi": 18434
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 18474,
+      "hi": 18482
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 18518,
+      "hi": 18526
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 18570,
+      "hi": 18582
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 18642,
+      "hi": 18650
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 18692,
+      "hi": 18701
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 18750,
+      "hi": 18760
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 18803,
+      "hi": 18817
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 18892,
+      "hi": 18906
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 18980,
+      "hi": 18989
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 19053,
+      "hi": 19063
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 19107,
+      "hi": 19118
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 19167,
+      "hi": 19174
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 19225,
+      "hi": 19234
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 19299,
+      "hi": 19311
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 19385,
+      "hi": 19397
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 19442,
+      "hi": 19451
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 19494,
+      "hi": 19504
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 19564,
+      "hi": 19573
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 19618,
+      "hi": 19635
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 19679,
+      "hi": 19690
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 19726,
+      "hi": 19734
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 19776,
+      "hi": 19787
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 19827,
+      "hi": 19839
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 19883,
+      "hi": 19895
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 19936,
+      "hi": 19945
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 19988,
+      "hi": 19998
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 20058,
+      "hi": 20070
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 20115,
+      "hi": 20124
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 20167,
+      "hi": 20177
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 20220,
+      "hi": 20230
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 20278,
+      "hi": 20286
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 20342,
+      "hi": 20350
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 20392,
+      "hi": 20402
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 20437,
+      "hi": 20444
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 20484,
+      "hi": 20493
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 20545,
+      "hi": 20554
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 20612,
+      "hi": 20621
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 20685,
+      "hi": 20694
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 20745,
+      "hi": 20753
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 20809,
+      "hi": 20817
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 20870,
+      "hi": 20882
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 20947,
+      "hi": 20959
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 21018,
+      "hi": 21027
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 21080,
+      "hi": 21089
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 21127,
+      "hi": 21137
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 21178,
+      "hi": 21186
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 21257,
+      "hi": 21270
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 21348,
+      "hi": 21362
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 21439,
+      "hi": 21452
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 21525,
+      "hi": 21534
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 21611,
+      "hi": 21623
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 21714,
+      "hi": 21730
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 21826,
+      "hi": 21843
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 21931,
+      "hi": 21944
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 22032,
+      "hi": 22044
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 22127,
+      "hi": 22136
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 24191,
+      "hi": 24203
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 24357,
+      "hi": 24369
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 24868,
+      "hi": 24880
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 25094,
+      "hi": 25106
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 25338,
+      "hi": 25350
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 25680,
+      "hi": 25692
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 26082,
+      "hi": 26094
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 26560,
+      "hi": 26572
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 27076,
+      "hi": 27088
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 27611,
+      "hi": 27623
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 28183,
+      "hi": 28195
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 28815,
+      "hi": 28827
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 29345,
+      "hi": 29357
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 29935,
+      "hi": 29947
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 30562,
+      "hi": 30574
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 31226,
+      "hi": 31238
+    },
+    {
+      "class": "f4.rebuilt",
+      "path": "$CORPUS/llvm/build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+      "lo": 31952,
+      "hi": 31964
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 1192,
+      "hi": 1214
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 1418,
+      "hi": 1435
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 1593,
+      "hi": 1620
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 1864,
+      "hi": 1893
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 2202,
+      "hi": 2226
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 2356,
+      "hi": 2382
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 2739,
+      "hi": 2768
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 3103,
+      "hi": 3134
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 3350,
+      "hi": 3368
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 3678,
+      "hi": 3705
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 3930,
+      "hi": 3956
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 4237,
+      "hi": 4270
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 4442,
+      "hi": 4459
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 4663,
+      "hi": 4696
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 5364,
+      "hi": 5395
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 6569,
+      "hi": 6590
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 7548,
+      "hi": 7569
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 8186,
+      "hi": 8207
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 8509,
+      "hi": 8530
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 8765,
+      "hi": 8786
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 9526,
+      "hi": 9547
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 10028,
+      "hi": 10049
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 10251,
+      "hi": 10276
+    }
+  ],
+  "forced_sites_by_class": {
+    "f2.declarator_placement_unknown": 23,
+    "f4.rebuilt": 79
+  },
+  "physical_friend_links": 236
+}

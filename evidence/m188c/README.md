@@ -1,0 +1,2 @@
+M1 B2 judged, harness-fixed 18a1f640a, tp.dependency-stays SLIP_CF_FORCE=1 SLIP_CF_TARGET: moved 203/229 88.6% (main real-shape 148/212 69.8% on an older owned count), 2 rounds, 4 pins; clang_rejected 3, verify_rejected 1, indeterminate 14, unchanged 285, verified 0, vbo 0, wrong 0. Extras: final.patch, verify-store.tgz.
+Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.
