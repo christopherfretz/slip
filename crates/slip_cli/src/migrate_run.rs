@@ -635,7 +635,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 } else if (c.name == "m4.rq.p0_split"
                     || c.name == "m4.rq.p0_view_split"
                     || c.name == "m4.rq.pin_none.no_unit_holder"
-                    || c.name == "m4.rq.pin_none.units_stay")
+                    || c.name == "m4.rq.pin_none.units_stay"
+                    || c.name.starts_with("m4.rq.probe.yaml_io_"))
                     && c.value > 0
                 {
                     *requalify_refusals.entry(c.name.clone()).or_insert(0) += c.value;

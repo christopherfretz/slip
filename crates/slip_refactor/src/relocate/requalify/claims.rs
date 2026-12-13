@@ -305,6 +305,22 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     judge: Judge,
     decline: &dyn Fn(WrittenRefId) -> bool,
 ) -> Result<(), String> {
+    // This branch only replays the recorded LLVM file. An audit run leaves
+    // its claims in place and prints the same selection evidence.
+    let requested_mode = std::env::var_os("SLIP_PROBE_YAML_IO_UNPIN");
+    let probe_mode = match requested_mode.as_deref() {
+        None => "default_active",
+        Some(mode) if mode == "audit" || mode == "0" => "audit",
+        Some(_) => "explicit_active",
+    };
+    let probe_active = probe_mode != "audit";
+    let yaml_file = b"/llvm/lib/Support/YAMLTraits.cpp";
+    if let Some(input) = unit.inputs().iter().find(|input| input.path.ends_with(yaml_file)) {
+        builder.add_counter(
+            &format!("m4.rq.probe.yaml_io_map.{probe_mode}.{}.{}", input.size, input.content),
+            1,
+        );
+    }
     let ast = unit.ast();
     // π from `plan_blocks`' claims, before any claim of ours is added (§11.2).
     let mut world = World::build(unit, rule, ownership, builder)?;
@@ -1348,22 +1364,46 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 if deferred && keys_pinned.is_empty() {
                     continue;
                 }
-                // Counterfactual branch only. Leave the name as written and
-                // let the ordinary image judges grade the attempted migration.
-                if std::env::var_os("SLIP_PROBE_YAML_IO_UNPIN").is_some()
-                    && reason == Reason::DeclaratorPlacementUnknown
-                    && tier == tiers::T0
-                    && [1228, 1270, 1298, 1346, 1404].contains(&lo)
-                    && hi == lo + 2
-                    && unit
-                        .real_path(file)
-                        .is_some_and(|p| p.ends_with(b"/llvm/lib/Support/YAMLTraits.cpp"))
-                    && matches!(keys_pinned.as_slice(), [(key, _)] if key.to_string()
-                        == "add4c9c9391d0ffd9594591349739e812401f83973b01c577444ef4165daf616")
+                // Match the file identity used by push_refuse and the
+                // round-one EDTS, not a separate spelling of the input path.
+                if (reason == Reason::DeclaratorPlacementUnknown
+                    || [1228, 1270, 1298, 1346, 1404].contains(&lo))
+                    && let Some(input) = files(file).filter(|input| input.path.ends_with(yaml_file))
                 {
-                    eprintln!("yaml-io-unpin	{lo}	{hi}");
-                    *counters.entry("m4.rq.probe.yaml_io_unpin".to_owned()).or_default() += 1;
-                    continue;
+                    let exact = input.size == 31111
+                        && input.content
+                            == Digest::from_hex(
+                                "c6ac74f0bc64fcb003fe333cb0eb38691bae642b0b4e27d0fc4f55dd461aced6",
+                            )
+                            .expect("recorded YAMLTraits pre-image digest")
+                        && reason == Reason::DeclaratorPlacementUnknown
+                        && [1228, 1270, 1298, 1346, 1404].contains(&lo)
+                        && hi == lo + 2
+                        && macro_site.is_none()
+                        && matches!(keys_pinned.as_slice(), [(key, _)] if *key == Digest::from_hex(
+                            "add4c9c9391d0ffd9594591349739e812401f83973b01c577444ef4165daf616"
+                        ).expect("recorded yaml::IO pin key"));
+                    let pins = if keys_pinned.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        keys_pinned
+                            .iter()
+                            .map(|(key, _)| key.to_string())
+                            .collect::<Vec<_>>()
+                            .join("_")
+                    };
+                    let reason = reason.name();
+                    let macro_site = u8::from(macro_site.is_some());
+                    let exact_match = u8::from(exact);
+                    let trace = format!(
+                        "m4.rq.probe.yaml_io_site.{probe_mode}.{lo}.{hi}.{reason}.tier{tier}.macro{macro_site}.exact{exact_match}.pins_{pins}"
+                    );
+                    *counters.entry(trace).or_default() += 1;
+                    *counters.entry("m4.rq.probe.yaml_io_seen".to_owned()).or_default() += 1;
+                    if exact && probe_active {
+                        *counters.entry("m4.rq.probe.yaml_io_unpin".to_owned()).or_default() += 1;
+                        continue;
+                    }
                 }
                 let mut none_cause = None;
                 if keys_pinned.is_empty() {
