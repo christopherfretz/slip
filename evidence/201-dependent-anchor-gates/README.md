@@ -45,7 +45,7 @@ round JSON. This is a read-only check and does not need another parse.
 SLIP_JOIN_STORE="$store" \
 SLIP_JOIN_SIDECARS="$out/round-1" \
 SLIP_JOIN_EDTS="$round_1_edts" \
-cargo test -p slip_cli --bin slip retained_anchor_join -- --ignored --nocapture
+cargo test -p slip_cli --lib retained_anchor_join -- --ignored --nocapture
 ```
 
 The report counts original and replayed Map claims, sidecar entries,

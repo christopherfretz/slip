@@ -157,6 +157,7 @@ fn retained_anchor_join() {
         let pins = ordinary.pins_of(PinSite::Range(at)).unwrap_or_default();
         println!(
             "{} {lo}..{hi} accepted_offers={accepted} joined={joined:?} all_readers_ok={} pin_count={}",
+            watch.path,
             offers.readers[&file.path].is_subset(&observed),
             pins.len()
         );
