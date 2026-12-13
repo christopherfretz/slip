@@ -19,6 +19,7 @@
 #   tier          landing | daily | nightly | weekly | manual
 #   state         planned | bring-up | met | parked
 #   max_rounds    `--max-rounds` (default 8)
+#   residue_budget  `--residue-budget` (default 0)
 #   jobs          `-j` (a run's `-j` overrides it)
 #   policy        a policy file (spec/migrate.md §7), relative to the
 #                 repository, passed as `slip migrate run --policy`
