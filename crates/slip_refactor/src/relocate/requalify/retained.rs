@@ -260,7 +260,7 @@ pub(super) fn trace_c1_session<'u>(
         return Err("ProjectionRuleNotSimple".into());
     };
     let new_root = std::str::from_utf8(new_root).map_err(|_| "ProjectionRuleNotSimple")?;
-    let openings = world.retained_openings().ok_or("ProjectionOpeningsRefused")?;
+    let openings = world.trace_c1_openings()?;
     let pp = unit.pp_record().ok_or("ProjectionNoPpRecord")?;
     let ast = unit.ast();
     let sm = unit.sm();

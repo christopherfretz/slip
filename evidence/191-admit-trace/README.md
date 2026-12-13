@@ -96,3 +96,25 @@ In the existing guarded-reopening smoke replay, set
 certifies two rooted types and one relative expression whose original
 cut-and-paste query refused. The original and traced `.sites` and
 `.judge` output files match byte for byte.
+
+The opening selection matches the parked C-1 branch at `0f12a46ee`.
+It leaves a refused whole root opening in the old namespace. A refused
+nested opening whose owner is moving or unknown still blocks the session.
+The comparison lists those opening offsets in its refusal. The first
+comparison at `e6040eaa4` used D-1's broader guard, which stopped before
+Kiln whenever the observer had any block refusal.
+
+To exercise the difference, insert these lines after the include in the
+guarded-reopening smoke input and replay the first basis:
+
+```cpp
+#define OPEN_LEGACY namespace legacy {
+OPEN_LEGACY
+int other() { return 1; }
+}
+```
+
+The first round reports `macro_body` for the added opening. The C-1
+comparison still certifies the same two rooted types and one relative
+expression at the separate plain opening. The traced and untraced
+site files match byte for byte.

@@ -353,6 +353,43 @@ impl<'u> World<'u> {
         (!openings.is_empty()).then_some(openings)
     }
 
+    /// C-1's opening selection for the comparison probe. Refused roots
+    /// stay; an unplaced nested opening under a renamed root blocks the
+    /// projection. The shipping D-1 retained-declarator query keeps its own
+    /// stricter selection above.
+    pub(super) fn trace_c1_openings(&self) -> Result<Vec<(DeclId, Option<&RootSegments>)>, String> {
+        let renamed = |root: &DeclId| {
+            self.roots.get(root) == Some(&Planned::Renamed) && !self.refused.contains(root)
+        };
+        let describe = |d| {
+            self.ast
+                .decl_extents
+                .get(d)
+                .and_then(|extent| opening_start(self.sm, extent.full))
+                .map_or_else(
+                    || format!("{d:?}"),
+                    |(file, offset)| format!("{}@{offset}", self.sm.file_name(file)),
+                )
+        };
+        let mut blocked: Vec<_> = self
+            .refused
+            .iter()
+            .copied()
+            .filter(|d| !self.roots.contains_key(d) && self.root_of(*d).is_none_or(|r| renamed(&r)))
+            .map(describe)
+            .collect();
+        blocked.sort();
+        if !blocked.is_empty() {
+            return Err(format!("ProjectionNestedOpeningRefused: {}", blocked.join(", ")));
+        }
+        Ok(self
+            .roots
+            .keys()
+            .filter(|root| renamed(root))
+            .map(|&root| (root, self.wrapped.get(&root)))
+            .collect())
+    }
+
     /// Selected lexical root openings for Kiln's in-place declarator query.
     /// The query projects whole openings. A wrapped root that contains an
     /// opening of the owning namespace requires a different projection.
