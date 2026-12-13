@@ -1,8 +1,8 @@
 //! Checked refusal of nested directive guards that can change an existing qualifier.
 use super::wp361_dir_residue::{round_sites, wp361_run_soft};
 
-const RETAINED: &str =
-    "#pragma once\nnamespace legacy::yaml { struct Node {}; void retained(); }\n";
+const RETAINED: &str = "#pragma once\n\
+                        namespace legacy::yaml { struct Node { void method(); }; void retained(); }\n";
 
 const IMPORTS: &str = "#include \"dep/yaml.h\"\nnamespace legacy { struct Moved {}; }\n\
                        using namespace legacy;\nusing namespace yaml;\n";
@@ -35,7 +35,8 @@ fn guarded_namespace_refuses_a_nested_stub_with_an_unproved_head() {
 #[test]
 fn guarded_namespace_refuses_a_nested_stub_with_a_local_late_mover() {
     let src = format!(
-        "{IMPORTS}{RETAINED_HEAD}{LATE_OPENING}int reads_later() {{ return late_mover(); }}\n"
+        "{IMPORTS}Moved *moved;\nNode *old;\nvoid yaml::Node::method() {{}}\n\
+         {LATE_OPENING}int reads_later() {{ return late_mover(); }}\n"
     );
     check_guarded_pair(
         "late-nested-guard",

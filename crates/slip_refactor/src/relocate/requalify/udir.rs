@@ -157,12 +157,23 @@ fn visibility_refusal(
     })
 }
 
-/// The recorded names of qualifiers that start with unqualified lookup.
-fn unqualified_qualifier_heads(unit: &Unit<'_>) -> HashSet<Symbol> {
+/// The recorded names of declarator heads that start with unqualified lookup.
+fn unqualified_declarator_heads(unit: &Unit<'_>) -> HashSet<Symbol> {
     let ast = unit.ast();
     let refs = &ast.written_refs;
     refs.iter()
-        .filter(|(_, row)| row.role == RefRole::Nns && row.qualifier.link() == QualLink::None)
+        .filter(|(_, row)| row.role == RefRole::Redecl)
+        .filter_map(|(mut id, _)| {
+            for _ in 0..MAX_CHAIN {
+                let row = refs.get(id);
+                match row.qualifier.link() {
+                    QualLink::Entry(previous) => id = previous,
+                    QualLink::None if row.role == RefRole::Nns => return Some((id, row)),
+                    _ => break,
+                }
+            }
+            None
+        })
         .flat_map(|(id, row)| {
             let recorded =
                 row.found.or(row.entity).and_then(|decl| ast.decls.get(decl).name().as_ident());
@@ -187,7 +198,7 @@ fn check_guarded_pair(
                 && path.len() > root_len
                 && path[root_len..].iter().any(|name| {
                     qualifier_heads
-                        .get_or_insert_with(|| unqualified_qualifier_heads(unit))
+                        .get_or_insert_with(|| unqualified_declarator_heads(unit))
                         .contains(name)
                 }) =>
         {

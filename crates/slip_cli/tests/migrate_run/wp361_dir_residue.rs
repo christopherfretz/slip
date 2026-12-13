@@ -282,10 +282,11 @@ fn wp361_block_directive_in_a_header_with_two_includers() {
 
 /// Boundary: a directive in the body of a function that moves is on the movers'
 /// side and keeps its text; the name it finds that stays is written toward its
-/// entity instead.
+/// entity instead. WP-442's declarator guard must leave this directive path
+/// available.
 #[test]
 fn wp361_block_directive_in_a_moving_function_is_not_rooted() {
-    let (patch, report) = wp343_run(
+    let (patch, report, summary) = wp343_run_summary(
         "block-mover",
         &[
             ("dep/keep.h", DEP),
@@ -302,6 +303,7 @@ fn wp361_block_directive_in_a_moving_function_is_not_rooted() {
         ],
         &["a.cpp"],
     );
+    assert_eq!(round_sites(&summary, 1, "directive_visibility_unknown"), 0, "{summary:?}");
     assert!(
         patch.contains(
             "{ using namespace sys::fs; return ::legacy::sys::fs::stays_fs() + moving_fs(); }"
