@@ -2035,7 +2035,8 @@ fn migrate_run_writes_stay_explanation() {
              struct P {};\n\
              int dead(P);\n}\n";
     let a = "#include \"h.h\"\nnamespace legacy {\ninline int m() { return 1; }\n}\n\
-             int u() { legacy::C c; return c.f() + legacy::only() + legacy::m() + legacy::s(); }\n";
+             int u() { legacy::C c; return c.f() + legacy::only() + legacy::m() + legacy::s()\n\
+                 + legacy::dead({}) + legacy::t<char>('x'); }\n";
     fs::write(src.join("h.h"), h).unwrap();
     fs::write(src.join("a.cpp"), a).unwrap();
     let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
@@ -2970,6 +2971,9 @@ mod wp397_witness_e2e;
 
 #[path = "migrate_run/residue_budget.rs"]
 mod residue_budget;
+
+#[path = "migrate_run/wp406_paired_routes.rs"]
+mod wp406_paired_routes;
 
 #[path = "migrate_run/wp190_old_directive.rs"]
 mod wp190_old_directive;

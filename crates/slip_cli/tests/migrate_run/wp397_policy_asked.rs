@@ -7,8 +7,8 @@ use super::*;
 /// One run over a header that gives each entry its fate:
 /// - `stay legacy::s()` and `moves legacy::only()` are honoured (`only` is
 ///   declared only, so S2 would keep it, and `moves` overrides S2);
-/// - `moves legacy::t<char>(char)` is held by S7: its primary template is
-///   declared only and stays (S2), and a specialization stays with it;
+/// - `moves legacy::t<char>(char)` is held by S7: the odr-used, declared-only
+///   `t<int>` stays under S2, and the primary and other specialization stay with it;
 /// - `moves legacy::formatv()` is held by a pin: its opening is a macro body,
 ///   so round 1 pins it (S6) and round 2 keeps it.
 const HEADER: &str = "#pragma once\nnamespace legacy {\n\
@@ -20,7 +20,7 @@ const HEADER: &str = "#pragma once\nnamespace legacy {\n\
 const MACRO: &str = "#pragma once\n#define OPEN_LEGACY namespace legacy {\nOPEN_LEGACY\n\
      inline int formatv() { return 0; }\n}\n";
 const MAIN: &str = "#include \"h.h\"\n#include \"other.h\"\n\
-     int u() { return legacy::only() + legacy::t('c') + legacy::s() + legacy::m() + legacy::formatv(); }\n";
+     int u() { return legacy::only() + legacy::t('c') + legacy::t(1) + legacy::s() + legacy::m() + legacy::formatv(); }\n";
 const POLICY: &str = "stay legacy::s()\nmoves legacy::only()\nmoves legacy::t<char>(char)\n\
      moves legacy::formatv()\n";
 

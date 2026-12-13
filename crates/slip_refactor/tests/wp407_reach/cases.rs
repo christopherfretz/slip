@@ -18,9 +18,8 @@ fn lost(done: &Done) -> Vec<(String, String)> {
 }
 
 /// (a) A staying free function holds no parameter type. `operator<<` over `Time`
-/// is declared and defined nowhere (the shape of a dead declaration in a support
-/// header), so it stays; `Time` moves with the rest, and the run reports the
-/// reach of the operator from `Time` as lost.
+/// has an address taken and no visible definition, so it stays. Both parameter
+/// types move, and the run reports the operator's reach from each as lost.
 #[test]
 fn wp407_staying_function_holds_no_parameter_type() {
     let src = "namespace legacy {
@@ -29,6 +28,7 @@ struct Time { int t; };
 Stream &operator<<(Stream &s, Time t);
 inline int unrelated() { return 42; }
 }
+void take_operator_address() { (void)&legacy::operator<<; }
 ";
     let got = converge("wp407_dead_op", &[("t.cpp", src)], &[("t.cpp", &[])], "");
     assert!(got.stays("legacy::operator<<"), "{}", got.summary());
@@ -122,10 +122,10 @@ inline bool fromJSON(const Value &e, int &out) { out = e.v; return true; }
     assert!(lost(&got).is_empty(), "{}", got.summary());
 }
 
-/// (c) `is_separator` is declared and defined nowhere, so it stays. With a call
-/// that finds it by argument-dependent lookup from outside `from`, the call's
-/// evidence row decides `Style`'s fate: it stays. Without the call, only the
-/// potential reach is left: `Style` moves and the reach is reported lost.
+/// (c) `is_separator` is odr-used and has no visible definition, so it stays.
+/// The argument-dependent call supplies evidence that holds `Style`. The
+/// qualified address use supplies only S2 evidence, so `Style` moves and the
+/// potential reach is reported lost.
 #[test]
 fn wp407_pinned_function_type_decided_by_evidence() {
     let decl = "namespace legacy { struct Style {}; bool is_separator(char, Style); }\n";
@@ -136,7 +136,9 @@ fn wp407_pinned_function_type_decided_by_evidence() {
     assert_eq!(arm(&got, "legacy::Style").as_deref(), Some("adl:h_named"), "{}", got.summary());
     assert!(lost(&got).is_empty(), "{:?}\n{}", lost(&got), got.summary());
 
-    let got = converge("wp407_sep_none", &[("t.cpp", decl)], &[("t.cpp", &[])], "");
+    let with_address =
+        format!("{decl}void take_separator_address() {{ (void)&legacy::is_separator; }}\n");
+    let got = converge("wp407_sep_none", &[("t.cpp", &with_address)], &[("t.cpp", &[])], "");
     assert!(got.stays("legacy::is_separator"), "{}", got.summary());
     assert!(!got.stays("legacy::Style"), "{}", got.summary());
     assert_eq!(

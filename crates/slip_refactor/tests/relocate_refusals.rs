@@ -984,6 +984,7 @@ fn plan_observer_full(
     let parse = |phase_round: u64| {
         let mut opts = ParseOptions::default();
         opts.pp_record = true;
+        opts.odr_uses = true;
         opts.written = true;
         (opts, phase_round)
     };
