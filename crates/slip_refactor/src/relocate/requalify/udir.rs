@@ -171,6 +171,38 @@ fn unqualified_qualifier_heads(unit: &Unit<'_>) -> HashSet<Symbol> {
         .collect()
 }
 
+/// A nested guard can introduce a competing qualifier through an earlier
+/// root import. Require projected lookup before inserting such a guard
+/// (Kiln WP-5231).
+fn check_guarded_pair(
+    unit: &Unit<'_>,
+    root_len: usize,
+    qualifier_heads: &mut Option<HashSet<Symbol>>,
+    after: DirectiveAfter,
+    edit: UdirEdit,
+) -> Applied {
+    match edit {
+        UdirEdit::Pair { file, at, semi_lo, ref path, ref subjects, .. }
+            if after == DirectiveAfter::PairGuarded
+                && path.len() > root_len
+                && path[root_len..].iter().any(|name| {
+                    qualifier_heads
+                        .get_or_insert_with(|| unqualified_qualifier_heads(unit))
+                        .contains(name)
+                }) =>
+        {
+            let edit = UdirEdit::RefuseVisibility {
+                file,
+                lo: semi_lo,
+                hi: at,
+                subjects: subjects.clone(),
+            };
+            Applied { after: DirectiveAfter::RefuseVisibility, edit }
+        }
+        _ => Applied { after, edit },
+    }
+}
+
 /// The after-image directive set of `unit` from the basis (module docs).
 ///
 /// # Errors
@@ -267,29 +299,8 @@ pub(super) fn after_image<L: BasisPartLoader>(
                 .map(|(_, _, range)| range);
         }
         if let Some(edit) = edit {
-            let applied = match edit {
-                UdirEdit::Pair { file, at, semi_lo, ref path, ref subjects, .. }
-                    if after == DirectiveAfter::PairGuarded
-                        && path.len() > rule.to.len()
-                        && path[rule.to.len()..].iter().any(|name| {
-                            qualifier_heads
-                                .get_or_insert_with(|| unqualified_qualifier_heads(unit))
-                                .contains(name)
-                        }) =>
-                {
-                    // A nested guard can introduce a competing qualifier
-                    // through an earlier root import. Require the projected
-                    // lookup before inserting it (Kiln WP-5231).
-                    let edit = UdirEdit::RefuseVisibility {
-                        file,
-                        lo: semi_lo,
-                        hi: at,
-                        subjects: subjects.clone(),
-                    };
-                    Applied { after: DirectiveAfter::RefuseVisibility, edit }
-                }
-                _ => Applied { after, edit },
-            };
+            let applied =
+                check_guarded_pair(unit, rule.to.len(), &mut qualifier_heads, after, edit);
             out.insert(d, applied);
         } else {
             read.unwritable += 1;
