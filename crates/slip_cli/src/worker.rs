@@ -546,11 +546,12 @@ impl BlobSink for StoreBlobSink<'_> {
     }
 }
 
-fn survey_counters(facts: &ObserverFacts) -> [Counter; 3] {
+fn survey_counters(facts: &ObserverFacts) -> [Counter; 4] {
     [
         ("m4.s0.fact_bytes", facts.survey_fact_bytes),
         ("m4.s0.directive_table_passes", facts.directive_table_passes),
         ("m4.survey.owned_refs_bytes", facts.owned_refs_bytes),
+        ("m4.survey.paired_routes", facts.paired_routes),
     ]
     .map(|(name, value)| Counter { name: name.to_owned(), value })
 }
@@ -578,6 +579,7 @@ fn map_shard_survey(
     parse.lookups = true;
     parse.written = true;
     parse.pp_record = true;
+    parse.odr_uses = true;
     let directory = &observer.command.directory;
     let (mut shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
         let places = unit.lookups().map(|l| {
@@ -830,6 +832,7 @@ fn map_shard_migrate_plan(
     parse.lookups = negatives;
     parse.written = true;
     parse.pp_record = true;
+    parse.odr_uses = true;
     let directory = &observer.command.directory;
     let transform_id = mp.transform_id;
     let (mut shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {

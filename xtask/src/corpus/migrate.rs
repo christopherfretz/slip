@@ -1637,6 +1637,7 @@ fn execute_run(
         ("s8_units", u64_val(summary.s8_units)),
         ("line_directives", summary.line_directives.map_or(Value::Null, u64_val)),
         ("line_shifting_edits", summary.line_shifting_edits.map_or(Value::Null, u64_val)),
+        ("paired_routes", summary.paired_routes.map_or(Value::Null, u64_val)),
         ("frozen_observers", relative_json(&summary.frozen_observers, &prefixes)),
         (
             "ft1_unbound_pattern_fallback",
@@ -2615,6 +2616,9 @@ struct MigrateSummary {
     /// The uses of replace edits that shift lines (WP-390); `None` likewise.
     line_shifting_edits: Option<u64>,
     certified_sites: u64,
+    /// The ordinary routes the paired-route rule judged alive (WP-406); `None` from a
+    /// slip that does not report them.
+    paired_routes: Option<u64>,
     rounds_raw: Value,
     survey: PhaseMetrics,
     plan: PhaseMetrics,
@@ -2969,6 +2973,8 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
     let line_shifting_edits = get_field(v, "line_shifting_edits")
         .map(|_| summary_number(v, "line_shifting_edits"))
         .transpose()?;
+    let paired_routes =
+        get_field(v, "paired_routes").map(|_| summary_number(v, "paired_routes")).transpose()?;
     let rounds_raw = summary_records(v, "rounds")?;
     if members(&rounds_raw).is_none_or(|rounds| rounds.len() as u64 != rounds_run) {
         return Err("migration summary `rounds_run` does not match `rounds`".to_owned());
@@ -3017,6 +3023,7 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         line_directives,
         line_shifting_edits,
         certified_sites,
+        paired_routes,
         rounds_raw,
         survey: phase("survey")?,
         plan: phase("plan")?,
