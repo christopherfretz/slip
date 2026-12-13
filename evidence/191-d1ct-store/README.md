@@ -1,0 +1,2 @@
+D-1 consistent-preview freeze 558c823ed tp.dependency-stays kept run (Kiln tree 8de8df657 = Kiln main e6c169b5f): moved_owned 64.6% (148/229) = main 148, wrong 0, pins 59, judge passes 0.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
