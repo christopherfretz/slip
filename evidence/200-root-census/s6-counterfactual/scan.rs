@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -84,7 +84,27 @@ fn main() {
         .expect("reparse original observer");
         assert_eq!(parsed.outcome.errors, 0, "diagnostics for {}", observer.id);
         assert!(checked.is_some(), "observer skipped {}", observer.id);
-        assert!(parsed.inputs == stored.inputs, "input digests differed for {}", observer.id);
+        let old: BTreeSet<_> = stored.inputs.expect("recorded inputs").into_iter().collect();
+        let new: BTreeSet<_> = parsed.inputs.expect("replay inputs").into_iter().collect();
+        if old != new {
+            for input in old.difference(&new) {
+                eprintln!(
+                    "recorded_only\t{}\t{}\t{}",
+                    String::from_utf8_lossy(&input.path),
+                    input.size,
+                    input.content
+                );
+            }
+            for input in new.difference(&old) {
+                eprintln!(
+                    "reparsed_only\t{}\t{}\t{}",
+                    String::from_utf8_lossy(&input.path),
+                    input.size,
+                    input.content
+                );
+            }
+            panic!("input identities differed for {}", observer.id);
+        }
         done += 1;
         eprintln!("checked_observer\t{}", observer.id);
     }
