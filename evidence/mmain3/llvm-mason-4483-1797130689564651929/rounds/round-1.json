@@ -1,0 +1,90 @@
+{
+  "round": 1,
+  "stop_reason": "continue",
+  "planned": 297,
+  "unparsed": 0,
+  "edits": 0,
+  "edit_set_state": "refused",
+  "edit_set_id": "d8ca587f56188e5ad80ac01aebabc8f61ea0c6d2d1303537d9e92312cebabc7c",
+  "basis_id": "e7967f95ea156d2d8a8fbbcd6f925508523b0e14b4815260e2ee077fc82da2fd",
+  "basis_verified": true,
+  "stay_set_size": 1538,
+  "pins_added": 837,
+  "pins_total": 837,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 2452,
+  "stayers": 1443,
+  "stay_seeds_by_rule": {
+    "PhysicalFriend": 199,
+    "S1g": 3,
+    "S2": 59,
+    "S4": 397,
+    "S6": 608,
+    "S7": 272
+  },
+  "sites_by_reason": {
+    "contested": 75,
+    "declarator_placement_unknown": 106,
+    "directive_visibility_unknown": 4,
+    "found_split": 4,
+    "macro_body": 16,
+    "rebuilt": 62,
+    "spell_rejected": 2571,
+    "spell_rejected:admit_image_lookup_failed": 2527,
+    "spell_rejected:anchor_unnamed": 43,
+    "spell_rejected:in_place_not_namespace_member": 1,
+    "stay_not_honoured": 15,
+    "tag_declares": 7,
+    "unnamed_view": 7
+  },
+  "pin_none_by_reason": {},
+  "pin_none_files": 0,
+  "pins_per_use": 745,
+  "pins_hf_only": 92,
+  "hf_roots": 15,
+  "macro_held": 244,
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 0,
+  "macro_edited_t2": 0,
+  "block_refusals": {
+    "declarator_placement_unknown": 106,
+    "directive_visibility_unknown": 4,
+    "found_split": 4,
+    "include_split": 9,
+    "macro_body": 16,
+    "rebuilt": 62,
+    "spell_rejected": 2571,
+    "stay_not_honoured": 16,
+    "tag_declares": 7,
+    "unnamed_view": 7
+  },
+  "requalify_refusals": {
+    "m4.rq.t2.declarative": 30,
+    "rq_unemitted": 28473
+  },
+  "contested": {
+    "contested": 75,
+    "rq_contested": 82
+  },
+  "indeterminate": {
+    "unaccounted": 86948
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 16,
+  "wraps": 0,
+  "wrap_causes": {
+    "cond_imbalance": 1
+  },
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 181737088624,
+  "peak_rss_max": 347709440,
+  "peak_rss_sum": 2768343040,
+  "physical_friend_links": 236
+}
