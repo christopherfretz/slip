@@ -4033,10 +4033,11 @@ also satisfies the ordinary indivisible reduction.
 
 A refuted or unobserved site advances at most once per pass. If diagnosed
 readers account for all missing answers at a site, that site is blinded
-unless a physical diagnostic refutes its spelling. A blinded site keeps its rung and
-supplies no new pins. If another site advances, recheck the blinded site
-on the resulting image. If a site exhausts its ladder and pins, re-fold
-before rechecking the remaining sites.
+unless a physical diagnostic refutes its spelling. A blinded site keeps its
+rung while another site advances and the judge can check the new image.
+When the judge leaves the basis, any site still blinded returns to its
+ordinary refusal and pin rule (§11.9). If a site exhausts its ladder and
+pins, re-fold before rechecking the remaining eligible sites.
 Avoid parsing again solely for byte-identical candidates when the proof inputs
 are also identical. A previously confirmed site stays at its rung while it
 continues to confirm in the resulting overlay. Evidence for a different

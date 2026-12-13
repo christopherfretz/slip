@@ -244,3 +244,47 @@ inline int user() { return legacy::Registry<legacy::GCS>::Head ? 1 : 0; }
         &patch,
     );
 }
+
+/// A diagnosed reader hides the qualified call. With no advancing sibling,
+/// its original refusal supplies the pin for the next fold (`migrate.md` §11.4).
+#[test]
+fn wp438_pins_a_blinded_refusal_when_the_judge_stops() {
+    let source = r#"#include "dep/yaml.h"
+namespace legacy { struct Moved {}; }
+using namespace legacy;
+using namespace yaml;
+Moved *moved;
+Node *old;
+void yaml::retained() {}
+namespace legacy {
+template<class T> int pick(T t) { return int(t); }
+}
+template<class T> int call(T t) { return legacy::pick(t); }
+int main() { return call(42) - 42; }
+"#;
+    let root = test_root("wp438-blinded-pin");
+    let summary = run(
+        &root,
+        "4",
+        source,
+        "",
+        &[
+            ("dep/yaml.h", "namespace legacy::yaml { struct Node {}; void retained(); }\n"),
+            ("late.cpp", "namespace legacy::yaml { int late_mover() { return 7; } }\n"),
+        ],
+    );
+    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
+    let blinded = rounds
+        .iter()
+        .find(|round| get_u64(round, "m4.rq.judge.blinded") == Some(1))
+        .unwrap_or_else(|| panic!("expected a blinded site: {summary:?}"));
+    assert_eq!(get_u64(blinded, "m4.rq.judge.refuted"), Some(0), "{blinded:?}");
+    assert_eq!(get_u64(blinded, "m4.rq.judge.unobserved"), Some(0), "{blinded:?}");
+    assert_eq!(get_u64(blinded, "judge_unattributed"), Some(1), "{blinded:?}");
+    assert_eq!(get_u64(blinded, "pins_added"), Some(1), "{blinded:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("namespace acme"), "{patch}");
+    assert!(!patch.contains("return acme::pick(t);"), "{patch}");
+}

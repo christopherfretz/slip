@@ -34,12 +34,11 @@ const FIRST_JUDGE_ROUND: u64 = 1 << 63;
 pub(super) struct Driver {
     next_round: u64,
     pre_ready: Option<bool>,
-    blinded: BTreeSet<Site>,
 }
 
 impl Default for Driver {
     fn default() -> Self {
-        Self { next_round: FIRST_JUDGE_ROUND, pre_ready: None, blinded: BTreeSet::new() }
+        Self { next_round: FIRST_JUDGE_ROUND, pre_ready: None }
     }
 }
 
@@ -113,9 +112,6 @@ impl Basis<'_> {
         let spent = driver.next_round - FIRST_JUDGE_ROUND;
         let budget = self.args.judge_rounds.saturating_sub(spent);
         if budget == 0 {
-            counts
-                .deferred
-                .extend(choices.keys().filter(|site| driver.blinded.contains(*site)).cloned());
             return Ok((None, counts));
         }
         let deferred = places(self.ordinary, choices.keys());
@@ -149,7 +145,7 @@ impl Basis<'_> {
         let mut declared = None;
         let blobs = StoreBlobs(self.store);
         let mut confirmed = BTreeMap::new();
-        for _ in 0..budget {
+        for pass_number in 1..=budget {
             let (ordinary_id, ordinary) = self.reduce(offers, &choices, false)?;
             let preview = ordinary.state != SetState::Accepted;
             let (set_id, set) = if preview {
@@ -253,8 +249,7 @@ impl Basis<'_> {
             confirmed.clear();
             let mut results = sites.iter().zip(&checked.sites);
             let mut exhausted = false;
-            counts.deferred.clear();
-            driver.blinded.clear();
+            let mut blinded = BTreeSet::new();
             choices.retain(|physical, choice| {
                 let (site, &answer) = results.next().expect("one answer per joined site");
                 let certified = choice.plan_certified();
@@ -279,8 +274,7 @@ impl Basis<'_> {
                     SiteAnswer::Unobserved => pass.unobserved += 1,
                     SiteAnswer::Blinded => {
                         pass.blinded += 1;
-                        driver.blinded.insert(physical.clone());
-                        counts.deferred.insert(physical.clone());
+                        blinded.insert(physical.clone());
                     }
                     SiteAnswer::Confirmed => unreachable!("handled above"),
                 }
@@ -311,9 +305,13 @@ impl Basis<'_> {
                 ));
             }
             if exhausted {
-                // A refused site returned to its ordinary claim. Re-fold
-                // its pins before changing the basis of the remaining sites.
-                counts.deferred.extend(choices.keys().cloned());
+                // Re-fold with the ordinary pins of exhausted and blinded
+                // sites. Only a site with another eligible pass can wait.
+                if pass_number < budget {
+                    counts
+                        .deferred
+                        .extend(choices.keys().filter(|site| !blinded.contains(*site)).cloned());
+                }
                 break;
             }
             if !changed || choices.is_empty() {
