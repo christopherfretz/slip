@@ -2309,6 +2309,13 @@ fn parse_report_outcomes(
         4 if has_rejection || *run_wide_failure => return None,
         _ => {}
     }
+    if let Some(rows) = get_field(report, "migration_verdicts") {
+        let scoped = parse_migration_verdicts(rows, &selected, verdicts)?;
+        if status == 0 && scoped.values().any(|v| !matches!(v, VerifyVerdict::Accepted)) {
+            return None;
+        }
+        return Some(scoped);
+    }
     // A residue-driven incomplete verdict still carries explicit acceptance
     // for observers outside the residue, subject to ordinary report checks.
     let residue_incomplete = verdicts.values().any(VerifyVerdict::is_residue);
@@ -2326,6 +2333,78 @@ fn parse_report_outcomes(
         }
     }
     Some(verdicts)
+}
+
+/// Reads the per-observer verdicts for this exact migration image. The
+/// aggregate failure flag does not give or revoke a scoped grade.
+fn parse_migration_verdicts(
+    rows: &Value,
+    selected: &BTreeSet<&str>,
+    mut comparisons: BTreeMap<String, VerifyVerdict>,
+) -> Option<BTreeMap<String, VerifyVerdict>> {
+    let mut verdicts = BTreeMap::new();
+    for row in members(rows)? {
+        let observer = get_str(row, "observer")?;
+        if !selected.contains(observer) {
+            return None;
+        }
+        let reasons: Vec<_> = members(get_field(row, "reasons")?)?
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<_>>()?;
+        if reasons.iter().any(|reason| reason.is_empty()) {
+            return None;
+        }
+        let sites = members(get_field(row, "sites")?)?;
+        for site in sites {
+            let path = get_field(site, "path")?;
+            let valid_path = match path {
+                Value::Str(path) => !path.is_empty(),
+                _ => get_str(path, "hex").is_some_and(|hex| {
+                    !hex.is_empty()
+                        && hex.len().is_multiple_of(2)
+                        && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                }),
+            };
+            if !valid_path || get_u64(site, "lo")? >= get_u64(site, "hi")? {
+                return None;
+            }
+        }
+
+        let prior = comparisons.remove(observer);
+        let residue = reasons.contains(&"residue");
+        if prior.as_ref().is_some_and(VerifyVerdict::is_residue) && !residue {
+            return None;
+        }
+        let verdict = match get_str(row, "verdict")? {
+            "verified" | "unchanged" if reasons.is_empty() && sites.is_empty() => {
+                VerifyVerdict::Accepted
+            }
+            "verified_by_outcome" if reasons.is_empty() && sites.is_empty() => {
+                let cause = match prior {
+                    Some(VerifyVerdict::Indeterminate { cause }) => cause,
+                    _ => "migration_outcome".to_owned(),
+                };
+                VerifyVerdict::AcceptedByOutcome { cause }
+            }
+            "unverified" if residue => match prior {
+                Some(v @ VerifyVerdict::UnverifiedResidue { .. }) => v,
+                _ => VerifyVerdict::UnverifiedResidue { independent: None },
+            },
+            "unverified" if !reasons.is_empty() => match prior {
+                Some(v @ VerifyVerdict::Rejected { .. }) => v,
+                _ if reasons.contains(&"site_refuted") => {
+                    VerifyVerdict::Rejected { cause: reasons.join(",") }
+                }
+                _ => VerifyVerdict::Indeterminate { cause: reasons.join(",") },
+            },
+            _ => return None,
+        };
+        if verdicts.insert(observer.to_owned(), verdict).is_some() {
+            return None;
+        }
+    }
+    (verdicts.len() == selected.len()).then_some(verdicts)
 }
 
 fn parse_not_verified(item: &Value) -> Option<(VerifyVerdict, bool)> {

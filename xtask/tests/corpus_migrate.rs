@@ -2105,6 +2105,49 @@ fn verify_acceptance_ids_must_be_unique_members_of_the_edited_set() {
     }
 }
 
+#[test]
+fn migration_verdicts_grade_independent_observers_on_a_failed_run() {
+    let a = summary_unit("a");
+    let b = summary_unit("b");
+    let c = summary_unit("c");
+    let selected = [&a, &b, &c];
+    let failure = object(&[
+        ("observer", Value::Str("a".into())),
+        ("state", Value::Str("not_parsed".into())),
+        ("message", Value::Str("post parse failed".into())),
+        ("findings", Value::Int(0)),
+        ("indeterminate", Value::Int(0)),
+    ]);
+    let mut report = verify_report(&["a", "b", "c"], 3, 2, "not_verified", true, vec![failure]);
+    let row = |id: &str, verdict: &str, reasons: &[&str]| {
+        object(&[
+            ("observer", Value::Str(id.into())),
+            ("verdict", Value::Str(verdict.into())),
+            ("reasons", Value::Array(reasons.iter().map(|r| Value::Str((*r).into())).collect())),
+            ("sites", Value::Array(vec![])),
+        ])
+    };
+    let failed = row("a", "unverified", &["not_parsed"]);
+    let strict = row("b", "verified", &[]);
+    let unseen = row("c", "unverified", &["site_unobserved"]);
+    *edit_field(&mut report, "migration_verdicts") =
+        Value::Array(vec![failed.clone(), strict.clone(), unseen.clone()]);
+    let verdicts = parse_fixture_verdicts(&report, &selected).unwrap();
+    assert!(matches!(verdicts["a"], VerifyVerdict::Rejected { .. }));
+    assert_eq!(verdicts["b"], VerifyVerdict::Accepted);
+    assert_eq!(verdicts["c"], VerifyVerdict::Indeterminate { cause: "site_unobserved".into() },);
+
+    for rows in [
+        vec![failed.clone(), strict.clone()],
+        vec![failed.clone(), strict.clone(), strict.clone()],
+        vec![failed.clone(), strict.clone(), row("z", "verified", &[])],
+        vec![failed, unseen, row("b", "verified", &["residue"])],
+    ] {
+        *edit_field(&mut report, "migration_verdicts") = Value::Array(rows);
+        assert!(parse_fixture_verdicts(&report, &selected).is_none());
+    }
+}
+
 /// Malformed report contents on exit 0 certify no image.
 #[test]
 fn empty_verify_report_cannot_certify_or_create_a_wrong_unit() {
