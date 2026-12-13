@@ -1409,7 +1409,8 @@ mod tests {
             include: &[],
             std: "c++20",
         };
-        slip_kiln::snippet::parse_with_tables(&snippet, &Default::default(), |p| {
+        let extra = slip_kiln::snippet::Extra::default();
+        slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
             assert_eq!(p.errors, 0, "{}", p.diagnostics);
             let input = Input {
                 ast: p.ast,
@@ -1418,7 +1419,7 @@ mod tests {
                 inclusions: Some(p.inclusions()),
             };
             let target =
-                p.ast.decls.ids().find(|&d| crate::display_name(p.ast, d) == "n::f").unwrap();
+                p.ast.decls.ids().find(|&d| crate::display_name(p.ast, d) == "n::f()").unwrap();
             let key = Keys::new(&input).key_id(target).unwrap();
             let lo = u32::try_from(source.find("::n::f").unwrap()).unwrap();
             let obligation = Obligation { file: b"main.cpp".to_vec(), lo, hi: lo + 6, key };

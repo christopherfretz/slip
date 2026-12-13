@@ -15,14 +15,14 @@ use slip_kiln::kiln::source::{FileId, Loc};
 use slip_kiln::ranges;
 use slip_kiln::sites::{Located, Sites};
 use slip_kiln::tree::Tree;
-use slip_model::edits::{Piece, PinSite, Reason, Stance, tiers};
+use slip_model::edits::{Edits, Piece, PinEntry, PinSite, Reason, Stance, tiers};
 use slip_model::hash::content_digest;
 use slip_model::migrate::{
     BasisLookup, BasisRoot, BlockDisposition, BlockRefusal, BlockRefusalKind, FileBasisPart,
     MigrateRule, Policy,
 };
 use slip_model::transform::Ownership;
-use slip_model::{Digest, Phase};
+use slip_model::{Digest, Observer, Phase};
 use slip_reduce::Shards;
 use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
 use slip_refactor::relocate::blocks::{MigrateClaimBuilder, plan_blocks};
@@ -572,9 +572,13 @@ fn claims_of(
         assert_eq!(pins, plain_pins);
         assert_eq!(counters, plain_counters);
     }
-    let pins = pins.unwrap_or_default();
     let counters = counters.into_iter().map(|c| (c.name, c.value)).collect();
-    let views = edits
+    let views = claim_views(&edits, pins.as_deref().unwrap_or_default());
+    Ok(Claims { views, counters, judge_sites })
+}
+
+fn claim_views(edits: &Edits, pins: &[PinEntry]) -> Vec<ClaimView> {
+    edits
         .claims
         .iter()
         .map(|c| {
@@ -636,8 +640,7 @@ fn claims_of(
                     .collect(),
             }
         })
-        .collect();
-    Ok(Claims { views, counters, judge_sites })
+        .collect()
 }
 
 type FileRefs<'a> = dyn Fn(FileId) -> Option<slip_model::FileRef> + 'a;
@@ -867,29 +870,10 @@ fn run_with_judge_sites(c: &Case<'_>, collect_judge_sites: bool) -> Vec<Seen> {
     let policy = Policy::parse(c.policy).unwrap();
 
     let mut store = TestStore::default();
-    let mut r0 = Vec::new();
-    for obs in &observers {
-        let obs_c = obs.clone();
-        let own_c = ownership.clone();
-        let from_c = from.clone();
-        let (mut shard, facts) = std::thread::Builder::new()
-            .stack_size(slip_digest::STACK_SIZE)
-            .spawn(move || {
-                let mut opts = ParseOptions::default();
-                opts.pp_record = true;
-                opts.written = true;
-                slip_kiln::parse_observer_with(&obs_c, Phase::Map, 0, opts, |unit| {
-                    let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
-                    extract_facts(unit, &rule_from(&from_c), &own_c, &sp)
-                })
-            })
-            .unwrap()
-            .join()
-            .unwrap()
-            .unwrap();
-        shard.facts = Some(publish_facts(&facts.unwrap().unwrap(), &mut store).unwrap());
-        r0.push((obs.id, shard.to_bytes()));
-    }
+    let r0 = observers
+        .iter()
+        .map(|obs| (obs.id, survey_fixture_observer(obs, &ownership, &from, &mut store)))
+        .collect();
     let mem_files = TestFiles(
         c.files
             .iter()
@@ -954,6 +938,34 @@ fn run_with_judge_sites(c: &Case<'_>, collect_judge_sites: bool) -> Vec<Seen> {
         });
     }
     out
+}
+
+fn survey_fixture_observer(
+    observer: &Observer,
+    ownership: &Ownership,
+    from: &str,
+    store: &mut TestStore,
+) -> Vec<u8> {
+    let observer = observer.clone();
+    let ownership = ownership.clone();
+    let rule = rule_from(from);
+    let (mut shard, facts) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.written = true;
+            slip_kiln::parse_observer_with(&observer, Phase::Map, 0, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                extract_facts(unit, &rule, &ownership, &sp)
+            })
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+        .unwrap();
+    shard.facts = Some(publish_facts(&facts.unwrap().unwrap(), store).unwrap());
+    shard.to_bytes()
 }
 
 fn one(name: &str, files: &[(&str, &str)], readonly: Option<&str>, policy: &str) -> Seen {
