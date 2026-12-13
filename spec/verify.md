@@ -2384,9 +2384,12 @@ selected, and its holder
 specialisation; a template's pattern is held by the template) has a
 unit the walk wrote. Then every unit of every
 holder (its own, its operand unit, its resolved and `default_argument`
-units) must be the same in both images: equal and determinate, or a
-pair step 2r accepted, or among no group compared (§4.1). Those units
-write what each construct selected, so the selection is the same. A key
+units) must be equal and determinate, accepted by step 2r with no
+changed string site, or among no group compared (§4.1). A changed
+string site needs a link from the attempt's deduced argument to that
+literal operand before it can discharge the attempt. A selection
+place alone does not supply that link. Those units write what each
+construct selected. A key
 Kiln flags `PLACE_INCOMPLETE` (an `unswept:*` site, all its places rows
 that record no selected function, an exemption) proves nothing; so
 does a key with no place, a place that is a specialisation's own
