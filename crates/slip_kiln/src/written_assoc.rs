@@ -491,7 +491,7 @@ impl AssocBuilder {
     /// associated set without marking `c` as expanded.
     fn add_class_only(&mut self, ast: &Ast, c: DeclId) -> Result<(), AssocUnknown> {
         let f = ast.first(c);
-        if self.seen_cls.insert(f) {
+        if self.seen_cls.insert(ast.entity_key(c)) {
             self.classes.push(f);
             self.add_entity_ns(ast, c)?;
         }
@@ -500,7 +500,7 @@ impl AssocBuilder {
 
     fn add_enum_only(&mut self, ast: &Ast, e: DeclId) {
         let f = ast.first(e);
-        if self.seen_enum.insert(f) {
+        if self.seen_enum.insert(ast.entity_key(e)) {
             self.enums.push(f);
         }
     }
@@ -738,7 +738,7 @@ fn expand_record(
         None => return Ok(CachedAssoc { set: builder.finish(), height: max_h }),
     };
     let mut bases_walked = FxHashSet::default();
-    bases_walked.insert(ast.first(c));
+    bases_walked.insert(ast.entity_key(c));
     let mut stack = vec![def];
     let mut visited_bases = 0u32;
     while let Some(x) = stack.pop() {
@@ -750,7 +750,7 @@ fn expand_record(
             }
             if let Some(b) = ast.types.as_record(bt) {
                 builder.add_class_only(ast, b)?;
-                let bf = ast.first(b);
+                let bf = ast.entity_key(b);
                 if bases_walked.insert(bf) {
                     match ast.definition(b) {
                         Some(bdef) => stack.push(bdef),

@@ -111,18 +111,9 @@ impl<'u> KilnSubject<'u> {
         self.ast.decls.get(d).kind()
     }
 
-    /// The entity a declaration is a declaration of: its first
-    /// declaration, and for the pattern of a template the template. The
-    /// same two lines as `slip_digest`'s `Walk::entity`
-    /// (`crates/slip_digest/src/keys.rs`), which WP-095 tests agree.
+    /// The same entity representative as the digest walk (WP-095).
     pub(super) fn entity(&self, d: DeclId) -> DeclId {
-        let ast = self.ast;
-        if let Some((TemplLinkKind::Pattern, i)) = ast.templ_link(d).get()
-            && let Some(t) = ast.templates.info(i)
-        {
-            return ast.first(t.decl);
-        }
-        ast.first(d)
+        slip_digest::query::entity(self.ast, d)
     }
 
     /// The declaration as written that `d` is part of: the template

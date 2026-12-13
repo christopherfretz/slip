@@ -182,7 +182,7 @@ pub(crate) fn join_set_entries(
     // definition-context found set with flag `ADL` whose elements equal the
     // walk's set as entities.
     let walk_set: BTreeSet<DeclId> =
-        walk_decls.iter().map(|&d| ast.first(ast.strip_shadow(d))).collect();
+        walk_decls.iter().map(|&d| ast.entity_key(ast.strip_shadow(d))).collect();
     for &(_, id) in &entries {
         let entry = wr.get(id);
         if entry.flags & REF_DEPENDENT == 0 || entry.entity.is_some() {
@@ -195,7 +195,7 @@ pub(crate) fn join_set_entries(
             return SetJoin::NotAdmitted;
         }
         let entry_set: BTreeSet<DeclId> =
-            fs.decls.iter().map(|fd| ast.first(ast.strip_shadow(fd.decl))).collect();
+            fs.decls.iter().map(|fd| ast.entity_key(ast.strip_shadow(fd.decl))).collect();
         if entry_set != walk_set {
             return SetJoin::NotAdmitted;
         }
@@ -571,7 +571,8 @@ impl RuleScope {
         }
         let ast = w.ast;
         let rules = w.rules;
-        let e = ast.first(ast.strip_shadow(decl));
+        let head = ast.first(ast.strip_shadow(decl));
+        let e = ast.pattern_friend_declared(head).unwrap_or(head);
         // Climb from `e`'s semantic `ctx` through classes/enums/linkage specs to
         // its innermost enclosing namespace (or `None` for the global namespace).
         let innermost_ns = semantic_enclosing_namespace(ast, e);
@@ -1198,10 +1199,104 @@ fn declared_before_site(sm: &SourceManager, decl_loc: Loc, site_loc: Loc) -> boo
 
 #[cfg(test)]
 mod tests {
+    use slip_kiln::kiln::ast::decl::DeclKind;
     use slip_kiln::kiln::ast::expr::ExprKind;
     use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 
     use slip_kiln::kiln::ast::written_refs::PatternNode;
+    use slip_model::Digest;
+    use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
+
+    use super::{RelaxScope, RuleScope, SCOPED_NON_MOVING, SCOPED_RULE, SCOPED_UNRELATED};
+    use crate::decl_func::tests::{named, with_walk};
+
+    fn legacy_move_scope(ast: &slip_kiln::kiln::ast::Ast, moved: Digest) -> RuleScope {
+        RuleScope::from_pre(
+            ast,
+            &RelaxScope {
+                used_ns_rules: vec![Rule {
+                    kind: KeyKind::Namespace,
+                    parent: Parent::Root,
+                    name: Name::Identifier(b"moved".to_vec()),
+                    disc: None,
+                    to_parent: Parent::Root,
+                    to_name: Name::Identifier(b"legacy".to_vec()),
+                }],
+                moved_keys: vec![moved],
+                ..RelaxScope::default()
+            },
+        )
+    }
+
+    #[test]
+    fn wp434_pattern_friend_scope_uses_the_declared_linkage_chain() {
+        let src = "namespace legacy {\n\
+                   template<class T> struct A { friend void j(long); };\n\
+                   extern \"C\" void j(long);\n\
+                   }\n\
+                   namespace other { extern \"C\" void j(long); }";
+        with_walk(src, |w| {
+            let ast = w.ast;
+            let ds = named(w, "j", DeclKind::Function);
+            let [pattern, declared, other] = ds[..] else { panic!("{ds:?}") };
+            assert_eq!(ast.pattern_friend_declared(pattern), Some(declared));
+            assert_eq!(ast.first(other), declared);
+            assert!(!RuleScope::c_linkage_split(w, pattern));
+            assert!(RuleScope::c_linkage_split(w, declared));
+
+            let moved = Digest([1; 32]);
+            let scope = legacy_move_scope(ast, moved);
+            for d in [pattern, declared] {
+                assert_eq!(scope.scoped_of_entity(w, d, Some(moved), true), SCOPED_UNRELATED);
+            }
+        });
+    }
+
+    #[test]
+    fn wp434_pattern_friend_scope_uses_declared_chain_ownership() {
+        use crate::walk::Walk;
+        use crate::{Input, ReadOnly};
+
+        let files = [
+            (
+                "main.cpp",
+                "#include \"a.h\"\n#include \"c.h\"\n\
+                          static_assert(sizeof(legacy::C<int>) > 0);",
+            ),
+            ("a.h", "namespace legacy { template<class T> struct A { friend void j(long); }; }"),
+            ("c.h", "namespace legacy { template<class T> struct C { friend void j(long); }; }"),
+        ];
+        let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+        parse_with_tables(&snippet, &Extra::default(), |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let ast = p.ast;
+            let path = |f| p.path(f).unwrap_or_default().as_bytes().to_vec();
+            let input =
+                Input { ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+            let rules = RuleTable::empty();
+            let moved = Digest([1; 32]);
+            let scope = legacy_move_scope(ast, moved);
+
+            for (read_only, expected) in [("a.h", SCOPED_RULE), ("c.h", SCOPED_NON_MOVING)] {
+                let file = p.sm.file_ids().find(|&f| p.path(f) == Some(read_only)).unwrap();
+                let is_read_only = |f| f == file;
+                let mut w = Walk::new(&input, &rules);
+                w.read_only = ReadOnly::new(&is_read_only);
+                let ds = named(&w, "j", DeclKind::Function);
+                let [pattern, _, inst] = ds[..] else { panic!("{ds:?}") };
+                assert_eq!(ast.pattern_friend_declared(pattern), Some(inst));
+                assert_ne!(w.entity(pattern), w.entity(inst), "the chain is instantiation-only");
+                w.owned_state.query = true;
+                assert_eq!(w.owned(pattern), read_only != "a.h");
+                assert_eq!(w.owned(inst), read_only != "c.h");
+                w.owned_state.query = false;
+                for d in [pattern, inst] {
+                    assert_eq!(scope.scoped_of_entity(&mut w, d, Some(moved), true), expected);
+                }
+            }
+        })
+        .expect("snippet parses");
+    }
 
     /// What Kiln records for an operator expression: its kind, whether it has
     /// an `oper_lookups` set, and whether it has its `PatternNode::Oper(_, 0)`.

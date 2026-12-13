@@ -179,8 +179,7 @@ const CTX_LIMIT: u32 = 4096;
 const LOCAL_ENTITY: Cause = Cause::Unaccounted("key/local");
 
 impl Walk<'_> {
-    /// The entity a declaration is a declaration of: its first
-    /// declaration, and for the pattern of a template the template.
+    /// The redeclaration-chain representative of the digest unit.
     pub(crate) fn entity(&self, d: DeclId) -> DeclId {
         crate::query::entity(self.ast, d)
     }
@@ -1121,12 +1120,9 @@ impl Walk<'_> {
     ///   (`kiln_sema/src/decl.rs:5465`): that class
     ///   (`spec/landed/digest/WP-032.md`).
     ///
-    /// Likewise a friend class template every declaration of which is in
-    /// a templated class: from Kiln 1.4.0 (WP-3781, as clang's
-    /// `CheckClassTemplate`) the pattern's unqualified friend class
-    /// template is left unlinked and out of its namespace's lookup until
-    /// an instantiation redeclares it, and Kiln records no prior
-    /// declaration for it at the pattern (KR18 item 2; ledger row 77).
+    /// Likewise a friend class template whose declarations are all in
+    /// templated classes. WP-5134 supplies the namespace chain for a
+    /// linked pattern friend through [`crate::query::entity`].
     ///
     /// `None` for any other declaration, which keeps its namespace. The
     /// first two rules are Kiln's, read here by hand (ledger row 58).

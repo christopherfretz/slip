@@ -14,9 +14,10 @@ use slip_kiln::tree::Tree;
 use slip_model::migrate::{
     BarrierKind, BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, DefinedFact,
     FACT_KIND_DEFINED, FACT_KIND_MACRO_NAMES, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP,
-    FACT_KIND_READING, FACT_KIND_UNCOVERED, FACT_KIND_USED_DECLARED_ONLY, FactBlob, LocalResident,
-    MacroNamesFact, MembersFact, MigrateRule, OwnershipFact, Policy, ReadingFact, RoleGap,
-    StayReason, UncoveredCause, UncoveredFact, UnnamedUnit, UsedDeclaredOnlyFact, local_unit_key,
+    FACT_KIND_PRIMARIES, FACT_KIND_READING, FACT_KIND_UNCOVERED, FACT_KIND_USED_DECLARED_ONLY,
+    FactBlob, LocalResident, MacroNamesFact, MembersFact, MigrateRule, OwnershipFact, Policy,
+    PrimariesFact, PrimaryLink, ReadingFact, RoleGap, StayReason, UncoveredCause, UncoveredFact,
+    UnnamedUnit, UsedDeclaredOnlyFact, local_unit_key,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Shard};
@@ -1535,12 +1536,7 @@ fn fold_wp304_hidden_declaration_without_a_definition_or_redeclaration_has_no_ed
     let (_scratch, _tree, facts) =
         try_extract("wp304_hidden_declaration", &[("a.cpp", source)], "a.cpp");
     let facts = facts.expect("a hidden friend declaration is a valid observer");
-    assert!(
-        facts
-            .blobs
-            .values()
-            .all(|(blob, _)| { blob.row(slip_model::migrate::FACT_KIND_PRIMARIES).is_none() })
-    );
+    assert!(facts.blobs.values().all(|(blob, _)| blob.row(FACT_KIND_PRIMARIES).is_none()));
 }
 
 /// Kiln WP-4560: the instantiated binding ties the class even when the
@@ -1565,23 +1561,71 @@ fn fold_wp291_instantiated_class_friend_ties_the_class() {
     }
 }
 
-/// The same pattern has no S7 edge until Kiln records an instance binding.
+/// WP-5134 provides the later written declaration of this pattern friend,
+/// including when an instantiation declares the namespace entity first.
 #[test]
-fn fold_wp291_uninstantiated_class_friend_leaves_the_class_unpinned() {
+fn fold_wp434_class_friend_uses_the_recorded_binding() {
+    for (tag, demand) in [("pattern", ""), ("instance_first", "static_assert(sizeof(C<int>) > 0);")]
+    {
+        let source = format!(
+            "namespace legacy {{\n\
+             template<class T> struct C {{ template<class U> friend struct F; private: int p = 3; }};\n\
+             {demand}\n\
+             template<class U> struct F;\n\
+             template<class U> struct F {{ int get() {{ return C<U>{{}}.p; }} }};\n\
+             }}\n"
+        );
+        let fx = Fixture::build(
+            &format!("wp434_class_friend_{tag}"),
+            &[("a.cpp", &source)],
+            &[("a.cpp", &[])],
+        );
+        let mut opts = fx.opts();
+        opts.policy = Policy::parse("stay legacy::F\n").unwrap();
+        let out = fx.fold_with(&mut opts).unwrap();
+        assert_eq!(
+            out.stay_set.get(&fx.key_named("legacy::C")),
+            Some([StayReason::S7Primary].as_slice()),
+            "{tag}"
+        );
+        assert_eq!(out.physical_friend_links, 0, "{tag}");
+    }
+}
+
+#[test]
+fn fold_wp434_instantiation_only_friend_chain_is_not_a_pattern_binding() {
     let source = "namespace legacy {\n\
-                  template<class T> struct C { template<class U> friend struct F; private: int p = 3; };\n\
-                  template<class U> struct F { int get() { return C<U>{}.p; } };\n\
+                  template<class T> struct Owner { template<class U> friend struct F; };\n\
+                  Owner<int> instance;\n\
                   }\n";
-    let fx = Fixture::build(
-        "wp291_class_friend_uninstantiated",
-        &[("a.cpp", source)],
-        &[("a.cpp", &[])],
+    let (_scratch, _tree, facts) =
+        try_extract("wp434_instantiation_only", &[("a.cpp", source)], "a.cpp");
+    let facts = facts.expect("the instantiation-only friend is a valid observer");
+    assert!(
+        facts.blobs.values().all(|(blob, _)| blob.row(FACT_KIND_PRIMARIES).is_none()),
+        "a namespace chain created only by instantiation cannot be tied to the pattern"
     );
-    let mut opts = fx.opts();
-    opts.policy = Policy::parse("stay legacy::F\n").unwrap();
-    let out = fx.fold_with(&mut opts).unwrap();
-    assert_eq!(out.stay_set.get(&fx.key_named("legacy::C")), None);
-    assert_eq!(out.physical_friend_links, 0);
+}
+
+#[test]
+fn fold_wp434_unbound_redeclaring_friend_ties_the_second_pattern() {
+    let source = "namespace legacy {\n\
+                  template<class T> struct First { template<class U> friend struct F; };\n\
+                  template<class T> struct Second { template<class U> friend struct F; };\n\
+                  template<class U> struct F;\n\
+                  }\n";
+    let fx = Fixture::build("wp434_redeclaring_pattern", &[("a.cpp", source)], &[("a.cpp", &[])]);
+    let friend = fx.key_named("legacy::F");
+    let first = fx.key_named("legacy::First");
+    let second = fx.key_named("legacy::Second");
+    let links: Vec<_> = fx.extracted[0]
+        .blobs
+        .values()
+        .filter_map(|(blob, _)| blob.row(FACT_KIND_PRIMARIES))
+        .flat_map(|row| PrimariesFact::from_bytes(row).unwrap().links)
+        .collect();
+    assert!(links.contains(&PrimaryLink { dependent: friend, primary: first }), "{links:?}");
+    assert!(links.contains(&PrimaryLink { dependent: friend, primary: second }), "{links:?}");
 }
 
 #[test]
