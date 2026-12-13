@@ -279,7 +279,61 @@ pub fn fill(findings: &mut [Finding], locate: usize, pre: Option<&Side>, post: &
             cut(name).clone_into(&mut f.name);
         }
         f.location = place(f, &key, pre, post);
+        if std::env::var_os("SLIP_PROBE_C6_DIGEST").is_some() {
+            c6_detail(f, key, pre, post);
+        }
     }
+}
+
+fn c6_detail(f: &Finding, key: Digest, pre: Option<&Side>, post: &Side) {
+    if !matches!(f.kind, FindingKind::Changed | FindingKind::DerivedChanged) {
+        return;
+    }
+    let Some((pre, a, b)) = pre.zip(f.pre).zip(f.post).map(|((p, a), b)| (p, a, b)) else {
+        return;
+    };
+    let (Some(left), Some(right)) = (pre.trace_of(&key, &a), post.trace_of(&key, &b)) else {
+        return;
+    };
+    let d = first_difference(&left.stream, &right.stream);
+    let describe = |s: &Side, t: &Trace| {
+        let classes = s
+            .units_of(&key)
+            .iter()
+            .filter(|row| row.digest == t.digest)
+            .map(|row| format!("{:?}", row.class))
+            .collect::<Vec<_>>();
+        let sections =
+            t.sections.iter().filter(|(_, start)| *start <= d).last().map(|(label, _)| *label);
+        let near = t.refs.partition_point(|r| r.offset + r.len <= d);
+        let refs = t.refs[near.saturating_sub(1)..t.refs.len().min(near + 3)]
+            .iter()
+            .map(|r| (r.offset, s.name(&r.key).map_or_else(|| r.key.to_string(), str::to_owned)))
+            .collect::<Vec<_>>();
+        let at = d as usize;
+        let bytes = t.stream[at.saturating_sub(4)..t.stream.len().min(at + 8)].to_vec();
+        (classes, sections, t.stream.len(), bytes, refs)
+    };
+    let changed_refs = |s: &Side, t: &Trace, other: &Trace| {
+        let keys = other.refs.iter().map(|r| r.key).collect::<std::collections::BTreeSet<_>>();
+        t.refs
+            .iter()
+            .filter(|r| !keys.contains(&r.key))
+            .map(|r| s.name(&r.key).map_or_else(|| r.key.to_string(), str::to_owned))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    eprintln!(
+        "c6-detail\t{key}\t{:?}\t{:?}\tdelta={}\tpre={:?}\tpost={:?}\tpre_only_refs={:?}\tpost_only_refs={:?}",
+        f.kind,
+        f.name,
+        d,
+        describe(pre, left),
+        describe(post, right),
+        changed_refs(pre, left, right),
+        changed_refs(post, right, left)
+    );
 }
 
 /// The `Where` of finding `f` of key `key` (§6.1 "The site of a
