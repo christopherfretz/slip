@@ -505,3 +505,50 @@ fn a_refuted_shared_site_blinds_its_neighbour_until_the_next_image() {
     assert_eq!(checked.sites, [SiteAnswer::Confirmed, SiteAnswer::Confirmed]);
     assert!(checked.unattributed.is_empty());
 }
+
+// Review probes (zz_): spec/verify.md 10.5 vetoes that no test pins.
+
+/// 10.5: an incomplete or inconsistent input list cannot prove an observer
+/// outside a failed spelling's scope.
+#[test]
+fn zz_unknown_post_scope_is_vetoed_by_a_failed_spelling() {
+    let mut report =
+        report_with_spellings(false, false, vec![Obligation { file: 0, lo: 5, hi: 7, key: d(5) }]);
+    add_parse(&mut report, 0, unparsed_shard(1, Status::Diagnosed, "invalid declarator"));
+    let mut unknown = with_spellings(verified(2), 0, &[], &[]);
+    unknown.inputs = None;
+    add_bound(&mut report, 1, unknown);
+    let judged = report.migration_verdicts(input(&[])).unwrap();
+    assert!(judged.run_wide_failure);
+    assert_eq!(judged.observers[1].tier, MigrationTier::Unverified);
+    assert!(judged.observers[1].reasons.contains(&MigrationReason::Spelling));
+}
+
+/// A site that names a reader the report has no row for has no proven
+/// scope: its other reader cannot confirm it.
+#[test]
+fn zz_a_reader_missing_from_the_report_vetoes_its_site() {
+    let mut report = report(false, false);
+    add_parse(&mut report, 0, verified(1));
+    add_parse(&mut report, 1, verified(2));
+    let sites = [site(&[(1, SiteAnswer::Confirmed), (9, SiteAnswer::Confirmed)])];
+    let judged = report.migration_verdicts(input(&sites)).unwrap();
+    assert_eq!(judged.sites, [SiteAnswer::Unobserved]);
+    assert!(judged.run_wide_failure);
+    assert!(judged.observers.iter().all(|row| {
+        row.tier == MigrationTier::Unverified && row.reasons.contains(&MigrationReason::Coverage)
+    }));
+}
+
+/// 10.5: plan and coverage integrity remain required, so a selection short
+/// of the plan cannot accept the observers it did run.
+#[test]
+fn zz_a_partial_selection_vetoes_every_observer() {
+    let mut report = report(false, false);
+    add_parse(&mut report, 0, verified(2));
+    let judged = report.migration_verdicts(input(&[])).unwrap();
+    assert!(judged.run_wide_failure);
+    assert!(judged.observers.iter().all(|row| {
+        row.tier == MigrationTier::Unverified && row.reasons.contains(&MigrationReason::Coverage)
+    }));
+}
