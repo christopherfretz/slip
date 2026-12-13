@@ -161,3 +161,52 @@ fn unguardable_reader_vetoes_the_shared_tier_zero_nomination() {
         &["a.cpp", "b.cpp"],
     );
 }
+
+#[test]
+fn shared_macro_directive_falls_back_per_use() {
+    let (patch, _, summary, clang) = wp361_run_soft(
+        "old-leg-shared-macro-fallback",
+        &[
+            ("dep/old.h", "namespace legacy { inline int stays() { return 2; } }\n"),
+            (
+                "using.h",
+                "#include \"dep/old.h\"\nnamespace legacy { inline int moved() { return 1; } }\n\
+                 #define USE_LEGACY using namespace legacy;\nUSE_LEGACY\n",
+            ),
+            ("a.cpp", "#include \"using.h\"\nint from_a() { return moved() + stays(); }\n"),
+            ("b.cpp", "#include \"using.h\"\nint from_b() { return moved() + stays(); }\n"),
+        ],
+        &["a.cpp", "b.cpp"],
+        &[],
+    );
+    assert!(clang.is_empty(), "{clang:?}\n{patch}");
+    assert_eq!(round_sites(&summary, 1, "directive_visibility_unknown"), 0, "{summary:?}");
+    assert_eq!(patch.matches("return ::acme::moved() + stays();").count(), 2, "{patch}");
+}
+
+#[test]
+fn sole_unwritable_pair_falls_back_per_use() {
+    let (patch, _, summary, clang) = wp361_run_soft(
+        "old-leg-sole-unwritable-fallback",
+        &[
+            (
+                "dep/old.h",
+                "namespace legacy { inline namespace inner { inline int stays() { return 2; } } }\n",
+            ),
+            (
+                "owner.h",
+                "namespace legacy { namespace inner { inline int moves() { return 1; } } }\n",
+            ),
+            ("uses.h", "using namespace legacy::inner;\n"),
+            (
+                "a.cpp",
+                "#include \"dep/old.h\"\n#include \"uses.h\"\n#include \"owner.h\"\n\
+                 int from_a() { return moves() + stays(); }\n",
+            ),
+        ],
+        &["a.cpp"],
+        &[],
+    );
+    assert!(clang.is_empty(), "{clang:?}\n{patch}");
+    assert_eq!(round_sites(&summary, 1, "directive_visibility_unknown"), 0, "{summary:?}");
+}

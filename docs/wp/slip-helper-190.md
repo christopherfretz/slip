@@ -16,7 +16,7 @@ written, only a tier-0 nomination can veto a different reader's retarget
 over that physical text. Macro-spelled nominations keep the per-use fallback.
 
 The ordinary pair applies when Kiln cannot build the full projection.
-Kiln WP-5219 (kiln-1702) tracks two ways to recover the exact lookup.
+Kiln WP-5219 tracks two ways to recover the exact lookup.
 The first resolves segment reopenings by semantic namespace, with ambiguous
 inline targets refused. The second answers at a site that precedes a
 disjoint refusing opening. Both have Clang-clean inputs and an explicit
@@ -41,3 +41,16 @@ The forced F5 run at `df81eae92d99d2520f0e1c508ab6d2cfac030bff` moved
 2,828 of 2,842 entities (99.5%). All 107 Clang rejections were attributed
 to exactly four forced ranges. The run had zero old-leg rejections,
 33 indeterminate, and zero wrong verdicts.
+
+## Follow-ups
+
+- A plain retarget can move a directive even when a later read-only header
+  reopens the old root with an empty namespace. Clang accepts the image.
+  Verify reports a removed old directive.
+- A macro-spelled directive shared by two observers takes the per-use
+  fallback and keeps the original directive. Both observers compile.
+  Verify still reports the old directive as removed in both observers.
+
+Both cases reproduce on main. Verify rejects both, and neither appeared in
+the measured slice.
+[Review reproductions](https://github.com/christopherfretz/slip/blob/cb301ac7cb5e6fffe5ef608e1d5eb1fa31864f1a/crates/slip_cli/tests/migrate_run/zz_review_190_r2.rs)
