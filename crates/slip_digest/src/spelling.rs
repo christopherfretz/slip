@@ -46,7 +46,7 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::pp::{DefIx, DefSource, Definition, ExpIx, Origin, Written};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::ranges::{self, FileRange};
-use slip_kiln::written::{self, Role, WrittenRef};
+use slip_kiln::written::{self, WrittenRef};
 use slip_model::Digest;
 use slip_model::declared::{ExistingLocal, ExistingOpening};
 use slip_model::keys::{KeyKind, RuleTable};
@@ -54,6 +54,9 @@ use slip_model::keys::{KeyKind, RuleTable};
 use crate::query::Keys;
 use crate::relax_str::MarkableEdit;
 use crate::{Cause, Detail, Input, Options, ReadOnly};
+
+/// The written-reference role used by a scoped spelling obligation.
+pub use slip_kiln::written::Role;
 
 /// One obligation of `spec/verify.md` §10.1 as the check takes it: the
 /// file by its subject path (digest §11), the bytes `[lo, hi)` of its

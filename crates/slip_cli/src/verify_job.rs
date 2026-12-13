@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 
 use slip_digest::map::{counters as walk_counters, with_input};
 use slip_digest::spelling::{
-    Spelling, WalkInputs, check_pre_string_claims, check_spellings_and_heads_with_roles,
+    Role, Spelling, WalkInputs, check_pre_string_claims, check_spellings_and_heads_with_roles,
 };
 use slip_digest::{
     Detail, MarkableEdit, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, Relax, RelaxScope,
@@ -32,7 +32,6 @@ use slip_digest::{
 };
 use slip_exec::store::Store;
 use slip_exec::worker::Job;
-use slip_kiln::kiln::ast::written_refs::RefRole;
 use slip_kiln::{Lookups, ParseOptions};
 use slip_model::agreement::{Binding, Declares, ExistingUse, RebuiltUse, RuleUse, Surplus, Use};
 use slip_model::declared::{Declared, ExistingOpening};
@@ -884,7 +883,7 @@ fn candidate_roles(
     overlay: &Overlay,
     observer: Digest,
     indices: &[u64],
-) -> Result<Vec<Option<RefRole>>, String> {
+) -> Result<Vec<Option<Role>>, String> {
     if overlay.spelling_roles.is_empty() {
         return Ok(Vec::new());
     }
@@ -894,7 +893,7 @@ fn candidate_roles(
             overlay
                 .spelling_role(index, observer)
                 .map(|role| {
-                    RefRole::ALL
+                    Role::ALL
                         .get(usize::from(role))
                         .copied()
                         .ok_or_else(|| format!("spelling {index} has unknown Kiln role {role}"))

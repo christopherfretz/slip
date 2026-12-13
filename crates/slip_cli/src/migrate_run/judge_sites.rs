@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use slip_kiln::kiln::ast::written_refs::RefRole;
+use slip_digest::spelling::Role;
 use slip_model::edits::{Piece, Place, Stance};
 use slip_model::editset::{Cause, EditSet};
 use slip_model::overlay::{Obligation, Overlay, SpellingRole};
@@ -117,7 +117,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Vec<Offer>, String> {
         for _ in 0..n {
             let rung = read_rung(&mut d)?;
             let key = d.digest().map_err(wire_error)?;
-            let role = *RefRole::ALL
+            let role = *Role::ALL
                 .get(usize::from(d.u8().map_err(wire_error)?))
                 .ok_or("invalid judge candidate role")?;
             let certified = d.bool().map_err(wire_error)?;
@@ -485,7 +485,7 @@ mod tests {
                 .map(|&(rung, text)| Candidate {
                     rung,
                     action: JudgeAction::Replace(text.to_vec()),
-                    expected: ExpectedBinding { key, role: RefRole::Expr },
+                    expected: ExpectedBinding { key, role: Role::Expr },
                     certified: rung == Rooted,
                 })
                 .collect(),
