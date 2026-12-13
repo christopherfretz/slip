@@ -1011,6 +1011,36 @@ fn wp436_file_basis_run_edges_round_trip() {
     assert_eq!(part.validate(), Err("StayerRun brace edge differs from block body bound"));
 }
 
+#[test]
+fn wp436_conditional_split_requires_chain_range_and_mover_pins() {
+    let mut part = FileBasisPart {
+        file: b"/src/a.h".to_vec(),
+        blocks: vec![BlockDecision {
+            open_offset: 0,
+            body_lo: 18,
+            body_hi: 100,
+            close_offset: 101,
+            disposition: BlockDisposition::Mixed,
+            runs: Vec::new(),
+            refusals: vec![BlockRefusal {
+                lo: 20,
+                hi: 80,
+                kind: BlockRefusalKind::CondSplit,
+                pins: vec![d(1)],
+            }],
+        }],
+        extensions: Vec::new(),
+    };
+    let bytes = part.to_bytes();
+    assert_eq!(FileBasisPart::from_bytes(&bytes).unwrap(), part);
+    let start = bytes.windows(3).position(|w| w == [20, 80, 8]).unwrap();
+    let mut outside = bytes;
+    outside[start] = 0;
+    assert_eq!(FileBasisPart::from_bytes(&outside).unwrap_err().kind, ErrorKind::Malformed);
+    part.blocks[0].refusals[0].pins.clear();
+    assert_eq!(part.validate(), Err("conditional split requires an in-body range and mover pins"));
+}
+
 // ---------------------------------------------------------------------------
 // BasisLookup lazy loading + positive/negative consulted recording
 

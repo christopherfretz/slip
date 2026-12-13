@@ -4122,6 +4122,13 @@ pub struct BlockRefusal {
     pub pins: Vec<Digest>,
 }
 
+impl BlockRefusal {
+    fn conditional_split_valid(&self, body_lo: u64, body_hi: u64) -> bool {
+        self.kind != BlockRefusalKind::CondSplit
+            || (body_lo <= self.lo && self.hi <= body_hi && !self.pins.is_empty())
+    }
+}
+
 /// Folded disposition, runs and refusals for one namespace opening in a file.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BlockDecision {
@@ -4217,6 +4224,9 @@ impl FileBasisPart {
             for (j, rf) in b.refusals.iter().enumerate() {
                 if !(b.open_offset <= rf.lo && rf.lo < rf.hi && rf.hi <= b.close_offset) {
                     return Err("BlockRefusal range is empty or outside block");
+                }
+                if !rf.conditional_split_valid(b.body_lo, b.body_hi) {
+                    return Err("conditional split requires an in-body range and mover pins");
                 }
                 if rf.pins.windows(2).any(|w| w[0] >= w[1]) {
                     return Err("BlockRefusal pins are not strictly ascending");
@@ -4402,7 +4412,14 @@ impl FileBasisPart {
                         "BlockDecision refusals are not strictly ascending",
                     ));
                 }
-                refusals.push(BlockRefusal { lo, hi, kind, pins });
+                let refusal = BlockRefusal { lo, hi, kind, pins };
+                if !refusal.conditional_split_valid(body_lo, body_hi) {
+                    return Err(malformed(
+                        rf_at,
+                        "conditional split requires an in-body range and mover pins",
+                    ));
+                }
+                refusals.push(refusal);
             }
             blocks.push(BlockDecision {
                 open_offset,
