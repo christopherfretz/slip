@@ -1318,6 +1318,8 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         pp_shadow_params,
         dump_written_ref_spellings,
         discard_check,
+        odr_uses,
+        dump_odr_uses,
     } = a;
     macro_rules! io {
         ($($field:ident),* $(,)?) => {
@@ -1475,6 +1477,9 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         // (`-fkiln-discard-trials-log=`, `-fkiln-discard-trials-skip=`).
         dump_written_ref_spellings,
         discard_check,
+        // Kiln WP-5133: opt-in ODR-use records and their dump are tooling output.
+        odr_uses,
+        dump_odr_uses,
     );
     // The parts of three option groups that are files or reports; their
     // limits and the sanitizer set are the language's.
