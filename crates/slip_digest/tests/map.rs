@@ -354,6 +354,7 @@ fn s8_5_cause_counters() {
         ownership_pending: None,
         cmdline_skipped_groups: Vec::new(),
         predefine_skipped_includes: 0,
+        has_skipped_include_probe: false,
         cmdline_once_guard_skips: 0,
     };
     let got: Vec<(String, u64)> =

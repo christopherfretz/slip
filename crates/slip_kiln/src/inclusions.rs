@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use crate::kiln::lex::{Interner, Symbol};
 use crate::kiln::pp::{
     Builtin, CondIx, CondKind, CondOutcome, DefEnd, DefIx, DefSource, Definition, IncContext,
-    IncIx, IncKind, IncOutcome, PpRecord, Provenance, ReadKind, RecordFlags, SkippedInclusion,
+    IncIx, IncKind, IncOutcome, PpRecord, Provenance, ReadKind, RecordFlags, SkippedIncResolution,
 };
 use crate::kiln::source::{FileId, Loc, SourceManager};
 
@@ -335,6 +335,31 @@ pub struct Inclusions {
     /// (`PpRecord::conds`, `Conditional::directive`): what
     /// `crate::ranges` refuses a range on (WP-216).
     pub cond_lines: crate::ranges::CondLines,
+    skipped_includes: SkippedIncludes,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct SkippedIncludes {
+    /// Outer group, or the group itself for a top-level conditional.
+    /// Only groups holding a skipped inclusion have an entry.
+    enclosing: Vec<Option<CondIx>>,
+    directives: Vec<SkippedDirective>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SkippedDirective {
+    cond: CondIx,
+    target: Option<FileId>,
+    unlogged_probe: bool,
+}
+
+/// Evidence from all skipped include directives in a conditional group.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SkippedIncludeCheck {
+    /// At least one directive lacks a resolution to a safe target.
+    pub unsafe_target: bool,
+    /// At least one directive used a header search that Kiln does not log.
+    pub unlogged_probe: bool,
 }
 
 /// Where a recorded `#define` was written (`Inclusions::from_record`).
@@ -593,8 +618,9 @@ impl Inclusions {
         let (names, name_strs) = read_names(&mrec, interner);
         let def_origin = collect_def_origins(&mrec, sm, main_file, &rows, &names);
 
-        let (main_skipped_conds, imported_skipped_conds, unplaced_skipped_inc) =
-            skipped_conds(&mrec, sm, &mut rows, &def_origin);
+        let (skipped_includes, unplaced_skipped_inc) = skipped_includes(&mrec);
+        let (main_skipped_conds, imported_skipped_conds) =
+            skipped_conds(&mrec, sm, &mut rows, &def_origin, &skipped_includes.enclosing);
 
         let tracked = Tracked { names: &names, name_strs, state: state_builtins(interner) };
         let stream = build_stream(&mrec, sm, main_file, &rows, tracked, &def_origin);
@@ -613,8 +639,57 @@ impl Inclusions {
             incomplete,
             stream,
             cond_lines: crate::ranges::CondLines::of_record(record, sm),
+            skipped_includes,
         };
         (inc, steps.get())
+    }
+
+    pub(crate) fn forget_unmapped_skipped_targets(
+        &mut self,
+        unmapped: &std::collections::BTreeSet<FileId>,
+    ) {
+        for directive in &mut self.skipped_includes.directives {
+            if directive.target.is_some_and(|file| unmapped.contains(&file)) {
+                directive.target = None;
+            }
+        }
+    }
+
+    /// Check each skipped inclusion's target and record whether its
+    /// resolution used a search outside the live lookup log. Walk up
+    /// enclosing groups until their checks already contain both facts
+    /// contributed by the inclusion.
+    pub fn check_skipped_includes(
+        &self,
+        mut safe_target: impl FnMut(FileId) -> bool,
+    ) -> Vec<Option<SkippedIncludeCheck>> {
+        let evidence = &self.skipped_includes;
+        if !evidence.directives.iter().any(|d| d.unlogged_probe) {
+            return Vec::new();
+        }
+        let mut checks: Vec<_> = evidence
+            .enclosing
+            .iter()
+            .map(|outer| outer.map(|_| SkippedIncludeCheck::default()))
+            .collect();
+        for &SkippedDirective { cond, target, unlogged_probe } in &evidence.directives {
+            let unsafe_target = target.is_none_or(|file| !safe_target(file));
+            let mut current = Some(cond);
+            while let Some(c) = current {
+                let Some(Some(check)) = checks.get_mut(c.index()) else {
+                    break;
+                };
+                if (!unsafe_target || check.unsafe_target)
+                    && (!unlogged_probe || check.unlogged_probe)
+                {
+                    break;
+                }
+                check.unsafe_target |= unsafe_target;
+                check.unlogged_probe |= unlogged_probe;
+                current = evidence.enclosing[c.index()].filter(|&outer| outer != c);
+            }
+        }
+        checks
     }
 }
 
@@ -827,45 +902,49 @@ fn inclusion_rows(record: &MeteredRecord<'_>) -> Vec<InclusionRow> {
 }
 
 /// Every skipped conditional of `record` with its `reads_earlier_self`
-/// Kiln WP-3728: marks every conditional whose skipped group (directly or in a
-/// nested conditional) contains a skipped inclusion directive, in O(N) total.
-/// Returns `(cond_has_skipped_inc, unplaced_skipped_inc)`.
-fn skipped_inc_cond_flags(record: &MeteredRecord<'_>) -> (Vec<bool>, bool) {
-    cond_flags_of(
-        record.conds().len(),
-        record.skipped_inclusions().iter().map(SkippedInclusion::cond),
-        |c| record.enclosing(c),
-    )
+/// Collects Kiln's resolved targets and the groups they belong to (WP-3865).
+fn skipped_includes(record: &MeteredRecord<'_>) -> (SkippedIncludes, bool) {
+    let mut directives = Vec::new();
+    let mut unplaced = false;
+    for row in record.skipped_inclusions() {
+        if let Some(cond) = row.cond().filter(|c| c.index() < record.conds().len()) {
+            directives.push(SkippedDirective {
+                cond,
+                target: row.resolved_file(),
+                unlogged_probe: row.resolution != SkippedIncResolution::Unresolved,
+            });
+        } else {
+            unplaced = true;
+        }
+    }
+    if directives.is_empty() {
+        return (SkippedIncludes::default(), unplaced);
+    }
+    let enclosing =
+        skipped_inc_ancestors(record.conds().len(), directives.iter().map(|d| d.cond), |c| {
+            record.enclosing(c)
+        });
+    (SkippedIncludes { enclosing, directives }, unplaced)
 }
 
-/// [`skipped_inc_cond_flags`] over `conds` conditionals, the innermost
-/// conditional of each skipped inclusion (`innermost`) and Kiln's
-/// `enclosing`: a test seam (WP-216 round 3, N-1), as Kiln leaves a skipped
-/// inclusion unplaced only on truncation, which no fixture reaches.
-fn cond_flags_of(
+/// Marks the conditional of each directive and every ancestor, in O(N).
+fn skipped_inc_ancestors(
     conds: usize,
-    innermost: impl IntoIterator<Item = Option<CondIx>>,
+    innermost: impl IntoIterator<Item = CondIx>,
     enclosing: impl Fn(CondIx) -> Option<CondIx>,
-) -> (Vec<bool>, bool) {
-    let mut flags = vec![false; conds];
-    let mut unplaced = false;
-    for cond in innermost {
-        let Some(mut cur) = cond else {
-            unplaced = true;
-            continue;
-        };
-        while let Some(slot) = flags.get_mut(cur.index()) {
-            if *slot {
+) -> Vec<Option<CondIx>> {
+    let mut ancestors = vec![None; conds];
+    for mut cur in innermost {
+        while let Some(slot @ None) = ancestors.get_mut(cur.index()) {
+            let parent = enclosing(cur).unwrap_or(cur);
+            *slot = Some(parent);
+            if parent == cur {
                 break;
             }
-            *slot = true;
-            let Some(parent) = enclosing(cur) else {
-                break;
-            };
             cur = parent;
         }
     }
-    (flags, unplaced)
+    ancestors
 }
 
 /// Whether the record cannot be trusted whole (`Inclusions::incomplete`):
@@ -889,11 +968,11 @@ fn skipped_conds(
     sm: &SourceManager,
     rows: &mut [InclusionRow],
     def_origin: &[Option<DefOrigin>],
-) -> (Vec<SkippedCond>, Vec<ImportedSkippedCond>, bool) {
+    skipped_inc_ancestors: &[Option<CondIx>],
+) -> (Vec<SkippedCond>, Vec<ImportedSkippedCond>) {
     // `reads_earlier_self` of every branch so far, by opener: an
     // earlier branch's read counts for every later branch.
     let mut earlier_self: Vec<bool> = vec![false; record.conds().len()];
-    let (cond_has_skipped_inc, unplaced_skipped_inc) = skipped_inc_cond_flags(record);
     let mut main_skipped_conds: Vec<SkippedCond> = Vec::new();
     let mut imported_skipped_conds: Vec<ImportedSkippedCond> = Vec::new();
     for (c_idx, cond) in record.conds().iter().enumerate() {
@@ -932,7 +1011,7 @@ fn skipped_conds(
             continue;
         }
         let cond_ix = c_idx as u32;
-        let has_skipped_inc = cond_has_skipped_inc[c_idx];
+        let has_skipped_inc = skipped_inc_ancestors.get(c_idx).is_some_and(Option::is_some);
         match ctx {
             IncContext::Main => main_skipped_conds.push(SkippedCond {
                 hash: cond.hash,
@@ -974,7 +1053,7 @@ fn skipped_conds(
             IncContext::Builtin | IncContext::Unknown => {}
         }
     }
-    (main_skipped_conds, imported_skipped_conds, unplaced_skipped_inc)
+    (main_skipped_conds, imported_skipped_conds)
 }
 
 /// No compact definition: a definition of a name no condition reads.
@@ -1151,10 +1230,7 @@ fn event_kind(record: &MeteredRecord<'_>, cx: &EventCtx<'_>, item: Item) -> Opti
 /// translation-unit order by a depth-first walk of the instances (each
 /// instance's directives sorted by location, an instance entered at its
 /// inclusion row, an image at its import).
-#[allow(
-    clippy::too_many_lines,
-    reason = "one pass building the stream; WP-216's `has_predefined` takes it one past the limit"
-)]
+#[allow(clippy::too_many_lines, reason = "one pass builds the translation-unit event stream")]
 fn build_stream(
     record: &MeteredRecord<'_>,
     sm: &SourceManager,
@@ -1397,7 +1473,7 @@ fn any_within(points: &[u32], lo: u32, hi: u32) -> bool {
 
 #[cfg(test)]
 mod wp216_tests {
-    use super::{CondIx, RecordFlags, cond_flags_of, record_incomplete};
+    use super::{CondIx, RecordFlags, record_incomplete, skipped_inc_ancestors};
 
     /// WP-216 round 3, N-1 (mutant M11): a skipped inclusion Kiln placed in
     /// no conditional makes the record incomplete (the ownership walk then
@@ -1408,10 +1484,8 @@ mod wp216_tests {
         let c = CondIx::from_index;
         // Conditional 2 is nested in 0; 1 stands alone.
         let enclosing = |x: CondIx| (x == c(2)).then(|| c(0));
-        let (flags, unplaced) = cond_flags_of(3, [Some(c(2))], enclosing);
-        assert_eq!((flags, unplaced), (vec![true, false, true], false));
-        let (flags, unplaced) = cond_flags_of(3, [None, Some(c(1))], enclosing);
-        assert_eq!((flags, unplaced), (vec![false, true, false], true));
+        let ancestors = skipped_inc_ancestors(3, [c(2)], enclosing);
+        assert_eq!(ancestors, [Some(c(0)), None, Some(c(0))]);
 
         let clean = RecordFlags::empty();
         assert!(!record_incomplete(clean, true, false));

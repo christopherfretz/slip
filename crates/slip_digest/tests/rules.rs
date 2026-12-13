@@ -3746,7 +3746,7 @@ fn wp180_disk_try_edited(
     edit: impl FnOnce(&mut slip_kiln::inclusions::Inclusions, &slip_kiln::kiln::source::SourceManager)
     + Send,
 ) -> (Option<Output>, slip_model::Digest) {
-    let (_shard, out, order_key) = wp180_disk_shard_edited(root, main_rel, extra_argv, edit);
+    let (_shard, out, order_key) = wp180_disk_shard_edited(root, main_rel, extra_argv, &[], edit);
     (out, order_key)
 }
 
@@ -3756,6 +3756,7 @@ fn wp180_disk_shard_edited(
     root: &Path,
     main_rel: &str,
     extra_argv: &[&[u8]],
+    rebuilt: &[&str],
     edit: impl FnOnce(&mut slip_kiln::inclusions::Inclusions, &slip_kiln::kiln::source::SourceManager)
     + Send,
 ) -> (slip_model::Shard, Option<Output>, slip_model::Digest) {
@@ -3781,7 +3782,10 @@ fn wp180_disk_shard_edited(
     let ownership = Ownership {
         owned: vec![real_root.as_os_str().as_encoded_bytes().to_vec()],
         readonly: vec![real_root.join("dep").as_os_str().as_encoded_bytes().to_vec()],
-        rebuilt: Vec::new(),
+        rebuilt: rebuilt
+            .iter()
+            .map(|p| real_root.join(p).as_os_str().as_encoded_bytes().to_vec())
+            .collect(),
     };
     let mut argv = vec![b"clang++".to_vec(), b"-std=c++20".to_vec()];
     argv.extend(extra_argv.iter().map(|a| (*a).to_vec()));
@@ -3805,14 +3809,14 @@ fn wp180_disk_shard_edited(
         origins: Vec::new(),
     };
     let mut p_opts = ParseOptions::default();
-    p_opts.pp_record = true;
+    p_opts.resolve_skipped_includes = true;
     p_opts.written = true;
     let (shard, res) = parse_observer_with(&obs, Phase::Verify, 1, p_opts, |unit| {
         let mut inc = unit.inclusions().expect("pp_record enabled").clone();
         edit(&mut inc, unit.sm());
         let subject = |p: &[u8]| p.to_vec();
         let subj_id = |f: slip_kiln::kiln::source::FileId| {
-            unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
+            unit.ownership_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
         };
         let ro = ReadOnlyFiles::new(Some(&ownership), unit.sm(), &subj_id);
         let d_opts = Options {
@@ -5620,8 +5624,8 @@ fn wp216_run_predef_cases(cases: &[Wp216PredefCase]) {
 /// condition, or an earlier branch, read a definition Kiln records as a
 /// predefine (`DefSource::Predefined`), read no command-line `-D` or `-U`,
 /// and holds a skipped inclusion is **counted** in
-/// `predefine_skipped_includes`, not made indeterminate: a lower bound
-/// until Kiln WP-3865 says which file the skipped `#include` would find.
+/// `predefine_skipped_includes`. The baseline verdict and lower bound
+/// remain in force for predefine-only groups in WP-431.
 /// One that also read a `-D` stays indeterminate (round 3's answer).
 /// Without an inclusion it changes nothing, and it is never counted in
 /// section 47 (the counter is the command line's). A name no definition
@@ -5751,14 +5755,12 @@ fn wp216_r4_cxx11(name: &str, head: &str) -> (scratch::Scratch, (Option<Cause>, 
 /// configuration input is a compiler predefine and that holds a skipped
 /// inclusion is counted in `verify.ownership.predefine_skipped_includes`,
 /// a lower bound, and does not make `<order>` indeterminate, whatever the
-/// skipped `#include` names: Kiln's record does not say which file it would
-/// find. So the owned and the not-found targets get the read-only target's
+/// skipped `#include` names. WP-431 preserves that baseline even when
+/// Kiln can supply a target. So the owned and the not-found targets get the read-only target's
 /// answer, which is wrong for them: `acme::T` is `made` with a
 /// Verified-capable verdict where an older-standard build of the
-/// dependency includes owned code (or fails). Kiln WP-3865 gives a skipped
-/// `#include` the file it would have found (`Found`, `NotFound`,
-/// `Unresolved`); when it is at the pin this test fails: turn on
-/// [`wp216_r4_predefine_skipped_include_exact`] and delete this one.
+/// dependency includes owned code (or fails). Broader predefine
+/// adjudication waits for Kiln WP-5182 and WP-5183.
 #[test]
 fn known_limit_wp216_r4_predefine_skipped_include_counted() {
     for &(name, head) in WP216_R4_CXX11_SHAPES {
@@ -5767,12 +5769,11 @@ fn known_limit_wp216_r4_predefine_skipped_include_counted() {
     }
 }
 
-/// The exact answer once Kiln WP-3865 resolves a skipped `#include`
-/// (ledger row 86's removal): a group whose inclusion finds a read-only
+/// The exact answer for the remaining predefine check (ledger row 86): a group whose inclusion finds a read-only
 /// header that matters to nothing is determinate; one that finds an owned
 /// header, or finds nothing, makes `<order>` indeterminate.
 #[test]
-#[ignore = "known limit: Kiln WP-3865 skipped-inclusion resolved FileId"]
+#[ignore = "predefine check waits for Kiln WP-5182 and WP-5183"]
 fn wp216_r4_predefine_skipped_include_exact() {
     let iii = Some(Cause::Unsupported("kiln/skipped-include-rows"));
     let want = [None, iii, iii];
@@ -5780,6 +5781,243 @@ fn wp216_r4_predefine_skipped_include_exact() {
         let (_scratch, result) = wp216_r4_cxx11(name, head);
         assert_eq!(result.0, want, "{name}");
     }
+}
+
+/// Targets from Kiln WP-3865, including the two unopened wrappers from
+/// WP-431 review F1 and the tainted and rebuilt reaches from F2.
+const WP431_SKIPPED_TARGETS: &[(&str, &str, bool)] = &[
+    ("opened-read-only", "#include \"warn.h\"\n", true),
+    ("unopened-read-only", "#include \"warn.h\"\n", false),
+    ("unopened-wrapper", "#include \"wrap.h\"\n", false),
+    ("unopened-wrapper-chain", "#include \"outer.h\"\n", false),
+    ("owned", "#include \"../own/unentered.h\"\n", false),
+    ("tainted", "#include \"../own/tainted.h\"\n", false),
+    ("not-found", "#include \"no-such.h\"\n", false),
+    ("computed", "#include TARGET\n", false),
+    ("rebuilt", "#include \"generated.h\"\n", false),
+    ("hard-link", "#include \"../own/alias.h\"\n", false),
+    ("ordering-relevant", "#include \"ordering.h\"\n", false),
+    ("reaches-rebuilt", "#include \"rebuilt-wrapper.h\"\n", false),
+    ("nested-unresolved", "#include \"warn.h\"\n#if 1\n#include TARGET\n#endif\n", false),
+    ("nested-missing", "#if 1\n#include \"no-such.h\"\n#endif\n", false),
+    (
+        "nested-mixed",
+        "#include \"warn.h\"\n#if 1\n#include \"../own/unentered.h\"\n#endif\n",
+        false,
+    ),
+];
+
+fn wp431_check_skipped_targets(channel: &str, condition: &str, args: &[&[u8]]) {
+    let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
+    for &(target, includes, determinate) in WP431_SKIPPED_TARGETS {
+        let name = format!("wp431-{channel}-{target}");
+        // Enter the live controls first, so Kiln records their inclusion
+        // chains. The tainted target is then skipped from a read-only site.
+        let first = match target {
+            "opened-read-only" => "#include \"dep/warn.h\"\n",
+            "ordering-relevant" => "#include \"dep/ordering.h\"\n",
+            "reaches-rebuilt" => "#include \"dep/rebuilt-wrapper.h\"\n",
+            "tainted" => "#include \"own/tainted.h\"\n#include \"dep/taint-source.h\"\n",
+            "hard-link" => "#include \"dep/alias.h\"\n",
+            _ => "",
+        };
+        let main = format!("{first}#include \"own/own.h\"\n#include \"dep/dep.h\"\n");
+        let dep = format!("#define TARGET \"warn.h\"\n#if {condition}\n{includes}#endif\n");
+        let root = wp180_disk_case(
+            &name,
+            &[
+                ("own/own.h", own),
+                ("own/child.h", "namespace acme { void other(); }\n"),
+                ("own/unentered.h", "namespace acme { void moved(); }\n"),
+                ("own/tainted.h", "#pragma once\nnamespace acme { struct Tainted {}; }\n"),
+                ("dep/taint-source.h", "#include \"../own/tainted.h\"\n"),
+                ("dep/warn.h", "namespace dep_ns { void warning(); }\n"),
+                ("dep/wrap.h", "#include \"../own/unentered.h\"\n"),
+                ("dep/outer.h", "#include \"wrap.h\"\n"),
+                ("dep/generated.h", "namespace dep_ns { void generated(); }\n"),
+                ("dep/rebuilt-wrapper.h", "#include \"generated.h\"\n"),
+                ("dep/alias.h", "void aliased();\n"),
+                ("dep/ordering.h", "#include \"../own/child.h\"\n"),
+                ("dep/dep.h", dep.as_str()),
+                ("main.cpp", main.as_str()),
+            ],
+        );
+        if target == "hard-link" {
+            std::fs::hard_link(root.join("dep/alias.h"), root.join("own/alias.h")).unwrap();
+        }
+        let (shard, out, ok) =
+            wp180_disk_shard_edited(&root, "main.cpp", args, &["dep/generated.h"], |_, _| {});
+        let out = out.expect("ok parse");
+        let inputs = shard.inputs.as_ref().expect("inputs");
+        let entered = |suffix: &[u8]| inputs.iter().any(|f| f.path.ends_with(suffix));
+        assert_eq!(entered(b"/warn.h"), target == "opened-read-only", "{name}");
+        assert_eq!(entered(b"/generated.h"), target == "reaches-rebuilt", "{name}");
+        for suffix in [b"/unentered.h".as_slice(), b"/wrap.h", b"/outer.h"] {
+            assert!(!entered(suffix), "{name}: probe targets are outside the inputs");
+        }
+        if target == "tainted" {
+            assert!(entered(b"/tainted.h"), "{name}");
+            assert!(!out.made.iter().any(|m| m.name == "acme::Tainted"), "{name}");
+        }
+        let cause = out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+        let cmdline = !args.is_empty();
+        let want =
+            (cmdline && !determinate).then_some(Cause::Unsupported("kiln/skipped-include-rows"));
+        assert_eq!(cause, want, "{name}: {:?}", out.causes);
+        assert_eq!(out.predefine_skipped_includes, u64::from(!cmdline), "{name}");
+        assert_eq!(out.cmdline_skipped_groups.len(), usize::from(cmdline), "{name}");
+    }
+}
+
+/// libstdc++'s C++11 warning header shape.
+#[test]
+fn wp431_predefine_skipped_targets_keep_baseline_policy() {
+    wp431_check_skipped_targets("predefine", "__cplusplus < 201103L", &[]);
+}
+
+#[test]
+fn wp431_command_line_skipped_include_exact() {
+    wp431_check_skipped_targets("command-line", "!defined(SKIP_IT)", &[b"-DSKIP_IT"]);
+}
+
+/// Provenance carried in by the live include does not by itself govern a
+/// skipped group. Direct, earlier-branch and definition-ending reads
+/// remain visible when their bit is also present on the live include.
+#[test]
+fn wp431_ambient_provenance_preserves_actual_reads() {
+    let iii = Some(Cause::Unsupported("kiln/skipped-include-rows"));
+    let cases: &[_] = &[
+        (
+            "unbound",
+            "__cplusplus >= 201103L",
+            "#ifdef NOT_BOUND\n#include \"absent.h\"\n#endif\n",
+            &[][..],
+            None,
+        ),
+        (
+            "local-predefine",
+            "__cplusplus >= 201103L",
+            "#ifdef __clang__\n#else\n#include \"absent.h\"\n#endif\n",
+            &[][..],
+            None,
+        ),
+        (
+            "local-command-line",
+            "defined(AMBIENT)",
+            "#if !defined(LOCAL)\n#elif 1\n#else\n#include \"absent.h\"\n#endif\n",
+            &[b"-DAMBIENT".as_slice(), b"-DLOCAL"][..],
+            iii,
+        ),
+        (
+            "local-undefine",
+            "defined(AMBIENT)",
+            "#ifdef LOCAL\n#include \"absent.h\"\n#endif\n",
+            &[b"-DAMBIENT".as_slice(), b"-DLOCAL", b"-ULOCAL"][..],
+            iii,
+        ),
+    ];
+    for &(case, outer, inner, args, expected) in cases {
+        let name = format!("wp431-ambient-{case}");
+        let main = format!(
+            "#if {outer}\n#include \"dep/dep.h\"\n#endif\nnamespace acme {{ void moved(); }}\n"
+        );
+        let root = wp180_disk_case(&name, &[("main.cpp", &main), ("dep/dep.h", inner)]);
+        let (out, order) = wp180_disk_digest(&root, "main.cpp", args, |_| {});
+        let actual = out.causes.iter().find(|(k, _)| *k == order).map(|(_, c)| *c);
+        assert_eq!(actual, expected, "{name}: {:?}", out.causes);
+        assert_eq!(out.predefine_skipped_includes, u64::from(case == "local-predefine"), "{name}");
+    }
+}
+
+/// The GNU include stack can give Kiln's `stddef.h` ambient `PREDEFINE`
+/// provenance. Its `__MVS__`/`__has_include_next` branch is source-driven.
+#[test]
+fn wp431_native_include_query_does_not_inherit_configuration() {
+    let root = wp180_disk_case(
+        "wp431-native-include-query",
+        &[(
+            "main.cpp",
+            "#include <cstdlib>\n#include <cstdarg>\nnamespace acme { void moved(); }\n",
+        )],
+    );
+    let (out, order) = wp180_disk_digest(&root, "main.cpp", &[], |_| {});
+    assert!(
+        !out.causes
+            .iter()
+            .any(|(k, c)| *k == order && *c == Cause::Unsupported("kiln/skipped-include-rows")),
+        "{:?}",
+        out.causes
+    );
+}
+
+/// Kiln records `CMDLINE` for this read and for the live include that
+/// entered the file. The condition read is undefined, so its row has
+/// no definition provenance and section 47 cannot recover a root name
+/// from the inactive define. A local conditional provenance field would
+/// distinguish it from ambient-only provenance and make the group pending.
+#[test]
+fn known_limit_wp431_undefined_read_shares_ambient_provenance() {
+    let main = "#ifdef AMBIENT\n#include \"dep/dep.h\"\n#endif\nnamespace acme { void moved(); }\n";
+    let dep = concat!(
+        "#ifndef LOCAL\n#define ENABLE 1\n#endif\n",
+        "#ifdef ENABLE\n#include \"../own/feature.h\"\n#endif\n",
+    );
+    let root = wp180_disk_case(
+        "wp431-undefined-ambient",
+        &[("main.cpp", main), ("dep/dep.h", dep), ("own/feature.h", "void feature();\n")],
+    );
+    let (out, order) = wp180_disk_digest(&root, "main.cpp", &[b"-DAMBIENT", b"-DLOCAL"], |inc| {
+        let group = inc
+            .rows
+            .iter()
+            .flat_map(|row| &row.skipped_conds)
+            .find(|c| c.has_skipped_inc)
+            .expect("the ENABLE group holds the skipped include");
+        assert_ne!(group.cond, slip_kiln::inclusions::NO_COND);
+    });
+    assert!(
+        !out.causes
+            .iter()
+            .any(|(k, c)| *k == order && *c == Cause::Unsupported("kiln/skipped-include-rows")),
+        "update this expectation when Kiln reports local conditional provenance: {:?}",
+        out.causes
+    );
+    let (shard, _, _) = wp180_disk_shard_edited(&root, "main.cpp", &[b"-DAMBIENT"], &[], |_, _| {});
+    assert!(
+        shard
+            .inputs
+            .expect("counterfactual parses")
+            .iter()
+            .any(|f| f.path.ends_with(b"/feature.h"))
+    );
+}
+
+/// GCC 14's cstdint shape. The baseline verdict survives an absent target
+/// in a condition with a matching include query (Kiln WP-5183).
+#[test]
+fn wp431_guarded_missing_predefine_include_keeps_baseline() {
+    let root = wp180_disk_case(
+        "wp431-guarded-missing",
+        &[
+            ("main.cpp", "#include \"dep/dep.h\"\nnamespace acme { void moved(); }\n"),
+            (
+                "dep/dep.h",
+                concat!(
+                    "#define LIB_HOSTED __STDC_HOSTED__\n",
+                    "#if !LIB_HOSTED && __has_include(<optional-freestanding.h>)\n",
+                    "#include <optional-freestanding.h>\n#endif\n",
+                ),
+            ),
+        ],
+    );
+    let (out, order) = wp180_disk_digest(&root, "main.cpp", &[], |_| {});
+    assert!(
+        !out.causes
+            .iter()
+            .any(|(k, c)| *k == order && *c == Cause::Unsupported("kiln/skipped-include-rows")),
+        "{:?}",
+        out.causes
+    );
 }
 
 /// WP-216 round 4, the bug class "a configuration input classified into
@@ -11338,7 +11576,7 @@ fn known_limit_wp247_r1_imacros_not_modelled() {
     ];
     let root = wp180_disk_case("wp180r-r3e", &files);
     let (shard, out, _) =
-        wp180_disk_shard_edited(&root, "main.cpp", &[b"-imacros", b"dep/o.h"], |_, _| {});
+        wp180_disk_shard_edited(&root, "main.cpp", &[b"-imacros", b"dep/o.h"], &[], |_, _| {});
     let o = &shard.outcome;
     assert_eq!(o.status, slip_model::Status::Rejected, "r3e: Slip models -imacros? flip: {o:?}");
     assert!(o.message.contains("-imacros"), "r3e: the rejection names the flag: {o:?}");

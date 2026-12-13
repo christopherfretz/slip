@@ -3,9 +3,9 @@
 //!
 //! A shard carries its own key, written by its producer in the same atomic publish:
 //! the store address and header (plan, observer, phase, round), section 40 `facts.rule`,
-//! `inputs` and `negatives`, and section 65 `made_by` (the image the worker ran and the
-//! `Ownership` blob its job carried). No store-level record is read: there is no meta
-//! file, epoch or override.
+//! `inputs`, `negatives`, the unlogged skipped lookup counter, and section 65
+//! `made_by` (the image the worker ran and the `Ownership` blob its job
+//! carried). No store-level record is read: there is no meta file, epoch or override.
 //!
 //! - [`valid`] is the reuse rule R, the only reuse check.
 //! - [`KeyedShards`] is the read gate: the fold and the census open a shard only when the
@@ -25,6 +25,9 @@ use slip_model::migrate::MigrateRule;
 use slip_model::{Digest, Observer, Phase, Plan, RunRecord, Shard, Status};
 
 use crate::commands::{Failure, Result as CommandResult};
+
+/// A rule consulted a skipped include search outside Kiln's live lookup log.
+pub(crate) const SKIPPED_INCLUDE_PROBE: &str = "m4.survey.skipped_include_probe";
 
 /// The content digest of the image this process runs, read once per process (design
 /// 254r2 §1.2): `/proc/self/exe` where that exists (the running inode, even after the
@@ -90,6 +93,8 @@ pub(crate) enum Stale {
     Input(Vec<u8>),
     /// Condition 7: a negative input now exists.
     Negative(Vec<u8>),
+    /// Condition 8: a skipped search could change the ownership verdict for `<order>`.
+    SkippedIncludeProbe,
 }
 
 impl fmt::Display for Stale {
@@ -110,6 +115,7 @@ impl fmt::Display for Stale {
             Stale::NoInputs => f.write_str("the shard has no inputs section"),
             Stale::Input(p) => write!(f, "input {} changed", String::from_utf8_lossy(p)),
             Stale::Negative(p) => write!(f, "{} now exists", String::from_utf8_lossy(p)),
+            Stale::SkippedIncludeProbe => f.write_str("a skipped include search needs refreshing"),
         }
     }
 }
@@ -141,7 +147,7 @@ fn keyed(shard: &Shard, key: &Key, observer: &Digest) -> Result<(), Stale> {
     Ok(())
 }
 
-/// The reuse rule R (`spec/migrate.md` §10; design 254r2 §1.3): the decoded shard at
+/// The reuse rule R (`spec/migrate.md` §10 and WP-431): the decoded shard at
 /// `observer`'s round-0 map address and the content id of the bytes accepted, iff
 ///
 /// 1. it decodes and names this observer, phase `map`, round 0;
@@ -152,7 +158,8 @@ fn keyed(shard: &Shard, key: &Key, observer: &Digest) -> Result<(), Stale> {
 /// 6. `digests` and every blob of `facts.blobs` are present, along with the
 ///    cover records blob if DECL output was requested;
 /// 7. every `inputs` entry has its recorded size and content on disk, and every
-///    `negatives` path is still absent.
+///    `negatives` path is still absent;
+/// 8. the ownership digest consulted no skipped search outside the lookup log.
 ///
 /// # Errors
 ///
@@ -214,6 +221,9 @@ pub(crate) fn valid(
         if !absent {
             return Err(Stale::Negative(neg.clone()));
         }
+    }
+    if shard.counters.iter().any(|c| c.name == SKIPPED_INCLUDE_PROBE && c.value != 0) {
+        return Err(Stale::SkippedIncludeProbe);
     }
     Ok((shard, id))
 }

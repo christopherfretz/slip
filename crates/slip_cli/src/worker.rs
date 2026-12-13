@@ -576,7 +576,7 @@ fn map_shard_survey(
     let mut parse = ParseOptions::default();
     parse.lookups = true;
     parse.written = true;
-    parse.pp_record = true;
+    parse.resolve_skipped_includes = true;
     let directory = &observer.command.directory;
     let (mut shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
         let places = unit.lookups().map(|l| {
@@ -587,7 +587,7 @@ fn map_shard_survey(
                 let rules = RuleTable::new(vec![rule.to_key_rule()])
                     .map_err(|e| format!("rule table: {e}"))?;
                 let classify_path = |file| -> Vec<u8> {
-                    if let Some(real) = unit.real_path(file) {
+                    if let Some(real) = unit.ownership_path(file) {
                         return real.to_vec();
                     }
                     let name = input.sm.file_name(file);
@@ -631,6 +631,12 @@ fn map_shard_survey(
     };
     if shard.outcome.status == Status::Ok {
         shard.counters.extend(counters(&output));
+        if output.has_skipped_include_probe {
+            shard.counters.push(Counter {
+                name: crate::survey_key::SKIPPED_INCLUDE_PROBE.to_owned(),
+                value: 1,
+            });
+        }
         let mut sink = StoreBlobSink { store, published };
         let facts_section = slip_refactor::relocate::publish_facts(&obs_facts, &mut sink)?;
         shard.facts = Some(facts_section);
@@ -828,7 +834,7 @@ fn map_shard_migrate_plan(
     let mut parse = ParseOptions::default();
     parse.lookups = negatives;
     parse.written = true;
-    parse.pp_record = true;
+    parse.resolve_skipped_includes = true;
     let directory = &observer.command.directory;
     let transform_id = mp.transform_id;
     let (mut shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
@@ -850,7 +856,7 @@ fn map_shard_migrate_plan(
                 let rules = RuleTable::new(vec![rule.to_key_rule()])
                     .map_err(|e| format!("rule table: {e}"))?;
                 let classify_path = |file| -> Vec<u8> {
-                    if let Some(real) = unit.real_path(file) {
+                    if let Some(real) = unit.ownership_path(file) {
                         return real.to_vec();
                     }
                     let name = input.sm.file_name(file);

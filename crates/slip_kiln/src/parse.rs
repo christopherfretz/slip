@@ -18,7 +18,7 @@ use crate::check::{
 use crate::kiln::ast::Ast;
 use crate::kiln::lex::{Interner, LexOptions};
 use crate::kiln::oven::Oven;
-use crate::kiln::pp::PpRecord;
+use crate::kiln::pp::{IncOutcome, PpRecord, SkippedInclusion};
 use crate::kiln::source::fx::FxHashSet;
 use crate::kiln::source::{
     DirCache, FileId, FileOrigin, Loc, Overlay, Resolved, SourceManager, WorkDir,
@@ -40,6 +40,9 @@ pub struct ParseOptions<'a> {
     /// Kiln `spec/pp.md` "Preprocessing record"), which the closure reads
     /// as [`Unit::pp_record`].
     pub pp_record: bool,
+    /// Resolve skipped inclusion targets for a rule-bearing ownership walk.
+    /// Implies [`Self::pp_record`].
+    pub resolve_skipped_includes: bool,
     /// Record Kiln's written-reference table (Kiln `spec/ast.md` §18) and
     /// its declaration-extent table (§19), which the closure reads through
     /// [`crate::written`]. Passed to Kiln via `FrontEndOptions::written_refs`
@@ -409,6 +412,9 @@ pub struct Unit<'r> {
     /// Each buffer that is one of `inputs`, and the index of its entry.
     buffers: &'r [(FileId, usize)],
     inputs: &'r [FileRef],
+    /// Non-input files Kiln identified for skipped includes. An empty path
+    /// means the target's spelling could not be certified.
+    skipped_paths: &'r [(FileId, Vec<u8>)],
     errors: u32,
 }
 
@@ -446,6 +452,7 @@ impl<'r> Unit<'r> {
             main_exposure,
             buffers: &[],
             inputs: &[],
+            skipped_paths: &[],
             errors,
         }
     }
@@ -577,12 +584,25 @@ impl<'r> Unit<'r> {
         self.main_exposure
     }
 
-    /// For a buffer that is one of the shard's `inputs`: that entry's
-    /// `path` (the real path). `None` for any other buffer (the
-    /// predefines, the command line's macros, a lazy buffer never read).
+    /// Real path of one of the shard's inputs, according to the buffer ID.
     pub fn real_path(&self, file: FileId) -> Option<&'r [u8]> {
         let at = self.buffers.binary_search_by_key(&file, |&(f, _)| f).ok()?;
         Some(&self.inputs[self.buffers[at].1].path)
+    }
+
+    /// Path for ownership classification. Also covers targets Kiln
+    /// identified for skipped includes without reading them.
+    pub fn ownership_path(&self, file: FileId) -> Option<&'r [u8]> {
+        self.real_path(file)
+            .or_else(|| self.skipped_include_path(file).filter(|path| !path.is_empty()))
+    }
+
+    /// Ownership evidence for a target identified by a skipped include that
+    /// is outside the shard's inputs. An empty path gives no ownership proof.
+    /// The semantic walk's subject paths still require actual inputs.
+    pub fn skipped_include_path(&self, file: FileId) -> Option<&'r [u8]> {
+        let at = self.skipped_paths.binary_search_by_key(&file, |(f, _)| *f).ok()?;
+        Some(self.skipped_paths[at].1.as_slice())
     }
 
     /// The shard's `inputs` (every file read, real path, size, digest),
@@ -840,9 +860,7 @@ fn parse_observer_hooked<R: Send>(
         let (inputs, buffers, respelled) =
             collect_inputs(fe, effective_dir, overlay_ref, overlaid_real_ref)?;
         let lookups = Lookups::of(fe, || driver(program_ref, line_ref));
-        let inclusions = fe.pp.record().map(|rec| {
-            crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file)
-        });
+        let (inclusions, skipped_paths) = collect_inclusion_evidence(fe, &buffers, &inputs);
         let main_exposure = main_exposure_of(&main_given, fe, &buffers, &inputs);
         let unit = Unit {
             ast: fe.ast,
@@ -858,6 +876,7 @@ fn parse_observer_hooked<R: Send>(
             main_exposure,
             buffers: &buffers,
             inputs: &inputs,
+            skipped_paths: &skipped_paths,
             errors: fe.diags.error_count(),
         };
         let value = f(&unit);
@@ -943,7 +962,8 @@ fn fe_options(
 ) -> FrontEndOptions {
     let mut fe = FrontEndOptions::default();
     fe.response_files = false;
-    fe.pp_record = options.pp_record;
+    fe.pp_record = options.pp_record || options.resolve_skipped_includes;
+    fe.pp_record_resolve_skipped = options.resolve_skipped_includes;
     // WP-180's `macro_walk` requires macro definitions, `#undef`s, push/pop
     // events, and condition reads, which `PpRecordScope::Structure` omits
     // (Kiln #976 / WP-3729). Request `-fkiln-pp-record=full` explicitly.
@@ -1036,6 +1056,72 @@ type Candidate = (Vec<u8>, u64, Digest, Option<FileId>);
 
 /// Each buffer that is an input, and the index of its entry.
 type Buffers = Vec<(FileId, usize)>;
+
+/// Skipped targets outside the source buffers, sorted by `FileId`.
+type SkippedPaths = Vec<(FileId, Vec<u8>)>;
+
+/// Map Kiln's found targets without reading their contents or searching
+/// any include directories. Failure to map a target leaves it unclassified.
+fn collect_inclusion_evidence(
+    fe: &FrontEnd<'_, '_>,
+    buffers: &Buffers,
+    inputs: &[FileRef],
+) -> (Option<crate::inclusions::Inclusions>, SkippedPaths) {
+    let Some(record) = fe.pp.record() else { return (None, Vec::new()) };
+    let mut evidence =
+        crate::inclusions::Inclusions::from_record(record, fe.sm, fe.interner, fe.main_file);
+    let found: std::collections::BTreeSet<_> =
+        record.skipped_inclusions().iter().filter_map(SkippedInclusion::resolved_file).collect();
+    if found.is_empty() {
+        return (Some(evidence), Vec::new());
+    }
+    let embedded: FxHashSet<_> = record
+        .incs()
+        .iter()
+        .filter(|inc| inc.outcome == IncOutcome::Embedded)
+        .filter_map(|inc| inc.file)
+        .collect();
+    let mut paths = Vec::new();
+    let mut unmapped = std::collections::BTreeSet::new();
+    for file in found {
+        if let Ok(at) = buffers.binary_search_by_key(&file, |&(f, _)| f) {
+            if !unique_skipped_path(&inputs[buffers[at].1].path) {
+                unmapped.insert(file);
+            }
+        } else if embedded.contains(&file) {
+            // A skipped lookup does not make a binary resource an unopened target.
+            unmapped.insert(file);
+        } else {
+            let path = identified_skipped_path(fe.sm, file).unwrap_or_default();
+            if path.is_empty() {
+                unmapped.insert(file);
+            }
+            paths.push((file, path));
+        }
+    }
+    evidence.forget_unmapped_skipped_targets(&unmapped);
+    (Some(evidence), paths)
+}
+
+fn identified_skipped_path(sm: &SourceManager, file: FileId) -> Option<Vec<u8>> {
+    let name = match sm.file_origin(file) {
+        FileOrigin::Identified => PathBuf::from(sm.include_search_name(file)),
+        FileOrigin::Lazy | FileOrigin::Disk | FileOrigin::Overlay => sm.disk_path(file)?,
+        FileOrigin::Virtual => return None,
+    };
+    let path = sm.canonical_loaded_path(&name).ok()?;
+    let path = slip_spelling::disk().on_disk(&path_bytes(&path)).ok()?;
+    unique_skipped_path(&path).then_some(path)
+}
+
+/// Kiln can coalesce hard links under one `FileId`. With multiple paths
+/// agreeing on identity, that ID cannot prove path-based ownership.
+fn unique_skipped_path(path: &[u8]) -> bool {
+    let Some(metadata) = bytes_path(path).ok().and_then(|p| std::fs::metadata(p).ok()) else {
+        return false;
+    };
+    metadata.is_file() && kiln_source::hard_link_identity(&metadata).is_none()
+}
 
 /// The unit's inputs (`spec/model.md` §8.4 "Inputs"), sorted by path and
 /// unique, and each buffer among them with the index of its entry, sorted

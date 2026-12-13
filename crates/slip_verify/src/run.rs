@@ -642,10 +642,8 @@ struct CmdlineSite {
 /// (`spec/verify.md` §7.2, §9.6; WP-180 limit (iii) option (c)).
 pub const CMDLINE_SKIPPED_COUNTER: &str = "verify.ownership.cmdline_skipped_groups";
 
-/// Counter name for read-only skipped conditional groups that hold a skipped
-/// inclusion and whose only configuration input is a compiler predefine
-/// (`spec/verify.md` §2.1 limit (iii), §7.2; WP-216 round 4, operator option
-/// B, ledger row 86): counted, not refused, a lower bound until Kiln WP-3865.
+/// Count of predefine-only groups with skipped inclusions
+/// (`spec/verify.md` §2.1 limit (iii), §7.2; WP-216).
 pub const PREDEFINE_SKIPPED_COUNTER: &str = "verify.ownership.predefine_skipped_includes";
 
 /// Counter name for guard and once skips of read-only files that a
@@ -3902,17 +3900,15 @@ impl Report {
     /// per-site lines, then `note: cmdline skipped group: <n> more (see the
     /// report)`. Empty when none occurred. Also printed by `slip check` /
     /// `slip rename` among their detail lines. First, when not 0, the
-    /// `verify.ownership.predefine_skipped_includes` note (WP-216 round 4,
-    /// limit (iii), ledger row 86), and the
+    /// `verify.ownership.predefine_skipped_includes` note (WP-216), and the
     /// `verify.ownership.cmdline_once_guard_skips` note (WP-247 fix round 1).
     pub fn cmdline_skipped_text(&self, out: &mut String) {
         if self.predefine_skipped_includes > 0 {
             let _ = writeln!(
                 out,
                 "note: {PREDEFINE_SKIPPED_COUNTER} {} (predefine skipped read-only group holding \
-                 an inclusion; another standard, compiler, target or flag set may enter it, \
-                 and a -D may have decided it through a skipped definition (L1); not refused, \
-                 a lower bound until Kiln WP-3865, limit (iii))",
+                 an inclusion. Another build may enter it. This count is a lower bound, \
+                 and these groups are not refused under limit (iii))",
                 self.predefine_skipped_includes,
             );
         }
@@ -3931,7 +3927,7 @@ impl Report {
         let _ = writeln!(
             out,
             "note: {CMDLINE_SKIPPED_COUNTER} {} across {} site(s) (command-line macro skipped \
-             read-only conditional group; indeterminate where it holds an inclusion, limit (iii))",
+             read-only conditional group, limit (iii))",
             self.cmdline_skipped_groups,
             self.cmdline_skipped.len(),
         );

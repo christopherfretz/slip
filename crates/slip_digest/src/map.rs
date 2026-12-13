@@ -100,8 +100,9 @@ pub fn map_unit_owned(
             // buffer that is not an input and holds no declaration must not
             // record `with_input`'s "a declaration lies in ..., which is not an
             // input" error.
-            let classify_path =
-                |file: FileId| -> Vec<u8> { unit.real_path(file).map(subject).unwrap_or_default() };
+            let classify_path = |file: FileId| -> Vec<u8> {
+                unit.ownership_path(file).map(subject).unwrap_or_default()
+            };
             let ro = ReadOnlyFiles::new(Some(ownership), input.sm, &classify_path);
             let options = Options {
                 rules: &rules,

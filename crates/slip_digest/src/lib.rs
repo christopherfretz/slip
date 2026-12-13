@@ -504,15 +504,13 @@ pub struct Output {
     /// table); recorded as counter `verify.ownership.cmdline_skipped_groups`
     /// and per-site notes without refusing the run.
     pub cmdline_skipped_groups: Vec<CmdlineSkippedGroup>,
-    /// Read-only skipped conditional groups that hold a skipped inclusion
-    /// directive and whose only configuration input is a compiler
-    /// predefine (no command-line `-D` or `-U`, direct or derived), not
-    /// refused by rule (2) (`spec/verify.md` §2.1 limit (iii); WP-216 round
-    /// 4, operator option B, ledger row 86). Counted, not refused: a lower
-    /// bound of that shape's effect until Kiln WP-3865 says which file a
-    /// skipped `#include` would find. 0 under the empty table; recorded as
-    /// counter `verify.ownership.predefine_skipped_includes`.
+    /// Groups holding a skipped inclusion whose only recorded configuration
+    /// input is a compiler predefine (WP-216).
+    /// Recorded as `verify.ownership.predefine_skipped_includes`.
     pub predefine_skipped_includes: u64,
+    /// A matching ownership rule consulted a skipped-include search outside
+    /// Kiln's lookup log. A round-0 survey must refresh that search (WP-431).
+    pub has_skipped_include_probe: bool,
     /// Guard and once skips (`SkippedGuard`, `SkippedOnce`) of read-only
     /// files whose Kiln `Inclusion::provenance` has `CMDLINE` (a `-D`, `-U`
     /// or forced include decided the skip), other than the row rule (2)

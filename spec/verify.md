@@ -608,19 +608,16 @@ is a **dependency entity** if
   makes it skip a later inclusion this build enters (`vg_skipped_pragma`,
   clang 1 / 0; `known_limit_wp247_skipped_or_cmdline_pragma_once`), and a C++20 `import "own.h";` inside a skipped conditional group
   (not a `#` directive, so WP-3728 does not record it), are not caught by
-  `has_skipped_inc`; (iii) **command-line macros and predefines (option
-  (c): counted and noted; indeterminate where the group holds a skipped
-  inclusion and read a command-line macro; counted where it read only a
-  predefine)**: a command-line definition (`-D`), command-line undefine
+  `has_skipped_inc`; (iii) **command-line macros and predefines**: a
+  command-line definition (`-D`), command-line undefine
   (`-U`), or compiler predefine (`<built-in>`) is not owned, and the
   dependency's own build may use different flags (`-DDEP_BUILD`,
   `-DOWN_H`, `-DDEP_NO_OWN`, `-DDEP_NO_F`, `-U`), so a skipped
   conditional group in a read-only file or on a read-only chain whose
   condition (or an earlier branch) reads one may be taken there and
-  bring in owned code. Kiln records the inclusion directives of a
-  skipped group (WP-3728) but not the header a skipped one would name
-  ([KR15](../docs/requests/KR15-skipped-inclusions.md)), so such a group
-  that holds a skipped inclusion directive (`#include`, `#include_next`,
+  bring in owned code. Kiln records inclusion directives in a
+  skipped group (WP-3728). A group that holds a skipped inclusion
+  directive (`#include`, `#include_next`,
   `#import`, `#embed`), directly or in a group nested in it
   (`has_skipped_inc`), and that read a command-line macro as counted
   below (a `-D` definition, a definition-ending `-U` or a derived macro),
@@ -629,28 +626,32 @@ is a **dependency entity** if
   `kiln/skipped-include-rows` (WP-216, operator decision D2 of
   2026-11-30, narrowed the same day; a pending skipped-group cause, §2.1
   above; `wp216_limit_iii_only_a_group_with_a_skipped_inclusion`,
-  `wp216_r4_configuration_input_buckets`). Such a group whose only
-  configuration input is a compiler predefine (a definition Kiln records
+  `wp216_r4_configuration_input_buckets`). WP-431 discharges that cause
+  if Kiln WP-3865 identifies every such directive's target, including
+  targets of nested directives, as a read-only file the observer entered
+  and that lies outside the recorded ordering graph. A read-only file is
+  ordering-relevant when a recorded inclusion chain from it reaches an
+  owned or rebuilt file.
+  An unopened file's inclusion closure is unavailable. An unknown path,
+  including a multiply linked file without a unique ownership path,
+  also keeps the cause. Slip uses the recorded
+  observer search and `FileId` without searching again or reading a
+  skipped target. A group whose only configuration input is a
+  compiler predefine (a definition Kiln records
   as `DefSource::Predefined`, read directly or through an earlier
   branch, and no command-line macro) is **not** indeterminate: it is
   counted in `verify.ownership.predefine_skipped_includes` (§7.2; WP-216
   round 4, operator option B of 2026-12-01; `wp216_r3_limit_iii_predefines`,
   `known_limit_wp216_r4_predefine_skipped_include_counted`,
   `wp216_r4_predefine_skipped_include_counted_not_pending`), a **lower
-  bound** of the shape's effect pending Kiln WP-3865, which gives a
-  skipped inclusion the file it would have found (ledger row 86). The
-  answer is wrong where a build under another standard, compiler,
-  target or flag set enters such a group and its inclusion brings in
-  owned code or code ordering depends on: a predefine a flag binds is
-  counted like any other (`-O` binds `__OPTIMIZE__`, `-fexceptions`
-  `__cpp_exceptions`, `-frtti` `__GXX_RTTI`, `-fPIC` `__PIC__`,
-  `-pthread` `_REENTRANT`, `-m*` the target's feature macros;
-  `wp216_r5_flag_driven_predefines`). When WP-3865 lands, a group whose inclusion finds
-  an owned or ordering-relevant file is indeterminate as above, and one
-  whose inclusion finds no file (`NotFound`, `Unresolved`) is
-  indeterminate unless this section says otherwise
-  (`wp216_r4_predefine_skipped_include_exact`, ignored until then). A
-  test of a name no definition binds is not a predefine read: which
+  bound**. This remains the answer for identified, missing and
+  unresolved targets (ledger row 86). An observer's flags may bind
+  predefines such as `__OPTIMIZE__`, `__cpp_exceptions`, `__GXX_RTTI`,
+  `__PIC__` or `_REENTRANT`; these reads are counted as well
+  (`wp216_r5_flag_driven_predefines`). Broader predefine adjudication
+  needs local conditional provenance and evidence of positive matching
+  include guards (Kiln WP-5182 and WP-5183). A test of a name no
+  definition binds is not a predefine read: which
   names another compiler, target or flag set would predefine is not in
   the record (under the observer's own `-fno-exceptions` or `-fno-rtti`,
   `__cpp_exceptions` and `__GXX_RTTI` are unbound, so a group testing
@@ -1062,9 +1063,10 @@ undefined, by any build's command line or predefines (`-DDEP_BUILD` of
 the dependency's build, `-D` / `-U` of the observer's): an
 observer-side `-D`/`-U` hit whose skipped group holds a skipped
 inclusion directive (directly or in a nested group) is indeterminate
-(`kiln/skipped-include-rows`, WP-216), and a predefine-only one is
-counted in `verify.ownership.predefine_skipped_includes`, a lower bound
-until Kiln WP-3865 (WP-216 round 4, ledger row 86); every `-D`/`-U`
+unless every skipped target passes the WP-431 check (§2.1 (iii)).
+Predefine-only groups with skipped inclusions are counted in
+`verify.ownership.predefine_skipped_includes` (WP-216 round 4,
+ledger row 86). Every `-D`/`-U`
 hit, derived ones included, is counted in
 `verify.ownership.cmdline_skipped_groups` and noted per site via
 section 47; a hit without a skipped inclusion is not refused; a `-D`
@@ -4014,8 +4016,8 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.traces.panicked` | images (0, 1 or 2) whose second writing for localisation panicked: places withdrawn there, verdict and findings kept (§6.1); a defect of the walk to report; present only when not 0 |
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |
 | `verify.ownership.made`, `.fixed`, `.lists`, `.bytes`, `.clipped`, `.unkeyable` | ownership record counts for section 35 (`model.md` §8.9, WP-150): `Made` entries, `Fixed` entries, blob ids, summed encoded blob bytes, `Fixed` display names clipped to at most 4096 bytes, and unkeyable entries (`Made` with `post: None` plus `Fixed` with `as: unkeyable`); all six emitted on every `ok` verify shard under a non-empty rule table, absent when rules are empty |
-| `verify.ownership.cmdline_skipped_groups` | read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` definition, a `-U` undefine that ended a definition, or a macro derived under one, and were not already refused by rule (2) (§2.1 limit (iii), section 47, WP-180 limit (iii) option (c)): each that holds a skipped inclusion directive (directly or in a nested group) also makes `<order>` indeterminate (`kiln/skipped-include-rows`, WP-216); otherwise informational; emitted on an `ok` verify shard under a non-empty rule table only when not 0, and summed in `ownership.counters` when not 0 |
-| `verify.ownership.predefine_skipped_includes` | read-only skipped conditional groups that hold a skipped inclusion directive (directly or in a nested group) and whose only configuration input is a compiler predefine (`DefSource::Predefined`, read directly or through an earlier branch; no command-line `-D`/`-U` or macro derived under one), not refused by rule (2) (§2.1 limit (iii), WP-216 round 4, operator option B): they do **not** make `<order>` indeterminate; a **lower bound** of the shape's effect (a predefine read through a definition or `#undef` made in a group it governs, a name the observer's flags leave unbound, and `__has_include`/`__has_feature` conditions, are not counted) pending Kiln WP-3865, which resolves the file a skipped inclusion would find (ledger row 86). Predefines that flags bind are counted too (`-O`, `-fexceptions`, `-frtti`, `-fPIC`, `-pthread`, `-m*`), not only another standard's or compiler's. "No command-line macro" is what the record shows: a `-D` that reaches the group only through absence (L1, a skipped `#define` or `#undef`) is not seen, so such a group is counted here where it should be indeterminate; and a `-D` that only repeats a predefine (`-D_GNU_SOURCE` in C++ on Linux) is a command-line read, so its groups are indeterminate, not counted (§2.1 limit (iii)). Forced includes (`-include`, as CMake's precompiled header uses) are not yet command-line input: a forced definition that repeats a predefine hides the group from this count, and a forced `#undef` that decides a group is silent, until Kiln WP-3971; emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
+| `verify.ownership.cmdline_skipped_groups` | read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` definition, a `-U` undefine that ended a definition, or a macro derived under one, and were not already refused by rule (2) (§2.1 limit (iii), section 47, WP-180 limit (iii) option (c)): each that holds a skipped inclusion directive (directly or in a nested group) makes `<order>` indeterminate unless all skipped targets pass the WP-431 check (§2.1 (iii)); emitted on an `ok` verify shard under a non-empty rule table only when not 0, and summed in `ownership.counters` when not 0 |
+| `verify.ownership.predefine_skipped_includes` | Read-only skipped conditional groups with a skipped inclusion and only a compiler-predefine read through this or an earlier branch (WP-216, §2.1 (iii)). These groups do not make `<order>` indeterminate. The count is a lower bound. It omits reads through a definition or `#undef` made in a group the predefine governs, names left unbound by the observer and `__has_include` or `__has_feature` conditions. It can count a group governed by a `-D` only through a skipped definition or `#undef` (L1). A `-D` that repeats a predefine is classified as command-line input. A forced include that repeats a predefine hides the group from this count, and a forced `#undef` that decides a group is silent until Kiln WP-3971. Emitted on an `ok` verify shard under a non-empty rule table, summed and noted when nonzero. |
 | `verify.ownership.cmdline_once_guard_skips` | guard and once skips (`SkippedGuard`, `SkippedOnce`) of read-only files, in any context, whose inclusion row's Kiln provenance (`Inclusion::provenance`) has `CMDLINE`: a command-line `-D`, a `-U` or a forced include decided the skip, through the guard definition or the `#pragma once`/`#import` that marked the file (Kiln WP-3963/3971), other than the row rule (2) refused with (§2.1 limit (iii), WP-247 fix round 1): they do **not** make `<order>` indeterminate (a forced include is what CMake's precompiled header is). A skip a predefine alone decided (`PREDEFINE`) is not counted; a skip whose flag the dependency's build passes too is (Slip sees one build). Emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
 | `verify.outcome.waived` | keys the `by_outcome` section waives (§4 step 5, WP-342): the verdict's `total`; present only with the section |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
@@ -4348,12 +4350,11 @@ empty message.
   build's command line or predefines (`-DDEP_BUILD`, `-D`, `-U`;
   observer-side `-D`/`-U` hits are counted in
   `verify.ownership.cmdline_skipped_groups` and noted per site, and
-  `-D`/`-U` hits are indeterminate (`kiln/skipped-include-rows`,
-  WP-216) where the group holds a skipped inclusion directive, and
-  predefine-only hits there are counted in
-  `verify.ownership.predefine_skipped_includes`, a lower bound until
-  Kiln WP-3865; a `-D` that acts through a definition made in a
-  governed group is a derived hit, and the count's under-counts are not
+  `-D`/`-U` hits with a skipped inclusion are indeterminate unless
+  all targets pass the WP-431 check. Predefine-only hits there count
+  in `verify.ownership.predefine_skipped_includes`. A `-D` that acts
+  through a definition made in a governed group is a derived hit,
+  and the count's under-counts are not
   seen), a
   read-only definition taken as present in the dependency's build
   wherever it is made, header units kept safe only by
@@ -4950,15 +4951,11 @@ following §2.1 (iii)'s nesting rule `N-F3`) is counted
 in `verify.ownership.cmdline_skipped_groups` and emitted as a
 deterministic per-site note via section 47 (§9.4); one whose group, or
 a group nested in it, holds a skipped inclusion directive also makes
-`<order>` indeterminate (`kiln/skipped-include-rows`, WP-216,
-`wp216_limit_iii_only_a_group_with_a_skipped_inclusion`) until the
-record resolves the header a skipped inclusion would name
-([KR15](../docs/requests/KR15-skipped-inclusions.md)), and so does such
-a group that also read a compiler predefine; one whose only
-configuration input is a compiler predefine (`DefSource::Predefined`)
-is counted in `verify.ownership.predefine_skipped_includes` instead, a
-lower bound until Kiln WP-3865 (WP-216 round 4, operator option B,
-ledger row 86, `wp216_r3_limit_iii_predefines`); a group
+`<order>` indeterminate unless every skipped target passes the WP-431
+check (§2.1 (iii)). A group that read only a compiler predefine
+contributes to `verify.ownership.predefine_skipped_includes` when it
+holds a skipped inclusion, a lower bound (WP-216 round 4, ledger row
+86). A group
 without one is not refused, to be narrowed later by a token-level
 content check of skipped groups. A `-D` that reaches an inclusion's
 condition through a definition made in a group it governs (WA-1) is a
@@ -5163,9 +5160,8 @@ total count and deduplicating sites deterministically by `(file, line,
 column)` with unioned sorted macro names, observer count, and least
 plan-position `first` observer. Section 47 itself is
 **informational**: it never changes any observer's state or the run's
-verdict; the verdict changes through the cause each such group that
-holds a skipped inclusion directive adds to `<order>`
-(`kiln/skipped-include-rows`, §2.1 limit (iii), WP-216). A group that
+verdict. The verdict follows the separate check for groups with skipped
+inclusions (`kiln/skipped-include-rows`, §2.1 (iii), WP-431). A group that
 read only a compiler predefine is not in section 47 or that counter;
 where it holds a skipped inclusion it is counted in
 `verify.ownership.predefine_skipped_includes` (§7.2) and adds no cause
@@ -5329,9 +5325,9 @@ stale rule <index> direct <n> kept_via <n> <main file>    at most 100, then `sta
 unused rule <index>
 kept <key> held <n> via <n> unfit <n>[ <name>]   for each kept key not held by some folded observer with via 0 and unfit 0 (WP-220 fix round 2)
 ownership pending <causes, ", "> at <file>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    at most 100, then `ownership pending: <n> more (see the report)`
-note: verify.ownership.predefine_skipped_includes <groups> (predefine skipped read-only group holding an inclusion; another standard, compiler, target or flag set may enter it, and a -D may have decided it through a skipped definition (L1); not refused, a lower bound until Kiln WP-3865, limit (iii))    WP-216 round 4, ledger row 86; omitted when 0
+note: verify.ownership.predefine_skipped_includes <groups> (predefine skipped read-only group holding an inclusion. Another build may enter it. This count is a lower bound, and these groups are not refused under limit (iii))    WP-216 round 4, ledger row 86; omitted when 0
 note: verify.ownership.cmdline_once_guard_skips <skips> (guard or once skip of a read-only file decided by a command-line macro or forced include; another build's flags may enter the file; not refused, limit (iii))    WP-247 fix round 1; omitted when 0
-note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; indeterminate where it holds an inclusion, limit (iii))    each such group that holds a skipped inclusion is also a `kiln/skipped-include-rows` cause (WP-180 limit (iii) option (c), WP-216); omitted when 0
+note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group, limit (iii))    informational, omitted when 0
 note: cmdline skipped by macro[ (top 20 of <n>)]: <name>=<groups>, …    top 20 root macros by groups descending, macro name ascending on ties (N-g1); `(top 20 of <n>)` shown only when more than 20 distinct root macros occur
 note: cmdline skipped group at <file>:<line>:<column> (<macros, ", ">) in <observers> observer(s) (first <main file>)    at most 100, then `note: cmdline skipped group: <n> more (see the report)`
 surplus rule <index> references <n> observers <n>            informational (WP-143 item 5); one per rule with surplus > 0 (`references` summed over `verified` and `mismatch` observers)

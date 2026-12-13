@@ -121,6 +121,93 @@ template<class T> struct has_result<T, void_t<adl_result<T>>> {
     }
 }
 
+/// A skipped-search shadow can change the ownership verdict while every
+/// live input and lookup stays the same (migrate §10 and WP-431).
+#[test]
+fn wp431_survey_refreshes_skipped_search_shadows() {
+    let root = test_root("skipped-include-cache");
+    let src = root.join("src");
+    let dep = root.join("dep");
+    let stable = dep.join("stable");
+    let store_dir = root.join("store");
+    fs::create_dir(&src).unwrap();
+    fs::create_dir_all(&stable).unwrap();
+    fs::write(
+        src.join("a.cpp"),
+        "#include \"dep/stable/target.h\"\n#include \"dep/ro.h\"\nnamespace legacy { int move_me() { return 1; } }\n",
+    )
+    .unwrap();
+    fs::write(stable.join("target.h"), "#pragma once\n").unwrap();
+    fs::write(dep.join("ro.h"), "#ifndef OMIT\n#include \"target.h\"\n#endif\n").unwrap();
+    let db = root.join("compile_commands.json");
+    fs::write(
+        &db,
+        format!(
+            r#"[{{"directory":"{}","file":"src/a.cpp","command":"c++ -std=c++20 -I. -Idep/stable -DOMIT -c src/a.cpp"}}]"#,
+            root.display(),
+        ),
+    )
+    .unwrap();
+    let shadow = dep.join("target.h");
+
+    let args = [
+        "migrate".into(),
+        "survey".into(),
+        "--db".into(),
+        db.into(),
+        "--owned".into(),
+        src.into(),
+        "--readonly".into(),
+        dep.into(),
+        "--from".into(),
+        "legacy".into(),
+        "--to".into(),
+        "acme".into(),
+        "--store".into(),
+        store_dir.clone().into(),
+        "-j".into(),
+        "1".into(),
+    ];
+    let survey = |shadowed: bool, reused_store: bool| {
+        let (code, _, stderr) = run_slip(&args);
+        assert_eq!(code, 0, "{stderr}");
+        if reused_store {
+            assert!(stderr.contains("a skipped include search needs refreshing"), "{stderr}");
+        }
+
+        let store = Store::open(&store_dir, Access::Shared).unwrap();
+        let plan_id = store.find_plan("").unwrap()[0];
+        let plan = Plan::from_bytes(&store.read_plan(&plan_id).unwrap().unwrap()).unwrap();
+        let bytes =
+            store.read_shard(&plan_id, Phase::Map, 0, &plan.observers[0].id).unwrap().unwrap();
+        let shard = Shard::from_bytes(&bytes).unwrap();
+        assert_eq!(shard.outcome.status, slip_model::Status::Ok);
+        let counter = |name| shard.counters.iter().find(|c| c.name == name).map(|c| c.value);
+        assert_eq!(counter("m4.survey.skipped_include_probe"), Some(1));
+        assert_eq!(
+            counter("digest.causes.unsupported.kiln.skipped_include_rows"),
+            shadowed.then_some(1)
+        );
+        let inputs = shard.inputs.as_ref().unwrap();
+        assert!(inputs.iter().any(|input| input.path.ends_with(b"/dep/stable/target.h")));
+        assert!(inputs.iter().all(|input| !input.path.ends_with(b"/dep/target.h")));
+        assert!(shard.negatives.iter().flatten().all(|path| !path.ends_with(b"/dep/target.h")));
+        shard
+    };
+
+    fs::write(&shadow, "#error the probe must not enter this file\n").unwrap();
+    let present = survey(true, false);
+    fs::remove_file(&shadow).unwrap();
+    let absent = survey(false, true);
+    fs::write(&shadow, "#error the probe must not enter this file\n").unwrap();
+    let restored = survey(true, true);
+
+    assert_eq!(present.inputs, absent.inputs);
+    assert_eq!(present.negatives, absent.negatives);
+    assert_ne!(present.digests, absent.digests);
+    assert_eq!(present.digests, restored.digests);
+}
+
 #[test]
 fn cli_survey_end_to_end_artifacts_counters_json_and_policy_reuse() {
     let root = test_root("e2e");
