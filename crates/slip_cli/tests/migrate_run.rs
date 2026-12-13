@@ -1905,8 +1905,6 @@ const WP5162: Held = Held { request: "Kiln WP-5162", codes: &["kiln_no_evidence"
 const WP5161: Held = Held { request: "Kiln WP-5161", codes: &["kiln_landing_stringized"] };
 /// `NoEvidence` for one spelling in a session Kiln builds: not yet a request.
 const NO_EVIDENCE: Held = Held { request: "Kiln, unfiled", codes: &["kiln_no_evidence"] };
-/// Group 4: a relative head next to a pasted terminal.
-const WP5163: Held = Held { request: "Kiln WP-5163", codes: &["kiln_landing_pasted"] };
 /// Group 6: the out-of-line definition of a mover in a split namespace.
 const WP5168: Held = Held { request: "Kiln WP-5168", codes: &["kiln_qualifier_unstable"] };
 /// A name in a moving template's signature expression (`DependentName`): not

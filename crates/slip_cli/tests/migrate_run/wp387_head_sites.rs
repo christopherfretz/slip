@@ -139,15 +139,9 @@ int main() { return legacy::X86::parse(\"avx\") == 2 ? 0 : 1; }
 /// `::acme::X86`, the anchor's paste untouched; the overlay's one head
 /// obligation lists the two enumerators the site's two expansions make,
 /// and both hold.
-///
-/// WP-405: held by Kiln WP-5163 (group 4): the relative head `X86::` is next
-/// to the pasted terminal, and Kiln refuses its spelling (`LandingPasted`).
 #[test]
 fn wp387_p1_head_site_overlay_verified() {
     let files = [("m.cpp", P1), ("x86.def", X86_DEF)];
-    if held_by_kiln("wp387_p1", &migrate_summary("wp387_p1", &files, ""), WP5163) {
-        return;
-    }
     let (_, posts, overlay, report) = run_and_verify("wp387_p1", &files, "");
     let want = "#define X86_FEATURE_COMPAT(ENUM, STR, PRIORITY) if (s[0] == STR[0]) r += 1 + ::acme::X86::FEATURE_##ENUM;";
     assert!(posts[0].lines().any(|l| l == want), "{}", posts[0]);
@@ -224,17 +218,10 @@ fn wp387_h1a_registry_lands_verified() {
 /// one written head carries the member of both landings, the raised keep's
 /// included; without `get_B` verify fails the obligation (WP-385 §4 rule 5:
 /// a spelling that is no member's fails every member).
-///
-/// WP-405: held by Kiln WP-5163 (group 4): the relative head `X86::` is next
-/// to the pasted terminal, and Kiln refuses its spelling (`LandingPasted`).
 #[test]
 fn wp387_raised_keep_landing_has_a_member() {
     let src = "namespace legacy {\nnamespace X86 { inline int get_A() { return 1; } inline int get_B() { return 2; } }\n#define GET(N) X86::get_##N()\ninline int m() { return GET(A); }\ninline int s() { return GET(B); }\n}\nint main() { return legacy::m() + legacy::s() - 3; }\n";
     let policy = "stay legacy::X86::get_A\nstay legacy::X86::get_B\nstay legacy::s\n";
-    let summary = migrate_summary("wp387_raised_keep", &[("m.cpp", src)], policy);
-    if held_by_kiln("wp387_raised_keep", &summary, WP5163) {
-        return;
-    }
     let (_, posts, overlay, report) =
         run_and_verify("wp387_raised_keep", &[("m.cpp", src)], policy);
     assert!(posts[0].contains("#define GET(N) ::legacy::X86::get_##N()\n"), "{}", posts[0]);
