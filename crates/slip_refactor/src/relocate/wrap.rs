@@ -11,7 +11,8 @@
 //! - **P-name**: no macro of the unit is named `namespace`, a name a half writes, or
 //!   the `--from` and `--to` root components ([`openings::macro_clear`]);
 //! - **P-place**: Kiln certifies a paste at both ends of the run, in the run's
-//!   innermost opening ([`Unit::placement_admissible`]);
+//!   innermost opening ([`Unit::placement_admissible`]). An observer skips
+//!   the run if both ends and the span between them are in one inactive branch;
 //! - **P-cond**: every conditional directive inside the run has its whole chain
 //!   inside it (`PpRecord::conds_in`).
 //!
@@ -31,7 +32,7 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::decl_extents::DeclEnd;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::types::TypeNames;
-use slip_kiln::kiln::pp::CondKind;
+use slip_kiln::kiln::pp::{CondKind, CondOutcome, IncOutcome};
 use slip_kiln::kiln::source::{FileId, Loc, Span};
 use slip_kiln::openings::{self, MacroClear, PlacementReason, PlainOpening};
 use slip_model::Digest;
@@ -206,9 +207,11 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
         let lead_pieces = half_pieces(&groups, from_ident);
         let trail_pieces = half_pieces(&groups, to_ident);
         let openings: Vec<_> = chain.iter().map(|p| p.def.decl).collect();
+        let inner = chain.last().expect("plain chain includes its innermost opening");
         for run in &decision.runs {
-            let cert = match certify_run(unit, root.file, inner, run.lo, run.hi)? {
-                Ok(c) => c,
+            let cert = match certify_run(unit, inner, offset32(run.lo)?, offset32(run.hi)?) {
+                Ok(Some(c)) => c,
+                Ok(None) => continue,
                 Err(note) => return refuse(note),
             };
             halves.push((
@@ -237,43 +240,45 @@ struct Certified {
     extent: Span,
 }
 
-/// P-place and P-cond for one run `[lo, hi)` of `inner` in `file`; `Ok(Err(note))`
-/// on the first failure.
+/// P-place and P-cond for one run in its innermost opening. An observer where
+/// both halves are skipped has no wrap to emit or project.
 fn certify_run(
     unit: &Unit<'_>,
-    file: FileId,
-    inner: DeclId,
-    lo: u64,
-    hi: u64,
-) -> Result<Result<Certified, String>, String> {
+    inner: &PlainOpening,
+    lo: u32,
+    hi: u32,
+) -> Result<Option<Certified>, String> {
     let ast = unit.ast();
     let sm = unit.sm();
     // P-place, at both ends, in the run's innermost opening.
-    let mut ends = Vec::with_capacity(2);
-    for at in [lo, hi] {
-        match unit.placement_admissible(file, offset32(at)?) {
-            Ok(p) if p.opening == inner => ends.push(p),
-            Ok(_) => return Ok(Err("placement:opening_mismatch".to_owned())),
-            Err(why) => return Ok(Err(placement_note(why))),
-        }
+    let file = inner.file;
+    let ends = [lo, hi].map(|at| unit.placement_admissible(file, at));
+    if ends == [Err(PlacementReason::SkippedGroup); 2] && skipped_branch(unit, inner, lo, hi) {
+        return Ok(None);
     }
-    let bound = || Ok(Err("placement:bound_token".to_owned()));
+    let [lead, trail] = ends.map(|end| match end {
+        Ok(p) if p.opening == inner.def.decl => Ok(p),
+        Ok(_) => Err("placement:opening_mismatch".to_owned()),
+        Err(why) => Err(placement_note(why)),
+    });
+    let (lead, trail) = (lead?, trail?);
+    let bound = || Err("placement:bound_token".to_owned());
     // The leading half binds before the run's first token: the start of the first
     // member after the paste, which must be the run's first row.
-    let Some(next) = ends[0].next.and_then(|d| ast.decl_extents.get(d)) else { return bound() };
-    if sm.offset_of(next.full.lo) != Some((file, offset32(lo)?)) {
+    let Some(next) = lead.next.and_then(|d| ast.decl_extents.get(d)) else { return bound() };
+    if sm.offset_of(next.full.lo) != Some((file, lo)) {
         return bound();
     }
     let Some(lead_hi) = unit.token_end(next.full.lo).and_then(|l| sm.offset_of(l)) else {
         return bound();
     };
-    if lead_hi.0 != file || u64::from(lead_hi.1) <= lo {
+    if lead_hi.0 != file || lead_hi.1 <= lo {
         return bound();
     }
     // The trailing half binds after the run's last token: the `;` or `}` that ends
     // the last member before the paste, which must be the run's last row.
-    let Some(prev) = ends[1].prev.and_then(|d| ast.decl_extents.get(d)) else { return bound() };
-    if sm.offset_of(prev.full.hi) != Some((file, offset32(hi)?)) || hi == 0 {
+    let Some(prev) = trail.prev.and_then(|d| ast.decl_extents.get(d)) else { return bound() };
+    if sm.offset_of(prev.full.hi) != Some((file, hi)) || hi == 0 {
         return bound();
     }
     let last = Loc::from_raw(prev.full.hi.to_raw() - 1);
@@ -288,13 +293,54 @@ fn certify_run(
     // P-cond: every conditional with a directive in the run has its whole chain in it.
     let extent = Span::new(next.full.lo, prev.full.hi);
     if !conds_balanced(unit, extent) {
-        return Ok(Err("cond_imbalance".to_owned()));
+        return Err("cond_imbalance".to_owned());
     }
-    Ok(Ok(Certified {
-        lead: TokenRange { lo, hi: u64::from(lead_hi.1) },
-        trail: TokenRange { lo: hi - 1, hi },
+    Ok(Some(Certified {
+        lead: TokenRange { lo: u64::from(lo), hi: u64::from(lead_hi.1) },
+        trail: TokenRange { lo: u64::from(hi - 1), hi: u64::from(hi) },
         extent,
     }))
+}
+
+/// A skipped pair of endpoints may disappear from this observer's plan only
+/// when one complete inactive branch of this opening also contains the whole
+/// interval between them. Two different inactive branches are insufficient.
+fn skipped_branch(unit: &Unit<'_>, inner: &PlainOpening, lo: u32, hi: u32) -> bool {
+    let sm = unit.sm();
+    let (Some(pp), Some((base, _)), Some(rbrace)) =
+        (unit.pp_record(), sm.entry_bounds(inner.def.lbrace), inner.def.rbrace)
+    else {
+        return false;
+    };
+    if !(inner.lbrace < lo && lo < hi && hi <= inner.rbrace) {
+        return false;
+    }
+    // In another reading, both endpoints could be skipped while part of the
+    // intervening text is live. This certificate covers just this entry.
+    if (pp.main_file() == Some(inner.file) && sm.loc(inner.file, 0) != base)
+        || pp.incs().iter().any(|inc| {
+            inc.file == Some(inner.file)
+                && match inc.outcome {
+                    IncOutcome::Entered { base: entry } => entry != base,
+                    IncOutcome::Imported => true,
+                    _ => false,
+                }
+        })
+    {
+        return false;
+    }
+    let (Some(lo), Some(hi)) = (sm.loc_in_range_of(base, lo), sm.loc_in_range_of(base, hi)) else {
+        return false;
+    };
+    std::iter::successors(pp.cond_at(sm, lo), |&c| pp.enclosing(c)).any(|c| {
+        let row = pp.cond(c);
+        matches!(row.outcome(), CondOutcome::NotTaken | CondOutcome::NotEvaluated)
+            && row.opener().is_some_and(|o| !pp.cond(o).is_unterminated())
+            && row.next().is_some()
+            && pp.group(sm, c).is_some_and(|span| {
+                inner.def.lbrace < span.lo && span.lo < lo && hi < span.hi && span.hi <= rbrace
+            })
+    })
 }
 
 /// Whether every conditional directive whose `#` lies in `span` belongs to a

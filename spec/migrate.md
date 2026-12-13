@@ -468,7 +468,7 @@ UnnamedUnit   := lo: uv, hi: uv, key: digest, flags: u8   body_lo <= lo < hi <= 
 UnkeyedUnit   := lo: uv, hi: uv, name: str, cause: str body_lo <= lo < hi <= body_hi; name non-empty
 MemberBarrier := lo: uv, hi: uv, kind: BarrierKind     body_lo <= lo <= hi <= body_hi
 BarrierKind   := directive = 1 | include = 2 | macro_expansion = 3 | unrecognised = 4 | skipped_group = 5
-               | foreign_opening = 6
+               | foreign_opening = 6 | conditional_branch = 7
 ```
 
 Offsets must satisfy `open_offset <= body_lo <= body_hi <= close_offset`.
@@ -480,6 +480,11 @@ macro) leaves that bound at the body's range as mapped to the file
 (`body_lo` at the range's start, `body_hi` at its end), which the fold reads
 as macro-written braces (§4.4). No byte of the file is read to find a
 brace.
+
+`conditional_branch` (WP-436) records Kiln's group extent for a closed
+conditional branch at member level, wholly inside this opening. It supplies
+two run boundaries. A `skipped_group` of the same extent can hold a run from
+an observer that parsed that branch. An older blob has no such branch evidence.
 
 `owned_macro` (WP-175 fix round 9, N3): some of the opening's tokens (its name,
 its braces) are written by a macro, and every such token is spelled in an owned
@@ -2209,10 +2214,13 @@ between them and at their ends:
 1. no mover row and no nested opening (each ends a run; a nested opening's
    stayers have runs of their own, in its own block);
 2. no unnamed or unkeyed unit row (each ends a run);
-3. no barrier row of kind `Include`, `MacroExpansion`, `Unrecognised`,
-   `SkippedGroup` or `ForeignOpening` (each ends a run and is never inside
-   one; a stayer inside such a span is in no run);
-4. `Directive` barrier rows may lie inside a run (a `#define` between two
+3. no barrier row of kind `Include`, `MacroExpansion`, `Unrecognised` or
+   `ForeignOpening`, or `SkippedGroup` without a matching `ConditionalBranch`
+   (each ends a run and a stayer inside such a span is in no run);
+4. no endpoint of a `ConditionalBranch` row in the gap between two stayers.
+   A branch recorded as skipped in one observer can hold a run of stayers
+   from another observer;
+5. `Directive` barrier rows may lie inside a run (a `#define` between two
    stayers); conditional balance is certified at map (§9.2, P-cond).
 
 Two adjacent stayers are one run because no row lies between them, not
@@ -2991,7 +2999,10 @@ runs, in order, stopping at the first failure:
 
 An observer that does not read the run's file writes nothing for it. An
 observer that reads the file but has no opening at the block (a group it
-skips) fails P-place there.
+skips) fails P-place there. An observer with the innermost opening omits the
+run from both its claims and its root segments if Kiln certifies that both
+endpoints are skipped and one complete inactive branch within the opening
+contains the run. Active observers still certify both placements and P-cond.
 
 **The halves.** For a run in `o` with plain chain `c_0` (the root) … `c_n =
 o`, written with brace openings `b_0 … b_k` (a nested-name opening is one

@@ -4282,11 +4282,11 @@ fn nesting_split_roots(
 /// (design 194r §2.3, `spec/migrate.md` §4.4): no file byte is read.
 ///
 /// A run is a maximal sequence of consecutive stayer rows with, between them, no mover
-/// row, no nested opening, no keyless or unnamed unit row, and no barrier row other than
-/// `Directive` (a `#define` between two stayers lies inside a run; conditional balance is
-/// certified at map). A stayer row inside a barrier span of any other kind, or at a span
-/// already refused (`refused`), is in no run; rule H-F then refuses its root. Stayer
-/// rows at one range, or overlapping, are one run.
+/// row, nested opening, keyless or unnamed unit row, run-ending barrier or conditional
+/// branch boundary. A stayer inside a run-ending barrier span or at a refused span
+/// is in no run, so rule H-F refuses its root. A skipped group matching a complete
+/// conditional branch can hold a run from another reader. Stayer rows at one range,
+/// or overlapping, are one run.
 ///
 /// Runs in `O((S + M + B) log(M + B))` by indexing point obstacles and merged disjoint
 /// obstacle intervals before sweeping stayers.
@@ -4297,13 +4297,23 @@ fn compute_stayer_runs(
     refused: &BTreeSet<(u64, u64)>,
     nested_spans: &[(u64, u64)],
 ) -> Vec<StayerRun> {
-    let ending = |b: &&MemberBarrier| b.kind != BarrierKind::Directive;
+    let branches: BTreeSet<_> = acc
+        .barriers
+        .iter()
+        .filter(|b| b.kind == BarrierKind::ConditionalBranch)
+        .map(|b| (b.lo, b.hi))
+        .collect();
+    let covering = |b: &&MemberBarrier| match b.kind {
+        BarrierKind::Directive | BarrierKind::ConditionalBranch => false,
+        BarrierKind::SkippedGroup => !branches.contains(&(b.lo, b.hi)),
+        _ => true,
+    };
     // Stayers a run may hold: not refused, and in no run-ending barrier's span.
     let barrier_spans: Vec<(u64, u64)> = {
         let mut v: Vec<(u64, u64)> = acc
             .barriers
             .iter()
-            .filter(ending)
+            .filter(covering)
             .filter(|b| b.lo < b.hi)
             .map(|b| (b.lo, b.hi))
             .collect();
@@ -4338,8 +4348,16 @@ fn compute_stayer_runs(
     for mv in movers {
         obstacle(mv.lo, mv.hi);
     }
-    for b in acc.barriers.iter().filter(ending) {
-        obstacle(b.lo, b.hi);
+    for b in &acc.barriers {
+        match b.kind {
+            BarrierKind::Directive => {}
+            BarrierKind::ConditionalBranch => {
+                obstacle(b.lo, b.lo);
+                obstacle(b.hi, b.hi);
+            }
+            BarrierKind::SkippedGroup if branches.contains(&(b.lo, b.hi)) => {}
+            _ => obstacle(b.lo, b.hi),
+        }
     }
     for &(nlo, nhi) in nested_spans {
         obstacle(nlo, nhi);

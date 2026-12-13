@@ -1330,6 +1330,10 @@ pub enum BarrierKind {
     /// there, never at their own spans), and on every opening inside it over the whole
     /// body. The fold keeps the root whole.
     ForeignOpening = 6,
+    /// A complete conditional branch at member level (Kiln's group extent).
+    /// Its ends can split consecutive stayer rows. A skipped group of the
+    /// same extent can hold a run from a reader where the branch is active.
+    ConditionalBranch = 7,
 }
 
 impl BarrierKind {
@@ -1345,6 +1349,7 @@ impl BarrierKind {
             4 => Some(BarrierKind::Unrecognised),
             5 => Some(BarrierKind::SkippedGroup),
             6 => Some(BarrierKind::ForeignOpening),
+            7 => Some(BarrierKind::ConditionalBranch),
             _ => None,
         }
     }
