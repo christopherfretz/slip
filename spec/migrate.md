@@ -764,9 +764,21 @@ The U1 basis decision marks a pair shared when more than one survey
 reading contributes at the directive's physical offset. Identical fact
 blobs still count all contributing observers. Per-file basis extension 21
 encodes the marker in bit 3 of the decision code, only for `pair` and
-`pair_guarded`. When a shared pair cannot be written in one reading, P0
-refuses it so another reading cannot write it alone. An unwritable sole
-reading keeps the per-use fallback.
+`pair_guarded`. When a shared pair cannot be written in one reading, a
+written tier-0 nomination vetoes a different reader's retarget over the
+same text. A macro-spelled nomination or an unwritable sole reading takes
+the per-use fallback.
+
+For a single-component root, P0 may replace the pair with a new-only
+nomination when Kiln's projected lookup certifies that both the written and
+canonical old paths are absent at the directive. Kiln must also certify
+that every opening and segment of the original nominee moves, including
+later openings, and that the new spelling names exactly that namespace.
+A visible old nominee keeps the pair. An available projection that fails
+to certify either case refuses the edit and pins the pair's subjects.
+When Kiln cannot form the projection, the ordinary paired decision
+applies. Kiln WP-5219 tracks semantic reopenings and exact-site answers
+before a disjoint refusing opening.
 
 Decided from the reached keys alone, U3 is wrong in three shapes, each with
 a `_dep` variant where a dependency declares `acme::in::rf` and the post
