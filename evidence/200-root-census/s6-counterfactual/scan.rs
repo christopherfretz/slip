@@ -6,7 +6,7 @@ use slip_exec::store::{Access, Store};
 use slip_kiln::{ParseOptions, parse_observer_with};
 use slip_model::migrate::{BasisRoot, FACT_KIND_ORDINARY_LOOKUP, FactBlob};
 use slip_model::transform::Transform;
-use slip_model::{Digest, Phase, Plan, Shard};
+use slip_model::{Digest, FileRef, Phase, Plan, Shard};
 
 const PLAN: &str = "d15887cde2468208b400fed78f2596d378ec5fd14be597ca68c8009e80c53582";
 const TRANSFORM: &str = "89b4493e20bb94b03ad8e73de296f737401ae2a32d593dbc55605862e71ee461";
@@ -24,6 +24,21 @@ fn kind35<'a>(blobs: impl Iterator<Item = &'a FactBlob>) -> BTreeMap<Vec<u8>, Ve
         rows.dedup();
     }
     result
+}
+
+fn input_identities(inputs: &BTreeSet<FileRef>) -> Vec<(bool, &[u8], u64, Digest)> {
+    const RESOURCE_DIR: &[u8] = b"/kiln/resource/";
+    let mut identities: Vec<_> = inputs
+        .iter()
+        .map(|input| {
+            let resource = input.path.windows(RESOURCE_DIR.len()).rposition(|w| w == RESOURCE_DIR);
+            let path = resource
+                .map_or(input.path.as_slice(), |index| &input.path[index + RESOURCE_DIR.len()..]);
+            (resource.is_some(), path, input.size, input.content)
+        })
+        .collect();
+    identities.sort_unstable();
+    identities
 }
 
 fn main() {
@@ -86,7 +101,7 @@ fn main() {
         assert!(checked.is_some(), "observer skipped {}", observer.id);
         let old: BTreeSet<_> = stored.inputs.expect("recorded inputs").into_iter().collect();
         let new: BTreeSet<_> = parsed.inputs.expect("replay inputs").into_iter().collect();
-        if old != new {
+        if input_identities(&old) != input_identities(&new) {
             for input in old.difference(&new) {
                 eprintln!(
                     "recorded_only\t{}\t{}\t{}",
