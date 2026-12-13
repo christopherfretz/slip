@@ -573,13 +573,15 @@ fn wp361_retargeted_directive_is_not_kept_by_its_own_observer() {
 /// b.cpp, so the plan pins the shared mover and still moves an independent one.
 #[test]
 fn header_pair_keeps_a_legal_old_nomination_in_every_observer() {
-    let (patch, report, summary) = wp343_run_edited(
+    let (patch, report, summary) = wp343_run_summary(
         "projected-old-leg-header",
         &[
             ("dep/retained.h", "namespace legacy { inline int kept() { return 1; } }\n"),
             (
                 "using.h",
-                "namespace legacy { inline int moved() { return 2; } }\nusing namespace legacy;\n",
+                "namespace legacy { inline int moved() { return 2; } }\n\
+                 namespace legacy { inline int independent() { return 3; } }\n\
+                 using namespace legacy;\n",
             ),
             (
                 "a.cpp",
@@ -587,15 +589,22 @@ fn header_pair_keeps_a_legal_old_nomination_in_every_observer() {
                  int from_a() { return kept() + moved(); }\n",
             ),
             ("b.cpp", "#include \"using.h\"\nint from_b() { return moved(); }\n"),
-            ("c.cpp", "namespace legacy { int independent() { return 3; } }\n"),
         ],
-        &["a.cpp", "b.cpp", "c.cpp"],
-        false,
+        &["a.cpp", "b.cpp"],
     );
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     assert_eq!(get_u64(&summary, "pins_added"), Some(1), "{summary:?}");
-    assert!(!patch.contains("/using.h"), "{patch}");
-    assert!(added(&patch, &["namespace acme { int independent() { return 3; } }"]), "{patch}");
+    assert!(!patch.contains("\n-namespace legacy { inline int moved()"), "{patch}");
+    assert!(
+        added(
+            &patch,
+            &[
+                "namespace acme { inline int independent() { return 3; } }",
+                "using namespace legacy; using namespace ::acme;",
+            ],
+        ),
+        "{patch}",
+    );
     wp343_verified("projected-old-leg-header", &report, &patch);
 }
 
