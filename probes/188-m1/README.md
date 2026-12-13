@@ -1,4 +1,49 @@
-# Attribute the judged M1 image
+# Judge the M1 measurement image
+
+The probe merges Slip main `e52715749` with the measured paired-route and
+ODR-use stack `29ec4e162`, at main's Kiln pin `9ab0b8f27`. The shipping
+ODR-use head conflicts with the paired-route branch, so this experiment uses
+the already measured stack. Compare against the same stack with both
+switches unset.
+
+```sh
+SLIP_CF_FORCE=1 cargo xtask corpus target run lib-support-slice --keep
+SLIP_CF_FORCE=1 SLIP_CF_TARGET=tp.dependency-stays \
+  cargo xtask corpus target run tp.dependency-stays --keep
+```
+
+Keep the registry ownership and default eight migration rounds. If the
+slice finishes under 60% movers, repeat in a fresh store with
+`SLIP_CF_FORCE=1 SLIP_CF_FORCE_MACRO=1`. The macro switch can also run
+independently. Use separate stores for each switch configuration.
+
+- F1 admits the computed path after any `admit_moved` refusal. Existing
+  placement, macro landing and token splice checks still run.
+- F2 keeps an uncertified declarator at its original site and suppresses its
+  pin and unpair action.
+- F3 reroots a written name on Kiln's recorded qualifier chain and preserves
+  the unbound anchor's exact bytes. `Piece::Dependent` requires a changed
+  identifier and is incompatible with insertion edits. The unchanged anchor
+  is literal text and the existing dependent digests still run.
+- F4 keeps divergent range replacements. The B2 flag also keeps pure
+  `rebuilt` refusals.
+- F5 keeps surviving pure `macro_body` and `directive_visibility_unknown`
+  refusals, including directive insertions. Independent fold and planning
+  rules still apply.
+
+Local Clang 19 and strict verify accepted the F1 image with two forced sites
+and all three F3 images with one forced site each. The F1 control moved one of four
+entities with two pins. The forced image moved three with zero pins. The F3
+controls refused the dependent call as `anchor_unnamed`. Rerooting to `acme::pick(n)`
+moved the only entity in one round with zero pins, both with and without a
+caller instantiation. A rooted nested qualifier also verified after
+`::legacy::detail::pick(n)` became `::acme::detail::pick(n)`. In the F2 control,
+Clang rejected the forced Keep at
+`detail::Big` as ambiguous. The exact overlay mapped that diagnostic to the
+single audited F2 range, showing that the judge and site attribution still
+catch a rejected candidate.
+
+## Attribute the judged image
 
 Run this after the Fable direction decision's step 1. It reads the final
 accepted edit set and the judged corpus result. It counts distinct original

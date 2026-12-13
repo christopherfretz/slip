@@ -301,9 +301,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     judge: Judge,
     decline: &dyn Fn(WrittenRefId) -> bool,
 ) -> Result<(), String> {
+    const F2: &[u8] = b"probe m1 f2.declarator_placement_unknown";
     let ast = unit.ast();
     let force = std::env::var_os("SLIP_CF_FORCE").is_some();
-    const F2: &[u8] = b"probe m1 f2.declarator_placement_unknown";
     // π from `plan_blocks`' claims, before any claim of ours is added (§11.2).
     let mut world = World::build(unit, rule, ownership, builder)?;
     let has_refused_openings = world.has_refused_openings();
