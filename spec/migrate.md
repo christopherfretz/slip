@@ -4188,6 +4188,14 @@ replacement list (tier 2) are claimed once per site per observer over all
 their landings: `spec/landed/migrate/WP-366.md` §3 and
 `spec/landed/migrate/WP-373.md` §2 to §4 (tier 2 always rooted, and checked
 against Kiln's `fates` before it is written).
+A namespace-qualified operator using-declarator may have a multi-token
+terminal in file text or in the same owned replacement list as its
+qualifier. Kiln WP-5230 checks the rooted qualifier against the plan's
+namespace projection and the complete introduced set. For a body claim,
+Kiln's `placement_certificate` must cover the exact written body range
+and certify every landing. The edit copies the terminal bytes into the
+existing keyed spelling obligation. The body fates and the observer join
+must also admit the edit. A body placement refusal pins through §11.9.
 A name whose anchor is an argument or a `##` result and whose namespace
 qualifier is written in one owned replacement list is a head site: the
 qualifier alone is respelled rooted, every landing agreeing, and carries a
