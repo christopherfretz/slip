@@ -771,7 +771,17 @@ fn in_place_member_path(
         return Err(refusal);
     };
     let session = ask.requal.ok_or(refusal)?;
-    let openings = ask.world.in_place_openings(view).ok_or(refusal)?;
+    let trace = std::env::var_os("SLIP_YAML_IO_TRACE").is_some()
+        && ask.unit.real_path(ask.site.0).is_some_and(|p| p.ends_with(b"/YAMLTraits.cpp"))
+        && [1228, 1270, 1298, 1346, 1404].contains(&ask.site.1);
+    let openings = ask.world.in_place_openings(view);
+    if trace {
+        eprintln!(
+            "yaml-io site={} terminal={:?} view={view:?} selected={openings:?}",
+            ask.site.1, ask.terminal
+        );
+    }
+    let openings = openings.ok_or(refusal)?;
     let name = std::str::from_utf8(new_root).map_err(|_| refusal)?;
     let edit = respell_member_declarator_in_place(
         session,
@@ -779,8 +789,11 @@ fn in_place_member_path(
         &openings,
         ast.symbols().intern(name),
         MemberDeclaratorForm::Unrooted,
-    )
-    .map_err(|_| refusal)?;
+    );
+    if trace {
+        eprintln!("yaml-io site={} kiln={edit:?}", ask.site.1);
+    }
+    let edit = edit.map_err(|_| refusal)?;
 
     let prefix = edit.replace_namespace;
     let (file, lo, _) = ask.site;

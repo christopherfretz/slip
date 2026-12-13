@@ -415,9 +415,33 @@ impl<'u> World<'u> {
     /// The query projects whole openings. A wrapped root that contains an
     /// opening of the owning namespace requires a different projection.
     pub(super) fn in_place_openings(&self, owner: DeclId) -> Option<Vec<DeclId>> {
+        let trace = std::env::var_os("SLIP_YAML_IO_TRACE").is_some()
+            && self
+                .ast
+                .decls
+                .get(owner)
+                .name()
+                .as_ident()
+                .is_some_and(|name| self.ast.symbols().as_str(name) == "yaml");
         let mut openings = Vec::new();
         for opening in self.ast.redecls_of(self.ast.primary_context(owner)) {
             let Some(root) = self.root_of(opening) else { continue };
+            if trace {
+                let site = self.ast.decl_extents.get(root).and_then(|ext| {
+                    let (file, at) = self.sm.offset_of(self.sm.expansion_loc(ext.full.lo))?;
+                    Some((
+                        self.sm.file_name(file).rsplit('/').next().unwrap_or(""),
+                        at,
+                        ext.full.lo.is_macro(),
+                    ))
+                });
+                eprintln!(
+                    "yaml-io opening={opening:?} root={root:?} site={site:?} side={:?} wrapped={} refused={}",
+                    self.root_side(root),
+                    self.wrapped.contains_key(&root),
+                    self.in_refused(opening)
+                );
+            }
             if self.root_side(root) != Some(Side::M) {
                 continue;
             }
