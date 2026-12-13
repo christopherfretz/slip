@@ -833,17 +833,13 @@ namespace legacy {
     // Outer opening (`namespace legacy`) contains nested stayer `Dep` + mover `Mine` -> Mixed!
     // (Must NOT fold to AllMovers, which would move Dep into `acme::a`!)
     assert_eq!(part.blocks[0].disposition, BlockDisposition::Mixed);
-    assert!(
-        part.blocks[0].runs.is_empty(),
-        "outer opening has no direct stayers; runs belong at innermost level"
-    );
-    // Inner opening (`namespace a`) sits inside a Mixed outer opening and holds `Dep` -> Mixed,
-    // with the stayer run written at the innermost level!
-    assert_eq!(part.blocks[1].disposition, BlockDisposition::Mixed);
-    assert_eq!(part.blocks[1].runs.len(), 1);
-    assert_eq!(part.blocks[1].runs[0].keys, vec![dep_key]);
-    let run_slice = &h_src[part.blocks[1].runs[0].lo as usize..part.blocks[1].runs[0].hi as usize];
-    assert_eq!(run_slice, "struct Dep;");
+    // The whole all-stayer opening is a stayer run in its parent.
+    assert_eq!(part.blocks[1].disposition, BlockDisposition::AllStayers);
+    assert!(part.blocks[1].runs.is_empty());
+    assert_eq!(part.blocks[0].runs.len(), 1);
+    let run = &part.blocks[0].runs[0];
+    assert_eq!(run.keys, vec![dep_key]);
+    assert_eq!(&h_src[run.lo as usize..run.hi as usize], "namespace a {\n    struct Dep;\n  }");
 
     // Also verify all-stayers nested openings (no movers, no skipped group) stay AllStayers.
     let fx_all = Fixture::build(
@@ -3126,9 +3122,12 @@ fn fold_w3_unnamed_nested_namespace_and_ro_internal_s1() {
     let fp = out.file_parts.get(&fx.path("h.h")).unwrap();
     assert_eq!(fp.blocks.len(), 2, "outer legacy and nested unnamed namespace");
     assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed);
-    assert_eq!(fp.blocks[1].disposition, BlockDisposition::Mixed);
-    assert_eq!(fp.blocks[1].runs.len(), 1, "void U::f() must be wrapped");
-    let u_key = fp.blocks[1].runs[0].keys[0];
+    assert_eq!(fp.blocks[1].disposition, BlockDisposition::AllStayers);
+    assert!(fp.blocks[1].runs.is_empty());
+    assert_eq!(fp.blocks[0].runs.len(), 1, "the entire unnamed opening must be wrapped");
+    let run = &fp.blocks[0].runs[0];
+    assert_eq!((run.lo, run.hi), (fp.blocks[1].open_offset, fp.blocks[1].close_offset));
+    let u_key = run.keys[0];
     assert_eq!(out.stay_set.get(&u_key), Some(&[StayReason::S1Dependency][..]));
     assert!(
         out.stay_set.kept.binary_search(&u_key).is_err(),
@@ -4272,9 +4271,12 @@ fn fold_adversarial_w3_variants() {
     let fp_v3a = out_v3a.file_parts.get(&fx_v3a.path("h.h")).unwrap();
     assert_eq!(fp_v3a.blocks.len(), 3);
     assert_eq!(fp_v3a.blocks[0].disposition, BlockDisposition::Mixed);
-    assert_eq!(fp_v3a.blocks[1].disposition, BlockDisposition::Mixed);
-    assert_eq!(fp_v3a.blocks[2].disposition, BlockDisposition::Mixed);
-    assert_eq!(fp_v3a.blocks[2].runs.len(), 1);
+    assert_eq!(fp_v3a.blocks[1].disposition, BlockDisposition::AllStayers);
+    assert_eq!(fp_v3a.blocks[2].disposition, BlockDisposition::AllStayers);
+    assert!(fp_v3a.blocks[1..].iter().all(|b| b.runs.is_empty()));
+    assert_eq!(fp_v3a.blocks[0].runs.len(), 1);
+    let run = &fp_v3a.blocks[0].runs[0];
+    assert_eq!((run.lo, run.hi), (fp_v3a.blocks[1].open_offset, fp_v3a.blocks[1].close_offset));
 
     // V3b: internal-linkage `static` function declared in read-only file directly under `legacy`.
     let fx_v3b = Fixture::build(

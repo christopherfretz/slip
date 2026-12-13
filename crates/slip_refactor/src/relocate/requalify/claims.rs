@@ -62,7 +62,7 @@
 //! `contested` refusal a `keep` elsewhere makes of it pins them (§8.3, WD4).
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, hash_map::Entry};
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
@@ -90,7 +90,9 @@ use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
 use crate::relocate::fates::{self, Account, Block};
-use crate::relocate::{FileCache, NsCache, namespace_scope_unit};
+use crate::relocate::{
+    FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key,
+};
 
 /// Where a claim is: its file range, tier bits and outermost invocation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -675,38 +677,32 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                                 .extend(pair_subjects(after_image, d));
                                             continue;
                                         };
-                                        // The root's U1 keys are a sample of the
-                                        // root's movers: a root pair pins the
-                                        // root openings that hold the namespace
-                                        // its leader names instead.
+                                        // The root's U1 keys sample the whole root. A
+                                        // root pair pins the namespace its leader names.
                                         if !root {
                                             pins.paired_fallback
                                                 .extend(pair_subjects(after_image, d));
                                         }
-                                        pins.paired_units.extend(
-                                            nominee_units
-                                                .entry((ns, root))
-                                                .or_insert_with(|| {
-                                                    if root {
-                                                        root_scope_units(
-                                                            ast,
-                                                            keys,
-                                                            &world,
-                                                            &mut ns_cache,
-                                                            ns,
-                                                        )
-                                                    } else {
-                                                        nominee_units_of(
-                                                            ast,
-                                                            keys,
-                                                            &mut ns_cache,
-                                                            ns,
-                                                        )
-                                                    }
-                                                })
-                                                .iter()
-                                                .copied(),
-                                        );
+                                        let units = match nominee_units.entry((ns, root)) {
+                                            Entry::Occupied(e) => e.into_mut(),
+                                            Entry::Vacant(e) => {
+                                                let units = if root {
+                                                    root_scope_units(
+                                                        unit,
+                                                        keys,
+                                                        &world,
+                                                        &mut ns_cache,
+                                                        ns,
+                                                        basis,
+                                                        &mut file_cache,
+                                                    )?
+                                                } else {
+                                                    nominee_units_of(ast, keys, &mut ns_cache, ns)
+                                                };
+                                                e.insert(units)
+                                            }
+                                        };
+                                        pins.paired_units.extend(units.iter().copied());
                                     }
                                     Stance::Refuse { reason, pins }
                                 }
@@ -1767,47 +1763,68 @@ fn paired_scope(
     Some((nominee, false))
 }
 
-/// WP-398: the units declared in this unit in the root openings that hold an
-/// opening of `ns` (a namespace under the root) or of a namespace below it. Such
-/// an opening, in a root opening the plan splits, is opened on both sides (the
-/// wrap renames its opening, the stayers are wrapped back), so staying `ns`'s
-/// own movers leaves it in the movers' part and the name its leader writes
-/// ambiguous through the root's pair; with every unit of those root openings
-/// staying, they are not split. A unit as [`namespace_scope_unit`] reads it.
-fn root_scope_units(
-    ast: &Ast,
-    keys: &Keys<'_>,
+/// WP-423: a root pair normally pins the leader namespace's own movers. W1
+/// carries its all-stayer opening whole, leaving no moving shell. A moving
+/// opening with no moving member in its physical subtree cannot be kept by
+/// those pins. Keep the containing root whole for that opening.
+fn root_scope_units<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
     world: &World<'_>,
     ns_cache: &mut NsCache,
     ns: DeclId,
-) -> Vec<DeclId> {
+    basis: &mut BasisLookup<'_, L>,
+    file_cache: &mut FileCache<'_>,
+) -> Result<Vec<DeclId>, String> {
+    let ast = unit.ast();
     let path = ns_cache.path_with_anon(ast, ns);
+    let mut units = Vec::new();
+    let mut holding_mover = HashSet::new();
+    for d in namespace_member_occurrences(ast, ns_cache, &path) {
+        let member = namespace_scope_unit(ast, keys, d);
+        units.push(member);
+        // The unit's canonical declaration can belong to another opening.
+        // The written occurrence supplies containment, its unit the pin key.
+        if ast.decl_extents.get(d).is_none()
+            || is_synthetic_or_invalid(ast, d)
+            || world.compute_side(d) != Side::M
+        {
+            continue;
+        }
+        let Some(k) = unit_key(ast, unit.sm(), keys, file_cache, member) else { continue };
+        if basis.is_stay(&k)? {
+            continue;
+        }
+        let mut enclosing = ast.decls.lexical_ctx(d);
+        while let Some(p) = enclosing {
+            holding_mover.insert(p);
+            enclosing = ast.decls.lexical_ctx(p);
+        }
+    }
     let roots: HashSet<DeclId> = ast
-        .decls
-        .ids()
-        .filter(|&d| {
-            ast.decls.get(d).kind() == DeclKind::Namespace
-                && ns_cache.path_with_anon(ast, d).starts_with(&path)
-        })
+        .redecls_of(ast.primary_context(ns))
+        .filter(|&d| !holding_mover.contains(&d) && world.compute_side(d) == Side::M)
         .filter_map(|d| world.root_of(d))
         .collect();
-    let mut units: Vec<DeclId> = ast
-        .decls
-        .ids()
-        .filter(|&d| {
-            ast.decls.get(d).kind() != DeclKind::Namespace
-                && ast
-                    .decls
-                    .get(d)
-                    .ctx()
-                    .is_some_and(|p| ast.decls.get(p).kind() == DeclKind::Namespace)
-                && world.root_of(d).is_some_and(|r| roots.contains(&r))
-        })
-        .map(|d| namespace_scope_unit(ast, keys, d))
-        .collect();
+    if !roots.is_empty() {
+        units.extend(
+            ast.decls
+                .ids()
+                .filter(|&d| {
+                    ast.decls.get(d).kind() != DeclKind::Namespace
+                        && ast
+                            .decls
+                            .get(d)
+                            .ctx()
+                            .is_some_and(|p| ast.decls.get(p).kind() == DeclKind::Namespace)
+                        && world.root_of(d).is_some_and(|r| roots.contains(&r))
+                })
+                .map(|d| namespace_scope_unit(ast, keys, d)),
+        );
+    }
     units.sort_unstable();
     units.dedup();
-    units
+    Ok(units)
 }
 
 /// WP-398: the units declared in this unit in namespace `ns` or below it. A
@@ -1815,21 +1832,26 @@ fn root_scope_units(
 /// [`movers`]'.
 fn nominee_units_of(ast: &Ast, keys: &Keys<'_>, ns_cache: &mut NsCache, ns: DeclId) -> Vec<DeclId> {
     let path = ns_cache.path_with_anon(ast, ns);
-    let mut units: Vec<DeclId> = ast
-        .decls
-        .ids()
-        .filter(|&d| {
-            ast.decls.get(d).kind() != DeclKind::Namespace
-                && ast.decls.get(d).ctx().is_some_and(|p| {
-                    ast.decls.get(p).kind() == DeclKind::Namespace
-                        && ns_cache.path_with_anon(ast, p).starts_with(&path)
-                })
-        })
+    let mut units: Vec<DeclId> = namespace_member_occurrences(ast, ns_cache, &path)
         .map(|d| namespace_scope_unit(ast, keys, d))
         .collect();
     units.sort_unstable();
     units.dedup();
     units
+}
+
+fn namespace_member_occurrences<'a>(
+    ast: &'a Ast,
+    ns_cache: &'a mut NsCache,
+    path: &'a [Vec<u8>],
+) -> impl Iterator<Item = DeclId> + 'a {
+    ast.decls.ids().filter(move |&d| {
+        ast.decls.get(d).kind() != DeclKind::Namespace
+            && ast.decls.get(d).ctx().is_some_and(|p| {
+                ast.decls.get(p).kind() == DeclKind::Namespace
+                    && ns_cache.path_with_anon(ast, p).starts_with(path)
+            })
+    })
 }
 
 /// WP-351: the target of a directive whose pair writes it from the global

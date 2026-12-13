@@ -14,8 +14,8 @@ use slip_model::migrate::{
     FACT_KIND_READING, FactBlob, FactRow, Facts, HoldClass, HoldRoute, HoldRow, LocalResident,
     LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening,
     OpeningRole, OwnedRefsFact, OwnershipEntry, OwnershipFact, Policy, PolicyEntry, PolicyKind,
-    PrimariesFact, PrimaryLink, ReadInstance, ReadingFact, RoleGap, RouteKind, StayReason, UnitRef,
-    UnkeyedUnit, UsedDeclaredOnlyFact, local_unit_key,
+    PrimariesFact, PrimaryLink, ReadInstance, ReadingFact, RoleGap, RouteKind, StayReason,
+    StayerRun, UnitRef, UnkeyedUnit, UsedDeclaredOnlyFact, local_unit_key,
 };
 use slip_model::wire::{Decoder, Encoder};
 use slip_model::{Digest, FileRef, Outcome, Phase, Shard, Status};
@@ -3161,8 +3161,9 @@ fn fold_nested_block_kills_o2_o3_o7() {
         BlockDisposition::Mixed,
         "O7: outer must see inner at }}"
     );
-    assert_eq!(fp7.blocks[1].disposition, BlockDisposition::Mixed);
-    assert_eq!(fp7.blocks[1].runs.len(), 1);
+    assert_eq!(fp7.blocks[0].runs, [StayerRun { lo: 32, hi: 57, keys: vec![k_stay] }]);
+    assert_eq!(fp7.blocks[1].disposition, BlockDisposition::AllStayers);
+    assert!(fp7.blocks[1].runs.is_empty());
 }
 
 /// W1 / W2 / N2 / N3: block refusals for mixed `#include` (`include_split`),

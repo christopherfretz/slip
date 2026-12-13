@@ -13,10 +13,14 @@ const DEP: &str = "#pragma once\nnamespace legacy {\nint dep_anchor();\n\
 
 /// An owned opening of `legacy` whose first member moves and whose nested `yaml`
 /// opening holds only stayers (a redeclaration of the dependency's function). The
-/// split leaves an empty opening of `acme::yaml` in the image (`lib/Support`'s
-/// `YAMLParser.h`).
+/// split carries that opening of `yaml` whole on the staying side (W1).
 const OWN_YAML: &str = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\n\
     namespace yaml {\n\nint stays_yaml();\n\n}\n}\n";
+
+/// A distinct empty reopening still moves. The root's pair really introduces
+/// an `acme::yaml` here, so the WP-361 demotion and contest controls still apply.
+const OWN_SPLIT_YAML: &str = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\n\
+    namespace yaml {\n\nint stays_yaml();\n\n}\nnamespace yaml {}\n}\n";
 
 /// The owned part of `legacy` and `legacy::sys::fs` that moves.
 const OWN_FS: &str = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
@@ -49,7 +53,7 @@ fn wp361_kept_follower_through_a_pair_is_written_from_the_root() {
         "kept-follower",
         &[
             ("dep/keep.h", DEP),
-            ("own.h", OWN_YAML),
+            ("own.h", OWN_SPLIT_YAML),
             (
                 "a.cpp",
                 "#include \"own.h\"\nusing namespace legacy;\nusing namespace yaml;\n\
@@ -115,7 +119,7 @@ fn wp361_kept_follower_in_a_header_is_written_for_every_includer() {
         "kept-header",
         &[
             ("dep/keep.h", DEP),
-            ("own.h", OWN_YAML),
+            ("own.h", OWN_SPLIT_YAML),
             (
                 "uses.h",
                 "#pragma once\n#include \"own.h\"\nusing namespace legacy;\nusing namespace yaml;\n",
@@ -154,7 +158,7 @@ fn wp361_kept_follower_in_a_header_whose_includers_see_different_images() {
         "kept-mixed",
         &[
             ("dep/keep.h", DEP),
-            ("own.h", OWN_YAML),
+            ("own.h", OWN_SPLIT_YAML),
             (
                 "uses.h",
                 "#pragma once\n#include \"dep/keep.h\"\nusing namespace legacy;\nusing namespace yaml;\n",
@@ -335,8 +339,9 @@ fn assert_dropped_nomination(tag: &str, report: &Value, patch: &str) {
 /// A header's directive whose text another includer binds otherwise: the plan
 /// completes in `rounds` rounds with `contested` (pinning) sites in the first,
 /// no `pin none` site in any, and `fallback` directives in the fallback set at
-/// the end; the header is not edited, `owned_fn` moves, and verify reports only
-/// the dropped nomination. Returns the patch.
+/// the end. The header keeps its bytes, `owned_fn` moves, and verify accepts
+/// the root pair. W1 keeps the follower's namespace whole, so that pair still
+/// works after the contest. Returns the patch.
 fn assert_header_target_completes(
     tag: &str,
     files: &[(&str, &str)],
@@ -351,7 +356,8 @@ fn assert_header_target_completes(
     assert_eq!(fallback_total(&summary, rounds as usize), fallback, "{tag}: {summary:?}");
     assert!(!patch.contains("--- uses.h"), "{tag}: {patch}");
     assert!(patch.contains("+namespace acme { int owned_fn() { return 1; }"), "{tag}: {patch}");
-    assert_dropped_nomination(tag, &report, &patch);
+    assert!(added(&patch, &["using namespace legacy; using namespace ::acme;"]), "{tag}: {patch}");
+    wp343_verified(tag, &report, &patch);
     patch
 }
 
@@ -360,7 +366,7 @@ fn assert_header_target_completes(
 /// and `::yaml` in `b.cpp`. `a.cpp` writes the header's target from the global
 /// namespace and `b.cpp` keeps it: the contest adds the directive to the
 /// fallback set (no pin), and in the second round both keep the text and `a.cpp`
-/// demotes its pair; `legacy::yaml`'s stayer stays. The review's probe of this
+/// keeps its pair because `legacy::yaml` has no moved opening. The review's probe of this
 /// fixture (the plan must complete, not refuse with an empty patch) is this test.
 #[test]
 fn wp361_header_follower_bound_elsewhere_by_another_includer_completes() {
@@ -383,12 +389,7 @@ fn wp361_header_follower_bound_elsewhere_by_another_includer_completes() {
         ],
         (2, 0, 1),
     );
-    assert!(
-        patch.contains(
-            "\n+}} namespace legacy { namespace yaml { int stays_yaml(); }} namespace acme { namespace yaml {\n"
-        ),
-        "{patch}"
-    );
+    assert!(added(&patch, &["} namespace legacy { namespace yaml {"]), "{patch}");
 }
 
 /// Review attack, `sys` found as `::sys` and as `legacy::sys`: a header's block
@@ -426,8 +427,7 @@ fn wp361_header_block_directive_bound_to_global_sys_elsewhere_completes() {
     );
     assert!(
         patch.contains(
-            "\n+namespace sys { namespace fs { }}} namespace legacy { namespace sys { namespace fs { \
-             int moving_fs(); }}} namespace acme {"
+            "\n+} namespace legacy { namespace sys { namespace fs { int moving_fs(); } } } namespace acme {"
         ),
         "{patch}"
     );
@@ -466,8 +466,7 @@ fn wp361_header_rooted_pair_bound_elsewhere_by_another_includer_completes() {
     );
     assert!(
         patch.contains(
-            "\n+namespace sys { }} namespace legacy { namespace sys { int moving_sys(); }} \
-             namespace acme { namespace sys { }\n"
+            "\n+} namespace legacy { namespace sys { int moving_sys(); } } namespace acme {\n"
         ),
         "{patch}"
     );
@@ -567,27 +566,115 @@ fn wp361_retargeted_directive_is_not_kept_by_its_own_observer() {
     wp343_verified("retarget", &report, &patch);
 }
 
-/// Boundary: a kept follower whose target is spelled by a macro has no site to
-/// write it from the root at, so its walk demotes the pair as before and verify
-/// reports the first directive's nomination; the image compiles.
-#[test]
-fn wp361_kept_follower_spelled_by_a_macro_demotes_the_pair() {
-    let (patch, report) = wp343_run(
-        "macro-follower",
-        &[
-            ("dep/keep.h", DEP),
-            ("own.h", OWN_YAML),
-            (
-                "a.cpp",
-                "#include \"own.h\"\n#define YAML_NS yaml\nusing namespace legacy;\n\
-                 using namespace YAML_NS;\nnamespace legacy { int owned_fn() { return 1; } }\n\
-                 int user() { return owned_fn() + dep_anchor() + stays_yaml(); }\n",
-            ),
-        ],
+fn macro_follower_run(tag: &str, own: &str, definition: &str, follower: &str) {
+    let a = format!(
+        "#include \"own.h\"\n{definition}\nusing namespace legacy;\n\
+         {follower}\nnamespace legacy {{ int owned_fn() {{ return 1; }} }}\n\
+         int user() {{ return owned_fn() + dep_anchor() + stays_yaml(); }}\n"
+    );
+    let patch = assert_fallback_run(
+        tag,
+        &[("dep/keep.h", DEP), ("own.h", own), ("a.cpp", &a)],
         &["a.cpp"],
+        (1, 0, true),
     );
     assert!(!patch.contains("using namespace ::"), "{patch}");
-    assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{patch}");
+    assert!(patch.contains(&format!("\n {follower}\n")), "{patch}");
+}
+
+/// An unwritable kept follower demotes the pair whether W1 carries the whole
+/// nominee or its separate empty opening moves. Clang accepts and verify
+/// reports only the first directive's nomination.
+#[test]
+fn wp361_kept_follower_spelled_by_a_macro_demotes_the_pair() {
+    for (tag, own) in [("macro-follower", OWN_YAML), ("macro-split-follower", OWN_SPLIT_YAML)] {
+        macro_follower_run(tag, own, "#define YAML_NS yaml", "using namespace YAML_NS;");
+    }
+}
+
+/// The macro argument and paste have no writable declarative site. With W1
+/// the original route reaches the stayer side, and WP-361 still demotes the
+/// pair and runs the judge.
+#[test]
+fn wp423_unwritable_macro_followers_demote_the_pair() {
+    macro_follower_run(
+        "macro-argument-follower",
+        OWN_YAML,
+        "#define ID(X) X",
+        "using namespace ID(yaml);",
+    );
+    macro_follower_run(
+        "macro-pasted-follower",
+        OWN_YAML,
+        "#define JOIN(X,Y) X##Y",
+        "using namespace JOIN(ya,ml);",
+    );
+}
+
+/// The guarded directive can introduce an `acme::yaml` opening even in the
+/// observer where every source opening of `yaml` stays. The macro follower
+/// demotes the root pair without disturbing the independently supported guard.
+#[test]
+fn wp423_unwritable_follower_demotes_the_root_pair_beside_a_guard() {
+    let (patch, report, summary, clang) = wp361_run_soft(
+        "guarded-macro-follower",
+        &[
+            (
+                "dep/keep.h",
+                "namespace legacy {\ninline int dep_anchor() { return 3; }\n\
+                 namespace yaml { inline int stays_yaml() { return 5; } }\n}\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn() { return 7; }\n\
+                 namespace yaml { int stays_yaml(); }\n}\nusing namespace ::legacy::yaml;\n\
+                 using namespace legacy;\n#define DEST yaml\nint main() {\n\
+                 \x20   using namespace DEST;\n\
+                 \x20   return owned_fn() + dep_anchor() + stays_yaml() == 15 ? 0 : 1;\n}\n",
+            ),
+            (
+                "b.cpp",
+                "#include \"dep/keep.h\"\nnamespace legacy::yaml { int mover() { return 9; } }\n\
+                 int main() { return legacy::yaml::mover() == 9 ? 0 : 1; }\n",
+            ),
+        ],
+        &["a.cpp", "b.cpp"],
+        &[],
+    );
+    assert!(clang.is_empty(), "{clang:?}\n{patch}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(1), "{summary:?}");
+    assert_eq!(get_u64(&summary, "pins_added"), Some(0), "{summary:?}");
+    assert_eq!(pin_none_sites(&summary), 0, "{summary:?}");
+    assert!(
+        added(
+            &patch,
+            &[
+                "using namespace ::legacy::yaml; namespace acme { namespace yaml { } } using namespace ::acme::yaml;"
+            ]
+        ) && patch.contains("\n using namespace legacy;\n")
+            && !patch.contains("using namespace ::acme;")
+            && patch.contains("\n     using namespace DEST;\n"),
+        "{patch}"
+    );
+    assert_dropped_nomination("guarded-macro-follower", &report, &patch);
+    let Some(Value::Array(groups)) = get_field(get_field(&report, "findings").unwrap(), "groups")
+    else {
+        panic!("{report:?}");
+    };
+    let changes: Vec<_> = groups
+        .iter()
+        .map(|group| (get_str(group, "kind").unwrap(), get_str(group, "name").unwrap()))
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            ("removed", "<using_directive legacy>"),
+            ("added", "<using_directive legacy (the part the rule leaves)>"),
+        ],
+        "{patch}"
+    );
 }
 
 /// `own.h` with `n` more movers `m0..` in `legacy`, and `c.cpp` defining them.
@@ -675,7 +762,8 @@ fn wp361_inner_contest_with_many_movers_converges() {
 /// Review 1 (F1): WP-351's header pair that one includer withholds for its
 /// member operator declarator, with more movers in `legacy` than the pair's subjects
 /// (`wp351_header_pair_contest_pins_only_the_pair_subjects`'s fixture). The
-/// first round pins the pair's two subjects, as on main. In the second, `b.cpp`
+/// first round pins the pair's two subjects. A separate empty `detail`
+/// reopening still moves, so even after those pins, `b.cpp`
 /// writes the header's now-kept follower `using namespace detail;` from the root
 /// and keeps the pair it was found through, which `a.cpp` withholds: both
 /// directives join the fallback set (no pin), and the third round completes with
@@ -686,7 +774,7 @@ fn wp361_header_pair_contest_with_many_movers_converges() {
         struct Big { int v; Big operator+(long b) const; };\n}\n}\n";
     let mut own = String::from(
         "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
-         namespace detail { int moving_detail(); }\n",
+         namespace detail { int moving_detail(); }\nnamespace detail {}\n",
     );
     let mut defs = String::from("#include \"own.h\"\nnamespace legacy {\n");
     for i in 0..12 {
@@ -991,7 +1079,7 @@ fn shared_root_files<'a>(own: &'a str, fol: &'a str) -> Vec<(&'a str, &'a str)> 
 /// pair: one round, and `c.cpp`'s twelve more movers move too.
 #[test]
 fn wp361_shared_root_directive_followers_in_main_and_header() {
-    let (own, defs) = many(OWN_YAML, 12);
+    let (own, defs) = many(OWN_SPLIT_YAML, 12);
     let mut files = shared_root_files(&own, "#pragma once\nusing namespace yaml;\n");
     files.push(("c.cpp", defs.as_str()));
     let patch =
@@ -1003,7 +1091,7 @@ fn wp361_shared_root_directive_followers_in_main_and_header() {
 /// Review 2 (F4): the same with no extra movers.
 #[test]
 fn wp361_shared_root_directive_followers_in_main_and_header_small() {
-    let files = shared_root_files(OWN_YAML, "#pragma once\nusing namespace yaml;\n");
+    let files = shared_root_files(OWN_SPLIT_YAML, "#pragma once\nusing namespace yaml;\n");
     let patch =
         assert_fallback_run("shared-root-small", &files, &["a.cpp", "b.cpp"], (1, 0, false));
     assert!(added(&patch, &["using namespace legacy; using namespace ::acme;"]), "{patch}");
@@ -1033,7 +1121,8 @@ const MOVES: &str = "+namespace acme { int owned_fn() { return 1; } }";
 /// writes from the root, and `b.cpp` includes `a.cpp` where `yaml` names `::yaml`
 /// (a unity-style include that skips `a.cpp`'s `using namespace legacy;`). The
 /// contest adds the follower to the fallback set in the first round (no pin), and
-/// the second keeps its text: `owned_fn` moves.
+/// the second keeps its text. The root's pair stands because W1 keeps
+/// `legacy::yaml` whole, and `owned_fn` moves.
 #[test]
 fn wp361_main_file_follower_contested_by_an_includer() {
     let a = "#include \"own.h\"\n#ifndef IN_B\nusing namespace legacy;\n#endif\nusing namespace yaml;\n\
@@ -1048,8 +1137,9 @@ fn wp361_main_file_follower_contested_by_an_includer() {
             "namespace yaml { int b_yaml(); }\n#define IN_B\n#include \"a.cpp\"\nint user2() { return b_yaml(); }\n",
         ),
     ];
-    let patch = assert_fallback_run("incl-contest", &files, &["a.cpp", "b.cpp"], (2, 1, true));
+    let patch = assert_fallback_run("incl-contest", &files, &["a.cpp", "b.cpp"], (2, 1, false));
     assert!(patch.contains(MOVES), "{patch}");
+    assert!(added(&patch, &["using namespace legacy; using namespace ::acme;"]), "{patch}");
 }
 
 /// Review 3 (F6, probe 1): `a.cpp` holds the root directive, its follower and a
@@ -1214,7 +1304,7 @@ fn wp361_fallback_refusal_with_many_movers_is_bounded() {
     let limit = get_u64(&summary, "max_rounds").unwrap();
     assert!(rounds.len() as u64 <= limit + fallback_total(&summary, rounds.len()), "{summary:?}");
     assert!(
-        patch.contains("}} namespace legacy { namespace sys { int moving_sys() { return 2; } }}"),
+        patch.contains("} namespace legacy { namespace sys { int moving_sys() { return 2; } } }"),
         "{patch}"
     );
     let c_moves =
@@ -1250,7 +1340,7 @@ fn wp361_growth_rounds_do_not_count_toward_the_round_limit() {
     assert_eq!(per_round("pins_added"), [0, 0, 1, 0], "{shown}");
     assert_eq!(pin_none_sites(summary), 0, "{shown}");
     assert!(
-        patch.contains("}} namespace legacy { namespace sys { int moving_sys() { return 2; } }}"),
+        patch.contains("} namespace legacy { namespace sys { int moving_sys() { return 2; } } }"),
         "{patch}"
     );
 }

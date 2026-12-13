@@ -7163,12 +7163,14 @@ fn wp378_directive_holder_pins_its_unit_never_pin_none() {
 
 /// WP-379's reduced `IntrinsicImpl.inc` (`spec/landed/migrate/WP-379.md`): the
 /// owned part of `legacy::Intrinsic`, a generated per-target enumeration that
-/// stays (its opening is rebuilt), and the includer's directive. `IMPL` is the
-/// generated definition, written at file scope through the directive.
+/// stays (its opening is rebuilt), and the includer's directive. A separate
+/// empty reopening of `Intrinsic` moves even when W1 retains the nonempty
+/// opening whole. `IMPL` is the generated definition, written at file scope
+/// through the directive.
 const WP379_OWN: &str = "#pragma once\nnamespace legacy {\nint owned_fn();\n\
     namespace Intrinsic {\ntypedef unsigned ID;\n\
     enum IndependentIntrinsics : unsigned { not_intrinsic = 0, abs = 1 };\n\
-    ID getForBuiltin(const char *name);\n}\n}\n#include \"gen/IntrinsicsT.h\"\n";
+    ID getForBuiltin(const char *name);\n}\nnamespace Intrinsic {}\n}\n#include \"gen/IntrinsicsT.h\"\n";
 const WP379_TARGET: &str = "#pragma once\nnamespace legacy {\nnamespace Intrinsic {\n\
     enum TIntrinsics : unsigned { t_add = 10 };\n}\n}\n";
 const WP379_IMPL: &str = "Intrinsic::ID Intrinsic::getForBuiltin(const char *name) {\n\

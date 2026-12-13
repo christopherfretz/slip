@@ -71,6 +71,8 @@ fn frame_main(extra: &str) -> String {
 }
 
 const STAY_S: &str = "stay legacy::in::S\n";
+// An independent mover keeps `in` split even when W1 can carry a whole staying child.
+const MIXED_EXT_DIRECTIVE: &str = "using namespace ::ext; struct InMover {};";
 
 /// Runs a [`frame`] case whose lookup is held (kind 7): the hold pins `in`'s
 /// content-keyed directive (`unkeyed_unit`), the root refuses `stay_not_honoured` and is
@@ -96,7 +98,7 @@ fn frame_run(tag: &str, x: &str, extra: &str, policy: &str) -> Done {
 /// directive: R4.
 #[test]
 fn render_wp245_type() {
-    let x = frame("", "", "using namespace ::ext;", "E* p = nullptr;");
+    let x = frame("", "", MIXED_EXT_DIRECTIVE, "E* p = nullptr;");
     let r = frame_run("wp245_type", &x, "", STAY_S);
     assert_du(&r, "x.h", &[("E", "R4 ::ext::E")]);
     assert!(post_of(&r, "x.h").contains("::ext::E* p"), "{}", post_of(&r, "x.h"));
@@ -105,7 +107,7 @@ fn render_wp245_type() {
 /// Probe "a variable": `ev` in a member function of the staying `S`: R4.
 #[test]
 fn render_wp245_variable() {
-    let x = frame("", "", "using namespace ::ext;", "static constexpr int f() { return ev; }");
+    let x = frame("", "", MIXED_EXT_DIRECTIVE, "static constexpr int f() { return ev; }");
     let r = frame_run("wp245_variable", &x, "static_assert(legacy::in::S::f() == 7);", STAY_S);
     assert_du(&r, "x.h", &[("ev", "R4 ::ext::ev")]);
 }
@@ -125,7 +127,7 @@ fn render_wp245_call_b5_shape() {
 /// `deep::Q` names `ext::deep` through `in`'s moving directive: R4 writes `::ext::deep`.
 #[test]
 fn render_wp245_namespace_name() {
-    let x = frame("", "", "using namespace ::ext;", "deep::Q q{};");
+    let x = frame("", "", MIXED_EXT_DIRECTIVE, "deep::Q q{};");
     let r = frame_run("wp245_namespace_name", &x, "", STAY_S);
     assert_du(&r, "x.h", &[("deep", "R4 ::ext::deep")]);
 }
@@ -135,8 +137,12 @@ fn render_wp245_namespace_name() {
 /// above the root. The innermost link alone keeps `E`, and `S` would lose it.
 #[test]
 fn render_wp245_chain_outer_split() {
-    let x =
-        frame("namespace hub { using namespace ::ext; }", "", "using namespace ::hub;", "E x{};");
+    let x = frame(
+        "namespace hub { using namespace ::ext; }",
+        "",
+        "using namespace ::hub; struct InMover {};",
+        "E x{};",
+    );
     let r = frame_run("wp245_chain_outer", &x, "", STAY_S);
     assert_du(&r, "x.h", &[("E", "R4 ::ext::E")]);
 }
@@ -165,7 +171,7 @@ fn render_wp245_chain_of_three_entry_moves() {
     let x = frame(
         "namespace hub { using namespace ::ext; } namespace hub2 { using namespace ::hub; }",
         "",
-        "using namespace ::hub2;",
+        "using namespace ::hub2; struct InMover {};",
         "E x{};",
     );
     let r = frame_run("wp245_chain3_entry", &x, "", STAY_S);
@@ -208,8 +214,12 @@ fn render_wp245_block_scope_chain_of_three_kept() {
 /// stays. R3 writes the whole name from the global namespace.
 #[test]
 fn render_wp245_qualified_r3() {
-    let x =
-        frame("", "namespace q { using namespace ::ext; struct Z { int z; }; }", "", "q::E x{};");
+    let x = frame(
+        "",
+        "namespace q { using namespace ::ext; struct Z { int z; }; struct QMover {}; }",
+        "",
+        "q::E x{};",
+    );
     let r = frame_run(
         "wp245_qualified_r3",
         &x,
@@ -233,7 +243,7 @@ fn render_wp245_macro_written_directive() {
 /// render leaves does not compile, which is why it is a refusal.
 #[test]
 fn render_wp245_macro_written_user_splits() {
-    let x = frame("#define FIELD ::ext::E y{}; E x{};", "", "using namespace ::ext;", "FIELD");
+    let x = frame("#define FIELD ::ext::E y{}; E x{};", "", MIXED_EXT_DIRECTIVE, "FIELD");
     let m = frame_main("");
     let r = converge("wp245_macro_user", &[("x.h", &x), ("m.cpp", &m)], &one("m.cpp"), STAY_S);
     assert_du(&r, "x.h", &[("<macro ext::E>", "Split")]);
@@ -377,13 +387,18 @@ fn render_wp245_referent_moved_namespace() {
 /// binding and the complete image verifies.
 #[test]
 fn render_wp245_friend_through_directive() {
-    for (tag, nominee) in [("wp245_friend", "ea"), ("wp304_friend_anchored", "::legacy::in::ea")] {
+    // The relative nominee sees a moving `ea` shell. The anchored control
+    // splits `in` but keeps `ea` whole.
+    for (tag, nominee, nested, sibling) in [
+        ("wp245_friend", "ea", "struct EaMover {};", ""),
+        ("wp304_friend_anchored", "::legacy::in::ea", "", "struct InMover {};"),
+    ] {
         let x = frame(
             "",
             "",
             &format!(
                 "namespace ea {{ struct X {{ template <class T> static constexpr int peek(const T& t) \
-                 {{ return t.z; }} }}; }} using namespace {nominee};"
+                 {{ return t.z; }} }}; {nested} }} using namespace {nominee}; {sibling}"
             ),
             "friend class X; private: int z = 4; public:",
         );

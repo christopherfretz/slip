@@ -119,6 +119,24 @@ int s() { return 2; }
     assert_eq!(c.post_of("a.cpp"), source);
 }
 
+/// WP-423: a whole child opening retains its header. W1 reopens only the root.
+#[test]
+fn wp423_wrap_preserves_an_inline_or_attributed_child() {
+    for head in ["inline namespace v1", "namespace [[deprecated]] v1", "namespace v1::v2"] {
+        let source = format!(
+            "namespace legacy {{\nint m() {{ return 1; }}\n{head} {{ int s() {{ return 2; }} }}\n}}\n"
+        );
+        let want = format!(
+            "namespace acme {{\nint m() {{ return 1; }}\n}} namespace legacy {{ {head} {{ int s() {{ return 2; }} }} }} namespace acme {{\n}}\n"
+        );
+        let stay =
+            if head.ends_with("v1::v2") { "stay legacy::v1::v2::s" } else { "stay legacy::v1::s" };
+        let files = [("a.cpp", source.as_str())];
+        let c = run_checked(&case("wp423-whole-child", stay, &files, None), &rule());
+        assert_wraps(&c, "a.cpp", &want);
+    }
+}
+
 /// One brace per opening of the chain, outermost first.
 #[test]
 fn wrap_nested_chain() {

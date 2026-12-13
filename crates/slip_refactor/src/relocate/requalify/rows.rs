@@ -1781,6 +1781,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// walks through no directive in the image, so it demotes none; the directive
     /// itself is kept as written when its target is not `written` from the global
     /// namespace here (no view, or no site to write it at).
+    /// WP-361: a kept target that cannot be rooted demotes the directives its
+    /// rooted spelling depended on, even when the original walk reached S.
     fn demote_after_walk(
         &self,
         anchor: Option<usize>,
@@ -1794,13 +1796,23 @@ impl<'u, 'c> Classifier<'u, 'c> {
             if !written {
                 cx.demote.insert(d);
             }
-        } else if anchor.is_none() && !matches!(walked, Proposal::Keep | Proposal::Prefix) {
-            // WP-361: a kept directive's target written from the global namespace
-            // walks through none of them.
-            if written && self.kept_rooted_target(terminal, cx) {
-                return;
+        } else if anchor.is_none() {
+            let target = self.ast.written_refs.get(terminal);
+            let kept_via = target
+                .enclosing
+                .filter(|d| {
+                    target.role == RefRole::UsingDirective && self.targets.get(d) == Some(&terminal)
+                })
+                .and_then(|d| cx.kept_rooted.get(&d));
+            if let Some(via) = kept_via {
+                // The claim writer refuses a declarative argument landing
+                // (KM-3), like the macro-body landing checked by `written`.
+                if !written || self.argument_site(terminal, target, cx.file_cache).is_some() {
+                    cx.demote.extend(via);
+                }
+            } else if !matches!(walked, Proposal::Keep | Proposal::Prefix) {
+                cx.demote.extend(applied);
             }
-            cx.demote.extend(applied);
         }
     }
 
@@ -1821,16 +1833,6 @@ impl<'u, 'c> Classifier<'u, 'c> {
         {
             cx.foreign_targets.push((terminal, at));
         }
-    }
-
-    /// WP-361: `terminal` is the target of a kept directive written from the global
-    /// namespace ([`Self::kept_rooted_view`]).
-    fn kept_rooted_target(&self, terminal: WrittenRefId, cx: &WalkCx<'_, '_, '_, '_>) -> bool {
-        let tr = self.ast.written_refs.get(terminal);
-        tr.role == RefRole::UsingDirective
-            && tr.enclosing.is_some_and(|d| {
-                self.targets.get(&d) == Some(&terminal) && cx.kept_rooted.contains_key(&d)
-            })
     }
 
     /// WP-351: the rooted directive whose target name ends at `terminal` (Kiln's

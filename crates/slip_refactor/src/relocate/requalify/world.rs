@@ -452,7 +452,8 @@ impl<'u> World<'u> {
         s
     }
 
-    fn compute_side(&self, d: DeclId) -> Side {
+    /// The placement side for a reader that borrows the world immutably.
+    pub(super) fn compute_side(&self, d: DeclId) -> Side {
         let Some(r) = self.root_of(d) else { return Side::Out };
         let Some(side) = self.root_side(r) else { return Side::Out };
         match self.wrapped.get(&r) {
@@ -508,7 +509,9 @@ impl<'u> World<'u> {
             file_span_offsets(self.sm, ext.full)
         };
         let Some((file, lo, hi)) = span else { return Side::M };
-        if file != segs.file || hi <= segs.body_lo || segs.body_hi <= lo {
+        // An opening's point at body_lo belongs to the first segment. A
+        // declaration ending there from outside the body does not.
+        if file != segs.file || (lo < segs.body_lo && hi <= segs.body_lo) || segs.body_hi <= lo {
             return Side::M;
         }
         segs.segments
