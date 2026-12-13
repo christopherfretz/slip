@@ -388,6 +388,20 @@ pub fn unaccepted(units: &BTreeSet<String>, outcomes: &BTreeMap<&str, &str>) -> 
         .collect()
 }
 
+fn outcomes_by_main(units: &[MigratedUnit]) -> BTreeMap<&str, &str> {
+    let mut outcomes = BTreeMap::new();
+    let unverified = migrate::UnitOutcome::Unverified.name();
+    for u in units {
+        let outcome = outcomes.entry(u.main.as_str()).or_insert(u.outcome.as_str());
+        // A second compile command for the file may verify even though this
+        // observer saw residue. The test closure tracks sources, not commands.
+        if *outcome != unverified {
+            *outcome = &u.outcome;
+        }
+    }
+    outcomes
+}
+
 /// The status of a run of a target's tests: `baseline_failed`,
 /// `not_migrated` (nothing compared), `wrong`, `readonly_edited` (the
 /// migration changed a read-only file), `differ`, `declared` or `same`.
@@ -516,7 +530,11 @@ fn same_entry(a: &Path, b: &Path) -> bool {
 pub fn unlisted_frozen(units: &[MigratedUnit], declared: &[Item]) -> Vec<String> {
     units
         .iter()
-        .filter(|u| u.outcome == "frozen" && !declared.iter().any(|d| d.subject == u.main))
+        .filter(|u| {
+            (u.outcome == "frozen"
+                || (u.outcome == migrate::UnitOutcome::Unverified.name() && u.frozen))
+                && !declared.iter().any(|d| d.subject == u.main)
+        })
         .map(|u| u.main.clone())
         .collect()
 }
@@ -1167,8 +1185,7 @@ fn after_migration(a: &After<'_>, out: &mut dyn Write) -> Result<(TestsSummary, 
     }
 
     // Compare, per binary.
-    let outcomes: BTreeMap<&str, &str> =
-        units.iter().map(|u| (u.main.as_str(), u.outcome.as_str())).collect();
+    let outcomes = outcomes_by_main(&units);
     let expected: BTreeSet<String> = t.expected_diff.iter().map(|d| d.subject.clone()).collect();
     let compared = a.baseline_clean && migrated_anything;
     let results: Vec<BinaryResult> = a
@@ -1519,6 +1536,23 @@ mod tests {
         assert_eq!(unaccepted(&units, &outcomes), ["i.cpp", "r.cpp"]);
     }
 
+    #[test]
+    fn a_residue_reader_cannot_be_hidden_by_another_compile_command() {
+        let unit = |outcome: &str| MigratedUnit {
+            main: "shared.cpp".to_owned(),
+            outcome: outcome.to_owned(),
+            cause: None,
+            frozen: false,
+        };
+        let closure = BTreeSet::from(["shared.cpp".to_owned()]);
+        for units in [
+            [unit("verified"), unit("unverified")],
+            [unit("unverified"), unit("verified_by_outcome")],
+        ] {
+            assert_eq!(unaccepted(&closure, &outcomes_by_main(&units)), ["shared.cpp"]);
+        }
+    }
+
     fn result(name: &str, status: &'static str) -> BinaryResult {
         let d = Difference { test: "S.a".to_owned(), baseline: Some(Passed), migrated: None };
         BinaryResult {
@@ -1636,8 +1670,14 @@ mod tests {
             main: main.to_owned(),
             outcome: outcome.to_owned(),
             cause: None,
+            frozen: false,
         };
-        let units = [unit("a.cpp", "frozen"), unit("b.cpp", "frozen"), unit("c.cpp", "verified")];
+        let units = [
+            unit("a.cpp", "frozen"),
+            unit("b.cpp", "frozen"),
+            MigratedUnit { frozen: true, ..unit("c.cpp", "unverified") },
+            unit("d.cpp", "verified"),
+        ];
         let declared = [Item {
             subject: "a.cpp".to_owned(),
             why: "w".to_owned(),
@@ -1645,8 +1685,8 @@ mod tests {
             owner: None,
             line: 1,
         }];
-        assert_eq!(unlisted_frozen(&units, &declared), ["b.cpp"]);
-        assert!(unlisted_frozen(&units[2..], &[]).is_empty());
+        assert_eq!(unlisted_frozen(&units, &declared), ["b.cpp", "c.cpp"]);
+        assert!(unlisted_frozen(&units[3..], &[]).is_empty());
     }
 
     /// H-2: the closures of N binaries from one codemodel, each binary

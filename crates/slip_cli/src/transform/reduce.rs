@@ -11,7 +11,7 @@ use slip_model::declared::Declared;
 use slip_model::editset::{EditSet, SetState};
 use slip_model::transform::Transform;
 use slip_model::{Digest, Plan};
-use slip_reduce::{Options, ReduceError};
+use slip_reduce::{Options, ReduceError, ResidueOptions};
 
 use super::lines::{edit_set_details, edit_set_summary};
 use super::store::{
@@ -55,13 +55,28 @@ pub fn reduce_round(
     request: (Digest, &Transform),
     threads: usize,
 ) -> Result<Reduced, CommandError> {
+    reduce_round_with_residue(store, plan_id, plan, round, selected, request, threads, None)
+}
+
+/// As [`reduce_round`], optionally admitting residue on the final migration round.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn reduce_round_with_residue(
+    store: &Store,
+    plan_id: Digest,
+    plan: &Plan,
+    round: u64,
+    selected: &[usize],
+    request: (Digest, &Transform),
+    threads: usize,
+    residue: Option<&ResidueOptions<'_>>,
+) -> Result<Reduced, CommandError> {
     let shards = StoreShards::new(store, plan_id, plan, round, selected);
     let scratch = store.scratch_dir().map_err(|e| store_error(store, &e))?;
     let options = Options { fan_in: FAN_IN, threads: threads.max(1), scratch };
     // Guard G1 (`spec/edits.md` §4.2; WP-174 I0), decided from the plan:
     // every set reduced from shards (`reduce`, `rename`) is made here.
     let g1 = super::guard::header_units(plan);
-    let reduced = slip_reduce::reduce_guarded(
+    let reduced = slip_reduce::reduce_guarded_with_residue(
         request.1,
         request.0,
         plan_id,
@@ -69,6 +84,7 @@ pub fn reduce_round(
         &shards,
         &options,
         g1.as_ref(),
+        residue,
     )
     .map_err(|e| match e {
         ReduceError::Input { observer, message } => {

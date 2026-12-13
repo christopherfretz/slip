@@ -585,7 +585,7 @@ pub(crate) fn begin(w: &mut Walk<'_>, e: DeclId, from: Option<DeclId>) {
     // `marks`/`ops`/`own_ops` on every unit (WP-210).
     let mut covered = std::mem::take(&mut w.unit.operands.covered);
     covered.clear();
-    covered.insert(ast.first(e));
+    covered.insert(ast.entity_key(e));
     let mut ops = std::mem::take(&mut w.unit.operands.ops);
     ops.clear();
     let mut group_slices = std::mem::take(&mut w.unit.operands.group_slices);
@@ -617,9 +617,9 @@ pub(crate) fn begin(w: &mut Walk<'_>, e: DeclId, from: Option<DeclId>) {
             let mut decls = w.redecls(e);
             decls.reverse();
             for &x in &decls {
-                covered.insert(ast.first(x));
+                covered.insert(ast.entity_key(x));
                 if let Some(p) = ast.template_info(x).and_then(|i| i.pattern) {
-                    covered.insert(ast.first(p));
+                    covered.insert(ast.entity_key(p));
                 }
             }
             for &x in &decls {
@@ -640,9 +640,9 @@ pub(crate) fn begin(w: &mut Walk<'_>, e: DeclId, from: Option<DeclId>) {
         // Part units (`from == None`) still cover `e`'s redeclarations and
         // template patterns so `decl()` skips them if visited.
         for x in w.redecls(e) {
-            covered.insert(ast.first(x));
+            covered.insert(ast.entity_key(x));
             if let Some(p) = ast.template_info(x).and_then(|i| i.pattern) {
-                covered.insert(ast.first(p));
+                covered.insert(ast.entity_key(p));
             }
         }
     }
@@ -2016,11 +2016,11 @@ pub(crate) fn decl(w: &mut Walk<'_>, d: DeclId) {
         return;
     }
     let covered = &w.unit.operands.covered;
-    if covered.contains(ast.first(d)) {
+    if covered.contains(ast.entity_key(d)) {
         return;
     }
     if kind == DeclKind::ParmVar
-        && ast.decls.get(d).ctx().is_some_and(|c| covered.contains(ast.first(c)))
+        && ast.decls.get(d).ctx().is_some_and(|c| covered.contains(ast.entity_key(c)))
     {
         return;
     }
@@ -2601,7 +2601,7 @@ impl Triggers {
             let Some(h) = r.holder.filter(|_| r.spec.is_none()) else { continue };
             if ranges.contains_key(&h)
                 || ast.decls.record(h).is_none()
-                || ast.first(h) != ast.first(e)
+                || ast.entity_key(h) != ast.entity_key(e)
             {
                 continue;
             }

@@ -319,6 +319,7 @@ impl Fx {
             instances: Vec::new(),
             insertions: SetInsertions::default(),
             pins: Vec::new(),
+            residue: Vec::new(),
         };
         set.validate().unwrap();
         let set_id = content_id(&set.to_bytes()).unwrap();
@@ -1228,6 +1229,7 @@ SPLIT(acme::f() + 1)
             }],
             spellings: vec![Obligation { file: 0, lo: post_ins_lo, hi: post_ins_hi, key: key_f }],
             heads: Vec::new(),
+            residue: Vec::new(),
         };
         // Note: two consecutive empty pre ranges at `pre_ins` violate OVLY v2
         // strict ordering, so collapse to a single pure-insertion case:
@@ -1303,6 +1305,7 @@ SPLIT(acme::f+ 0)
             }],
             spellings: vec![Obligation { file: 0, lo: ins_post_lo, hi: ins_post_hi, key: key_fi }],
             heads: Vec::new(),
+            residue: Vec::new(),
         };
         let ov_i_id = fx_i.publish_overlay(&ov_i, &[post_i.as_bytes()]);
         // Verify markable_edits_from_overlay refuses empty pre range!
@@ -1462,6 +1465,7 @@ void check() { ASSERT( acme::f() == 0); }
             }],
             spellings: vec![Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f2 }],
             heads: Vec::new(),
+            residue: Vec::new(),
         };
         let ov_id = fx2.publish_overlay(&ov, &[post_sp.as_bytes()]);
         let (shard, _) = fx2.verify_overlay(&o2, ov_id, &ov, ns_declared("acme", "legacy", vec![]));
@@ -1545,6 +1549,7 @@ void check() { ASSERT(lacme::f() == 0); }
             }],
             spellings: vec![Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f }],
             heads: Vec::new(),
+            residue: Vec::new(),
         };
         let edits = markable_edits_from_overlay(&ov);
         assert_eq!(edits.len(), 1);
@@ -2419,6 +2424,7 @@ void check() {
             }],
             spellings: vec![Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f }],
             heads: Vec::new(),
+            residue: Vec::new(),
         };
         let ov_id = fx.publish_overlay(&ov, &[post.as_bytes()]);
         let (shard, _) = fx.verify_overlay(&o, ov_id, &ov, ns_declared("acme", "legacy", vec![]));
@@ -2460,6 +2466,7 @@ void check() {
             }],
             spellings: vec![Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f }],
             heads: Vec::new(),
+            residue: Vec::new(),
         };
         let ov_id = fx.publish_overlay(&ov, &[post.as_bytes()]);
         let (shard, _) = fx.verify_overlay(&o, ov_id, &ov, ns_declared("acme", "legacy", vec![]));
@@ -3006,6 +3013,7 @@ void check() {
                 Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f },
             ],
             heads: Vec::new(),
+            residue: Vec::new(),
         };
         assert!(
             markable_edits_from_overlay(&ov).is_empty(),
@@ -3094,6 +3102,7 @@ void check() {
             }],
             spellings: vec![Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f }],
             heads: Vec::new(),
+            residue: Vec::new(),
         };
         let edits = markable_edits_from_overlay(&ov);
         assert_eq!(edits.len(), 1);

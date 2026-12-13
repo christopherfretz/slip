@@ -114,6 +114,7 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
             indeterminate: required("indeterminate")?,
             // A `--plan-only` target run (`spec/harness.md` §6.6.1).
             unjudged: added_total("unjudged")?,
+            unverified: added_total("unverified")?,
         };
         let sum = [
             totals.wrong,
@@ -127,6 +128,7 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
             totals.unchanged,
             totals.indeterminate,
             totals.unjudged,
+            totals.unverified,
         ]
         .into_iter()
         .try_fold(0_u64, u64::checked_add);

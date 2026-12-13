@@ -52,7 +52,7 @@ fn wp397_real_units_name_binds_as_the_fold_and_lands_in_sides() {
     .unwrap();
     fs::write(
         src.join("a.cpp"),
-        "#include \"h.h\"\n#include \"other.h\"\nint u() { return legacy::only() + legacy::t('c') + \
+        "#include \"h.h\"\n#include \"other.h\"\nint u() { return legacy::only() + legacy::t('c') + legacy::t(1) + \
          legacy::s() + legacy::m() + legacy::formatv() + legacy::loc(); }\n",
     )
     .unwrap();

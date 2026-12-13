@@ -1,4 +1,3 @@
 changed X
 changed X<int>::<definition>
 added X::<friend z()>
-added X::friend z()

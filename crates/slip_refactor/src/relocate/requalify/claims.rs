@@ -450,6 +450,15 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             if matches!(row.proposal, Proposal::Prefix | Proposal::Tail) {
                 continue;
             }
+            let target = ast.written_refs.get(row.terminal);
+            if target.role == RefRole::UsingDirective
+                && target.enclosing.and_then(|d| after_image.get(&d)).is_some_and(|applied| {
+                    matches!(applied.edit, udir::UdirEdit::Retarget { pair: Some(_), .. })
+                })
+            {
+                // A retarget owns its entire nomination in this observer.
+                continue;
+            }
             let r = ast.written_refs.get(row.id);
             if row.landing.is_some() {
                 let name = match (row.head, row.body) {
@@ -1316,23 +1325,32 @@ fn write_directive_edits(
     edits.sort_unstable_by_key(|(d, _)| **d);
     for (d, applied) in edits {
         match &applied.edit {
-            udir::UdirEdit::Retarget { file, lo, hi, pieces } => {
+            udir::UdirEdit::Retarget { file, lo, hi, pieces, pair } => {
                 if !builder.stances_at(*file, *lo, *hi).is_empty() {
                     return Err(format!(
                         "requalify: a directive retarget at {file:?}+{lo}..{hi} meets a claim \
                          of the plan (fail closed)"
                     ));
                 }
+                let subjects = pair.as_ref().map_or(&[][..], |p| p.subjects.as_slice());
+                for (key, name) in subjects {
+                    builder.ensure_subject(*key, name.clone());
+                }
                 builder.push_replace(
                     *file,
                     *lo,
                     *hi,
                     pieces.clone(),
-                    Vec::new(),
+                    subjects.iter().map(|(key, _)| *key).collect(),
                     tiers::T0,
                     None,
                     files,
                 )?;
+                if pair.as_ref().is_some_and(|p| p.fallback)
+                    && let Some((_, off)) = sites.get(d)
+                {
+                    builder.push_note(*file, *lo, *hi, fallback_note(*off));
+                }
                 *counters.entry("m4.rq.udir.edits.retarget".to_owned()).or_default() += 1;
             }
             udir::UdirEdit::RefuseVisibility { file, lo, hi, subjects } => {
@@ -1354,7 +1372,8 @@ fn write_directive_edits(
                 )?;
                 *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
             }
-            udir::UdirEdit::Pair { file, at, semi_lo, pieces, subjects, .. } => {
+            udir::UdirEdit::Pair { file, at, semi_lo, pieces, subjects, old_site, .. } => {
+                keep_old_leg(builder, files, *old_site)?;
                 for (k, name) in subjects {
                     builder.ensure_subject(*k, name.clone());
                 }
@@ -1426,9 +1445,11 @@ fn write_kept_pairs(
         })
     };
     for (d, applied, demoted) in kept {
-        let udir::UdirEdit::Pair { file, at, semi_lo, subjects, .. } = &applied.edit else {
+        let udir::UdirEdit::Pair { file, at, semi_lo, subjects, old_site, .. } = &applied.edit
+        else {
             continue;
         };
+        keep_old_leg(builder, files, *old_site)?;
         if !demoted && refused(d) && !subjects.is_empty() {
             for (k, name) in subjects {
                 builder.ensure_subject(*k, name.clone());
@@ -1474,6 +1495,20 @@ fn write_kept_pairs(
             builder.push_note(*file, *semi_lo, *at, fallback_note(*off));
         }
         *counters.entry("m4.rq.udir.edits.pair_demoted".to_owned()).or_default() += 1;
+    }
+    Ok(())
+}
+
+fn keep_old_leg(
+    builder: &mut MigrateClaimBuilder,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+    site: Option<ranges::FileRange>,
+) -> Result<(), String> {
+    if let Some(site) = site {
+        let (lo, hi) = (u64::from(site.lo), u64::from(site.hi));
+        if builder.stances_at(site.file, lo, hi).is_empty() {
+            builder.push_keep(site.file, lo, hi, tiers::T0, None, files)?;
+        }
     }
     Ok(())
 }

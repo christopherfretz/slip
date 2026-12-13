@@ -68,6 +68,7 @@ const KEYS: &[&str] = &[
     "tier",
     "state",
     "max_rounds",
+    "residue_budget",
     "jobs",
     "policy",
     "moved",
@@ -121,6 +122,7 @@ pub struct Target {
     pub why: Option<String>,
     pub until: Option<String>,
     pub max_rounds: u64,
+    pub residue_budget: u64,
     pub jobs: Option<u64>,
     /// A policy file, relative to the repository root.
     pub policy: Option<String>,
@@ -387,6 +389,7 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
     };
     let (max_rounds, jobs, budget_minutes, budget_rss_gb) =
         (count("max_rounds"), count("jobs"), count("budget_minutes"), count("budget_rss_gb"));
+    let residue_budget = count("residue_budget").unwrap_or(0);
     let line_of = |key: &str| m.keys.get(key).map_or(m.line, |e| e.line);
     if !tier.is_empty() && !TIERS.contains(&tier.as_str()) {
         problems.push(Problem::new(
@@ -491,6 +494,7 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
         why,
         until,
         max_rounds: max_rounds.unwrap_or(migrate::DEFAULT_MAX_ROUNDS),
+        residue_budget,
         jobs,
         policy,
         moved,
@@ -1016,6 +1020,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         only: t.only.clone(),
         closed_world: t.corpus == "llvm" && t.excluded.is_empty(),
         max_rounds: o.max_rounds.unwrap_or(t.max_rounds),
+        residue_budget: t.residue_budget,
         jobs: o.jobs.or_else(|| t.jobs.and_then(|j| usize::try_from(j).ok())),
         slip: o.slip.clone(),
         verify_timeout: o.verify_timeout.unwrap_or(migrate::DEFAULT_VERIFY_TIMEOUT),
@@ -1192,10 +1197,11 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
         ("frozen", "frozen"),
         ("broken", "broken"),
         ("unjudged", "unjudged"),
+        ("unverified", "unverified"),
         ("wrong", "wrong"),
     ] {
         let n = num(&totals, key);
-        if key == "unjudged" && n.is_none() {
+        if matches!(key, "unjudged" | "unverified") && n.is_none() {
             continue;
         }
         // A target's tests add the differences on accepted code to `wrong`
@@ -1213,6 +1219,9 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     // WP-404: completeness, the last round's movers over its movers and stayers.
     let (movers, stayers) = (num(point, "movers"), num(point, "stayers"));
     put("moved_owned", movers.zip(stayers).map(|(m, s)| migrate::moved_text(m, s)));
+    if let Some(count) = num(point, "residue_count") {
+        put("residue_sites", Some(count.to_string()));
+    }
     put("pins", num(point, "pins_added").map(|n| n.to_string()));
     let wraps = result
         .and_then(|r| r.get("rounds"))
@@ -1729,6 +1738,23 @@ mod tests {
     }
 
     #[test]
+    fn residue_budget_is_inherited_and_zero_can_override_it() {
+        let text = registry(
+            "[root.budget]\nbase = \"root\"\ntier = \"nightly\"\nstate = \"planned\"\nresidue_budget = 2\n\
+             [root.inherit]\nbase = \"root.budget\"\ntier = \"nightly\"\nstate = \"planned\"\n\
+             [root.strict]\nbase = \"root.budget\"\ntier = \"nightly\"\nstate = \"planned\"\nresidue_budget = 0\n",
+        );
+        let targets = parse(&text).unwrap();
+        let options = |name| {
+            migrate_options(Path::new("/repo"), target(&targets, name), &RunOptions::default())
+        };
+        assert_eq!(options("root").residue_budget, 0);
+        assert_eq!(options("root.inherit").residue_budget, 2);
+        assert_eq!(options("root.strict").residue_budget, 0);
+        assert!(parse(&text.replace("residue_budget = 2", "residue_budget = -2")).is_err());
+    }
+
+    #[test]
     fn a_target_without_tier_or_state_is_refused_even_with_a_base() {
         let text = registry("[root.child]\nbase = \"root\"\n");
         assert_eq!(
@@ -2043,11 +2069,52 @@ mod tests {
         // which is now its alias.
         let support = target(&targets, "support");
         assert_eq!(support.owned, ["src/llvm", "src/third-party/unittest"]);
-        assert_eq!(
-            support.excluded.iter().map(|x| x.subject.as_str()).collect::<Vec<_>>(),
-            ["third-party/unittest/googletest/src/gtest-all.cc"]
-        );
+        assert!(support.excluded.is_empty(), "Kiln WP-5109 covers gtest-all.cc");
         assert_eq!(super::super::support_tests::TARGET, support.name);
+    }
+
+    /// WP-432, spec/harness.md §6.6.1 and spec/edits.md §2.1.
+    #[test]
+    fn dependency_stays_generated_headers_are_readonly_inside_rebuilt_build() {
+        use slip_model::transform::{FileClass, Ownership};
+
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let targets = parse(&fs::read_to_string(repo.join(REGISTRY)).unwrap()).unwrap();
+        let b2 = target(&targets, "tp.dependency-stays");
+        let opts = migrate_options(repo, b2, &RunOptions::default());
+        assert!(opts.closed_world, "the closure includes gtest-all.cc");
+
+        let layout = Layout::new(Path::new("/corpus"), &b2.corpus);
+        let (owned, readonly, rebuilt) =
+            migrate::resolve_ownership(&b2.corpus, &layout, &opts).unwrap();
+        let paths = |paths: Vec<PathBuf>| {
+            let mut bytes: Vec<Vec<u8>> =
+                paths.iter().map(|path| path.as_os_str().as_encoded_bytes().to_vec()).collect();
+            bytes.sort();
+            bytes
+        };
+        let mut files =
+            Ownership { owned: paths(owned), readonly: paths(readonly), rebuilt: paths(rebuilt) };
+        files.validate().unwrap();
+        for header in
+            ["build/include/llvm/Config/abi-breaking.h", "build/include/llvm/Support/Extension.def"]
+        {
+            let path = layout.dir.join(header);
+            let (class, entry) = files.class_of(path.as_os_str().as_encoded_bytes());
+            assert_eq!(class, FileClass::ReadOnly, "{header}");
+            assert!(entry.is_some(), "{header} is covered by an explicit entry");
+        }
+        assert_eq!(
+            files.class(b"/corpus/llvm/build/include/llvm/IR/IntrinsicEnums.inc"),
+            FileClass::Rebuilt
+        );
+
+        files.readonly.push(b"/corpus/llvm/build".to_vec());
+        files.readonly.sort();
+        assert_eq!(
+            files.validate().unwrap_err(),
+            "rebuilt[0]: a rebuilt entry is also in readonly"
+        );
     }
 
     #[test]

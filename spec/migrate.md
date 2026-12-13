@@ -295,6 +295,7 @@ DefinedFact        := defined:               list<digest>              strictly 
 DeclaredOnlyMember := member:     digest                               pre-image KeyId of the class member, or of an explicitly instantiated class (`member != unit`)
                       unit:       digest                               pre-image KeyId of its enclosing namespace-scope class unit
                       is_virtual: bool                                 1 iff virtual (written or overriding), or a class (its vtable group)
+                      name:       string                               the member's qualified display name, for the stay explanation only (never compared)
 ```
 
 At least one of `defined`, `declared_only` or `declared_only_members` must be non-empty.
@@ -763,6 +764,26 @@ keyless name. `09` §7:
   P0 records `directive_visibility_unknown` at the directive and pins
   those units.
 
+The U1 basis decision marks a pair shared when more than one survey
+reading contributes at the directive's physical offset. Identical fact
+blobs still count all contributing observers. Per-file basis extension 21
+encodes the marker in bit 3 of the decision code, only for `pair` and
+`pair_guarded`. When a shared pair cannot be written in one reading, a
+written tier-0 nomination vetoes a different reader's retarget over the
+same text. A macro-spelled nomination or an unwritable sole reading takes
+the per-use fallback.
+
+For a single-component root, P0 may replace the pair with a new-only
+nomination when Kiln's projected lookup certifies that both the written and
+canonical old paths are absent at the directive. Kiln must also certify
+that every opening and segment of the original nominee moves, including
+later openings, and that the new spelling names exactly that namespace.
+A visible old nominee keeps the pair. An available projection that fails
+to certify either case refuses the edit and pins the pair's subjects.
+When Kiln cannot form the projection, the ordinary paired decision
+applies. Kiln WP-5219 tracks semantic reopenings and exact-site answers
+before a disjoint refusing opening.
+
 Decided from the reached keys alone, U3 is wrong in three shapes, each with
 a `_dep` variant where a dependency declares `acme::in::rf` and the post
 image compiles and calls it:
@@ -887,60 +908,37 @@ At least one of `program_wide` or `local` must be non-empty.
 
 #### Kind 6 — `used_declared_only` (`FACT_KIND_USED_DECLARED_ONLY`)
 
-Records pre-image keys of declared-only class members used in `file` (explicit
-reference, call, address-of, or implicit call such as copy/move constructor,
-conversion operator, destructor, `new`/`delete`, or static data member use;
-in the main file's blob, also the uses that Kiln records and the scan cannot
-place, below) and whether this file's use record is incomplete (`09` §4 S2):
+Legacy record of declared-only class member uses. Existing observers may
+provide this row. New extraction writes kind 37.
 
 ```
-UsedDeclaredOnlyFact := incomplete: bool          1 iff this file's use record is incomplete (per-observer: counts as using only declared-only members seen by observers that reference this blob)
+UsedDeclaredOnlyFact := incomplete: bool
                         used:       list<digest>  strictly ascending member keys
 ```
 
-At least one of `used` must be non-empty or `incomplete == true`.
+At least one of `used` must be non-empty or `incomplete == true`. An
+incomplete legacy record holds the declared-only members seen by observers
+that reference its blob.
 
-The uses are found by a scan of the translation unit's expressions and
-declarations (implicit destructor calls included), because Kiln records
-whether a declaration is odr-used and not where (ledger row 13,
-`docs/requests/KR20-use-site-record.md`). The scan is **cross-checked**
-against Kiln's odr-use bit (`DeclFlags::USED`, on the member's first
-declaration), per translation unit (WP-217; fix round 1):
+#### Kind 37 — `odr_uses` (`FACT_KIND_ODR_USES`, WP-429)
 
-- **Kiln marks a member used and the scan placed no use** (an implicit use
-  the scan does not emulate, such as the destructor that `new M[2]`
-  odr-uses): the member is recorded as used in the translation unit's
-  **main file**, and counted in the extract's `used_attributed`. The fold
-  reads `used` only as a union over every blob (§4.3, S2), and a raw fact
-  is a function of one translation unit (§2), so the file it is recorded in
-  does not change the stay set. With no main file to record it in, the
-  extract fails closed (`unit_unknown: use_unplaced`), naming the member. A
-  virtual member is exempt (it holds its class anyway), and so is a
-  translation unit whose use record is already incomplete.
-A dependent member access (`CXXDependentScopeMemberExpr`, which Kiln builds
-type-dependent: it is in an uninstantiated template pattern) is no use: its
-instantiations resolve it and are scanned. Its name, an identifier, still marks
-the declared-only members of that name used (an over-pin); any other name
-(`P.operator->()`) marks nothing and does not make the use record incomplete
-(WP-295, D-B; before, it did, and every declared-only member the observer saw
-counted as used). An incomplete use record comes from the translation unit as a
-whole (incomplete preprocessing, errors, an invalid owned declaration), where no
-member can be classified. A silent substitution failure is not an invalid owned
-declaration in this sense: an invalid declaration Kiln marks
-`DeclArena::subst_failed` (made under a SFINAE trap, no error printed) is overload
-resolution discarding a candidate, and leaves the record complete (WP-295 B2; on LLVM
-`lib/Support` such candidates in `STLFunctionalExtras.h`, `raw_ostream.h`,
-`Hashing.h` and `StringRef.h` made 119 of 151 records incomplete). Kiln's invariant
-is that without a diagnosed error every invalid declaration carries the mark, so any
-other invalid owned declaration comes with an error.
+One row accompanies a kind 2 row with declared-only entities. Its key
+lists are strictly ascending, disjoint, and refer to declarations in
+that kind 2 row. Both may be empty.
 
-- **The scan found a use and Kiln does not mark it** (an unevaluated
-  operand, a template never instantiated, a dependent name matched by
-  spelling, a constant-expression read of a static data member, an overload
-  not selected): counted in `used_unconfirmed`, not refused. The use is
-  still recorded; it can only keep a class that could have moved.
+```
+OdrUsesFact := used:    list<OdrUsed>
+               unknown: list<digest>
+OdrUsed     := key:     digest
+               name:    str
+```
 
-Both counts are in `ObserverFacts`, for a census.
+Kiln's `Ast::odr_use` reports the per-entity state for the whole observer.
+`Used` includes implicit uses. Its display name is used in the T2 report.
+`Unknown` supplies conservative evidence.
+A key in neither list has Kiln's `NotUsed` answer. Synthetic vtable
+declarations continue to use Kiln's emission verdict and take the
+conservative arm when the vtable is emitted elsewhere.
 
 #### Kind 7 — `lookup_holds` (`FACT_KIND_LOOKUP_HOLDS`, WP-226, F1-ADL §3.2)
 
@@ -974,6 +972,7 @@ UnitRef         := keyed    = 1, key: digest               raw KeyId (program-wi
 
 HoldClass       := h_op     = 1 | h_imp   = 2 | h_dep   = 3
                  | h_ro     = 4 | h_ent   = 5 | h_named = 6
+                 | h_reach  = 7                            forward-only (WP-407)
 ```
 
 Total orders used for canonical sorting and validation:
@@ -989,7 +988,8 @@ Total orders used for canonical sorting and validation:
 - `HoldRoute`: ordered by `(kind, found)` (so all `adl_ns` routes precede
   `ord_ns` routes, which precede `ord_udir` routes).
 - `HoldClass`: ordered by wire code `h_op (1) < h_imp (2) < h_dep (3) < h_ro (4)
-  < h_ent (5) < h_named (6)`.
+  < h_ent (5) < h_named (6) < h_reach (7)`. The potential reach of a non-member
+  function (`h_reach`) is forward-only (`spec/landed/migrate/WP-407.md`).
 
 Per-blob deduplication precedence (`LookupHoldsFact::from_rows`): within a
 single blob, rows sharing `(routes, holder)` (after sorting and deduplicating
@@ -1774,17 +1774,16 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    writes its own qualifier through `--from` (`int legacy::S::m() {}`): that
    rebuilt qualifier binds by B-qual (§2.2 bit 5), so `S` stays `S1g` and the
    owned block splits around it. Under `Derived::Wired`, `S1g` is not applied.
-3. **S2 (`S2DeclaredOnly`)**:
-   - every namespace-scope entity in `union(declared_only) \ union(defined)`
-     not matched by policy `moves` stays (`moves` overrides S2 only; never S1 or S1g);
-   - for every `DeclaredOnlyMember { member, unit, is_virtual }` whose `member`
-     is not in `union(defined)`, its enclosing namespace-scope class or primary
-     template `unit` stays iff `is_virtual == true`, `member` is in
-     `union(used_declared_only)`, or some observer that saw `member` (in one of
-     that observer's own fact blobs) referenced a `UsedDeclaredOnlyFact` with
-     `incomplete == true` (per-observer incompleteness, never pooled across
-     observers; `09` §4 S2), and neither `member` nor `unit` is matched by
-     policy `moves`. A class member itself is never a unit in the stay set.
+3. **S2 (`S2DeclaredOnly`)**: For an entity declared in owned code,
+   `Used` or `Unknown` in any observer and no definition in any observer
+   holds its namespace-scope unit. For a declared-only member, this is
+   its enclosing class or primary template unless another observer
+   declares the entity at namespace scope. Policy `moves` for the
+   entity or its unit overrides S2. Unevaluated references go through
+   the ordinary rewriting and verification rules.
+   Old declaration rows retain their legacy rule when kind 37 is absent.
+   The T2 report lists entities with positive ODR-use evidence and no
+   observed definition.
 4. **S3 (`S3Policy`)**: every entity matched by policy `stay` (including
    `stay <namespace>::*`) stays (arm `policy`). **Arm `outside_only`**: when the
    policy has an `only` entry (§4.2), every owned unit under `--from` (an entity,
@@ -1914,8 +1913,9 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    no `MemberUnit` of its own when all its units have one.
 8. **Lookup-hold guard (`adl_hold`, WP-226, F1-ADL §3.3)**: after the fixed
    point (and step 7), every ingested `lookup_holds` row (fact kind 7) must
-   have at least one live route under the final stay set; otherwise the fold
-   fails closed with `FoldError::AdlHold` (`fold: adl_hold: lookup hold (<class>)
+   have at least one live route under the final stay set, except an `h_reach`
+   row whose function stays (a lost reach, `spec/landed/migrate/WP-407.md`);
+   otherwise the fold fails closed with `FoldError::AdlHold` (`fold: adl_hold: lookup hold (<class>)
    at <file>@<site> has no live route after the stay-set fixed point`),
    mirroring the tie guard. `AdlHold` fires if a fold runs with a custom rule
    set omitting `S4Adl`, on a direct `check_holds` call with a degenerate or
@@ -2737,6 +2737,31 @@ combines their pin sets per site as a commutative, associative join:
 
 A `pin none` site does not end the pin loop while other sites of the round
 still offer new pins (WP-295, R-loop; design 09 §11.3).
+
+**D-3, residue budget.** After the ordinary pin and directive fallback loop
+settles, `slip migrate run --residue-budget N` may accept the remaining image
+with up to N distinct incurable physical sites. The default is 0. Corpus
+targets may set the same budget. With zero, or if the list exceeds the budget,
+the ordinary refusal and withheld image are returned. Sites that can still
+grow the pin or directive fallback set are processed before this decision.
+
+A residue site is a located final site refusal for which the migration has no
+usable pin (§11.9). Count it once per canonical pre-image file and byte range
+(regardless of the number of observers or reasons). At an insertion the end
+equals the start. The budget never admits a refusal of a subject or of the
+whole edit set, an invalid edit geometry, a failed ownership check, or an
+unresolved failure to map. All accepted namespace edits still form one
+indivisible move. The other ordinary checks, including the check for edits in
+files without a successful mapping reader, still apply.
+
+The accepted run reports `residue` entries with `path`, `lo`, `hi`,
+`expected_entities` (recorded keys, empty if no key was recorded), `reasons`
+and `observers` (pre-image readers and reporting observers). The entries are
+sorted by physical location and their lists are sorted and unique. The accepted
+edit set and its overlay carry the residue evidence as content-bound data.
+Every observer that reads a residue file in either image, or reported the
+site, gets the outcome `unverified: residue` (§10.2 of `verify.md`). Corpus
+reports include the sites and count beside movement and judge counts.
 
 For `slip migrate run` (Design 11 U4), each fold uses the sticky set of
 observers whose maps failed in earlier rounds (§4.3, S8). After the map,
@@ -3974,6 +3999,13 @@ component the name wrote below a namespace that is not the view's (the leader
 plan is uncertified (`m4.rq.uncertified`); clang 19 and `slip verify` judge the
 applied image. A spelling §11.5 does not admit is `refuse` with §11.5's reason.
 
+After the ladder has exhausted its certified choices and §11.9 has no
+usable pin, §8.3 may admit the site as residue. The ordinary claim and its
+reason remain available for the residue report. Admission keeps the site's
+written bytes when there is no eligible candidate to emit. It starts no
+new spelling attempt by itself. A proposed spelling that was not emitted
+still blocks the plan unless its exact file and range are admitted as residue.
+
 Class X (195-Ka §4): an owned name whose P0 is `spell` or `reroot` is
 `refuse(macro_body)` (tier 2), `refuse(rebuilt)` or `refuse(crossing)`, by the
 first component whose token `Sites::name_token` refuses, anchored at the
@@ -4048,6 +4080,12 @@ the anchor, `key` the key id of Kiln's `written::origin` of the anchor's
 entity (with none, an `Identifier` with no key, counted
 `m4.rq.edits.unkeyed`). A verify obligation is answered by the reference
 ending at the site's end (`spec/verify.md` §10.2).
+
+Residue is recorded separately from spelling obligations. If an
+uncertified candidate is available from the existing ladder and independent
+placement checks permit it, the candidate may be emitted as residue. Its
+bytes carry no certificate of the expected binding. Without such a candidate,
+keep the site as written.
 
 Until Kiln's KR-5 (the spelling of a view, design 195-K §5), the view's path is
 read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
@@ -4218,11 +4256,20 @@ under J0); (3) every mover of the unit declaring a name the written name looked
 up (Kiln's `lookup_names` of each component, from the anchor to the leader;
 name equality, no lookup); (4) `pin none`, counted `m4.rq.pin_none`.
 
+The final `pin none` sites are eligible for the budget in §8.3. A site
+with one or more recorded pins does not become residue because those pins
+failed to make progress.
+
 ### 11.10 Floor and placement
 
 The requalifier writes no insertion: every `replace` is at a written name in
 place, so nothing asks `placement_admissible`. The floor check (design
 195-K §2.7, C-B) lands with the judge (K3).
+
+Residue does not relax placement, group, or overlap checks. Keeping a
+site as written requires the accepted edits to preserve that site's bytes.
+If a necessary move would instead break the accepted edit geometry, the
+ordinary refusal stands.
 
 ### 11.11 Counters (K2)
 

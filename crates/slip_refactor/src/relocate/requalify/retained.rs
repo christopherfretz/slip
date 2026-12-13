@@ -7,6 +7,7 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::ns_lookup::{NamespaceLookupAt, SplitSegment};
 use slip_kiln::kiln::ast::written_refs::RefRole;
 use slip_kiln::kiln::requal::{
     AddedUsingDirective, BoundarySide, OpeningWrapSegment, RequalReason, RequalSession,
@@ -160,6 +161,24 @@ fn check_coverage(edited: &[DeclId], segments: &[OpeningWrapSegment]) -> Result<
         return Err(format!("split projection supplies unedited opening {extra:?}"));
     }
     Ok(())
+}
+
+/// Exact-site namespace lookup over the same written opening segments as W1.
+/// Each placement is an actual, independently authorized block-plan edit.
+pub(super) fn namespace_projection<'u>(
+    unit: &'u Unit<'u>,
+    world: &World<'_>,
+    new_root: Symbol,
+) -> Option<NamespaceLookupAt<'u, 'static>> {
+    let openings = world.retained_openings()?;
+    let projection = Projection::from_plan(unit, &openings).ok()?;
+    check_coverage(&projection.edited, &projection.segments).ok()?;
+    let segments: Vec<_> = projection
+        .segments
+        .into_iter()
+        .map(|s| SplitSegment { opening: s.opening, start: s.start, end: s.end, side: s.side })
+        .collect();
+    NamespaceLookupAt::with_split_segments(unit.ast(), unit.sm(), &segments, new_root, &[]).ok()
 }
 
 fn added_directive<'a>(

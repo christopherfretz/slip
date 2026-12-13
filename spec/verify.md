@@ -5693,6 +5693,24 @@ spelling, and every answer with the member's spelling has its key.
 
 ### 10.2 In one observer
 
+A migration overlay that admits residue records the affected pre-image files
+and known observers (§8.3 of `migrate.md`). A selected observer recorded
+there, or whose pre- or post-image inputs include a residue file, is
+**unverified: residue**. This includes observers whose text is unchanged or
+whose parser or verification job has an independent failure. Use
+`state: unverifiable` and `message: residue` in the JSON report. Keep the
+independent evidence where it is available.
+
+No acceptance rule, including verification by outcome, can accept an
+observer with residue. Consequently a run with residue observers cannot be
+fully verified. If there is no independent stronger failure the run is
+incomplete. A corpus judge reports residue separately from the verified
+tiers, the accepted-by-verify error count and its judged denominators.
+Other observers remain subject to the ordinary checks. The corpus harness
+preserves positive grades from an incomplete report only when every
+non-accepting observer has a residue marker and an underlying grade of
+`verified` or `unchanged` (`harness.md` §6.6).
+
 In the parse of §5.2 step 1, after the walk, for every obligation whose
 file is in the parse's `inputs`:
 
