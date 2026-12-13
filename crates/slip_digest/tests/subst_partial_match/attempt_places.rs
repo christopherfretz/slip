@@ -4,7 +4,7 @@
 
 use super::*;
 use slip_kiln::kiln::ast::DeclId;
-use slip_kiln::kiln::ast::written_refs::{PlaceIncomplete, RefRole, SelectionPlace};
+use slip_kiln::kiln::ast::written_refs::{PlaceIncomplete, RefRole, SelectionPlace, TokenLessRole};
 
 /// The one attempt feed of `o`.
 fn the_feed(o: &Output) -> &slip_model::relaxed::AttemptFeed {
@@ -167,13 +167,23 @@ fn unswept_key_proves_nothing() {
     assert_eq!(why(&o), "place/unswept");
 }
 
-/// A key all of whose places record no selected function (a
-/// new-expression's type row) is flagged by Kiln and proves nothing.
+/// Kiln WP-5013 links the new-expression's attempt to a selected constructor.
+/// The on-demand constructor row remains outside Slip's proving roles.
 #[test]
-fn unrecorded_selection_proves_nothing() {
+fn selected_constructor_row_proves_nothing() {
     let body = "Conv *r2(const A &a) { return new Conv(a); }";
-    let (o, _) = digest_cpp(&conv(body), &RuleTable::empty(), &[]);
-    assert_eq!(why(&o), "place/incomplete");
+    let (o, _) = inspect_cpp(&conv(body), &RuleTable::empty(), &[], |ast| {
+        let refs = &ast.written_refs;
+        let (id, _) = refs
+            .subst_keys()
+            .find(|(_, key)| key.kind == SubstKind::Deduction)
+            .expect("the constructor's attempt");
+        assert_eq!(refs.subst_place_incomplete(id), None);
+        assert!(refs.subst_attempt_places(id).iter().any(|&place| {
+            matches!(place, SelectionPlace::TokenLess(row) if refs.token_less(row).role == TokenLessRole::SelectedCtor)
+        }));
+    });
+    assert_eq!(why(&o), "place/no-selection");
 }
 
 /// A type row among the places (the new-expression's), beside a row that
