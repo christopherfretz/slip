@@ -20,6 +20,7 @@ use slip_model::migrate::MigrateRule;
 use super::rows::{Proposal, Row};
 use super::udir::{AfterImage, PAIR_ORDER, UdirEdit};
 use super::world::World;
+use crate::relocate::blocks::RootSegments;
 use crate::relocate::wrap::{LEAD_ORDER, TRAIL_ORDER, WrapRun};
 
 struct Projection {
@@ -29,6 +30,19 @@ struct Projection {
 }
 
 impl Projection {
+    fn from_openings(
+        unit: &Unit<'_>,
+        openings: &[(DeclId, Option<&RootSegments>)],
+    ) -> Result<Self, SplitSegmentRefusal> {
+        let runs: Vec<_> = openings
+            .iter()
+            .map(|&(root, segments)| {
+                (root, segments.map_or(&[][..], |segments| segments.wraps.as_slice()))
+            })
+            .collect();
+        Self::from_plan(unit, &runs)
+    }
+
     fn from_plan(
         unit: &Unit<'_>,
         openings: &[(DeclId, &[WrapRun])],
@@ -171,7 +185,7 @@ pub(super) fn namespace_projection<'u>(
     new_root: Symbol,
 ) -> Option<NamespaceLookupAt<'u, 'static>> {
     let openings = world.retained_openings()?;
-    let projection = Projection::from_plan(unit, &openings).ok()?;
+    let projection = Projection::from_openings(unit, &openings).ok()?;
     check_coverage(&projection.edited, &projection.segments).ok()?;
     let segments: Vec<_> = projection
         .segments
@@ -241,13 +255,7 @@ pub(super) fn session<'u>(
     }
     let new_root = ast.symbols().intern(new_root);
     let projection = if world.has_wrapped_openings() {
-        let runs: Vec<_> = openings
-            .iter()
-            .map(|&(root, segments)| {
-                (root, segments.map_or(&[][..], |segments| segments.wraps.as_slice()))
-            })
-            .collect();
-        match Projection::from_plan(unit, &runs) {
+        match Projection::from_openings(unit, &openings) {
             Ok(projection) => {
                 check_coverage(&projection.edited, &projection.segments)?;
                 Some(projection)
