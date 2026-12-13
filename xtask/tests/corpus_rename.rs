@@ -311,6 +311,7 @@ fn edit_set(plan: Digest, counters: Vec<Counter>) -> EditSet {
         unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
         pins: Vec::new(),
+        residue: Vec::new(),
     }
 }
 
@@ -515,6 +516,7 @@ impl World {
                 }],
                 spellings: Vec::new(),
                 heads: Vec::new(),
+                residue: Vec::new(),
             };
             st.publish_blob(POST.as_bytes()).unwrap();
             st.publish_object(Object::Overlay, &o.to_bytes()).unwrap()

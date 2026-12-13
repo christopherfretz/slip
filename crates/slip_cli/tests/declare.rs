@@ -1865,18 +1865,12 @@ fn s2_3_undefined_friend_gets_its_rule() {
     assert!(f.undefined_friends.is_empty(), "{f:?}");
 }
 
-// WP-111 review, mutant C11, and the friend rule of a function in a
-// namespace (which matched no friend record before: their names are
-// qualified, `n::A::friend n::f(int)`). Renaming `n::f` gives a rule for
-// `n::A`'s friend declaration. `m::B`'s unqualified friend befriends
-// `m::f`, another function, and gets none: its record's name says so. (C11,
-// the class's nearest namespace not checked, survives this test: with the
-// record's qualified name matched, an undefined friend named `n::f` is
-// one an unqualified friend declaration in a class of `n` made, and
-// `m::B`'s qualified friend of `n::f` is no undefined friend:
-// `spec/landed/verify/WP-111.md` §6.)
+// WP-111 cross-namespace friend control. Since Kiln WP-5134 the pattern
+// friends join their existing namespace functions. One rule maps the
+// renamed `n::f` through its friend references, including `m::B`'s
+// qualified friend, while `m::B`'s unqualified friend still names `m::f`.
 #[test]
-fn s2_3_undefined_friend_of_another_namespace() {
+fn s2_3_redeclared_friend_of_another_namespace() {
     let side = |f: &str| {
         format!(
             "namespace n {{ int {f}(int); template <class T> struct A {{ friend int {f}(int); }}; int {f}(int) {{ return 1; }} A<int> a; }}\n\
@@ -1887,24 +1881,18 @@ fn s2_3_undefined_friend_of_another_namespace() {
     let f = with_input(&pre, |i| facts(i, slip_digest::ReadOnly::NO_FILE));
     let empty = RuleTable::empty();
     let pre_r = records_of(&pre, &empty);
-    let friends: Vec<&str> = pre_r
-        .iter()
-        .filter(|r| f.undefined_friends.contains(&r.id))
-        .map(|r| r.name.as_str())
-        .collect();
-    assert!(friends.contains(&"n::A::friend n::f(int)"), "{friends:?}");
-    assert!(friends.contains(&"m::B::friend m::f(int)"), "{friends:?}");
-    let r = resolve_with(
-        &read("relocate n::f(int) => n :: g\n").unwrap(),
-        &pre_r,
-        &records_of(&post, &empty),
-        &f,
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    let rules = r.rules.rules();
-    assert_eq!(rules.len(), 2, "{rules:?}");
-    let a = pre_r.iter().find(|r| r.name == "n::A").unwrap();
-    assert!(rules.iter().any(|x| x.to_parent == Parent::Unit(a.id)), "{rules:?}");
+    assert!(f.undefined_friends.is_empty(), "{f:?}");
+    let lines = read("relocate n::f(int) => n :: g\n").unwrap();
+    let r = resolve_with(&lines, &pre_r, &records_of(&post, &empty), &f).unwrap();
+    assert_eq!(r.rules.rules().len(), 1, "{:?}", r.rules.rules());
+    let mapped = records_of(&post, &r.rules);
+    let declared = finish(&lines, r, &mapped).unwrap();
+    let found = findings(
+        &digest_of(&pre, &empty),
+        &digest_of(&post, declared.rules()),
+        &Exemptions::from_declared(&declared),
+    );
+    assert!(found.is_empty(), "{found:?}");
 }
 
 // WP-111 review, mutants C7 and C10: a friend's class whose namespace

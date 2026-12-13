@@ -4,7 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::decl::{DeclKind, FriendTarget};
+use slip_kiln::kiln::ast::friend_form::{FriendEntity, FriendFormFlags};
 use slip_kiln::kiln::ast::types::TypeView;
 use slip_kiln::kiln::ast::{DeclId, ExprId};
 use slip_model::Digest;
@@ -1343,20 +1344,60 @@ fn q4_matrix_src(setup: &str, ns: &str, inst: &str, kind: &str, side_b: bool) ->
     src
 }
 
+#[test]
+fn wp433_certified_pattern_friend_qualifier_keeps_the_same_digest() {
+    let digest = |qualifier: &str| {
+        let src = format!(
+            "namespace n {{ template<class U> int f(U); \
+             template<class T> struct S {{ template<class U> friend int {qualifier}f(U); }}; }}"
+        );
+        let files = [("main.cpp", src.as_str())];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0);
+                let ast = p.ast;
+                let friend =
+                    ast.decls.ids().find(|&d| ast.decls.get(d).kind() == DeclKind::Friend).unwrap();
+                let FriendTarget::Decl(target) = ast.decls.friend_target(friend) else {
+                    panic!("expected a declaration target");
+                };
+                let row = ast.friend_form(friend).row().unwrap();
+                assert!(row.has(FriendFormFlags::DEPENDENT));
+                assert_eq!(row.qualifier().is_some(), !qualifier.is_empty());
+                assert!(ast.is_pattern_friend_link(target));
+                assert_eq!(ast.friend_entity(friend), FriendEntity::Redeclares(ast.first(target)));
+                let input = Input {
+                    ast,
+                    sm: p.sm,
+                    subject_path: &|_| Vec::new(),
+                    inclusions: Some(p.inclusions()),
+                };
+                units_of(&input)
+            },
+        )
+        .unwrap()
+    };
+    assert_eq!(digest(""), digest("n::"));
+}
+
 /// WP-211 follow-up (WB1 + SF-B1): pins all 72 cells of the Q4 friend-function-template
 /// matrix `{direct, inline, both, udir, udecl, bothrev} x {N, N::K, inline N::J} x
-/// {inst, noinst} x {tmpl, plain}`. The 4 `direct x N` cells and, from the Kiln pin
-/// `76435783a` (WP-218), the 2 `bothrev x N x plain` cells are `equal`; the remaining
-/// 66 cells differ (closing WB1 on `both x N x {inst, noinst} x plain`). In `bothrev`
+/// {inst, noinst} x {tmpl, plain}`. The 4 `direct x N` cells and the 4
+/// `bothrev x N` cells are equal. The remaining 64 cells differ. In `bothrev`
 /// the direct `N::peek` is declared before the inline namespace's: Kiln WP-3799/3806
 /// bind the qualified friend `N::peek` to the first declared, as clang 19 does, and
 /// the unqualified friend binds the same function (clang 19, compiled and run:
 /// `.build/impl-pin140/clang/q4/bothrev_{A,B}_direct.cpp` and `bothrev_tmpl_*`; the
-/// `_inl` probes fail on access, so `N::I::peek` is befriended on neither side). In a
-/// class template (`tmpl`) the qualified friend is dependent and Kiln records no
-/// target at the pattern; Slip's match (`resolved_friend_fn_template`) accepts only a
-/// namespace whose every other entry is a direct visible function template, so the
-/// `bothrev x N x tmpl` cells still fail closed (KR18 item 1).
+/// `_inl` probes fail on access, so `N::I::peek` is befriended on neither side).
+/// Kiln WP-5193 certifies this link for pattern friends in `tmpl` cases too.
 #[test]
 fn wp211_q4_72_cell_matrix() {
     let parse_units = |src: &str| -> (u32, BTreeMap<String, U>) {
@@ -1395,8 +1436,7 @@ fn wp211_q4_72_cell_matrix() {
                     let (eb, ub) = parse_units(&q4_matrix_src(setup, ns, inst, kind, true));
                     let cell = format!("{setup}/{ns}/{inst}/{kind}");
                     let is_equal = ea == 0 && eb == 0 && ua == ub;
-                    let want_equal =
-                        ns == "N" && (setup == "direct" || (setup == "bothrev" && kind == "plain"));
+                    let want_equal = ns == "N" && matches!(setup, "direct" | "bothrev");
                     assert_eq!(
                         is_equal, want_equal,
                         "cell {cell}: equal={is_equal} (ea={ea}, eb={eb}), want={want_equal}"
@@ -1416,7 +1456,9 @@ fn wp211_q4_72_cell_matrix() {
             "direct/N/inst/plain",
             "direct/N/noinst/tmpl",
             "direct/N/noinst/plain",
+            "bothrev/N/inst/tmpl",
             "bothrev/N/inst/plain",
+            "bothrev/N/noinst/tmpl",
             "bothrev/N/noinst/plain",
         ]
     );

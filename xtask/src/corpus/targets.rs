@@ -68,6 +68,7 @@ const KEYS: &[&str] = &[
     "tier",
     "state",
     "max_rounds",
+    "residue_budget",
     "jobs",
     "policy",
     "moved",
@@ -121,6 +122,7 @@ pub struct Target {
     pub why: Option<String>,
     pub until: Option<String>,
     pub max_rounds: u64,
+    pub residue_budget: u64,
     pub jobs: Option<u64>,
     /// A policy file, relative to the repository root.
     pub policy: Option<String>,
@@ -387,6 +389,7 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
     };
     let (max_rounds, jobs, budget_minutes, budget_rss_gb) =
         (count("max_rounds"), count("jobs"), count("budget_minutes"), count("budget_rss_gb"));
+    let residue_budget = count("residue_budget").unwrap_or(0);
     let line_of = |key: &str| m.keys.get(key).map_or(m.line, |e| e.line);
     if !tier.is_empty() && !TIERS.contains(&tier.as_str()) {
         problems.push(Problem::new(
@@ -491,6 +494,7 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
         why,
         until,
         max_rounds: max_rounds.unwrap_or(migrate::DEFAULT_MAX_ROUNDS),
+        residue_budget,
         jobs,
         policy,
         moved,
@@ -1016,6 +1020,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         only: t.only.clone(),
         closed_world: t.corpus == "llvm" && t.excluded.is_empty(),
         max_rounds: o.max_rounds.unwrap_or(t.max_rounds),
+        residue_budget: t.residue_budget,
         jobs: o.jobs.or_else(|| t.jobs.and_then(|j| usize::try_from(j).ok())),
         slip: o.slip.clone(),
         verify_timeout: o.verify_timeout.unwrap_or(migrate::DEFAULT_VERIFY_TIMEOUT),
@@ -1192,10 +1197,11 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
         ("frozen", "frozen"),
         ("broken", "broken"),
         ("unjudged", "unjudged"),
+        ("unverified", "unverified"),
         ("wrong", "wrong"),
     ] {
         let n = num(&totals, key);
-        if key == "unjudged" && n.is_none() {
+        if matches!(key, "unjudged" | "unverified") && n.is_none() {
             continue;
         }
         // A target's tests add the differences on accepted code to `wrong`
@@ -1213,6 +1219,9 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     // WP-404: completeness, the last round's movers over its movers and stayers.
     let (movers, stayers) = (num(point, "movers"), num(point, "stayers"));
     put("moved_owned", movers.zip(stayers).map(|(m, s)| migrate::moved_text(m, s)));
+    if let Some(count) = num(point, "residue_count") {
+        put("residue_sites", Some(count.to_string()));
+    }
     put("pins", num(point, "pins_added").map(|n| n.to_string()));
     let wraps = result
         .and_then(|r| r.get("rounds"))
@@ -1726,6 +1735,23 @@ mod tests {
             grand.excluded.iter().map(|x| x.subject.as_str()).collect::<Vec<_>>(),
             ["lib/y.cpp"]
         );
+    }
+
+    #[test]
+    fn residue_budget_is_inherited_and_zero_can_override_it() {
+        let text = registry(
+            "[root.budget]\nbase = \"root\"\ntier = \"nightly\"\nstate = \"planned\"\nresidue_budget = 2\n\
+             [root.inherit]\nbase = \"root.budget\"\ntier = \"nightly\"\nstate = \"planned\"\n\
+             [root.strict]\nbase = \"root.budget\"\ntier = \"nightly\"\nstate = \"planned\"\nresidue_budget = 0\n",
+        );
+        let targets = parse(&text).unwrap();
+        let options = |name| {
+            migrate_options(Path::new("/repo"), target(&targets, name), &RunOptions::default())
+        };
+        assert_eq!(options("root").residue_budget, 0);
+        assert_eq!(options("root.inherit").residue_budget, 2);
+        assert_eq!(options("root.strict").residue_budget, 0);
+        assert!(parse(&text.replace("residue_budget = 2", "residue_budget = -2")).is_err());
     }
 
     #[test]

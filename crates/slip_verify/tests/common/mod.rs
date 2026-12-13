@@ -136,6 +136,7 @@ pub fn overlay() -> Overlay {
             Obligation { file: 1, lo: 0, hi: 3, key: key(0x42) },
         ],
         heads: Vec::new(),
+        residue: Vec::new(),
     }
 }
 
@@ -451,6 +452,7 @@ pub fn set(f: SetFacts) -> EditSet {
         unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
         pins: Vec::new(),
+        residue: Vec::new(),
     };
     let refusal = |cause, file, subject| Refusal {
         cause,

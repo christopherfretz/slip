@@ -361,6 +361,7 @@ fn case() -> Case {
             .collect(),
         spellings: vec![],
         heads: Vec::new(),
+        residue: Vec::new(),
     };
     let id = formats::content_id(&overlay.to_bytes()).unwrap();
     let mut s = State::default();
@@ -1797,7 +1798,13 @@ mod disk {
             });
         }
         files.sort_by(|x, y| x.path.cmp(&y.path));
-        let o = Overlay { edits: Digest([1; 32]), files, spellings: vec![], heads: Vec::new() };
+        let o = Overlay {
+            edits: Digest([1; 32]),
+            files,
+            spellings: vec![],
+            heads: Vec::new(),
+            residue: Vec::new(),
+        };
         let id = formats::content_id(&o.to_bytes()).unwrap();
         (o, id)
     }
@@ -2234,6 +2241,7 @@ fn one_file(path: &str, pre: &[u8], post: &[u8]) -> (Overlay, Digest) {
         }],
         spellings: vec![],
         heads: Vec::new(),
+        residue: Vec::new(),
     };
     let id = formats::content_id(&o.to_bytes()).unwrap();
     (o, id)
@@ -2350,6 +2358,7 @@ fn s2_1_disk_another_case() {
         }],
         spellings: vec![],
         heads: Vec::new(),
+        residue: Vec::new(),
     };
     o.files.sort_by(|a, b| a.path.cmp(&b.path));
     let id = formats::content_id(&o.to_bytes()).unwrap();

@@ -249,6 +249,7 @@ fn sample_editset() -> EditSet {
                 reasons: vec![Reason::Directive],
             },
         ],
+        residue: Vec::new(),
     }
 }
 

@@ -2968,5 +2968,8 @@ mod wp397_policy_asked;
 #[path = "migrate_run/wp397_witness_e2e.rs"]
 mod wp397_witness_e2e;
 
+#[path = "migrate_run/residue_budget.rs"]
+mod residue_budget;
+
 #[path = "migrate_run/wp190_old_directive.rs"]
 mod wp190_old_directive;
