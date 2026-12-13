@@ -250,7 +250,7 @@ pub(crate) fn verify_pass(
         files: None,
     };
 
-    let run = pool::run_with(
+    let summary = match pool::run_with(
         store,
         &plan_id,
         selected,
@@ -261,8 +261,7 @@ pub(crate) fn verify_pass(
         &options,
         &tokens,
         &ProcSampler,
-    );
-    let summary = match run {
+    ) {
         Ok(summary) => summary,
         Err(PoolError::Cancelled) => return Err(Failure::Interrupted),
         Err(PoolError::Store(e)) => return Err(commands::store_failure(store.root(), &e)),
@@ -324,9 +323,10 @@ pub(crate) fn verify_pass(
             .map_err(input)?;
         if let (Some(dir), Some(shard), Some(Some(id))) = (&diagnostics, &verify, last.get(&o.id))
             && diagnostic_jobs.as_ref().and_then(|jobs| jobs.get(&o.id)) == Some(&true)
-            && let Some(points) = crate::verify_diagnostics::read(dir, plan_id, *id, shard)
+            && let Some(diagnostics) = crate::verify_diagnostics::read(dir, plan_id, *id, shard)
         {
-            report.migration_diagnostic_points(position, shard, &points);
+            let pre = diagnostic_pre(store, plan_id, pre_round, &o.id, map, &diagnostics)?;
+            report.migration_diagnostics(position, shard, pre.as_deref(), &diagnostics);
         }
         report.directory_at(position, &o.command.directory);
     }
@@ -340,6 +340,26 @@ pub(crate) fn verify_pass(
     }
 
     Ok((summary, report))
+}
+
+// An unchanged candidate outside the overlay needs the exact pre-shard
+// file identity. Re-read the shard only for diagnostics with candidate notes.
+fn diagnostic_pre(
+    store: &Store,
+    plan: Digest,
+    round: u64,
+    observer: &Digest,
+    map: Option<MapShard>,
+    diagnostics: &[slip_model::MigrationDiagnostic],
+) -> Result<Option<Box<Shard>>> {
+    if diagnostics.iter().any(|diag| !diag.candidates.is_empty())
+        && let Some(MapShard::Read { status: Status::Ok, id }) = map
+        && let Some(MapRead::Shard(pre, current)) = read_map_shard(store, &plan, round, observer)?
+        && current == id
+    {
+        return Ok(Some(pre));
+    }
+    Ok(None)
 }
 
 /// The declared changes of `--declared` (or none): read, validated (a

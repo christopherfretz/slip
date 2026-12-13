@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use slip_model::json::Value;
 use slip_model::overlay::Overlay;
 use slip_model::spellings::Spellings;
-use slip_model::{DiagnosticPoint, Digest, Shard, Status};
+use slip_model::{DiagnosticPoint, Digest, MigrationDiagnostic, Shard, Status};
 
 use super::{OverlayRun, Report, RunVerdict, State, bytes, digest, obj, uv};
 
@@ -192,6 +192,10 @@ pub struct MigrationReport {
     pub sites: Vec<SiteAnswer>,
     /// Readers with a determinate rejection that has no exact site association.
     pub unattributed: BTreeSet<Digest>,
+    /// An edited ambiguity candidate with all competing declarations unchanged.
+    pub ambiguity_candidates: BTreeSet<(usize, u64)>,
+    /// Every selected reader has a scoped, parsed post-image.
+    pub all_parsed: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -261,10 +265,37 @@ impl ObserverRow {
     }
 }
 
+#[derive(Clone, Copy)]
+enum DiagnosticImagePoint {
+    Kept(usize, u64),
+    Unchanged,
+    Edited(usize, u64),
+}
+
+fn ambiguity_candidate(
+    candidates: &[DiagnosticPoint],
+    bound: &impl Fn(DiagnosticPoint) -> Option<DiagnosticImagePoint>,
+) -> Option<(usize, u64)> {
+    let mut edited = None;
+    let mut unchanged = false;
+    for &candidate in candidates {
+        match bound(candidate)? {
+            DiagnosticImagePoint::Kept(..) | DiagnosticImagePoint::Unchanged => unchanged = true,
+            DiagnosticImagePoint::Edited(file, offset) => {
+                if edited.replace((file, offset)).is_some() {
+                    return None;
+                }
+            }
+        }
+    }
+    if unchanged { edited } else { None }
+}
+
 #[derive(Clone, Debug)]
 struct PhysicalErrors {
     total: u64,
     points: Vec<(usize, u64)>,
+    ambiguity_candidates: BTreeSet<(usize, u64)>,
 }
 
 #[derive(Default)]
@@ -345,6 +376,21 @@ impl Report {
         shard: &Shard,
         points: &[DiagnosticPoint],
     ) {
+        let diagnostics: Vec<_> = points
+            .iter()
+            .map(|&primary| MigrationDiagnostic { primary, candidates: Vec::new() })
+            .collect();
+        self.migration_diagnostics(position, shard, None, &diagnostics);
+    }
+
+    /// Add carets and attached declaration candidate notes from one exact parse.
+    pub fn migration_diagnostics(
+        &mut self,
+        position: u64,
+        shard: &Shard,
+        pre: Option<&Shard>,
+        diagnostics: &[MigrationDiagnostic],
+    ) {
         let Some(rows) = self.migration_observers.as_ref() else { return };
         let Some(row) = rows.get(&position) else { return };
         let (Some(overlay), Some(inputs)) = (&self.overlay, &shard.inputs) else { return };
@@ -352,30 +398,61 @@ impl Report {
             || !row.post_scope_known
             || shard.outcome.status != Status::Diagnosed
             || shard.outcome.errors == 0
-            || points.len() as u64 > shard.outcome.errors
+            || diagnostics.len() as u64 > shard.outcome.errors
             || self.verify_identity(shard, &row.id).is_err()
         {
             return;
         }
         let files = &overlay.overlay.files;
-        let points = points
-            .iter()
-            .filter_map(|point| {
-                let input = inputs.get(point.input)?;
-                let index = files.binary_search_by(|f| f.path.cmp(&input.path)).ok()?;
-                let post = &files[index].post;
-                let offset = u64::from(point.offset);
-                (row.post_files.contains(&index)
-                    && post.size == input.size
-                    && post.content == input.content
-                    && offset < post.size)
-                    .then_some((index, offset))
-            })
-            .collect();
+        let bound = |point: DiagnosticPoint| {
+            let input = inputs.get(point.input)?;
+            let offset = u64::from(point.offset);
+            if offset >= input.size {
+                return None;
+            }
+            let Ok(index) = files.binary_search_by(|f| f.path.cmp(&input.path)) else {
+                let pre = pre?.inputs.as_ref()?;
+                let index = pre.binary_search_by(|f| f.path.cmp(&input.path)).ok()?;
+                return (pre[index] == *input).then_some(DiagnosticImagePoint::Unchanged);
+            };
+            let file = &files[index];
+            if !row.post_files.contains(&index) || file.post.content != input.content {
+                return None;
+            }
+            let at = file.spans.partition_point(|span| span.post_hi <= offset);
+            let edited = file.spans.get(at).is_some_and(|span| span.post_lo <= offset);
+            if edited {
+                Some(DiagnosticImagePoint::Edited(index, offset))
+            } else if file.pre == file.post || !file.spans.is_empty() {
+                Some(DiagnosticImagePoint::Kept(index, offset))
+            } else {
+                None
+            }
+        };
+        let mut points = Vec::new();
+        let mut ambiguity_candidates = BTreeSet::new();
+        for diagnostic in diagnostics {
+            let primary = bound(diagnostic.primary);
+            match primary {
+                Some(
+                    DiagnosticImagePoint::Edited(file, offset)
+                    | DiagnosticImagePoint::Kept(file, offset),
+                ) => {
+                    points.push((file, offset));
+                }
+                _ => continue,
+            }
+            if matches!(primary, Some(DiagnosticImagePoint::Kept(..)))
+                && let Some(candidate) = ambiguity_candidate(&diagnostic.candidates, &bound)
+            {
+                ambiguity_candidates.insert(candidate);
+            }
+        }
         if let Some(row) =
             self.migration_observers.as_mut().and_then(|rows| rows.get_mut(&position))
         {
-            row.diagnostics = Some(PhysicalErrors { total: shard.outcome.errors, points });
+            row.diagnostics =
+                Some(PhysicalErrors { total: shard.outcome.errors, points, ambiguity_candidates });
         }
     }
 
@@ -474,12 +551,15 @@ impl Report {
                 MigrationVerdict { observer, tier, reasons, sites: rejected_sites }
             })
             .collect();
+        let (all_parsed, ambiguity_candidates) = diagnostic_summary(site_overlay, &readers);
         Some(MigrationReport {
             verdict,
             run_wide_failure,
             observers,
             sites: sites.answers,
             unattributed: self.unattributed_rejections(&readers, &sites.attributed_parse_errors),
+            ambiguity_candidates,
+            all_parsed,
         })
     }
 
@@ -516,6 +596,24 @@ impl Report {
             .map(|entry| entry.observer)
             .collect()
     }
+}
+
+fn diagnostic_summary(
+    overlay: Option<&OverlayRun>,
+    readers: &BTreeMap<Digest, &ObserverRow>,
+) -> (bool, BTreeSet<(usize, u64)>) {
+    if overlay.is_none() {
+        return (false, BTreeSet::new());
+    }
+    let all_parsed = readers
+        .values()
+        .all(|row| matches!(row.state, State::Verified | State::Mismatch | State::Unchanged));
+    let candidates = readers
+        .values()
+        .filter_map(|row| row.diagnostics.as_ref())
+        .flat_map(|errors| errors.ambiguity_candidates.iter().copied())
+        .collect();
+    (all_parsed, candidates)
 }
 
 // One diagnostic point must not choose between overlapping candidates. Pairs

@@ -49,7 +49,7 @@ use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
 use slip_model::verdict::{ByOutcome, FindingKind, Verdict, VerdictKind};
 use slip_model::{
-    Command, Counter, DiagnosticPoint, Digest, FileRef, Observer, Phase, Shard, Status,
+    Command, Counter, Digest, FileRef, MigrationDiagnostic, Observer, Phase, Shard, Status,
 };
 use slip_verify::compare::{
     AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, at_sums,
@@ -158,7 +158,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     job: &Job,
     params: &Params,
     published: &mut HashSet<Digest, S>,
-    diagnostics: Option<&mut Vec<DiagnosticPoint>>,
+    diagnostics: Option<&mut Vec<MigrationDiagnostic>>,
 ) -> Result<Shard, String> {
     if job.phase != Phase::Verify {
         return Err("the verify task runs phase verify only; the job is of phase map".to_owned());
@@ -625,7 +625,7 @@ fn step_1<'o>(
     detail: Detail<'_>,
     first: Option<&[FileRef]>,
     existing_openings: &[ExistingOpening],
-    diagnostics: Option<&mut Vec<DiagnosticPoint>>,
+    diagnostics: Option<&mut Vec<MigrationDiagnostic>>,
 ) -> Result<Step1<'o>, String> {
     match params.image.overlay_of() {
         None => {
@@ -701,7 +701,7 @@ fn overlay_walk<'o>(
     detail: Detail<'_>,
     first: Option<&[FileRef]>,
     existing_openings: &[ExistingOpening],
-    mut diagnostics: Option<&mut Vec<DiagnosticPoint>>,
+    mut diagnostics: Option<&mut Vec<MigrationDiagnostic>>,
 ) -> Result<Step1<'o>, String> {
     // One `stat` per entry: two entries of one file fail the job; an entry
     // with no file now is never given (`Loaded::index`).

@@ -216,6 +216,17 @@ pub fn pin_none_causes(edit_set: &EditSet) -> BTreeMap<Place, BTreeSet<String>> 
     out
 }
 
+/// The original directive offsets carried by a guarded pair that survived reduction.
+pub fn guarded_directive_pair_origins(
+    edit: &slip_model::editset::InsertEdit,
+) -> impl Iterator<Item = u64> + '_ {
+    edit.notes.iter().filter_map(|note| {
+        let raw = note.strip_prefix(requalify::claims::GUARDED_PAIR_NOTE.as_bytes())?;
+        let offset = std::str::from_utf8(raw).ok()?.parse().ok()?;
+        (offset < edit.token.lo && edit.token.hi == edit.at).then_some(offset)
+    })
+}
+
 /// WP-361: the directive contests of a reduced [`EditSet`] ([`DirectiveContests`]).
 pub fn directive_contests(edit_set: &EditSet) -> DirectiveContests {
     let mut out = DirectiveContests::default();

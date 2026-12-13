@@ -20,6 +20,7 @@ use slip_refactor::relocate::harness::{
 };
 use slip_verify::run::migration::{JudgeInput, SiteAnswer};
 
+use super::judge_pairs;
 use super::judge_sites::{self, Choice, Offers, Site};
 use super::{HeadObligations, RetainedSpellings, commands, head_obligations, kept_spellings};
 use crate::args::{DEFAULT_FINDINGS, DEFAULT_LOCATE, ImageArgs, MigrateRunArgs, VerifyArgs};
@@ -34,11 +35,18 @@ const FIRST_JUDGE_ROUND: u64 = 1 << 63;
 pub(super) struct Driver {
     next_round: u64,
     pre_ready: Option<bool>,
+    pair_recheck: bool,
 }
 
 impl Default for Driver {
     fn default() -> Self {
-        Self { next_round: FIRST_JUDGE_ROUND, pre_ready: None }
+        Self { next_round: FIRST_JUDGE_ROUND, pre_ready: None, pair_recheck: false }
+    }
+}
+
+impl Driver {
+    pub fn pair_recheck_pending(&self) -> bool {
+        self.pair_recheck
     }
 }
 
@@ -54,6 +62,8 @@ pub(super) struct Counts {
     pub blinded: u64,
     pub pre_pin: BTreeMap<String, u64>,
     pub deferred: BTreeSet<Site>,
+    pub pair_fallback: BTreeSet<(Vec<u8>, u64)>,
+    pub pair_pins: BTreeSet<Digest>,
     pub unattributed: BTreeSet<Digest>,
 }
 
@@ -88,6 +98,7 @@ pub(super) struct Basis<'a> {
     pub round: u64,
     pub args: &'a MigrateRunArgs,
     pub ordinary: &'a EditSet,
+    pub directive_fallback: &'a BTreeSet<(Vec<u8>, u64)>,
     pub retained: &'a RetainedSpellings,
     pub heads: &'a HeadObligations,
 }
@@ -106,7 +117,8 @@ impl Basis<'_> {
         let (mut choices, offered_refusals) = offers.choices(observed, self.ordinary);
         let mut counts =
             Counts { offered_refusals, joined: choices.len() as u64, ..Counts::default() };
-        if choices.is_empty() {
+        if choices.is_empty() && !(driver.pair_recheck && self.ordinary.state == SetState::Accepted)
+        {
             return Ok((None, counts));
         }
         let spent = driver.next_round - FIRST_JUDGE_ROUND;
@@ -234,6 +246,8 @@ impl Basis<'_> {
                 .ok_or_else(|| {
                     Failure::Input("migration judge is missing its exact-image report".into())
                 })?;
+            let mut repairs = judge_pairs::repairs(&set, &overlay, &checked.ambiguity_candidates);
+            repairs.fallback.retain(|site| !self.directive_fallback.contains(site));
             let mut pass = Pass {
                 verify_round: round,
                 overlay: overlay_id,
@@ -283,13 +297,21 @@ impl Basis<'_> {
                 has_candidate
             });
             let changed = pass.refuted != 0 || pass.unobserved != 0;
-            let accepted = !changed && pass.blinded == 0;
+            let accepted =
+                !changed && pass.blinded == 0 && (!driver.pair_recheck || checked.all_parsed);
             counts.refuted += pass.refuted;
             counts.unobserved += pass.unobserved;
             counts.blinded += pass.blinded;
             counts.unattributed.clone_from(&pass.unattributed);
             counts.passes.push(pass);
+            if !repairs.fallback.is_empty() || !repairs.pins.is_empty() {
+                driver.pair_recheck = true;
+                counts.pair_fallback = repairs.fallback;
+                counts.pair_pins = repairs.pins;
+                return Ok((None, counts));
+            }
             if accepted && !preview {
+                driver.pair_recheck = false;
                 self.publish(&set, set_id)?;
                 let pass = counts.passes.last().expect("just recorded");
                 counts.plan = pass.plan;

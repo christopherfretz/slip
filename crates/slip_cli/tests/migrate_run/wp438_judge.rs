@@ -245,11 +245,7 @@ inline int user() { return legacy::Registry<legacy::GCS>::Head ? 1 : 0; }
     );
 }
 
-/// A diagnosed reader hides the qualified call. With no advancing sibling,
-/// its original refusal supplies the pin for the next fold (`migrate.md` §11.4).
-#[test]
-fn wp438_pins_a_blinded_refusal_when_the_judge_stops() {
-    let source = r#"#include "dep/yaml.h"
+const PAIR_SOURCE: &str = r#"#include "dep/yaml.h"
 namespace legacy { struct Moved {}; }
 using namespace legacy;
 using namespace yaml;
@@ -262,15 +258,51 @@ template<class T> int pick(T t) { return int(t); }
 template<class T> int call(T t) { return legacy::pick(t); }
 int main() { return call(42) - 42; }
 "#;
+
+const PAIR_FILES: &[(&str, &str)] = &[
+    ("dep/yaml.h", "namespace legacy::yaml { struct Node {}; void retained(); }\n"),
+    ("late.cpp", "namespace legacy::yaml { int late_mover() { return 7; } }\n"),
+];
+
+#[test]
+fn wp438_refolds_the_guarded_pair_named_by_an_ambiguity_note() {
+    let root = test_root("wp438-guarded-pair");
+    let summary = run(&root, "4", PAIR_SOURCE, "", PAIR_FILES);
+    assert_eq!(count(&summary, "fallback_added"), 1, "{summary:?}");
+    assert_eq!(get_u64(&summary, "m4.rq.judge.pair_fallback"), Some(1), "{summary:?}");
+    assert_eq!(get_u64(&summary, "m4.rq.judge.pair_pins"), Some(0), "{summary:?}");
+    assert_eq!(count(&summary, "m4.rq.judge.blinded"), 1, "{summary:?}");
+    assert!(count(&summary, "m4.rq.judge.passes") >= 2, "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("using namespace ::acme;"), "{patch}");
+    assert!(!patch.contains("using namespace ::acme::yaml;"), "{patch}");
+    wp343_compile_image(
+        "wp438-guarded-pair",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "late.cpp"],
+        &patch,
+    );
+}
+
+#[test]
+fn wp438_pins_a_blinded_refusal_when_the_judge_stops() {
+    // The old candidate's macro caret and spelling are different physical
+    // points. The remaining note alone cannot prove what to roll back.
     let root = test_root("wp438-blinded-pin");
     let summary = run(
         &root,
         "4",
-        source,
+        PAIR_SOURCE,
         "",
         &[
-            ("dep/yaml.h", "namespace legacy::yaml { struct Node {}; void retained(); }\n"),
-            ("late.cpp", "namespace legacy::yaml { int late_mover() { return 7; } }\n"),
+            (
+                "dep/yaml.h",
+                "#define OLD_YAML legacy::yaml\nnamespace OLD_YAML { struct Node {}; void retained(); }\n",
+            ),
+            PAIR_FILES[1],
         ],
     );
     let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
@@ -282,6 +314,7 @@ int main() { return call(42) - 42; }
     assert_eq!(get_u64(blinded, "m4.rq.judge.unobserved"), Some(0), "{blinded:?}");
     assert_eq!(get_u64(blinded, "judge_unattributed"), Some(1), "{blinded:?}");
     assert_eq!(get_u64(blinded, "pins_added"), Some(1), "{blinded:?}");
+    assert_eq!(count(&summary, "fallback_added"), 0, "{summary:?}");
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();

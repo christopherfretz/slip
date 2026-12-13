@@ -14,7 +14,8 @@ use kiln_driver::front_end::{
 use slip_model::formats::clip_message;
 use slip_model::hash::content_digest;
 use slip_model::{
-    Counter, DiagnosticPoint, Digest, FileRef, Observer, Outcome, Phase, Shard, Status,
+    Counter, DiagnosticPoint, Digest, FileRef, MigrationDiagnostic, Observer, Outcome, Phase,
+    Shard, Status,
 };
 
 use crate::check::{
@@ -777,20 +778,20 @@ pub fn parse_observer_with<R: Send>(
     parse_observer_hooked(observer, phase, round, options, f, |_| {}, None)
 }
 
-/// As [`parse_observer_with`], and optionally replace `points` with the primary
-/// error carets whose exact physical input and byte offset Kiln records. The
-/// shard's error count includes diagnostics without an attributable point.
+/// As [`parse_observer_with`], with optional physical error carets and typed
+/// ambiguity candidate notes from Kiln. The shard's error count also includes
+/// errors whose physical locations are unavailable.
 ///
 /// # Errors
 ///
 /// As [`parse_observer_with`].
-pub fn parse_with_diagnostic_points<R: Send>(
+pub fn parse_with_migration_diagnostics<R: Send>(
     observer: &Observer,
     phase: Phase,
     round: u64,
     options: ParseOptions<'_>,
     f: impl FnOnce(&Unit<'_>) -> R + Send,
-    points: Option<&mut Vec<DiagnosticPoint>>,
+    points: Option<&mut Vec<MigrationDiagnostic>>,
 ) -> Result<(Shard, Option<R>), String> {
     parse_observer_hooked(observer, phase, round, options, f, |_| {}, points)
 }
@@ -827,7 +828,7 @@ fn parse_observer_hooked<R: Send>(
     options: ParseOptions<'_>,
     f: impl FnOnce(&Unit<'_>) -> R + Send,
     before_collect: impl FnOnce(&FrontEnd<'_, '_>) + Send,
-    mut points: Option<&mut Vec<DiagnosticPoint>>,
+    mut points: Option<&mut Vec<MigrationDiagnostic>>,
 ) -> Result<(Shard, Option<R>), String> {
     if let Some(out) = &mut points {
         out.clear();
@@ -927,7 +928,7 @@ fn parse_observer_hooked<R: Send>(
             if outcome.status == Status::Diagnosed
                 && let (Some(out), Some(inputs)) = (points, &seen.diagnostic_inputs)
             {
-                inputs.append_points(report.errors, &report.diagnostics, &seen.inputs, out);
+                inputs.append_diagnostics(report.errors, &report.diagnostics, &seen.inputs, out);
             }
             Ok((shard(outcome, Some((seen.inputs, seen.tally))), Some(seen.value)))
         }
@@ -992,12 +993,12 @@ impl DiagnosticInputs {
         Some(Self { errors, by_buffer })
     }
 
-    fn append_points(
+    fn append_diagnostics(
         &self,
         total: u32,
         diagnostics: &[kiln_diag::DiagRecord],
         inputs: &[FileRef],
-        out: &mut Vec<DiagnosticPoint>,
+        out: &mut Vec<MigrationDiagnostic>,
     ) {
         // FileId belongs to one SourceManager. The completed driver report
         // also contains diagnostics from its own engine and may include
@@ -1005,14 +1006,28 @@ impl DiagnosticInputs {
         // engine's counts. The finished unit's stable count binds the
         // primary errors only when it accounts for the entire total.
         if self.errors == total {
-            out.extend(diagnostics.iter().filter_map(|d| self.point(d, inputs)));
+            out.extend(diagnostics.iter().filter_map(|d| {
+                use kiln_diag::{DiagId, Level};
+                if !matches!(d.level, Level::Error | Level::Fatal) {
+                    return None;
+                }
+                let primary = self.point(d, inputs)?;
+                let candidates = if d.id == Some(DiagId::sema_ambiguous_reference) {
+                    d.notes
+                        .iter()
+                        .filter(|note| note.id == Some(DiagId::note_ambiguous_candidate))
+                        .map(|note| self.point(note, inputs))
+                        .collect::<Option<Vec<_>>>()
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                Some(MigrationDiagnostic { primary, candidates })
+            }));
         }
     }
 
     fn point(&self, d: &kiln_diag::DiagRecord, inputs: &[FileRef]) -> Option<DiagnosticPoint> {
-        if !matches!(d.level, kiln_diag::Level::Error | kiln_diag::Level::Fatal) {
-            return None;
-        }
         let loc = d.physical.loc()?;
         // Attribute a macro caret only when Kiln also reports it as the
         // exact written spelling.

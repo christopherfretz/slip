@@ -4038,6 +4038,18 @@ rung while another site advances and the judge can check the new image.
 When the judge leaves the basis, any site still blinded returns to its
 ordinary refusal and pin rule (§11.9). If a site exhausts its ladder and
 pins, re-fold before rechecking the remaining eligible sites.
+
+For an ambiguous lookup at an unchanged name, the exact parse can supply
+Kiln's declaration candidate notes. When exactly one candidate lies in an
+edit, the other candidates must be on unchanged bytes. If the edited
+candidate lies inside a standalone guarded directive pair insertion,
+add the original directive to the WP-361 fallback set and re-fold. The
+reduction must identify one insertion and one original directive at
+that site. If the insertion shares a span or has competing origins,
+use the recorded pair subjects as pins. Match notes and carets only
+against the attempt, observer, image and file contents that produced
+them. Require a fresh parse of the re-folded image before applying it.
+
 Avoid parsing again solely for byte-identical candidates when the proof inputs
 are also identical. A previously confirmed site stays at its rung while it
 continues to confirm in the resulting overlay. Evidence for a different

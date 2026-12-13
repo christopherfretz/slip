@@ -79,7 +79,7 @@ use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
 use slip_model::edits::{
     InsertClaim, InsertStance, MacroSite, Piece, Reason, Stance as EditStance, TokenRange, tiers,
 };
-use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule};
+use slip_model::migrate::{BasisLookup, BasisPartLoader, DirectiveAfter, MigrateRule};
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, FileRef};
 
@@ -1517,6 +1517,12 @@ fn write_directive_edits(
                     builder.ensure_subject(*k, name.clone());
                 }
                 let (side, rank) = udir::PAIR_ORDER;
+                let notes = sites
+                    .get(d)
+                    .filter(|_| applied.after == DirectiveAfter::PairGuarded)
+                    .map(|(_, offset)| format!("{GUARDED_PAIR_NOTE}{offset}").into_bytes())
+                    .into_iter()
+                    .collect();
                 let claim = InsertClaim {
                     file: 0,
                     at: *at,
@@ -1530,7 +1536,7 @@ fn write_directive_edits(
                     tiers: tiers::T0,
                     macro_site: None,
                     votes: 1,
-                    notes: Vec::new(),
+                    notes,
                 };
                 builder.push_insertion(*file, claim, None, files)?;
                 if rooted_via.contains(d)
@@ -1663,6 +1669,8 @@ pub(in crate::relocate) fn fallback_note(offset: u64) -> Vec<u8> {
 }
 
 /// The prefix of [`fallback_note`]'s message.
+pub(in crate::relocate) const GUARDED_PAIR_NOTE: &str = "guarded_directive_pair: ";
+
 pub(in crate::relocate) const FALLBACK_NOTE: &str = "directive_fallback: ";
 
 /// The prefix of the note a `pin none` refusal carries at its site, followed by

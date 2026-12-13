@@ -65,6 +65,7 @@ use crate::transform::reduce::{reduce_round, reduce_round_with_residue};
 use crate::transform::store::{DiskFiles, StoreBlobs, StoreShards};
 
 mod judge;
+mod judge_pairs;
 pub(crate) mod judge_sites;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].
@@ -724,6 +725,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 round,
                 args: a,
                 ordinary: &edit_set,
+                directive_fallback: &fallback,
                 retained: &retained,
                 heads: &heads,
             };
@@ -774,9 +776,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         // WP-361: a contest over a directive's image adds the directive to the
         // fallback set and pins nothing.
-        let contests = directive_contests(&edit_set).new_only(&fallback);
+        let mut contests = directive_contests(&edit_set);
+        contests.sites.extend(judge_counts.pair_fallback.iter().cloned());
+        let contests = contests.new_only(&fallback);
         let deferred = judge::places(&edit_set, &judge_counts.deferred);
-        let refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, &deferred);
+        let mut refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, &deferred);
+        if !judge_counts.pair_pins.is_empty() {
+            refusal_pins.has_blocking_refusal = true;
+            refusal_pins.pin_keys.extend(&judge_counts.pair_pins);
+        }
         let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
         // A round that grows the fallback set takes no pins, so it splits none.
         let split =
@@ -834,7 +842,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 pins_added = new_pins.len() as u64;
                 macro_held = new_pins.iter().filter(|k| by_class.macro_only(k)).count() as u64;
                 for k in &new_pins {
-                    pinned_by.entry(*k).or_insert_with(|| by_class.key_classes(k));
+                    pinned_by.entry(*k).or_insert_with(|| {
+                        let mut classes = by_class.key_classes(k);
+                        if judge_counts.pair_pins.contains(k) {
+                            classes.insert("directive_visibility_unknown".to_owned());
+                        }
+                        classes
+                    });
                 }
                 pins.extend(new_pins);
                 let before = fallback.len();
@@ -927,6 +941,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let plan_metrics = PhaseMetrics { wall_ns: elapsed_ns(plan_start), peaks: plan_peaks };
 
     // ----- Phase 3: final overlay, patch, VFS overlay, DECL, summary ---------
+    if judge_driver.pair_recheck_pending()
+        && final_edit_set.as_ref().is_some_and(|(_, set)| set.state == SetState::Accepted)
+        && final_judged.is_none()
+    {
+        return Err(Failure::Input(
+            "migrate run: the directive fallback image did not pass a fresh parse".to_owned(),
+        ));
+    }
     let apply_start = Instant::now();
     let mut overlay_id: Option<Digest> = None;
     let mut changed_files: BTreeSet<Vec<u8>> = BTreeSet::new();
@@ -1956,7 +1978,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
     json_obj(fields)
 }
 
-fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 12] {
+fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
     let observers = |ids: &BTreeSet<Digest>| {
         Value::Array(ids.iter().map(|id| Value::Str(id.to_string())).collect())
     };
@@ -1984,6 +2006,8 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 12] {
         ("m4.rq.judge.unobserved", json_u64(judge.unobserved)),
         ("m4.rq.judge.blinded", json_u64(judge.blinded)),
         ("m4.rq.judge.pre_pin", map_to_json(&judge.pre_pin)),
+        ("m4.rq.judge.pair_fallback", json_u64(judge.pair_fallback.len() as u64)),
+        ("m4.rq.judge.pair_pins", json_u64(judge.pair_pins.len() as u64)),
         ("m4.rq.judge.passes", json_u64(judge.passes.len() as u64)),
         ("judge_passes", Value::Array(passes.collect())),
         ("judge_unattributed", json_u64(judge.unattributed.len() as u64)),
@@ -2093,6 +2117,8 @@ fn render_summary_json(
             total.refuted += round.refuted;
             total.unobserved += round.unobserved;
             total.blinded += round.blinded;
+            total.pair_fallback.extend(round.pair_fallback.iter().cloned());
+            total.pair_pins.extend(&round.pair_pins);
             for (class, n) in &round.pre_pin {
                 *total.pre_pin.entry(class.clone()).or_default() += n;
             }
