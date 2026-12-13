@@ -18,6 +18,8 @@ use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::verdict::{FindingKind, VerdictKind};
 use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
+#[path = "subst_additional_kinds/alias_spellings.rs"]
+mod alias_spellings;
 #[path = "subst_additional_kinds/failed_attempts.rs"]
 mod failed_attempts;
 
@@ -137,9 +139,19 @@ fn image(src: &str, rules: &RuleTable, traces: bool) -> Image {
 }
 
 fn inspect(src: &str, rules: &RuleTable, traces: bool, edit: Option<&dyn Fn(&mut Ast)>) -> Image {
+    inspect_with(src, rules, traces, &Extra::default(), edit)
+}
+
+fn inspect_with(
+    src: &str,
+    rules: &RuleTable,
+    traces: bool,
+    extra: &Extra<'_>,
+    edit: Option<&dyn Fn(&mut Ast)>,
+) -> Image {
     let files = [("main.cpp", src)];
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
-    parse_with_tables(&snippet, &Extra::default(), |p| {
+    parse_with_tables(&snippet, extra, |p| {
         assert_eq!(p.errors, 0, "{}\n{src}", p.diagnostics);
         let edited = edit.map(|edit| {
             let bytes = slip_kiln::kiln::snap::to_bytes(p.ast);

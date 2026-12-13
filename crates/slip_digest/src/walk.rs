@@ -76,6 +76,8 @@ pub(crate) struct UnitState {
     /// (`own_spelling.rs`), and whether one of them makes the list due.
     pub facts: Vec<crate::own_spelling::Fact>,
     pub facts_due: bool,
+    /// The as-built type of one definition-time alias substitution.
+    pub subst_root_spelling: Option<crate::own_spelling::SubstRootSpelling>,
     /// How many expressions the unit's reading of its spellings has met
     /// (`own_spelling::Fact::Round`).
     pub roots: u64,
@@ -255,6 +257,7 @@ impl UnitState {
             expr,
             facts,
             facts_due,
+            subst_root_spelling,
             roots,
             definition,
             emits,
@@ -273,6 +276,7 @@ impl UnitState {
         }
         *next_local = 0;
         *local_uses = 0;
+        *subst_root_spelling = None;
         if types.capacity() > 256 {
             *types = FastMap::default();
         } else {
