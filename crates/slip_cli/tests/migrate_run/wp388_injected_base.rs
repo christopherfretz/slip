@@ -13,13 +13,18 @@ use super::*;
 /// Runs `slip migrate run` (`legacy` to `acme`) over one file and checks that
 /// the plan is refusal free and edits `value.cpp`, that the image compiles,
 /// and that it holds every `kept` text.
-fn injected_case(name: &str, source: &str, policy: &str, kept: &[&str]) {
+/// WP-405: a case `held` by a Kiln refusal checks it instead (see
+/// [`held_by_kiln`]).
+fn injected_case(name: &str, source: &str, policy: &str, kept: &[&str], held: Option<Held>) {
     let root = test_root(name);
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
     let file = src.join("value.cpp");
     fs::write(&file, source).unwrap();
     let summary = run_migrate(&root, &src, &["value.cpp"], Some(policy), None);
+    if held.is_some_and(|held| held_by_kiln(name, &summary, held)) {
+        return;
+    }
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let mapped = unit(&summary, "/value.cpp");
     assert_eq!(get_field(mapped, "final_map_failed"), Some(&Value::Bool(false)));
@@ -46,6 +51,10 @@ fn injected_case(name: &str, source: &str, policy: &str, kept: &[&str]) {
 /// template and the derived class stay, the base's template argument moves.
 /// (The derived class cannot move without its base: it stays with the
 /// primary it depends on, rule S7.)
+///
+/// WP-405: held by Kiln (`NoEvidence`, not yet a request): Kiln refuses the
+/// moved `Stream` in the base clause `RefBase<Ref, Stream>`; its unit is pinned
+/// and nothing moves.
 #[test]
 fn wp388_injected_base_template_id_stays_as_written() {
     injected_case(
@@ -76,6 +85,7 @@ fn wp388_injected_base_template_id_stays_as_written() {
             "using RefBase<Ref, ::acme::Stream>::len;",
             "Ref(const RefBase<Ref, ::acme::Stream> &)",
         ],
+        Some(NO_EVIDENCE),
     );
 }
 
@@ -106,5 +116,6 @@ fn wp388_injected_base_outside_the_namespace_stays_as_written() {
          int use() { return Class1::g(); }\n",
         "stay legacy::TO\n",
         &["using namespace ::acme;", "friend TO;", "friend TO<Class1, short>;"],
+        None,
     );
 }

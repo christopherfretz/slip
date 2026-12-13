@@ -11,11 +11,18 @@
 //! [`Why::reason`] is the one place the `spell_rejected` reason is written in the
 //! requalifier; a test reads the module's sources for any other.
 
+use slip_kiln::kiln::requal::RequalReason;
 use slip_model::edits::Reason;
 
 /// The prefix of the note a `spell_rejected` refusal carries at its site,
 /// followed by its [`SpellRejected::name`].
 pub const SPELL_NOTE: &str = "spell_rejected: ";
+
+/// The prefix of the note beside a `spell_rejected` refusal with Kiln's reason
+/// naming the session constructor Kiln answered in (WP-405, diagnostic only):
+/// `new` (the identity session), `with_retained_openings` or
+/// `with_split_segments`, with `:refused` when the constructor refused.
+pub const SESSION_NOTE: &str = "requal_session: ";
 
 macro_rules! codes {
     ($($(#[$doc:meta])* $v:ident = $name:literal,)*) => {
@@ -41,7 +48,7 @@ macro_rules! codes {
 }
 
 codes! {
-    // chain()
+    // components()
     /// A component is qualified by a specifier (`decltype(x)::f`, a splice).
     SpecifierQualifier = "specifier_qualifier",
     /// The qualifier chain is deeper than the walk's bound.
@@ -49,14 +56,10 @@ codes! {
     // spell()
     /// The pieces would not lex as written where they stand (`spliced`).
     SpliceJoinsTokens = "splice_joins_tokens",
-    // pieces_of()
-    /// The written chain and the classifier's qualifier sets differ in length.
-    QualifierCountMismatch = "qualifier_count_mismatch",
     // in_place_path()
     /// The in-place query needs a one-component `--from` and `--to`.
     InPlaceRuleNotSimple = "in_place_rule_not_simple",
-    /// The anchor is no redeclaration. Where the in-place query is the fallback of
-    /// a moving view's refused image path, that path's code is kept instead.
+    /// The anchor is no redeclaration.
     InPlaceNotRedecl = "in_place_not_redecl",
     /// The anchor's redeclaration names no declaration.
     InPlaceNoDeclaration = "in_place_no_declaration",
@@ -110,55 +113,6 @@ codes! {
     QualifierTokenOutsideSite = "qualifier_token_outside_site",
     /// A head site holds no qualifier or does not end at its last one.
     HeadExtentMismatch = "head_extent_mismatch",
-    // image_path()
-    /// The view's namespace path is unknown.
-    ImageViewPathUnknown = "image_view_path_unknown",
-    /// Looking the staying view's path up from the translation unit fails.
-    ImageLookupFailed = "image_lookup_failed",
-    /// The staying view's path names another namespace from the translation unit.
-    ImageNamesOther = "image_names_other",
-    /// The staying view's path names no namespace from the translation unit.
-    ImageNamesNothing = "image_names_nothing",
-    /// A moving view's path does not start with `--from`.
-    MovedViewOutsideFrom = "moved_view_outside_from",
-    /// `--to` is not UTF-8.
-    MovedToNotUtf8 = "moved_to_not_utf8",
-    /// Looking the moving view's image path up fails.
-    MovedLookupFailed = "moved_lookup_failed",
-    // admit_moved()
-    /// Looking a prefix of `--to` up fails.
-    AdmitToLookupFailed = "admit_to_lookup_failed",
-    /// Too many new namespaces for the counterfactual.
-    AdmitNewNsOverflow = "admit_new_ns_overflow",
-    /// Under the counterfactual, the image path names another namespace than the
-    /// view's (or `--to`).
-    AdmitNamesOther = "admit_names_other",
-    /// Under the counterfactual, the image path names no namespace.
-    AdmitNamesNothing = "admit_names_nothing",
-    /// Under the counterfactual, the image path's lookup failed.
-    AdmitImageLookupFailed = "admit_image_lookup_failed",
-    // relative()
-    /// The leader's namespace path is unknown.
-    LeaderViewPathUnknown = "leader_view_path_unknown",
-    // reroot()
-    /// A qualifier component names no one namespace.
-    RerootQualifierNotNamespace = "reroot_qualifier_not_namespace",
-    /// A qualifier component is a namespace alias.
-    RerootQualifierAlias = "reroot_qualifier_alias",
-    /// A qualifier component's namespace path is unknown.
-    RerootViewPathUnknown = "reroot_view_path_unknown",
-    /// No qualifier component names the root.
-    RerootNoRootComponent = "reroot_no_root_component",
-    /// The component naming the root is deeper than `--from`.
-    RerootRootTooDeep = "reroot_root_too_deep",
-    /// A component up to the root is not the previous one's child.
-    RerootChainBrokenAbove = "reroot_chain_broken_above",
-    /// The rerooted spelling would be empty.
-    RerootEmptySpelling = "reroot_empty_spelling",
-    /// A component below the root is not the previous one's child.
-    RerootChainBrokenBelow = "reroot_chain_broken_below",
-    /// A component below the root has an empty path.
-    RerootEmptyPath = "reroot_empty_path",
     // claims.rs
     /// A test declined the claim by hand (`write_claims_declining`; no product path).
     DeclinedByHand = "declined_by_hand",
@@ -168,29 +122,77 @@ codes! {
     RootedKeepCertified = "rooted_keep_certified",
     /// A destructor name's companion binding conflicts with the move.
     DestructorConflict = "destructor_conflict",
+    // retained.rs: no projection for Kiln to answer in (WP-405)
+    /// Kiln's projection takes a one-component `--from` and `--to`.
+    ProjectionRuleNotSimple = "projection_rule_not_simple",
+    /// The plan refuses a nested opening under a renamed root this round, so
+    /// its partition is unknown.
+    ProjectionOpeningsRefused = "projection_openings_refused",
+    /// The unit has no preprocessing record.
+    ProjectionNoPpRecord = "projection_no_pp_record",
+    /// The plan respells a namespace alias's target, outside Kiln's projection.
+    ProjectionAliasEdit = "projection_alias_edit",
+    /// The projection would read a using-directive otherwise than the claims
+    /// write it: a retarget in a unit whose projection renames no opening, or
+    /// a directive left as written whose nominee the projection renames.
+    ProjectionDirectiveEdit = "projection_directive_edit",
 }
 
-/// A refusal of the requalifier: `spell_rejected` with its code, or any other
-/// reason.
+/// A refusal of the requalifier: `spell_rejected` with its code, `spell_rejected`
+/// with Kiln's own reason (WP-405: the projection refused every spelling), or any
+/// other reason.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
     Spell(SpellRejected),
+    Kiln(RequalReason),
     Other(Reason),
+}
+
+/// The note name of Kiln's refusal, `kiln_` and the reason in `snake_case`
+/// (a landing's reason after it; a macro's symbol is not part of the name).
+pub fn kiln_code(reason: RequalReason) -> String {
+    let variant = match reason {
+        RequalReason::QualifierIsMacro(_) => "QualifierIsMacro".to_owned(),
+        RequalReason::Landing(l) => format!("Landing{l:?}"),
+        other => format!("{other:?}"),
+    };
+    let mut out = String::from("kiln_");
+    for (i, c) in variant.chars().filter(char::is_ascii_alphanumeric).enumerate() {
+        if c.is_ascii_uppercase() {
+            if i > 0 {
+                out.push('_');
+            }
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 impl Why {
     /// The refusal's reason (`spec/edits.md` §2.3).
     pub const fn reason(self) -> Reason {
         match self {
-            Why::Spell(_) => Reason::SpellRejected,
+            Why::Spell(_) | Why::Kiln(_) => Reason::SpellRejected,
             Why::Other(r) => r,
         }
     }
 
-    /// The `spell_rejected` code, if the refusal is one.
+    /// The `spell_rejected` code, if the refusal is one of Slip's.
     pub const fn spell(self) -> Option<SpellRejected> {
         match self {
             Why::Spell(s) => Some(s),
+            Why::Kiln(_) | Why::Other(_) => None,
+        }
+    }
+
+    /// The note's code of a `spell_rejected` refusal: Slip's code, or Kiln's
+    /// reason ([`kiln_code`]).
+    pub fn code(self) -> Option<String> {
+        match self {
+            Why::Spell(s) => Some(s.name().to_owned()),
+            Why::Kiln(r) => Some(kiln_code(r)),
             Why::Other(_) => None,
         }
     }
@@ -199,6 +201,12 @@ impl Why {
 impl From<SpellRejected> for Why {
     fn from(s: SpellRejected) -> Self {
         Why::Spell(s)
+    }
+}
+
+impl From<RequalReason> for Why {
+    fn from(r: RequalReason) -> Self {
+        Why::Kiln(r)
     }
 }
 
@@ -256,5 +264,20 @@ mod tests {
         assert_eq!(Why::Spell(SpellRejected::DestructorConflict).reason().name(), "spell_rejected");
         assert_eq!(Why::from(Reason::InlineView).reason(), Reason::InlineView);
         assert_eq!(Why::from(Reason::InlineView).spell(), None);
+        assert_eq!(Why::from(RequalReason::QualifierUnstable).reason().name(), "spell_rejected");
+    }
+
+    /// WP-405: Kiln's reason is noted verbatim, in `snake_case`.
+    #[test]
+    fn wp405_kiln_codes() {
+        use slip_kiln::kiln::requal::LandingReason;
+        let code = |r| Why::from(r).code().unwrap();
+        assert_eq!(code(RequalReason::QualifierUnstable), "kiln_qualifier_unstable");
+        assert_eq!(code(RequalReason::NoEvidence), "kiln_no_evidence");
+        assert_eq!(
+            code(RequalReason::Landing(LandingReason::NoLandingRow)),
+            "kiln_landing_no_landing_row"
+        );
+        assert_eq!(Why::from(Reason::InlineView).code(), None);
     }
 }

@@ -83,13 +83,14 @@ use slip_model::{Digest, FileRef};
 use super::bodies;
 use super::landings::{self, Combined, Fault, Want};
 use super::propose::{self, Decision, Judge};
-use super::rejected::{SPELL_NOTE, SpellRejected, Why};
+use super::rejected::{SESSION_NOTE, SPELL_NOTE, SpellRejected, Why};
 use super::rows::{self, BodyKey, Cause, Classifier, Proposal, Row, RowClass, RowsOut, Site};
 use super::spell::{self, Ask};
 use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
 use crate::relocate::fates::{self, Account, Block};
+use crate::relocate::keyless::{Holder, unit_holding};
 use crate::relocate::{FileCache, NsCache, namespace_scope_unit};
 
 /// Where a claim is: its file range, tier bits and outermost invocation.
@@ -329,11 +330,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     // cannot cure it, since a pair stands while its nominee has a movers' part.
     // WP-379: so is a name in a rebuilt file P0 would edit through a pair.
     let mut unpaired: HashSet<DeclId> = HashSet::new();
+    // WP-405: the projection's constructor, noted beside a refusal with Kiln's reason.
+    let requal_session: Option<&'static str>;
     let (
         classifier,
         rows,
         dtor_conflicts,
-        udir::Image { set: after_image, withheld, demoted, sites: dir_sites },
+        udir::Image { set: after_image, withheld, demoted, sites: dir_sites, .. },
         udir_counters,
         mut claims,
         notes,
@@ -363,7 +366,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             )
         });
         let after_image = &image.set;
-        let retained_requal = OnceCell::new();
+        let projection_cell = OnceCell::new();
         let mut claims: Vec<Claim> = Vec::new();
         let mut notes: Vec<(FileId, u64, u64, Vec<u8>)> = Vec::new();
         let mut unpair: Vec<DeclId> = Vec::new();
@@ -552,15 +555,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         Decision::Nothing => continue,
                         Decision::Keep => Stance::Keep,
                         Decision::Edit(rung) => {
-                            // H2: a head site's edit is always rooted (a
-                            // reroot's written head led by `::`).
-                            let rung = head_rung(row, rung);
                             let (view_side, view) = match row.proposal {
                                 Proposal::Spell { side, view } => (side, view),
                                 // A reroot reads no view.
                                 _ => (Side::S, ast.tu),
                             };
-                            let qualifiers = qualifier_sets(&classifier, ast, row.id);
                             let retained_declarator = view_side == Side::S
                                 && rung != spell::Rung::Reroot
                                 && spell::function_or_variable_declarator(ast, row.terminal);
@@ -570,36 +569,32 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             } else {
                                 Vec::new()
                             };
-                            let retained = if retained_declarator {
-                                retained_requal
-                                    .get_or_init(|| {
-                                        retained::session(unit, rule, &world, &rows, after_image)
-                                    })
-                                    .as_ref()
-                                    .map_err(|defect| format!("requalify: {defect}"))?
-                                    .as_ref()
-                                    .map(Result::as_ref)
-                            } else {
-                                None
-                            };
+                            // WP-405: the plan's projection, where Kiln answers
+                            // every spelling of the walk.
+                            let projection = projection_cell
+                                .get_or_init(|| {
+                                    retained::session(unit, rule, &world, &rows, &image)
+                                })
+                                .as_ref()
+                                .map_err(|defect| format!("requalify: {defect}"))?
+                                .as_ref();
                             // Refused openings must cure before the exact-site query.
                             // Pinning a pair now could stop an unrelated mover in
                             // every subsequent round.
-                            let wrapped_fallback = wrapped && !matches!(retained, Some(Ok(_)));
+                            let wrapped_fallback = wrapped && projection.is_err();
                             let ask = Ask {
                                 unit,
                                 rule,
                                 sites: &sites,
                                 world: &world,
                                 requal: requal.as_ref(),
-                                retained: if wrapped_fallback { None } else { retained },
+                                projection,
                                 refuse_wrapped_retained: wrapped_fallback
                                     && !wrapped_cures.is_empty(),
                                 anchor: row.id,
                                 terminal: row.terminal,
                                 site,
                                 tier,
-                                qualifiers,
                                 head: row.head.is_some(),
                             };
                             match spell::spell(&ask, keys, rung, view_side, view) {
@@ -610,18 +605,15 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     pins: holder_and_found(&classifier, ast, keys, row.id, false),
                                 },
                                 Ok(spell::Spelled::KeepCertified(key)) => Stance::KeepSpelling(key),
-                                // R4 (WP-249 FR1, MF-1): the route the name binds
-                                // through (an alias, a directive, a using-declaration)
-                                // may move with the root, so the refusal pins every
-                                // declaration on it, and the holder, as `shadow_dead`.
-                                Err(Why::Other(Reason::InlineView)) => Stance::Refuse {
-                                    reason: Reason::InlineView.into(),
-                                    pins: route_pins(ast, keys, row),
-                                },
+                                // Kiln certifies the name as written in the projection.
+                                Ok(spell::Spelled::Keep) => Stance::Keep,
                                 Err(reason @ Why::Other(Reason::DeclaratorPlacementUnknown))
                                     if retained_declarator =>
                                 {
-                                    if wrapped && let Some(Err(refusal)) = retained {
+                                    if wrapped
+                                        && let Err(retained::Unprojected::Split(refusal)) =
+                                            projection
+                                    {
                                         notes.push((
                                             file,
                                             u64::from(lo),
@@ -739,6 +731,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             Proposal::Reroot if row.head.is_some() => Some((Side::S, ast.tu)),
                             _ => found_views.get(&row.id).copied(),
                         };
+                        let projection = projection_cell
+                            .get_or_init(|| retained::session(unit, rule, &world, &rows, &image))
+                            .as_ref()
+                            .map_err(|defect| format!("requalify: {defect}"))?
+                            .as_ref();
                         Some(target.ok_or(Why::from(SpellRejected::RootedNoTarget)).and_then(
                             |(side, view)| {
                                 let ask = Ask {
@@ -747,17 +744,15 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     sites: &sites,
                                     world: &world,
                                     requal: requal.as_ref(),
-                                    retained: None,
+                                    projection,
                                     refuse_wrapped_retained: false,
                                     anchor: row.id,
                                     terminal: row.terminal,
                                     site,
                                     tier,
-                                    qualifiers: qualifier_sets(&classifier, ast, row.id),
                                     head: row.head.is_some(),
                                 };
-                                let rung = head_rung(row, spell::Rung::Full);
-                                match spell::spell(&ask, keys, rung, side, view) {
+                                match spell::spell(&ask, keys, spell::Rung::Rooted, side, view) {
                                     // H5, before the pieces join into one.
                                     Ok(spell::Spelled::Replace(s))
                                         if body.is_some_and(|key| {
@@ -777,7 +772,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                         Err(Reason::MacroBody.into())
                                     }
                                     Ok(spell::Spelled::Replace(s)) => Ok(one_obligation(s.pieces)),
-                                    Ok(spell::Spelled::KeepCertified(_)) => {
+                                    Ok(spell::Spelled::KeepCertified(_) | spell::Spelled::Keep) => {
                                         Err(SpellRejected::RootedKeepCertified.into())
                                     }
                                     Err(reason) => Err(reason),
@@ -844,7 +839,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             .written_refs
                             .get(row.id)
                             .enclosing
-                            .map(|h| namespace_scope_unit(ast, keys, h))
+                            .and_then(|h| pin_unit(ast, keys, h))
                             .into_iter()
                             .collect();
                         family
@@ -989,6 +984,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             unpaired.extend(unpair);
             continue;
         }
+        requal_session = projection_cell.get().and_then(|proof| {
+            proof.as_ref().ok().and_then(|p| retained::session_kind(&world, &image.set, p))
+        });
         break (
             classifier,
             rows,
@@ -1254,13 +1252,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 }
                 // WP-404: the `spell_rejected` code, noted at the site for the run's
                 // explanation (diagnostic only).
-                if let Some(code) = why.spell() {
-                    builder.push_note(
-                        file,
-                        lo,
-                        hi,
-                        format!("{SPELL_NOTE}{}", code.name()).into_bytes(),
-                    );
+                if let Some(code) = why.code() {
+                    builder.push_note(file, lo, hi, format!("{SPELL_NOTE}{code}").into_bytes());
+                }
+                if let (Why::Kiln(_), Some(kind)) = (why, requal_session) {
+                    builder.push_note(file, lo, hi, format!("{SESSION_NOTE}{kind}").into_bytes());
                 }
                 finish(builder, &mut counters);
                 *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
@@ -1626,28 +1622,6 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
     Ok(())
 }
 
-/// The namespaces each component before the anchor found, leader first.
-fn qualifier_sets(
-    classifier: &Classifier<'_, '_>,
-    ast: &Ast,
-    anchor: WrittenRefId,
-) -> Vec<Vec<DeclId>> {
-    let wr = &ast.written_refs;
-    let mut out = Vec::new();
-    let mut cur = anchor;
-    for _ in 0..MAX_NS_DEPTH {
-        match wr.get(cur).qualifier.link() {
-            QualLink::Entry(q) => {
-                out.push(classifier.found(q, wr.get(q)).unwrap_or_default());
-                cur = q;
-            }
-            QualLink::None | QualLink::Global | QualLink::Specifier => break,
-        }
-    }
-    out.reverse();
-    out
-}
-
 /// The names a written name looked up, for §11.9 (3): Kiln's looked-up names
 /// (`lookup_names`, §18.16) of every component from the anchor to the leader;
 /// for a component with none recorded, the name of its recorded declaration.
@@ -1687,9 +1661,9 @@ fn anchor_name(ast: &Ast, anchor: WrittenRefId) -> Option<Symbol> {
 /// fact, so it is left out (`non_units`), never pinned.
 fn route_pins(ast: &Ast, keys: &Keys<'_>, row: &Row) -> Pins {
     let mut units: Vec<DeclId> =
-        row.route_decls.iter().map(|&d| namespace_scope_unit(ast, keys, d)).collect();
+        row.route_decls.iter().filter_map(|&d| pin_unit(ast, keys, d)).collect();
     if let Some(hd) = ast.written_refs.get(row.id).enclosing {
-        units.push(namespace_scope_unit(ast, keys, hd));
+        units.extend(pin_unit(ast, keys, hd));
     }
     let (units, non_units) =
         units.into_iter().partition(|&u| ast.decls.get(u).kind() != DeclKind::Namespace);
@@ -1903,12 +1877,31 @@ fn holder_and_found(
         .found(id, r)
         .unwrap_or_default()
         .iter()
-        .map(|&d| namespace_scope_unit(ast, keys, d))
+        .filter_map(|&d| pin_unit(ast, keys, d))
         .collect();
     if !rooted && let Some(h) = r.enclosing {
-        units.push(namespace_scope_unit(ast, keys, h));
+        units.extend(pin_unit(ast, keys, h));
     }
     Pins { units, names: row_names(ast, id), ..Pins::default() }
+}
+
+/// The unit a pin names for declaration `d`: its [`namespace_scope_unit`], except
+/// where that is no unit: a closure type at namespace scope (a lambda in a
+/// variable's initializer or a default argument) or a requires-expression's body,
+/// whose text is the owning declaration's (WK1, [`unit_holding`]); `None` when no
+/// declaration owns it. WP-405: a closure pin was a stay-set key no `MembersFact`
+/// records, and the next round's fold failed closed `unit_unknown`.
+fn pin_unit(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> Option<DeclId> {
+    let unit = namespace_scope_unit(ast, keys, d);
+    if ast.closure_lambda(unit).is_none()
+        && ast.decls.get(unit).kind() != DeclKind::RequiresExprBody
+    {
+        return Some(unit);
+    }
+    match unit_holding(ast, keys, &mut None, d) {
+        Holder::Unit(u) => Some(u),
+        Holder::Text | Holder::Outside => None,
+    }
 }
 
 /// The pin set of a refusal (§11.9, RQ-11): the movers among the units of (1);
@@ -2477,17 +2470,6 @@ fn vote(l: &Landing) -> landings::Vote<Vec<Piece>> {
     }
 }
 
-/// H2: the rung a head site's spelling takes: a reroot's written head led
-/// by `::` (`Rung::Reroot` in head mode), else the full path; a whole name's
-/// is `rung`.
-fn head_rung(row: &Row, rung: spell::Rung) -> spell::Rung {
-    match (row.head, row.proposal) {
-        (None, _) => rung,
-        (Some(_), Proposal::Reroot) => spell::Rung::Reroot,
-        (Some(_), _) => spell::Rung::Full,
-    }
-}
-
 /// Which kind of site [`combine_landings`] combines: its counters'
 /// `m4.rq.<stage>.*` prefix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2872,6 +2854,56 @@ fn a_applied(
 
 #[cfg(test)]
 mod tests {
+    /// WP-405 (the lib/Support round-2 `fold_error`): a name in a lambda at
+    /// namespace scope (here a default argument's, `Caching.h`'s `localCache`
+    /// shape) is held by the closure, which is no unit; a refusal there pins the
+    /// function whose text holds the lambda. Before, it pinned the closure, a
+    /// stay-set key no `MembersFact` records, and the next fold failed closed
+    /// `unit_unknown`.
+    #[test]
+    fn wp405_pin_unit_of_a_namespace_scope_closure_is_its_owner() {
+        use slip_kiln::ParseOptions;
+        use slip_kiln::tree::Tree;
+        let src = "namespace legacy {\nstruct Buf { int v; };\n\
+                   int f(int a, int (*add)(Buf *) = [](Buf *b) { return 0; });\n}\n";
+        let exe = std::env::current_exe().unwrap();
+        let tree =
+            Tree::new(exe.parent().unwrap(), "wp405-pin-unit", &[("main.cpp", src.as_bytes())])
+                .unwrap();
+        let obs = tree.observer("main.cpp", "c++20", &[]);
+        let mut o = ParseOptions::default();
+        o.written = true;
+        let (_, got) = tree
+            .parse(&obs, &o, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let sp = |_: FileId| Vec::new();
+                let inp =
+                    slip_digest::Input { ast, sm: unit.sm(), subject_path: &sp, inclusions: None };
+                let keys = Keys::new(&inp);
+                let closure = ast
+                    .decls
+                    .ids()
+                    .find(|&d| ast.closure_lambda(d).is_some())
+                    .expect("the default argument's closure");
+                let f = ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        ast.decls.get(d).kind() == DeclKind::Function
+                            && ast.decls.get(d).name().as_ident().map(|s| ast.symbols().as_str(s))
+                                == Some("f")
+                    })
+                    .expect("f");
+                // The closure's own namespace-scope unit is itself; its pin is `f`'s.
+                assert_eq!(namespace_scope_unit(ast, &keys, closure), keys.entity(closure));
+                (pin_unit(ast, &keys, closure), namespace_scope_unit(ast, &keys, f))
+            })
+            .unwrap();
+        let got = got.expect("the unit parsed");
+        assert_eq!(got.0, Some(got.1));
+    }
+
     use super::*;
 
     // Each chain fault's refusal and cause (design macro-sites §6 A1). A record

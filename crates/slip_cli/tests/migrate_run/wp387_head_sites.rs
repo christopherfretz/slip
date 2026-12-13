@@ -180,11 +180,18 @@ fn wp387_p6a_family_split_pins_and_lands_together() {
 /// made pasted): `BOX(Box)` writes the head `legacy::cl` in the list and
 /// the anchor as an argument. The head is respelled `::acme::cl`; the
 /// overlay's head lists `Box`, which holds.
+///
+/// WP-405: held by Kiln (`InsideMacroInvocation`, not yet a request): Kiln
+/// refuses the head `legacy::cl`, so round 1 pins `Box`, which stays.
 #[test]
 fn wp387_c2_template_anchor_head_verified() {
     let src = "namespace legacy { namespace cl { template<class T> struct Box { T value; }; inline int sibling() { return 3; } } }\n\
         #define BOX(T) legacy::cl::T\n\
         int main() { return BOX(Box)<int>{legacy::cl::sibling()}.value - 3; }\n";
+    let summary = migrate_summary("wp387_c2_box", &[("m.cpp", src)], "");
+    if pinned_by_kiln("wp387_c2_box", &summary, INSIDE_MACRO) {
+        return;
+    }
     let (_, posts, overlay, report) = run_and_verify("wp387_c2_box", &[("m.cpp", src)], "");
     assert!(posts[0].contains("#define BOX(T) ::acme::cl::T\n"), "{}", posts[0]);
     assert_eq!(overlay.heads.len(), 1, "{:?}", overlay.heads);
@@ -263,6 +270,10 @@ fn s6_pins(store: &Path, round: usize) -> Vec<String> {
 /// is a mover), so the pair's pins wait a round: the first round pins the
 /// holder only, and the second the pair's subject. Without the holders in
 /// the curing check, the first round would pin both.
+///
+/// WP-405: held by Kiln WP-5162 (group 3): `with_split_segments` refuses the
+/// unit whole (`NoEvidence`). (The pair's refusal was `inline_view`, a branch
+/// WP-405 deleted.)
 #[test]
 fn wp387_family_split_holder_defers_a_pair_refusal() {
     const DEP: &str = "#pragma once\nnamespace legacy {\nint dep_anchor();\ninline namespace v1 {\n\
@@ -308,6 +319,9 @@ fn wp387_family_split_holder_defers_a_pair_refusal() {
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{out}\n{err}");
     let summary = json::parse(&fs::read(summary).unwrap()).unwrap();
+    if held_by_kiln("wp387_split_defers_pair", &summary, WP5162) {
+        return;
+    }
     let rounds = get_field(&summary, "rounds").and_then(Value::as_array).unwrap();
     assert!(rounds.len() >= 3, "{summary:?}");
     let sites = |round: usize, reason: &str| {

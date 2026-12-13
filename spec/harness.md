@@ -2137,7 +2137,8 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   applies to unedited units as well. `basis_verified` records whether the
   successful maps and failed observers' round-zero survey facts reproduced
   the basis. `rq_unemitted` identifies
-  a requalification proposal with no claim writer output. `final_map_failed`
+  a requalification proposal with no claim writer output; a keep Kiln
+  certifies in the plan's projection is output, counted `rq_kept` (WP-405). `final_map_failed`
   and `final_refusal_reasons` describe the last planning round for an
   observer. The final reasons must appear in the cumulative `refusal_reasons`,
   with at least one final reason when `final_map_failed` is true. For edited

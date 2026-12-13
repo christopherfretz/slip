@@ -6,7 +6,7 @@ struct Clock {
   static constexpr int tick = 3;
 };
 }
-} namespace legacy { constexpr int user() { return ::acme::sys::f() + ::acme::sys::Clock::tick; } } namespace acme {
+} namespace legacy { constexpr int user() { return acme::sys::f() + acme::sys::Clock::tick; } } namespace acme {
 }
 static_assert(legacy::base() == 1);
 static_assert(acme::sys::f() == 2);

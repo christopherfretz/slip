@@ -12,6 +12,6 @@ constexpr int api() { return fresh() + ::legacy::keep(); }
 }
 }
 static_assert(legacy::keep() == 1);
-static_assert(acme::sys::fresh() == 5);
+static_assert(acme::sys::v2::fresh() == 5);
 static_assert(acme::sys::api() == 6);
 int main() { return 0; }

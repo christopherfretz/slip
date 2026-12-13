@@ -45,6 +45,13 @@ stay legacy::HasF
 stay legacy::h(int)
 stay legacy::use()
 ";
+    // WP-405: Kiln refuses `is_detected` and `HasF` in the moving `h`'s
+    // signature expression (`DependentName`), so the plan is refused. Not yet a
+    // Kiln request: Kiln to say whether this is its answer or a gap.
+    let summary = migrate_summary("wp391-nested-attempt", &[("a.cpp", pre)], policy);
+    if held_by_kiln("wp391-nested-attempt", &summary, SIGNATURE) {
+        return;
+    }
     let r = wp390_line_neutral::run("wp391-nested-attempt", pre, policy);
     assert_eq!(r.codes, (0, 0), "{}", r.post);
     assert_eq!(get_str(&r.report, "verdict"), Some("not_verified"), "{:?}", r.report);

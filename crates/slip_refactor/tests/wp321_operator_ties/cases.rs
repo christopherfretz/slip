@@ -2,8 +2,8 @@
 //! definition-time lookup Kiln records for dependent operators.
 
 use super::{
-    BlockRefusalKind, Done, StayReason, case_exits, converge, engine, engine_text, one,
-    verify_target,
+    BlockRefusalKind, Done, StayReason, assert_kiln_refused, case_exits, converge, engine,
+    engine_text, one, verify_target,
 };
 
 fn assert_verified_edit(done: &Done, main: &str) {
@@ -66,6 +66,12 @@ int unrelated() {{ return 0; }}
         );
         assert_eq!(done.stays("legacy::detail::Base"), stay_base, "{}", done.summary());
         assert_eq!(done.stays("legacy::Derived"), stay_derived, "{}", done.summary());
+        if tag.starts_with("qualified_base_") {
+            // WP-405: Kiln answers no spelling for the qualified template-id
+            // mem-initializer (main wrote it rooted) (`kiln_unsupported_form`, a Kiln request).
+            assert_kiln_refused(tag, &done, "kiln_unsupported_form");
+            continue;
+        }
         assert_verified_edit(&done, "m.cpp");
         let image = engine_text(&done, "h.h");
         assert!(image.contains(&format!("Derived(int n) : {after}(n)")), "{tag}:\n{image}");

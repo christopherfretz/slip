@@ -5,3 +5,9 @@ namespace inside it (`v2::fresh`) all move with `sys`. `keep` is outside the
 allow-list and stays.
 Wrong edit: leaving `hidden` or `file_local` in `legacy::sys` (the wildcard binds
 them) or moving `keep`.
+WP-405: `static_assert(legacy::sys::fresh() == 5)` is written
+`acme::sys::v2::fresh()`. Slip proposes the written shape without the inline
+namespace first, but `acme::sys::v2` exists only in the projection, and Kiln's
+session does not say whether it is inline or what its parent is. So Slip
+writes Kiln's projected path. Shorter after Kiln WP-5169 (group 7): this flips
+to `acme::sys::fresh()`.

@@ -259,5 +259,7 @@ fn u1_stayer_view_before_directive_pairs_not_retargets() {
     let done = rq_case("u1_s6", &files, &["m.cpp"]);
     let m = accepted_m("u1_s6", &done);
     assert!(m.contains("using namespace legacy; using namespace ::acme;\n"), "{m}");
-    assert!(m.contains("return f(0) + acme::g() - 1;"), "{m}");
+    // WP-405: under the paired directive Kiln refuses the relative leader
+    // (`qualifier_unstable`), so the name goes rooted.
+    assert!(m.contains("return f(0) + ::acme::g() - 1;"), "{m}");
 }

@@ -612,11 +612,11 @@ fn w1_two_directives_split_opening() {
     assert_eq!(c.post_of("a.h"), SPLIT_SYS_POST);
     assert_eq!(
         c.post_of("b.inc"),
-        "using namespace legacy; using namespace ::acme;\nint g() { return ::acme::sys::m2(); }\n"
+        "using namespace legacy; using namespace ::acme;\nint g() { return acme::sys::m2(); }\n"
     );
     assert_eq!(
         c.post_of("a.cpp"),
-        "#include \"a.h\"\nusing namespace legacy; using namespace ::acme;\nint f() { return ::acme::sys::m2(); }\n#include \"b.inc\"\nint main() { return f() + g() + m() + ::legacy::sys::s() - 9; }\n"
+        "#include \"a.h\"\nusing namespace legacy; using namespace ::acme;\nint f() { return acme::sys::m2(); }\n#include \"b.inc\"\nint main() { return f() + g() + m() + legacy::sys::s() - 9; }\n"
     );
     c.assert_clang_ok();
     assert_eq!(c.verify, "verified");
@@ -638,7 +638,7 @@ fn w1_one_directive_split_opening_respells() {
     assert_eq!(c.post_of("a.h"), SPLIT_SYS_POST);
     assert_eq!(
         c.post_of("a.cpp"),
-        "#include \"a.h\"\nusing namespace legacy; using namespace ::acme;\nint f() { return ::acme::sys::m2(); }\nint main() { return f() + m() + ::legacy::sys::s() - 6; }\n"
+        "#include \"a.h\"\nusing namespace legacy; using namespace ::acme;\nint f() { return acme::sys::m2(); }\nint main() { return f() + m() + legacy::sys::s() - 6; }\n"
     );
     c.assert_clang_ok();
     assert_eq!(c.verify, "verified");

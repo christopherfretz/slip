@@ -168,12 +168,15 @@ int moving() { return 0; }
 Box<int> g(); }} namespace acme { namespace vfs {
 }
 using namespace legacy::vfs; using namespace ::acme::vfs; } namespace legacy { int read() { return ::acme::vfs::moving() + ::legacy::vfs::staying(); } } namespace acme {
-int other() { return moving() + ::legacy::vfs::staying(); }
+int other() { return moving() + staying(); }
 }
 using namespace legacy; using namespace ::acme;
 Box<int> legacy::vfs::g() { return {7}; }
-int main() { return ::legacy::vfs::g().value - 7 + legacy::read() + acme::other() + outside(); }
+int main() { return legacy::vfs::g().value - 7 + legacy::read() + acme::other() + outside(); }
 ";
+    // WP-405: Kiln certifies `staying()` as written in `acme::other` (the
+    // paired directive reaches it) and `legacy::vfs::g()` relative in `main`;
+    // main wrote both rooted.
     assert_eq!(image, expected);
     assert_eq!(case_exits(&done, &["main.cpp"]), (Some(0), Some(0)));
     if verify_target() {
@@ -182,8 +185,10 @@ int main() { return ::legacy::vfs::g().value - 7 + legacy::read() + acme::other(
 }
 
 /// A C-linkage block can redeclare a retained namespace function or variable
-/// without a written qualifier. Preserve the exact definition and verify the
-/// resulting image. Internal and external C++ definitions are controls.
+/// without a written qualifier. Main preserved the exact definition and
+/// verified the image (internal and external C++ definitions as controls).
+/// WP-405: Kiln, at this pin, certifies the literal operator's return type in
+/// the projection, so the image is as main's.
 #[test]
 fn wp329_certified_c_linkage_redeclarations_reach_verify() {
     let cases = [

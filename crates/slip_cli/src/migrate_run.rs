@@ -179,6 +179,7 @@ struct UnitRound {
     map_failure: Option<String>,
     rq_emitted: BTreeMap<String, u64>,
     rq_retained: BTreeMap<String, u64>,
+    rq_kept: BTreeMap<String, u64>,
     rq_dropped: BTreeMap<String, u64>,
     digest_indeterminate: BTreeMap<String, u64>,
     h_violation: u64,
@@ -1208,7 +1209,8 @@ fn stay_explain_text(fold_out: &FoldOutput) -> String {
 /// macro=true|false TAB none=… TAB spell=…`, an insertion site's `lo` and `hi` both its
 /// offset; WP-295, conv-plan-2 §2; `none` the causes a site with no pin was noted with,
 /// comma-separated, else empty, WP-378; `spell` a `spell_rejected` site's codes,
-/// comma-separated, else empty, WP-404), then a line per pinned key (`pin TAB key
+/// comma-separated, else empty, WP-404; then `@` and the session constructors a
+/// refusal with Kiln's reason was answered in, `+`-separated, WP-405), then a line per pinned key (`pin TAB key
 /// TAB sites=… TAB classes=a,b`), by key.
 fn pins_explain_text(
     edit_set: &EditSet,
@@ -1220,6 +1222,7 @@ fn pins_explain_text(
     let mut out = String::new();
     let causes = slip_refactor::relocate::harness::pin_none_causes(edit_set);
     let codes = slip_refactor::relocate::harness::spell_rejected_codes(edit_set);
+    let sessions = slip_refactor::relocate::harness::requal_session_notes(edit_set);
     for (class, (sites, none, keys)) in &p.classes {
         let only = keys.iter().filter(|k| p.keys.get(*k).is_some_and(|e| e.0.len() == 1)).count();
         let _ = writeln!(
@@ -1242,7 +1245,7 @@ fn pins_explain_text(
                 .unwrap_or_default(),
             _ => String::new(),
         };
-        let spell = spell_column(&codes, &r);
+        let spell = spell_column(&codes, &sessions, &r);
         let _ = writeln!(
             out,
             "site\t{}\t{}\t{file}\t{}\t{}\t{}\tpins={pins}\tobs={}\tmacro={}\tnone={none}\
@@ -1314,12 +1317,26 @@ fn pins_explain_text(
 }
 
 /// WP-404: a `spell_rejected` site's codes, comma-separated; else empty.
-fn spell_column(codes: &BTreeMap<Place, BTreeSet<String>>, r: &SiteRow<'_>) -> String {
+/// WP-405: then `@` and the session constructors Kiln answered in, `+`-separated,
+/// when the site's refusal carries Kiln's reason.
+fn spell_column(
+    codes: &BTreeMap<Place, BTreeSet<String>>,
+    sessions: &BTreeMap<Place, BTreeSet<String>>,
+    r: &SiteRow<'_>,
+) -> String {
     match r.file {
-        Some(file) if r.reason == slip_model::edits::Reason::SpellRejected => codes
-            .get(&Place { file, lo: r.lo, hi: r.hi })
-            .map(|c| c.iter().map(String::as_str).collect::<Vec<_>>().join(","))
-            .unwrap_or_default(),
+        Some(file) if r.reason == slip_model::edits::Reason::SpellRejected => {
+            let place = Place { file, lo: r.lo, hi: r.hi };
+            let mut out = codes
+                .get(&place)
+                .map(|c| c.iter().map(String::as_str).collect::<Vec<_>>().join(","))
+                .unwrap_or_default();
+            if let Some(s) = sessions.get(&place) {
+                out.push('@');
+                out.push_str(&s.iter().map(String::as_str).collect::<Vec<_>>().join("+"));
+            }
+            out
+        }
         _ => String::new(),
     }
 }
@@ -1582,14 +1599,12 @@ fn record_proposals(
     retained: &mut RetainedSpellings,
     heads: &mut HeadObligations,
 ) {
-    let has_retained = sites.iter().any(|site| site.retained_spelling.is_some());
     let claims: BTreeSet<_> = edits
         .into_iter()
         .flat_map(|edits| {
             edits.claims.iter().filter_map(|claim| {
                 let file = edits.files.get(claim.file as usize)?;
-                let counts = claim.stance == Stance::Replace
-                    || (has_retained && claim.stance == Stance::Keep);
+                let counts = matches!(claim.stance, Stance::Replace | Stance::Keep);
                 counts.then_some(((file.path.as_slice(), claim.lo, claim.hi), claim.stance))
             })
         })
@@ -1615,6 +1630,10 @@ fn record_proposals(
             {
                 retained.insert((site.path.clone(), target.1, target.2, key));
                 &mut round.rq_retained
+            } else if kind.starts_with("spell_") && claims.contains(&(target, Stance::Keep)) {
+                // WP-405: Kiln certifies the name as written in the plan's
+                // projection; the keep is the writer's output.
+                &mut round.rq_kept
             } else {
                 &mut round.rq_dropped
             };
@@ -2071,6 +2090,7 @@ fn unit_round_json(round: &UnitRound) -> Value {
         ("map_failure", opt_str(round.map_failure.as_deref())),
         ("rq_emitted", map_to_json(&round.rq_emitted)),
         ("rq_retained", map_to_json(&round.rq_retained)),
+        ("rq_kept", map_to_json(&round.rq_kept)),
         ("rq_dropped", map_to_json(&round.rq_dropped)),
         ("digest_indeterminate", map_to_json(&round.digest_indeterminate)),
         ("h_violation", json_u64(round.h_violation)),

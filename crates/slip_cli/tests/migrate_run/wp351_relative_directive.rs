@@ -35,9 +35,13 @@ fn added(patch: &str, lines: &[&str]) -> bool {
 /// relative to it. Both nominees keep a part on each side. The follower's target
 /// is written from the global namespace (Kiln's nominee: `legacy::sys`), so it no
 /// longer follows the first directive's image, and both are paired.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp351_relative_directive_after_a_tu_directive_is_written_from_the_root() {
-    let (patch, report) = wp343_run(
+    let (patch, report, summary) = wp343_run_summary(
         "relative",
         &[
             ("dep/keep.h", DEP),
@@ -52,6 +56,9 @@ fn wp351_relative_directive_after_a_tu_directive_is_written_from_the_root() {
         ],
         &["a.cpp"],
     );
+    if held_by_kiln("relative", &summary, WP5160) {
+        return;
+    }
     assert!(
         patch.contains("\n-using namespace legacy;\n-using namespace sys;\n")
             && added(
@@ -76,11 +83,15 @@ fn wp351_relative_directive_after_a_tu_directive_is_written_from_the_root() {
 /// A nested relative target (`using namespace sys::fs;` found through `legacy`),
 /// whose nominee `legacy::sys::fs` keeps a part on each side: the whole name is
 /// written from the global namespace.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp351_nested_relative_target_is_written_from_the_root() {
     let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
         namespace sys { namespace fs { int moving_fs(); } }\n}\n";
-    let (patch, report) = wp343_run(
+    let (patch, report, summary) = wp343_run_summary(
         "nested",
         &[
             ("dep/keep.h", DEP),
@@ -95,6 +106,9 @@ fn wp351_nested_relative_target_is_written_from_the_root() {
         ],
         &["a.cpp"],
     );
+    if held_by_kiln("nested", &summary, WP5160) {
+        return;
+    }
     assert!(
         added(
             &patch,
@@ -110,9 +124,13 @@ fn wp351_nested_relative_target_is_written_from_the_root() {
 
 /// Both directives in a header: written once for the file, over both includers
 /// (one defines the movers, one only uses stayers).
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp351_relative_directive_in_a_header_is_written_for_every_includer() {
-    let (patch, report) = wp343_run(
+    let (patch, report, summary) = wp343_run_summary(
         "header",
         &[
             ("dep/keep.h", DEP),
@@ -132,6 +150,9 @@ fn wp351_relative_directive_in_a_header_is_written_for_every_includer() {
         ],
         &["a.cpp", "b.cpp"],
     );
+    if held_by_kiln("header", &summary, WP5160) {
+        return;
+    }
     assert!(
         patch.contains(
             "--- uses.h\n+++ uses.h\n@@ -1,4 +1,4 @@\n #pragma once\n #include \"own.h\"\n\
@@ -146,11 +167,15 @@ fn wp351_relative_directive_in_a_header_is_written_for_every_includer() {
 
 /// A chain of three directives, each found through the one before it: every
 /// follower is written from the global namespace and paired.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp351_chain_of_three_relative_directives() {
     let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
         namespace sys { int moving_sys(); namespace fs { int moving_fs(); } }\n}\n";
-    let (patch, report) = wp343_run(
+    let (patch, report, summary) = wp343_run_summary(
         "chain",
         &[
             ("dep/keep.h", DEP),
@@ -167,6 +192,9 @@ fn wp351_chain_of_three_relative_directives() {
         ],
         &["a.cpp"],
     );
+    if held_by_kiln("chain", &summary, WP5160) {
+        return;
+    }
     assert!(
         added(
             &patch,
@@ -234,13 +262,17 @@ fn wp351_relative_target_staying_whole_is_kept() {
 /// The follower without the movers' view (the first eight members of
 /// `legacy::sys` declared before it stay): at translation-unit scope its image
 /// directive carries its guard (WP-343), after the target written from the root.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): Kiln cannot nominate the
+/// added directive's projected namespace (`DirectiveNomination`), so the run
+/// pins `moving_sys` and `legacy::sys` stays whole.
 #[test]
 fn wp351_relative_directive_without_the_movers_view_is_guarded() {
     let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace sys {\n\
         int d1(); int d2(); int d3(); int d4(); int d5(); int d6(); int d7(); int d8();\n\
         int stays_sys();\n}\n}\n";
     let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n}\n";
-    let (patch, report) = wp343_run(
+    let (patch, report, summary) = wp343_run_summary(
         "guarded",
         &[
             ("dep/keep.h", dep),
@@ -255,6 +287,9 @@ fn wp351_relative_directive_without_the_movers_view_is_guarded() {
         ],
         &["a.cpp"],
     );
+    if pinned_by_kiln("guarded", &summary, WP5160_ADDED) {
+        return;
+    }
     assert!(
         added(
             &patch,
@@ -271,13 +306,17 @@ fn wp351_relative_directive_without_the_movers_view_is_guarded() {
 /// split across `legacy` (stays) and `legacy::sys` (both parts), a declaration in
 /// another namespace that hides them, and a call that also finds a moving
 /// overload by argument-dependent lookup; each one's return type is asserted.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp351_overloads_hiding_and_adl_through_the_pairs_resolve_as_before() {
     let dep = "#pragma once\nnamespace legacy {\nint dep_anchor(); char pick(char);\n\
         namespace sys {\nint stays_sys(); long pick(long); long adl(long);\n}\n}\n";
     let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
         namespace sys { struct Tm {}; int adl(Tm); short pick(short); }\n}\n";
-    let (patch, report) = wp343_run(
+    let (patch, report, summary) = wp343_run_summary(
         "overloads",
         &[
             ("dep/keep.h", dep),
@@ -301,6 +340,9 @@ fn wp351_overloads_hiding_and_adl_through_the_pairs_resolve_as_before() {
         ],
         &["a.cpp"],
     );
+    if held_by_kiln("overloads", &summary, WP5160) {
+        return;
+    }
     assert!(
         added(
             &patch,
@@ -320,9 +362,13 @@ fn wp351_overloads_hiding_and_adl_through_the_pairs_resolve_as_before() {
 /// entity. And a follower in another namespace that declares its own `legacy`:
 /// its target is written from the global namespace, never as `legacy::sys`
 /// (which would find `other::legacy::sys` there).
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp351_relative_name_that_would_bind_elsewhere_is_written_exactly() {
-    let (patch, report) = wp343_run(
+    let (patch, report, summary) = wp343_run_summary(
         "elsewhere",
         &[
             ("dep/keep.h", DEP),
@@ -342,6 +388,9 @@ fn wp351_relative_name_that_would_bind_elsewhere_is_written_exactly() {
         ],
         &["a.cpp"],
     );
+    if held_by_kiln("elsewhere", &summary, WP5160) {
+        return;
+    }
     assert!(
         added(&patch, &["using namespace ::legacy::sys; using namespace ::acme::sys;"]),
         "{patch}"
@@ -511,8 +560,11 @@ pub(super) fn contested_header_target_run() -> &'static SoftRun {
 /// operator with a class return type (`declarator_placement_unknown`). Pinning
 /// the pair's subjects cannot cure it (a pair stands while its nominee keeps a
 /// movers' part), so every round pinned more movers and the run never converged.
-/// The pair is not written instead: the declarator is kept, the rooted follower
-/// is still paired, and the first round's plan is accepted.
+/// The pair is not written instead: the declarator is kept, the follower is
+/// still paired, and the first round's plan is accepted. WP-405: the follower's
+/// target is kept as written, which Kiln certifies in the plan's projection
+/// (with the first directive unpaired, `detail` finds only `legacy::detail`);
+/// before, Slip wrote it from the root.
 ///
 /// The repro's own declarator, a namespace-scope `Big detail::operator+`, is
 /// certified in its parenthesized rooted form since Kiln WP-4963
@@ -542,10 +594,7 @@ fn wp351_uncertified_declarator_through_a_pair_unpairs_it() {
     );
     assert!(
         patch.contains("\n using namespace legacy;\n-using namespace detail;\n")
-            && added(
-                &patch,
-                &["using namespace ::legacy::detail; using namespace ::acme::detail;"]
-            )
+            && added(&patch, &["using namespace detail; using namespace ::acme::detail;"])
             && !patch.contains("using namespace ::acme;\n"),
         "{patch}"
     );
@@ -573,6 +622,10 @@ fn wp351_uncertified_declarator_through_a_pair_unpairs_it() {
 /// its parenthesized rooted form, so the pair is written, the declarator names
 /// `::legacy::detail::operator+` from the root, and the first round verifies.
 /// Before WP-4963 it unpaired the directive as the member operator above does.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp351_namespace_operator_declarator_through_a_pair_is_rooted() {
     let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
@@ -595,6 +648,9 @@ fn wp351_namespace_operator_declarator_through_a_pair_is_rooted() {
         ],
         &["a.cpp"],
     );
+    if held_by_kiln("rooted-operator-declarator", &summary, WP5160) {
+        return;
+    }
     assert!(
         patch.contains("\n-using namespace legacy;\n-using namespace detail;\n")
             && added(
@@ -623,6 +679,10 @@ fn wp351_namespace_operator_declarator_through_a_pair_is_rooted() {
 /// follower, each declarator is written `Big (::legacy::detail::operator+)`, and
 /// the first round verifies. Before WP-4963 every includer unpaired it
 /// (`wp351_header_pair_unpaired_by_every_includer_is_kept`'s shape).
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp351_header_namespace_operator_declarators_are_rooted_in_every_includer() {
     let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
@@ -638,6 +698,9 @@ fn wp351_header_namespace_operator_declarators_are_rooted_in_every_includer() {
         [("dep/keep.h", dep), ("own.h", HDR_OWN), ("uses.h", HDR_USES), ("a.cpp", a), ("b.cpp", b)];
     let (patch, report, summary) =
         wp343_run_summary("hdr-rooted-operators", &files, &["a.cpp", "b.cpp"]);
+    if held_by_kiln("hdr-rooted-operators", &summary, WP5160) {
+        return;
+    }
     assert_eq!(get_u64(&summary, "rounds_run"), Some(1), "{summary:?}");
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     assert_eq!(round_sites(&summary, 1, "contested"), 0, "{summary:?}");
@@ -812,6 +875,10 @@ fn wp351_header_pair_contest_pins_only_the_pair_subjects() {
 
 /// Control: no includer has the uncertified declarator, so every includer
 /// writes the pair and the rooted follower, and verify accepts.
+///
+/// WP-405: held by Kiln WP-5160 (group 1): a directive here names a
+/// namespace that keeps a part on each side, and Kiln's projection refuses
+/// a name through it (`QualifierUnstable`).
 #[test]
 fn wp351_header_pair_every_includer_writes_is_verified() {
     let a = format!(
@@ -826,6 +893,9 @@ fn wp351_header_pair_every_includer_writes_is_verified() {
         ("b.cpp", HDR_B),
     ];
     let (patch, report, summary) = wp343_run_edited("hdr-all", &files, &["a.cpp", "b.cpp"], false);
+    if held_by_kiln("hdr-all", &summary, WP5160) {
+        return;
+    }
     assert_eq!(get_u64(&summary, "rounds_run"), Some(1), "{summary:?}");
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     assert!(

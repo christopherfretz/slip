@@ -90,6 +90,12 @@ fn rounds_of(summary: &Value) -> &[Value] {
     rounds
 }
 
+/// WP-405: the fixture's tier-2 site (`s` in `CALL_S`'s replacement list) is
+/// now written as Kiln certifies it, the inline namespace elided, so the run
+/// is refusal-free and every record counts no macro `pin none` (main: refused
+/// `inline_view` with `pin none`, a branch WP-405 deleted). A macro `pin none`
+/// shape that Kiln still refuses is wanted: Kiln WP-5160's refusal falls on
+/// the directive, and a directive spelled through a macro is not refused.
 #[test]
 fn wp382_macro_pin_none_reaches_every_round_record() {
     let (_root, summary) = migrate(
@@ -99,16 +105,13 @@ fn wp382_macro_pin_none_reaches_every_round_record() {
          inline int m() { return 1; }\n}\ninline int u() { return m() + CALL_S; }\n",
     );
     let rounds = rounds_of(&summary);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("pin_none"), "{summary:?}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     assert_eq!(rounds.len(), 2, "{summary:?}");
-    // `s` in `CALL_S`'s replacement list is a tier-2 site (WP-373): refused
-    // by its rooted spelling's reason, not `macro_body` at the invocation.
-    let by_reason = counts(&[("inline_view", 1)]);
     for (tag, record) in [("round 1", &rounds[0]), ("round 2", &rounds[1]), ("summary", &summary)] {
-        assert_eq!(get_u64(record, "macro_pin_none"), Some(1), "{tag}: {summary:?}");
+        assert_eq!(get_u64(record, "macro_pin_none"), Some(0), "{tag}: {summary:?}");
         assert_eq!(
             get_field(record, "macro_pin_none_by_reason"),
-            Some(&by_reason),
+            Some(&counts(&[])),
             "{tag}: {summary:?}"
         );
         assert_eq!(get_u64(record, "macro_held"), Some(0), "{tag}: {summary:?}");
