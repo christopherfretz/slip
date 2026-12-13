@@ -51,12 +51,14 @@ to = "mason"
 only = ["llvm/lib/Support/"]
 owned = ["src/llvm"]
 rebuilt = ["build"]
+residue_budget = 32
 tier = "manual"
 state = "planned"
 
 [lib-ir-slice]                    # the diagnostic lib/IR slice
 base = "lib-support-slice"
 only = ["llvm/lib/IR/"]
+residue_budget = 0
 tier = "manual"
 state = "planned"
 
@@ -204,6 +206,7 @@ owned = [
     "src/llvm/unittests/TargetParser",
 ]
 readonly = ["src/llvm", "src/third-party", "build/include/llvm/Config", "build/include/llvm/Support"]
+residue_budget = 32
 tier = "nightly"
 state = "planned"
 
