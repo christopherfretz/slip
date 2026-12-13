@@ -70,6 +70,7 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
+use slip_kiln::kiln::definition_lookup::NamespaceRename;
 use slip_kiln::kiln::pp::{NoWritten, Place, SpelledIn};
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc, Span};
@@ -317,6 +318,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             .collect();
         return Err(format!("h_violation: broken basis (RQ-1): {}", names.join(", ")));
     }
+    let partial_paths = if builder.judge_sites.is_some() && !world.whole_namespace_renamed() {
+        spell::namespace_paths(rule)
+    } else {
+        None
+    };
+    let partial_move = partial_paths
+        .as_ref()
+        .and_then(|(from, to)| world.identity_move(NamespaceRename { from, to }));
     let mut ns_cache = NsCache::new(rule);
     // The units each paired nominee holds ([`nominee_units_of`]), built on first use.
     let mut nominee_units: HashMap<(DeclId, bool), Vec<DeclId>> = HashMap::new();
@@ -585,6 +594,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     rule,
                                     sites: &sites,
                                     world: &world,
+                                    partial_move: partial_move.as_ref(),
                                     requal: requal.as_ref(),
                                     retained: None,
                                     refuse_wrapped_retained: false,
@@ -660,6 +670,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 rule,
                                 sites: &sites,
                                 world: &world,
+                                partial_move: partial_move.as_ref(),
                                 requal: requal.as_ref(),
                                 retained: if wrapped_fallback { None } else { retained },
                                 refuse_wrapped_retained: wrapped_fallback
@@ -840,6 +851,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     rule,
                                     sites: &sites,
                                     world: &world,
+                                    partial_move: None,
                                     requal: requal.as_ref(),
                                     retained: None,
                                     refuse_wrapped_retained: false,
