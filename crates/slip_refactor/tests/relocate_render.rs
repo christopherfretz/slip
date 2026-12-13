@@ -8559,6 +8559,7 @@ fn wp221_llvm_bitmask(pn: &str, pol: &str) {
              \x20 t &= ~$(legacy::fcSNan|~fp.h:fcSNan =:legacy::fcSNan);\n\
              \x20 static_assert($(legacy::BitWidth)<$(legacy::Flags)> == 2);\n\
              \x20 auto f = $(legacy::Flags)::A | $(legacy::Flags)::B;\n\
+             \x20 (void)&$(legacy::inverse_fabs);\n\
              \x20 return any(t) && any(f) && $(legacy::fneg)(t) == t ? 0 : 1;\n}\n";
     {
         let tag = format!("wp221_llvm_bitmask_{pn}");
@@ -8576,9 +8577,9 @@ fn wp221_llvm_bitmask(pn: &str, pol: &str) {
                 assert!((a, b) == (lo, hi) || b <= lo || hi <= a, "{tag} {rel}: {a}..{b}\n{s}");
             }
         }
-        // `fneg` is declared only (S2): it stays under every policy. It no longer holds
-        // `FPClassTest`, which brings it: that reach is forward-only, and reported lost
-        // when the class moves (WP-407).
+        // `fneg` and `inverse_fabs` are odr-used with no visible definition (S2).
+        // Their reach is forward-only and is reported lost when `FPClassTest`
+        // moves (WP-407).
         assert!(stays_either(&r, "legacy::fneg"), "{tag}:\n{s}");
         let mut lost: Vec<(&str, &str)> = r
             .out
