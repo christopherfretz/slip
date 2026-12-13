@@ -213,6 +213,7 @@ fn sample_set() -> EditSet {
             }],
         },
         pins: Vec::new(),
+        residue: Vec::new(),
     }
 }
 

@@ -52,6 +52,7 @@ fn overlay() -> Overlay {
                 members: vec![member("a", 0x23), member("b", 0x23), member("c", 0x24)],
             },
         ],
+        residue: Vec::new(),
     }
 }
 

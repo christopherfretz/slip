@@ -12,9 +12,9 @@
 //! ```
 //!
 //! Strictly read-only on the corpus source tree (`src/`). Zero string
-//! manipulation of C++. Every selected TU receives exactly one of nine
-//! outcomes (`spec/harness.md` §6.6). A `wrong` outcome always fails the run.
-//! A `broken` observer fails a run whose plan is complete or partial.
+//! manipulation of C++. Every selected TU receives one outcome
+//! (`spec/harness.md` §6.6). A `wrong` outcome always fails the run.
+//! A `broken` observer fails a complete, partial or residue plan.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -44,7 +44,7 @@ use crate::transform::run::{Bounded, Finished, run_measured, run_sampled};
 pub const USAGE: &str = "\
 usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
-               [--only <substring>]… [--max-rounds <n>] [-j <n>]
+               [--only <substring>]… [--max-rounds <n>] [--residue-budget <n>] [-j <n>]
                [--slip <path>] [--verify-timeout <seconds>] [--keep]";
 
 /// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1). WP-295
@@ -80,6 +80,7 @@ pub struct Options {
     /// The database is a whole target slice.
     pub closed_world: bool,
     pub max_rounds: u64,
+    pub residue_budget: u64,
     pub jobs: Option<usize>,
     pub slip: Option<PathBuf>,
     pub verify_timeout: Duration,
@@ -170,6 +171,8 @@ pub enum UnitOutcome {
     ClangRejected,
     Unchanged,
     Indeterminate,
+    /// The migration admitted residue observed by this unit.
+    Unverified,
     /// A unit a judge would decide, in a `--plan-only` run (`spec/harness.md`
     /// §6.6.1): no judge ran. `corpus migrate` never has one.
     Unjudged,
@@ -188,6 +191,7 @@ impl UnitOutcome {
             UnitOutcome::ClangRejected => "clang_rejected",
             UnitOutcome::Unchanged => "unchanged",
             UnitOutcome::Indeterminate => "indeterminate",
+            UnitOutcome::Unverified => "unverified",
             UnitOutcome::Unjudged => "unjudged",
         }
     }
@@ -207,12 +211,13 @@ pub struct OutcomeTotals {
     pub clang_rejected: u64,
     pub unchanged: u64,
     pub indeterminate: u64,
+    pub unverified: u64,
     /// Only a `--plan-only` run has any; written only when not zero.
     pub unjudged: u64,
 }
 
 impl OutcomeTotals {
-    /// Sum of the eleven outcome buckets. Always equals `total` when tallied by [`tally_outcomes`].
+    /// Sum of the outcome buckets. Always equals `total` when tallied by [`tally_outcomes`].
     pub const fn sum(&self) -> u64 {
         self.wrong
             + self.broken
@@ -224,6 +229,7 @@ impl OutcomeTotals {
             + self.clang_rejected
             + self.unchanged
             + self.indeterminate
+            + self.unverified
             + self.unjudged
     }
 }
@@ -260,6 +266,23 @@ pub enum VerifyVerdict {
     Indeterminate {
         cause: String,
     },
+    UnverifiedResidue {
+        independent: Option<IndependentVerify>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndependentVerify {
+    state: String,
+    message: String,
+    findings: u64,
+    indeterminate: u64,
+}
+
+impl VerifyVerdict {
+    fn is_residue(&self) -> bool {
+        matches!(self, Self::UnverifiedResidue { .. })
+    }
 }
 
 /// Inputs to the pure per-TU classifier [`classify_unit`].
@@ -275,9 +298,11 @@ pub struct UnitEvidence<'a> {
     pub verify: Option<&'a VerifyVerdict>,
 }
 
-/// Classifies one selected TU into **exactly one** of the ten mutually
-/// exclusive outcomes (`spec/harness.md` §6.6).
+/// Classifies one selected TU into exactly one outcome (`spec/harness.md` §6.6).
 pub fn classify_unit(ev: &UnitEvidence<'_>) -> (UnitOutcome, Option<String>) {
+    if ev.verify.is_some_and(VerifyVerdict::is_residue) {
+        return (UnitOutcome::Unverified, Some("residue".to_owned()));
+    }
     // `wrong` is counted over both tiers; a wrong in the outcome tier says so.
     match (ev.clang, ev.verify) {
         (Some(ClangVerdict::Rejected { detail }), Some(VerifyVerdict::Accepted)) => {
@@ -363,6 +388,9 @@ pub fn classify_unit(ev: &UnitEvidence<'_>) -> (UnitOutcome, Option<String>) {
         (Some(ClangVerdict::Accepted), Some(VerifyVerdict::Indeterminate { cause })) => {
             (UnitOutcome::Indeterminate, Some(cause.clone()))
         }
+        (_, Some(VerifyVerdict::UnverifiedResidue { .. })) => {
+            unreachable!("residue was classified first")
+        }
     }
 }
 
@@ -411,6 +439,7 @@ pub fn tally_outcomes(units: &[UnitResult]) -> Result<OutcomeTotals, String> {
             UnitOutcome::ClangRejected => totals.clang_rejected += 1,
             UnitOutcome::Unchanged => totals.unchanged += 1,
             UnitOutcome::Indeterminate => totals.indeterminate += 1,
+            UnitOutcome::Unverified => totals.unverified += 1,
             UnitOutcome::Unjudged => totals.unjudged += 1,
         }
     }
@@ -437,6 +466,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut rebuilt: Vec<PathBuf> = Vec::new();
     let mut only: Vec<String> = Vec::new();
     let mut max_rounds: Option<u64> = None;
+    let mut residue_budget: Option<u64> = None;
     let mut jobs: Option<usize> = None;
     let mut slip: Option<PathBuf> = None;
     let mut verify_timeout: Option<Duration> = None;
@@ -454,13 +484,10 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--rebuilt" => rebuilt.push(PathBuf::from(value()?)),
             "--only" => only.push(value()?),
             "--max-rounds" if max_rounds.is_none() => {
-                let v = value()?;
-                let n = v
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|n| *n > 0 && v.bytes().all(|b| b.is_ascii_digit()))
-                    .ok_or_else(|| format!("--max-rounds: `{v}` is not a positive integer"))?;
-                max_rounds = Some(n);
+                max_rounds = Some(parse_limit(arg, &value()?, 1)?);
+            }
+            "--residue-budget" if residue_budget.is_none() => {
+                residue_budget = Some(parse_limit(arg, &value()?, 0)?);
             }
             "-j" if jobs.is_none() => {
                 let v = value()?;
@@ -482,8 +509,8 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
                 verify_timeout = Some(Duration::from_secs(u64::from(n)));
             }
             "--keep" if !keep => keep = true,
-            "--from" | "--to" | "--max-rounds" | "-j" | "--slip" | "--verify-timeout"
-            | "--keep" => {
+            "--from" | "--to" | "--max-rounds" | "--residue-budget" | "-j" | "--slip"
+            | "--verify-timeout" | "--keep" => {
                 return Err(twice());
             }
             other => return Err(format!("unknown argument `{other}`")),
@@ -514,6 +541,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             rebuilt,
             only,
             max_rounds: max_rounds.unwrap_or(DEFAULT_MAX_ROUNDS),
+            residue_budget: residue_budget.unwrap_or(0),
             jobs,
             slip,
             verify_timeout: verify_timeout.unwrap_or(DEFAULT_VERIFY_TIMEOUT),
@@ -525,6 +553,17 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             plan_only: false,
         },
     ))
+}
+
+fn parse_limit(arg: &str, value: &str, min: u64) -> Result<u64, String> {
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|n| *n >= min && value.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or_else(|| {
+            let kind = if min == 0 { "non-negative" } else { "positive" };
+            format!("{arg}: `{value}` is not a {kind} integer")
+        })
 }
 
 /// Resolves owned, readonly, and rebuilt paths for `corpus` under `layout`.
@@ -996,6 +1035,9 @@ fn execute_run(
     if let Some(policy) = &opts.policy {
         m_args.extend(["--policy".into(), policy.into()]);
     }
+    if opts.residue_budget > 0 {
+        m_args.extend(["--residue-budget".into(), opts.residue_budget.to_string().into()]);
+    }
 
     say(
         out,
@@ -1026,7 +1068,7 @@ fn execute_run(
         .map_err(|e| format!("cannot read {}: {e}", summary_path.display()))?;
     let summary_val = json::parse(&summary_bytes)
         .map_err(|e| format!("{}: invalid JSON: {e}", summary_path.display()))?;
-    let summary = parse_migrate_summary(&summary_val)?;
+    let summary = parse_migrate_summary(&summary_val, opts.residue_budget)?;
     let fold_failed = summary.stop_reason == "fold_error";
     if !m_out.status.success() && !fold_failed {
         return Err(
@@ -1071,6 +1113,11 @@ fn execute_run(
     let summarized: BTreeSet<_> = summary.units.iter().map(|unit| unit.observer.clone()).collect();
     if summarized != selected || summarized.len() != summary.units.len() {
         return Err("migration summary units do not match the plan's selected observers"
+            .to_owned()
+            .into());
+    }
+    if !summary.residue.observers.is_subset(&selected) {
+        return Err("migration summary residue observers are outside the plan selection"
             .to_owned()
             .into());
     }
@@ -1200,12 +1247,15 @@ fn execute_run(
     let mut verify_verdicts: BTreeMap<String, VerifyVerdict> = BTreeMap::new();
     let mut verify_rss = RssPeaks::default();
     let mut kept: Option<KeptCounts> = None;
-    if !judged_units.is_empty()
+    let has_residue = !summary.residue.sites.is_empty();
+    if (!judged_units.is_empty() || (has_residue && !opts.plan_only))
         && let Some(ov_hex) = &summary.overlay_id
     {
         let ov_id =
             Digest::from_hex(ov_hex).ok_or_else(|| format!("invalid overlay digest: {ov_hex}"))?;
-        let verify_units = if plan.closed_world {
+        // Post-image readers can be affected even if the pre-image did not
+        // mark them edited. Verify the whole selection for an admitted site.
+        let verify_units = if plan.closed_world || has_residue {
             summary.units.iter().collect::<Vec<_>>()
         } else {
             judged_units.clone()
@@ -1341,9 +1391,28 @@ fn execute_run(
                 verify_verdicts = verdicts.unwrap_or_default();
                 let judged: BTreeSet<_> =
                     judged_units.iter().map(|u| u.observer.as_str()).collect();
-                verify_verdicts.retain(|id, _| judged.contains(id.as_str()));
+                verify_verdicts
+                    .retain(|id, verdict| judged.contains(id.as_str()) || verdict.is_residue());
             }
             kept = Some(asked::kept_counts(&report)?);
+        }
+        if has_residue
+            && summary
+                .residue
+                .observers
+                .iter()
+                .any(|id| !verify_verdicts.get(id).is_some_and(VerifyVerdict::is_residue))
+        {
+            return Err(
+                "slip verify report does not account for the migration's residue observers"
+                    .to_owned()
+                    .into(),
+            );
+        }
+        if !has_residue && verify_verdicts.values().any(VerifyVerdict::is_residue) {
+            return Err("slip verify reported residue without any admitted migration site"
+                .to_owned()
+                .into());
         }
         say(out, &format!("step verify: done ({} unit(s))", verify_verdicts.len()));
     }
@@ -1360,8 +1429,14 @@ fn execute_run(
     // apart from `judged`, never summed with it; `wrong` is over both.
     let mut judged_by_outcome = 0u64;
     let mut clang_failed = 0u64;
-    let sound_plan = matches!(summary.plan_state.as_str(), "complete" | "partial");
+    // A residue observer is unverified before either judge's grade is used.
+    // The ordinary sound-plan checks still apply to all other observers.
+    let sound_plan = matches!(summary.plan_state.as_str(), "complete" | "partial" | "residue");
+    let summary_residue = VerifyVerdict::UnverifiedResidue { independent: None };
     for u in &summary.units {
+        let verify = verify_verdicts.get(&u.observer).or_else(|| {
+            summary.residue.observers.contains(&u.observer).then_some(&summary_residue)
+        });
         let ev = UnitEvidence {
             edited: u.edited,
             final_map_failed: u.final_map_failed,
@@ -1371,7 +1446,7 @@ fn execute_run(
             round0_status: &u.round0_status,
             refusal_reasons: if u.edited { &u.final_refusal_reasons } else { &u.refusal_reasons },
             clang: clang_verdicts.get(&u.observer),
-            verify: verify_verdicts.get(&u.observer),
+            verify,
         };
         if ev.clang.is_some()
             && matches!(ev.verify, Some(VerifyVerdict::Accepted | VerifyVerdict::Rejected { .. }))
@@ -1382,7 +1457,10 @@ fn execute_run(
         {
             judged_by_outcome += 1;
         }
-        let (outcome, cause) = if opts.plan_only && needs_judges(u.edited, &u.round0_status) {
+        let (outcome, cause) = if opts.plan_only
+            && !ev.verify.is_some_and(VerifyVerdict::is_residue)
+            && needs_judges(u.edited, &u.round0_status)
+        {
             (UnitOutcome::Unjudged, None)
         } else {
             classify_unit(&ev)
@@ -1456,6 +1534,41 @@ fn execute_run(
     if totals.unjudged > 0 {
         say(out, &format!("unjudged={} (plan only: no judge ran)", totals.unjudged));
     }
+    let residue_fields = if opts.residue_budget > 0 {
+        say(
+            out,
+            &format!(
+                "residue: {} site(s) of budget {}, {} unverified observer(s)",
+                summary.residue.sites.len(),
+                opts.residue_budget,
+                totals.unverified,
+            ),
+        );
+        for site in &summary.residue.sites {
+            say(
+                out,
+                &format!(
+                    "  {}:{}..{} ({})",
+                    strip_prefixes(&site.path, &prefixes),
+                    site.lo,
+                    site.hi,
+                    site.reasons.join(", "),
+                ),
+            );
+        }
+        vec![
+            ("residue_budget", u64_val(opts.residue_budget)),
+            ("residue_count", u64_val(summary.residue.sites.len() as u64)),
+            (
+                "residue",
+                Value::Array(
+                    summary.residue.sites.iter().map(|site| site.json(&prefixes)).collect(),
+                ),
+            ),
+        ]
+    } else {
+        Vec::new()
+    };
 
     // ----- Step 4: write last-run JSON & append history JSONL ----------------
     let total_wall_ns = elapsed_ns(total_start);
@@ -1545,7 +1658,7 @@ fn execute_run(
                     .iter()
                     .map(|u| {
                         let evidence = summary_by_id[u.observer.as_str()];
-                        obj(vec![
+                        let mut fields = vec![
                             ("observer", Value::Str(u.observer.clone())),
                             ("round_evidence", relative_json(&evidence.round_evidence, &prefixes)),
                             ("final_map_failed", Value::Bool(evidence.final_map_failed)),
@@ -1574,7 +1687,30 @@ fn execute_run(
                                 "cause",
                                 u.cause.as_ref().map_or(Value::Null, |s| Value::Str(s.clone())),
                             ),
-                        ])
+                        ];
+                        if u.outcome == UnitOutcome::Unverified
+                            && let Some(ClangVerdict::Rejected { detail }) =
+                                clang_verdicts.get(&u.observer)
+                        {
+                            fields.push((
+                                "clang_rejection",
+                                Value::Str(strip_prefixes(&clang_detail(detail), &prefixes)),
+                            ));
+                        }
+                        if let Some(VerifyVerdict::UnverifiedResidue { independent: Some(v) }) =
+                            verify_verdicts.get(&u.observer)
+                        {
+                            fields.push((
+                                "verify_independent",
+                                obj(vec![
+                                    ("state", Value::Str(v.state.clone())),
+                                    ("message", Value::Str(strip_prefixes(&v.message, &prefixes))),
+                                    ("findings", u64_val(v.findings)),
+                                    ("indeterminate", u64_val(v.indeterminate)),
+                                ]),
+                            ));
+                        }
+                        obj(fields)
                     })
                     .collect(),
             ),
@@ -1587,6 +1723,9 @@ fn execute_run(
             fields.push(("plan_only".to_owned(), Value::Bool(true)));
         }
         fields.extend(t.result_fields.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
+    }
+    if let Value::Object(fields) = &mut result_doc {
+        fields.extend(residue_fields.iter().map(|(key, value)| ((*key).to_owned(), value.clone())));
     }
     if let Some(parent) = res_path.parent() {
         fs::create_dir_all(parent)
@@ -1624,6 +1763,7 @@ fn execute_run(
         ("peak_rss_max", u64_val(rss.max)),
         ("peak_rss_sum", u64_val(rss.sum)),
     ];
+    history.extend(residue_fields);
     history.extend(summary.pins.fields());
     history.extend(asked_fields(
         policy.as_ref().map(|(_, c)| *c),
@@ -2116,24 +2256,8 @@ fn parse_report_outcomes(
     let mut has_rejection = false;
     for item in members(get_field(report, "not_verified")?)? {
         let observer = get_str(item, "observer")?;
-        let state = get_str(item, "state")?;
-        let message = get_str(item, "message")?;
-        let findings = get_u64(item, "findings")?;
-        let indeterminate = get_u64(item, "indeterminate")?;
-        let cause =
-            if message.is_empty() { state.to_owned() } else { format!("{state}:{message}") };
-        let verdict = match state {
-            "mismatch" if findings > 0 && findings == indeterminate => {
-                has_rejection = true;
-                VerifyVerdict::Indeterminate { cause }
-            }
-            "mismatch" | "not_parsed" => {
-                has_rejection = true;
-                VerifyVerdict::Rejected { cause }
-            }
-            "failed" | "unverifiable" | "never_parsed" => VerifyVerdict::Indeterminate { cause },
-            _ => return None,
-        };
+        let (verdict, rejects_run) = parse_not_verified(item)?;
+        has_rejection |= rejects_run;
         if !edited.contains(observer)
             || accepting_ids.contains(observer)
             || verdicts.insert(observer.to_owned(), verdict).is_some()
@@ -2170,10 +2294,12 @@ fn parse_report_outcomes(
                         return None;
                     }
                     has_rejection = true;
-                    verdicts.insert(
-                        observer.to_owned(),
-                        VerifyVerdict::Rejected { cause: name.to_owned() },
-                    );
+                    if !verdicts.get(observer).is_some_and(VerifyVerdict::is_residue) {
+                        verdicts.insert(
+                            observer.to_owned(),
+                            VerifyVerdict::Rejected { cause: name.to_owned() },
+                        );
+                    }
                 }
             }
         }
@@ -2185,7 +2311,14 @@ fn parse_report_outcomes(
         4 if has_rejection || *run_wide_failure => return None,
         _ => {}
     }
-    if status != 4 && !run_wide_failure {
+    // Status 4 preserves positive grades only when residue alone made the
+    // report incomplete. A residue marker can also hide an independent failure.
+    let residue_incomplete = !verdicts.is_empty()
+        && verdicts.values().all(|verdict| {
+            matches!(verdict, VerifyVerdict::UnverifiedResidue { independent: Some(v) }
+                if matches!(v.state.as_str(), "verified" | "unchanged"))
+        });
+    if (status != 4 || residue_incomplete) && !run_wide_failure {
         for observer in accepting_ids {
             verdicts.entry(observer.to_owned()).or_insert(VerifyVerdict::Accepted);
         }
@@ -2199,6 +2332,40 @@ fn parse_report_outcomes(
         }
     }
     Some(verdicts)
+}
+
+fn parse_not_verified(item: &Value) -> Option<(VerifyVerdict, bool)> {
+    let state = get_str(item, "state")?;
+    let message = get_str(item, "message")?;
+    let findings = get_u64(item, "findings")?;
+    let indeterminate = get_u64(item, "indeterminate")?;
+    if state == "unverifiable" && message == "residue" {
+        let independent = if let Some(independent) = get_field(item, "independent") {
+            Some(IndependentVerify {
+                state: get_str(independent, "state")?.to_owned(),
+                message: get_str(independent, "message")?.to_owned(),
+                findings,
+                indeterminate,
+            })
+        } else {
+            None
+        };
+        let rejects_run = independent
+            .as_ref()
+            .is_some_and(|v| matches!(v.state.as_str(), "mismatch" | "not_parsed"));
+        return Some((VerifyVerdict::UnverifiedResidue { independent }, rejects_run));
+    }
+    let cause = if message.is_empty() { state.to_owned() } else { format!("{state}:{message}") };
+    match state {
+        "mismatch" if findings > 0 && findings == indeterminate => {
+            Some((VerifyVerdict::Indeterminate { cause }, true))
+        }
+        "mismatch" | "not_parsed" => Some((VerifyVerdict::Rejected { cause }, true)),
+        "failed" | "unverifiable" | "never_parsed" => {
+            Some((VerifyVerdict::Indeterminate { cause }, false))
+        }
+        _ => None,
+    }
 }
 
 /// Cross-observer pattern residue, before the outcome tier's waiver.
@@ -2333,6 +2500,85 @@ struct MigrateSummary {
     apply: PhaseMetrics,
     coordinator: PhaseMetrics,
     units: Vec<SummaryUnit>,
+    residue: Residue,
+}
+
+#[derive(Default)]
+struct Residue {
+    sites: Vec<ResidueSite>,
+    observers: BTreeSet<String>,
+}
+
+struct ResidueSite {
+    path: String,
+    lo: u64,
+    hi: u64,
+    expected_entities: Vec<String>,
+    reasons: Vec<String>,
+    observers: Vec<String>,
+}
+
+impl ResidueSite {
+    fn place(&self) -> (&str, u64, u64) {
+        (&self.path, self.lo, self.hi)
+    }
+
+    fn json(&self, prefixes: &[String]) -> Value {
+        let strings = |s: &[String]| Value::Array(s.iter().cloned().map(Value::Str).collect());
+        obj(vec![
+            ("path", Value::Str(strip_prefixes(&self.path, prefixes))),
+            ("lo", u64_val(self.lo)),
+            ("hi", u64_val(self.hi)),
+            ("expected_entities", strings(&self.expected_entities)),
+            ("reasons", strings(&self.reasons)),
+            ("observers", strings(&self.observers)),
+        ])
+    }
+}
+
+fn parse_residue(v: &Value, budget: u64) -> Result<Residue, String> {
+    if get_field(v, "residue").is_none() {
+        return Ok(Residue::default());
+    }
+    let rows = summary_array(v, "residue")?;
+    if budget == 0 || rows.len() as u64 > budget {
+        return Err("migration summary residue exceeds the requested budget".to_owned());
+    }
+    let canonical_digest = |s: &String| Digest::from_hex(s).is_some_and(|id| id.to_string() == *s);
+    let mut residue = Residue::default();
+    for row in rows {
+        let site = ResidueSite {
+            path: summary_string(row, "path")?.to_owned(),
+            lo: summary_number(row, "lo")?,
+            hi: summary_number(row, "hi")?,
+            expected_entities: summary_strings(row, "expected_entities")?,
+            reasons: summary_strings(row, "reasons")?,
+            observers: summary_strings(row, "observers")?,
+        };
+        if site.path.is_empty()
+            || site.lo > site.hi
+            || residue.sites.last().is_some_and(|prev| prev.place() >= site.place())
+        {
+            return Err(
+                "migration summary residue sites must have distinct, sorted physical ranges"
+                    .to_owned(),
+            );
+        }
+        if site.reasons.is_empty()
+            || site.reasons.iter().any(String::is_empty)
+            || site.observers.is_empty()
+            || !site.observers.iter().all(canonical_digest)
+            || !site.expected_entities.iter().all(canonical_digest)
+            || [&site.reasons, &site.observers, &site.expected_entities]
+                .iter()
+                .any(|items| items.windows(2).any(|w| w[0] >= w[1]))
+        {
+            return Err("migration summary residue requires sorted and unique reasons, observers, and expected entities".to_owned());
+        }
+        residue.observers.extend(site.observers.iter().cloned());
+        residue.sites.push(site);
+    }
+    Ok(residue)
 }
 
 /// The pin and stay-set fields of a convergence point (WP-295, D-C), and the floor,
@@ -2563,7 +2809,7 @@ fn summary_records(v: &Value, field: &str) -> Result<Value, String> {
     )
 }
 
-fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
+fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummary, String> {
     for field in ["tool_slip", "tool_kiln", "from", "to"] {
         summary_string(v, field)?;
     }
@@ -2572,7 +2818,7 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
     let rounds_run = summary_number(v, "rounds_run")?;
     let stop_reason = summary_string(v, "stop_reason")?.to_owned();
     let plan_state = summary_string(v, "plan_state")?;
-    if !matches!(plan_state, "refused" | "incomplete" | "partial" | "complete") {
+    if !matches!(plan_state, "refused" | "incomplete" | "partial" | "complete" | "residue") {
         return Err(format!("unknown migration summary plan_state {plan_state:?}"));
     }
     let ft1_unbound_pattern_fallback = get_field(v, "ft1_unbound_pattern_fallback")
@@ -2584,6 +2830,18 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
         _ => return required(None, "overlay", "a string or null"),
     };
     let changed_files = summary_strings(v, "changed_files")?;
+    let residue = parse_residue(v, residue_budget)?;
+    if !residue.sites.is_empty() && overlay_id.is_none() {
+        return Err("migration summary lists admitted residue without an overlay".to_owned());
+    }
+    let residue_stop = stop_reason == "residue";
+    let has_residue = !residue.sites.is_empty();
+    if has_residue != residue_stop
+        || (plan_state == "residue" && !residue_stop)
+        || (residue_stop && !matches!(plan_state, "residue" | "incomplete"))
+    {
+        return Err("migration summary has inconsistent residue stop, state, or sites".to_owned());
+    }
     let line_directives = get_field(v, "line_directives")
         .map(|_| summary_number(v, "line_directives"))
         .transpose()?;
@@ -2642,6 +2900,7 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
         apply: phase("apply")?,
         coordinator: phase("coordinator")?,
         units,
+        residue,
     })
 }
 
@@ -2784,6 +3043,9 @@ fn totals_json(t: &OutcomeTotals) -> Value {
     if t.unjudged > 0 {
         fields.push(("unjudged", u64_val(t.unjudged)));
     }
+    if t.unverified > 0 {
+        fields.push(("unverified", u64_val(t.unverified)));
+    }
     obj(fields)
 }
 
@@ -2796,9 +3058,11 @@ fn causes_json(causes: &BTreeMap<&'static str, BTreeMap<String, u64>>) -> Value 
         "verify_rejected",
         "clang_rejected",
         "indeterminate",
+        "unverified",
     ];
     obj(keys
         .into_iter()
+        .filter(|&k| k != "unverified" || causes.contains_key(k))
         .map(|k| {
             let inner = causes.get(k).map_or_else(
                 || Value::Object(Vec::new()),

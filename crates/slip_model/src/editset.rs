@@ -14,6 +14,7 @@ use crate::edits::{
 pub use crate::edits::{PinEntry, PinSite};
 use crate::hash::{BASIS_TAG, tagged_digest};
 use crate::keys::Rule;
+use crate::overlay::ResidueSite;
 use crate::wire::Encoder;
 use crate::{Counter, Digest, FileRef};
 
@@ -205,6 +206,12 @@ impl Cause {
                 | Cause::NameTaken
                 | Cause::MixedFollower
         )
+    }
+
+    /// Whether the cause can be admitted as migration residue after its pin
+    /// and placement checks are exhausted (`spec/migrate.md` §8.3).
+    pub fn is_residue_eligible(self) -> bool {
+        matches!(self, Self::SiteRefused | Self::Contested | Self::Divergent)
     }
 }
 
@@ -424,6 +431,8 @@ pub struct EditSet {
     /// Pin sets of the edit set's site refusals, sorted strictly ascending by
     /// `site` (section 3 of `EDTS`, omitted when empty; WP-193).
     pub pins: Vec<PinEntry>,
+    /// Accepted migration residue, strictly ascending by `(path, lo, hi)`.
+    pub residue: Vec<ResidueSite>,
 }
 
 impl EditSet {

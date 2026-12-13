@@ -81,6 +81,23 @@ pub struct HeadObligation {
     pub members: Vec<HeadMember>,
 }
 
+/// An incurable site admitted by the migration residue budget
+/// (`spec/migrate.md` §8.3), in pre-image coordinates.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ResidueSite {
+    /// Canonical path of a file in the edit set and overlay.
+    pub path: Vec<u8>,
+    pub lo: u64,
+    /// The end of the range, equal to `lo` for an insertion site.
+    pub hi: u64,
+    /// Expected pre-image keys, sorted and unique. May be empty.
+    pub expected_entities: Vec<Digest>,
+    /// Refusal reasons and causes, sorted and unique.
+    pub reasons: Vec<String>,
+    /// Known readers and reporting observers, sorted and unique.
+    pub observers: Vec<Digest>,
+}
+
 /// One obligation of an overlay by its number ([`Overlay::obligation`]):
 /// a spelling, or one member of a head obligation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +137,8 @@ pub struct Overlay {
     /// obligations too, numbered after `spellings`
     /// ([`Overlay::obligation_count`]).
     pub heads: Vec<HeadObligation>,
+    /// Accepted migration residue, strictly ascending by `(path, lo, hi)`.
+    pub residue: Vec<ResidueSite>,
 }
 
 impl Overlay {

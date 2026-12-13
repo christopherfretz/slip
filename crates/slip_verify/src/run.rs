@@ -537,6 +537,8 @@ struct NotVerified {
     findings: u64,
     indeterminate: u64,
     listed: u64,
+    /// The underlying verifier result when residue supplies the observer's grade.
+    independent: Option<(State, String)>,
 }
 
 /// §9.3 (WP-220 fix round 2): the entities `rule_use.named` lists agree
@@ -703,6 +705,8 @@ struct OverlayRun {
     id: Digest,
     overlay: Overlay,
     fold: Fold,
+    residue_paths: BTreeSet<Vec<u8>>,
+    residue_observers: BTreeSet<Digest>,
 }
 
 /// A file's identity on the file system: device and inode, links followed
@@ -896,6 +900,9 @@ pub struct Report {
     positions: BTreeSet<u64>,
     observers: BTreeSet<Digest>,
     states: [u64; 7],
+    /// Observers with an independently valid comparison, including those
+    /// whose final grade is residue. This is evidence for closed-world checks.
+    compared: u64,
     indeterminate_only: u64,
     /// The `mismatch` observers that are `verified-by-outcome` (§4 step
     /// 5, §7.1; WP-342), by plan position: a tier counted apart from
@@ -1041,6 +1048,7 @@ impl Report {
             positions: BTreeSet::new(),
             observers: BTreeSet::new(),
             states: [0; 7],
+            compared: 0,
             indeterminate_only: 0,
             by_outcome: BTreeMap::new(),
             total: 0,
@@ -1096,8 +1104,7 @@ impl Report {
         self.pattern_premise.requested
             && self.selected > 0
             && self.selected == self.header.plan_observers
-            && self.selected
-                == self.states[State::Verified.index()] + self.states[State::Mismatch.index()]
+            && self.selected == self.compared
     }
 
     fn pattern_residue(&self) -> &BTreeMap<u64, PatternResidue> {
@@ -1183,8 +1190,59 @@ impl Report {
         assert!(self.overlay.is_none(), "Report::overlay called twice");
         assert!(self.header.image.is_empty(), "Report::overlay with a tree image in the header");
         self.relaxed_fold.overlay_has_spans = overlay.has_spans();
-        self.overlay =
-            Some(Box::new(OverlayRun { id, overlay: overlay.clone(), fold: Fold::new(overlay) }));
+        self.overlay = Some(Box::new(OverlayRun {
+            id,
+            overlay: overlay.clone(),
+            fold: Fold::new(overlay),
+            residue_paths: overlay.residue.iter().map(|site| site.path.clone()).collect(),
+            residue_observers: overlay
+                .residue
+                .iter()
+                .flat_map(|site| site.observers.iter().copied())
+                .collect(),
+        }));
+    }
+
+    /// Whether the overlay requires inspecting the pre-shard inputs even when
+    /// the verify job is missing or did not parse.
+    pub fn has_residue_paths(&self) -> bool {
+        self.overlay.as_ref().is_some_and(|o| !o.residue_paths.is_empty())
+    }
+
+    /// Before grading the observer, record whether one image read an overlay
+    /// residue file. The caller supplies this run's map or verify shard.
+    /// Its outcome does not have to be ok to establish an input.
+    ///
+    /// # Panics
+    ///
+    /// If the observer was already added.
+    pub fn record_residue_inputs(&mut self, observer: &Digest, shard: &Shard) {
+        let Some(overlay) = &self.overlay else { return };
+        if overlay.residue_paths.is_empty()
+            || overlay.residue_observers.contains(observer)
+            || shard.observer != *observer
+            || !shard.inputs.as_ref().is_some_and(|inputs| {
+                inputs.iter().any(|f| overlay.residue_paths.contains(&f.path))
+            })
+        {
+            return;
+        }
+        let ours = match shard.phase {
+            Phase::Map => shard.round == self.pre,
+            Phase::Verify => self.verify_identity(shard, observer).is_ok(),
+        };
+        if ours && shard.validate().is_ok() {
+            assert!(!self.observers.contains(observer), "record_residue_inputs after Report::add");
+            self.overlay
+                .as_mut()
+                .expect("an overlay with residue paths")
+                .residue_observers
+                .insert(*observer);
+        }
+    }
+
+    fn has_residue(&self, observer: &Digest) -> bool {
+        self.overlay.as_ref().is_some_and(|o| o.residue_observers.contains(observer))
     }
 
     /// Before the first `add`: the round of the pre shards (default 0),
@@ -1307,9 +1365,7 @@ impl Report {
         self.observers.insert(*observer);
         self.selected += 1;
         self.invalidate_aggregate_caches();
-        self.states[State::Failed.index()] += 1;
-        self.all_good = false;
-        self.not_verified.insert(
+        self.record_state(
             position,
             NotVerified {
                 observer: *observer,
@@ -1319,6 +1375,7 @@ impl Report {
                 findings: 0,
                 indeterminate: 0,
                 listed: 0,
+                independent: None,
             },
         );
     }
@@ -1505,25 +1562,9 @@ impl Report {
         self.overlay.as_ref().is_some_and(|o| !o.fold.is_empty())
     }
 
-    /// Whether a shard is this observer's result in this run as far as the
-    /// shard alone decides it (§7.3, §9.3, §10.4): its phase (`verify`,
-    /// first, so that a map shard in the verify slot is refused for that),
-    /// its observer, round and verdict's rules; for a shard a worker wrote (status not `failed`),
-    /// its `binding` (required, the run's in all three fields: WP-114
-    /// removed the exception of a tree image with no rule); for an `ok`
-    /// shard, `rule_use` present exactly when the run has rules, with the
-    /// run's `rules_id` and no rule index past the table, and `spellings`
-    /// present exactly when the overlay has obligations. Status and section
-    /// placement beyond that are `Shard::validate`'s (`judge`).
-    ///
-    /// `Err` is the reason the shard is not this run's, in the order of
-    /// the checks: it is the observer's message in `not_verified` and on
-    /// standard error (§7.1; `spec/landed/verify/WP-121.md` §4).
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one check per shard section of spec/verify.md §7.3, §9.1, §9.3, §10.4"
-    )]
-    fn ours(&self, s: &Shard, observer: &Digest) -> Result<(), String> {
+    /// Identifies the observer and run before checking comparison sections.
+    /// The recorded inputs can establish residue even if those sections fail.
+    fn verify_identity(&self, s: &Shard, observer: &Digest) -> Result<(), String> {
         let h = &self.header;
         // The phase first: a map shard in the verify slot has no binding,
         // and that is not the cause (WP-114 review F3).
@@ -1560,6 +1601,18 @@ impl Report {
                 Some(_) => {}
             }
         }
+        Ok(())
+    }
+
+    /// A shard must also carry the comparison sections required by the run.
+    /// The first refusal is the independent observer message (§7.1).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one check per shard section of spec/verify.md §7.3, §9.1, §10.4"
+    )]
+    fn ours(&self, s: &Shard, observer: &Digest) -> Result<(), String> {
+        self.verify_identity(s, observer)?;
+        let h = &self.header;
         if s.outcome.status == Status::Ok {
             match &s.rule_use {
                 None if self.has_rules() => return Err("the shard has no rule_use".to_owned()),
@@ -1804,6 +1857,9 @@ impl Report {
             "Report::add_at: position {position} added twice"
         );
         assert!(!self.observers.contains(observer), "Report::add_at: an observer added twice");
+        if let Some(shard) = verify.filter(|s| s.phase == Phase::Verify) {
+            self.record_residue_inputs(observer, shard);
+        }
         self.positions.insert(position);
         self.observers.insert(*observer);
         let index = position;
@@ -1836,7 +1892,6 @@ impl Report {
         // option; under `--strict-names` / `--strict-strings`, each is a finding.
         let strict = self.fold_notes(index, main, ours, judged.state);
         let state = if strict > 0 { State::Mismatch } else { judged.state };
-        self.states[state.index()] += 1;
         if state == State::Mismatch && self.rebuilt.hints.values().any(|p| p.contains_key(&index)) {
             self.rebuilt.mismatch.insert(index);
         }
@@ -1852,9 +1907,6 @@ impl Report {
         {
             self.fold_read_only_cuts_affected(cuts);
         }
-        self.any_bad |= matches!(state, State::Mismatch | State::NotParsed);
-        self.all_good &= matches!(state, State::Verified | State::Unchanged);
-
         let (mut findings, mut indeterminate, mut listed) = (0, 0, 0);
         if let Some((verdict, counts)) = judged.verdict {
             if matches!(state, State::Verified | State::Mismatch) {
@@ -1869,10 +1921,12 @@ impl Report {
                 indeterminate = counts[kind_index(FindingKind::Indeterminate)]
                     + counts[kind_index(FindingKind::DerivedIndeterminate)];
                 listed = verdict.findings.len() as u64 + strict;
-                if findings == indeterminate {
-                    self.indeterminate_only += 1;
+                if !self.has_residue(observer) {
+                    if findings == indeterminate {
+                        self.indeterminate_only += 1;
+                    }
+                    self.tier(index, observer, main, ours.filter(|_| strict == 0));
                 }
-                self.tier(index, observer, main, ours.filter(|_| strict == 0));
                 self.total = self.total.saturating_add(findings);
                 self.listed = self.listed.saturating_add(listed);
                 for f in &verdict.findings {
@@ -1880,30 +1934,28 @@ impl Report {
                 }
             }
         }
-        if !matches!(state, State::Verified | State::Unchanged) {
-            let message = match state {
-                State::Unverifiable => {
-                    judged.verdict.map(|(v, _)| v.reason.clone()).unwrap_or_default()
-                }
-                State::NotParsed | State::NeverParsed | State::Failed => refused
-                    .take()
-                    .or_else(|| ours.map(|s| s.outcome.message.clone()))
-                    .unwrap_or_default(),
-                State::Mismatch | State::Verified | State::Unchanged => String::new(),
-            };
-            self.not_verified.insert(
-                index,
-                NotVerified {
-                    observer: *observer,
-                    main: main.to_vec(),
-                    state,
-                    message,
-                    findings,
-                    indeterminate,
-                    listed,
-                },
-            );
-        }
+        let message = match state {
+            State::Unverifiable => {
+                judged.verdict.map(|(v, _)| v.reason.clone()).unwrap_or_default()
+            }
+            State::NotParsed | State::NeverParsed | State::Failed => {
+                refused.or_else(|| ours.map(|s| s.outcome.message.clone())).unwrap_or_default()
+            }
+            State::Mismatch | State::Verified | State::Unchanged => String::new(),
+        };
+        self.record_state(
+            index,
+            NotVerified {
+                observer: *observer,
+                main: main.to_vec(),
+                state,
+                message,
+                findings,
+                indeterminate,
+                listed,
+                independent: None,
+            },
+        );
     }
 
     /// An observer that got no verify job because it is **unchanged**
@@ -1937,30 +1989,46 @@ impl Report {
             !self.observers.contains(observer),
             "Report::add_unchanged_at: an observer added twice"
         );
+        if map.phase == Phase::Map {
+            self.record_residue_inputs(observer, map);
+        }
         self.positions.insert(position);
         self.observers.insert(*observer);
         self.selected += 1;
         self.invalidate_aggregate_caches();
         let why = self.not_unchanged(observer, map);
         let state = if why.is_none() { State::Unchanged } else { State::Failed };
-        self.states[state.index()] += 1;
-        self.all_good &= state == State::Unchanged;
         if state == State::Unchanged {
             self.record_unmarked_invalid(counter(map, "digest.invalid.unmarked").unwrap_or(0));
         }
-        if let Some(message) = why {
-            self.not_verified.insert(
-                position,
-                NotVerified {
-                    observer: *observer,
-                    main: main.to_vec(),
-                    state,
-                    message,
-                    findings: 0,
-                    indeterminate: 0,
-                    listed: 0,
-                },
-            );
+        self.record_state(
+            position,
+            NotVerified {
+                observer: *observer,
+                main: main.to_vec(),
+                state,
+                message: why.unwrap_or_default(),
+                findings: 0,
+                indeterminate: 0,
+                listed: 0,
+                independent: None,
+            },
+        );
+    }
+
+    fn record_state(&mut self, position: u64, mut entry: NotVerified) {
+        self.compared += u64::from(matches!(entry.state, State::Verified | State::Mismatch));
+        self.any_bad |= matches!(entry.state, State::Mismatch | State::NotParsed);
+        if self.has_residue(&entry.observer) {
+            let message = std::mem::replace(&mut entry.message, "residue".to_owned());
+            entry.independent = Some((entry.state, message));
+            entry.state = State::Unverifiable;
+        }
+        self.states[entry.state.index()] += 1;
+        let accepted = matches!(entry.state, State::Verified | State::Unchanged);
+        self.all_good &= accepted;
+        if !accepted {
+            self.not_verified.insert(position, entry);
         }
     }
 
@@ -2972,7 +3040,7 @@ impl Report {
         self.not_verified
             .values()
             .map(|n| {
-                obj(vec![
+                let mut fields = vec![
                     ("observer", digest(&n.observer)),
                     ("main", bytes(&n.main)),
                     ("state", Value::Str(n.state.name().to_owned())),
@@ -2980,7 +3048,17 @@ impl Report {
                     ("findings", uv(n.findings)),
                     ("indeterminate", uv(n.indeterminate)),
                     ("listed", uv(n.listed)),
-                ])
+                ];
+                if let Some((state, message)) = &n.independent {
+                    fields.push((
+                        "independent",
+                        obj(vec![
+                            ("state", Value::Str(state.name().to_owned())),
+                            ("message", Value::Str(message.clone())),
+                        ]),
+                    ));
+                }
+                obj(fields)
             })
             .collect()
     }
@@ -3708,7 +3786,14 @@ impl Report {
                     "surplus rule {rule} references {references} observers {observers}"
                 );
             }
-            let unverifiable = self.states[State::Unverifiable.index()];
+            let unverifiable = self
+                .not_verified
+                .values()
+                .filter(|n| {
+                    n.independent.as_ref().map_or(n.state, |(state, _)| *state)
+                        == State::Unverifiable
+                })
+                .count();
             if unverifiable > 0 {
                 let _ = writeln!(
                     out,
