@@ -37,7 +37,9 @@ use slip_kiln::kiln::source::{FileId, Loc, Span};
 use slip_kiln::openings::{self, MacroClear, PlacementReason, PlainOpening};
 use slip_model::Digest;
 use slip_model::edits::{InsertClaim, InsertStance, Piece, Reason, Side, TokenRange, tiers};
-use slip_model::migrate::{BASIS_FILE_EXT_ROOT_MOVERS, BasisLookup, BasisPartLoader, RootMovers};
+use slip_model::migrate::{
+    BASIS_FILE_EXT_ROOT_MOVERS, BasisLookup, BasisPartLoader, RootMovers, StayerRunEdge,
+};
 
 use super::blocks::opening_start;
 use super::is_synthetic_or_invalid;
@@ -209,6 +211,11 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
         let openings: Vec<_> = chain.iter().map(|p| p.def.decl).collect();
         let inner = chain.last().expect("plain chain includes its innermost opening");
         for run in &decision.runs {
+            if run.edges != [StayerRunEdge::Row; 2] {
+                // Kiln WP-5217 and scoped placement must certify the cuts
+                // under every unread arm before these edge kinds can emit text.
+                return refuse("placement:conditional_scope_unknown".to_owned());
+            }
             let cert = match certify_run(unit, inner, offset32(run.lo)?, offset32(run.hi)?) {
                 Ok(Some(c)) => c,
                 Ok(None) => continue,

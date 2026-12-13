@@ -1383,6 +1383,7 @@ fn block_refusal_reason(kind: BlockRefusalKind) -> Reason {
         BlockRefusalKind::NestedOpening => Reason::NestedOpening,
         BlockRefusalKind::ToAmbiguous => Reason::ToAmbiguous,
         BlockRefusalKind::StayNotHonoured => Reason::StayNotHonoured,
+        BlockRefusalKind::CondSplit => Reason::CondSplit,
     }
 }
 
