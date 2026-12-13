@@ -1,0 +1,219 @@
+//! D-1 acceptance uses the exact report comparison and the site's readers.
+
+use slip_model::FileRef;
+use slip_model::overlay::{Content, Overlay, OverlayFile, ResidueSite};
+use slip_verify::run::migration::{
+    CandidateSite, JudgeInput, MigrationReason, MigrationTier, PhysicalSite, SiteAnswer,
+};
+
+use super::{
+    Declared, Digest, MAP_OK, Report, RunVerdict, Shard, Status, d, header, tier_shard,
+    unparsed_shard, verified,
+};
+
+const IMAGE: Digest = Digest([0xab; 32]);
+const CONTENT: Digest = Digest([0xbc; 32]);
+const FILE: &[u8] = b"/s/shared.h";
+const MAIN: &[u8] = b"/s/main.cpp";
+
+fn report(closed_world: bool, residue: bool) -> Report {
+    let mut report = Report::new(header(vec![], 2), &Declared::none());
+    report.enable_migration_verdicts();
+    report.set_pattern_premise(closed_world, closed_world, false);
+    report.overlay(
+        IMAGE,
+        &Overlay {
+            edits: d(0xaa),
+            files: vec![OverlayFile {
+                path: FILE.to_vec(),
+                pre: Content { size: 10, content: CONTENT },
+                post: Content { size: 11, content: d(0xcd) },
+                spans: vec![],
+            }],
+            spellings: vec![],
+            heads: vec![],
+            residue: if residue {
+                vec![ResidueSite {
+                    path: FILE.to_vec(),
+                    lo: 1,
+                    hi: 2,
+                    expected_entities: vec![],
+                    reasons: vec!["spell_rejected".to_owned()],
+                    observers: vec![d(2)],
+                }]
+            } else {
+                vec![]
+            },
+        },
+    );
+    report
+}
+
+fn add_parse(report: &mut Report, position: u64, mut shard: Shard) {
+    shard.inputs = Some(vec![FileRef { path: FILE.to_vec(), size: 11, content: d(0xcd) }]);
+    add_bound(report, position, shard);
+}
+
+fn add_bound(report: &mut Report, position: u64, mut shard: Shard) {
+    shard.binding.as_mut().unwrap().overlay = Some(IMAGE);
+    report.add_at(position, &shard.observer, MAIN, Some(&shard), MAP_OK);
+}
+
+fn input(sites: &[CandidateSite]) -> JudgeInput<'_> {
+    let header = header(vec![], 2);
+    JudgeInput {
+        plan: header.plan,
+        declared: header.declared,
+        round: header.round,
+        overlay: IMAGE,
+        sites,
+    }
+}
+
+fn site(readers: &[(u8, SiteAnswer)]) -> CandidateSite {
+    CandidateSite {
+        location: PhysicalSite { path: FILE.to_vec(), lo: 4, hi: 6, pre_content: CONTENT },
+        readers: Some(readers.iter().map(|&(id, answer)| (d(id), answer)).collect()),
+    }
+}
+
+#[test]
+fn a_diagnosed_sole_reader_cannot_witness_a_site_in_an_independent_tu() {
+    let mut report = report(false, false);
+    add_parse(&mut report, 1, unparsed_shard(1, Status::Diagnosed, "invalid declarator"));
+    add_parse(&mut report, 0, verified(2));
+    let sites = [site(&[(1, SiteAnswer::Confirmed)])];
+    let judged = report.migration_verdicts(input(&sites)).unwrap();
+    assert_eq!(judged.sites, [SiteAnswer::Unobserved]);
+    assert_eq!(judged.verdict, RunVerdict::NotVerified);
+    assert!(judged.run_wide_failure);
+    assert_eq!(judged.observers[0].observer, d(2));
+    assert_eq!(judged.observers[0].tier, MigrationTier::Verified);
+    assert!(judged.observers[0].sites.is_empty());
+    assert_eq!(judged.observers[1].observer, d(1));
+    assert_eq!(judged.observers[1].tier, MigrationTier::Unverified);
+    assert_eq!(
+        judged.observers[1].reasons.iter().copied().collect::<Vec<_>>(),
+        [MigrationReason::NotParsed, MigrationReason::SiteUnobserved],
+    );
+    assert!(judged.observers[1].sites.contains(&sites[0].location));
+
+    assert_eq!(report.verdict(), RunVerdict::NotVerified);
+    assert!(!report.run_wide_failure());
+    assert_eq!(report.accepting_observers(), [d(2)]);
+    assert!(report.to_json().get("migration_verdicts").is_none());
+    let json = judged.verdicts_json();
+    let rows = json.as_array().unwrap();
+    assert_eq!(rows[0].get("verdict").unwrap().as_str(), Some("verified"));
+    assert!(rows[0].get("reasons").unwrap().as_array().unwrap().is_empty());
+    let site = &rows[1].get("sites").unwrap().as_array().unwrap()[0];
+    assert_eq!(site.get("path").unwrap().as_str(), Some("/s/shared.h"));
+    assert_eq!(site.get("lo").unwrap().as_u64(), Some(4));
+}
+
+#[test]
+fn every_reader_is_vetoed_when_a_shared_site_is_unobserved_or_refuted() {
+    let mut report = report(false, false);
+    add_parse(&mut report, 0, verified(2));
+    add_parse(&mut report, 1, unparsed_shard(1, Status::Diagnosed, "invalid declarator"));
+    for (failed, reason) in [
+        (SiteAnswer::Unobserved, MigrationReason::SiteUnobserved),
+        (SiteAnswer::Refuted, MigrationReason::SiteRefuted),
+    ] {
+        let sites = [site(&[(1, failed), (2, SiteAnswer::Confirmed)])];
+        let judged = report.migration_verdicts(input(&sites)).unwrap();
+        assert_eq!(judged.sites, [failed]);
+        for row in judged.observers {
+            assert_eq!(row.tier, MigrationTier::Unverified);
+            assert!(row.reasons.contains(&reason));
+            assert!(row.sites.contains(&sites[0].location));
+        }
+    }
+}
+
+#[test]
+fn incomplete_closed_world_cannot_relabel_a_comparison_or_an_outcome() {
+    for clean in [verified(2), tier_shard(2, 1, true)] {
+        let sites = [site(&[(2, SiteAnswer::Confirmed)])];
+        let mut closed = report(true, false);
+        add_parse(&mut closed, 0, clean.clone());
+        add_parse(&mut closed, 1, unparsed_shard(1, Status::Diagnosed, "invalid declarator"));
+        let judged = closed.migration_verdicts(input(&sites)).unwrap();
+        assert_eq!(judged.sites, [SiteAnswer::Confirmed]);
+        assert_eq!(judged.observers[0].tier, MigrationTier::Unverified);
+        assert!(judged.observers[0].reasons.contains(&MigrationReason::OpenWorldEvidenceMissing));
+        assert!(judged.run_wide_failure);
+
+        let expected = if clean.by_outcome.is_some() {
+            MigrationTier::VerifiedByOutcome
+        } else {
+            MigrationTier::Verified
+        };
+        let mut open = report(false, false);
+        add_parse(&mut open, 0, clean);
+        add_parse(&mut open, 1, unparsed_shard(1, Status::Diagnosed, "invalid declarator"));
+        let judged = open.migration_verdicts(input(&sites)).unwrap();
+        assert_eq!(judged.observers[0].tier, expected);
+    }
+}
+
+#[test]
+fn unknown_reader_scope_and_foreign_image_veto_acceptance() {
+    let mut report = report(false, false);
+    add_parse(&mut report, 0, verified(1));
+    add_parse(&mut report, 1, verified(2));
+    let mut unknown = site(&[(1, SiteAnswer::Confirmed)]);
+    unknown.readers = None;
+    let unknown = [unknown];
+    let known = [site(&[(1, SiteAnswer::Confirmed)])];
+    for input in [input(&unknown), JudgeInput { overlay: d(0xff), ..input(&known) }] {
+        let judged = report.migration_verdicts(input).unwrap();
+        assert_eq!(judged.verdict, RunVerdict::NotVerified);
+        assert!(judged.run_wide_failure);
+        assert_eq!(judged.sites, [SiteAnswer::Unobserved]);
+        assert!(judged.observers.iter().all(|row| {
+            row.tier == MigrationTier::Unverified
+                && row.reasons.contains(&MigrationReason::Coverage)
+        }));
+    }
+}
+
+#[test]
+fn unknown_shard_integrity_scope_does_not_become_a_local_parse_failure() {
+    let mut report = report(false, false);
+    add_parse(&mut report, 0, verified(2));
+    report.add_failed_at(1, &d(1), MAIN, "ownership list is missing".to_owned());
+    let sites = [site(&[(2, SiteAnswer::Confirmed)])];
+    let judged = report.migration_verdicts(input(&sites)).unwrap();
+    assert_eq!(judged.sites, [SiteAnswer::Unobserved]);
+    assert_eq!(judged.observers[0].tier, MigrationTier::Unverified);
+    assert!(judged.observers[0].reasons.contains(&MigrationReason::Coverage));
+}
+
+#[test]
+fn a_clean_comparison_without_the_exact_file_cannot_confirm_a_candidate() {
+    let mut report = report(false, false);
+    let mut wrong_file = verified(1);
+    wrong_file.inputs = Some(vec![FileRef { path: FILE.to_vec(), size: 11, content: d(0xde) }]);
+    add_bound(&mut report, 0, wrong_file);
+    add_parse(&mut report, 1, verified(2));
+    for readers in [vec![], vec![(1, SiteAnswer::Confirmed)]] {
+        let sites = [site(&readers)];
+        let judged = report.migration_verdicts(input(&sites)).unwrap();
+        assert_eq!(judged.sites, [SiteAnswer::Unobserved]);
+        assert_eq!(judged.observers[1].tier, MigrationTier::Verified);
+        assert_eq!(judged.verdict, RunVerdict::NotVerified);
+    }
+}
+
+#[test]
+fn residue_vetoes_acceptance_even_where_the_comparison_was_clean() {
+    let mut report = report(false, true);
+    add_bound(&mut report, 0, verified(2));
+    add_bound(&mut report, 1, verified(1));
+    let judged = report.migration_verdicts(input(&[])).unwrap();
+    assert_eq!(judged.observers[0].tier, MigrationTier::Unverified);
+    assert!(judged.observers[0].reasons.contains(&MigrationReason::Residue));
+    assert_eq!(judged.observers[1].tier, MigrationTier::Verified);
+    assert_eq!(judged.verdict, RunVerdict::Incomplete);
+}
