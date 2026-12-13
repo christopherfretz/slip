@@ -1,7 +1,6 @@
 #include "side.h"
-// Review probe (WP-5197): inside a template, an alias specialisation whose
-// non-type argument is written `1 + 2` or `3` converts to the same argument;
-// the written spelling is out of the digest.
+// A dependent alias converts the non-type arguments `1 + 2` and `3` to
+// the same value. The digest also equates an explicit `4` with its default.
 template<class T, int N> struct Y {};
 template<class T, int N = 4> using I = Y<T, N>;
 #ifdef B
