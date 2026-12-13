@@ -1358,27 +1358,31 @@ fn wp433_certified_pattern_friend_qualifier_keeps_the_same_digest() {
             include: &[],
             std: "c++20",
         };
-        slip_kiln::snippet::parse_with_tables(&snippet, &Default::default(), |p| {
-            assert_eq!(p.errors, 0);
-            let ast = p.ast;
-            let friend =
-                ast.decls.ids().find(|&d| ast.decls.get(d).kind() == DeclKind::Friend).unwrap();
-            let FriendTarget::Decl(target) = ast.decls.friend_target(friend) else {
-                panic!("expected a declaration target");
-            };
-            let row = ast.friend_form(friend).row().unwrap();
-            assert!(row.has(FriendFormFlags::DEPENDENT));
-            assert_eq!(row.qualifier().is_some(), !qualifier.is_empty());
-            assert!(ast.is_pattern_friend_link(target));
-            assert_eq!(ast.friend_entity(friend), FriendEntity::Redeclares(ast.first(target)));
-            let input = Input {
-                ast,
-                sm: p.sm,
-                subject_path: &|_| Vec::new(),
-                inclusions: Some(p.inclusions()),
-            };
-            units_of(&input)
-        })
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0);
+                let ast = p.ast;
+                let friend =
+                    ast.decls.ids().find(|&d| ast.decls.get(d).kind() == DeclKind::Friend).unwrap();
+                let FriendTarget::Decl(target) = ast.decls.friend_target(friend) else {
+                    panic!("expected a declaration target");
+                };
+                let row = ast.friend_form(friend).row().unwrap();
+                assert!(row.has(FriendFormFlags::DEPENDENT));
+                assert_eq!(row.qualifier().is_some(), !qualifier.is_empty());
+                assert!(ast.is_pattern_friend_link(target));
+                assert_eq!(ast.friend_entity(friend), FriendEntity::Redeclares(ast.first(target)));
+                let input = Input {
+                    ast,
+                    sm: p.sm,
+                    subject_path: &|_| Vec::new(),
+                    inclusions: Some(p.inclusions()),
+                };
+                units_of(&input)
+            },
+        )
         .unwrap()
     };
     assert_eq!(digest(""), digest("n::"));
