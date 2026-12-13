@@ -2983,3 +2983,25 @@ mod wp406_paired_routes;
 
 #[path = "migrate_run/wp190_old_directive.rs"]
 mod wp190_old_directive;
+
+/// M-4 writes one keyed body edit. Overlay verification must observe the
+/// operator at both expansions of that edit.
+#[test]
+fn m4_operator_using_overlay_verifies_every_landing() {
+    let src = "namespace legacy::detail {
+    enum class E { One = 1 };
+    constexpr E operator~(E value) { return value; }
+}
+#define ENABLE() using ::legacy::detail::operator~;
+namespace legacy::first { ENABLE() }
+namespace legacy::second { ENABLE() }
+";
+    let tag = "m4-operator-using-overlay";
+    let (patch, report, summary) = wp343_run_edited(tag, &[("m.cpp", src)], &["m.cpp"], true);
+    assert!(patch.contains("\n+#define ENABLE() using ::acme::detail::operator~;\n"), "{patch}");
+    assert_eq!(get_u64(&summary, "macro_edited_t2"), Some(1));
+    wp343_verified(tag, &report, &patch);
+    let spellings = get_field(&report, "spellings").unwrap();
+    assert_eq!(get_u64(spellings, "obligations"), Some(1), "{spellings:?}");
+    assert_eq!(get_u64(spellings, "passed"), Some(1), "{spellings:?}");
+}
