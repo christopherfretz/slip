@@ -1,0 +1,24 @@
+flags []
+0: 52..63 Ifndef Taken group=Some((63, 97)) opener=Some(0) next=Some(1)
+1: 97..102 Else NotTaken group=Some((102, 156)) opener=Some(0) next=Some(2)
+2: 156..162 Endif Closes group=None opener=Some(0) next=None
+3: 196..206 Ifdef NotTaken group=Some((206, 209)) opener=Some(3) next=Some(4)
+4: 209..215 Endif Closes group=None opener=Some(3) next=None
+5: 218..229 Ifndef Taken group=Some((229, 304)) opener=Some(5) next=Some(6)
+6: 304..309 Else NotTaken group=Some((309, 393)) opener=Some(5) next=Some(7)
+7: 393..399 Endif Closes group=None opener=Some(5) next=None
+placement 19 (inline int keep1): Ok("legacy")
+placement 103 (inline int keep2() { return 3): Err(SkippedGroup)
+placement 163 (inline int other): Ok("legacy")
+flags ["-DALT"]
+0: 52..63 Ifndef NotTaken group=Some((63, 97)) opener=Some(0) next=Some(1)
+1: 97..102 Else Taken group=Some((102, 156)) opener=Some(0) next=Some(2)
+2: 156..162 Endif Closes group=None opener=Some(0) next=None
+3: 196..206 Ifdef Taken group=Some((206, 209)) opener=Some(3) next=Some(4)
+4: 209..215 Endif Closes group=None opener=Some(3) next=None
+5: 218..229 Ifndef NotTaken group=Some((229, 304)) opener=Some(5) next=Some(6)
+6: 304..309 Else Taken group=Some((309, 393)) opener=Some(5) next=Some(7)
+7: 393..399 Endif Closes group=None opener=Some(5) next=None
+placement 19 (inline int keep1): Ok("legacy")
+placement 103 (inline int keep2() { return 3): Ok("legacy")
+placement 163 (inline int other): Ok("shifted")
