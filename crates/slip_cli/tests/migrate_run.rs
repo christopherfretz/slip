@@ -3111,3 +3111,81 @@ T readNext(const CharT *&p, int order) {
         assert!(cxx20.status.success(), "{}", String::from_utf8_lossy(&cxx20.stderr));
     }
 }
+
+#[test]
+fn wp425_guarded_directive_pair_can_make_retained_yaml_head_ambiguous() {
+    let root = test_root("wp425-guarded-yaml-head");
+    let src = root.join("src");
+    let dep = src.join("dep");
+    fs::create_dir_all(&dep).unwrap();
+    let main = src.join("YAMLParser.cpp");
+    fs::write(dep.join("yaml.h"), "namespace legacy::yaml { void dumpTokens(); }\n").unwrap();
+    fs::write(
+        &main,
+        "#include \"dep/yaml.h\"\n\
+         namespace legacy { struct Moved {}; }\n\
+         using namespace legacy;\n\
+         using namespace yaml;\n\
+         Moved *moved;\n\
+         void yaml::dumpTokens() {}\n",
+    )
+    .unwrap();
+    fs::write(src.join("late.cpp"), "namespace legacy::yaml { int late_mover() { return 7; } }\n")
+        .unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["YAMLParser.cpp", "late.cpp"]);
+    let clang = |vfs: Option<&Path>| {
+        let mut cmd = oracle::oracle().compile();
+        cmd.args(["-std=c++20", "-fsyntax-only"]);
+        if let Some(vfs) = vfs {
+            cmd.arg("-ivfsoverlay").arg(vfs);
+        }
+        cmd.arg(&main).output().unwrap()
+    };
+    let pre = clang(None);
+    assert!(pre.status.success(), "{}", String::from_utf8_lossy(&pre.stderr));
+
+    // Exercise the same split with C-6 enabled and disabled. The unqualified
+    // declarator head stays in the old namespace in both images. The empty
+    // new namespace is visible through the paired root import in both.
+    let mut open_patch = None;
+    for (mode, closed) in [("open", false), ("closed", true)] {
+        let store = root.join(format!("{mode}-store"));
+        let summary = root.join(format!("{mode}.json"));
+        let patch = root.join(format!("{mode}.patch"));
+        let vfs = root.join(format!("{mode}.vfs"));
+        let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+        for (flag, path) in [
+            ("--db", &cdb),
+            ("--owned", &src),
+            ("--readonly", &dep),
+            ("--store", &store),
+            ("--summary", &summary),
+            ("--patch", &patch),
+            ("--vfs", &vfs),
+        ] {
+            args.extend([flag.into(), path.as_os_str().to_owned()]);
+        }
+        if closed {
+            args.push("--closed-world".into());
+        }
+        let (code, out, err) = run_slip_env(&args, Some("1"));
+        assert_eq!(code, 0, "{mode}: out={out} err={err}");
+        let summary = json::parse(&fs::read(summary).unwrap()).unwrap();
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+        let patch = fs::read_to_string(patch).unwrap();
+        if let Some(open_patch) = &open_patch {
+            assert_eq!(open_patch, &patch);
+        } else {
+            assert!(patch.contains("using namespace ::acme;"), "{patch}");
+            assert!(patch.contains("namespace acme { namespace yaml { } }"), "{patch}");
+            assert!(patch.contains("using namespace ::acme::yaml;"), "{patch}");
+            assert!(patch.lines().any(|line| line == " void yaml::dumpTokens() {}"), "{patch}");
+            open_patch = Some(patch);
+        }
+        let post = clang(Some(&vfs));
+        let stderr = String::from_utf8_lossy(&post.stderr);
+        assert!(!post.status.success(), "{mode} unexpectedly compiled");
+        assert!(stderr.contains("reference to 'yaml' is ambiguous"), "{stderr}");
+        assert!(stderr.contains("'legacy::yaml'") && stderr.contains("'acme::yaml'"), "{stderr}");
+    }
+}
