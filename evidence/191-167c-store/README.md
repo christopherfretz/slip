@@ -1,0 +1,2 @@
+Combined D-1 + C-2 + C-4 freeze 62f87b7d3 lib-support-slice kept run (Kiln e6c169b5f): moved_owned 45.3% (1287/2839), wrong 0, refused 7, pins 344, 5 rounds. migrate-store has basis.1-5, pins-explain.1-5, stay-explain.1-5.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
