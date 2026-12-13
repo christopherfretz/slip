@@ -2908,13 +2908,19 @@ fn fold_from_summary(
                         continue;
                     }
                     let acc = ordered[i].1;
-                    runs_all[i] = compute_stayer_runs(
+                    let Some(unread) = unread_chains(acc) else { continue };
+                    let runs = &mut runs_all[i];
+                    *runs = compute_stayer_runs(
                         &direct_stayers[i],
                         &direct_movers[i],
                         acc,
                         &refused_spans_all[i],
                         &nested_spans[i],
                     );
+                    runs.retain(|run| {
+                        let idx = unread.partition_point(|&(_, end)| end <= run.lo);
+                        unread.get(idx).is_none_or(|&(start, _)| run.hi <= start)
+                    });
                 }
             }
 
@@ -4403,11 +4409,6 @@ fn compute_stayer_runs(
         }
     }
     runs.push(StayerRun { lo: cur_lo, hi: cur_hi, keys: cur_keys.into_iter().collect() });
-    let Some(chains) = unread_chains(acc) else { return Vec::new() };
-    runs.retain(|run| {
-        let idx = chains.partition_point(|&(_, end)| end <= run.lo);
-        chains.get(idx).is_none_or(|&(start, _)| run.hi <= start)
-    });
     runs
 }
 
