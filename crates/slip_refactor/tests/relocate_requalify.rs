@@ -28,8 +28,8 @@ use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold
 use slip_refactor::relocate::blocks::{MigrateClaimBuilder, plan_blocks};
 use slip_refactor::relocate::requalify::rejected::{SPELL_NOTE, SpellRejected};
 use slip_refactor::relocate::requalify::{
-    BodySite, Cause, ContestTally, Judge, Proposal, RefusedRoot, RowClass, Side, World,
-    census_unit, survey_unit, write_claims_declining,
+    BodySite, Cause, ContestTally, Judge, JudgeAction, JudgeCertificate, JudgeRung, JudgeSite,
+    Proposal, RefusedRoot, RowClass, Side, World, census_unit, survey_unit, write_claims_declining,
 };
 use slip_refactor::relocate::{BlobSink, extract_facts, publish_facts};
 
@@ -153,6 +153,7 @@ struct Seen {
 struct Claims {
     views: Vec<ClaimView>,
     counters: BTreeMap<String, u64>,
+    judge_sites: Vec<JudgeSite>,
 }
 
 /// One claim of the requalifier (WP-249), as a test reads it.
@@ -175,6 +176,49 @@ struct ClaimView {
     notes: Vec<String>,
     /// WP-404: the `spell_rejected` codes noted at its site.
     spell: Vec<String>,
+}
+
+#[test]
+fn judge_sidecar_uses_exact_owned_plain_sites_without_changing_claims() {
+    const SOURCE: &str = "namespace legacy { int v; int inside() { return v; } }\n\
+                          int f() { return legacy::v; }\n\
+                          #define NAME legacy::v\n\
+                          int g() { return NAME; }\n";
+    let c = Case {
+        name: "rq-judge-sidecar",
+        files: &[("a.cpp", SOURCE)],
+        readonly: None,
+        policy: "",
+        mains: &["a.cpp"],
+        patch_a: None,
+        from: "legacy",
+        rebuilt: None,
+        plants: &[],
+        wraps: Wraps::Wired,
+        whole: false,
+        decline: &[],
+    };
+    let mut seen = run_with_judge_sites(&c, true);
+    let claims = seen.pop().unwrap().claims.unwrap();
+    let offered = |lo, hi| claims.judge_sites.iter().find(|s| (s.lo, s.hi) == (lo, hi));
+    let ordinary = u32::try_from(SOURCE.find("legacy::v").unwrap()).unwrap();
+    let exact = offered(ordinary, ordinary + 9).unwrap();
+    assert_eq!(exact.file.content, content_digest(SOURCE.as_bytes()));
+    assert_eq!(exact.original, Stance::Replace);
+    assert_eq!(exact.start, JudgeRung::Reroot);
+    assert!(exact.candidates.iter().any(|c| {
+        c.rung == JudgeRung::Reroot
+            && c.action == JudgeAction::Replace(b"acme::v".to_vec())
+            && c.check == JudgeCertificate::Plan
+    }));
+    let keep = u32::try_from(SOURCE.find("return v").unwrap()).unwrap() + 7;
+    let keep = offered(keep, keep + 1).unwrap();
+    assert_eq!(keep.start, JudgeRung::Keep);
+    assert_eq!(keep.original, Stance::Keep);
+    assert_eq!(keep.candidates[0].action, JudgeAction::Keep);
+    assert_eq!(keep.candidates[0].expected, exact.candidates[0].expected);
+    let body = u32::try_from(SOURCE.rfind("legacy::v").unwrap()).unwrap();
+    assert!(offered(body, body + 9).is_none());
 }
 
 impl Seen {
@@ -347,6 +391,7 @@ fn observe(
     r: &MigrateRule,
     plants: &[(String, String)],
     decline: &[String],
+    collect_judge_sites: bool,
 ) -> Seen {
     let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
     let sites = Sites::new(unit, own);
@@ -356,7 +401,7 @@ fn observe(
         Err(e) => return failed_survey(e),
     };
     let census = census_unit(unit, r, own, &basis.0, &basis.1, &fref, &sp).map(|_| ());
-    let claims = claims_of(unit, own, basis, r, &fref, &sp, decline);
+    let claims = claims_of(unit, own, basis, r, &fref, &sp, (decline, collect_judge_sites));
 
     // π of every declaration with an extent, through the public world.
     let builder = plan(unit, own, basis, r, &fref, &sp, true);
@@ -481,7 +526,7 @@ fn claims_of(
     r: &MigrateRule,
     fref: &FileRefs<'_>,
     sp: &dyn Fn(FileId) -> Vec<u8>,
-    decline: &[String],
+    (decline, collect_judge_sites): (&[String], bool),
 ) -> Result<Claims, String> {
     let mut b = try_plan(unit, own, basis, r, fref, sp, false)?;
     let input = slip_digest::Input {
@@ -490,26 +535,43 @@ fn claims_of(
         subject_path: sp,
         inclusions: unit.inclusions(),
     };
-    let mut keys = Keys::new(&input);
-    let mut lookup = BasisLookup::new(&basis.0, &basis.1);
     let declined = |id: WrittenRefId| {
         let (_, line) = line_of(unit, unit.ast().written_refs.get(id).range.lo);
         let me = format!("{line}:{}", written_text(unit, id));
         decline.contains(&me)
     };
-    write_claims_declining(
-        unit,
-        r,
-        own,
-        &mut keys,
-        &mut lookup,
-        fref,
-        sp,
-        &mut b,
-        Judge::Deferred,
-        &declined,
-    )?;
-    let (edits, pins, counters) = b.finish(content_digest(b"rq"));
+    let write = |builder: &mut MigrateClaimBuilder| {
+        write_claims_declining(
+            unit,
+            r,
+            own,
+            &mut Keys::new(&input),
+            &mut BasisLookup::new(&basis.0, &basis.1),
+            fref,
+            sp,
+            builder,
+            Judge::Deferred,
+            &declined,
+        )
+    };
+    let transform = content_digest(b"rq");
+    let ordinary = if collect_judge_sites {
+        let mut plain = b.clone();
+        write(&mut plain)?;
+        assert!(plain.take_judge_sites().is_empty());
+        b.enable_judge_sites();
+        Some(plain.finish(transform))
+    } else {
+        None
+    };
+    write(&mut b)?;
+    let judge_sites = b.take_judge_sites();
+    let (edits, pins, counters) = b.finish(transform);
+    if let Some((plain_edits, plain_pins, plain_counters)) = ordinary {
+        assert_eq!(edits, plain_edits);
+        assert_eq!(pins, plain_pins);
+        assert_eq!(counters, plain_counters);
+    }
     let pins = pins.unwrap_or_default();
     let counters = counters.into_iter().map(|c| (c.name, c.value)).collect();
     let views = edits
@@ -575,7 +637,7 @@ fn claims_of(
             }
         })
         .collect();
-    Ok(Claims { views, counters })
+    Ok(Claims { views, counters, judge_sites })
 }
 
 type FileRefs<'a> = dyn Fn(FileId) -> Option<slip_model::FileRef> + 'a;
@@ -783,6 +845,10 @@ fn refusals_of(parts: &BTreeMap<Vec<u8>, FileBasisPart>) -> Vec<(String, BlockRe
 
 /// Folds the case (round 0) and runs K1 on every main file (round 1).
 fn run(c: &Case<'_>) -> Vec<Seen> {
+    run_with_judge_sites(c, false)
+}
+
+fn run_with_judge_sites(c: &Case<'_>, collect_judge_sites: bool) -> Vec<Seen> {
     let file_pairs: Vec<(&str, &[u8])> = c.files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(&tree_parent, c.name, &file_pairs).unwrap();
@@ -866,7 +932,15 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
                 opts.pp_record = true;
                 opts.written = true;
                 slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
-                    observe(unit, &own_c, &basis_c, &rule_from(&from_c), &plants_c, &decline_c)
+                    observe(
+                        unit,
+                        &own_c,
+                        &basis_c,
+                        &rule_from(&from_c),
+                        &plants_c,
+                        &decline_c,
+                        collect_judge_sites,
+                    )
                 })
             })
             .unwrap()

@@ -44,7 +44,7 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, FileRef};
 
-use super::requalify::Side as WorldSide;
+use super::requalify::{JudgeSite, Side as WorldSide};
 use super::wrap::{OpeningsAt, WrapPlan, WrapRoot, WrapRun, plan_root_wraps};
 use super::{
     FileCache, FriendTies, NsCache, friend_ties, is_synthetic_or_invalid, namespace_scope_unit,
@@ -164,6 +164,8 @@ pub struct MigrateClaimBuilder {
     claims: Vec<RawClaim>,
     /// Exact identifier keeps whose binding still needs verification.
     pub(super) retained_spellings: BTreeMap<(FileId, u64, u64), Digest>,
+    /// D-1 spelling offers, collected only on explicit request by the driver.
+    pub(super) judge_sites: Option<Vec<JudgeSite>>,
     /// WP-351: the namespace-scope directives the requalifier's claims leave
     /// unpaired, which the survey walks the same way.
     pub(super) unpaired: HashSet<DeclId>,
@@ -188,6 +190,7 @@ impl MigrateClaimBuilder {
             subjects: BTreeMap::new(),
             claims: Vec::new(),
             retained_spellings: BTreeMap::new(),
+            judge_sites: None,
             unpaired: HashSet::new(),
             insertions: Vec::new(),
             pins: BTreeMap::new(),
@@ -196,6 +199,16 @@ impl MigrateClaimBuilder {
             reports: Vec::new(),
             unplanned_waived: None,
         }
+    }
+
+    /// Collect D-1 spelling candidates alongside ordinary claims.
+    pub fn enable_judge_sites(&mut self) {
+        self.judge_sites.get_or_insert_with(Vec::new);
+    }
+
+    /// Take this reader's D-1 candidate sidecar before finishing the claims.
+    pub fn take_judge_sites(&mut self) -> Vec<JudgeSite> {
+        self.judge_sites.take().unwrap_or_default()
     }
 
     /// For the requalification census only (WP-248, `spec/migrate.md` §11.2): a
