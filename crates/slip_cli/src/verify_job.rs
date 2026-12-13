@@ -753,14 +753,14 @@ fn overlay_walk<'o>(
                             existing_local,
                             existing_openings,
                         };
-                        let roles = candidate_roles(l.overlay(), observer.id, &indices)?;
+                        let expected_roles = candidate_roles(l.overlay(), observer.id, &indices)?;
                         let (mut res, by_head) = check_spellings_and_heads_with_roles(
                             unit,
                             input,
                             &walk,
                             &obligations,
                             &heads,
-                            &roles,
+                            &expected_roles,
                         );
                         // The members after the spellings, head by head:
                         // the numbering of `Overlay::obligation`.

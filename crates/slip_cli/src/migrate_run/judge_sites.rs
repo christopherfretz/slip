@@ -92,7 +92,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Vec<Offer>, String> {
     let mut sites = BTreeSet::new();
     for _ in 0..n {
         let path = d.bytes().map_err(wire_error)?.to_vec();
-        let size = d.uv().map_err(wire_error)?;
+        let file_size = d.uv().map_err(wire_error)?;
         let content = d.digest().map_err(wire_error)?;
         let lo =
             u32::try_from(d.uv().map_err(wire_error)?).map_err(|_| "judge site lo exceeds u32")?;
@@ -106,10 +106,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Vec<Offer>, String> {
         };
         let start = read_rung(&mut d)?;
         let n = d.count().map_err(wire_error)?;
-        if !is_file_path(&path) || lo >= hi || u64::from(hi) > size || n == 0 {
+        if !is_file_path(&path) || lo >= hi || u64::from(hi) > file_size || n == 0 {
             return Err("invalid physical judge site".into());
         }
-        let site = Site { file: FileRef { path, size, content }, lo, hi };
+        let site = Site { file: FileRef { path, size: file_size, content }, lo, hi };
         if !sites.insert(site.clone()) {
             return Err("duplicate physical judge site in one observer".into());
         }
