@@ -4328,8 +4328,9 @@ pins and keep any independent pins at the declarator. A namespace-alias
 respelling still prevents the projection.
 
 A directive retarget prevents the projection for a retained declarator.
-An operator using-declarator can use Kiln WP-5136's projection of a directive
-whose entire nominee moves. Kiln certifies the complete post-image nomination
+An operator using-declarator or a qualified identifier using-declarator in a
+replacement list can use Kiln WP-5136's projection of a directive whose
+entire nominee moves. Kiln certifies the complete post-image nomination
 in the same session as any added directives. Slip requires the certificate
 to match the written range, root qualification and components of the planned
 edit. An uncertified retarget prevents this projection.
@@ -4385,8 +4386,9 @@ against Kiln's `fates` before it is written).
 A namespace-qualified operator using-declarator may have a multi-token
 terminal in file text or in the same owned replacement list as its
 qualifier. Kiln WP-5230 checks the rooted qualifier against the plan's
-namespace projection and the complete introduced set. For a body claim,
-Kiln's `placement_certificate` must cover the exact written body range
+namespace projection and the complete introduced set. The same check applies
+to a qualified identifier using-declarator in a replacement list. For a body
+claim, Kiln's `placement_certificate` must cover the exact written body range
 and certify every landing. The edit copies the terminal bytes into the
 existing keyed spelling obligation. The body fates and the observer join
 must also admit the edit. A body placement refusal pins through §11.9.

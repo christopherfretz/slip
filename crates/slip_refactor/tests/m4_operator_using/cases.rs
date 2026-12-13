@@ -63,6 +63,34 @@ fn m4_operator_using_keeps_body_with_one_staying_target() {
 }
 
 #[test]
+fn m4_identifier_using_keeps_body_with_one_staying_target() {
+    let src = "namespace legacy::detail {
+    constexpr bool any(int value) { return value != 0; }
+}
+#define ENABLE() using legacy::detail::any;
+namespace legacy::first { ENABLE() }
+namespace stays {
+    namespace legacy::detail {
+        constexpr bool any(int value) { return value == 0; }
+    }
+    ENABLE()
+    static_assert(any(0));
+}
+";
+    let done = converge("m4-identifier-using-mixed", &[("m.cpp", src)], &one("m.cpp"), "");
+    let e = engine(&done);
+    let image = engine_text(&done, "m.cpp");
+    assert!(!e.accepted, "{image}");
+    assert_eq!(image, src);
+    let [(refusal, subject)] = e.refusals.iter().zip(&e.refusal_subjects).collect::<Vec<_>>()[..]
+    else {
+        panic!("expected one body refusal: {:?}", e.refusals);
+    };
+    assert!(refusal.starts_with("macro_body "), "{refusal}");
+    assert_eq!(subject, "legacy::first::any");
+}
+
+#[test]
 fn m4_operator_using_keeps_plain_terminal_bytes() {
     let src = format!(
         "{BITMASK_OPERATORS}\

@@ -3013,6 +3013,28 @@ namespace legacy::second { ENABLE() }
 }
 
 #[test]
+fn m4_identifier_using_overlay_verifies_every_landing() {
+    let src = "#include <type_traits>
+namespace legacy::detail {
+    enum class E { One = 1 };
+    template <typename E, typename = std::enable_if_t<std::is_enum_v<E>>>
+    constexpr bool any(E value) { return value != static_cast<E>(0); }
+}
+#define ENABLE() using ::legacy::detail::any;
+namespace legacy::first { ENABLE() static_assert(any(detail::E::One)); }
+namespace legacy::second { ENABLE() }
+";
+    let tag = "m4-identifier-using-overlay";
+    let (patch, report, summary) = wp343_run_edited(tag, &[("m.cpp", src)], &["m.cpp"], true);
+    assert!(patch.contains("\n+#define ENABLE() using ::acme::detail::any;\n"), "{patch}");
+    assert_eq!(get_u64(&summary, "macro_edited_t2"), Some(1));
+    wp343_verified(tag, &report, &patch);
+    let spellings = get_field(&report, "spellings").unwrap();
+    assert_eq!(get_u64(spellings, "obligations"), Some(1), "{spellings:?}");
+    assert_eq!(get_u64(spellings, "passed"), Some(1), "{spellings:?}");
+}
+
+#[test]
 fn m4_operator_using_after_a_converted_directive_pair() {
     let src = "namespace legacy {
 namespace detail {

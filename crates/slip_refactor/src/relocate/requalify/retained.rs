@@ -299,15 +299,15 @@ fn added_directive<'a>(
 
 pub(super) struct PlanSession<'u> {
     proof: Result<RequalSession<'u, 'static>, SplitSegmentRefusal>,
-    operator_only: bool,
+    using_only: bool,
 }
 
 impl<'u> PlanSession<'u> {
     pub(super) fn for_spelling(
         &self,
-        operator_using: bool,
+        checked_using: bool,
     ) -> Option<Result<&RequalSession<'u, 'static>, &SplitSegmentRefusal>> {
-        (!self.operator_only || operator_using).then_some(self.proof.as_ref())
+        (!self.using_only || checked_using).then_some(self.proof.as_ref())
     }
 }
 
@@ -324,8 +324,8 @@ fn plain_nomination_site(unit: &Unit<'_>, row: &WrittenRef) -> Option<Site> {
     Some((file, lo, hi))
 }
 
-/// Sets up the plan's exact projection for retained declarator and operator
-/// using-declarator queries. Certified retargets support operator using-declarators.
+/// Sets up the plan's exact projection for retained spelling queries. With
+/// certified retargets the projection is available to checked using-declarators.
 /// An incomplete payload is a map error; a refusal leaves the existing cure.
 pub(super) fn session<'u>(
     unit: &'u Unit<'u>,
@@ -359,16 +359,16 @@ pub(super) fn session<'u>(
             UdirEdit::Pair { .. } => {}
         }
     }
-    let operator_only = !retargets.is_empty();
-    if operator_only
+    let using_only = !retargets.is_empty();
+    if using_only
         && !rows.iter().any(|row| {
-            row.id == row.terminal && spell::operator_using(ast, ast.written_refs.get(row.id))
+            row.id == row.terminal
+                && spell::checked_using(ast, ast.written_refs.get(row.id), row.body.is_some())
         })
     {
         return Ok(None);
     }
-    let refuse =
-        |reason| (!operator_only).then_some(PlanSession { proof: Err(reason), operator_only });
+    let refuse = |reason| (!using_only).then_some(PlanSession { proof: Err(reason), using_only });
     let new_root = ast.symbols().intern(new_root);
     let projection = if world.has_wrapped_openings() {
         match Projection::from_openings(unit, &openings) {
@@ -437,7 +437,7 @@ pub(super) fn session<'u>(
     }
     Ok(match result {
         Ok(session) if udir::certifies_retargets(unit, &session, &retargets) => {
-            Some(PlanSession { proof: Ok(session), operator_only })
+            Some(PlanSession { proof: Ok(session), using_only })
         }
         Ok(_) => None,
         Err(refusal) => refuse(refusal),
