@@ -1,0 +1,1 @@
+C-1 comparison replays (probes/191-c1-admit-comparison e6040eaa4, Kiln e6c169b5f, SLIP_D1_C1_TRACE=1) on the kept hub stores of the D-1 558c823ed runs, basis.1: same three observers as probes/191-admit-trace-hub. compare.txt = compare-c1.py output. Paths: $CORPUS corpus root, $BUILD build root.
