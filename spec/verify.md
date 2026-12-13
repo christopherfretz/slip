@@ -5806,8 +5806,12 @@ answers. Associate each answer with the site's exact post-image range using
 the overlay's edit correspondence and Kiln's written-reference ranges. Use
 the role and pre-image key space of rules 1 and 4. For a dependent name with
 a complete definition-time candidate record from Kiln (WP-5210), compare
-the complete keyed set to the reader's expected set. Taking a subset or
-instantiating a template supplies no such proof.
+the complete keyed set to the reader's expected set. A namespace-wide
+prefix rule covers the all-moved case. A partial move requires Kiln's
+moved-set identity rule (WP-5220) when the key contains entities that
+stay. Without the required identity correspondence, the answer is
+unobserved. Taking a subset or instantiating a template supplies no
+such proof.
 
 Determine the required readers from the selected plan, its map evidence and
 the verified input and written-site records. Include readers of the name
