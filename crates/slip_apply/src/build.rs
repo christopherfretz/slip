@@ -171,7 +171,6 @@ pub fn build_counted(
         kept_by_file.entry(place.file).or_default().insert((place, key));
     }
     let heads_by_file = merge_heads(set, heads)?;
-    let mut residue = set.residue.iter().peekable();
     let mut work = Work::new(&lay);
     let mut out_files = Vec::new();
     let has_inserts = !set.insertions.edits.is_empty();
@@ -180,10 +179,7 @@ pub fn build_counted(
     let mut head_out = Vec::new();
     for (f, slot) in overlay_index.iter_mut().enumerate() {
         let file = &set.files[f];
-        let has_residue = residue.peek().is_some_and(|site| site.path == file.path);
-        while residue.peek().is_some_and(|site| site.path == file.path) {
-            residue.next();
-        }
+        let has_residue = set.residue.binary_search_by(|site| site.path.cmp(&file.path)).is_ok();
         let kept = kept_by_file.get(&(f as u64));
         let file_heads = heads_by_file.get(&(f as u64));
         let (post, spells, spans) = if lay.post_sizes[f].is_some() {
@@ -209,11 +205,9 @@ pub fn build_counted(
         sink(&entry, &post).map_err(|e| ApplyError::Io(file.path.clone(), e.to_string()))?;
         let ofile = out_files.len() as u64;
         *slot = Some(ofile);
-        if let Some(kept) = kept {
-            for &(place, key) in kept {
-                let (lo, hi) = kept_post_range(&entry, place)?;
-                spellings.push(Obligation { file: ofile, lo, hi, key });
-            }
+        for &(place, key) in kept.into_iter().flatten() {
+            let (lo, hi) = kept_post_range(&entry, place)?;
+            spellings.push(Obligation { file: ofile, lo, hi, key });
         }
         for (&hi, members) in file_heads.into_iter().flatten() {
             let place = Place { file: f as u64, lo: hi - 1, hi };
@@ -255,13 +249,8 @@ pub fn build_counted(
         spellings.windows(2).all(|w| w[0] < w[1]),
         "two landings of spelled text are distinct ranges of a post-image"
     );
-    let overlay = Overlay {
-        edits: set_id,
-        files: out_files,
-        spellings,
-        heads: head_out,
-        residue: set.residue.clone(),
-    };
+    let residue = set.residue.clone();
+    let overlay = Overlay { edits: set_id, files: out_files, spellings, heads: head_out, residue };
     debug_assert_eq!(overlay.validate(), Ok(()), "build makes a valid overlay");
     Ok((overlay, line_counts))
 }
