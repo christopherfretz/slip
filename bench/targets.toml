@@ -77,6 +77,12 @@ tier = "landing"
 state = "planned"
 max_rounds = 8
 
+[support.residue-32]
+base = "support"
+residue_budget = 32
+tier = "manual"
+state = "planned"
+
 [adt]                             # A1
 base = "support"
 tests = ["ADTTests"]
