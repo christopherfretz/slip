@@ -72,6 +72,61 @@ int main() {{ return fits(3ul) && unrelated() == 42 ? 0 : 1; }}
     assert_verified(tag, &done, "m.cpp");
 }
 
+#[test]
+fn wp406_directive_inside_linkage_block_keeps_its_paired_route() {
+    let src = format!(
+        "{OPS}extern \"C++\" {{ using namespace legacy; }}
+template<class T> constexpr bool fits(T n) {{ return n == static_cast<unsigned>(n); }}
+int main() {{ return fits(3ul) && unrelated() == 42 ? 0 : 1; }}\n"
+    );
+    let tag = "wp406_linkage_directive";
+    let done = converge(tag, &[("m.cpp", &src)], &one("m.cpp"), "stay legacy::unrelated");
+    assert!(!done.stays("legacy::operator=="), "{}", done.summary());
+    let image = assert_verified(tag, &done, "m.cpp");
+    assert!(image.contains("using namespace legacy; using namespace ::acme;"), "{image}");
+}
+
+#[test]
+fn wp406_macro_spelled_directive_nominee_keeps_the_tie() {
+    for (tag, directive) in [
+        ("wp406_macro_nominee", "#define NAME legacy\nusing namespace NAME;"),
+        ("wp406_macro_nominee_argument", "#define SAME(x) x\nusing namespace SAME(legacy);"),
+    ] {
+        let src = format!(
+            "{OPS}{directive}
+template<class T> constexpr bool fits(T n) {{ return n == static_cast<unsigned>(n); }}
+int main() {{ return fits(3ul) && legacy::unrelated() == 42 ? 0 : 1; }}\n"
+        );
+        for (mode, policy) in [("mixed", "stay legacy::unrelated"), ("all", "")] {
+            let tag = format!("{tag}_{mode}");
+            let done = converge(&tag, &[("m.cpp", &src)], &one("m.cpp"), policy);
+            assert_eq!(
+                done.reasons("legacy::operator=="),
+                [StayReason::S6Pin],
+                "{}",
+                done.summary()
+            );
+            assert!(engine(&done).clang_ok, "{tag}: {}", done.summary());
+            assert_sound(&tag, &done);
+        }
+    }
+
+    let nested = "namespace legacy { namespace part {
+struct V { int v; };
+constexpr bool operator==(V a, unsigned b) { return unsigned(a.v) == b; }
+} constexpr int unrelated() { return 42; } }
+#define NAME legacy
+using namespace NAME::part;
+template<class T> constexpr bool fits(T n) { return n == static_cast<unsigned>(n); }
+int main() { return fits(3ul) && legacy::unrelated() == 42 ? 0 : 1; }
+";
+    let tag = "wp406_macro_nominee_prefix";
+    let done = converge(tag, &[("m.cpp", nested)], &one("m.cpp"), "stay legacy::unrelated");
+    assert_eq!(done.reasons("legacy::part::operator=="), [StayReason::S6Pin], "{}", done.summary());
+    assert!(engine(&done).clang_ok, "{}", done.summary());
+    assert_sound(tag, &done);
+}
+
 /// The `<mutex>` shape: a template in a read-only header, included after the
 /// owned file's directive, finds the operator through it. Its holder never moves,
 /// yet the operator moves: the paired directive serves it on the movers' side.

@@ -7,7 +7,7 @@
 //! rows. S6 also reads each direct ordinary route in Kiln's dependent
 //! definition-time found set. The two facts keep their own requirements.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
@@ -17,7 +17,7 @@ use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, ParamData, Tem
 use slip_kiln::kiln::ast::ids::{DeclId, ListId};
 use slip_kiln::kiln::ast::names::OverloadedOperator;
 use slip_kiln::kiln::ast::written_refs::{
-    AdlSet, REF_BUILTIN, REF_GROUP, RefLookup, RefQualifier, RefRole, Route as KilnRoute,
+    AdlSet, QualLink, REF_BUILTIN, REF_GROUP, RefLookup, RefQualifier, RefRole, Route as KilnRoute,
     RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::source::{ExpansionKind, FileOrigin, Loc, SourceManager, Span};
@@ -146,7 +146,10 @@ fn collect_from_refs(
     let mut params: Option<HashMap<DeclId, DeclId>> = None;
     let mut per_file: BTreeMap<Vec<u8>, Vec<HoldRow>> = BTreeMap::new();
     let mut ordinary = BTreeMap::new();
-    let mut paired_reach = PairedReach::default();
+    let mut paired_reach = PairedReach {
+        writable_nominees: writable_nominees(ast, sm, refs, file_cache),
+        ..PairedReach::default()
+    };
 
     // 1. Main entries (`WrittenRef`).
     for (id, e) in refs.iter() {
@@ -714,7 +717,15 @@ fn collect_ordinary_definition(
         }
         // The paired-route rule (WP-406): a route whose directives U1 pairs reaches `found` on either
         // side, so it ties nothing; U1 is told the directives reach `found`.
-        if is_paired_route(ast, sm, rule, ns_cache, file_cache, &udirs) {
+        if is_paired_route(
+            ast,
+            sm,
+            rule,
+            ns_cache,
+            file_cache,
+            &udirs,
+            &paired_reach.writable_nominees,
+        ) {
             credit_paired_route(&udirs, found, paired_reach);
             continue;
         }
@@ -949,7 +960,15 @@ fn process_row(
                         .map_err(|cause| {
                         format!("lookup_unknown: {cause} (`spec/migrate.md` §2.2, kind 7)")
                     })?;
-                if is_paired_route(ast, sm, rule, ns_cache, file_cache, &explicit_udirs) {
+                if is_paired_route(
+                    ast,
+                    sm,
+                    rule,
+                    ns_cache,
+                    file_cache,
+                    &explicit_udirs,
+                    &paired_reach.writable_nominees,
+                ) {
                     // The paired-route rule (WP-406): alive on both sides, so the row is alive.
                     credit_paired_route(&explicit_udirs, f, paired_reach);
                     return Ok(());
@@ -1246,9 +1265,54 @@ fn is_paired_route(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     udirs: &[DeclId],
+    writable_nominees: &BTreeSet<DeclId>,
 ) -> bool {
     !udirs.is_empty()
-        && udirs.iter().all(|&d| is_paired_directive(ast, sm, rule, ns_cache, file_cache, d))
+        && udirs.iter().all(|&d| {
+            writable_nominees.contains(&d)
+                && is_paired_directive(ast, sm, rule, ns_cache, file_cache, d)
+        })
+}
+
+/// Read the nominee's terminal name and every linked qualifier piece from
+/// Kiln. The `using` keyword can be file text while one of these is a macro.
+fn writable_nominees(
+    ast: &Ast,
+    sm: &SourceManager,
+    refs: &WrittenRefs,
+    file_cache: &mut FileCache<'_>,
+) -> BTreeSet<DeclId> {
+    let mut all = BTreeMap::new();
+    for (id, written) in refs.iter().filter(|(_, written)| written.role == RefRole::UsingDirective)
+    {
+        let Some(directive) = written.enclosing else { continue };
+        if ast.decls.get(directive).kind() != DeclKind::UsingDirective {
+            continue;
+        }
+        let plain = |loc: Loc| loc.is_valid() && !loc.is_macro();
+        let mut cur = id;
+        let accepted = loop {
+            let written = refs.get(cur);
+            if !plain(written.range.lo)
+                || !plain(written.range.hi)
+                || !is_editable_token(sm, file_cache, written.range)
+            {
+                break false;
+            }
+            match written.qualifier.link() {
+                QualLink::None => break true,
+                QualLink::Global => {
+                    break refs
+                        .global_colon(cur)
+                        .is_some_and(|loc| plain(loc) && is_editable_loc(sm, file_cache, loc));
+                }
+                QualLink::Entry(next) => cur = next,
+                QualLink::Specifier => break false,
+            }
+        };
+        *all.entry(directive).or_insert(true) &= accepted;
+    }
+    all.into_iter().filter_map(|(d, accepted)| accepted.then_some(d)).collect()
 }
 
 fn is_paired_directive(
@@ -1297,6 +1361,7 @@ fn is_paired_directive(
 /// alive (the survey counter `m4.survey.paired_routes`).
 #[derive(Debug, Default)]
 pub(super) struct PairedReach {
+    writable_nominees: BTreeSet<DeclId>,
     /// `(directive, found unit)`: `None` for a pinned (content-keyed) found unit.
     pub(super) reach: Vec<(DeclId, Option<Digest>)>,
     /// Routes judged alive on both sides: kind-35 definition routes and kind-7 rows.
@@ -1662,6 +1727,15 @@ mod tests {
     use slip_model::transform::Ownership;
 
     use super::*;
+
+    #[test]
+    fn wp406_paired_route_retains_the_pinned_part_of_the_nominee() {
+        let directive = DeclId::from_index(1);
+        let mut paired = PairedReach::default();
+        credit_paired_route(&[directive], UnitRef::Pinned, &mut paired);
+        assert_eq!(paired.routes, 1);
+        assert_eq!(paired.reach, [(directive, None)]);
+    }
 
     /// Helper: builds a minimal synthetic AST with `namespace legacy { void f(); }` and
     /// one `WrittenRef` entry configured by `configure`.
