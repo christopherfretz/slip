@@ -21,7 +21,7 @@ use crate::geometry::{
     least_sharing, least_strictly_containing, parents, share_byte,
 };
 use crate::groups::Ties;
-use crate::outcome::{InsertOutcome, Outcome, insert_site, site};
+use crate::outcome::{ForceKeep, InsertOutcome, KeptReport, Outcome, insert_site, site};
 use crate::records::{
     ClaimVal, Entry, FailVal, IEntry, ISite, KPiece, Key, PinVal, Sample, Site, Val, identity,
     insert_identity,
@@ -231,6 +231,7 @@ pub(crate) struct Builder {
     /// `insert` claims that remain `insert` after §5.2.
     insert_claims: u64,
     reports: Vec<ReportRec>,
+    forced_keeps: Vec<(PPlace, KeptReport)>,
     changed: Vec<(Digest, PPlace, Vec<u8>, Sample)>,
     instances: Vec<InstanceRec>,
     failures: Vec<(FailureKind, String, Option<SourcePlace>, FailVal)>,
@@ -260,6 +261,7 @@ fn corrupt(what: &str) -> String {
 pub(crate) struct Context<'a> {
     pub selected: &'a BTreeSet<Digest>,
     pub ties: &'a mut Ties,
+    pub force_keep: ForceKeep,
 }
 
 impl Builder {
@@ -360,7 +362,7 @@ impl Builder {
     fn flush(&mut self, cx: &mut Context<'_>) -> Result<(), String> {
         let Some((s, claims, observed)) = self.pending.take() else { return Ok(()) };
         let pid = self.pid(&s.path)?;
-        let out = site(&s, claims, &observed, cx.selected);
+        let out = site(&s, claims, &observed, cx.selected, cx.force_keep);
         self.sites += 1;
         let rejected_site = matches!(out.outcome, Outcome::Rejected { .. });
         let span = (at(pid, s.lo), at(pid, s.hi));
@@ -398,6 +400,9 @@ impl Builder {
             && s.lo < s.hi
         {
             self.blocking.push((span, b));
+        }
+        if let Some(report) = out.forced_keep {
+            self.forced_keeps.push(((pid, s.lo, s.hi), report));
         }
         match out.outcome {
             Outcome::Live { pieces, val } => {
@@ -456,7 +461,7 @@ impl Builder {
     fn flush_insert(&mut self, cx: &mut Context<'_>) -> Result<(), String> {
         let Some((s, claims, observed)) = self.pending_insert.take() else { return Ok(()) };
         let pid = self.pid(&s.path)?;
-        let out = insert_site(&s, claims, &observed, cx.selected);
+        let out = insert_site(&s, claims, &observed, cx.selected, cx.force_keep);
         self.sites += 1;
         let psite = PSite { pid, at: s.at, side: s.side, rank: s.rank };
         let rejected_site = matches!(out.outcome, InsertOutcome::Rejected { .. });
@@ -494,6 +499,9 @@ impl Builder {
             let live = matches!(out.outcome, InsertOutcome::Live { .. })
                 .then_some(self.live_inserts.len());
             self.insert_members.push(InsertMember { site: psite, tokens, copies, live });
+        }
+        if let Some(report) = out.forced_keep {
+            self.forced_keeps.push(((pid, s.at, s.at), report));
         }
         match out.outcome {
             InsertOutcome::Live { token, pieces, val } => {
@@ -1344,7 +1352,7 @@ impl Builder {
             })
             .collect();
 
-        let reports: Vec<Reported> = self
+        let mut reports: Vec<Reported> = self
             .reports
             .iter()
             .map(|(place, severity, message, attached, s)| Reported {
@@ -1358,6 +1366,22 @@ impl Builder {
                 first: first(s),
             })
             .collect();
+        if !self.forced_keeps.is_empty() {
+            for (place, kept) in &self.forced_keeps {
+                reports.extend(kept.messages.iter().map(|message| Reported {
+                    report: Report {
+                        place: Some(pl(*place)),
+                        severity: Severity::Note,
+                        message: message.to_vec(),
+                        attached: false,
+                    },
+                    observers: kept.sample.observers,
+                    first: first(&kept.sample),
+                }));
+            }
+            reports.sort_by(|a, b| a.report.cmp(&b.report));
+            reports.dedup_by(|a, b| a.report == b.report);
+        }
         let failures: Vec<Failed> = self
             .failures
             .iter()

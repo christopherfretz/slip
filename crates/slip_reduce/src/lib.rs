@@ -49,6 +49,7 @@ pub use crate::declared::declared;
 pub use crate::meter::Peak;
 
 use crate::meter::Meter;
+use crate::outcome::ForceKeep;
 use crate::pass1::{Ctx, Joined};
 use crate::records::{Key, Sample, Val};
 use crate::runs::{BasisEntry, BasisReader, Cleanup, RunReader, Scratch};
@@ -790,7 +791,17 @@ fn run(
     // The stream.
     let mut builder = Builder::default();
     {
-        let mut cx = Context { selected: &selection.selected, ties: &mut joined.ties };
+        // M1 runs through the harness's synthetic migration request.
+        let migration =
+            request.indivisible && request.script.as_ref().is_some_and(|s| s.file == b"<migrate>");
+        let force = migration && std::env::var_os("SLIP_CF_FORCE").is_some();
+        let force_keep = ForceKeep {
+            divergent: force,
+            rebuilt: force
+                && std::env::var("SLIP_CF_TARGET").as_deref() == Ok("tp.dependency-stays"),
+            macro_refusals: migration && std::env::var_os("SLIP_CF_FORCE_MACRO").is_some(),
+        };
+        let mut cx = Context { selected: &selection.selected, ties: &mut joined.ties, force_keep };
         if let Some((k, v)) = first {
             builder.push(k, v, &mut cx).map_err(ReduceError::Io)?;
             while let Some((k, v)) = reader.next().map_err(ReduceError::Io)? {

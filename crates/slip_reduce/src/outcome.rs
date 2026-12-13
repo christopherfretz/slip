@@ -38,6 +38,7 @@ pub(crate) enum Outcome {
 #[derive(Debug)]
 pub(crate) struct SiteOut {
     pub outcome: Outcome,
+    pub forced_keep: Option<KeptReport>,
     /// The site's `keep` and `unresolved` claims, if it has any and is not
     /// live, or its `unresolved` claims if it is live: a range that
     /// contests every other live site it shares a byte with (§5.4).
@@ -47,6 +48,59 @@ pub(crate) struct SiteOut {
     /// Every `replace` claim that remains a `replace` (a `mixed_set` one
     /// included): the edits of the site, by pieces, with their subjects.
     pub edits: Vec<(Vec<KPiece>, Vec<Digest>)>,
+}
+
+/// M1 site overrides, selected only for a migration experiment.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ForceKeep {
+    pub divergent: bool,
+    pub rebuilt: bool,
+    pub macro_refusals: bool,
+}
+
+/// Audit the original outcome at a site converted to Keep.
+#[derive(Debug)]
+pub(crate) struct KeptReport {
+    pub messages: &'static [&'static [u8]],
+    pub sample: Sample,
+}
+
+impl ForceKeep {
+    fn report(
+        self,
+        cause: Cause,
+        reason: Reason,
+        pins: Option<&PinVal>,
+        sample: &Sample,
+    ) -> Option<KeptReport> {
+        let messages: &[&[u8]] = match cause {
+            Cause::Divergent if self.divergent => &[b"probe m1 f4.divergent"],
+            Cause::SiteRefused if self.rebuilt || self.macro_refusals => {
+                self.refusal_messages(reason, pins?)
+            }
+            _ => return None,
+        };
+        (!messages.is_empty()).then(|| KeptReport { messages, sample: sample.clone() })
+    }
+
+    fn refusal_messages(self, reason: Reason, (_, reasons): &PinVal) -> &'static [&'static [u8]] {
+        // The displayed reason is the least across observers. Use the full
+        // migration pin record so an unrelated refusal still holds the site.
+        if reasons.first() != Some(&reason) {
+            return &[];
+        }
+        match reasons.as_slice() {
+            [Reason::Rebuilt] if self.rebuilt => &[b"probe m1 f4.rebuilt"],
+            [Reason::MacroBody] if self.macro_refusals => &[b"probe m1 f5.macro_body"],
+            [Reason::DirectiveVisibilityUnknown] if self.macro_refusals => {
+                &[b"probe m1 f5.directive_visibility_unknown"]
+            }
+            [Reason::MacroBody, Reason::DirectiveVisibilityUnknown] if self.macro_refusals => {
+                &[b"probe m1 f5.macro_body", b"probe m1 f5.directive_visibility_unknown"]
+            }
+            _ => &[],
+        }
+    }
 }
 
 /// The observers of a set of claims of one site, each counted once: those
@@ -92,6 +146,7 @@ pub(crate) fn site(
     claims: Vec<(Stance, Vec<KPiece>, ClaimVal)>,
     observed: &[(Vec<Digest>, Sample)],
     selected: &BTreeSet<Digest>,
+    force: ForceKeep,
 ) -> SiteOut {
     let claims: Vec<(Digest, Stance, Vec<KPiece>, ClaimVal)> =
         claims.into_iter().map(|(st, p, v)| (variant(at, st, &p), st, p, v)).collect();
@@ -150,7 +205,7 @@ pub(crate) fn site(
     let least_subject = subjects.first().copied();
     let count = |class: &BTreeSet<Digest>| exact(&vals, observed, class);
 
-    let outcome = if !mixed.is_empty() {
+    let mut outcome = if !mixed.is_empty() {
         let mut m = None;
         for v in &mixed {
             m = least_macro(m, v.macro_site.clone());
@@ -203,13 +258,28 @@ pub(crate) fn site(
         Outcome::Nothing
     };
 
+    let forced_keep = if let Outcome::Rejected { cause, reason, pins, sample, .. } = &outcome
+        && at.lo < at.hi
+    {
+        force.report(*cause, *reason, pins.as_ref(), sample)
+    } else {
+        None
+    };
+    if forced_keep.is_some() {
+        outcome = Outcome::Kept;
+        // The discarded replacement text and copies never enter geometry.
+        // The kept source range protects the original bytes like any Keep.
+        edits.clear();
+        keep.append(&mut replace_class);
+        keep.append(&mut refuse_class);
+    }
     let blocking = if let Outcome::Live { .. } = outcome {
         (!unresolved.is_empty()).then(|| count(&unresolved))
     } else {
         let both: BTreeSet<Digest> = keep.union(&unresolved).copied().collect();
         (!both.is_empty()).then(|| count(&both))
     };
-    SiteOut { outcome, blocking, least_subject, edits }
+    SiteOut { outcome, forced_keep, blocking, least_subject, edits }
 }
 
 /// What §5.4's table makes of an insertion site (WP-174).
@@ -236,6 +306,7 @@ pub(crate) enum InsertOutcome {
 #[derive(Debug)]
 pub(crate) struct InsertSiteOut {
     pub outcome: InsertOutcome,
+    pub forced_keep: Option<KeptReport>,
     pub least_subject: Option<Digest>,
     /// Every `insert` claim that remains an `insert` (a `mixed_set` one
     /// included): `(token, pieces, subjects)`.
@@ -251,6 +322,7 @@ pub(crate) fn insert_site(
     claims: Vec<(InsertStance, Option<TokenRange>, Vec<KPiece>, ClaimVal)>,
     observed: &[(Vec<Digest>, Sample)],
     selected: &BTreeSet<Digest>,
+    force: ForceKeep,
 ) -> InsertSiteOut {
     let claims: Vec<_> = claims
         .into_iter()
@@ -313,7 +385,7 @@ pub(crate) fn insert_site(
     let least_subject = subjects.first().copied();
     let count = |class: &BTreeSet<Digest>| exact(&vals, observed, class);
 
-    let outcome = if !mixed.is_empty() {
+    let mut outcome = if !mixed.is_empty() {
         let mut m = None;
         for v in &mixed {
             m = least_macro(m, v.macro_site.clone());
@@ -366,5 +438,17 @@ pub(crate) fn insert_site(
         InsertOutcome::Nothing
     };
 
-    InsertSiteOut { outcome, least_subject, edits }
+    let forced_keep = if let InsertOutcome::Rejected { cause, reason, pins, sample, .. } = &outcome
+    {
+        // F4 concerns range replacements and their rebuilt sites.
+        let macro_only = ForceKeep { macro_refusals: force.macro_refusals, ..ForceKeep::default() };
+        macro_only.report(*cause, *reason, pins.as_ref(), sample)
+    } else {
+        None
+    };
+    if forced_keep.is_some() {
+        outcome = InsertOutcome::Kept;
+        edits.clear();
+    }
+    InsertSiteOut { outcome, forced_keep, least_subject, edits }
 }
