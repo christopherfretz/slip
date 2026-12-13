@@ -29,3 +29,8 @@ which carry entity and basis keys but no corpus source files.
 `pin-sites.rs` links against `slip_model` and takes the round EDTS files as
 arguments. Save its output as `pin-sites.tsv` in the extracted store's parent
 beside `summary.json`, then pass that directory to `census.py`.
+
+`root-groups.txt` adds two site-level checks after the first two roots. The
+BitmaskEnum operator refusal at `7170..7208` contributed seven keys in its join
+round. Check that whole site together, then the site together with the five
+YAMLTraits.cpp refusal sites that contribute the `yaml::IO` key.
