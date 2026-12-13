@@ -5838,7 +5838,8 @@ Judge each site as follows:
 |---|---|
 | `refuted` | A required reader's determinate binding or complete candidate set differs from its expected answer, or a post-parse error has a Kiln physical caret within the candidate's exact post-image range in that observer. |
 | `confirmed` | At least one required reader gives a determinate answer, and every required reader gives a matching answer for every recorded occurrence of the name at the site. |
-| `unobserved` | No determinate refutation is present, and an expected reader fails to answer, its evidence is incomplete, the reader set cannot be established, or there is no answering reader. |
+| `blinded` | Diagnosed readers account for every missing answer, and there is no attributable refutation. |
+| `unobserved` | There is no determinate refutation. At least one missing answer has a cause other than a diagnosed reader, the reader set cannot be established, or there is no answering reader. |
 
 Refutation takes precedence over missing answers. An unkeyed or incomplete
 record, a failed reader without a diagnostic attributed to the site, and
@@ -5857,12 +5858,11 @@ to equal that physical caret. Resolve the caret against one exact half-open cand
 range in the post-image, using the edit or kept-range correspondence. A
 presumed location, an expansion frame alone, and a point shared by multiple
 candidate ranges cannot establish attribution. A failed reader is
-`judge_unattributed` if even one primary error remains unassociated. An
-unmatched candidate stays unobserved unless there is other refuting evidence.
+`judge_unattributed` if even one primary error remains unassociated.
 
-A refuted or unobserved provisional site prevents acceptance of every
-observer that could read it. A shared site that one observer confirms while
-a second required observer fails to parse remains unobserved unless the
+A refuted, unobserved or blinded provisional site prevents acceptance of
+every observer that could read it. A shared site that one observer confirms
+while a second required observer fails to parse is blinded unless the
 second observer's error refutes it. If the failed
 observer was the site's only reader, no other observer may certify it. The
 ordinary digest, agreement, ownership and spelling checks still apply
@@ -5896,7 +5896,7 @@ The rules above govern ordinary spelling obligations. A D-1 obligation
 uses the same verify parse but is judged using the D-1 rules of §10.2,
 including the complete reader set and the KJ-1 answer when available.
 An ordinary spelling row on its own cannot certify a provisional edit.
-A run with a final D-1 site still refuted or unobserved is not verified.
+A run with a final D-1 site still refuted, unobserved or blinded fails verification.
 If the site falls through to residue, record it and judge the run under
 the residue rules of §10.2.
 

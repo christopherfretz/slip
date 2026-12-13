@@ -50,6 +50,25 @@ pub(super) struct Offer {
 }
 
 impl Offer {
+    pub(super) fn unnamed_reroot(
+        expected: ExpectedBinding,
+        replacement: &super::spell::Replacement,
+        rooted: Option<super::spell::Replacement>,
+    ) -> Option<Self> {
+        let candidate = |rung, text| JudgeCandidate {
+            rung,
+            action: JudgeAction::Replace(text),
+            expected,
+            check: JudgeCertificate::Post(PostReason::DefinitionCandidates),
+        };
+        let start = JudgeRung::Reroot;
+        let mut candidates = vec![candidate(start, replacement.bytes()?)];
+        if let Some(text) = rooted.and_then(|replacement| replacement.bytes()) {
+            candidates.push(candidate(JudgeRung::Rooted, text));
+        }
+        Some(Self { start, candidates })
+    }
+
     pub(super) fn from_edit(
         spellings: Vec<(JudgeRung, Result<JudgeSpelling, super::rejected::Why>)>,
         expected: ExpectedBinding,

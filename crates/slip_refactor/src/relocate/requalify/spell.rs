@@ -386,6 +386,36 @@ pub(super) fn judge_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Expect
     })
 }
 
+/// Rung 1 for a dependent terminal whose written qualifier names the
+/// migration root. Preserve the terminal's token and require KJ-1 to
+/// certify its definition-time set in the resulting image.
+pub(super) fn judge_unnamed_reroot(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+) -> Option<(ExpectedBinding, Replacement, Option<Replacement>)> {
+    let row = ask.unit.ast().written_refs.get(ask.anchor);
+    if !provisional_site(ask) || row.found.or(row.entity).is_some() {
+        return None;
+    }
+    let expected = dependent_binding(ask)?;
+    let (components, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
+    if components.len() != ask.qualifiers.len() + 1 {
+        return None;
+    }
+    let anchor = anchor_piece(ask, keys, true).ok()?;
+    only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo)).ok()?;
+    let (lead, path) = reroot(ask, global).ok()?;
+    let rooted = if lead {
+        None
+    } else {
+        let (lead, full) = reroot(ask, true).ok()?;
+        let replacement = spelled(lead, full, anchor.clone(), 3);
+        spliced(ask, &replacement).then_some(replacement)
+    };
+    let replacement = spelled(lead, path, anchor, 1);
+    spliced(ask, &replacement).then_some((expected, replacement, rooted))
+}
+
 fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
     fn parts(path: &[Vec<u8>]) -> Option<Vec<&str>> {
         path.iter().map(|part| std::str::from_utf8(part).ok()).collect()
@@ -765,6 +795,7 @@ fn in_place_member_path(
 }
 
 /// The anchor's piece and the byte where it starts inside the claim.
+#[derive(Clone)]
 struct AnchorPiece {
     piece: Piece,
     lo: u32,

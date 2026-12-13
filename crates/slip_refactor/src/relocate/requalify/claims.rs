@@ -671,17 +671,29 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 qualifiers,
                                 head: row.head.is_some(),
                             };
-                            if collect && let Some(expected) = spell::judge_binding(&ask, keys) {
-                                let spellings = spell::judge_spellings(
-                                    &ask,
-                                    keys,
-                                    rung,
-                                    judge_target,
-                                    Some(expected),
-                                );
-                                offer = Offer::from_edit(spellings, expected);
+                            let planned = spell::spell(&ask, keys, rung, view_side, view);
+                            if collect {
+                                offer = if matches!(
+                                    planned,
+                                    Err(Why::Spell(SpellRejected::AnchorUnnamed))
+                                ) && let Some((expected, replacement, rooted)) =
+                                    spell::judge_unnamed_reroot(&ask, keys)
+                                {
+                                    Offer::unnamed_reroot(expected, &replacement, rooted)
+                                } else if let Some(expected) = spell::judge_binding(&ask, keys) {
+                                    let spellings = spell::judge_spellings(
+                                        &ask,
+                                        keys,
+                                        rung,
+                                        judge_target,
+                                        Some(expected),
+                                    );
+                                    Offer::from_edit(spellings, expected)
+                                } else {
+                                    None
+                                };
                             }
-                            match spell::spell(&ask, keys, rung, view_side, view) {
+                            match planned {
                                 Ok(spell::Spelled::Replace(s)) => Stance::Replace {
                                     pieces: s.pieces,
                                     rung: s.rung,

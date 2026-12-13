@@ -65,7 +65,7 @@ fn wp438_diagnostics_distinguish_equal_presumed_positions() {
         presumed.push(message.to_owned());
         let judged = &get_field(&result, "migration_verdicts").unwrap().as_array().unwrap()[0];
         assert_eq!(get_str(judged, "verdict"), Some("unverified"), "{result:?}");
-        let want = if round == 0 { "site_refuted" } else { "site_unobserved" };
+        let want = if round == 0 { "site_refuted" } else { "site_blinded" };
         assert_eq!(strs(judged, "reasons"), ["not_parsed", want], "{result:?}");
     }
     assert_eq!(presumed[0], presumed[1]);

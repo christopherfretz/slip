@@ -24,6 +24,7 @@ pub enum SiteAnswer {
     Confirmed,
     Refuted,
     Unobserved,
+    Blinded,
 }
 
 /// A reader's direct post-parse result, or its ordinary obligation slot.
@@ -150,6 +151,7 @@ pub enum MigrationReason {
     Spelling,
     SiteRefuted,
     SiteUnobserved,
+    SiteBlinded,
 }
 
 impl MigrationReason {
@@ -166,6 +168,7 @@ impl MigrationReason {
             Self::Spelling => "spelling",
             Self::SiteRefuted => "site_refuted",
             Self::SiteUnobserved => "site_unobserved",
+            Self::SiteBlinded => "site_blinded",
         }
     }
 }
@@ -448,10 +451,11 @@ impl Report {
                 }
                 for &(site, answer) in sites.rejected_by_reader.get(&observer).into_iter().flatten()
                 {
-                    reasons.insert(if answer == SiteAnswer::Refuted {
-                        MigrationReason::SiteRefuted
-                    } else {
-                        MigrationReason::SiteUnobserved
+                    reasons.insert(match answer {
+                        SiteAnswer::Refuted => MigrationReason::SiteRefuted,
+                        SiteAnswer::Blinded => MigrationReason::SiteBlinded,
+                        SiteAnswer::Unobserved => MigrationReason::SiteUnobserved,
+                        SiteAnswer::Confirmed => unreachable!("only rejected sites are listed"),
                     });
                     rejected_sites.insert(site.clone());
                 }
@@ -696,9 +700,12 @@ fn site_answer(
     attributed_parse_errors: &mut AttributedErrors,
 ) -> SiteAnswer {
     let mut confirmed = !readers.is_empty();
+    let mut diagnosed = false;
+    let mut other_missing = false;
     let mut refuted = false;
     for (id, reading) in readers {
         let row = observers[id];
+        diagnosed |= row.state == State::NotParsed;
         if slots.is_some_and(|slots| attributed_parse_errors.match_points(row, file, slots)) {
             refuted = true;
             confirmed = false;
@@ -716,12 +723,18 @@ fn site_answer(
                 attributed_parse_errors.direct.insert(*id);
             }
         }
-        confirmed &= answer == SiteAnswer::Confirmed && parsed && read_file;
+        let received = answer == SiteAnswer::Confirmed && parsed && read_file;
+        confirmed &= received;
+        other_missing |= !received
+            && (row.state != State::NotParsed
+                || matches!(reading, CandidateReading::Answer(SiteAnswer::Unobserved)));
     }
     if refuted {
         SiteAnswer::Refuted
     } else if confirmed {
         SiteAnswer::Confirmed
+    } else if diagnosed && !other_missing {
+        SiteAnswer::Blinded
     } else {
         SiteAnswer::Unobserved
     }

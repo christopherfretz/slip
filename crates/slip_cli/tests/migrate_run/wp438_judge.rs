@@ -12,7 +12,7 @@ int detail::hash_value(Number a) { return a.n; }
 int main() { Number a{1}; return detail::hash_value(a += 3L) - 4; }
 "#;
 
-fn run(root: &Path, limit: &str, source: &str, policy: &str, unrelated_refusal: bool) -> Value {
+fn run(root: &Path, limit: &str, source: &str, policy: &str, additional: &[(&str, &str)]) -> Value {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
@@ -24,10 +24,11 @@ fn run(root: &Path, limit: &str, source: &str, policy: &str, unrelated_refusal: 
     )
     .unwrap();
     let mut units = vec!["m.cpp"];
-    if unrelated_refusal {
-        fs::write(src.join("own.h"), wp378_namespace_pin::WP378_REGISTRY).unwrap();
-        fs::write(src.join("r.cpp"), wp378_namespace_pin::WP378_REGISTRY_USER).unwrap();
-        units.push("r.cpp");
+    for &(path, text) in additional {
+        fs::write(src.join(path), text).unwrap();
+        if Path::new(path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("cpp")) {
+            units.push(path);
+        }
     }
     let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &units);
     let mut args = os(&[
@@ -75,13 +76,13 @@ fn count(summary: &Value, name: &str) -> u64 {
 #[test]
 fn wp438_post_parse_certifies_the_conditional_namespace_view() {
     let disabled = test_root("wp438-judge-disabled");
-    let summary = run(&disabled, "0", SOURCE, "", false);
+    let summary = run(&disabled, "0", SOURCE, "", &[]);
     assert_eq!(count(&summary, "m4.rq.judge.passes"), 0, "{summary:?}");
     assert_eq!(count(&summary, "m4.rq.cert.post"), 0, "{summary:?}");
     assert_eq!(get_str(&summary, "plan_state"), Some("refused"), "{summary:?}");
 
     let enabled = test_root("wp438-judge-enabled");
-    let summary = run(&enabled, "4", SOURCE, "", false);
+    let summary = run(&enabled, "4", SOURCE, "", &[]);
     let passes = count(&summary, "m4.rq.judge.passes");
     assert!((1..=4).contains(&passes), "{summary:?}");
     assert!(count(&summary, "m4.rq.cert.post") > 0, "{summary:?}");
@@ -127,15 +128,25 @@ template<class T> int call(T t) { return legacy::pick(t); }
 int main() { return call(42) - 42; }
 ";
     let disabled = test_root("wp438-kj1-disabled");
-    let baseline = run(&disabled, "0", source, "", false);
+    let baseline = run(&disabled, "0", source, "", &[]);
     assert_eq!(count(&baseline, "m4.rq.cert.post"), 0, "{baseline:?}");
 
     let enabled = test_root("wp438-kj1-enabled");
-    let summary = run(&enabled, "4", source, "", false);
+    let summary = run(&enabled, "4", source, "", &[]);
     assert_eq!(count(&summary, "m4.rq.cert.post"), 1, "{summary:?}");
     assert_eq!(count(&summary, "m4.rq.judge.refuted"), 0, "{summary:?}");
     assert_eq!(count(&summary, "m4.rq.judge.unobserved"), 0, "{summary:?}");
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
+    let [round] = rounds else {
+        panic!("{summary:?}");
+    };
+    let passes = get_field(round, "judge_passes").unwrap().as_array().unwrap();
+    let [pass] = passes else {
+        panic!("{summary:?}");
+    };
+    let classes = get_field(pass, "sites_by_class").unwrap();
+    assert_eq!(get_u64(classes, "spell_rejected:anchor_unnamed"), Some(1), "{summary:?}");
     let id = Digest::from_hex(get_str(&summary, "overlay").unwrap()).unwrap();
     let store = Store::open(&enabled.join("store"), Access::Shared).unwrap();
     let overlay =
@@ -174,38 +185,50 @@ int main() { return call(legacy::Stay{}, 42) - 42; }
         source,
         "stay legacy::Stay
 ",
-        false,
+        &[],
     );
     assert_eq!(count(&summary, "m4.rq.judge.passes"), 0, "{summary:?}");
     assert_eq!(count(&summary, "m4.rq.cert.post"), 0, "{summary:?}");
 }
 
 #[test]
-fn wp438_judges_spellings_before_adopting_unrelated_pins() {
-    let disabled = test_root("wp438-early-judge-disabled");
-    let ordinary = run(&disabled, "0", SOURCE, "", true);
+fn wp438_pins_a_nonoffered_shared_refusal_before_judging_spellings() {
     let enabled = test_root("wp438-early-judge-enabled");
-    let previewed = run(&enabled, "4", SOURCE, "", true);
-    let first = get_field(&previewed, "rounds").unwrap().as_array().unwrap().first().unwrap();
-    let passes = get_field(first, "judge_passes").unwrap().as_array().unwrap();
-    assert_eq!(passes.len(), 1, "{previewed:?}");
-    assert_eq!(get_field(&passes[0], "preview"), Some(&Value::Bool(true)));
-    assert_eq!(get_u64(first, "m4.rq.cert.post"), Some(3), "{previewed:?}");
-    assert_eq!(get_str(first, "edit_set_state"), Some("refused"), "{previewed:?}");
-    assert!(get_u64(first, "pins_added").is_some_and(|n| n > 0), "{previewed:?}");
-    assert_ne!(get_str(&passes[0], "overlay"), get_str(&previewed, "overlay"));
-    let id = Digest::from_hex(get_str(&passes[0], "overlay").unwrap()).unwrap();
-    let store = Store::open(&enabled.join("store"), Access::Shared).unwrap();
-    let overlay =
-        Overlay::from_bytes(&store.read_object(Object::Overlay, &id).unwrap().unwrap()).unwrap();
-    assert!(store.read_object(Object::EditSet, &overlay.edits).unwrap().is_none());
-
-    let pins = |root: &Path| fs::read_to_string(root.join("store/pins-explain.1")).unwrap();
-    let ordinary_pins = pins(&disabled);
-    let previewed_pins = pins(&enabled);
-    let m_refusal =
-        |line: &str| line.contains("admit_image_lookup_failed") && line.contains("/m.cpp\t");
-    assert!(ordinary_pins.lines().any(m_refusal), "{ordinary:?}");
-    assert!(!previewed_pins.lines().any(m_refusal), "{previewed_pins}");
-    assert!(previewed_pins.contains("macro_body"), "{previewed_pins}");
+    let shared = r#"#include "own.h"
+INSTREG(legacy::GCRegistry)
+inline int user() { return legacy::Registry<legacy::GCS>::Head ? 1 : 0; }
+"#;
+    let source = format!("#include \"registry-user.h\"\n{SOURCE}");
+    let summary = run(
+        &enabled,
+        "4",
+        &source,
+        "",
+        &[
+            ("own.h", wp378_namespace_pin::WP378_REGISTRY),
+            ("registry-user.h", shared),
+            ("r.cpp", "#include \"registry-user.h\"\n"),
+        ],
+    );
+    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
+    let first = rounds.first().unwrap();
+    assert_eq!(get_u64(first, "m4.rq.judge.passes"), Some(0), "{summary:?}");
+    assert!(get_u64(first, "pins_added").is_some_and(|n| n > 0), "{summary:?}");
+    assert!(
+        get_u64(get_field(first, "m4.rq.judge.pre_pin").unwrap(), "macro_body")
+            .is_some_and(|n| n > 0),
+        "{summary:?}"
+    );
+    assert!(rounds.iter().skip(1).any(|r| get_u64(r, "m4.rq.cert.post") == Some(3)), "{summary:?}");
+    assert_eq!(count(&summary, "m4.rq.judge.blinded"), 0, "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    let patch = fs::read_to_string(enabled.join("final.patch")).unwrap();
+    assert!(patch.contains("acme::detail::hash_value"), "{patch}");
+    wp343_compile_image(
+        "wp438-pre-pin",
+        &enabled.join("src"),
+        &enabled.join("vfs.json"),
+        &["m.cpp", "r.cpp"],
+        &patch,
+    );
 }

@@ -4026,15 +4026,20 @@ For the selected spelling, use one of two certificates:
   See `verify.md` §10.2 for reader scope, attribution and the failure rules.
 
 One judge pass verifies the joined provisional image for the folded basis.
-All its outstanding spelling obligations are judged together before the fold
-adopts any new refusal pins. When unrelated refusals make the indivisible
-edit set unpublishable, the judge may parse a provisional reduction of the
-same map basis that keeps the ordinary explicit group and overlap checks.
-Confirmations in this image may suppress the corresponding spelling pins
-for this fold. The ordinary indivisible reduction still owns all other
-refusals. This image cannot be the final patch, and a later fold must
-establish its own certificates. A refuted or
-unobserved site advances to the next eligible rung, at most once per pass.
+All its outstanding spelling obligations are judged together. First apply
+the ordinary pins and directive fallbacks for refusals without a common
+candidate. Re-fold before parsing a provisional image so the edits use
+the post-pin dispositions. Defer the candidate sites' pins during this
+step. A preview still preserves the explicit edit groups and overlap
+checks. It cannot become the final patch unless the exact judged image
+also satisfies the ordinary indivisible reduction.
+
+A refuted or unobserved site advances at most once per pass. If diagnosed
+readers account for all missing answers at a site, that site is blinded
+unless a physical diagnostic refutes its spelling. A blinded site keeps its rung and
+supplies no new pins. If another site advances, recheck the blinded site
+on the resulting image. If a site exhausts its ladder and pins, re-fold
+before rechecking the remaining sites.
 Avoid parsing again solely for byte-identical candidates when the proof inputs
 are also identical. A previously confirmed site stays at its rung while it
 continues to confirm in the resulting overlay. Evidence for a different
@@ -4374,13 +4379,17 @@ discarded bases.
 | `m4.rq.cert.plan` | Distinct final physical sites whose selected spelling has C-plan. |
 | `m4.rq.cert.post` | Distinct final physical sites whose selected spelling needed and obtained C-post. |
 | `m4.rq.judge.refuted` | Sum of the number of distinct physical sites refuted in each pass. |
-| `m4.rq.judge.unobserved` | Sum of the number of distinct physical sites unobserved in each pass, excluding sites already refuted in that pass. |
+| `m4.rq.judge.unobserved` | Sum of distinct physical sites unobserved in each pass. |
+| `m4.rq.judge.blinded` | Sum of distinct physical sites whose missing answers in each pass all come from diagnosed required readers. |
+| `m4.rq.judge.pre_pin` | Refusal classes that blocked provisional parsing until the next fold. |
+| `judge_passes[].sites_by_class` | Joined physical sites counted by their ordinary refusal class in this pass. |
 | `m4.rq.judge.passes` | Provisional verify passes started for this invocation. |
 | `judge_unattributed` | Distinct observers in the final judged image with at least one determinate rejection that lacks exact association with a provisional spelling. Carry the observer IDs and original evidence. |
 
 Each fold round's `judge_passes` array records the verify round and overlay
-ID for each provisional image, its C-plan and C-post confirmations, refuted
-and unobserved sites, and the IDs of observers with unattributed rejections.
+ID for each provisional image, its C-plan and C-post confirmations, refuted,
+unobserved and blinded sites, ordinary refusal classes, and the IDs of
+observers with unattributed rejections.
 The per-pass confirmations describe that provisional image even when the
 image is later discarded.
 

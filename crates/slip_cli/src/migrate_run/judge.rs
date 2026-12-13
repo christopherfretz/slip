@@ -10,10 +10,14 @@ use slip_exec::pool::{self, JobExtra};
 use slip_exec::process::ProcSampler;
 use slip_exec::store::{Object, Store};
 use slip_model::declared::Declared;
-use slip_model::editset::{EditSet, SetState};
+use slip_model::edits::{Place, Reason};
+use slip_model::editset::{Cause, EditSet, SetState};
 use slip_model::overlay::Overlay;
 use slip_model::transform::Transform;
 use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
+use slip_refactor::relocate::harness::{
+    DirectiveContests, pins_by_class_deferring, spell_class, spell_rejected_codes,
+};
 use slip_verify::run::migration::{JudgeInput, SiteAnswer};
 
 use super::judge_sites::{self, Choice, Offers, Site};
@@ -30,11 +34,12 @@ const FIRST_JUDGE_ROUND: u64 = 1 << 63;
 pub(super) struct Driver {
     next_round: u64,
     pre_ready: Option<bool>,
+    blinded: BTreeSet<Site>,
 }
 
 impl Default for Driver {
     fn default() -> Self {
-        Self { next_round: FIRST_JUDGE_ROUND, pre_ready: None }
+        Self { next_round: FIRST_JUDGE_ROUND, pre_ready: None, blinded: BTreeSet::new() }
     }
 }
 
@@ -47,6 +52,9 @@ pub(super) struct Counts {
     pub post: u64,
     pub refuted: u64,
     pub unobserved: u64,
+    pub blinded: u64,
+    pub pre_pin: BTreeMap<String, u64>,
+    pub deferred: BTreeSet<Site>,
     pub unattributed: BTreeSet<Digest>,
 }
 
@@ -55,10 +63,12 @@ pub(super) struct Pass {
     pub verify_round: u64,
     pub overlay: Digest,
     pub preview: bool,
+    pub classes: BTreeMap<String, u64>,
     pub plan: u64,
     pub post: u64,
     pub refuted: u64,
     pub unobserved: u64,
+    pub blinded: u64,
     pub unattributed: BTreeSet<Digest>,
 }
 
@@ -100,15 +110,49 @@ impl Basis<'_> {
         if choices.is_empty() {
             return Ok((None, counts));
         }
+        let spent = driver.next_round - FIRST_JUDGE_ROUND;
+        let budget = self.args.judge_rounds.saturating_sub(spent);
+        if budget == 0 {
+            counts
+                .deferred
+                .extend(choices.keys().filter(|site| driver.blinded.contains(*site)).cloned());
+            return Ok((None, counts));
+        }
+        let deferred = places(self.ordinary, choices.keys());
+        let hard = pins_by_class_deferring(self.ordinary, &DirectiveContests::default(), &deferred);
+        counts.pre_pin = hard
+            .classes
+            .into_iter()
+            .filter(|(class, _)| class != "spell_rejected")
+            .map(|(class, (sites, _, _))| (class, sites))
+            .chain(hard.spell)
+            .collect();
+        let candidate_ranges: BTreeSet<_> = choices
+            .keys()
+            .map(|site| (site.file.path.as_slice(), u64::from(site.lo), u64::from(site.hi)))
+            .collect();
+        let dropped = remaining_dropped
+            .iter()
+            .filter(|(path, lo, hi)| !candidate_ranges.contains(&(path.as_slice(), *lo, *hi)))
+            .count() as u64;
+        if dropped != 0 {
+            counts.pre_pin.insert("rq_unemitted".to_owned(), dropped);
+        }
+        if !counts.pre_pin.is_empty() {
+            // Build the post-pin basis before parsing any candidate. Leaving
+            // an old name in a moved entity's reader would blind that reader.
+            counts.deferred.extend(choices.into_keys());
+            return Ok((None, counts));
+        }
+        let classes = refusal_classes(self.ordinary);
         let mut make_declared = Some(make_declared);
         let mut declared = None;
         let blobs = StoreBlobs(self.store);
-        let spent = driver.next_round - FIRST_JUDGE_ROUND;
         let mut confirmed = BTreeMap::new();
-        for _ in 0..self.args.judge_rounds.saturating_sub(spent) {
+        for _ in 0..budget {
             let (ordinary_id, ordinary) = self.reduce(offers, &choices, false)?;
-            let refused = ordinary.state != SetState::Accepted;
-            let (set_id, set) = if refused {
+            let preview = ordinary.state != SetState::Accepted;
+            let (set_id, set) = if preview {
                 self.reduce(offers, &choices, true)?
             } else {
                 (ordinary_id, ordinary)
@@ -116,12 +160,6 @@ impl Basis<'_> {
             if set.state != SetState::Accepted {
                 break;
             }
-            let preview = refused
-                || remaining_dropped.iter().any(|(path, lo, hi)| {
-                    !choices.keys().any(|s| {
-                        s.file.path == *path && u64::from(s.lo) == *lo && u64::from(s.hi) == *hi
-                    })
-                });
             let kept = kept_spellings(&set, self.retained.clone())?;
             let heads = head_obligations(&set, self.heads)?;
             let mut all_kept = kept.clone();
@@ -204,18 +242,23 @@ impl Basis<'_> {
                 verify_round: round,
                 overlay: overlay_id,
                 preview,
+                classes: classes_of(self.ordinary, choices.keys(), &classes),
                 plan: 0,
                 post: 0,
                 refuted: 0,
                 unobserved: 0,
+                blinded: 0,
                 unattributed: checked.unattributed,
             };
             confirmed.clear();
             let mut results = sites.iter().zip(&checked.sites);
+            let mut exhausted = false;
+            counts.deferred.clear();
+            driver.blinded.clear();
             choices.retain(|physical, choice| {
                 let (site, &answer) = results.next().expect("one answer per joined site");
                 let certified = choice.plan_certified();
-                let plan_proof = answer != SiteAnswer::Refuted
+                let plan_proof = !matches!(answer, SiteAnswer::Refuted | SiteAnswer::Blinded)
                     && certified
                     && site.ordinary.is_some()
                     && !checked.observers.iter().any(|o| {
@@ -234,13 +277,22 @@ impl Basis<'_> {
                 match answer {
                     SiteAnswer::Refuted => pass.refuted += 1,
                     SiteAnswer::Unobserved => pass.unobserved += 1,
+                    SiteAnswer::Blinded => {
+                        pass.blinded += 1;
+                        driver.blinded.insert(physical.clone());
+                        counts.deferred.insert(physical.clone());
+                    }
                     SiteAnswer::Confirmed => unreachable!("handled above"),
                 }
-                choice.advance()
+                let has_candidate = choice.review(answer);
+                exhausted |= !has_candidate;
+                has_candidate
             });
-            let accepted = pass.refuted == 0 && pass.unobserved == 0;
+            let changed = pass.refuted != 0 || pass.unobserved != 0;
+            let accepted = !changed && pass.blinded == 0;
             counts.refuted += pass.refuted;
             counts.unobserved += pass.unobserved;
+            counts.blinded += pass.blinded;
             counts.unattributed.clone_from(&pass.unattributed);
             counts.passes.push(pass);
             if accepted && !preview {
@@ -258,7 +310,13 @@ impl Basis<'_> {
                     counts,
                 ));
             }
-            if accepted || choices.is_empty() {
+            if exhausted {
+                // A refused site returned to its ordinary claim. Re-fold
+                // its pins before changing the basis of the remaining sites.
+                counts.deferred.extend(choices.keys().cloned());
+                break;
+            }
+            if !changed || choices.is_empty() {
                 break;
             }
         }
@@ -370,4 +428,43 @@ impl Basis<'_> {
         }
         Ok(true)
     }
+}
+
+/// Project exact candidate sites into the current reduction's file table.
+pub(super) fn places<'a>(
+    set: &EditSet,
+    sites: impl IntoIterator<Item = &'a Site>,
+) -> BTreeSet<Place> {
+    sites.into_iter().filter_map(|site| judge_sites::place(set, site)).collect()
+}
+
+fn refusal_classes(set: &EditSet) -> BTreeMap<Place, String> {
+    let codes = spell_rejected_codes(set);
+    set.refusals
+        .iter()
+        .filter(|r| r.macro_site.is_none())
+        .filter_map(|r| {
+            let place = Place { file: r.file?, lo: r.lo, hi: r.hi };
+            let class = match (r.cause, r.reason) {
+                (Cause::SiteRefused, Reason::SpellRejected) => spell_class(codes.get(&place)),
+                (Cause::SiteRefused, reason) => reason.name().to_owned(),
+                (cause, _) => cause.name().to_owned(),
+            };
+            Some((place, class))
+        })
+        .collect()
+}
+
+fn classes_of<'a>(
+    set: &EditSet,
+    sites: impl IntoIterator<Item = &'a Site>,
+    classes: &BTreeMap<Place, String>,
+) -> BTreeMap<String, u64> {
+    let mut totals = BTreeMap::new();
+    for at in places(set, sites) {
+        if let Some(class) = classes.get(&at) {
+            *totals.entry(class.clone()).or_default() += 1;
+        }
+    }
+    totals
 }

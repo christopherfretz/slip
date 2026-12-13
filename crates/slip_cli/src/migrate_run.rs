@@ -47,8 +47,8 @@ use slip_reduce::fold::{
 };
 use slip_reduce::{ResidueOptions, ResidueRange};
 use slip_refactor::relocate::harness::{
-    PinSplit, RefusalPins, collect_refusal_pins_except, count_edit_set_refusals,
-    directive_contests, macro_edits_by_tier, pins_by_class_except, require_harness_gate,
+    PinSplit, RefusalPins, collect_refusal_pins_deferring, count_edit_set_refusals,
+    directive_contests, macro_edits_by_tier, pins_by_class_deferring, require_harness_gate,
 };
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 
@@ -764,8 +764,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         // WP-361: a contest over a directive's image adds the directive to the
         // fallback set and pins nothing.
         let contests = directive_contests(&edit_set).new_only(&fallback);
-        let refusal_pins = collect_refusal_pins_except(&edit_set, &contests);
-        let by_class = pins_by_class_except(&edit_set, &contests);
+        let deferred = judge::places(&edit_set, &judge_counts.deferred);
+        let refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, &deferred);
+        let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
         // A round that grows the fallback set takes no pins, so it splits none.
         let split =
             if refusal_pins.fallback_grows { PinSplit::default() } else { by_class.split(&pins) };
@@ -789,6 +790,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let stop_reason = match step {
             Step::Stop("pin_none")
                 if a.residue_budget != 0
+                    && judge_counts.deferred.is_empty()
                     && let Some(proposals) = &residue_proposals =>
             {
                 let readers = residue_readers(&edit_set, &tracks);
@@ -1922,7 +1924,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
     json_obj(fields)
 }
 
-fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 10] {
+fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 12] {
     let observers = |ids: &BTreeSet<Digest>| {
         Value::Array(ids.iter().map(|id| Value::Str(id.to_string())).collect())
     };
@@ -1931,10 +1933,12 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 10] {
             ("verify_round", json_u64(pass.verify_round)),
             ("overlay", Value::Str(pass.overlay.to_string())),
             ("preview", Value::Bool(pass.preview)),
+            ("sites_by_class", map_to_json(&pass.classes)),
             ("m4.rq.cert.plan", json_u64(pass.plan)),
             ("m4.rq.cert.post", json_u64(pass.post)),
             ("m4.rq.judge.refuted", json_u64(pass.refuted)),
             ("m4.rq.judge.unobserved", json_u64(pass.unobserved)),
+            ("m4.rq.judge.blinded", json_u64(pass.blinded)),
             ("judge_unattributed", json_u64(pass.unattributed.len() as u64)),
             ("judge_unattributed_observers", observers(&pass.unattributed)),
         ])
@@ -1946,6 +1950,8 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 10] {
         ("m4.rq.cert.post", json_u64(judge.post)),
         ("m4.rq.judge.refuted", json_u64(judge.refuted)),
         ("m4.rq.judge.unobserved", json_u64(judge.unobserved)),
+        ("m4.rq.judge.blinded", json_u64(judge.blinded)),
+        ("m4.rq.judge.pre_pin", map_to_json(&judge.pre_pin)),
         ("m4.rq.judge.passes", json_u64(judge.passes.len() as u64)),
         ("judge_passes", Value::Array(passes.collect())),
         ("judge_unattributed", json_u64(judge.unattributed.len() as u64)),
@@ -2053,6 +2059,10 @@ fn render_summary_json(
             total.passes.extend(round.passes.iter().cloned());
             total.refuted += round.refuted;
             total.unobserved += round.unobserved;
+            total.blinded += round.blinded;
+            for (class, n) in &round.pre_pin {
+                *total.pre_pin.entry(class.clone()).or_default() += n;
+            }
         }
         total.passes.extend(final_passes);
         fields.extend(judge_fields(&total));

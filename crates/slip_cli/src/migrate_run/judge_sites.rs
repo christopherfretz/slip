@@ -15,7 +15,7 @@ use slip_refactor::relocate::requalify::{
     ExpectedBinding, JudgeAction, JudgeCertificate, JudgeRung, JudgeSite,
 };
 use slip_verify::run::migration::{
-    CandidateReading, CandidateSite, OrdinarySlots, PhysicalSite, SlotUse,
+    CandidateReading, CandidateSite, OrdinarySlots, PhysicalSite, SiteAnswer, SlotUse,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -266,7 +266,12 @@ pub(super) struct Choice<'a> {
 }
 
 impl Choice<'_> {
-    pub fn advance(&mut self) -> bool {
+    /// Return whether this site still has a candidate. A diagnosis at a
+    /// different site does not consume this site's current spelling.
+    pub fn review(&mut self, answer: SiteAnswer) -> bool {
+        if matches!(answer, SiteAnswer::Blinded | SiteAnswer::Confirmed) {
+            return true;
+        }
         self.tried.push(self.joined.action.clone());
         let Some(joined) = choose(self.readers, self.offers, Some(self.joined.rung), &self.tried)
         else {
@@ -281,7 +286,7 @@ impl Choice<'_> {
     }
 }
 
-fn place(set: &EditSet, site: &Site) -> Option<Place> {
+pub(super) fn place(set: &EditSet, site: &Site) -> Option<Place> {
     let file = set.files.binary_search(&site.file).ok()?;
     Some(Place { file: file as u64, lo: u64::from(site.lo), hi: u64::from(site.hi) })
 }
@@ -402,10 +407,13 @@ pub(super) fn bind(
             OrdinarySlots { lo, hi, indices }
         });
         if ordinary.is_none() {
-            readers.extend(choice.joined.readings.keys().map(|&id| {
-                use slip_verify::run::migration::SiteAnswer;
-                (id, CandidateReading::Answer(SiteAnswer::Unobserved))
-            }));
+            readers.extend(
+                choice
+                    .joined
+                    .readings
+                    .keys()
+                    .map(|&id| (id, CandidateReading::Answer(SiteAnswer::Unobserved))),
+            );
         }
         sites.push(CandidateSite {
             location: PhysicalSite {
@@ -523,10 +531,15 @@ mod tests {
         assert_eq!(joined.readings[&b].rung, Full);
         let mut choice = Choice { joined, readers: &readers, offers: &offers, tried: Vec::new() };
         assert!(!choice.plan_certified());
-        assert!(choice.advance());
+        let mut neighbour = choice.clone();
+        assert!(choice.review(SiteAnswer::Refuted));
+        assert!(neighbour.review(SiteAnswer::Blinded));
+        assert_eq!(neighbour.joined.rung, Full);
+        assert!(neighbour.review(SiteAnswer::Confirmed));
+        assert_eq!(neighbour.joined.action, &JudgeAction::Replace(b"to::x".to_vec()));
         assert_eq!(choice.joined.rung, Rooted);
         assert!(choice.plan_certified());
-        assert!(!choice.advance());
+        assert!(!choice.review(SiteAnswer::Refuted));
         assert!(choose(&BTreeSet::from([a, b, Digest([4; 32])]), &offers, None, &[]).is_none());
     }
 }

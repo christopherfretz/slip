@@ -121,7 +121,7 @@ fn a_diagnosed_sole_reader_cannot_witness_a_site_in_an_independent_tu() {
     add_parse(&mut report, 0, verified(2));
     let sites = [site(&[(1, SiteAnswer::Confirmed)])];
     let judged = report.migration_verdicts(input(&sites)).unwrap();
-    assert_eq!(judged.sites, [SiteAnswer::Unobserved]);
+    assert_eq!(judged.sites, [SiteAnswer::Blinded]);
     assert_eq!(judged.unattributed, [d(1)].into());
     assert_eq!(judged.verdict, RunVerdict::NotVerified);
     assert!(judged.run_wide_failure);
@@ -132,7 +132,7 @@ fn a_diagnosed_sole_reader_cannot_witness_a_site_in_an_independent_tu() {
     assert_eq!(judged.observers[1].tier, MigrationTier::Unverified);
     assert_eq!(
         judged.observers[1].reasons.iter().copied().collect::<Vec<_>>(),
-        [MigrationReason::NotParsed, MigrationReason::SiteUnobserved],
+        [MigrationReason::NotParsed, MigrationReason::SiteBlinded],
     );
     assert!(judged.observers[1].sites.contains(&sites[0].location));
 
@@ -192,12 +192,12 @@ fn unattributed_rejections_are_counted_per_reader() {
 }
 
 #[test]
-fn every_reader_is_vetoed_when_a_shared_site_is_unobserved_or_refuted() {
+fn every_reader_is_vetoed_when_a_shared_site_is_blinded_or_refuted() {
     let mut report = report(false, false);
     add_parse(&mut report, 0, verified(2));
     add_parse(&mut report, 1, unparsed_shard(1, Status::Diagnosed, "invalid declarator"));
     for (failed, reason) in [
-        (SiteAnswer::Unobserved, MigrationReason::SiteUnobserved),
+        (SiteAnswer::Blinded, MigrationReason::SiteBlinded),
         (SiteAnswer::Refuted, MigrationReason::SiteRefuted),
     ] {
         let sites = [site(&[(1, failed), (2, SiteAnswer::Confirmed)])];
@@ -409,10 +409,7 @@ fn physical_diagnostics_cover_only_exact_candidates_and_their_readers() {
         candidate.location.hi = obligation.hi;
         let judged = report.migration_verdicts(input(&[candidate])).unwrap();
         let refuted = binding == IMAGE && offset < 7;
-        assert_eq!(
-            judged.sites,
-            [if refuted { SiteAnswer::Refuted } else { SiteAnswer::Unobserved }]
-        );
+        assert_eq!(judged.sites, [if refuted { SiteAnswer::Refuted } else { SiteAnswer::Blinded }]);
         assert_eq!(judged.unattributed.contains(&d(1)), !refuted || total != 1);
         assert_eq!(
             judged.observers[1].tier,
@@ -457,7 +454,54 @@ fn one_physical_point_cannot_refute_two_overlapping_candidates() {
         candidate
     });
     let judged = report.migration_verdicts(input(&sites)).unwrap();
-    assert_eq!(judged.sites, [SiteAnswer::Unobserved; 2]);
+    assert_eq!(judged.sites, [SiteAnswer::Blinded; 2]);
     assert_eq!(judged.unattributed, [d(1)].into());
     assert_eq!(judged.observers[1].tier, MigrationTier::Verified);
+}
+
+#[test]
+fn a_refuted_shared_site_blinds_its_neighbour_until_the_next_image() {
+    use slip_model::DiagnosticPoint;
+    let obligations = vec![
+        Obligation { file: 0, lo: 3, hi: 5, key: d(5) },
+        Obligation { file: 0, lo: 6, hi: 8, key: d(6) },
+    ];
+    let sites = obligations
+        .iter()
+        .enumerate()
+        .map(|(i, obligation)| {
+            let mut candidate = ordinary_site(&[(1, i), (2, i)], &[(i, SlotUse::CandidateOnly)]);
+            candidate.location.lo = obligation.lo;
+            candidate.location.hi = obligation.hi;
+            let slots = candidate.ordinary.as_mut().unwrap();
+            slots.lo = obligation.lo;
+            slots.hi = obligation.hi;
+            candidate
+        })
+        .collect::<Vec<_>>();
+    let mut first = report_with_spellings(false, false, obligations.clone());
+    for (position, id) in [1, 2].into_iter().enumerate() {
+        let mut failed = unparsed_shard(id, Status::Diagnosed, "invalid name");
+        failed.inputs = Some(vec![FileRef { path: FILE.to_vec(), size: 11, content: d(0xcd) }]);
+        failed.binding.as_mut().unwrap().overlay = Some(IMAGE);
+        first.add_at(position as u64, &failed.observer, MAIN, Some(&failed), MAP_OK);
+        first.migration_diagnostic_points(
+            position as u64,
+            &failed,
+            &[DiagnosticPoint { input: 0, offset: 4 }],
+        );
+    }
+    let checked = first.migration_verdicts(input(&sites)).unwrap();
+    assert_eq!(checked.sites, [SiteAnswer::Refuted, SiteAnswer::Blinded]);
+    assert!(checked.unattributed.is_empty());
+
+    let mut second = report_with_spellings(false, false, obligations);
+    for (position, id) in [1, 2].into_iter().enumerate() {
+        let mut clean = with_spellings(verified(id), 2, &[], &[]);
+        clean.spellings.as_mut().unwrap().held = vec![Span { first: 0, count: 2 }];
+        add_parse(&mut second, position as u64, clean);
+    }
+    let checked = second.migration_verdicts(input(&sites)).unwrap();
+    assert_eq!(checked.sites, [SiteAnswer::Confirmed, SiteAnswer::Confirmed]);
+    assert!(checked.unattributed.is_empty());
 }
