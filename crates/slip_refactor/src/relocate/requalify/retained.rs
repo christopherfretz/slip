@@ -193,7 +193,7 @@ impl<'u> PlanSession<'u> {
         &self,
         operator_using: bool,
     ) -> Option<Result<&RequalSession<'u, 'static>, &SplitSegmentRefusal>> {
-        (!self.operator_only || operator_using).then(|| self.proof.as_ref())
+        (!self.operator_only || operator_using).then_some(self.proof.as_ref())
     }
 }
 
