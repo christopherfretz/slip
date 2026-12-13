@@ -520,6 +520,8 @@ pub struct WorkerArgs {
     /// proposals aggregated by `ContestTally` (`docs/wp/WP-272.md`).
     pub migrate_sites_dir: Option<PathBuf>,
     pub migrate_judge_sites: bool,
+    /// Scratch directory for D-1 post-parse physical diagnostic points.
+    pub verify_diagnostics_dir: Option<PathBuf>,
 }
 
 /// The post-image of the command line (`--root`, `--post`; §8.7): the
@@ -1619,6 +1621,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-transform",
             "--migrate-sites-dir",
             "--migrate-judge-sites",
+            "--verify-diagnostics-dir",
             "--closed-world",
         ],
         &["--survey-cover-records", "--closed-world", "--migrate-judge-sites"],
@@ -1675,6 +1678,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_transform,
         migrate_sites_dir,
         migrate_judge_sites,
+        verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))
 }
 

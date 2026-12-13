@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use slip_model::json::Value;
 use slip_model::overlay::Overlay;
 use slip_model::spellings::Spellings;
-use slip_model::{Digest, Shard};
+use slip_model::{DiagnosticPoint, Digest, Shard, Status};
 
 use super::{OverlayRun, Report, RunVerdict, State, bytes, digest, obj, uv};
 
@@ -200,6 +200,7 @@ pub(super) struct ObserverRow {
     post_files: BTreeSet<usize>,
     /// The ordinary section already accepted by `Report::read_sections`.
     spellings: Option<Spellings>,
+    diagnostics: Option<PhysicalErrors>,
 }
 
 impl ObserverRow {
@@ -229,7 +230,7 @@ impl ObserverRow {
         } else {
             None
         };
-        Self { id, state, post_scope_known, post_files, spellings }
+        Self { id, state, post_scope_known, post_files, spellings, diagnostics: None }
     }
 
     fn spelling_answer(&self, index: usize) -> SiteAnswer {
@@ -254,6 +255,40 @@ impl ObserverRow {
                     || s.failed.binary_search_by_key(&index, |failure| failure.index).is_ok()
             })
         })
+    }
+}
+
+#[derive(Clone, Debug)]
+struct PhysicalErrors {
+    total: u64,
+    points: Vec<(usize, u64)>,
+}
+
+#[derive(Default)]
+struct AttributedErrors {
+    direct: BTreeSet<Digest>,
+    physical: BTreeMap<Digest, BTreeSet<usize>>,
+}
+
+impl AttributedErrors {
+    fn covers(&self, row: &ObserverRow) -> bool {
+        row.diagnostics.as_ref().map_or_else(
+            || self.direct.contains(&row.id),
+            |errors| self.physical.get(&row.id).map_or(0, BTreeSet::len) as u64 == errors.total,
+        )
+    }
+
+    fn match_points(&mut self, row: &ObserverRow, file: usize, slots: &OrdinarySlots) -> bool {
+        let Some(errors) = &row.diagnostics else { return false };
+        let matching = errors.points.iter().enumerate().filter_map(|(index, &(i, offset))| {
+            (i == file && (slots.lo..slots.hi).contains(&offset)).then_some(index)
+        });
+        let mut matching = matching.peekable();
+        if matching.peek().is_none() {
+            return false;
+        }
+        self.physical.entry(row.id).or_default().extend(matching);
+        true
     }
 }
 
@@ -299,6 +334,48 @@ impl Report {
         self.migration_observers.get_or_insert_with(BTreeMap::new);
     }
 
+    /// Add primary diagnostic points from the completed verify parse. The caller
+    /// must bind the evidence to that exact worker result, including the attempt.
+    pub fn migration_diagnostic_points(
+        &mut self,
+        position: u64,
+        shard: &Shard,
+        points: &[DiagnosticPoint],
+    ) {
+        let Some(rows) = self.migration_observers.as_ref() else { return };
+        let Some(row) = rows.get(&position) else { return };
+        let (Some(overlay), Some(inputs)) = (&self.overlay, &shard.inputs) else { return };
+        if row.state != State::NotParsed
+            || !row.post_scope_known
+            || shard.outcome.status != Status::Diagnosed
+            || shard.outcome.errors == 0
+            || points.len() as u64 > shard.outcome.errors
+            || self.verify_identity(shard, &row.id).is_err()
+        {
+            return;
+        }
+        let files = &overlay.overlay.files;
+        let points = points
+            .iter()
+            .filter_map(|point| {
+                let input = inputs.get(point.input)?;
+                let index = files.binary_search_by(|f| f.path.cmp(&input.path)).ok()?;
+                let post = &files[index].post;
+                let offset = u64::from(point.offset);
+                (row.post_files.contains(&index)
+                    && post.size == input.size
+                    && post.content == input.content
+                    && offset < post.size)
+                    .then_some((index, offset))
+            })
+            .collect();
+        if let Some(row) =
+            self.migration_observers.as_mut().and_then(|rows| rows.get_mut(&position))
+        {
+            row.diagnostics = Some(PhysicalErrors { total: shard.outcome.errors, points });
+        }
+    }
+
     /// Interpret the exact comparison held by this report. When a requested
     /// closed-world comparison loses its premise, run this on an independent
     /// open-world comparison of the same parsed image to obtain local tiers.
@@ -332,10 +409,7 @@ impl Report {
         }
 
         let site_overlay = overlay.filter(|_| !global.contains(&MigrationReason::Coverage));
-        let mut sites = CheckedSites::default();
-        for site in input.sites {
-            sites.add(site, site_overlay, &readers);
-        }
+        let sites = CheckedSites::check(input.sites, site_overlay, &readers);
         if sites.unknown_scope {
             global.insert(MigrationReason::Coverage);
         }
@@ -401,7 +475,7 @@ impl Report {
             run_wide_failure,
             observers,
             sites: sites.answers,
-            unattributed: self.unattributed_rejections(&sites.attributed_parse_errors),
+            unattributed: self.unattributed_rejections(&readers, &sites.attributed_parse_errors),
         })
     }
 
@@ -420,13 +494,16 @@ impl Report {
 
     fn unattributed_rejections(
         &self,
-        attributed_parse_errors: &BTreeSet<Digest>,
+        readers: &BTreeMap<Digest, &ObserverRow>,
+        attributed_parse_errors: &AttributedErrors,
     ) -> BTreeSet<Digest> {
         self.not_verified
             .values()
             .filter(|entry| {
                 match entry.independent.as_ref().map_or(entry.state, |(state, _)| *state) {
-                    State::NotParsed => !attributed_parse_errors.contains(&entry.observer),
+                    State::NotParsed => readers
+                        .get(&entry.observer)
+                        .is_none_or(|row| !attributed_parse_errors.covers(row)),
                     // Digest findings have no binding to a provisional spelling obligation.
                     State::Mismatch => entry.findings > entry.indeterminate,
                     _ => false,
@@ -437,23 +514,66 @@ impl Report {
     }
 }
 
+// One diagnostic point must not choose between overlapping candidates. Pairs
+// with a common position can arise even from kept ranges with no edit span.
+fn physical_ranges(sites: &[CandidateSite]) -> BTreeSet<(&[u8], u64, u64)> {
+    let mut files: BTreeMap<&[u8], Vec<(u64, u64)>> = BTreeMap::new();
+    for site in sites {
+        if let Some(slots) = &site.ordinary
+            && slots.lo < slots.hi
+        {
+            files.entry(&site.location.path).or_default().push((slots.lo, slots.hi));
+        }
+    }
+    let mut result = BTreeSet::new();
+    for (path, mut ranges) in files {
+        ranges.sort_unstable();
+        let mut prior_end = 0;
+        for (index, &(lo, hi)) in ranges.iter().enumerate() {
+            if prior_end <= lo && ranges.get(index + 1).is_none_or(|&(start, _)| hi <= start) {
+                result.insert((path, lo, hi));
+            }
+            prior_end = prior_end.max(hi);
+        }
+    }
+    result
+}
+
 #[derive(Default)]
 struct CheckedSites<'a> {
     locations: BTreeSet<&'a PhysicalSite>,
     claimed_slots: BTreeSet<usize>,
     candidate_only: BTreeSet<usize>,
     rejected_by_reader: BTreeMap<Digest, Vec<(&'a PhysicalSite, SiteAnswer)>>,
-    attributed_parse_errors: BTreeSet<Digest>,
+    attributed_parse_errors: AttributedErrors,
     answers: Vec<SiteAnswer>,
     unknown_scope: bool,
 }
 
 impl<'a> CheckedSites<'a> {
+    fn check(
+        sites: &'a [CandidateSite],
+        overlay: Option<&OverlayRun>,
+        readers: &BTreeMap<Digest, &ObserverRow>,
+    ) -> Self {
+        let ranges = if readers.values().any(|reader| reader.diagnostics.is_some()) {
+            physical_ranges(sites)
+        } else {
+            BTreeSet::new()
+        };
+        let mut checked = Self::default();
+        for site in sites {
+            checked.add(site, overlay, readers, &ranges);
+        }
+        checked
+    }
+
     fn add(
         &mut self,
         site: &'a CandidateSite,
         overlay: Option<&OverlayRun>,
         observers: &BTreeMap<Digest, &ObserverRow>,
+        ranges: &BTreeSet<(&[u8], u64, u64)>,
     ) {
         let physical = &site.location;
         let file_index = overlay.and_then(|o| {
@@ -478,22 +598,42 @@ impl<'a> CheckedSites<'a> {
             self.unknown_scope = true;
             return;
         }
-        let additional: Vec<_> = site
-            .ordinary
-            .as_ref()
-            .into_iter()
-            .flat_map(|slots| {
-                observers.iter().filter_map(move |(&id, row)| {
-                    (!readers.contains_key(&id)
-                        && row.post_files.contains(&file)
-                        && row.saw_spelling(slots))
-                    .then_some(id)
-                })
-            })
-            .collect();
-        let mut answer = site_answer(file, readers, observers, &mut self.attributed_parse_errors);
-        if answer == SiteAnswer::Confirmed && !additional.is_empty() {
-            answer = SiteAnswer::Unobserved;
+        let physical_slots = site.ordinary.as_ref().filter(|slots| {
+            let image = &overlay.overlay.files[file];
+            let pre = (physical.lo, physical.hi);
+            let post = (slots.lo, slots.hi);
+            let at = image.spans.partition_point(|span| span.pre_hi <= pre.0);
+            ranges.contains(&(physical.path.as_slice(), post.0, post.1))
+                && (image.spans.get(at).is_some_and(|span| {
+                    (span.pre_lo, span.pre_hi) == pre && (span.post_lo, span.post_hi) == post
+                }) || ((!image.spans.is_empty() || image.pre == image.post)
+                    && image.kept_post_range(pre.0, pre.1) == Some(post)))
+        });
+        let mut answer = site_answer(
+            file,
+            physical_slots,
+            readers,
+            observers,
+            &mut self.attributed_parse_errors,
+        );
+        let mut additional = Vec::new();
+        if let Some(slots) = &site.ordinary {
+            for (&id, row) in observers {
+                if readers.contains_key(&id) || !row.post_files.contains(&file) {
+                    continue;
+                }
+                if physical_slots.is_some_and(|slots| {
+                    self.attributed_parse_errors.match_points(row, file, slots)
+                }) {
+                    additional.push(id);
+                    answer = SiteAnswer::Refuted;
+                } else if row.saw_spelling(slots) {
+                    additional.push(id);
+                    if answer == SiteAnswer::Confirmed {
+                        answer = SiteAnswer::Unobserved;
+                    }
+                }
+            }
         }
         self.answers.push(answer);
         if answer != SiteAnswer::Confirmed {
@@ -550,14 +690,20 @@ fn can_scope(state: State) -> bool {
 
 fn site_answer(
     file: usize,
+    slots: Option<&OrdinarySlots>,
     readers: &BTreeMap<Digest, CandidateReading>,
     observers: &BTreeMap<Digest, &ObserverRow>,
-    attributed_parse_errors: &mut BTreeSet<Digest>,
+    attributed_parse_errors: &mut AttributedErrors,
 ) -> SiteAnswer {
     let mut confirmed = !readers.is_empty();
     let mut refuted = false;
     for (id, reading) in readers {
         let row = observers[id];
+        if slots.is_some_and(|slots| attributed_parse_errors.match_points(row, file, slots)) {
+            refuted = true;
+            confirmed = false;
+            continue;
+        }
         let answer = match *reading {
             CandidateReading::Answer(answer) => answer,
             CandidateReading::Slot(index) => row.spelling_answer(index),
@@ -567,7 +713,7 @@ fn site_answer(
         if answer == SiteAnswer::Refuted && read_file && (parsed || row.state == State::NotParsed) {
             refuted = true;
             if row.state == State::NotParsed {
-                attributed_parse_errors.insert(*id);
+                attributed_parse_errors.direct.insert(*id);
             }
         }
         confirmed &= answer == SiteAnswer::Confirmed && parsed && read_file;

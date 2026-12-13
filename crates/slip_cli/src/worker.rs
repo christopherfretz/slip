@@ -33,7 +33,7 @@ use slip_refactor::relocate::{BlobSink, ObserverFacts};
 
 use crate::args::WorkerArgs;
 use crate::image::Image;
-use crate::verify_job::{Params, verify_caching};
+use crate::verify_job::{Params, verify_caching_diagnostics};
 
 pub mod post;
 pub mod transform;
@@ -972,6 +972,7 @@ pub struct VerifyTask {
     limit: usize,
     locate: usize,
     closed_world: bool,
+    diagnostics_dir: Option<std::path::PathBuf>,
     /// The parameters of the last job, by its `(declared, image)`.
     kept: Option<(Digest, PostImage, Params)>,
     /// Content ids of ownership list blobs already published to `store`
@@ -988,6 +989,7 @@ impl VerifyTask {
             limit: size(limit),
             locate: size(locate),
             closed_world: false,
+            diagnostics_dir: None,
             kept: None,
             published: HashSet::new(),
         }
@@ -1071,7 +1073,19 @@ impl Task for VerifyTask {
         let store = open_store(&mut self.store, job)?;
         let (declared, image, params) =
             make_params(store, post, self.limit, self.locate, self.closed_world, self.kept.take())?;
-        let shard = verify_caching(store, job, &params, &mut self.published);
+        let mut points = Vec::new();
+        let shard = verify_caching_diagnostics(
+            store,
+            job,
+            &params,
+            &mut self.published,
+            self.diagnostics_dir.as_ref().map(|_| &mut points),
+        );
+        if let (Some(dir), Ok(shard)) = (&self.diagnostics_dir, &shard) {
+            // If the transport fails, keep the diagnosed shard and its original
+            // message. A missing sidecar cannot supply attribution.
+            let _ = crate::verify_diagnostics::write(dir, job.plan, shard, &points);
+        }
         self.kept = Some((declared, image, params));
         shard
     }
@@ -1160,6 +1174,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     let mut task = PhaseTask::with_migrate(args.findings, args.locate, survey_rule, migrate_plan);
     task.map.survey_cover_records = args.survey_cover_records;
     task.verify.closed_world = args.closed_world;
+    task.verify.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
     match serve(task, &options, std::io::stdin(), std::io::stdout()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

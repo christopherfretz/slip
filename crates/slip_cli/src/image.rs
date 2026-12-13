@@ -23,9 +23,9 @@ use slip_digest::Input;
 use slip_digest::map::with_input;
 use slip_exec::store::{Object, Store};
 use slip_exec::worker::PostImage;
-use slip_kiln::{Lookups, ParseOptions, Unit, parse_observer_with};
+use slip_kiln::{Lookups, ParseOptions, Unit, parse_with_diagnostic_points};
 use slip_model::formats::content_id;
-use slip_model::{Command, Digest, Observer, Overlay, Phase, Shard, Status};
+use slip_model::{Command, DiagnosticPoint, Digest, Observer, Overlay, Phase, Shard, Status};
 
 use crate::args::ImageArgs;
 
@@ -624,7 +624,7 @@ impl Image {
         // never `decl_extents` (L0, WP-210).
         options.written_refs = true;
         let (shard, walked) =
-            self.parse_unit(observer, side, phase, round, options, |unit, subject| {
+            self.parse_unit(observer, side, phase, round, options, None, |unit, subject| {
                 (unit.errors() == 0)
                     .then(|| (with_input(unit, subject, f), unit.lookups().cloned()))
             })?;
@@ -647,6 +647,7 @@ impl Image {
     /// # Errors
     ///
     /// `slip_kiln::parse_observer_with`'s.
+    #[allow(clippy::too_many_arguments, reason = "forwards the parse options and evidence sink")]
     pub(crate) fn parse_unit<R: Send>(
         &self,
         observer: &Observer,
@@ -654,6 +655,7 @@ impl Image {
         phase: Phase,
         round: u64,
         options: ParseOptions<'_>,
+        diagnostics: Option<&mut Vec<DiagnosticPoint>>,
         f: impl FnOnce(&Unit<'_>, &dyn Fn(&[u8]) -> Vec<u8>) -> R + Send,
     ) -> Result<(Shard, Option<R>), String> {
         let post;
@@ -668,7 +670,14 @@ impl Image {
             Side::Pre => real.to_vec(),
             Side::Post => self.to_subject(real),
         };
-        parse_observer_with(parsed, phase, round, options, |unit| f(unit, &subject))
+        parse_with_diagnostic_points(
+            parsed,
+            phase,
+            round,
+            options,
+            |unit| f(unit, &subject),
+            diagnostics,
+        )
     }
 }
 

@@ -5836,7 +5836,7 @@ Judge each site as follows:
 
 | Result | Evidence |
 |---|---|
-| `refuted` | A required reader's determinate binding or complete candidate set differs from its expected answer, or a post-parse error has a Kiln range that intersects the candidate's exact physical range in that observer. |
+| `refuted` | A required reader's determinate binding or complete candidate set differs from its expected answer, or a post-parse error has a Kiln physical caret within the candidate's exact post-image range in that observer. |
 | `confirmed` | At least one required reader gives a determinate answer, and every required reader gives a matching answer for every recorded occurrence of the name at the site. |
 | `unobserved` | No determinate refutation is present, and an expected reader fails to answer, its evidence is incomplete, the reader set cannot be established, or there is no answering reader. |
 
@@ -5849,13 +5849,21 @@ nearby source line alone is insufficient. Retain the original diagnostic
 on its observer when no provisional site can be identified.
 
 Kiln WP-5218 supplies the physical diagnostic location and macro chain.
-Until that record is available, a presumed location cannot attribute a
-parse error. Count that observer in `judge_unattributed` and keep any
-candidate that depends on its answer unobserved.
+Use the primary error or fatal caret from the completed overlay parse. Its
+file and byte offset must belong to the reader's exact overlay input
+contents and every reported primary error must be from the unit's own
+diagnostics engine. For a macro caret, require Kiln's written spelling point
+to equal that physical caret. Resolve the caret against one exact half-open candidate
+range in the post-image, using the edit or kept-range correspondence. A
+presumed location, an expansion frame alone, and a point shared by multiple
+candidate ranges cannot establish attribution. A failed reader is
+`judge_unattributed` if even one primary error remains unassociated. An
+unmatched candidate stays unobserved unless there is other refuting evidence.
 
 A refuted or unobserved provisional site prevents acceptance of every
 observer that could read it. A shared site that one observer confirms while
-a second required observer fails to parse remains unobserved. If the failed
+a second required observer fails to parse remains unobserved unless the
+second observer's error refutes it. If the failed
 observer was the site's only reader, no other observer may certify it. The
 ordinary digest, agreement, ownership and spelling checks still apply
 alongside the D-1 obligations.

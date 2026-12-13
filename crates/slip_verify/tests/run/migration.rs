@@ -1,7 +1,7 @@
 //! D-1 acceptance uses the exact report comparison and the site's readers.
 
 use slip_model::FileRef;
-use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile, ResidueSite};
+use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile, OverlaySpan, ResidueSite};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_verify::run::migration::{
     CandidateReading, CandidateSite, JudgeInput, MigrationReason, MigrationTier, OrdinarySlots,
@@ -34,7 +34,7 @@ fn report_with_spellings(closed_world: bool, residue: bool, spellings: Vec<Oblig
                 path: FILE.to_vec(),
                 pre: Content { size: 10, content: CONTENT },
                 post: Content { size: 11, content: d(0xcd) },
-                spans: vec![],
+                spans: vec![OverlaySpan { pre_lo: 10, pre_hi: 10, post_lo: 10, post_hi: 11 }],
             }],
             spellings,
             heads: vec![],
@@ -374,4 +374,90 @@ fn an_additional_post_reader_needs_its_own_expected_binding() {
         assert!(row.reasons.contains(&MigrationReason::SiteUnobserved));
         assert!(row.sites.contains(&candidates[0].location));
     }
+}
+
+#[test]
+fn physical_diagnostics_cover_only_exact_candidates_and_their_readers() {
+    use slip_model::DiagnosticPoint;
+
+    let obligation = Obligation { file: 0, lo: 5, hi: 7, key: d(5) };
+    for (shared, offset, total, binding) in
+        [(true, 6, 1, IMAGE), (false, 6, 2, IMAGE), (true, 7, 1, IMAGE), (false, 6, 1, d(20))]
+    {
+        let mut report = report_with_spellings(false, false, vec![obligation]);
+        let mut failed = unparsed_shard(1, Status::Diagnosed, "invalid declarator");
+        failed.inputs = Some(vec![FileRef { path: FILE.to_vec(), size: 11, content: d(0xcd) }]);
+        failed.binding.as_mut().unwrap().overlay = Some(IMAGE);
+        failed.outcome.errors = total;
+        report.add_at(0, &failed.observer, MAIN, Some(&failed), MAP_OK);
+        failed.binding.as_mut().unwrap().overlay = Some(binding);
+        report.migration_diagnostic_points(0, &failed, &[DiagnosticPoint { input: 0, offset }]);
+
+        let mut other = with_spellings(verified(2), u64::from(shared), &[], &[]);
+        if shared {
+            other = with_spellings(other, 1, &[0], &[]);
+            add_parse(&mut report, 1, other);
+        } else {
+            other.inputs = Some(vec![FileRef { path: MAIN.to_vec(), size: 11, content: d(0xcd) }]);
+            add_bound(&mut report, 1, other);
+        }
+        let readers = [(1, 0), (2, 0)];
+        let mut candidate =
+            ordinary_site(&readers[..if shared { 2 } else { 1 }], &[(0, SlotUse::CandidateOnly)]);
+        // The synthetic overlay only inserts at EOF, so this is a kept range.
+        candidate.location.lo = obligation.lo;
+        candidate.location.hi = obligation.hi;
+        let judged = report.migration_verdicts(input(&[candidate])).unwrap();
+        let refuted = binding == IMAGE && offset < 7;
+        assert_eq!(
+            judged.sites,
+            [if refuted { SiteAnswer::Refuted } else { SiteAnswer::Unobserved }]
+        );
+        assert_eq!(judged.unattributed.contains(&d(1)), !refuted || total != 1);
+        assert_eq!(
+            judged.observers[1].tier,
+            if shared { MigrationTier::Unverified } else { MigrationTier::Verified }
+        );
+        assert_eq!(
+            judged.observers[1].reasons.contains(&MigrationReason::SiteRefuted),
+            shared && refuted
+        );
+    }
+}
+
+#[test]
+fn one_physical_point_cannot_refute_two_overlapping_candidates() {
+    use slip_model::DiagnosticPoint;
+
+    let mut report = report_with_spellings(
+        false,
+        false,
+        vec![
+            Obligation { file: 0, lo: 5, hi: 7, key: d(5) },
+            Obligation { file: 0, lo: 6, hi: 8, key: d(6) },
+        ],
+    );
+    let mut failed = unparsed_shard(1, Status::Diagnosed, "invalid declarator");
+    failed.inputs = Some(vec![FileRef { path: FILE.to_vec(), size: 11, content: d(0xcd) }]);
+    failed.binding.as_mut().unwrap().overlay = Some(IMAGE);
+    report.add_at(0, &failed.observer, MAIN, Some(&failed), MAP_OK);
+    report.migration_diagnostic_points(0, &failed, &[DiagnosticPoint { input: 0, offset: 6 }]);
+    let mut independent = with_spellings(verified(2), 0, &[], &[]);
+    independent.inputs = Some(vec![FileRef { path: MAIN.to_vec(), size: 11, content: d(0xcd) }]);
+    add_bound(&mut report, 1, independent);
+
+    let sites = [5, 6].map(|lo| {
+        let index = (lo - 5) as usize;
+        let mut candidate = ordinary_site(&[(1, index)], &[(index, SlotUse::CandidateOnly)]);
+        candidate.location.lo = lo;
+        candidate.location.hi = lo + 2;
+        let slots = candidate.ordinary.as_mut().unwrap();
+        slots.lo = lo;
+        slots.hi = lo + 2;
+        candidate
+    });
+    let judged = report.migration_verdicts(input(&sites)).unwrap();
+    assert_eq!(judged.sites, [SiteAnswer::Unobserved; 2]);
+    assert_eq!(judged.unattributed, [d(1)].into());
+    assert_eq!(judged.observers[1].tier, MigrationTier::Verified);
 }

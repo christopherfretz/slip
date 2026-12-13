@@ -3,14 +3,19 @@
 //! (`spec/model.md` §8, §8.4, `spec/exec.md` §5.1). Work packages WP-010,
 //! WP-025; the preprocessing record on request, WP-101; an overlay, WP-066.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use kiln_driver::args::Args;
-use kiln_driver::front_end::{Content, FrontEnd, FrontEndError, FrontEndOptions, run_front_end};
+use kiln_driver::front_end::{
+    Content, FirstError, FrontEnd, FrontEndError, FrontEndOptions, run_front_end,
+};
 use slip_model::formats::clip_message;
 use slip_model::hash::content_digest;
-use slip_model::{Counter, Digest, FileRef, Observer, Outcome, Phase, Shard, Status};
+use slip_model::{
+    Counter, DiagnosticPoint, Digest, FileRef, Observer, Outcome, Phase, Shard, Status,
+};
 
 use crate::check::{
     front_end_line, kiln_switch_in_environment, not_modelled, program, utf8_command,
@@ -767,7 +772,25 @@ pub fn parse_observer_with<R: Send>(
     options: ParseOptions<'_>,
     f: impl FnOnce(&Unit<'_>) -> R + Send,
 ) -> Result<(Shard, Option<R>), String> {
-    parse_observer_hooked(observer, phase, round, options, f, |_| {})
+    parse_observer_hooked(observer, phase, round, options, f, |_| {}, None)
+}
+
+/// As [`parse_observer_with`], and optionally replace `points` with the primary
+/// error carets whose exact physical input and byte offset Kiln records. The
+/// shard's error count includes diagnostics without an attributable point.
+///
+/// # Errors
+///
+/// As [`parse_observer_with`].
+pub fn parse_with_diagnostic_points<R: Send>(
+    observer: &Observer,
+    phase: Phase,
+    round: u64,
+    options: ParseOptions<'_>,
+    f: impl FnOnce(&Unit<'_>) -> R + Send,
+    points: Option<&mut Vec<DiagnosticPoint>>,
+) -> Result<(Shard, Option<R>), String> {
+    parse_observer_hooked(observer, phase, round, options, f, |_| {}, points)
 }
 
 /// Why another unit may see the main file: by the job's options (`given`
@@ -802,7 +825,12 @@ fn parse_observer_hooked<R: Send>(
     options: ParseOptions<'_>,
     f: impl FnOnce(&Unit<'_>) -> R + Send,
     before_collect: impl FnOnce(&FrontEnd<'_, '_>) + Send,
+    mut points: Option<&mut Vec<DiagnosticPoint>>,
 ) -> Result<(Shard, Option<R>), String> {
+    if let Some(out) = &mut points {
+        out.clear();
+    }
+    let capture = points.is_some();
     let shard = |outcome, parsed| new_shard(observer, phase, round, outcome, parsed);
 
     let (argv0, rest) = match utf8_command(&observer.command) {
@@ -834,7 +862,7 @@ fn parse_observer_hooked<R: Send>(
     let (program_ref, line_ref) = (&program, &line);
     let overlay_ref = overlay.as_deref();
     let overlaid_real_ref: &[(Vec<u8>, Arc<[u8]>)] = &overlaid_real;
-    let see = move |fe: &FrontEnd<'_, '_>| -> Result<(Vec<FileRef>, Tally, R), String> {
+    let see = move |fe: &FrontEnd<'_, '_>| -> Result<Seen<R>, String> {
         before_collect(fe);
         let effective_dir = fe.sm.work_dir().dir().unwrap_or(dir);
         let (inputs, buffers, respelled) =
@@ -861,7 +889,8 @@ fn parse_observer_hooked<R: Send>(
             errors: fe.diags.error_count(),
         };
         let value = f(&unit);
-        Ok((inputs, Tally { tokens: fe.tokens, respelled }, value))
+        let diagnostic_inputs = capture.then(|| DiagnosticInputs::collect(fe, buffers)).flatten();
+        Ok(Seen { inputs, tally: Tally { tokens: fe.tokens, respelled }, value, diagnostic_inputs })
     };
     let report = match run_front_end(
         &program,
@@ -885,16 +914,37 @@ fn parse_observer_hooked<R: Send>(
         return Err(format!("the overlay's {} failed to load: {why}", path.display()));
     }
     let parsed = report.value.transpose()?;
+    let outcome = parse_outcome(
+        u64::from(report.errors),
+        u64::from(report.warnings),
+        report.first_error.as_ref(),
+        parsed.is_some(),
+    )?;
+    match parsed {
+        Some(seen) => {
+            if outcome.status == Status::Diagnosed
+                && let (Some(out), Some(inputs)) = (points, &seen.diagnostic_inputs)
+            {
+                inputs.append_points(report.errors, &report.diagnostics, &seen.inputs, out);
+            }
+            Ok((shard(outcome, Some((seen.inputs, seen.tally))), Some(seen.value)))
+        }
+        None => Ok((shard(outcome, None), None)),
+    }
+}
 
-    let errors = u64::from(report.errors);
-    let warnings = u64::from(report.warnings);
-    let outcome = if errors == 0 {
-        if parsed.is_none() {
+fn parse_outcome(
+    errors: u64,
+    warnings: u64,
+    first: Option<&FirstError>,
+    parsed: bool,
+) -> Result<Outcome, String> {
+    Ok(if errors == 0 {
+        if !parsed {
             return Err("the front end did not parse and reported no error".into());
         }
         Outcome { status: Status::Ok, errors, warnings, message: String::new() }
     } else {
-        let first = report.first_error.as_ref();
         let driver = first.and_then(|e| e.id).is_some_and(|id| id.name().starts_with("drv_"));
         let message = match first {
             Some(e) => match &e.at {
@@ -909,10 +959,67 @@ fn parse_observer_hooked<R: Send>(
             warnings,
             message: clip_message(&message).to_owned(),
         }
-    };
-    match parsed {
-        Some((inputs, tally, value)) => Ok((shard(outcome, Some((inputs, tally))), Some(value))),
-        None => Ok((shard(outcome, None), None)),
+    })
+}
+
+struct Seen<R> {
+    inputs: Vec<FileRef>,
+    tally: Tally,
+    value: R,
+    diagnostic_inputs: Option<DiagnosticInputs>,
+}
+
+struct DiagnosticInputs {
+    errors: u32,
+    by_buffer: BTreeMap<FileId, (usize, String)>,
+}
+
+impl DiagnosticInputs {
+    fn collect(fe: &FrontEnd<'_, '_>, buffers: Buffers) -> Option<Self> {
+        let errors = fe.diags.error_count();
+        // An error that is held or captured may still be rolled back before
+        // the driver adds this engine's final count to the report.
+        if errors == 0 || fe.diags.held_len() != 0 || fe.diags.captured_len() != 0 {
+            return None;
+        }
+        let by_buffer = buffers
+            .into_iter()
+            .filter(|&(file, _)| fe.sm.load_report(file).is_clean())
+            .map(|(file, index)| (file, (index, fe.sm.file_name(file).to_owned())))
+            .collect();
+        Some(Self { errors, by_buffer })
+    }
+
+    fn append_points(
+        &self,
+        total: u32,
+        diagnostics: &[kiln_diag::DiagRecord],
+        inputs: &[FileRef],
+        out: &mut Vec<DiagnosticPoint>,
+    ) {
+        // FileId belongs to one SourceManager. The completed driver report
+        // also contains diagnostics from its own engine and may include
+        // in-process module diagnostics. Its error total is a sum of each
+        // engine's counts. The finished unit's stable count binds the
+        // primary errors only when it accounts for the entire total.
+        if self.errors == total {
+            out.extend(diagnostics.iter().filter_map(|d| self.point(d, inputs)));
+        }
+    }
+
+    fn point(&self, d: &kiln_diag::DiagRecord, inputs: &[FileRef]) -> Option<DiagnosticPoint> {
+        if !matches!(d.level, kiln_diag::Level::Error | kiln_diag::Level::Fatal) {
+            return None;
+        }
+        let loc = d.physical.loc()?;
+        // Attribute a macro caret only when Kiln also reports it as the
+        // exact written spelling.
+        if d.physical.macro_chain().is_some_and(|chain| chain.spelling.as_ref() != Some(loc)) {
+            return None;
+        }
+        let (input, loaded_path) = self.by_buffer.get(&loc.file)?;
+        (loc.path == *loaded_path && u64::from(loc.offset) < inputs[*input].size)
+            .then_some(DiagnosticPoint { input: *input, offset: loc.offset })
     }
 }
 
@@ -1468,6 +1575,7 @@ mod tests {
             move |_| {
                 std::fs::write(&header_hook, mutated_bytes).unwrap();
             },
+            None,
         )
         .expect("buffer bytes come from SourceManager");
         assert_eq!(shard.outcome.status, Status::Ok);
@@ -1507,6 +1615,7 @@ mod tests {
             move |_| {
                 std::fs::write(&data_hook, mutated_bytes).unwrap();
             },
+            None,
         )
         .expect_err("mutated consulted file must be rejected");
         assert!(err.contains("changed during the parse"), "{err}");
@@ -1563,6 +1672,7 @@ mod tests {
                         std::fs::write(&d_hook, b"MUTATED_ON_DISK").unwrap();
                     }
                 },
+                None,
             )
             .expect("overlaid inputs must record overlaid bytes");
             assert_eq!(shard.outcome.status, Status::Ok);
