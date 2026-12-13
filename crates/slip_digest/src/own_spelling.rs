@@ -34,7 +34,7 @@ use slip_kiln::kiln::ast::decl::{DeclKind, FriendTarget};
 use slip_kiln::kiln::ast::expr::{Designator, ExprDeps, ExprFlags, ExprKind as K, TypeidOperand};
 use slip_kiln::kiln::ast::fp::FpRound;
 use slip_kiln::kiln::ast::friend_form::{
-    FriendForm, FriendFormAnswer, FriendFormFlags, FriendFormKind,
+    FriendEntity, FriendForm, FriendFormAnswer, FriendFormFlags, FriendFormKind,
 };
 use slip_kiln::kiln::ast::lookup::LookupFlags;
 use slip_kiln::kiln::ast::templates::{Requirement, SpecKind};
@@ -1653,11 +1653,11 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
 /// names, through its qualifier, the very function template its unqualified
 /// spelling would redeclare (WP-211, Q4; fix round 1 & follow-ups).
 ///
-/// Kiln defers matching a qualified friend function template inside a class
-/// template (`kiln_sema/src/decl.rs:5561`): the qualified spelling records a
-/// `DEPENDENT` row, the unqualified one `FriendFormAnswer::None`, and both
-/// create a `FunctionTemplate` target. The two spellings name one template
-/// only when the set each one searches is the same set:
+/// Kiln WP-5193 can link both spellings to an earlier template at the pattern.
+/// A linked friend that `friend_entity` reports as `Redeclares` already has
+/// a resolved binding even when its written row carries `DEPENDENT`.
+/// For an unlinked friend, the existing WP-211 match is limited to the case
+/// where both spellings search the same set:
 ///
 /// - The unqualified spelling redeclares a matching template declared
 ///   directly in the innermost namespace enclosing the befriending class, or
@@ -1713,6 +1713,9 @@ fn resolved_friend_fn_template(
     let FriendTarget::Decl(ft) = target else { return false };
     if ast.decls.get(ft).kind() != DeclKind::FunctionTemplate {
         return false;
+    }
+    if ast.is_pattern_friend_link(ft) {
+        return matches!(ast.friend_entity(d), FriendEntity::Redeclares(_));
     }
     let Some(qual) = form.qualifier else { return false };
     let Some(ns) = pure_namespace_nns(ast, qual) else { return false };

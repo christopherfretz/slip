@@ -4048,11 +4048,20 @@ true by mechanism, not by review alone.
     *instantiation copy*), verifying exact AST `DeclId` ownership
     (`ExprOwnerMap`) so instantiation copies at the same raw `Loc` cannot hide
     live lookups; anything in no class lands in `unaccounted` and fails
-    closed. The gate test `tests/reach.rs` enforces zero unaccounted nodes
-    (save exactly the blessed Kiln K1 tripwire, which fails when it vanishes)
-    and checks the `(class, construct, count, example)` table against
+    closed. The gate test `tests/reach.rs` checks the
+    `(class, construct, count, example)` table against
     `tests/reach/expected.txt`, and each node's class against
     `tests/reach/nodes.txt`, over both sides of every pair directory.
+    The unaccounted-node and refusal lists must match the pinned WP-433
+    residual exactly. The fixture `equal/_/friend-head-constraint-requires-fn`
+    has one unaccounted `BinaryOperator` at `main.cpp:9:47` on each side
+    and six reach-net refusals. The broad libstdc++ TU has seven unaccounted
+    `DependentScopeDeclRefExpr` nodes and nine reach-net refusals: three
+    nodes at `streambuf:155:68` and four at column 61 of lines 84, 90, 95
+    and 101 in `bits/streambuf_iterator.h`. Production map and verify
+    leave `reach_net` off, and the ordinary digest streams leave these
+    nodes unread. Kiln WP-5216 owns the copy-accounting record. Restore
+    the zero assertions when the Kiln pin includes its correction.
     Behind `Options::reach_net` (off by default; implies `parse.written = true`
     in the worker so exact `decl_extents` are populated), `UnitLocator`
     locates strictly by exact `Ast::decl_extents` (never a fallback span,
