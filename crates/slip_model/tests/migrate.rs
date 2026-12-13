@@ -585,22 +585,26 @@ fn fact_blob_and_payload_reader_guards() {
     let mut e = Encoder::new();
     e.count(1).count(1).bytes(b"legacy").u8(0).uv(10).uv(5).uv(20).uv(21).count(0).count(0).u8(0);
     assert_eq!(MembersFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
-    // FR6 MF-F1: `foreign_opening` (6) round-trips; the next code (7) is unlisted and the
-    // reader fails closed on it.
+    // FR6 MF-F1 and WP-436: the assigned barrier codes round-trip, and the
+    // reader fails closed on the next unlisted code.
     let with_barrier = |code: u64| {
         let mut e = Encoder::new();
         e.count(1).count(1).bytes(b"legacy").u8(0).uv(0).uv(10).uv(20).uv(21).count(0);
         e.count(1).uv(11).uv(15).uv(code).u8(0).u8(0).count(0).count(0);
         e
     };
-    let ok = MembersFact::from_bytes(with_barrier(6).as_bytes()).unwrap();
-    assert_eq!(
-        ok.openings[0].barriers,
-        vec![MemberBarrier { lo: 11, hi: 15, kind: BarrierKind::ForeignOpening }]
-    );
-    assert_eq!(MembersFact::from_bytes(&ok.to_bytes()).unwrap(), ok);
-    assert_eq!(BarrierKind::ForeignOpening.code(), 6);
-    let err = MembersFact::from_bytes(with_barrier(7).as_bytes()).unwrap_err();
+    for (code, kind) in [
+        (6, BarrierKind::ForeignOpening),
+        (7, BarrierKind::ConditionalBranch),
+        (8, BarrierKind::ReadConditionalBranch),
+        (9, BarrierKind::ConditionalChain),
+    ] {
+        let ok = MembersFact::from_bytes(with_barrier(code).as_bytes()).unwrap();
+        assert_eq!(ok.openings[0].barriers, [MemberBarrier { lo: 11, hi: 15, kind }]);
+        assert_eq!(MembersFact::from_bytes(&ok.to_bytes()).unwrap(), ok);
+        assert_eq!(kind.code(), code);
+    }
+    let err = MembersFact::from_bytes(with_barrier(10).as_bytes()).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Malformed);
     // FR10: `unkeyed` round-trips after `in_included_root`; an entry outside the body,
     // empty, unnamed or out of order is malformed, and a blob written before the field

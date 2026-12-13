@@ -468,7 +468,7 @@ UnnamedUnit   := lo: uv, hi: uv, key: digest, flags: u8   body_lo <= lo < hi <= 
 UnkeyedUnit   := lo: uv, hi: uv, name: str, cause: str body_lo <= lo < hi <= body_hi; name non-empty
 MemberBarrier := lo: uv, hi: uv, kind: BarrierKind     body_lo <= lo <= hi <= body_hi
 BarrierKind   := directive = 1 | include = 2 | macro_expansion = 3 | unrecognised = 4 | skipped_group = 5
-               | foreign_opening = 6
+               | foreign_opening = 6 | conditional_branch = 7 | read_conditional_branch = 8 | conditional_chain = 9
 ```
 
 Offsets must satisfy `open_offset <= body_lo <= body_hi <= close_offset`.
@@ -480,6 +480,16 @@ macro) leaves that bound at the body's range as mapped to the file
 (`body_lo` at the range's start, `body_hi` at its end), which the fold reads
 as macro-written braces (§4.4). No byte of the file is read to find a
 brace.
+
+`conditional_branch` (WP-436) records Kiln's group extent for a closed
+conditional branch at member level, wholly inside this opening. It supplies
+two run boundaries. A complete skipped branch can hold a run from an
+observer that parsed the branch if the producer omitted the `skipped_group`
+barrier. Only a sole, non-opaque reading of the file omits that barrier.
+A `read_conditional_branch` with the same range witnesses a taken group in
+the opening's source entry. A `conditional_chain` records the same-entry
+extent from its linked opener through `#endif` when both directives are
+at member level. An older blob supplies no read witness or chain extent.
 
 `owned_macro` (WP-175 fix round 9, N3): some of the opening's tokens (its name,
 its braces) are written by a macro, and every such token is spelled in an owned
@@ -2014,7 +2024,12 @@ it goes where the bytes around it go, and the survey reports it `uncovered`
 no observer of the plan can be broken by keeping the group with it; the
 usual shape is `#if A` / one definition / `#else` / the other definition of
 the same entity, where moving the unread alternative away from a staying one
-is wrong whenever that configuration is built. Until WP-252 an **unread**
+is wrong whenever that configuration is built. A retained run that intersects
+a chain with an unread group requires proof of the C++ opening at its cuts
+under that alternative. The preprocessing record certifies directive balance
+and the parsed alternatives. An unread alternative can open a namespace
+that closes beyond the chain, so directive balance alone cannot certify a
+wrap. Until WP-252 an **unread**
 group (WP-193 fix round 4, OPEN-2: no observer parsed it) made the block
 `Mixed` (`09` §5.2's old reason: a mover no observer parsed may hide there),
 so an all-stayer block was renamed whole with its stayers (`ABIBreak.cpp:12`
@@ -2210,10 +2225,22 @@ between them and at their ends:
    stayers have runs of their own, in its own block);
 2. no unnamed or unkeyed unit row (each ends a run);
 3. no barrier row of kind `Include`, `MacroExpansion`, `Unrecognised`,
-   `SkippedGroup` or `ForeignOpening` (each ends a run and is never inside
-   one; a stayer inside such a span is in no run);
-4. `Directive` barrier rows may lie inside a run (a `#define` between two
+   `ForeignOpening` or `SkippedGroup` (each ends a run and a stayer inside
+   such a span is in no run);
+4. no endpoint of a `ConditionalBranch` row in the gap between two stayers.
+   A complete branch skipped by a sole, non-opaque reading of the file is
+   recorded without the skipped-group barrier and can hold a run of stayers
+   from another observer;
+5. `Directive` barrier rows may lie inside a run (a `#define` between two
    stayers); conditional balance is certified at map (§9.2, P-cond).
+
+After forming runs, the fold matches branch ranges against the union of
+read witnesses. For a branch without a witness it uses the innermost
+complete `ConditionalChain` that holds the branch. It discards runs that
+intersect such a chain, since the chain record cannot certify where an unread
+branch enters or leaves a C++ opening. An incomplete or ambiguous chain
+record leaves no runs for the block. The uncovered stayers then cause H-F
+to refuse the root.
 
 Two adjacent stayers are one run because no row lies between them, not
 because the bytes between them are blank: the same rows give the same runs
@@ -2991,7 +3018,10 @@ runs, in order, stopping at the first failure:
 
 An observer that does not read the run's file writes nothing for it. An
 observer that reads the file but has no opening at the block (a group it
-skips) fails P-place there.
+skips) fails P-place there. An observer with the innermost opening omits the
+run from both its claims and its root segments if Kiln certifies that both
+endpoints are skipped and one complete inactive branch within the opening
+contains the run. Active observers still certify both placements and P-cond.
 
 **The halves.** For a run in `o` with plain chain `c_0` (the root) … `c_n =
 o`, written with brace openings `b_0 … b_k` (a nested-name opening is one

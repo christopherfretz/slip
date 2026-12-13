@@ -16,7 +16,7 @@ use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, NamespaceData, TemplLinkKi
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::TypeView;
-use slip_kiln::kiln::pp::{CondIx, CondOutcome, PpRecord};
+use slip_kiln::kiln::pp::{CondIx, CondKind, CondOutcome, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::readings::Readings;
 use slip_model::Digest;
@@ -41,8 +41,13 @@ type ViewKey = (u64, Vec<Vec<u8>>, bool, Option<(u64, u64)>);
 struct CondRecord {
     lo: u64,
     hi: u64,
+    entry: Loc,
+    is_taken: bool,
     is_skipped: bool,
-    skipped_span: Option<(u64, u64)>,
+    branch_span: Option<(u64, u64)>,
+    /// On a matched `#endif`, the complete chain's byte range.
+    chain_span: Option<(u64, u64)>,
+    closed: bool,
 }
 
 /// Pre-bucketed, offset-sorted preprocessor records for a single `FileId` (MF2).
@@ -1081,6 +1086,8 @@ pub(super) fn collect(
 
         let mut has_skipped_group = false;
         if let Some(file_pp) = pp_by_file.get(&file) {
+            let single_reading =
+                matches!(rd.instances(file), [r] if r.base == cand.incl && !r.opaque);
             // Conditionals inside `[body_lo, body_hi]` via binary search.
             let c_start =
                 partition_point_counted(&file_pp.conds, |c| c.lo < body_lo, pp_barrier_checks);
@@ -1095,11 +1102,44 @@ pub(super) fn collect(
                         hi: c.hi,
                         kind: BarrierKind::Directive,
                     });
+                    let whole_branch = c
+                        .branch_span
+                        .filter(|&(lo, hi)| c.closed && body_lo <= lo && lo < hi && hi <= body_hi);
+                    if let Some((lo, hi)) = whole_branch {
+                        st.barriers_set.insert(MemberBarrier {
+                            lo,
+                            hi,
+                            kind: BarrierKind::ConditionalBranch,
+                        });
+                        if c.entry == cand.incl && c.is_taken {
+                            st.barriers_set.insert(MemberBarrier {
+                                lo,
+                                hi,
+                                kind: BarrierKind::ReadConditionalBranch,
+                            });
+                        }
+                    }
+                    if c.entry == cand.incl
+                        && let Some((lo, hi)) = c.chain_span
+                        && body_lo <= lo
+                        && hi <= body_hi
+                        && !strictly_inside_sorted(&merged_members, lo, lo)
+                    {
+                        st.barriers_set.insert(MemberBarrier {
+                            lo,
+                            hi,
+                            kind: BarrierKind::ConditionalChain,
+                        });
+                    }
                     if c.is_skipped {
                         has_skipped_group = true;
-                        if let Some((glo, ghi)) = c.skipped_span {
-                            let lo = glo.max(body_lo).min(body_hi);
-                            let hi = ghi.max(lo).min(body_hi);
+                        // Only this reading can decide whether to retain its
+                        // barrier. A branch row from another observer cannot.
+                        if !(single_reading && whole_branch.is_some()) {
+                            let (lo, hi) = c.branch_span.map_or((body_lo, body_hi), |(lo, hi)| {
+                                let lo = lo.max(body_lo).min(body_hi);
+                                (lo, hi.max(lo).min(body_hi))
+                            });
                             st.barriers_set.insert(MemberBarrier {
                                 lo,
                                 hi,
@@ -1817,14 +1857,28 @@ fn bucket_pp_records(
 
     for (idx, cond) in pp.conds().iter().enumerate() {
         if let Some((cf, clo, chi)) = directive_offsets(sm, cond.hash, cond.end)
+            && let Some((entry, _)) = sm.entry_bounds(cond.hash)
             && wanted_files.contains(&cf)
         {
             let is_skipped =
                 matches!(cond.outcome(), CondOutcome::NotTaken | CondOutcome::NotEvaluated);
-            let skipped_span = if is_skipped {
-                pp.group(sm, CondIx::from_index(idx)).and_then(|gspan| {
-                    file_span_offsets_allow_empty(sm, gspan)
-                        .and_then(|(gf, glo, ghi)| (gf == cf).then_some((glo, ghi)))
+            let branch_span = pp.group(sm, CondIx::from_index(idx)).and_then(|span| {
+                sm.same_entry_distance(span.lo, span.hi)?;
+                let (gf, lo, hi) = file_span_offsets_allow_empty(sm, span)?;
+                (gf == cf).then_some((lo, hi))
+            });
+            let closed = cond.next().is_some()
+                && cond.opener().is_some_and(|opener| !pp.cond(opener).is_unterminated());
+            let chain_span = if cond.kind() == CondKind::Endif {
+                cond.opener().and_then(|id| {
+                    let opener = pp.cond(id);
+                    if opener.is_unterminated() {
+                        return None;
+                    }
+                    let span = Span::new(opener.hash, cond.end);
+                    sm.same_entry_distance(span.lo, span.hi)?;
+                    let (file, lo, hi) = file_span_offsets_allow_empty(sm, span)?;
+                    (file == cf && lo < hi).then_some((lo, hi))
                 })
             } else {
                 None
@@ -1832,8 +1886,12 @@ fn bucket_pp_records(
             by_file.entry(cf).or_default().conds.push(CondRecord {
                 lo: clo,
                 hi: chi,
+                entry,
+                is_taken: cond.outcome() == CondOutcome::Taken,
                 is_skipped,
-                skipped_span,
+                branch_span,
+                chain_span,
+                closed,
             });
         }
     }

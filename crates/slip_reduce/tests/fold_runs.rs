@@ -337,12 +337,15 @@ fn nested_opening_with_stayer_runs_in_its_own_block() {
     assert_eq!(k41.roots[0].movers, vec![d(M1)]);
 }
 
-/// Every barrier kind but `Directive` ends a run, as a span between two stayers
-/// and as a point (M15). (`ForeignOpening` keeps its root whole at the fold, so
-/// no run is left to end: the root refuses.)
+/// A hard barrier ends a run, as a span between two stayers and as a point
+/// (M15). `ForeignOpening` keeps its root whole at the fold.
 #[test]
 fn barrier_ends_run() {
     let fixture = |lo: u64, hi: u64, kind: BarrierKind| {
+        let mut barriers = vec![bar(lo, hi, kind)];
+        if kind == BarrierKind::SkippedGroup && lo < hi {
+            barriers.insert(0, bar(lo - 1, hi + 1, BarrierKind::ConditionalChain));
+        }
         fold_one(
             vec![ent(d(S1), true, "S1"), ent(d(S2), true, "S2"), ent(d(M1), false, "M1")],
             vec![opening(
@@ -350,7 +353,7 @@ fn barrier_ends_run() {
                 0,
                 100,
                 vec![mem(20, 30, d(S1)), mem(45, 55, d(S2)), mem(60, 75, d(M1))],
-                vec![bar(lo, hi, kind)],
+                barriers,
             )],
         )
     };
