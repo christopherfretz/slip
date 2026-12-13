@@ -240,6 +240,25 @@ pub(super) fn session<'u>(
     };
     let boundaries = projection.as_ref().map(|p| &p.pair_boundaries);
     let mut additions = Vec::new();
+    if trace {
+        for (&decl, applied) in after_image {
+            let place = ast
+                .decl_extent(decl)
+                .and_then(|extent| sm.offset_of(extent.name.lo))
+                .and_then(|(file, offset)| {
+                    let path = unit.real_path(file)?;
+                    let base = path.rsplit(|&byte| byte == b'/').next()?;
+                    Some((String::from_utf8_lossy(base), offset))
+                });
+            let kind = match &applied.edit {
+                UdirEdit::Pair { .. } => "pair",
+                UdirEdit::Retarget { pair: Some(_), .. } => "converted_pair",
+                UdirEdit::Retarget { pair: None, .. } => "retarget",
+                UdirEdit::RefuseVisibility { .. } => "refuse_visibility",
+            };
+            eprintln!("m4 directive decl={decl:?} place={place:?} kind={kind}");
+        }
+    }
     for (&decl, applied) in after_image {
         let UdirEdit::Pair { file, at, path, .. } = &applied.edit else {
             if trace {
