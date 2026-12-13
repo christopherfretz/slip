@@ -45,7 +45,8 @@ use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::written_refs::WrittenRefId;
 use slip_kiln::kiln::definition_lookup::{
-    DefinitionCandidates, NamespaceRename, definition_candidate_row, definition_candidates,
+    DeclIdentityMove, DefinitionCandidates, NamespaceRename, definition_candidate_row,
+    definition_candidates, definition_candidates_after_move,
 };
 use slip_kiln::kiln::pp::{DefIx, DefSource, Definition, ExpIx, Origin, Written};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
@@ -107,6 +108,22 @@ pub fn definition_set_key(
     }
 }
 
+/// Expected closed-set key when only selected declarations move.
+pub fn definition_set_key_after_move(
+    movement: &DeclIdentityMove<'_>,
+    id: WrittenRefId,
+) -> Option<Digest> {
+    let ast = movement.ast();
+    let range = ast.written_refs.get(id).range;
+    if definition_candidate_row(ast, range).ok()?? != id {
+        return None;
+    }
+    match encode_definition_candidates(definition_candidates_after_move(movement, id).ok()?)? {
+        DefinitionKey::Closed(key) => Some(key),
+        DefinitionKey::Resolved => None,
+    }
+}
+
 fn definition_key(
     unit: &Unit<'_>,
     id: WrittenRefId,
@@ -117,7 +134,11 @@ fn definition_key(
     if definition_candidate_row(ast, range).ok()?? != id {
         return None;
     }
-    let candidates = match definition_candidates(ast, unit.sm(), id, rename).ok()? {
+    encode_definition_candidates(definition_candidates(ast, unit.sm(), id, rename).ok()?)
+}
+
+fn encode_definition_candidates(evidence: DefinitionCandidates) -> Option<DefinitionKey> {
+    let candidates = match evidence {
         DefinitionCandidates::Closed(candidates) if !candidates.is_empty() => candidates,
         DefinitionCandidates::Resolved(_) => return Some(DefinitionKey::Resolved),
         _ => return None,
