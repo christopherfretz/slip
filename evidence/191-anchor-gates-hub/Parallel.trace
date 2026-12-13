@@ -1,0 +1,5 @@
+d1-unnamed	$CORPUS/llvm/src/llvm/include/llvm/ADT/bit.h	12013	12023 splice=true rooted=true
+d1-unnamed	$CORPUS/llvm/src/llvm/include/llvm/ADT/bit.h	12259	12269 splice=true rooted=true
+d1-unnamed	$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h	18538	18586 dependent_binding=false anchor_is_terminal=true span=Some(Span { lo: Loc(5443377), hi: Loc(5443425) }) exact=true candidate=Ok(Some(WrittenRefId(38737))) terminal=WrittenRefId(38737) whole=false evidence=Err(Unkeyable(DeclId(30692))) partial=Some(Err(Unkeyable(DeclId(30692))))
+d1-unnamed	$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h	53131	53146 dependent_binding=false anchor_is_terminal=true span=Some(Span { lo: Loc(197534), hi: Loc(197549) }) exact=true candidate=Ok(Some(WrittenRefId(63235))) terminal=WrittenRefId(63235) whole=false evidence=Err(Unkeyable(DeclId(43945))) partial=Some(Err(Unkeyable(DeclId(43945))))
+d1-unnamed	$CORPUS/llvm/src/llvm/include/llvm/Support/Parallel.h	4127	4137 splice=true rooted=true
