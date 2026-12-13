@@ -1,0 +1,72 @@
+{
+  "round": 3,
+  "stop_reason": "continue",
+  "planned": 303,
+  "unparsed": 0,
+  "edits": 0,
+  "edit_set_state": "refused",
+  "edit_set_id": "440c359446170d4c926fa7314106f7f244f118607d523c9ac3c5d65f2b28aca1",
+  "basis_id": "d947c12a8ecac7d9fc34ce18a27af52171d612acdf1394dba7b4e17211397dce",
+  "basis_verified": true,
+  "stay_set_size": 3802,
+  "pins_added": 1,
+  "pins_total": 59,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 149,
+  "stayers": 80,
+  "stay_seeds_by_rule": {
+    "S1": 3737,
+    "S1g": 1,
+    "S4": 5,
+    "S6": 58,
+    "S7": 1
+  },
+  "sites_by_reason": {
+    "spell_rejected": 1,
+    "spell_rejected:admit_image_lookup_failed": 1
+  },
+  "pin_none_by_reason": {},
+  "pin_none_files": 0,
+  "pins_per_use": 1,
+  "pins_hf_only": 0,
+  "hf_roots": 0,
+  "macro_held": 0,
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 0,
+  "macro_edited_t2": 0,
+  "block_refusals": {
+    "spell_rejected": 1
+  },
+  "requalify_refusals": {
+    "rq_unemitted": 2
+  },
+  "contested": {},
+  "indeterminate": {
+    "unaccounted": 90733,
+    "unsupported": 178
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 0,
+  "wraps": 0,
+  "wrap_causes": {},
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 169021883619,
+  "peak_rss_max": 334430208,
+  "peak_rss_sum": 3678613504,
+  "physical_friend_links": 236,
+  "m4.rq.cert.plan": 0,
+  "m4.rq.cert.post": 0,
+  "m4.rq.judge.refuted": 0,
+  "m4.rq.judge.unobserved": 0,
+  "m4.rq.judge.passes": 0,
+  "judge_passes": [],
+  "judge_unattributed": 0,
+  "judge_unattributed_observers": []
+}
