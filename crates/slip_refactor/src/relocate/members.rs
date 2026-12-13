@@ -42,7 +42,8 @@ struct CondRecord {
     lo: u64,
     hi: u64,
     is_skipped: bool,
-    skipped_span: Option<(u64, u64)>,
+    branch_span: Option<(u64, u64)>,
+    closed: bool,
 }
 
 /// Pre-bucketed, offset-sorted preprocessor records for a single `FileId` (MF2).
@@ -1095,9 +1096,21 @@ pub(super) fn collect(
                         hi: c.hi,
                         kind: BarrierKind::Directive,
                     });
+                    if c.closed
+                        && let Some((lo, hi)) = c.branch_span
+                        && body_lo <= lo
+                        && lo < hi
+                        && hi <= body_hi
+                    {
+                        st.barriers_set.insert(MemberBarrier {
+                            lo,
+                            hi,
+                            kind: BarrierKind::ConditionalBranch,
+                        });
+                    }
                     if c.is_skipped {
                         has_skipped_group = true;
-                        if let Some((glo, ghi)) = c.skipped_span {
+                        if let Some((glo, ghi)) = c.branch_span {
                             let lo = glo.max(body_lo).min(body_hi);
                             let hi = ghi.max(lo).min(body_hi);
                             st.barriers_set.insert(MemberBarrier {
@@ -1821,19 +1834,19 @@ fn bucket_pp_records(
         {
             let is_skipped =
                 matches!(cond.outcome(), CondOutcome::NotTaken | CondOutcome::NotEvaluated);
-            let skipped_span = if is_skipped {
-                pp.group(sm, CondIx::from_index(idx)).and_then(|gspan| {
-                    file_span_offsets_allow_empty(sm, gspan)
-                        .and_then(|(gf, glo, ghi)| (gf == cf).then_some((glo, ghi)))
-                })
-            } else {
-                None
-            };
+            let branch_span = pp.group(sm, CondIx::from_index(idx)).and_then(|span| {
+                sm.same_entry_distance(span.lo, span.hi)?;
+                let (gf, lo, hi) = file_span_offsets_allow_empty(sm, span)?;
+                (gf == cf).then_some((lo, hi))
+            });
+            let closed = cond.next().is_some()
+                && cond.opener().is_some_and(|opener| !pp.cond(opener).is_unterminated());
             by_file.entry(cf).or_default().conds.push(CondRecord {
                 lo: clo,
                 hi: chi,
                 is_skipped,
-                skipped_span,
+                branch_span,
+                closed,
             });
         }
     }
