@@ -2,10 +2,8 @@
 # opening (a) or a plain one (b), instantiated before the use. clang++-19 (with and without
 # -fvisibility=hidden): GLOBAL DEFAULT UND _ZN1n1hEi and _ZN1n2fdIiEEiT_ on both sides; with the plain declaration in a
 # hidden opening and the class in a plain one, UND HIDDEN: the instantiated friend declaration does
-# not count beside a declaration at namespace scope. n::h's unit is determinate and equal; the class
-# template, its instantiation and its friend declaration differ (the namespace's unit holds no
-# visibility since WP-261).
+# not count beside a declaration at namespace scope. n::h's unit is determinate and equal. The class
+# template and its instantiation differ (the namespace's unit holds no visibility since WP-261).
+# Kiln WP-5134 links both friends to their earlier namespace entities.
 changed n::S
 changed n::S<int>
-changed n::S::friend n::h(int)
-changed n::S::friend template <class> int n::fd(type-parameter-1-0)
