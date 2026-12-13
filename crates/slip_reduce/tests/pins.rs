@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use slip_model::edits::TokenRange;
 use slip_model::edits::{
     Claim, Edits, InsertClaim, InsertStance, Piece, PinEntry, PinSite, Place, Reason, Role,
@@ -11,7 +13,9 @@ use slip_model::editset::{Cause, InsertSite, SetState};
 use slip_model::migrate::Consulted;
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Digest, EditSet, FileRef, Outcome, Phase, Shard, Status};
-use slip_reduce::{Options, Shards, reduce};
+use slip_reduce::{
+    Options, ResidueOptions, ResidueRange, Shards, reduce, reduce_guarded_with_residue,
+};
 
 fn d(b: u8) -> Digest {
     Digest([b; 32])
@@ -150,6 +154,107 @@ impl Shards for VecShards {
     fn observer(&self, index: usize) -> Digest {
         self.0[index].0
     }
+}
+
+/// A completed map offers one independent edit and one refusal with no pin.
+fn reduce_residue(
+    name: &str,
+    dropped: &BTreeSet<ResidueRange>,
+    edit: (u64, u64),
+    pins: Vec<Digest>,
+) -> EditSet {
+    let (mut request, _) = request();
+    request.script.as_mut().unwrap().file = b"<migrate>".to_vec();
+    let request_id = slip_model::hash::content_digest(&request.to_bytes());
+    let mut claims = vec![
+        refuse(0, 10, 20, Reason::Crossing, Vec::new()),
+        Claim {
+            stance: Stance::Replace,
+            reason: Reason::None,
+            pieces: vec![Piece::Literal(b"x".to_vec())],
+            ..refuse(0, edit.0, edit.1, Reason::None, Vec::new())
+        },
+    ];
+    let mut entries = vec![PinEntry {
+        site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
+        pins: Vec::new(),
+        reasons: vec![Reason::Crossing],
+    }];
+    let subjects = pins.iter().map(|&key| seed(key, "legacy::held()")).collect();
+    if !pins.is_empty() {
+        claims.push(refuse(0, 40, 50, Reason::MacroBody, pins.clone()));
+        entries.push(PinEntry {
+            site: PinSite::Range(Place { file: 0, lo: 40, hi: 50 }),
+            pins,
+            reasons: vec![Reason::MacroBody],
+        });
+    }
+    let shards = VecShards(vec![with_consulted(make_shard(
+        d(1),
+        request_id,
+        vec![file(b"/src/a.h", 100, 2)],
+        subjects,
+        claims,
+        Vec::new(),
+        Some(entries),
+    ))]);
+    let options = common::options(name);
+    let policy = ResidueOptions {
+        budget: 2,
+        readers: &BTreeMap::new(),
+        expected: &BTreeMap::new(),
+        dropped,
+    };
+    let reduced = reduce_guarded_with_residue(
+        &request,
+        request_id,
+        d(9),
+        1,
+        &shards,
+        &options,
+        None,
+        Some(&policy),
+    )
+    .unwrap();
+    common::assert_clean(&options.scratch);
+    reduced.edits
+}
+
+fn assert_residue_refused(set: &EditSet) {
+    assert_eq!(set.state, SetState::Refused, "{}", set.residue.len());
+    assert!(set.residue.is_empty());
+    assert!(set.edits.is_empty());
+    common::refusal_at(set, Cause::SiteRefused, "/src/a.h", 10, 20);
+}
+
+#[test]
+fn residue_admits_an_exact_dropped_proposal_with_an_independent_edit() {
+    let dropped = BTreeSet::from([(b"/src/a.h".to_vec(), 10, 20)]);
+    let set = reduce_residue("residue-control", &dropped, (20, 22), Vec::new());
+    assert_eq!(set.state, SetState::Accepted);
+    let [site] = set.residue.as_slice() else { panic!("expected one residue site") };
+    assert_eq!((&site.path[..], site.lo, site.hi), (&b"/src/a.h"[..], 10, 20));
+    assert_eq!(common::edits(&set), vec![common::e("/src/a.h", 20, 22)]);
+}
+
+#[test]
+fn residue_rejects_a_dropped_proposal_outside_the_admitted_range() {
+    let dropped = BTreeSet::from([(b"/src/a.h".to_vec(), 11, 20)]);
+    let set = reduce_residue("residue-uncovered-proposal", &dropped, (20, 22), Vec::new());
+    assert_residue_refused(&set);
+}
+
+#[test]
+fn residue_rejects_a_live_edit_overlapping_the_admitted_range() {
+    let set = reduce_residue("residue-live-edit", &BTreeSet::new(), (12, 14), Vec::new());
+    assert_residue_refused(&set);
+}
+
+#[test]
+fn residue_rejects_a_remaining_refusal_with_pins() {
+    let set = reduce_residue("residue-pinned", &BTreeSet::new(), (20, 22), vec![d(7)]);
+    assert_residue_refused(&set);
+    common::refusal_at(&set, Cause::SiteRefused, "/src/a.h", 40, 50);
 }
 
 #[test]

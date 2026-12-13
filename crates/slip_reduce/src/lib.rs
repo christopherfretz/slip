@@ -75,6 +75,18 @@ impl Options {
     }
 }
 
+/// A residue candidate's physical file and pre-image byte range.
+pub type ResidueRange = (Vec<u8>, u64, u64);
+
+/// The final migration round's opt-in budget and its recorded site evidence.
+#[derive(Debug)]
+pub struct ResidueOptions<'a> {
+    pub budget: u64,
+    pub readers: &'a BTreeMap<Vec<u8>, BTreeSet<Digest>>,
+    pub expected: &'a BTreeMap<ResidueRange, BTreeSet<Digest>>,
+    pub dropped: &'a BTreeSet<ResidueRange>,
+}
+
 /// The shards of a run, in plan order (§5.7). `Sync`: the first pass and
 /// the second read shards from several threads (landed WP-062 §1).
 #[allow(clippy::len_without_is_empty)]
@@ -618,6 +630,39 @@ pub fn reduce_guarded(
     options: &Options,
     header_units: Option<&HeaderUnits>,
 ) -> Result<Reduced, ReduceError> {
+    reduce_guarded_with_residue(
+        request,
+        request_id,
+        plan,
+        round,
+        shards,
+        options,
+        header_units,
+        None,
+    )
+}
+
+/// As [`reduce_guarded`], with an opt-in budget on the final migration round.
+///
+/// # Errors
+/// As [`reduce_guarded`]. Returns [`ReduceError::Options`] if a
+/// residue policy is supplied to a non-migration request.
+#[allow(clippy::too_many_arguments)]
+pub fn reduce_guarded_with_residue(
+    request: &Transform,
+    request_id: Digest,
+    plan: Digest,
+    round: u64,
+    shards: &dyn Shards,
+    options: &Options,
+    header_units: Option<&HeaderUnits>,
+    residue: Option<&ResidueOptions<'_>>,
+) -> Result<Reduced, ReduceError> {
+    if residue.is_some()
+        && !(request.indivisible && request.script.as_ref().is_some_and(|s| s.file == b"<migrate>"))
+    {
+        return Err(ReduceError::Options("residue requires an indivisible migration".into()));
+    }
     reduce_with_window_hook_inner(
         request,
         request_id,
@@ -626,6 +671,7 @@ pub fn reduce_guarded(
         shards,
         options,
         header_units,
+        residue,
         None,
     )
 }
@@ -650,6 +696,7 @@ pub fn reduce_with_window_hook(
         shards,
         options,
         None,
+        None,
         Some(on_window),
     )
 }
@@ -663,6 +710,7 @@ fn reduce_with_window_hook_inner(
     shards: &dyn Shards,
     options: &Options,
     header_units: Option<&HeaderUnits>,
+    residue: Option<&ResidueOptions<'_>>,
     on_window: Option<&(dyn Fn(WindowState) + Sync)>,
 ) -> Result<Reduced, ReduceError> {
     if options.fan_in < 2 {
@@ -682,6 +730,7 @@ fn reduce_with_window_hook_inner(
         shards,
         options,
         header_units,
+        residue,
         &scratch,
         &mut cleanup,
         &meter,
@@ -700,6 +749,7 @@ fn run(
     shards: &dyn Shards,
     options: &Options,
     header_units: Option<&HeaderUnits>,
+    residue: Option<&ResidueOptions<'_>>,
     scratch: &Scratch,
     cleanup: &mut Cleanup<'_>,
     meter: &Meter,
@@ -826,7 +876,16 @@ fn run(
         seen = joined_seen.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
     }
     builder.file_agreement(&seen);
-    builder.groups(request.indivisible, &refused_subjects, !selection.refusals.is_empty());
+    let observer = |i: u64| shards.observer(usize::try_from(i).unwrap_or(usize::MAX));
+    let residue = residue
+        .filter(|_| selection.refusals.is_empty())
+        .map_or_else(Vec::new, |options| builder.residue(options, &observer));
+    builder.groups(
+        request.indivisible,
+        &refused_subjects,
+        !selection.refusals.is_empty(),
+        !residue.is_empty(),
+    );
 
     // The set.
     let (basis, unparsed) = basis_of(scratch, n, meter).map_err(ReduceError::Io)?;
@@ -859,7 +918,6 @@ fn run(
     put("reduce.subjects", joined.subjects.len() as u64);
     put("reduce.subjects.selected", set_subjects.len() as u64);
     put("reduce.rules", union.len() as u64);
-    let observer = |i: u64| shards.observer(usize::try_from(i).unwrap_or(usize::MAX));
     let display = |id: Digest| joined.subjects.get(&id).map(|s| s.display.clone());
     let set = builder.assemble(Parts {
         plan,
@@ -870,6 +928,7 @@ fn run(
         subjects: set_subjects,
         rules: declared::table_of(&joined.rules),
         subject_refusals: selection.refusals,
+        residue,
         no_observer: stats.ok == stats.failed_runs,
         rule_conflict,
         header_units,
