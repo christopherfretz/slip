@@ -1,0 +1,2 @@
+-198 M-4 preview 45f5a6a05 (Kiln 93d449d29) lib-support-slice: 973/2837, pins 603, wrong 0. Sanitized store without blobs.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
