@@ -1,0 +1,2 @@
+Main 2936bc020 (Kiln e6c169b5f) lib-support-slice hub run: 973/2837 = 34.3%, wrong 0. Sanitized store without blobs.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
