@@ -501,6 +501,8 @@ fn hidden_friend_template_class(ast: &Ast, t: DeclId) -> Option<DeclId> {
 /// WP-217 found the two disagree on every variable of the fixtures. Kiln's predicate
 /// also has [depr.static.constexpr] (an out-of-class redeclaration of an in-class
 /// `constexpr` static data member is no definition), which this copy lacks.
+/// The in-class case uses Kiln's inline-variable query (WP-5175), which can
+/// read the selected pattern before an implicit instantiation has an initializer.
 pub(super) fn is_var_definition(ast: &Ast, d: DeclId) -> bool {
     if ast.governing_explicit_inst_kind(d) == Some(SpecKind::ExplicitInstantiationDeclaration) {
         return false;
@@ -508,7 +510,7 @@ pub(super) fn is_var_definition(ast: &Ast, d: DeclId) -> bool {
     let Some(v) = ast.decls.var(d) else { return false };
     let in_class = ast.decls.lexical_ctx(d).is_some_and(|c| ast.decls.record(c).is_some());
     if in_class {
-        return v.spec.is_inline();
+        return ast.is_inline_variable(d);
     }
     if ast.is_member_spec_declaration(d) {
         return false;

@@ -8247,7 +8247,6 @@ fn wp429_implicit_literal_and_range_for_uses_stay() {
 }
 
 #[test]
-#[ignore = "Kiln WP-5175: implicit instantiations need the pattern's inline variable answer"]
 fn wp429_implicit_inline_static_member_is_defined() {
     let src = "namespace legacy {
         template<class T> struct B { static constexpr bool P = false; };
@@ -8262,7 +8261,6 @@ fn wp429_implicit_inline_static_member_is_defined() {
 }
 
 #[test]
-#[ignore = "Kiln WP-5148: the existing cleanup specialization is not recorded in PR A"]
 fn wp429_cleanup_of_current_instantiation_counts_as_use() {
     let src = "namespace legacy {
         template<class T> struct Owner {
