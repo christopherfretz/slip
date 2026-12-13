@@ -2203,9 +2203,9 @@ fn wp188_strict_strings_after_add_panics() {
     rep.strict_strings();
 }
 
-/// WP-345: a failed attempt on the pre-image's side only, whose holders
-/// are pairs step 2r accepted, is accepted with them (`spec/verify.md`
-/// §4 step 3); with a holder that differs strictly it stays a finding.
+/// WP-345: a failed attempt on the pre-image's side only can be accepted
+/// when step 2r proved each holder's set changes (`spec/verify.md` §4
+/// step 3). A holder that differs strictly keeps the attempt as a finding.
 #[test]
 fn step_2r_pairs_prove_a_one_sided_attempt_they_hold() {
     use slip_model::relaxed::AttemptFeed;
@@ -2229,8 +2229,8 @@ fn step_2r_pairs_prove_a_one_sided_attempt_they_hold() {
             GroupClass::Derived,
             2,
             0x20,
-            b"sp-str",
-            vec![string_site(b"pre-str", vec![7])],
+            b"sp-derived-set",
+            vec![set_site(false, 3, false, vec![e_pre.clone()])],
         ),
     ];
     let ru_post = vec![
@@ -2239,17 +2239,16 @@ fn step_2r_pairs_prove_a_one_sided_attempt_they_hold() {
             1,
             0x11,
             b"sp-set",
-            vec![set_site(false, 4, false, vec![e_pre, e_post])],
+            vec![set_site(false, 4, false, vec![e_pre.clone(), e_post.clone()])],
         ),
         relaxed_unit(
             GroupClass::Derived,
             2,
             0x21,
-            b"sp-str",
-            vec![string_site(b"post-str", vec![7])],
+            b"sp-derived-set",
+            vec![set_site(false, 4, false, vec![e_pre, e_post])],
         ),
     ];
-    let holds = |c: u64| c == 7;
     let run = |holders: Vec<u8>| {
         let feeds = [AttemptFeed {
             key: d(0xa0),
@@ -2264,7 +2263,7 @@ fn step_2r_pairs_prove_a_one_sided_attempt_they_hold() {
             pre_alternates: &[],
             namespace_rule_used: true,
             closed_world: None,
-            claim_holds: &holds,
+            claim_holds: &|_| false,
             pre_attempts: &feeds,
             post_attempts: &[],
         };

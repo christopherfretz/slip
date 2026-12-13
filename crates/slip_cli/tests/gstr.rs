@@ -933,13 +933,12 @@ void check() {
 }
 
 // ===========================================================================
-// §6.3 Case 9: `nested-stringise`, `concatenated` (KG1), `sizeof-literal`,
-// `constexpr-pointer` -> finding
+// §6.3 Case 9: nested stringization, literal concatenation, sizeof and constexpr
 // ===========================================================================
 
 #[test]
 #[allow(clippy::too_many_lines)]
-fn gstr_strict_cases_nested_concat_sizeof_constexpr() {
+fn gstr_nested_concat_sizeof_constexpr() {
     // 9a: nested-stringise
     {
         let src = "\
@@ -967,7 +966,7 @@ void check() { S1(legacy::f()); }
         assert_eq!(shard.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
     }
 
-    // 9b: concatenated (`"prefix: " #x` AND `#x ""` — KG1, kills condition 3 dropped)
+    // 9b: one recorded stringized piece and unchanged neighboring pieces.
     for (tag, macro_def) in [
         ("concat-prefix", "#define ASSERT(x) ((x) ? (void)0 : fail(\"bad: \" #x))"),
         ("concat-suffix", "#define ASSERT(x) ((x) ? (void)0 : fail(#x \" failed\"))"),
@@ -994,11 +993,7 @@ void check() { S1(legacy::f()); }
             vec![key_f],
         );
         let (shard, _) = fx.verify_overlay(&o, ov_id, &ov, ns_declared("acme", "legacy", vec![]));
-        assert_eq!(
-            shard.verdict.as_ref().unwrap().kind,
-            VerdictKind::Mismatch,
-            "{tag} must be strict"
-        );
+        assert_verified_with_strings(tag, &shard);
     }
 
     // 9c: sizeof-literal (kills condition 1 dropped!)
@@ -1888,7 +1883,7 @@ void check() {
 /// checks that:
 /// 1. §4.2 alignment succeeds on every single valid single-token assert shape
 ///    (STOP 1: alignment must not fail on more than a handful of corpus asserts),
-/// 2. No multi-token concatenated literal passes condition 3 (STOP 2).
+/// 2. A concatenation with one recorded stringized piece also aligns.
 #[test]
 fn gstr_stop_condition_probe() {
     let src = "\
@@ -1971,15 +1966,8 @@ void corpus_probe() {
                 Relax::for_strings(tables, RelaxSide::Pre, &edits),
             );
             let u = out.relaxed.iter().find(|u| u.name.contains("corpus_probe")).unwrap();
-            // 4 ASSERTs + 2 literals of EXPECT_EQ = 6 admitted string sites;
-            // 2 concatenated literals (CHECK_CAT & CHECK_CAT_EMPTY) rejected!
-            assert_eq!(
-                u.sites.len(),
-                6,
-                "all 6 single-token assert literals must align (KG5 STOP 1) and both \
-                     concatenated literals must be rejected (STOP 2); got {}",
-                u.sites.len()
-            );
+            // Four ASSERTs, two EXPECT_EQ arguments and two concatenations.
+            assert_eq!(u.sites.len(), 8);
         })
         .unwrap();
     });
@@ -2000,6 +1988,88 @@ fn run_apply_pair(
     let (ov, ov_id) = fx.build_overlay(&[("a.cpp", edits)], ks);
     let (shard, _) = fx.verify_overlay(&o, ov_id, &ov, ns_declared("acme", "legacy", vec![]));
     shard
+}
+
+#[test]
+fn gstr_assert_no_error_preserves_the_stream_selection() {
+    let src = "\
+namespace legacy { int f(); }
+struct Stream { Stream &operator<<(const char *); };
+#define ASSERT_NO_ERROR(x) do { if (x) { Stream message; message << #x \" failed\"; } } while (false)
+void check() { ASSERT_NO_ERROR(legacy::f()); }
+";
+    let shard = run_apply_pair(
+        "assert-no-error",
+        src,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_verified_with_strings("assert-no-error", &shard);
+
+    let shard = run_apply_pair(
+        "changed-adjacent-literal",
+        src,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+            ("\" failed\"", 0, lit("\" succeeded\"")),
+        ],
+    );
+    assert_mismatch_changed("changed-adjacent-literal", &shard);
+}
+
+#[test]
+fn gstr_rejects_a_changed_stringized_argument_without_a_corresponding_edit() {
+    let src = "\
+namespace legacy { int f(); }
+void fail(const char *);
+#define DIAGNOSTIC(x) #x \" failed\"
+#define USE_ALTERNATIVE 0
+void check() {
+  if (!legacy::f()) return;
+#if USE_ALTERNATIVE
+  fail(DIAGNOSTIC(after));
+#else
+  fail(DIAGNOSTIC(before));
+#endif
+}
+";
+    let shard = run_apply_pair(
+        "unedited-stringized-argument",
+        src,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+            ("USE_ALTERNATIVE 0", 0, lit("USE_ALTERNATIVE 1")),
+        ],
+    );
+    assert_mismatch_changed("unedited-stringized-argument", &shard);
+}
+
+#[test]
+fn gstr_rejects_a_different_selection_from_a_stringized_array_bound() {
+    let src = "\
+namespace legacy { int f(); }
+int select(const char (&)[19]);
+int select(const char (&)[17]);
+#define ASSERT_NO_ERROR(x) ((x) ? select(#x \" failed\") : 0)
+int check() { return ASSERT_NO_ERROR(legacy::f()); }
+";
+    let shard = run_apply_pair(
+        "different-stringized-selection",
+        src,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+        ],
+    );
+    assert_mismatch_changed("different-stringized-selection", &shard);
 }
 
 fn assert_verified_with_strings(tag: &str, shard: &Shard) {
@@ -3372,7 +3442,7 @@ S(a\
     let fxq = Fx::new("kg5-q3", &[("q3.cpp", q3_src)]);
     let oq = fxq.observer("q3.cpp", &[], 0);
     let cq = Fx::parse_pre(&oq, |unit, _| slip_digest::relax_str::kg5_alignment_counts(unit));
-    assert_eq!(cq.empty_arg, 2);
+    assert_eq!(cq.empty_arg, 3);
     assert!(cq.aligned_ok >= 35, "expected >= 35 aligned in q3 matrix, got {}", cq.aligned_ok);
 }
 
