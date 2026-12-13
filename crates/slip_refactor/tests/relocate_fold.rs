@@ -1536,12 +1536,7 @@ fn fold_wp304_hidden_declaration_without_a_definition_or_redeclaration_has_no_ed
     let (_scratch, _tree, facts) =
         try_extract("wp304_hidden_declaration", &[("a.cpp", source)], "a.cpp");
     let facts = facts.expect("a hidden friend declaration is a valid observer");
-    assert!(
-        facts
-            .blobs
-            .values()
-            .all(|(blob, _)| { blob.row(slip_model::migrate::FACT_KIND_PRIMARIES).is_none() })
-    );
+    assert!(facts.blobs.values().all(|(blob, _)| blob.row(FACT_KIND_PRIMARIES).is_none()));
 }
 
 /// Kiln WP-4560: the instantiated binding ties the class even when the
