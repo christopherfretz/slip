@@ -728,13 +728,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             if let Some(winner) = winner {
                 edit_set_id = winner.set_id;
                 edit_set = winner.set;
-                final_judged = Some((winner.overlay_id, winner.overlay, winner.line_counts));
-                requalify_refusals.remove("rq_unemitted");
-                for track in &mut tracks {
-                    if let Some(evidence) = track.rounds.last_mut()
-                        && winner.sites.iter().any(|s| track.inputs.contains(&s.file.path))
-                    {
-                        evidence.refusal_reasons.remove("rq_unemitted");
+                final_judged = winner.final_image;
+                if final_judged.is_some() {
+                    requalify_refusals.remove("rq_unemitted");
+                    for track in &mut tracks {
+                        if let Some(evidence) = track.rounds.last_mut()
+                            && winner.sites.iter().any(|s| track.inputs.contains(&s.file.path))
+                        {
+                            evidence.refusal_reasons.remove("rq_unemitted");
+                        }
                     }
                 }
             }
@@ -1920,7 +1922,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
     json_obj(fields)
 }
 
-fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 8] {
+fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 10] {
     let observers = |ids: &BTreeSet<Digest>| {
         Value::Array(ids.iter().map(|id| Value::Str(id.to_string())).collect())
     };
@@ -1928,6 +1930,7 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 8] {
         json_obj(vec![
             ("verify_round", json_u64(pass.verify_round)),
             ("overlay", Value::Str(pass.overlay.to_string())),
+            ("preview", Value::Bool(pass.preview)),
             ("m4.rq.cert.plan", json_u64(pass.plan)),
             ("m4.rq.cert.post", json_u64(pass.post)),
             ("m4.rq.judge.refuted", json_u64(pass.refuted)),
@@ -1937,6 +1940,8 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 8] {
         ])
     });
     [
+        ("m4.rq.judge.offered_refusals", json_u64(judge.offered_refusals)),
+        ("m4.rq.judge.joined", json_u64(judge.joined)),
         ("m4.rq.cert.plan", json_u64(judge.plan)),
         ("m4.rq.cert.post", json_u64(judge.post)),
         ("m4.rq.judge.refuted", json_u64(judge.refuted)),

@@ -198,7 +198,7 @@ impl Offers {
         &self,
         observed: &BTreeSet<Digest>,
         ordinary: &EditSet,
-    ) -> BTreeMap<Site, Choice<'_>> {
+    ) -> (BTreeMap<Site, Choice<'_>>, u64) {
         let divergent: BTreeSet<_> = ordinary
             .refusals
             .iter()
@@ -208,19 +208,26 @@ impl Offers {
                 Some((file, u32::try_from(r.lo).ok()?, u32::try_from(r.hi).ok()?))
             })
             .collect();
-        self.by_site
+        let mut offered_refusals = 0;
+        let choices = self
+            .by_site
             .iter()
             .filter_map(|(site, offers)| {
                 let readers = self.readers.get(&site.file.path)?;
                 let declined = offers.values().any(|offer| offer.original == Stance::Refuse)
                     || divergent.contains(&(&site.file, site.lo, site.hi));
-                if readers.iter().any(|reader| !observed.contains(reader)) || !declined {
+                if !declined {
+                    return None;
+                }
+                offered_refusals += 1;
+                if readers.iter().any(|reader| !observed.contains(reader)) {
                     return None;
                 }
                 let joined = choose(readers, offers, None, &[])?;
                 Some((site.clone(), Choice { joined, readers, offers, tried: Vec::new() }))
             })
-            .collect()
+            .collect();
+        (choices, offered_refusals)
     }
 
     pub fn alternatives(
@@ -248,6 +255,7 @@ impl Offers {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Choice<'a> {
     pub joined: Joined<'a>,
     readers: &'a BTreeSet<Digest>,
@@ -407,6 +415,7 @@ pub(super) fn bind(
     sites
 }
 
+#[derive(Clone)]
 pub(super) struct Joined<'a> {
     pub rung: JudgeRung,
     pub action: &'a JudgeAction,

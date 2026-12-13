@@ -124,6 +124,11 @@ pub trait Shards: Sync {
     fn claim_alternatives(&self, _index: usize) -> &[ClaimAlternative] {
         &[]
     }
+    /// Permit a migration judge to parse surviving explicit groups even
+    /// when an unrelated refusal prevents publishing an indivisible set.
+    fn judge_preview(&self) -> bool {
+        false
+    }
 }
 
 /// What reduce made: the edit set, its declared changes if it was
@@ -680,11 +685,6 @@ pub fn reduce_guarded_with_residue(
     header_units: Option<&HeaderUnits>,
     residue: Option<&ResidueOptions<'_>>,
 ) -> Result<Reduced, ReduceError> {
-    if residue.is_some()
-        && !(request.indivisible && request.script.as_ref().is_some_and(|s| s.file == b"<migrate>"))
-    {
-        return Err(ReduceError::Options("residue requires an indivisible migration".into()));
-    }
     reduce_with_window_hook_inner(
         request,
         request_id,
@@ -740,6 +740,16 @@ fn reduce_with_window_hook_inner(
     }
     if options.threads == 0 {
         return Err(ReduceError::Options("threads is 0, not at least 1".into()));
+    }
+    if !request.indivisible || request.script.as_ref().is_none_or(|s| s.file != b"<migrate>") {
+        if residue.is_some() {
+            return Err(ReduceError::Options("residue requires an indivisible migration".into()));
+        }
+        if shards.judge_preview() {
+            return Err(ReduceError::Options(
+                "a judge preview requires an indivisible migration".into(),
+            ));
+        }
     }
     let scratch = Scratch::new(&options.scratch);
     let meter = Meter::default();
@@ -902,8 +912,9 @@ fn run(
     let residue = residue
         .filter(|_| selection.refusals.is_empty())
         .map_or_else(Vec::new, |options| builder.residue(options, &observer));
+    let indivisible = request.indivisible && !shards.judge_preview();
     builder.groups(
-        request.indivisible,
+        indivisible,
         &refused_subjects,
         !selection.refusals.is_empty(),
         !residue.is_empty(),
@@ -946,7 +957,7 @@ fn run(
         round,
         transform: request_id,
         basis,
-        indivisible: request.indivisible,
+        indivisible,
         subjects: set_subjects,
         rules: declared::table_of(&joined.rules),
         subject_refusals: selection.refusals,

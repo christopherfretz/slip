@@ -12,7 +12,7 @@ int detail::hash_value(Number a) { return a.n; }
 int main() { Number a{1}; return detail::hash_value(a += 3L) - 4; }
 "#;
 
-fn run(root: &Path, limit: &str) -> Value {
+fn run(root: &Path, limit: &str, unrelated_refusal: bool) -> Value {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
@@ -23,7 +23,13 @@ fn run(root: &Path, limit: &str) -> Value {
          using namespace legacy;\nusing namespace detail;\n",
     )
     .unwrap();
-    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["m.cpp"]);
+    let mut units = vec!["m.cpp"];
+    if unrelated_refusal {
+        fs::write(src.join("own.h"), wp378_namespace_pin::WP378_REGISTRY).unwrap();
+        fs::write(src.join("r.cpp"), wp378_namespace_pin::WP378_REGISTRY_USER).unwrap();
+        units.push("r.cpp");
+    }
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &units);
     let mut args = os(&[
         "migrate",
         "run",
@@ -66,13 +72,13 @@ fn count(summary: &Value, name: &str) -> u64 {
 #[test]
 fn wp438_post_parse_certifies_the_conditional_namespace_view() {
     let disabled = test_root("wp438-judge-disabled");
-    let summary = run(&disabled, "0");
+    let summary = run(&disabled, "0", false);
     assert_eq!(count(&summary, "m4.rq.judge.passes"), 0, "{summary:?}");
     assert_eq!(count(&summary, "m4.rq.cert.post"), 0, "{summary:?}");
     assert_eq!(get_str(&summary, "plan_state"), Some("refused"), "{summary:?}");
 
     let enabled = test_root("wp438-judge-enabled");
-    let summary = run(&enabled, "4");
+    let summary = run(&enabled, "4", false);
     let passes = count(&summary, "m4.rq.judge.passes");
     assert!((1..=4).contains(&passes), "{summary:?}");
     assert!(count(&summary, "m4.rq.cert.post") > 0, "{summary:?}");
@@ -106,4 +112,34 @@ fn wp438_post_parse_certifies_the_conditional_namespace_view() {
         &["m.cpp"],
         &patch,
     );
+}
+
+#[test]
+fn wp438_judges_spellings_before_adopting_unrelated_pins() {
+    let disabled = test_root("wp438-early-judge-disabled");
+    let ordinary = run(&disabled, "0", true);
+    let enabled = test_root("wp438-early-judge-enabled");
+    let previewed = run(&enabled, "4", true);
+    let first = get_field(&previewed, "rounds").unwrap().as_array().unwrap().first().unwrap();
+    let passes = get_field(first, "judge_passes").unwrap().as_array().unwrap();
+    assert_eq!(passes.len(), 1, "{previewed:?}");
+    assert_eq!(get_field(&passes[0], "preview"), Some(&Value::Bool(true)));
+    assert_eq!(get_u64(first, "m4.rq.cert.post"), Some(3), "{previewed:?}");
+    assert_eq!(get_str(first, "edit_set_state"), Some("refused"), "{previewed:?}");
+    assert!(get_u64(first, "pins_added").is_some_and(|n| n > 0), "{previewed:?}");
+    assert_ne!(get_str(&passes[0], "overlay"), get_str(&previewed, "overlay"));
+    let id = Digest::from_hex(get_str(&passes[0], "overlay").unwrap()).unwrap();
+    let store = Store::open(&enabled.join("store"), Access::Shared).unwrap();
+    let overlay =
+        Overlay::from_bytes(&store.read_object(Object::Overlay, &id).unwrap().unwrap()).unwrap();
+    assert!(store.read_object(Object::EditSet, &overlay.edits).unwrap().is_none());
+
+    let pins = |root: &Path| fs::read_to_string(root.join("store/pins-explain.1")).unwrap();
+    let ordinary_pins = pins(&disabled);
+    let previewed_pins = pins(&enabled);
+    let m_refusal =
+        |line: &str| line.contains("admit_image_lookup_failed") && line.contains("/m.cpp\t");
+    assert!(ordinary_pins.lines().any(m_refusal), "{ordinary:?}");
+    assert!(!previewed_pins.lines().any(m_refusal), "{previewed_pins}");
+    assert!(previewed_pins.contains("macro_body"), "{previewed_pins}");
 }
