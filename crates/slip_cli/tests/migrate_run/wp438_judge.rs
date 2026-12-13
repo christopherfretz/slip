@@ -77,6 +77,18 @@ fn wp438_post_parse_certifies_the_conditional_namespace_view() {
     assert!((1..=4).contains(&passes), "{summary:?}");
     assert!(count(&summary, "m4.rq.cert.post") > 0, "{summary:?}");
     assert_eq!(count(&summary, "m4.rq.judge.unobserved"), 0, "{summary:?}");
+    let records: Vec<_> = get_field(&summary, "rounds")
+        .and_then(Value::as_array)
+        .unwrap()
+        .iter()
+        .filter_map(|round| get_field(round, "judge_passes").and_then(Value::as_array))
+        .flatten()
+        .collect();
+    assert_eq!(records.len() as u64, passes);
+    let final_pass = records.last().unwrap();
+    assert_eq!(get_str(final_pass, "overlay"), get_str(&summary, "overlay"));
+    assert_eq!(get_u64(final_pass, "m4.rq.cert.post"), Some(count(&summary, "m4.rq.cert.post")));
+    assert_eq!(get_u64(final_pass, "judge_unattributed"), Some(0));
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let patch = fs::read_to_string(enabled.join("final.patch")).unwrap();

@@ -4371,6 +4371,12 @@ discarded bases.
 | `m4.rq.judge.passes` | Provisional verify passes started for this invocation. |
 | `judge_unattributed` | Distinct observers in the final judged image with at least one determinate rejection that lacks exact association with a provisional spelling. Carry the observer IDs and original evidence. |
 
+Each fold round's `judge_passes` array records the verify round and overlay
+ID for each provisional image, its C-plan and C-post confirmations, refuted
+and unobserved sites, and the IDs of observers with unattributed rejections.
+The per-pass confirmations describe that provisional image even when the
+image is later discarded.
+
 ### 11.12 DU-1: names found through a using-directive path (WP-245, design 232r §3.4)
 
 `slip_refactor::relocate::directives::directive_keep(path, name, referent_post,

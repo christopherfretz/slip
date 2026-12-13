@@ -40,7 +40,18 @@ impl Default for Driver {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Counts {
-    pub passes: u64,
+    pub passes: Vec<Pass>,
+    pub plan: u64,
+    pub post: u64,
+    pub refuted: u64,
+    pub unobserved: u64,
+    pub unattributed: BTreeSet<Digest>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Pass {
+    pub verify_round: u64,
+    pub overlay: Digest,
     pub plan: u64,
     pub post: u64,
     pub refuted: u64,
@@ -193,9 +204,15 @@ impl Basis<'_> {
                 .ok_or_else(|| {
                     Failure::Input("migration judge is missing its exact-image report".into())
                 })?;
-            counts.passes += 1;
-            counts.unattributed = checked.unattributed;
-            let mut all = true;
+            let mut pass = Pass {
+                verify_round: round,
+                overlay: overlay_id,
+                plan: 0,
+                post: 0,
+                refuted: 0,
+                unobserved: 0,
+                unattributed: checked.unattributed,
+            };
             let mut expired = false;
             for ((_, choice), (site, &answer)) in
                 choices.iter_mut().zip(sites.iter().zip(&checked.sites))
@@ -208,19 +225,33 @@ impl Basis<'_> {
                             && !choice.joined.readings.contains_key(&o.observer)
                     })
                 {
+                    pass.plan += 1;
                     continue;
                 }
                 match answer {
-                    SiteAnswer::Confirmed => continue,
-                    SiteAnswer::Refuted => counts.refuted += 1,
-                    SiteAnswer::Unobserved => counts.unobserved += 1,
+                    SiteAnswer::Confirmed => {
+                        if choice.plan_certified() {
+                            pass.plan += 1;
+                        } else {
+                            pass.post += 1;
+                        }
+                        continue;
+                    }
+                    SiteAnswer::Refuted => pass.refuted += 1,
+                    SiteAnswer::Unobserved => pass.unobserved += 1,
                 }
-                all = false;
                 expired |= !choice.advance();
             }
-            if all {
-                counts.plan = choices.values().filter(|c| c.plan_certified()).count() as u64;
-                counts.post = choices.len() as u64 - counts.plan;
+            let accepted = pass.refuted == 0 && pass.unobserved == 0;
+            if accepted {
+                counts.plan = pass.plan;
+                counts.post = pass.post;
+            }
+            counts.refuted += pass.refuted;
+            counts.unobserved += pass.unobserved;
+            counts.unattributed.clone_from(&pass.unattributed);
+            counts.passes.push(pass);
+            if accepted {
                 let stored = self
                     .store
                     .publish_object(Object::EditSet, &set.to_bytes())

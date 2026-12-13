@@ -1920,18 +1920,31 @@ fn round_to_json(rs: &RoundSummary) -> Value {
     json_obj(fields)
 }
 
-fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 7] {
+fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 8] {
+    let observers = |ids: &BTreeSet<Digest>| {
+        Value::Array(ids.iter().map(|id| Value::Str(id.to_string())).collect())
+    };
+    let passes = judge.passes.iter().map(|pass| {
+        json_obj(vec![
+            ("verify_round", json_u64(pass.verify_round)),
+            ("overlay", Value::Str(pass.overlay.to_string())),
+            ("m4.rq.cert.plan", json_u64(pass.plan)),
+            ("m4.rq.cert.post", json_u64(pass.post)),
+            ("m4.rq.judge.refuted", json_u64(pass.refuted)),
+            ("m4.rq.judge.unobserved", json_u64(pass.unobserved)),
+            ("judge_unattributed", json_u64(pass.unattributed.len() as u64)),
+            ("judge_unattributed_observers", observers(&pass.unattributed)),
+        ])
+    });
     [
         ("m4.rq.cert.plan", json_u64(judge.plan)),
         ("m4.rq.cert.post", json_u64(judge.post)),
         ("m4.rq.judge.refuted", json_u64(judge.refuted)),
         ("m4.rq.judge.unobserved", json_u64(judge.unobserved)),
-        ("m4.rq.judge.passes", json_u64(judge.passes)),
+        ("m4.rq.judge.passes", json_u64(judge.passes.len() as u64)),
+        ("judge_passes", Value::Array(passes.collect())),
         ("judge_unattributed", json_u64(judge.unattributed.len() as u64)),
-        (
-            "judge_unattributed_observers",
-            Value::Array(judge.unattributed.iter().map(|id| Value::Str(id.to_string())).collect()),
-        ),
+        ("judge_unattributed_observers", observers(&judge.unattributed)),
     ]
 }
 
@@ -2030,11 +2043,13 @@ fn render_summary_json(
     if let Some((last, previous)) = rounds.split_last()
         && let Some(mut total) = last.judge.clone()
     {
+        let final_passes = std::mem::take(&mut total.passes);
         for round in previous.iter().filter_map(|round| round.judge.as_ref()) {
-            total.passes += round.passes;
+            total.passes.extend(round.passes.iter().cloned());
             total.refuted += round.refuted;
             total.unobserved += round.unobserved;
         }
+        total.passes.extend(final_passes);
         fields.extend(judge_fields(&total));
     }
     json_obj(fields)
