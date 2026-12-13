@@ -24,7 +24,8 @@ use std::path::{Path, PathBuf};
 
 use slip_digest::map::{counters as walk_counters, with_input};
 use slip_digest::spelling::{
-    Spelling, WalkInputs, check_pre_string_claims, check_spellings_and_heads,
+    Requirement, Spelling, WalkInputs, check_pre_string_claims,
+    check_spellings_and_heads_with_requirements,
 };
 use slip_digest::{
     Detail, MarkableEdit, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, Relax, RelaxScope,
@@ -47,7 +48,9 @@ use slip_model::relaxed::{Accepted, AttemptFeed, RelaxedUnit};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
 use slip_model::verdict::{ByOutcome, FindingKind, Verdict, VerdictKind};
-use slip_model::{Command, Counter, Digest, FileRef, Observer, Phase, Shard, Status};
+use slip_model::{
+    Command, Counter, DiagnosticPoint, Digest, FileRef, Observer, Phase, Shard, Status,
+};
 use slip_verify::compare::{
     AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, at_sums,
     comparable, compare_groups_full, compare_groups_with_alternates, names_changed, unverifiable,
@@ -140,12 +143,22 @@ pub fn verify(store: &Store, job: &Job, params: &Params) -> Result<Shard, String
 /// cannot be read, is missing, or cannot be decoded when
 /// `Declared.existing_openings` is not empty), plus a failure publishing an
 /// ownership list blob.
-#[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
 pub fn verify_caching<S: BuildHasher>(
     store: &Store,
     job: &Job,
     params: &Params,
     published: &mut HashSet<Digest, S>,
+) -> Result<Shard, String> {
+    verify_caching_diagnostics(store, job, params, published, None)
+}
+
+#[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
+pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
+    store: &Store,
+    job: &Job,
+    params: &Params,
+    published: &mut HashSet<Digest, S>,
+    diagnostics: Option<&mut Vec<DiagnosticPoint>>,
 ) -> Result<Shard, String> {
     if job.phase != Phase::Verify {
         return Err("the verify task runs phase verify only; the job is of phase map".to_owned());
@@ -184,7 +197,7 @@ pub fn verify_caching<S: BuildHasher>(
     // file of the overlay if the pre shard is not usable)" first.
     let first = pre_digests.and(pre.as_ref()).and_then(|p| p.shard.inputs.as_deref());
     let (mut shard, output, mut through) =
-        step_1(store, params, observer, job.round, detail, first, &active_openings)?;
+        step_1(store, params, observer, job.round, detail, first, &active_openings, diagnostics)?;
     if shard.outcome.status != Status::Ok {
         // `not_parsed`: the parse task's shard, no digests, no verdict.
         return Ok(shard);
@@ -538,6 +551,7 @@ fn post_walk(
         Phase::Verify,
         round,
         parse_opts,
+        None,
         |unit, subject| {
             (unit.errors() == 0).then(|| {
                 let tables = relax_on.then(|| RelaxTables::from_unit(unit));
@@ -602,6 +616,7 @@ type Step1<'o> = (Shard, Option<(Output, Lookups)>, Option<Through<'o>>);
 /// Step 1 (§5.2): [`post_walk`] for a tree; for an overlay image,
 /// [`overlay_walk`] with the blobs this observer reads ([`Loaded`], made
 /// here: one job's), which the shard's [`Through`] keeps for step 6.
+#[allow(clippy::too_many_arguments, reason = "forwards step 1's parse controls and evidence sink")]
 fn step_1<'o>(
     store: &Store,
     params: &'o Params,
@@ -610,6 +625,7 @@ fn step_1<'o>(
     detail: Detail<'_>,
     first: Option<&[FileRef]>,
     existing_openings: &[ExistingOpening],
+    diagnostics: Option<&mut Vec<DiagnosticPoint>>,
 ) -> Result<Step1<'o>, String> {
     match params.image.overlay_of() {
         None => {
@@ -618,7 +634,17 @@ fn step_1<'o>(
         }
         Some((id, overlay)) => {
             let loaded = Loaded::new(overlay, id);
-            overlay_walk(store, params, loaded, observer, round, detail, first, existing_openings)
+            overlay_walk(
+                store,
+                params,
+                loaded,
+                observer,
+                round,
+                detail,
+                first,
+                existing_openings,
+                diagnostics,
+            )
         }
     }
 }
@@ -675,6 +701,7 @@ fn overlay_walk<'o>(
     detail: Detail<'_>,
     first: Option<&[FileRef]>,
     existing_openings: &[ExistingOpening],
+    mut diagnostics: Option<&mut Vec<DiagnosticPoint>>,
 ) -> Result<Step1<'o>, String> {
     // One `stat` per entry: two entries of one file fail the job; an entry
     // with no file now is never given (`Loaded::index`).
@@ -711,6 +738,7 @@ fn overlay_walk<'o>(
             Phase::Verify,
             round,
             options,
+            diagnostics.as_deref_mut(),
             |unit, subject| {
                 let read = reads(unit);
                 let missing = l.missing(unit.inputs(), &read);
@@ -752,8 +780,16 @@ fn overlay_walk<'o>(
                             existing_local,
                             existing_openings,
                         };
-                        let (mut res, by_head) =
-                            check_spellings_and_heads(unit, input, &walk, &obligations, &heads);
+                        let requirements =
+                            candidate_requirements(l.overlay(), observer.id, &indices)?;
+                        let (mut res, by_head) = check_spellings_and_heads_with_requirements(
+                            unit,
+                            input,
+                            &walk,
+                            &obligations,
+                            &heads,
+                            &requirements,
+                        );
                         // The members after the spellings, head by head:
                         // the numbering of `Overlay::obligation`.
                         res.extend(by_head.into_iter().flatten());
@@ -779,6 +815,11 @@ fn overlay_walk<'o>(
             continue;
         }
         if shard.outcome.status != Status::Ok {
+            if !missing.is_empty()
+                && let Some(points) = diagnostics
+            {
+                points.clear();
+            }
             return Ok((shard, None, None));
         }
         let Some((walked, lookups)) = walked else {
@@ -865,11 +906,34 @@ fn overlay_again<R: Send>(
         Phase::Verify,
         round,
         options,
+        None,
         |unit, subject| (unit.errors() == 0).then(|| with_input(unit, subject, f)),
     )?;
     let value = ran.flatten().transpose()?;
     let ok = shard.outcome.status == Status::Ok;
     Ok((shard, value.filter(|_| ok)))
+}
+
+fn candidate_requirements(
+    overlay: &Overlay,
+    observer: Digest,
+    indices: &[u64],
+) -> Result<Vec<Option<Requirement>>, String> {
+    if overlay.spelling_roles.is_empty() {
+        return Ok(Vec::new());
+    }
+    indices
+        .iter()
+        .map(|&index| {
+            overlay
+                .spelling_role(index, observer)
+                .map(|role| {
+                    Requirement::from_wire(role)
+                        .ok_or_else(|| format!("spelling {index} has unknown requirement {role}"))
+                })
+                .transpose()
+        })
+        .collect()
 }
 
 /// Section 26 (§10.4) from `check_spellings_and_heads`'s answers, parallel
@@ -982,6 +1046,7 @@ fn pre_image(
             Phase::Map,
             params.pre,
             parse_opts,
+            None,
             |unit, subject| {
                 (unit.errors() == 0).then(|| {
                     let tables = relax_on.then(|| RelaxTables::from_unit(unit));

@@ -6,14 +6,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::edits::{
-    Edits, GroupMember, InsertStance, Piece, PinEntry, PinSite, Place, Stance,
+    Edits, GroupMember, InsertStance, Piece, PinEntry, PinSite, Place, Reason, Stance,
 };
 use slip_model::editset::InsertSite;
 use slip_model::keys::Rule;
 use slip_model::transform::{Transform, is_file_path};
 use slip_model::{Digest, Phase, Shard, Status};
 
-use crate::Shards;
 use crate::groups::Ties;
 use crate::meter::{Held, Meter};
 use crate::records::{
@@ -22,6 +21,7 @@ use crate::records::{
 };
 use crate::runs::BasisEntry;
 use crate::subjects::SubjectJoin;
+use crate::{ClaimAlternative, Shards};
 
 /// What the first pass reads of the request and the shards.
 pub(crate) struct Ctx<'a> {
@@ -257,16 +257,59 @@ fn lookup_pins(pins: Option<&[PinEntry]>, site: PinSite) -> Option<PinVal> {
         .map(|i| (entries[i].pins.clone(), entries[i].reasons.clone()))
 }
 
+fn checked_alternatives<'a>(
+    ctx: &Ctx<'a>,
+    index: usize,
+    id: Option<Digest>,
+    edits: &Edits,
+) -> Result<BTreeMap<Place, &'a ClaimAlternative>, String> {
+    let mut alternatives = BTreeMap::new();
+    for candidate in ctx.shards.claim_alternatives(index) {
+        if Some(candidate.shard) != id
+            || !ctx.request.indivisible
+            || ctx.request.script.as_ref().is_none_or(|s| s.file != b"<migrate>")
+            || edits.failure.is_some()
+        {
+            return Err("a judge alternative is not bound to this migration shard".into());
+        }
+        let file = edits.files.binary_search_by(|f| f.path.cmp(&candidate.file.path));
+        let Ok(file) = file else {
+            return Err("a judge alternative names no map file".into());
+        };
+        if edits.files[file] != candidate.file
+            || !ctx.request.ownership.is_owned(&candidate.file.path)
+            || candidate.lo >= candidate.hi
+            || candidate.replacement.as_ref().is_some_and(Vec::is_empty)
+        {
+            return Err("a judge alternative has no exact owned file range".into());
+        }
+        let place = Place { file: file as u64, lo: candidate.lo, hi: candidate.hi };
+        let site = (place.file, place.lo, place.hi);
+        let first = edits.claims.partition_point(|c| (c.file, c.lo, c.hi) < site);
+        let mut claims = edits.claims[first..].iter().take_while(|c| (c.file, c.lo, c.hi) == site);
+        let valid = claims.next().is_some_and(|c| {
+            c.stance == candidate.original && c.stance != Stance::Unresolved && c.tiers == 1
+        });
+        if !valid || claims.next().is_some() || alternatives.insert(place, candidate).is_some() {
+            return Err("a judge alternative must name exactly one original tier-0 claim".into());
+        }
+    }
+    Ok(alternatives)
+}
+
 /// Folds an `ok` shard, checked by [`read`], into a run.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn fold(
     ctx: &Ctx<'_>,
-    index: u64,
+    position: usize,
     shard: &Shard,
+    shard_id: Option<Digest>,
     records: &mut BTreeMap<Key, Val>,
     joined: &mut Joined,
 ) -> Result<(), String> {
     let Some(edits) = &shard.edits else { return Ok(()) };
+    let alternatives = checked_alternatives(ctx, position, shard_id, edits)?;
+    let index = position as u64;
     let shard_pins = shard.pins.as_deref();
     // WP-193 FR4 (OPEN-1): a namespace migration's shard (section 41) carries a
     // pin vocabulary: its subjects are unit keys a `stay` names.
@@ -317,16 +360,24 @@ pub(crate) fn fold(
         let alone = end - at == 1;
         let mut variants = Vec::new();
         for c in &edits.claims[at..end] {
+            let place = Place { file: c.file, lo: c.lo, hi: c.hi };
+            let (stance, pieces, reason) = match alternatives.get(&place) {
+                Some(candidate) => match &candidate.replacement {
+                    Some(bytes) => {
+                        (Stance::Replace, vec![KPiece::Literal(bytes.clone())], Reason::None)
+                    }
+                    None => (Stance::Keep, Vec::new(), Reason::None),
+                },
+                None => (c.stance, kpieces(edits, &c.pieces), c.reason),
+            };
             joined.stats.claims += 1;
-            joined.stats.by_stance[c.stance as usize] += 1;
-            let pieces = kpieces(edits, &c.pieces);
+            joined.stats.by_stance[stance as usize] += 1;
             if !alone {
-                variants.push(variant(&site, c.stance, &pieces));
+                variants.push(variant(&site, stance, &pieces));
             }
-            let key =
-                Key::Claim { site: site.clone(), entry: Entry::Claim { stance: c.stance, pieces } };
-            let pins = if c.stance == Stance::Refuse {
-                lookup_pins(shard_pins, PinSite::Range(Place { file: c.file, lo: c.lo, hi: c.hi }))
+            let key = Key::Claim { site: site.clone(), entry: Entry::Claim { stance, pieces } };
+            let pins = if stance == Stance::Refuse {
+                lookup_pins(shard_pins, PinSite::Range(place))
             } else {
                 None
             };
@@ -334,7 +385,7 @@ pub(crate) fn fold(
                 subjects: c.subjects.clone(),
                 tiers: c.tiers,
                 macro_site: c.macro_site.clone(),
-                reason: c.reason,
+                reason,
                 notes: c.notes.iter().take(NOTES_MAX).cloned().collect(),
                 votes: c.votes,
                 sample: Sample::one(index),

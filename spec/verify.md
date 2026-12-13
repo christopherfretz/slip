@@ -5265,6 +5265,12 @@ the run-wide agreement, ownership and spelling checks to pass.
 When any selected observer could not be compared, a run that used the
 closed-world comparison reports a run-wide failure.
 
+The D-1 migration verdicts in §10.5 describe individual observers. The
+run-wide verdict, `closed_world_effective` and agreement, ownership and
+spelling failure reporting continue to describe the whole selected run.
+A per-observer acceptance does not clear a run-wide failure or change the
+exit status.
+
 The `patterns.residue_observers` list gives each affected observer ID and
 its site count when comparison used the premise. The `verified_by_outcome`
 row of an observer that clears this residue includes `pattern_sites`.
@@ -5792,6 +5798,76 @@ A failed obligation does not change the observer's `Verdict` (§6): the
 comparison is of digests and stays what it is. It is recorded beside the
 verdict (§10.4) and judged over the run.
 
+**D-1 post-parse evidence.** A provisional spelling in a namespace migration
+(`migrate.md` §11.4) has an expected binding for each required reader.
+Use the planned observer ID, including the command and input identity used
+by verification. Two commands for the same main file can give two distinct
+answers. Associate each answer with the site's exact post-image range using
+the overlay's edit correspondence and Kiln's written-reference ranges. Use
+the role and pre-image key space of rules 1 and 4. For a dependent name with
+a complete definition-time candidate record from Kiln (WP-5210), compare
+the complete keyed set to the reader's expected set. The comparison includes
+the declaration key, the found declaration key and the recorded lookup mode
+for each candidate. A resolved answer is distinct from a closed set even
+when the set has one member. Match the complete written name to the overlay
+range, then query Kiln at the terminal expression-name token. A namespace-wide
+prefix rule covers the all-moved case. A partial move requires Kiln's
+moved-set identity rule (WP-5220) when the key contains entities that
+stay. Without the required identity correspondence, the answer is
+unobserved. Taking a subset or instantiating a template supplies no
+such proof. In the overlay, a scoped D-1 spelling role of 255 identifies
+this candidate-set check. Its key is the tagged digest
+`definition-candidates-v1` of the length-prefixed, sorted, deduplicated
+candidate tuples (lookup mode byte, declaration key bytes, found key bytes).
+Ordinary spelling obligations keep their existing role and key encoding.
+
+Determine the required readers from the selected plan, its map evidence and
+the verified input and written-site records. Include readers of the name
+in either image. A reader can be excluded when those records establish that
+it did not read the site in either image. A missing answer or a parse failure
+is insufficient to exclude a reader. A planned observer that could read the
+site and whose post parse fails remains required. A failure with verified
+scope disjoint from a site does not affect the site's reader set. A missing
+or inconsistent plan, observer identity, or coverage record that prevents
+establishing the required set prevents certification. When that failure has
+no trustworthy scope, it also prevents individual migration acceptance.
+
+Judge each site as follows:
+
+| Result | Evidence |
+|---|---|
+| `refuted` | A required reader's determinate binding or complete candidate set differs from its expected answer, or a post-parse error has a Kiln physical caret within the candidate's exact post-image range in that observer. |
+| `confirmed` | At least one required reader gives a determinate answer, and every required reader gives a matching answer for every recorded occurrence of the name at the site. |
+| `blinded` | Diagnosed readers account for every missing answer, and there is no attributable refutation. |
+| `unobserved` | There is no determinate refutation. At least one missing answer has a cause other than a diagnosed reader, the reader set cannot be established, or there is no answering reader. |
+
+Refutation takes precedence over missing answers. An unkeyed or incomplete
+record, a failed reader without a diagnostic attributed to the site, and
+absence of a complete dependent candidate record cannot confirm or refute
+a candidate. Exact attribution requires the candidate overlay's verified
+identity and written-site correspondence. A diagnostic's main file or
+nearby source line alone is insufficient. Retain the original diagnostic
+on its observer when no provisional site can be identified.
+
+Kiln WP-5218 supplies the physical diagnostic location and macro chain.
+Use the primary error or fatal caret from the completed overlay parse. Its
+file and byte offset must belong to the reader's exact overlay input
+contents and every reported primary error must be from the unit's own
+diagnostics engine. For a macro caret, require Kiln's written spelling point
+to equal that physical caret. Resolve the caret against one exact half-open candidate
+range in the post-image, using the edit or kept-range correspondence. A
+presumed location, an expansion frame alone, and a point shared by multiple
+candidate ranges cannot establish attribution. A failed reader is
+`judge_unattributed` if even one primary error remains unassociated.
+
+A refuted, unobserved or blinded provisional site prevents acceptance of
+every observer that could read it. A shared site that one observer confirms
+while a second required observer fails to parse is blinded unless the
+second observer's error refutes it. If the failed
+observer was the site's only reader, no other observer may certify it. The
+ordinary digest, agreement, ownership and spelling checks still apply
+alongside the D-1 obligations.
+
 ### 10.3 Over the run
 
 For each obligation of the overlay, over this run's `ok` shards whose
@@ -5815,6 +5891,14 @@ on a transform's word alone.
 A head obligation's member (§10.1) that some observer left incomplete,
 and that none failed, is `unseen` whatever the others held
 (`spec/landed/verify/WP-385.md` §5).
+
+The rules above govern ordinary spelling obligations. A D-1 obligation
+uses the same verify parse but is judged using the D-1 rules of §10.2,
+including the complete reader set and the KJ-1 answer when available.
+An ordinary spelling row on its own cannot certify a provisional edit.
+A run with a final D-1 site still refuted, unobserved or blinded fails verification.
+If the site falls through to residue, record it and judge the run under
+the residue rules of §10.2.
 
 ### 10.4 The `spellings` section
 
@@ -5872,6 +5956,57 @@ of `<file>:<lo>-<hi>` (`spec/landed/verify/WP-385.md` §5). In the text, after t
 spelling obligations <n> passed <n> failed <n>
 spelling <why> <file>:<lo>-<hi> <key, first 16 digits> observers <n> <name>     at most 100, then `spelling: <n> more (see the report)`
 ```
+
+**D-1 migration verdicts.** For a D-1 migration verification report, add one
+`migration_verdicts` row per selected observer in plan order, keyed by its
+`observer` ID, for the exact image named by the report.
+
+```
+"migration_verdicts": [ { "observer": <id>,
+                          "verdict": "verified" | "verified_by_outcome" | "unchanged" | "unverified",
+                          "reasons": [ <str>, … ],
+                          "sites": [ { "path": <path>, "lo": <n>, "hi": <n> }, … ] }, … ]
+```
+
+An `unverified` row gives its reasons and any known failing physical
+sites in pre-image coordinates, sorted and unique. The lists are empty
+for the accepted tiers. Report residue as `unverified` with reason
+`residue` even when other failures also apply.
+The existing comparison states, findings and harness observer lists keep
+their existing meaning.
+
+A changed observer can earn `verified` only with a strict local pass and
+`verified_by_outcome` only by passing the existing outcome rules, with all
+applicable obligations confirmed and all relevant agreement, ownership and
+coverage checks satisfied. Report `unchanged` only under §5.5 and subject
+to the same applicable checks. Every failed check whose scope could include
+the observer prevents its acceptance. A stale declaration rule or rejection
+without a proven scope prevents any affected acceptance, and applies to the
+entire selection when its scope is unknown. Plan and coverage integrity
+remain required even for observers with successful post parses.
+
+A failed ordinary spelling obligation affects observers that read its file.
+A verified disjoint post-image input list excludes the observer from that
+obligation's scope. An incomplete or inconsistent input list cannot prove
+disjointness. The whole-run verdict still rejects an unseen or failed
+ordinary obligation.
+
+A parse failure in an identified observer may coexist with acceptance of
+an independent observer. Once the closed-world premise is ineffective, an
+individual verdict may use evidence valid under the existing open-world
+comparison and acceptance rules. If the available evidence relied on
+closed-world exemptions, compare the same parsed image under the open-world
+rules. An observer without that evidence remains unverified. The whole-run
+verdict and its failures remain as in §§7 and 9.4. For example, if A fails
+to parse and B
+is a clean reader of an independent, confirmed site, the run remains not
+verified and B can earn its own verdict. If A is also a required reader of
+B's provisional site, neither observer can earn a verified verdict for that
+image.
+
+The corpus judge grades individual D-1 observers using these rows. It
+retains the whole-run verdict and the external compiler's verdict. A raw
+comparison pass or a run-wide failure alone supplies no individual grade.
 
 ### 10.6 Interface
 

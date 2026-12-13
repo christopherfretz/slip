@@ -33,11 +33,16 @@
 //! spelling and that the edit can be placed.
 
 use slip_digest::query::Keys;
+use slip_digest::spelling::{Requirement, definition_set_key};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, RouteKind, WrittenRef, WrittenRefId};
-use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, resolve_ns_path};
+use slip_kiln::kiln::ast::written_refs::{
+    QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, RefRole, RouteKind, WrittenRef,
+    WrittenRefId,
+};
+use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, NsViewError, resolve_ns_path};
+use slip_kiln::kiln::definition_lookup::NamespaceRename;
 use slip_kiln::kiln::requal::{
     MemberDeclaratorForm, RequalSession, SplitSegmentRefusal, UnchangedDeclarator,
     respell_admissible, respell_member_declarator_admissible, respell_member_declarator_in_place,
@@ -59,6 +64,9 @@ use super::world::{Side, World};
 /// Bound on a namespace's depth and on a qualifier chain's length.
 const MAX_DEPTH: usize = 256;
 
+/// Rows that do not provide one exact, selected binding for C-post.
+const INCOMPLETE_BINDING: u8 = REF_DEPENDENT | REF_INEXACT | REF_UNRESOLVED;
+
 /// Which written form an edit takes (195-K §2.5, J0's fixed rungs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Rung {
@@ -70,6 +78,98 @@ pub(super) enum Rung {
     Written,
     /// Rung 3: the full path with `::`.
     Full,
+}
+
+/// The physical rungs of D-1 (§11.4). J0's counters keep their own numbering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum JudgeRung {
+    Keep = 0,
+    Reroot = 1,
+    Relative = 2,
+    Full = 3,
+    Rooted = 4,
+}
+
+/// A binding that can be checked at this spelling's exact range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExpectedBinding {
+    pub key: Digest,
+    pub requirement: Requirement,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PostReason {
+    /// The nominal image path did not receive a plan-time lookup certificate.
+    LookupRefused(Why),
+    /// The unrooted full spelling starts lookup from the written site.
+    UnrootedFull,
+    /// The original vote to keep did not establish a binding certificate.
+    UncertifiedKeep,
+    /// A later rung changes the bytes of P0's keep vote.
+    KeepAlternative,
+    /// The candidate must preserve the complete definition-time set.
+    DefinitionCandidates,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SpellingCheck {
+    Plan,
+    Post { expected: ExpectedBinding, reason: PostReason },
+}
+
+pub(super) struct JudgeSpelling {
+    pub(super) spelling: Spelled,
+    pub(super) check: SpellingCheck,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form {
+    Reroot,
+    Written,
+    FullUnrooted,
+    FullRooted,
+}
+
+impl From<Rung> for Form {
+    fn from(rung: Rung) -> Self {
+        match rung {
+            Rung::Reroot => Self::Reroot,
+            Rung::Written => Self::Written,
+            Rung::Full => Self::FullRooted,
+        }
+    }
+}
+
+impl Form {
+    const fn rung(self) -> JudgeRung {
+        match self {
+            Self::Reroot => JudgeRung::Reroot,
+            Self::Written => JudgeRung::Relative,
+            Self::FullUnrooted => JudgeRung::Full,
+            Self::FullRooted => JudgeRung::Rooted,
+        }
+    }
+}
+
+struct BuiltSpelling {
+    rung: JudgeRung,
+    candidate: JudgeSpelling,
+}
+
+impl BuiltSpelling {
+    fn certified(spelling: Spelled, rung: JudgeRung) -> Self {
+        Self { rung, candidate: JudgeSpelling { spelling, check: SpellingCheck::Plan } }
+    }
+
+    fn declarator(spelling: Spelled) -> Self {
+        let rung = match &spelling {
+            Spelled::KeepCertified(_) => JudgeRung::Keep,
+            Spelled::Replace(r) if r.rung == 3 => JudgeRung::Rooted,
+            Spelled::Replace(_) => JudgeRung::Relative,
+        };
+        Self::certified(spelling, rung)
+    }
 }
 
 /// What an edit wrote: its pieces and the rung it took (a rung 1 that can only
@@ -84,6 +184,23 @@ pub(super) struct Replacement {
     pub(super) rung: u8,
     /// The anchor carries no key (`Piece::Identifier` without one).
     pub(super) unkeyed: bool,
+}
+
+impl Replacement {
+    /// The exact bytes sent to the splice check and to the D-1 site join.
+    pub(super) fn bytes(&self) -> Option<Vec<u8>> {
+        let mut text = Vec::new();
+        for piece in &self.pieces {
+            match piece {
+                Piece::Literal(bytes) => text.extend_from_slice(bytes),
+                Piece::Spelled { text: t, .. }
+                | Piece::Identifier { text: t, .. }
+                | Piece::Dependent { text: t, .. } => text.extend_from_slice(t),
+                Piece::Copy(_) => return None,
+            }
+        }
+        Some(text)
+    }
 }
 
 /// One namespace of a view's path, outermost first.
@@ -210,13 +327,121 @@ pub(super) fn spell(
     side: Side,
     view: DeclId,
 ) -> Result<Spelled, Why> {
-    let out = pieces_of(ask, keys, rung, side, view)?;
-    if let Spelled::Replace(r) = &out
-        && !spliced(ask, &r.pieces)
+    let out = pieces_of(ask, keys, rung.into(), side, view, None)?;
+    checked(ask, out.candidate).map(|candidate| candidate.spelling)
+}
+
+/// Produce P0's candidate and the later rungs for one reader. A refused
+/// rung carries the existing reason. A `Post` candidate is geometry-checked
+/// and may be written only to the judge overlay.
+pub(super) fn judge_spellings(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    p0: Rung,
+    target: Option<(Side, DeclId)>,
+    expected: Option<ExpectedBinding>,
+) -> Vec<(JudgeRung, Result<JudgeSpelling, Why>)> {
+    debug_assert!(target.is_some() || p0 == Rung::Reroot);
+    let (side, view) = target.unwrap_or((Side::S, ask.unit.ast().tu));
+    let mut build = |form: Form| match pieces_of(ask, keys, form, side, view, expected) {
+        Ok(built) => (built.rung, checked(ask, built.candidate)),
+        Err(reason) => (form.rung(), Err(reason)),
+    };
+    let initial = build(p0.into());
+    let start = initial.0;
+    let mut out = vec![initial];
+    for form in [Form::Written, Form::FullUnrooted, Form::FullRooted] {
+        let rung = form.rung();
+        if target.is_some() && rung > start && (form != Form::FullUnrooted || expected.is_some()) {
+            let candidate = build(form);
+            if candidate.0 == rung {
+                out.push(candidate);
+            }
+        }
+    }
+    out
+}
+
+/// The binding of an exact independently editable tier-0 name, including a
+/// keep that does not have replacement bytes.
+pub(super) fn judge_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
+    if !provisional_site(ask) {
+        return None;
+    }
+    let row = ask.unit.ast().written_refs.get(ask.anchor);
+    let terminal = ask.unit.ast().written_refs.get(ask.terminal);
+    let dependent = terminal.flags & REF_DEPENDENT != 0;
+    if !dependent && row.flags & INCOMPLETE_BINDING != 0 {
+        return None;
+    }
+    let definition = if dependent { Some(dependent_binding(ask)?) } else { None };
+    let (components, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
+    let anchor = anchor_piece(ask, keys, dependent).ok()?;
+    only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo)).ok()?;
+    definition.or(match anchor.piece {
+        Piece::Spelled { key, .. } => {
+            Some(ExpectedBinding { key, requirement: Requirement::Role(row.role) })
+        }
+        _ => None,
+    })
+}
+
+/// Rung 1 for a dependent terminal whose written qualifier names the
+/// migration root. Preserve the terminal's token and require KJ-1 to
+/// certify its definition-time set in the resulting image.
+pub(super) fn judge_unnamed_reroot(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+) -> Option<(ExpectedBinding, Replacement, Option<Replacement>)> {
+    let row = ask.unit.ast().written_refs.get(ask.anchor);
+    if !provisional_site(ask) || row.found.or(row.entity).is_some() {
+        return None;
+    }
+    let expected = dependent_binding(ask)?;
+    let (components, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
+    if components.len() != ask.qualifiers.len() + 1 {
+        return None;
+    }
+    let anchor = anchor_piece(ask, keys, true).ok()?;
+    only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo)).ok()?;
+    let (lead, path) = reroot(ask, global).ok()?;
+    let rooted = if lead {
+        None
+    } else {
+        let (lead, full) = reroot(ask, true).ok()?;
+        let replacement = spelled(lead, full, anchor.clone(), 3);
+        spliced(ask, &replacement).then_some(replacement)
+    };
+    let replacement = spelled(lead, path, anchor, 1);
+    spliced(ask, &replacement).then_some((expected, replacement, rooted))
+}
+
+fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
+    fn parts(path: &[Vec<u8>]) -> Option<Vec<&str>> {
+        path.iter().map(|part| std::str::from_utf8(part).ok()).collect()
+    }
+    if ask.terminal != ask.anchor || !ask.world.whole_namespace_renamed() {
+        return None;
+    }
+    let span = slip_kiln::written::expression_name_span(ask.unit, ask.terminal)?;
+    let range = file_range_of_span_in(&ask.unit.tokens(), span)?;
+    if range.tier != Tier::File || (range.file, range.lo, range.hi) != ask.site {
+        return None;
+    }
+    let from = parts(&ask.rule.from)?;
+    let to = parts(&ask.rule.to)?;
+    let rule = NamespaceRename { from: &from, to: &to };
+    let key = definition_set_key(ask.unit, ask.terminal, rule)?;
+    Some(ExpectedBinding { key, requirement: Requirement::DefinitionCandidates })
+}
+
+fn checked(ask: &Ask<'_>, candidate: JudgeSpelling) -> Result<JudgeSpelling, Why> {
+    if let Spelled::Replace(r) = &candidate.spelling
+        && !spliced(ask, r)
     {
         return Err(R::SpliceJoinsTokens.into());
     }
-    Ok(out)
+    Ok(candidate)
 }
 
 /// Whether `pieces`, written over the claim site, leave every token where
@@ -234,38 +459,49 @@ pub(super) fn spell(
 /// separating blank: a blank is no part of a name's spelling (a stringized
 /// copy of a body token would change with it), and a site written so is
 /// rare.
-fn spliced(ask: &Ask<'_>, pieces: &[Piece]) -> bool {
-    let mut text = Vec::new();
-    for piece in pieces {
-        match piece {
-            Piece::Literal(bytes) => text.extend_from_slice(bytes),
-            Piece::Spelled { text: t, .. }
-            | Piece::Identifier { text: t, .. }
-            | Piece::Dependent { text: t, .. } => text.extend_from_slice(t),
-            Piece::Copy(_) => return false,
-        }
-    }
+fn spliced(ask: &Ask<'_>, replacement: &Replacement) -> bool {
     let (file, lo, hi) = ask.site;
-    ask.unit.tokens().splice_keeps_tokens(file, lo, hi, &text)
+    replacement
+        .bytes()
+        .is_some_and(|text| ask.unit.tokens().splice_keeps_tokens(file, lo, hi, &text))
+}
+
+/// Plain typed names may be considered for post-parse lookup. Head, macro
+/// and declarator claims have separate placement or landing proof obligations.
+fn provisional_site(ask: &Ask<'_>) -> bool {
+    let terminal = ask.unit.ast().written_refs.get(ask.terminal);
+    ask.tier == Tier::File
+        && !ask.head
+        && !ask.refuse_wrapped_retained
+        && ask.retained.is_none()
+        && !matches!(terminal.role, RefRole::Redecl | RefRole::SpecTarget)
+        && terminal.flags & (REF_INEXACT | REF_UNRESOLVED) == 0
+        && (terminal.flags & REF_DEPENDENT == 0 || terminal.role == RefRole::Expr)
+        && ask.unit.ast().written_refs.get(ask.anchor).flags & (REF_INEXACT | REF_UNRESOLVED) == 0
 }
 
 /// [`spell`] before its pieces are checked where they stand.
 fn pieces_of(
     ask: &Ask<'_>,
     keys: &mut Keys<'_>,
-    rung: Rung,
+    form: Form,
     side: Side,
     view: DeclId,
-) -> Result<Spelled, Why> {
+    expected: Option<ExpectedBinding>,
+) -> Result<BuiltSpelling, Why> {
     let ast = ask.unit.ast();
     let (components, global) = chain(ast, ask.anchor)?;
     if components.len() != ask.qualifiers.len() + 1 {
         return Err(R::QualifierCountMismatch.into());
     }
     if ask.head {
-        return head_pieces(ask, &components[..components.len() - 1], global, rung, side, view);
+        let rung = if form == Form::Reroot { JudgeRung::Reroot } else { JudgeRung::Rooted };
+        return head_pieces(ask, &components[..components.len() - 1], global, form, side, view)
+            .map(|spelling| BuiltSpelling::certified(spelling, rung));
     }
-    let anchor = anchor_piece(ask, keys)?;
+    let definition =
+        expected.filter(|binding| binding.requirement == Requirement::DefinitionCandidates);
+    let anchor = anchor_piece(ask, keys, definition.is_some())?;
     only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo))?;
     let unqualified = components.len() == 1 && !global;
     let needs_declarator_proof =
@@ -282,46 +518,45 @@ fn pieces_of(
                 if needs_declarator_proof { Reason::DeclaratorPlacementUnknown.into() } else { why }
             })
     };
-    let (lead, path): (bool, Vec<Vec<u8>>) = match rung {
-        Rung::Reroot => reroot(ask, global)?,
-        Rung::Written | Rung::Full => {
+    // WP-404: when the in-place fallback does not apply, preserve the
+    // refusal of the image path.
+    let in_place_or_image_error = |anchor, image| match exact_spelling(anchor) {
+        Err(Why::Spell(R::InPlaceNotRedecl)) => Err(Why::from(image)),
+        other => other.map(BuiltSpelling::declarator),
+    };
+    let (lead, path, post) = match form {
+        Form::Reroot => {
+            let (lead, path) = reroot(ask, global)?;
+            (lead, path, None)
+        }
+        Form::Written | Form::FullUnrooted | Form::FullRooted => {
             let image = match image_path(ask, side, view) {
                 Ok(image) => image,
-                // WP-404: where the in-place fallback does not apply (the name is
-                // no redeclaration), the refusal keeps the image path's code.
                 Err(Why::Spell(image)) if side == Side::M => {
-                    return match exact_spelling(anchor) {
-                        Err(Why::Spell(R::InPlaceNotRedecl)) => Err(image.into()),
-                        other => other,
-                    };
+                    return in_place_or_image_error(anchor, image);
                 }
                 Err(reason) => return Err(reason),
             };
-            let names: Vec<Vec<u8>> = image.iter().map(|c| c.text.clone()).collect();
-            let (lead, dropped) = if rung == Rung::Full || unqualified || global {
-                (true, 0)
-            } else {
-                relative(ask, &names)?
+            let post = match (image.lookup, expected) {
+                (Err(ImageLookupError::Lookup(reason)), Some(expected)) => {
+                    Some((expected, PostReason::LookupRefused(reason.into())))
+                }
+                (Err(image), _) if side == Side::M => {
+                    return in_place_or_image_error(anchor, image.reason());
+                }
+                (Err(reason), _) => return Err(reason.reason().into()),
+                (Ok(()), expected) if form == Form::FullUnrooted => {
+                    Some((expected.ok_or(R::JudgeBindingUnkeyed)?, PostReason::UnrootedFull))
+                }
+                (Ok(()), _) => None,
             };
-            // R4: an inline component the edit writes past is written only where
-            // the row wrote it (a component the leader's lookup supplies is not
-            // passed over). Any other is `inline_view`, always: whether the
-            // name as written, or a shorter spelling, still names the same set
-            // is lookup (Kiln KR-5), never decided from the sides here (WP-249
-            // FR1, MF-1: the route can move with the root).
-            let written: Vec<DeclId> = ask
-                .qualifiers
-                .iter()
-                .filter_map(|set| one_namespace(ast, set).map(|(ns, _)| ns))
-                .collect();
-            if image[dropped..].iter().any(|c| c.inline && !written.contains(&c.ns)) {
-                return Err(Reason::InlineView.into());
-            }
-            (lead, names[dropped..].to_vec())
+            let (lead, path) =
+                image_spelling(ask, form, !unqualified && !global, &image.components)?;
+            (lead, path, post)
         }
     };
     if lead && needs_declarator_proof {
-        return exact_spelling(anchor);
+        return exact_spelling(anchor).map(BuiltSpelling::declarator);
     }
     if lead && !global {
         if ask.refuse_wrapped_retained {
@@ -330,14 +565,49 @@ fn pieces_of(
         if let Some(retained) = ask.retained {
             let session = retained.map_err(|_| Why::from(Reason::DeclaratorPlacementUnknown))?;
             return retained_declarator(ask, session, view, components.len() - 1, anchor)
+                .map(BuiltSpelling::declarator)
                 .map_err(Why::from);
         }
     }
-    let rung_n = match (rung, lead && !global) {
-        (Rung::Reroot, _) | (Rung::Written, false) => 1,
-        (Rung::Written, true) | (Rung::Full, _) => 3,
+    let rung_n = match (form, lead && !global) {
+        (Form::Reroot, _) | (Form::Written, false) => 1,
+        (Form::Written, true) | (Form::FullUnrooted | Form::FullRooted, _) => 3,
     };
-    Ok(Spelled::Replace(spelled(lead, path, anchor, rung_n)))
+    let rung = match (form, lead) {
+        (Form::Written, true) => JudgeRung::Rooted,
+        _ => form.rung(),
+    };
+    let post = post.or_else(|| definition.map(|key| (key, PostReason::DefinitionCandidates)));
+    let check = match post {
+        Some((expected, reason)) => SpellingCheck::Post { expected, reason },
+        None => SpellingCheck::Plan,
+    };
+    let spelling = Spelled::Replace(spelled(lead, path, anchor, rung_n));
+    Ok(BuiltSpelling { rung, candidate: JudgeSpelling { spelling, check } })
+}
+
+fn image_spelling(
+    ask: &Ask<'_>,
+    form: Form,
+    has_relative_leader: bool,
+    components: &[ImageComponent],
+) -> Result<(bool, Vec<Vec<u8>>), Why> {
+    let names: Vec<_> = components.iter().map(|c| c.text.clone()).collect();
+    let (lead, dropped) = match form {
+        Form::FullUnrooted => (false, 0),
+        Form::Written if has_relative_leader => relative(ask, &names)?,
+        _ => (true, 0),
+    };
+    // R4: a component the leader's lookup supplies is not passed over.
+    // Everywhere else, only an inline component already written in the name
+    // can be spelled. This applies even to a candidate needing C-post.
+    let ast = ask.unit.ast();
+    let written: Vec<_> =
+        ask.qualifiers.iter().filter_map(|set| one_namespace(ast, set).map(|(ns, _)| ns)).collect();
+    if components[dropped..].iter().any(|c| c.inline && !written.contains(&c.ns)) {
+        return Err(Reason::InlineView.into());
+    }
+    Ok((lead, names.into_iter().skip(dropped).collect()))
 }
 
 /// Adding a leading `::` to these declarators requires exact-site proof.
@@ -525,6 +795,7 @@ fn in_place_member_path(
 }
 
 /// The anchor's piece and the byte where it starts inside the claim.
+#[derive(Clone)]
 struct AnchorPiece {
     piece: Piece,
     lo: u32,
@@ -532,12 +803,23 @@ struct AnchorPiece {
 
 /// An identifier or a recorded namespace operator redeclaration. Identifiers
 /// can be unkeyed. An operator's multi-token name must retain its selected key.
-fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Result<AnchorPiece, Why> {
+fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<AnchorPiece, Why> {
     let ast = ask.unit.ast();
-    let r = ast.written_refs.get(ask.anchor);
-    let named = r.found.or(r.entity).ok_or(R::AnchorUnnamed)?;
-    let name = ast.decls.get(named).name();
-    let key = r.entity.and_then(|e| keys.key_id(slip_kiln::written::origin(ask.unit, e)).ok());
+    let refs = &ast.written_refs;
+    let r = refs.get(ask.anchor);
+    let named = if definition {
+        // The closed-set obligation proves the binding. Use a recorded candidate
+        // only for the terminal identifier's spelling, checked at the token.
+        refs.found_at_definition(ask.anchor).and_then(|set| set.decls.first().map(|c| c.found))
+    } else {
+        r.found.or(r.entity)
+    };
+    let name = ast.decls.get(named.ok_or(R::AnchorUnnamed)?).name();
+    let key = if definition {
+        None
+    } else {
+        r.entity.and_then(|e| keys.key_id(slip_kiln::written::origin(ask.unit, e)).ok())
+    };
     if let Some(sym) = name.as_ident() {
         let text = ast.symbols().as_str(sym).as_bytes().to_vec();
         let (file, lo, hi) = ask.site;
@@ -666,19 +948,21 @@ fn head_pieces(
     ask: &Ask<'_>,
     qualifiers: &[WrittenRefId],
     global: bool,
-    rung: Rung,
+    form: Form,
     side: Side,
     view: DeclId,
 ) -> Result<Spelled, Why> {
     let ast = ask.unit.ast();
     only_tokens(ask, qualifiers, global, None)?;
-    if rung == Rung::Reroot {
+    if form == Form::Reroot {
         // The written head is rooted by its spelling (its leader names the
         // root or a namespace above it): its root respelled, led by `::`.
         let (_, path) = reroot(ask, true)?;
         return Ok(Spelled::Replace(head_replacement(path)));
     }
     let image = image_path(ask, side, view)?;
+    image.lookup.map_err(ImageLookupError::reason)?;
+    let image = image.components;
     let written: Vec<DeclId> =
         ask.qualifiers.iter().filter_map(|set| one_namespace(ast, set).map(|(ns, _)| ns)).collect();
     if image.iter().any(|c| c.inline && !written.contains(&c.ns)) {
@@ -720,11 +1004,40 @@ struct ImageComponent {
     inline: bool,
 }
 
+struct ImagePath {
+    components: Vec<ImageComponent>,
+    lookup: Result<(), ImageLookupError>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ImageLookupError {
+    Lookup(R),
+    Structure(R),
+}
+
+impl ImageLookupError {
+    /// The legacy code groups lookup and counterfactual layout failures.
+    /// `Unanswerable` supplies no verdict on the actual rendered image. A
+    /// typed structural or placement refusal still stops this candidate.
+    fn query(reason: R, error: NsViewError) -> Self {
+        match error {
+            NsViewError::Unanswerable(_) => Self::Lookup(reason),
+            _ => Self::Structure(reason),
+        }
+    }
+
+    fn reason(self) -> R {
+        match self {
+            Self::Lookup(reason) | Self::Structure(reason) => reason,
+        }
+    }
+}
+
 /// The view's path in the image (row 111): its own names for a view that
 /// stays (`S`) or is outside the root (`Out`); `--to` and the names below the
-/// root for a view that moves (`M`). Accepted only when `resolve_ns_path`
-/// names the view by it from the translation unit.
-fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<Vec<ImageComponent>, Why> {
+/// root for a view that moves (`M`). The path and its lookup are separate so
+/// D-1 can pass a known spelling to the post-parse judge.
+fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<ImagePath, Why> {
     let ast = ask.unit.ast();
     let path = view_path(ast, view).ok_or(R::ImageViewPathUnknown)?;
     if path.iter().any(|c| c.name.is_none()) {
@@ -737,13 +1050,14 @@ fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<Vec<ImageCompon
     match side {
         Side::S | Side::Out => {
             let syms: Vec<Symbol> = path.iter().filter_map(|c| c.name).collect();
-            let got = resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
-                .map_err(|_| R::ImageLookupFailed)?;
-            image_verdict(got, target)?;
-            Ok(path
+            let lookup = resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
+                .map_err(|error| ImageLookupError::query(R::ImageLookupFailed, error))
+                .and_then(|got| image_verdict(got, target).map_err(ImageLookupError::Lookup));
+            let components = path
                 .iter()
                 .map(|c| ImageComponent { ns: c.ns, text: text(c), inline: c.inline })
-                .collect())
+                .collect();
+            Ok(ImagePath { components, lookup })
         }
         Side::M => {
             let from = &ask.rule.from;
@@ -764,11 +1078,15 @@ fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<Vec<ImageCompon
                 .collect::<Result<_, _>>()
                 .map_err(|_| R::MovedToNotUtf8)?;
             syms.extend(below.iter().filter_map(|c| c.name));
-            let empty = resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
-                .map_err(|_| R::MovedLookupFailed)?;
-            if empty.is_none() {
-                admit_moved(ast, &path, from.len(), &syms[..to.len()], &syms, target)?;
-            }
+            let lookup = resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
+                .map_err(|error| ImageLookupError::query(R::MovedLookupFailed, error))
+                .and_then(|got| {
+                    if got.is_some() {
+                        Ok(())
+                    } else {
+                        admit_moved(ast, &path, from.len(), &syms[..to.len()], &syms, target)
+                    }
+                });
             // `--to`'s components are never inline here: the root keeps its own
             // inline-ness (WB1) and is not one of the view's written components.
             let mut out: Vec<ImageComponent> = to
@@ -780,7 +1098,7 @@ fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<Vec<ImageCompon
                 text: text(c),
                 inline: c.inline,
             }));
-            Ok(out)
+            Ok(ImagePath { components: out, lookup })
         }
     }
 }
@@ -796,7 +1114,7 @@ fn admit_moved(
     to: &[Symbol],
     image: &[Symbol],
     target: NsRef,
-) -> Result<(), Why> {
+) -> Result<(), ImageLookupError> {
     let tu = NsRef::Real(ast.tu);
     // The longest prefix of `--to` that exists.
     let mut parent = tu;
@@ -804,21 +1122,35 @@ fn admit_moved(
     for (i, &sym) in to.iter().enumerate() {
         if new_ns.is_empty() {
             let got = resolve_ns_path(ast, &NsCounterfactual::NONE, tu, &to[..=i])
-                .map_err(|_| R::AdmitToLookupFailed)?;
+                .map_err(|error| ImageLookupError::query(R::AdmitToLookupFailed, error))?;
             if let Some(n) = got {
                 parent = n;
                 continue;
             }
         }
         new_ns.push(NewNs { parent, name: sym, inline: false });
-        parent = NsRef::New(u32::try_from(new_ns.len() - 1).map_err(|_| R::AdmitNewNsOverflow)?);
+        parent = NsRef::New(
+            u32::try_from(new_ns.len() - 1)
+                .map_err(|_| ImageLookupError::Structure(R::AdmitNewNsOverflow))?,
+        );
     }
     let to_ref = parent;
     let rehome: Vec<(DeclId, NsRef)> =
         path.get(root_len).map(|child| vec![(child.ns, to_ref)]).unwrap_or_default();
     let expected = if path.len() == root_len { to_ref } else { target };
     let cf = NsCounterfactual { new_ns: &new_ns, rehome_ns: &rehome, ..NsCounterfactual::NONE };
-    Ok(admit_verdict(resolve_ns_path(ast, &cf, tu, image).map_err(drop), expected)?)
+    let result = resolve_ns_path(ast, &cf, tu, image);
+    // This lookup models a physical re-home of every opening of the child.
+    // An actual migration edits the individually planned openings in place.
+    // A refusal to cut a whole child opening supplies no lookup answer for
+    // that image. The reducer still requires all actual placement claims.
+    if let Err(NsViewError::NotPlainText(opening)) = result
+        && let [(child, _)] = rehome.as_slice()
+        && ast.primary_context(opening) == ast.primary_context(*child)
+    {
+        return Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed));
+    }
+    admit_verdict(result, expected)
 }
 
 /// WP-404: the anchor's name token where the site's tier allows it: a tier-0
@@ -852,12 +1184,15 @@ fn image_verdict(got: Option<NsRef>, target: NsRef) -> Result<(), R> {
 /// WP-404: a moving view's image path under the admitting counterfactual must
 /// name `expected`: another namespace is `admit_names_other`, none
 /// `admit_names_nothing`, a refused lookup `admit_image_lookup_failed`.
-fn admit_verdict(got: Result<Option<NsRef>, ()>, expected: NsRef) -> Result<(), R> {
+fn admit_verdict(
+    got: Result<Option<NsRef>, NsViewError>,
+    expected: NsRef,
+) -> Result<(), ImageLookupError> {
     match got {
         Ok(Some(got)) if got == expected => Ok(()),
-        Ok(Some(_)) => Err(R::AdmitNamesOther),
-        Ok(None) => Err(R::AdmitNamesNothing),
-        Err(()) => Err(R::AdmitImageLookupFailed),
+        Ok(Some(_)) => Err(ImageLookupError::Lookup(R::AdmitNamesOther)),
+        Ok(None) => Err(ImageLookupError::Lookup(R::AdmitNamesNothing)),
+        Err(error) => Err(ImageLookupError::query(R::AdmitImageLookupFailed, error)),
     }
 }
 
@@ -962,6 +1297,219 @@ fn reroot(ask: &Ask<'_>, global: bool) -> Result<(bool, Vec<Vec<u8>>), Why> {
 }
 
 #[cfg(test)]
+mod judge_tests {
+    fn judge_spellings(
+        ask: &Ask<'_>,
+        keys: &mut Keys<'_>,
+        p0: Rung,
+        target: Option<(Side, DeclId)>,
+    ) -> Vec<(JudgeRung, Result<JudgeSpelling, Why>)> {
+        let expected = judge_binding(ask, keys);
+        super::judge_spellings(ask, keys, p0, target, expected)
+    }
+
+    use slip_kiln::{ParseOptions, tree::Tree};
+    use slip_model::transform::Ownership;
+
+    use super::*;
+    use crate::case_scratch::Scratch;
+    use crate::relocate::blocks::MigrateClaimBuilder;
+
+    fn with_name(
+        source: &str,
+        name: &str,
+        from: &str,
+        to: &str,
+        test: impl FnOnce(&Ask<'_>, &mut Keys<'_>, DeclId) + Send,
+    ) {
+        let scratch = Scratch::in_test_root_or_temp("judge-spell").unwrap();
+        let tree = Tree::new(&scratch, "names", &[("t.cpp", source.as_bytes())]).unwrap();
+        let observer = tree.observer("t.cpp", "c++20", &[]);
+        let mut options = ParseOptions::default();
+        options.pp_record = true;
+        options.written = true;
+        let rule = MigrateRule::parse(from, to).unwrap();
+        let own = Ownership {
+            owned: vec![tree.root().as_os_str().as_encoded_bytes().to_vec()],
+            readonly: Vec::new(),
+            rebuilt: Vec::new(),
+        };
+        let (_, result) = tree
+            .parse(&observer, &options, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let file = unit.main_file().unwrap();
+                let lo = u32::try_from(source.find(name).unwrap()).unwrap();
+                let hi = lo + u32::try_from(name.len()).unwrap();
+                let (terminal, _) = ast
+                    .written_refs
+                    .iter()
+                    .find(|(_, r)| {
+                        r.role != RefRole::Nns
+                            && unit.sm().offset_of(r.range.hi) == Some((file, hi))
+                    })
+                    .unwrap();
+                let (chain, _) = chain(ast, terminal).unwrap();
+                let qualifiers: Vec<Vec<DeclId>> = chain[..chain.len() - 1]
+                    .iter()
+                    .map(|&id| {
+                        let row = ast.written_refs.get(id);
+                        vec![row.found.or(row.entity).unwrap()]
+                    })
+                    .collect();
+                let (view, _) = one_namespace(ast, qualifiers.last().unwrap()).unwrap();
+                let builder = MigrateClaimBuilder::new();
+                let world = World::build(unit, &rule, &own, &builder).unwrap();
+                let sites = Sites::new(unit, &own);
+                let ask = Ask {
+                    unit,
+                    rule: &rule,
+                    sites: &sites,
+                    world: &world,
+                    requal: None,
+                    retained: None,
+                    refuse_wrapped_retained: false,
+                    anchor: terminal,
+                    terminal,
+                    site: (file, lo, hi),
+                    tier: Tier::File,
+                    qualifiers,
+                    head: false,
+                };
+                let path = |f| unit.real_path(f).unwrap_or_default().to_vec();
+                let input = slip_digest::Input {
+                    ast,
+                    sm: unit.sm(),
+                    subject_path: &path,
+                    inclusions: unit.inclusions(),
+                };
+                test(&ask, &mut Keys::new(&input), view);
+            })
+            .unwrap();
+        result.unwrap();
+    }
+
+    fn replacement(spelling: &Spelled) -> &Replacement {
+        let Spelled::Replace(replacement) = spelling else { panic!("expected a replacement") };
+        replacement
+    }
+
+    #[test]
+    fn judge_rungs_follow_p0_physical_spelling() {
+        with_name(
+            "namespace outer { namespace n { int v; } int f() { return n::v; } }",
+            "n::v",
+            "outer::n",
+            "outer::acme",
+            |ask, keys, view| {
+                let strict = spell(ask, keys, Rung::Written, Side::M, view).unwrap();
+                let rungs = judge_spellings(ask, keys, Rung::Written, Some((Side::M, view)));
+                let candidates: Vec<_> =
+                    rungs.into_iter().map(|(rung, candidate)| (rung, candidate.unwrap())).collect();
+                let [(relative, first), (full, second), (rooted, third)] = &candidates[..] else {
+                    panic!("expected three rungs")
+                };
+                assert_eq!(
+                    (*relative, *full, *rooted),
+                    (JudgeRung::Relative, JudgeRung::Full, JudgeRung::Rooted)
+                );
+                assert_eq!(replacement(&strict).pieces, replacement(&first.spelling).pieces);
+                assert_eq!(replacement(&first.spelling).bytes().unwrap(), b"acme::v");
+                assert_eq!(replacement(&second.spelling).bytes().unwrap(), b"outer::acme::v");
+                assert_eq!(replacement(&third.spelling).bytes().unwrap(), b"::outer::acme::v");
+                assert_eq!(first.check, SpellingCheck::Plan);
+                assert_eq!(third.check, SpellingCheck::Plan);
+                assert!(matches!(
+                    second.check,
+                    SpellingCheck::Post { reason: PostReason::UnrootedFull, .. }
+                ));
+            },
+        );
+        with_name(
+            "namespace n { int v; } int f() { return ::n::v; }",
+            "::n::v",
+            "n",
+            "acme",
+            |ask, keys, view| {
+                let written = judge_spellings(ask, keys, Rung::Written, Some((Side::M, view)));
+                assert!(matches!(&written[..], [(JudgeRung::Rooted, Ok(_))]));
+                let reroot = judge_spellings(ask, keys, Rung::Reroot, Some((Side::M, view)));
+                assert_eq!(reroot[0].0, JudgeRung::Reroot);
+                let first = reroot[0].1.as_ref().unwrap();
+                assert_eq!(replacement(&first.spelling).bytes().unwrap(), b"::acme::v");
+                assert_eq!(first.check, SpellingCheck::Plan);
+            },
+        );
+    }
+
+    #[test]
+    fn judge_keeps_lookup_refusal_and_checks_the_splice() {
+        with_name(
+            "namespace n { int v; } struct acme {}; int f(int x) { return x?0:n::v; }",
+            "n::v",
+            "n",
+            "acme",
+            |ask, keys, view| {
+                let refusal = spell(ask, keys, Rung::Written, Side::M, view).err().unwrap();
+                assert_eq!(refusal, Why::from(R::AdmitImageLookupFailed));
+                let rungs = judge_spellings(ask, keys, Rung::Written, Some((Side::M, view)));
+                let [(JudgeRung::Relative, Ok(candidate)), _, (JudgeRung::Rooted, Err(rooted))] =
+                    &rungs[..]
+                else {
+                    panic!("expected provisional relative and lexically refused rooted spellings")
+                };
+                assert_eq!(*rooted, Why::from(R::SpliceJoinsTokens));
+                let replacement = replacement(&candidate.spelling);
+                assert_eq!(replacement.bytes().unwrap(), b"acme::v");
+                let Some(Piece::Spelled { key, .. }) = replacement.pieces.last() else {
+                    panic!("expected keyed anchor")
+                };
+                assert_eq!(
+                    candidate.check,
+                    SpellingCheck::Post {
+                        expected: ExpectedBinding {
+                            key: *key,
+                            requirement: Requirement::Role(RefRole::Expr)
+                        },
+                        reason: PostReason::LookupRefused(refusal),
+                    }
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn judge_keeps_dependent_and_placement_boundaries() {
+        with_name(
+            "namespace n { int v(int); int v(long); } template<class T> int f(T x) { return n::v(x); }",
+            "n::v",
+            "n",
+            "acme",
+            |ask, keys, view| {
+                assert!(judge_binding(ask, keys).is_none());
+                let rungs = judge_spellings(ask, keys, Rung::Written, Some((Side::M, view)));
+                assert!(rungs.iter().all(|(_, candidate)| {
+                    candidate.as_ref().ok().is_none_or(|c| c.check == SpellingCheck::Plan)
+                }));
+            },
+        );
+        with_name(
+            "namespace n { int v(); } int n::v() { return 0; }",
+            "n::v",
+            "n",
+            "acme",
+            |ask, keys, view| {
+                let rungs = judge_spellings(ask, keys, Rung::Full, Some((Side::M, view)));
+                assert!(matches!(
+                    &rungs[..],
+                    [(JudgeRung::Rooted, Err(Why::Other(Reason::DeclaratorPlacementUnknown)))]
+                ));
+            },
+        );
+    }
+}
+
+#[cfg(test)]
 mod wp404_tests {
     use super::*;
     use slip_kiln::kiln::source::SourceManager;
@@ -972,9 +1520,18 @@ mod wp404_tests {
     fn wp404_admit_verdicts() {
         let (want, other) = (NsRef::New(0), NsRef::New(1));
         assert_eq!(admit_verdict(Ok(Some(want)), want), Ok(()));
-        assert_eq!(admit_verdict(Ok(Some(other)), want), Err(R::AdmitNamesOther));
-        assert_eq!(admit_verdict(Ok(None), want), Err(R::AdmitNamesNothing));
-        assert_eq!(admit_verdict(Err(()), want), Err(R::AdmitImageLookupFailed));
+        assert_eq!(
+            admit_verdict(Ok(Some(other)), want),
+            Err(ImageLookupError::Lookup(R::AdmitNamesOther))
+        );
+        assert_eq!(
+            admit_verdict(Ok(None), want),
+            Err(ImageLookupError::Lookup(R::AdmitNamesNothing))
+        );
+        assert_eq!(
+            admit_verdict(Err(NsViewError::ParentCycle(other)), want),
+            Err(ImageLookupError::Structure(R::AdmitImageLookupFailed))
+        );
     }
 
     #[test]

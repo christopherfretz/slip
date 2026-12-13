@@ -47,8 +47,8 @@ use slip_reduce::fold::{
 };
 use slip_reduce::{ResidueOptions, ResidueRange};
 use slip_refactor::relocate::harness::{
-    PinSplit, RefusalPins, collect_refusal_pins_except, count_edit_set_refusals,
-    directive_contests, macro_edits_by_tier, pins_by_class_except, require_harness_gate,
+    PinSplit, RefusalPins, collect_refusal_pins_deferring, count_edit_set_refusals,
+    directive_contests, macro_edits_by_tier, pins_by_class_deferring, require_harness_gate,
 };
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 
@@ -63,6 +63,9 @@ use crate::survey_key::{self, Key, KeyedShards};
 use crate::transform::apply::write_patch;
 use crate::transform::reduce::{reduce_round, reduce_round_with_residue};
 use crate::transform::store::{DiskFiles, StoreBlobs, StoreShards};
+
+mod judge;
+pub(crate) mod judge_sites;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].
 struct StoreBasisParts<'a>(&'a Store);
@@ -145,6 +148,7 @@ struct RoundSummary {
     wraps: u64,
     /// The wrap refusals by cause note (WP-300, design 194r §2.6).
     wrap_causes: BTreeMap<String, u64>,
+    judge: Option<judge::Counts>,
     fold_error: Option<String>,
     /// The fold error's own text (WP-378): `fold_error` is its stable kind, this
     /// names the cause (the unit key, the file) so a corpus log and the round record
@@ -291,7 +295,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         plan: plan_id,
         rule: rule.clone(),
         files: files_id,
-        cover_records: a.declared.is_some(),
+        cover_records: a.declared.is_some() || a.judge_rounds > 0,
         tool: survey_key::require_running_image("migrate run")?,
     };
 
@@ -385,6 +389,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut final_fold: Option<FoldOutput> = None;
     let mut final_retained = RetainedSpellings::new();
     let mut final_heads = HeadObligations::new();
+    let mut final_judged = None;
+    let mut judge_driver = judge::Driver::default();
 
     let blob_store = StoreFactBlobs(&store);
     let file_source = DiskFileSource;
@@ -462,6 +468,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     stay_not_honoured: 0,
                     wraps: 0,
                     wrap_causes: BTreeMap::new(),
+                    judge: (a.judge_rounds > 0).then(judge::Counts::default),
                     fold_error: Some(reason.clone()),
                     fold_error_detail: Some(e.to_string()),
                     blocked_by_fold: tracks.len() as u64,
@@ -506,9 +513,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         )?;
 
         // Scratch directory for per-observer requalify site proposals (`ContestTally`).
-        let sites_dir =
-            store.root().join("tmp").join(format!("migrate-sites-{}-r{round}", std::process::id()));
-        fs::create_dir_all(&sites_dir)
+        let scratch = store.scratch_dir().map_err(|e| commands::store_failure(store.root(), &e))?;
+        let sites_dir = scratch.join(format!("migrate-sites-r{round}"));
+        fs::create_dir(&sites_dir)
             .map_err(|e| Failure::Input(format!("{}: {e}", sites_dir.display())))?;
 
         let map_summary = run_plan_map(
@@ -521,6 +528,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             basis_id,
             transform_id,
             &sites_dir,
+            a.judge_rounds > 0,
             &a.run,
             err,
         );
@@ -546,13 +554,21 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut indeterminate: BTreeMap<String, u64> = BTreeMap::new();
         let mut requalify_refusals: BTreeMap<String, u64> = BTreeMap::new();
         let mut t2_sites = BTreeSet::new();
-        let mut residue_proposals = (a.residue_budget != 0).then(ResidueProposals::default);
+        let mut residue_proposals =
+            (a.residue_budget != 0 || a.judge_rounds > 0).then(ResidueProposals::default);
+        let mut judge_offers = (a.judge_rounds > 0).then(judge_sites::Offers::default);
 
         for (obs, track) in selected.iter().zip(tracks.iter_mut()) {
             track.proposed_edits_last_round = false;
             let shard_bytes = store
                 .read_shard(&plan_id, Phase::Map, round, &obs.id)
                 .map_err(|e| commands::store_failure(store.root(), &e))?;
+            let shard_id = judge_offers
+                .as_ref()
+                .and(shard_bytes.as_deref())
+                .map(slip_model::formats::content_id)
+                .transpose()
+                .map_err(|e| Failure::Input(format!("migrate run: map shard id: {e}")))?;
             let Some(shard) = track.decode_plan_shard(round, shard_bytes)? else {
                 unparsed += 1;
                 continue;
@@ -563,6 +579,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 let raw = fs::read(&sites_file)
                     .map_err(|e| Failure::Input(format!("{}: {e}", sites_file.display())))?;
                 let sites = crate::worker::decode_site_proposals(&raw).map_err(Failure::Input)?;
+                if let (Some(offers), Some(id)) = (&mut judge_offers, shard_id) {
+                    let path = sites_dir.join(format!("{}.judge", obs.id));
+                    match fs::read(&path) {
+                        Ok(raw) => offers.add(&shard, id, &raw).map_err(Failure::Input)?,
+                        // This reader remains in the input set but offers no rung.
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(Failure::Input(format!("{}: {e}", path.display()))),
+                    }
+                }
                 tally.add(&sites);
                 if let Some(evidence) = track.rounds.last_mut() {
                     record_proposals(
@@ -680,6 +705,54 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         )
         .map_err(crate::transform::failure)?;
 
+        let mut judge_counts = judge::Counts::default();
+        final_judged = None;
+        if let (Some(mut offers), Some(proposals)) = (judge_offers, &residue_proposals)
+            && failed.is_empty()
+            && selected.len() == plan.observers.len()
+            && tracks.iter().all(|t| t.round0_status == Status::Ok)
+        {
+            offers.add_readers(&tracks);
+            let observed = selected.iter().map(|o| o.id).collect();
+            let basis = judge::Basis {
+                store: &store,
+                plan: &plan,
+                plan_id,
+                selected: &selected,
+                selection: &sel_indices,
+                request: (transform_id, &transform),
+                round,
+                args: a,
+                ordinary: &edit_set,
+                retained: &retained,
+                heads: &heads,
+            };
+            let (winner, metrics) = basis.run(
+                &offers,
+                &observed,
+                &proposals.dropped,
+                || build_declared(&rule, &ownership, &fold_out, &store, &survey_shards),
+                &mut judge_driver,
+                err,
+            )?;
+            judge_counts = metrics;
+            if let Some(winner) = winner {
+                edit_set_id = winner.set_id;
+                edit_set = winner.set;
+                final_judged = winner.final_image;
+                if final_judged.is_some() {
+                    requalify_refusals.remove("rq_unemitted");
+                    for track in &mut tracks {
+                        if let Some(evidence) = track.rounds.last_mut()
+                            && winner.sites.iter().any(|s| track.inputs.contains(&s.file.path))
+                        {
+                            evidence.refusal_reasons.remove("rq_unemitted");
+                        }
+                    }
+                }
+            }
+        }
+
         let mut counts = count_edit_set_refusals(&edit_set);
         for (k, v) in requalify_refusals {
             *counts.requalify_refusals.entry(k).or_insert(0) += v;
@@ -702,8 +775,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         // WP-361: a contest over a directive's image adds the directive to the
         // fallback set and pins nothing.
         let contests = directive_contests(&edit_set).new_only(&fallback);
-        let refusal_pins = collect_refusal_pins_except(&edit_set, &contests);
-        let by_class = pins_by_class_except(&edit_set, &contests);
+        let deferred = judge::places(&edit_set, &judge_counts.deferred);
+        let refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, &deferred);
+        let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
         // A round that grows the fallback set takes no pins, so it splits none.
         let split =
             if refusal_pins.fallback_grows { PinSplit::default() } else { by_class.split(&pins) };
@@ -725,7 +799,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             a.max_pins,
         );
         let stop_reason = match step {
-            Step::Stop("pin_none") if let Some(proposals) = &residue_proposals => {
+            Step::Stop("pin_none")
+                if a.residue_budget != 0
+                    && judge_counts.deferred.is_empty()
+                    && let Some(proposals) = &residue_proposals =>
+            {
                 let readers = residue_readers(&edit_set, &tracks);
                 let (id, candidate, _) = reduce_round_with_residue(
                     &store,
@@ -825,6 +903,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             stay_not_honoured: counts.stay_not_honoured,
             wraps: counts.wraps,
             wrap_causes: counts.wrap_causes,
+            judge: (a.judge_rounds > 0).then_some(judge_counts),
             fold_error: None,
             fold_error_detail: None,
             blocked_by_fold: 0,
@@ -875,22 +954,27 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         .map(|decl| (path, decl))
                 })
                 .transpose()?;
-            let blobs = StoreBlobs(&store);
-            let kept = kept_spellings(edit_set, final_retained)?;
-            let heads = head_obligations(edit_set, &final_heads)?;
-            let (built, counts) = slip_apply::build_counted(
-                edit_set,
-                *set_id,
-                &DiskFiles,
-                &kept,
-                &heads,
-                &mut |_, bytes| blobs.put(bytes).map(|_| ()),
-            )
-            .map_err(|e| Failure::Input(format!("migrate run: build overlay: {e:?}")))?;
+            let (ov_id, built, counts) = if let Some(judged) = final_judged {
+                judged
+            } else {
+                let blobs = StoreBlobs(&store);
+                let kept = kept_spellings(edit_set, final_retained)?;
+                let heads = head_obligations(edit_set, &final_heads)?;
+                let (built, counts) = slip_apply::build_counted(
+                    edit_set,
+                    *set_id,
+                    &DiskFiles,
+                    &kept,
+                    &heads,
+                    &mut |_, bytes| blobs.put(bytes).map(|_| ()),
+                )
+                .map_err(|e| Failure::Input(format!("migrate run: build overlay: {e:?}")))?;
+                let id = store
+                    .publish_object(Object::Overlay, &built.to_bytes())
+                    .map_err(|e| commands::store_failure(store.root(), &e))?;
+                (id, std::sync::Arc::new(built), counts)
+            };
             line_counts = counts;
-            let ov_id = store
-                .publish_object(Object::Overlay, &built.to_bytes())
-                .map_err(|e| commands::store_failure(store.root(), &e))?;
             overlay_id = Some(ov_id);
             let mut vfs_entries: Vec<(Vec<u8>, PathBuf)> = Vec::new();
             for f in &built.files {
@@ -1447,6 +1531,7 @@ fn run_plan_map(
     basis_id: Digest,
     transform_id: Digest,
     sites_dir: &Path,
+    collect_judge: bool,
     run_args: &crate::args::RunArgs,
     err: &mut dyn Write,
 ) -> Result<pool::Summary> {
@@ -1463,6 +1548,9 @@ fn run_plan_map(
     worker.args.push(transform_id.to_string().into());
     worker.args.push("--migrate-sites-dir".into());
     worker.args.push(sites_dir.as_os_str().to_owned());
+    if collect_judge {
+        worker.args.push("--migrate-judge-sites".into());
+    }
 
     let extra = JobExtra { transform: None, post: None, files: Some(files_id) };
     let run = pool::run_with(
@@ -1862,7 +1950,45 @@ fn round_to_json(rs: &RoundSummary) -> Value {
     if rs.physical_friend_links > 0 {
         fields.push(("physical_friend_links", json_u64(rs.physical_friend_links)));
     }
+    if let Some(judge) = &rs.judge {
+        fields.extend(judge_fields(judge));
+    }
     json_obj(fields)
+}
+
+fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 12] {
+    let observers = |ids: &BTreeSet<Digest>| {
+        Value::Array(ids.iter().map(|id| Value::Str(id.to_string())).collect())
+    };
+    let passes = judge.passes.iter().map(|pass| {
+        json_obj(vec![
+            ("verify_round", json_u64(pass.verify_round)),
+            ("overlay", Value::Str(pass.overlay.to_string())),
+            ("preview", Value::Bool(pass.preview)),
+            ("sites_by_class", map_to_json(&pass.classes)),
+            ("m4.rq.cert.plan", json_u64(pass.plan)),
+            ("m4.rq.cert.post", json_u64(pass.post)),
+            ("m4.rq.judge.refuted", json_u64(pass.refuted)),
+            ("m4.rq.judge.unobserved", json_u64(pass.unobserved)),
+            ("m4.rq.judge.blinded", json_u64(pass.blinded)),
+            ("judge_unattributed", json_u64(pass.unattributed.len() as u64)),
+            ("judge_unattributed_observers", observers(&pass.unattributed)),
+        ])
+    });
+    [
+        ("m4.rq.judge.offered_refusals", json_u64(judge.offered_refusals)),
+        ("m4.rq.judge.joined", json_u64(judge.joined)),
+        ("m4.rq.cert.plan", json_u64(judge.plan)),
+        ("m4.rq.cert.post", json_u64(judge.post)),
+        ("m4.rq.judge.refuted", json_u64(judge.refuted)),
+        ("m4.rq.judge.unobserved", json_u64(judge.unobserved)),
+        ("m4.rq.judge.blinded", json_u64(judge.blinded)),
+        ("m4.rq.judge.pre_pin", map_to_json(&judge.pre_pin)),
+        ("m4.rq.judge.passes", json_u64(judge.passes.len() as u64)),
+        ("judge_passes", Value::Array(passes.collect())),
+        ("judge_unattributed", json_u64(judge.unattributed.len() as u64)),
+        ("judge_unattributed_observers", observers(&judge.unattributed)),
+    ]
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1957,6 +2083,22 @@ fn render_summary_json(
     ];
     if !residue.is_empty() {
         fields.push(("residue", Value::Array(residue.iter().map(residue_json).collect())));
+    }
+    if let Some((last, previous)) = rounds.split_last()
+        && let Some(mut total) = last.judge.clone()
+    {
+        let final_passes = std::mem::take(&mut total.passes);
+        for round in previous.iter().filter_map(|round| round.judge.as_ref()) {
+            total.passes.extend(round.passes.iter().cloned());
+            total.refuted += round.refuted;
+            total.unobserved += round.unobserved;
+            total.blinded += round.blinded;
+            for (class, n) in &round.pre_pin {
+                *total.pre_pin.entry(class.clone()).or_default() += n;
+            }
+        }
+        total.passes.extend(final_passes);
+        fields.extend(judge_fields(&total));
     }
     json_obj(fields)
 }

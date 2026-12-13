@@ -1,0 +1,470 @@
+//! Bounded D-1 passes over the same map shards and folded basis.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::io::Write;
+use std::sync::Arc;
+
+use slip_apply::{Blobs as _, LineCounts};
+use slip_exec::pool::{self, JobExtra};
+use slip_exec::process::ProcSampler;
+use slip_exec::store::{Object, Store};
+use slip_model::declared::Declared;
+use slip_model::edits::{Place, Reason};
+use slip_model::editset::{Cause, EditSet, SetState};
+use slip_model::overlay::Overlay;
+use slip_model::transform::Transform;
+use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
+use slip_refactor::relocate::harness::{
+    DirectiveContests, pins_by_class_deferring, spell_class, spell_rejected_codes,
+};
+use slip_verify::run::migration::{JudgeInput, SiteAnswer};
+
+use super::judge_sites::{self, Choice, Offers, Site};
+use super::{HeadObligations, RetainedSpellings, commands, head_obligations, kept_spellings};
+use crate::args::{DEFAULT_FINDINGS, DEFAULT_LOCATE, ImageArgs, MigrateRunArgs, VerifyArgs};
+use crate::commands::{Failure, Result};
+use crate::image::Image;
+use crate::transform::reduce::{JudgeClaims, reduce_round_with_claims};
+use crate::transform::store::{DiskFiles, StoreBlobs};
+
+/// Keeps internal judge map and verify shards outside ordinary rounds.
+const FIRST_JUDGE_ROUND: u64 = 1 << 63;
+
+pub(super) struct Driver {
+    next_round: u64,
+    pre_ready: Option<bool>,
+    blinded: BTreeSet<Site>,
+}
+
+impl Default for Driver {
+    fn default() -> Self {
+        Self { next_round: FIRST_JUDGE_ROUND, pre_ready: None, blinded: BTreeSet::new() }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Counts {
+    pub passes: Vec<Pass>,
+    pub offered_refusals: u64,
+    pub joined: u64,
+    pub plan: u64,
+    pub post: u64,
+    pub refuted: u64,
+    pub unobserved: u64,
+    pub blinded: u64,
+    pub pre_pin: BTreeMap<String, u64>,
+    pub deferred: BTreeSet<Site>,
+    pub unattributed: BTreeSet<Digest>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Pass {
+    pub verify_round: u64,
+    pub overlay: Digest,
+    pub preview: bool,
+    pub classes: BTreeMap<String, u64>,
+    pub plan: u64,
+    pub post: u64,
+    pub refuted: u64,
+    pub unobserved: u64,
+    pub blinded: u64,
+    pub unattributed: BTreeSet<Digest>,
+}
+
+pub(super) struct Winner {
+    pub set_id: Digest,
+    pub set: EditSet,
+    pub final_image: Option<(Digest, Arc<Overlay>, LineCounts)>,
+    pub sites: BTreeSet<Site>,
+}
+
+pub(super) struct Basis<'a> {
+    pub store: &'a Store,
+    pub plan: &'a Plan,
+    pub plan_id: Digest,
+    pub selected: &'a [Observer],
+    pub selection: &'a [usize],
+    pub request: (Digest, &'a Transform),
+    pub round: u64,
+    pub args: &'a MigrateRunArgs,
+    pub ordinary: &'a EditSet,
+    pub retained: &'a RetainedSpellings,
+    pub heads: &'a HeadObligations,
+}
+
+impl Basis<'_> {
+    #[allow(clippy::too_many_lines, reason = "the pass binds one basis, image and verify report")]
+    pub fn run(
+        &self,
+        offers: &Offers,
+        observed: &BTreeSet<Digest>,
+        remaining_dropped: &BTreeSet<slip_reduce::ResidueRange>,
+        make_declared: impl FnOnce() -> Result<Declared>,
+        driver: &mut Driver,
+        err: &mut dyn Write,
+    ) -> Result<(Option<Winner>, Counts)> {
+        let (mut choices, offered_refusals) = offers.choices(observed, self.ordinary);
+        let mut counts =
+            Counts { offered_refusals, joined: choices.len() as u64, ..Counts::default() };
+        if choices.is_empty() {
+            return Ok((None, counts));
+        }
+        let spent = driver.next_round - FIRST_JUDGE_ROUND;
+        let budget = self.args.judge_rounds.saturating_sub(spent);
+        if budget == 0 {
+            counts
+                .deferred
+                .extend(choices.keys().filter(|site| driver.blinded.contains(*site)).cloned());
+            return Ok((None, counts));
+        }
+        let deferred = places(self.ordinary, choices.keys());
+        let hard = pins_by_class_deferring(self.ordinary, &DirectiveContests::default(), &deferred);
+        counts.pre_pin = hard
+            .classes
+            .into_iter()
+            .filter(|(class, _)| class != "spell_rejected")
+            .map(|(class, (sites, _, _))| (class, sites))
+            .chain(hard.spell)
+            .collect();
+        let candidate_ranges: BTreeSet<_> = choices
+            .keys()
+            .map(|site| (site.file.path.as_slice(), u64::from(site.lo), u64::from(site.hi)))
+            .collect();
+        let dropped = remaining_dropped
+            .iter()
+            .filter(|(path, lo, hi)| !candidate_ranges.contains(&(path.as_slice(), *lo, *hi)))
+            .count() as u64;
+        if dropped != 0 {
+            counts.pre_pin.insert("rq_unemitted".to_owned(), dropped);
+        }
+        if !counts.pre_pin.is_empty() {
+            // Build the post-pin basis before parsing any candidate. Leaving
+            // an old name in a moved entity's reader would blind that reader.
+            counts.deferred.extend(choices.into_keys());
+            return Ok((None, counts));
+        }
+        let classes = refusal_classes(self.ordinary);
+        let mut make_declared = Some(make_declared);
+        let mut declared = None;
+        let blobs = StoreBlobs(self.store);
+        let mut confirmed = BTreeMap::new();
+        for _ in 0..budget {
+            let (ordinary_id, ordinary) = self.reduce(offers, &choices, false)?;
+            let preview = ordinary.state != SetState::Accepted;
+            let (set_id, set) = if preview {
+                self.reduce(offers, &choices, true)?
+            } else {
+                (ordinary_id, ordinary)
+            };
+            if set.state != SetState::Accepted {
+                break;
+            }
+            let kept = kept_spellings(&set, self.retained.clone())?;
+            let heads = head_obligations(&set, self.heads)?;
+            let mut all_kept = kept.clone();
+            judge_sites::kept_spellings(&set, &choices, &mut all_kept);
+            let Ok((mut overlay, line_counts)) = slip_apply::build_counted(
+                &set,
+                set_id,
+                &DiskFiles,
+                &all_kept,
+                &heads,
+                &mut |_, bytes| blobs.put(bytes).map(|_| ()),
+            ) else {
+                // Candidate geometry cannot be applied under ordinary guards.
+                break;
+            };
+            let sites = judge_sites::bind(&set, &mut overlay, &choices, &kept);
+            overlay
+                .validate()
+                .map_err(|e| Failure::Input(format!("migration judge overlay: {e}")))?;
+            let overlay_id = self
+                .store
+                .publish_object(Object::Overlay, &overlay.to_bytes())
+                .map_err(|e| commands::store_failure(self.store.root(), &e))?;
+            let overlay = Arc::new(overlay);
+            let image = Image::overlay(overlay_id, Arc::clone(&overlay));
+            if declared.is_none() && !self.ready_pre_image(driver, err)? {
+                break;
+            }
+            if let Some(make) = make_declared.take() {
+                let decl = make()?;
+                let id = self
+                    .store
+                    .publish_declared(&decl.to_bytes())
+                    .map_err(|e| commands::store_failure(self.store.root(), &e))?;
+                declared = Some((id, decl));
+            }
+            let (declared_id, declared) = declared.as_ref().expect("first pass publishes DECL");
+            let round = driver.next_round;
+            driver.next_round = round
+                .checked_add(1)
+                .ok_or_else(|| Failure::Input("migration judge round exceeds u64".into()))?;
+            let args = VerifyArgs {
+                plan: OsString::from(self.plan_id.to_string()),
+                round,
+                declared: None,
+                image: ImageArgs::default(),
+                overlay: Some(overlay_id),
+                findings: DEFAULT_FINDINGS,
+                locate: DEFAULT_LOCATE,
+                report: None,
+                strict_names: false,
+                strict_strings: false,
+                strict_patterns: true,
+                harness_selection: None,
+                run: self.args.run.clone(),
+            };
+            let (_, report) = crate::verify_cmd::verify_pass(
+                &args,
+                self.store,
+                (self.plan, self.plan_id),
+                (declared, *declared_id),
+                &image,
+                self.selected,
+                FIRST_JUDGE_ROUND,
+                true,
+                err,
+            )?;
+            let checked = report
+                .migration_verdicts(JudgeInput {
+                    plan: self.plan_id,
+                    declared: *declared_id,
+                    round,
+                    overlay: overlay_id,
+                    sites: &sites,
+                })
+                .ok_or_else(|| {
+                    Failure::Input("migration judge is missing its exact-image report".into())
+                })?;
+            let mut pass = Pass {
+                verify_round: round,
+                overlay: overlay_id,
+                preview,
+                classes: classes_of(self.ordinary, choices.keys(), &classes),
+                plan: 0,
+                post: 0,
+                refuted: 0,
+                unobserved: 0,
+                blinded: 0,
+                unattributed: checked.unattributed,
+            };
+            confirmed.clear();
+            let mut results = sites.iter().zip(&checked.sites);
+            let mut exhausted = false;
+            counts.deferred.clear();
+            driver.blinded.clear();
+            choices.retain(|physical, choice| {
+                let (site, &answer) = results.next().expect("one answer per joined site");
+                let certified = choice.plan_certified();
+                let plan_proof = !matches!(answer, SiteAnswer::Refuted | SiteAnswer::Blinded)
+                    && certified
+                    && site.ordinary.is_some()
+                    && !checked.observers.iter().any(|o| {
+                        o.sites.contains(&site.location)
+                            && !choice.joined.readings.contains_key(&o.observer)
+                    });
+                if plan_proof || answer == SiteAnswer::Confirmed {
+                    if certified {
+                        pass.plan += 1;
+                    } else {
+                        pass.post += 1;
+                    }
+                    confirmed.insert(physical.clone(), choice.clone());
+                    return true;
+                }
+                match answer {
+                    SiteAnswer::Refuted => pass.refuted += 1,
+                    SiteAnswer::Unobserved => pass.unobserved += 1,
+                    SiteAnswer::Blinded => {
+                        pass.blinded += 1;
+                        driver.blinded.insert(physical.clone());
+                        counts.deferred.insert(physical.clone());
+                    }
+                    SiteAnswer::Confirmed => unreachable!("handled above"),
+                }
+                let has_candidate = choice.review(answer);
+                exhausted |= !has_candidate;
+                has_candidate
+            });
+            let changed = pass.refuted != 0 || pass.unobserved != 0;
+            let accepted = !changed && pass.blinded == 0;
+            counts.refuted += pass.refuted;
+            counts.unobserved += pass.unobserved;
+            counts.blinded += pass.blinded;
+            counts.unattributed.clone_from(&pass.unattributed);
+            counts.passes.push(pass);
+            if accepted && !preview {
+                self.publish(&set, set_id)?;
+                let pass = counts.passes.last().expect("just recorded");
+                counts.plan = pass.plan;
+                counts.post = pass.post;
+                return Ok((
+                    Some(Winner {
+                        set_id,
+                        set,
+                        final_image: Some((overlay_id, overlay, line_counts)),
+                        sites: choices.into_keys().collect(),
+                    }),
+                    counts,
+                ));
+            }
+            if exhausted {
+                // A refused site returned to its ordinary claim. Re-fold
+                // its pins before changing the basis of the remaining sites.
+                counts.deferred.extend(choices.keys().cloned());
+                break;
+            }
+            if !changed || choices.is_empty() {
+                break;
+            }
+        }
+        if !confirmed.is_empty() {
+            // Keep the preview out of the result. Its confirmations can
+            // affect only the pins of a still-refused indivisible set.
+            let (set_id, set) = self.reduce(offers, &confirmed, false)?;
+            if set.state == SetState::Refused {
+                self.publish(&set, set_id)?;
+                let pass = counts.passes.last().expect("confirmation from a pass");
+                counts.plan = pass.plan;
+                counts.post = pass.post;
+                return Ok((
+                    Some(Winner {
+                        set_id,
+                        set,
+                        final_image: None,
+                        sites: confirmed.into_keys().collect(),
+                    }),
+                    counts,
+                ));
+            }
+        }
+        Ok((None, counts))
+    }
+
+    fn reduce(
+        &self,
+        offers: &Offers,
+        choices: &BTreeMap<Site, Choice<'_>>,
+        preview: bool,
+    ) -> Result<(Digest, EditSet)> {
+        let alternatives = offers.alternatives(choices);
+        let (id, set, _) = reduce_round_with_claims(
+            self.store,
+            self.plan_id,
+            self.plan,
+            self.round,
+            self.selection,
+            self.request,
+            self.args.run.jobs.unwrap_or(1).max(1),
+            None,
+            Some(&JudgeClaims { alternatives: &alternatives, preview }),
+        )
+        .map_err(crate::transform::failure)?;
+        Ok((id, set))
+    }
+
+    fn publish(&self, set: &EditSet, set_id: Digest) -> Result<()> {
+        let stored = self
+            .store
+            .publish_object(Object::EditSet, &set.to_bytes())
+            .map_err(|e| commands::store_failure(self.store.root(), &e))?;
+        debug_assert_eq!(stored, set_id);
+        Ok(())
+    }
+
+    fn ready_pre_image(&self, driver: &mut Driver, err: &mut dyn Write) -> Result<bool> {
+        // The survey has the forward namespace rule. Verify compares the
+        // post-image under its inverse rule against an ordinary unruled map.
+        if driver.pre_ready.is_none() {
+            let run = &self.args.run;
+            let tokens = commands::token_pool(run.jobs);
+            let options = commands::pool_options(run, tokens.jobs(), err);
+            let worker = commands::worker_command(run)?;
+            let summary = pool::run_with(
+                self.store,
+                &self.plan_id,
+                self.selected,
+                Phase::Map,
+                FIRST_JUDGE_ROUND,
+                &JobExtra::default(),
+                &worker,
+                &options,
+                &tokens,
+                &ProcSampler,
+            )
+            .map_err(|error| match error {
+                pool::PoolError::Cancelled => Failure::Interrupted,
+                pool::PoolError::Store(e) => commands::store_failure(self.store.root(), &e),
+                other => Failure::Input(format!("migration judge pre-image: {other}")),
+            })?;
+            let published = crate::verify_cmd::last_shards(&summary.run);
+            driver.pre_ready = Some(
+                self.selected.iter().all(|o| published.get(&o.id).is_some_and(Option::is_some)),
+            );
+        }
+        if driver.pre_ready == Some(false) {
+            return Ok(false);
+        }
+        for observer in self.selected {
+            let read = |round| -> Result<Option<Shard>> {
+                self.store
+                    .read_shard(&self.plan_id, Phase::Map, round, &observer.id)
+                    .map_err(|e| commands::store_failure(self.store.root(), &e))?
+                    .map(|bytes| Shard::from_bytes(&bytes))
+                    .transpose()
+                    .map_err(|e| Failure::Input(format!("migration judge pre-image: {e}")))
+            };
+            let (Some(pre), Some(basis)) = (read(FIRST_JUDGE_ROUND)?, read(self.round)?) else {
+                return Ok(false);
+            };
+            if pre.outcome.status != Status::Ok
+                || pre.inputs.is_none()
+                || pre.inputs != basis.inputs
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// Project exact candidate sites into the current reduction's file table.
+pub(super) fn places<'a>(
+    set: &EditSet,
+    sites: impl IntoIterator<Item = &'a Site>,
+) -> BTreeSet<Place> {
+    sites.into_iter().filter_map(|site| judge_sites::place(set, site)).collect()
+}
+
+fn refusal_classes(set: &EditSet) -> BTreeMap<Place, String> {
+    let codes = spell_rejected_codes(set);
+    set.refusals
+        .iter()
+        .filter(|r| r.macro_site.is_none())
+        .filter_map(|r| {
+            let place = Place { file: r.file?, lo: r.lo, hi: r.hi };
+            let class = match (r.cause, r.reason) {
+                (Cause::SiteRefused, Reason::SpellRejected) => spell_class(codes.get(&place)),
+                (Cause::SiteRefused, reason) => reason.name().to_owned(),
+                (cause, _) => cause.name().to_owned(),
+            };
+            Some((place, class))
+        })
+        .collect()
+}
+
+fn classes_of<'a>(
+    set: &EditSet,
+    sites: impl IntoIterator<Item = &'a Site>,
+    classes: &BTreeMap<Place, String>,
+) -> BTreeMap<String, u64> {
+    let mut totals = BTreeMap::new();
+    for at in places(set, sites) {
+        if let Some(class) = classes.get(&at) {
+            *totals.entry(class.clone()).or_default() += 1;
+        }
+    }
+    totals
+}
