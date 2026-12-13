@@ -386,6 +386,18 @@ fn barrier_ends_run() {
             );
         }
     }
+    // A point at two touching units is not a gap and does not create two cuts.
+    let touching = fold_one(
+        vec![ent(d(S1), true, "S1"), ent(d(S2), true, "S2"), ent(d(M1), false, "M1")],
+        vec![opening(
+            &["legacy"],
+            0,
+            100,
+            vec![mem(20, 30, d(S1)), mem(30, 55, d(S2)), mem(60, 75, d(M1))],
+            vec![bar(30, 30, BarrierKind::Unrecognised)],
+        )],
+    );
+    assert_eq!(runs_at(&touching, 0), vec![run(20, 55, &[d(S1), d(S2)])]);
     for (lo, hi) in [(35, 40), (37, 37)] {
         let out = fixture(lo, hi, BarrierKind::ForeignOpening);
         assert!(runs_at(&out, 0).is_empty());

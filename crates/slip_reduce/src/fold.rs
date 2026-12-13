@@ -2960,7 +2960,7 @@ fn fold_from_summary(
                             options.cond_cover,
                         );
                         runs_all[i] = plan.runs;
-                        chain_census.add(plan.census);
+                        chain_census.add(&plan.census);
                         for split in plan.splits {
                             let (lo, hi) = split.span;
                             refusal_maps[i]

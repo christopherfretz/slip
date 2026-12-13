@@ -223,13 +223,13 @@ fn classify(
     hard: &Obstacles,
     nested_stayers: &[Span],
 ) -> Chain {
-    let mut stays = stayers.in_span(span).peekable();
-    let mut moves = movers.in_span(span).peekable();
+    let mut staying_rows = stayers.in_span(span).peekable();
+    let mut moving_rows = movers.in_span(span).peekable();
     let obstructed = hard.between(span);
-    if stays.peek().is_none() {
+    if staying_rows.peek().is_none() {
         return if intersects(nested_stayers, span) {
             Chain::Stuck
-        } else if moves.peek().is_some() || obstructed {
+        } else if moving_rows.peek().is_some() || obstructed {
             Chain::Move
         } else {
             Chain::Empty
@@ -239,10 +239,10 @@ fn classify(
     let inside = |m: &MemberUnit| lo <= m.lo && m.hi <= hi;
     if obstructed || !stayers.in_span(span).all(inside) || !movers.in_span(span).all(inside) {
         Chain::Stuck
-    } else if moves.peek().is_some() {
-        Chain::Split(moves.map(|m| m.key).collect())
+    } else if moving_rows.peek().is_some() {
+        Chain::Split(moving_rows.map(|m| m.key).collect())
     } else {
-        Chain::Stay(stays.map(|m| m.key).collect())
+        Chain::Stay(staying_rows.map(|m| m.key).collect())
     }
 }
 
@@ -293,7 +293,7 @@ pub(super) struct ChainCensus {
 }
 
 impl ChainCensus {
-    pub(super) fn add(&mut self, other: Self) {
+    pub(super) fn add(&mut self, other: &Self) {
         self.empty += other.empty;
         self.move_only += other.move_only;
         self.stay += other.stay;

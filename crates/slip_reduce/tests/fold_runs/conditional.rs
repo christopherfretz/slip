@@ -43,7 +43,7 @@ fn fixture(
     )
 }
 
-fn wrapped(out: &FoldOutput, expected: Vec<StayerRun>) {
+fn wrapped(out: &FoldOutput, expected: &[StayerRun]) {
     assert_eq!(runs_at(out, 0), expected);
     assert!(refusals_at(out, 0).is_empty(), "{:?}", refusals_at(out, 0));
     assert!(kind41(out).is_some());
@@ -80,7 +80,7 @@ fn wp436_stay_chain_without_an_outer_stayer_anchors_to_movers() {
                 &[],
             );
             if mode == CondCover::On {
-                wrapped(&out, vec![anchored_run(20, 80, &[d(S1)], [Neighbour, Neighbour])]);
+                wrapped(&out, &[anchored_run(20, 80, &[d(S1)], [Neighbour, Neighbour])]);
             } else {
                 root_refusal(&out, &[d(M1), d(M2)]);
             }
@@ -115,7 +115,7 @@ fn wp436_stay_chain_with_one_or_two_stayer_neighbours() {
                 if mode == CondCover::On {
                     let (lo, le) = if left { (15, Row) } else { (20, Neighbour) };
                     let (hi, re) = if right { (85, Row) } else { (80, Neighbour) };
-                    wrapped(&out, vec![anchored_run(lo, hi, &keys, [le, re])]);
+                    wrapped(&out, &[anchored_run(lo, hi, &keys, [le, re])]);
                 } else {
                     root_refusal(&out, &[d(M1), d(M2)]);
                 }
@@ -150,7 +150,7 @@ fn wp436_stay_chain_first_or_last_anchors_at_the_brace() {
                     &[],
                 );
                 if mode == CondCover::On {
-                    wrapped(&out, vec![expected.clone()]);
+                    wrapped(&out, std::slice::from_ref(&expected));
                 } else {
                     root_refusal(&out, &[d(M1)]);
                 }
@@ -176,14 +176,14 @@ fn wp436_empty_chain_joins_two_stayers_and_never_extends_an_edge() {
                 &[],
             );
             if mode == CondCover::On {
-                wrapped(&out, vec![run(10, 80, &[d(S1), d(S2)])]);
+                wrapped(&out, &[run(10, 80, &[d(S1), d(S2)])]);
             } else {
                 root_refusal(&out, &[d(M1)]);
             }
             for (l, r, expected) in [(S1, M1, (10, 20)), (M1, S1, (70, 80))] {
                 let edge =
                     fixture(mode, vec![mem(10, 20, d(l)), mem(70, 80, d(r))], bars.clone(), &[]);
-                wrapped(&edge, vec![run(expected.0, expected.1, &[d(S1)])]);
+                wrapped(&edge, &[run(expected.0, expected.1, &[d(S1)])]);
             }
         }
     }
@@ -201,7 +201,7 @@ fn wp436_move_chain_separates_stayers_in_both_arm_orders() {
                 conditional((30, 65), &arms, &[active]),
                 &[],
             );
-            wrapped(&out, vec![run(10, 20, &[d(S1)]), run(70, 80, &[d(S2)])]);
+            wrapped(&out, &[run(10, 20, &[d(S1)]), run(70, 80, &[d(S2)])]);
         }
     }
 }
@@ -231,7 +231,7 @@ fn wp436_split_pins_only_internal_movers_and_preserves_other_runs() {
             if mode == CondCover::On {
                 wrapped(
                     &cured,
-                    vec![
+                    &[
                         anchored_run(2, 75, &[d(S1), d(M1)], [Brace, Neighbour]),
                         run(85, 90, &[d(S2)]),
                     ],
@@ -259,7 +259,7 @@ fn wp436_nested_chains_use_the_outermost_unread_chain_and_stay_in_context() {
                 &[],
             );
             if mode == CondCover::On {
-                wrapped(&out, vec![anchored_run(8, 93, &[d(S1)], [Neighbour, Neighbour])]);
+                wrapped(&out, &[anchored_run(8, 93, &[d(S1)], [Neighbour, Neighbour])]);
             } else {
                 root_refusal(&out, &[d(M1), d(M2)]);
             }
@@ -274,7 +274,7 @@ fn wp436_nested_chains_use_the_outermost_unread_chain_and_stay_in_context() {
                     &[],
                 );
                 if mode == CondCover::On && same_context {
-                    wrapped(&out, vec![anchored_run(24, 61, &[d(S1)], [Neighbour, Neighbour])]);
+                    wrapped(&out, &[anchored_run(24, 61, &[d(S1)], [Neighbour, Neighbour])]);
                 } else {
                     root_refusal(&out, &[d(M1), d(M2)]);
                 }
@@ -394,7 +394,7 @@ fn wp436_neighbour_may_be_a_nested_opening_in_the_same_context() {
                 &mut options,
             );
             if mode == CondCover::On {
-                wrapped(&out, vec![anchored_run(25, 99, &[d(S1)], [Neighbour, Brace])]);
+                wrapped(&out, &[anchored_run(25, 99, &[d(S1)], [Neighbour, Brace])]);
             } else {
                 root_refusal(&out, &[d(M1)]);
             }
@@ -414,7 +414,7 @@ fn wp436_any_unread_elif_arm_makes_the_whole_chain_indivisible() {
         for mode in MODES {
             let out = fixture(mode, members.clone(), conditional((20, 81), &arms, &active), &[]);
             if mode == CondCover::On {
-                wrapped(&out, vec![anchored_run(14, 85, &[d(S1), d(S2)], [Neighbour, Neighbour])]);
+                wrapped(&out, &[anchored_run(14, 85, &[d(S1), d(S2)], [Neighbour, Neighbour])]);
             } else {
                 root_refusal(&out, &[d(M1), d(M2)]);
             }
@@ -441,7 +441,7 @@ fn wp436_adjacent_unread_chains_join_only_when_both_have_stayers() {
             both.push(mem(rlo + 1, rhi - 1, d(S2)));
             let out = fixture(mode, both, bars.clone(), &[]);
             if mode == CondCover::On {
-                wrapped(&out, vec![anchored_run(16, 81, &[d(S1), d(S2)], [Neighbour, Neighbour])]);
+                wrapped(&out, &[anchored_run(16, 81, &[d(S1), d(S2)], [Neighbour, Neighbour])]);
             } else {
                 root_refusal(&out, &[d(M1), d(M2)]);
             }
@@ -455,7 +455,7 @@ fn wp436_inside_unit_rows_are_suppressed_and_crossing_one_is_uncovered() {
         let mut bars = conditional((30, 70), &[(33, 65)], &[]);
         bars.push(bar(33, 65, BarrierKind::SkippedGroup));
         let inside = fixture(mode, vec![mem(20, 75, d(S1)), mem(85, 95, d(M1))], bars, &[]);
-        wrapped(&inside, vec![run(20, 75, &[d(S1)])]);
+        wrapped(&inside, &[run(20, 75, &[d(S1)])]);
         assert!(census(&inside).is_empty());
 
         // A unit straddles the end of the unread arm. Its row can be
@@ -469,7 +469,7 @@ fn wp436_inside_unit_rows_are_suppressed_and_crossing_one_is_uncovered() {
                 &[],
             );
             if end == 61 && mode == CondCover::On {
-                wrapped(&out, vec![anchored_run(20, 85, &[d(S1)], [Neighbour, Neighbour])]);
+                wrapped(&out, &[anchored_run(20, 85, &[d(S1)], [Neighbour, Neighbour])]);
             } else {
                 root_refusal(&out, &[d(M1), d(M2)]);
             }
@@ -514,7 +514,7 @@ fn wp436_all_read_arms_keep_per_branch_runs_in_both_modes() {
                 conditional((30, 67), &[(33, 46), (50, 63)], &[0, 1]),
                 &[],
             );
-            wrapped(&out, vec![run(35, 40, &[d(left)]), run(53, 58, &[d(right)])]);
+            wrapped(&out, &[run(35, 40, &[d(left)]), run(53, 58, &[d(right)])]);
         }
     }
 }
