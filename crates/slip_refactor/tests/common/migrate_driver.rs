@@ -722,6 +722,7 @@ fn run_pipeline_in(
                 let worker = std::thread::current().id();
                 let mut opts = ParseOptions::default();
                 opts.pp_record = true;
+                opts.odr_uses = true;
                 opts.written = true;
                 let res = slip_kiln::parse_observer_with(&obs_c, Phase::Map, 0, opts, |unit| {
                     let out = (|| {
@@ -930,6 +931,7 @@ fn run_pipeline_in(
                 let worker = std::thread::current().id();
                 let mut opts = ParseOptions::default();
                 opts.pp_record = true;
+                opts.odr_uses = true;
                 opts.written = true;
                 let res = slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
                     let out = (|| {
@@ -1660,6 +1662,7 @@ pub fn engine_image(
             .spawn(move || {
                 let mut opts = ParseOptions::default();
                 opts.pp_record = true;
+                opts.odr_uses = true;
                 opts.written = true;
                 slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
                     let subject_path = |f: FileId| -> Vec<u8> {

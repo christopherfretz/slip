@@ -295,6 +295,7 @@ fn move_two_observers_one_claim() {
             .spawn(move || {
                 let mut opts = ParseOptions::default();
                 opts.pp_record = true;
+                opts.odr_uses = true;
                 opts.written = true;
                 slip_kiln::parse_observer_with(&obs_c, Phase::Map, 0, opts, |unit| {
                     let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
@@ -690,6 +691,7 @@ fn move_basis_lookups_recorded_as_consulted() {
         .spawn(move || {
             let mut opts = ParseOptions::default();
             opts.pp_record = true;
+            opts.odr_uses = true;
             opts.written = true;
             slip_kiln::parse_observer_with(&obs_c, Phase::Map, 0, opts, |unit| {
                 let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);

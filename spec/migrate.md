@@ -295,6 +295,7 @@ DefinedFact        := defined:               list<digest>              strictly 
 DeclaredOnlyMember := member:     digest                               pre-image KeyId of the class member, or of an explicitly instantiated class (`member != unit`)
                       unit:       digest                               pre-image KeyId of its enclosing namespace-scope class unit
                       is_virtual: bool                                 1 iff virtual (written or overriding), or a class (its vtable group)
+                      name:       string                               the member's qualified display name, for the stay explanation only (never compared)
 ```
 
 At least one of `defined`, `declared_only` or `declared_only_members` must be non-empty.
@@ -884,60 +885,37 @@ At least one of `program_wide` or `local` must be non-empty.
 
 #### Kind 6 — `used_declared_only` (`FACT_KIND_USED_DECLARED_ONLY`)
 
-Records pre-image keys of declared-only class members used in `file` (explicit
-reference, call, address-of, or implicit call such as copy/move constructor,
-conversion operator, destructor, `new`/`delete`, or static data member use;
-in the main file's blob, also the uses that Kiln records and the scan cannot
-place, below) and whether this file's use record is incomplete (`09` §4 S2):
+Legacy record of declared-only class member uses. Existing observers may
+provide this row. New extraction writes kind 37.
 
 ```
-UsedDeclaredOnlyFact := incomplete: bool          1 iff this file's use record is incomplete (per-observer: counts as using only declared-only members seen by observers that reference this blob)
+UsedDeclaredOnlyFact := incomplete: bool
                         used:       list<digest>  strictly ascending member keys
 ```
 
-At least one of `used` must be non-empty or `incomplete == true`.
+At least one of `used` must be non-empty or `incomplete == true`. An
+incomplete legacy record holds the declared-only members seen by observers
+that reference its blob.
 
-The uses are found by a scan of the translation unit's expressions and
-declarations (implicit destructor calls included), because Kiln records
-whether a declaration is odr-used and not where (ledger row 13,
-`docs/requests/KR20-use-site-record.md`). The scan is **cross-checked**
-against Kiln's odr-use bit (`DeclFlags::USED`, on the member's first
-declaration), per translation unit (WP-217; fix round 1):
+#### Kind 37 — `odr_uses` (`FACT_KIND_ODR_USES`, WP-429)
 
-- **Kiln marks a member used and the scan placed no use** (an implicit use
-  the scan does not emulate, such as the destructor that `new M[2]`
-  odr-uses): the member is recorded as used in the translation unit's
-  **main file**, and counted in the extract's `used_attributed`. The fold
-  reads `used` only as a union over every blob (§4.3, S2), and a raw fact
-  is a function of one translation unit (§2), so the file it is recorded in
-  does not change the stay set. With no main file to record it in, the
-  extract fails closed (`unit_unknown: use_unplaced`), naming the member. A
-  virtual member is exempt (it holds its class anyway), and so is a
-  translation unit whose use record is already incomplete.
-A dependent member access (`CXXDependentScopeMemberExpr`, which Kiln builds
-type-dependent: it is in an uninstantiated template pattern) is no use: its
-instantiations resolve it and are scanned. Its name, an identifier, still marks
-the declared-only members of that name used (an over-pin); any other name
-(`P.operator->()`) marks nothing and does not make the use record incomplete
-(WP-295, D-B; before, it did, and every declared-only member the observer saw
-counted as used). An incomplete use record comes from the translation unit as a
-whole (incomplete preprocessing, errors, an invalid owned declaration), where no
-member can be classified. A silent substitution failure is not an invalid owned
-declaration in this sense: an invalid declaration Kiln marks
-`DeclArena::subst_failed` (made under a SFINAE trap, no error printed) is overload
-resolution discarding a candidate, and leaves the record complete (WP-295 B2; on LLVM
-`lib/Support` such candidates in `STLFunctionalExtras.h`, `raw_ostream.h`,
-`Hashing.h` and `StringRef.h` made 119 of 151 records incomplete). Kiln's invariant
-is that without a diagnosed error every invalid declaration carries the mark, so any
-other invalid owned declaration comes with an error.
+One row accompanies a kind 2 row with declared-only entities. Its key
+lists are strictly ascending, disjoint, and refer to declarations in
+that kind 2 row. Both may be empty.
 
-- **The scan found a use and Kiln does not mark it** (an unevaluated
-  operand, a template never instantiated, a dependent name matched by
-  spelling, a constant-expression read of a static data member, an overload
-  not selected): counted in `used_unconfirmed`, not refused. The use is
-  still recorded; it can only keep a class that could have moved.
+```
+OdrUsesFact := used:    list<OdrUsed>
+               unknown: list<digest>
+OdrUsed     := key:     digest
+               name:    str
+```
 
-Both counts are in `ObserverFacts`, for a census.
+Kiln's `Ast::odr_use` reports the per-entity state for the whole observer.
+`Used` includes implicit uses. Its display name is used in the T2 report.
+`Unknown` supplies conservative evidence.
+A key in neither list has Kiln's `NotUsed` answer. Synthetic vtable
+declarations continue to use Kiln's emission verdict and take the
+conservative arm when the vtable is emitted elsewhere.
 
 #### Kind 7 — `lookup_holds` (`FACT_KIND_LOOKUP_HOLDS`, WP-226, F1-ADL §3.2)
 
@@ -1773,17 +1751,16 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    writes its own qualifier through `--from` (`int legacy::S::m() {}`): that
    rebuilt qualifier binds by B-qual (§2.2 bit 5), so `S` stays `S1g` and the
    owned block splits around it. Under `Derived::Wired`, `S1g` is not applied.
-3. **S2 (`S2DeclaredOnly`)**:
-   - every namespace-scope entity in `union(declared_only) \ union(defined)`
-     not matched by policy `moves` stays (`moves` overrides S2 only; never S1 or S1g);
-   - for every `DeclaredOnlyMember { member, unit, is_virtual }` whose `member`
-     is not in `union(defined)`, its enclosing namespace-scope class or primary
-     template `unit` stays iff `is_virtual == true`, `member` is in
-     `union(used_declared_only)`, or some observer that saw `member` (in one of
-     that observer's own fact blobs) referenced a `UsedDeclaredOnlyFact` with
-     `incomplete == true` (per-observer incompleteness, never pooled across
-     observers; `09` §4 S2), and neither `member` nor `unit` is matched by
-     policy `moves`. A class member itself is never a unit in the stay set.
+3. **S2 (`S2DeclaredOnly`)**: For an entity declared in owned code,
+   `Used` or `Unknown` in any observer and no definition in any observer
+   holds its namespace-scope unit. For a declared-only member, this is
+   its enclosing class or primary template unless another observer
+   declares the entity at namespace scope. Policy `moves` for the
+   entity or its unit overrides S2. Unevaluated references go through
+   the ordinary rewriting and verification rules.
+   Old declaration rows retain their legacy rule when kind 37 is absent.
+   The T2 report lists entities with positive ODR-use evidence and no
+   observed definition.
 4. **S3 (`S3Policy`)**: every entity matched by policy `stay` (including
    `stay <namespace>::*`) stays (arm `policy`). **Arm `outside_only`**: when the
    policy has an `only` entry (§4.2), every owned unit under `--from` (an entity,
