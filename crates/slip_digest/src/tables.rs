@@ -1115,6 +1115,16 @@ pub(crate) mod type_context {
     ];
 }
 
+/// `kiln_ast::types::context::AliasConvertedArgs`.
+pub(crate) mod alias_converted_args {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("args", Decision::Out),
+        ("written", Decision::Out),
+    ];
+}
+
 /// `kiln_ast::types::context::TypeOptions`.
 pub(crate) mod type_options {
     use super::Decision;
@@ -6549,6 +6559,7 @@ pin!(kiln::ast::types::intern::KeyedEntry, 0xe7a7_0180_3200_e996);
 pin!(kiln::ast::types::intern::KeyedTable, 0x70e0_3ff8_4d49_2d1f);
 pin!(kiln::ast::types::node::Store, 0x7874_c602_b3f4_2d77);
 pin!(kiln::ast::types::TypeContext, 0x318a_5ae9_7877_aff9);
+pin!(kiln::ast::types::AliasConvertedArgs, 0x4f2b_0062_bcc0_9c94);
 pin!(kiln::ast::types::TypeOptions, 0x91ff_436b_572e_5e16);
 pin!(kiln::ast::types::TargetTypes, 0xcb6a_cbd0_6784_f36d);
 pin!(kiln::ast::types::FloatFormat, 0x44df_00aa_c1a6_bad9);
