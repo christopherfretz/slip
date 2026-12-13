@@ -54,6 +54,14 @@ rebuilt = ["build"]
 tier = "manual"
 state = "planned"
 
+# Historical C-1 + O1 image, measured with D-3.
+[lib-support-slice.residue]
+base = "lib-support-slice"
+tier = "manual"
+state = "planned"
+residue_budget = 32
+max_rounds = 24
+
 [lib-ir-slice]                    # the diagnostic lib/IR slice
 base = "lib-support-slice"
 only = ["llvm/lib/IR/"]
