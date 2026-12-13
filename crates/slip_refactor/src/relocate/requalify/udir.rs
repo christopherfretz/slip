@@ -37,10 +37,15 @@ use std::collections::{HashMap, HashSet};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
-use slip_kiln::kiln::source::FileId;
+use slip_kiln::kiln::ast::lookup::LookupKind;
+use slip_kiln::kiln::ast::names::DeclName;
+use slip_kiln::kiln::ast::ns_lookup::{NamespaceLookupAt, NsRef};
+use slip_kiln::kiln::ast::written_refs::{
+    QualLink, QualStep, REF_INEXACT, REF_UNRESOLVED, RefRole, WrittenRefId,
+};
 use slip_kiln::kiln::source::symbol::Symbol;
-use slip_kiln::ranges::{Tier, file_range, token_range_or_why};
+use slip_kiln::kiln::source::{FileId, Loc};
+use slip_kiln::ranges::{FileRange, Tier, file_range, token_range_or_why};
 use slip_model::Digest;
 use slip_model::edits::{Piece, Side as InsertSide};
 use slip_model::migrate::{
@@ -49,6 +54,7 @@ use slip_model::migrate::{
 };
 use slip_model::transform::FileClass;
 
+use super::retained::namespace_projection;
 use super::rows::{Classifier, RowsOut};
 use super::rows_error;
 use super::world::World;
@@ -64,7 +70,14 @@ pub(super) const PAIR_ORDER: (InsertSide, u32) = (InsertSide::After, 2);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum UdirEdit {
     /// Replace `[lo, hi)` of `file` (the root's components of the target name).
-    Retarget { file: FileId, lo: u64, hi: u64, pieces: Vec<Piece> },
+    Retarget {
+        file: FileId,
+        lo: u64,
+        hi: u64,
+        pieces: Vec<Piece>,
+        /// Original pair subjects when exact visibility converts it to a retarget.
+        pair: Option<PairRetarget>,
+    },
     /// Refuse on the recorded directive token and pin its reached movers.
     RefuseVisibility { file: FileId, lo: u64, hi: u64, subjects: Vec<(Digest, String)> },
     /// Insert after the directive's `;` (`[semi_lo, at)`); apply writes it as its own line.
@@ -77,7 +90,15 @@ pub(super) enum UdirEdit {
         subjects: Vec<(Digest, String)>,
         /// WP-351: the kept directive's target is written from the global namespace.
         rooted: bool,
+        /// The common nomination range where paired observers oppose a new-only retarget.
+        old_site: Option<FileRange>,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PairRetarget {
+    pub(super) subjects: Vec<(Digest, String)>,
+    pub(super) fallback: bool,
 }
 
 /// One directive of the after-image: the fold's decision and its edit.
@@ -115,6 +136,25 @@ pub(super) struct Read {
     pub(super) decided: u64,
     /// Of those, the ones whose edit Slip cannot write (kept, per-use fallback).
     pub(super) unwritable: u64,
+}
+
+fn visibility_refusal(
+    unit: &Unit<'_>,
+    at: Loc,
+    (path, offset): (&[u8], u32),
+    subjects: &[(Digest, String)],
+) -> Result<UdirEdit, String> {
+    let range =
+        file_range(unit, at, at).filter(|range| range.tier == Tier::File).ok_or_else(|| {
+            let path = String::from_utf8_lossy(path);
+            format!("directive_visibility_unknown: no file token at {path}+{offset}")
+        })?;
+    Ok(UdirEdit::RefuseVisibility {
+        file: range.file,
+        lo: u64::from(range.lo),
+        hi: u64::from(range.hi),
+        subjects: subjects.to_vec(),
+    })
 }
 
 /// The after-image directive set of `unit` from the basis (module docs).
@@ -173,23 +213,12 @@ pub(super) fn after_image<L: BasisPartLoader>(
         }
         read.decided += 1;
         if after == DirectiveAfter::RefuseVisibility {
-            let range = file_range(unit, exp, exp)
-                .filter(|range| range.tier == Tier::File)
-                .ok_or_else(|| {
-                    let path = String::from_utf8_lossy(&path);
-                    format!("directive_visibility_unknown: no file token at {path}+{off}")
-                })?;
-            let edit = UdirEdit::RefuseVisibility {
-                file: range.file,
-                lo: u64::from(range.lo),
-                hi: u64::from(range.hi),
-                subjects: decision.subjects.clone(),
-            };
+            let edit = visibility_refusal(unit, exp, (&path, off), &decision.subjects)?;
             out.insert(d, Applied { after, edit });
             continue;
         }
         let targets = targets.get_or_insert_with(|| directive_targets(unit));
-        let edit = if loc.is_macro() {
+        let mut edit = if loc.is_macro() {
             None
         } else {
             match after {
@@ -216,11 +245,26 @@ pub(super) fn after_image<L: BasisPartLoader>(
                 DirectiveAfter::Keep | DirectiveAfter::RefuseVisibility => None,
             }
         };
-        match edit {
-            Some(edit) => {
-                out.insert(d, Applied { after, edit });
+        if let Some(UdirEdit::Pair { rooted: false, old_site, .. }) = &mut edit {
+            *old_site = targets
+                .get(&d)
+                .and_then(|&terminal| written_nomination(unit, terminal))
+                .map(|(_, _, range)| range);
+        }
+        if let Some(edit) = edit {
+            out.insert(d, Applied { after, edit });
+        } else {
+            read.unwritable += 1;
+            // Veto a shared new-only edit only if another reader could write
+            // over this nomination. Macro spellings keep per-use fallback.
+            if decision.shared_pair
+                && rule.from.len() == 1
+                && rule.to.len() == 1
+                && targets.get(&d).is_some_and(|&t| written_nomination(unit, t).is_some())
+            {
+                let edit = visibility_refusal(unit, exp, (&path, off), &decision.subjects)?;
+                out.insert(d, Applied { after: DirectiveAfter::RefuseVisibility, edit });
             }
-            None => read.unwritable += 1,
         }
     }
     Ok((out, read, sites))
@@ -351,7 +395,7 @@ fn retarget_edit(
         }
         pieces.push(Piece::Identifier { text: comp, key: None });
     }
-    Some(UdirEdit::Retarget { file: file?, lo, hi: at, pieces })
+    Some(UdirEdit::Retarget { file: file?, lo, hi: at, pieces, pair: None })
 }
 
 /// Whether directive `d` nominating `target` can carry its guard (WP-343): its
@@ -458,7 +502,281 @@ fn pair_edit(
         path,
         subjects: subjects.to_vec(),
         rooted,
+        old_site: None,
     })
+}
+
+/// The written path and its common tier-0 edit range. Contiguous names can
+/// be replaced without removing text such as comments between components.
+fn written_nomination(
+    unit: &Unit<'_>,
+    terminal: WrittenRefId,
+) -> Option<(Vec<Symbol>, bool, FileRange)> {
+    let ast = unit.ast();
+    let refs = &ast.written_refs;
+    let mut current = terminal;
+    let mut names = Vec::new();
+    let mut ranges = Vec::new();
+    let rooted = loop {
+        let row = refs.get(current);
+        if row.flags & (REF_INEXACT | REF_UNRESOLVED) != 0 || names.len() == MAX_CHAIN {
+            return None;
+        }
+        let target = row.found.or(row.entity)?;
+        names.push(ast.decls.get(target).name().as_ident()?);
+        let range = token_range_or_why(unit, row.range).ok()?;
+        if range.tier != Tier::File {
+            return None;
+        }
+        ranges.push(range);
+        match row.qualifier.link() {
+            QualLink::None => break false,
+            QualLink::Global => break true,
+            QualLink::Entry(previous) => current = previous,
+            QualLink::Specifier => return None,
+        }
+    };
+    let first = *ranges.last()?;
+    let last = ranges[0];
+    if ranges.windows(2).any(|r| r[0].file != r[1].file || r[1].hi + 2 != r[0].lo) {
+        return None;
+    }
+    let lo = if rooted {
+        let colon = refs.global_colon(current)?;
+        let leading = file_range(unit, colon, colon)?;
+        if leading.tier != Tier::File || leading.file != first.file || leading.hi != first.lo {
+            return None;
+        }
+        leading.lo
+    } else {
+        first.lo
+    };
+    names.reverse();
+    Some((names, rooted, FileRange { lo, hi: last.hi, ..first }))
+}
+
+/// Distinguish a missing component from ambiguity or a different binding.
+/// Kiln's resolve query alone uses `None` for both missing and ambiguous paths.
+fn absent_nomination(
+    view: &NamespaceLookupAt<'_, '_>,
+    directive: DeclId,
+    at: Loc,
+    path: &[Symbol],
+    rooted: bool,
+) -> bool {
+    for (i, &name) in path.iter().enumerate() {
+        let kind = if i + 1 == path.len() { LookupKind::Namespace } else { LookupKind::Nested };
+        let Ok(Some(answer)) =
+            view.lookup(at, directive, &path[..i], rooted, DeclName::ident(name), kind)
+        else {
+            return false;
+        };
+        if answer.found.is_not_found() {
+            return true;
+        }
+        if !answer.found.is_found() {
+            return false;
+        }
+    }
+    false
+}
+
+fn new_nomination(unit: &Unit<'_>, path: &[Symbol]) -> Vec<Piece> {
+    let ast = unit.ast();
+    path.iter()
+        .flat_map(|&name| {
+            [
+                Piece::Literal(b"::".to_vec()),
+                Piece::Identifier {
+                    text: ast.symbols().as_str(name).as_bytes().to_vec(),
+                    key: None,
+                },
+            ]
+        })
+        .collect()
+}
+
+/// Whether another written directive names its nominee through this one.
+fn has_follower(
+    unit: &Unit<'_>,
+    directive: DeclId,
+    terminals: &HashMap<DeclId, WrittenRefId>,
+) -> bool {
+    let ast = unit.ast();
+    let refs = &ast.written_refs;
+    terminals.iter().any(|(&other, &terminal)| {
+        if other == directive {
+            return false;
+        }
+        let mut row = terminal;
+        for _ in 0..MAX_CHAIN {
+            if refs.using_directive(row) == Some(directive)
+                || ast.udir_path(row).contains(&directive)
+                || refs
+                    .routes(row)
+                    .iter()
+                    .any(|r| ast.qual_steps(r).contains(&QualStep::Udir(directive)))
+            {
+                return true;
+            }
+            let QualLink::Entry(prior) = refs.get(row).qualifier.link() else { break };
+            row = prior;
+        }
+        false
+    })
+}
+
+/// What the exact opening projection proves about the old nomination.
+enum OldLeg {
+    Visible,
+    Absent { range: FileRange, renamed: NsRef },
+}
+
+/// Check both paths because the written path can lose an import or alias
+/// while the canonical old namespace still exists at the site.
+fn old_nomination_absent(
+    view: &NamespaceLookupAt<'_, '_>,
+    directive: DeclId,
+    site: Loc,
+    (written, rooted): (&[Symbol], bool),
+    canonical: &[Symbol],
+) -> bool {
+    absent_nomination(view, directive, site, written, rooted)
+        && (rooted && written == canonical
+            || absent_nomination(view, directive, site, canonical, true))
+}
+
+fn prove_old_leg(
+    unit: &Unit<'_>,
+    view: &NamespaceLookupAt<'_, '_>,
+    directive: DeclId,
+    terminal: WrittenRefId,
+    old_root: Symbol,
+    new_path: &[Symbol],
+) -> Option<OldLeg> {
+    let ast = unit.ast();
+    let (old, global, range) = written_nomination(unit, terminal)?;
+    let nominee = ast.using_target(directive)?;
+    let retained = view.split_directive_respelling(directive, &old, global).ok()?;
+    if retained == Some(NsRef::Real(ast.first(nominee))) {
+        return Some(OldLeg::Visible);
+    }
+    let site = ast.decl_extent(directive)?.name.lo;
+    let mut canonical_old = new_path.to_vec();
+    canonical_old[0] = old_root;
+    if retained.is_some()
+        || !old_nomination_absent(view, directive, site, (&old, global), &canonical_old)
+    {
+        return None;
+    }
+    // Kiln certifies a whole rename only when every opening and segment
+    // moves, including openings after the directive's lookup point.
+    let renamed = view.split_directive_renamed(directive).ok()??;
+    Some(OldLeg::Absent { range, renamed })
+}
+
+/// Rechecks the active pairs and the possible fallback refusals against the
+/// same exact opening projection. The new-only retarget is also checked at
+/// the written site.
+fn projected_pairs(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    world: &World<'_>,
+    set: &mut AfterImage,
+    withheld: &AfterImage,
+    fallen: &HashSet<DeclId>,
+    absent_fallen: &mut Vec<(DeclId, Vec<Vec<u8>>)>,
+) -> bool {
+    let ([old_root], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else { return false };
+    let (Ok(old_root), Ok(new_root)) =
+        (std::str::from_utf8(old_root), std::str::from_utf8(new_root))
+    else {
+        return false;
+    };
+    // An untouched opening layout preserves the original nominee. A plan
+    // with a refused opening gets a new projection in its next round.
+    if world.retained_openings().is_none()
+        || !set
+            .values()
+            .chain(withheld.values())
+            .any(|a| matches!(a.edit, UdirEdit::Pair { rooted: false, .. }))
+    {
+        return false;
+    }
+    let ast = unit.ast();
+    let old_root = ast.symbols().intern(old_root);
+    let Some(view) = namespace_projection(unit, world, ast.symbols().intern(new_root)) else {
+        // Keep the ordinary pair when Kiln cannot project the full split.
+        // Kiln WP-5219 covers semantic reopenings and exact-site answers
+        // before a disjoint refusing opening.
+        return false;
+    };
+    let terminals = directive_targets(unit);
+    let prove_old = |directive, path: &[Symbol]| {
+        let terminal = *terminals.get(&directive)?;
+        prove_old_leg(unit, &view, directive, terminal, old_root, path)
+    };
+
+    for (&directive, applied) in withheld {
+        if !fallen.contains(&directive) {
+            continue;
+        }
+        let UdirEdit::Pair { path, .. } = &applied.edit else { continue };
+        if !matches!(prove_old(directive, path), Some(OldLeg::Visible)) {
+            let nominee = std::iter::once(old_root).chain(path.iter().skip(1).copied());
+            absent_fallen.push((
+                directive,
+                nominee.map(|s| ast.symbols().as_str(s).as_bytes().to_vec()).collect(),
+            ));
+        }
+    }
+
+    let mut changed = false;
+    for (&directive, applied) in set {
+        let UdirEdit::Pair { file, at, semi_lo, path, subjects, rooted: false, .. } = &applied.edit
+        else {
+            // WP-351 owns the target of a follower found through another
+            // directive and checks that directive's after-image.
+            continue;
+        };
+        let known = prove_old(directive, path);
+        if matches!(known, Some(OldLeg::Visible)) {
+            continue;
+        }
+        let retarget = |range: FileRange, renamed| {
+            let projected = view.split_directive_respelling(directive, path, true).ok()??;
+            if projected != renamed
+                || view.path(projected).ok()?.as_deref() != Some(path.as_slice())
+            {
+                return None;
+            }
+            Some(UdirEdit::Retarget {
+                file: range.file,
+                lo: u64::from(range.lo),
+                hi: u64::from(range.hi),
+                pieces: new_nomination(unit, path),
+                pair: Some(PairRetarget {
+                    subjects: subjects.clone(),
+                    fallback: has_follower(unit, directive, &terminals),
+                }),
+            })
+        };
+        *applied = if let Some(OldLeg::Absent { range, renamed }) = known
+            && let Some(edit) = retarget(range, renamed)
+        {
+            Applied { after: DirectiveAfter::Retarget, edit }
+        } else {
+            let edit = UdirEdit::RefuseVisibility {
+                file: *file,
+                lo: *semi_lo,
+                hi: *at,
+                subjects: subjects.clone(),
+            };
+            Applied { after: DirectiveAfter::RefuseVisibility, edit }
+        };
+        changed = true;
+    }
+    changed
 }
 
 /// The counters `m4.rq.udir.*` of one unit's [`classify`].
@@ -494,10 +812,20 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
         .filter(|(_, (file, off))| fallback.contains(file, *off))
         .map(|(&d, _)| d)
         .collect();
-    let withheld: AfterImage =
-        unpaired.iter().chain(&fallen).filter_map(|d| Some((*d, set.remove(d)?))).collect();
+    let withheld: AfterImage = unpaired
+        .iter()
+        .chain(&fallen)
+        .filter_map(|d| {
+            if set.get(d)?.after == DirectiveAfter::RefuseVisibility {
+                return None;
+            }
+            Some((*d, set.remove(d)?))
+        })
+        .collect();
     let unpaired = unpaired.iter().filter(|d| withheld.contains_key(d)).count() as u64;
     let mut demoted = AfterImage::new();
+    let mut projected = false;
+    let mut absent_fallen = Vec::new();
     loop {
         let decisions = set
             .iter()
@@ -511,7 +839,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
             .collect();
         let classifier =
             Classifier::with_after_image(unit, rule, decisions, rooted, fallen.clone());
-        let out = classifier.rows(world, file_cache, ns_cache).map_err(rows_error)?;
+        let mut out = classifier.rows(world, file_cache, ns_cache).map_err(rows_error)?;
         let before = set.len();
         for d in &out.demote {
             if let Some(applied) = set.remove(d) {
@@ -519,6 +847,23 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
             }
         }
         if set.len() == before {
+            if !projected {
+                projected = true;
+                // First settle the existing pair demotions. The gate reads
+                // the active pair set, and the rows then use its decisions.
+                if projected_pairs(
+                    unit,
+                    rule,
+                    world,
+                    &mut set,
+                    &withheld,
+                    &fallen,
+                    &mut absent_fallen,
+                ) {
+                    continue;
+                }
+            }
+            out.fallen_unseen.append(&mut absent_fallen);
             let count = |after| set.values().filter(|a| a.after == after).count() as u64;
             let counters = vec![
                 ("m4.rq.udir.decided", read.decided),
@@ -539,5 +884,66 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
             ];
             return Ok((classifier, out, Image { set, withheld, demoted, sites }, counters));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::case_scratch::Scratch;
+    use slip_kiln::{ParseOptions, tree::Tree};
+
+    #[test]
+    fn missing_written_alias_does_not_hide_the_canonical_nominee() {
+        let source = b"namespace legacy { namespace inner { int stays(); } }\n\
+                       namespace legacy { namespace route = inner; }\n\
+                       using namespace legacy;\nusing namespace route;\n";
+        let scratch = Scratch::in_test_root_or_temp("wp190-canonical-nominee").unwrap();
+        let tree = Tree::new(&scratch, "projection", &[("main.cpp", source)]).unwrap();
+        let observer = tree.observer("main.cpp", "c++20", &["-fclang-compat=19"]);
+        let mut opts = ParseOptions::default();
+        opts.pp_record = true;
+        opts.written = true;
+        let (_, result) = tree
+            .parse(&observer, &opts, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let name = |ident| ast.symbols().intern(ident);
+                let root = name("legacy");
+                let inner = name("inner");
+                let route = name("route");
+                let moved_opening = ast.namespace_defs().last().unwrap().decl;
+                let directive = ast
+                    .written_refs
+                    .iter()
+                    .find_map(|(id, row)| {
+                        (row.role == RefRole::UsingDirective
+                            && written_nomination(unit, id)
+                                .is_some_and(|(names, _, _)| names == [route]))
+                        .then_some(row.enclosing)
+                        .flatten()
+                    })
+                    .unwrap();
+                let site = ast.decl_extent(directive).unwrap().name.lo;
+                let view = NamespaceLookupAt::with_opening_split(
+                    ast,
+                    unit.sm(),
+                    &HashSet::from([moved_opening]),
+                    name("acme"),
+                    &[],
+                )
+                .unwrap();
+                assert!(absent_nomination(&view, directive, site, &[route], false));
+                assert!(!absent_nomination(&view, directive, site, &[root, inner], true));
+                assert!(!old_nomination_absent(
+                    &view,
+                    directive,
+                    site,
+                    (&[route], false),
+                    &[root, inner]
+                ));
+            })
+            .unwrap();
+        result.unwrap();
     }
 }

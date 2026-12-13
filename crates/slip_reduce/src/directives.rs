@@ -63,6 +63,7 @@ use crate::fold::{FoldContext, FoldRule};
 #[derive(Clone, Debug)]
 #[allow(clippy::struct_excessive_bools, reason = "independent facts of one observer's record")]
 struct Seen {
+    repeated: bool,
     nominated: Vec<Vec<u8>>,
     reached: Vec<Digest>,
     before_sample: Vec<Digest>,
@@ -232,7 +233,7 @@ impl FoldRule for U1Directives {
         file: &[u8],
         kind: u64,
         payload: &[u8],
-        _multiplicity: u64,
+        multiplicity: u64,
     ) -> Result<(), String> {
         if kind != FACT_KIND_DIRECTIVES {
             return Ok(());
@@ -241,6 +242,7 @@ impl FoldRule for U1Directives {
         let by_offset = self.seen.entry(file.to_vec()).or_default();
         for e in fact.entries {
             by_offset.entry(e.file_offset).or_default().push(Seen {
+                repeated: multiplicity > 1,
                 nominated: e.nominated,
                 reached: e.reached,
                 before_sample: e.before_sample,
@@ -261,6 +263,7 @@ impl FoldRule for U1Directives {
         Ok(Vec::new())
     }
 
+    #[allow(clippy::too_many_lines, reason = "U1 reads the converged fold and emits its decisions")]
     fn finish_file(&mut self, file: &[u8], ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> {
         let Some(by_offset) = self.seen.get(file) else { return Ok(Vec::new()) };
         let residents = !ctx.residents.is_empty() || !ctx.local_residents.is_empty();
@@ -360,7 +363,9 @@ impl FoldRule for U1Directives {
                 // A pair with no mover to serve writes nothing: keep.
                 continue;
             }
-            entries.push(DirectiveDecision { file_offset, after, subjects });
+            let shared_pair =
+                after.is_pair() && (seen.len() > 1 || seen.iter().any(|s| s.repeated));
+            entries.push(DirectiveDecision { file_offset, after, shared_pair, subjects });
         }
         if entries.is_empty() {
             return Ok(Vec::new());
@@ -473,6 +478,63 @@ mod tests {
         assert_eq!(decide(&[truncated], false, false, &stays, &nested), RefuseVisibility);
         truncated.before_nested_unkeyed = true;
         assert_eq!(decide(&[truncated], false, false, &stays, &nested), Keep);
+    }
+
+    #[test]
+    fn shared_pair_counts_observers_sharing_one_fact_blob() {
+        use crate::fold::EntityInfo;
+        use slip_model::keys::KeyKind;
+        use slip_model::migrate::{DirectiveEntry, MigrateRule, Policy};
+
+        let file = b"/src/a.h";
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let mover = EntityInfo {
+            key: k(1),
+            kind: KeyKind::Function,
+            name: "legacy::moves".into(),
+            namespace_path: rule.from.clone(),
+            designator: None,
+            ever_dependency: false,
+            ever_owned: true,
+            ever_rebuilt_opening: false,
+            ever_unit: true,
+            units: BTreeSet::new(),
+        };
+        let ctx = FoldContext {
+            rule: &rule,
+            policy: &Policy::default(),
+            stay_set: &BTreeMap::new(),
+            entities: &BTreeMap::from([(mover.key, mover)]),
+            local_entities: &BTreeMap::new(),
+            residents: &BTreeMap::new(),
+            local_residents: &BTreeMap::new(),
+        };
+        let row = DirectivesFact {
+            entries: vec![DirectiveEntry {
+                file_offset: 10,
+                unit_pos: 0,
+                scope: DirectiveScope::Namespace(Vec::new()),
+                nominated: rule.from.clone(),
+                reached: vec![k(1), k(9)],
+                before_sample: vec![k(1), k(9)],
+                has_more_before: false,
+                reached_unkeyed: false,
+                before_unkeyed: false,
+                before_nested_sample: Vec::new(),
+                has_more_before_nested: false,
+                before_nested_unkeyed: false,
+            }],
+        }
+        .into_row();
+        for (readers, shared) in [(1, false), (2, true)] {
+            let mut fold = U1Directives::new();
+            fold.ingest(file, row.kind, &row.payload, readers).unwrap();
+            let decisions = fold.finish_file(file, &ctx).unwrap();
+            let parsed = DirectiveDecisions::from_bytes(&decisions[0].payload).unwrap();
+            let decision = parsed.at(10).unwrap();
+            assert_eq!(decision.after, DirectiveAfter::Pair);
+            assert_eq!(decision.shared_pair, shared);
+        }
     }
 
     /// The decision table of the module docs, one row per arm (WP-305 scope 2).

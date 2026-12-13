@@ -414,21 +414,20 @@ fn wp351_relative_target_through_an_alias_is_kept() {
 /// the header's images did not compile (`legacy` is undeclared in `b.cpp`'s, `sys`
 /// is ambiguous in `a.cpp`'s).
 ///
-/// WP-361: `a.cpp` writes `using namespace sys;` from the root and `b.cpp` keeps
-/// it, so the first round's contests add it to the directive fallback set, and
-/// that round takes no pin (not even the pair contest's). The second round
-/// adds `using namespace legacy;` (`b.cpp` demotes its pair, `a.cpp` writes it).
-/// Both fall back, and in `b.cpp`'s image neither nominee has a stayers'
+/// `a.cpp` writes `using namespace sys;` from the root and `b.cpp` keeps it.
+/// Their projected `using namespace legacy;` targets also differ. The first
+/// round adds both contests to the directive fallback set and takes no pins.
+/// In `b.cpp`'s image neither nominee has a stayers'
 /// opening (`b.cpp` sees only the moving part of `legacy`): kept as written,
 /// both would name namespaces the image no longer declares. So `b.cpp` refuses at
 /// the inner directive, `using namespace sys;` (whose stayers' opening is one of
-/// `legacy` too), pinning its pair's subject `moving_sys`: the third round takes
-/// that one pin, and the fourth completes with `moving_sys` in place.
+/// `legacy` too), pinning its pair's subject `moving_sys`: the second round takes
+/// that one pin, and the third completes with `moving_sys` in place.
 ///
 /// The run is under `--max-rounds 2` and shared with WP-361's
 /// `wp361_growth_rounds_do_not_count_toward_the_round_limit` (review 4, F7):
-/// the two rounds that grow the set do not count toward the limit, so all four
-/// fit ([`contested_header_target_run`]).
+/// the round that grows the fallback set does not count toward the limit, so all
+/// three fit ([`contested_header_target_run`]).
 #[test]
 fn wp351_contested_header_target_pins_the_pair_subjects() {
     let (patch, report, summary, clang) = contested_header_target_run();
@@ -438,15 +437,15 @@ fn wp351_contested_header_target_pins_the_pair_subjects() {
         |key: &str| -> Vec<u64> { rounds.iter().map(|r| get_u64(r, key).unwrap_or(0)).collect() };
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     assert_eq!(get_str(summary, "plan_state"), Some("complete"), "{summary:?}");
-    assert_eq!(per_round("fallback_added"), [1, 1, 0, 0], "{summary:?}");
-    assert_eq!(per_round("pins_added"), [0, 0, 1, 0], "{summary:?}");
+    assert_eq!(per_round("fallback_added"), [2, 0, 0], "{summary:?}");
+    assert_eq!(per_round("pins_added"), [0, 1, 0], "{summary:?}");
     // The refusal at the fallen directive whose nominee the image lacks: one
-    // site, and the third round's one pin is its pair's subject.
-    assert_eq!(round_sites(summary, 3, "directive_visibility_unknown"), 1, "{summary:?}");
-    assert_eq!(round_sites(summary, 3, "contested"), 0, "{summary:?}");
+    // site, and the second round's one pin is its pair's subject.
+    assert_eq!(round_sites(summary, 2, "directive_visibility_unknown"), 1, "{summary:?}");
+    assert_eq!(round_sites(summary, 2, "contested"), 0, "{summary:?}");
     assert_eq!(get_u64(summary, "pins_added"), Some(1), "{summary:?}");
     assert!(
-        get_field(&rounds[2], "pin_none_by_reason")
+        get_field(&rounds[1], "pin_none_by_reason")
             .is_none_or(|m| matches!(m, Value::Object(v) if v.is_empty())),
         "{summary:?}"
     );
