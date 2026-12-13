@@ -75,6 +75,61 @@ pub const FACT_KIND_READING: u64 = 33;
 pub const FACT_KIND_PHYSICAL_FRIENDS: u64 = 34;
 /// Fact kind 35 (WP-316): definition-time ordinary lookup edges for S6.
 pub const FACT_KIND_ORDINARY_LOOKUP: u64 = 35;
+
+/// Private fact of the -187 measurement branch.
+#[doc(hidden)]
+pub const PROBE_CLASS_A: u64 = 36;
+
+/// A fixed-holder ordinary seed and the single recorded directive on its route.
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ClassARoute {
+    pub found: Digest,
+    pub site: u64,
+    pub directive_file: Vec<u8>,
+    pub directive_offset: u64,
+    pub pair_at: u64,
+}
+
+impl ClassARoute {
+    pub fn row(routes: impl ExactSizeIterator<Item = Self>) -> FactRow {
+        let mut e = Encoder::new();
+        e.count(routes.len());
+        for route in routes {
+            e.digest(&route.found)
+                .uv(route.site)
+                .bytes(&route.directive_file)
+                .uv(route.directive_offset)
+                .uv(route.pair_at);
+        }
+        FactRow { kind: PROBE_CLASS_A, payload: e.into_bytes() }
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Vec<Self>, Error> {
+        let mut d = Decoder::new(bytes);
+        let n = d.count()?;
+        let mut routes = Vec::<Self>::with_capacity(n.min(1024));
+        for _ in 0..n {
+            let at = d.offset();
+            let route = Self {
+                found: d.digest()?,
+                site: d.uv()?,
+                directive_file: d.bytes()?.to_vec(),
+                directive_offset: d.uv()?,
+                pair_at: d.uv()?,
+            };
+            if !is_file_path(&route.directive_file)
+                || route.pair_at <= route.directive_offset
+                || routes.last().is_some_and(|last| last >= &route)
+            {
+                return Err(malformed(at, "invalid class A probe route"));
+            }
+            routes.push(route);
+        }
+        d.finish()?;
+        Ok(routes)
+    }
+}
 /// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
 /// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
 pub const BASIS_EXT_DESTINATION: u64 = 32;
@@ -873,6 +928,9 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_ORDINARY_LOOKUP => {
             LookupHoldsFact::from_ordinary_lookup_bytes(payload)?;
         }
+        PROBE_CLASS_A => {
+            ClassARoute::decode(payload)?;
+        }
         FACT_KIND_SIGNATURES..=FACT_KIND_OWNED_REFS => {
             crate::migrate_survey::validate_survey_fact_row_wire(kind, payload)?;
         }
@@ -882,7 +940,7 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_READING => {
             ReadingFact::from_bytes(payload)?;
         }
-        // Unknown future fact kinds (`8..=15`, `30..=31`, `36..`) are admitted without error
+        // Unknown future fact kinds (`8..=15`, `30..=31`, `37..`) are admitted without error
         // so later packages never require a FactBlob version change.
         _ => {}
     }

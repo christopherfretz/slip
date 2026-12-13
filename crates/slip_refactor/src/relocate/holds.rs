@@ -7,7 +7,7 @@
 //! rows. S6 also reads each direct ordinary route in Kiln's dependent
 //! definition-time found set. The two facts keep their own requirements.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
@@ -21,9 +21,10 @@ use slip_kiln::kiln::ast::written_refs::{
     RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::source::{ExpansionKind, FileOrigin, Loc, SourceManager, Span};
+use slip_kiln::ranges::unit_order;
 use slip_model::keys::Parent;
 use slip_model::migrate::{
-    FactRow, HoldClass, HoldRoute, HoldRow, LookupHoldsFact, MigrateRule,
+    ClassARoute, FactRow, HoldClass, HoldRoute, HoldRow, LookupHoldsFact, MigrateRule,
     RouteKind as ModelRouteKind, UnitRef,
 };
 use slip_model::transform::FileClass;
@@ -76,13 +77,24 @@ enum ResolvedUnit {
 pub(super) struct LookupFacts {
     holds: BTreeMap<Vec<u8>, LookupHoldsFact>,
     ordinary: BTreeMap<Vec<u8>, LookupHoldsFact>,
+    class_a: BTreeMap<Vec<u8>, BTreeSet<ClassARoute>>,
 }
 
 impl LookupFacts {
     pub(super) fn into_rows(self) -> impl Iterator<Item = (Vec<u8>, FactRow)> {
-        self.holds.into_iter().map(|(file, fact)| (file, fact.into_row())).chain(
-            self.ordinary.into_iter().map(|(file, fact)| (file, fact.into_ordinary_lookup_row())),
-        )
+        self.holds
+            .into_iter()
+            .map(|(file, fact)| (file, fact.into_row()))
+            .chain(
+                self.ordinary
+                    .into_iter()
+                    .map(|(file, fact)| (file, fact.into_ordinary_lookup_row())),
+            )
+            .chain(
+                self.class_a
+                    .into_iter()
+                    .map(|(file, routes)| (file, ClassARoute::row(routes.into_iter()))),
+            )
     }
 }
 
@@ -140,6 +152,7 @@ fn collect_from_refs(
     let mut params: Option<HashMap<DeclId, DeclId>> = None;
     let mut per_file: BTreeMap<Vec<u8>, Vec<HoldRow>> = BTreeMap::new();
     let mut ordinary = BTreeMap::new();
+    let mut class_a = BTreeMap::new();
 
     // 1. Main entries (`WrittenRef`).
     for (id, e) in refs.iter() {
@@ -157,6 +170,7 @@ fn collect_from_refs(
             e,
             &mut ordinary,
             &mut per_file,
+            &mut class_a,
         )?;
         let entity = if e.flags & REF_BUILTIN != 0 { None } else { e.entity };
         let how = if e.how == RefLookup::None { e.default_how() } else { e.how };
@@ -331,6 +345,7 @@ fn collect_from_refs(
     Ok(LookupFacts {
         holds: finish(per_file, "lookup_unknown")?,
         ordinary: finish(ordinary, "ordinary_lookup_unknown")?,
+        class_a,
     })
 }
 
@@ -568,6 +583,39 @@ fn finish(
     Ok(out)
 }
 
+/// The -187 probe only nominates a direct, file-spelled global directive to the
+/// source root. U1 and the reducer independently check that its pair is written.
+fn class_a_directive(
+    ast: &Ast,
+    sm: &SourceManager,
+    ns_cache: &mut NsCache<'_>,
+    files: &mut FileCache<'_>,
+    directives: &[DeclId],
+    at: Loc,
+) -> Option<(Vec<u8>, u64, u64)> {
+    let &[d] = directives else { return None };
+    let node = ast.decls.get(d);
+    if !node.loc().is_file()
+        || !node.ctx().is_none_or(|ctx| ast.decls.get(ctx).kind() == DeclKind::TranslationUnit)
+        || !ns_cache.is_from_root(ast, ast.using_target(d)?)
+        || !unit_order(sm, node.loc(), at).is_lt()
+    {
+        return None;
+    }
+    let (file, offset) = sm.offset_of(node.loc())?;
+    let semi = ast.decl_extents.get(d)?.semi()?;
+    let (semi_file, semi_offset) = sm.offset_of(semi.lo)?;
+    if !files.is_owned(file)
+        || !semi.lo.is_file()
+        || semi_file != file
+        || sm.text(file).as_bytes().get(semi_offset as usize) != Some(&b';')
+        || !unit_order(sm, semi.lo, at).is_lt()
+    {
+        return None;
+    }
+    Some((files.path(file)?.to_vec(), u64::from(offset), u64::from(semi_offset) + 1))
+}
+
 /// Preserves each ordinary candidate supplied by the template definition.
 /// The ADL bit allows additional candidates at instantiation and leaves this
 /// early set intact. A candidate found in the enclosing namespaces is a pair
@@ -593,6 +641,7 @@ fn collect_ordinary_definition(
     row: &WrittenRef,
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
     holds: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
+    class_a: &mut BTreeMap<Vec<u8>, BTreeSet<ClassARoute>>,
 ) -> Result<(), String> {
     if !matches!(row.role, RefRole::Expr | RefRole::Operator) || row.qualifier != RefQualifier::NONE
     {
@@ -706,6 +755,22 @@ fn collect_ordinary_definition(
                 continue;
             }
             if others.is_empty() {
+                if row.role == RefRole::Operator
+                    && holder == UnitRef::Fixed
+                    && let UnitRef::Keyed(found) = found
+                    && !is_using_shadow(ast, candidate)
+                    && let Some((directive_file, directive_offset, pair_at)) =
+                        class_a_directive(ast, sm, ns_cache, file_cache, &udirs, row.range.lo)
+                {
+                    class_a.entry(file.clone()).or_default().insert(ClassARoute {
+                        found,
+                        site,
+                        directive_file,
+                        directive_offset,
+                        pair_at,
+                    });
+                    continue;
+                }
                 out.entry(file.clone()).or_default().push(HoldRow {
                     class: HoldClass::HDep,
                     site,
@@ -1867,6 +1932,7 @@ template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool 
                     entry,
                     row,
                     &mut out,
+                    &mut BTreeMap::new(),
                     &mut BTreeMap::new(),
                 );
                 let err = got.expect_err("an unowned prototype must refuse");

@@ -30,7 +30,7 @@ use slip_exec::process::{self, ProcSampler};
 use slip_exec::signals;
 use slip_exec::store::{Access, Object, Store};
 use slip_model::declared::{Declared, ExistingLocal};
-use slip_model::edits::{Place, Stance};
+use slip_model::edits::{Piece, Place, Side, Stance};
 use slip_model::editset::{Cause, EditSet, SetState};
 use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
@@ -722,6 +722,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 "continue".to_owned()
             }
         };
+        audit_class_a(&store, round, &fold_out, &edit_set, stop_reason != "continue")?;
         let macro_edits = macro_edits_by_tier(&edit_set);
         let fold_count =
             |name: &str| fold_out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value);
@@ -996,6 +997,61 @@ enum Step {
     Stop(&'static str),
     /// The run joins these pins (none of them in force yet) and plans again.
     Continue(Vec<Digest>),
+}
+
+/// Record the actual accepted pair for each candidate freed by the -187 probe.
+fn audit_class_a(
+    store: &Store,
+    round: u64,
+    fold: &FoldOutput,
+    edits: &EditSet,
+    final_round: bool,
+) -> Result<()> {
+    use std::fmt::Write as _;
+
+    let mut missing = 0;
+    let mut report = String::new();
+    for (lookup_file, route) in &fold.class_a_suppressed {
+        let status = if edits.state != SetState::Accepted {
+            "unapplied"
+        } else if edits.file_index(&route.directive_file).is_some_and(|file| {
+            edits.insertions_of(file).iter().any(|edit| {
+                let lead = b"using namespace ::";
+                edit.at == route.pair_at
+                    && edit.side == Side::After
+                    && edit.rank == 2
+                    && edit.token.lo == route.pair_at - 1
+                    && edit.token.hi == route.pair_at
+                    && edit.pieces.iter().any(|piece| {
+                        matches!(piece, Piece::Literal(text) if text.windows(lead.len()).any(|w| w == lead))
+                    })
+            })
+        }) {
+            "paired"
+        } else {
+            missing += 1;
+            "missing"
+        };
+        let _ = writeln!(
+            report,
+            "{status}\t{}\t{}@{}\t{}@{}\t{}",
+            route.found,
+            lookup_file.escape_ascii(),
+            route.site,
+            route.directive_file.escape_ascii(),
+            route.directive_offset,
+            route.pair_at,
+        );
+    }
+    let report_name = format!("class-a.{round}");
+    write_store_file_atomic(store, &report_name, report.as_bytes())?;
+    if final_round && missing > 0 {
+        return Err(Failure::Input(format!(
+            "class A measurement invalid: {missing} skipped route(s) have no accepted pair. Evidence in {}",
+            store.root().join(report_name).display(),
+        )));
+    }
+    Ok(())
 }
 
 /// R-loop (WP-295; design 09 §11.3, `spec/migrate.md` §8.3): a round with

@@ -101,6 +101,13 @@ impl U1Directives {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// Reevaluate U1 against the -187 probe's new trial stay set.
+    pub(super) fn reset_probe_view(&mut self) {
+        self.stayer_paths = None;
+        self.local_paths = None;
+        self.mover_paths = None;
+    }
 }
 
 /// `ns_stays(path)` in [`decide`]: (a stayer is declared directly in namespace
@@ -222,9 +229,7 @@ impl FoldRule for U1Directives {
 
     fn reset(&mut self) {
         self.seen.clear();
-        self.stayer_paths = None;
-        self.local_paths = None;
-        self.mover_paths = None;
+        self.reset_probe_view();
     }
 
     fn ingest(

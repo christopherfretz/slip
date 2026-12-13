@@ -5916,6 +5916,108 @@ fn ord_udir_route(found: UnitRef, directive: UnitRef) -> HoldRoute {
     HoldRoute { found, kind: RouteKind::OrdUdir { directives: vec![directive] } }
 }
 
+/// -187 measurement: a seed from `spec/migrate.md` §2.2 kind 35 is omitted
+/// only when its recorded directive has a U1 pair in the trial.
+#[test]
+fn class_a_probe_requires_pair_and_keeps_independent_seed() {
+    use slip_model::migrate::{
+        BASIS_EXT_DIRECTIVES, ClassARoute, DirectiveAfter, DirectiveDecisions, DirectiveEntry,
+        DirectiveScope, DirectivesFact,
+    };
+
+    let (candidate, anchor) = (d(1), d(2));
+    let path = b"/src/a.cpp".to_vec();
+    let lookup_path = b"/dep/lock.h".to_vec();
+    let route = ClassARoute {
+        found: candidate,
+        site: 8,
+        directive_file: path.clone(),
+        directive_offset: 35,
+        pair_at: 58,
+    };
+    let dir = DirectivesFact {
+        entries: vec![DirectiveEntry {
+            file_offset: route.directive_offset,
+            unit_pos: 1,
+            scope: DirectiveScope::Namespace(vec![]),
+            nominated: vec![b"legacy".to_vec()],
+            reached: vec![candidate],
+            before_sample: vec![candidate, anchor],
+            has_more_before: false,
+            reached_unkeyed: false,
+            before_unkeyed: false,
+            before_nested_sample: vec![],
+            has_more_before_nested: false,
+            before_nested_unkeyed: false,
+        }],
+    };
+    let run = |anchor_stays, is_unpaired, independent| {
+        let mut store = BTreeMap::new();
+        let decl = put_blob(
+            &mut store,
+            &FactBlob::new(
+                path.clone(),
+                vec![
+                    OwnershipFact {
+                        entities: vec![
+                            owned(candidate, KeyKind::Function, "legacy::op", false),
+                            owned(anchor, KeyKind::Class, "legacy::Anchor", false),
+                        ],
+                        local: vec![],
+                    }
+                    .into_row(),
+                    members_row(&[candidate, anchor]),
+                    dir.into_row(),
+                ],
+            ),
+        );
+        let probe = put_blob(
+            &mut store,
+            &FactBlob::new(
+                lookup_path.clone(),
+                vec![ClassARoute::row([route.clone()].into_iter())],
+            ),
+        );
+        let mut items = vec![(d(10), Some(make_shard(d(10), true, vec![decl, probe])))];
+        if independent {
+            let ordinary = LookupHoldsFact::from_rows(vec![HoldRow {
+                class: HoldClass::HDep,
+                site: 100,
+                holder: Some(UnitRef::Fixed),
+                routes: vec![ord_ns_route(UnitRef::Keyed(candidate))],
+            }])
+            .unwrap()
+            .into_ordinary_lookup_row();
+            let blob = put_blob(&mut store, &FactBlob::new(lookup_path.clone(), vec![ordinary]));
+            items.push((d(11), Some(make_shard(d(11), true, vec![decl, blob]))));
+        }
+        let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+        if anchor_stays {
+            opts.pins.push(anchor);
+        }
+        if is_unpaired {
+            opts.directive_fallback.sites.push((path.clone(), route.directive_offset));
+        }
+        fold(&VecShards { items }, &store, &NoFiles, &mut opts).unwrap()
+    };
+
+    let paired = run(true, false, false);
+    assert_eq!(paired.class_a_suppressed, vec![(lookup_path.clone(), route.clone())]);
+    assert_eq!(paired.mover_units, vec![candidate]);
+    let u1 = paired.file_parts[&path]
+        .extensions
+        .iter()
+        .find(|row| row.kind == BASIS_EXT_DIRECTIVES)
+        .unwrap();
+    let decisions = DirectiveDecisions::from_bytes(&u1.payload).unwrap();
+    assert_eq!(decisions.at(route.directive_offset).unwrap().after, DirectiveAfter::Pair);
+
+    for held in [run(false, false, false), run(true, true, false), run(true, false, true)] {
+        assert!(held.class_a_suppressed.is_empty());
+        assert_eq!(held.stay_set.get(&candidate), Some(&[StayReason::S6Pin][..]));
+    }
+}
+
 /// WP-226 / F1-ADL §7 `split_bringers`: disjunction, NOT iff.
 /// `operator<<(OS &, X)`: `X` stays, `OS` moves, `op` moves -> `σ(op) = M ∈ {S, M}` ->
 /// already alive -> 0 `S4Adl` stayers. Symmetric case (`op` stays, `X` stays, `OS` moves)

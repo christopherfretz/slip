@@ -17,19 +17,20 @@ use slip_model::keys::KeyKind;
 use slip_model::migrate::{
     BASIS_EXT_DESTINATION, BASIS_EXT_DIRECTIVE_FALLBACK, BarrierKind, BasisFilePartRef,
     BasisPartLoader, BasisRoot, BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind,
-    Consulted, DefinedFact, DestinationExtension, DestinationFact, DestinationKind,
-    DestinationPrefix, DirectiveFallback, ExistingEntry, ExistingFact, FACT_KIND_DEFINED,
-    FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS,
-    FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP,
-    FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
-    FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass, HoldRoute, HoldRow,
-    LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
-    NamespaceOpening, OpeningRole, OwnedRefsFact, OwnershipFact, PinsPart, Policy, PolicyEntry,
-    PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RootMoverSet, RootMovers,
-    RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit,
-    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
-    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
-    is_wildcard_target, local_unit_key, normalise_signature, parse_namespace_path,
+    ClassARoute, Consulted, DefinedFact, DestinationExtension, DestinationFact, DestinationKind,
+    DestinationPrefix, DirectiveAfter, DirectiveDecisions, DirectiveFallback, ExistingEntry,
+    ExistingFact, FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_DIRECTIVES,
+    FACT_KIND_EXISTING, FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS, FACT_KIND_ORDINARY_LOOKUP,
+    FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES,
+    FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass,
+    HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact,
+    MigrateRule, NamespaceOpening, OpeningRole, OwnedRefsFact, OwnershipFact, PROBE_CLASS_A,
+    PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap,
+    RootMoverSet, RootMovers, RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, UnitRef,
+    UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key,
+    consult_pin_key, consult_resident_key, consult_resident_local_key, consult_root_ext_key,
+    consult_stay_key, is_wildcard_target, local_unit_key, normalise_signature,
+    parse_namespace_path,
 };
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::unit_ref::{self, Resolution};
@@ -775,6 +776,9 @@ pub struct FoldOutput {
     /// `m4.fold.movers` of them), sorted. Diagnostic, as `stay_why` is: no part of the
     /// basis.
     pub mover_units: Vec<Digest>,
+    /// Moving candidates whose ordinary seed was skipped, with the actual U1 site.
+    #[doc(hidden)]
+    pub class_a_suppressed: Vec<(Vec<u8>, ClassARoute)>,
     /// WP-404: the owned units under `--from` the stay set holds (the stayers,
     /// `m4.fold.stayers` of them), sorted. Diagnostic, as `mover_units` is.
     pub stayer_units: Vec<Digest>,
@@ -1230,6 +1234,8 @@ fn fold_from_summary(
     let mut all_lookup_holds: Vec<(Vec<u8>, HoldRow)> = Vec::new();
     let mut ordinary_edges = BTreeMap::<Digest, BTreeSet<Digest>>::new();
     let mut ordinary_seeds = BTreeMap::new();
+    let mut class_a = Vec::new();
+    let mut class_a_directives = U1Directives::new();
     let mut touched_files: BTreeSet<Vec<u8>> = BTreeSet::new();
     // WP-193 FR2: the destination's namespaces (depth -> (inline, non-inline)) and the
     // least declaration at a prefix of `--to` that is not a namespace.
@@ -1693,6 +1699,19 @@ fn fold_from_summary(
                         all_lookup_holds.push((blob.file.clone(), hold));
                     }
                 }
+                PROBE_CLASS_A => {
+                    let routes =
+                        ClassARoute::decode(&row.payload).map_err(|e| FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: format!("class A probe row: {e}"),
+                        })?;
+                    class_a.extend(routes.into_iter().map(|route| (blob.file.clone(), route)));
+                }
+                FACT_KIND_DIRECTIVES => {
+                    class_a_directives
+                        .ingest(&blob.file, row.kind, &row.payload, multiplicity)
+                        .map_err(|detail| FoldError::BadBlob { blob: blob_id, detail })?;
+                }
                 FACT_KIND_DESTINATION => {
                     let fact = DestinationFact::from_bytes(&row.payload).map_err(|e| {
                         FoldError::BadBlob {
@@ -1865,7 +1884,7 @@ fn fold_from_summary(
     // must name a known fold unit (in `all_member_units` with `ever_unit != false`, or an
     // all-observer dependency unit with `ever_unit == true`). Never map a non-unit member to its
     // enclosing unit and never silently treat an unknown key as a mover.
-    if !all_lookup_holds.is_empty() {
+    if !all_lookup_holds.is_empty() || !class_a.is_empty() {
         sort_hold_rows(&mut all_lookup_holds);
         let entity_info_of = |k: &Digest| {
             entities.get(k).or_else(|| scoped_to_local.get(k).and_then(|lp| local_entities.get(lp)))
@@ -1887,6 +1906,14 @@ fn fold_from_summary(
         };
         let name_of = |k: &Digest| entity_info_of(k).map(|i| i.name.clone());
         check_hold_units(&all_lookup_holds, &is_known_hold_unit, &name_of)?;
+        for (_, route) in &class_a {
+            if !is_known_hold_unit(&route.found) {
+                return Err(FoldError::UnitUnknown {
+                    key: route.found,
+                    name: name_of(&route.found),
+                });
+            }
+        }
     }
 
     // Pass 4: compute stay set to a fixed point (S1, S2, S3, S6, S7 + pluggable rules).
@@ -2047,12 +2074,7 @@ fn fold_from_summary(
     }
 
     for (key, at) in ordinary_seeds {
-        if stay_set.entry(key).or_default().insert(StayReason::S6Pin) {
-            prov.insert(
-                (key, StayReason::S6Pin),
-                Prov { at: Some(at), ..Prov::arm("ordinary_lookup") },
-            );
-        }
+        seed_ordinary(key, at, &mut stay_set, &mut prov);
     }
 
     // S8: seed only from unvouched files. Explicit `moves` can override S2 alone.
@@ -2158,7 +2180,26 @@ fn fold_from_summary(
             }
         }
         if !changed {
-            break;
+            let ctx = FoldContext {
+                rule: &options.rule,
+                policy: &options.policy,
+                stay_set: &stay_set,
+                entities: &entities,
+                local_entities: &local_entities,
+                residents: &residents,
+                local_residents: &local_residents,
+            };
+            let restored =
+                retain_paired_routes(&mut class_a, &mut class_a_directives, &ctx, options)?;
+            if restored.is_empty() {
+                break;
+            }
+            for (file, route) in restored {
+                seed_ordinary(route.found, (file, route.site), &mut stay_set, &mut prov);
+                if s7_propagated.insert(route.found) {
+                    s7_frontier.push(route.found);
+                }
+            }
         }
     }
 
@@ -3263,6 +3304,9 @@ fn fold_from_summary(
     // `spec/migrate.md` §4.3: every unit an `only` entry binds that stays has a line in
     // the report, with the rule and arm that keep it.
     only_stayer_notes(&bindings, &stay_why, &mut notes);
+    class_a.retain(|(_, route)| !stay_set.contains_key(&route.found));
+    class_a.sort_unstable();
+    class_a.dedup();
     let physical_friend_links = physical_friends.len() as u64;
     Ok(FoldOutput {
         basis,
@@ -3285,6 +3329,7 @@ fn fold_from_summary(
         unlisted_root_files,
         stay_why,
         mover_units: mover_units.into_iter().collect(),
+        class_a_suppressed: class_a,
         stayer_units: stayer_units.into_iter().collect(),
         adl_reach_lost,
         incomplete_use_files: incomplete_use_files.into_iter().collect(),
@@ -3966,6 +4011,59 @@ fn choose_row_repair(row: &HoldRow, stays: &dyn Fn(&Digest) -> bool) -> Option<V
         }
     }
     best.map(|(_, _, keys)| keys)
+}
+
+fn seed_ordinary(
+    key: Digest,
+    at: (Vec<u8>, u64),
+    stays: &mut BTreeMap<Digest, BTreeSet<StayReason>>,
+    prov: &mut BTreeMap<(Digest, StayReason), Prov>,
+) {
+    if stays.entry(key).or_default().insert(StayReason::S6Pin) {
+        prov.insert(
+            (key, StayReason::S6Pin),
+            Prov { at: Some(at), ..Prov::arm("ordinary_lookup") },
+        );
+    }
+}
+
+/// -187: restore every tentative seed without a U1 pair, then run the same stay
+/// closure again. Restoration is monotone; it can only add seeds.
+fn retain_paired_routes(
+    routes: &mut Vec<(Vec<u8>, ClassARoute)>,
+    directives: &mut U1Directives,
+    ctx: &FoldContext<'_>,
+    options: &FoldOptions,
+) -> Result<Vec<(Vec<u8>, ClassARoute)>, FoldError> {
+    if routes.is_empty() {
+        return Ok(Vec::new());
+    }
+    directives.reset_probe_view();
+    let mut paired = BTreeSet::new();
+    let files: BTreeSet<&[u8]> = routes.iter().map(|(_, r)| r.directive_file.as_slice()).collect();
+    for file in files {
+        let rows = directives
+            .finish_file(file, ctx)
+            .map_err(|detail| FoldError::RuleError { rule: directives.name(), detail })?;
+        for row in rows {
+            let decisions = DirectiveDecisions::from_bytes(&row.payload).map_err(|e| {
+                FoldError::RuleError { rule: directives.name(), detail: e.to_string() }
+            })?;
+            for d in decisions.entries {
+                if matches!(d.after, DirectiveAfter::Pair | DirectiveAfter::PairGuarded) {
+                    paired.insert((file.to_vec(), d.file_offset));
+                }
+            }
+        }
+    }
+    Ok(routes
+        .extract_if(.., |(_, r)| {
+            let site = (r.directive_file.clone(), r.directive_offset);
+            ctx.stay_set.contains_key(&r.found)
+                || !paired.contains(&site)
+                || options.directive_fallback.contains(&r.directive_file, r.directive_offset)
+        })
+        .collect())
 }
 
 fn sort_hold_rows(rows: &mut Vec<(Vec<u8>, HoldRow)>) {
