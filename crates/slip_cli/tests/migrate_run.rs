@@ -3035,7 +3035,11 @@ int main() { return !legacy::compare(1); }
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
         assert_eq!(get_str(&summary, "plan_state"), Some("complete"));
         let patch = fs::read_to_string(patch).unwrap();
-        assert!(patch.contains(&format!("return !{expected}::compare(1);")), "{patch}");
+        let call = format!("int main() {{ return !{expected}::compare(1); }}");
+        assert!(
+            patch.lines().any(|line| line.strip_prefix([' ', '+']) == Some(call.as_str())),
+            "{patch}"
+        );
         assert_eq!(clang_runs_fixture(&main, &root.join("bin"), Some(&vfs)), 0);
     }
 }
