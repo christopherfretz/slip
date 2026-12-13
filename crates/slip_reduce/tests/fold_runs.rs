@@ -356,7 +356,12 @@ fn barrier_ends_run() {
     let fixture = |lo: u64, hi: u64, kind: BarrierKind| {
         let mut barriers = vec![bar(lo, hi, kind)];
         if kind == BarrierKind::SkippedGroup && lo < hi {
-            barriers.insert(0, bar(lo - 1, hi + 1, BarrierKind::ConditionalChain));
+            barriers.extend([
+                bar(lo, hi, BarrierKind::ConditionalBranch),
+                bar(lo, hi, BarrierKind::ReadConditionalBranch),
+                bar(lo - 1, hi + 1, BarrierKind::ConditionalChain),
+            ]);
+            barriers.sort_unstable();
         }
         fold_one(
             vec![ent(d(S1), true, "S1"), ent(d(S2), true, "S2"), ent(d(M1), false, "M1")],

@@ -504,6 +504,34 @@ fn wp436_hard_barrier_in_chain_leaves_stayer_uncovered() {
 }
 
 #[test]
+fn wp436_cannot_leave_an_uncertified_rowless_chain_between_stayers() {
+    let arms = [(33, 40), (44, 51)];
+    for active in [0, 1] {
+        let (lo, hi) = arms[1 - active];
+        let mut barriers = conditional((29, 55), &arms, &[active]);
+        barriers.push(bar(lo, hi, BarrierKind::SkippedGroup));
+        for mode in MODES {
+            let members = vec![mem(15, 20, d(S1)), mem(70, 75, d(S2)), mem(94, 97, d(M1))];
+            let flanked = fixture(mode, members.clone(), barriers.clone(), &[]);
+            root_refusal(&flanked, &[d(M1)]);
+            assert_eq!(census(&flanked)["stuck"], 1);
+
+            let (inside_lo, inside_hi) = arms[active];
+            for (start, end) in [(inside_lo + 1, inside_hi - 1), (60, 63)] {
+                let mut with_mover = members.clone();
+                with_mover.push(mem(start, end, d(M2)));
+                let separated = fixture(mode, with_mover, barriers.clone(), &[]);
+                wrapped(&separated, &[run(15, 20, &[d(S1)]), run(70, 75, &[d(S2)])]);
+            }
+            let mut different_arms = barriers.clone();
+            different_arms.extend(conditional((5, 92), &[(9, 60), (64, 88)], &[0, 1]));
+            let separate_contexts = fixture(mode, members, different_arms, &[]);
+            wrapped(&separate_contexts, &[run(15, 20, &[d(S1)]), run(70, 75, &[d(S2)])]);
+        }
+    }
+}
+
+#[test]
 fn wp436_all_read_arms_keep_per_branch_runs_in_both_modes() {
     for mode in MODES {
         for swap in [false, true] {

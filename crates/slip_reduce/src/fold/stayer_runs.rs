@@ -210,6 +210,7 @@ impl<'a> Members<'a> {
 
 enum Chain {
     Empty,
+    UncertifiedEmpty,
     Move,
     Stay(Vec<Digest>),
     Split(BTreeSet<Digest>),
@@ -244,6 +245,48 @@ fn classify(
     } else {
         Chain::Stay(staying_rows.map(|m| m.key).collect())
     }
+}
+
+fn classified_chains<'a>(
+    layout: &'a ConditionalLayout,
+    spans: &[Span],
+    refused: &BTreeSet<Span>,
+    nested: &[NestedOpening],
+    stayers: &'a [&'a MemberUnit],
+    movers: &'a [&'a MemberUnit],
+) -> impl Iterator<Item = (Span, Chain)> + use<'a> {
+    let with_refusals = || spans.iter().copied().chain(refused.iter().copied());
+    let hard = Obstacles::new(
+        with_refusals().chain(layout.skipped_barriers.iter().copied()).collect(),
+        Vec::new(),
+    );
+    let other_hard = layout.skipped_barriers.iter().any(|&(lo, hi)| lo < hi).then(|| {
+        Obstacles::new(
+            with_refusals()
+                .chain(layout.skipped_barriers.iter().copied().filter(|&(lo, hi)| lo == hi))
+                .collect(),
+            Vec::new(),
+        )
+    });
+    let nested_stayers = Obstacles::new(
+        nested.iter().filter(|opening| opening.has_stayers).map(|opening| opening.span).collect(),
+        Vec::new(),
+    );
+    let (stayers, movers) = (Members::new(stayers), Members::new(movers));
+    layout.unread.iter().copied().map(move |span| {
+        let kind = classify(span, &stayers, &movers, &hard, &nested_stayers.spans);
+        if matches!(kind, Chain::Move)
+            && other_hard.as_ref().is_some_and(|hard| !hard.between(span))
+            && movers.in_span(span).next().is_none()
+        {
+            // Only a retained skipped row made this chain nonempty. Look
+            // through it for the two-stayer case, which cannot leave the
+            // unread bytes moving between retained wraps.
+            (span, Chain::UncertifiedEmpty)
+        } else {
+            (span, kind)
+        }
+    })
 }
 
 enum Stayer<'a> {
@@ -331,9 +374,12 @@ pub(super) fn plan_runs(
         .iter()
         .filter(|b| !is_conditional(b.kind) && b.kind != BarrierKind::Directive)
         .map(|b| (b.lo, b.hi))
-        .chain(layout.skipped_barriers.iter().copied())
         .collect();
-    let barrier_spans = Obstacles::new(barriers.clone(), Vec::new()).spans;
+    let barrier_spans = Obstacles::new(
+        barriers.iter().chain(&layout.skipped_barriers).copied().collect(),
+        Vec::new(),
+    )
+    .spans;
     let mut units: Vec<Stayer<'_>> = stayers
         .iter()
         .copied()
@@ -354,25 +400,17 @@ pub(super) fn plan_runs(
         .collect();
     let mut plan = RunPlan::default();
     let mut empty = Vec::new();
+    let mut uncertified_empty = Vec::new();
     if !layout.unread.is_empty() {
-        let hard = Obstacles::new(
-            spans.iter().copied().chain(refused.iter().copied()).collect(),
-            Vec::new(),
-        );
-        let nested_stayers = Obstacles::new(
-            nested
-                .iter()
-                .filter(|opening| opening.has_stayers)
-                .map(|opening| opening.span)
-                .collect(),
-            Vec::new(),
-        );
-        let (stayers, movers) = (Members::new(stayers), Members::new(movers));
-        for &span in &layout.unread {
-            match classify(span, &stayers, &movers, &hard, &nested_stayers.spans) {
+        for (span, kind) in classified_chains(layout, &spans, refused, nested, stayers, movers) {
+            match kind {
                 Chain::Empty => {
                     plan.census.empty += 1;
                     empty.push(span);
+                }
+                Chain::UncertifiedEmpty => {
+                    plan.census.stuck += 1;
+                    uncertified_empty.push(span);
                 }
                 Chain::Move => {
                     plan.census.move_only += 1;
@@ -393,6 +431,9 @@ pub(super) fn plan_runs(
         units.sort_unstable_by_key(Stayer::span);
     }
 
+    spans.extend(
+        layout.skipped_barriers.iter().copied().filter(|&span| !contains(&uncertified_empty, span)),
+    );
     let obstacles = Obstacles::new(
         spans.into_iter().chain(movers.iter().map(|m| (m.lo, m.hi))).collect(),
         layout.branch_points.clone(),
@@ -417,6 +458,7 @@ pub(super) fn plan_runs(
         cover,
         obstacles,
         empty,
+        uncertified_empty,
         left,
         right,
     };
@@ -430,6 +472,7 @@ struct Cuts<'a> {
     cover: CondCover,
     obstacles: Obstacles,
     empty: Vec<Span>,
+    uncertified_empty: Vec<Span>,
     left: Vec<u64>,
     right: Vec<u64>,
 }
@@ -457,7 +500,9 @@ impl Cuts<'_> {
     fn can_extend(&self, gap: Span) -> bool {
         // Branch points preserve conditional context. An empty unread chain
         // can join two stayers inside a run, never extend its outside edge.
-        !self.obstacles.between(gap) && !intersects(&self.empty, gap)
+        !self.obstacles.between(gap)
+            && !intersects(&self.empty, gap)
+            && !intersects(&self.uncertified_empty, gap)
     }
 
     fn finish(
@@ -479,6 +524,10 @@ impl Cuts<'_> {
         chains: u64,
         keys: BTreeSet<Digest>,
     ) {
+        if intersects(&self.uncertified_empty, span) {
+            plan.census.stuck += chains;
+            return;
+        }
         if let Some(run) = self.finish(span, chain_edges, keys) {
             plan.census.stay += chains;
             if self.cover == CondCover::On || !intersects(self.unread, (run.lo, run.hi)) {
