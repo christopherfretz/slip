@@ -1,0 +1,2 @@
+D-1 preview 3db277284 on Kiln 1a397ef62, SupportTests (support target), 13:09 ET 12-13: STUCK after 4 rounds, plan refused, 0 changed files; round 4: block_refusals spell_rejected 45, m4.rq.judge.blinded 45, judge_unattributed 19, no pins added.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
