@@ -1,0 +1,18 @@
+omitted-inline
+retained opening DeclId(70) dep/keep.h+13
+request own.h+35 SplitSegment { opening: DeclId(74), start: None, end: None, side: Moved }
+request main.cpp+63 SplitSegment { opening: DeclId(80), start: None, end: None, side: Moved }
+as written DeclId(78) main.cpp+33 Found([NsLookupEntry { decl: DeclId(74), found: DeclId(74) }])
+as written DeclId(79) main.cpp+57 Found([NsLookupEntry { decl: DeclId(76), found: DeclId(76) }])
+discarding the main segment with both roots edited: SplitSegmentRefusal { segment: None, opening: Some(DeclId(80)), boundary: None, decl: None, reason: UnsupportedForm }
+refusing child DeclId(81) main.cpp+82; lexical DeclId(70); semantic DeclId(71)
+projection with both moved openings: Unanswerable(DeclId(81))
+projection with only the earlier moved opening: Unanswerable(DeclId(81))
+explicit-inline
+retained opening DeclId(70) dep/keep.h+13
+request own.h+35 SplitSegment { opening: DeclId(74), start: None, end: None, side: Moved }
+request main.cpp+63 SplitSegment { opening: DeclId(80), start: None, end: None, side: Moved }
+as written DeclId(78) main.cpp+33 Found([NsLookupEntry { decl: DeclId(74), found: DeclId(74) }])
+as written DeclId(79) main.cpp+57 Found([NsLookupEntry { decl: DeclId(76), found: DeclId(76) }])
+discarding the main segment with both roots edited: SplitSegmentRefusal { segment: None, opening: Some(DeclId(80)), boundary: None, decl: None, reason: UnsupportedForm }
+projected old Some(Real(DeclId(70))); projected destination Some(New(0)); follower Some(Real(DeclId(72)))
