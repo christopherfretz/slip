@@ -8854,7 +8854,11 @@ fn d_skip_built_facts() {
     let (k_s, k_m) = (d(1), d(2));
     let skipped = |members: &[(u64, u64, Digest)]| NamespaceOpening {
         has_skipped_group: true,
-        ..hf_opening(0, members, &[(31, 50, BarrierKind::SkippedGroup)])
+        ..hf_opening(
+            0,
+            members,
+            &[(30, 51, BarrierKind::ConditionalChain), (31, 50, BarrierKind::SkippedGroup)],
+        )
     };
     let snh = BlockRefusalKind::StayNotHonoured;
     let out = hf_fold(&[vec![skipped(&[(19, 30, k_s)])]], &[k_s], Wraps::Unwired);

@@ -9,7 +9,7 @@ mod common;
 mod wraps_driver;
 
 use slip_model::migrate::MigrateRule;
-use wraps_driver::{Checked, Files, Variant, Views, rule, run_checked};
+use wraps_driver::{Checked, Files, Variant, Views, clang_check, rule, run_checked};
 
 /// A variant with no named checks.
 fn case<'a>(
@@ -291,14 +291,15 @@ fn conditional_run_skips_inactive_branch_in_one_observer() {
     );
 }
 
-/// The q1 reproducer. The forward declaration and definition must both move.
+/// The q1 reproducer needs both alternatives observed before the forward
+/// declaration and definition can move together.
 #[test]
 fn wp436_conditional_wrap_moves_forward_class_declaration() {
     let fwd = "#pragma once
 namespace legacy {
 struct Sem;
 inline int keep1() { return 1; }
-#if 1
+#ifndef ALT
 inline int keep2() { return 2; }
 #else
 inline int keep2() { return 3; }
@@ -314,12 +315,25 @@ inline int use(const Sem &s) { return s.v; }
 int main() { return legacy::use(legacy::Sem()) + legacy::keep1() + legacy::keep2() + legacy::other() - 4; }
 ";
     let files = [("fwd.h", fwd), ("a.cpp", main)];
+    let one = run_checked(
+        &case(
+            "wp436-q1-forward-class-unread",
+            "stay legacy::keep1\nstay legacy::keep2\n",
+            &files,
+            Some(&[("a.cpp", &[])]),
+        ),
+        &rule(),
+    );
+    assert_refuses_once(&one, &[], "legacy::Sem, legacy::other()");
+    assert_eq!(one.post_of("fwd.h"), fwd);
+    check_configuration("wp436-forward-unread-alt", &one, &["-DALT"]);
+
     let c = run_checked(
         &case(
             "wp436-q1-forward-class",
             "stay legacy::keep1\nstay legacy::keep2\n",
             &files,
-            Some(&[("a.cpp", &[])]),
+            Some(&[("a.cpp", &[]), ("a.cpp", &["-DALT"])]),
         ),
         &rule(),
     );
@@ -330,10 +344,10 @@ int main() { return legacy::use(legacy::Sem()) + legacy::keep1() + legacy::keep2
 namespace acme {
 struct Sem;
 } namespace legacy { inline int keep1() { return 1; } } namespace acme {
-#if 1
+#ifndef ALT
 } namespace legacy { inline int keep2() { return 2; } } namespace acme {
 #else
-inline int keep2() { return 3; }
+} namespace legacy { inline int keep2() { return 3; } } namespace acme {
 #endif
 inline int other() { return 0; }
 }
@@ -342,6 +356,159 @@ inline int other() { return 0; }
     assert!(c.post_of("a.cpp").contains("namespace acme {\nstruct Sem {"));
     assert!(c.post_of("a.cpp").contains("acme::use("));
     assert!(c.post_of("a.cpp").contains("acme::Sem()"));
+    check_configuration("wp436-forward-alt", &c, &["-DALT"]);
+}
+
+fn check_configuration(tag: &str, c: &Checked<'_>, flags: &[&str]) {
+    assert_eq!(clang_check(tag, &c.post, flags, "#include \"a.cpp\"\n"), "ok", "{flags:?}");
+}
+
+/// The only observer can take either side of the conditional.
+/// The unread twin must have the same namespace as the observed stayer.
+#[test]
+fn wp436_unread_first_or_last_branch_refuses() {
+    for (name, opener) in
+        [("wp436-unread-last", "#ifndef ALT"), ("wp436-unread-first", "#ifdef ALT")]
+    {
+        let chain = format!(
+            "{opener}\ninline int keep2() {{ return 2; }}\n#else\ninline int keep2() {{ return 3; }}\n#endif\n"
+        );
+        let source = format!(
+            "namespace legacy {{\ninline int keep1() {{ return 1; }}\n{chain}inline int other() {{ return 0; }}\n}}\nint use() {{ return legacy::keep1() + legacy::keep2() + legacy::other(); }}\n"
+        );
+        let files = [("a.cpp", source.as_str())];
+        let c = run_checked(
+            &case(
+                name,
+                "stay legacy::keep1\nstay legacy::keep2\n",
+                &files,
+                Some(&[("a.cpp", &[])]),
+            ),
+            &rule(),
+        );
+        assert_refuses_once(&c, &[], "legacy::other()");
+        assert_eq!(c.post_of("a.cpp"), source);
+        check_configuration(name, &c, &["-DALT"]);
+    }
+}
+
+/// A skipped `#elif` is still a sibling when a branch on either side is
+/// taken. Exercise every choice of the sole planning observer.
+#[test]
+fn wp436_unread_elif_arms_refuse() {
+    let chain = "#if defined(FIRST)
+int keep() { return 1; }
+#elif defined(ALT)
+int keep() { return 2; }
+#else
+int keep() { return 3; }
+#endif
+";
+    let source = format!(
+        "namespace legacy {{\nint lead() {{ return 0; }}\n{chain}int tail() {{ return 4; }}\n}}\nint use() {{ return legacy::lead() + legacy::keep() + legacy::tail(); }}\n"
+    );
+    let files = [("a.cpp", source.as_str())];
+    let views: [(&str, &[&str]); 3] = [
+        ("wp436-elif-first", &["-DFIRST"]),
+        ("wp436-elif-middle", &["-DALT"]),
+        ("wp436-elif-last", &[]),
+    ];
+    for (name, flags) in views {
+        let observed = [("a.cpp", flags)];
+        let c = run_checked(&case(name, "stay legacy::keep\n", &files, Some(&observed)), &rule());
+        assert_refuses_once(&c, &[], "legacy::lead(), legacy::tail()");
+        assert_eq!(c.post_of("a.cpp"), source);
+        for (_, flags) in views {
+            check_configuration(name, &c, flags);
+        }
+    }
+}
+
+/// The unread outer arm includes a dead nested chain with a macro condition.
+#[test]
+fn wp436_unread_nested_macro_guard_refuses() {
+    let source = "#define FEATURE(x) (x)
+namespace legacy {
+int lead() { return 0; }
+#if FEATURE(ALT)
+#if FEATURE(INNER)
+int keep() { return 1; }
+#else
+int keep() { return 2; }
+#endif
+#else
+int keep() { return 3; }
+#endif
+int tail() { return 4; }
+}
+int use() { return legacy::lead() + legacy::keep() + legacy::tail(); }
+";
+    let files = [("a.cpp", source)];
+    let name = "wp436-unread-nested-macro";
+    let c =
+        run_checked(&case(name, "stay legacy::keep\n", &files, Some(&[("a.cpp", &[])])), &rule());
+    assert_refuses_once(&c, &[], "legacy::lead(), legacy::tail()");
+    assert_eq!(c.post_of("a.cpp"), source);
+    check_configuration(name, &c, &["-DALT"]);
+    check_configuration(name, &c, &["-DALT", "-DINNER"]);
+}
+
+/// The active arm contains a mover and a stayer. Refuse the wrap before
+/// writing an image that moves the unread twin of the stayer.
+#[test]
+fn wp436_unread_sibling_with_mover_inside_refuses() {
+    let source = "namespace legacy {
+#ifndef ALT
+int keep() { return 1; }
+int inner_mover() { return 2; }
+#else
+int keep() { return 3; }
+#endif
+int other() { return 4; }
+}
+int use() { return legacy::keep() + legacy::other(); }
+";
+    let files = [("a.cpp", source)];
+    let name = "wp436-unread-and-mover";
+    let c =
+        run_checked(&case(name, "stay legacy::keep\n", &files, Some(&[("a.cpp", &[])])), &rule());
+    assert_refuses_once(&c, &[], "legacy::inner_mover(), legacy::other()");
+    assert_eq!(c.post_of("a.cpp"), source);
+    check_configuration(name, &c, &["-DALT"]);
+}
+
+/// Matching directive lines alone cannot prove the C++ scope at a cut.
+/// The unread arm opens a namespace whose close lies outside the chain.
+#[test]
+fn wp436_unread_namespace_crosses_chain_end() {
+    let source = "namespace legacy {
+inline int keep1() { return 1; }
+#ifndef ALT
+inline int keep2() { return 2; }
+#else
+inline int keep2() { return 3; }
+namespace shifted {
+#endif
+inline int other() { return 0; }
+#ifdef ALT
+}
+#endif
+}
+#ifndef ALT
+int use() { return legacy::keep1() + legacy::keep2() + legacy::other(); }
+#else
+int use() { return legacy::keep1() + legacy::keep2() + legacy::shifted::other(); }
+#endif
+";
+    let files = [("a.cpp", source)];
+    let name = "wp436-unread-namespace-crosses-chain";
+    let c = run_checked(
+        &case(name, "stay legacy::keep1\nstay legacy::keep2\n", &files, Some(&[("a.cpp", &[])])),
+        &rule(),
+    );
+    assert_refuses_once(&c, &[], "legacy::other()");
+    assert_eq!(c.post_of("a.cpp"), source);
+    check_configuration(name, &c, &["-DALT"]);
 }
 
 /// Both macro-guarded arms have distinct stayers. The single emitted header

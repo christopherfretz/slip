@@ -1334,6 +1334,10 @@ pub enum BarrierKind {
     /// Its ends can split consecutive stayer rows. A sole reading with a
     /// complete skipped branch records this instead of a skipped-group barrier.
     ConditionalBranch = 7,
+    /// The matching `ConditionalBranch` was taken in this observer.
+    ReadConditionalBranch = 8,
+    /// A balanced member-level conditional, from its opener through `#endif`.
+    ConditionalChain = 9,
 }
 
 impl BarrierKind {
@@ -1350,6 +1354,8 @@ impl BarrierKind {
             5 => Some(BarrierKind::SkippedGroup),
             6 => Some(BarrierKind::ForeignOpening),
             7 => Some(BarrierKind::ConditionalBranch),
+            8 => Some(BarrierKind::ReadConditionalBranch),
+            9 => Some(BarrierKind::ConditionalChain),
             _ => None,
         }
     }

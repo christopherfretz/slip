@@ -4298,7 +4298,13 @@ fn compute_stayer_runs(
     nested_spans: &[(u64, u64)],
 ) -> Vec<StayerRun> {
     let covering = |b: &&MemberBarrier| {
-        !matches!(b.kind, BarrierKind::Directive | BarrierKind::ConditionalBranch)
+        !matches!(
+            b.kind,
+            BarrierKind::Directive
+                | BarrierKind::ConditionalBranch
+                | BarrierKind::ReadConditionalBranch
+                | BarrierKind::ConditionalChain
+        )
     };
     // Stayers a run may hold: not refused, and in no run-ending barrier's span.
     let barrier_spans: Vec<(u64, u64)> = {
@@ -4342,7 +4348,9 @@ fn compute_stayer_runs(
     }
     for b in &acc.barriers {
         match b.kind {
-            BarrierKind::Directive => {}
+            BarrierKind::Directive
+            | BarrierKind::ReadConditionalBranch
+            | BarrierKind::ConditionalChain => {}
             BarrierKind::ConditionalBranch => {
                 obstacle(b.lo, b.lo);
                 obstacle(b.hi, b.hi);
@@ -4395,7 +4403,59 @@ fn compute_stayer_runs(
         }
     }
     runs.push(StayerRun { lo: cur_lo, hi: cur_hi, keys: cur_keys.into_iter().collect() });
+    let Some(chains) = unread_chains(acc) else { return Vec::new() };
+    runs.retain(|run| {
+        let idx = chains.partition_point(|&(_, end)| end <= run.lo);
+        chains.get(idx).is_none_or(|&(start, _)| run.hi <= start)
+    });
     runs
+}
+
+/// The smallest complete chain of each branch for which no reader reported
+/// a taken group. An incomplete or ambiguous record leaves no basis for a
+/// mixed wrap. The sorted chain stack respects nesting in the recorded spans.
+fn unread_chains(acc: &BlockAcc) -> Option<Vec<(u64, u64)>> {
+    let geometry = |b: &MemberBarrier| (b.lo, b.hi);
+    let read: BTreeSet<_> = acc
+        .barriers
+        .iter()
+        .filter(|b| b.kind == BarrierKind::ReadConditionalBranch)
+        .map(geometry)
+        .collect();
+    let branches: BTreeSet<_> = acc
+        .barriers
+        .iter()
+        .filter(|b| matches!(b.kind, BarrierKind::ConditionalBranch | BarrierKind::SkippedGroup))
+        .filter(|b| b.lo < b.hi && !read.contains(&geometry(b)))
+        .map(geometry)
+        .collect();
+    if branches.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut chains: Vec<_> = acc
+        .barriers
+        .iter()
+        .filter(|b| b.kind == BarrierKind::ConditionalChain)
+        .map(geometry)
+        .collect();
+    chains.sort_unstable_by_key(|&(lo, hi)| (lo, std::cmp::Reverse(hi)));
+    let mut stack: Vec<(u64, u64)> = Vec::new();
+    let mut chains = chains.into_iter().peekable();
+    let mut guarded = BTreeSet::new();
+    for (lo, hi) in branches {
+        while let Some((start, end)) = chains.next_if(|&(start, _)| start <= lo) {
+            while stack.last().is_some_and(|&(_, outer_end)| outer_end <= start) {
+                stack.pop();
+            }
+            if stack.last().is_some_and(|&(_, outer_end)| outer_end < end) {
+                return None;
+            }
+            stack.push((start, end));
+        }
+        let i = stack.partition_point(|&(_, end)| hi <= end).checked_sub(1)?;
+        guarded.insert(stack[i]);
+    }
+    Some(merge_spans(guarded.into_iter().collect()))
 }
 
 /// Merges sorted intervals that overlap or touch into disjoint ones.
