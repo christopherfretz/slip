@@ -26,10 +26,6 @@
 # the form's copy alone.
 # TemplateTables/spec_written_args: unsupported for WP-156 / written-spelling
 # packages (Kiln WP-3766); not read here.
-# AliasConvertedArgs/args and /written: the WP-5197 producer is pinned
-# before the WP-435 dependent-alias digest consumer uses either field.
-AliasConvertedArgs/args
-AliasConvertedArgs/written
 ArgView/Null
 ArgView/TemplateExpansion.num_expansions
 Ast/contract_sites

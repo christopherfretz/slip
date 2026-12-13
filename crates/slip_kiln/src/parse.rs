@@ -1346,10 +1346,11 @@ mod tests {
     // WP-4972 (324, `_Pragma` operand fates), WP-5182 (325, conditional
     // provenance), WP-5183 (326, skipped include guard proofs), and
     // WP-5013 (327, selected-constructor rows), WP-4977 (328, immediate
-    // escalation diagnostic), and WP-5197 (329, converted dependent alias arguments).
+    // escalation diagnostic), WP-5197 (329, converted dependent alias arguments),
+    // and WP-5196 (330, skipped probes in the include lookup log).
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-329");
+        let base = test_dir("pch-330");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1368,8 +1369,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &329u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0xad80_3cd7_4a21_7bc2u64.to_le_bytes());
+        assert_eq!(&header[..4], &330u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x5ae7_d2fb_0943_4231u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
