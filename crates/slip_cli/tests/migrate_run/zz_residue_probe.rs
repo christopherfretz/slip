@@ -74,13 +74,21 @@ fn zz_residue_range_is_the_written_token_and_names_its_entity() {
     let root = test_root("zz-residue-range");
     let bad = "#include \"h.h\"\n#define CALL_S s()\nnamespace legacy { inline int m() { return 1; } }\ninline int u() { return CALL_S; }\n";
     let good = "namespace legacy { int independent() { return 1; } }\n";
-    let summary =
-        run(&root, &[("h.h", H), ("bad.cpp", bad), ("good.cpp", good)], &["bad.cpp", "good.cpp"], 1);
+    let summary = run(
+        &root,
+        &[("h.h", H), ("bad.cpp", bad), ("good.cpp", good)],
+        &["bad.cpp", "good.cpp"],
+        1,
+    );
     eprintln!("summary residue: {:?}", get_field(&summary, "residue"));
     let sites = get_field(&summary, "residue").and_then(Value::as_array).unwrap();
     let [site] = sites else { panic!("{sites:?}") };
     let (lo, hi) = (get_u64(site, "lo").unwrap() as usize, get_u64(site, "hi").unwrap() as usize);
-    assert_eq!(&bad.as_bytes()[lo..hi], b"s", "the range is the macro body's written `s`: {site:?}");
+    assert_eq!(
+        &bad.as_bytes()[lo..hi],
+        b"s",
+        "the range is the macro body's written `s`: {site:?}"
+    );
     let expected = get_field(site, "expected_entities").and_then(Value::as_array).unwrap();
     assert_eq!(expected.len(), 1, "the reference's recorded key is listed: {site:?}");
 }
@@ -98,13 +106,21 @@ fn zz_residue_in_a_shared_header_marks_every_reader() {
         &["a.cpp", "b.cpp", "c.cpp"],
         1,
     );
-    eprintln!("stop {:?} residue {:?}", get_str(&summary, "stop_reason"), get_field(&summary, "residue"));
+    eprintln!(
+        "stop {:?} residue {:?}",
+        get_str(&summary, "stop_reason"),
+        get_field(&summary, "residue")
+    );
     assert_eq!(get_str(&summary, "stop_reason"), Some("residue"), "{summary:?}");
     let sites = get_field(&summary, "residue").and_then(Value::as_array).unwrap();
     let [site] = sites else { panic!("{sites:?}") };
     assert!(get_str(site, "path").unwrap().ends_with("/bad.h"), "{site:?}");
     let observers = get_field(site, "observers").and_then(Value::as_array).unwrap();
-    let (oa, ob, oc) = (observer_of(&summary, "a.cpp"), observer_of(&summary, "b.cpp"), observer_of(&summary, "c.cpp"));
+    let (oa, ob, oc) = (
+        observer_of(&summary, "a.cpp"),
+        observer_of(&summary, "b.cpp"),
+        observer_of(&summary, "c.cpp"),
+    );
     assert!(observers.contains(&oa) && observers.contains(&ob), "{observers:?}");
     assert!(!observers.contains(&oc), "{observers:?}");
     let report = verify(&root, &summary);

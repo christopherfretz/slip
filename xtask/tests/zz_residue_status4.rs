@@ -88,14 +88,16 @@ fn run_with(residue_on: bool) -> Value {
     copy_verify_report_identity(&identity, &mut report);
     write_json(&verify_path, &report);
     fs::write(fx.stage.join("verify-exit"), "4").unwrap();
-    if residue_on { replace_judge_record(&fx, "verify", |record| {
-        let template = record.jobs[0].clone();
-        record.jobs = ids
-            .iter()
-            .map(|id| Job { observer: Digest::from_hex(id).unwrap(), ..template.clone() })
-            .collect();
-        record.jobs.sort_by_key(|j| j.observer);
-    }); }
+    if residue_on {
+        replace_judge_record(&fx, "verify", |record| {
+            let template = record.jobs[0].clone();
+            record.jobs = ids
+                .iter()
+                .map(|id| Job { observer: Digest::from_hex(id).unwrap(), ..template.clone() })
+                .collect();
+            record.jobs.sort_by_key(|j| j.observer);
+        });
+    }
     let mut args = fixture_args(&fx, "1");
     if residue_on {
         args.extend(strs(&["--residue-budget", "1"]));
