@@ -767,7 +767,7 @@ fn wp361_header_pair_contest_with_many_movers_converges() {
 }
 
 /// The `pin none` sites of every round of a run (`pin_none_by_reason`, summed).
-fn pin_none_sites(summary: &Value) -> u64 {
+pub(super) fn pin_none_sites(summary: &Value) -> u64 {
     let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { return 0 };
     rounds
         .iter()
