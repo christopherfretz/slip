@@ -1,0 +1,83 @@
+{
+  "round": 2,
+  "stop_reason": "continue",
+  "planned": 151,
+  "unparsed": 0,
+  "edits": 0,
+  "edit_set_state": "refused",
+  "edit_set_id": "88705e6fa8a14f72d5eefbf55d0d48901cf97d19bec960d8cceccade90abe2d2",
+  "basis_id": "249d2852b167fc832c10344560b1c06d9937920517e319d1c3e874b51532183a",
+  "basis_verified": true,
+  "stay_set_size": 1765,
+  "pins_added": 242,
+  "pins_total": 680,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 1143,
+  "stayers": 1696,
+  "stay_seeds_by_rule": {
+    "PhysicalFriend": 118,
+    "S1g": 2,
+    "S2": 38,
+    "S4": 373,
+    "S6": 988,
+    "S7": 246
+  },
+  "sites_by_reason": {
+    "contested": 64,
+    "divergent": 15,
+    "spell_rejected": 169,
+    "spell_rejected:anchor_unnamed": 17,
+    "spell_rejected:kiln_dependent_name": 4,
+    "spell_rejected:kiln_no_evidence": 28,
+    "spell_rejected:kiln_qualifier_glues": 26,
+    "spell_rejected:kiln_qualifier_unstable": 92,
+    "spell_rejected:kiln_unsupported_form": 2,
+    "stay_not_honoured": 5
+  },
+  "pin_none_by_reason": {
+    "divergent": 15,
+    "spell_rejected": 10
+  },
+  "pin_none_files": 6,
+  "pins_per_use": 147,
+  "pins_hf_only": 95,
+  "hf_roots": 5,
+  "macro_held": 0,
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 0,
+  "macro_edited_t2": 0,
+  "block_refusals": {
+    "spell_rejected": 169,
+    "stay_not_honoured": 5
+  },
+  "requalify_refusals": {
+    "m4.rq.pin_none.units_stay": 9,
+    "rq_unemitted": 1500
+  },
+  "contested": {
+    "contested": 64,
+    "divergent": 15,
+    "rq_contested": 9
+  },
+  "indeterminate": {
+    "unaccounted": 18445
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 5,
+  "wraps": 0,
+  "wrap_causes": {
+    "not_plain:anonymous": 1
+  },
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 121206900014,
+  "peak_rss_max": 332619776,
+  "peak_rss_sum": 1819353088,
+  "physical_friend_links": 153
+}

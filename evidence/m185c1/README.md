@@ -1,0 +1,2 @@
+C-1 (-166 head) + Kiln O1 (local ce4823440) + -185, Slip 1aeb73910 (origin probes/185-c1-o1), lib-support-slice: unfinished max_rounds, plan refused 140/151 units, movers 1672->744 (26.2% of owned 2839), pins 797, wrong 0. Compare main 596de524d: 938/2842.
+Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.
