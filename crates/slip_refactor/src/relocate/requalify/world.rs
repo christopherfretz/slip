@@ -368,6 +368,12 @@ impl<'u> World<'u> {
             let entity = ast.entity_key(ast.described_template(decl).unwrap_or(decl));
             let side = self.compute_side(decl);
             if side == Side::Out || placements.insert(entity, side).is_some_and(|old| old != side) {
+                if std::env::var_os("SLIP_D1_UNNAMED_TRACE").is_some() {
+                    eprintln!(
+                        "d1-unnamed-movement inconsistent placement {decl:?} {entity:?} {}",
+                        side.name()
+                    );
+                }
                 return None;
             }
         }
@@ -381,11 +387,20 @@ impl<'u> World<'u> {
             }
         }
         if moved.is_empty() {
+            if std::env::var_os("SLIP_D1_UNNAMED_TRACE").is_some() {
+                eprintln!("d1-unnamed-movement no moved entities");
+            }
             return None;
         }
         moved.sort_unstable();
         retained.sort_unstable();
-        DeclIdentityMove::new(ast, self.sm, rename, &moved, &retained).ok()
+        let result = DeclIdentityMove::new(ast, self.sm, rename, &moved, &retained);
+        if let Err(reason) = &result
+            && std::env::var_os("SLIP_D1_UNNAMED_TRACE").is_some()
+        {
+            eprintln!("d1-unnamed-movement identity construction: {reason:?}");
+        }
+        result.ok()
     }
 
     pub(super) fn has_wrapped_openings(&self) -> bool {

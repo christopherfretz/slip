@@ -42,7 +42,10 @@ use slip_kiln::kiln::ast::written_refs::{
     WrittenRefId,
 };
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, NsViewError, resolve_ns_path};
-use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
+use slip_kiln::kiln::definition_lookup::{
+    DeclIdentityMove, NamespaceRename, definition_candidate_row, definition_candidates,
+    definition_candidates_after_move,
+};
 use slip_kiln::kiln::requal::{
     MemberDeclaratorForm, RequalSession, SplitSegmentRefusal, UnchangedDeclarator,
     respell_admissible, respell_member_declarator_admissible, respell_member_declarator_in_place,
@@ -395,17 +398,50 @@ pub(super) fn judge_unnamed_reroot(
     keys: &mut Keys<'_>,
 ) -> Option<(ExpectedBinding, Replacement, Option<Replacement>)> {
     let row = ask.unit.ast().written_refs.get(ask.anchor);
+    let trace = unnamed_trace(ask);
     if !provisional_site(ask) || row.found.or(row.entity).is_some() {
+        if let Some(trace) = &trace {
+            eprintln!(
+                "{trace} provisional={} found={:?} entity={:?} tier={:?} head={} retained={} wrapped_refusal={} anchor_flags={:#x} terminal_flags={:#x} terminal_role={:?}",
+                provisional_site(ask),
+                row.found,
+                row.entity,
+                ask.tier,
+                ask.head,
+                ask.retained.is_some(),
+                ask.refuse_wrapped_retained,
+                row.flags,
+                ask.unit.ast().written_refs.get(ask.terminal).flags,
+                ask.unit.ast().written_refs.get(ask.terminal).role,
+            );
+        }
         return None;
     }
-    let expected = dependent_binding(ask)?;
-    let (components, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
+    let binding = dependent_binding(ask);
+    if binding.is_none()
+        && let Some(trace) = &trace
+    {
+        trace_unnamed_binding(ask, trace);
+    }
+    let expected = binding?;
+    let (components, global) = unnamed_result(&trace, "chain", chain(ask.unit.ast(), ask.anchor))?;
     if components.len() != ask.qualifiers.len() + 1 {
+        if let Some(trace) = &trace {
+            eprintln!(
+                "{trace} qualifier_count={} chain_count={}",
+                ask.qualifiers.len(),
+                components.len()
+            );
+        }
         return None;
     }
-    let anchor = anchor_piece(ask, keys, true).ok()?;
-    only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo)).ok()?;
-    let (lead, path) = reroot(ask, global).ok()?;
+    let anchor = unnamed_result(&trace, "anchor_piece", anchor_piece(ask, keys, true))?;
+    unnamed_result(
+        &trace,
+        "only_tokens",
+        only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo)),
+    )?;
+    let (lead, path) = unnamed_result(&trace, "reroot", reroot(ask, global))?;
     let rooted = if lead {
         None
     } else {
@@ -414,7 +450,55 @@ pub(super) fn judge_unnamed_reroot(
         spliced(ask, &replacement).then_some(replacement)
     };
     let replacement = spelled(lead, path, anchor, 1);
-    spliced(ask, &replacement).then_some((expected, replacement, rooted))
+    let splice = spliced(ask, &replacement);
+    if let Some(trace) = &trace {
+        eprintln!("{trace} splice={splice} rooted={}", rooted.is_some());
+    }
+    splice.then_some((expected, replacement, rooted))
+}
+
+fn unnamed_trace(ask: &Ask<'_>) -> Option<String> {
+    std::env::var_os("SLIP_D1_UNNAMED_TRACE")?;
+    let (file, lo, hi) = ask.site;
+    let path = String::from_utf8_lossy(ask.unit.real_path(file)?);
+    let test = std::env::var_os("SLIP_D1_UNNAMED_TRACE").is_some_and(|mode| mode == "all");
+    let selected = [
+        ("/Hashing.h", 18538),
+        ("/STLExtras.h", 53131),
+        ("/bit.h", 12013),
+        ("/bit.h", 12259),
+        ("/BinaryStreamReader.h", 3171),
+        ("/Parallel.h", 4127),
+        ("/SourceMgr.cpp", 3943),
+    ];
+    (test || selected.iter().any(|&(suffix, start)| start == lo && path.ends_with(suffix)))
+        .then(|| format!("d1-unnamed\t{path}\t{lo}\t{hi}"))
+}
+
+fn unnamed_result<T>(trace: &Option<String>, stage: &str, result: Result<T, Why>) -> Option<T> {
+    if let (Some(trace), Err(reason)) = (trace, &result) {
+        eprintln!("{trace} {stage}={reason:?}");
+    }
+    result.ok()
+}
+
+fn trace_unnamed_binding(ask: &Ask<'_>, trace: &str) {
+    let ast = ask.unit.ast();
+    let row = ast.written_refs.get(ask.terminal);
+    let span = slip_kiln::written::expression_name_span(ask.unit, ask.terminal);
+    let file_range = span.and_then(|span| file_range_of_span_in(&ask.unit.tokens(), span));
+    let exact =
+        file_range.is_some_and(|r| r.tier == Tier::File && (r.file, r.lo, r.hi) == ask.site);
+    let candidate = definition_candidate_row(ast, row.range);
+    let evidence = definition_candidates(ast, ask.unit.sm(), ask.terminal, None);
+    let moved =
+        ask.partial_move.map(|movement| definition_candidates_after_move(movement, ask.terminal));
+    let whole = ask.world.whole_namespace_renamed();
+    let anchor_is_terminal = ask.anchor == ask.terminal;
+    eprintln!(
+        "{trace} dependent_binding=false anchor_is_terminal={anchor_is_terminal} span={span:?} exact={exact} candidate={candidate:?} terminal={:?} whole={whole} evidence={evidence:?} partial={moved:?}",
+        ask.terminal,
+    );
 }
 
 pub(super) fn namespace_paths(rule: &MigrateRule) -> Option<(Vec<&str>, Vec<&str>)> {
