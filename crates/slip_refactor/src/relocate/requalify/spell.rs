@@ -1084,7 +1084,7 @@ fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<ImagePath, Why>
                     if got.is_some() {
                         Ok(())
                     } else {
-                        admit_moved(ast, &path, from.len(), &syms[..to.len()], &syms, target)
+                        admit_moved(ask, &path, from.len(), &syms[..to.len()], &syms, target)
                     }
                 });
             // `--to`'s components are never inline here: the root keeps its own
@@ -1108,13 +1108,14 @@ fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<ImagePath, Why>
 /// `--to` and gives it the root's child on the view's path (or, for the root
 /// itself, the new `--to`), the path must name the view (or `--to`).
 fn admit_moved(
-    ast: &Ast,
+    ask: &Ask<'_>,
     path: &[Component],
     root_len: usize,
     to: &[Symbol],
     image: &[Symbol],
     target: NsRef,
 ) -> Result<(), ImageLookupError> {
+    let ast = ask.unit.ast();
     let tu = NsRef::Real(ast.tu);
     // The longest prefix of `--to` that exists.
     let mut parent = tu;
@@ -1140,6 +1141,19 @@ fn admit_moved(
     let expected = if path.len() == root_len { to_ref } else { target };
     let cf = NsCounterfactual { new_ns: &new_ns, rehome_ns: &rehome, ..NsCounterfactual::NONE };
     let result = resolve_ns_path(ast, &cf, tu, image);
+    if let Err(error) = &result
+        && std::env::var_os("SLIP_D1_ADMIT_TRACE").is_some()
+    {
+        let (file, lo, hi) = ask.site;
+        let terminal = ast.written_refs.get(ask.terminal);
+        eprintln!(
+            "d1-admit-query\t{}\t{lo}\t{hi}\t{:?}\t{:?}\t{}\t{error:?}",
+            ask.unit.sm().file_name(file),
+            ask.tier,
+            terminal.role,
+            terminal.flags,
+        );
+    }
     // This lookup models a physical re-home of every opening of the child.
     // An actual migration edits the individually planned openings in place.
     // A refusal to cut a whole child opening supplies no lookup answer for

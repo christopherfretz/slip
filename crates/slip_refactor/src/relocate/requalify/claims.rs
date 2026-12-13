@@ -672,7 +672,15 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 head: row.head.is_some(),
                             };
                             let planned = spell::spell(&ask, keys, rung, view_side, view);
+                            let trace = collect
+                                && matches!(
+                                    planned,
+                                    Err(Why::Spell(SpellRejected::AdmitImageLookupFailed))
+                                )
+                                && std::env::var_os("SLIP_D1_ADMIT_TRACE").is_some();
                             if collect {
+                                let mut binding = false;
+                                let mut rejected = Vec::new();
                                 offer = if matches!(
                                     planned,
                                     Err(Why::Spell(SpellRejected::AnchorUnnamed))
@@ -681,6 +689,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 {
                                     Offer::unnamed_reroot(expected, &replacement, rooted)
                                 } else if let Some(expected) = spell::judge_binding(&ask, keys) {
+                                    binding = true;
                                     let spellings = spell::judge_spellings(
                                         &ask,
                                         keys,
@@ -688,10 +697,29 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                         judge_target,
                                         Some(expected),
                                     );
+                                    if trace {
+                                        rejected.extend(spellings.iter().filter_map(
+                                            |(rung, attempt)| {
+                                                attempt.as_ref().err().map(|error| (*rung, *error))
+                                            },
+                                        ));
+                                    }
                                     Offer::from_edit(spellings, expected)
                                 } else {
                                     None
                                 };
+                                if trace {
+                                    let terminal = ast.written_refs.get(row.terminal);
+                                    eprintln!(
+                                        "d1-admit-offer\t{}\t{lo}\t{hi}\t{:?}\t{:?}\t{}\twhole={}\tbinding={binding}\toffer={}\trejected={rejected:?}",
+                                        unit.sm().file_name(file),
+                                        tier,
+                                        terminal.role,
+                                        terminal.flags,
+                                        world.whole_namespace_renamed(),
+                                        offer.as_ref().is_some_and(|r| !r.candidates.is_empty()),
+                                    );
+                                }
                             }
                             match planned {
                                 Ok(spell::Spelled::Replace(s)) => Stance::Replace {
