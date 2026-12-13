@@ -1452,10 +1452,12 @@ mod tests {
     // (322, pattern friend identity), WP-5141 (323, ODR-use records),
     // WP-4972 (324, `_Pragma` operand fates), WP-5182 (325, conditional
     // provenance), WP-5183 (326, skipped include guard proofs), and
-    // WP-5013 (327, selected-constructor rows).
+    // WP-5013 (327, selected-constructor rows), WP-4977 (328, immediate
+    // escalation diagnostic), WP-5197 (329, converted dependent alias arguments),
+    // and WP-5196 (330, skipped probes in the include lookup log).
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-327");
+        let base = test_dir("pch-330");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1474,8 +1476,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &327u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0x7f46_a58b_1e5b_9170u64.to_le_bytes());
+        assert_eq!(&header[..4], &330u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x5ae7_d2fb_0943_4231u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
@@ -1524,7 +1526,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &207u32.to_le_bytes(), "expected current image format 207");
+        assert_eq!(&img.bytes[..4], &210u32.to_le_bytes(), "expected current image format 210");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1538,10 +1540,9 @@ mod tests {
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // The previous Slip pin used image format 204. Kiln WP-5134 carries
-        // pattern friend links in format 206. WP-5013 adds selected-constructor
-        // rows in format 207.
-        img.bytes[..4].copy_from_slice(&204u32.to_le_bytes());
+        // The previous Slip pin used image format 209. Kiln WP-5123 adds the
+        // written head location for pattern operator rows to the image.
+        img.bytes[..4].copy_from_slice(&209u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);
