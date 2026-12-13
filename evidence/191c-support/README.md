@@ -1,0 +1,2 @@
+Same-pin control 254176ee5 (main + Kiln 1a397ef62), SupportTests, judged 12-13: 27.2% (1057/3889), wrong 0, refused 1, verify_rejected 14, indeterminate 113.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
