@@ -628,11 +628,13 @@ is a **dependency entity** if
   above; `wp216_limit_iii_only_a_group_with_a_skipped_inclusion`,
   `wp216_r4_configuration_input_buckets`). WP-431 discharges that cause
   if Kiln WP-3865 identifies every such directive's target, including
-  targets of nested directives, as a read-only file outside the
-  recorded ordering graph. A read-only file is ordering-relevant when
-  a recorded inclusion chain from it reaches an owned or rebuilt file.
-  An unknown path, including a multiply linked file without a unique
-  ownership path, cannot discharge the cause. Slip uses the recorded
+  targets of nested directives, as a read-only file the observer entered
+  and that lies outside the recorded ordering graph. A read-only file is
+  ordering-relevant when a recorded inclusion chain from it reaches an
+  owned or rebuilt file.
+  An unopened file's inclusion closure is unavailable. An unknown path,
+  including a multiply linked file without a unique ownership path,
+  also keeps the cause. Slip uses the recorded
   observer search and `FileId` without searching again or reading a
   skipped target. A group whose only configuration input is a
   compiler predefine (a definition Kiln records
@@ -4015,7 +4017,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |
 | `verify.ownership.made`, `.fixed`, `.lists`, `.bytes`, `.clipped`, `.unkeyable` | ownership record counts for section 35 (`model.md` §8.9, WP-150): `Made` entries, `Fixed` entries, blob ids, summed encoded blob bytes, `Fixed` display names clipped to at most 4096 bytes, and unkeyable entries (`Made` with `post: None` plus `Fixed` with `as: unkeyable`); all six emitted on every `ok` verify shard under a non-empty rule table, absent when rules are empty |
 | `verify.ownership.cmdline_skipped_groups` | read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` definition, a `-U` undefine that ended a definition, or a macro derived under one, and were not already refused by rule (2) (§2.1 limit (iii), section 47, WP-180 limit (iii) option (c)): each that holds a skipped inclusion directive (directly or in a nested group) makes `<order>` indeterminate unless all skipped targets pass the WP-431 check (§2.1 (iii)); emitted on an `ok` verify shard under a non-empty rule table only when not 0, and summed in `ownership.counters` when not 0 |
-| `verify.ownership.predefine_skipped_includes` | Read-only skipped conditional groups with a skipped inclusion and only a compiler-predefine read through this or an earlier branch (WP-216, §2.1 (iii)). An informational lower bound, emitted on an `ok` verify shard under a non-empty rule table and summed and noted when nonzero. |
+| `verify.ownership.predefine_skipped_includes` | Read-only skipped conditional groups with a skipped inclusion and only a compiler-predefine read through this or an earlier branch (WP-216, §2.1 (iii)). These groups do not make `<order>` indeterminate. The count is a lower bound. It omits reads through a definition or `#undef` made in a group the predefine governs, names left unbound by the observer and `__has_include` or `__has_feature` conditions. It can count a group governed by a `-D` only through a skipped definition or `#undef` (L1). A `-D` that repeats a predefine is classified as command-line input. A forced include that repeats a predefine hides the group from this count, and a forced `#undef` that decides a group is silent until Kiln WP-3971. Emitted on an `ok` verify shard under a non-empty rule table, summed and noted when nonzero. |
 | `verify.ownership.cmdline_once_guard_skips` | guard and once skips (`SkippedGuard`, `SkippedOnce`) of read-only files, in any context, whose inclusion row's Kiln provenance (`Inclusion::provenance`) has `CMDLINE`: a command-line `-D`, a `-U` or a forced include decided the skip, through the guard definition or the `#pragma once`/`#import` that marked the file (Kiln WP-3963/3971), other than the row rule (2) refused with (§2.1 limit (iii), WP-247 fix round 1): they do **not** make `<order>` indeterminate (a forced include is what CMake's precompiled header is). A skip a predefine alone decided (`PREDEFINE`) is not counted; a skip whose flag the dependency's build passes too is (Slip sees one build). Emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
 | `verify.outcome.waived` | keys the `by_outcome` section waives (§4 step 5, WP-342): the verdict's `total`; present only with the section |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
@@ -5323,7 +5325,7 @@ stale rule <index> direct <n> kept_via <n> <main file>    at most 100, then `sta
 unused rule <index>
 kept <key> held <n> via <n> unfit <n>[ <name>]   for each kept key not held by some folded observer with via 0 and unfit 0 (WP-220 fix round 2)
 ownership pending <causes, ", "> at <file>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    at most 100, then `ownership pending: <n> more (see the report)`
-note: verify.ownership.predefine_skipped_includes <groups> (predefine skipped read-only group holding an inclusion, limit (iii))    WP-216 round 4, ledger row 86; omitted when 0
+note: verify.ownership.predefine_skipped_includes <groups> (predefine skipped read-only group holding an inclusion. Another build may enter it. This count is a lower bound, and these groups are not refused under limit (iii))    WP-216 round 4, ledger row 86; omitted when 0
 note: verify.ownership.cmdline_once_guard_skips <skips> (guard or once skip of a read-only file decided by a command-line macro or forced include; another build's flags may enter the file; not refused, limit (iii))    WP-247 fix round 1; omitted when 0
 note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group, limit (iii))    informational, omitted when 0
 note: cmdline skipped by macro[ (top 20 of <n>)]: <name>=<groups>, …    top 20 root macros by groups descending, macro name ascending on ties (N-g1); `(top 20 of <n>)` shown only when more than 20 distinct root macros occur

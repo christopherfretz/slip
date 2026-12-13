@@ -121,31 +121,34 @@ template<class T> struct has_result<T, void_t<adl_result<T>>> {
     }
 }
 
-/// Round-0 reuse rule R (migrate §10 and WP-431) rechecks skipped-search hits and misses.
+/// A skipped-search shadow can change the ownership verdict while every
+/// live input and lookup stays the same (migrate §10 and WP-431).
 #[test]
-fn wp431_survey_refreshes_unopened_skipped_targets() {
+fn wp431_survey_refreshes_skipped_search_shadows() {
     let root = test_root("skipped-include-cache");
     let src = root.join("src");
     let dep = root.join("dep");
+    let stable = dep.join("stable");
     let store_dir = root.join("store");
     fs::create_dir(&src).unwrap();
-    fs::create_dir(&dep).unwrap();
+    fs::create_dir_all(&stable).unwrap();
     fs::write(
         src.join("a.cpp"),
-        "#include \"dep/ro.h\"\nnamespace legacy { int move_me() { return 1; } }\n",
+        "#include \"dep/stable/target.h\"\n#include \"dep/ro.h\"\nnamespace legacy { int move_me() { return 1; } }\n",
     )
     .unwrap();
-    fs::write(dep.join("ro.h"), "#ifndef OMIT\n#include \"unopened.h\"\n#endif\n").unwrap();
+    fs::write(stable.join("target.h"), "#pragma once\n").unwrap();
+    fs::write(dep.join("ro.h"), "#ifndef OMIT\n#include \"target.h\"\n#endif\n").unwrap();
     let db = root.join("compile_commands.json");
     fs::write(
         &db,
         format!(
-            r#"[{{"directory":"{}","file":"src/a.cpp","command":"c++ -std=c++20 -I. -DOMIT -c src/a.cpp"}}]"#,
+            r#"[{{"directory":"{}","file":"src/a.cpp","command":"c++ -std=c++20 -I. -Idep/stable -DOMIT -c src/a.cpp"}}]"#,
             root.display(),
         ),
     )
     .unwrap();
-    let target = dep.join("unopened.h");
+    let shadow = dep.join("target.h");
 
     let args = [
         "migrate".into(),
@@ -165,7 +168,7 @@ fn wp431_survey_refreshes_unopened_skipped_targets() {
         "-j".into(),
         "1".into(),
     ];
-    let survey = |missing: bool, reused_store: bool| {
+    let survey = |shadowed: bool, reused_store: bool| {
         let (code, _, stderr) = run_slip(&args);
         assert_eq!(code, 0, "{stderr}");
         if reused_store {
@@ -183,19 +186,21 @@ fn wp431_survey_refreshes_unopened_skipped_targets() {
         assert_eq!(counter("m4.survey.skipped_include_probe"), Some(1));
         assert_eq!(
             counter("digest.causes.unsupported.kiln.skipped_include_rows"),
-            missing.then_some(1)
+            shadowed.then_some(1)
         );
-        assert!(shard.inputs.iter().flatten().all(|input| !input.path.ends_with(b"/unopened.h")));
-        assert!(shard.negatives.iter().flatten().all(|path| !path.ends_with(b"/unopened.h")));
+        let inputs = shard.inputs.as_ref().unwrap();
+        assert!(inputs.iter().any(|input| input.path.ends_with(b"/dep/stable/target.h")));
+        assert!(inputs.iter().all(|input| !input.path.ends_with(b"/dep/target.h")));
+        assert!(shard.negatives.iter().flatten().all(|path| !path.ends_with(b"/dep/target.h")));
         shard
     };
 
-    fs::write(&target, "#error the probe must not enter this file\n").unwrap();
-    let present = survey(false, false);
-    fs::remove_file(&target).unwrap();
-    let absent = survey(true, true);
-    fs::write(&target, "#error the probe must not enter this file\n").unwrap();
-    let restored = survey(false, true);
+    fs::write(&shadow, "#error the probe must not enter this file\n").unwrap();
+    let present = survey(true, false);
+    fs::remove_file(&shadow).unwrap();
+    let absent = survey(false, true);
+    fs::write(&shadow, "#error the probe must not enter this file\n").unwrap();
+    let restored = survey(true, true);
 
     assert_eq!(present.inputs, absent.inputs);
     assert_eq!(present.negatives, absent.negatives);

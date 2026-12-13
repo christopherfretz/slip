@@ -1421,7 +1421,7 @@ impl Walk<'_> {
         let skipped_rebuilt =
             self.propagate_skipped_rebuilt(inc, &entered, &edges, &tainted, rebuilt_seeds);
         self.check_tainted_skipped_groups(inc, &tainted);
-        self.check_read_only_skipped_groups(inc, &row_sites, &tainted, &edges);
+        self.check_read_only_skipped_groups(inc, &row_sites, &tainted, &edges, &entered);
         self.owned_state.skipped =
             SkippedInclusions::Ready { tainted, tainted_cutters, skipped_rebuilt };
     }
@@ -1723,9 +1723,9 @@ impl Walk<'_> {
     /// the `verify.ownership.cmdline_skipped_groups` counter and per-site
     /// notes, and, when it (or a group nested in it) holds a skipped
     /// inclusion directive, makes `<order>` indeterminate with
-    /// `kiln/skipped-include-rows` unless every target is known read-only
-    /// and outside the recorded ordering graph (WP-431). A group whose only
-    /// configuration input is a compiler predefine (Kiln's
+    /// `kiln/skipped-include-rows` unless every target was entered, is known
+    /// read-only and is outside the recorded ordering graph (WP-431).
+    /// A group whose only configuration input is a compiler predefine (Kiln's
     /// `DefSource::Predefined`) and that holds a skipped inclusion is
     /// counted in `predefine_skipped_includes`, not refused (WP-216 round 4,
     /// option B, ledger row 86; round 3 had made it indeterminate).
@@ -1735,10 +1735,11 @@ impl Walk<'_> {
         row_sites: &[SiteChain],
         tainted: &HashMap<FileId, Option<FileId>>,
         edges: &HashMap<FileId, Vec<usize>>,
+        entered: &HashSet<FileId>,
     ) {
         let mut walk: Option<crate::macro_walk::WalkResult> = None;
         let mut first = SkippedOpeners::default();
-        let skipped_includes = self.check_skipped_include_targets(inc, tainted, edges);
+        let skipped_includes = self.check_skipped_include_targets(inc, entered, edges);
         let track_cmdline = inc.stream.has_cmdline || inc.stream.has_predefined;
         if inc.main_file.is_some_and(|m| self.file_class(m) == Class::ReadOnly) {
             for cond in &inc.main_skipped_conds {
@@ -1838,10 +1839,11 @@ impl Walk<'_> {
     }
 
     /// Classify skipped targets only when the command-line replay can use them.
+    /// A file the observer did not enter has no inclusion closure to check.
     fn check_skipped_include_targets(
         &mut self,
         inc: &slip_kiln::inclusions::Inclusions,
-        tainted: &HashMap<FileId, Option<FileId>>,
+        entered: &HashSet<FileId>,
         edges: &HashMap<FileId, Vec<usize>>,
     ) -> Vec<Option<SkippedIncludeCheck>> {
         if !inc.stream.has_cmdline {
@@ -1849,9 +1851,10 @@ impl Walk<'_> {
         }
         let mut ordering_relevant = None;
         inc.check_skipped_includes(|file| {
-            self.read_only.has_known_path(file)
+            entered.contains(&file)
+                && self.read_only.has_known_path(file)
+                // The taint closure only contains non-read-only files.
                 && self.file_class(file) == Class::ReadOnly
-                && !tainted.contains_key(&file)
                 && !ordering_relevant
                     .get_or_insert_with(|| self.ordering_relevant_includers(inc, edges))
                     .contains(&file)

@@ -2503,7 +2503,9 @@ fn wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes() {
 /// (`docs/wp/WP-216.md`, round 5 open items).
 #[test]
 fn wp216_r5_rename_and_check_print_the_predefine_note() {
-    const NOTE: &str = "note: verify.ownership.predefine_skipped_includes 1 (predefine ";
+    const NOTE: &str = "note: verify.ownership.predefine_skipped_includes 1 \
+        (predefine skipped read-only group holding an inclusion. Another build may enter it. \
+        This count is a lower bound, and these groups are not refused under limit (iii))";
     let t = wp180_rename_f_tree("wp216-r5-predefine-note", "", false);
     t.write(
         "src/dep/dep.h",
@@ -2515,7 +2517,7 @@ fn wp216_r5_rename_and_check_print_the_predefine_note() {
     let out = rename(&t, &plan, &["--readonly", "src/dep", "--report", rep.to_str().unwrap()]);
     assert_eq!(out.code(), Some(0), "{out:?}");
     assert_eq!(last_state(&out), Some("verified"), "{out:?}");
-    assert!(out.stdout.lines().any(|l| l.starts_with(NOTE)), "{}", out.stdout);
+    assert!(out.stdout.lines().any(|l| l == NOTE), "{}", out.stdout);
     assert!(!out.stdout.contains("cmdline"), "{}", out.stdout);
     assert!(!out.stdout.contains("ownership pending"), "{}", out.stdout);
     let report = slip_model::json::parse(&std::fs::read(&rep).unwrap()).unwrap();
@@ -2541,7 +2543,7 @@ fn wp216_r5_rename_and_check_print_the_predefine_note() {
     ]);
     assert_eq!(check.code(), Some(0), "{check:?}");
     assert_eq!(last_state(&check), Some("verified"), "{check:?}");
-    assert!(check.stdout.lines().any(|l| l.starts_with(NOTE)), "{}", check.stdout);
+    assert!(check.stdout.lines().any(|l| l == NOTE), "{}", check.stdout);
     assert_eq!(check.id("result"), out.id("result"), "{check:?}");
 }
 

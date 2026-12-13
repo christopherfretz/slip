@@ -3822,7 +3822,8 @@ impl Report {
             let _ = writeln!(
                 out,
                 "note: {PREDEFINE_SKIPPED_COUNTER} {} (predefine skipped read-only group holding \
-                 an inclusion, limit (iii))",
+                 an inclusion. Another build may enter it. This count is a lower bound, \
+                 and these groups are not refused under limit (iii))",
                 self.predefine_skipped_includes,
             );
         }

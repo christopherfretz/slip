@@ -5783,15 +5783,21 @@ fn wp216_r4_predefine_skipped_include_exact() {
     }
 }
 
-/// Targets from Kiln WP-3865, including files never opened.
+/// Targets from Kiln WP-3865, including the two unopened wrappers from
+/// WP-431 review F1 and the tainted and rebuilt reaches from F2.
 const WP431_SKIPPED_TARGETS: &[(&str, &str, bool)] = &[
-    ("read-only", "#include \"warn.h\"\n", true),
+    ("opened-read-only", "#include \"warn.h\"\n", true),
+    ("unopened-read-only", "#include \"warn.h\"\n", false),
+    ("unopened-wrapper", "#include \"wrap.h\"\n", false),
+    ("unopened-wrapper-chain", "#include \"outer.h\"\n", false),
     ("owned", "#include \"../own/unentered.h\"\n", false),
+    ("tainted", "#include \"../own/tainted.h\"\n", false),
     ("not-found", "#include \"no-such.h\"\n", false),
     ("computed", "#include TARGET\n", false),
     ("rebuilt", "#include \"generated.h\"\n", false),
     ("hard-link", "#include \"../own/alias.h\"\n", false),
     ("ordering-relevant", "#include \"ordering.h\"\n", false),
+    ("reaches-rebuilt", "#include \"rebuilt-wrapper.h\"\n", false),
     ("nested-unresolved", "#include \"warn.h\"\n#if 1\n#include TARGET\n#endif\n", false),
     ("nested-missing", "#if 1\n#include \"no-such.h\"\n#endif\n", false),
     (
@@ -5805,10 +5811,13 @@ fn wp431_check_skipped_targets(channel: &str, condition: &str, args: &[&[u8]]) {
     let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
     for &(target, includes, determinate) in WP431_SKIPPED_TARGETS {
         let name = format!("wp431-{channel}-{target}");
-        // Enter the ordering wrapper first. Its recorded inclusion into owned
-        // code makes it ordering-relevant even though the wrapper is read-only.
+        // Enter the live controls first, so Kiln records their inclusion
+        // chains. The tainted target is then skipped from a read-only site.
         let first = match target {
+            "opened-read-only" => "#include \"dep/warn.h\"\n",
             "ordering-relevant" => "#include \"dep/ordering.h\"\n",
+            "reaches-rebuilt" => "#include \"dep/rebuilt-wrapper.h\"\n",
+            "tainted" => "#include \"own/tainted.h\"\n#include \"dep/taint-source.h\"\n",
             "hard-link" => "#include \"dep/alias.h\"\n",
             _ => "",
         };
@@ -5819,9 +5828,14 @@ fn wp431_check_skipped_targets(channel: &str, condition: &str, args: &[&[u8]]) {
             &[
                 ("own/own.h", own),
                 ("own/child.h", "namespace acme { void other(); }\n"),
-                ("own/unentered.h", "#error skipped\n"),
-                ("dep/warn.h", "#error \"C++11 required\"\n"),
-                ("dep/generated.h", "#error skipped\n"),
+                ("own/unentered.h", "namespace acme { void moved(); }\n"),
+                ("own/tainted.h", "#pragma once\nnamespace acme { struct Tainted {}; }\n"),
+                ("dep/taint-source.h", "#include \"../own/tainted.h\"\n"),
+                ("dep/warn.h", "namespace dep_ns { void warning(); }\n"),
+                ("dep/wrap.h", "#include \"../own/unentered.h\"\n"),
+                ("dep/outer.h", "#include \"wrap.h\"\n"),
+                ("dep/generated.h", "namespace dep_ns { void generated(); }\n"),
+                ("dep/rebuilt-wrapper.h", "#include \"generated.h\"\n"),
                 ("dep/alias.h", "void aliased();\n"),
                 ("dep/ordering.h", "#include \"../own/child.h\"\n"),
                 ("dep/dep.h", dep.as_str()),
@@ -5834,14 +5848,17 @@ fn wp431_check_skipped_targets(channel: &str, condition: &str, args: &[&[u8]]) {
         let (shard, out, ok) =
             wp180_disk_shard_edited(&root, "main.cpp", args, &["dep/generated.h"], |_, _| {});
         let out = out.expect("ok parse");
-        assert!(
-            shard.inputs.as_ref().expect("inputs").iter().all(|f| {
-                ![b"/warn.h".as_slice(), b"/unentered.h", b"/generated.h"]
-                    .iter()
-                    .any(|p| f.path.ends_with(p))
-            }),
-            "{name}: probe targets are not content inputs"
-        );
+        let inputs = shard.inputs.as_ref().expect("inputs");
+        let entered = |suffix: &[u8]| inputs.iter().any(|f| f.path.ends_with(suffix));
+        assert_eq!(entered(b"/warn.h"), target == "opened-read-only", "{name}");
+        assert_eq!(entered(b"/generated.h"), target == "reaches-rebuilt", "{name}");
+        for suffix in [b"/unentered.h".as_slice(), b"/wrap.h", b"/outer.h"] {
+            assert!(!entered(suffix), "{name}: probe targets are outside the inputs");
+        }
+        if target == "tainted" {
+            assert!(entered(b"/tainted.h"), "{name}");
+            assert!(!out.made.iter().any(|m| m.name == "acme::Tainted"), "{name}");
+        }
         let cause = out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
         let cmdline = !args.is_empty();
         let want =
