@@ -1,0 +1,4 @@
+candidate row: Ok(Some(WrittenRefId(12)))
+original: Err(Unkeyable(DeclId(80)))
+whole rename: Err(Unkeyable(DeclId(80)))
+partial move: Err(Unkeyable(DeclId(80)))

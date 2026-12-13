@@ -732,6 +732,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     None
                                 };
                             }
+                            spell::trace_pin_site(
+                                &ask,
+                                "planned_and_offered",
+                                (planned.as_ref().err(), offer.is_some()),
+                            );
                             match planned {
                                 Ok(spell::Spelled::Replace(s)) => Stance::Replace {
                                     pieces: s.pieces,

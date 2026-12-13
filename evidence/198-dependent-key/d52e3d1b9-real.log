@@ -1,0 +1,12 @@
+APInt.cpp STLExtras.h 53131 53146 projected=Closed(1)
+APInt.cpp STLExtras.h 53131 53146 id=WrittenRefId(67307) role=Expr flags=0x1 found=None entity=None exact=true candidate=Ok(Some(WrittenRefId(67307))) evidence=Closed(1)
+APInt.cpp parse: Outcome { status: Ok, errors: 0, warnings: 0, message: "" }
+SourceMgr.cpp STLExtras.h 53131 53146 projected=Closed(1)
+SourceMgr.cpp STLExtras.h 53131 53146 id=WrittenRefId(65045) role=Expr flags=0x1 found=None entity=None exact=true candidate=Ok(Some(WrittenRefId(65045))) evidence=Closed(1)
+SourceMgr.cpp parse: Outcome { status: Ok, errors: 0, warnings: 0, message: "" }
+Parallel.cpp STLExtras.h 53131 53146 projected=Closed(1)
+Parallel.cpp STLExtras.h 53131 53146 id=WrittenRefId(63235) role=Expr flags=0x1 found=None entity=None exact=true candidate=Ok(Some(WrittenRefId(63235))) evidence=Closed(1)
+Parallel.cpp parse: Outcome { status: Ok, errors: 0, warnings: 1, message: "" }
+BinaryStreamReader.cpp STLExtras.h 53131 53146 projected=Closed(1)
+BinaryStreamReader.cpp STLExtras.h 53131 53146 id=WrittenRefId(65045) role=Expr flags=0x1 found=None entity=None exact=true candidate=Ok(Some(WrittenRefId(65045))) evidence=Closed(1)
+BinaryStreamReader.cpp parse: Outcome { status: Ok, errors: 0, warnings: 0, message: "" }

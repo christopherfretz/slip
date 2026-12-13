@@ -429,22 +429,101 @@ pub(super) fn namespace_paths(rule: &MigrateRule) -> Option<(Vec<&str>, Vec<&str
     Some((parts(&rule.from)?, parts(&rule.to)?))
 }
 
+pub(super) fn trace_pin_site(ask: &Ask<'_>, gate: &str, result: impl std::fmt::Debug) {
+    use std::{collections::BTreeSet, sync::OnceLock};
+    static WATCH: OnceLock<BTreeSet<(String, u32, u32)>> = OnceLock::new();
+    let watch = WATCH.get_or_init(|| {
+        std::env::var("SLIP_PROBE_DEPENDENT_SITES")
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| {
+                let mut columns = line.split('\t');
+                Some((
+                    columns.next()?.to_owned(),
+                    columns.next()?.parse().ok()?,
+                    columns.next()?.parse().ok()?,
+                ))
+            })
+            .collect()
+    });
+    if watch.is_empty() {
+        return;
+    }
+    let (file, lo, hi) = ask.site;
+    let Some(path) = ask.unit.real_path(file).and_then(|path| std::str::from_utf8(path).ok())
+    else {
+        return;
+    };
+    let Some((_, suffix)) = path.rsplit_once("/src/llvm/") else {
+        return;
+    };
+    if watch.contains(&(suffix.to_owned(), lo, hi)) {
+        eprintln!("dependent-site\t{suffix}\t{lo}\t{hi}\t{gate}\t{result:?}");
+    }
+}
+
 fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
+    let result = |key: Option<Digest>| {
+        trace_pin_site(ask, "key", key);
+        key.map(|key| ExpectedBinding { key, requirement: Requirement::DefinitionCandidates })
+    };
+    trace_pin_site(ask, "dependent_binding", (ask.anchor, ask.terminal));
     if ask.terminal != ask.anchor {
         return None;
     }
     let span = slip_kiln::written::expression_name_span(ask.unit, ask.terminal)?;
     let range = file_range_of_span_in(&ask.unit.tokens(), span)?;
+    trace_pin_site(ask, "expression_range", (range.tier, range.lo, range.hi));
     if range.tier != Tier::File || (range.file, range.lo, range.hi) != ask.site {
         return None;
     }
-    let key = if ask.world.whole_namespace_renamed() {
+    let ast = ask.unit.ast();
+    let row = slip_kiln::kiln::definition_lookup::definition_candidate_row(
+        ast,
+        ast.written_refs.get(ask.terminal).range,
+    );
+    trace_pin_site(ask, "definition_row", row);
+    if ask.world.whole_namespace_renamed() {
         let (from, to) = namespace_paths(ask.rule)?;
-        definition_set_key(ask.unit, ask.terminal, NamespaceRename { from: &from, to: &to })?
+        let rename = NamespaceRename { from: &from, to: &to };
+        if row == Ok(Some(ask.terminal)) && std::env::var_os("SLIP_PROBE_DEPENDENT_SITES").is_some()
+        {
+            let evidence = slip_kiln::kiln::definition_lookup::definition_candidates(
+                ast,
+                ask.unit.sm(),
+                ask.terminal,
+                Some(rename),
+            );
+            trace_pin_site(ask, "whole", classify_definition_evidence(evidence));
+        }
+        result(definition_set_key(ask.unit, ask.terminal, rename))
     } else {
-        definition_set_key_after_move(ask.partial_move?, ask.terminal)?
-    };
-    Some(ExpectedBinding { key, requirement: Requirement::DefinitionCandidates })
+        trace_pin_site(ask, "partial_projection", ask.partial_move.is_some());
+        let movement = ask.partial_move?;
+        if row == Ok(Some(ask.terminal)) && std::env::var_os("SLIP_PROBE_DEPENDENT_SITES").is_some()
+        {
+            let evidence = slip_kiln::kiln::definition_lookup::definition_candidates_after_move(
+                movement,
+                ask.terminal,
+            );
+            trace_pin_site(ask, "partial", classify_definition_evidence(evidence));
+        }
+        result(definition_set_key_after_move(movement, ask.terminal))
+    }
+}
+
+fn classify_definition_evidence(
+    evidence: Result<
+        slip_kiln::kiln::definition_lookup::DefinitionCandidates,
+        impl std::fmt::Debug,
+    >,
+) -> String {
+    use slip_kiln::kiln::definition_lookup::DefinitionCandidates;
+    match evidence {
+        Ok(DefinitionCandidates::Closed(candidates)) => format!("Closed({})", candidates.len()),
+        Ok(DefinitionCandidates::Resolved(_)) => "Resolved".to_owned(),
+        other => format!("{other:?}"),
+    }
 }
 
 fn checked(ask: &Ask<'_>, candidate: JudgeSpelling) -> Result<JudgeSpelling, Why> {

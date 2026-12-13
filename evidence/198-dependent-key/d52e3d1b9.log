@@ -1,0 +1,4 @@
+candidate row: Ok(Some(WrittenRefId(12)))
+original: Closed(1)
+whole rename: Closed(1)
+partial move: Closed(1)
