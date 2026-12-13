@@ -949,7 +949,13 @@ fn random_run(g: &mut Rng, set: &EditSet) -> (Option<Report>, u64, Bad, Option<O
                 None => overlay_inputs(
                     &pre,
                     &post,
-                    &Overlay { edits: d(4), files: vec![], spellings: vec![], heads: Vec::new() },
+                    &Overlay {
+                        edits: d(4),
+                        files: vec![],
+                        spellings: vec![],
+                        heads: Vec::new(),
+                        residue: Vec::new(),
+                    },
                 ),
             };
             // Every entry is the overlay's or the pre shard's, so another

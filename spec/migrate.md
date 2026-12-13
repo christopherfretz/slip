@@ -2729,6 +2729,31 @@ combines their pin sets per site as a commutative, associative join:
 A `pin none` site does not end the pin loop while other sites of the round
 still offer new pins (WP-295, R-loop; design 09 §11.3).
 
+**D-3, residue budget.** After the ordinary pin and directive fallback loop
+settles, `slip migrate run --residue-budget N` may accept the remaining image
+with up to N distinct incurable physical sites. The default is 0. Corpus
+targets may set the same budget. With zero, or if the list exceeds the budget,
+the ordinary refusal and withheld image are returned. Sites that can still
+grow the pin or directive fallback set are processed before this decision.
+
+A residue site is a located final site refusal for which the migration has no
+usable pin (§11.9). Count it once per canonical pre-image file and byte range
+(regardless of the number of observers or reasons). At an insertion the end
+equals the start. The budget never admits a refusal of a subject or of the
+whole edit set, an invalid edit geometry, a failed ownership check, or an
+unresolved failure to map. All accepted namespace edits still form one
+indivisible move. The other ordinary checks, including the check for edits in
+files without a successful mapping reader, still apply.
+
+The accepted run reports `residue` entries with `path`, `lo`, `hi`,
+`expected_entities` (recorded keys, empty if no key was recorded), `reasons`
+and `observers` (pre-image readers and reporting observers). The entries are
+sorted by physical location and their lists are sorted and unique. The accepted
+edit set and its overlay carry the residue evidence as content-bound data.
+Every observer that reads a residue file in either image, or reported the
+site, gets the outcome `unverified: residue` (§10.2 of `verify.md`). Corpus
+reports include the sites and count beside movement and judge counts.
+
 For `slip migrate run` (Design 11 U4), each fold uses the sticky set of
 observers whose maps failed in earlier rounds (§4.3, S8). After the map,
 join its newly failed observers and new pins before the next fold. Every
@@ -3960,6 +3985,13 @@ component the name wrote below a namespace that is not the view's (the leader
 plan is uncertified (`m4.rq.uncertified`); clang 19 and `slip verify` judge the
 applied image. A spelling §11.5 does not admit is `refuse` with §11.5's reason.
 
+After the ladder has exhausted its certified choices and §11.9 has no
+usable pin, §8.3 may admit the site as residue. The ordinary claim and its
+reason remain available for the residue report. Admission keeps the site's
+written bytes when there is no eligible candidate to emit. It starts no
+new spelling attempt by itself. A proposed spelling that was not emitted
+still blocks the plan unless its exact file and range are admitted as residue.
+
 Class X (195-Ka §4): an owned name whose P0 is `spell` or `reroot` is
 `refuse(macro_body)` (tier 2), `refuse(rebuilt)` or `refuse(crossing)`, by the
 first component whose token `Sites::name_token` refuses, anchored at the
@@ -4034,6 +4066,12 @@ the anchor, `key` the key id of Kiln's `written::origin` of the anchor's
 entity (with none, an `Identifier` with no key, counted
 `m4.rq.edits.unkeyed`). A verify obligation is answered by the reference
 ending at the site's end (`spec/verify.md` §10.2).
+
+Residue is recorded separately from spelling obligations. If an
+uncertified candidate is available from the existing ladder and independent
+placement checks permit it, the candidate may be emitted as residue. Its
+bytes carry no certificate of the expected binding. Without such a candidate,
+keep the site as written.
 
 Every D or N row's spelling is Kiln's answer in the plan's projection
 (WP-405; Kiln KR-4 and KR-5, design 195-K §5): the `RequalSession` the
@@ -4232,11 +4270,20 @@ under J0); (3) every mover of the unit declaring a name the written name looked
 up (Kiln's `lookup_names` of each component, from the anchor to the leader;
 name equality, no lookup); (4) `pin none`, counted `m4.rq.pin_none`.
 
+The final `pin none` sites are eligible for the budget in §8.3. A site
+with one or more recorded pins does not become residue because those pins
+failed to make progress.
+
 ### 11.10 Floor and placement
 
 The requalifier writes no insertion: every `replace` is at a written name in
 place, so nothing asks `placement_admissible`. The floor check (design
 195-K §2.7, C-B) lands with the judge (K3).
+
+Residue does not relax placement, group, or overlap checks. Keeping a
+site as written requires the accepted edits to preserve that site's bytes.
+If a necessary move would instead break the accepted edit geometry, the
+ordinary refusal stands.
 
 ### 11.11 Counters (K2)
 

@@ -1899,7 +1899,7 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
 ```
 cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
         [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
-        [--only <substring>]… [--max-rounds <n>] [-j <n>]
+        [--only <substring>]… [--max-rounds <n>] [--residue-budget <n>] [-j <n>]
         [--slip <path>] [--verify-timeout <seconds>] [--keep]
 cargo xtask corpus migrate-plot <corpus>
 ```
@@ -1920,7 +1920,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   - a round with new pins or newly failed maps joins both sets and runs again
     within the round and pin limits;
   - it stops with `pin_none` when the round's refusals include a `pin none`
-    site and the round offers neither a new pin nor a new freeze;
+    site and the round offers neither a new pin nor a new freeze. When a
+    positive residue budget admits every remaining site, the stop is
+    `residue` and the accepted plan carries those sites (`migrate.md` §8.3);
   - it stops with `stuck` when no refusal is `pin none` and there is neither
     a new pin nor a new freeze;
   - it stops with `max_pins` when `--max-pins <n>` is given and the new pins
@@ -1928,6 +1930,15 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `--max-rounds`;
   - the last round with a newly failed map stops `map_incomplete`;
   - a set with a blocking refusal is never applied.
+
+  The target registry can supply an inherited integer `residue_budget`,
+  with 0 as the default. With admitted residue, verify considers every
+  selected observer, including those whose main file was not edited.
+  The result reports the site list and its count beside moved percentages
+  and judge counts. Observers that see residue have outcome
+  `unverified` and cause `residue`. They are outside both verified tiers
+  and the judged denominators. Clang diagnostics and independent verify
+  evidence remain available.
 
   It writes each round's JSON record plus the final round's unified patch,
   clang VFS overlay JSON (in §6.5's shape), `DECL` container, and summary

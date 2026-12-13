@@ -9,7 +9,7 @@ use std::fmt::Debug;
 use std::fs;
 use std::path::Path;
 
-use slip_model::container::{TRAILER_LEN, Writer};
+use slip_model::container::{Reader, TRAILER_LEN, Writer};
 use slip_model::edits::{
     Failure, FailureKind, HostRefusal, Instance, MacroSite, Piece, Place, Reason, Report, Role,
     Severity, SourcePlace, Subject, tiers,
@@ -22,7 +22,7 @@ use slip_model::formats::{JsonFormError, content_id, dump, transform_run_names, 
 use slip_model::hash::{content_digest, tagged_digest};
 use slip_model::json::{self, Value};
 use slip_model::keys::{KeyKind, Name, Parent, Rule};
-use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile, OverlaySpan};
+use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile, OverlaySpan, ResidueSite};
 use slip_model::result::{
     Category, FailedSpelling, Residue, RunVerdict, Spellings, Stale, State, Tally, TransformResult,
     Why,
@@ -836,6 +836,7 @@ fn sample() -> EditSet {
         unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
         pins: Vec::new(),
+        residue: Vec::new(),
     }
 }
 
@@ -916,6 +917,7 @@ fn overlay() -> Overlay {
             Obligation { file: 2, lo: 0, hi: 1, key: d(0x11) },
         ],
         heads: Vec::new(),
+        residue: Vec::new(),
     }
 }
 
@@ -1135,6 +1137,7 @@ fn small_set() -> EditSet {
         unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
         pins: Vec::new(),
+        residue: Vec::new(),
     }
 }
 
@@ -1179,7 +1182,109 @@ fn small_overlay() -> Overlay {
         }],
         spellings: vec![Obligation { file: 0, lo: 1, hi: 2, key: d(0x33) }],
         heads: Vec::new(),
+        residue: Vec::new(),
     }
+}
+
+/// `spec/migrate.md` §8.3: the same canonical pre-image residue records are
+/// carried by EDTS and OVLY. Empty residue retains the existing encodings.
+#[test]
+fn migration_residue_is_content_bound() {
+    let mut set = small_set();
+    set.refusals.push(refusal(Cause::SiteRefused, Some(0), 6, 9));
+    let bare_id = content_id(&set.to_bytes()).unwrap();
+    let site = ResidueSite {
+        path: b"/a".to_vec(),
+        lo: 6,
+        hi: 9,
+        expected_entities: vec![d(1), d(2)],
+        reasons: vec!["macro_body".to_owned()],
+        observers: vec![d(3)],
+    };
+    set.residue.push(site.clone());
+    let bytes = set.to_bytes();
+    assert_ne!(content_id(&bytes).unwrap(), bare_id);
+    assert_eq!(EditSet::from_bytes(&bytes).unwrap(), set);
+    assert_eq!(EditSet::from_json(&set.to_json()).unwrap(), set);
+    assert_eq!(undump(&json::parse(dump(&bytes).unwrap().as_bytes()).unwrap()).unwrap(), bytes);
+
+    let mut overlay = small_overlay();
+    let bare_id = content_id(&overlay.to_bytes()).unwrap();
+    overlay.residue.push(site);
+    let bytes = overlay.to_bytes();
+    assert_ne!(content_id(&bytes).unwrap(), bare_id);
+    assert_eq!(Overlay::from_bytes(&bytes).unwrap(), overlay);
+    assert_eq!(Overlay::from_json(&overlay.to_json()).unwrap(), overlay);
+    assert_eq!(undump(&json::parse(dump(&bytes).unwrap().as_bytes()).unwrap()).unwrap(), bytes);
+
+    // Older readers do not know the critical sections and reject the file.
+    for (bytes, kind, version, id) in [
+        (set.to_bytes(), EditSet::KIND, EditSet::VERSION, 4),
+        (overlay.to_bytes(), Overlay::KIND, Overlay::VERSION, 3),
+    ] {
+        let reader = Reader::open(&bytes, kind, version).unwrap();
+        assert_eq!(reader.ids().collect::<Vec<_>>(), vec![1, id]);
+        reader.section(1).unwrap();
+        assert_eq!(reader.finish().unwrap_err().kind, ErrorKind::UnknownSection);
+    }
+}
+
+/// `spec/migrate.md` §8.3: malformed or unmatched residue cannot be read in
+/// either format. A zero-length insertion point is a valid physical site.
+#[test]
+fn migration_residue_checks_its_refusals_and_geometry() {
+    use slip_model::edits::Side;
+    use slip_model::editset::InsertRefusal;
+
+    let mut set = small_set();
+    set.edits.clear();
+    set.insertions.refusals.push(InsertRefusal {
+        cause: Cause::Divergent,
+        file: 0,
+        at: 10,
+        side: Side::Before,
+        rank: 0,
+        reason: Reason::None,
+        subject: None,
+        display: None,
+        macro_site: None,
+        other: None,
+        other_insert: None,
+        observers: 1,
+        first: vec![d(3)],
+    });
+    set.residue.push(ResidueSite {
+        path: b"/a".to_vec(),
+        lo: 10,
+        hi: 10,
+        expected_entities: Vec::new(),
+        reasons: vec!["divergent".to_owned()],
+        observers: vec![d(3)],
+    });
+    assert_eq!(EditSet::from_bytes(&set.to_bytes()).unwrap(), set);
+
+    let mut invalid = set.clone();
+    invalid.residue[0].lo = 9;
+    assert!(EditSet::from_json(&invalid.to_json()).unwrap_err().message.contains("matching"));
+    let mut invalid = set.clone();
+    invalid.residue[0].hi = 11;
+    assert!(EditSet::from_json(&invalid.to_json()).unwrap_err().message.contains("pre-image"));
+    let mut invalid = set.clone();
+    invalid.residue[0].observers.push(d(3));
+    assert!(EditSet::from_json(&invalid.to_json()).unwrap_err().message.contains("unique"));
+    let mut invalid = set.clone();
+    invalid.state = SetState::Refused;
+    assert!(EditSet::from_json(&invalid.to_json()).unwrap_err().message.contains("refused"));
+    let mut invalid = set.clone();
+    invalid.insertions.refusals[0].cause = Cause::FileDiffers;
+    assert!(EditSet::from_json(&invalid.to_json()).unwrap_err().message.contains("cannot admit"));
+
+    let mut overlay = small_overlay();
+    overlay.residue = set.residue;
+    overlay.residue[0].path = b"/b".to_vec();
+    let err = Overlay::from_json(&overlay.to_json()).unwrap_err();
+    assert_eq!(err.path, "sections.residue[0]");
+    assert!(err.message.contains("pre-image"));
 }
 
 fn small_overlay_bytes() -> Vec<u8> {
