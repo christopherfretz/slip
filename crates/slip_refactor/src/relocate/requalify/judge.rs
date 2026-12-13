@@ -1,5 +1,6 @@
 //! Per-reader spelling candidates for D-1 (spec/migrate.md §11.4).
 
+use slip_digest::spelling::Requirement;
 use slip_model::FileRef;
 use slip_model::edits::Stance;
 
@@ -80,7 +81,9 @@ impl Offer {
         certified: bool,
         alternatives: Option<Self>,
     ) -> Self {
-        let check = if certified {
+        let check = if expected.requirement == Requirement::DefinitionCandidates {
+            JudgeCertificate::Post(PostReason::DefinitionCandidates)
+        } else if certified {
             JudgeCertificate::Plan
         } else {
             JudgeCertificate::Post(PostReason::UncertifiedKeep)

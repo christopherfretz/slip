@@ -80,13 +80,18 @@ pub struct SpellingRole {
     /// Index into the overlay's ordinary `spellings`.
     pub spelling: u64,
     pub observer: Digest,
-    /// Kiln `RefRole` of the required binding, under the plan's Kiln pin.
+    /// Kiln `RefRole` under the plan's pin, or `DEFINITION_CANDIDATES`.
     pub role: u8,
     /// Physical pre-image range of the candidate in the spelling's file.
     pub pre_lo: u64,
     pub pre_hi: u64,
     /// True when no ordinary edit requires this slot independently of D-1.
     pub candidate_only: bool,
+}
+
+impl SpellingRole {
+    /// The required proof is a complete Kiln definition-time candidate set.
+    pub const DEFINITION_CANDIDATES: u8 = 255;
 }
 
 /// One member of a [`HeadObligation`]: an anchor's spelling and the

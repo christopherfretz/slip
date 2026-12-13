@@ -1301,6 +1301,22 @@ fn first_of(table: &WrittenRefs, id: WrittenRefId, e: &Entry) -> (Loc, Lead) {
     }
 }
 
+/// Complete written expression name, including its recorded qualifier and lead.
+pub fn expression_name_span(unit: &Unit<'_>, id: WrittenRefId) -> Option<Span> {
+    let refs = &unit.ast().written_refs;
+    let row = refs.get(id);
+    if row.role != Role::Expr {
+        return None;
+    }
+    let (first, lead) = first_of(refs, id, row);
+    let lo = match lead {
+        Lead::First => first,
+        Lead::Global(lo) | Lead::Specifier(lo) => lo?,
+        Lead::Unknown => return None,
+    };
+    Some(Span::new(lo, row.range.hi))
+}
+
 /// A span as a key of a set.
 fn span_key(s: Span) -> (u32, u32) {
     (s.lo.to_raw(), s.hi.to_raw())

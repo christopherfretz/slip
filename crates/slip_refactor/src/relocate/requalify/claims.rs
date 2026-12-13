@@ -602,6 +602,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                             keys,
                                             spell::Rung::Reroot,
                                             Some(target),
+                                            Some(expected),
                                         );
                                         Offer::from_edit(spellings, expected)
                                     });
@@ -671,8 +672,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 head: row.head.is_some(),
                             };
                             if collect && let Some(expected) = spell::judge_binding(&ask, keys) {
-                                let spellings =
-                                    spell::judge_spellings(&ask, keys, rung, judge_target);
+                                let spellings = spell::judge_spellings(
+                                    &ask,
+                                    keys,
+                                    rung,
+                                    judge_target,
+                                    Some(expected),
+                                );
                                 offer = Offer::from_edit(spellings, expected);
                             }
                             match spell::spell(&ask, keys, rung, view_side, view) {

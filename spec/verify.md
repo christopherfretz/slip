@@ -5806,12 +5806,20 @@ answers. Associate each answer with the site's exact post-image range using
 the overlay's edit correspondence and Kiln's written-reference ranges. Use
 the role and pre-image key space of rules 1 and 4. For a dependent name with
 a complete definition-time candidate record from Kiln (WP-5210), compare
-the complete keyed set to the reader's expected set. A namespace-wide
+the complete keyed set to the reader's expected set. The comparison includes
+the declaration key, the found declaration key and the recorded lookup mode
+for each candidate. A resolved answer is distinct from a closed set even
+when the set has one member. Match the complete written name to the overlay
+range, then query Kiln at the terminal expression-name token. A namespace-wide
 prefix rule covers the all-moved case. A partial move requires Kiln's
 moved-set identity rule (WP-5220) when the key contains entities that
 stay. Without the required identity correspondence, the answer is
 unobserved. Taking a subset or instantiating a template supplies no
-such proof.
+such proof. In the overlay, a scoped D-1 spelling role of 255 identifies
+this candidate-set check. Its key is the tagged digest
+`definition-candidates-v1` of the length-prefixed, sorted, deduplicated
+candidate tuples (lookup mode byte, declaration key bytes, found key bytes).
+Ordinary spelling obligations keep their existing role and key encoding.
 
 Determine the required readers from the selected plan, its map evidence and
 the verified input and written-site records. Include readers of the name

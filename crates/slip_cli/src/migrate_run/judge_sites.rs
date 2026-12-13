@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use slip_digest::spelling::Role;
+use slip_digest::spelling::Requirement;
 use slip_model::edits::{Piece, Place, Stance};
 use slip_model::editset::{Cause, EditSet};
 use slip_model::overlay::{Obligation, Overlay, SpellingRole};
@@ -56,7 +56,7 @@ pub(crate) fn encode(sites: &[JudgeSite]) -> Vec<u8> {
         for c in &site.candidates {
             e.u8(c.rung as u8)
                 .digest(&c.expected.key)
-                .u8(c.expected.role as u8)
+                .u8(c.expected.requirement.wire())
                 .bool(c.check == JudgeCertificate::Plan);
             match &c.action {
                 JudgeAction::Keep => e.u8(0),
@@ -117,10 +117,12 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Vec<Offer>, String> {
         for _ in 0..n {
             let rung = read_rung(&mut d)?;
             let key = d.digest().map_err(wire_error)?;
-            let role = *Role::ALL
-                .get(usize::from(d.u8().map_err(wire_error)?))
-                .ok_or("invalid judge candidate role")?;
+            let requirement = Requirement::from_wire(d.u8().map_err(wire_error)?)
+                .ok_or("invalid judge candidate requirement")?;
             let certified = d.bool().map_err(wire_error)?;
+            if certified && requirement == Requirement::DefinitionCandidates {
+                return Err("definition candidates require a post-image answer".into());
+            }
             let action = match d.u8().map_err(wire_error)? {
                 0 if rung == JudgeRung::Keep => JudgeAction::Keep,
                 1 if rung != JudgeRung::Keep => {
@@ -132,7 +134,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Vec<Offer>, String> {
                 }
                 _ => return Err("invalid judge candidate action".into()),
             };
-            let expected = ExpectedBinding { key, role };
+            let expected = ExpectedBinding { key, requirement };
             if rung < start
                 || candidates.last().is_some_and(|c: &Candidate| c.rung > rung)
                 || candidates.first().is_some_and(|c| c.expected != expected)
@@ -286,7 +288,10 @@ pub(super) fn kept_spellings(
             && let Some(place) = place(set, site)
             && set.kept.binary_search(&place).is_ok()
         {
-            kept.extend(choice.joined.readings.values().map(|c| (place, c.expected.key)));
+            kept.extend(choice.joined.readings.values().filter_map(|candidate| {
+                matches!(candidate.expected.requirement, Requirement::Role(_))
+                    .then_some((place, candidate.expected.key))
+            }));
         }
     }
 }
@@ -365,11 +370,13 @@ pub(super) fn bind(
             for (&observer, candidate) in &choice.joined.readings {
                 let ob = Obligation { file, lo, hi, key: candidate.expected.key };
                 let index = overlay.spellings.binary_search(&ob).expect("candidate slot inserted");
-                let unconditional = match choice.joined.action {
-                    JudgeAction::Keep => place(set, site)
-                        .is_some_and(|place| ordinary_kept.contains(&(place, ob.key))),
-                    JudgeAction::Replace(_) => unqualified.contains(&ob),
-                };
+                let unconditional = candidate.expected.requirement
+                    != Requirement::DefinitionCandidates
+                    && match choice.joined.action {
+                        JudgeAction::Keep => place(set, site)
+                            .is_some_and(|place| ordinary_kept.contains(&(place, ob.key))),
+                        JudgeAction::Replace(_) => unqualified.contains(&ob),
+                    };
                 indices.insert(
                     index,
                     if unconditional { SlotUse::AlsoUnconditional } else { SlotUse::CandidateOnly },
@@ -378,7 +385,7 @@ pub(super) fn bind(
                 overlay.spelling_roles.push(SpellingRole {
                     spelling: index as u64,
                     observer,
-                    role: candidate.expected.role as u8,
+                    role: candidate.expected.requirement.wire(),
                     pre_lo: u64::from(site.lo),
                     pre_hi: u64::from(site.hi),
                     candidate_only: !unconditional,
@@ -485,7 +492,10 @@ mod tests {
                 .map(|&(rung, text)| Candidate {
                     rung,
                     action: JudgeAction::Replace(text.to_vec()),
-                    expected: ExpectedBinding { key, role: Role::Expr },
+                    expected: ExpectedBinding {
+                        key,
+                        requirement: Requirement::Role(slip_digest::spelling::Role::Expr),
+                    },
                     certified: rung == Rooted,
                 })
                 .collect(),

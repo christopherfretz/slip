@@ -321,6 +321,15 @@ impl<'u> World<'u> {
         }))
     }
 
+    /// Kiln WP-5210's prefix rule is valid only when every source opening
+    /// this reader sees moves whole. WP-5220 is needed for a partial move.
+    pub(super) fn whole_namespace_renamed(&self) -> bool {
+        !self.roots.is_empty()
+            && self.roots.values().all(|p| *p == Planned::Renamed)
+            && !self.has_wrapped_openings()
+            && !self.has_refused_openings()
+    }
+
     pub(super) fn has_wrapped_openings(&self) -> bool {
         !self.wrapped.is_empty()
     }

@@ -12,11 +12,11 @@ int detail::hash_value(Number a) { return a.n; }
 int main() { Number a{1}; return detail::hash_value(a += 3L) - 4; }
 "#;
 
-fn run(root: &Path, limit: &str) -> Value {
+fn run(root: &Path, limit: &str, source: &str, policy: &str) -> Value {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
-    fs::write(src.join("m.cpp"), SOURCE).unwrap();
+    fs::write(src.join("m.cpp"), source).unwrap();
     fs::write(
         dep.join("lookup.h"),
         "namespace legacy::detail {\n#if 1\ninline int fixed() { return 0; }\n#endif\n}\n\
@@ -37,7 +37,10 @@ fn run(root: &Path, limit: &str) -> Value {
         limit,
     ]);
     let summary = root.join("summary.json");
+    let policy_file = root.join("policy");
+    fs::write(&policy_file, policy).unwrap();
     for (flag, path) in [
+        ("--policy", policy_file),
         ("--db", cdb),
         ("--owned", src.clone()),
         ("--readonly", dep),
@@ -66,13 +69,13 @@ fn count(summary: &Value, name: &str) -> u64 {
 #[test]
 fn wp438_post_parse_certifies_the_conditional_namespace_view() {
     let disabled = test_root("wp438-judge-disabled");
-    let summary = run(&disabled, "0");
+    let summary = run(&disabled, "0", SOURCE, "");
     assert_eq!(count(&summary, "m4.rq.judge.passes"), 0, "{summary:?}");
     assert_eq!(count(&summary, "m4.rq.cert.post"), 0, "{summary:?}");
     assert_eq!(get_str(&summary, "plan_state"), Some("refused"), "{summary:?}");
 
     let enabled = test_root("wp438-judge-enabled");
-    let summary = run(&enabled, "4");
+    let summary = run(&enabled, "4", SOURCE, "");
     let passes = count(&summary, "m4.rq.judge.passes");
     assert!((1..=4).contains(&passes), "{summary:?}");
     assert!(count(&summary, "m4.rq.cert.post") > 0, "{summary:?}");
@@ -106,4 +109,66 @@ fn wp438_post_parse_certifies_the_conditional_namespace_view() {
         &["m.cpp"],
         &patch,
     );
+}
+
+#[test]
+fn wp438_post_parse_certifies_a_dependent_overload_set() {
+    let source = "namespace legacy {
+template<class T> int pick(T t) { return int(t); }
+int pick(int t) { return t; }
+}
+template<class T> int call(T t) { return legacy::pick(t); }
+int main() { return call(42) - 42; }
+";
+    let disabled = test_root("wp438-kj1-disabled");
+    let baseline = run(&disabled, "0", source, "");
+    assert_eq!(count(&baseline, "m4.rq.cert.post"), 0, "{baseline:?}");
+
+    let enabled = test_root("wp438-kj1-enabled");
+    let summary = run(&enabled, "4", source, "");
+    assert_eq!(count(&summary, "m4.rq.cert.post"), 1, "{summary:?}");
+    assert_eq!(count(&summary, "m4.rq.judge.refuted"), 0, "{summary:?}");
+    assert_eq!(count(&summary, "m4.rq.judge.unobserved"), 0, "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    let id = Digest::from_hex(get_str(&summary, "overlay").unwrap()).unwrap();
+    let store = Store::open(&enabled.join("store"), Access::Shared).unwrap();
+    let overlay =
+        Overlay::from_bytes(&store.read_object(Object::Overlay, &id).unwrap().unwrap()).unwrap();
+    let [binding] = overlay.spelling_roles.as_slice() else {
+        panic!("expected one definition-time obligation, got {:?}", overlay.spelling_roles);
+    };
+    assert_eq!(binding.role, slip_model::overlay::SpellingRole::DEFINITION_CANDIDATES);
+    assert!(binding.candidate_only);
+    assert_eq!(&source[binding.pre_lo as usize..binding.pre_hi as usize], "legacy::pick");
+    let patch = fs::read_to_string(enabled.join("final.patch")).unwrap();
+    assert!(patch.contains("return acme::pick(t);"), "{patch}");
+    wp343_compile_image(
+        "wp438-kj1",
+        &enabled.join("src"),
+        &enabled.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
+}
+
+#[test]
+fn wp438_split_namespace_has_no_whole_prefix_certificate() {
+    let source = "namespace legacy { struct Stay {}; }
+namespace legacy {
+template<class T> int pick(Stay, T t) { return int(t); }
+int pick(Stay, int t) { return t; }
+}
+template<class T> int call(legacy::Stay s, T t) { return legacy::pick(s, t); }
+int main() { return call(legacy::Stay{}, 42) - 42; }
+";
+    let root = test_root("wp438-kj1-split");
+    let summary = run(
+        &root,
+        "4",
+        source,
+        "stay legacy::Stay
+",
+    );
+    assert_eq!(count(&summary, "m4.rq.judge.passes"), 0, "{summary:?}");
+    assert_eq!(count(&summary, "m4.rq.cert.post"), 0, "{summary:?}");
 }

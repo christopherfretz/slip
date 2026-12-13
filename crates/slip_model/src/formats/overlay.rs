@@ -180,6 +180,9 @@ fn role_violation(x: &Overlay) -> Option<(Loc, &'static str)> {
         let Some(spelling) = x.spellings.get(role.spelling as usize) else {
             return Some((Loc::SpellingRole(i), "a role names no ordinary spelling"));
         };
+        if role.role == SpellingRole::DEFINITION_CANDIDATES && !role.candidate_only {
+            return Some((Loc::SpellingRole(i), "a definition set is a candidate-only obligation"));
+        }
         let file = &x.files[spelling.file as usize];
         if role.pre_lo >= role.pre_hi || role.pre_hi > file.pre.size {
             return Some((Loc::SpellingRole(i), "a role has no pre-image range"));

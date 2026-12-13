@@ -24,7 +24,8 @@ use std::path::{Path, PathBuf};
 
 use slip_digest::map::{counters as walk_counters, with_input};
 use slip_digest::spelling::{
-    Role, Spelling, WalkInputs, check_pre_string_claims, check_spellings_and_heads_with_roles,
+    Requirement, Spelling, WalkInputs, check_pre_string_claims,
+    check_spellings_and_heads_with_requirements,
 };
 use slip_digest::{
     Detail, MarkableEdit, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, Relax, RelaxScope,
@@ -752,14 +753,15 @@ fn overlay_walk<'o>(
                             existing_local,
                             existing_openings,
                         };
-                        let expected_roles = candidate_roles(l.overlay(), observer.id, &indices)?;
-                        let (mut res, by_head) = check_spellings_and_heads_with_roles(
+                        let requirements =
+                            candidate_requirements(l.overlay(), observer.id, &indices)?;
+                        let (mut res, by_head) = check_spellings_and_heads_with_requirements(
                             unit,
                             input,
                             &walk,
                             &obligations,
                             &heads,
-                            &expected_roles,
+                            &requirements,
                         );
                         // The members after the spellings, head by head:
                         // the numbering of `Overlay::obligation`.
@@ -879,11 +881,11 @@ fn overlay_again<R: Send>(
     Ok((shard, value.filter(|_| ok)))
 }
 
-fn candidate_roles(
+fn candidate_requirements(
     overlay: &Overlay,
     observer: Digest,
     indices: &[u64],
-) -> Result<Vec<Option<Role>>, String> {
+) -> Result<Vec<Option<Requirement>>, String> {
     if overlay.spelling_roles.is_empty() {
         return Ok(Vec::new());
     }
@@ -893,10 +895,8 @@ fn candidate_roles(
             overlay
                 .spelling_role(index, observer)
                 .map(|role| {
-                    Role::ALL
-                        .get(usize::from(role))
-                        .copied()
-                        .ok_or_else(|| format!("spelling {index} has unknown Kiln role {role}"))
+                    Requirement::from_wire(role)
+                        .ok_or_else(|| format!("spelling {index} has unknown requirement {role}"))
                 })
                 .transpose()
         })

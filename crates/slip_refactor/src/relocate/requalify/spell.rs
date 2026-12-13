@@ -33,6 +33,7 @@
 //! spelling and that the edit can be placed.
 
 use slip_digest::query::Keys;
+use slip_digest::spelling::{Requirement, definition_set_key};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
@@ -41,6 +42,7 @@ use slip_kiln::kiln::ast::written_refs::{
     WrittenRefId,
 };
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, NsViewError, resolve_ns_path};
+use slip_kiln::kiln::definition_lookup::NamespaceRename;
 use slip_kiln::kiln::requal::{
     MemberDeclaratorForm, RequalSession, SplitSegmentRefusal, UnchangedDeclarator,
     respell_admissible, respell_member_declarator_admissible, respell_member_declarator_in_place,
@@ -89,13 +91,11 @@ pub enum JudgeRung {
     Rooted = 4,
 }
 
-/// A binding that can be checked at this spelling's exact range. Dependent
-/// names require Kiln's complete definition-time set (KJ-1, WP-5210) and
-/// cannot use this single-entity witness in place of it.
+/// A binding that can be checked at this spelling's exact range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExpectedBinding {
     pub key: Digest,
-    pub role: RefRole,
+    pub requirement: Requirement,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +108,8 @@ pub enum PostReason {
     UncertifiedKeep,
     /// A later rung changes the bytes of P0's keep vote.
     KeepAlternative,
+    /// The candidate must preserve the complete definition-time set.
+    DefinitionCandidates,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,12 +150,6 @@ impl Form {
             Self::FullRooted => JudgeRung::Rooted,
         }
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LookupMode {
-    Plan,
-    Judge,
 }
 
 struct BuiltSpelling {
@@ -331,7 +327,7 @@ pub(super) fn spell(
     side: Side,
     view: DeclId,
 ) -> Result<Spelled, Why> {
-    let out = pieces_of(ask, keys, rung.into(), side, view, LookupMode::Plan)?;
+    let out = pieces_of(ask, keys, rung.into(), side, view, None)?;
     checked(ask, out.candidate).map(|candidate| candidate.spelling)
 }
 
@@ -343,10 +339,11 @@ pub(super) fn judge_spellings(
     keys: &mut Keys<'_>,
     p0: Rung,
     target: Option<(Side, DeclId)>,
+    expected: Option<ExpectedBinding>,
 ) -> Vec<(JudgeRung, Result<JudgeSpelling, Why>)> {
     debug_assert!(target.is_some() || p0 == Rung::Reroot);
     let (side, view) = target.unwrap_or((Side::S, ask.unit.ast().tu));
-    let mut build = |form: Form| match pieces_of(ask, keys, form, side, view, LookupMode::Judge) {
+    let mut build = |form: Form| match pieces_of(ask, keys, form, side, view, expected) {
         Ok(built) => (built.rung, checked(ask, built.candidate)),
         Err(reason) => (form.rung(), Err(reason)),
     };
@@ -355,8 +352,7 @@ pub(super) fn judge_spellings(
     let mut out = vec![initial];
     for form in [Form::Written, Form::FullUnrooted, Form::FullRooted] {
         let rung = form.rung();
-        if target.is_some() && rung > start && (form != Form::FullUnrooted || provisional_site(ask))
-        {
+        if target.is_some() && rung > start && (form != Form::FullUnrooted || expected.is_some()) {
             let candidate = build(form);
             if candidate.0 == rung {
                 out.push(candidate);
@@ -367,15 +363,46 @@ pub(super) fn judge_spellings(
 }
 
 /// The binding of an exact independently editable tier-0 name, including a
-/// keep that does not have replacement bytes. A dependent row needs KJ-1.
+/// keep that does not have replacement bytes.
 pub(super) fn judge_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
     if !provisional_site(ask) {
         return None;
     }
+    let row = ask.unit.ast().written_refs.get(ask.anchor);
+    let terminal = ask.unit.ast().written_refs.get(ask.terminal);
+    let dependent = terminal.flags & REF_DEPENDENT != 0;
+    if !dependent && row.flags & INCOMPLETE_BINDING != 0 {
+        return None;
+    }
+    let definition = if dependent { Some(dependent_binding(ask)?) } else { None };
     let (components, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
-    let anchor = anchor_piece(ask, keys).ok()?;
+    let anchor = anchor_piece(ask, keys, dependent).ok()?;
     only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo)).ok()?;
-    expected_binding(ask, &anchor.piece)
+    definition.or(match anchor.piece {
+        Piece::Spelled { key, .. } => {
+            Some(ExpectedBinding { key, requirement: Requirement::Role(row.role) })
+        }
+        _ => None,
+    })
+}
+
+fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
+    fn parts(path: &[Vec<u8>]) -> Option<Vec<&str>> {
+        path.iter().map(|part| std::str::from_utf8(part).ok()).collect()
+    }
+    if ask.terminal != ask.anchor || !ask.world.whole_namespace_renamed() {
+        return None;
+    }
+    let span = slip_kiln::written::expression_name_span(ask.unit, ask.terminal)?;
+    let range = file_range_of_span_in(&ask.unit.tokens(), span)?;
+    if range.tier != Tier::File || (range.file, range.lo, range.hi) != ask.site {
+        return None;
+    }
+    let from = parts(&ask.rule.from)?;
+    let to = parts(&ask.rule.to)?;
+    let rule = NamespaceRename { from: &from, to: &to };
+    let key = definition_set_key(ask.unit, ask.terminal, rule)?;
+    Some(ExpectedBinding { key, requirement: Requirement::DefinitionCandidates })
 }
 
 fn checked(ask: &Ask<'_>, candidate: JudgeSpelling) -> Result<JudgeSpelling, Why> {
@@ -418,17 +445,9 @@ fn provisional_site(ask: &Ask<'_>) -> bool {
         && !ask.refuse_wrapped_retained
         && ask.retained.is_none()
         && !matches!(terminal.role, RefRole::Redecl | RefRole::SpecTarget)
-        && terminal.flags & INCOMPLETE_BINDING == 0
-}
-
-fn expected_binding(ask: &Ask<'_>, piece: &Piece) -> Option<ExpectedBinding> {
-    let row = ask.unit.ast().written_refs.get(ask.anchor);
-    match piece {
-        Piece::Spelled { key, .. } if row.flags & INCOMPLETE_BINDING == 0 => {
-            Some(ExpectedBinding { key: *key, role: row.role })
-        }
-        _ => None,
-    }
+        && terminal.flags & (REF_INEXACT | REF_UNRESOLVED) == 0
+        && (terminal.flags & REF_DEPENDENT == 0 || terminal.role == RefRole::Expr)
+        && ask.unit.ast().written_refs.get(ask.anchor).flags & (REF_INEXACT | REF_UNRESOLVED) == 0
 }
 
 /// [`spell`] before its pieces are checked where they stand.
@@ -438,7 +457,7 @@ fn pieces_of(
     form: Form,
     side: Side,
     view: DeclId,
-    mode: LookupMode,
+    expected: Option<ExpectedBinding>,
 ) -> Result<BuiltSpelling, Why> {
     let ast = ask.unit.ast();
     let (components, global) = chain(ast, ask.anchor)?;
@@ -450,7 +469,9 @@ fn pieces_of(
         return head_pieces(ask, &components[..components.len() - 1], global, form, side, view)
             .map(|spelling| BuiltSpelling::certified(spelling, rung));
     }
-    let anchor = anchor_piece(ask, keys)?;
+    let definition =
+        expected.filter(|binding| binding.requirement == Requirement::DefinitionCandidates);
+    let anchor = anchor_piece(ask, keys, definition.is_some())?;
     only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo))?;
     let unqualified = components.len() == 1 && !global;
     let needs_declarator_proof =
@@ -472,11 +493,6 @@ fn pieces_of(
     let in_place_or_image_error = |anchor, image| match exact_spelling(anchor) {
         Err(Why::Spell(R::InPlaceNotRedecl)) => Err(Why::from(image)),
         other => other.map(BuiltSpelling::declarator),
-    };
-    let expected = if mode == LookupMode::Judge && provisional_site(ask) {
-        expected_binding(ask, &anchor.piece)
-    } else {
-        None
     };
     let (lead, path, post) = match form {
         Form::Reroot => {
@@ -531,6 +547,7 @@ fn pieces_of(
         (Form::Written, true) => JudgeRung::Rooted,
         _ => form.rung(),
     };
+    let post = post.or_else(|| definition.map(|key| (key, PostReason::DefinitionCandidates)));
     let check = match post {
         Some((expected, reason)) => SpellingCheck::Post { expected, reason },
         None => SpellingCheck::Plan,
@@ -755,12 +772,23 @@ struct AnchorPiece {
 
 /// An identifier or a recorded namespace operator redeclaration. Identifiers
 /// can be unkeyed. An operator's multi-token name must retain its selected key.
-fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Result<AnchorPiece, Why> {
+fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<AnchorPiece, Why> {
     let ast = ask.unit.ast();
-    let r = ast.written_refs.get(ask.anchor);
-    let named = r.found.or(r.entity).ok_or(R::AnchorUnnamed)?;
-    let name = ast.decls.get(named).name();
-    let key = r.entity.and_then(|e| keys.key_id(slip_kiln::written::origin(ask.unit, e)).ok());
+    let refs = &ast.written_refs;
+    let r = refs.get(ask.anchor);
+    let named = if definition {
+        // The closed-set obligation proves the binding. Use a recorded candidate
+        // only for the terminal identifier's spelling, checked at the token.
+        refs.found_at_definition(ask.anchor).and_then(|set| set.decls.first().map(|c| c.found))
+    } else {
+        r.found.or(r.entity)
+    };
+    let name = ast.decls.get(named.ok_or(R::AnchorUnnamed)?).name();
+    let key = if definition {
+        None
+    } else {
+        r.entity.and_then(|e| keys.key_id(slip_kiln::written::origin(ask.unit, e)).ok())
+    };
     if let Some(sym) = name.as_ident() {
         let text = ast.symbols().as_str(sym).as_bytes().to_vec();
         let (file, lo, hi) = ask.site;
@@ -1239,6 +1267,16 @@ fn reroot(ask: &Ask<'_>, global: bool) -> Result<(bool, Vec<Vec<u8>>), Why> {
 
 #[cfg(test)]
 mod judge_tests {
+    fn judge_spellings(
+        ask: &Ask<'_>,
+        keys: &mut Keys<'_>,
+        p0: Rung,
+        target: Option<(Side, DeclId)>,
+    ) -> Vec<(JudgeRung, Result<JudgeSpelling, Why>)> {
+        let expected = judge_binding(ask, keys);
+        super::judge_spellings(ask, keys, p0, target, expected)
+    }
+
     use slip_kiln::{ParseOptions, tree::Tree};
     use slip_model::transform::Ownership;
 
@@ -1398,7 +1436,10 @@ mod judge_tests {
                 assert_eq!(
                     candidate.check,
                     SpellingCheck::Post {
-                        expected: ExpectedBinding { key: *key, role: RefRole::Expr },
+                        expected: ExpectedBinding {
+                            key: *key,
+                            requirement: Requirement::Role(RefRole::Expr)
+                        },
                         reason: PostReason::LookupRefused(refusal),
                     }
                 );
@@ -1414,7 +1455,7 @@ mod judge_tests {
             "n",
             "acme",
             |ask, keys, view| {
-                assert!(!provisional_site(ask));
+                assert!(judge_binding(ask, keys).is_none());
                 let rungs = judge_spellings(ask, keys, Rung::Written, Some((Side::M, view)));
                 assert!(rungs.iter().all(|(_, candidate)| {
                     candidate.as_ref().ok().is_none_or(|c| c.check == SpellingCheck::Plan)
