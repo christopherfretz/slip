@@ -47,6 +47,13 @@ pub struct Outcome {
     pub message: String,
 }
 
+/// One error's physical caret in the same parse's `Shard::inputs`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiagnosticPoint {
+    pub input: usize,
+    pub offset: u32,
+}
+
 /// A deterministic quantity, named `word.word` in lower-case ASCII.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Counter {

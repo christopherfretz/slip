@@ -26,6 +26,7 @@ fn report(observers: u64, named: &[u8]) -> Report {
         }],
         spellings: vec![],
         heads: vec![],
+        spelling_roles: Vec::new(),
         residue: vec![ResidueSite {
             path: FILE.to_vec(),
             lo: 0,

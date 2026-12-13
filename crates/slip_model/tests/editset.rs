@@ -917,6 +917,7 @@ fn overlay() -> Overlay {
             Obligation { file: 2, lo: 0, hi: 1, key: d(0x11) },
         ],
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
         residue: Vec::new(),
     }
 }
@@ -1182,6 +1183,7 @@ fn small_overlay() -> Overlay {
         }],
         spellings: vec![Obligation { file: 0, lo: 1, hi: 2, key: d(0x33) }],
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
         residue: Vec::new(),
     }
 }

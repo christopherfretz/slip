@@ -23,7 +23,7 @@ use slip_model::formats::content_id;
 use slip_model::owned_lists::ExistingRecord;
 use slip_model::result::RunVerdict;
 use slip_model::text_escape::escape;
-use slip_model::{Digest, Observer, Phase, RunRecord, Shard, Status, json};
+use slip_model::{Digest, End, Observer, Phase, RunRecord, Shard, Status, json};
 use slip_verify::run::{Header, MapShard, Report};
 
 use crate::args::{self, VerifyArgs};
@@ -154,6 +154,84 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         Some(path) => harness_observers(&plan, path)?,
         None => commands::select_for_phase(&plan, &a.run, err),
     };
+    let migration = a.harness_selection.is_some()
+        && image.overlay_of().is_some_and(|(_, o)| !o.spelling_roles.is_empty());
+    let (summary, report) = verify_pass(
+        a,
+        &store,
+        (&plan, plan_id),
+        (&declared, declared_id),
+        &image,
+        &selected,
+        0,
+        migration,
+        err,
+    )?;
+
+    if let Some(path) = &a.report {
+        let mut doc = report.to_json();
+        if a.harness_selection.is_some()
+            && let json::Value::Object(fields) = &mut doc
+        {
+            fields.push((
+                "selected_observers".to_owned(),
+                json::Value::Array(
+                    selected.iter().map(|o| json::Value::Str(o.id.to_string())).collect(),
+                ),
+            ));
+            let accepted = report.accepting_observers();
+            fields.push((
+                "accepting_observers".to_owned(),
+                json::Value::Array(
+                    accepted.iter().map(|id| json::Value::Str(id.to_string())).collect(),
+                ),
+            ));
+            fields.push((
+                "run_wide_failure".to_owned(),
+                json::Value::Bool(report.run_wide_failure()),
+            ));
+            if migration && let Some((overlay, image)) = image.overlay_of() {
+                use slip_verify::run::migration::{JudgeInput, final_sites};
+                let sites =
+                    final_sites(image).ok_or_else(|| input("invalid migration spelling scope"))?;
+                let scoped = report
+                    .migration_verdicts(JudgeInput {
+                        plan: plan_id,
+                        declared: declared_id,
+                        round: a.round,
+                        overlay,
+                        sites: &sites,
+                    })
+                    .ok_or_else(|| input("missing migration verification scope"))?;
+                fields.push(("migration_verdicts".to_owned(), scoped.verdicts_json()));
+            }
+        }
+        write_report(path, &doc)?;
+    }
+
+    print(&report, &summary, &selected, a.report.as_deref(), out, err);
+    Ok(match report.verdict() {
+        RunVerdict::Verified => status::OK,
+        RunVerdict::NotVerified => status::FINDINGS,
+        RunVerdict::Incomplete => status::INCOMPLETE,
+    })
+}
+
+/// Runs the verifier on an already-bound plan and image. The caller owns the
+/// store and has checked map provenance and that this round can store verify
+/// shards.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn verify_pass(
+    a: &VerifyArgs,
+    store: &Store,
+    (plan, plan_id): (&slip_model::Plan, Digest),
+    (declared, declared_id): (&Declared, Digest),
+    image: &Image,
+    selected: &[Observer],
+    pre_round: u64,
+    migration: bool,
+    err: &mut dyn Write,
+) -> Result<(pool::Summary, Report)> {
     let closed_world = plan.closed_world
         && !a.strict_patterns
         && selected.len() == plan.observers.len()
@@ -165,16 +243,17 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
     if closed_world {
         worker.args.push("--closed-world".into());
     }
+    let diagnostics = diagnostic_dir(store, &mut worker.args, migration);
     let extra = JobExtra {
         transform: None,
-        post: Some(Post { pre: 0, declared: declared_id, image: image.to_post() }),
+        post: Some(Post { pre: pre_round, declared: declared_id, image: image.to_post() }),
         files: None,
     };
 
     let run = pool::run_with(
-        &store,
+        store,
         &plan_id,
-        &selected,
+        selected,
         Phase::Verify,
         a.round,
         &extra,
@@ -205,7 +284,11 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         plan_observers: plan.observers.len() as u64,
         run: args::os_bytes(summary.run_path.as_os_str()).into_owned(),
     };
-    let mut report = Report::new(header, &declared);
+    let mut report = Report::new(header, declared);
+    report.pre_round(pre_round);
+    if migration {
+        report.enable_migration_verdicts();
+    }
     report.set_pattern_premise(plan.closed_world, closed_world, a.strict_patterns);
     if let Some((ov_id, ov)) = image.overlay_of() {
         report.overlay(ov_id, ov);
@@ -221,16 +304,17 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
     let positions: HashMap<Digest, u64> =
         plan.observers.iter().enumerate().map(|(i, o)| (o.id, i as u64)).collect();
     let last = last_shards(&summary.run);
-    let mut ownership_fold = OwnershipFolder::new(&store);
-    for o in &selected {
-        let verify = this_runs_shard(&store, &plan_id, a.round, o, &last)?;
+    let diagnostic_jobs = diagnostics.as_ref().map(|_| single_completed_jobs(&summary.run.jobs));
+    let mut ownership_fold = OwnershipFolder::new(store);
+    for o in selected {
+        let verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
         // The comparison needs a map for parsed or diagnosed post-images.
         // Residue grading also uses the pre-image when the post job failed.
         let map = if report.has_residue_paths()
             || verify.as_ref().is_some_and(|s| {
                 matches!(s.outcome.status, Status::Ok | Status::Diagnosed | Status::Rejected)
             }) {
-            map_status(&store, &plan_id, 0, &o.id, Some(&mut report))?
+            map_status(store, &plan_id, pre_round, &o.id, Some(&mut report))?
         } else {
             None
         };
@@ -238,6 +322,12 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         ownership_fold
             .add_observer(&mut report, position, &o.id, &o.main.path, verify.as_ref(), map)
             .map_err(input)?;
+        if let (Some(dir), Some(shard), Some(Some(id))) = (&diagnostics, &verify, last.get(&o.id))
+            && diagnostic_jobs.as_ref().and_then(|jobs| jobs.get(&o.id)) == Some(&true)
+            && let Some(points) = crate::verify_diagnostics::read(dir, plan_id, *id, shard)
+        {
+            report.migration_diagnostic_points(position, shard, &points);
+        }
         report.directory_at(position, &o.command.directory);
     }
     let peak = ownership_fold
@@ -249,38 +339,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         report.set_ownership_counters(peak.counters());
     }
 
-    if let Some(path) = &a.report {
-        let mut doc = report.to_json();
-        if a.harness_selection.is_some()
-            && let json::Value::Object(fields) = &mut doc
-        {
-            fields.push((
-                "selected_observers".to_owned(),
-                json::Value::Array(
-                    selected.iter().map(|o| json::Value::Str(o.id.to_string())).collect(),
-                ),
-            ));
-            let accepted = report.accepting_observers();
-            fields.push((
-                "accepting_observers".to_owned(),
-                json::Value::Array(
-                    accepted.iter().map(|id| json::Value::Str(id.to_string())).collect(),
-                ),
-            ));
-            fields.push((
-                "run_wide_failure".to_owned(),
-                json::Value::Bool(report.run_wide_failure()),
-            ));
-        }
-        write_report(path, &doc)?;
-    }
-
-    print(&report, &summary, &selected, a.report.as_deref(), out, err);
-    Ok(match report.verdict() {
-        RunVerdict::Verified => status::OK,
-        RunVerdict::NotVerified => status::FINDINGS,
-        RunVerdict::Incomplete => status::INCOMPLETE,
-    })
+    Ok((summary, report))
 }
 
 /// The declared changes of `--declared` (or none): read, validated (a
@@ -452,6 +511,37 @@ pub(crate) fn write_report(path: &Path, report: &json::Value) -> Result<()> {
     Ok(())
 }
 
+// Eviction can restart a job with the same attempt number. Only a
+// single completed job can bind a sidecar that has no attempt nonce.
+fn single_completed_jobs(jobs: &[slip_model::Job]) -> HashMap<Digest, bool> {
+    let mut eligible = HashMap::new();
+    for job in jobs {
+        eligible
+            .entry(job.observer)
+            .and_modify(|eligible| *eligible = false)
+            .or_insert(job.attempt == 1 && job.end == End::Completed);
+    }
+    eligible
+}
+
+fn diagnostic_dir(
+    store: &Store,
+    worker_args: &mut Vec<OsString>,
+    enabled: bool,
+) -> Option<PathBuf> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    if !enabled {
+        return None;
+    }
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = store.scratch_dir().ok()?.join(format!("verify-diagnostics-{id}"));
+    std::fs::create_dir(&dir).ok()?;
+    worker_args.extend(["--verify-diagnostics-dir".into(), dir.clone().into_os_string()]);
+    Some(dir)
+}
+
 /// A temporary file in the directory of `path`: `.<name>.<pid>.tmp`.
 pub(crate) fn beside(path: &Path) -> PathBuf {
     let name = path.file_name().map_or_else(|| "report".into(), |n| n.to_string_lossy());
@@ -546,6 +636,28 @@ mod tests {
             peak_rss: 0,
             estimate: 0,
         }
+    }
+
+    #[test]
+    fn diagnostic_sidecar_requires_one_completed_job_even_after_eviction() {
+        let good = Digest([1; 32]);
+        let evicted = Digest([2; 32]);
+        let retried = Digest([3; 32]);
+        let twice = Digest([4; 32]);
+        let id = Some(Digest([9; 32]));
+        let jobs = [
+            job(good, id),
+            slip_model::Job { end: End::KilledMemory, ..job(evicted, None) },
+            job(evicted, id),
+            slip_model::Job { attempt: 2, ..job(retried, id) },
+            job(twice, id),
+            job(twice, id),
+        ];
+        let eligible = single_completed_jobs(&jobs);
+        assert!(eligible[&good]);
+        assert!(!eligible[&evicted]);
+        assert!(!eligible[&retried]);
+        assert!(!eligible[&twice]);
     }
 
     // §7: a shard is this run's only if its content id is the `shard` of

@@ -11,12 +11,13 @@ use crate::Digest;
 use crate::json::Value;
 use crate::overlay::{
     Content, HeadMember, HeadObligation, Obligation, Overlay, OverlayFile, OverlaySpan,
+    SpellingRole,
 };
 use crate::transform::is_file_path;
 use crate::wire::{Decoder, Encoder};
 
 use super::common::{
-    JResult, Result, dec_list, json_bytes, json_digest, json_uv, malformed, read_bytes,
+    JResult, Result, dec_list, json_bytes, json_digest, json_uv, malformed, read_bool, read_bytes,
     read_digest, read_list, read_record, read_uv,
 };
 use super::edits::record;
@@ -32,6 +33,8 @@ const OVERLAY: u64 = 1;
 const HEADS: u64 = 2;
 /// Accepted migration residue: critical, written only when not empty.
 const RESIDUE: u64 = residue::OVERLAY_ID;
+/// D-1 role requirements must not be dropped by an older reader.
+const SPELLING_ROLES: u64 = 4;
 
 /// The version an overlay is written in: version 2 iff any file carries
 /// `spans`, else version 1 (preserving version 1 bytes and content ids).
@@ -48,6 +51,7 @@ enum Loc {
     Head(usize),
     Member(usize, usize),
     Residue(usize),
+    SpellingRole(usize),
 }
 
 impl Loc {
@@ -61,6 +65,7 @@ impl Loc {
             Loc::Head(i) => format!("sections.heads[{i}]"),
             Loc::Member(i, j) => format!("sections.heads[{i}].members[{j}]"),
             Loc::Residue(i) => format!("sections.residue[{i}]"),
+            Loc::SpellingRole(i) => format!("sections.spelling_roles[{i}]"),
         }
     }
 }
@@ -164,8 +169,45 @@ fn violation(x: &Overlay, version: u32) -> Option<(Loc, &'static str)> {
             return Some((Loc::Member(i, j), "members are not strictly ascending by identifier"));
         }
     }
-    residue::violation(&x.residue, |path| x.find(path).map(|i| x.files[i].pre.size))
-        .map(|(i, what)| (Loc::Residue(i), what))
+    role_violation(x).or_else(|| {
+        residue::violation(&x.residue, |path| x.find(path).map(|i| x.files[i].pre.size))
+            .map(|(i, what)| (Loc::Residue(i), what))
+    })
+}
+
+fn role_violation(x: &Overlay) -> Option<(Loc, &'static str)> {
+    for (i, role) in x.spelling_roles.iter().enumerate() {
+        let Some(spelling) = x.spellings.get(role.spelling as usize) else {
+            return Some((Loc::SpellingRole(i), "a role names no ordinary spelling"));
+        };
+        if role.role == SpellingRole::DEFINITION_CANDIDATES && !role.candidate_only {
+            return Some((Loc::SpellingRole(i), "a definition set is a candidate-only obligation"));
+        }
+        let file = &x.files[spelling.file as usize];
+        if role.pre_lo >= role.pre_hi || role.pre_hi > file.pre.size {
+            return Some((Loc::SpellingRole(i), "a role has no pre-image range"));
+        }
+        let range = (spelling.lo, spelling.hi);
+        let at = file.spans.partition_point(|s| s.pre_hi <= role.pre_lo);
+        let replaced = file.spans.get(at).is_some_and(|s| {
+            (s.pre_lo, s.pre_hi) == (role.pre_lo, role.pre_hi) && (s.post_lo, s.post_hi) == range
+        });
+        let kept = (!file.spans.is_empty() || file.pre == file.post)
+            && file.kept_post_range(role.pre_lo, role.pre_hi) == Some(range);
+        if !replaced && !kept {
+            return Some((Loc::SpellingRole(i), "a role's range does not land at its spelling"));
+        }
+        if i > 0 {
+            let prev = &x.spelling_roles[i - 1];
+            if (prev.spelling, prev.observer) >= (role.spelling, role.observer) {
+                return Some((
+                    Loc::SpellingRole(i),
+                    "roles are not strictly ascending by spelling and observer",
+                ));
+            }
+        }
+    }
+    None
 }
 
 pub(super) fn check(x: &Overlay) -> std::result::Result<(), (String, &'static str)> {
@@ -201,6 +243,7 @@ pub(super) fn encode_as(x: &Overlay, extras: &[Extra<'_>], version: u32) -> Vec<
     }
     let mut h = Encoder::new();
     let mut re = Encoder::new();
+    let mut roles = Encoder::new();
     let mut sections = vec![(OVERLAY, e.as_bytes())];
     if !x.heads.is_empty() {
         h.count(x.heads.len());
@@ -216,6 +259,19 @@ pub(super) fn encode_as(x: &Overlay, extras: &[Extra<'_>], version: u32) -> Vec<
         residue::encode(&mut re, &x.residue);
         sections.push((RESIDUE, re.as_bytes()));
     }
+    if !x.spelling_roles.is_empty() {
+        roles.count(x.spelling_roles.len());
+        for r in &x.spelling_roles {
+            roles
+                .uv(r.spelling)
+                .digest(&r.observer)
+                .u8(r.role)
+                .uv(r.pre_lo)
+                .uv(r.pre_hi)
+                .bool(r.candidate_only);
+        }
+        sections.push((SPELLING_ROLES, roles.as_bytes()));
+    }
     seal(Overlay::KIND, version, &sections, extras)
 }
 
@@ -225,9 +281,10 @@ fn dec_content(d: &mut Decoder<'_>) -> Result<Content> {
 
 /// The overlay, its unknown ignorable sections, its content id, and its container version.
 pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Overlay, Vec<Extra<'_>>, Digest, u32)> {
-    let opened = open(bytes, Overlay::KIND, Overlay::VERSION, [OVERLAY, HEADS, RESIDUE])?;
+    let opened =
+        open(bytes, Overlay::KIND, Overlay::VERSION, [OVERLAY, HEADS, RESIDUE, SPELLING_ROLES])?;
     let version = opened.version;
-    let [section, heads_section, residue_section] = opened.sections;
+    let [section, heads_section, residue_section, roles_section] = opened.sections;
     let mut d = super::required(section, opened.end, "overlay has no overlay section")?;
     let edits = d.digest()?;
     let files_at = d.offset();
@@ -283,7 +340,28 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Overlay, Vec<Extra<'_>>,
     };
     let mut residue_offsets = Vec::new();
     let residue = residue::decode(residue_section, &mut residue_offsets)?;
-    let x = Overlay { edits, files, spellings, heads, residue };
+    let mut role_offsets = Vec::new();
+    let spelling_roles = if let Some(mut d) = roles_section {
+        let start = d.offset();
+        let roles = dec_list(&mut d, Some(&mut role_offsets), |d| {
+            Ok(SpellingRole {
+                spelling: d.uv()?,
+                observer: d.digest()?,
+                role: d.u8()?,
+                pre_lo: d.uv()?,
+                pre_hi: d.uv()?,
+                candidate_only: d.bool()?,
+            })
+        })?;
+        d.finish()?;
+        if roles.is_empty() {
+            return Err(malformed(start, "a spelling_roles section has no role"));
+        }
+        roles
+    } else {
+        Vec::new()
+    };
+    let x = Overlay { edits, files, spellings, heads, spelling_roles, residue };
     if let Some((l, what)) = violation(&x, version) {
         let at = match l {
             Loc::Files => files_at,
@@ -293,6 +371,7 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Overlay, Vec<Extra<'_>>,
             Loc::Head(i) => head_offsets.get(i).copied().unwrap_or(heads_at),
             Loc::Member(i, j) => member_offsets[i][j],
             Loc::Residue(i) => residue_offsets[i],
+            Loc::SpellingRole(i) => role_offsets[i],
         };
         return Err(malformed(at, what));
     }
@@ -308,10 +387,11 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Overlay, Vec<Extra<'_>>, Digest)> 
 // ---------------------------------------------------------------------------
 // JSON
 
-const NAMES: [SectionName; 3] = [
+const NAMES: [SectionName; 4] = [
     SectionName { id: OVERLAY, name: "overlay", required: true },
     SectionName { id: HEADS, name: "heads", required: false },
     SectionName { id: RESIDUE, name: "residue", required: false },
+    SectionName { id: SPELLING_ROLES, name: "spelling_roles", required: false },
 ];
 const FIELDS: [&str; 3] = ["edits", "files", "spellings"];
 const FILE_V1: [&str; 3] = ["path", "pre", "post"];
@@ -321,6 +401,7 @@ const SPAN: [&str; 4] = ["pre_lo", "pre_hi", "post_lo", "post_hi"];
 const OBLIGATION: [&str; 4] = ["file", "lo", "hi", "key"];
 const HEAD: [&str; 3] = ["file", "hi", "members"];
 const MEMBER: [&str; 2] = ["ident", "key"];
+const ROLE: [&str; 6] = ["spelling", "observer", "role", "pre_lo", "pre_hi", "candidate_only"];
 
 fn json_content(c: &Content) -> Value {
     record(CONTENT, [json_uv(c.size), json_digest(&c.content)])
@@ -383,6 +464,26 @@ pub(super) fn render_as(x: &Overlay, extras: &[Extra<'_>], version: u32) -> Valu
     if !x.residue.is_empty() {
         known.push(("residue", residue::render(&x.residue)));
     }
+    if !x.spelling_roles.is_empty() {
+        let roles = x
+            .spelling_roles
+            .iter()
+            .map(|r| {
+                record(
+                    ROLE,
+                    [
+                        json_uv(r.spelling),
+                        json_digest(&r.observer),
+                        json_uv(u64::from(r.role)),
+                        json_uv(r.pre_lo),
+                        json_uv(r.pre_hi),
+                        Value::Bool(r.candidate_only),
+                    ],
+                )
+            })
+            .collect();
+        known.push(("spelling_roles", Value::Array(roles)));
+    }
     render_container(Overlay::KIND, version, &NAMES, known, extras)
 }
 
@@ -408,7 +509,7 @@ fn read_span(v: &Value, at: &At<'_>) -> JResult<OverlaySpan> {
 pub(super) fn read_versioned(v: &Value) -> JResult<(Overlay, OwnedExtras, u32)> {
     let s = read_container(v, Overlay::KIND, Overlay::VERSION, &NAMES)?;
     let version = s.version;
-    let [Some(section), heads, residue] = s.known else {
+    let [Some(section), heads, residue, roles] = s.known else {
         unreachable!("read_container returns every required section")
     };
     let root = At::Root;
@@ -448,6 +549,31 @@ pub(super) fn read_versioned(v: &Value) -> JResult<(Overlay, OwnedExtras, u32)> 
         heads: match heads {
             None => Vec::new(),
             Some(v) => read_heads(v, &sections.key("heads"))?,
+        },
+        spelling_roles: match roles {
+            None => Vec::new(),
+            Some(v) => {
+                let at = sections.key("spelling_roles");
+                let roles = read_list(v, &at, |v, at| {
+                    let [spelling, observer, role, pre_lo, pre_hi, candidate_only] =
+                        read_record(v, at, ROLE)?;
+                    let role_at = at.key("role");
+                    let role = u8::try_from(read_uv(role, &role_at)?)
+                        .map_err(|_| role_at.error("role exceeds u8"))?;
+                    Ok(SpellingRole {
+                        spelling: read_uv(spelling, &at.key("spelling"))?,
+                        observer: read_digest(observer, &at.key("observer"))?,
+                        role,
+                        pre_lo: read_uv(pre_lo, &at.key("pre_lo"))?,
+                        pre_hi: read_uv(pre_hi, &at.key("pre_hi"))?,
+                        candidate_only: read_bool(candidate_only, &at.key("candidate_only"))?,
+                    })
+                })?;
+                if roles.is_empty() {
+                    return Err(at.error("a spelling_roles section has no role"));
+                }
+                roles
+            }
         },
         residue: residue::read(residue, &sections.key("residue"))?,
     };
