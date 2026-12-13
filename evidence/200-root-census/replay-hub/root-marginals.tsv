@@ -1,0 +1,22 @@
+recorded_rank	key	entity	exclusive_owned	also_held_owned	file	gate
+3	3884af7a24a253374906b0ef8bdca522cfdd582fecc9baccc6bc76b9a229d5b5	llvm::sys::getSwappedBytes	15	0	SwapByteOrder.h	Kiln anchor evidence
+4	37cdf5887813d0fb81ea6afa065fed69f7111383de47c2d82b0314396bd0a6b5	llvm::cl::applicator	9	0	CommandLine.h	Kiln projected lookup evidence
+8	4d4e8d355d73e9415947d29ce955012de5080b79095996271119b039cad67387	llvm::detail::unit	7	0	Chrono.h	Kiln projected lookup evidence
+9	937fb8e74c22a831e7d80ff3c53a5283b0b250ba1c5374cc9200afffb7cdd879	llvm::yaml::MappingTraits	7	0	YAMLTraits.h	Kiln projected lookup evidence
+10	ca9342bc6cc4f190d168f56bbda6c8cbb47a75530d3f7a9fe42c0aee2abdb26f	llvm::yaml::ScalarEnumerationTraits	6	0	YAMLTraits.h	Kiln projected lookup evidence
+13	126ede9d72ef511c8d3dd2cea8317cee5a50503df0a64b1d649dc7dc859df356	llvm::ilist_detail::is_valid_option	5	0	ilist_node_options.h	Kiln projected lookup evidence
+14	ba5c6e1b87a0f807fc0dd8ac0e59dca20993ec1fcc70fe45e0b46e4b71d2aaa9	llvm::yaml::SequenceTraits	5	0	YAMLTraits.h	Kiln projected lookup evidence
+16	3893252507db6dee07e0b2af638e304b8d40b379113e48661b8170742b781d60	llvm::FoldingSetTrait<type-parameter-0-0, typename enable_if<is_enum<_Tp>::value, void>::type>	4	0	FoldingSet.h	Kiln anchor evidence
+17	4133d661c035faf04cbdbacea1db39914dad3c67156e42274b6ae2da02c91cfc	llvm::ilist_detail::extract_sentinel_tracking	4	0	ilist_node_options.h	Kiln projected lookup evidence
+18	5a6f749d96bfbc9ec2f708efb2f982e2d40dec97b9b78d146cc8dc1be1a982d8	llvm::ilist_detail::extract_iterator_bits	4	0	ilist_node_options.h	Kiln projected lookup evidence
+20	d12b7a5955fe0878f3af05d4a94ab45ba4348b41501e364eafa8ce958e5576b4	llvm::ilist_detail::extract_tag	4	0	ilist_node_options.h	Kiln projected lookup evidence
+21	e6b945372974e8e7f2b3cba2fe37b54745e2b3b1a9a1179941ce6bd6cff6b206	llvm::ilist_detail::extract_parent	4	0	ilist_node_options.h	Kiln projected lookup evidence
+6	4ccdcc11b6d8e4771bfa507d5d7aea11a9d4c5e051dccddd5b53c1c1a27a3272	llvm::adl_detail::end_impl	2	0	ADL.h	Kiln anchor evidence
+7	732383253043b8e91070c4ba92478e94741575870e7dc6034c6d865ee0632327	llvm::adl_detail::begin_impl	2	0	ADL.h	Kiln anchor evidence
+11	e8869f5878b0f5545da0ee981fd4a1428d4fa4ab8a7a17c4b53e588c7ded3843	llvm::adl_detail::rbegin_impl	2	0	ADL.h	Kiln anchor evidence
+12	f098d2e8995569daf6486c813083a876ee69fa30eded5eba9515bdc389f2d8a9	llvm::adl_detail::rend_impl	2	0	ADL.h	Kiln anchor evidence
+19	85c74119f99d35b977a011b0e06d87717e8ab3dab608524e1b1fa8ac4b1a9c58	llvm::adl_detail::size_impl	2	0	ADL.h	Kiln anchor evidence
+1	add4c9c9391d0ffd9594591349739e812401f83973b01c577444ef4165daf616	llvm::yaml::IO	0	1137	YAMLTraits.cpp	Kiln placement evidence
+2	2a0d317f1960890f3c9c21bf98c697a2894279c5ff7a6ff7a1b6c79e7475e752	llvm::BitmaskEnumDetail::operator~	0	1137	BitmaskEnum.h	Slip macro-body rule
+5	c87942dec4b9361855d480653b2ce60431aa0b9440658c0242d38f284018a3df	llvm::BitmaskEnumDetail::any	0	1137	BitmaskEnum.h	Slip macro-body rule
+15	cfd858117f5d83316c252a6901bb105e860c08d38bbd6e8b04d0811303d2d6e1	llvm::yaml::SequenceElementTraits	0	11	YAMLTraits.h	Slip macro-body rule

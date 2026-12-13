@@ -1,0 +1,51 @@
+diff --git a/crates/slip_reduce/src/fold.rs b/crates/slip_reduce/src/fold.rs
+index 68929d4c8..1f6047663 100644
+--- a/crates/slip_reduce/src/fold.rs
++++ b/crates/slip_reduce/src/fold.rs
+@@ -2268,0 +2269,37 @@ fn fold_from_summary(
++    // Read-only replay: collect the actual fixed-point input graph once.
++    if pins_sorted.len() == 270 {
++        for (from, neighbors) in &ordinary_edges {
++            for to in neighbors.range((std::ops::Bound::Excluded(from), std::ops::Bound::Unbounded)) {
++                eprintln!("edge\tS6:ordinary_lookup\t{from}\t{to}");
++            }
++        }
++        for (primary, dependents) in &primary_to_dependents {
++            for dependent in dependents {
++                let (reason, _) = edge_reason(*primary, *dependent, "");
++                let rule =
++                    if reason == StayReason::PhysicalFriend { "PhysicalFriend" } else { "S7" };
++                eprintln!("edge\t{rule}\t{primary}\t{dependent}");
++            }
++        }
++        let mut reaches = BTreeSet::new();
++        for (_, row) in &all_lookup_holds {
++            if row.class != HoldClass::HReach {
++                continue;
++            }
++            let [HoldRoute { found, kind: RouteKind::AdlNs { bringers } }] = row.routes.as_slice()
++            else {
++                panic!("unexpected h_reach route in the recorded survey");
++            };
++            if let UnitRef::Keyed(to) = found {
++                for from in bringers {
++                    if let UnitRef::Keyed(from) = from {
++                        reaches.insert((*from, *to));
++                    }
++                }
++            }
++        }
++        for (from, to) in reaches {
++            eprintln!("edge\tS4:adl:h_reach\t{from}\t{to}");
++        }
++    }
++
+@@ -3344,0 +3382,8 @@ fn fold_from_summary(
++    // Keep all recorded rule witnesses, before stay-explain chooses one rule and caps its links.
++    if let [seed] = options.pins.as_slice() {
++        for ((key, rule), record) in &prov {
++            for from in &record.via {
++                eprintln!("witness\t{seed}\t{rule:?}\t{}\t{from}\t{key}", record.arm);
++            }
++        }
++    }

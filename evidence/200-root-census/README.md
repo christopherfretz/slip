@@ -5,8 +5,10 @@ Measure the final fold for Slip `ee2a102487f8044841a91ed82061388ed1b0b0be`, Kiln
 The program opens the store for shared access, uses the unchanged round-zero
 survey and reads the pin part from the round-five basis. It requires the
 unchanged recomputation to reproduce the exact basis digest
+`44ed1f88c2ffbafeed24a8d17f36343355974ba2142ac7322fcc4e2475872fe1`
+before running counterfactuals. The round report separately records
 `aed40928ef066ca66d63263b426e65e745019b459f8d68bc7dba1c4742ae7d27`
-before running counterfactuals. No source parse or edits are involved.
+as its `basis_id`. No source parse or migration edits are involved.
 
 Link `replay.rs` with `slip_model`, `slip_exec`, and `slip_reduce` from the
 build used for the measured revision. Invoke it as follows.
