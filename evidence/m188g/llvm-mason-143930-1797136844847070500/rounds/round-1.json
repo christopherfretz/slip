@@ -1,0 +1,921 @@
+{
+  "round": 1,
+  "stop_reason": "continue",
+  "planned": 151,
+  "unparsed": 0,
+  "edits": 0,
+  "edit_set_state": "refused",
+  "edit_set_id": "fae7531fa085ff6c81478d73f7c10cc4f1d660bb8de25a4fc3dca0a6965342e0",
+  "basis_id": "1e60890bf4ea461baac749af895e11142f8caa31a9f99da26414cc15473bf2b4",
+  "basis_verified": true,
+  "stay_set_size": 3,
+  "pins_added": 6,
+  "pins_total": 6,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 2839,
+  "stayers": 3,
+  "stay_seeds_by_rule": {
+    "S1g": 2,
+    "S2": 1
+  },
+  "t2_entities": [
+    {
+      "key": "fae7d7b1a756750ea1fa8a94f4ed68784a47c2ef95abb17af6db575ead51b123",
+      "name": "llvm::itaniumDemangle(std::basic_string_view<char>, bool)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/Demangle/Demangle.h"
+    }
+  ],
+  "sites_by_reason": {
+    "macro_body": 6
+  },
+  "pin_none_by_reason": {},
+  "pin_none_files": 0,
+  "pins_per_use": 6,
+  "pins_hf_only": 0,
+  "hf_roots": 0,
+  "macro_held": 6,
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 0,
+  "macro_edited_t2": 0,
+  "block_refusals": {
+    "include_split": 6,
+    "macro_body": 6
+  },
+  "requalify_refusals": {
+    "m4.rq.t2.declarative": 29
+  },
+  "contested": {},
+  "indeterminate": {
+    "unaccounted": 18445
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 0,
+  "wraps": 0,
+  "wrap_causes": {},
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 403578267352,
+  "peak_rss_max": 329670656,
+  "peak_rss_sum": 2295783424,
+  "forced_sites": [
+    {
+      "class": "f5.macro_body",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/BitmaskEnum.h",
+      "lo": 4003,
+      "hi": 4033
+    },
+    {
+      "class": "f5.macro_body",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/BitmaskEnum.h",
+      "lo": 7170,
+      "hi": 7208
+    },
+    {
+      "class": "f4.divergent",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h",
+      "lo": 14364,
+      "hi": 14382
+    },
+    {
+      "class": "f5.macro_body",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h",
+      "lo": 68496,
+      "hi": 68517
+    },
+    {
+      "class": "f5.directive_visibility_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/AMDGPUMetadata.cpp",
+      "lo": 633,
+      "hi": 638
+    },
+    {
+      "class": "f5.directive_visibility_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Atomic.cpp",
+      "lo": 572,
+      "hi": 577
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Atomic.cpp",
+      "lo": 1091,
+      "hi": 1110
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 1228,
+      "hi": 1230
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 1270,
+      "hi": 1272
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 1298,
+      "hi": 1300
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 1346,
+      "hi": 1348
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 1404,
+      "hi": 1406
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 1666,
+      "hi": 1671
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 1968,
+      "hi": 1973
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 2262,
+      "hi": 2267
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 2306,
+      "hi": 2311
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 2342,
+      "hi": 2347
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 2394,
+      "hi": 2399
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 2856,
+      "hi": 2861
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 2934,
+      "hi": 2939
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 3027,
+      "hi": 3032
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 3502,
+      "hi": 3507
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 3730,
+      "hi": 3735
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 3985,
+      "hi": 3990
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 4935,
+      "hi": 4940
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 5035,
+      "hi": 5040
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 5583,
+      "hi": 5588
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 5635,
+      "hi": 5640
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 5687,
+      "hi": 5692
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 6147,
+      "hi": 6152
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 6178,
+      "hi": 6183
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 6442,
+      "hi": 6447
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 6550,
+      "hi": 6555
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 6611,
+      "hi": 6616
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 6879,
+      "hi": 6884
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 6987,
+      "hi": 6992
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 7022,
+      "hi": 7027
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 7085,
+      "hi": 7090
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 7351,
+      "hi": 7356
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 7472,
+      "hi": 7477
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 7592,
+      "hi": 7597
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 7889,
+      "hi": 7894
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 8470,
+      "hi": 8475
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 8825,
+      "hi": 8830
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 9028,
+      "hi": 9033
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 9113,
+      "hi": 9118
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 9204,
+      "hi": 9209
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 9350,
+      "hi": 9355
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 9632,
+      "hi": 9637
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 9775,
+      "hi": 9780
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 9929,
+      "hi": 9934
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 10107,
+      "hi": 10112
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 10230,
+      "hi": 10235
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 10364,
+      "hi": 10369
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 10558,
+      "hi": 10563
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 12989,
+      "hi": 12994
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 13071,
+      "hi": 13076
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 13146,
+      "hi": 13151
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 13372,
+      "hi": 13378
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 13494,
+      "hi": 13500
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 13529,
+      "hi": 13535
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 13581,
+      "hi": 13587
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 13707,
+      "hi": 13713
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 14837,
+      "hi": 14843
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 15127,
+      "hi": 15133
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 15190,
+      "hi": 15196
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 15660,
+      "hi": 15666
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 15943,
+      "hi": 15949
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 16090,
+      "hi": 16096
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 16179,
+      "hi": 16185
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 16244,
+      "hi": 16250
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 16362,
+      "hi": 16368
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 16401,
+      "hi": 16407
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 16459,
+      "hi": 16465
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 16602,
+      "hi": 16608
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 16907,
+      "hi": 16913
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 17006,
+      "hi": 17012
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 17313,
+      "hi": 17319
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 17507,
+      "hi": 17513
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 17597,
+      "hi": 17603
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 17929,
+      "hi": 17935
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 18009,
+      "hi": 18015
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 18078,
+      "hi": 18084
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 18286,
+      "hi": 18292
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 18418,
+      "hi": 18424
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 18530,
+      "hi": 18536
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 18678,
+      "hi": 18684
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 18870,
+      "hi": 18876
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 18935,
+      "hi": 18941
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 19230,
+      "hi": 19236
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 19676,
+      "hi": 19682
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 19801,
+      "hi": 19807
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 19850,
+      "hi": 19856
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 20415,
+      "hi": 20421
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 20487,
+      "hi": 20493
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 21711,
+      "hi": 21717
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 21934,
+      "hi": 21940
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 22108,
+      "hi": 22114
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 22949,
+      "hi": 22955
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 23186,
+      "hi": 23192
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 23539,
+      "hi": 23545
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 23607,
+      "hi": 23613
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 23723,
+      "hi": 23729
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 23851,
+      "hi": 23857
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 23955,
+      "hi": 23961
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 24264,
+      "hi": 24276
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 24384,
+      "hi": 24396
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 24588,
+      "hi": 24600
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 24734,
+      "hi": 24746
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 24896,
+      "hi": 24908
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 25048,
+      "hi": 25060
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 25222,
+      "hi": 25234
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 25452,
+      "hi": 25464
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 25709,
+      "hi": 25721
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 25852,
+      "hi": 25864
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 26153,
+      "hi": 26165
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 26296,
+      "hi": 26308
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 26603,
+      "hi": 26615
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 26746,
+      "hi": 26758
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 26995,
+      "hi": 27007
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 27185,
+      "hi": 27197
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 27444,
+      "hi": 27456
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 27584,
+      "hi": 27596
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 27856,
+      "hi": 27868
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 27996,
+      "hi": 28008
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 28268,
+      "hi": 28280
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 28408,
+      "hi": 28420
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 28604,
+      "hi": 28616
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 28721,
+      "hi": 28733
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 28893,
+      "hi": 28905
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 29008,
+      "hi": 29020
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 29178,
+      "hi": 29190
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 29307,
+      "hi": 29319
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 29568,
+      "hi": 29580
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 29701,
+      "hi": 29713
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 29968,
+      "hi": 29980
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 30101,
+      "hi": 30113
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 30374,
+      "hi": 30386
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 30507,
+      "hi": 30519
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 30722,
+      "hi": 30734
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp",
+      "lo": 30897,
+      "hi": 30909
+    }
+  ],
+  "forced_sites_by_class": {
+    "f2.declarator_placement_unknown": 135,
+    "f4.divergent": 1,
+    "f5.directive_visibility_unknown": 2,
+    "f5.macro_body": 3
+  },
+  "physical_friend_links": 153
+}
