@@ -1,0 +1,1 @@
+C-1 comparison with the C-1 opening guard (probes/191-c1-admit-comparison b099bd6f7, Kiln e6c169b5f, SLIP_D1_C1_TRACE=1), the two slice observers YAMLParser 9e8008fb and CommandLine 98fdfbda on the kept D-1 558c823ed slice store, basis.1. compare.txt = compare-c1.py output. Paths: $CORPUS corpus root, $BUILD build root.
