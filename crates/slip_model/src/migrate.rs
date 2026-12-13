@@ -77,6 +77,8 @@ pub const FACT_KIND_PHYSICAL_FRIENDS: u64 = 34;
 pub const FACT_KIND_ORDINARY_LOOKUP: u64 = 35;
 /// Kiln ODR-use evidence for the declared-only entities in this file.
 pub const FACT_KIND_ODR_USES: u64 = 37;
+/// Kind 35 rows shown to be unselected by the observer's complete pattern accounts.
+pub const FACT_KIND_UNSELECTED_ORDINARY_LOOKUP: u64 = 38;
 /// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
 /// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
 pub const BASIS_EXT_DESTINATION: u64 = 32;
@@ -875,7 +877,7 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_LOOKUP_HOLDS => {
             LookupHoldsFact::from_bytes(payload)?;
         }
-        FACT_KIND_ORDINARY_LOOKUP => {
+        FACT_KIND_ORDINARY_LOOKUP | FACT_KIND_UNSELECTED_ORDINARY_LOOKUP => {
             LookupHoldsFact::from_ordinary_lookup_bytes(payload)?;
         }
         FACT_KIND_SIGNATURES..=FACT_KIND_OWNED_REFS => {

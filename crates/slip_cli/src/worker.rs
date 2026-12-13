@@ -28,7 +28,7 @@ use slip_model::keys::RuleTable;
 use slip_model::migrate::MigrateRule;
 use slip_model::owned_lists::{OwnedList, OwnedLists, encode as encode_owned_list};
 use slip_model::transform::{Ownership, TransformKind};
-use slip_model::{Counter, Digest, Observer, Phase, Shard, Status, Transform};
+use slip_model::{Counter, Digest, Observer, Phase, Plan, Shard, Status, Transform};
 use slip_refactor::relocate::{BlobSink, ObserverFacts};
 
 use crate::args::WorkerArgs;
@@ -86,6 +86,7 @@ pub struct MapTask {
     /// section 40 (`facts`).
     survey_rule: Option<MigrateRule>,
     survey_cover_records: bool,
+    survey_plan: Option<(Digest, bool)>,
     /// When set alongside `survey_rule`, runs round >= 1 harness migration planning
     /// under the stored basis (`docs/wp/WP-272.md`, N-D2).
     migrate_plan: Option<MigratePlanWorker>,
@@ -251,6 +252,7 @@ impl Task for MapTask {
         if self.store.as_ref().is_some_and(|s| s.root() != job.store_path()) {
             self.published.clear();
             self.kept_files = None;
+            self.survey_plan = None;
         }
         let store = open_store(&mut self.store, job)?;
         // spec/edits.md §8.1 (WP-074): with a transform, the request is
@@ -277,11 +279,22 @@ impl Task for MapTask {
             let Some((files_id, ownership)) = &files else {
                 return Err("a survey map job without files".to_owned());
             };
+            let selection_coverage = match self.survey_plan {
+                Some((id, closed)) if id == job.plan => closed,
+                _ => {
+                    let closed = store.read_plan(&job.plan).ok().flatten().is_some_and(|bytes| {
+                        content_id(&bytes).is_ok_and(|id| id == job.plan)
+                            && Plan::from_bytes(&bytes).is_ok_and(|plan| plan.closed_world)
+                    });
+                    self.survey_plan = Some((job.plan, closed));
+                    closed
+                }
+            };
             if let Some(mp) = &self.migrate_plan {
                 return map_shard_migrate_plan(
                     &job.observer,
                     job.round,
-                    true,
+                    (true, selection_coverage),
                     rule,
                     (*files_id, ownership),
                     mp,
@@ -295,7 +308,7 @@ impl Task for MapTask {
             return map_shard_survey(
                 &job.observer,
                 job.round,
-                self.survey_cover_records,
+                (self.survey_cover_records, selection_coverage),
                 rule,
                 (*files_id, ownership),
                 store,
@@ -567,7 +580,7 @@ fn survey_counters(facts: &ObserverFacts) -> [Counter; 4] {
 fn map_shard_survey(
     observer: &Observer,
     round: u64,
-    cover_records: bool,
+    (cover_records, selection_coverage): (bool, bool),
     rule: &MigrateRule,
     (files_id, ownership): (Digest, &Ownership),
     store: &Store,
@@ -601,12 +614,13 @@ fn map_shard_survey(
                 let ro = ReadOnlyFiles::new(Some(ownership), input.sm, &classify_path);
                 let options = slip_refactor::relocate::digest_options(&rules, &ro);
                 let digest_out = slip_digest::digest(input, &options);
-                let obs_facts = slip_refactor::relocate::extract_facts_from_digest(
+                let obs_facts = slip_refactor::relocate::extract_facts_from_digest_with_selection(
                     unit,
                     &digest_out,
                     rule,
                     ownership,
                     &classify_path,
+                    selection_coverage,
                 )?;
                 let records = if cover_records {
                     let records = slip_digest::records::cover_records(input)?;
@@ -810,7 +824,7 @@ pub(crate) fn decode_site_proposals(
 fn map_shard_migrate_plan(
     observer: &Observer,
     round: u64,
-    negatives: bool,
+    (negatives, selection_coverage): (bool, bool),
     rule: &MigrateRule,
     (files_id, ownership): (Digest, &Ownership),
     mp: &MigratePlanWorker,
@@ -865,12 +879,13 @@ fn map_shard_migrate_plan(
                 let ro = ReadOnlyFiles::new(Some(ownership), input.sm, &classify_path);
                 let options = slip_refactor::relocate::digest_options(&rules, &ro);
                 let digest_out = slip_digest::digest(input, &options);
-                let obs_facts = slip_refactor::relocate::extract_facts_from_digest(
+                let obs_facts = slip_refactor::relocate::extract_facts_from_digest_with_selection(
                     unit,
                     &digest_out,
                     rule,
                     ownership,
                     &classify_path,
+                    selection_coverage,
                 )?;
                 let (plan, rq) = slip_refactor::relocate::harness::plan_unit_for_harness(
                     unit,

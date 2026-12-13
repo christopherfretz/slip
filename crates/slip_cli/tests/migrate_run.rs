@@ -2984,3 +2984,58 @@ mod wp406_paired_routes;
 
 #[path = "migrate_run/wp190_old_directive.rs"]
 mod wp190_old_directive;
+
+#[test]
+fn wp425_closed_world_drops_unselected_ordinary_holds_through_basis_verification() {
+    let root = test_root("wp425-closed-world-selection");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    let main = src.join("main.cpp");
+    fs::write(
+        &main,
+        "
+namespace legacy {
+struct First {};
+struct Second {};
+bool operator==(First, First) { return true; }
+bool operator==(Second, Second) { return true; }
+template<class T> bool compare(T x) { return x == x; }
+}
+int main() { return !legacy::compare(1); }
+",
+    )
+    .unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["main.cpp"]);
+    let policy = root.join("policy");
+    fs::write(&policy, "stay legacy::Second\n").unwrap();
+    for (mode, closed, expected) in [("open", false, "legacy"), ("closed", true, "acme")] {
+        let store = root.join(format!("{mode}-store"));
+        let patch = root.join(format!("{mode}.patch"));
+        let summary = root.join(format!("{mode}.json"));
+        let vfs = root.join(format!("{mode}.vfs"));
+        let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+        for (flag, path) in [
+            ("--db", &cdb),
+            ("--owned", &src),
+            ("--policy", &policy),
+            ("--store", &store),
+            ("--patch", &patch),
+            ("--summary", &summary),
+            ("--vfs", &vfs),
+        ] {
+            args.push(flag.into());
+            args.push(path.as_os_str().to_owned());
+        }
+        if closed {
+            args.push("--closed-world".into());
+        }
+        let (code, out, err) = run_slip_env(&args, Some("1"));
+        assert_eq!(code, 0, "{mode}: out={out} err={err}");
+        let summary = json::parse(&fs::read(summary).unwrap()).unwrap();
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+        assert_eq!(get_str(&summary, "plan_state"), Some("complete"));
+        let patch = fs::read_to_string(patch).unwrap();
+        assert!(patch.contains(&format!("return !{expected}::compare(1);")), "{patch}");
+        assert_eq!(clang_runs_fixture(&main, &root.join("bin"), Some(&vfs)), 0);
+    }
+}

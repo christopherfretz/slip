@@ -116,6 +116,9 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
     let mut fold_opts =
         FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
     fold_opts.unlisted_readonly = a.unlisted_readonly;
+    fold_opts.selection_coverage = plan.closed_world
+        && selected.len() == plan.observers.len()
+        && census.ok == census.observers;
     fold_opts.policy = policy;
     fold_opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
 

@@ -22,14 +22,15 @@ use slip_model::migrate::{
     FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS,
     FACT_KIND_ODR_USES, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP,
     FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
-    FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass, HoldRoute, HoldRow,
-    LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
-    NamespaceOpening, OdrUsesFact, OpeningRole, OwnedRefsFact, OwnershipFact, PinsPart, Policy,
-    PolicyEntry, PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RootMoverSet,
-    RootMovers, RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit,
-    UnnamedUnit, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
-    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
-    is_wildcard_target, local_unit_key, normalise_signature, parse_namespace_path,
+    FACT_KIND_UNSELECTED_ORDINARY_LOOKUP, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow,
+    FileBasisPart, HoldClass, HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier,
+    MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OdrUsesFact, OpeningRole,
+    OwnedRefsFact, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact,
+    ReadingFact, ResidentsPart, RoleGap, RootMoverSet, RootMovers, RouteKind, StayEntry,
+    StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact,
+    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
+    consult_resident_local_key, consult_root_ext_key, consult_stay_key, is_wildcard_target,
+    local_unit_key, normalise_signature, parse_namespace_path,
 };
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::unit_ref::{self, Resolution};
@@ -255,6 +256,8 @@ pub struct FoldOptions {
     /// `true` (`--unlisted-readonly`) restores the old read-only default and records
     /// those files in [`FoldOutput::unlisted_root_files`].
     pub unlisted_readonly: bool,
+    /// Every observer declared by the closed-world plan supplied a usable survey.
+    pub selection_coverage: bool,
 }
 
 impl fmt::Debug for FoldOptions {
@@ -272,6 +275,7 @@ impl fmt::Debug for FoldOptions {
             .field("wraps", &self.wraps)
             .field("derived", &self.derived)
             .field("unlisted_readonly", &self.unlisted_readonly)
+            .field("selection_coverage", &self.selection_coverage)
             .finish()
     }
 }
@@ -294,6 +298,7 @@ impl FoldOptions {
             wraps,
             derived,
             unlisted_readonly: false,
+            selection_coverage: false,
         }
     }
 }
@@ -1190,6 +1195,8 @@ fn fold_from_summary(
             "frozen observer {observer} is absent from the round-zero facts"
         )));
     }
+    let selection_coverage =
+        options.selection_coverage && options.frozen.is_empty() && incomplete_observers.is_empty();
     let unvouched = unvouched_files(&observer_ids, &owned_inputs, &options.frozen);
     let mut frozen_blobs = HashMap::new();
 
@@ -1287,6 +1294,20 @@ fn fold_from_summary(
         blob_decodes += 1;
         let blob = FactBlob::from_bytes(&bytes)
             .map_err(|e| FoldError::BadBlob { blob: blob_id, detail: e.to_string() })?;
+        let unselected = if selection_coverage {
+            blob.rows
+                .iter()
+                .find(|row| row.kind == FACT_KIND_UNSELECTED_ORDINARY_LOOKUP)
+                .map(|row| LookupHoldsFact::from_ordinary_lookup_bytes(&row.payload))
+                .transpose()
+                .map_err(|e| FoldError::BadBlob {
+                    blob: blob_id,
+                    detail: format!("unselected ordinary lookup row: {e}"),
+                })?
+                .map(|fact| fact.rows.into_iter().collect::<HashSet<_>>())
+        } else {
+            None
+        };
         let mut frozen_blob = unvouched
             .get(blob.file.as_slice())
             .map(|&file| BlobSeeds { file, ..BlobSeeds::default() });
@@ -1761,6 +1782,9 @@ fn fold_from_summary(
                             }
                         })?;
                     for hold in fact.rows {
+                        if unselected.as_ref().is_some_and(|rows| rows.contains(&hold)) {
+                            continue;
+                        }
                         let holder = hold.holder.expect("ordinary route has a holder");
                         let found = hold.routes[0].found;
                         match (holder, found) {
