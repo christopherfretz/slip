@@ -234,7 +234,7 @@ fn wp361_kept_follower_keeps_overloads_and_adl() {
                  static_assert(sizeof(pick(1L)) == sizeof(long), \"long\");\n\
                  static_assert(sizeof(pick(short(1))) == sizeof(short), \"short\");\n\
                  static_assert(sizeof(pick(Node{})) == sizeof(char), \"adl\");\n\
-                 int user() { return owned_fn() + dep_anchor() + stays_yaml(); }\n",
+                 int user() { return owned_fn() + dep_anchor() + stays_yaml() + pick(1); }\n",
             ),
         ],
         &["a.cpp"],
