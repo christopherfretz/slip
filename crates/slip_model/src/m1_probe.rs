@@ -15,8 +15,9 @@ impl UnforceSites {
         let Some(path) = std::env::var_os("SLIP_CF_UNFORCE_SITES") else {
             return Ok(Self::default());
         };
-        let text = std::fs::read_to_string(&path)
-            .map_err(|err| format!("SLIP_CF_UNFORCE_SITES {path:?}: {err}"))?;
+        let path = Path::new(&path);
+        let text = std::fs::read_to_string(path)
+            .map_err(|err| format!("SLIP_CF_UNFORCE_SITES {}: {err}", path.display()))?;
         let mut out = Self::default();
         for (i, line) in text.lines().enumerate() {
             if line.is_empty() || line.starts_with('#') {
@@ -33,7 +34,8 @@ impl UnforceSites {
                 }
                 _ => {
                     return Err(format!(
-                        "SLIP_CF_UNFORCE_SITES {path:?}: invalid absolute path or byte range on line {}",
+                        "SLIP_CF_UNFORCE_SITES {}: invalid absolute path or byte range on line {}",
+                        path.display(),
                         i + 1
                     ));
                 }
