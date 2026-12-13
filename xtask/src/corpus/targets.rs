@@ -1210,6 +1210,9 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     let (r1, fin) = (num(point, "movers_round1"), num(point, "movers_final"));
     put("movers", r1.zip(fin).map(|(a, b)| format!("{a}->{b}")));
     put("moved", moved_pct(r1, fin).map(|p| format!("{p:.1}%")));
+    // WP-404: completeness, the last round's movers over its movers and stayers.
+    let (movers, stayers) = (num(point, "movers"), num(point, "stayers"));
+    put("moved_owned", movers.zip(stayers).map(|(m, s)| migrate::moved_text(m, s)));
     put("pins", num(point, "pins_added").map(|n| n.to_string()));
     let wraps = result
         .and_then(|r| r.get("rounds"))
@@ -1245,22 +1248,7 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     let mut put =
         |k: &'static str, v: Option<String>| fields.push((k, v.unwrap_or_else(|| "-".to_owned())));
     if let Some(t) = tests {
-        put("tests", text(t, "status"));
-        put("baseline", text(t, "baseline"));
-        for (label, key) in [
-            ("binaries", "binaries"),
-            ("same", "same"),
-            ("differ", "differ"),
-            ("declared", "declared"),
-            ("tests_wrong", "wrong"),
-            ("flaky", "flaky"),
-            ("build_failed", "build_failed"),
-            ("not_compiled", "not_compiled"),
-            ("readonly_edited", "readonly_edited"),
-            ("frozen_unlisted", "frozen_unlisted"),
-        ] {
-            put(label, num(t, key).map(|n| n.to_string()));
-        }
+        test_fields(t, &mut put);
     }
     put("wall", num(point, "wall_ns").map(secs));
     put("rss_sum", num(point, "peak_rss_sum").map(gib));
@@ -1274,6 +1262,28 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
         line.push_str(&migrate::premise_text(*closed, point.get("selection")));
     }
     line
+}
+
+/// The run line's fields from a target's test comparison (`spec/harness.md` §6.6.1).
+fn test_fields(t: &Value, put: &mut impl FnMut(&'static str, Option<String>)) {
+    let num = |k: &str| t.get(k).and_then(Value::as_u64).map(|n| n.to_string());
+    let text = |k: &str| t.get(k).and_then(Value::as_str).map(str::to_owned);
+    put("tests", text("status"));
+    put("baseline", text("baseline"));
+    for (label, key) in [
+        ("binaries", "binaries"),
+        ("same", "same"),
+        ("differ", "differ"),
+        ("declared", "declared"),
+        ("tests_wrong", "wrong"),
+        ("flaky", "flaky"),
+        ("build_failed", "build_failed"),
+        ("not_compiled", "not_compiled"),
+        ("readonly_edited", "readonly_edited"),
+        ("frozen_unlisted", "frozen_unlisted"),
+    ] {
+        put(label, num(key));
+    }
 }
 
 /// `moved %` (`movers_final / movers_round1`), when round 1 moved any.
@@ -2033,11 +2043,52 @@ mod tests {
         // which is now its alias.
         let support = target(&targets, "support");
         assert_eq!(support.owned, ["src/llvm", "src/third-party/unittest"]);
-        assert_eq!(
-            support.excluded.iter().map(|x| x.subject.as_str()).collect::<Vec<_>>(),
-            ["third-party/unittest/googletest/src/gtest-all.cc"]
-        );
+        assert!(support.excluded.is_empty(), "Kiln WP-5109 covers gtest-all.cc");
         assert_eq!(super::super::support_tests::TARGET, support.name);
+    }
+
+    /// WP-432, spec/harness.md §6.6.1 and spec/edits.md §2.1.
+    #[test]
+    fn dependency_stays_generated_headers_are_readonly_inside_rebuilt_build() {
+        use slip_model::transform::{FileClass, Ownership};
+
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let targets = parse(&fs::read_to_string(repo.join(REGISTRY)).unwrap()).unwrap();
+        let b2 = target(&targets, "tp.dependency-stays");
+        let opts = migrate_options(repo, b2, &RunOptions::default());
+        assert!(opts.closed_world, "the closure includes gtest-all.cc");
+
+        let layout = Layout::new(Path::new("/corpus"), &b2.corpus);
+        let (owned, readonly, rebuilt) =
+            migrate::resolve_ownership(&b2.corpus, &layout, &opts).unwrap();
+        let paths = |paths: Vec<PathBuf>| {
+            let mut bytes: Vec<Vec<u8>> =
+                paths.iter().map(|path| path.as_os_str().as_encoded_bytes().to_vec()).collect();
+            bytes.sort();
+            bytes
+        };
+        let mut files =
+            Ownership { owned: paths(owned), readonly: paths(readonly), rebuilt: paths(rebuilt) };
+        files.validate().unwrap();
+        for header in
+            ["build/include/llvm/Config/abi-breaking.h", "build/include/llvm/Support/Extension.def"]
+        {
+            let path = layout.dir.join(header);
+            let (class, entry) = files.class_of(path.as_os_str().as_encoded_bytes());
+            assert_eq!(class, FileClass::ReadOnly, "{header}");
+            assert!(entry.is_some(), "{header} is covered by an explicit entry");
+        }
+        assert_eq!(
+            files.class(b"/corpus/llvm/build/include/llvm/IR/IntrinsicEnums.inc"),
+            FileClass::Rebuilt
+        );
+
+        files.readonly.push(b"/corpus/llvm/build".to_vec());
+        files.readonly.sort();
+        assert_eq!(
+            files.validate().unwrap_err(),
+            "rebuilt[0]: a rebuilt entry is also in readonly"
+        );
     }
 
     #[test]
@@ -2110,7 +2161,7 @@ mod tests {
             br#"{"target":"t","commit":"abc","kiln_pin":"def","rounds":3,"stop_reason":"stuck","status":"ok",
                 "totals":{"total":10,"wrong":0,"verified":6,"verified_by_outcome":1,"refused":1,"verify_rejected":0,
                 "clang_rejected":0,"unchanged":2,"indeterminate":0},
-                "movers_round1":200,"movers_final":150,"pins_added":4,"wall_ns":61000000000,
+                "movers_round1":200,"movers_final":150,"movers":150,"stayers":50,"pins_added":4,"wall_ns":61000000000,
                 "peak_rss_sum":2147483648,"peak_rss_max":1073741824}"#,
         )
         .unwrap();
@@ -2127,6 +2178,7 @@ mod tests {
             "wrong=0",
             "movers=200->150",
             "moved=75.0%",
+            "moved_owned=75.0%(150/200)",
             "pins=4",
             "wraps=5",
             "survey=2s",

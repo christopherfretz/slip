@@ -1067,6 +1067,17 @@ and `edges`. It also marks `attempt` for a failed or rejected substitution. The 
 are trace only, not hashed; tests use them to say which section carries
 a difference (design 267r2 §3 step 6).
 
+An alias's definition-time type slot can have a separate as-built type
+(`KeySpelling::root`, Kiln WP-5118, §18.14.13). When it agrees with the
+canonical slot and the record is order-independent, the slot still writes
+the original type digest and operand selections. Its own-spelling list
+reads the as-built type in place of the canonical type. Nested alias
+template-ids in that type contribute their written expression arguments
+as profiles so equal-valued conversions cannot hide a changed binding.
+The ordered `Decltype` items of `subst_spellings` supply operand profiles
+and own-spelling facts, including those found through owned default-key
+delegations. Shared and profile-only items remain `spelling/decltype`.
+
 **Rows.** The rows of `subst_rows(key)`, in Kiln's order, which is the order
 the substitution reached the names and depends on the pattern and the
 arguments only (Kiln §18.14.4). `entry` numbers the row's pattern entry

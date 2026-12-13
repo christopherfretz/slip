@@ -53,7 +53,7 @@ use slip_kiln::kiln::ast::written_refs::{
     REF_REVERSED, REF_REWRITTEN, RefRole, RootSlot, RootTag, SPEC_BUILTIN, SUBST_DEPENDENT,
     SUBST_EXPANDED, SpecUnkeyedKind, SubstKey, SubstKeyId, SubstKind, SubstOutcome, Unrecorded,
 };
-use slip_kiln::kiln::ast::{ArgListId, Ast, DeclId};
+use slip_kiln::kiln::ast::{ArgListId, Ast, DeclId, QualType};
 use slip_model::Digest;
 use slip_model::digests::GroupClass;
 use slip_model::keys::{DISC_TAG, Key, KeyKind, Name, Parent};
@@ -676,8 +676,9 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
         _ => {}
     }
     let was_root = std::mem::replace(&mut w.in_root, true);
+    let written = alias_root_spelling(w.ast, id, &slots);
     for slot in slots {
-        write_slot(w, s, key.kind, slot);
+        write_slot(w, s, id, key.kind, slot, written);
     }
     w.in_root = was_root;
     evidence.folded = w.unit.operands.folded;
@@ -705,6 +706,20 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
     }
     account.write(s);
     evidence
+}
+
+/// Producer spelling of a single alias slot, before canonicalization.
+fn alias_root_spelling(ast: &Ast, id: SubstKeyId, slots: &[RootSlot]) -> Option<QualType> {
+    let refs = &ast.written_refs;
+    if refs.subst_key(id).kind != SubstKind::Alias {
+        return None;
+    }
+    let [slot] = slots else { return None };
+    let canonical = slot.as_type()?;
+    let spelling = refs.subst_spelling(id)?;
+    let written = spelling.root?;
+    (!spelling.order_dependent && ast.types.canonical(canonical) == ast.types.canonical(written))
+        .then_some(written)
 }
 
 /// The account of a key's match (Kiln §18.14.11), its own and its
@@ -748,7 +763,14 @@ impl Account {
 }
 
 /// Read each root by its tag, including the partial's template-head type slots.
-fn write_slot(w: &mut Walk<'_>, s: &mut Stream, kind: SubstKind, slot: RootSlot) {
+fn write_slot(
+    w: &mut Walk<'_>,
+    s: &mut Stream,
+    id: SubstKeyId,
+    kind: SubstKind,
+    slot: RootSlot,
+    written: Option<QualType>,
+) {
     match slot.tag {
         RootTag::NotReached => {
             s.uv(0);
@@ -769,8 +791,15 @@ fn write_slot(w: &mut Walk<'_>, s: &mut Stream, kind: SubstKind, slot: RootSlot)
         }
         RootTag::Type => {
             if let Some(ty) = slot.as_type() {
-                s.uv(2).count(1);
-                root(w, s, ArgView::Type(ty));
+                s.uv(2).count(1).uv(2);
+                if let Some(written) = written {
+                    let digest = w.type_digest(ty, false);
+                    s.digest(&digest.digest).absorb(digest.cause);
+                    crate::own_spelling::subst_root(w, s, id, written);
+                } else {
+                    w.write_type(s, ty);
+                }
+                write_type_operands(w, s, ty);
             } else {
                 s.uv(2).count(0).indeterminate(ROOT_ARG);
             }
@@ -945,9 +974,7 @@ fn root(w: &mut Walk<'_>, s: &mut Stream, v: ArgView) {
         ArgView::Type(q) => {
             s.uv(2);
             w.write_type(s, q);
-            let mut ops = crate::operands::take_met(w);
-            ops.extend(crate::operands::of_type(w, q));
-            crate::operands::write_inline(w, ops, s);
+            write_type_operands(w, s, q);
         }
         ArgView::Template(_) | ArgView::TemplateExpansion { .. } => {
             s.uv(3);
@@ -969,6 +996,12 @@ fn root(w: &mut Walk<'_>, s: &mut Stream, v: ArgView) {
             s.uv(4).indeterminate(ROOT_ARG);
         }
     }
+}
+
+fn write_type_operands(w: &mut Walk<'_>, s: &mut Stream, ty: QualType) {
+    let mut ops = crate::operands::take_met(w);
+    ops.extend(crate::operands::of_type(w, ty));
+    crate::operands::write_inline(w, ops, s);
 }
 
 /// The second writing of substitution unit `u` (`trace.rs`): as

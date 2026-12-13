@@ -1,5 +1,1 @@
-states indeterminate_only mismatch
-findings 27
-finding derived_indeterminate bindings in alias std::__optional_eq_t<n::M, n::M>
-tier 0
-refused r4
+accept

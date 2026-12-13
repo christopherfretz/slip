@@ -42,13 +42,15 @@ use slip_kiln::kiln::ast::types::{
     ArgView, ExcSpec, ExprOperand, Nns, NoexceptValue, TemplateArg, TemplateName, TypeFlags,
     TypeOfOperand, TypeView,
 };
+use slip_kiln::kiln::ast::written_refs::{Spelling, SpellingForm, SpellingSite, SubstKeyId};
 use slip_kiln::kiln::ast::{
     ArgListId, Ast, DeclId, ExprId, ListId, NnsId, QualType, TemplateNameId, TemplateParamListId,
+    TypeId,
 };
 
 use crate::Cause;
 use crate::stream::{FlagWord, Stream};
-use crate::walk::{TOO_DEEP, Walk};
+use crate::walk::{FastMap, FastSet, TOO_DEEP, Walk};
 
 /// One fact a profile leaves out, as the unit's spelling holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -263,6 +265,45 @@ pub(crate) fn left_out_of_type(
     own_fn: Option<DeclId>,
 ) {
     ty(w, s, written, own_fn);
+}
+
+/// The spelling of one alias slot, as certified by Kiln WP-5118.
+#[derive(Debug, Default)]
+pub(crate) struct SubstRootSpelling {
+    /// Visit each type once per S6 context across arguments and expansions.
+    seen: FastSet<(QualType, bool)>,
+    /// The proven operand for each canonical `decltype` of the slot.
+    decltypes: FastMap<TypeId, ExprId>,
+}
+
+/// Write the alias's as-built root, including its recorded alias
+/// expansions. Their type applications have the written arguments beside
+/// the corresponding canonical converted values. Kiln can supply a
+/// `decltype` operand from an owned default-argument delegation.
+pub(crate) fn subst_root(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, written: QualType) {
+    let mut root = SubstRootSpelling::default();
+    let mut operands = Vec::new();
+    for (site, spelling) in w.ast.written_refs.subst_spellings(w.ast, id) {
+        if !matches!(site, SpellingSite::Decltype { slot: 0, .. }) {
+            continue;
+        }
+        if let Spelling::Written(SpellingForm::Type(ty)) = spelling
+            && let TypeView::Decltype { expr, .. } = w.ast.types.view(ty.ty())
+        {
+            root.decltypes.insert(w.ast.types.canonical(ty).ty(), expr);
+            operands.push(expr);
+        } else {
+            s.indeterminate(Cause::Unaccounted("spelling/decltype"));
+        }
+    }
+    let saved = w.unit.subst_root_spelling.replace(root);
+    ty(w, s, written, None);
+    w.unit.subst_root_spelling = saved;
+    for expr in operands {
+        w.unit.s6_unevaluated += 1;
+        profiled_expr(w, s, expr);
+        w.unit.s6_unevaluated -= 1;
+    }
 }
 
 /// The left-out facts of a template argument list `l`: a partial
@@ -868,6 +909,14 @@ fn ty(w: &mut Walk<'_>, s: &mut Stream, q: QualType, own_fn: Option<DeclId>) {
         // with sugar is walked whatever its flags (rule 7).
         return;
     }
+    let subst_root = w.dropped == 0 && w.unit.subst_root_spelling.is_some();
+    let s6_excluded = subst_root && w.is_s6_excluded();
+    if subst_root
+        && let Some(root) = &mut w.unit.subst_root_spelling
+        && !root.seen.insert((q, s6_excluded))
+    {
+        return;
+    }
     if !w.enter() {
         s.indeterminate(TOO_DEEP);
         return;
@@ -971,12 +1020,18 @@ fn ty(w: &mut Walk<'_>, s: &mut Stream, q: QualType, own_fn: Option<DeclId>) {
             let e = w.ast.types.exc_spec(&p);
             exc(w, s, e, here, own_fn.is_some());
         }
-        TypeView::Typedef { decl, underlying: _ } => alias(w, s, decl),
+        TypeView::Typedef { decl, underlying } => {
+            alias(w, s, decl);
+            if subst_root {
+                ty(w, s, underlying, None);
+            }
+        }
         TypeView::Using { shadow, underlying } => {
             let target = w.ast.strip_shadow(shadow);
             if w.ast.decls.typedef(target).is_some() {
                 alias(w, s, target);
-            } else {
+            }
+            if subst_root || w.ast.decls.typedef(target).is_none() {
                 ty(w, s, underlying, None);
             }
         }
@@ -998,7 +1053,14 @@ fn ty(w: &mut Walk<'_>, s: &mut Stream, q: QualType, own_fn: Option<DeclId>) {
                 {
                     alias(w, s, pattern);
                 }
-                args(w, s, l, here);
+                if subst_root {
+                    subst_alias_args(w, s, l, here);
+                    if let Some(expansion) = underlying {
+                        ty(w, s, expansion, None);
+                    }
+                } else {
+                    args(w, s, l, here);
+                }
             } else if let Some(u) = underlying {
                 // With `underlying` (a specialisation that is not
                 // dependent, or a dependent one whose canonical form holds
@@ -1035,11 +1097,27 @@ fn ty(w: &mut Walk<'_>, s: &mut Stream, q: QualType, own_fn: Option<DeclId>) {
             }
         }
         TypeView::Decltype { expr: e, underlying: _ } => {
-            w.unit.s6_unevaluated += 1;
-            expr(w, s, e, here);
-            w.unit.s6_unevaluated -= 1;
+            let recorded = subst_root
+                && w.unit
+                    .subst_root_spelling
+                    .as_ref()
+                    .is_some_and(|root| root.decltypes.get(&types.canonical(q).ty()) == Some(&e));
+            if !recorded {
+                w.unit.s6_unevaluated += 1;
+                expr(w, s, e, here);
+                w.unit.s6_unevaluated -= 1;
+            }
         }
-        TypeView::DependentDecltype(_) => no_spelling(w, s, here, "spelling/decltype"),
+        TypeView::DependentDecltype(_) => {
+            let accounted = subst_root
+                && w.unit
+                    .subst_root_spelling
+                    .as_ref()
+                    .is_some_and(|root| root.decltypes.contains_key(&q.ty()));
+            if !accounted {
+                no_spelling(w, s, here, "spelling/decltype");
+            }
+        }
         TypeView::TypeOf { operand: op, underlying: _, unqual: _ } => match op {
             TypeOfOperand::Expr(e) => {
                 w.unit.s6_unevaluated += 1;
@@ -2166,6 +2244,20 @@ fn args(w: &mut Walk<'_>, s: &mut Stream, l: ArgListId, ctx: Ctx) {
     let list = w.ast.types.args(l).to_vec();
     for a in list {
         arg(w, s, a, ctx);
+    }
+}
+
+/// A nested alias can substitute a converted value for a written
+/// argument before the non-alias type application records it. Compare
+/// the expression in the producer's as-built alias template-id too.
+fn subst_alias_args(w: &mut Walk<'_>, s: &mut Stream, list: ArgListId, ctx: Ctx) {
+    let args = w.ast.types.args(list).to_vec();
+    for a in args {
+        match a.view() {
+            ArgView::Expr { expr, .. } => profiled_expr(w, s, expr),
+            ArgView::Pack(pack) => subst_alias_args(w, s, pack, ctx),
+            _ => arg(w, s, a, ctx),
+        }
     }
 }
 

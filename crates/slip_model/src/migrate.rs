@@ -2159,10 +2159,15 @@ pub enum HoldClass {
     HEnt = 5,
     /// Named call found by `Adl` alone (applied by default; fail-closed).
     HNamed = 6,
+    /// A non-member function's potential argument-dependent reach from its parameter
+    /// types (WP-346), not a use: forward-only. The function follows its bringers; a
+    /// staying function holds none of them, and the fold reports the reach as lost
+    /// (WP-407).
+    HReach = 7,
 }
 
 impl HoldClass {
-    /// Wire code (`1..=6`).
+    /// Wire code (`1..=7`).
     pub const fn code(self) -> u64 {
         self as u64
     }
@@ -2176,6 +2181,7 @@ impl HoldClass {
             4 => Some(HoldClass::HRo),
             5 => Some(HoldClass::HEnt),
             6 => Some(HoldClass::HNamed),
+            7 => Some(HoldClass::HReach),
             _ => None,
         }
     }
@@ -2189,6 +2195,7 @@ impl HoldClass {
             HoldClass::HRo => "h_ro",
             HoldClass::HEnt => "h_ent",
             HoldClass::HNamed => "h_named",
+            HoldClass::HReach => "h_reach",
         }
     }
 }
