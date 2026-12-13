@@ -2008,6 +2008,18 @@ void check() { ASSERT_NO_ERROR(legacy::f()); }
         ],
     );
     assert_verified_with_strings("assert-no-error", &shard);
+
+    let shard = run_apply_pair(
+        "changed-adjacent-literal",
+        src,
+        &["legacy::f()"],
+        vec![
+            ("namespace legacy", 0, lit("namespace acme")),
+            ("legacy::f", 0, spelled(0, "acme::f")),
+            ("\" failed\"", 0, lit("\" succeeded\"")),
+        ],
+    );
+    assert_mismatch_changed("changed-adjacent-literal", &shard);
 }
 
 #[test]
