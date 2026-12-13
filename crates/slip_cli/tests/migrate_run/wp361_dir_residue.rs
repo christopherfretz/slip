@@ -312,7 +312,7 @@ fn wp361_block_directive_in_a_moving_function_is_not_rooted() {
 }
 
 /// A round's `sites_by_reason` count.
-fn round_sites(summary: &Value, round: usize, reason: &str) -> u64 {
+pub(super) fn round_sites(summary: &Value, round: usize, reason: &str) -> u64 {
     let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { panic!("{summary:?}") };
     get_field(&rounds[round - 1], "sites_by_reason").and_then(|s| get_u64(s, reason)).unwrap_or(0)
 }
@@ -1293,8 +1293,8 @@ fn wp361_growth_rounds_do_not_count_toward_the_round_limit() {
 
 /// Review 4 F9. Only `a.cpp` sees the read-only openings before the shared
 /// directives. `b.cpp` and `c.cpp` originally received an ill-formed old leg.
-/// The positional visibility check now refuses that shared edit within this
-/// fixture's pin budget.
+/// The positional visibility check refuses the shared edit and the ensuing
+/// pins exceed this fixture's budget, so no image is emitted.
 fn stayers_after_the_directives_run() -> &'static SoftRun {
     static RUN: std::sync::OnceLock<SoftRun> = std::sync::OnceLock::new();
     RUN.get_or_init(|| {

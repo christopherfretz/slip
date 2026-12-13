@@ -35,12 +35,11 @@
 use std::collections::{HashMap, HashSet};
 
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, NamespaceData};
-use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
+use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::lookup::LookupKind;
 use slip_kiln::kiln::ast::names::DeclName;
-use slip_kiln::kiln::ast::ns_lookup::{NamespaceLookupAt, NsCounterfactual, NsRef};
+use slip_kiln::kiln::ast::ns_lookup::{NamespaceLookupAt, NsRef};
 use slip_kiln::kiln::ast::written_refs::{
     QualLink, QualStep, REF_INEXACT, REF_UNRESOLVED, RefRole, WrittenRefId,
 };
@@ -256,10 +255,13 @@ pub(super) fn after_image<L: BasisPartLoader>(
             out.insert(d, Applied { after, edit });
         } else {
             read.unwritable += 1;
-            // A shared pair can otherwise land on the strength of a
-            // different reading. A sole unwritable reading has no competing
-            // edit and keeps the ordinary per-use fallback.
-            if decision.shared_pair && rule.from.len() == 1 && rule.to.len() == 1 {
+            // Veto a shared new-only edit only if another reader could write
+            // over this nomination. Macro spellings keep per-use fallback.
+            if decision.shared_pair
+                && rule.from.len() == 1
+                && rule.to.len() == 1
+                && targets.get(&d).is_some_and(|&t| written_nomination(unit, t).is_some())
+            {
                 let edit = visibility_refusal(unit, exp, (&path, off), &decision.subjects)?;
                 out.insert(d, Applied { after: DirectiveAfter::RefuseVisibility, edit });
             }
@@ -627,69 +629,26 @@ fn has_follower(
 /// What the exact opening projection proves about the old nomination.
 enum OldLeg {
     Visible,
-    Absent(FileRange),
+    Absent { range: FileRange, renamed: NsRef },
 }
 
-/// Positive evidence for a direct global root when a different opening makes
-/// the complete split unanswerable. Kiln must identify the written nominee at
-/// the exact site, and an unchanged lexical opening must already declare it.
-fn retained_global_root(
-    unit: &Unit<'_>,
-    world: &World<'_>,
+/// Check both paths because the written path can lose an import or alias
+/// while the canonical old namespace still exists at the site.
+fn old_nomination_absent(
+    view: &NamespaceLookupAt<'_, '_>,
     directive: DeclId,
-    nominee: DeclId,
-    root: Symbol,
-    destination: Symbol,
-    rooted: bool,
+    site: Loc,
+    (written, rooted): (&[Symbol], bool),
+    canonical: &[Symbol],
 ) -> bool {
-    let ast = unit.ast();
-    let sm = unit.sm();
-    let nominee = ast.first(nominee);
-    if ast.decls.get(directive).ctx() != Some(ast.tu)
-        || ast.decls.get(nominee).ctx() != Some(ast.tu)
-        || ast.decls.namespace(nominee).is_none_or(NamespaceData::is_inline)
-    {
-        return false;
-    }
-    let Some(at) = ast.decl_extent(directive).map(|e| e.name.lo) else { return false };
-    // The fallback cannot see prior directive edits. A direct qualified
-    // nomination is independent of those imports. For an unqualified one,
-    // no written directive may add an earlier import. A fresh destination
-    // cannot inject names through an existing inline namespace.
-    if ast.decls.ids().any(|d| {
-        let node = ast.decls.get(d);
-        (matches!(node.kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
-            && node.ctx() == Some(ast.tu)
-            && node.name().as_ident() == Some(destination))
-            || (!rooted
-                && d != directive
-                && node.kind() == DeclKind::UsingDirective
-                && !node.has(DeclFlags::IMPLICIT)
-                && !ast.decl_extent(d).is_some_and(|e| is_before_in_tu(sm, at, e.full.lo)))
-    }) {
-        return false;
-    }
-    let Ok(view) = NamespaceLookupAt::new(ast, sm, &NsCounterfactual::NONE) else { return false };
-    let Ok(Some(answer)) =
-        view.lookup(at, directive, &[], rooted, DeclName::ident(root), LookupKind::Namespace)
-    else {
-        return false;
-    };
-    answer.found.single().is_some_and(|d| ast.first(d) == nominee)
-        && ast.redecls_of(nominee).any(|d| {
-            world.root_opening_sides(d) == Some((true, false))
-                && !world.in_refused(d)
-                && ast.namespace_def(d).is_some_and(|opening| opening.parent == ast.tu)
-                && ast
-                    .decl_extent(d)
-                    .is_some_and(|e| e.locus.is_file() && is_before_in_tu(sm, e.locus, at))
-        })
+    absent_nomination(view, directive, site, written, rooted)
+        && (rooted && written == canonical
+            || absent_nomination(view, directive, site, canonical, true))
 }
 
 fn prove_old_leg(
     unit: &Unit<'_>,
-    world: &World<'_>,
-    view: Option<&NamespaceLookupAt<'_, '_>>,
+    view: &NamespaceLookupAt<'_, '_>,
     directive: DeclId,
     terminal: WrittenRefId,
     old_root: Symbol,
@@ -698,12 +657,6 @@ fn prove_old_leg(
     let ast = unit.ast();
     let (old, global, range) = written_nomination(unit, terminal)?;
     let nominee = ast.using_target(directive)?;
-    let Some(view) = view else {
-        let [new_root] = new_path else { return None };
-        return (old == [old_root]
-            && retained_global_root(unit, world, directive, nominee, old_root, *new_root, global))
-        .then_some(OldLeg::Visible);
-    };
     let retained = view.split_directive_respelling(directive, &old, global).ok()?;
     if retained == Some(NsRef::Real(ast.first(nominee))) {
         return Some(OldLeg::Visible);
@@ -711,14 +664,15 @@ fn prove_old_leg(
     let site = ast.decl_extent(directive)?.name.lo;
     let mut canonical_old = new_path.to_vec();
     canonical_old[0] = old_root;
-    // Changes to another directive or alias can change how a written path
-    // reaches a namespace. They cannot create a retained canonical namespace.
-    // Require absence of both paths.
-    let absent = retained.is_none()
-        && absent_nomination(view, directive, site, &old, global)
-        && (global && old == canonical_old
-            || absent_nomination(view, directive, site, &canonical_old, true));
-    absent.then_some(OldLeg::Absent(range))
+    if retained.is_some()
+        || !old_nomination_absent(view, directive, site, (&old, global), &canonical_old)
+    {
+        return None;
+    }
+    // Kiln certifies a whole rename only when every opening and segment
+    // moves, including openings after the directive's lookup point.
+    let renamed = view.split_directive_renamed(directive).ok()??;
+    Some(OldLeg::Absent { range, renamed })
 }
 
 /// Rechecks the active pairs and the possible fallback refusals against the
@@ -751,11 +705,16 @@ fn projected_pairs(
     }
     let ast = unit.ast();
     let old_root = ast.symbols().intern(old_root);
-    let view = namespace_projection(unit, world, ast.symbols().intern(new_root));
+    let Some(view) = namespace_projection(unit, world, ast.symbols().intern(new_root)) else {
+        // Keep the ordinary pair when Kiln cannot project the full split.
+        // Kiln WP-5219 covers semantic reopenings and exact-site answers
+        // before a disjoint refusing opening.
+        return false;
+    };
     let terminals = directive_targets(unit);
     let prove_old = |directive, path: &[Symbol]| {
         let terminal = *terminals.get(&directive)?;
-        prove_old_leg(unit, world, view.as_ref(), directive, terminal, old_root, path)
+        prove_old_leg(unit, &view, directive, terminal, old_root, path)
     };
 
     for (&directive, applied) in withheld {
@@ -784,10 +743,9 @@ fn projected_pairs(
         if matches!(known, Some(OldLeg::Visible)) {
             continue;
         }
-        let retarget = |range: FileRange| {
-            let view = view.as_ref()?;
+        let retarget = |range: FileRange, renamed| {
             let projected = view.split_directive_respelling(directive, path, true).ok()??;
-            if !matches!(projected, NsRef::New(_))
+            if projected != renamed
                 || view.path(projected).ok()?.as_deref() != Some(path.as_slice())
             {
                 return None;
@@ -803,8 +761,8 @@ fn projected_pairs(
                 }),
             })
         };
-        *applied = if let Some(OldLeg::Absent(range)) = known
-            && let Some(edit) = retarget(range)
+        *applied = if let Some(OldLeg::Absent { range, renamed }) = known
+            && let Some(edit) = retarget(range, renamed)
         {
             Applied { after: DirectiveAfter::Retarget, edit }
         } else {
@@ -926,5 +884,66 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
             ];
             return Ok((classifier, out, Image { set, withheld, demoted, sites }, counters));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::case_scratch::Scratch;
+    use slip_kiln::{ParseOptions, tree::Tree};
+
+    #[test]
+    fn missing_written_alias_does_not_hide_the_canonical_nominee() {
+        let source = b"namespace legacy { namespace inner { int stays(); } }\n\
+                       namespace legacy { namespace route = inner; }\n\
+                       using namespace legacy;\nusing namespace route;\n";
+        let scratch = Scratch::in_test_root_or_temp("wp190-canonical-nominee").unwrap();
+        let tree = Tree::new(&scratch, "projection", &[("main.cpp", source)]).unwrap();
+        let observer = tree.observer("main.cpp", "c++20", &["-fclang-compat=19"]);
+        let mut opts = ParseOptions::default();
+        opts.pp_record = true;
+        opts.written = true;
+        let (_, result) = tree
+            .parse(&observer, &opts, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let name = |ident| ast.symbols().intern(ident);
+                let root = name("legacy");
+                let inner = name("inner");
+                let route = name("route");
+                let moved_opening = ast.namespace_defs().last().unwrap().decl;
+                let directive = ast
+                    .written_refs
+                    .iter()
+                    .find_map(|(id, row)| {
+                        (row.role == RefRole::UsingDirective
+                            && written_nomination(unit, id)
+                                .is_some_and(|(names, _, _)| names == [route]))
+                        .then_some(row.enclosing)
+                        .flatten()
+                    })
+                    .unwrap();
+                let site = ast.decl_extent(directive).unwrap().name.lo;
+                let view = NamespaceLookupAt::with_opening_split(
+                    ast,
+                    unit.sm(),
+                    &HashSet::from([moved_opening]),
+                    name("acme"),
+                    &[],
+                )
+                .unwrap();
+                assert!(absent_nomination(&view, directive, site, &[route], false));
+                assert!(!absent_nomination(&view, directive, site, &[root, inner], true));
+                assert!(!old_nomination_absent(
+                    &view,
+                    directive,
+                    site,
+                    (&[route], false),
+                    &[root, inner]
+                ));
+            })
+            .unwrap();
+        result.unwrap();
     }
 }
