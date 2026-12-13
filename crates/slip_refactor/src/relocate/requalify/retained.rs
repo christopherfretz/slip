@@ -18,7 +18,7 @@ use slip_kiln::kiln::source::{FileId, Loc};
 use slip_model::migrate::MigrateRule;
 
 use super::rows::{Proposal, Row};
-use super::udir::{AfterImage, PAIR_ORDER, UdirEdit};
+use super::udir::{self, AfterImage, PAIR_ORDER, UdirEdit};
 use super::world::World;
 use crate::relocate::blocks::RootSegments;
 use crate::relocate::wrap::{LEAD_ORDER, TRAIL_ORDER};
@@ -184,9 +184,9 @@ fn added_directive<'a>(
 
 type Proof<'u> = Result<RequalSession<'u, 'static>, SplitSegmentRefusal>;
 
-/// Sets up the plan's exact projection for retained declarator queries. Directive
-/// or alias replacements are outside the added-directive API. An incomplete
-/// payload is a map error; a Kiln refusal leaves the existing cure available.
+/// Sets up the plan's exact projection for retained declarator queries. Kiln
+/// supplies the projected targets of certified whole-renamed directives.
+/// An incomplete payload is a map error; a refusal leaves the existing cure.
 pub(super) fn session<'u>(
     unit: &'u Unit<'u>,
     rule: &MigrateRule,
@@ -194,38 +194,31 @@ pub(super) fn session<'u>(
     rows: &[Row],
     after_image: &AfterImage,
 ) -> Result<Option<Proof<'u>>, String> {
-    let trace = std::env::var_os("SLIP_M4_BODY_TRACE").is_some();
     let ([_], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
-        if trace {
-            eprintln!("m4 retained unavailable root-shape");
-        }
         return Ok(None);
     };
     let (Some(openings), Some(pp), Ok(new_root)) =
         (world.retained_openings(), unit.pp_record(), std::str::from_utf8(new_root))
     else {
-        if trace {
-            eprintln!(
-                "m4 retained unavailable openings={} refused_openings={} pp={} utf8_root={}",
-                world.retained_openings().is_some(),
-                world.has_refused_openings(),
-                unit.pp_record().is_some(),
-                std::str::from_utf8(new_root).is_ok(),
-            );
-        }
         return Ok(None);
     };
     let ast = unit.ast();
     let sm = unit.sm();
-    if let Some(alias) = rows.iter().find(|row| {
+    if rows.iter().any(|row| {
         matches!(row.proposal, Proposal::Reroot | Proposal::Spell { .. })
             && ast.written_refs.get(row.terminal).role == RefRole::NamespaceAlias
     }) {
-        if trace {
-            eprintln!("m4 retained unavailable alias row={:?}", alias.terminal);
-        }
         return Ok(None);
     }
+    let mut retargets = Vec::new();
+    for (&decl, applied) in after_image {
+        match &applied.edit {
+            edit @ UdirEdit::Retarget { .. } => retargets.push((decl, edit)),
+            UdirEdit::RefuseVisibility { .. } => return Ok(None),
+            UdirEdit::Pair { .. } => {}
+        }
+    }
+    let refuse = |reason| retargets.is_empty().then_some(Err(reason));
     let new_root = ast.symbols().intern(new_root);
     let projection = if world.has_wrapped_openings() {
         match Projection::from_plan(unit, &openings) {
@@ -233,42 +226,18 @@ pub(super) fn session<'u>(
                 check_coverage(&projection.edited, &projection.segments)?;
                 Some(projection)
             }
-            Err(refusal) => return Ok(Some(Err(refusal))),
+            Err(refusal) => return Ok(refuse(refusal)),
         }
     } else {
         None
     };
     let boundaries = projection.as_ref().map(|p| &p.pair_boundaries);
     let mut additions = Vec::new();
-    if trace {
-        for (&decl, applied) in after_image {
-            let place = ast
-                .decl_extent(decl)
-                .and_then(|extent| sm.offset_of(extent.name.lo))
-                .and_then(|(file, offset)| {
-                    let path = unit.real_path(file)?;
-                    let base = path.rsplit(|&byte| byte == b'/').next()?;
-                    Some((String::from_utf8_lossy(base), offset))
-                });
-            let kind = match &applied.edit {
-                UdirEdit::Pair { .. } => "pair",
-                UdirEdit::Retarget { pair: Some(_), .. } => "converted_pair",
-                UdirEdit::Retarget { pair: None, .. } => "retarget",
-                UdirEdit::RefuseVisibility { .. } => "refuse_visibility",
-            };
-            eprintln!("m4 directive decl={decl:?} place={place:?} kind={kind}");
-        }
-    }
     for (&decl, applied) in after_image {
-        let UdirEdit::Pair { file, at, path, .. } = &applied.edit else {
-            if trace {
-                eprintln!("m4 retained unavailable directive replacement decl={decl:?}");
-            }
-            return Ok(None);
-        };
+        let UdirEdit::Pair { file, at, path, .. } = &applied.edit else { continue };
         let directive = match added_directive(unit, decl, *file, *at, path, boundaries) {
             Ok(directive) => directive,
-            Err(refusal) => return Ok(Some(Err(refusal))),
+            Err(refusal) => return Ok(refuse(refusal)),
         };
         additions.push((decl, directive));
     }
@@ -298,7 +267,11 @@ pub(super) fn session<'u>(
             },
         )
     };
-    Ok(Some(result))
+    Ok(match result {
+        Ok(session) if udir::certifies_retargets(unit, &session, &retargets) => Some(Ok(session)),
+        Ok(_) => None,
+        Err(refusal) => refuse(refusal),
+    })
 }
 
 #[cfg(test)]
