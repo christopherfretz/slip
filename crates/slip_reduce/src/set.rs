@@ -16,6 +16,9 @@ use slip_model::editset::{
 };
 use slip_model::{Counter, Digest, FileRef};
 
+use slip_model::overlay::ResidueSite;
+
+use crate::ResidueOptions;
 use crate::geometry::{
     Span, at, cyclic, cyclic_with_inserts, effect, effect_with_inserts, least_crossing,
     least_sharing, least_strictly_containing, parents, share_byte,
@@ -760,6 +763,77 @@ impl Builder {
         }
     }
 
+    /// The located pin-none refusals an indivisible migration can keep.
+    /// An independent conflict or a partially withheld group still vetoes the set.
+    pub fn residue(
+        &self,
+        options: &ResidueOptions<'_>,
+        observer: &dyn Fn(u64) -> Digest,
+    ) -> Vec<ResidueSite> {
+        if options.budget == 0 || !self.rejected_roots.is_empty() {
+            return Vec::new();
+        }
+        let ranges = self.refusals.iter().map(|r| {
+            ((r.pid, r.lo, r.hi), r.cause, r.reason, r.subject, &r.sample, r.pins.as_ref())
+        });
+        let insertions = self.insert_refusals.iter().map(|r| {
+            let place = (r.site.pid, r.site.at, r.site.at);
+            (place, r.cause, r.reason, r.subject, &r.sample, r.pins.as_ref())
+        });
+        let mut sites = BTreeMap::new();
+        for (place, cause, reason, subject, sample, pins) in ranges.chain(insertions) {
+            if !matches!(cause, Cause::SiteRefused | Cause::Contested | Cause::Divergent)
+                || pins.is_some_and(|(keys, _)| !keys.is_empty())
+            {
+                return Vec::new();
+            }
+            let (keys, reasons, claims) = sites
+                .entry(place)
+                .or_insert_with(|| (BTreeSet::new(), BTreeSet::new(), BTreeSet::new()));
+            keys.extend(subject);
+            if cause == Cause::SiteRefused {
+                reasons.insert(reason.name().to_owned());
+                if let Some((_, joined_reasons)) = pins {
+                    reasons.extend(joined_reasons.iter().map(|r| r.name().to_owned()));
+                }
+            } else {
+                reasons.insert(cause.name().to_owned());
+            }
+            claims.extend(sample.first.iter().map(|&i| observer(i)));
+            if sites.len() as u64 > options.budget {
+                return Vec::new();
+            }
+        }
+        for &(pid, lo, hi) in sites.keys() {
+            if self.live.iter().any(|l| l.alive() && l.pid == pid && l.lo < hi && lo < l.hi)
+                || self.live_inserts.iter().any(|l| {
+                    l.alive()
+                        && l.site.pid == pid
+                        && ((lo < l.site.at && l.site.at < hi) || (lo == hi && lo == l.site.at))
+                })
+            {
+                return Vec::new();
+            }
+        }
+        sites
+            .into_iter()
+            .map(|((pid, lo, hi), (keys, reasons, mut observers))| {
+                let path = &self.paths[pid as usize];
+                if let Some(readers) = options.readers.get(path) {
+                    observers.extend(readers);
+                }
+                ResidueSite {
+                    path: path.clone(),
+                    lo,
+                    hi,
+                    expected_entities: keys.into_iter().collect(),
+                    reasons: reasons.into_iter().collect(),
+                    observers: observers.into_iter().collect(),
+                }
+            })
+            .collect()
+    }
+
     /// §5.5: groups rejected, then effect, repeated until nothing more is
     /// rejected. `indivisible`: every edit is one group. `refused_subjects`:
     /// the subjects some refusal of §5.2 names; `subject_refusals`: whether
@@ -770,8 +844,9 @@ impl Builder {
         indivisible: bool,
         refused_subjects: &BTreeSet<Digest>,
         subject_refusals: bool,
+        admit_residue: bool,
     ) {
-        self.reject_groups(indivisible, refused_subjects, subject_refusals);
+        self.reject_groups(indivisible, refused_subjects, subject_refusals, admit_residue);
         let g: Vec<Span> = self.members.iter().map(|m| m.span).collect();
         if self.insert_members.is_empty() {
             loop {
@@ -801,7 +876,7 @@ impl Builder {
                 for (i, o) in other {
                     self.live[i].reject(Cause::Buried, Some(o));
                 }
-                self.reject_groups(indivisible, refused_subjects, subject_refusals);
+                self.reject_groups(indivisible, refused_subjects, subject_refusals, admit_residue);
             }
             return;
         }
@@ -874,7 +949,7 @@ impl Builder {
             for (i, o) in ins_reject {
                 self.live_inserts[i].reject(Cause::Contested, Some(o));
             }
-            self.reject_groups(indivisible, refused_subjects, subject_refusals);
+            self.reject_groups(indivisible, refused_subjects, subject_refusals, admit_residue);
         }
     }
 
@@ -887,11 +962,12 @@ impl Builder {
         indivisible: bool,
         refused: &BTreeSet<Digest>,
         subject_refusals: bool,
+        admit_residue: bool,
     ) {
         if indivisible {
             let any = subject_refusals
-                || !self.refusals.is_empty()
-                || !self.insert_refusals.is_empty()
+                || (!admit_residue
+                    && (!self.refusals.is_empty() || !self.insert_refusals.is_empty()))
                 || self.live.iter().any(|l| l.rejected.is_some())
                 || self.live_inserts.iter().any(|l| l.rejected.is_some());
             if any {
@@ -951,6 +1027,7 @@ pub(crate) struct Parts<'a> {
     pub subjects: Vec<slip_model::edits::Subject>,
     pub rules: Vec<slip_model::keys::Rule>,
     pub subject_refusals: Vec<crate::subjects::SubjectRefusal>,
+    pub residue: Vec<ResidueSite>,
     pub no_observer: bool,
     pub rule_conflict: bool,
     /// Guard G1 (§4.2; WP-174 I0): refuses a set that would be accepted
@@ -980,7 +1057,16 @@ impl Builder {
         let header_units =
             parts.header_units.filter(|_| !refused_otherwise && !final_inserts.is_empty());
         let set_refused = refused_otherwise || header_units.is_some();
-        let accepted = !set_refused && (!finals.is_empty() || !final_inserts.is_empty());
+        let residue = if !set_refused
+            && !self.live.iter().any(|l| l.rejected.is_some())
+            && !self.live_inserts.iter().any(|l| l.rejected.is_some())
+        {
+            parts.residue
+        } else {
+            Vec::new()
+        };
+        let accepted = !set_refused
+            && (!finals.is_empty() || !final_inserts.is_empty() || !residue.is_empty());
         let finals: Vec<&Live> = if accepted { finals } else { Vec::new() };
         let final_inserts: Vec<&LiveInsert> = if accepted { final_inserts } else { Vec::new() };
 
@@ -1270,7 +1356,7 @@ impl Builder {
                 ..alone(Cause::HeaderUnits)
             });
         }
-        if self.replaces == 0 && self.insert_claims == 0 {
+        if self.replaces == 0 && self.insert_claims == 0 && residue.is_empty() {
             refusals.push(alone(Cause::NoEdit));
         }
         for r in &parts.subject_refusals {
@@ -1515,6 +1601,7 @@ impl Builder {
                 refusals: insert_refusals,
             },
             pins,
+            residue,
         }
     }
 }
