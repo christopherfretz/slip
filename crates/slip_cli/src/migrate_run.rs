@@ -2273,6 +2273,7 @@ mod tests {
             unresolved_reasons: Vec::new(),
             insertions: SetInsertions::default(),
             pins: Vec::new(),
+            residue: Vec::new(),
         };
         assert_eq!(
             unvouched_edit(&set, &explanation, std::slice::from_ref(&failed)),

@@ -440,6 +440,7 @@ impl MigrateFixture {
                 files: ov_files,
                 spellings: Vec::new(),
                 heads: Vec::new(),
+                residue: Vec::new(),
             };
             let oid = (!ov.files.is_empty())
                 .then(|| store.publish_object(Object::Overlay, &ov.to_bytes()).unwrap());

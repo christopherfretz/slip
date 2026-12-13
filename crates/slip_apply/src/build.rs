@@ -171,6 +171,7 @@ pub fn build_counted(
         kept_by_file.entry(place.file).or_default().insert((place, key));
     }
     let heads_by_file = merge_heads(set, heads)?;
+    let mut residue = set.residue.iter().peekable();
     let mut work = Work::new(&lay);
     let mut out_files = Vec::new();
     let has_inserts = !set.insertions.edits.is_empty();
@@ -178,11 +179,16 @@ pub fn build_counted(
     let mut spellings = Vec::new();
     let mut head_out = Vec::new();
     for (f, slot) in overlay_index.iter_mut().enumerate() {
+        let file = &set.files[f];
+        let has_residue = residue.peek().is_some_and(|site| site.path == file.path);
+        while residue.peek().is_some_and(|site| site.path == file.path) {
+            residue.next();
+        }
         let kept = kept_by_file.get(&(f as u64));
         let file_heads = heads_by_file.get(&(f as u64));
         let (post, spells, spans) = if lay.post_sizes[f].is_some() {
             work.post_image(f, files)?
-        } else if kept.is_some() || file_heads.is_some() {
+        } else if kept.is_some() || file_heads.is_some() || has_residue {
             (read_checked(set, f, files)?, Vec::new(), Vec::new())
         } else {
             continue;
@@ -194,7 +200,6 @@ pub fn build_counted(
         if let Some(planned_size) = lay.post_sizes[f].filter(|_| !has_inserts) {
             assert_eq!(size, planned_size, "a post-image has the length plan computed");
         }
-        let file = &set.files[f];
         let entry = OverlayFile {
             path: file.path.clone(),
             pre: Content { size: file.size, content: file.content },
@@ -250,7 +255,13 @@ pub fn build_counted(
         spellings.windows(2).all(|w| w[0] < w[1]),
         "two landings of spelled text are distinct ranges of a post-image"
     );
-    let overlay = Overlay { edits: set_id, files: out_files, spellings, heads: head_out };
+    let overlay = Overlay {
+        edits: set_id,
+        files: out_files,
+        spellings,
+        heads: head_out,
+        residue: set.residue.clone(),
+    };
     debug_assert_eq!(overlay.validate(), Ok(()), "build makes a valid overlay");
     Ok((overlay, line_counts))
 }
