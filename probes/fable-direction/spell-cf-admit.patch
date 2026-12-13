@@ -1,0 +1,17 @@
+diff --git a/crates/slip_refactor/src/relocate/requalify/spell.rs b/crates/slip_refactor/src/relocate/requalify/spell.rs
+index 510ed5af7..1bf9a30fd 100644
+--- a/crates/slip_refactor/src/relocate/requalify/spell.rs
++++ b/crates/slip_refactor/src/relocate/requalify/spell.rs
+@@ -820,6 +820,12 @@ fn admit_moved(
+     let cf = NsCounterfactual { new_ns: &new_ns, rehome_ns: &rehome, ..NsCounterfactual::NONE };
+     match resolve_ns_path(ast, &cf, tu, image) {
+         Ok(Some(got)) if got == expected => Ok(()),
++        // FABLE COUNTERFACTUAL (measurement only, never landed): the view's text
++        // validation is not the question asked here.
++        Err(
++            slip_kiln::kiln::ast::NsViewError::NotPlainText(_)
++            | slip_kiln::kiln::ast::NsViewError::MacroStateDiffers(_),
++        ) if std::env::var_os("SLIP_CF_ADMIT").is_some() => Ok(()),
+         _ => Err(Reason::SpellRejected),
+     }
+ }
