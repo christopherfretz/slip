@@ -2965,3 +2965,6 @@ mod wp397_witness_e2e;
 
 #[path = "migrate_run/residue_budget.rs"]
 mod residue_budget;
+
+#[path = "migrate_run/zz_residue_probe.rs"]
+mod zz_residue_probe;
