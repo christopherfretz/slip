@@ -2979,3 +2979,5 @@ mod wp406_paired_routes;
 mod wp190_old_directive;
 #[path = "migrate_run/wp197_guarded_namespace.rs"]
 mod wp197_guarded_namespace;
+#[path = "migrate_run/zz_wp197_probes.rs"]
+mod zz_wp197_probes;
