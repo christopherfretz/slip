@@ -1,5 +1,4 @@
 changed N::S
 added N::S::friend N::g(long)
-removed N::S::friend N::g(int)
 added N::S::<friend N::g(long)>
 removed N::S::<friend N::g(int)>
