@@ -16,8 +16,10 @@
 //!   anchor ends the claim site and is one plain tier-0 identifier of an owned
 //!   file (tier 1 when the site is argument text, every component then at tier
 //!   1: `Row::landing`; tier 2 when it is replacement-list text, every
-//!   component then a tier-2 token of an owned file: `Row::body`), or a plain tier-0 operator declarator-id with a
-//!   selected namespace route (WP-306). An unqualified identifier also starts its site. Every written
+//!   component then a tier-2 token of an owned file: `Row::body`), a plain
+//!   tier-0 operator declarator-id with a selected namespace route (WP-306),
+//!   or a file or replacement-list operator using-declarator checked by Kiln
+//!   (WP-5230). An unqualified identifier also starts its site. Every written
 //!   component before the anchor names
 //!   a namespace; and no component of the view is unnamed, or inline without
 //!   the row writing it (R4, item 8: always a refusal, `inline_view`, decided
@@ -43,15 +45,17 @@ use slip_kiln::kiln::ast::written_refs::{
 };
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, NsViewError, resolve_ns_path};
 use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
+use slip_kiln::kiln::pp::Place;
 use slip_kiln::kiln::requal::{
     MemberDeclaratorForm, RequalSession, SplitSegmentRefusal, UnchangedDeclarator,
-    respell_admissible, respell_admissible_projected, respell_member_declarator_admissible,
+    placement_certificate, respell_admissible, respell_admissible_projected,
+    respell_member_declarator_admissible,
     respell_member_declarator_in_place, respell_namespace_declarator_admissible,
     respell_out_of_line_in_place,
 };
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Span};
-use slip_kiln::ranges::{Tier, file_range_of_span_in, token_range_or_why};
+use slip_kiln::ranges::{Tier, body_range, file_range_of_span_in, token_range_or_why};
 use slip_kiln::sites::{Located, Sites};
 use slip_model::Digest;
 use slip_model::edits::{Piece, Reason, tiers};
@@ -531,6 +535,10 @@ fn pieces_of(
         expected.filter(|binding| binding.requirement == Requirement::DefinitionCandidates);
     let anchor = anchor_piece(ask, keys, definition.is_some())?;
     only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo))?;
+    if ask.anchor == ask.terminal && operator_using(ast, ast.written_refs.get(ask.anchor)) {
+        return operator_using_spelling(ask, components.len() - 1, anchor)
+            .map(BuiltSpelling::declarator);
+    }
     if ask.split_reference {
         return macro_split_spelling(ask, anchor, components.len() - 1);
     }
@@ -843,8 +851,52 @@ struct AnchorPiece {
     lo: u32,
 }
 
-/// An identifier or a recorded namespace operator redeclaration. Identifiers
-/// can be unkeyed. An operator's multi-token name must retain its selected key.
+/// The multi-token using-declarators for which Kiln checks the nominated
+/// namespace, terminal spelling and complete introduced set (WP-5230).
+pub(super) fn operator_using(ast: &Ast, row: &WrittenRef) -> bool {
+    row.role == RefRole::UsingDecl
+        && row.found.or(row.entity).is_some_and(|decl| {
+            let name = ast.decls.get(decl).name();
+            name.as_operator().is_some() || name.as_literal_operator().is_some()
+        })
+}
+
+fn operator_using_spelling(
+    ask: &Ask<'_>,
+    qualifiers: usize,
+    anchor: AnchorPiece,
+) -> Result<Spelled, Why> {
+    let refuse = if ask.tier == Tier::MacroBody {
+        Reason::MacroBody
+    } else {
+        Reason::DeclaratorPlacementUnknown
+    };
+    let ast = ask.unit.ast();
+    let row = ast.written_refs.get(ask.anchor);
+    let session = ask.retained.and_then(Result::ok).ok_or(refuse)?;
+    let named = ast.strip_shadow(row.found.or(row.entity).ok_or(refuse)?);
+    let target = session.projected_owner(named).map_err(|_| refuse)?;
+    let replaced = u8::try_from(qualifiers).map_err(|_| refuse)?;
+    if ask.tier == Tier::MacroBody {
+        let cert = placement_certificate(session, ask.anchor, replaced, target, true)
+            .map_err(|_| refuse)?;
+        if (cert.site.file, cert.site.lo, cert.site.hi) != ask.site
+            || !matches!(cert.site.place, Place::Body { .. })
+            || !cert.landings.iter().any(|landing| landing.row == Some(ask.anchor))
+        {
+            return Err(refuse.into());
+        }
+        cert.admissible().map_err(|_| refuse)?;
+    }
+    let prefix =
+        respell_admissible(session, ask.anchor, replaced, target, true).map_err(|_| refuse)?;
+    let path =
+        prefix.into_iter().map(|sym| ast.symbols().as_str(sym).as_bytes().to_vec()).collect();
+    Ok(Spelled::Replace(spelled(true, path, anchor, 3)))
+}
+
+/// An identifier or a recorded namespace operator redeclaration or
+/// using-declarator. An operator's multi-token name must retain its key.
 fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<AnchorPiece, Why> {
     let ast = ask.unit.ast();
     let refs = &ast.written_refs;
@@ -886,6 +938,10 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
         return Ok(AnchorPiece { piece, lo: l });
     }
 
+    if ask.anchor == ask.terminal && operator_using(ast, r) {
+        return using_operator_anchor(ask, r, key.ok_or(R::OperatorUnkeyed)?);
+    }
+
     let refs = &ast.written_refs;
     if r.role != RefRole::Redecl
         || name.as_operator().is_none()
@@ -900,6 +956,50 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
     let lo = operator_anchor(ask, r, text.as_bytes())?;
     let piece = Piece::Spelled { key: key.ok_or(R::OperatorUnkeyed)?, text: text.into_bytes() };
     Ok(AnchorPiece { piece, lo })
+}
+
+/// Copy the compiler's terminal span verbatim. Spelling and placement are
+/// checked by Kiln before the claim is written.
+fn using_operator_anchor(ask: &Ask<'_>, row: &WrittenRef, key: Digest) -> Result<AnchorPiece, Why> {
+    let (file, lo, hi) = ask.site;
+    let terminal = match ask.tier {
+        Tier::File => file_range_of_span_in(&ask.unit.tokens(), row.range),
+        Tier::MacroBody => body_range(ask.unit, row.range).map(|body| body.range),
+        Tier::MacroArgument => None,
+    }
+    .ok_or(R::OperatorRangeUnlocated)?;
+    let keyword_end = ask.unit.token_end(row.range.lo).ok_or(R::OperatorKeywordEndUnknown)?;
+    let keyword = Span::new(row.range.lo, keyword_end);
+    let clean = match ask.tier {
+        Tier::MacroBody => ask
+            .sites
+            .body_token(keyword, b"operator")
+            .is_some_and(|(f, start, _)| f == file && start == terminal.lo),
+        Tier::File => matches!(
+            ask.sites.name_token(keyword, b"operator"),
+            Located::At { file: f, lo: start, tier: tiers::T0, macro_site: None, .. }
+                if f == file && start == u64::from(terminal.lo)
+        ),
+        Tier::MacroArgument => false,
+    };
+    if !clean
+        || terminal.file != file
+        || terminal.tier != ask.tier
+        || terminal.lo < lo
+        || terminal.hi != hi
+    {
+        return Err(R::OperatorRangeMismatch.into());
+    }
+    let text = ask
+        .unit
+        .sm()
+        .text(file)
+        .as_bytes()
+        .get(terminal.lo as usize..hi as usize)
+        .ok_or(R::OperatorRangeMismatch)?
+        .to_vec();
+    let piece = Piece::Spelled { key, text };
+    Ok(AnchorPiece { piece, lo: terminal.lo })
 }
 
 /// Checks the compiler's multi-token operator name against the exact written

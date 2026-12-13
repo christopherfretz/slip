@@ -17551,6 +17551,9 @@ fn rq_t2_line_splice_in_body_name_refuses() {
 
 /// WP-387 (design macro-viability §3.1, §3.2): head sites and X-macro `.def`
 /// uses, every proof line of p1, p2, p6a and p6b.
+#[path = "m4_operator_using/cases.rs"]
+mod m4_operator_using;
+
 #[path = "wp387_heads/cases.rs"]
 mod wp387_heads;
 
