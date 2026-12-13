@@ -1,0 +1,170 @@
+diff --git a/crates/slip_reduce/src/fold.rs b/crates/slip_reduce/src/fold.rs
+index 68929d4c8..6e625f8ab 100644
+--- a/crates/slip_reduce/src/fold.rs
++++ b/crates/slip_reduce/src/fold.rs
+@@ -232,0 +233,2 @@ pub struct FoldOptions {
++    /// Scratch replay only. When set, these are the surviving keyed S6 pairs.
++    pub ordinary_pair_replay: Option<BTreeSet<(Digest, Digest)>>,
+@@ -288,0 +291 @@ impl FoldOptions {
++            ordinary_pair_replay: None,
+@@ -1767,0 +1771,7 @@ fn fold_from_summary(
++                                if options
++                                    .ordinary_pair_replay
++                                    .as_ref()
++                                    .is_some_and(|keep| !keep.contains(&unordered_link(a, b)))
++                                {
++                                    continue;
++                                }
+diff --git a/crates/slip_refactor/src/relocate/holds.rs b/crates/slip_refactor/src/relocate/holds.rs
+index a8d0194d2..1aa93b2d8 100644
+--- a/crates/slip_refactor/src/relocate/holds.rs
++++ b/crates/slip_refactor/src/relocate/holds.rs
+@@ -16,0 +17 @@ use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, ParamData, Tem
++use slip_kiln::kiln::ast::expr::ExprKind;
+@@ -150,0 +152 @@ fn collect_from_refs(
++        ordinary_audit: std::env::var_os("SLIP_S6_AUDIT").map(|_| OrdinaryAudit::new(ast, refs)),
+@@ -346,0 +349,5 @@ fn collect_from_refs(
++    if let Some(audit) = paired_reach.ordinary_audit.take() {
++        for ((a, b), (selected, arity_possible)) in audit.pairs {
++            eprintln!("s6_pair\t{a}\t{b}\t{selected}\t{arity_possible}");
++        }
++    }
+@@ -741,0 +749,6 @@ fn collect_ordinary_definition(
++                if let Some(audit) = &mut paired_reach.ordinary_audit
++                    && let (UnitRef::Keyed(a), UnitRef::Keyed(b)) = (holder, found)
++                    && a != b
++                {
++                    audit.record(ast, id, row, candidate, a, b);
++                }
+@@ -1377,0 +1391 @@ pub(super) struct PairedReach {
++    ordinary_audit: Option<OrdinaryAudit>,
+@@ -1383,0 +1398,129 @@ pub(super) struct PairedReach {
++/// Scratch replay evidence before the per-observer fact coalesces source sites.
++#[derive(Debug, Default)]
++struct OrdinaryAudit {
++    selections: HashMap<WrittenRefId, BTreeSet<DeclId>>,
++    operands: HashMap<WrittenRefId, Option<usize>>,
++    // A pair survives when any raw site selects it or has compatible/unknown arity.
++    pairs: BTreeMap<(Digest, Digest), (bool, bool)>,
++}
++
++impl OrdinaryAudit {
++    fn new(ast: &Ast, refs: &WrittenRefs) -> Self {
++        use slip_kiln::kiln::ast::written_refs::PatternNode;
++
++        let mut audit = Self::default();
++        for (_, row) in refs.specs() {
++            if row.flags & SPEC_BUILTIN == 0
++                && let Some(decl) = ast.spec_origin(row)
++            {
++                audit.selections.entry(row.entry).or_default().insert(selection_origin(ast, decl));
++            }
++        }
++        for (id, _) in refs.subst_keys() {
++            for row in refs.subst_rows(id) {
++                if row.flags & SPEC_BUILTIN == 0
++                    && let Some(decl) = row.found.or(row.entity)
++                {
++                    audit
++                        .selections
++                        .entry(row.entry)
++                        .or_default()
++                        .insert(selection_origin(ast, decl));
++                }
++            }
++        }
++        for (node, id) in refs.pattern_nodes() {
++            let PatternNode::Oper(expr, token) = node else { continue };
++            let arity = match (ast.exprs.get(expr).kind(), token) {
++                (ExprKind::UnaryOperator, 0) => {
++                    Some(if ast.exprs.unary_op(expr).is_postfix() { 2 } else { 1 })
++                }
++                (ExprKind::BinaryOperator | ExprKind::CompoundAssignOperator, 0) => Some(2),
++                _ => None,
++            };
++            audit
++                .operands
++                .entry(id)
++                .and_modify(|old| {
++                    if *old != arity {
++                        *old = None;
++                    }
++                })
++                .or_insert(arity);
++        }
++        audit
++    }
++
++    fn record(
++        &mut self,
++        ast: &Ast,
++        id: WrittenRefId,
++        row: &WrittenRef,
++        candidate: DeclId,
++        a: Digest,
++        b: Digest,
++    ) {
++        use slip_kiln::kiln::ast::written_refs::REF_DEPENDENT;
++
++        let origin = selection_origin(ast, candidate);
++        let selected = self.selections.get(&id).is_some_and(|set| set.contains(&origin))
++            || (row.flags & (REF_DEPENDENT | REF_BUILTIN) == 0
++                && row
++                    .found
++                    .or(row.entity)
++                    .is_some_and(|decl| selection_origin(ast, decl) == origin));
++        let arity_possible = row.role != RefRole::Operator
++            || self
++                .operands
++                .get(&id)
++                .copied()
++                .flatten()
++                .zip(fixed_operator_parameters(ast, candidate))
++                .is_none_or(|(operands, parameters)| operands == parameters);
++        let proof = self.pairs.entry((a.min(b), a.max(b))).or_default();
++        proof.0 |= selected;
++        proof.1 |= arity_possible || selected;
++    }
++}
++
++fn selection_origin(ast: &Ast, decl: DeclId) -> DeclId {
++    let mut decl = ast.first(ast.strip_shadow(decl));
++    for _ in 0..8 {
++        let next = ast
++            .instantiated_from(decl)
++            .or_else(|| ast.spec_info(decl).map(|(_, info)| info.from))
++            .or_else(|| ast.described_template(decl))
++            .map(|d| ast.first(d));
++        match next {
++            Some(next) if next != decl => decl = next,
++            _ => break,
++        }
++    }
++    decl
++}
++
++fn fixed_operator_parameters(ast: &Ast, decl: DeclId) -> Option<usize> {
++    let decl = ast.strip_shadow(decl);
++    ast.decls.get(decl).name().as_operator()?;
++    let function = if ast.decls.get(decl).kind() == DeclKind::FunctionTemplate {
++        ast.template_info(decl)?.pattern?
++    } else {
++        decl
++    };
++    let data = ast.decls.function(function)?;
++    if data.spec.is_variadic() {
++        return None;
++    }
++    let mut count = 0;
++    for id in ast.lists.iter::<DeclId>(data.params) {
++        let param = ast.decls.param(id)?;
++        if param.default_arg.is_some()
++            || param.flags & (ParamData::PACK | ParamData::DEFAULT_ARG_PENDING) != 0
++        {
++            return None;
++        }
++        count += 1;
++    }
++    Some(count)
++}
++

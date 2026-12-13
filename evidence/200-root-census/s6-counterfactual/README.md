@@ -1,0 +1,22 @@
+# Counterfactual kind-35 pair folds
+
+Apply `trace.patch` with `git apply --unidiff-zero` in a scratch checkout of Slip `ee2a102487f8044841a91ed82061388ed1b0b0be` and its measured Kiln `b2f3c93318877aee8810936062fa7416e21bbe7b`. Build `slip_refactor`, `slip_reduce`, `slip_exec`, and `slip_kiln`. Link `scan.rs` against the scratch `slip_refactor`, `slip_model`, `slip_exec`, and `slip_kiln`. Link `replay.rs` against the scratch `slip_reduce`, `slip_model`, and `slip_exec`.
+
+```sh
+SLIP_S6_AUDIT=1 ./scan "$MEASUREMENT_STORE" 2> s6-scan.tsv
+./replay "$MEASUREMENT_STORE" 5 \
+  d15887cde2468208b400fed78f2596d378ec5fd14be597ca68c8009e80c53582 \
+  89b4493e20bb94b03ad8e73de296f737401ae2a32d593dbc55605862e71ee461 \
+  s6-scan.tsv > s6-fold.tsv
+python3 evidence/200-root-census/s6-counterfactual/summary.py s6-fold.tsv \
+  evidence/200-root-census/propagation/hub/propagation.tsv \
+  evidence/200-root-census/propagation/hub/propagation.log.gz
+```
+
+The scan reads the retained survey and reparses its original 151 commands. It verifies each recorded input list and compares every observer's kind-35 file rows against the original bytes. The audit visits the collector's raw sites before its normal coalescing, then merges their results per pair. This accounts for multiple uses and both directions of the same pair. It records `SpecRef` and keyed `SubstRef` selections normalized to the pattern entity, and preserves matches when the same entity was reached through a different using-shadow. Already-recorded token-less kind-7 rows remain in the original survey.
+
+The `selection` fold retains a keyed pair if a candidate was selected at any of its raw sites. This intentionally treats missing observations as proven zero. It also retains the original round-five refusal pins, fixed-endpoint ordinary seeds and other facts, and gives a fold-only upper bound at this basis. It does not forecast verified movers or imply the current Kiln pin has complete selection coverage.
+
+The `arity` fold removes a pair only if every raw witness has a typed unary or binary form with a different arity from its fixed-arity nonmember operator candidate. It accounts for the extra postfix increment/decrement argument. Variadic, defaulted, pack, unrecognized, and ambiguous syntax conservatively retain their pair, as does any observed selection. Both folds validate the original basis before filtering. An excluded pair drops its original `OrdNs` hard constraint and the corresponding check, with all other checks still running.
+
+The summary gives newly moving owned units, any prior movers lost, and reasons for the cohort's remaining stayers. Graph reach and strongly connected components use the same four pair-rule classes as the earlier replay. The safe successful-run records to publish are `s6_pair`, `checked_observer`, and `scan_complete` from the scan plus the fold TSV and summary. Inspect error lines before publication because they may carry local paths.
