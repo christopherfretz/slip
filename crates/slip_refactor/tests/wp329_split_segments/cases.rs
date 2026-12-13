@@ -256,7 +256,14 @@ inline int k() {{ return {use_expr}; }}
         );
         let dep = format!("#pragma once\nnamespace legacy {{\n{decl}\n}}\n");
         let tag = format!("wp329_{tag}");
-        let done = converge(&tag, &[("a.cpp", &main), ("dep/dep.h", &dep)], &one("a.cpp"), "");
+        // The literal stays, so the directive is kept and the literals block is
+        // split: before WP-406 its use through the directive tied it (`S4Adl`).
+        let done = converge(
+            &tag,
+            &[("a.cpp", &main), ("dep/dep.h", &dep)],
+            &one("a.cpp"),
+            "stay legacy::literals::operator\"\"_m",
+        );
         let run = engine(&done);
         assert_eq!(run.pin_none, 0, "{tag}: {:?}\n{}", run.refusals, done.summary());
         assert!(run.accepted && run.edited && run.clang_ok, "{tag}: {}", done.summary());

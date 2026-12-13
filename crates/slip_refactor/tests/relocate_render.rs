@@ -13267,6 +13267,9 @@ mod wp321_operator_ties;
 #[path = "wp346_review/cases.rs"]
 mod wp346_review;
 
+#[path = "wp406_paired_routes/cases.rs"]
+mod wp406_paired_routes;
+
 #[path = "wp356_bringers/cases.rs"]
 mod wp356_bringers;
 
@@ -15519,10 +15522,12 @@ namespace legacy { int unrelated() { return 42; } }
     assert!(got.rounds.iter().all(Vec::is_empty), "{}", got.summary());
 }
 
-/// WP-346: a template outside `--from` finds the candidate through a
-/// file-scope directive. Both stay where they are, so the candidate stays.
+/// WP-346, as WP-406 (`spec/landed/migrate/WP-406.md`) changes it: a template
+/// outside `--from` finds the candidate through a file-scope directive, which U1
+/// pairs or retargets. The route reaches the candidate on either side, so the
+/// candidate is not tied to the template (it was an S6 seed before) and moves.
 #[test]
-fn wp346_file_scope_directive_keeps_candidate_for_outside_template() {
+fn wp346_file_scope_directive_leaves_candidate_to_u1_for_outside_template() {
     let src = "namespace legacy {
 namespace impl { constexpr int distribute(int n) { return n + 1; } }
 int unrelated() { return 42; }
@@ -15530,9 +15535,14 @@ int unrelated() { return 42; }
 using namespace legacy::impl;
 template<class T> constexpr int grow() { return distribute(T::size); }
 ";
-    let got = run("wp346_file_directive", &[("t.cpp", src)], &[("t.cpp", &[])], "");
-    assert_eq!(got.reasons("legacy::impl::distribute(int)"), [StayReason::S6Pin]);
+    let got = converge("wp346_file_directive", &[("t.cpp", src)], &[("t.cpp", &[])], "");
+    assert!(!got.stays("legacy::impl::distribute(int)"), "{}", got.summary());
     assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
+    let e = engine(&got);
+    assert!(e.accepted && e.clang_ok, "{:?}\n{}", e.refusals, got.summary());
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", engine_text(&got, "t.cpp"));
+    }
 }
 
 /// WP-346 (`spec/migrate.md` §2.2, kind 7): client code that compares two
@@ -15775,17 +15785,15 @@ int unrelated() { return 42; }
 }
 
 /// WP-346: a range-for candidate found through a using-directive is held by
-/// Kiln's route for it (token-less pattern rows, `spec/ast.md` §18.15): here a
-/// file-scope `using namespace` before a template outside `--from` (as `<mutex>`
-/// included after `using namespace llvm;`), and a namespace-scope one before a
-/// template under `--from`, which stays with its candidate.
-///
-/// WP-407: `It` follows no staying operator now, so it moves and splits
-/// `legacy::impl`. The file-scope directive reaches only the staying operator and is
-/// kept unpaired; verify judges the nomination itself and rejects the image
-/// (`relocate_render.p1`, `namespace_reference_under_rule`, as `adl_hold_v10`).
+/// Kiln's route for it (token-less pattern rows, `spec/ast.md` §18.15) when the
+/// directive is a namespace-scope one under `--from` before a template under
+/// `--from`, which stays with its candidate. WP-406
+/// (`spec/landed/migrate/WP-406.md`): a file-scope `using namespace` before a
+/// template outside `--from` (as `<mutex>` included after `using namespace
+/// llvm;`) is U1's to pair or retarget, so the route is alive on both sides and
+/// the candidate moves (it was an S4 stayer).
 #[test]
-fn wp346_range_for_candidate_through_a_directive_stays() {
+fn wp346_range_for_candidate_through_a_directive_stays_or_is_paired() {
     let lib = "namespace legacy { namespace impl {
 struct It { int v; };
 inline bool operator!=($(legacy::impl::It) l, $(legacy::impl::It) r) { return l.v != r.v; }
@@ -15797,9 +15805,15 @@ inline bool operator!=($(legacy::impl::It) l, $(legacy::impl::It) r) { return l.
 template<class C> int sum(const C &c) {{ int n = 0; for (const auto &x : c) n += x; return n; }}
 "
     );
-    let got = run("wp346_range_for_file_directive", &[("t.cpp", &outside)], &[("t.cpp", &[])], "");
-    assert_eq!(got.reasons(op), [StayReason::S4Adl], "{}", got.summary());
+    let got =
+        converge("wp346_range_for_file_directive", &[("t.cpp", &outside)], &[("t.cpp", &[])], "");
+    assert!(!got.stays(op), "{}", got.summary());
     assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
+    let e = engine(&got);
+    assert!(e.accepted && e.clang_ok, "{:?}\n{}", e.refusals, got.summary());
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", engine_text(&got, "t.cpp"));
+    }
     let under = format!(
         "{lib}namespace legacy {{ namespace user {{
 using namespace impl;

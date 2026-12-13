@@ -295,6 +295,7 @@ DefinedFact        := defined:               list<digest>              strictly 
 DeclaredOnlyMember := member:     digest                               pre-image KeyId of the class member, or of an explicitly instantiated class (`member != unit`)
                       unit:       digest                               pre-image KeyId of its enclosing namespace-scope class unit
                       is_virtual: bool                                 1 iff virtual (written or overriding), or a class (its vtable group)
+                      name:       string                               the member's qualified display name, for the stay explanation only (never compared)
 ```
 
 At least one of `defined`, `declared_only` or `declared_only_members` must be non-empty.

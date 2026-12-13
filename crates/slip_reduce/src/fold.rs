@@ -1216,6 +1216,9 @@ fn fold_from_summary(
     let mut all_declared_only: BTreeSet<Digest> = BTreeSet::new();
     // member_key -> (enclosing_unit_key, is_virtual)
     let mut all_declared_only_members: BTreeMap<Digest, (Digest, bool)> = BTreeMap::new();
+    // WP-406: a declared-only member's display name, for the stay explanation only (the
+    // least across observers, so the text does not depend on blob order).
+    let mut member_names: BTreeMap<Digest, String> = BTreeMap::new();
     let mut all_used_declared_only: BTreeSet<Digest> = BTreeSet::new();
     let mut odr_used: BTreeMap<Digest, String> = BTreeMap::new();
     let mut odr_unknown = BTreeSet::new();
@@ -1541,6 +1544,16 @@ fn fold_from_summary(
                         blob_doms.insert(blob_idx, members_here);
                     }
                     for dm in fact.declared_only_members {
+                        match member_names.entry(dm.member) {
+                            std::collections::btree_map::Entry::Vacant(v) => {
+                                v.insert(dm.name);
+                            }
+                            std::collections::btree_map::Entry::Occupied(mut o) => {
+                                if dm.name < *o.get() {
+                                    o.insert(dm.name);
+                                }
+                            }
+                        }
                         all_declared_only_members
                             .entry(dm.member)
                             .and_modify(|cur| {
@@ -3290,6 +3303,7 @@ fn fold_from_summary(
             .get(k)
             .or_else(|| scoped_to_local.get(k).and_then(|lp| local_entities.get(lp)))
             .map(|i| i.name.clone())
+            .or_else(|| member_names.get(k).cloned())
             .unwrap_or_default()
     };
     for entry in &mut frozen_observers {

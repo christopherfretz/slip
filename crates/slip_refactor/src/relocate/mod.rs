@@ -131,6 +131,9 @@ pub struct ObserverFacts {
     /// whose binding text is rebuilt and that name nothing under `--from` (a diagnosed
     /// declarator), counted rather than guessed.
     pub bqual_unattributed: u64,
+    /// WP-406: ordinary routes the paired-route rule judged alive on both sides
+    /// (`m4.survey.paired_routes`; kind-35 definition routes and kind-7 rows).
+    pub paired_routes: u64,
     /// Exact deterministic work counters recorded during fact extraction (WP-229).
     pub work: ExtractWork,
 }
@@ -220,7 +223,7 @@ pub fn extract_facts_from_digest(
     keyless::specialisation_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
     keyless::use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::macro_using_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
-    let hold_rows =
+    let mut hold_rows =
         holds::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let rd = slip_kiln::readings::Readings::of(unit);
     let mut pp_barrier_checks = 0u64;
@@ -276,6 +279,7 @@ pub fn extract_facts_from_digest(
     for (file, fact) in ex_rows {
         by_file.entry(file).or_default().push(fact.into_row());
     }
+    let paired_reach = std::mem::take(&mut hold_rows.paired_reach);
     for (file, row) in hold_rows.into_rows() {
         by_file.entry(file).or_default().push(row);
     }
@@ -286,8 +290,15 @@ pub fn extract_facts_from_digest(
         by_file.entry(file).or_default().push(fact.into_row());
     }
 
-    let (survey_fact_bytes, directive_table_passes) =
-        collect_survey_rows(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut by_file)?;
+    let (survey_fact_bytes, directive_table_passes) = collect_survey_rows(
+        unit,
+        rule,
+        &paired_reach.reach,
+        &mut keys,
+        &mut ns_cache,
+        &mut file_cache,
+        &mut by_file,
+    )?;
     let mut owned_refs_bytes = 0u64;
     for (file, fact) in survey_owned_refs::collect(unit, &mut keys, &mut ns_cache, &mut file_cache)
     {
@@ -311,6 +322,7 @@ pub fn extract_facts_from_digest(
         directive_table_passes,
         unlisted_unkeyed,
         bqual_unattributed,
+        paired_routes: paired_reach.routes,
         work,
     })
 }
@@ -344,6 +356,7 @@ fn build_fact_blobs(
 fn collect_survey_rows(
     unit: &Unit<'_>,
     rule: &MigrateRule,
+    paired_reach: &[(DeclId, Option<Digest>)],
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
@@ -390,6 +403,7 @@ fn collect_survey_rows(
     let dir_out = survey_directives::collect(
         unit,
         &all_refs,
+        paired_reach,
         &names_out.dest_closure_idents,
         rule,
         keys,

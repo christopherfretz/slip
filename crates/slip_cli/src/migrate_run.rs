@@ -164,6 +164,8 @@ struct UnitTrack {
     refusal_reasons: BTreeSet<String>,
     proposed_edits_last_round: bool,
     survey_indeterminate: BTreeMap<String, u64>,
+    /// The round-0 survey's `m4.survey.paired_routes` (WP-406).
+    paired_routes: u64,
     rounds: Vec<UnitRound>,
 }
 
@@ -302,6 +304,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             refusal_reasons: BTreeSet::new(),
             proposed_edits_last_round: false,
             survey_indeterminate: BTreeMap::new(),
+            paired_routes: 0,
             rounds: Vec::new(),
         };
         track.inputs.insert(obs.main.path.clone());
@@ -315,6 +318,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 }
             }
             record_indeterminate_counters(&shard, &mut track.survey_indeterminate);
+            track.paired_routes = shard
+                .counters
+                .iter()
+                .filter(|c| c.name == "m4.survey.paired_routes")
+                .map(|c| c.value)
+                .sum();
         }
         tracks.push(track);
     }
@@ -1864,6 +1873,7 @@ fn render_summary_json(
         ("changed_files", Value::Array(changed_json)),
         ("line_directives", json_u64(line_counts.directives)),
         ("line_shifting_edits", json_u64(line_counts.shifted_edits)),
+        ("paired_routes", json_u64(tracks.iter().map(|t| t.paired_routes).sum())),
         (
             "phases",
             json_obj(vec![
@@ -2173,6 +2183,7 @@ mod tests {
             refusal_reasons: BTreeSet::new(),
             proposed_edits_last_round: false,
             survey_indeterminate: BTreeMap::new(),
+            paired_routes: 0,
             rounds: vec![UnitRound { round: 1, ..UnitRound::default() }],
         }
     }
