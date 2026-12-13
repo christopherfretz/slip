@@ -18,10 +18,11 @@
 //!   1: `Row::landing`; tier 2 when it is replacement-list text, every
 //!   component then a tier-2 token of an owned file: `Row::body`), a plain
 //!   tier-0 operator declarator-id with a selected namespace route (WP-306),
-//!   or a file or replacement-list operator using-declarator checked by Kiln
-//!   (WP-5230). An unqualified identifier also starts its site. Every written
-//!   component before the anchor names
-//!   a namespace; and no component of the view is unnamed, or inline without
+//!   a file or replacement-list operator using-declarator checked by Kiln
+//!   (WP-5230), or a qualified identifier using-declarator with the same proof
+//!   in a replacement list. An unqualified identifier also starts its site.
+//!   Every written component before the anchor names a namespace. No
+//!   component of the view is unnamed, or inline without
 //!   the row writing it (R4, item 8: always a refusal, `inline_view`, decided
 //!   from Kiln's `is_inline` flag; whether a shorter spelling names the same
 //!   set is lookup, Kiln's KR-5, never decided here).
@@ -514,8 +515,10 @@ fn pieces_of(
         expected.filter(|binding| binding.requirement == Requirement::DefinitionCandidates);
     let anchor = anchor_piece(ask, keys, definition.is_some())?;
     only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo))?;
-    if ask.anchor == ask.terminal && operator_using(ast, ast.written_refs.get(ask.anchor)) {
-        return operator_using_spelling(ask, components.len() - 1, anchor)
+    if ask.anchor == ask.terminal
+        && checked_using(ast, ast.written_refs.get(ask.anchor), ask.tier == Tier::MacroBody)
+    {
+        return checked_using_spelling(ask, components.len() - 1, anchor)
             .map(BuiltSpelling::declarator);
     }
     let unqualified = components.len() == 1 && !global;
@@ -826,7 +829,21 @@ pub(super) fn operator_using(ast: &Ast, row: &WrittenRef) -> bool {
         })
 }
 
-fn operator_using_spelling(
+/// Ordinary qualified identifier using-declarations need this proof only
+/// when a claim would rewrite replacement-list text shared by expansions.
+pub(super) fn checked_using(ast: &Ast, row: &WrittenRef, body: bool) -> bool {
+    operator_using(ast, row)
+        || body
+            && row.role == RefRole::UsingDecl
+            && matches!(row.qualifier.link(), QualLink::Entry(_))
+            && row.enclosing.is_some_and(|decl| ast.decls.get(decl).kind() == DeclKind::Using)
+            && row
+                .found
+                .or(row.entity)
+                .is_some_and(|decl| ast.decls.get(decl).name().as_ident().is_some())
+}
+
+fn checked_using_spelling(
     ask: &Ask<'_>,
     qualifiers: usize,
     anchor: AnchorPiece,
@@ -843,21 +860,36 @@ fn operator_using_spelling(
     let target = session.projected_owner(named).map_err(|_| refuse)?;
     let replaced = u8::try_from(qualifiers).map_err(|_| refuse)?;
     if ask.tier == Tier::MacroBody {
-        let cert = placement_certificate(session, ask.anchor, replaced, target, true)
-            .map_err(|_| refuse)?;
-        if (cert.site.file, cert.site.lo, cert.site.hi) != ask.site
-            || !matches!(cert.site.place, Place::Body { .. })
-            || !cert.landings.iter().any(|landing| landing.row == Some(ask.anchor))
-        {
+        if !matches!(anchor.piece, Piece::Spelled { .. }) {
             return Err(refuse.into());
         }
-        cert.admissible().map_err(|_| refuse)?;
+        check_using_body(session, ask.anchor, replaced, target, ask.site)?;
     }
     let prefix =
         respell_admissible(session, ask.anchor, replaced, target, true).map_err(|_| refuse)?;
     let path =
         prefix.into_iter().map(|sym| ast.symbols().as_str(sym).as_bytes().to_vec()).collect();
     Ok(Spelled::Replace(spelled(true, path, anchor, 3)))
+}
+
+/// Require the recorded body bytes and a proof for every expansion, including
+/// the written-reference row that supplied this claim.
+fn check_using_body(
+    session: &RequalSession<'_, '_>,
+    row: WrittenRefId,
+    replaced: u8,
+    target: NsRef,
+    site: Site,
+) -> Result<(), Reason> {
+    let cert = placement_certificate(session, row, replaced, target, true)
+        .map_err(|_| Reason::MacroBody)?;
+    if (cert.site.file, cert.site.lo, cert.site.hi) != site
+        || !matches!(cert.site.place, Place::Body { .. })
+        || !cert.landings.iter().any(|landing| landing.row == Some(row))
+    {
+        return Err(Reason::MacroBody);
+    }
+    cert.admissible().map_err(|_| Reason::MacroBody)
 }
 
 /// An identifier or a recorded namespace operator redeclaration or
@@ -1500,6 +1532,57 @@ mod judge_tests {
     fn replacement(spelling: &Spelled) -> &Replacement {
         let Spelled::Replace(replacement) = spelling else { panic!("expected a replacement") };
         replacement
+    }
+
+    #[test]
+    fn m4_identifier_using_rejects_a_mismatched_body_range() {
+        let source = "namespace legacy::detail { int any() { return 1; } }
+#define ENABLE() using ::legacy::detail::any;
+namespace use_site { ENABLE() }
+";
+        let scratch = Scratch::in_test_root_or_temp("m4-identifier-using-range").unwrap();
+        let tree = Tree::new(&scratch, "names", &[("t.cpp", source.as_bytes())]).unwrap();
+        let observer = tree.observer("t.cpp", "c++20", &[]);
+        let mut options = ParseOptions::default();
+        options.pp_record = true;
+        options.written = true;
+        let (_, result) = tree
+            .parse(&observer, &options, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let root = ast.namespace_defs().find(|op| op.parent == ast.tu).unwrap();
+                let session = RequalSession::with_retained_openings(
+                    ast,
+                    unit.sm(),
+                    unit.pp_record().unwrap(),
+                    &[root.decl],
+                    ast.symbols().intern("acme"),
+                    &[],
+                )
+                .unwrap();
+                let refs = &ast.written_refs;
+                let (id, row) =
+                    refs.iter().find(|(_, row)| row.role == RefRole::UsingDecl).unwrap();
+                assert!(checked_using(ast, row, true));
+                let span = Span::new(refs.qualified_lo(id), row.range.hi);
+                let range = body_range(unit, span).unwrap().range;
+                let (chain, _) = chain(ast, id).unwrap();
+                let replaced = u8::try_from(chain.len() - 1).unwrap();
+                let target = session
+                    .projected_owner(ast.strip_shadow(row.found.or(row.entity).unwrap()))
+                    .unwrap();
+                let (file, lo, hi) = (range.file, range.lo, range.hi);
+                assert_eq!(
+                    check_using_body(&session, id, replaced, target, (file, lo, hi)),
+                    Ok(())
+                );
+                assert_eq!(
+                    check_using_body(&session, id, replaced, target, (file, lo + 1, hi)),
+                    Err(Reason::MacroBody)
+                );
+            })
+            .unwrap();
+        result.unwrap();
     }
 
     #[test]

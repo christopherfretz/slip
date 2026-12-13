@@ -504,8 +504,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     let (file, lo, hi) = site;
                     let body = row.body.filter(|_| row.landing == Some(site));
                     let argument = row.landing == Some(site) && body.is_none();
-                    let operator_using =
-                        !argument && row.id == row.terminal && spell::operator_using(ast, r);
+                    let checked_using = !argument
+                        && row.id == row.terminal
+                        && spell::checked_using(ast, r, body.is_some());
                     let tier = match (body, argument) {
                         (Some(_), _) => Tier::MacroBody,
                         (None, true) => Tier::MacroArgument,
@@ -548,7 +549,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         // the site is written (`combine_landings`); a declarative
                         // name in a replacement list needs Kiln's placement
                         // certificates per landing (KM-3).
-                        guard = (row.class == RowClass::D && !operator_using)
+                        guard = (row.class == RowClass::D && !checked_using)
                             .then_some(Guard { reason: Reason::MacroBody, cause: "declarative" });
                     }
                     if argument || body.is_some() {
@@ -655,7 +656,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             } else {
                                 Vec::new()
                             };
-                            let retained = if retained_declarator || operator_using {
+                            let retained = if retained_declarator || checked_using {
                                 retained_requal
                                     .get_or_init(|| {
                                         retained::session(unit, rule, &world, &rows, after_image)
@@ -663,7 +664,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     .as_ref()
                                     .map_err(|defect| format!("requalify: {defect}"))?
                                     .as_ref()
-                                    .and_then(|projection| projection.for_spelling(operator_using))
+                                    .and_then(|projection| projection.for_spelling(checked_using))
                             } else {
                                 None
                             };
@@ -855,7 +856,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             Proposal::Reroot if row.head.is_some() => Some((Side::S, ast.tu)),
                             _ => found_views.get(&row.id).copied(),
                         };
-                        let retained = if operator_using {
+                        let retained = if checked_using {
                             retained_requal
                                 .get_or_init(|| {
                                     retained::session(unit, rule, &world, &rows, after_image)
@@ -863,7 +864,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 .as_ref()
                                 .map_err(|defect| format!("requalify: {defect}"))?
                                 .as_ref()
-                                .and_then(|projection| projection.for_spelling(operator_using))
+                                .and_then(|projection| projection.for_spelling(checked_using))
                         } else {
                             None
                         };
