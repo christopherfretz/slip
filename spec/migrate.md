@@ -2177,8 +2177,9 @@ included inside another namespace) is not a block of the migration and has no
   mover, or a flagged root whose movers are pinned). So every refusal pins at
   least one key.
 - **Rule H-F, `stay_not_honoured`** (WP-252, design 195-Ka §2.2; **RQ-13**:
-  every stayer of a root that is not kept lies in a run, or the root refuses
-  `stay_not_honoured` with its subtree movers). Placement honesty H: every
+  every stayer of a root that is not kept lies in a run or in the refused
+  chain for `cond_split`, or the root refuses `stay_not_honoured` with its
+  subtree movers). Placement honesty H: every
   member declaration under a root opening the plan writes lands on the side
   the stay set gives its unit. The fold decides it, after the dispositions and
   every other refusal above, and before the runs are recorded. For every root
@@ -2187,7 +2188,9 @@ included inside another namespace) is not a block of the migration and has no
   fact merged over every observer and reading) whose unit stays: `m` is
   **covered** iff `FoldOptions::wraps` is `Wired`, `B` is not refused, and a
   stayer run of `B` itself holds `m`'s extent (`run.lo <= m.lo && m.hi <=
-  run.hi`). The cover is literal (design 194r §2.3, WP-300): a stayer in a
+  run.hi`). A `cond_split` chain supplies provisional coverage for its
+  own stayers while the round refuses and requests its mover pins. The run
+  cover is literal (design 194r §2.3, WP-300): a stayer in a
   barrier row's span (an `#include`d file's text, a macro invocation, a
   skipped group another observer reads, a foreign opening), at a member span
   already refused (`include_split`, `macro_body`), or in a refused block is
