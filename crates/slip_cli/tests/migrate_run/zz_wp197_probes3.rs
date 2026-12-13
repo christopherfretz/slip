@@ -141,3 +141,52 @@ fn zz_r2_head_in_unit_without_the_pair() {
     eprintln!("PROBE {tag}: refused={refused} verdict={verdict:?}");
     assert!(clang && complete, "{tag}");
 }
+
+/// SlowDynamicAPInt.cpp shape: a declarator head `yaml::late_mover` whose entity
+/// moves. P0 writes such a head toward its entity, so the stub cannot leave it
+/// ambiguous; base keeps the guarded pair, compiles and verifies.
+#[test]
+fn zz_r2_redecl_head_of_a_mover() {
+    let tag = "zz-r2-mover-head";
+    let (clang, complete, refused, verdict) = outcome(
+        tag,
+        &[
+            ("dep/yaml.h", RETAINED),
+            (
+                "a.cpp",
+                &format!(
+                    "{IMPORTS}namespace legacy::yaml {{ int late_mover(); }}\n\
+                     int yaml::late_mover() {{ return 7; }}\nint r = late_mover();\n"
+                ),
+            ),
+        ],
+        &["a.cpp"],
+    );
+    assert!(clang && complete, "{tag}");
+    assert_ne!(verdict.as_deref(), Some("not_verified"), "{tag}");
+    assert_eq!(refused, 0, "{tag}: a moving entity's declarator head refused the pair");
+}
+
+/// Same, with the mover declared in a later owned header and defined in a.cpp.
+#[test]
+fn zz_r2_redecl_head_of_a_header_mover() {
+    let tag = "zz-r2-mover-head-hdr";
+    let (clang, complete, refused, verdict) = outcome(
+        tag,
+        &[
+            ("dep/yaml.h", RETAINED),
+            ("late.h", "#pragma once\nnamespace legacy::yaml { int late_mover(); }\n"),
+            (
+                "a.cpp",
+                &format!(
+                    "{IMPORTS}#include \"late.h\"\nint yaml::late_mover() {{ return 7; }}\n\
+                     int r = late_mover();\n"
+                ),
+            ),
+        ],
+        &["a.cpp"],
+    );
+    assert!(clang && complete, "{tag}");
+    assert_ne!(verdict.as_deref(), Some("not_verified"), "{tag}");
+    assert_eq!(refused, 0, "{tag}: a moving entity's declarator head refused the pair");
+}
