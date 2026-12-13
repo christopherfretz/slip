@@ -1,0 +1,2 @@
+20 / 271 adopted keys had a matching typed Unkeyable observation
+39 further keys reached a different dependent gate
