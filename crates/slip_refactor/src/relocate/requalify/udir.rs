@@ -157,6 +157,20 @@ fn visibility_refusal(
     })
 }
 
+/// The recorded names of qualifiers that start with unqualified lookup.
+fn unqualified_qualifier_heads(unit: &Unit<'_>) -> HashSet<Symbol> {
+    let ast = unit.ast();
+    let refs = &ast.written_refs;
+    refs.iter()
+        .filter(|(_, row)| row.role == RefRole::Nns && row.qualifier.link() == QualLink::None)
+        .flat_map(|(id, row)| {
+            let recorded =
+                row.found.or(row.entity).and_then(|decl| ast.decls.get(decl).name().as_ident());
+            refs.lookup_names(id).iter().filter_map(|name| name.as_ident()).chain(recorded)
+        })
+        .collect()
+}
+
 /// The after-image directive set of `unit` from the basis (module docs).
 ///
 /// # Errors
@@ -176,6 +190,7 @@ pub(super) fn after_image<L: BasisPartLoader>(
     let mut read = Read::default();
     let mut by_file: HashMap<Vec<u8>, Option<DirectiveDecisions>> = HashMap::new();
     let mut targets: Option<HashMap<DeclId, WrittenRefId>> = None;
+    let mut qualifier_heads = None;
     for d in ast.decls.ids() {
         let node = ast.decls.get(d);
         if node.kind() != DeclKind::UsingDirective || is_synthetic_or_invalid(ast, d) {
@@ -252,7 +267,30 @@ pub(super) fn after_image<L: BasisPartLoader>(
                 .map(|(_, _, range)| range);
         }
         if let Some(edit) = edit {
-            out.insert(d, Applied { after, edit });
+            let applied = match edit {
+                UdirEdit::Pair { file, at, semi_lo, ref path, ref subjects, .. }
+                    if after == DirectiveAfter::PairGuarded
+                        && path.len() > rule.to.len()
+                        && path[rule.to.len()..].iter().any(|name| {
+                            qualifier_heads
+                                .get_or_insert_with(|| unqualified_qualifier_heads(unit))
+                                .contains(name)
+                        }) =>
+                {
+                    // A nested guard can introduce a competing qualifier
+                    // through an earlier root import. Require the projected
+                    // lookup before inserting it (Kiln WP-5231).
+                    let edit = UdirEdit::RefuseVisibility {
+                        file,
+                        lo: semi_lo,
+                        hi: at,
+                        subjects: subjects.clone(),
+                    };
+                    Applied { after: DirectiveAfter::RefuseVisibility, edit }
+                }
+                _ => Applied { after, edit },
+            };
+            out.insert(d, applied);
         } else {
             read.unwritable += 1;
             // Veto a shared new-only edit only if another reader could write
