@@ -1422,7 +1422,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &210u32.to_le_bytes(), "expected current image format 210");
+        assert_eq!(&img.bytes[..4], &211u32.to_le_bytes(), "expected current image format 211");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1431,14 +1431,13 @@ mod tests {
             super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
         };
 
-        // Kiln WP-4687 carries each using-declaration's qualifier start in native BMI images.
         let good = parse_with_pcm(&pcm);
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // The previous Slip pin used image format 209. Kiln WP-5123 adds the
-        // written head location for pattern operator rows to the image.
-        img.bytes[..4].copy_from_slice(&209u32.to_le_bytes());
+        // Kiln WP-5214 requires qualified routes to carry all winning origins.
+        // The previous format lacks that guarantee.
+        img.bytes[..4].copy_from_slice(&210u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);
