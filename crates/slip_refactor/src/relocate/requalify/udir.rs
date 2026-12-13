@@ -36,10 +36,11 @@ use std::collections::{HashMap, HashSet};
 
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
+use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::lookup::LookupKind;
 use slip_kiln::kiln::ast::names::DeclName;
-use slip_kiln::kiln::ast::ns_lookup::{NamespaceLookupAt, NsRef};
+use slip_kiln::kiln::ast::ns_lookup::{NamespaceLookupAt, NsCounterfactual, NsRef};
 use slip_kiln::kiln::ast::written_refs::{
     QualLink, QualStep, REF_INEXACT, REF_UNRESOLVED, RefRole, WrittenRefId,
 };
@@ -631,6 +632,44 @@ enum OldLeg {
     Absent(FileRange),
 }
 
+/// Positive evidence for a direct global root when a different opening makes
+/// the complete split unanswerable. Kiln must identify the written nominee at
+/// the exact site, and an unchanged lexical opening must already declare it.
+fn retained_global_root(
+    unit: &Unit<'_>,
+    world: &World<'_>,
+    directive: DeclId,
+    nominee: DeclId,
+    root: Symbol,
+    rooted: bool,
+) -> bool {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let nominee = ast.first(nominee);
+    if ast.decls.get(directive).ctx() != Some(ast.tu)
+        || ast.decls.get(nominee).ctx() != Some(ast.tu)
+        || ast.decls.namespace(nominee).is_none_or(NamespaceData::is_inline)
+    {
+        return false;
+    }
+    let Some(at) = ast.decl_extent(directive).map(|e| e.name.lo) else { return false };
+    let Ok(view) = NamespaceLookupAt::new(ast, sm, &NsCounterfactual::NONE) else { return false };
+    let Ok(Some(answer)) =
+        view.lookup(at, directive, &[], rooted, DeclName::ident(root), LookupKind::Namespace)
+    else {
+        return false;
+    };
+    answer.found.single().is_some_and(|d| ast.first(d) == nominee)
+        && ast.redecls_of(nominee).any(|d| {
+            world.root_opening_sides(d) == Some((true, false))
+                && !world.in_refused(d)
+                && ast.namespace_def(d).is_some_and(|opening| opening.parent == ast.tu)
+                && ast
+                    .decl_extent(d)
+                    .is_some_and(|e| e.locus.is_file() && is_before_in_tu(sm, e.locus, at))
+        })
+}
+
 /// Rechecks the active pairs and the possible fallback refusals against the
 /// same exact opening projection. The new-only retarget is also checked at
 /// the written site.
@@ -664,10 +703,15 @@ fn projected_pairs(
     let view = namespace_projection(unit, world, ast.symbols().intern(new_root));
     let terminals = directive_targets(unit);
     let prove_old = |directive, path: &[Symbol]| {
-        let view = view.as_ref()?;
         let terminal = *terminals.get(&directive)?;
         let (old, global, range) = written_nomination(unit, terminal)?;
         let nominee = ast.using_target(directive)?;
+        let Some(view) = &view else {
+            return (path.len() == 1
+                && old == [old_root]
+                && retained_global_root(unit, world, directive, nominee, old_root, global))
+            .then_some(OldLeg::Visible);
+        };
         let retained = view.split_directive_respelling(directive, &old, global).ok()?;
         if retained == Some(NsRef::Real(ast.first(nominee))) {
             return Some(OldLeg::Visible);
