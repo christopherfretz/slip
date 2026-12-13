@@ -1,0 +1,26 @@
+--- a.cpp
++++ a.cpp
+@@ -1,6 +1,6 @@
+ #include "fwd.h"
+-namespace legacy {
++namespace acme {
+ struct Sem { int v = 1; };
+ inline int use(const Sem &s) { return s.v; }
+ }
+-int main() { return legacy::use(legacy::Sem()) + legacy::keep1() + legacy::keep2() + legacy::other() - 4; }
++int main() { return acme::use(acme::Sem()) + legacy::keep1() + legacy::keep2() + acme::other() - 4; }
+--- fwd.h
++++ fwd.h
+@@ -1,9 +1,9 @@
+ #pragma once
+-namespace legacy {
++namespace acme {
+ struct Sem;
+-inline int keep1() { return 1; }
++} namespace legacy { inline int keep1() { return 1; } } namespace acme {
+ #if 1
+-inline int keep2() { return 2; }
++} namespace legacy { inline int keep2() { return 2; } } namespace acme {
+ #else
+ inline int keep2() { return 3; }
+ #endif
