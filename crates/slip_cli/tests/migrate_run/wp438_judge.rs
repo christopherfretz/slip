@@ -169,14 +169,14 @@ int main() { return call(42) - 42; }
 }
 
 #[test]
-fn wp438_split_namespace_has_no_whole_prefix_certificate() {
-    let source = "namespace legacy { struct Stay {}; }
+fn wp438_partial_move_preserves_a_retained_signature_type() {
+    let source = "namespace legacy { struct Stay { int value; }; }
 namespace legacy {
-template<class T> int pick(Stay, T t) { return int(t); }
-int pick(Stay, int t) { return t; }
+template<class T> Stay pick(T t) { return {int(t)}; }
+Stay pick(int t) { return {t}; }
 }
-template<class T> int call(legacy::Stay s, T t) { return legacy::pick(s, t); }
-int main() { return call(legacy::Stay{}, 42) - 42; }
+template<class T> int call(T t) { return legacy::pick(t).value; }
+int main() { return call(42) - 42; }
 ";
     let root = test_root("wp438-kj1-split");
     let summary = run(
@@ -187,8 +187,20 @@ int main() { return call(legacy::Stay{}, 42) - 42; }
 ",
         &[],
     );
-    assert_eq!(count(&summary, "m4.rq.judge.passes"), 0, "{summary:?}");
-    assert_eq!(count(&summary, "m4.rq.cert.post"), 0, "{summary:?}");
+    assert_eq!(count(&summary, "m4.rq.judge.passes"), 1, "{summary:?}");
+    assert_eq!(count(&summary, "m4.rq.cert.post"), 1, "{summary:?}");
+    assert_eq!(count(&summary, "m4.rq.judge.refuted"), 0, "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("return acme::pick(t).value;"), "{patch}");
+    assert!(patch.contains("legacy::Stay pick("), "{patch}");
+    wp343_compile_image(
+        "wp438-partial",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
 }
 
 #[test]

@@ -33,7 +33,7 @@
 //! spelling and that the edit can be placed.
 
 use slip_digest::query::Keys;
-use slip_digest::spelling::{Requirement, definition_set_key};
+use slip_digest::spelling::{Requirement, definition_set_key, definition_set_key_after_move};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
@@ -42,7 +42,7 @@ use slip_kiln::kiln::ast::written_refs::{
     WrittenRefId,
 };
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, NsViewError, resolve_ns_path};
-use slip_kiln::kiln::definition_lookup::NamespaceRename;
+use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
 use slip_kiln::kiln::requal::{
     MemberDeclaratorForm, RequalSession, SplitSegmentRefusal, UnchangedDeclarator,
     respell_admissible, respell_member_declarator_admissible, respell_member_declarator_in_place,
@@ -286,6 +286,7 @@ pub(super) struct Ask<'a> {
     pub(super) rule: &'a MigrateRule,
     pub(super) sites: &'a Sites<'a, 'a>,
     pub(super) world: &'a World<'a>,
+    pub(super) partial_move: Option<&'a DeclIdentityMove<'a>>,
     pub(super) requal: Option<&'a RequalSession<'a, 'static>>,
     pub(super) retained: Option<Result<&'a RequalSession<'a, 'static>, &'a SplitSegmentRefusal>>,
     pub(super) refuse_wrapped_retained: bool,
@@ -416,11 +417,15 @@ pub(super) fn judge_unnamed_reroot(
     spliced(ask, &replacement).then_some((expected, replacement, rooted))
 }
 
-fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
+pub(super) fn namespace_paths(rule: &MigrateRule) -> Option<(Vec<&str>, Vec<&str>)> {
     fn parts(path: &[Vec<u8>]) -> Option<Vec<&str>> {
         path.iter().map(|part| std::str::from_utf8(part).ok()).collect()
     }
-    if ask.terminal != ask.anchor || !ask.world.whole_namespace_renamed() {
+    Some((parts(&rule.from)?, parts(&rule.to)?))
+}
+
+fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
+    if ask.terminal != ask.anchor {
         return None;
     }
     let span = slip_kiln::written::expression_name_span(ask.unit, ask.terminal)?;
@@ -428,10 +433,12 @@ fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
     if range.tier != Tier::File || (range.file, range.lo, range.hi) != ask.site {
         return None;
     }
-    let from = parts(&ask.rule.from)?;
-    let to = parts(&ask.rule.to)?;
-    let rule = NamespaceRename { from: &from, to: &to };
-    let key = definition_set_key(ask.unit, ask.terminal, rule)?;
+    let key = if ask.world.whole_namespace_renamed() {
+        let (from, to) = namespace_paths(ask.rule)?;
+        definition_set_key(ask.unit, ask.terminal, NamespaceRename { from: &from, to: &to })?
+    } else {
+        definition_set_key_after_move(ask.partial_move?, ask.terminal)?
+    };
     Some(ExpectedBinding { key, requirement: Requirement::DefinitionCandidates })
 }
 
@@ -1366,6 +1373,7 @@ mod judge_tests {
                     rule: &rule,
                     sites: &sites,
                     world: &world,
+                    partial_move: None,
                     requal: None,
                     retained: None,
                     refuse_wrapped_retained: false,
