@@ -1,16 +1,23 @@
 //! D-1 acceptance uses the exact report comparison and the site's readers.
 
 use slip_model::FileRef;
+use slip_model::agreement::{How, Named, Use};
+use slip_model::digests::GroupClass;
 use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile, OverlaySpan, ResidueSite};
+use slip_model::ownership::Pending;
+use slip_model::relaxed::{Accepted, ChangedSite};
 use slip_model::spellings::{Failed, Span, Spellings};
+use slip_model::verdict::VerdictKind;
+use slip_verify::ownership::OwnershipFoldResult;
 use slip_verify::run::migration::{
-    CandidateReading, CandidateSite, JudgeInput, MigrationReason, MigrationTier, OrdinarySlots,
-    PhysicalSite, SiteAnswer, SlotUse,
+    CandidateReading, CandidateSite, JudgeInput, MigrationReason, MigrationTier, MigrationVerdict,
+    OrdinarySlots, PhysicalSite, SiteAnswer, SlotUse,
 };
 
 use super::{
-    Declared, Digest, FindingKind, MAP_OK, Report, RunVerdict, Shard, Status, d, finding, header,
-    mismatch, tier_shard, unparsed_shard, verified,
+    Declared, Digest, FindingKind, MAP_OK, Report, RunVerdict, Shard, Status, d, existing_declared,
+    existing_report, existing_shard, finding, header, mismatch, tier_shard, unparsed_shard,
+    verified,
 };
 
 const IMAGE: Digest = Digest([0xab; 32]);
@@ -23,7 +30,16 @@ fn report(closed_world: bool, residue: bool) -> Report {
 }
 
 fn report_with_spellings(closed_world: bool, residue: bool, spellings: Vec<Obligation>) -> Report {
-    let mut report = Report::new(header(vec![], 2), &Declared::none());
+    let report = Report::new(header(vec![], 2), &Declared::none());
+    with_overlay(report, closed_world, residue, spellings)
+}
+
+fn with_overlay(
+    mut report: Report,
+    closed_world: bool,
+    residue: bool,
+    spellings: Vec<Obligation>,
+) -> Report {
     report.enable_migration_verdicts();
     report.set_pattern_premise(closed_world, closed_world, false);
     report.overlay(
@@ -504,4 +520,146 @@ fn a_refuted_shared_site_blinds_its_neighbour_until_the_next_image() {
     let checked = second.migration_verdicts(input(&sites)).unwrap();
     assert_eq!(checked.sites, [SiteAnswer::Confirmed, SiteAnswer::Confirmed]);
     assert!(checked.unattributed.is_empty());
+}
+
+/// 10.5: an incomplete or inconsistent input list cannot prove an observer
+/// outside a failed spelling's scope.
+#[test]
+fn unknown_post_scope_is_vetoed_by_a_failed_spelling() {
+    let mut report =
+        report_with_spellings(false, false, vec![Obligation { file: 0, lo: 5, hi: 7, key: d(5) }]);
+    add_parse(&mut report, 0, unparsed_shard(1, Status::Diagnosed, "invalid declarator"));
+    let mut unknown = with_spellings(verified(2), 0, &[], &[]);
+    unknown.inputs = None;
+    add_bound(&mut report, 1, unknown);
+    let judged = report.migration_verdicts(input(&[])).unwrap();
+    assert!(judged.run_wide_failure);
+    assert_eq!(judged.observers[1].tier, MigrationTier::Unverified);
+    assert!(judged.observers[1].reasons.contains(&MigrationReason::Spelling));
+}
+
+/// A site that names a reader the report has no row for has no proven
+/// scope: its other reader cannot confirm it.
+#[test]
+fn a_reader_missing_from_the_report_vetoes_its_site() {
+    let mut report = report(false, false);
+    add_parse(&mut report, 0, verified(1));
+    add_parse(&mut report, 1, verified(2));
+    let sites = [site(&[(1, SiteAnswer::Confirmed), (9, SiteAnswer::Confirmed)])];
+    let judged = report.migration_verdicts(input(&sites)).unwrap();
+    assert_eq!(judged.sites, [SiteAnswer::Unobserved]);
+    assert!(judged.run_wide_failure);
+    assert!(judged.observers.iter().all(|row| {
+        row.tier == MigrationTier::Unverified && row.reasons.contains(&MigrationReason::Coverage)
+    }));
+}
+
+/// 10.5: plan and coverage integrity remain required, so a selection short
+/// of the plan cannot accept the observers it did run.
+#[test]
+fn a_partial_selection_vetoes_every_observer() {
+    let mut report = report(false, false);
+    add_parse(&mut report, 0, verified(2));
+    let judged = report.migration_verdicts(input(&[])).unwrap();
+    assert!(judged.run_wide_failure);
+    assert!(judged.observers.iter().all(|row| {
+        row.tier == MigrationTier::Unverified && row.reasons.contains(&MigrationReason::Coverage)
+    }));
+}
+
+fn rule_shard(id: u8, declared: &Declared) -> Shard {
+    existing_shard(id, declared, VerdictKind::Verified, vec![], vec![])
+}
+
+fn compare_rule_shards(declared: &Declared, first: Shard, conflicts: u64) -> Vec<MigrationVerdict> {
+    let mut report = with_overlay(existing_report(declared, 2), false, false, vec![]);
+    add_parse(&mut report, 0, first);
+    add_parse(&mut report, 1, rule_shard(2, declared));
+    report.set_ownership(OwnershipFoldResult {
+        folded_observers: 2,
+        total_conflicts: conflicts,
+        ..Default::default()
+    });
+    report.migration_verdicts(input(&[])).unwrap().observers
+}
+
+fn assert_observer_tiers(rows: &[MigrationVerdict], expected: [Option<MigrationReason>; 2]) {
+    assert_eq!(rows.len(), expected.len());
+    for (index, (row, reason)) in rows.iter().zip(expected).enumerate() {
+        assert_eq!(row.observer, d(u8::try_from(index + 1).unwrap()));
+        assert_eq!(row.reasons, reason.into_iter().collect());
+        assert_eq!(
+            row.tier,
+            if reason.is_some() { MigrationTier::Unverified } else { MigrationTier::Verified },
+        );
+        assert!(row.sites.is_empty());
+    }
+}
+
+#[test]
+fn pending_ownership_vetoes_only_its_observer() {
+    let declared = existing_declared(&[], &[]);
+    let mut first = rule_shard(1, &declared);
+    first.ownership_pending = Some(Pending {
+        causes: vec!["unsupported ownership/skipped-group-reads-owned-macro".into()],
+        file: FILE.to_vec(),
+        line: 1,
+        column: 1,
+    });
+    let rows = compare_rule_shards(&declared, first, 0);
+    assert_observer_tiers(&rows, [Some(MigrationReason::Ownership), None]);
+}
+
+#[test]
+fn stale_rule_use_vetoes_only_its_observer() {
+    let declared = existing_declared(&[], &[]);
+    let mut first = rule_shard(1, &declared);
+    let uses = first.rule_use.as_mut().unwrap();
+    uses.uses = vec![Use { rule: 0, via: 0, direct: 1, kept_via: 0 }];
+    uses.named = vec![Named {
+        how: How::Direct,
+        rule: 0,
+        key: d(5),
+        keyed: true,
+        name: "legacy::stale".into(),
+    }];
+    let rows = compare_rule_shards(&declared, first, 0);
+    assert_observer_tiers(&rows, [Some(MigrationReason::Stale), None]);
+}
+
+#[test]
+fn a_missing_kept_key_vetoes_every_observer() {
+    let declared = existing_declared(&[], &[]).with_kept(vec![d(9)]).unwrap();
+    let rows = compare_rule_shards(&declared, rule_shard(1, &declared), 0);
+    assert_observer_tiers(&rows, [Some(MigrationReason::Stale); 2]);
+}
+
+#[test]
+fn an_ownership_fold_conflict_vetoes_every_observer() {
+    let declared = existing_declared(&[], &[]);
+    let rows = compare_rule_shards(&declared, rule_shard(1, &declared), 1);
+    assert_observer_tiers(&rows, [Some(MigrationReason::Ownership); 2]);
+}
+
+#[test]
+fn unwaived_pattern_residue_vetoes_only_its_observer() {
+    let declared = existing_declared(&[], &[]);
+    let mut report = with_overlay(existing_report(&declared, 2), true, false, vec![]);
+    let mut first = rule_shard(1, &declared);
+    first.rule_use.as_mut().unwrap().uses = vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }];
+    first.relaxed = Some(vec![Accepted {
+        class: GroupClass::Declared,
+        key: d(6),
+        relaxed: d(7),
+        pattern: d(8),
+        changed: vec![ChangedSite { index: 0, rows: 0, flags: 0 }],
+        strings: 0,
+        file: FILE.to_vec(),
+        name: "pattern".into(),
+    }]);
+    add_parse(&mut report, 0, first);
+    add_parse(&mut report, 1, rule_shard(2, &declared));
+    report.set_ownership(OwnershipFoldResult { folded_observers: 2, ..Default::default() });
+    let judged = report.migration_verdicts(input(&[])).unwrap();
+    assert_observer_tiers(&judged.observers, [Some(MigrationReason::PatternResidue), None]);
 }

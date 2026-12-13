@@ -542,4 +542,208 @@ mod tests {
         assert!(!choice.review(SiteAnswer::Refuted));
         assert!(choose(&BTreeSet::from([a, b, Digest([4; 32])]), &offers, None, &[]).is_none());
     }
+
+    fn verified_reader(
+        observer: Digest,
+        header: &slip_verify::run::Header,
+        overlay: Digest,
+        input: &FileRef,
+        bound: bool,
+    ) -> Shard {
+        use slip_model::digests::{Digests, SCHEME, tu_digest};
+        use slip_model::names::Names;
+        use slip_model::spellings::{Failed, Span, Spellings};
+        use slip_model::verdict::{Verdict, VerdictKind};
+        use slip_model::{Binding, Counter, Outcome, Phase, Status};
+
+        let shard = Shard {
+            observer,
+            phase: Phase::Verify,
+            round: header.round,
+            outcome: Outcome { status: Status::Ok, errors: 0, warnings: 0, message: String::new() },
+            inputs: Some(vec![input.clone()]),
+            counters: [
+                "verify.findings",
+                "verify.findings.added",
+                "verify.findings.changed",
+                "verify.findings.derived_changed",
+                "verify.findings.derived_indeterminate",
+                "verify.findings.derived_only_post",
+                "verify.findings.derived_only_pre",
+                "verify.findings.indeterminate",
+                "verify.findings.removed",
+            ]
+            .into_iter()
+            .map(|name| Counter { name: name.into(), value: 0 })
+            .collect(),
+            digests: Some(Digests {
+                scheme: SCHEME,
+                tu: tu_digest(&[]),
+                groups: vec![],
+                alt: None,
+            }),
+            verdict: Some(Verdict {
+                kind: VerdictKind::Verified,
+                pre: Digest([7; 32]),
+                rules: header.rules,
+                reason: String::new(),
+                only_pre: 0,
+                only_post: 0,
+                used: vec![],
+                total: 0,
+                findings: vec![],
+            }),
+            edits: None,
+            binding: Some(Binding { overlay: Some(overlay), declared: header.declared, pre: 0 }),
+            rule_use: None,
+            spellings: Some(Spellings {
+                seen: 1,
+                held: if bound { vec![Span { first: 0, count: 1 }] } else { vec![] },
+                failed: if bound {
+                    vec![]
+                } else {
+                    vec![Failed { index: 0, found: None, name: "acme::f".into() }]
+                },
+                incomplete: vec![],
+            }),
+            names: Some(Names::default()),
+            negatives: None,
+            found: None,
+            rebuilt_use: None,
+            surplus: None,
+            existing_use: None,
+            ownership: None,
+            token_use: None,
+            watched_rows: None,
+            facts: None,
+            consulted: None,
+            relaxed: None,
+            owned_lists: None,
+            ownership_pending: None,
+            pins: None,
+            cmdline_skipped: None,
+            read_only_cuts: None,
+            made_by: None,
+            by_outcome: None,
+        };
+        shard.validate().unwrap();
+        shard
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "keeps the header, its offer, and both reader inputs together"
+    )]
+    fn wp438_a_plan_certificate_cannot_cover_an_unjoined_judged_reader() {
+        use super::super::judge::Pass;
+        use slip_model::Status;
+        use slip_model::declared::Declared;
+        use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
+        use slip_verify::run::migration::{JudgeInput, MigrationReason};
+        use slip_verify::run::{Header, MapShard, Report};
+
+        let [a, b, old, new, key, image, plan, declared_id] =
+            [1, 2, 3, 4, 5, 6, 8, 9].map(|id| Digest([id; 32]));
+        let file = FileRef { path: b"/src/shared.h".to_vec(), size: 9, content: old };
+        let physical = Site { file: file.clone(), lo: 1, hi: 2 };
+        let readers = BTreeSet::from([a]);
+        let offers = BTreeMap::from([(
+            a,
+            Offer {
+                site: physical,
+                original: Stance::Refuse,
+                start: JudgeRung::Rooted,
+                candidates: vec![Candidate {
+                    rung: JudgeRung::Rooted,
+                    action: JudgeAction::Replace(b"::acme::f".to_vec()),
+                    expected: ExpectedBinding {
+                        key,
+                        requirement: Requirement::Role(slip_digest::spelling::Role::Expr),
+                    },
+                    certified: true,
+                }],
+            },
+        )]);
+        let joined = choose(&readers, &offers, None, &[]).unwrap();
+        let choice = Choice { joined, readers: &readers, offers: &offers, tried: vec![] };
+        assert!(choice.plan_certified());
+
+        let declared = Declared::none();
+        let header = Header {
+            plan,
+            round: 1,
+            declared: declared_id,
+            rules: declared.rules_id(),
+            image: vec![],
+            limit: 8,
+            locate: 0,
+            plan_observers: 2,
+            run: b"/store/verify.run".to_vec(),
+        };
+        let input = FileRef { path: file.path.clone(), size: 17, content: new };
+        let mut report = Report::new(header.clone(), &declared);
+        report.enable_migration_verdicts();
+        report.overlay(
+            image,
+            &Overlay {
+                edits: old,
+                files: vec![OverlayFile {
+                    path: file.path.clone(),
+                    pre: Content { size: file.size, content: old },
+                    post: Content { size: input.size, content: new },
+                    spans: vec![OverlaySpan { pre_lo: 1, pre_hi: 2, post_lo: 1, post_hi: 10 }],
+                }],
+                spellings: vec![Obligation { file: 0, lo: 1, hi: 10, key }],
+                heads: vec![],
+                spelling_roles: vec![],
+                residue: vec![],
+            },
+        );
+        let pre = Some(MapShard::Read { status: Status::Ok, id: Digest([7; 32]) });
+        let a_shard = verified_reader(a, &header, image, &input, true);
+        let b_shard = verified_reader(b, &header, image, &input, false);
+        report.add_at(0, &a, b"/src/a.cpp", Some(&a_shard), pre);
+        report.add_at(1, &b, b"/src/b.cpp", Some(&b_shard), pre);
+        let site = CandidateSite {
+            location: PhysicalSite { path: file.path, pre_content: old, lo: 1, hi: 2 },
+            ordinary: Some(OrdinarySlots {
+                lo: 1,
+                hi: 10,
+                indices: BTreeMap::from([(0, SlotUse::CandidateOnly)]),
+            }),
+            readers: Some(BTreeMap::from([(a, CandidateReading::Slot(0))])),
+        };
+        let checked = report
+            .migration_verdicts(JudgeInput {
+                plan,
+                declared: declared_id,
+                round: 1,
+                overlay: image,
+                sites: std::slice::from_ref(&site),
+            })
+            .unwrap();
+        assert_eq!(checked.sites, [SiteAnswer::Unobserved]);
+        assert!(checked.all_parsed);
+        assert_eq!(checked.observers[1].observer, b);
+        assert_eq!(checked.observers[1].reasons, BTreeSet::from([MigrationReason::SiteUnobserved]));
+
+        let mut pass = Pass {
+            verify_round: 1,
+            overlay: image,
+            preview: false,
+            classes: BTreeMap::new(),
+            plan: 0,
+            post: 0,
+            refuted: 0,
+            unobserved: 0,
+            blinded: 0,
+            unattributed: BTreeSet::new(),
+        };
+        assert!(!pass.record_site(&site, checked.sites[0], &choice, &checked.observers));
+        assert_eq!((pass.plan, pass.post, pass.unobserved), (0, 0, 1));
+        assert!(!pass.accepted(false, checked.all_parsed));
+        let mut choice = choice;
+        assert!(!choice.review(SiteAnswer::Unobserved));
+    }
 }

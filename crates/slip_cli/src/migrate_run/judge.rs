@@ -18,7 +18,7 @@ use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
 use slip_refactor::relocate::harness::{
     DirectiveContests, pins_by_class_deferring, spell_class, spell_rejected_codes,
 };
-use slip_verify::run::migration::{JudgeInput, SiteAnswer};
+use slip_verify::run::migration::{CandidateSite, JudgeInput, MigrationVerdict, SiteAnswer};
 
 use super::judge_pairs;
 use super::judge_sites::{self, Choice, Offers, Site};
@@ -79,6 +79,48 @@ pub(super) struct Pass {
     pub unobserved: u64,
     pub blinded: u64,
     pub unattributed: BTreeSet<Digest>,
+}
+
+impl Pass {
+    pub(super) fn record_site(
+        &mut self,
+        site: &CandidateSite,
+        answer: SiteAnswer,
+        choice: &Choice<'_>,
+        observers: &[MigrationVerdict],
+    ) -> bool {
+        let certified = choice.plan_certified();
+        let plan_proof = !matches!(answer, SiteAnswer::Refuted | SiteAnswer::Blinded)
+            && certified
+            && site.ordinary.is_some()
+            && !observers.iter().any(|o| {
+                o.sites.contains(&site.location)
+                    && !choice.joined.readings.contains_key(&o.observer)
+            });
+        if plan_proof || answer == SiteAnswer::Confirmed {
+            if certified {
+                self.plan += 1;
+            } else {
+                self.post += 1;
+            }
+            return true;
+        }
+        match answer {
+            SiteAnswer::Refuted => self.refuted += 1,
+            SiteAnswer::Unobserved => self.unobserved += 1,
+            SiteAnswer::Blinded => self.blinded += 1,
+            SiteAnswer::Confirmed => unreachable!("handled above"),
+        }
+        false
+    }
+
+    fn changed(&self) -> bool {
+        self.refuted != 0 || self.unobserved != 0
+    }
+
+    pub(super) fn accepted(&self, pair_recheck: bool, all_parsed: bool) -> bool {
+        !self.changed() && self.blinded == 0 && (!pair_recheck || all_parsed)
+    }
 }
 
 pub(super) struct Winner {
@@ -266,39 +308,19 @@ impl Basis<'_> {
             let mut blinded = BTreeSet::new();
             choices.retain(|physical, choice| {
                 let (site, &answer) = results.next().expect("one answer per joined site");
-                let certified = choice.plan_certified();
-                let plan_proof = !matches!(answer, SiteAnswer::Refuted | SiteAnswer::Blinded)
-                    && certified
-                    && site.ordinary.is_some()
-                    && !checked.observers.iter().any(|o| {
-                        o.sites.contains(&site.location)
-                            && !choice.joined.readings.contains_key(&o.observer)
-                    });
-                if plan_proof || answer == SiteAnswer::Confirmed {
-                    if certified {
-                        pass.plan += 1;
-                    } else {
-                        pass.post += 1;
-                    }
+                if pass.record_site(site, answer, choice, &checked.observers) {
                     confirmed.insert(physical.clone(), choice.clone());
                     return true;
                 }
-                match answer {
-                    SiteAnswer::Refuted => pass.refuted += 1,
-                    SiteAnswer::Unobserved => pass.unobserved += 1,
-                    SiteAnswer::Blinded => {
-                        pass.blinded += 1;
-                        blinded.insert(physical.clone());
-                    }
-                    SiteAnswer::Confirmed => unreachable!("handled above"),
+                if answer == SiteAnswer::Blinded {
+                    blinded.insert(physical.clone());
                 }
                 let has_candidate = choice.review(answer);
                 exhausted |= !has_candidate;
                 has_candidate
             });
-            let changed = pass.refuted != 0 || pass.unobserved != 0;
-            let accepted =
-                !changed && pass.blinded == 0 && (!driver.pair_recheck || checked.all_parsed);
+            let changed = pass.changed();
+            let accepted = pass.accepted(driver.pair_recheck, checked.all_parsed);
             counts.refuted += pass.refuted;
             counts.unobserved += pass.unobserved;
             counts.blinded += pass.blinded;

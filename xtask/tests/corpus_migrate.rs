@@ -108,6 +108,7 @@ enum FixtureEdits {
     SharedMismatch,
     All { planted_wrong: bool },
     OnlyOk,
+    ClosedWorldRetry,
     None,
 }
 
@@ -189,13 +190,14 @@ impl MigrateFixture {
         unsupported_compiler: bool,
         c_name: Option<&str>,
     ) -> Self {
+        let closed_world = matches!(edits, FixtureEdits::ClosedWorldRetry);
         let shared_mismatch = matches!(edits, FixtureEdits::SharedMismatch);
         let broken_map = matches!(edits, FixtureEdits::BrokenMapShared) || shared_mismatch;
         let all_edits = matches!(edits, FixtureEdits::All { .. });
         let planted_wrong = matches!(edits, FixtureEdits::All { planted_wrong: true });
         let edited_count = match edits {
             FixtureEdits::All { .. } => 4,
-            FixtureEdits::OnlyOk => 1,
+            FixtureEdits::OnlyOk | FixtureEdits::ClosedWorldRetry => 1,
             FixtureEdits::BrokenMapShared | FixtureEdits::SharedMismatch => 2,
             FixtureEdits::None => 0,
         };
@@ -379,7 +381,7 @@ impl MigrateFixture {
         let db_path =
             fs::canonicalize(layout.database()).unwrap().into_os_string().into_encoded_bytes();
         let plan = Plan {
-            closed_world: false,
+            closed_world,
             tool_slip: "0.0.0".to_owned(),
             tool_kiln: "1.4.0".to_owned(),
             configurations: vec![Configuration {
@@ -500,7 +502,7 @@ impl MigrateFixture {
         let stop = if broken_map { "map_incomplete" } else { "refusal_free" };
         let plan_state = if broken_map { "incomplete" } else { "complete" };
         let clang_edit_path = if broken_map { &clang_rej_shared } else { &clang_rej_tu };
-        let summary_doc = Value::Object(vec![
+        let mut summary_doc = Value::Object(vec![
             ("plan".to_owned(), Value::Str(plan_id.to_string())),
             ("tool_slip".to_owned(), Value::Str("0.0.0".to_owned())),
             ("tool_kiln".to_owned(), Value::Str("1.4.0".to_owned())),
@@ -647,6 +649,12 @@ impl MigrateFixture {
             ),
             ("units".to_owned(), Value::Array(units)),
         ]);
+        if closed_world {
+            let Value::Array(rounds) = edit_field(&mut summary_doc, "rounds") else {
+                unreachable!();
+            };
+            *edit_field(rounds.last_mut().unwrap(), "m4.rq.cert.post") = Value::Int(1);
+        }
         fs::write(stage.join("summary.json"), json::write_pretty(&summary_doc).unwrap()).unwrap();
 
         // Build verify-report.json:
@@ -723,13 +731,60 @@ impl MigrateFixture {
         *edit_field(&mut report_doc, "run") = Value::Str(FIXTURE_RUN_PATH.into());
         fs::write(stage.join("verify-report.json"), json::write_pretty(&report_doc).unwrap())
             .unwrap();
-        for (name, phase, round) in [("parse", Phase::Map, 0), ("verify", Phase::Verify, 1)] {
+        let mut phases = vec![("parse", Phase::Map, 0), ("verify", Phase::Verify, 1)];
+        if closed_world {
+            let selection: Vec<_> = plan.observers.iter().map(|obs| obs.id.to_string()).collect();
+            let ids: Vec<_> = selection.iter().map(String::as_str).collect();
+            let count = i64::try_from(ids.len()).unwrap();
+            let failures = ids
+                .iter()
+                .map(|id| {
+                    object(&[
+                        ("observer", Value::Str((*id).to_owned())),
+                        ("state", Value::Str("mismatch".into())),
+                        ("message", Value::Str("pattern evidence unavailable".into())),
+                        ("findings", Value::Int(1)),
+                        ("indeterminate", Value::Int(1)),
+                    ])
+                })
+                .collect();
+            let mut incomplete = verify_report(&ids, count, 0, "not_verified", true, failures);
+            copy_verify_report_identity(&report_doc, &mut incomplete);
+            *edit_field(&mut incomplete, "migration_verdicts") = Value::Array(
+                ids.iter()
+                    .map(|id| {
+                        object(&[
+                            ("observer", Value::Str((*id).to_owned())),
+                            ("verdict", Value::Str("unverified".into())),
+                            (
+                                "reasons",
+                                Value::Array(vec![Value::Str(
+                                    "open_world_evidence_missing".into(),
+                                )]),
+                            ),
+                            ("sites", Value::Array(vec![])),
+                        ])
+                    })
+                    .collect(),
+            );
+            write_json(&stage.join("verify-report.json"), &incomplete);
+
+            let mut strict = verify_report(&ids, count, count, "verified", false, vec![]);
+            copy_verify_report_identity(&report_doc, &mut strict);
+            *edit_field(&mut strict, "round") = Value::Int(2);
+            *edit_field(&mut strict, "strict_patterns") = Value::Bool(true);
+            write_json(&stage.join("verify-strict-report.json"), &strict);
+            phases.push(("verify-strict", Phase::Verify, 2));
+        }
+        for (name, phase, round) in phases {
             let verify_observers = &ids[..edited_count];
             let jobs = plan
                 .observers
                 .iter()
                 .filter(|observer| {
-                    phase == Phase::Map || verify_observers.contains(&observer.id.to_string())
+                    phase == Phase::Map
+                        || closed_world
+                        || verify_observers.contains(&observer.id.to_string())
                 })
                 .map(|observer| Job {
                     observer: observer.id,
@@ -887,18 +942,43 @@ case "$cmd" in
     selected=""
     plan=""
     store=""
+    round=""
+    strict=""
     while [ $# -gt 0 ]; do
       case "$1" in
         --plan) plan="$2"; shift 2 ;;
         --store) store="$2"; shift 2 ;;
         --report) report="$2"; shift 2 ;;
         --harness-selection) selected="$2"; shift 2 ;;
+        --round) round="$2"; shift 2 ;;
+        --strict-patterns) strict=1; shift ;;
         *) shift ;;
       esac
     done
     cp "$selected" "$STAGE/verify-selection"
     if [ -f "$STAGE/record-verify-plan" ]; then
       printf '%s\n' "$plan" > "$STAGE/verify-plan"
+    fi
+    if [ -f "$STAGE/verify-strict-report.json" ]; then
+      case "$round:$strict" in
+        1:)
+          cp "$selected" "$STAGE/verify-first-selection"
+          cp "$STAGE/verify-report.json" "$report"
+          emit_run_records
+          exit 1
+          ;;
+        2:1)
+          cmp "$selected" "$STAGE/verify-first-selection"
+          cp "$STAGE/verify-strict-report.json" "$report"
+          cmd=verify-strict
+          emit_run_records
+          exit 0
+          ;;
+        *)
+          echo "expected an independent strict round after the incomplete closed-world report" >&2
+          exit 2
+          ;;
+      esac
     fi
     if [ -f "$STAGE/verify-report.json" ]; then
       cp "$STAGE/verify-report.json" "$report"
@@ -1746,6 +1826,33 @@ fn run_fixture(fx: &MigrateFixture, env: &Env) -> Result<bool, Failure> {
     let result = migrate::run(&fx.repo, &fixture_args(fx, "1"), env, &mut out);
     eprintln!("{}", String::from_utf8_lossy(&out));
     result
+}
+
+#[test]
+fn an_incomplete_closed_world_judge_retries_the_same_image_strictly() {
+    let fx = MigrateFixture::with_options(FixtureEdits::ClosedWorldRetry, "corpora", false, None);
+    fs::write(fx.stage.join("record-slip-args"), "").unwrap();
+    let (name, mut opts) = parse_args(&fixture_args(&fx, "1")).unwrap();
+    opts.closed_world = true;
+    let mut out = Vec::new();
+    assert_eq!(
+        migrate::run_recorded(&fx.repo, &name, &opts, &fx.env(), &migrate::Record::Curve, &mut out)
+            .map(|run| run.passed),
+        Ok(true),
+        "{}",
+        String::from_utf8_lossy(&out),
+    );
+    let calls = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    let verify: Vec<_> = calls.lines().filter(|line| line.starts_with("verify ")).collect();
+    let [initial, strict] = verify.as_slice() else { panic!("{calls}") };
+    assert_eq!(
+        initial.strip_suffix(" --round 1"),
+        strict.strip_suffix(" --round 2 --strict-patterns"),
+        "{calls}",
+    );
+    assert!(initial.ends_with(" --round 1"), "{calls}");
+    let result = fixture_result(&fx);
+    assert_eq!(get_u64(get_field(&result, "totals").unwrap(), "verified"), Some(1));
 }
 
 fn fixture_args(fx: &MigrateFixture, jobs: &str) -> Vec<String> {
