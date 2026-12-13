@@ -12,9 +12,9 @@
 //! ```
 //!
 //! Strictly read-only on the corpus source tree (`src/`). Zero string
-//! manipulation of C++. Every selected TU receives exactly one of nine
-//! outcomes (`spec/harness.md` §6.6). A `wrong` outcome always fails the run.
-//! A `broken` observer fails a run whose plan is complete or partial.
+//! manipulation of C++. Every selected TU receives one outcome
+//! (`spec/harness.md` §6.6). A `wrong` outcome always fails the run.
+//! A `broken` observer fails a complete, partial or residue plan.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -1448,7 +1448,9 @@ fn execute_run(
     // apart from `judged`, never summed with it; `wrong` is over both.
     let mut judged_by_outcome = 0u64;
     let mut clang_failed = 0u64;
-    let sound_plan = matches!(summary.plan_state.as_str(), "complete" | "partial");
+    // A residue observer is unverified before either judge's grade is used.
+    // The ordinary sound-plan checks still apply to all other observers.
+    let sound_plan = matches!(summary.plan_state.as_str(), "complete" | "partial" | "residue");
     let summary_residue = VerifyVerdict::UnverifiedResidue { independent: None };
     for u in &summary.units {
         let verify = verify_verdicts.get(&u.observer).or_else(|| {
@@ -2328,17 +2330,29 @@ fn parse_report_outcomes(
         4 if has_rejection || *run_wide_failure => return None,
         _ => {}
     }
+    // Status 4 preserves positive grades only when residue alone made the
+    // report incomplete. A residue marker can also hide an independent failure.
+    let residue_incomplete = !verdicts.is_empty()
+        && verdicts.values().all(|verdict| {
+            matches!(verdict, VerifyVerdict::UnverifiedResidue { independent: Some(v) }
+                if matches!(v.state.as_str(), "verified" | "unchanged"))
+        });
     if let Some(rows) = get_field(report, "migration_verdicts") {
         let scoped =
             parse_migration_verdicts(rows, &selected, &accepting_ids, &by_outcome, verdicts)?;
         if status == 0 && scoped.values().any(|v| !matches!(v, VerifyVerdict::Accepted)) {
             return None;
         }
+        if status == 4
+            && !residue_incomplete
+            && scoped.values().any(|v| {
+                matches!(v, VerifyVerdict::Accepted | VerifyVerdict::AcceptedByOutcome { .. })
+            })
+        {
+            return None;
+        }
         return Some(scoped);
     }
-    // A residue-driven incomplete verdict still carries explicit acceptance
-    // for observers outside the residue, subject to ordinary report checks.
-    let residue_incomplete = verdicts.values().any(VerifyVerdict::is_residue);
     if (status != 4 || residue_incomplete) && !run_wide_failure {
         for observer in accepting_ids {
             verdicts.entry(observer.to_owned()).or_insert(VerifyVerdict::Accepted);
@@ -2918,7 +2932,7 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
     let rounds_run = summary_number(v, "rounds_run")?;
     let stop_reason = summary_string(v, "stop_reason")?.to_owned();
     let plan_state = summary_string(v, "plan_state")?;
-    if !matches!(plan_state, "refused" | "incomplete" | "partial" | "complete") {
+    if !matches!(plan_state, "refused" | "incomplete" | "partial" | "complete" | "residue") {
         return Err(format!("unknown migration summary plan_state {plan_state:?}"));
     }
     let ft1_unbound_pattern_fallback = get_field(v, "ft1_unbound_pattern_fallback")
@@ -2933,6 +2947,14 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
     let residue = parse_residue(v, residue_budget)?;
     if !residue.sites.is_empty() && overlay_id.is_none() {
         return Err("migration summary lists admitted residue without an overlay".to_owned());
+    }
+    let residue_stop = stop_reason == "residue";
+    let has_residue = !residue.sites.is_empty();
+    if has_residue != residue_stop
+        || (plan_state == "residue" && !residue_stop)
+        || (residue_stop && !matches!(plan_state, "residue" | "incomplete"))
+    {
+        return Err("migration summary has inconsistent residue stop, state, or sites".to_owned());
     }
     let line_directives = get_field(v, "line_directives")
         .map(|_| summary_number(v, "line_directives"))

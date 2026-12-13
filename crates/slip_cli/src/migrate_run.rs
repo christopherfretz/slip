@@ -1099,6 +1099,8 @@ fn plan_state(
         "refused"
     } else if !matches!(stop, "refusal_free" | "residue") || unfrozen_failed != 0 {
         "incomplete"
+    } else if stop == "residue" {
+        "residue"
     } else if has_frozen {
         "partial"
     } else {
