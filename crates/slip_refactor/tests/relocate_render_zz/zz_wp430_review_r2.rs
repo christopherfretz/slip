@@ -143,8 +143,9 @@ fn zz_wp430r2_else_chain_touching_a_chain() {
     assert!(!done.stays("legacy::move_me()"), "{}", done.summary());
 }
 
-/// Touching chains whose first chain also holds a mover: each chain pins
-/// only its own mover, and the movers outside both still move.
+/// Touching chains whose first chain also holds a mover: the mover between
+/// the two stayers ends each stayer's ordinary run inside its chain, so no
+/// envelope is needed and every mover moves.
 #[test]
 fn zz_wp430r2_touching_chains_both_with_movers() {
     let source = "namespace legacy {\n\
@@ -164,8 +165,8 @@ fn zz_wp430r2_touching_chains_both_with_movers() {
     );
     show(tag, &done);
     assert_t1_verified(tag, &done, &["a.cpp"]);
-    assert!(done.stays("legacy::together()"), "{}", done.summary());
-    assert!(done.stays("legacy::with0()"), "{}", done.summary());
+    assert!(!done.stays("legacy::together()"), "{}", done.summary());
+    assert!(!done.stays("legacy::with0()"), "{}", done.summary());
     assert!(!done.stays("legacy::first_move()"), "{}", done.summary());
     assert!(!done.stays("legacy::move_me()"), "{}", done.summary());
 }
