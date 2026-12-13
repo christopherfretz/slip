@@ -262,6 +262,7 @@ pub(crate) struct Context<'a> {
     pub selected: &'a BTreeSet<Digest>,
     pub ties: &'a mut Ties,
     pub force_keep: ForceKeep,
+    pub unforce: &'a slip_model::m1_probe::UnforceSites,
 }
 
 impl Builder {
@@ -362,7 +363,12 @@ impl Builder {
     fn flush(&mut self, cx: &mut Context<'_>) -> Result<(), String> {
         let Some((s, claims, observed)) = self.pending.take() else { return Ok(()) };
         let pid = self.pid(&s.path)?;
-        let out = site(&s, claims, &observed, cx.selected, cx.force_keep);
+        let force = if cx.unforce.contains(&s.path, s.lo, s.hi) {
+            ForceKeep::default()
+        } else {
+            cx.force_keep
+        };
+        let out = site(&s, claims, &observed, cx.selected, force);
         self.sites += 1;
         let rejected_site = matches!(out.outcome, Outcome::Rejected { .. });
         let span = (at(pid, s.lo), at(pid, s.hi));
@@ -461,7 +467,12 @@ impl Builder {
     fn flush_insert(&mut self, cx: &mut Context<'_>) -> Result<(), String> {
         let Some((s, claims, observed)) = self.pending_insert.take() else { return Ok(()) };
         let pid = self.pid(&s.path)?;
-        let out = insert_site(&s, claims, &observed, cx.selected, cx.force_keep);
+        let force = if cx.unforce.contains(&s.path, s.at, s.at) {
+            ForceKeep::default()
+        } else {
+            cx.force_keep
+        };
+        let out = insert_site(&s, claims, &observed, cx.selected, force);
         self.sites += 1;
         let psite = PSite { pid, at: s.at, side: s.side, rank: s.rank };
         let rejected_site = matches!(out.outcome, InsertOutcome::Rejected { .. });

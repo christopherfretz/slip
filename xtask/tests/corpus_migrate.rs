@@ -968,6 +968,7 @@ esac
             corpus_dir: Some(OsString::from(&self.corpus_root)),
             target_dir: Some(OsString::from(self.repo.join("target"))),
             path: std::env::var_os("PATH"),
+            m1_force: false,
             probe_cache: Some(Arc::clone(
                 REAL_PROBES.get_or_init(|| Arc::new(ProbeCache::new(&self.clangxx).unwrap())),
             )),
@@ -3684,6 +3685,31 @@ fn sound_plan_rejects_a_refused_clang_rejection() {
         let text = format!("{error:?}");
         assert!(text.contains(&format!("a {state} plan classified clang-rejected")), "{text}");
         assert!(text.contains("clang_rejected_tu.cpp as refused"), "{text}");
+    }
+}
+
+#[test]
+fn m1_reports_clang_rejection_even_when_the_edited_unit_has_refusals() {
+    let fx = MigrateFixture::new(false);
+    let path = fx.stage.join("summary.json");
+    let original = read_json(&path);
+    let mut env = fx.env();
+    env.m1_force = true;
+    for reason in ["rebuilt", "macro_body"] {
+        let mut summary = original.clone();
+        *edit_field(&mut summary, "plan_state") = Value::Str("complete".into());
+        let unit = edit_summary_unit(&mut summary, "clang_rejected_tu.cpp");
+        for field in ["refusal_reasons", "final_refusal_reasons"] {
+            *edit_field(unit, field) = Value::Array(vec![Value::Str(reason.into())]);
+        }
+        write_json(&path, &summary);
+
+        run_fixture(&fx, &env).unwrap();
+        let result = fixture_result(&fx);
+        assert_eq!(get_u64(&result, "clang_failed"), Some(1));
+        let row = row_named(&result, "main", "clang_rejected_tu.cpp");
+        assert_eq!(get_field(row, "outcome").and_then(Value::as_str), Some("clang_rejected"));
+        assert_ne!(get_field(row, "cause").and_then(Value::as_str), Some(reason));
     }
 }
 

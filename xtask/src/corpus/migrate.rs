@@ -126,16 +126,19 @@ pub struct Env {
     pub corpus_dir: Option<OsString>,
     pub target_dir: Option<OsString>,
     pub path: Option<OsString>,
+    pub m1_force: bool,
     /// The test fixture may supply a cache for raw real-driver identity probes.
     pub probe_cache: Option<Arc<crate::ci::ProbeCache>>,
 }
 
 impl Env {
-    fn from_process() -> Self {
+    pub(super) fn from_process() -> Self {
         Self {
             corpus_dir: std::env::var_os("SLIP_CORPUS_DIR"),
             target_dir: std::env::var_os("CARGO_TARGET_DIR"),
             path: std::env::var_os("PATH"),
+            m1_force: std::env::var_os("SLIP_CF_FORCE").is_some()
+                || std::env::var_os("SLIP_CF_FORCE_MACRO").is_some(),
             probe_cache: None,
         }
     }
@@ -1382,19 +1385,27 @@ fn execute_run(
         {
             judged_by_outcome += 1;
         }
-        let (outcome, cause) = if opts.plan_only && needs_judges(u.edited, &u.round0_status) {
+        let (mut outcome, mut cause) = if opts.plan_only && needs_judges(u.edited, &u.round0_status)
+        {
             (UnitOutcome::Unjudged, None)
         } else {
             classify_unit(&ev)
         };
-        if matches!(ev.clang, Some(ClangVerdict::Rejected { .. })) {
+        if let Some(ClangVerdict::Rejected { detail }) = ev.clang {
             clang_failed += 1;
             if sound_plan && outcome == UnitOutcome::Refused {
-                return Err(format!(
-                    "a {} plan classified clang-rejected {} as refused",
-                    summary.plan_state, u.main_path
-                )
-                .into());
+                if env.m1_force && u.edited {
+                    // A forced image may retain site refusals. Keep their evidence
+                    // in the summary and report the actual Clang result here.
+                    outcome = UnitOutcome::ClangRejected;
+                    cause = Some(clang_detail(detail));
+                } else {
+                    return Err(format!(
+                        "a {} plan classified clang-rejected {} as refused",
+                        summary.plan_state, u.main_path
+                    )
+                    .into());
+                }
             }
         }
         let cause = cause.map(|c| strip_prefixes(&c, &prefixes));

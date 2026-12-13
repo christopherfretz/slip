@@ -801,7 +801,17 @@ fn run(
                 && std::env::var("SLIP_CF_TARGET").as_deref() == Ok("tp.dependency-stays"),
             macro_refusals: migration && std::env::var_os("SLIP_CF_FORCE_MACRO").is_some(),
         };
-        let mut cx = Context { selected: &selection.selected, ties: &mut joined.ties, force_keep };
+        let unforce = if force || force_keep.macro_refusals {
+            slip_model::m1_probe::UnforceSites::from_env().map_err(ReduceError::Options)?
+        } else {
+            slip_model::m1_probe::UnforceSites::default()
+        };
+        let mut cx = Context {
+            selected: &selection.selected,
+            ties: &mut joined.ties,
+            force_keep,
+            unforce: &unforce,
+        };
         if let Some((k, v)) = first {
             builder.push(k, v, &mut cx).map_err(ReduceError::Io)?;
             while let Some((k, v)) = reader.next().map_err(ReduceError::Io)? {

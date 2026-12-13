@@ -43,6 +43,30 @@ Clang rejected the forced Keep at
 single audited F2 range, showing that the judge and site attribution still
 catch a rejected candidate.
 
+## Hand refuted sites back to the planner
+
+Set `SLIP_CF_UNFORCE_SITES` to a UTF-8 TSV with one absolute physical path,
+start byte, and end byte per row. The planner matches the exact half-open
+pre-image range in each round. At a matched range it uses the ordinary
+rules, including their refusals and pins. A zero-width range selects an
+insertion. Other sites still use the enabled force rules.
+
+The slice's first judge pass refuted five F2 sites. Expand the tracked ranges
+against the physical source checkout and rerun from a fresh store.
+
+```sh
+llvm_source=$(cd "$llvm_source" && pwd -P)
+awk -v root="$llvm_source" 'BEGIN { FS=OFS="\t" } { print root "/" $1,$2,$3 }' \
+  probes/188-m1/slice-f2-refuted.tsv > /tmp/m188-unforce.tsv
+SLIP_CF_FORCE=1 SLIP_CF_UNFORCE_SITES=/tmp/m188-unforce.tsv \
+  cargo xtask corpus target run lib-support-slice --keep
+```
+
+In a forced measurement, an edited unit can retain site refusals and then
+fail its Clang check. Record the Clang rejection in the result and keep the
+refusal reasons in the migration summary. A Clang rejection that verify
+accepts still counts as wrong.
+
 ## Attribute the judged image
 
 Run this after the Fable direction decision's step 1. It reads the final

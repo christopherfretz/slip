@@ -1619,22 +1619,13 @@ fn env_baseline_root() -> Option<PathBuf> {
         .map(|r| PathBuf::from(r).join("baseline"))
 }
 
-fn process_env() -> Env {
-    Env {
-        corpus_dir: std::env::var_os("SLIP_CORPUS_DIR"),
-        target_dir: std::env::var_os("CARGO_TARGET_DIR"),
-        path: std::env::var_os("PATH"),
-        probe_cache: None,
-    }
-}
-
 /// `target run` with `o` from the process's environment, as a command:
 /// 0 passed, 1 a measured failure, 2 an error (`corpus support-tests`).
 pub fn run_main(repo: &Path, o: &RunOptions) -> ExitCode {
     let mut o = o.clone();
     o.baseline_root = env_baseline_root();
     let mut stdout = std::io::stdout();
-    exit_code(run(repo, &o, &process_env(), &mut stdout))
+    exit_code(run(repo, &o, &Env::from_process(), &mut stdout))
 }
 
 fn exit_code(r: Result<bool, Failure>) -> ExitCode {
@@ -1659,7 +1650,7 @@ pub fn main(repo: &Path, args: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let mut stdout = std::io::stdout();
-    exit_code(dispatch(repo, args, &process_env(), &mut stdout))
+    exit_code(dispatch(repo, args, &Env::from_process(), &mut stdout))
 }
 
 #[cfg(test)]

@@ -22,6 +22,8 @@ pub mod hash;
 pub mod json;
 pub mod keys;
 pub mod landings;
+#[doc(hidden)]
+pub mod m1_probe;
 pub mod migrate;
 pub mod migrate_survey;
 pub mod names;

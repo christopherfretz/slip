@@ -1,0 +1,5 @@
+llvm/lib/Support/CommandLine.cpp	26848	26874
+llvm/lib/Support/FormatVariadic.cpp	5122	5153
+llvm/lib/Support/Program.cpp	1339	1358
+llvm/lib/Support/Signals.cpp	3542	3564
+llvm/lib/Support/YAMLParser.cpp	20083	20099

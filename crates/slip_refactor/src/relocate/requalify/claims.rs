@@ -303,7 +303,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
 ) -> Result<(), String> {
     const F2: &[u8] = b"probe m1 f2.declarator_placement_unknown";
     let ast = unit.ast();
-    let force = std::env::var_os("SLIP_CF_FORCE").is_some();
+    let force_enabled = std::env::var_os("SLIP_CF_FORCE").is_some();
+    let unforce = if force_enabled {
+        slip_model::m1_probe::UnforceSites::from_env()?
+    } else {
+        slip_model::m1_probe::UnforceSites::default()
+    };
     // π from `plan_blocks`' claims, before any claim of ours is added (§11.2).
     let mut world = World::build(unit, rule, ownership, builder)?;
     let has_refused_openings = world.has_refused_openings();
@@ -489,6 +494,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             macro_site: None,
                         }
                     };
+                    let force = force_enabled
+                        && (unforce.is_empty()
+                            || !files(at.file)
+                                .is_some_and(|file| unforce.contains(&file.path, at.lo, at.hi)));
                     let mut guard = None;
                     if argument {
                         // What the landing's own chain shows (§11.8): a
