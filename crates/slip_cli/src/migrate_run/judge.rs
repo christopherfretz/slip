@@ -1,6 +1,6 @@
 //! Bounded D-1 passes over the same map shards and folded basis.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::Write;
 use std::sync::Arc;
@@ -16,12 +16,12 @@ use slip_model::transform::Transform;
 use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
 use slip_verify::run::migration::{JudgeInput, SiteAnswer};
 
-use super::judge_sites::{self, Offers, Site};
+use super::judge_sites::{self, Choice, Offers, Site};
 use super::{HeadObligations, RetainedSpellings, commands, head_obligations, kept_spellings};
 use crate::args::{DEFAULT_FINDINGS, DEFAULT_LOCATE, ImageArgs, MigrateRunArgs, VerifyArgs};
 use crate::commands::{Failure, Result};
 use crate::image::Image;
-use crate::transform::reduce::reduce_round_with_claims;
+use crate::transform::reduce::{JudgeClaims, reduce_round_with_claims};
 use crate::transform::store::{DiskFiles, StoreBlobs};
 
 /// Keeps internal judge map and verify shards outside ordinary rounds.
@@ -41,6 +41,8 @@ impl Default for Driver {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Counts {
     pub passes: Vec<Pass>,
+    pub offered_refusals: u64,
+    pub joined: u64,
     pub plan: u64,
     pub post: u64,
     pub refuted: u64,
@@ -52,6 +54,7 @@ pub(super) struct Counts {
 pub(super) struct Pass {
     pub verify_round: u64,
     pub overlay: Digest,
+    pub preview: bool,
     pub plan: u64,
     pub post: u64,
     pub refuted: u64,
@@ -62,9 +65,7 @@ pub(super) struct Pass {
 pub(super) struct Winner {
     pub set_id: Digest,
     pub set: EditSet,
-    pub overlay_id: Digest,
-    pub overlay: Arc<Overlay>,
-    pub line_counts: LineCounts,
+    pub final_image: Option<(Digest, Arc<Overlay>, LineCounts)>,
     pub sites: BTreeSet<Site>,
 }
 
@@ -93,8 +94,9 @@ impl Basis<'_> {
         driver: &mut Driver,
         err: &mut dyn Write,
     ) -> Result<(Option<Winner>, Counts)> {
-        let mut choices = offers.choices(observed, self.ordinary);
-        let mut counts = Counts::default();
+        let (mut choices, offered_refusals) = offers.choices(observed, self.ordinary);
+        let mut counts =
+            Counts { offered_refusals, joined: choices.len() as u64, ..Counts::default() };
         if choices.is_empty() {
             return Ok((None, counts));
         }
@@ -102,30 +104,24 @@ impl Basis<'_> {
         let mut declared = None;
         let blobs = StoreBlobs(self.store);
         let spent = driver.next_round - FIRST_JUDGE_ROUND;
+        let mut confirmed = BTreeMap::new();
         for _ in 0..self.args.judge_rounds.saturating_sub(spent) {
-            let alternatives = offers.alternatives(&choices);
-            let (set_id, set, _) = reduce_round_with_claims(
-                self.store,
-                self.plan_id,
-                self.plan,
-                self.round,
-                self.selection,
-                self.request,
-                self.args.run.jobs.unwrap_or(1).max(1),
-                None,
-                Some(&alternatives),
-            )
-            .map_err(crate::transform::failure)?;
-            if set.state != SetState::Accepted
+            let (ordinary_id, ordinary) = self.reduce(offers, &choices, false)?;
+            let refused = ordinary.state != SetState::Accepted;
+            let (set_id, set) = if refused {
+                self.reduce(offers, &choices, true)?
+            } else {
+                (ordinary_id, ordinary)
+            };
+            if set.state != SetState::Accepted {
+                break;
+            }
+            let preview = refused
                 || remaining_dropped.iter().any(|(path, lo, hi)| {
                     !choices.keys().any(|s| {
                         s.file.path == *path && u64::from(s.lo) == *lo && u64::from(s.hi) == *hi
                     })
-                })
-            {
-                // An unrelated refusal still needs the ordinary pin path.
-                break;
-            }
+                });
             let kept = kept_spellings(&set, self.retained.clone())?;
             let heads = head_obligations(&set, self.heads)?;
             let mut all_kept = kept.clone();
@@ -207,74 +203,117 @@ impl Basis<'_> {
             let mut pass = Pass {
                 verify_round: round,
                 overlay: overlay_id,
+                preview,
                 plan: 0,
                 post: 0,
                 refuted: 0,
                 unobserved: 0,
                 unattributed: checked.unattributed,
             };
-            let mut expired = false;
-            for ((_, choice), (site, &answer)) in
-                choices.iter_mut().zip(sites.iter().zip(&checked.sites))
-            {
-                if answer != SiteAnswer::Refuted
-                    && choice.plan_certified()
+            confirmed.clear();
+            let mut results = sites.iter().zip(&checked.sites);
+            choices.retain(|physical, choice| {
+                let (site, &answer) = results.next().expect("one answer per joined site");
+                let certified = choice.plan_certified();
+                let plan_proof = answer != SiteAnswer::Refuted
+                    && certified
                     && site.ordinary.is_some()
                     && !checked.observers.iter().any(|o| {
                         o.sites.contains(&site.location)
                             && !choice.joined.readings.contains_key(&o.observer)
-                    })
-                {
-                    pass.plan += 1;
-                    continue;
+                    });
+                if plan_proof || answer == SiteAnswer::Confirmed {
+                    if certified {
+                        pass.plan += 1;
+                    } else {
+                        pass.post += 1;
+                    }
+                    confirmed.insert(physical.clone(), choice.clone());
+                    return true;
                 }
                 match answer {
-                    SiteAnswer::Confirmed => {
-                        if choice.plan_certified() {
-                            pass.plan += 1;
-                        } else {
-                            pass.post += 1;
-                        }
-                        continue;
-                    }
                     SiteAnswer::Refuted => pass.refuted += 1,
                     SiteAnswer::Unobserved => pass.unobserved += 1,
+                    SiteAnswer::Confirmed => unreachable!("handled above"),
                 }
-                expired |= !choice.advance();
-            }
+                choice.advance()
+            });
             let accepted = pass.refuted == 0 && pass.unobserved == 0;
-            if accepted {
-                counts.plan = pass.plan;
-                counts.post = pass.post;
-            }
             counts.refuted += pass.refuted;
             counts.unobserved += pass.unobserved;
             counts.unattributed.clone_from(&pass.unattributed);
             counts.passes.push(pass);
-            if accepted {
-                let stored = self
-                    .store
-                    .publish_object(Object::EditSet, &set.to_bytes())
-                    .map_err(|e| commands::store_failure(self.store.root(), &e))?;
-                debug_assert_eq!(stored, set_id);
+            if accepted && !preview {
+                self.publish(&set, set_id)?;
+                let pass = counts.passes.last().expect("just recorded");
+                counts.plan = pass.plan;
+                counts.post = pass.post;
                 return Ok((
                     Some(Winner {
                         set_id,
                         set,
-                        overlay_id,
-                        overlay,
-                        line_counts,
+                        final_image: Some((overlay_id, overlay, line_counts)),
                         sites: choices.into_keys().collect(),
                     }),
                     counts,
                 ));
             }
-            if expired {
-                // Discard the provisional image and keep every original pin.
+            if accepted || choices.is_empty() {
                 break;
             }
         }
+        if !confirmed.is_empty() {
+            // Keep the preview out of the result. Its confirmations can
+            // affect only the pins of a still-refused indivisible set.
+            let (set_id, set) = self.reduce(offers, &confirmed, false)?;
+            if set.state == SetState::Refused {
+                self.publish(&set, set_id)?;
+                let pass = counts.passes.last().expect("confirmation from a pass");
+                counts.plan = pass.plan;
+                counts.post = pass.post;
+                return Ok((
+                    Some(Winner {
+                        set_id,
+                        set,
+                        final_image: None,
+                        sites: confirmed.into_keys().collect(),
+                    }),
+                    counts,
+                ));
+            }
+        }
         Ok((None, counts))
+    }
+
+    fn reduce(
+        &self,
+        offers: &Offers,
+        choices: &BTreeMap<Site, Choice<'_>>,
+        preview: bool,
+    ) -> Result<(Digest, EditSet)> {
+        let alternatives = offers.alternatives(choices);
+        let (id, set, _) = reduce_round_with_claims(
+            self.store,
+            self.plan_id,
+            self.plan,
+            self.round,
+            self.selection,
+            self.request,
+            self.args.run.jobs.unwrap_or(1).max(1),
+            None,
+            Some(&JudgeClaims { alternatives: &alternatives, preview }),
+        )
+        .map_err(crate::transform::failure)?;
+        Ok((id, set))
+    }
+
+    fn publish(&self, set: &EditSet, set_id: Digest) -> Result<()> {
+        let stored = self
+            .store
+            .publish_object(Object::EditSet, &set.to_bytes())
+            .map_err(|e| commands::store_failure(self.store.root(), &e))?;
+        debug_assert_eq!(stored, set_id);
+        Ok(())
     }
 
     fn ready_pre_image(&self, driver: &mut Driver, err: &mut dyn Write) -> Result<bool> {

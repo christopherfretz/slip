@@ -27,6 +27,7 @@ pub struct StoreShards<'a> {
     observers: Vec<Digest>,
     files: Vec<String>,
     alternatives: Option<&'a BTreeMap<Digest, Vec<ClaimAlternative>>>,
+    judge_preview: bool,
 }
 
 impl<'a> StoreShards<'a> {
@@ -46,14 +47,24 @@ impl<'a> StoreShards<'a> {
     ) -> StoreShards<'a> {
         let observers = selected.iter().map(|&i| plan.observers[i].id).collect();
         let files = selected.iter().map(|&i| lossy(&plan.observers[i].main.path)).collect();
-        StoreShards { store, plan: plan_id, round, observers, files, alternatives: None }
+        StoreShards {
+            store,
+            plan: plan_id,
+            round,
+            observers,
+            files,
+            alternatives: None,
+            judge_preview: false,
+        }
     }
 
     pub(crate) fn with_alternatives(
         mut self,
         alternatives: Option<&'a BTreeMap<Digest, Vec<ClaimAlternative>>>,
+        judge_preview: bool,
     ) -> Self {
         self.alternatives = alternatives;
+        self.judge_preview = judge_preview;
         self
     }
 
@@ -80,6 +91,10 @@ impl slip_reduce::Shards for StoreShards<'_> {
 
     fn observer_file(&self, index: usize) -> Option<String> {
         self.files.get(index).cloned()
+    }
+
+    fn judge_preview(&self) -> bool {
+        self.judge_preview
     }
 
     fn claim_alternatives(&self, index: usize) -> &[ClaimAlternative] {

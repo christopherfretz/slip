@@ -4026,7 +4026,14 @@ For the selected spelling, use one of two certificates:
   See `verify.md` §10.2 for reader scope, attribution and the failure rules.
 
 One judge pass verifies the joined provisional image for the folded basis.
-All its outstanding spelling obligations are judged together. A refuted or
+All its outstanding spelling obligations are judged together before the fold
+adopts any new refusal pins. When unrelated refusals make the indivisible
+edit set unpublishable, the judge may parse a provisional reduction of the
+same map basis that keeps the ordinary explicit group and overlap checks.
+Confirmations in this image may suppress the corresponding spelling pins
+for this fold. The ordinary indivisible reduction still owns all other
+refusals. This image cannot be the final patch, and a later fold must
+establish its own certificates. A refuted or
 unobserved site advances to the next eligible rung, at most once per pass.
 Avoid parsing again solely for byte-identical candidates when the proof inputs
 are also identical. A previously confirmed site stays at its rung while it

@@ -74,7 +74,13 @@ pub(crate) fn reduce_round_with_residue(
     reduce_round_with_claims(store, plan_id, plan, round, selected, request, threads, residue, None)
 }
 
-/// Reduce checked D-1 alternatives while preserving the original shard basis.
+/// D-1 alternatives are staged without publishing an edit set. A preview
+/// retains independent groups when the ordinary reduction is refused.
+pub(crate) struct JudgeClaims<'a> {
+    pub alternatives: &'a BTreeMap<Digest, Vec<ClaimAlternative>>,
+    pub preview: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reduce_round_with_claims(
     store: &Store,
@@ -85,10 +91,12 @@ pub(crate) fn reduce_round_with_claims(
     request: (Digest, &Transform),
     threads: usize,
     residue: Option<&ResidueOptions<'_>>,
-    alternatives: Option<&BTreeMap<Digest, Vec<ClaimAlternative>>>,
+    claims: Option<&JudgeClaims<'_>>,
 ) -> Result<Reduced, CommandError> {
-    let shards =
-        StoreShards::new(store, plan_id, plan, round, selected).with_alternatives(alternatives);
+    let shards = StoreShards::new(store, plan_id, plan, round, selected).with_alternatives(
+        claims.map(|claims| claims.alternatives),
+        claims.is_some_and(|claims| claims.preview),
+    );
     let scratch = store.scratch_dir().map_err(|e| store_error(store, &e))?;
     let options = Options { fan_in: FAN_IN, threads: threads.max(1), scratch };
     // Guard G1 (`spec/edits.md` §4.2; WP-174 I0), decided from the plan:
@@ -140,7 +148,7 @@ pub(crate) fn reduce_round_with_claims(
         };
         CommandError::Input(format!("plan {plan_id} round {round}: the edit set: {why}"))
     })?;
-    if alternatives.is_some() {
+    if claims.is_some() {
         let id = slip_model::formats::content_id(&reduced.edits.to_bytes())
             .map_err(|e| CommandError::Input(e.to_string()))?;
         return Ok((id, reduced.edits, None));
