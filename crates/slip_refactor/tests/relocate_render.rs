@@ -18220,3 +18220,7 @@ int h() { return call(L{}) + call(lam); }
         assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)), "{tag}");
     }
 }
+
+/// Review probes for WP-434 (pattern friend keys).
+#[path = "zz_review_173.rs"]
+mod zz_review_173;
