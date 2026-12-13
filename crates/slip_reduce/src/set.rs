@@ -773,24 +773,21 @@ impl Builder {
         if options.budget == 0 || !self.rejected_roots.is_empty() {
             return Vec::new();
         }
-        let ranges = self.refusals.iter().map(|r| {
-            ((r.pid, r.lo, r.hi), r.cause, r.reason, r.subject, &r.sample, r.pins.as_ref())
-        });
+        let ranges = self
+            .refusals
+            .iter()
+            .map(|r| ((r.pid, r.lo, r.hi), r.cause, r.reason, &r.sample, r.pins.as_ref()));
         let insertions = self.insert_refusals.iter().map(|r| {
             let place = (r.site.pid, r.site.at, r.site.at);
-            (place, r.cause, r.reason, r.subject, &r.sample, r.pins.as_ref())
+            (place, r.cause, r.reason, &r.sample, r.pins.as_ref())
         });
         let mut sites = BTreeMap::new();
-        for (place, cause, reason, subject, sample, pins) in ranges.chain(insertions) {
-            if !matches!(cause, Cause::SiteRefused | Cause::Contested | Cause::Divergent)
-                || pins.is_some_and(|(keys, _)| !keys.is_empty())
-            {
+        for (place, cause, reason, sample, pins) in ranges.chain(insertions) {
+            if !cause.is_residue_eligible() || pins.is_some_and(|(keys, _)| !keys.is_empty()) {
                 return Vec::new();
             }
-            let (keys, reasons, claims) = sites
-                .entry(place)
-                .or_insert_with(|| (BTreeSet::new(), BTreeSet::new(), BTreeSet::new()));
-            keys.extend(subject);
+            let (reasons, claims) =
+                sites.entry(place).or_insert_with(|| (BTreeSet::new(), BTreeSet::new()));
             if cause == Cause::SiteRefused {
                 reasons.insert(reason.name().to_owned());
                 if let Some((_, joined_reasons)) = pins {
@@ -803,6 +800,11 @@ impl Builder {
             if sites.len() as u64 > options.budget {
                 return Vec::new();
             }
+        }
+        if options.dropped.iter().any(|(path, lo, hi)| {
+            self.pid(path).map_or(true, |pid| !sites.contains_key(&(pid, *lo, *hi)))
+        }) {
+            return Vec::new();
         }
         for &(pid, lo, hi) in sites.keys() {
             if self.live.iter().any(|l| l.alive() && l.pid == pid && l.lo < hi && lo < l.hi)
@@ -817,16 +819,19 @@ impl Builder {
         }
         sites
             .into_iter()
-            .map(|((pid, lo, hi), (keys, reasons, mut observers))| {
-                let path = &self.paths[pid as usize];
-                if let Some(readers) = options.readers.get(path) {
+            .map(|((pid, lo, hi), (reasons, mut observers))| {
+                let path = self.paths[pid as usize].clone();
+                if let Some(readers) = options.readers.get(&path) {
                     observers.extend(readers);
                 }
+                let site = (path, lo, hi);
+                let expected_entities =
+                    options.expected.get(&site).into_iter().flatten().copied().collect();
                 ResidueSite {
-                    path: path.clone(),
+                    path: site.0,
                     lo,
                     hi,
-                    expected_entities: keys.into_iter().collect(),
+                    expected_entities,
                     reasons: reasons.into_iter().collect(),
                     observers: observers.into_iter().collect(),
                 }

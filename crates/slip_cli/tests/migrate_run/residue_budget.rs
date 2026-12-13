@@ -19,9 +19,9 @@ fn migrate(root: &Path, sites: usize, budget: Option<u64>) -> Value {
     );
     if sites == 2 {
         bad.push_str("#define CALL_S_AGAIN s()\n");
-        bad.push_str("inline int u() { return m() + CALL_S + CALL_S_AGAIN; }\n");
+        bad.push_str("inline int u() { return CALL_S + CALL_S_AGAIN; }\n");
     } else {
-        bad.push_str("inline int u() { return m() + CALL_S; }\n");
+        bad.push_str("inline int u() { return CALL_S; }\n");
     }
     fs::write(src.join("bad.cpp"), bad).unwrap();
     fs::write(src.join("good.cpp"), "namespace legacy { int independent() { return 1; } }\n")

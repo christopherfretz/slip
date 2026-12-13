@@ -3975,7 +3975,8 @@ After the ladder has exhausted its certified choices and §11.9 has no
 usable pin, §8.3 may admit the site as residue. The ordinary claim and its
 reason remain available for the residue report. Admission keeps the site's
 written bytes when there is no eligible candidate to emit. It starts no
-new spelling attempt by itself.
+new spelling attempt by itself. A proposed spelling that was not emitted
+still blocks the plan unless its exact file and range are admitted as residue.
 
 Class X (195-Ka §4): an owned name whose P0 is `spell` or `reroot` is
 `refuse(macro_body)` (tier 2), `refuse(rebuilt)` or `refuse(crossing)`, by the

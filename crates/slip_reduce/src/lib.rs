@@ -75,11 +75,16 @@ impl Options {
     }
 }
 
-/// The final migration round's opt-in budget and its recorded pre-image readers.
+/// A residue candidate's physical file and pre-image byte range.
+pub type ResidueRange = (Vec<u8>, u64, u64);
+
+/// The final migration round's opt-in budget and its recorded site evidence.
 #[derive(Debug)]
 pub struct ResidueOptions<'a> {
     pub budget: u64,
     pub readers: &'a BTreeMap<Vec<u8>, BTreeSet<Digest>>,
+    pub expected: &'a BTreeMap<ResidueRange, BTreeSet<Digest>>,
+    pub dropped: &'a BTreeSet<ResidueRange>,
 }
 
 /// The shards of a run, in plan order (§5.7). `Sync`: the first pass and

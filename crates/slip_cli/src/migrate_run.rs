@@ -41,11 +41,11 @@ use slip_model::migrate::{
 use slip_model::overlay::{HeadMember, ResidueSite};
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Digest, Observer, Phase, Shard, Status};
-use slip_reduce::ResidueOptions;
 use slip_reduce::fold::{
     BasisCheckOutcome, Derived, FailedMapSurveys, FoldOptions, FoldOutput, FrozenExplain,
     FrozenMapFailure, Wraps, fold, verify_basis_with_surveys,
 };
+use slip_reduce::{ResidueOptions, ResidueRange};
 use slip_refactor::relocate::harness::{
     PinSplit, RefusalPins, collect_refusal_pins_except, count_edit_set_refusals,
     directive_contests, macro_edits_by_tier, pins_by_class_except, require_harness_gate,
@@ -168,6 +168,13 @@ struct UnitTrack {
 }
 
 type RetainedSpellings = BTreeSet<(Vec<u8>, u64, u64, Digest)>;
+
+/// Kiln-derived associations for the final residue worklist.
+#[derive(Default)]
+struct ResidueProposals {
+    expected: BTreeMap<ResidueRange, BTreeSet<Digest>>,
+    dropped: BTreeSet<ResidueRange>,
+}
 
 /// The members of the head obligations of a round's head-site edits
 /// (design macro-viability §3.4): `(path, carrier end, spelling, key)`.
@@ -528,6 +535,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut indeterminate: BTreeMap<String, u64> = BTreeMap::new();
         let mut requalify_refusals: BTreeMap<String, u64> = BTreeMap::new();
         let mut t2_sites = BTreeSet::new();
+        let mut residue_proposals = (a.residue_budget != 0).then(ResidueProposals::default);
 
         for (obs, track) in selected.iter().zip(tracks.iter_mut()) {
             track.proposed_edits_last_round = false;
@@ -552,6 +560,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         evidence,
                         &mut retained,
                         &mut heads,
+                        residue_proposals.as_mut(),
                     );
                     let dropped = evidence.rq_dropped.values().sum::<u64>();
                     if dropped != 0 {
@@ -705,10 +714,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             a.max_pins,
         );
         let stop_reason = match step {
-            Step::Stop("pin_none")
-                if a.residue_budget != 0
-                    && !counts.requalify_refusals.contains_key("rq_unemitted") =>
-            {
+            Step::Stop("pin_none") if let Some(proposals) = &residue_proposals => {
                 let readers = residue_readers(&edit_set, &tracks);
                 let (id, candidate, _) = reduce_round_with_residue(
                     &store,
@@ -718,7 +724,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     &sel_indices,
                     (transform_id, &transform),
                     threads,
-                    Some(&ResidueOptions { budget: a.residue_budget, readers: &readers }),
+                    Some(&ResidueOptions {
+                        budget: a.residue_budget,
+                        readers: &readers,
+                        expected: &proposals.expected,
+                        dropped: &proposals.dropped,
+                    }),
                 )
                 .map_err(crate::transform::failure)?;
                 if candidate.residue.is_empty() {
@@ -1623,6 +1634,7 @@ fn record_proposals(
     round: &mut UnitRound,
     retained: &mut RetainedSpellings,
     heads: &mut HeadObligations,
+    mut residue: Option<&mut ResidueProposals>,
 ) {
     let has_retained = sites.iter().any(|site| site.retained_spelling.is_some());
     let claims: BTreeSet<_> = edits
@@ -1639,6 +1651,15 @@ fn record_proposals(
     for site in sites {
         let kind = site.proposal.split_whitespace().next().unwrap_or("");
         let target = (site.path.as_slice(), u64::from(site.lo), u64::from(site.hi));
+        if let Some(residue) = residue.as_deref_mut()
+            && site.found.iter().any(|(key, _)| key.is_some())
+        {
+            residue
+                .expected
+                .entry((site.path.clone(), target.1, target.2))
+                .or_default()
+                .extend(site.found.iter().filter_map(|(key, _)| *key));
+        }
         // A head site whose claim is a `replace` carries the member of every
         // landing (design macro-viability §3.4): the head is written for each,
         // a keep raised to the rooted head by rule 3 included, whatever this
@@ -1658,6 +1679,9 @@ fn record_proposals(
                 retained.insert((site.path.clone(), target.1, target.2, key));
                 &mut round.rq_retained
             } else {
+                if let Some(residue) = residue.as_deref_mut() {
+                    residue.dropped.insert((site.path.clone(), target.1, target.2));
+                }
                 &mut round.rq_dropped
             };
             *counts.entry(kind.to_owned()).or_insert(0) += 1;
