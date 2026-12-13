@@ -18465,3 +18465,6 @@ fn wp429_unevaluated_sfinae_traits_move_and_verify() {
 
 #[path = "relocate_render_zz/zz_wp430_review.rs"]
 mod zz_wp430_review;
+
+#[path = "relocate_render_zz/zz_wp430_review_r2.rs"]
+mod zz_wp430_review_r2;
