@@ -567,6 +567,38 @@ fn wp361_retargeted_directive_is_not_kept_by_its_own_observer() {
     wp343_verified("retarget", &report, &patch);
 }
 
+/// The observers of the same directive disagree about whether its old
+/// nomination remains valid. Only a.cpp sees a retained opening at the point.
+/// A single header edit cannot retain the old leg for a.cpp and drop it for
+/// b.cpp, so the plan pins the shared mover and still moves an independent one.
+#[test]
+fn header_pair_keeps_a_legal_old_nomination_in_every_observer() {
+    let (patch, report, summary) = wp343_run_edited(
+        "projected-old-leg-header",
+        &[
+            ("dep/retained.h", "namespace legacy { inline int kept() { return 1; } }\n"),
+            (
+                "using.h",
+                "namespace legacy { inline int moved() { return 2; } }\nusing namespace legacy;\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/retained.h\"\n#include \"using.h\"\n\
+                 int from_a() { return kept() + moved(); }\n",
+            ),
+            ("b.cpp", "#include \"using.h\"\nint from_b() { return moved(); }\n"),
+            ("c.cpp", "namespace legacy { int independent() { return 3; } }\n"),
+        ],
+        &["a.cpp", "b.cpp", "c.cpp"],
+        false,
+    );
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    assert_eq!(get_u64(&summary, "pins_added"), Some(1), "{summary:?}");
+    assert!(!patch.contains("/using.h"), "{patch}");
+    assert!(added(&patch, &["namespace acme { int independent() { return 3; } }"]), "{patch}");
+    wp343_verified("projected-old-leg-header", &report, &patch);
+}
+
 /// Boundary: a kept follower whose target is spelled by a macro has no site to
 /// write it from the root at, so its walk demotes the pair as before and verify
 /// reports the first directive's nomination; the image compiles.
