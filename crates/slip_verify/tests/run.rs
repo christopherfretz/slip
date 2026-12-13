@@ -21,6 +21,9 @@ use slip_model::verdict::{Finding, FindingKind, Site, Verdict, VerdictKind, Wher
 use slip_model::{Binding, Counter, Digest, ExistingUse, Outcome, Phase, RuleUse, Shard, Status};
 use slip_verify::run::{Header, MapShard, Report, RunVerdict, State, run_verdict, state};
 
+#[path = "run/residue.rs"]
+mod residue;
+
 // ---------------------------------------------------------------------------
 // Helpers
 
