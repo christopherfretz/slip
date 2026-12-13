@@ -185,6 +185,11 @@ fn main() {
         }
     }
     assert_eq!(covered.len(), rounds.iter().map(|round| round.sites.len()).sum::<usize>());
+    if let Ok(observer) = env::var("SLIP_PROBE_DEPENDENT_OBSERVER") {
+        let observer = Digest::from_hex(&observer).expect("observer id");
+        queue.retain(|task| task.observer.id == observer);
+        assert_eq!(queue.len(), 1, "observer must read at least one watched site");
+    }
     println!("planned\t{}\t{}", queue.len(), covered.len());
     let queue = Mutex::new(queue);
     let jobs = jobs.parse::<usize>().expect("worker count");

@@ -436,8 +436,22 @@ pub(super) fn namespace_paths(rule: &MigrateRule) -> Option<(Vec<&str>, Vec<&str
 }
 
 pub(super) fn trace_pin_site(ask: &Ask<'_>, gate: &str, result: impl std::fmt::Debug) {
+    let (file, lo, hi) = ask.site;
+    let lo = u64::from(lo);
+    let hi = u64::from(hi);
+    trace_offer_site(ask.unit, file, lo, hi, gate, result);
+}
+
+pub(super) fn trace_offer_site(
+    unit: &Unit<'_>,
+    file: FileId,
+    lo: u64,
+    hi: u64,
+    gate: &str,
+    result: impl std::fmt::Debug,
+) {
     use std::{collections::BTreeSet, sync::OnceLock};
-    static WATCH: OnceLock<BTreeSet<(String, u32, u32)>> = OnceLock::new();
+    static WATCH: OnceLock<BTreeSet<(String, u64, u64)>> = OnceLock::new();
     let watch = WATCH.get_or_init(|| {
         std::env::var("SLIP_PROBE_DEPENDENT_SITES")
             .unwrap_or_default()
@@ -455,9 +469,7 @@ pub(super) fn trace_pin_site(ask: &Ask<'_>, gate: &str, result: impl std::fmt::D
     if watch.is_empty() {
         return;
     }
-    let (file, lo, hi) = ask.site;
-    let Some(path) = ask.unit.real_path(file).and_then(|path| std::str::from_utf8(path).ok())
-    else {
+    let Some(path) = unit.real_path(file).and_then(|path| std::str::from_utf8(path).ok()) else {
         return;
     };
     let Some((_, suffix)) = path.rsplit_once("/src/llvm/") else {

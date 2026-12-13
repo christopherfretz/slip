@@ -34,3 +34,25 @@ content digest. It normalizes the installation location of identical
 Kiln resource headers. The per-reader trace filename is the observer
 digest. Only the filtered gate lines and coverage TSV are intended for
 publication.
+
+## Read the retained join
+
+Run against the scratch store and checked sidecars from the successful
+104-reader replay. Use the original round-1 EDTS named by that run's
+round JSON. This is a read-only check and does not need another parse.
+
+```sh
+SLIP_JOIN_STORE="$store" \
+SLIP_JOIN_SIDECARS="$out/round-1" \
+SLIP_JOIN_EDTS="$round_1_edts" \
+cargo test -p slip_cli --bin slip retained_anchor_join -- --ignored --nocapture
+```
+
+The report counts original and replayed Map claims, sidecar entries,
+offers accepted by the reduction coordinator, and joined choices. It
+also reports other original refusal sites sharing the same pin keys.
+If a range is already missing in a sidecar, rebuild the optional trace
+on this branch and run the original replay for one affected reader
+to distinguish group consolidation, the final claim guard and emission.
+Set `SLIP_PROBE_DEPENDENT_OBSERVER` to that reader's digest and use a new
+scratch output directory for the one-reader trace.

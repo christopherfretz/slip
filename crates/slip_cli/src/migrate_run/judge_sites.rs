@@ -543,3 +543,7 @@ mod tests {
         assert!(choose(&BTreeSet::from([a, b, Digest([4; 32])]), &offers, None, &[]).is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../evidence/201-dependent-anchor-gates/join_probe.rs"]
+mod join_probe;

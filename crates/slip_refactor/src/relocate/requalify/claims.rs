@@ -1180,6 +1180,19 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     }
     let mut by_site: BTreeMap<(FileId, u64, u64), Claim> = BTreeMap::new();
     for (k, group) in groups {
+        let (file, lo, hi) = k;
+        let with_offer =
+            group.iter().filter(|claim| judge_offers.contains_key(&claim.anchor)).count();
+        if with_offer != 0 {
+            spell::trace_offer_site(
+                unit,
+                file,
+                lo,
+                hi,
+                "offer_group_size",
+                (group.len(), with_offer),
+            );
+        }
         if !judge_offers.is_empty() && group.len() != 1 {
             for claim in &group {
                 judge_offers.remove(&claim.anchor);
@@ -1269,6 +1282,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             Stance::Refuse { .. } => EditStance::Refuse,
         };
         let offer = judge_offers.remove(&c.anchor).filter(|_| {
+            spell::trace_offer_site(
+                unit,
+                file,
+                lo,
+                hi,
+                "offer_claim_guard",
+                (taken, tier, votes, original),
+            );
             !taken
                 && tier == tiers::T0
                 && votes == 1
@@ -1421,6 +1442,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 start: offer.start,
                 candidates: offer.candidates,
             });
+            spell::trace_offer_site(
+                unit,
+                c.at.file,
+                lo.into(),
+                hi.into(),
+                "offer_written",
+                original,
+            );
         }
     }
     let image = (&after_image, &withheld, &demoted, &dir_sites);
