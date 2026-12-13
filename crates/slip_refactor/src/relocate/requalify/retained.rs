@@ -194,20 +194,36 @@ pub(super) fn session<'u>(
     rows: &[Row],
     after_image: &AfterImage,
 ) -> Result<Option<Proof<'u>>, String> {
+    let trace = std::env::var_os("SLIP_M4_BODY_TRACE").is_some();
     let ([_], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
+        if trace {
+            eprintln!("m4 retained unavailable root-shape");
+        }
         return Ok(None);
     };
     let (Some(openings), Some(pp), Ok(new_root)) =
         (world.retained_openings(), unit.pp_record(), std::str::from_utf8(new_root))
     else {
+        if trace {
+            eprintln!(
+                "m4 retained unavailable openings={} refused_openings={} pp={} utf8_root={}",
+                world.retained_openings().is_some(),
+                world.has_refused_openings(),
+                unit.pp_record().is_some(),
+                std::str::from_utf8(new_root).is_ok(),
+            );
+        }
         return Ok(None);
     };
     let ast = unit.ast();
     let sm = unit.sm();
-    if rows.iter().any(|row| {
+    if let Some(alias) = rows.iter().find(|row| {
         matches!(row.proposal, Proposal::Reroot | Proposal::Spell { .. })
             && ast.written_refs.get(row.terminal).role == RefRole::NamespaceAlias
     }) {
+        if trace {
+            eprintln!("m4 retained unavailable alias row={:?}", alias.terminal);
+        }
         return Ok(None);
     }
     let new_root = ast.symbols().intern(new_root);
@@ -225,7 +241,12 @@ pub(super) fn session<'u>(
     let boundaries = projection.as_ref().map(|p| &p.pair_boundaries);
     let mut additions = Vec::new();
     for (&decl, applied) in after_image {
-        let UdirEdit::Pair { file, at, path, .. } = &applied.edit else { return Ok(None) };
+        let UdirEdit::Pair { file, at, path, .. } = &applied.edit else {
+            if trace {
+                eprintln!("m4 retained unavailable directive replacement decl={decl:?}");
+            }
+            return Ok(None);
+        };
         let directive = match added_directive(unit, decl, *file, *at, path, boundaries) {
             Ok(directive) => directive,
             Err(refusal) => return Ok(Some(Err(refusal))),

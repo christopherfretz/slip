@@ -552,6 +552,9 @@ fn operator_using_spelling(
     qualifiers: usize,
     anchor: AnchorPiece,
 ) -> Result<Spelled, Why> {
+    let trace = ask.tier == Tier::MacroBody
+        && std::env::var_os("SLIP_M4_BODY_TRACE").is_some()
+        && ask.unit.real_path(ask.site.0).is_some_and(|p| p.ends_with(b"/BitmaskEnum.h"));
     let refuse = if ask.tier == Tier::MacroBody {
         Reason::MacroBody
     } else {
@@ -559,23 +562,40 @@ fn operator_using_spelling(
     };
     let ast = ask.unit.ast();
     let row = ast.written_refs.get(ask.anchor);
+    if trace {
+        let proof = ask.retained.map(|result| result.map(|_| ()));
+        eprintln!("m4 spell site={:?} row={:?} retained={proof:?}", ask.site, ask.anchor);
+    }
     let session = ask.retained.and_then(Result::ok).ok_or(refuse)?;
     let named = ast.strip_shadow(row.found.or(row.entity).ok_or(refuse)?);
-    let target = session.projected_owner(named).map_err(|_| refuse)?;
+    let projected = session.projected_owner(named);
+    if trace {
+        eprintln!("m4 owner row={:?} decl={named:?} result={projected:?}", ask.anchor);
+    }
+    let target = projected.map_err(|_| refuse)?;
     let replaced = u8::try_from(qualifiers).map_err(|_| refuse)?;
     if ask.tier == Tier::MacroBody {
-        let cert = placement_certificate(session, ask.anchor, replaced, target, true)
-            .map_err(|_| refuse)?;
+        let cert = placement_certificate(session, ask.anchor, replaced, target, true);
+        if trace {
+            eprintln!("m4 certificate row={:?} result={cert:?}", ask.anchor);
+        }
+        let cert = cert.map_err(|_| refuse)?;
         if (cert.site.file, cert.site.lo, cert.site.hi) != ask.site
             || !matches!(cert.site.place, Place::Body { .. })
             || !cert.landings.iter().any(|landing| landing.row == Some(ask.anchor))
         {
+            if trace {
+                eprintln!("m4 certificate geometry refused row={:?}", ask.anchor);
+            }
             return Err(refuse.into());
         }
         cert.admissible().map_err(|_| refuse)?;
     }
-    let prefix =
-        respell_admissible(session, ask.anchor, replaced, target, true).map_err(|_| refuse)?;
+    let prefix = respell_admissible(session, ask.anchor, replaced, target, true);
+    if trace {
+        eprintln!("m4 respell row={:?} result={prefix:?}", ask.anchor);
+    }
+    let prefix = prefix.map_err(|_| refuse)?;
     let path =
         prefix.into_iter().map(|sym| ast.symbols().as_str(sym).as_bytes().to_vec()).collect();
     Ok(Spelled::Replace(spelled(true, path, anchor, 3)))

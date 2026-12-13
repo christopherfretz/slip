@@ -988,10 +988,18 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             } else {
                 Stage::T1
             };
-            if let Some(c) =
-                combine_landings(landings, site_reads.get(site), stage, &mut t1_counters)?
+            let fates = site_reads.get(site);
+            let claim = combine_landings(landings, fates, stage, &mut t1_counters)?;
+            if std::env::var_os("SLIP_M4_BODY_TRACE").is_some()
+                && unit.real_path(site.0).is_some_and(|p| p.ends_with(b"/BitmaskEnum.h"))
+                && (3300..4100).contains(&site.1)
             {
-                claims.push(c);
+                eprintln!(
+                    "m4 combine site={site:?} fates={fates:?} votes={landings:?} claim={claim:?}"
+                );
+            }
+            if let Some(claim) = claim {
+                claims.push(claim);
             }
         }
         // WP-361: a directive target this observer keeps because it nominates a
