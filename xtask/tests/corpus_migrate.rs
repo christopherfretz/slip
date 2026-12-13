@@ -5799,5 +5799,5 @@ fn target_tests_a_companion_patch_applies_after_the_read_only_check() {
     assert_reaped(&fx);
 }
 
-#[path = "zz_residue_status4.rs"]
+#[path = "corpus_migrate_zz/zz_residue_status4.rs"]
 mod zz_residue_status4;
