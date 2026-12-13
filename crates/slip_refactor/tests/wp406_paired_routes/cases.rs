@@ -1,8 +1,8 @@
 //! WP-406 (`spec/landed/migrate/WP-406.md`): an ordinary route through
 //! using-directives U1 pairs reaches its found declaration on both sides, so it
 //! ties nothing (no kind-35 pair, no kind-7 `ord_udir` row). A directive the plan
-//! cannot pair keeps the tie: block scope, read-only text, a macro body, a
-//! namespace that moves. A pair U1 declines is safe too: verify rejects what the
+//! cannot pair keeps the tie: block scope, read-only text, a macro body, an
+//! alias-spelled nominee, or a namespace that moves. A pair U1 declines is safe too: verify rejects what the
 //! image lost.
 
 use super::{Done, case_exits, converge, engine, engine_text, one, verify_target};
@@ -125,6 +125,52 @@ int main() { return fits(3ul) && legacy::unrelated() == 42 ? 0 : 1; }
     assert_eq!(done.reasons("legacy::part::operator=="), [StayReason::S6Pin], "{}", done.summary());
     assert!(engine(&done).clang_ok, "{}", done.summary());
     assert_sound(tag, &done);
+}
+
+/// A spelling through a namespace alias does not qualify for paired reach.
+#[test]
+fn wp406_alias_spelled_directive_nominee_keeps_the_tie() {
+    let src = format!(
+        "{OPS}namespace L = legacy;
+using namespace L;
+template<class T> constexpr bool fits(T n) {{ return n == static_cast<unsigned>(n); }}
+int main() {{ return fits(3ul) && unrelated() == 42 ? 0 : 1; }}
+"
+    );
+    for (tag, policy) in
+        [("wp406_alias_nominee_mixed", "stay legacy::unrelated"), ("wp406_alias_nominee_all", "")]
+    {
+        let done = converge(tag, &[("m.cpp", &src)], &one("m.cpp"), policy);
+        assert_eq!(done.reasons("legacy::operator=="), [StayReason::S6Pin], "{}", done.summary());
+        let e = engine(&done);
+        assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+        assert_eq!(e.pin_none, 0, "{}", done.summary());
+        let (pre, post) = case_exits(&done, &["m.cpp"]);
+        assert_eq!((pre, post), (Some(0), Some(0)), "{}", done.summary());
+        let image = engine_text(&done, "m.cpp");
+        assert!(image.contains("using namespace L;"), "{image}");
+        assert!(!image.contains("using namespace ::acme;"), "{image}");
+    }
+}
+
+#[test]
+fn wp406_alias_qualified_directive_nominee_keeps_the_tie() {
+    let src = "namespace legacy { namespace part {
+struct V { int v; };
+constexpr bool operator==(V a, unsigned b) { return unsigned(a.v) == b; }
+} constexpr int unrelated() { return 42; } }
+namespace L = legacy;
+using namespace L::part;
+template<class T> constexpr bool fits(T n) { return n == static_cast<unsigned>(n); }
+int main() { return fits(3ul) && legacy::unrelated() == 42 ? 0 : 1; }
+";
+    let tag = "wp406_alias_nominee_prefix";
+    let done = converge(tag, &[("m.cpp", src)], &one("m.cpp"), "stay legacy::unrelated");
+    assert_eq!(done.reasons("legacy::part::operator=="), [StayReason::S6Pin], "{}", done.summary());
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    assert_eq!(e.pin_none, 0, "{}", done.summary());
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)), "{}", done.summary());
 }
 
 /// The `<mutex>` shape: a template in a read-only header, included after the

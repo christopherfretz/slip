@@ -1259,11 +1259,11 @@ fn holds_block_route(
 ///   image nominee are both visible as if declared in the same enclosing
 ///   namespace ([namespace.udir]/2), so the image found set is the pre-image one
 ///   element for element;
-/// - written in owned, editable text outside a macro, where U1 can write its
-///   edit.
+/// - written in owned, editable text outside a macro, with every nominee
+///   piece naming a namespace directly, where U1 can write its edit.
 ///
-/// A block-scope, read-only or macro-written directive, or one in a namespace
-/// that moves, is not paired and the route keeps its tie. U1 can still decline
+/// A block-scope, read-only, macro-written or alias-spelled directive, or one
+/// in a namespace that moves, keeps its route tie. U1 can still decline
 /// a pair it is told of; then the pair's reached movers are pinned by its
 /// refusal or verify reports the found set the image lost.
 fn is_paired_route(
@@ -1283,7 +1283,8 @@ fn is_paired_route(
 }
 
 /// Read the nominee's terminal name and every linked qualifier piece from
-/// Kiln. The `using` keyword can be file text while one of these is a macro.
+/// Kiln. Require a directly named namespace for each piece, as U1 does. The
+/// `using` keyword can be file text even when a nominee piece is a macro.
 fn writable_nominees(
     ast: &Ast,
     sm: &SourceManager,
@@ -1301,7 +1302,11 @@ fn writable_nominees(
         let mut cur = id;
         let accepted = loop {
             let written = refs.get(cur);
-            if !plain(written.range.lo)
+            if !written
+                .found
+                .or(written.entity)
+                .is_some_and(|decl| ast.decls.get(decl).kind() == DeclKind::Namespace)
+                || !plain(written.range.lo)
                 || !plain(written.range.hi)
                 || !is_editable_token(sm, file_cache, written.range)
             {
