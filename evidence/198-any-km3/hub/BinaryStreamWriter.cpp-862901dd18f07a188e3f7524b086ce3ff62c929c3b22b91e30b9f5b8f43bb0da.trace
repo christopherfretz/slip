@@ -1,0 +1,4 @@
+any coverage definition=DefIx(4337) expansions=[ExpIx(19624)]
+any row=WrittenRefId(69449) body=BodyRange { range: FileRange { file: FileId(429), lo: 4003, hi: 4033, tier: MacroBody }, def: DefIx(4337), toks: (64, 69) } plan=Some((D, "reroot", true, true)) key=Some(Ok(Digest(c87942dec4b9361855d480653b2ce60431aa0b9440658c0242d38f284018a3df)))
+any result row=WrittenRefId(69449) rooted=true exact=true certificate=Ok(PlacementCertificate { site: Written { file: FileId(429), lo: 4003, hi: 4033, place: Body { def: DefIx(4337), toks: (64, 69) } }, landings: [Landing { at: Loc(macro+300833), exp: Some(ExpIx(19624)), row: Some(WrittenRefId(69449)), before: Some(Site), stringized_at: None, verdict: Ok(()) }] }) respell=Ok(["mason", "BitmaskEnumDetail"])
+any totals definitions=1 rows=1
