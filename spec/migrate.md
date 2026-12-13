@@ -2024,12 +2024,11 @@ it goes where the bytes around it go, and the survey reports it `uncovered`
 no observer of the plan can be broken by keeping the group with it; the
 usual shape is `#if A` / one definition / `#else` / the other definition of
 the same entity, where moving the unread alternative away from a staying one
-is wrong whenever that configuration is built. A retained run that intersects
-a chain with an unread group requires proof of the C++ opening at its cuts
-under that alternative. The preprocessing record certifies directive balance
-and the parsed alternatives. An unread alternative can open a namespace
-that closes beyond the chain, so directive balance alone cannot certify a
-wrap. Until WP-252 an **unread**
+is wrong whenever that configuration is built. A chain with an unread arm
+is indivisible at member level. Its retained wrap requires Kiln placement
+evidence of the C++ opening at its cuts under every alternative (§9.2).
+An unread alternative can open a namespace that closes beyond the chain
+even when the directives are balanced. Until WP-252 an **unread**
 group (WP-193 fix round 4, OPEN-2: no observer parsed it) made the block
 `Mixed` (`09` §5.2's old reason: a mover no observer parsed may hide there),
 so an all-stayer block was renamed whole with its stayers (`ABIBreak.cpp:12`
@@ -2234,19 +2233,41 @@ between them and at their ends:
 5. `Directive` barrier rows may lie inside a run (a `#define` between two
    stayers); conditional balance is certified at map (§9.2, P-cond).
 
-After forming runs, the fold matches branch ranges against the union of
-read witnesses. For a branch without a witness it uses the innermost
-complete `ConditionalChain` that holds the branch. It discards runs that
-intersect such a chain, since the chain record cannot certify where an unread
-branch enters or leaves a C++ opening. An incomplete or ambiguous chain
-record leaves no runs for the block. The uncovered stayers then cause H-F
-to refuse the root.
+**Unread conditional chains (WP-436).** Before forming runs, the fold
+discards conditional rows of kinds 5, 7, 8 and 9 contained within a merged
+unit row. The remainder describes conditions at member level. It matches
+branch spans against the union of same-entry read witnesses and groups
+unread arms by their complete chain. When selected unread chains nest, the
+outermost selected chain contains the inner one. An incomplete or
+ambiguous chain record leaves the associated stayers uncovered.
+
+An unread chain is indivisible. Classify its merged member rows before
+forming runs.
+
+| Class | Rows in the chain | Fold effect |
+| --- | --- | --- |
+| Empty | No member or obstacle | Transparent between stayers of one run |
+| Move | Movers and no stayers | Ends a run |
+| Stay | Stayers only | One stayer unit spanning the complete chain |
+| Split | Stayers and movers | Refuse `cond_split` at the chain, pinning only its movers |
+| Stuck | A stayer with a nested opening, unnamed or unkeyed row, or hard barrier | Leaves those stayers uncovered for H-F |
+
+A chain edge in a `Stay` run uses the preceding non-stayer's end or the
+following non-stayer's start in the same conditional context. An opening's
+brace supplies the edge at the opening boundary. Missing anchor evidence
+leaves the run uncovered. An `Empty` chain at the edge of a run stays
+outside it. A `Split` chain's exact refusal accounts for its own stayers
+for that refused round. Other stayers still require coverage by H-F.
+With `CondCover::Off`, runs intersecting unread chains are dropped.
+`CondCover::On` uses these rules and requires the map's Kiln placement
+evidence. Fully read chains retain the per-branch split in either mode.
 
 Two adjacent stayers are one run because no row lies between them, not
 because the bytes between them are blank: the same rows give the same runs
 whatever the bytes between them. Stayer rows at one range, or overlapping,
 are one run. A run's `lo` is its first row's `lo` and its `hi` its last row's
-`hi` (Kiln's `decl_extents.full` offsets as the members fact records them);
+`hi` (Kiln's `decl_extents.full` offsets as the members fact records them),
+except for the chain edges above;
 its keys are its stayers', strictly ascending. Runs are computed in
 `O((S + M + B) log(M + B))`; under `Unwired` no run is recorded.
 
@@ -2454,13 +2475,13 @@ PinsPart := format: uv             must be 1
             pins:   list<digest>   strictly ascending
 ```
 
-### 5.5 `FileBasisPart` (blob, format 1)
+### 5.5 `FileBasisPart` (blob)
 
 Emitted only for files with `!blocks.is_empty() || !extensions.is_empty()`. A
 map job loads `FileBasisPart` lazily only for the files it reads.
 
 ```
-FileBasisPart    := format:     uv                   must be 1
+FileBasisPart    := format:     uv                   1 for row edges only, 2 otherwise
                     file:       path                 is_file_path(file)
                     blocks:     list<BlockDecision>  strictly ascending by `open_offset`
                     extensions: list<FactRow>        strictly ascending by `kind` (>= 1)
@@ -2480,11 +2501,17 @@ BlockRefusal     := lo: uv, hi: uv, kind: BlockRefusalKind, pins: list<digest>
                     open_offset <= lo < hi <= close_offset; pins strictly ascending
 BlockRefusalKind := include_split = 1 | macro_body = 2 | unkeyed_unit = 3 | nested_opening = 4
                   | to_ambiguous = 5 | stay_not_honoured = 7 (WP-252, rule H-F, §4.4)
+                  | cond_split = 8 (WP-436, §4.4)
                     6 is reserved (content_key_split, WP-232 fix rounds 1-2), never reused
 
 StayerRun        := lo: uv, hi: uv, keys: list<digest>
                     body_lo <= lo < hi <= body_hi; non-overlapping; keys non-empty, strictly ascending
+                    edges: (Edge, Edge) iff format == 2; the default is (row, row)
+Edge             := row = 0 | neighbour = 1 | brace = 2    u8
 ```
+
+A brace edge equals the corresponding block body bound. Format 2 requires
+at least one neighbour or brace edge. Row-only parts retain format 1's bytes.
 
 ## 6. Staleness (`basis_stale`) and consulted entries (shard section 41)
 
@@ -3004,14 +3031,18 @@ runs, in order, stopping at the first failure:
   half writes, or the `--from` and `--to` root components
   (`openings::macro_clear`). (A macro named the `--to` component is also the
   fold's `to_ambiguous`, §4.6, which refuses first.)
-- **P-place**: Kiln certifies a paste at the run's `lo` and at its `hi`
-  (`Unit::placement_admissible`), both in `o`; the run's first row is the
-  first member after the paste at `lo` and its last row the last member
-  before the paste at `hi`, ending in a `;` or `}` token (`DeclEnd::Semi`, or
-  `DeclEnd::Brace` with `Unit::token_end` at its last byte).
+- **P-place**: Kiln certifies both pastes in `o` using scoped placement
+  (`Unit::placement_admissible_in`, with the migration root as the outer
+  opening). Kiln WP-5217 supplies the conditional scope evidence. A
+  refusal carries Kiln's cause. Each `Row` edge binds as before to the
+  first token or the final `;` or `}` of the stayer. A `Neighbour` edge
+  binds after the preceding member's final token or before the following
+  member's first token. A `Brace` edge binds after the opening brace or
+  before the closing brace. Every cut offset matches the corresponding
+  Kiln token boundary.
 - **P-cond**: every conditional directive of the run (`PpRecord::conds_in`
-  over the run's span) has its whole chain, opener to `#endif`, inside the
-  run.
+  over the cut-to-cut span) has its whole chain, opener to `#endif`,
+  inside the run.
 - **P-row**: the observer's own members of a root's segments are the
   basis' (rule H-M of §11.2 over `RootSegments`, the tiling of the root body
   by the runs); a failure is a map **error**, never a refusal.
@@ -3025,11 +3056,12 @@ contains the run. Active observers still certify both placements and P-cond.
 
 **The halves.** For a run in `o` with plain chain `c_0` (the root) … `c_n =
 o`, written with brace openings `b_0 … b_k` (a nested-name opening is one
-brace for all its components), the leading half, inserted before the run's
-first token at `run.lo`, is `}` (k+1 times) then, per brace opening
+brace for all its components), the leading half at `run.lo`
+is `}` (k+1 times) then, per brace opening
 outermost first, ` namespace <names> {`, with the root component spelled
-`--from`'s; the trailing half, inserted after the run's last token at
-`run.hi`, is the same with the root component spelled `--to`'s. `<names>`
+`--from`'s; the trailing half at `run.hi` is the same with the root
+component spelled `--to`'s. The prior token takes an `after` insertion
+and the following token a `before` insertion, according to P-place. `<names>`
 are the components' AST names joined by `::` (identifiers, never the
 source's spelling). Each half is an `insert` claim (`spec/edits.md`), tier
 0, with the run's bound token, whose subjects are the root's movers; the
