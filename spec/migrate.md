@@ -483,8 +483,10 @@ brace.
 
 `conditional_branch` (WP-436) records Kiln's group extent for a closed
 conditional branch at member level, wholly inside this opening. It supplies
-two run boundaries. A `skipped_group` of the same extent can hold a run from
-an observer that parsed that branch. An older blob has no such branch evidence.
+two run boundaries. A complete skipped branch can hold a run from an
+observer that parsed the branch if the producer omitted the `skipped_group`
+barrier. Only a sole, non-opaque reading of the file omits that barrier.
+An older blob retains its skipped-group barriers.
 
 `owned_macro` (WP-175 fix round 9, N3): some of the opening's tokens (its name,
 its braces) are written by a macro, and every such token is spelled in an owned
@@ -2214,11 +2216,12 @@ between them and at their ends:
 1. no mover row and no nested opening (each ends a run; a nested opening's
    stayers have runs of their own, in its own block);
 2. no unnamed or unkeyed unit row (each ends a run);
-3. no barrier row of kind `Include`, `MacroExpansion`, `Unrecognised` or
-   `ForeignOpening`, or `SkippedGroup` without a matching `ConditionalBranch`
-   (each ends a run and a stayer inside such a span is in no run);
+3. no barrier row of kind `Include`, `MacroExpansion`, `Unrecognised`,
+   `ForeignOpening` or `SkippedGroup` (each ends a run and a stayer inside
+   such a span is in no run);
 4. no endpoint of a `ConditionalBranch` row in the gap between two stayers.
-   A branch recorded as skipped in one observer can hold a run of stayers
+   A complete branch skipped by a sole, non-opaque reading of the file is
+   recorded without the skipped-group barrier and can hold a run of stayers
    from another observer;
 5. `Directive` barrier rows may lie inside a run (a `#define` between two
    stayers); conditional balance is certified at map (§9.2, P-cond).

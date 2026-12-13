@@ -522,7 +522,7 @@ inline int mover() { return 2; }
         ),
         &rule(),
     );
-    assert_refuses_once(&c, &["placement:skipped_group"], "legacy::mover()");
+    assert_refuses_once(&c, &[], "legacy::mover()");
     assert_eq!(c.post_of("fwd.h"), header);
 }
 

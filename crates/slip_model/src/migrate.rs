@@ -1331,8 +1331,8 @@ pub enum BarrierKind {
     /// body. The fold keeps the root whole.
     ForeignOpening = 6,
     /// A complete conditional branch at member level (Kiln's group extent).
-    /// Its ends can split consecutive stayer rows. A skipped group of the
-    /// same extent can hold a run from a reader where the branch is active.
+    /// Its ends can split consecutive stayer rows. A sole reading with a
+    /// complete skipped branch records this instead of a skipped-group barrier.
     ConditionalBranch = 7,
 }
 

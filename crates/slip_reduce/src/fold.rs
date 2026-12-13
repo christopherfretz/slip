@@ -4284,9 +4284,9 @@ fn nesting_split_roots(
 /// A run is a maximal sequence of consecutive stayer rows with, between them, no mover
 /// row, nested opening, keyless or unnamed unit row, run-ending barrier or conditional
 /// branch boundary. A stayer inside a run-ending barrier span or at a refused span
-/// is in no run, so rule H-F refuses its root. A skipped group matching a complete
-/// conditional branch can hold a run from another reader. Stayer rows at one range,
-/// or overlapping, are one run.
+/// is in no run, so rule H-F refuses its root. A complete skipped conditional
+/// branch with no skipped-group barrier can hold a run from another reader.
+/// Stayer rows at one range, or overlapping, are one run.
 ///
 /// Runs in `O((S + M + B) log(M + B))` by indexing point obstacles and merged disjoint
 /// obstacle intervals before sweeping stayers.
@@ -4297,16 +4297,8 @@ fn compute_stayer_runs(
     refused: &BTreeSet<(u64, u64)>,
     nested_spans: &[(u64, u64)],
 ) -> Vec<StayerRun> {
-    let branches: BTreeSet<_> = acc
-        .barriers
-        .iter()
-        .filter(|b| b.kind == BarrierKind::ConditionalBranch)
-        .map(|b| (b.lo, b.hi))
-        .collect();
-    let covering = |b: &&MemberBarrier| match b.kind {
-        BarrierKind::Directive | BarrierKind::ConditionalBranch => false,
-        BarrierKind::SkippedGroup => !branches.contains(&(b.lo, b.hi)),
-        _ => true,
+    let covering = |b: &&MemberBarrier| {
+        !matches!(b.kind, BarrierKind::Directive | BarrierKind::ConditionalBranch)
     };
     // Stayers a run may hold: not refused, and in no run-ending barrier's span.
     let barrier_spans: Vec<(u64, u64)> = {
@@ -4355,7 +4347,6 @@ fn compute_stayer_runs(
                 obstacle(b.lo, b.lo);
                 obstacle(b.hi, b.hi);
             }
-            BarrierKind::SkippedGroup if branches.contains(&(b.lo, b.hi)) => {}
             _ => obstacle(b.lo, b.hi),
         }
     }

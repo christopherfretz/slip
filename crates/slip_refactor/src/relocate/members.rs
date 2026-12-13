@@ -1082,6 +1082,8 @@ pub(super) fn collect(
 
         let mut has_skipped_group = false;
         if let Some(file_pp) = pp_by_file.get(&file) {
+            let single_reading =
+                matches!(rd.instances(file), [r] if r.base == cand.incl && !r.opaque);
             // Conditionals inside `[body_lo, body_hi]` via binary search.
             let c_start =
                 partition_point_counted(&file_pp.conds, |c| c.lo < body_lo, pp_barrier_checks);
@@ -1096,12 +1098,10 @@ pub(super) fn collect(
                         hi: c.hi,
                         kind: BarrierKind::Directive,
                     });
-                    if c.closed
-                        && let Some((lo, hi)) = c.branch_span
-                        && body_lo <= lo
-                        && lo < hi
-                        && hi <= body_hi
-                    {
+                    let whole_branch = c
+                        .branch_span
+                        .filter(|&(lo, hi)| c.closed && body_lo <= lo && lo < hi && hi <= body_hi);
+                    if let Some((lo, hi)) = whole_branch {
                         st.barriers_set.insert(MemberBarrier {
                             lo,
                             hi,
@@ -1110,7 +1110,11 @@ pub(super) fn collect(
                     }
                     if c.is_skipped {
                         has_skipped_group = true;
-                        if let Some((glo, ghi)) = c.branch_span {
+                        // Only this reading can decide whether to retain its
+                        // barrier. A branch row from another observer cannot.
+                        if !(single_reading && whole_branch.is_some())
+                            && let Some((glo, ghi)) = c.branch_span
+                        {
                             let lo = glo.max(body_lo).min(body_hi);
                             let hi = ghi.max(lo).min(body_hi);
                             st.barriers_set.insert(MemberBarrier {
