@@ -21,7 +21,7 @@ use slip_model::migrate::{
     MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OpeningRole, OwnershipEntry,
     OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink,
     ReadInstance, ReadingFact, ResidentsPart, RoleGap, RouteKind, StayEntry, StayReason,
-    StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact,
+    StaySetPart, StayerRun, StayerRunEdge, UnitRef, UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact,
     consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
     consult_resident_local_key, consult_root_ext_key, consult_stay_key, local_unit_key,
     normalise_signature, policy_name,
@@ -801,7 +801,12 @@ fn basis_root_and_parts_round_trip_and_guards() {
                 body_hi: 120,
                 close_offset: 121,
                 disposition: BlockDisposition::Mixed,
-                runs: vec![StayerRun { lo: 70, hi: 95, keys: vec![d(1), d(2)] }],
+                runs: vec![StayerRun {
+                    lo: 70,
+                    hi: 95,
+                    keys: vec![d(1), d(2)],
+                    edges: [StayerRunEdge::Row; 2],
+                }],
                 refusals: vec![BlockRefusal {
                     lo: 96,
                     hi: 115,
@@ -845,12 +850,13 @@ fn basis_root_and_parts_round_trip_and_guards() {
     assert_eq!(BlockRefusalKind::ToAmbiguous.code(), 5);
     assert_eq!(BlockRefusalKind::ToAmbiguous.name(), "to_ambiguous");
     // WP-232 (design 232r §5.5): 6 (`content_key_split`, fix rounds 1 and 2) is reserved
-    // and malformed, as is the unlisted 8. WP-252: 7 is `stay_not_honoured` (rule H-F).
+    // and malformed, as is the unlisted 9. WP-252: 7 is `stay_not_honoured` (rule H-F).
     assert_eq!(BlockRefusalKind::from_code(6), None);
     assert_eq!(BlockRefusalKind::from_code(7), Some(BlockRefusalKind::StayNotHonoured));
     assert_eq!(BlockRefusalKind::StayNotHonoured.code(), 7);
     assert_eq!(BlockRefusalKind::StayNotHonoured.name(), "stay_not_honoured");
-    assert_eq!(BlockRefusalKind::from_code(8), None);
+    assert_eq!(BlockRefusalKind::from_code(8), Some(BlockRefusalKind::CondSplit));
+    assert_eq!(BlockRefusalKind::CondSplit.name(), "cond_split");
     let at = bytes.windows(3).position(|w| w == [50, 121, 5]).expect("the refusal's lo, hi, kind");
     {
         let mut snh = bytes.clone();
@@ -859,7 +865,7 @@ fn basis_root_and_parts_round_trip_and_guards() {
         assert_eq!(back.blocks[1].refusals[0].kind, BlockRefusalKind::StayNotHonoured);
         assert_eq!(back.to_bytes(), snh);
     }
-    for code in [6, 8] {
+    for code in [6, 9] {
         let mut unknown = bytes.clone();
         unknown[at + 2] = code;
         assert_eq!(FileBasisPart::from_bytes(&unknown).unwrap_err().kind, ErrorKind::Malformed);
@@ -964,6 +970,45 @@ fn basis_root_and_parts_round_trip_and_guards() {
     let mut e = Encoder::new();
     e.uv(BASIS_PART_FORMAT).bytes(b"/src/a.h").count(0).count(0);
     assert_eq!(FileBasisPart::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+}
+
+#[test]
+fn wp436_file_basis_run_edges_round_trip() {
+    let mut part = FileBasisPart {
+        file: b"/src/a.h".to_vec(),
+        blocks: vec![BlockDecision {
+            open_offset: 0,
+            body_lo: 18,
+            body_hi: 100,
+            close_offset: 101,
+            disposition: BlockDisposition::Mixed,
+            runs: vec![StayerRun {
+                lo: 18,
+                hi: 90,
+                keys: vec![d(1)],
+                edges: [StayerRunEdge::Row; 2],
+            }],
+            refusals: Vec::new(),
+        }],
+        extensions: Vec::new(),
+    };
+    let old = part.to_bytes();
+    assert_eq!(old[0], 1);
+    assert_eq!(FileBasisPart::from_bytes(&old).unwrap(), part);
+    part.blocks[0].runs[0].edges = [StayerRunEdge::Brace, StayerRunEdge::Neighbour];
+    let new = part.to_bytes();
+    assert_eq!(new[0], 2);
+    assert_eq!(FileBasisPart::from_bytes(&new).unwrap(), part);
+    let edge_pair = new.len() - 4;
+    assert_eq!(&new[edge_pair..][..2], &[2, 1]);
+    let mut unknown = new.clone();
+    unknown[edge_pair] = 3;
+    assert_eq!(FileBasisPart::from_bytes(&unknown).unwrap_err().kind, ErrorKind::Malformed);
+    let mut redundant = new;
+    redundant[edge_pair..][..2].fill(0);
+    assert_eq!(FileBasisPart::from_bytes(&redundant).unwrap_err().kind, ErrorKind::Malformed);
+    part.blocks[0].runs[0].lo += 1;
+    assert_eq!(part.validate(), Err("StayerRun brace edge differs from block body bound"));
 }
 
 // ---------------------------------------------------------------------------

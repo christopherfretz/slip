@@ -3885,12 +3885,45 @@ impl BlockDisposition {
 /// One maximal run of adjacent stayers in a `Mixed` namespace opening (`09` §5.1 M3).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct StayerRun {
-    /// Start byte offset of the first stayer in the run.
+    /// Byte offset of the opening cut.
     pub lo: u64,
-    /// End byte offset of the last stayer in the run (`lo < hi`).
+    /// Byte offset of the closing cut (`lo < hi`).
     pub hi: u64,
     /// Strictly ascending keys of the stayers covered by this run (non-empty).
     pub keys: Vec<Digest>,
+    /// The token evidence for the opening and closing cuts, respectively.
+    pub edges: [StayerRunEdge; 2],
+}
+
+/// The member or brace from which the map gets a retained wrap's cut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum StayerRunEdge {
+    /// The first or last stayer in the run.
+    Row = 0,
+    /// The preceding row's last token or the following row's first token.
+    Neighbour = 1,
+    /// The namespace opening or closing brace.
+    Brace = 2,
+}
+
+impl StayerRunEdge {
+    fn read(d: &mut Decoder<'_>) -> Result<Self, Error> {
+        let at = d.offset();
+        match d.u8()? {
+            0 => Ok(Self::Row),
+            1 => Ok(Self::Neighbour),
+            2 => Ok(Self::Brace),
+            _ => Err(malformed(at, "unlisted StayerRunEdge value")),
+        }
+    }
+}
+
+impl StayerRun {
+    fn brace_edges_match(&self, body_lo: u64, body_hi: u64) -> bool {
+        (self.edges[0] != StayerRunEdge::Brace || self.lo == body_lo)
+            && (self.edges[1] != StayerRunEdge::Brace || self.hi == body_hi)
+    }
 }
 
 /// One root opening of a file whose stayer runs the map wraps (kind 41).
@@ -4040,6 +4073,9 @@ pub enum BlockRefusalKind {
     /// has runs. Staying the pins makes the root `AllStayers`
     /// (`spec/migrate.md` §4.4, `stay_not_honoured`).
     StayNotHonoured = 7,
+    /// An unread conditional chain contains both stayers and movers.
+    /// Pin the movers inside that chain so it can be retained whole.
+    CondSplit = 8,
 }
 
 impl BlockRefusalKind {
@@ -4055,6 +4091,7 @@ impl BlockRefusalKind {
             4 => Some(BlockRefusalKind::NestedOpening),
             5 => Some(BlockRefusalKind::ToAmbiguous),
             7 => Some(BlockRefusalKind::StayNotHonoured),
+            8 => Some(BlockRefusalKind::CondSplit),
             _ => None,
         }
     }
@@ -4067,6 +4104,7 @@ impl BlockRefusalKind {
             BlockRefusalKind::NestedOpening => "nested_opening",
             BlockRefusalKind::ToAmbiguous => "to_ambiguous",
             BlockRefusalKind::StayNotHonoured => "stay_not_honoured",
+            BlockRefusalKind::CondSplit => "cond_split",
         }
     }
 }
@@ -4112,6 +4150,8 @@ pub struct FileBasisPart {
     pub extensions: Vec<FactRow>,
 }
 
+const FILE_BASIS_EDGE_FORMAT: u64 = 2;
+
 impl FileBasisPart {
     /// Looks up a block decision by `open_offset`.
     pub fn block(&self, open_offset: u64) -> Option<&BlockDecision> {
@@ -4127,6 +4167,13 @@ impl FileBasisPart {
             .binary_search_by_key(&kind, |r| r.kind)
             .ok()
             .map(|i| self.extensions[i].payload.as_slice())
+    }
+
+    fn has_run_edges(&self) -> bool {
+        self.blocks
+            .iter()
+            .flat_map(|block| &block.runs)
+            .any(|run| run.edges != [StayerRunEdge::Row; 2])
     }
 
     /// Checks invariants.
@@ -4153,6 +4200,9 @@ impl FileBasisPart {
             for (j, r) in b.runs.iter().enumerate() {
                 if !(b.body_lo <= r.lo && r.lo < r.hi && r.hi <= b.body_hi) {
                     return Err("StayerRun range is empty or outside block body");
+                }
+                if !r.brace_edges_match(b.body_lo, b.body_hi) {
+                    return Err("StayerRun brace edge differs from block body bound");
                 }
                 if r.keys.is_empty() {
                     return Err("StayerRun has no keys");
@@ -4194,7 +4244,9 @@ impl FileBasisPart {
     pub fn to_bytes(&self) -> Vec<u8> {
         debug_assert!(self.validate().is_ok());
         let mut e = Encoder::new();
-        e.uv(BASIS_PART_FORMAT).bytes(&self.file).count(self.blocks.len());
+        let has_run_edges = self.has_run_edges();
+        let format = if has_run_edges { FILE_BASIS_EDGE_FORMAT } else { BASIS_PART_FORMAT };
+        e.uv(format).bytes(&self.file).count(self.blocks.len());
         for b in &self.blocks {
             e.uv(b.open_offset)
                 .uv(b.body_lo)
@@ -4206,6 +4258,11 @@ impl FileBasisPart {
                 e.uv(r.lo).uv(r.hi).count(r.keys.len());
                 for k in &r.keys {
                     e.digest(k);
+                }
+                if has_run_edges {
+                    for edge in r.edges {
+                        e.u8(edge as u8);
+                    }
                 }
             }
             e.count(b.refusals.len());
@@ -4231,7 +4288,8 @@ impl FileBasisPart {
     pub fn from_bytes(bytes: &[u8]) -> Result<FileBasisPart, Error> {
         let mut d = Decoder::new(bytes);
         let fmt_at = d.offset();
-        if d.uv()? != BASIS_PART_FORMAT {
+        let format = d.uv()?;
+        if !matches!(format, BASIS_PART_FORMAT | FILE_BASIS_EDGE_FORMAT) {
             return Err(Error::new(
                 ErrorKind::UnsupportedVersion,
                 fmt_at,
@@ -4296,7 +4354,19 @@ impl FileBasisPart {
                 if j > 0 && runs[j - 1].hi > lo {
                     return Err(malformed(r_at, "BlockDecision runs overlap or are unsorted"));
                 }
-                runs.push(StayerRun { lo, hi, keys });
+                let edges = if format == FILE_BASIS_EDGE_FORMAT {
+                    [StayerRunEdge::read(&mut d)?, StayerRunEdge::read(&mut d)?]
+                } else {
+                    [StayerRunEdge::Row; 2]
+                };
+                let run = StayerRun { lo, hi, keys, edges };
+                if !run.brace_edges_match(body_lo, body_hi) {
+                    return Err(malformed(
+                        r_at,
+                        "StayerRun brace edge differs from block body bound",
+                    ));
+                }
+                runs.push(run);
             }
             let rfn = d.count()?;
             let mut refusals: Vec<BlockRefusal> = Vec::with_capacity(rfn.min(64));
@@ -4365,7 +4435,11 @@ impl FileBasisPart {
         if blocks.is_empty() && extensions.is_empty() {
             return Err(malformed(0, "FileBasisPart is empty"));
         }
-        Ok(FileBasisPart { file, blocks, extensions })
+        let part = FileBasisPart { file, blocks, extensions };
+        if format == FILE_BASIS_EDGE_FORMAT && !part.has_run_edges() {
+            return Err(malformed(fmt_at, "FileBasisPart format 2 has no non-row run edge"));
+        }
+        Ok(part)
     }
 
     /// Content digest of the encoded part.
