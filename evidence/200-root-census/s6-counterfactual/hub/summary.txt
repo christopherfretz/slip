@@ -1,0 +1,30 @@
+selection: 2473 movers, 364 stayers, 1129 newly moving, 0 no longer moving
+  149/4345 pairs kept; 32/1137 cohort units still stay
+  largest ordinary component 8
+  largest four-rule SCC 8
+  2a0d317f reaches 8 cohort stayers
+  add4c9c9 reaches 21 cohort stayers
+  c87942de reaches 1 cohort stayers
+    17 Some(S4Adl)/adl:h_reach
+     9 Some(S6Pin)/pin
+     5 Some(S6Pin)/ordinary_lookup
+     1 Some(S7Primary)/dependent_to_primary
+arity: 1454 movers, 1383 stayers, 111 newly moving, 1 no longer moving
+  3874/4345 pairs kept; 1026/1137 cohort units still stay
+  largest ordinary component 557
+  largest four-rule SCC 825
+  2a0d317f reaches 964 cohort stayers
+  add4c9c9 reaches 964 cohort stayers
+  c87942de reaches 964 cohort stayers
+   471 Some(S6Pin)/ordinary_lookup
+   267 Some(S4Adl)/adl:h_reach
+   118 Some(PhysicalFriend)/physical_friend
+    76 Some(S7Primary)/primary_to_dependent
+    25 Some(S4Adl)/adl:h_op
+    24 Some(S7Primary)/dependent_to_primary
+    20 Some(S4Adl)/adl:h_imp
+     9 Some(S6Pin)/pin
+     9 Some(S4Adl)/adl:h_named
+     3 Some(S4Adl)/adl:h_ent
+     3 Some(S4Adl)/adl:h_dep
+     1 Some(S4Adl)/adl:h_ro

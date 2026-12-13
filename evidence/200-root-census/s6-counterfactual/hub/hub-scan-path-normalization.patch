@@ -1,0 +1,38 @@
+diff --git a/evidence/200-root-census/s6-counterfactual/scan.rs b/evidence/200-root-census/s6-counterfactual/scan.rs
+index cca3c87d1..257b4c815 100644
+--- a/evidence/200-root-census/s6-counterfactual/scan.rs
++++ b/evidence/200-root-census/s6-counterfactual/scan.rs
+@@ -84,23 +84,25 @@ fn main() {
+         .expect("reparse original observer");
+         assert_eq!(parsed.outcome.errors, 0, "diagnostics for {}", observer.id);
+         assert!(checked.is_some(), "observer skipped {}", observer.id);
+-        let old: BTreeSet<_> = stored.inputs.expect("recorded inputs").into_iter().collect();
+-        let new: BTreeSet<_> = parsed.inputs.expect("replay inputs").into_iter().collect();
++        // Hub-local: the Kiln resource headers live under each checkout's own kiln/ path; compare them by the path below kiln/resource/.
++        let norm = |input: slip_model::FileRef| {
++            let path = String::from_utf8_lossy(&input.path).into_owned();
++            let path = match path.find("/kiln/resource/") { Some(at) => format!("KILN{}", &path[at + 5..]), None => path };
++            (path, input.size, input.content)
++        };
++        let old: BTreeSet<_> = stored.inputs.expect("recorded inputs").into_iter().map(norm).collect();
++        let new: BTreeSet<_> = parsed.inputs.expect("replay inputs").into_iter().map(norm).collect();
+         if old != new {
+             for input in old.difference(&new) {
+                 eprintln!(
+                     "recorded_only\t{}\t{}\t{}",
+-                    String::from_utf8_lossy(&input.path),
+-                    input.size,
+-                    input.content
++                    input.0, input.1, input.2
+                 );
+             }
+             for input in new.difference(&old) {
+                 eprintln!(
+                     "reparsed_only\t{}\t{}\t{}",
+-                    String::from_utf8_lossy(&input.path),
+-                    input.size,
+-                    input.content
++                    input.0, input.1, input.2
+                 );
+             }
+             panic!("input identities differed for {}", observer.id);
