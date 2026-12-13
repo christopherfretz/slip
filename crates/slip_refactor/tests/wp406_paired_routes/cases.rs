@@ -393,3 +393,60 @@ int main() { int o = 0; return pr::show(o, V{}) == 7 ? 0 : 1; }
     assert!(paired_routes(&done) > 0, "{}", done.summary());
     assert_verified(tag, &done, "m.cpp");
 }
+
+/// One observer's early directive serves the winning operator in a shared
+/// template. Another observer includes the template before its own directive
+/// and relies on ADL alone there. Keep the mixed hold on the first replay so
+/// its proof does not permit removing an ADL candidate from the second.
+#[test]
+fn wp406_shared_operator_replay_keeps_the_mixed_hold() {
+    let lib = "#pragma once
+namespace legacy {
+struct Raw {};
+template<class S, class T>
+auto operator<<(S &&, const T &) -> typename T::result { return 7; }
+inline int unrelated() { return 42; }
+}
+namespace printer {
+struct Printable { using result = int; };
+}
+namespace fallback {
+struct Value {};
+inline int operator<<(legacy::Raw &, const Value &) { return 3; }
+}
+";
+    let printer = "#pragma once
+namespace printer {
+template<class T> int print(legacy::Raw &out, const T &value) {
+  return out << value;
+}
+}
+";
+    let a = "#include \"lib.h\"
+namespace { using namespace legacy; }
+#include \"printer.h\"
+int main() {
+  legacy::Raw out;
+  return printer::print(out, printer::Printable{}) == 7 ? 0 : 1;
+}
+";
+    let b = "#include \"lib.h\"
+#include \"printer.h\"
+using namespace legacy;
+int main() {
+  legacy::Raw out;
+  return printer::print(out, fallback::Value{}) == 3 && unrelated() == 42 ? 0 : 1;
+}
+";
+    let tag = "wp406_shared_operator_replay";
+    let done = converge(
+        tag,
+        &[("lib.h", lib), ("printer.h", printer), ("a.cpp", a), ("b.cpp", b)],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+        "stay legacy::Raw",
+    );
+    assert!(done.stays("legacy::operator<<"), "{}", done.summary());
+    assert!(!done.stays("legacy::unrelated()"), "{}", done.summary());
+    assert_verified(tag, &done, "a.cpp");
+    assert_verified(tag, &done, "b.cpp");
+}

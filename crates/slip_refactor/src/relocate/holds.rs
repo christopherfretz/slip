@@ -883,6 +883,12 @@ fn process_row(
     else {
         return Ok(());
     };
+    // A paired ordinary route preserves this replay's winning operator. Its
+    // placement still affects ADL at other instantiations, including their
+    // discarded deductions. Keep the existing mixed hold for such replays.
+    let keep_dependent_adl = class == HoldClass::HOp
+        && matches!(row.source, RowSource::Spec | RowSource::Subst)
+        && routes.iter().any(|r| matches!(r.kind, KilnRouteKind::AdlNamespace { .. }));
 
     // Design 227r §2.4: translate holder-independent routes first, checking for any
     // always-alive route that drops the entire row.
@@ -960,15 +966,17 @@ fn process_row(
                         .map_err(|cause| {
                         format!("lookup_unknown: {cause} (`spec/migrate.md` §2.2, kind 7)")
                     })?;
-                if is_paired_route(
-                    ast,
-                    sm,
-                    rule,
-                    ns_cache,
-                    file_cache,
-                    &explicit_udirs,
-                    &paired_reach.writable_nominees,
-                ) {
+                if !keep_dependent_adl
+                    && is_paired_route(
+                        ast,
+                        sm,
+                        rule,
+                        ns_cache,
+                        file_cache,
+                        &explicit_udirs,
+                        &paired_reach.writable_nominees,
+                    )
+                {
                     // The paired-route rule (WP-406): alive on both sides, so the row is alive.
                     credit_paired_route(&explicit_udirs, f, paired_reach);
                     return Ok(());

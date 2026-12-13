@@ -3128,4 +3128,29 @@ fn survey_provisional_collision_note_names_first_five() {
     assert!(!note.contains(&all[5].id.to_string()), "{note}");
 }
 
+/// The range-for comparison is an implicit lookup. Its kind-7 route is the
+/// evidence that credits the candidate to the directive U1 must serve.
+#[test]
+fn wp406_kind_7_implicit_candidate_reaches_the_paired_directive() {
+    let src = "namespace legacy::impl {
+struct It { int position; };
+bool operator!=(It left, It right) { return left.position != right.position; }
+}
+using namespace legacy::impl;
+template<class C> void visit(const C &range) { for (const auto &x : range) (void)x; }
+";
+    let fx =
+        SurveyFixture::build("wp406-kind7-credit", &[("a.cpp", src)], &[("a.cpp", &[])], false);
+    let directives = fx.directives(0, "a.cpp");
+    let [directive] = directives.entries.as_slice() else { panic!("{directives:#?}") };
+    let comparison = key_of_entity(
+        &fx,
+        0,
+        "a.cpp",
+        "legacy::impl::operator!=(legacy::impl::It, legacy::impl::It)",
+    );
+    assert!(fx.extracted[0].paired_routes > 0);
+    assert!(directive.reached.contains(&comparison), "{directive:#?}");
+}
+
 use common::case_scratch;
