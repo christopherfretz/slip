@@ -18,7 +18,8 @@ use slip_kiln::kiln::source::{FileId, Loc};
 use slip_model::migrate::MigrateRule;
 
 use super::rows::{Proposal, Row};
-use super::udir::{AfterImage, PAIR_ORDER, UdirEdit};
+use super::spell;
+use super::udir::{self, AfterImage, PAIR_ORDER, UdirEdit};
 use super::world::World;
 use crate::relocate::blocks::RootSegments;
 use crate::relocate::wrap::{LEAD_ORDER, TRAIL_ORDER};
@@ -182,18 +183,30 @@ fn added_directive<'a>(
     })
 }
 
-type Proof<'u> = Result<RequalSession<'u, 'static>, SplitSegmentRefusal>;
+pub(super) struct PlanSession<'u> {
+    proof: Result<RequalSession<'u, 'static>, SplitSegmentRefusal>,
+    operator_only: bool,
+}
 
-/// Sets up the plan's exact projection for retained declarator queries. Directive
-/// or alias replacements are outside the added-directive API. An incomplete
-/// payload is a map error; a Kiln refusal leaves the existing cure available.
+impl<'u> PlanSession<'u> {
+    pub(super) fn for_spelling(
+        &self,
+        operator_using: bool,
+    ) -> Option<Result<&RequalSession<'u, 'static>, &SplitSegmentRefusal>> {
+        (!self.operator_only || operator_using).then(|| self.proof.as_ref())
+    }
+}
+
+/// Sets up the plan's exact projection for retained declarator and operator
+/// using-declarator queries. Certified retargets support operator using-declarators.
+/// An incomplete payload is a map error; a refusal leaves the existing cure.
 pub(super) fn session<'u>(
     unit: &'u Unit<'u>,
     rule: &MigrateRule,
     world: &World<'u>,
     rows: &[Row],
     after_image: &AfterImage,
-) -> Result<Option<Proof<'u>>, String> {
+) -> Result<Option<PlanSession<'u>>, String> {
     let ([_], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
         return Ok(None);
     };
@@ -210,6 +223,24 @@ pub(super) fn session<'u>(
     }) {
         return Ok(None);
     }
+    let mut retargets = Vec::new();
+    for (&decl, applied) in after_image {
+        match &applied.edit {
+            edit @ UdirEdit::Retarget { .. } => retargets.push((decl, edit)),
+            UdirEdit::RefuseVisibility { .. } => return Ok(None),
+            UdirEdit::Pair { .. } => {}
+        }
+    }
+    let operator_only = !retargets.is_empty();
+    if operator_only
+        && !rows.iter().any(|row| {
+            row.id == row.terminal && spell::operator_using(ast, ast.written_refs.get(row.id))
+        })
+    {
+        return Ok(None);
+    }
+    let refuse =
+        |reason| (!operator_only).then_some(PlanSession { proof: Err(reason), operator_only });
     let new_root = ast.symbols().intern(new_root);
     let projection = if world.has_wrapped_openings() {
         match Projection::from_plan(unit, &openings) {
@@ -217,7 +248,7 @@ pub(super) fn session<'u>(
                 check_coverage(&projection.edited, &projection.segments)?;
                 Some(projection)
             }
-            Err(refusal) => return Ok(Some(Err(refusal))),
+            Err(refusal) => return Ok(refuse(refusal)),
         }
     } else {
         None
@@ -225,10 +256,10 @@ pub(super) fn session<'u>(
     let boundaries = projection.as_ref().map(|p| &p.pair_boundaries);
     let mut additions = Vec::new();
     for (&decl, applied) in after_image {
-        let UdirEdit::Pair { file, at, path, .. } = &applied.edit else { return Ok(None) };
+        let UdirEdit::Pair { file, at, path, .. } = &applied.edit else { continue };
         let directive = match added_directive(unit, decl, *file, *at, path, boundaries) {
             Ok(directive) => directive,
-            Err(refusal) => return Ok(Some(Err(refusal))),
+            Err(refusal) => return Ok(refuse(refusal)),
         };
         additions.push((decl, directive));
     }
@@ -258,7 +289,13 @@ pub(super) fn session<'u>(
             },
         )
     };
-    Ok(Some(result))
+    Ok(match result {
+        Ok(session) if udir::certifies_retargets(unit, &session, &retargets) => {
+            Some(PlanSession { proof: Ok(session), operator_only })
+        }
+        Ok(_) => None,
+        Err(refusal) => refuse(refusal),
+    })
 }
 
 #[cfg(test)]

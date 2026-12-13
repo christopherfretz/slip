@@ -3005,3 +3005,69 @@ namespace legacy::second { ENABLE() }
     assert_eq!(get_u64(spellings, "obligations"), Some(1), "{spellings:?}");
     assert_eq!(get_u64(spellings, "passed"), Some(1), "{spellings:?}");
 }
+
+#[test]
+fn m4_operator_using_after_a_converted_directive_pair() {
+    let src = "namespace legacy {
+namespace detail {
+enum class E { One = 1 };
+constexpr E operator~(E value) { return value; }
+}
+int moves() { return 1; }
+}
+using namespace legacy;
+#define ENABLE() using ::legacy::detail::operator~;
+namespace api { ENABLE() }
+";
+    let tag = "m4-operator-using-converted-pair";
+    let (patch, report, summary) = wp343_run_edited(
+        tag,
+        &[
+            ("dep/nested.h", "namespace legacy::nested { int stays(); }\n"),
+            ("dep.cpp", "#include \"dep/nested.h\"\n"),
+            ("m.cpp", src),
+        ],
+        &["m.cpp", "dep.cpp"],
+        false,
+    );
+    assert!(patch.contains("\n+using namespace ::acme;\n"), "{patch}");
+    assert!(patch.contains("\n+#define ENABLE() using ::acme::detail::operator~;\n"), "{patch}");
+    assert_eq!(get_u64(&summary, "macro_edited_t2"), Some(1));
+    wp343_verified(tag, &report, &patch);
+}
+
+#[test]
+fn m4_operator_using_with_paired_root_and_nested_retarget() {
+    let src = "#include \"dep/stays.h\"
+namespace legacy {
+namespace detail {
+enum class E { One = 1 };
+constexpr E operator~(E value) { return value; }
+}
+namespace moving { int marker() { return 0; } }
+}
+using namespace legacy;
+using namespace legacy::moving;
+#define ENABLE() using ::legacy::detail::operator~;
+namespace api { ENABLE() }
+int use() { return marker() + keep(); }
+";
+    let tag = "m4-operator-using-nested-retarget";
+    let (patch, report, summary) = wp343_run_edited(
+        tag,
+        &[
+            ("dep/stays.h", "namespace legacy { inline int keep() { return 2; } }\n"),
+            ("m.cpp", src),
+        ],
+        &["m.cpp"],
+        true,
+    );
+    assert!(
+        patch.contains("\n+using namespace legacy; namespace acme { } using namespace ::acme;\n"),
+        "{patch}"
+    );
+    assert!(patch.contains("\n+using namespace acme::moving;\n"), "{patch}");
+    assert!(patch.contains("\n+#define ENABLE() using ::acme::detail::operator~;\n"), "{patch}");
+    assert_eq!(get_u64(&summary, "macro_edited_t2"), Some(1));
+    wp343_verified(tag, &report, &patch);
+}

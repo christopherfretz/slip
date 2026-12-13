@@ -663,7 +663,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     .as_ref()
                                     .map_err(|defect| format!("requalify: {defect}"))?
                                     .as_ref()
-                                    .map(Result::as_ref)
+                                    .and_then(|projection| projection.for_spelling(operator_using))
                             } else {
                                 None
                             };
@@ -863,7 +863,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 .as_ref()
                                 .map_err(|defect| format!("requalify: {defect}"))?
                                 .as_ref()
-                                .map(Result::as_ref)
+                                .and_then(|projection| projection.for_spelling(operator_using))
                         } else {
                             None
                         };

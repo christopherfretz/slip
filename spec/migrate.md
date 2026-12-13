@@ -4234,8 +4234,15 @@ pair can be removed by a stay. Without those pins it uses row 111 and leaves
 the image to verification. A refused opening defers the declarator's projection
 and its paired-mover pins until the opening's own refusal is cured. When
 another site in the observer can already cure the round, defer paired-mover
-pins and keep any independent pins at the declarator. A
-namespace-alias respelling or a directive retarget also prevents the projection.
+pins and keep any independent pins at the declarator. A namespace-alias
+respelling still prevents the projection.
+
+A directive retarget prevents the projection for a retained declarator.
+An operator using-declarator can use Kiln WP-5136's projection of a directive
+whose entire nominee moves. Kiln certifies the complete post-image nomination
+in the same session as any added directives. Slip requires the certificate
+to match the written range, root qualification and components of the planned
+edit. An uncertified retarget prevents this projection.
 
 Kiln WP-4731 can certify that an unqualified function or variable
 redeclaration with C language linkage denotes the same entity in the
