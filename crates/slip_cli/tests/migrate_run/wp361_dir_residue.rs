@@ -1292,9 +1292,9 @@ fn wp361_growth_rounds_do_not_count_toward_the_round_limit() {
 }
 
 /// Review 4 F9. Only `a.cpp` sees the read-only openings before the shared
-/// directives. `b.cpp` and `c.cpp` originally received an ill-formed old leg.
-/// The positional visibility check refuses the shared edit and the ensuing
-/// pins exceed this fixture's budget, so no image is emitted.
+/// directives. `b.cpp` and `c.cpp` have a later retained opening, so Kiln
+/// withholds a whole-rename certificate. The shared edit requests both
+/// pins in the first round. They exceed the budget and no image is emitted.
 fn stayers_after_the_directives_run() -> &'static SoftRun {
     static RUN: std::sync::OnceLock<SoftRun> = std::sync::OnceLock::new();
     RUN.get_or_init(|| {
@@ -1336,7 +1336,9 @@ fn assert_stayers_after_the_directives(unit: &str) {
     assert!(matches!(get_field(observer, "frozen"), Some(Value::Bool(false))), "{shown}");
     assert_eq!(get_str(summary, "plan_state"), Some("refused"), "{shown}");
     assert!(matches!(get_field(summary, "overlay"), Some(Value::Null)), "{shown}");
-    assert_eq!(round_sites(summary, 2, "directive_visibility_unknown"), 1, "{shown}");
+    assert_eq!(round_sites(summary, 1, "directive_visibility_unknown"), 1, "{shown}");
+    assert_eq!(round_sites(summary, 2, "directive_visibility_unknown"), 0, "{shown}");
+    assert_eq!(fallback_total(summary, 2), 0, "{shown}");
     assert_eq!(get_u64(summary, "pins_added"), Some(2), "{shown}");
     assert!(matches!(get_field(summary, "pins_over_budget"), Some(Value::Bool(true))), "{shown}");
     assert!(patch.is_empty() && matches!(report, Value::Null), "{shown}");
