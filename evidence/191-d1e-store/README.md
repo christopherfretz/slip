@@ -1,0 +1,1 @@
+D-1 early-judge c053bc71d lib-support-slice kept run: migrate-store without blobs/shards/tmp (overlays incl. preview OVLYs, edits, plans, runs, logs, basis.*, *-explain.*), verify-observers, vfs.json. blobs-index.txt / shards-index.txt list the omitted files.
