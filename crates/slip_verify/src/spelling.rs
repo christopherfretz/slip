@@ -371,7 +371,7 @@ impl Fold {
 }
 
 /// Whether `index` is in one of `spans` (ascending, apart).
-fn held(spans: &[slip_model::spellings::Span], index: u64) -> bool {
+pub(crate) fn held(spans: &[slip_model::spellings::Span], index: u64) -> bool {
     let k = spans.partition_point(|s| s.first <= index);
     k > 0 && index - spans[k - 1].first < spans[k - 1].count
 }

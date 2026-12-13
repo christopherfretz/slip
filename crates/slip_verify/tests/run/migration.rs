@@ -1,9 +1,11 @@
 //! D-1 acceptance uses the exact report comparison and the site's readers.
 
 use slip_model::FileRef;
-use slip_model::overlay::{Content, Overlay, OverlayFile, ResidueSite};
+use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile, ResidueSite};
+use slip_model::spellings::{Failed, Span, Spellings};
 use slip_verify::run::migration::{
-    CandidateSite, JudgeInput, MigrationReason, MigrationTier, PhysicalSite, SiteAnswer,
+    CandidateReading, CandidateSite, JudgeInput, MigrationReason, MigrationTier, OrdinarySlots,
+    PhysicalSite, SiteAnswer, SlotUse,
 };
 
 use super::{
@@ -17,6 +19,10 @@ const FILE: &[u8] = b"/s/shared.h";
 const MAIN: &[u8] = b"/s/main.cpp";
 
 fn report(closed_world: bool, residue: bool) -> Report {
+    report_with_spellings(closed_world, residue, vec![])
+}
+
+fn report_with_spellings(closed_world: bool, residue: bool, spellings: Vec<Obligation>) -> Report {
     let mut report = Report::new(header(vec![], 2), &Declared::none());
     report.enable_migration_verdicts();
     report.set_pattern_premise(closed_world, closed_world, false);
@@ -30,7 +36,7 @@ fn report(closed_world: bool, residue: bool) -> Report {
                 post: Content { size: 11, content: d(0xcd) },
                 spans: vec![],
             }],
-            spellings: vec![],
+            spellings,
             heads: vec![],
             residue: if residue {
                 vec![ResidueSite {
@@ -73,8 +79,38 @@ fn input(sites: &[CandidateSite]) -> JudgeInput<'_> {
 fn site(readers: &[(u8, SiteAnswer)]) -> CandidateSite {
     CandidateSite {
         location: PhysicalSite { path: FILE.to_vec(), lo: 4, hi: 6, pre_content: CONTENT },
-        readers: Some(readers.iter().map(|&(id, answer)| (d(id), answer)).collect()),
+        ordinary: None,
+        readers: Some(
+            readers.iter().map(|&(id, answer)| (d(id), CandidateReading::Answer(answer))).collect(),
+        ),
     }
+}
+
+fn ordinary_site(readers: &[(u8, usize)], indices: &[(usize, SlotUse)]) -> CandidateSite {
+    let mut site = site(&[]);
+    site.ordinary =
+        Some(OrdinarySlots { lo: 5, hi: 7, indices: indices.iter().copied().collect() });
+    site.readers =
+        Some(readers.iter().map(|&(id, index)| (d(id), CandidateReading::Slot(index))).collect());
+    site
+}
+
+fn with_spellings(
+    mut shard: Shard,
+    seen: u64,
+    held: &[u64],
+    failed: &[(u64, Option<Digest>)],
+) -> Shard {
+    shard.spellings = Some(Spellings {
+        seen,
+        held: held.iter().map(|&first| Span { first, count: 1 }).collect(),
+        failed: failed
+            .iter()
+            .map(|&(index, found)| Failed { index, found, name: "name".to_owned() })
+            .collect(),
+        incomplete: vec![],
+    });
+    shard
 }
 
 #[test]
@@ -216,4 +252,66 @@ fn residue_vetoes_acceptance_even_where_the_comparison_was_clean() {
     assert!(judged.observers[0].reasons.contains(&MigrationReason::Residue));
     assert_eq!(judged.observers[1].tier, MigrationTier::Verified);
     assert_eq!(judged.verdict, RunVerdict::Incomplete);
+}
+
+#[test]
+fn candidate_only_slots_use_each_readers_expected_key() {
+    let mut report = report_with_spellings(
+        false,
+        false,
+        vec![
+            Obligation { file: 0, lo: 5, hi: 7, key: d(5) },
+            Obligation { file: 0, lo: 5, hi: 7, key: d(6) },
+        ],
+    );
+    add_parse(&mut report, 0, with_spellings(verified(1), 2, &[0], &[(1, Some(d(5)))]));
+    add_parse(&mut report, 1, with_spellings(verified(2), 2, &[1], &[(0, Some(d(6)))]));
+    let slots = [(0, SlotUse::CandidateOnly), (1, SlotUse::CandidateOnly)];
+    let candidates = [ordinary_site(&[(1, 0), (2, 1)], &slots)];
+    let judged = report.migration_verdicts(input(&candidates)).unwrap();
+    assert_eq!(judged.sites, [SiteAnswer::Confirmed]);
+    assert_eq!(judged.verdict, RunVerdict::Verified);
+    assert!(!judged.run_wide_failure);
+    assert!(judged.observers.iter().all(|row| row.tier == MigrationTier::Verified));
+    assert_eq!(report.verdict(), RunVerdict::NotVerified);
+    assert!(report.run_wide_failure());
+
+    let wrong_key = [ordinary_site(&[(1, 0), (2, 0)], &slots)];
+    let judged = report.migration_verdicts(input(&wrong_key)).unwrap();
+    assert_eq!(judged.sites, [SiteAnswer::Refuted]);
+    assert_eq!(judged.verdict, RunVerdict::NotVerified);
+    assert!(judged.run_wide_failure);
+    assert!(judged.observers.iter().all(|row| {
+        row.tier == MigrationTier::Unverified && row.reasons.contains(&MigrationReason::SiteRefuted)
+    }));
+
+    let mut wrong_range = candidates[0].clone();
+    wrong_range.ordinary.as_mut().unwrap().lo += 1;
+    let judged = report.migration_verdicts(input(&[wrong_range])).unwrap();
+    assert_eq!(judged.sites, [SiteAnswer::Unobserved]);
+    assert!(judged.observers.iter().all(|row| row.reasons.contains(&MigrationReason::Coverage)));
+
+    let mut shared = candidates[0].clone();
+    shared.ordinary.as_mut().unwrap().indices.insert(0, SlotUse::AlsoUnconditional);
+    let judged = report.migration_verdicts(input(&[shared])).unwrap();
+    assert_eq!(judged.sites, [SiteAnswer::Confirmed]);
+    assert_eq!(judged.verdict, RunVerdict::NotVerified);
+    assert!(judged.observers.iter().all(|row| {
+        row.tier == MigrationTier::Unverified && row.reasons.contains(&MigrationReason::Spelling)
+    }));
+}
+
+#[test]
+fn an_unkeyed_ordinary_answer_does_not_confirm_or_refute_its_site() {
+    let mut report =
+        report_with_spellings(false, false, vec![Obligation { file: 0, lo: 5, hi: 7, key: d(5) }]);
+    add_parse(&mut report, 0, with_spellings(verified(1), 1, &[], &[(0, None)]));
+    add_parse(&mut report, 1, with_spellings(verified(2), 1, &[], &[]));
+    let candidates = [ordinary_site(&[(1, 0)], &[(0, SlotUse::CandidateOnly)])];
+    let judged = report.migration_verdicts(input(&candidates)).unwrap();
+    assert_eq!(judged.sites, [SiteAnswer::Unobserved]);
+    assert_eq!(judged.verdict, RunVerdict::NotVerified);
+    assert_eq!(judged.observers[0].tier, MigrationTier::Unverified);
+    assert!(judged.observers[0].reasons.contains(&MigrationReason::SiteUnobserved));
+    assert_eq!(judged.observers[1].tier, MigrationTier::Verified);
 }

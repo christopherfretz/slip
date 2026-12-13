@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::json::Value;
+use slip_model::spellings::Spellings;
 use slip_model::{Digest, Shard};
 
 use super::{OverlayRun, Report, RunVerdict, State, bytes, digest, obj, uv};
@@ -24,14 +25,43 @@ pub enum SiteAnswer {
     Unobserved,
 }
 
+/// A reader's direct post-parse result, or its ordinary obligation slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CandidateReading {
+    Answer(SiteAnswer),
+    /// The verify worker has checked this reader's expected written role
+    /// and key for this slot. The fold checks the slot and reads its answer.
+    Slot(usize),
+}
+
+/// How the migration writer contributed an ordinary obligation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotUse {
+    /// Every writer of this deduplicated slot supplied it for this candidate.
+    CandidateOnly,
+    /// At least one ordinary edit depends on the same slot unconditionally.
+    AlsoUnconditional,
+}
+
+/// The exact post range and all ordinary obligations used for one candidate.
+/// Different readers can have different expected keys at that range.
+#[derive(Clone, Debug)]
+pub struct OrdinarySlots {
+    pub lo: u64,
+    pub hi: u64,
+    pub indices: BTreeMap<usize, SlotUse>,
+}
+
 /// One provisional spelling, with its required readers identified by plan ID.
 #[derive(Clone, Debug)]
 pub struct CandidateSite {
     pub location: PhysicalSite,
+    /// Where the exact edit correspondence places the ordinary obligations.
+    pub ordinary: Option<OrdinarySlots>,
     /// `None` is an unknown reader set. `Some` lists every reader, including
     /// readers that failed to parse, with the answer from its bound verify
     /// shard. Only a complete coverage check may omit a reader.
-    pub readers: Option<BTreeMap<Digest, SiteAnswer>>,
+    pub readers: Option<BTreeMap<Digest, CandidateReading>>,
 }
 
 /// Candidate evidence from the verify parse, bound to the report's image.
@@ -121,6 +151,8 @@ pub(super) struct ObserverRow {
     state: State,
     /// Indices of overlay files read with the bound post-image content.
     post_files: BTreeSet<usize>,
+    /// The ordinary section already accepted by `Report::read_sections`.
+    spellings: Option<Spellings>,
 }
 
 impl ObserverRow {
@@ -142,7 +174,26 @@ impl ObserverRow {
                 }
             }
         }
-        Self { id, state, post_files }
+        let spellings = if matches!(state, State::Verified | State::Mismatch) {
+            post.and_then(|s| s.spellings.clone())
+        } else {
+            None
+        };
+        Self { id, state, post_files, spellings }
+    }
+
+    fn spelling_answer(&self, index: usize) -> SiteAnswer {
+        let Some(section) = &self.spellings else { return SiteAnswer::Unobserved };
+        let index = index as u64;
+        if crate::spelling::held(&section.held, index) {
+            return SiteAnswer::Confirmed;
+        }
+        if let Ok(i) = section.failed.binary_search_by_key(&index, |failure| failure.index)
+            && section.failed[i].found.is_some()
+        {
+            return SiteAnswer::Refuted;
+        }
+        SiteAnswer::Unobserved
     }
 }
 
@@ -208,9 +259,6 @@ impl Report {
         {
             global.insert(MigrationReason::Coverage);
         }
-        if self.spellings().iter().any(|o| !o.passed()) {
-            global.insert(MigrationReason::Spelling);
-        }
         if self.kept_rejected().next().is_some() {
             global.insert(MigrationReason::Stale);
         }
@@ -231,14 +279,22 @@ impl Report {
         if sites.unknown_scope {
             global.insert(MigrationReason::Coverage);
         }
+        if self
+            .spellings()
+            .iter()
+            .enumerate()
+            .any(|(i, o)| !o.passed() && !sites.candidate_only.contains(&i))
+        {
+            global.insert(MigrationReason::Spelling);
+        }
 
-        let run_wide_failure = self.run_wide_failure()
+        let closed_world_lost = self.pattern_premise.requested && !self.closed_world_complete();
+        let run_wide_failure = closed_world_lost
             || !global.is_empty()
             || sites.answers.iter().any(|a| *a != SiteAnswer::Confirmed);
-        let verdict = if run_wide_failure { RunVerdict::NotVerified } else { self.verdict() };
-        let closed_world_lost = self.pattern_premise.requested && !self.closed_world_complete();
+        let verdict = self.verdict_with_gate(run_wide_failure);
         let by_outcome = self.outcome_observers();
-        let stale: BTreeSet<_> = self.stale.keys().map(|&(_, pos)| pos).collect();
+        let stale_observers: BTreeSet<_> = self.stale.keys().map(|&(_, pos)| pos).collect();
         let observers = entries
             .iter()
             .map(|(&position, row)| {
@@ -248,7 +304,7 @@ impl Report {
                 if self.has_residue(&observer) {
                     reasons.insert(MigrationReason::Residue);
                 }
-                if stale.contains(&position) {
+                if stale_observers.contains(&position) {
                     reasons.insert(MigrationReason::Stale);
                 }
                 if self.ownership_pending.contains_key(&position) {
@@ -285,6 +341,8 @@ impl Report {
 #[derive(Default)]
 struct CheckedSites<'a> {
     locations: BTreeSet<&'a PhysicalSite>,
+    claimed_slots: BTreeSet<usize>,
+    candidate_only: BTreeSet<usize>,
     rejected_by_reader: BTreeMap<Digest, Vec<(&'a PhysicalSite, SiteAnswer)>>,
     answers: Vec<SiteAnswer>,
     unknown_scope: bool,
@@ -309,11 +367,17 @@ impl<'a> CheckedSites<'a> {
         let valid_readers = site.readers.as_ref().filter(|readers| {
             self.locations.insert(physical) && readers.keys().all(|id| observers.contains_key(id))
         });
-        let (Some(file), Some(readers)) = (file_index, valid_readers) else {
+        let (Some(overlay), Some(file), Some(readers)) = (overlay, file_index, valid_readers)
+        else {
             self.answers.push(SiteAnswer::Unobserved);
             self.unknown_scope = true;
             return;
         };
+        if !self.bind_slots(site.ordinary.as_ref(), file, overlay, readers) {
+            self.answers.push(SiteAnswer::Unobserved);
+            self.unknown_scope = true;
+            return;
+        }
         let answer = site_answer(file, readers, observers);
         self.answers.push(answer);
         if answer != SiteAnswer::Confirmed {
@@ -321,6 +385,46 @@ impl<'a> CheckedSites<'a> {
                 self.rejected_by_reader.entry(reader).or_default().push((physical, answer));
             }
         }
+    }
+
+    fn bind_slots(
+        &mut self,
+        ordinary: Option<&OrdinarySlots>,
+        file: usize,
+        overlay: &OverlayRun,
+        readers: &BTreeMap<Digest, CandidateReading>,
+    ) -> bool {
+        if !readers.values().all(|reading| match reading {
+            CandidateReading::Answer(_) => true,
+            CandidateReading::Slot(index) => {
+                ordinary.is_some_and(|s| s.indices.contains_key(index))
+            }
+        }) {
+            return false;
+        }
+        let Some(slots) = ordinary else { return true };
+        if slots.lo >= slots.hi
+            || slots.hi > overlay.overlay.files[file].post.size
+            || slots.indices.is_empty()
+            || !slots.indices.keys().all(|&index| {
+                !self.claimed_slots.contains(&index)
+                    && overlay.overlay.spellings.get(index).is_some_and(|spelling| {
+                        spelling.file == file as u64
+                            && spelling.lo == slots.lo
+                            && spelling.hi == slots.hi
+                    })
+            })
+        {
+            return false;
+        }
+        self.claimed_slots.extend(slots.indices.keys().copied());
+        self.candidate_only.extend(
+            slots
+                .indices
+                .iter()
+                .filter_map(|(&index, usage)| (*usage == SlotUse::CandidateOnly).then_some(index)),
+        );
+        true
     }
 }
 
@@ -330,19 +434,22 @@ fn can_scope(state: State) -> bool {
 
 fn site_answer(
     file: usize,
-    readers: &BTreeMap<Digest, SiteAnswer>,
+    readers: &BTreeMap<Digest, CandidateReading>,
     observers: &BTreeMap<Digest, &ObserverRow>,
 ) -> SiteAnswer {
     let mut confirmed = !readers.is_empty();
-    for (id, answer) in readers {
+    for (id, reading) in readers {
         let row = observers[id];
+        let answer = match *reading {
+            CandidateReading::Answer(answer) => answer,
+            CandidateReading::Slot(index) => row.spelling_answer(index),
+        };
         let read_file = row.post_files.contains(&file);
         let parsed = matches!(row.state, State::Verified | State::Mismatch);
-        if *answer == SiteAnswer::Refuted && read_file && (parsed || row.state == State::NotParsed)
-        {
+        if answer == SiteAnswer::Refuted && read_file && (parsed || row.state == State::NotParsed) {
             return SiteAnswer::Refuted;
         }
-        confirmed &= *answer == SiteAnswer::Confirmed && parsed && read_file;
+        confirmed &= answer == SiteAnswer::Confirmed && parsed && read_file;
     }
     if confirmed { SiteAnswer::Confirmed } else { SiteAnswer::Unobserved }
 }

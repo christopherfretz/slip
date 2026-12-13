@@ -2527,6 +2527,10 @@ impl Report {
     /// [`combine`] of the states' verdict, the stale pairs, the obligations
     /// that did not pass, and the ownership conflicts + unkeyable entries.
     pub fn verdict(&self) -> RunVerdict {
+        self.verdict_with_gate(self.run_wide_failure())
+    }
+
+    fn verdict_with_gate(&self, run_wide_failure: bool) -> RunVerdict {
         let states = if self.any_bad || !self.pattern_residue().is_empty() {
             RunVerdict::NotVerified
         } else if self.selected > 0 && self.all_good {
@@ -2537,7 +2541,7 @@ impl Report {
         combine(
             states,
             self.stale_count,
-            usize::from(self.run_wide_failure()),
+            usize::from(run_wide_failure),
             0,
             self.ownership_pending.len(),
         )
