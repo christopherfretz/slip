@@ -1,0 +1,22 @@
+--- evidence/167cr-yamlparser/YAMLParser.pre.cpp	2026-12-13 09:14:12.612604548 -0500
++++ evidence/167cr-yamlparser/YAMLParser.post.cpp	2026-12-13 09:14:12.617538963 -0500
+@@ -35,8 +35,8 @@
+ #include <system_error>
+ #include <utility>
+ 
+-using namespace llvm;
+-using namespace yaml;
++using namespace llvm; namespace mason { } using namespace ::mason;
++using namespace ::llvm::yaml; namespace mason { namespace yaml { } } using namespace ::mason::yaml;
+ 
+ enum UnicodeEncodingForm {
+   UEF_UTF32_LE, ///< UTF-32 Little Endian
+@@ -750,7 +750,7 @@
+       else if (UnicodeScalarValue.first == 0x2029)
+         EscapedInput += "\\P";
+       else if (!EscapePrintable &&
+-               sys::unicode::isPrintable(UnicodeScalarValue.first))
++               ::mason::sys::unicode::isPrintable(UnicodeScalarValue.first))
+         EscapedInput += StringRef(i, UnicodeScalarValue.second);
+       else {
+         std::string HexStr = utohexstr(UnicodeScalarValue.first);
