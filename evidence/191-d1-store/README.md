@@ -1,0 +1,1 @@
+D-1 measurement bff64ccc2 lib-support-slice kept run: migrate-store without blobs/shards/tmp (overlays incl. the judge OVLY, edits, plans, runs, logs, basis.*, *-explain.*), verify-observers, vfs.json. blobs-index.txt / shards-index.txt list the omitted files (size, path): ask for the ones you need.
