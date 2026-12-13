@@ -1115,6 +1115,16 @@ pub(crate) mod type_context {
     ];
 }
 
+/// `kiln_ast::types::context::AliasConvertedArgs`.
+pub(crate) mod alias_converted_args {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("args", Decision::Out),
+        ("written", Decision::Out),
+    ];
+}
+
 /// `kiln_ast::types::context::TypeOptions`.
 pub(crate) mod type_options {
     use super::Decision;
@@ -6548,7 +6558,8 @@ pin!(kiln::ast::types::args::ArgTable, 0xe695_d10a_1286_38b1);
 pin!(kiln::ast::types::intern::KeyedEntry, 0xe7a7_0180_3200_e996);
 pin!(kiln::ast::types::intern::KeyedTable, 0x70e0_3ff8_4d49_2d1f);
 pin!(kiln::ast::types::node::Store, 0x7874_c602_b3f4_2d77);
-pin!(kiln::ast::types::TypeContext, 0x6026_1ded_0ce0_fbf7);
+pin!(kiln::ast::types::TypeContext, 0x318a_5ae9_7877_aff9);
+pin!(kiln::ast::types::AliasConvertedArgs, 0x4f2b_0062_bcc0_9c94);
 pin!(kiln::ast::types::TypeOptions, 0x91ff_436b_572e_5e16);
 pin!(kiln::ast::types::TargetTypes, 0xcb6a_cbd0_6784_f36d);
 pin!(kiln::ast::types::FloatFormat, 0x44df_00aa_c1a6_bad9);
@@ -6798,7 +6809,7 @@ pin!(kiln::ast::modules::UnitKind, 0x543e_2228_e73a_14b9);
 pin!(kiln::ast::reflect::Reflectee, 0xa074_c3ec_bac7_39a6);
 pin!(kiln::ast::reflect::DmsDesc, 0x85e8_b3e6_0c93_3925);
 pin!(kiln::ast::reflect::ReflectionTable, 0x7320_84d8_1d3e_3d36);
-pin!(kiln::ast::ast::Ast, 0x2620_9e5d_6493_1533);
+pin!(kiln::ast::ast::Ast, 0xcbed_9d49_dc76_28e2);
 pin!(kiln::ast::decl_extents::DeclExtents, 0x5346_35a3_b065_1ce4);
 pin!(kiln::ast::decl_extents::DeclExtent, 0x72ed_c3f6_61f2_3a3d);
 pin!(kiln::ast::clause_extents::ClauseExtents, 0x18d9_450b_3d42_c89b);
