@@ -547,6 +547,51 @@ fn fold_members_a_skipped_group_another_reading_read_is_not_unread() {
     }
 }
 
+#[test]
+fn wp436_members_witness_must_be_from_the_openings_entry() {
+    // Only the first entry opens legacy. The second entry reads the same
+    // conditional arm's bytes at global scope.
+    let header = "\
+#ifdef FIRST
+namespace legacy {
+#endif
+#ifdef SECOND
+struct Alternate {};
+#endif
+#ifdef FIRST
+}
+#endif
+";
+    let main = "\
+#define FIRST
+#include \"h.h\"
+#undef FIRST
+#define SECOND
+#include \"h.h\"
+Alternate second_entry_type;
+";
+    let fx = Fixture::build(
+        "wp436-conditional-branch-entry",
+        &[("h.h", header), ("a.cpp", main)],
+        &[("a.cpp", &[])],
+    );
+    let file = fx.path("h.h");
+    let members = fx.extracted[0]
+        .blobs
+        .values()
+        .find_map(|(blob, _)| (blob.file == file).then(|| blob.row(FACT_KIND_MEMBERS)).flatten())
+        .map(|bytes| MembersFact::from_bytes(bytes).unwrap())
+        .expect("members fact for h.h");
+    let [opening] = members.openings.as_slice() else {
+        panic!("expected the opening from the first entry, got {members:?}");
+    };
+    let arm = header.find("struct Alternate").unwrap() as u64;
+    let kind_at_arm =
+        |kind| opening.barriers.iter().any(|row| row.kind == kind && row.lo <= arm && arm < row.hi);
+    assert!(kind_at_arm(BarrierKind::ConditionalBranch), "{opening:?}");
+    assert!(!kind_at_arm(BarrierKind::ReadConditionalBranch), "{opening:?}");
+}
+
 // ---------------------------------------------------------------------------
 // 6. `fold-runs-by-file-bytes` (WP-300: runs from rows, a directive inside a run)
 
